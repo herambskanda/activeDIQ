@@ -79,6 +79,8 @@ func TestPoolSchemaBreaches(t *testing.T) {
 		{"select_other_table", add(`GRANT SELECT ON public.tenants TO activediq_catrust;`), "", "pool-select-scope", "public.tenants"},
 		{"select_other_column", add(`ALTER TABLE public.fleet_ca ADD COLUMN note text; GRANT SELECT (note) ON public.fleet_ca TO activediq_catrust;`), "", "pool-select-scope", "public.fleet_ca.note"},
 		{"select_sequence", add(`CREATE SEQUENCE public.diq_seq; GRANT SELECT ON SEQUENCE public.diq_seq TO activediq_catrust;`), "", "pool-select-scope", "public.diq_seq"},
+		{"seq_update", add(`CREATE SEQUENCE public.diq_seq3; GRANT UPDATE ON SEQUENCE public.diq_seq3 TO activediq_catrust;`), "", "pool-extra-privilege", "public.diq_seq3"},
+		{"grant_option_trust", add(`GRANT SELECT (state) ON public.fleet_ca TO activediq_catrust WITH GRANT OPTION;`), "", "pool-extra-privilege", "public.fleet_ca.state"},
 		{"usage_sequence", add(`CREATE SEQUENCE public.diq_seq2; GRANT USAGE ON SEQUENCE public.diq_seq2 TO activediq_catrust;`), "", "pool-extra-privilege", "public.diq_seq2"},
 		{"write_column", add(`GRANT UPDATE (state) ON public.fleet_ca TO activediq_catrust;`), "", "pool-write-privilege", "public.fleet_ca"},
 		{"write_table", add(`GRANT INSERT ON public.tenants TO activediq_catrust;`), "", "pool-write-privilege", "public.tenants"},

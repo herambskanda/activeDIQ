@@ -213,35 +213,40 @@ func checkPool(ctx context.Context, d *Database, reg *registry.Registry) ([]Viol
 		return nil, err
 	}
 
-	// Privileges not named in the write list above, complete by construction from the ACLs: every
-	// privilege type the reader (or PUBLIC) holds on a relation or column, other than SELECT and the ones
-	// pool-write-privilege reports, is a violation. This catches MAINTAIN (PG17+), sequence USAGE and any
-	// privilege a later PostgreSQL adds, without a version-dependent list.
+	// Complete by construction from the ACLs, independent of the rules above: every privilege type the
+	// reader (or PUBLIC) holds on a relation or column other than SELECT is a violation (so MAINTAIN on
+	// PG17+, sequence USAGE/UPDATE and any privilege a later PostgreSQL adds are caught without a version
+	// dependent list), and so is SELECT held WITH GRANT OPTION. Writes on tables are therefore reported
+	// twice, by pool-write-privilege and here; the rule must not depend on another rule's relkind filter.
 	// The relation ACL and the column ACLs are exploded as two separate sets: a relation that carries column
 	// ACLs (fleet_ca always does) still has its table-level ACL examined.
-	rows, err = c.Query(ctx, `SELECT o, privilege_type FROM (
-			SELECT n.nspname || '.' || c.relname AS o, x.privilege_type, x.grantee
+	rows, err = c.Query(ctx, `SELECT o, privilege_type, is_grantable FROM (
+			SELECT n.nspname || '.' || c.relname AS o, x.privilege_type, x.grantee, x.is_grantable
 			FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-			CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault((CASE WHEN c.relkind = 'S' THEN 'S' ELSE 'r' END)::"char", c.relowner))) x
+			CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault((CASE WHEN c.relkind = 'S' THEN 's' ELSE 'r' END)::"char", c.relowner))) x
 			WHERE `+productSchema+` AND c.relkind IN ('r','p','v','m','f','S')
 			UNION ALL
-			SELECT n.nspname || '.' || c.relname || '.' || a.attname, x.privilege_type, x.grantee
+			SELECT n.nspname || '.' || c.relname || '.' || a.attname, x.privilege_type, x.grantee, x.is_grantable
 			FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 			JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attacl IS NOT NULL
 			CROSS JOIN LATERAL aclexplode(a.attacl) x
 			WHERE `+productSchema+` AND c.relkind IN ('r','p','v','m','f','S')
 		) q WHERE grantee IN ($1::oid, 0)
-		AND privilege_type NOT IN ('SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER') ORDER BY 1, 2`, oid)
+		AND (privilege_type <> 'SELECT' OR is_grantable) ORDER BY 1, 2`, oid)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var o, priv string
-		if err := rows.Scan(&o, &priv); err != nil {
+		var grantable bool
+		if err := rows.Scan(&o, &priv, &grantable); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		add("pool-extra-privilege", o, "the trust-anchor reader holds "+priv+" on "+o+": it may hold only SELECT on the six trust columns of "+poolTable)
+		if grantable {
+			priv += " WITH GRANT OPTION"
+		}
+		add("pool-extra-privilege", o, "the trust-anchor reader holds "+priv+" on "+o+": it may hold only SELECT (without grant option) on the six trust columns of "+poolTable)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
