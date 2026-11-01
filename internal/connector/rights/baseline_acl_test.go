@@ -55,3 +55,26 @@ func TestEpochStateTreatsUnsafeBaselineAsMissing(t *testing.T) {
 		t.Fatalf("replacement baseline: %v", err)
 	}
 }
+
+// T-0845: a baseline path that is a link to a baseline the service itself wrote (restricted, owned by
+// the service identity) passes every owner and access check on its TARGET. Only the no-follow open
+// (O_NOFOLLOW / FILE_FLAG_OPEN_REPARSE_POINT) refuses it. Adopting it would roll the Tier-0 baseline
+// back to a stale copy. Removing the flag from ownerfile's readFile makes this test fail.
+func TestFileBaselineStoreLoadRefusesLinkToOwnBaseline(t *testing.T) {
+	d := t.TempDir()
+	stale := FileBaselineStore{filepath.Join(d, "stale.json")}
+	if err := stale.Save(&Baseline{VerificationID: "STALE"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := stale.Load(); err != nil || b.VerificationID != "STALE" { // the target alone is acceptable
+		t.Fatalf("target must load on its own: %+v, %v", b, err)
+	}
+	link := FileBaselineStore{filepath.Join(d, "baseline.json")}
+	if err := os.Symlink(stale.Path, link.Path); err != nil {
+		t.Skipf("symlink unavailable (Windows needs Developer Mode or SeCreateSymbolicLinkPrivilege): %v", err)
+	}
+	b, err := link.Load()
+	if !errors.Is(err, ErrBaselineUnsafe) || b != nil {
+		t.Fatalf("link to own baseline: got %+v, %v; want ErrBaselineUnsafe and no baseline", b, err)
+	}
+}
