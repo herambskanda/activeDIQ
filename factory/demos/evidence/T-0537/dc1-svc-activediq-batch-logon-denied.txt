@@ -1,0 +1,5 @@
+# svc-activediq as non-admin service identity: not runnable on dc1 (Task Scheduler event 104, error 0x80070569 = logon type not granted; Security 4625 logon type 4). Lab logon rights not changed.
+with-dc1-lock: holding dc1 lock /tmp/claude-1000/activediq-dc1.lock (pid 730102, waited 0s)
+registered
+
+267011

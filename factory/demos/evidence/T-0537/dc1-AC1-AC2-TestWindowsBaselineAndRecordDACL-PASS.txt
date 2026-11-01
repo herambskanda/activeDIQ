@@ -1,0 +1,75 @@
+# T-0537 QA: dc1 (Proxmox VM 119, WS2025 build 26100), main 376c7eebc (contains T-0537 f70b928f9 + T-0577), run under with-dc1-lock; test exe cross-built GOOS=windows, sha256 c0f8dca0...e6299 (AC test) / cdd9d9b1...c9158 (AC test + QA scratch test)
+with-dc1-lock: holding dc1 lock /tmp/claude-1000/activediq-dc1.lock (pid 726988, waited 0s)
+os: Microsoft Windows Server 2025 Standard Evaluation 26100
+whoami: winlab\administrator
+=== RUN   TestWindowsBaselineAndRecordDACL
+    baseline_acl_windows_test.go:59: icacls baseline.json
+        C:\lab\t0537\tmp-admin\TestWindowsBaselineAndRecordDACL3007002341\001\baseline.json WINLAB\Administrator:(F)
+                                                                                            NT AUTHORITY\SYSTEM:(F)
+        
+        Successfully processed 1 files; Failed processing 0 files
+    baseline_acl_windows_test.go:59: icacls records.log
+        C:\lab\t0537\tmp-admin\TestWindowsBaselineAndRecordDACL3007002341\001\records.log WINLAB\Administrator:(F)
+                                                                                          NT AUTHORITY\SYSTEM:(F)
+        
+        Successfully processed 1 files; Failed processing 0 files
+--- PASS: TestWindowsBaselineAndRecordDACL (0.10s)
+PASS
+
+exit=0
+=== all rights tests that touch baseline/ACL
+=== RUN   TestShrinkRecord
+--- PASS: TestShrinkRecord (0.09s)
+=== RUN   TestBaselineMissing
+    ad_stream_test.go:263: baseline mode &{baseline.json 32 {4206313160 31287929} {4206624028 31287929} {4206624028 31287929} 0 37 0 0 {{} {0 0}} C:\lab\t0537\tmp-admin\TestBaselineMissing3676013136\001\baseline.json 0 0 0 false} <nil>
+--- FAIL: TestBaselineMissing (0.04s)
+=== RUN   TestLocalRecordFailureNeverShrinksAndFailsClosed
+--- PASS: TestLocalRecordFailureNeverShrinksAndFailsClosed (0.04s)
+=== RUN   TestNeverRequestsSACL
+--- PASS: TestNeverRequestsSACL (0.00s)
+=== RUN   TestStep3DACL
+=== RUN   TestStep3DACL/generic_all
+=== RUN   TestStep3DACL/write_dac_via_group
+=== RUN   TestStep3DACL/control_access_typed
+=== RUN   TestStep3DACL/control_access_all
+=== RUN   TestStep3DACL/validated_write
+=== RUN   TestStep3DACL/confidential_read
+=== RUN   TestStep3DACL/plain_read_of_a_normal_attribute
+=== RUN   TestStep3DACL/inherit_only_skipped
+=== RUN   TestStep3DACL/other_trustee
+=== RUN   TestStep3DACL/authenticated_users_baseline_is_not_the_identity's
+=== RUN   TestStep3DACL/deny_first_removes_the_grant
+--- PASS: TestStep3DACL (0.00s)
+    --- PASS: TestStep3DACL/generic_all (0.00s)
+    --- PASS: TestStep3DACL/write_dac_via_group (0.00s)
+    --- PASS: TestStep3DACL/control_access_typed (0.00s)
+    --- PASS: TestStep3DACL/control_access_all (0.00s)
+    --- PASS: TestStep3DACL/validated_write (0.00s)
+    --- PASS: TestStep3DACL/confidential_read (0.00s)
+    --- PASS: TestStep3DACL/plain_read_of_a_normal_attribute (0.00s)
+    --- PASS: TestStep3DACL/inherit_only_skipped (0.00s)
+    --- PASS: TestStep3DACL/other_trustee (0.00s)
+    --- PASS: TestStep3DACL/authenticated_users_baseline_is_not_the_identity's (0.00s)
+    --- PASS: TestStep3DACL/deny_first_removes_the_grant (0.00s)
+=== RUN   TestFileBaselineStoreSaveThenLoadRoundTrip
+--- PASS: TestFileBaselineStoreSaveThenLoadRoundTrip (0.00s)
+=== RUN   TestFileBaselineStoreLoadRefusesWiderAccess
+--- PASS: TestFileBaselineStoreLoadRefusesWiderAccess (0.00s)
+=== RUN   TestEpochStateTreatsUnsafeBaselineAsMissing
+--- PASS: TestEpochStateTreatsUnsafeBaselineAsMissing (0.03s)
+=== RUN   TestWindowsBaselineAndRecordDACL
+    baseline_acl_windows_test.go:59: icacls baseline.json
+        C:\lab\t0537\tmp-admin\TestWindowsBaselineAndRecordDACL1484134002\001\baseline.json WINLAB\Administrator:(F)
+                                                                                            NT AUTHORITY\SYSTEM:(F)
+        
+        Successfully processed 1 files; Failed processing 0 files
+    baseline_acl_windows_test.go:59: icacls records.log
+        C:\lab\t0537\tmp-admin\TestWindowsBaselineAndRecordDACL1484134002\001\records.log WINLAB\Administrator:(F)
+                                                                                          NT AUTHORITY\SYSTEM:(F)
+        
+        Successfully processed 1 files; Failed processing 0 files
+--- PASS: TestWindowsBaselineAndRecordDACL (0.04s)
+FAIL
+
+exit=1
+
