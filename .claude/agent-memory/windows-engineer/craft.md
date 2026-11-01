@@ -14,3 +14,5 @@ metadata:
 - WiX: ServiceSid/RequiredPrivilege go in a core ServiceConfig nested in ServiceInstall; WiX actually writing the privilege list is UNVERIFIED (T-0648 reads it back). Mixed-case Id (AgentDir) keeps a directory private; ALLCAPS is a public property.
 - SDDL render uses aliases (ER, BA, SY); assert on those, not on S-1-5-32-xxx, in Windows tests.
 - Never `git stash` for a quick check; use a tagged WIP commit.
+- dc1 (VM 119): WIN_LAB_DC_ADDR=192.168.1.9 (test default 192.168.77.10 is the old local-KVM address); ldapsearch by IP fails the cert name check - never set LDAPTLS_REQCERT=never (auto-mode denies it), verify inside a Go test instead.
+- Windows answers an unranged `member` read with an EMPTY `member` plus `member;range=0-1499`; walk raw entries accordingly.
