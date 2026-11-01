@@ -767,7 +767,14 @@ T-0577):**
   or reparse point) **owned by the service identity** (Windows: or SYSTEM or
   `BUILTIN\Administrators`; POSIX: the effective uid), because an owner can rewrite its own DACL
   at will. A file owned by anyone else is **refused**, never corrected in place:
-  `LOCAL_RECORD_FAILED`, and the operator removes it. A trusted-owner file with a wider DACL is
+  `LOCAL_RECORD_FAILED`, and the operator removes it. A file with more than one hard link is
+  refused as not regular (`ErrNotRegular`). **Check-and-open is one handle (T-0331):**
+  `OpenAppend` opens the path once (POSIX `O_NOFOLLOW`; Windows
+  `FILE_FLAG_OPEN_REPARSE_POINT`, no `FILE_SHARE_DELETE`), and kind, link count, owner, access and
+  every correction run on that handle (`fstat`/`fchmod`; `GetFileInformationByHandle`/
+  `GetSecurityInfo`/`SetSecurityInfo`) and the same handle is returned. The path is never used
+  again, so a swap after the open cannot redirect the check, the correction (which can no longer
+  rewrite the DACL of a link's target) or the appends. A trusted-owner file with a wider DACL is
   **corrected** at open and the correction is **recorded** (`baseline_acl_corrected`): its content
   may have been written by someone else. A failure to correct or to record is
   `LOCAL_RECORD_FAILED`. The recorder is a required part of the baseline

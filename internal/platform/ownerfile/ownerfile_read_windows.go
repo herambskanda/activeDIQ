@@ -146,6 +146,9 @@ func verifyHandle(h windows.Handle, dir bool, bad error) error {
 		}
 		return bad
 	}
+	if !dir && info.NumberOfLinks > 1 { // a hard link to some other file: not a baseline we created
+		return fmt.Errorf("%w: %w", bad, ErrNotRegular)
+	}
 	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
