@@ -415,3 +415,17 @@ Run log, dc1 before/after state and the broken-run proof: `windows-lab-runs/T-05
 `LdapEnforceChannelBindingTokens` is not re-read at runtime (setting 0 left enforcement on), so the "CBT off accepts a wrong binding"
 proof needs a reboot cycle and was not run. The test accounts stay on dc1 for the T-0846 fix; remove with `Remove-ADUser svc-t0566-gssapi`
 and `Remove-ADServiceAccount gmsa-t0566`.
+
+## 16. Connector Read handler on dc1 (T-0446)
+
+`internal/connector/read/windows_lab_test.go` (`-tags 'lab windowslab'`) is the Windows twin of the Samba `lab_test.go` (T-0433): pin, ranged `member` at the
+DC's real MaxValRange (1500) with groups of 1500, 1501 and 3100 members, and the Tier-0 verdict. Fixtures are 3100 contacts in a throwaway OU, removed in
+`t.Cleanup` (the test fails if the OU is still there). From a worktree:
+
+```bash
+M=<main checkout>/lab/windows
+WIN_LAB_ENV=$M/.win-lab.env WIN_LAB_CA=$M/.win-lab-ca.pem WIN_LAB_DC_ADDR=<dc1 ip> lab/windows/bin/with-dc1-lock -- \
+  go test -count=1 -v -timeout 30m -tags 'lab windowslab' ./internal/connector/read -run TestWindowsLabRead
+```
+
+About 25 s once the lock is held. Result and evidence: `windows-lab-runs/T-0446-read-handler-20261101.md`.

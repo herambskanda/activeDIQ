@@ -270,7 +270,15 @@ func TestWindowsLabReadPinRangedMemberAndTier0(t *testing.T) {
 	stamp := fmt.Sprint(time.Now().UnixNano() % 100_000_000)
 	w.ou = "OU=t0446-" + stamp + "," + winDom
 	w.add(t, w.ou, map[string][]string{"objectClass": {"top", "organizationalUnit"}})
-	t.Cleanup(func() { w.delTree(w.ou) })
+	t.Cleanup(func() { // registered after the connection closers, so it runs before them
+		w.delTree(w.ou)
+		r, err := w.adm.Search(ldap.NewSearchRequest(w.ou, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 0, 0, false, "(objectClass=*)", []string{"1.1"}, nil))
+		if !ldap.IsErrorWithCode(err, ldap.LDAPResultNoSuchObject) {
+			t.Errorf("dc1 NOT left clean: %s still there (err=%v, %v): delete it by hand", w.ou, err, r)
+			return
+		}
+		t.Logf("EVIDENCE cleanup: %s and its %d contacts, 3 groups and user are gone from dc1", w.ou, bigMembers)
+	})
 	members := make([]string, bigMembers)
 	for i := range members {
 		members[i] = fmt.Sprintf("CN=m%04d,%s", i, w.ou)
@@ -295,12 +303,18 @@ func TestWindowsLabReadPinRangedMemberAndTier0(t *testing.T) {
 	// Reference: what the DC itself returns for an unranged `member` request - a ranged answer.
 	// This is the Windows behaviour Samba lacks.
 	raw, err := w.adm.Search(ldap.NewSearchRequest(big, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 0, 0, false, "(objectClass=*)", []string{"member"}, nil))
-	if err != nil || len(raw.Entries) != 1 || len(raw.Entries[0].Attributes) != 1 {
+	if err != nil || len(raw.Entries) != 1 {
 		t.Fatalf("raw member read: %v", err)
 	}
-	t.Logf("EVIDENCE dc1 answers an unranged `member` read of %s with attribute %q (%d values)", big, raw.Entries[0].Attributes[0].Name, len(raw.Entries[0].Attributes[0].Values))
-	if !strings.HasPrefix(strings.ToLower(raw.Entries[0].Attributes[0].Name), "member;range=0-") || len(raw.Entries[0].Attributes[0].Values) != maxValRange {
-		t.Fatalf("dc1 did not range the member read: %q", raw.Entries[0].Attributes[0].Name)
+	var rangedName string
+	for _, a := range raw.Entries[0].Attributes {
+		t.Logf("EVIDENCE dc1 answers an unranged `member` read of the %d-member group with attribute %q (%d values)", bigMembers, a.Name, len(a.Values))
+		if strings.HasPrefix(strings.ToLower(a.Name), "member;range=0-") && len(a.Values) == maxValRange {
+			rangedName = a.Name
+		}
+	}
+	if rangedName == "" {
+		t.Fatal("dc1 did not return member;range=0-1499 for an unranged request")
 	}
 
 	want := func(n int) []string {

@@ -27,7 +27,7 @@ import (
 
 // T-0433 on Samba: `make lab-up && go test -tags lab ./internal/connector/read -run TestLab`.
 // Samba proves the read, the pin and the classifier over one session. Windows-only behaviour
-// (ranging at MaxValRange, a second DC) stays a Windows-lab ticket.
+// (ranging at MaxValRange) is in windows_lab_test.go (T-0446); a second DC stays open.
 
 const labDom = "DC=lab,DC=activediq,DC=test"
 
