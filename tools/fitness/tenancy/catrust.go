@@ -217,14 +217,21 @@ func checkPool(ctx context.Context, d *Database, reg *registry.Registry) ([]Viol
 	// privilege type the reader (or PUBLIC) holds on a relation or column, other than SELECT and the ones
 	// pool-write-privilege reports, is a violation. This catches MAINTAIN (PG17+), sequence USAGE and any
 	// privilege a later PostgreSQL adds, without a version-dependent list.
-	rows, err = c.Query(ctx, `SELECT n.nspname || '.' || c.relname || COALESCE('.' || a.attname, ''), x.privilege_type
-		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attacl IS NOT NULL
-		CROSS JOIN LATERAL aclexplode(CASE WHEN a.attname IS NULL
-			THEN COALESCE(c.relacl, acldefault((CASE WHEN c.relkind = 'S' THEN 'S' ELSE 'r' END)::"char", c.relowner))
-			ELSE a.attacl END) x
-		WHERE `+productSchema+` AND c.relkind IN ('r','p','v','m','f','S') AND x.grantee IN ($1::oid, 0)
-		AND x.privilege_type NOT IN ('SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER') ORDER BY 1, 2`, oid)
+	// The relation ACL and the column ACLs are exploded as two separate sets: a relation that carries column
+	// ACLs (fleet_ca always does) still has its table-level ACL examined.
+	rows, err = c.Query(ctx, `SELECT o, privilege_type FROM (
+			SELECT n.nspname || '.' || c.relname AS o, x.privilege_type, x.grantee
+			FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+			CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault((CASE WHEN c.relkind = 'S' THEN 'S' ELSE 'r' END)::"char", c.relowner))) x
+			WHERE `+productSchema+` AND c.relkind IN ('r','p','v','m','f','S')
+			UNION ALL
+			SELECT n.nspname || '.' || c.relname || '.' || a.attname, x.privilege_type, x.grantee
+			FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+			JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attacl IS NOT NULL
+			CROSS JOIN LATERAL aclexplode(a.attacl) x
+			WHERE `+productSchema+` AND c.relkind IN ('r','p','v','m','f','S')
+		) q WHERE grantee IN ($1::oid, 0)
+		AND privilege_type NOT IN ('SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER') ORDER BY 1, 2`, oid)
 	if err != nil {
 		return nil, err
 	}

@@ -119,6 +119,17 @@ func TestPoolMaintainPrivilege(t *testing.T) {
 	want(t, vs, "T3", "pool-extra-privilege", "public.tenants")
 }
 
+// fleet_ca carries column ACLs; its table-level ACL must still be examined, for the reader and for PUBLIC.
+func TestPoolMaintainPrivilegeOnFleetCA(t *testing.T) {
+	for _, grantee := range []string{"activediq_catrust", "PUBLIC"} {
+		t.Run(grantee, func(t *testing.T) {
+			m := poolMigrations(t, add(`GRANT MAINTAIN ON public.fleet_ca TO `+grantee+`;`))
+			vs, _ := fixture{migrations: m, registry: poolRegistry, checks: "T1,T2,T3"}.run(t, "18")
+			want(t, vs, "T3", "pool-extra-privilege", "public.fleet_ca")
+		})
+	}
+}
+
 // The reader reaching sealed_key by SET ROLE is the behaviour proof: a table-wide grant is caught both by the
 // catalog rule and by the permission probe.
 func TestPoolSetRoleProbe(t *testing.T) {
