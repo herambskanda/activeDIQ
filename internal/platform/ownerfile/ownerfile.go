@@ -35,11 +35,17 @@ func OpenAppend(path string) (f *os.File, corrected bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
-	f, err = os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY|noFollow, 0o600)
+	f, err = openAppendFile(path)
 	if err != nil {
 		return nil, false, err
 	}
 	return f, corrected, nil
+}
+
+// openAppendFile is OpenAppend's final open. It is separate so a test can reach the open that
+// defends against a link planted after ensure() ran, without re-typing its flags (T-0845).
+func openAppendFile(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY|noFollow, 0o600)
 }
 
 // CreateTemp creates a new, uniquely named, write-only file in dir that is owner-only from the

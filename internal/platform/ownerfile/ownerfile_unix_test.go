@@ -82,12 +82,10 @@ func TestOpenAppendRefusesSymlinkToOwnFile(t *testing.T) {
 
 // T-0845 AC3: OpenAppend's final open is the defence against a symlink planted after ensure() ran
 // (ensure's Lstat refuses a link that exists beforehand, so the case above cannot pin the flag).
-// Reproduce that race by opening a link to the service's own file with exactly the flags OpenAppend
-// uses: noFollow must make it fail with ELOOP rather than open the target.
+// Call the real final open (openAppendFile, the one OpenAppend uses) on a link to the service's
+// own 0600 file: noFollow must make it fail with ELOOP rather than open the target. Removing
+// noFollow from openAppendFile makes this fail.
 func TestOpenAppendFinalOpenDoesNotFollowSymlink(t *testing.T) {
-	if noFollow != syscall.O_NOFOLLOW || noFollow == 0 {
-		t.Fatalf("noFollow = %#x, want O_NOFOLLOW", noFollow)
-	}
 	d := t.TempDir()
 	own := filepath.Join(d, "own")
 	if err := os.WriteFile(own, []byte("OWN\n"), 0o600); err != nil {
@@ -97,12 +95,15 @@ func TestOpenAppendFinalOpenDoesNotFollowSymlink(t *testing.T) {
 	if err := os.Symlink(own, link); err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.OpenFile(link, os.O_APPEND|os.O_CREATE|os.O_WRONLY|noFollow, 0o600)
+	f, err := openAppendFile(link)
 	if err == nil {
 		f.Close()
-		t.Fatal("open with noFollow followed the symlink")
+		t.Fatal("openAppendFile followed the symlink")
 	}
 	if !errors.Is(err, syscall.ELOOP) {
 		t.Fatalf("got %v, want ELOOP", err)
+	}
+	if b, _ := os.ReadFile(own); string(b) != "OWN\n" {
+		t.Fatalf("target changed: %q", b)
 	}
 }
