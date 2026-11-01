@@ -79,6 +79,7 @@ func TestPoolSchemaBreaches(t *testing.T) {
 		{"select_other_table", add(`GRANT SELECT ON public.tenants TO activediq_catrust;`), "", "pool-select-scope", "public.tenants"},
 		{"select_other_column", add(`ALTER TABLE public.fleet_ca ADD COLUMN note text; GRANT SELECT (note) ON public.fleet_ca TO activediq_catrust;`), "", "pool-select-scope", "public.fleet_ca.note"},
 		{"select_sequence", add(`CREATE SEQUENCE public.diq_seq; GRANT SELECT ON SEQUENCE public.diq_seq TO activediq_catrust;`), "", "pool-select-scope", "public.diq_seq"},
+		{"usage_sequence", add(`CREATE SEQUENCE public.diq_seq2; GRANT USAGE ON SEQUENCE public.diq_seq2 TO activediq_catrust;`), "", "pool-extra-privilege", "public.diq_seq2"},
 		{"write_column", add(`GRANT UPDATE (state) ON public.fleet_ca TO activediq_catrust;`), "", "pool-write-privilege", "public.fleet_ca"},
 		{"write_table", add(`GRANT INSERT ON public.tenants TO activediq_catrust;`), "", "pool-write-privilege", "public.tenants"},
 		{"owns_second_object", rep("REVOKE CREATE ON SCHEMA", "CREATE TABLE public.stray (x int); ALTER TABLE public.stray OWNER TO activediq_catrust;\nREVOKE CREATE ON SCHEMA"), "", "pool-owned-objects", "activediq_catrust"},
@@ -108,6 +109,14 @@ func TestPoolSchemaBreaches(t *testing.T) {
 			})
 		}
 	}
+}
+
+// MAINTAIN (PostgreSQL 17+) is a relation privilege beyond SELECT that no write list names: pool-extra-privilege
+// is derived from the ACLs, so it is caught on 18 (the privilege does not exist on 16).
+func TestPoolMaintainPrivilege(t *testing.T) {
+	m := poolMigrations(t, add(`GRANT MAINTAIN ON public.tenants TO activediq_catrust;`))
+	vs, _ := fixture{migrations: m, registry: poolRegistry, checks: "T1,T2,T3"}.run(t, "18")
+	want(t, vs, "T3", "pool-extra-privilege", "public.tenants")
 }
 
 // The reader reaching sealed_key by SET ROLE is the behaviour proof: a table-wide grant is caught both by the

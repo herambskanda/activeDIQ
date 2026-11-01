@@ -213,6 +213,34 @@ func checkPool(ctx context.Context, d *Database, reg *registry.Registry) ([]Viol
 		return nil, err
 	}
 
+	// Privileges not named in the write list above, complete by construction from the ACLs: every
+	// privilege type the reader (or PUBLIC) holds on a relation or column, other than SELECT and the ones
+	// pool-write-privilege reports, is a violation. This catches MAINTAIN (PG17+), sequence USAGE and any
+	// privilege a later PostgreSQL adds, without a version-dependent list.
+	rows, err = c.Query(ctx, `SELECT n.nspname || '.' || c.relname || COALESCE('.' || a.attname, ''), x.privilege_type
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attacl IS NOT NULL
+		CROSS JOIN LATERAL aclexplode(CASE WHEN a.attname IS NULL
+			THEN COALESCE(c.relacl, acldefault((CASE WHEN c.relkind = 'S' THEN 'S' ELSE 'r' END)::"char", c.relowner))
+			ELSE a.attacl END) x
+		WHERE `+productSchema+` AND c.relkind IN ('r','p','v','m','f','S') AND x.grantee IN ($1::oid, 0)
+		AND x.privilege_type NOT IN ('SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER') ORDER BY 1, 2`, oid)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var o, priv string
+		if err := rows.Scan(&o, &priv); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		add("pool-extra-privilege", o, "the trust-anchor reader holds "+priv+" on "+o+": it may hold only SELECT on the six trust columns of "+poolTable)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
 	// Objects owned: none before the function exists, exactly the function after.
 	var fn struct {
 		oid       uint32
