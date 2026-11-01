@@ -261,7 +261,12 @@ func openLabServer(ctx context.Context, sp labSpec) (*labServer, func(), error) 
 		return nil, nil, errors.New("verify handler")
 	}
 	ok = true
-	return &labServer{verify: rights.NewServer(vh), read: read.NewServer(h)}, func() { sess.Close(); _ = os.RemoveAll(dir) }, nil
+	wh, err := write.New(prov, gate)
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return nil, nil, errors.New("write handler")
+	}
+	return &labServer{verify: rights.NewServer(vh), read: read.NewServer(h), handlers: labHandlers{verify: vh, read: h, write: wh}}, func() { sess.Close(); _ = os.RemoveAll(dir) }, nil
 }
 
 // labBaseline is the in-memory write.Baseline of a lab connector: the ratchet needs no durability
@@ -367,8 +372,17 @@ func newUUID() (string, error) {
 // labServer routes each served RPC to its group's server, as the tunnel binding does.
 type labServer struct {
 	connectorv1.UnimplementedConnectorServer
-	verify *rights.Server
-	read   *read.Server
+	verify   *rights.Server
+	read     *read.Server
+	handlers labHandlers
+}
+
+// labHandlers are the connector's handlers over the lab session, the same set compose/connector builds
+// over its AD session, so a test can mount them with the production connector.TunnelBinding.
+type labHandlers struct {
+	verify *rights.VerifyHandler
+	read   *read.Handler
+	write  *write.Handler
 }
 
 func (s *labServer) VerifyConnection(req *connectorv1.VerifyConnectionRequest, st grpc.ServerStreamingServer[connectorv1.VerifyConnectionResponse]) error {
