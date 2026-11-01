@@ -210,6 +210,13 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err := checkCatalogue(cat); err != nil {
 		return err
 	}
+	// The fleet CA enroller, the policy signer and the keyset maintenance kind, over the tenant DEK source
+	// the console already uses. The fleet listener (T-0717) and the Addc service (T-0600) are handed these.
+	fleet, err := buildAgentFleet(cfg, db, ok.Chainer, keys.NewStore(kekp).KeySource(), jreg, consoleAuthz{authzr, cat}, console.StepUp, slog.Default())
+	if err != nil {
+		return err
+	}
+	_ = fleet // handed to the fleet listener and the Addc service (T-0717, T-0600)
 	api, err := buildAPIPorts(cfg, cat, console.ports(lim, authzr, cat), tags...)
 	if err != nil {
 		return err

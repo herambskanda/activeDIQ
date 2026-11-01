@@ -71,6 +71,12 @@ signer (`signer/signer_test.go`, Postgres 16 and 18); P8 `signer/p8_test.go`; S1
 
 ## Not built (tickets)
 
-Composition in `compose/server` waits for the production tenant DEK source (T-0598; the fleet CA has
-the same gap). The `activediq.addc.v1` handlers wait for the proto (T-0600). Operator Actions: T-0599.
-The dc_guid cross-check has an optional port, `agentingest.DCClaims`, and no implementation (T-0601).
+Composed (T-0598): `compose/server/agentfleet.go` (`buildAgentFleet`) builds the policy `signer.Signer` and the
+fleet CA `fleetsql.Enroller` over one tenant DEK source (`keys.NewStore(kekp).KeySource()`, the same one the
+console and the audit checkpointer use), and registers `agentfleet.keyset_maintenance` on the worker's job
+registry. `agentFleet.Keyset(ctx, tid)` is what the Addc `GetKeyset` handler calls: `EnsureAndSchedule` in one
+tenant transaction. The Enroller is **nil on a multi-node install** (only the per-node redeem limiter exists;
+a shared one is a follow-up). Its endpoints are set by the fleet listener (T-0717), and its alerts go to the
+process log until the owner-notification channel exists. The `activediq.addc.v1` handlers wait for the proto
+(T-0600). Operator Actions: T-0599.
+The dc_guid cross-check data has an optional port, `agentingest.DCClaims`, and no implementation (T-0601).
