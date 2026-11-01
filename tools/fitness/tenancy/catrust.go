@@ -29,6 +29,10 @@ const (
 	poolSearchPath = "search_path=pg_catalog,pg_temp"
 )
 
+// trustColumns are the only columns of fleet_ca the reader may SELECT, and fleet_ca is the only relation it
+// may read at all (the migration's column-level GRANT; anything else is a widening).
+var trustColumns = []string{"tenant_id", "id", "state", "cert_der", "spki_sha256", "not_after"}
+
 // secretColumns are the fleet_ca columns the reader must never touch.
 var secretColumns = []string{"sealed_key", "key_version", "created_at"}
 
@@ -176,6 +180,33 @@ func checkPool(ctx context.Context, d *Database, reg *registry.Registry) ([]Viol
 			return nil, err
 		}
 		add("pool-secret-column", poolTable+"."+col, "the trust-anchor reader holds a privilege on "+poolTable+"."+col+": the key material must be unreachable by privilege")
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// SELECT scope, stated directly (T2 also makes a policy-less read empty, but the privilege surface is
+	// pinned here): any column of any relation the reader can SELECT, other than the six trust columns of
+	// fleet_ca, is a violation. has_column_privilege is true for a table-wide grant too; a relation without
+	// columns is caught at table level.
+	rows, err = c.Query(ctx, `SELECT n.nspname || '.' || c.relname || COALESCE('.' || a.attname, '')
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+		WHERE `+productSchema+` AND c.relkind IN ('r','p','v','m','f','S')
+		AND NOT (n.nspname || '.' || c.relname = $2 AND a.attname = ANY($3::name[]))
+		AND CASE WHEN a.attname IS NULL THEN has_table_privilege($1::oid, c.oid, 'SELECT')
+			ELSE has_column_privilege($1::oid, c.oid, a.attnum, 'SELECT') END ORDER BY 1`, oid, poolTable, trustColumns)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var o string
+		if err := rows.Scan(&o); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		add("pool-select-scope", o, "the trust-anchor reader can SELECT "+o+": it may read only "+strings.Join(trustColumns, ", ")+" of "+poolTable)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {

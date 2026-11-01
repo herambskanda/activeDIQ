@@ -76,6 +76,9 @@ func TestPoolSchemaBreaches(t *testing.T) {
 		{"select_key_version", add(`GRANT SELECT (key_version) ON public.fleet_ca TO activediq_catrust;`), "", "pool-secret-column", "key_version"},
 		{"select_created_at", add(`GRANT SELECT (created_at) ON public.fleet_ca TO activediq_catrust;`), "", "pool-secret-column", "created_at"},
 		{"table_wide_select", add(`GRANT SELECT ON public.fleet_ca TO activediq_catrust;`), "", "pool-secret-column", "sealed_key"},
+		{"select_other_table", add(`GRANT SELECT ON public.tenants TO activediq_catrust;`), "", "pool-select-scope", "public.tenants"},
+		{"select_other_column", add(`ALTER TABLE public.fleet_ca ADD COLUMN note text; GRANT SELECT (note) ON public.fleet_ca TO activediq_catrust;`), "", "pool-select-scope", "public.fleet_ca.note"},
+		{"select_sequence", add(`CREATE SEQUENCE public.diq_seq; GRANT SELECT ON SEQUENCE public.diq_seq TO activediq_catrust;`), "", "pool-select-scope", "public.diq_seq"},
 		{"write_column", add(`GRANT UPDATE (state) ON public.fleet_ca TO activediq_catrust;`), "", "pool-write-privilege", "public.fleet_ca"},
 		{"write_table", add(`GRANT INSERT ON public.tenants TO activediq_catrust;`), "", "pool-write-privilege", "public.tenants"},
 		{"owns_second_object", rep("REVOKE CREATE ON SCHEMA", "CREATE TABLE public.stray (x int); ALTER TABLE public.stray OWNER TO activediq_catrust;\nREVOKE CREATE ON SCHEMA"), "", "pool-owned-objects", "activediq_catrust"},
@@ -113,6 +116,13 @@ func TestPoolSetRoleProbe(t *testing.T) {
 	m := poolMigrations(t, add(`GRANT SELECT ON public.fleet_ca TO activediq_catrust;`))
 	vs, _ := fixture{migrations: m, registry: poolRegistry, checks: "T1,T2,T3"}.run(t, "18")
 	want(t, vs, "T3", "pool-secret-select", "sealed_key")
+}
+
+// The trust-read policy is pinned by name: a second policy of the same shape is a T2 policy-shape violation.
+func TestPoolSecondTrustPolicy(t *testing.T) {
+	m := poolMigrations(t, add(`CREATE POLICY fleet_ca_trust_read2 ON public.fleet_ca FOR SELECT TO activediq_catrust USING (state IN ('active', 'retired'));`))
+	vs, _ := fixture{migrations: m, registry: poolRegistry, checks: "T1,T2,T3"}.run(t, "18")
+	want(t, vs, "T2", "policy-shape", "public.fleet_ca")
 }
 
 func add(sql string) func(string) string {
