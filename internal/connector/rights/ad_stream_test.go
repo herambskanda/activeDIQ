@@ -163,7 +163,7 @@ type epochFix struct {
 }
 
 func newEpochFix(t *testing.T) *epochFix {
-	d := t.TempDir()
+	d := privDir(t)
 	return &epochFix{d, FileBaselineStore{filepath.Join(d, "baseline.json")}, FileRecordSink{filepath.Join(d, "records.log")}}
 }
 

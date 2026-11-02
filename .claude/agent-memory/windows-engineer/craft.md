@@ -16,3 +16,4 @@ metadata:
 - Never `git stash` for a quick check; use a tagged WIP commit.
 - dc1 (WS2025, WinRM) CAN run Go test binaries: cross-build `go test -c`, upload, run under `lab/windows/bin/with-dc1-lock`; env file is in the MAIN checkout (/home/khushi/AD/activeDIQ/lab/windows/.win-lab.env). Quote test flags in PowerShell (`'-test.v'`); `python3 -I` hides user-site pywinrm.
 - Handle-based pattern (T-0331): CreateFile(OPEN_EXISTING|FILE_FLAG_OPEN_REPARSE_POINT, no SHARE_DELETE) → GetFileInformationByHandle (reparse/dir/NumberOfLinks) → Get/SetSecurityInfo(h). Create with CREATE_NEW+OPEN_REPARSE_POINT so a dangling link is EXISTS, not followed. FILE_APPEND_DATA (no WRITE_DATA) = O_APPEND.
+- POSIX hardlink/Nlink on a file handle is point-in-time: the real guard is a checked parent dir handle (euid-owned, no g/o bits) + openat (T-1218). t.TempDir() is 0755 (MkdirAll 0777) — tests that open owner-files need a chmod-0700 dir.

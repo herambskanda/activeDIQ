@@ -53,7 +53,7 @@ func (w *world) handler(t *testing.T, ep *EpochState, dir ADDirectory) *VerifyHa
 	snapshotHook = func(context.Context) (*tier0.ADSet, error) { return w.set, nil }
 	t.Cleanup(func() { snapshotHook = nil })
 	if ep == nil {
-		d := t.TempDir()
+		d := privDir(t)
 		ep = NewEpochState(FileBaselineStore{filepath.Join(d, "baseline.json")}, FileRecordSink{filepath.Join(d, "records.log")}, nil)
 	}
 	gate, err := write.NewGateBook(nopBaseline{}, nil)
@@ -170,7 +170,7 @@ func TestVerifyMalformedVerificationID(t *testing.T) {
 
 func TestVerifyLocalRecordFailedMapsToLOCAL_RECORD_FAILED(t *testing.T) {
 	w := newWorld(t)
-	d := t.TempDir()
+	d := privDir(t)
 	// The records sink cannot be written: the missing-baseline record fails.
 	ep := NewEpochState(FileBaselineStore{filepath.Join(d, "baseline.json")}, FileRecordSink{filepath.Join(d, "no-such-dir", "records.log")}, nil)
 	h := w.handler(t, ep, nil)
@@ -241,7 +241,7 @@ func TestVerifyFeedsGateBookAndLRFClosesIt(t *testing.T) {
 		t.Fatal("another connection got the run")
 	}
 	// A later LOCAL_RECORD_FAILED closes the prior epoch's gate through the mandatory hook.
-	d := t.TempDir()
+	d := privDir(t)
 	h.epoch = NewEpochState(FileBaselineStore{filepath.Join(d, "baseline.json")}, FileRecordSink{filepath.Join(d, "no-dir", "records.log")}, nil)
 	err := h.VerifyConnection(context.Background(), request(w), &fakeStream{})
 	if ce := connErr(t, err); ce.Code != v1.ErrorCode_ERROR_CODE_LOCAL_RECORD_FAILED {
@@ -309,7 +309,7 @@ func TestVerifyBoundConnectionLRFClosesBoundGate(t *testing.T) {
 	if err := h.VerifyConnection(context.Background(), request(w), &fakeStream{}); err != nil {
 		t.Fatal(err)
 	}
-	d := t.TempDir()
+	d := privDir(t)
 	h.epoch = NewEpochState(FileBaselineStore{filepath.Join(d, "baseline.json")}, FileRecordSink{filepath.Join(d, "no-dir", "records.log")}, nil)
 	err := h.VerifyConnection(context.Background(), request(w), &fakeStream{})
 	if ce := connErr(t, err); ce.Code != v1.ErrorCode_ERROR_CODE_LOCAL_RECORD_FAILED {

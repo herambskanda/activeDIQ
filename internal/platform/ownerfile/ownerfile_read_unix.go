@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build unix
 
 package ownerfile
 
@@ -10,12 +10,29 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 func readFile(path string) ([]byte, error) {
+	// The parent is checked on its own handle and the file is opened relative to it (T-1218), so a
+	// link another principal could add and remove cannot be the file we check. No group/other
+	// access on the parent means no such principal exists.
+	dir, base, err := splitPath(path)
+	if err != nil {
+		return nil, err
+	}
+	dirfd, err := openDirChecked(dir)
+	if err != nil {
+		if errors.Is(err, ErrDirUnsafe) {
+			return nil, fmt.Errorf("%w: %w", ErrUnsafe, err)
+		}
+		return nil, err
+	}
+	defer unix.Close(dirfd)
 	// O_NOFOLLOW: a symlink at the path is refused (ELOOP), never followed. O_NONBLOCK: open(2) on a
 	// planted FIFO must not block before the regular-file check below.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openAt(dirfd, base, path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
 			return nil, refuse(path, ErrNotRegular)
@@ -64,20 +81,9 @@ func ensureDir(path string) error {
 
 func checkDir(path string) error {
 	// O_DIRECTORY|O_NOFOLLOW: a symlinked state directory is refused; fstat is on the open handle.
-	d, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR) {
-			return fmt.Errorf("%w: %s", ErrDirUnsafe, filepath.Base(path))
-		}
-		return err
-	}
-	defer d.Close()
-	st, err := d.Stat()
+	fd, err := openDirChecked(path)
 	if err != nil {
 		return err
 	}
-	if !st.IsDir() || !ownedBy(st, os.Geteuid()) || st.Mode().Perm()&0o077 != 0 {
-		return fmt.Errorf("%w: %s", ErrDirUnsafe, filepath.Base(path))
-	}
-	return nil
+	return unix.Close(fd)
 }

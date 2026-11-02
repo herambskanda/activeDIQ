@@ -783,6 +783,25 @@ T-0577):**
   narrowing the file first. The connector composition wires the slog recorder (local log). The
   Windows event-log sink for this event is **not yet implemented** (T-0837), so only the local-log
   half runs today.
+
+  **POSIX hard-link guarantee and what it depends on (T-1218).** A link count read from a file
+  handle is a point-in-time fact. A principal who can add and remove entries in the parent could
+  link another euid-owned file (same filesystem) at the path, let `OpenAppend` open it (`Nlink` 2),
+  and unlink the path name before the `fstat` (`Nlink` back to 1): every check passes and the
+  `fchmod` and the appends land in the other file (shown against the T-0331 build with a
+  link/unlink loop). So the `Nlink` refusal is defence in depth only, and the guarantee rests on
+  the **checked parent directory**. `OpenAppend` and `ReadFile` open the parent once
+  (`O_DIRECTORY|O_NOFOLLOW`; a symlinked parent is refused) and check it on that handle: owned by
+  the effective uid, no group or other access (a POSIX ACL entry shows in the group bits as the
+  mask). Otherwise the error wraps `ErrDirUnsafe` (for `ReadFile` also `ErrUnsafe`) and nothing is
+  opened or created. The file is then opened with `openat(2)` relative to that handle, so the
+  entry is looked up in the directory that was checked even if its path is renamed or replaced
+  afterwards, and nothing but the service identity and root can add or remove an entry under the
+  path. **Residual:** a process running as the same euid, or root, can still do this, and can also
+  simply rewrite the baseline; neither is defended here. The Windows handle has no
+  `FILE_SHARE_DELETE`, so no other name of the open file can be removed while it is held and this
+  window does not exist there. Callers must therefore pass a path inside the state directory made
+  by `EnsureDir` (T-0596); a 0755 directory, such as the default of a test temp dir, is refused.
 - **The persisted reported set** (`baseline.json`, the file compared after a restart): its writes go
   through `ownerfile.CreateTemp` (owner-only from creation, no window under an inherited ACL) and a
   rename. **`Load` goes through `ownerfile.ReadFile` (T-0577):** it opens the path without following
