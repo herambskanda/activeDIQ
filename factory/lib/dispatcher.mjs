@@ -310,7 +310,11 @@ export class Dispatcher {
    * containers whose owner pid died with it.
    */
   async sweepDescendants(run) {
-    if (run.pid && groupAlive(run.pid)) {
+    // For a run this dispatcher did not spawn (adopted), a live leader pid means the pid was recycled to an
+    // unrelated process after the worker died: leave that group alone. While the group has members the
+    // kernel cannot reuse its pgid, so a dead leader with a live group is genuinely ours.
+    const ours = this.children.has(run.id) || !pidAlive(run.pid);
+    if (run.pid && ours && groupAlive(run.pid)) {
       signalGroup(run.pid, 'SIGKILL');
       for (let i = 0; i < 40 && groupAlive(run.pid); i++) await new Promise((r) => setTimeout(r, 50));
     }

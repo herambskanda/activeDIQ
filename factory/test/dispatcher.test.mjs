@@ -389,6 +389,7 @@ test('T-1286: a worker that exits by itself cannot leave a running descendant be
       const gcPid = g.pid();
       assert.ok(gcPid, 'the grandchild was started');
       await waitFor(() => !pidAlive0(gcPid), { what: 'the grandchild to die' });
+      assert.equal(groupAlive(runs(f)[0].pid), false, 'the process group is empty');
     } finally {
       delete process.env.FAKE_GRANDCHILD_PIDFILE;
       try { process.kill(g.pid(), 'SIGKILL'); } catch { /* gone */ }
