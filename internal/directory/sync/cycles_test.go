@@ -143,7 +143,7 @@ func TestCompleteCycleRowIsInTheTransactionOfTheLastBatch(t *testing.T) {
 func TestFailedCycleRowIsItsOwnAndMovesNothing(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		f := newFake(smallForest().doms...)
-		f.typedErr[gtext(ncB)] = connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC
+		f.typedErr[gtext(ncB)] = connectorv1.ErrorCode_ERROR_CODE_BIND_FAILED
 		f.typedAfter = 15
 		r := e.rig(t, f, ncA, ncB)
 		rep, err := r.run(context.Background())
@@ -153,7 +153,7 @@ func TestFailedCycleRowIsItsOwnAndMovesNothing(t *testing.T) {
 		if strings.Contains(err.Error(), leakSentinel) {
 			t.Fatalf("error carries a directory value: %v", err)
 		}
-		if rep.Domains[1].FailureCause != dsync.CauseAllDCsUnreachable || rep.Domains[1].FailureUnrecorded {
+		if rep.Domains[1].FailureCause != dsync.CauseAuthRejected || rep.Domains[1].FailureUnrecorded {
 			t.Fatalf("report = %+v", rep.Domains[1])
 		}
 		if a := e.cycles(t, ncA); len(a) != 1 || a[0].Result != "complete" {
@@ -164,7 +164,7 @@ func TestFailedCycleRowIsItsOwnAndMovesNothing(t *testing.T) {
 			t.Fatalf("domain B rows = %+v", b)
 		}
 		c := b[0]
-		if c.Result != "failed" || c.Cause == nil || *c.Cause != "H2" || c.DataAsOf != nil || c.LastChange != nil || c.Kind != "initial" {
+		if c.Result != "failed" || c.Cause == nil || *c.Cause != "H7" || c.DataAsOf != nil || c.LastChange != nil || c.Kind != "initial" {
 			t.Fatalf("failed row = %+v", c)
 		}
 		if c.DC == nil || c.Read != 15 || c.Changed != 0 {
@@ -213,6 +213,31 @@ func TestFailedCycleRowIsItsOwnAndMovesNothing(t *testing.T) {
 	})
 }
 
+// TestUnreachableDCWritesNoCauseRow: the connector's UNREACHABLE_DC also stands for a cancelled call, a DSA
+// pin mismatch and a bound DC with no identity, so no H1/H2 row and no unreachable DcObservation is written
+// for it; the report says the failure is unrecorded and nothing moved.
+func TestUnreachableDCWritesNoCauseRow(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		f := newFake(smallForest().doms...)
+		f.typedErr[gtext(ncB)] = connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC
+		f.typedAfter = 15
+		r := e.rig(t, f, ncB)
+		rep, err := r.run(context.Background())
+		if !errors.Is(err, dsync.ErrConnector) {
+			t.Fatalf("err = %v", err)
+		}
+		if !rep.Domains[0].FailureUnrecorded || rep.Domains[0].FailureCause != "" {
+			t.Fatalf("report = %+v", rep.Domains[0])
+		}
+		if n := e.count(t, `SELECT count(*) FROM public.sync_cycles`); n != 0 {
+			t.Fatalf("%d cycle rows for an unreachable-DC failure", n)
+		}
+		if n := e.count(t, `SELECT count(*) FROM public.dc_observations`); n != 0 {
+			t.Fatalf("%d DC observations for an unreachable-DC failure", n)
+		}
+	})
+}
+
 // TestFailureWithoutRegisteredCauseWritesNoRow: a cut-off stream fits no registered cause, so no row claims
 // one; the report says so. A Describe failure fails every domain it was to read.
 func TestFailureWithoutRegisteredCauseWritesNoRow(t *testing.T) {
@@ -253,7 +278,6 @@ func TestCauseOf(t *testing.T) {
 		reason connectorv1.ErrorCode
 		want   dsync.Cause
 	}{
-		{connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC, dsync.CauseAllDCsUnreachable},
 		{connectorv1.ErrorCode_ERROR_CODE_BIND_FAILED, dsync.CauseAuthRejected},
 		{connectorv1.ErrorCode_ERROR_CODE_TRANSPORT_SECURITY, dsync.CauseTLSUntrusted},
 		{connectorv1.ErrorCode_ERROR_CODE_INSUFFICIENT_RIGHTS, dsync.CauseRightsReadLost},
@@ -264,7 +288,11 @@ func TestCauseOf(t *testing.T) {
 		}
 	}
 	for _, err := range []error{dsync.ErrIncomplete, dsync.ErrProtocol, dsync.ErrFenced, errors.New("dc unreachable"),
-		&dsync.ConnectorError{Reason: connectorv1.ErrorCode_ERROR_CODE_THROTTLED}, &dsync.ConnectorError{Code: 14}} {
+		&dsync.ConnectorError{Reason: connectorv1.ErrorCode_ERROR_CODE_THROTTLED},
+		// Never H1/H2: the one code that covers a dead DC, a cancelled call, a pin mismatch and a DC with no
+		// identity says nothing the Health timeline may state.
+		&dsync.ConnectorError{Reason: connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC},
+		&dsync.DomainError{Err: &dsync.ConnectorError{Reason: connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC}}, &dsync.ConnectorError{Code: 14}} {
 		if c, ok := dsync.CauseOf(err); ok {
 			t.Fatalf("%v mapped to %q", err, c)
 		}

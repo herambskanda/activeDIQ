@@ -1293,8 +1293,11 @@ DcObservation.
   `xmin` is the same and `data_as_of` is that transaction's time. `last_change_at` is that time when
   the cycle changed an object, else the previous complete row's value. A failed row is written only when
   the typed failure maps to a registered cause (`sync.CauseOf`, by the connector's `ErrorCode`:
-  `UNREACHABLE_DC` H2, `BIND_FAILED` H7, `TRANSPORT_SECURITY` H8, `INSUFFICIENT_RIGHTS` H11); a failure
-  no cause fits (a stream cut off, a store error) writes no row and the cycle report says so, because
+  `BIND_FAILED` H7, `TRANSPORT_SECURITY` H8, `INSUFFICIENT_RIGHTS` H11); `UNREACHABLE_DC` maps to
+  nothing, because one code covers a dead DC, a cancelled call, a DSA pin mismatch (the DC answered) and
+  an unnamed bound DC, and H2 is a fact about the whole DC set that a reader bound to one DC cannot
+  observe (T-1307 splits the code, T-1308 maps it); a failure
+  no cause fits (a stream cut off, a store error, an unreachable DC) writes no row and the cycle report says so, because
   a nearest-looking cause would put a cause on the timeline nobody observed `[OPEN → product: a
   registered "read failed, cause unknown" code]`. A DcObservation is written for the DC that served a
   complete read, with `clock_skew_ms` from the connector's observation; `invocation_id_changed` is NULL
