@@ -12,3 +12,4 @@ metadata:
 - Fake connector typed refusal: `status.WithDetails(&connectorv1.ConnectorError{...})`; keep a sentinel in the message to prove it never reaches errors, logs or rows.
 - Engine.Cycles is a required port; DB-free memory test needs a no-op `memCycles`.
 - Full sync suite with -race takes ~9 min on pg16+pg18; run it in the background.
+- Review rejected UNREACHABLE_DC->H2: the code also means cancelled, DSA pin mismatch, identity unavailable; a one-DC reader never observes "all DCs". CauseOf maps it to nothing (T-1307 splits the code, T-1308 maps H1). Ask ad-expert before mapping any ErrorCode to a cause.
