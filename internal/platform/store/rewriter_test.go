@@ -34,12 +34,22 @@ func TestRefuseRewriterUnit(t *testing.T) {
 	var called bool
 	x := tx{guard: true}
 	refused := map[string][]any{
-		"custom":              {spyRewriter{&called}},
-		"pointer to custom":   {&spyRewriter{&called}},
-		"embedding NamedArgs": {embedsNamed{pgx.NamedArgs{"a": 1}, &called}},
-		"pointer NamedArgs":   {&pgx.NamedArgs{"a": 1}},
-		"pointer Strict":      {&pgx.StrictNamedArgs{"a": 1}},
-		"custom with more":    {spyRewriter{&called}, 1, 2},
+		"custom":                 {spyRewriter{&called}},
+		"pointer to custom":      {&spyRewriter{&called}},
+		"embedding NamedArgs":    {embedsNamed{pgx.NamedArgs{"a": 1}, &called}},
+		"pointer NamedArgs":      {&pgx.NamedArgs{"a": 1}},
+		"pointer Strict":         {&pgx.StrictNamedArgs{"a": 1}},
+		"custom with more":       {spyRewriter{&called}, 1, 2},
+		"execmode exec, spy":     {pgx.QueryExecModeExec, spyRewriter{&called}},
+		"execmode simple, spy":   {pgx.QueryExecModeSimpleProtocol, spyRewriter{&called}},
+		"named, spy":             {pgx.NamedArgs{}, spyRewriter{&called}},
+		"strict, spy":            {pgx.StrictNamedArgs{}, spyRewriter{&called}},
+		"formats, spy":           {pgx.QueryResultFormats{}, spyRewriter{&called}},
+		"formats by oid, spy":    {pgx.QueryResultFormatsByOID{}, spyRewriter{&called}},
+		"execmode, formats, spy": {pgx.QueryExecModeExec, pgx.QueryResultFormats{}, spyRewriter{&called}},
+		"named, named":           {pgx.NamedArgs{}, pgx.NamedArgs{}},
+		"named, strict":          {pgx.NamedArgs{}, pgx.StrictNamedArgs{}},
+		"execmode, named, spy":   {pgx.QueryExecModeExec, pgx.NamedArgs{}, spyRewriter{&called}},
 	}
 	for name, args := range refused {
 		t.Run(name, func(t *testing.T) {
@@ -59,7 +69,11 @@ func TestRefuseRewriterUnit(t *testing.T) {
 	}
 	for name, args := range map[string][]any{
 		"none": nil, "plain": {1, "a"}, "named": {pgx.NamedArgs{"a": 1}}, "strict": {pgx.StrictNamedArgs{"a": 1}},
-		"rewriter not first": {1, spyRewriter{&called}},
+		"rewriter not first":      {1, spyRewriter{&called}},
+		"named then values":       {pgx.NamedArgs{"a": 1}, 1, 2},
+		"execmode then named":     {pgx.QueryExecModeExec, pgx.NamedArgs{"a": 1}},
+		"formats then plain":      {pgx.QueryResultFormats{1}, 1},
+		"spy after a plain value": {1, pgx.NamedArgs{}, spyRewriter{&called}},
 	} {
 		if err := refuseRewriter(args); err != nil {
 			t.Errorf("refuseRewriter(%s) = %v; want nil", name, err)
@@ -83,6 +97,20 @@ func TestRewriterRefusedInTransaction(t *testing.T) {
 			var n int
 			if err := tx.QueryRow(ctx, `SELECT 7`, spyRewriter{&called}).Scan(&n); !errors.Is(err, ErrQueryRewriter) {
 				t.Errorf("QueryRow = %v; want ErrQueryRewriter", err)
+			}
+			for _, args := range [][]any{
+				{pgx.QueryExecModeExec, spyRewriter{&called}},
+				{pgx.QueryExecModeSimpleProtocol, spyRewriter{&called}},
+				{pgx.NamedArgs{}, spyRewriter{&called}},
+				{pgx.QueryResultFormats{}, spyRewriter{&called}},
+				{pgx.QueryExecModeExec, pgx.QueryResultFormats{}, spyRewriter{&called}},
+			} {
+				if _, err := tx.Query(ctx, `SELECT 7`, args...); !errors.Is(err, ErrQueryRewriter) {
+					t.Errorf("Query with %v = %v; want ErrQueryRewriter", args, err)
+				}
+				if _, err := tx.Exec(ctx, `SELECT 7`, args...); !errors.Is(err, ErrQueryRewriter) {
+					t.Errorf("Exec with %v = %v; want ErrQueryRewriter", args, err)
+				}
 			}
 			for _, args := range []any{pgx.NamedArgs{"v": 7}, pgx.StrictNamedArgs{"v": 7}} {
 				n = 0
