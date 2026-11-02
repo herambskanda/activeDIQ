@@ -203,7 +203,16 @@ printf 'module op.test\n\ngo 1.27.0\n' >"$opt/go.mod"
 # 'on the repository itself' case below and by tools/fitness/operation's own tests.
 mkdir -p "$opt/internal/platform/operation"
 printf 'package operation\n\ntype o8Clause struct{ ID, Rule, Gap string }\n\nvar o8Manifest = []o8Clause{{ID: "O8.proof-tree", Rule: "throw-away tree", Gap: "T-0393 the proof tree holds no pipeline"}}\n' >"$opt/internal/platform/operation/o8_manifest_test.go"
-cp "$adr" "$opt/$adr"
+# O3 reads the allow-list and the ADR's o3-widening block of the tree it is given. The throw-away tree has no
+# configuration writers, so op_adr copies the real ADR with that block reduced to its categories (`<category> -`)
+# and the tree carries an allow-list with no rows and the same widening categories; the real allow-list and
+# block are reconciled by 'on the repository itself' below and by tools/fitness/operation's own tests.
+op_adr() {
+	mkdir -p "$opt/tools/fitness/operation"
+	awk '/^```o3-widening/{print; inb=1; next} inb && /^```[[:space:]]*$/{inb=0; for (c in cat) print c " -"; print; next} inb{cat[$1]=1; next} {print}' "$adr" >"$opt/$adr"
+	printf '{"about":"proof tree","adr":"%s","categories":{"bootstrap":"proof","attestation":"proof","enduser-enrolment":"proof"},"widening_categories":["bootstrap","attestation","enduser-enrolment"],"writers":[]}\n' "$adr" >"$opt/tools/fitness/operation/o3-writers.json"
+}
+op_adr
 op_put() { printf 'package p\n\nimport _ "op.test/internal/platform/%s"\n' "$2" >"$opt/internal/platform/$1/p.go"; }
 printf 'package p\n' >"$opt/internal/platform/tenant/p.go"; printf 'package p\n' >"$opt/internal/platform/audit/p.go"; printf 'package p\n' >"$opt/internal/platform/audit/chain/p.go"
 op_put store audit
@@ -227,7 +236,7 @@ must_fail_with "fitness-operation O1 on var m step.Minter outside platform/opera
 printf 'package a\n\nimport "op.test/internal/platform/operation/step"\n\nfunc f() { _ = new(step.Minter) }\n' >"$opt/internal/modules/a/a.go"
 must_fail_with "fitness-operation O1 on new(step.Minter) outside platform/operation" 'step.Minter is referenced outside internal/platform/operation' "$opbin" -root "$opt"
 # O1 type-aware half (tools/analyzers/stepescape): closure capture and a Step passed to a non-step function.
-cp "$adr" "$opt/$adr"; printf 'package p\n' >"$opt/internal/platform/store/p.go"
+op_adr; printf 'package p\n' >"$opt/internal/platform/store/p.go"
 printf 'package a\n\nimport "op.test/internal/platform/operation/step"\n\nfunc f(s step.Step) {\n\tgo func() { _ = s.Valid() }()\n}\n' >"$opt/internal/modules/a/a.go"
 must_fail_with "fitness-operation O1 on a step.Step captured by a closure" 'internal/modules/a/a.go:6: O1 \[rule 2\] a step.Step \(s\) is captured by a closure' "$opbin" -root "$opt"
 printf 'package a\n\nimport (\n\t"fmt"\n\n\t"op.test/internal/platform/operation/step"\n)\n\nfunc f(s step.Step) {\n\tfmt.Println(s)\n}\n' >"$opt/internal/modules/a/a.go"

@@ -52,13 +52,20 @@ func main() {
 	rep.Violations = append(rep.Violations, o4...)
 	o3, o3rep, err := CheckO3(*root, *adr)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "fitness-operation:", err)
-		os.Exit(2)
-	}
-	rep.Violations = append(rep.Violations, o3...)
-	fmt.Printf("fitness-operation O3: %d SQL write site(s) to configuration tables, %d (root, table) pair(s): %d guarded by a step.Step or a system row, %d pending under %d convert rows (not passes); %d system rows checked\n", o3rep.Sites, o3rep.Roots, o3rep.Guarded, o3rep.PendingPairs, len(o3rep.Pending), o3rep.System)
-	for _, p := range o3rep.Pending {
-		fmt.Printf("  pending   O3     %s (not yet converted to a step.Step writer, not a pass)\n", p)
+		// Fail closed, as for the type-aware half of O1: a tree O3 cannot load or type-check never
+		// passes. When other checks already found violations (an import cycle is itself an O9
+		// violation, a banned import an O2 one) report them, with the reason O3 could not run.
+		if len(rep.Violations) == 0 {
+			fmt.Fprintln(os.Stderr, "fitness-operation:", err)
+			os.Exit(2)
+		}
+		fmt.Fprintln(os.Stderr, "fitness-operation: O3 did not run:", err)
+	} else {
+		rep.Violations = append(rep.Violations, o3...)
+		fmt.Printf("fitness-operation O3: %d SQL write site(s) to configuration tables, %d (root, table) pair(s): %d guarded by a step.Step or a system row, %d pending under %d convert rows (not passes); %d system rows checked\n", o3rep.Sites, o3rep.Roots, o3rep.Guarded, o3rep.PendingPairs, len(o3rep.Pending), o3rep.System)
+		for _, p := range o3rep.Pending {
+			fmt.Printf("  pending   O3     %s (not yet converted to a step.Step writer, not a pass)\n", p)
+		}
 	}
 	o8, o8rep, err := CheckO8(ctx, *root, *o8Lab, GoTestRunner)
 	if err != nil {
