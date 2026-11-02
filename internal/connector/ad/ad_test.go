@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -115,13 +116,41 @@ func TestAbsorbDropsUnrequestedAttributes(t *testing.T) {
 	pending := map[string]int{}
 	asked := map[string]struct{}{"member": {}}
 	raw := ldap.NewEntry("CN=x", map[string][]string{"foo;range=0-1": {"a"}, "member;range=0-1": {"m"}})
-	absorbEntry(ent, pending, asked, raw)
+	if err := absorbEntry(ent, pending, asked, raw); err != nil {
+		t.Fatal(err)
+	}
 	if _, ok := pending["foo"]; ok || len(ent.attrs["foo"]) != 0 {
 		t.Error("unrequested attribute was kept or followed")
 	}
 	if pending["member"] != 2 {
 		t.Errorf("pending = %v", pending)
 	}
+}
+
+// T-1264: a peer-supplied attribute name with invalid UTF-8 (or a range option with no base) refuses
+// the entry with PROTOCOL_ERROR instead of panicking in splitRange.
+func TestAbsorbRefusesMalformedAttributeNames(t *testing.T) {
+	for _, name := range []string{"\x86;rAnge=", "\xff\xff;range=1-1", "member\xc3;range=0-1", ";range=0-1", "\xff"} {
+		ent := newEntry("CN=x")
+		raw := ldap.NewEntry("CN=x", map[string][]string{name: {"a"}})
+		err := absorbEntry(ent, map[string]int{}, map[string]struct{}{"member": {}}, raw)
+		var ce *Error
+		if !errors.As(err, &ce) || ce.Code != CodeProtocol {
+			t.Errorf("absorbEntry(%q) err = %v, want %s", name, err, CodeProtocol)
+		}
+	}
+}
+
+func FuzzSplitRange(f *testing.F) {
+	for _, s := range []string{"member;range=0-1499", "x;range=1-*", "\x86;rAnge=", "\xff\xff;range=1-1", ";range=", "A;RANGE=0-0"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, name string) {
+		base, lo, hi, star, ok := splitRange(name) // must not panic
+		if ok && (lo < 0 || (!star && hi < lo) || !strings.HasPrefix(name, base)) {
+			t.Fatalf("%q -> %q %d %d %v", name, base, lo, hi, star)
+		}
+	})
 }
 
 func TestWatchCancelAtCompletionRace(t *testing.T) {
@@ -154,6 +183,9 @@ func TestSplitRange(t *testing.T) {
 		{"member", "member", 0, 0, false, false},
 		{"member;range=x-9", "member;range=x-9", 0, 0, false, false},
 		{"member;range=9-3", "member;range=9-3", 0, 0, false, false},
+		{"\x86;rAnge=", "\x86;rAnge=", 0, 0, false, false}, // T-1264: no panic on invalid UTF-8
+		{"\xff\xff;range=1-1", "\xff\xff", 1, 1, false, true},
+		{"MEMBER;RANGE=0-9", "MEMBER", 0, 9, false, true},
 	}
 	for _, c := range cases {
 		b, lo, hi, star, ok := splitRange(c.in)
