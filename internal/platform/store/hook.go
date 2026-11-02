@@ -30,6 +30,10 @@ var (
 	// ErrTxControl is returned for COMMIT, ROLLBACK, SAVEPOINT and friends inside a transaction body,
 	// which could commit around the hook.
 	ErrTxControl = errors.New("store: transaction-control SQL is not allowed inside a store transaction")
+	// ErrQueryRewriter is returned by Tx.Exec, Query and QueryRow when the first argument is a
+	// pgx.QueryRewriter other than pgx.NamedArgs or pgx.StrictNamedArgs: pgx would pass it the raw
+	// connection. No SQL has been sent.
+	ErrQueryRewriter = errors.New("store: a custom pgx.QueryRewriter is not allowed as a statement argument: only pgx.NamedArgs and pgx.StrictNamedArgs")
 )
 
 // BeforeCommitFunc runs after the body of a transaction and before COMMIT, in the same transaction,

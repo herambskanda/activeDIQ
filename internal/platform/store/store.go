@@ -452,6 +452,9 @@ type tx struct {
 }
 
 func (x tx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if err := refuseRewriter(args); err != nil {
+		return pgconn.CommandTag{}, err
+	}
 	if x.guard && isTxControl(sql) {
 		return pgconn.CommandTag{}, ErrTxControl
 	}
@@ -459,6 +462,9 @@ func (x tx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTa
 }
 
 func (x tx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if err := refuseRewriter(args); err != nil {
+		return nil, err
+	}
 	if x.guard && isTxControl(sql) {
 		return nil, ErrTxControl
 	}
@@ -466,10 +472,32 @@ func (x tx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error
 }
 
 func (x tx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if err := refuseRewriter(args); err != nil {
+		return errRow{err}
+	}
 	if x.guard && isTxControl(sql) {
 		return errRow{ErrTxControl}
 	}
 	return x.t.QueryRow(ctx, sql, args...)
+}
+
+// refuseRewriter returns ErrQueryRewriter when the first argument is a pgx.QueryRewriter other than
+// pgx.NamedArgs or pgx.StrictNamedArgs. pgx calls RewriteQuery(ctx, *pgx.Conn, ...) on such an argument,
+// which hands the body the raw connection and with it everything Tx withholds. The two named-argument
+// types ignore the connection. The match is on the concrete type, so a struct that embeds NamedArgs
+// (and could override RewriteQuery) is refused, and so is a pointer to either. pgx looks only at the
+// first argument. It applies to the hook's Tx as well: no caller needs a custom rewriter.
+func refuseRewriter(args []any) error {
+	if len(args) == 0 {
+		return nil
+	}
+	switch args[0].(type) {
+	case pgx.NamedArgs, pgx.StrictNamedArgs:
+		return nil
+	case pgx.QueryRewriter:
+		return ErrQueryRewriter
+	}
+	return nil
 }
 
 // noTenant is the zero tenant.ID: the transaction has no tenant (WithPlatform).
