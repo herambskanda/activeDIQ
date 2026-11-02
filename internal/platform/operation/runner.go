@@ -426,6 +426,12 @@ func (u *run) checkPlan(steps []StepPlan) error {
 			return fmt.Errorf("%w: step %d of %q targets class %q, the descriptor declares %q", ErrInvalid, i, u.d.ID, sp.Target.Class, u.d.TargetClass)
 		}
 		for j := range sp.Diff {
+			// Fail closed on any spelling but a bare attribute name, before any name-based secret match: an
+			// OID, an option or padding names the same attribute and would slip past the static list (AG-9).
+			// The name is quoted with %q so the message is safe to log whatever the Action returned.
+			if !secret.CanonicalAttr(sp.Diff[j].Attribute) {
+				return fmt.Errorf("%w: step %d of %q, diff entry %d names attribute %q, which is not a bare attribute name (no OID, option or whitespace)", ErrInvalid, i, u.d.ID, j, sp.Diff[j].Attribute)
+			}
 			// Fail closed: a known secret attribute must be declared Secret by the Action author. Redacting
 			// it silently here would hide the mistake and leave the next code path to leak the value.
 			if !sp.Diff[j].Secret && secret.IsStaticAttr(sp.Diff[j].Attribute) {

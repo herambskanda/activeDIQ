@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -845,8 +846,42 @@ func TestUnflaggedSecretAttributeFailsAG9(t *testing.T) {
 			sp.Diff = append(sp.Diff, operation.Change{Attribute: attr, Before: []string{"old"}, After: []string{"P@ssw0rd!"}})
 		}}
 		vs := Check(unflagged, fx)
-		if !hasClause(vs, ClauseAuditSuccess) || !strings.Contains(detailOf(vs, ClauseAuditSuccess), "AG-9") || !strings.Contains(detailOf(vs, ClauseAuditSuccess), attr) {
-			t.Errorf("%s planned with Secret=false passed or did not name AG-9: %v", attr, vs)
+		// The runner refuses the plan first (T-1287), so Contract fails on the run; the harness's own AG-9
+		// clause is the second line, should the runner ever stop refusing.
+		var named bool
+		for _, v := range vs {
+			named = named || strings.Contains(v.Detail, strconv.Quote(attr)) && (strings.Contains(v.Detail, "AG-9") || strings.Contains(v.Detail, "without Secret set"))
+		}
+		if !named {
+			t.Errorf("%s planned with Secret=false passed or was not named as an unflagged secret: %v", attr, vs)
+		}
+	}
+}
+
+// A plan that names a secret attribute by another spelling (OID, option, padding) is refused by the
+// runner, so Contract fails; the value never reaches an event (AG-9, T-1290).
+func TestNonCanonicalAttributeNameFailsContract(t *testing.T) {
+	for name, attr := range map[string]string{
+		"OID":                 "1.2.840.113556.1.4.90",
+		"binary option":       "unicodePwd;binary",
+		"range option":        "member;range=0-1499",
+		"leading whitespace":  " unicodePwd",
+		"trailing whitespace": "unicodePwd ",
+	} {
+		for _, flagged := range []bool{false, true} {
+			a, fx := newFixture("test.thing.modify")
+			planned := &mutPlan{Action: a, mut: func(sp *operation.StepPlan) {
+				sp.Diff = append(sp.Diff, operation.Change{Attribute: attr, After: []string{"P@ssw0rd!"}, Secret: flagged})
+			}}
+			vs := Check(planned, fx)
+			if len(vs) == 0 {
+				t.Errorf("%s (Secret=%v): Contract passed a non-canonical attribute name", name, flagged)
+			}
+			for _, v := range vs {
+				if strings.Contains(v.Detail, "P@ssw0rd!") {
+					t.Errorf("%s: a violation carries the value: %v", name, v)
+				}
+			}
 		}
 	}
 }

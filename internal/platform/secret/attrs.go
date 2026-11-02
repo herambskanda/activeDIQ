@@ -37,3 +37,31 @@ func IsStaticAttr(name string) bool {
 	_, ok := staticFold[strings.ToLower(name)]
 	return ok
 }
+
+// maxAttrName bounds a canonical attribute name; AD's longest ldapDisplayName is well under it.
+const maxAttrName = 128
+
+// CanonicalAttr reports whether name is a bare attribute name: a letter, then letters, digits, hyphens
+// or underscores. It is the shape the static-list match (IsStaticAttr) is sound on. LDAP accepts other
+// spellings of the same attribute (RFC 4512 §2.5: a numeric OID, ';' options such as ";binary" or
+// ";range=0-9"), and padded whitespace; none of those is canonical, so a name-based secret check would
+// be bypassed by them and they are refused instead of normalised.
+//
+// The underscore is beyond RFC 4512 descr on purpose: operations on activeDIQ's own objects (settings,
+// connections, holds) name their attributes in snake_case. An underscore cannot alias a directory
+// attribute, so admitting it opens no bypass.
+func CanonicalAttr(name string) bool {
+	if name == "" || len(name) > maxAttrName {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+		case i > 0 && (c >= '0' && c <= '9' || c == '-' || c == '_'):
+		default:
+			return false
+		}
+	}
+	return true
+}

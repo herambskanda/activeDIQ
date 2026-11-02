@@ -792,3 +792,74 @@ func TestRunRefusesUnflaggedSecretAttribute(t *testing.T) {
 		}
 	}
 }
+
+// A Diff attribute that is not a bare name is refused before any secret matching: an OID, an option or
+// padding names the same attribute as a static-list entry and would otherwise carry its cleartext value
+// to the plan hash, the diff and the success event (AG-9, T-1290).
+func TestCheckPlanRefusesNonCanonicalAttributeNames(t *testing.T) {
+	u := &run{d: Descriptor{ID: "x.user.set", Reversibility: Reversible}}
+	plan := func(attr string, flagged bool) []StepPlan {
+		return []StepPlan{{Kind: "k", Reversibility: Reversible,
+			Diff: []Change{{Attribute: "mail"}, {Attribute: attr, Secret: flagged, After: []string{"P@ssw0rd!"}}}}}
+	}
+	for name, attr := range map[string]string{
+		"numeric OID":         "1.2.840.113556.1.4.90", // unicodePwd
+		"binary option":       "unicodePwd;binary",
+		"range option":        "member;range=0-1499",
+		"leading space":       " unicodePwd",
+		"trailing space":      "unicodePwd ",
+		"trailing newline":    "unicodePwd\n",
+		"empty":               "",
+		"OID with option":     "1.2.840.113556.1.4.90;binary",
+		"non-ASCII lookalike": "unicodeP\u0077d\u200b",
+	} {
+		for _, flagged := range []bool{false, true} { // even a flagged entry is refused: the name cannot be trusted
+			err := u.checkPlan(plan(attr, flagged))
+			if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "diff entry 1") || !strings.Contains(err.Error(), fmt.Sprintf("%q", attr)) {
+				t.Errorf("%s (Secret=%v): err = %v, want ErrInvalid naming diff entry 1 and the attribute", name, flagged, err)
+			} else if strings.Contains(err.Error(), "P@ssw0rd!") {
+				t.Errorf("%s: the error carries a value: %v", name, err)
+			}
+		}
+	}
+	// Valid names pass in any letter case, and the static-list match still applies to them.
+	for _, attr := range []string{"mail", "msDS-ManagedPassword", "allowed_domains"} {
+		if err := u.checkPlan(plan(attr, attr == "msDS-ManagedPassword")); err != nil {
+			t.Errorf("%s refused: %v", attr, err)
+		}
+	}
+	for _, attr := range []string{"UNICODEPWD", "unicodepwd", "UnicodePwd"} {
+		if err := u.checkPlan(plan(attr, false)); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "without Secret") {
+			t.Errorf("%s unflagged: err = %v, want the T-1287 refusal", attr, err)
+		}
+		if err := u.checkPlan(plan(attr, true)); err != nil {
+			t.Errorf("%s flagged: %v", attr, err)
+		}
+	}
+}
+
+// End to end: a non-canonical secret attribute fails the run, writes nothing and records no value.
+func TestRunRefusesNonCanonicalAttribute(t *testing.T) {
+	for _, attr := range []string{"1.2.840.113556.1.4.90", "unicodePwd;binary", " unicodePwd"} {
+		bad := func() []TypedStep[payload] {
+			return []TypedStep[payload]{{
+				Plan: StepPlan{Target: authority.TargetRef{GUID: "row-1", Class: "thing"}, Kind: "set", Reversibility: Reversible,
+					Diff: []Change{{Attribute: attr, After: []string{"P@ssw0rd!"}}}},
+				Payload: payload{Row: "row-1"},
+			}}
+		}
+		r, db := newRunner(t, behaviour{verifyOK: true, plan: bad}, nil, factsFake{}, sink{})
+		_, err := r.RunStore(context.Background(), req())
+		if !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%q: err = %v, want ErrInvalid", attr, err)
+		}
+		if len(db.writes) != 0 {
+			t.Fatalf("%q: writes = %v", attr, db.writes)
+		}
+		for _, ev := range db.committed {
+			if strings.Contains(fmt.Sprintf("%+v", ev), "P@ssw0rd!") {
+				t.Fatalf("%q: event carries the value: %+v", attr, ev)
+			}
+		}
+	}
+}
