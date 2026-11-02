@@ -23,6 +23,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -379,4 +380,72 @@ func TestScopedTechnicianCannotSeeAUserInAnotherOU(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "ann.inside") || strings.Contains(w.Body.String(), "outside") {
 		t.Fatalf("scoped to OU A, searching for ann answered %d %s, want only the user in OU A", w.Code, w.Body)
 	}
+}
+
+// tunnelBindings serves one active component binding for the connection.
+type tunnelBindings struct{}
+
+func (tunnelBindings) Bindings(context.Context, tenant.ID, connection.ID) ([]connection.Binding, error) {
+	return []connection.Binding{{ConnectionID: adConnUUID, Target: connection.TargetComponent, ComponentID: "33333333-3333-4333-8333-333333333333", State: "active"}}, nil
+}
+
+type noTunnel struct{}
+
+func (noTunnel) Conn(tenant.ID, string) grpc.ClientConnInterface { return nil }
+
+// viaTunnelSource resolves the connector through the production client.TunnelSource (which refuses a
+// context without a tenant, client.ErrReadTenant) and then talks to the in-memory directory.
+type viaTunnelSource struct {
+	ts  *client.TunnelSource
+	dir *clienttest.Directory
+}
+
+func (v viaTunnelSource) Connector(ctx context.Context, id string) (connectorv1.ConnectorClient, error) {
+	if _, err := v.ts.Connector(ctx, id); err != nil {
+		return nil, err
+	}
+	return v.dir.Connector(ctx, id)
+}
+
+// T-0843 acceptance 1: GET /api/v1/directory/users through the whole request path with the production
+// TunnelSource as the connector source answers 200 with items, not 500: the handler puts the tenant of the
+// authenticated principal on the context the source reads it from.
+func TestSearchThroughTunnelSourceFindsUsers(t *testing.T) {
+	dir := clienttest.New(
+		clienttest.Node{GUID: nc},
+		clienttest.Node{GUID: "22222222-0000-4000-8000-00000000000a", Parent: nc, User: true, Display: "Ann Inside", Sam: "ann.inside"},
+	)
+	ts, err := client.NewTunnelSource(adConns{}, tunnelBindings{}, noTunnel{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	us, err := client.NewUserSearch(adConns{}, viaTunnelSource{ts, dir}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	h := directory.Handlers{Connections: conns{[]connection.Connection{{ID: adConnUUID, Kind: connection.KindADForest, State: connection.StateActive}}, passing()},
+		Search: us, Scopes: wholeDomainOf(t), Log: slog.New(slog.NewTextHandler(&logs, nil))}
+	w := serveWith(t, h, "/api/v1/directory/users?q=ab")
+	if w.Code != 200 {
+		t.Fatalf("answered %d %s (log %s), want 200", w.Code, w.Body, logs.String())
+	}
+	w = serveWith(t, h, "/api/v1/directory/users?q=ann")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "ann.inside") {
+		t.Fatalf("answered %d %s, want 200 with ann.inside", w.Code, w.Body)
+	}
+}
+
+// wholeDomainOf is a scope over the whole naming context of the adConns connection.
+func wholeDomainOf(t *testing.T) *scopes {
+	t.Helper()
+	o, err := authz.ParseObjectID(adConnUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := authz.ParseObjectID(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &scopes{scope: authztest.ReadScope(authz.ScopeGrant{Include: []authz.ScopeTerm{{Kind: authz.TermSubtree, Connection: o, Root: r}}})}
 }

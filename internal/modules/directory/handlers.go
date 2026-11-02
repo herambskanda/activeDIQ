@@ -97,6 +97,10 @@ func (h Handlers) SearchDirectoryUsers(ctx context.Context, in api.SearchDirecto
 	if err != nil {
 		return nil, apitypes.Forbidden("")
 	}
+	// The production connector source (client.TunnelSource) resolves the connection under the tenant of
+	// ctx, as the operation runner sets it; an HTTP request context carries none. tid comes from the
+	// authenticated principal, never from the request.
+	ctx = authority.WithTenant(ctx, tid.String())
 	limit := DefaultLimit
 	if in.Limit != nil {
 		limit = int(*in.Limit)
