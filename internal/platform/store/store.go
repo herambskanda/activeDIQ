@@ -64,6 +64,14 @@ var (
 	// a superuser, has BYPASSRLS, owns objects or the database, can create in a schema, or is a member of a
 	// role that does (ADR-0002 rule 4).
 	ErrPrivilegedRole = errors.New("store: the runtime role must not be, or be a member of, a role that is a superuser, has BYPASSRLS, owns objects, can create in a schema or create temporary tables, and must log in as itself rather than SET ROLE to itself: connect as the runtime role, never the migration role")
+	// ErrSessionSettingInDSN is returned by Open when the connection settings try to set a session
+	// parameter the store pins (pinnedSession) to another value.
+	ErrSessionSettingInDSN = errors.New("store: the connection settings must not set a session parameter the store pins (search_path, standard_conforming_strings, backslash_quote, row_security, default_transaction_read_only)")
+	// ErrRoleSettings is returned by Open when the runtime role has stored per-role settings
+	// (pg_db_role_setting). The runtime role must have none: an ALTER ROLE ... SET persists across
+	// restarts and applies to every tenant's connections. Clear them as an administrator with
+	// ALTER ROLE <runtime role> RESET ALL.
+	ErrRoleSettings = errors.New("store: the runtime role has stored per-role settings (pg_db_role_setting), which apply to every connection of every tenant: remove them with ALTER ROLE ... RESET ALL as an administrator")
 	// ErrClosed is returned by an entry point on a nil or closed DB.
 	ErrClosed = errors.New("store: closed")
 )
@@ -120,6 +128,7 @@ func open(ctx context.Context, cfg Config, maintenance bool) (*DB, error) {
 	if err := checkConnConfig(pc.ConnConfig); err != nil {
 		return nil, err
 	}
+	pinSession(pc.ConnConfig)
 	ts, err := checkTransport(pc.ConnConfig, cfg.AllowInsecureTransport)
 	if err != nil {
 		return nil, err
@@ -177,8 +186,39 @@ func checkConnConfig(cc *pgx.ConnConfig) error {
 		if strings.EqualFold(k, "app.tenant_id") || (strings.EqualFold(k, "options") && strings.Contains(strings.ToLower(v), "app.tenant_id")) {
 			return ErrTenantInDSN
 		}
+		for _, p := range pinnedSession {
+			if strings.EqualFold(k, p.name) || (strings.EqualFold(k, "options") && strings.Contains(strings.ToLower(v), p.name)) {
+				return ErrSessionSettingInDSN
+			}
+		}
 	}
 	return nil
+}
+
+// pinnedSession are the session parameters that change how SQL text is lexed or how a name resolves,
+// or that make a transaction read-only or skip row security. They are sent in the connection's startup
+// packet, which takes precedence over a database or role default (ALTER DATABASE / ALTER ROLE ... SET:
+// https://www.postgresql.org/docs/current/config-setting.html#CONFIG-SETTING-SQL), and RESET ALL goes
+// back to the startup value. The values are PostgreSQL's own defaults, so pinning changes nothing on a
+// clean server and stops a changed default from reaching a new connection. A body could still SET one
+// for its session; the pool's reset on return (not this change) undoes that.
+var pinnedSession = []struct{ name, value string }{
+	{"search_path", `"$user", public`},
+	{"standard_conforming_strings", "on"},
+	{"backslash_quote", "safe_encoding"},
+	{"row_security", "on"},
+	{"default_transaction_read_only", "off"},
+}
+
+// pinSession adds pinnedSession to the startup parameters of cc. checkSessionConfig has already
+// refused a DSN that sets one differently.
+func pinSession(cc *pgx.ConnConfig) {
+	if cc.RuntimeParams == nil {
+		cc.RuntimeParams = map[string]string{}
+	}
+	for _, p := range pinnedSession {
+		cc.RuntimeParams[p.name] = p.value
+	}
 }
 
 // roleRisk is the one query that decides whether the connected role could get out of row-level
@@ -239,6 +279,9 @@ func (d *DB) checkRole(ctx context.Context) error {
 	if switched {
 		return fmt.Errorf("%w (the session logged in as %s and was switched to %s; log in as the runtime role)", ErrPrivilegedRole, login, running)
 	}
+	if err := d.checkRoleSettings(ctx); err != nil {
+		return err
+	}
 	rows, err := d.pool.Query(ctx, roleRisk)
 	if err != nil {
 		return fmt.Errorf("store: check the runtime role: %w", err)
@@ -256,6 +299,39 @@ func (d *DB) checkRole(ctx context.Context) error {
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("store: check the runtime role: %w", err)
+	}
+	return nil
+}
+
+// roleSettings lists the parameter names stored for the login role (ALTER ROLE ... SET, in any database
+// or in this one). Names only: a value can be anything. Rows for the database as a whole (ALTER DATABASE)
+// are the administrator's and are overridden by pinnedSession.
+const roleSettings = `SELECT split_part(c, '=', 1)
+	FROM pg_db_role_setting s, unnest(s.setconfig) c
+	WHERE s.setrole = (SELECT oid FROM pg_roles WHERE rolname = session_user)
+	AND s.setdatabase IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
+	ORDER BY 1`
+
+// checkRoleSettings refuses a runtime role that has stored per-role settings.
+func (d *DB) checkRoleSettings(ctx context.Context) error {
+	rows, err := d.pool.Query(ctx, roleSettings)
+	if err != nil {
+		return fmt.Errorf("store: check the runtime role's settings: %w", err)
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return fmt.Errorf("store: check the runtime role's settings: %w", err)
+		}
+		names = append(names, n)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("store: check the runtime role's settings: %w", err)
+	}
+	if len(names) > 0 {
+		return fmt.Errorf("%w (stored for the role: %s)", ErrRoleSettings, strings.Join(names, ", "))
 	}
 	return nil
 }
@@ -443,8 +519,8 @@ func (d *DB) run(ctx context.Context, pool *pgxpool.Pool, acquire time.Duration,
 	return nil
 }
 
-// tx hides the pgx.Tx: no Commit, Rollback, Begin or Conn. guard refuses transaction-control SQL; the
-// hook's own Tx is not guarded.
+// tx hides the pgx.Tx: no Commit, Rollback, Begin or Conn. guard refuses transaction-control SQL and
+// statements that change stored server settings (guardSQL); the hook's own Tx is not guarded.
 type tx struct {
 	t     pgx.Tx
 	st    *txState
@@ -452,24 +528,41 @@ type tx struct {
 }
 
 func (x tx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if x.guard && isTxControl(sql) {
-		return pgconn.CommandTag{}, ErrTxControl
+	if x.guard {
+		if err := guardSQL(sql); err != nil {
+			return pgconn.CommandTag{}, err
+		}
 	}
 	return x.t.Exec(ctx, sql, args...)
 }
 
 func (x tx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	if x.guard && isTxControl(sql) {
-		return nil, ErrTxControl
+	if x.guard {
+		if err := guardSQL(sql); err != nil {
+			return nil, err
+		}
 	}
 	return x.t.Query(ctx, sql, args...)
 }
 
 func (x tx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	if x.guard && isTxControl(sql) {
-		return errRow{ErrTxControl}
+	if x.guard {
+		if err := guardSQL(sql); err != nil {
+			return errRow{err}
+		}
 	}
 	return x.t.QueryRow(ctx, sql, args...)
+}
+
+// guardSQL is the check every statement of a transaction body passes before it is sent.
+func guardSQL(sql string) error {
+	switch {
+	case isTxControl(sql):
+		return ErrTxControl
+	case isRoleSettingChange(sql):
+		return ErrServerSettings
+	}
+	return nil
 }
 
 // noTenant is the zero tenant.ID: the transaction has no tenant (WithPlatform).

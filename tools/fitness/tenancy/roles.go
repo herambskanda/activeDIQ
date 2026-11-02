@@ -21,7 +21,7 @@ const ownedHere = `(s.dbid = (SELECT oid FROM pg_database WHERE datname = curren
 // from the WAL, past row-level security), holds no TRUNCATE on a tenant table, no CREATE on a product
 // schema or on the product database and no TEMPORARY on the database, directly or through any role it
 // is a member of, INHERIT or not; it is not a member of a superuser, BYPASSRLS, REPLICATION, owner or
-// object-owning role; the migration (owner) role has none of the three attributes and is not a member
+// object-owning role; it has no stored per-role setting (pg_db_role_setting); the migration (owner) role has none of the three attributes and is not a member
 // of a superuser, BYPASSRLS or REPLICATION role; the two are different roles.
 func checkT3(ctx context.Context, d *Database, m *catalogModel) ([]Violation, error) {
 	var vs []Violation
@@ -50,6 +50,30 @@ func checkT3(ctx context.Context, d *Database, m *catalogModel) ([]Violation, er
 		if repl {
 			add("role-replication", role.name, role.label+" has REPLICATION: logical decoding streams every tenant's rows from the WAL past row-level security")
 		}
+	}
+
+	// Stored per-role settings (pg_db_role_setting). PostgreSQL lets an ordinary role ALTER ROLE itself SET
+	// any USERSET parameter (https://www.postgresql.org/docs/current/sql-alterrole.html); the setting then
+	// applies to every new connection of the role, for every tenant, and survives a restart and a pool
+	// reset. The runtime role must have none, in any database or in this one (T-1333); store.Open
+	// refuses to start on the same finding.
+	rows0, err := c.Query(ctx, `SELECT split_part(x, '=', 1) FROM pg_db_role_setting s, unnest(s.setconfig) x
+		WHERE s.setrole = (SELECT oid FROM pg_roles WHERE rolname = $1)
+		AND s.setdatabase IN (0, (SELECT oid FROM pg_database WHERE datname = current_database())) ORDER BY 1`, app)
+	if err != nil {
+		return nil, err
+	}
+	for rows0.Next() {
+		var name string
+		if err := rows0.Scan(&name); err != nil {
+			rows0.Close()
+			return nil, err
+		}
+		add("role-stored-settings", app, "runtime role has a stored per-role setting for "+name+" (pg_db_role_setting): it applies to every new connection of every tenant; clear it with ALTER ROLE ... RESET ALL")
+	}
+	rows0.Close()
+	if err := rows0.Err(); err != nil {
+		return nil, err
 	}
 
 	// Membership. 'MEMBER' counts every direct or indirect membership whatever its INHERIT or SET option:
