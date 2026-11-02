@@ -33,7 +33,7 @@ const BIN_PATH = path.join(FALLBACK_HOME, 'bin', 'factory');
 
 const USAGE = `usage: factory <command>
 
-  up | down | status [--json] | pause [--reason R] | resume | doctor
+  up | down | status [--json] | pause [--reason R] | resume | doctor [--fix]
   board [--port N]                  run the board in the foreground
   run [--once] [--dry-run]          run the dispatcher in the foreground
   premerge ID [-- CMD ARGS…]        dry-run the pre-merge gate for a ticket's branch (changes nothing); CMD overrides dispatcher.pre_merge.argv
@@ -116,8 +116,8 @@ const COMMANDS = {
     setControl(c.ctx, { paused: false, by: c.values.by ?? 'cli' });
     c.out('resumed');
   } },
-  doctor: { options: {}, standalone: true, run: async (c) => {
-    const { checks, failed } = await runDoctor(c.home);
+  doctor: { options: { fix: bool }, standalone: true, run: async (c) => {
+    const { checks, failed } = await runDoctor(c.home, { fix: c.values.fix });
     c.print(checks, () => formatDoctor(checks));
     return failed ? 1 : 0;
   } },

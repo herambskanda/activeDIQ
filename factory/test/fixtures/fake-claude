@@ -6,11 +6,13 @@
 //   ratelimit          fail with a usage-limit error
 //   offline            fail with an API connectivity error (FAKE_CLAUDE_ERROR overrides the text)
 //   hang               run until killed (FAKE_IGNORE_TERM=1 ignores SIGTERM)
+// FAKE_GRANDCHILD_PIDFILE=<file> first starts a long-lived child (what `go test` is to a real worker) and
+// writes its pid there; FAKE_GRANDCHILD_IGNORE_TERM=1 makes that child ignore SIGTERM.
 // FAKE_CLAUDE_COMMIT=<file> also writes and commits that file in the working directory
 // (only for FAKE_CLAUDE_COMMIT_ROLE, when set).
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 
 const args = process.argv.slice(2);
 const ticket = process.env.FACTORY_TICKET;
@@ -18,6 +20,12 @@ if (!ticket) process.exit(0); // not launched by the dispatcher (e.g. found by a
 
 const role = process.env.FACTORY_ROLE;
 const mode = process.env.FAKE_CLAUDE_MODE || 'advance';
+if (process.env.FAKE_GRANDCHILD_PIDFILE) {
+  const script = process.env.FAKE_GRANDCHILD_IGNORE_TERM ? 'trap "" TERM; while :; do sleep 1; done' : 'exec sleep 300';
+  const gc = spawn('sh', ['-c', script], { stdio: 'ignore' }); // same process group as this worker
+  gc.unref(); // do not keep this process alive for it
+  fs.writeFileSync(process.env.FAKE_GRANDCHILD_PIDFILE, String(gc.pid));
+}
 const emit = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
 const session = `sess-${process.env.FACTORY_RUN_ID}`;
 if (process.env.FAKE_CLAUDE_ARGS_LOG) {

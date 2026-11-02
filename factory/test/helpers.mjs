@@ -127,7 +127,7 @@ export function ticketInput(overrides = {}) {
  * @returns {() => void} restore the environment
  */
 export function useFakeClaude(extra = {}) {
-  const set = { FACTORY_CLAUDE_BIN: FAKE_CLAUDE, FAKE_CLAUDE_FACTORY_BIN: FACTORY_BIN, ...extra };
+  const set = { FACTORY_CLAUDE_BIN: FAKE_CLAUDE, FAKE_CLAUDE_FACTORY_BIN: FACTORY_BIN, FACTORY_DOCKER_BIN: '/nonexistent/docker', ...extra };
   const before = Object.fromEntries(Object.keys(set).map((k) => [k, process.env[k]]));
   Object.assign(process.env, set);
   return () => {

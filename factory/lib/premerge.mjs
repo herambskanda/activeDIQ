@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { git } from './git.mjs';
 import { FactoryError } from './errors.mjs';
+import { signalGroup } from './procgroup.mjs';
 import { branchName } from './worktree.mjs';
 
 const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
@@ -188,7 +189,7 @@ export function runLogged(argv, cwd, logFile, { timeoutMs, signal, env = process
     }
     let timedOut = false;
     let aborted = false;
-    const killGroup = (sig) => { try { process.kill(-child.pid, sig); } catch { /* already gone */ } };
+    const killGroup = (sig) => signalGroup(child.pid, sig);
     const stop = () => { killGroup('SIGTERM'); setTimeout(() => killGroup('SIGKILL'), 15_000).unref(); };
     const timer = timeoutMs ? setTimeout(() => { timedOut = true; stop(); }, timeoutMs) : null;
     const onAbort = () => { aborted = true; stop(); };

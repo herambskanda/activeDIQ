@@ -18,12 +18,17 @@ import { pollAdvisories } from './advisories.mjs';
 import { applyNoProgress } from './escalation.mjs';
 import { buildPrompt } from './prompt.mjs';
 import { buildWorkerArgs, launchWorker, runFiles, signalPid } from './launcher.mjs';
+import { groupAlive, signalGroup } from './procgroup.mjs';
+import { reapHarnessContainers } from './harness.mjs';
 import {
   branchName, branchesAheadOfMain, cleanupWorktree, ensureWorktree, mergeTicket, repoState, usesSharedCheckout,
 } from './worktree.mjs';
 import { candidateKey, launchGate, selectCandidates } from './candidates.mjs';
 import { setting } from './settings.mjs';
 import { blockedNote, preMergeSettings, runPreMergeGate } from './premerge.mjs';
+
+/** How often the daemon looks for orphaned harness containers. */
+const HARNESS_SWEEP_MS = 5 * 60_000;
 
 export { selectCandidates, launchGate } from './candidates.mjs';
 
@@ -95,6 +100,7 @@ export class Dispatcher {
     this.requestTick = false;
     this.lastTick = 0;
     this.lastHeartbeat = 0;
+    this.lastHarnessSweep = 0;
     this.wake = null;
     this.gateRun = null; // the pre-merge gate + merge in flight (one at a time)
     this.gateAbort = null;
@@ -298,9 +304,32 @@ export class Dispatcher {
     appendEvent(this.ctx, { actor: 'dispatcher', kind: 'run', ticket: run.ticket, run: run.id, text: `${run.id} (${run.ticket}, ${run.role}) ${reason}: sent SIGTERM` });
   }
 
+  /**
+   * The worker is gone; whatever it started in its process group (go test, make, a hung build) must
+   * not outlive it (T-1286). SIGKILL the group, wait briefly for it to empty, then remove harness
+   * containers whose owner pid died with it.
+   */
+  async sweepDescendants(run) {
+    if (run.pid && groupAlive(run.pid)) {
+      signalGroup(run.pid, 'SIGKILL');
+      for (let i = 0; i < 40 && groupAlive(run.pid); i++) await new Promise((r) => setTimeout(r, 50));
+    }
+    await this.sweepHarness();
+  }
+
+  /** Remove harness containers whose owning test process is dead; never throws. */
+  async sweepHarness() {
+    this.lastHarnessSweep = this.#nowMs();
+    try {
+      const { removed } = await reapHarnessContainers();
+      if (removed.length) appendEvent(this.ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `removed ${removed.length} orphaned harness container(s): ${removed.join(' ')}` });
+    } catch { /* docker is optional */ }
+  }
+
   /** Finalise a finished run and apply its consequences to the ticket. */
   async reap(run, exit) {
     const { ctx } = this;
+    await this.sweepDescendants(run);
     const tail = this.readLog(run.id);
     tail.scanner.flush();
     const s = tail.scanner.state;
@@ -621,6 +650,7 @@ export class Dispatcher {
     const existing = readDispatcherState(ctx);
     if (pidAlive(existing.pid) && existing.pid !== process.pid) throw new FactoryError(`a dispatcher is already running (pid ${existing.pid})`);
     this.daemon = true;
+    await this.sweepHarness(); // leftovers of runs killed while no dispatcher was watching
     updateDispatcherState(ctx, { pid: process.pid, started: nowIso(ctx), heartbeat: nowIso(ctx), stopped: null });
     appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `dispatcher started (pid ${process.pid})` });
     const onSignal = () => this.stop();
@@ -628,6 +658,7 @@ export class Dispatcher {
     process.on('SIGINT', onSignal);
     try {
       while (!this.stopping) {
+        if (this.#nowMs() - this.lastHarnessSweep >= HARNESS_SWEEP_MS) await this.sweepHarness();
         if (this.requestTick || this.#nowMs() - this.lastTick >= ctx.config.dispatcher.tick_seconds * 1000) {
           await this.tick();
         } else {
