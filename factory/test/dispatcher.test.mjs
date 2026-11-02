@@ -446,12 +446,17 @@ test('a handoff continuation is launched first, with the handoff in the prompt',
     const t = createTicket(f.ctx, ticketInput({ type: 'docs', owner: 'docs-writer', status: 'ready' }), 'x');
     claimTicket(f.ctx, t.id);
     const file = createHandoff(f.ctx, t.id, 'docs-writer');
-    createTicket(f.ctx, ticketInput({ type: 'docs', owner: 'docs-writer', status: 'ready', priority: 'P0' }), 'x');
+    const p0 = createTicket(f.ctx, ticketInput({ type: 'docs', owner: 'docs-writer', status: 'ready', priority: 'P0' }), 'x');
     const d = new Dispatcher(f.ctx);
     await d.tick();
-    await waitFor(() => readArgsLog(log).length >= 1, { what: 'worker start' });
-    const first = readArgsLog(log).find((c) => c.ticket === t.id);
-    assert.ok(first, 'the continuation ticket launched despite the P0 ready ticket');
+    // Launch order is what the dispatcher decides, and it is recorded synchronously in the event log
+    // (newest first). The order in which the fake workers get far enough to write the args log is up to
+    // the OS scheduler, so it must not be asserted on (T-1364).
+    const launches = texts(f).filter((x) => /^launched /.test(x)).reverse();
+    const at = (id) => launches.findIndex((x) => x.includes(`: ${id} `));
+    assert.ok(at(t.id) >= 0, 'the continuation ticket launched despite the P0 ready ticket');
+    assert.ok(at(p0.id) < 0 || at(t.id) < at(p0.id), 'the continuation was launched before the P0 ready ticket');
+    const first = await waitFor(() => readArgsLog(log).find((c) => c.ticket === t.id), { what: 'continuation worker start' });
     assert.match(first.args[1], /This is a continuation/);
     assert.ok(first.args[1].includes(file));
     assert.equal(runs(f).find((r) => r.ticket === t.id).continuation, true);
