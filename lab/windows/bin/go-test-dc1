@@ -83,7 +83,9 @@ def main():
     if not all(c.isalnum() or c in "|_.()" for c in a.run):
         sys.exit("go-test-dc1: --run may contain only letters, digits and | _ . ( )")
     env = load_env()
-    dc = DC(env.get("WIN_LAB_DC_ADDR", "192.168.1.9"), env["WIN_LAB_ADMIN_PASSWORD"])
+    if not env.get("WIN_LAB_DC_ADDR"):
+        sys.exit("go-test-dc1: WIN_LAB_DC_ADDR is not set in the lab env file; refusing to fall back to an address")
+    dc = DC(env["WIN_LAB_DC_ADDR"], env["WIN_LAB_ADMIN_PASSWORD"])
     work = tempfile.mkdtemp(prefix="go-test-dc1-")
     genv = dict(os.environ, GOOS="windows", GOARCH="amd64", CGO_ENABLED="0")
     names = []
@@ -102,7 +104,7 @@ def main():
         for name in names:
             dc.put(os.path.join(work, name), f"C:\\lab\\build\\{name}")
             log.append(f"--- {name} sha256 {hashlib.sha256(open(os.path.join(work, name), 'rb').read()).hexdigest()}")
-            rc, out = dc.ps(f"cd C:\\lab\\build; & .\\{name} -test.v -test.count=1 -test.run '{a.run}' 2>&1 | Out-String -Width 400; "
+            rc, out = dc.ps(f"cd C:\\lab\\build; & .\\{name} '-test.v' '-test.count=1' '-test.run={a.run}' 2>&1 | Out-String -Width 400; "
                             "'exit=' + $LASTEXITCODE")
             out = "\n".join(l for l in out.splitlines() if not l.startswith("#< CLIXML") and not l.startswith("<Objs"))
             log.append(out.strip())
