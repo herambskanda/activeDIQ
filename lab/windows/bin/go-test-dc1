@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Cross-build Go test binaries and run them on the lab DC (dc1) over WinRM (T-0845).
+
+  lab/windows/bin/go-test-dc1 --log LOG --run REGEX PKG [PKG...]
+
+For each PKG: `GOOS=windows go test -c`, copy the .exe to C:\\lab\\build, run it there with
+-test.v -test.run REGEX, append the output to LOG, then delete the test binaries (also on failure).
+Exit 0 only if every package exits 0 and no test SKIPped (a SKIP is not a pass, e.g. no symlink
+privilege); with --allow-skip the SKIP check is off.
+
+WinRM transport and the lab env file follow agent-verify (HTTP/5985, NTLM, lab network only,
+credentials from WIN_LAB_ENV, never printed). Holds the dc1 lock for the whole run
+(lab/windows/bin/with-dc1-lock, runbook section 10). T-1251 consolidates the WinRM helpers with
+agent-verify's; until then this is the minimal subset (ps + put) of that code.
+Needs: pip install pywinrm requests-ntlm.
+"""
+import argparse, base64, hashlib, os, subprocess, sys, tempfile
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+
+if not os.environ.get("DIQ_DC1_LOCK_HELD"):
+    os.execv(os.path.join(REPO, "lab", "windows", "bin", "with-dc1-lock"),
+             ["with-dc1-lock", "--", sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
+
+try:
+    from winrm.protocol import Protocol
+except ImportError:
+    sys.exit("go-test-dc1: pip install pywinrm requests-ntlm")
+
+
+def load_env():
+    env = dict(os.environ)
+    path = env.get("WIN_LAB_ENV") or os.path.join(REPO, "lab", "windows", ".win-lab.env")
+    if not os.path.exists(path):
+        sys.exit(f"go-test-dc1: lab env file not found: {path} (set WIN_LAB_ENV; runbook section 10)")
+    for line in open(path):
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            env.setdefault(k, v.strip().strip('"'))
+    return env
+
+
+class DC:
+    def __init__(self, addr, password):
+        self.p = Protocol(endpoint=f"http://{addr}:5985/wsman", transport="ntlm", username="Administrator",
+                          password=password, read_timeout_sec=900, operation_timeout_sec=800)
+
+    def ps(self, script):
+        sh = self.p.open_shell()
+        enc = base64.b64encode(script.encode("utf-16le")).decode()
+        cid = self.p.run_command(sh, "powershell", ["-NoProfile", "-NonInteractive", "-EncodedCommand", enc])
+        out, err, rc = self.p.get_command_output(sh, cid)
+        self.p.cleanup_command(sh, cid)
+        self.p.close_shell(sh)
+        return rc, out.decode(errors="replace")
+
+    def put(self, src, dst):
+        data = open(src, "rb").read()
+        sh = self.p.open_shell()
+        ps = (f"$o=[IO.File]::Create('{dst}');$i=[Console]::OpenStandardInput();$b=New-Object byte[] 65536;"
+              "while(($n=$i.Read($b,0,$b.Length)) -gt 0){$o.Write($b,0,$n)};$o.Close()")
+        cid = self.p.run_command(sh, "powershell", ["-NoProfile", "-NonInteractive", "-EncodedCommand",
+                                                    base64.b64encode(ps.encode("utf-16le")).decode()])
+        for i in range(0, len(data), 32000):
+            self.p.send_command_input(sh, cid, data[i:i + 32000])
+        self.p.send_command_input(sh, cid, b"", end=True)
+        self.p.get_command_output(sh, cid)
+        self.p.cleanup_command(sh, cid)
+        self.p.close_shell(sh)
+        rc, out = self.ps(f"(Get-FileHash '{dst}').Hash")
+        if hashlib.sha256(data).hexdigest().upper() not in out:
+            sys.exit(f"go-test-dc1: upload of {os.path.basename(src)} corrupted (sha256 mismatch)")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--log", required=True)
+    ap.add_argument("--run", required=True, help="-test.run regex (letters, digits, | _ . ( ) only)")
+    ap.add_argument("--allow-skip", action="store_true")
+    ap.add_argument("pkgs", nargs="+")
+    a = ap.parse_args()
+    if not all(c.isalnum() or c in "|_.()" for c in a.run):
+        sys.exit("go-test-dc1: --run may contain only letters, digits and | _ . ( )")
+    env = load_env()
+    dc = DC(env.get("WIN_LAB_DC_ADDR", "192.168.1.9"), env["WIN_LAB_ADMIN_PASSWORD"])
+    work = tempfile.mkdtemp(prefix="go-test-dc1-")
+    genv = dict(os.environ, GOOS="windows", GOARCH="amd64", CGO_ENABLED="0")
+    names = []
+    for pkg in a.pkgs:
+        name = pkg.strip("./").replace("/", "_") + ".test.exe"
+        subprocess.check_call(["go", "test", "-c", "-o", os.path.join(work, name), pkg], cwd=REPO, env=genv)
+        names.append(name)
+    commit = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=REPO, text=True).strip()
+    log = [f"dc1 lock held by pid {os.environ['DIQ_DC1_LOCK_HELD']}, waited {os.environ.get('DIQ_DC1_LOCK_WAITED', '0')}s",
+           f"commit {commit}  run {a.run}"]
+    ok = True
+    try:
+        dc.ps("New-Item -ItemType Directory -Force C:\\lab\\build | Out-Null")
+        rc, out = dc.ps("[Environment]::OSVersion.VersionString; whoami; whoami /priv | Select-String SeCreateSymbolicLink")
+        log.append(out.strip())
+        for name in names:
+            dc.put(os.path.join(work, name), f"C:\\lab\\build\\{name}")
+            log.append(f"--- {name} sha256 {hashlib.sha256(open(os.path.join(work, name), 'rb').read()).hexdigest()}")
+            rc, out = dc.ps(f"cd C:\\lab\\build; & .\\{name} -test.v -test.count=1 -test.run '{a.run}' 2>&1 | Out-String -Width 400; "
+                            "'exit=' + $LASTEXITCODE")
+            out = "\n".join(l for l in out.splitlines() if not l.startswith("#< CLIXML") and not l.startswith("<Objs"))
+            log.append(out.strip())
+            if "exit=0" not in out:
+                ok = False
+            if "--- SKIP" in out and not a.allow_skip:
+                ok = False
+                log.append("go-test-dc1: SKIP present and --allow-skip not given: not a pass")
+    finally:
+        try:  # best effort: if dc1 is unreachable, keep the original error visible
+            for name in names:
+                dc.ps(f"Remove-Item -Force C:\\lab\\build\\{name} -ErrorAction SilentlyContinue")
+            log.append("cleanup: removed " + ", ".join(names) + " from C:\\lab\\build")
+        except Exception as e:
+            log.append(f"cleanup FAILED ({type(e).__name__}): remove {', '.join(names)} from C:\\lab\\build by hand")
+    open(a.log, "w").write("\n".join(log) + "\n")
+    print("\n".join(log))
+    sys.exit(0 if ok else 1)
+
+
+main()
