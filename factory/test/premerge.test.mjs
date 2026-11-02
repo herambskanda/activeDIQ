@@ -3,7 +3,7 @@
 // The "CI" in the fixture repo is check.mjs: it prints one fitness-style finding per line of
 // violations.txt (file|line|message) and one failed make target per line of targets.txt, to stderr,
 // and exits 1 when it printed anything — the shape of `make -k ci` over fitness-profiles.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -401,21 +401,27 @@ for (const [job, s] of Object.entries(JOBS)) {
   });
 }
 
-test('through the gate, one violation added to any job is refused naming it, and moved ones pass', async () => {
-  const f = setup({});
-  try {
-    let n = 0;
-    for (const [job, { line, moved, other }] of Object.entries(JOBS)) {
-      n += 1;
-      fs.writeFileSync(path.join(f.root, 'raw.txt'), `${line}\n`);
-      commitAll(f.root, `main is red in ${job}`);
-      const refused = await branchWith(f, `T-9${n}01`, [], { 'raw.txt': `${line}\n${other}\n` });
-      const v = await runPreMergeGate(f.ctx, refused);
-      assert.deepEqual([v.status, v.mode, v.findings], ['blocked', 'new-findings', [...extractFindings(other).keys()]], job);
-      assert.match(blockedNote(v, 'main'), /New findings/, job);
-      const same = await branchWith(f, `T-9${n}02`, [], { 'raw.txt': `${moved}\n` });
-      const p = await runPreMergeGate(f.ctx, same);
-      assert.deepEqual([p.status, p.mode], ['pass', 'ratchet'], job);
-    }
-  } finally { f.cleanup(); }
+// One test and one fixture repo per job. This used to be a single test that walked all of JOBS
+// against one repo, two gate runs and a baseline run per job (T-1365): 47 s idle and up to 137 s
+// under CPU load, the longest single test in the suite, with main's history carrying every earlier
+// job's violation and a failure that did not name the job it came from. Now each job is isolated
+// (no order dependence), a failure names its job, and the jobs run four at a time, so the file's
+// wall time stops scaling with load times the number of jobs.
+describe('through the gate, one violation added to a job is refused naming it, and a moved one passes', { concurrency: 4 }, () => {
+  for (const [job, { line, moved, other }] of Object.entries(JOBS)) {
+    test(job, async () => {
+      const f = setup({ main: [] });
+      try {
+        fs.writeFileSync(path.join(f.root, 'raw.txt'), `${line}\n`);
+        commitAll(f.root, `main is red in ${job}`);
+        const refused = await branchWith(f, 'T-0001', [], { 'raw.txt': `${line}\n${other}\n` });
+        const v = await runPreMergeGate(f.ctx, refused);
+        assert.deepEqual([v.status, v.mode, v.findings], ['blocked', 'new-findings', [...extractFindings(other).keys()]], job);
+        assert.match(blockedNote(v, 'main'), /New findings/, job);
+        const same = await branchWith(f, 'T-0002', [], { 'raw.txt': `${moved}\n` });
+        const p = await runPreMergeGate(f.ctx, same);
+        assert.deepEqual([p.status, p.mode], ['pass', 'ratchet'], job);
+      } finally { f.cleanup(); }
+    });
+  }
 });
