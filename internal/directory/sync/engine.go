@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/grpc/status"
-
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
@@ -83,6 +81,7 @@ func (e *Engine) FullCycle(ctx context.Context, tid tenant.ID, id connection.ID,
 		d     Domain
 		key   Key
 		lease jobs.Lease
+		kind  CycleKind
 		skip  bool
 	}
 	targets := make([]target, len(domains))
@@ -108,12 +107,14 @@ func (e *Engine) FullCycle(ctx context.Context, tid tenant.ID, id connection.ID,
 		}); err != nil {
 			return rep, err
 		}
-		t := target{d: d, key: key, lease: l}
+		t := target{d: d, key: key, lease: l, kind: CycleInitial}
 		switch cur.State {
 		case StatePaused:
 			return rep, fmt.Errorf("%w", ErrPaused)
 		case StateIncremental:
 			t.skip = true
+		case StateResyncRequired:
+			t.kind = CycleFull
 		}
 		targets[i] = t
 		rep.Domains = append(rep.Domains, DomainReport{NC: d.NC, Skipped: t.skip})
@@ -126,6 +127,7 @@ func (e *Engine) FullCycle(ctx context.Context, tid tenant.ID, id connection.ID,
 		return rep, nil
 	}
 
+	started := e.utc()
 	cc, err := e.Source.Connector(ctx, string(id))
 	if err != nil {
 		return rep, fmt.Errorf("%w: connector: %w", ErrSource, err)
@@ -135,7 +137,14 @@ func (e *Engine) FullCycle(ctx context.Context, tid tenant.ID, id connection.ID,
 		if ctx.Err() != nil {
 			return rep, ctx.Err()
 		}
-		return rep, &ConnectorError{Code: status.Code(err)}
+		ce := connectorFailure(err)
+		// No domain was read: every domain this cycle meant to read failed with the same cause.
+		for i, t := range targets {
+			if !t.skip {
+				e.recordFailure(ctx, tid, t.key, t.kind, started, &rep.Domains[i], "", ce)
+			}
+		}
+		return rep, ce
 	}
 	if err := confirmDomains(desc, domains); err != nil {
 		return rep, err
@@ -147,7 +156,8 @@ func (e *Engine) FullCycle(ctx context.Context, tid tenant.ID, id connection.ID,
 		if t.skip {
 			continue
 		}
-		r := &readJob{e: e, tid: tid, conn: id, ref: ref, cc: cc, key: t.key, lease: t.lease, nc: t.d.NC, pageSize: pageSize, rep: &rep.Domains[i]}
+		r := &readJob{e: e, tid: tid, conn: id, ref: ref, cc: cc, key: t.key, lease: t.lease, nc: t.d.NC, pageSize: pageSize, rep: &rep.Domains[i],
+			kind: t.kind, started: e.utc()}
 		err := r.run(ctx)
 		e.logDomain(rep.Domains[i], err)
 		if err == nil {
@@ -155,6 +165,7 @@ func (e *Engine) FullCycle(ctx context.Context, tid tenant.ID, id connection.ID,
 		}
 		var de *DomainError
 		if errors.As(err, &de) && !errors.Is(err, ErrFenced) && ctx.Err() == nil {
+			e.recordFailure(ctx, tid, t.key, t.kind, r.started, &rep.Domains[i], r.dsa, err)
 			failed = append(failed, err)
 			continue
 		}
@@ -354,7 +365,7 @@ func (r *readJob) connErr(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return &ConnectorError{Code: status.Code(err)}
+	return connectorFailure(err)
 }
 
 // errClass is the phase and the class of a failure of a domain read, both from a fixed vocabulary: the

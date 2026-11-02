@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
@@ -40,6 +41,10 @@ type (
 	Cursors interface {
 		Claim(ctx context.Context, tx store.Tx, k Key, l jobs.Lease) (Cursor, error)
 		CompleteScan(ctx context.Context, tx store.Tx, k Key, l jobs.Lease, at time.Time) (Cursor, error)
+	}
+	// CycleWriter records a cycle (DM-26) in the caller's transaction (Cycles).
+	CycleWriter interface {
+		Record(ctx context.Context, tx store.Tx, rec CycleRecord) (Recorded, error)
 	}
 	// Domains lists the domain naming contexts the admin manages on a connection (DM-14.I1, FR-24). The
 	// engine reads exactly these and nothing else; it re-checks that each is a domain NC.
@@ -114,9 +119,26 @@ func (r *Refusal) Error() string { return "sync: the connection may not be read:
 // Is makes errors.Is(err, ErrRefused) true.
 func (r *Refusal) Is(target error) bool { return target == ErrRefused }
 
-// ConnectorError is a failed connector call: only the gRPC status code, never its message (which may carry
-// a directory value).
-type ConnectorError struct{ Code codes.Code }
+// ConnectorError is a failed connector call: the gRPC status code and the contract's ErrorCode when the
+// status carries one (both closed enums), never the message (which may carry a directory value).
+type ConnectorError struct {
+	Code codes.Code
+	// Reason is the connector contract's ErrorCode from the status details; unspecified when it sent none.
+	Reason connectorv1.ErrorCode
+}
+
+// connectorFailure is the typed form of a failed connector call.
+func connectorFailure(err error) *ConnectorError {
+	st := status.Convert(err)
+	ce := &ConnectorError{Code: st.Code()}
+	for _, d := range st.Details() {
+		if d, ok := d.(*connectorv1.ConnectorError); ok {
+			ce.Reason = d.GetCode()
+			break
+		}
+	}
+	return ce
+}
 
 func (e *ConnectorError) Error() string {
 	return "sync: the connector failed the call: " + e.Code.String()
@@ -170,6 +192,10 @@ type DomainReport struct {
 	// follows ranges) and MembersUnresolved the member values that named no object GUID. Their edges are
 	// added but no edge is removed on their account.
 	GroupsPartial, MembersUnresolved int
+	// FailureCause is the registered cause of the failed DM-26 row recorded for this domain's failed cycle;
+	// FailureUnrecorded says a failed cycle has no such row (no registered cause fits, or the write failed).
+	FailureCause      Cause
+	FailureUnrecorded bool
 	// PrimaryGroupUnresolved counts principals whose primaryGroupID named no group of the domain.
 	PrimaryGroupUnresolved int
 }
@@ -188,6 +214,9 @@ type Engine struct {
 	Source   ConnectorSource
 	Ingester Ingest
 	Cursors  Cursors
+	// Cycles records the DM-26 row of every cycle: the complete row in the transaction of the last batch,
+	// a failed row in a transaction of its own.
+	Cycles CycleWriter
 	// Clock is the time source; nil is time.Now.
 	Clock func() time.Time
 	// Log receives one summary line per domain: counts and fixed codes, never a directory value. Nil
@@ -196,7 +225,7 @@ type Engine struct {
 }
 
 func (e *Engine) ready() error {
-	if e == nil || e.Tenants == nil || e.Conns == nil || e.Domains == nil || e.Source == nil || e.Ingester == nil || e.Cursors == nil {
+	if e == nil || e.Tenants == nil || e.Conns == nil || e.Domains == nil || e.Source == nil || e.Ingester == nil || e.Cursors == nil || e.Cycles == nil {
 		return ErrNotConfigured
 	}
 	return nil

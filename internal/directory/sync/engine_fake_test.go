@@ -7,10 +7,12 @@ import (
 	"io"
 	"strings"
 	gosync "sync"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
@@ -62,6 +64,13 @@ type fakeConnector struct {
 	// Faults, applied to the main pass of the named domain (the one asking for more than two attributes).
 	cutAfter map[string]int // end the stream after n entries with no completion marker
 	errAfter map[string]int // fail the stream after n entries with an error whose message holds a value
+	// typedErr fails the main pass of the named domain, after typedAfter entries, with the contract's
+	// ErrorCode in the status details (the way the connector refuses); describeErr fails Describe the same way.
+	typedErr    map[string]connectorv1.ErrorCode
+	typedAfter  int
+	describeErr connectorv1.ErrorCode
+	// skew is how far ahead of the connector's clock the DC's rootDSE time reads in the completion marker.
+	skew time.Duration
 
 	searches []searchRec
 	describe int
@@ -73,7 +82,7 @@ const leakSentinel = "SENTINEL-CN=secret,OU=hidden,DC=leak"
 
 func newFake(doms ...*fdom) *fakeConnector {
 	f := &fakeConnector{doms: map[string]*fdom{}, extraNCs: map[string]connectorv1.NamingContextKind{},
-		cutAfter: map[string]int{}, errAfter: map[string]int{}, maxPage: 1000, dsa: 0xd5a}
+		cutAfter: map[string]int{}, errAfter: map[string]int{}, typedErr: map[string]connectorv1.ErrorCode{}, maxPage: 1000, dsa: 0xd5a}
 	for _, d := range doms {
 		f.doms[gtext(d.nc)] = d
 	}
@@ -90,6 +99,9 @@ func (f *fakeConnector) Describe(_ context.Context, _ *connectorv1.DescribeReque
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.describe++
+	if f.describeErr != connectorv1.ErrorCode_ERROR_CODE_UNSPECIFIED {
+		return nil, typedStatus(f.describeErr)
+	}
 	out := &connectorv1.DescribeResponse{Limits: &connectorv1.Limits{MaxPageSize: f.maxPage}}
 	for _, d := range f.doms {
 		out.NamingContexts = append(out.NamingContexts, &connectorv1.NamingContextInfo{NcGuid: gid(d.nc), Kind: connectorv1.NamingContextKind_NAMING_CONTEXT_KIND_DOMAIN})
@@ -140,6 +152,9 @@ func (f *fakeConnector) ScopedSearch(_ context.Context, req *connectorv1.ScopedS
 		if n, ok := f.errAfter[rec.nc]; ok {
 			s.limit, s.mode = n, "err"
 		}
+		if code, ok := f.typedErr[rec.nc]; ok {
+			s.limit, s.mode, s.code = f.typedAfter, "typed", code
+		}
 	}
 	return s, nil
 }
@@ -162,6 +177,18 @@ type fstream struct {
 	stage int // 0 entries, 1 root completed, 2 completed, 3 done
 	limit int
 	mode  string
+	code  connectorv1.ErrorCode
+}
+
+// typedStatus is a connector refusal as the wire carries it: a gRPC status whose details hold the
+// contract's ConnectorError, with a message that holds a directory value the engine must never keep.
+func typedStatus(code connectorv1.ErrorCode) error {
+	st := status.New(codes.Unavailable, "refused: "+leakSentinel)
+	d, err := st.WithDetails(&connectorv1.ConnectorError{Code: code, Message: leakSentinel})
+	if err != nil {
+		panic(err)
+	}
+	return d.Err()
 }
 
 const fakeBatch = 200
@@ -176,6 +203,9 @@ func (s *fstream) Recv() (*connectorv1.ScopedSearchResponse, error) {
 		if s.pos >= end {
 			if s.mode == "cut" {
 				return nil, io.EOF
+			}
+			if s.mode == "typed" {
+				return nil, typedStatus(s.code)
 			}
 			if s.mode == "err" {
 				return nil, status.Error(codes.Unavailable, "dc down: "+leakSentinel)
@@ -196,8 +226,10 @@ func (s *fstream) Recv() (*connectorv1.ScopedSearchResponse, error) {
 		return &connectorv1.ScopedSearchResponse{Event: &connectorv1.ScopedSearchResponse_RootCompleted{RootCompleted: &connectorv1.RootCompleted{Root: gid(s.d.nc)}}}, nil
 	case 2:
 		s.stage = 3
+		recv := time.Now().UTC().Truncate(time.Millisecond)
 		return &connectorv1.ScopedSearchResponse{Event: &connectorv1.ScopedSearchResponse_Completed{Completed: &connectorv1.SearchCompleted{
-			Observed: &connectorv1.Observation{Dc: &connectorv1.DcIdentity{DsaGuid: gid(s.f.dsa)}}}}}, nil
+			Observed: &connectorv1.Observation{Dc: &connectorv1.DcIdentity{DsaGuid: gid(s.f.dsa)},
+				ReceivedAt: timestamppb.New(recv), DcTime: timestamppb.New(recv.Add(s.f.skew))}}}}, nil
 	}
 	return nil, io.EOF
 }

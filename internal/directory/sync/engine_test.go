@@ -222,7 +222,7 @@ func (e *env) rig(t *testing.T, f *fakeConnector, ncs ...uint64) *rig {
 	r := &rig{e: e, fake: f, src: &connSource{cc: f}, list: &managedDomains{list: domainsOf(ncs...)}, logs: &bytes.Buffer{}, holder: "engine", held: map[string]jobs.Lease{}}
 	r.ingest = &ingestLog{inner: dsync.NewIngester()}
 	r.eng = &dsync.Engine{Tenants: e.db, Conns: connection.NewRegistry(e.db), Domains: r.list, Source: r.src, Ingester: r.ingest,
-		Cursors: dsync.Store{}, Log: slog.New(slog.NewJSONHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+		Cursors: dsync.Store{}, Cycles: dsync.Cycles{}, Log: slog.New(slog.NewJSONHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}
 	return r
 }
 
