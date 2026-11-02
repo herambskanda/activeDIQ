@@ -21,12 +21,17 @@ import (
 // other file. Nothing checked on the file handle can close that. What closes it is that nobody but
 // the service identity (and root) can add or remove entries at all: the parent is opened once
 // (O_DIRECTORY|O_NOFOLLOW), fstat'ed on that handle (owned by the euid, no group or other bits;
-// POSIX ACL entries show up in the group bits as the mask), and the file is then opened with
+// on Linux a POSIX.1e ACL entry shows up in the group bits as the mask, but macOS extended ACLs and
+// FreeBSD/NFSv4 ACLs do not, see connector-contract §8.3a), and the file is then opened with
 // openat(2) relative to that handle, so the checked directory object is the one the entry is looked
 // up in even if the path to it is renamed or replaced after the check.
 //
 // Residual, not closable in this package: a principal running as the same euid or as root. Both can
 // rewrite the baseline directly, which is outside this threat model (connector-contract §8.3a).
+
+// geteuid is the effective uid the parent directory must be owned by. A variable only so a test can
+// prove the owner comparison is what refuses a foreign-owned 0700 directory without needing root.
+var geteuid = os.Geteuid
 
 // splitPath returns the directory and the final element of path. The final element must be a plain
 // name: openat on "." or ".." would name the directory itself or its parent.
@@ -59,7 +64,7 @@ func openDirChecked(dir string) (int, error) {
 		_ = unix.Close(fd)
 		return -1, &fs.PathError{Op: "fstat", Path: dir, Err: err}
 	}
-	if st.Mode&unix.S_IFMT != unix.S_IFDIR || int(st.Uid) != os.Geteuid() || st.Mode&0o077 != 0 {
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR || int(st.Uid) != geteuid() || st.Mode&0o077 != 0 {
 		_ = unix.Close(fd)
 		return -1, fmt.Errorf("%w: %s", ErrDirUnsafe, filepath.Base(dir))
 	}

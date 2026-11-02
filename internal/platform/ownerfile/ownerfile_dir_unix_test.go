@@ -265,3 +265,46 @@ func TestOwnerOnlyParentStillOpens(t *testing.T) {
 	}
 	_ = f.Close()
 }
+
+// T-1218 AC1 (security-architect review): a 0700 parent owned by someone other than the euid is
+// refused. Runs without root: the effective uid the check compares against is shifted instead of
+// the directory being chowned. Deleting the owner comparison in openDirChecked fails this test.
+func TestParentDirForeignOwnerRefusedNoFileOpened(t *testing.T) {
+	d := privDir(t)
+	p := filepath.Join(d, "b.jsonl")
+	if err := os.WriteFile(p, []byte("keep\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(d, "new.jsonl")
+
+	// Sanity: the same directory is accepted as the real owner.
+	if f, _, err := OpenAppend(p); err != nil {
+		t.Fatalf("owner-only parent refused as its owner: %v", err)
+	} else {
+		_ = f.Close()
+	}
+
+	orig := geteuid
+	geteuid = func() int { return os.Geteuid() + 1 }
+	defer func() { geteuid = orig }()
+
+	if f, _, err := OpenAppend(p); !errors.Is(err, ErrDirUnsafe) || f != nil {
+		t.Fatalf("OpenAppend existing: f=%v err=%v", f, err)
+	}
+	if f, _, err := OpenAppend(missing); !errors.Is(err, ErrDirUnsafe) || f != nil {
+		t.Fatalf("OpenAppend new: f=%v err=%v", f, err)
+	}
+	if _, err := os.Lstat(missing); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("OpenAppend created a file in a foreign-owned directory: %v", err)
+	}
+	if err := CheckDir(d); !errors.Is(err, ErrDirUnsafe) {
+		t.Fatalf("CheckDir: got %v, want ErrDirUnsafe", err)
+	}
+	b, err := ReadFile(p)
+	if !errors.Is(err, ErrDirUnsafe) || !errors.Is(err, ErrUnsafe) || len(b) != 0 {
+		t.Fatalf("ReadFile: %q %v", b, err)
+	}
+	if got, _ := os.ReadFile(p); string(got) != "keep\n" {
+		t.Fatalf("content changed: %q", got)
+	}
+}

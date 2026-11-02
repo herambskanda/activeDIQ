@@ -792,13 +792,17 @@ T-0577):**
   link/unlink loop). So the `Nlink` refusal is defence in depth only, and the guarantee rests on
   the **checked parent directory**. `OpenAppend` and `ReadFile` open the parent once
   (`O_DIRECTORY|O_NOFOLLOW`; a symlinked parent is refused) and check it on that handle: owned by
-  the effective uid, no group or other access (a POSIX ACL entry shows in the group bits as the
-  mask). Otherwise the error wraps `ErrDirUnsafe` (for `ReadFile` also `ErrUnsafe`) and nothing is
+  the effective uid, no group or other access (on Linux a POSIX.1e ACL entry shows in the group
+  bits as the mask, so it is refused too). Otherwise the error wraps `ErrDirUnsafe` (for `ReadFile` also `ErrUnsafe`) and nothing is
   opened or created. The file is then opened with `openat(2)` relative to that handle, so the
   entry is looked up in the directory that was checked even if its path is renamed or replaced
   afterwards, and nothing but the service identity and root can add or remove an entry under the
   path. **Residual:** a process running as the same euid, or root, can still do this, and can also
-  simply rewrite the baseline; neither is defended here. The Windows handle has no
+  simply rewrite the baseline; neither is defended here. **Platform scope:** the mode-bit check is complete only where ACLs map
+  onto the mode bits (Linux POSIX.1e). macOS extended ACLs and FreeBSD/NFSv4 ACLs can grant
+  `add_file` on a `0700` directory without any mode bit changing, so on those platforms an extended
+  ACL on the state directory is a residual this check does not see; the Linux server is the supported
+  target for the connector and EnsureDir creates the directory without ACLs. The Windows handle has no
   `FILE_SHARE_DELETE`, so no other name of the open file can be removed while it is held and this
   window does not exist there. Callers must therefore pass a path inside the state directory made
   by `EnsureDir` (T-0596); a 0755 directory, such as the default of a test temp dir, is refused.
