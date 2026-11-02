@@ -25,7 +25,7 @@ export const SEARCH_DEBOUNCE_MS = 250;
  */
 const SEP = String.raw`[\s\p{P}\p{S}\p{Cf}\p{Cc}]`;
 const SEPS_GLOBAL = new RegExp(SEP, "gu");
-const ONLY_DIGITS_AND_SEPS = new RegExp(String.raw`^(?:\p{Nd}|${SEP})+$`, "u");
+const DIGIT_OR_SEP = new RegExp(String.raw`^(?:\p{Nd}|${SEP})$`, "u");
 const BLOCK_THEN_SEP = new RegExp(String.raw`(?<!\p{Nd})\p{Nd}{6}(?=${SEP})`, "u");
 const DIGIT_SEP_DIGIT = new RegExp(String.raw`\p{Nd}${SEP}+\p{Nd}`, "u");
 
@@ -42,20 +42,32 @@ export function isRecoveryPassword(raw: string): boolean {
 /**
  * Browser-only guard for a recovery password still being typed. {@link isRecoveryPassword} is the
  * exact mirror of the server rule and only fires once all 48 digits are present; with a debounced
- * search every earlier prefix would already have been sent (42 of 48 digits, block by block). So
- * the browser also refuses the *shape* of a prefix: the text is only decimal digits and separators
- * (after NFKC) and it has a complete 6-digit block followed by a separator, or a separator between
- * digits once there are seven digits, or nine or more digits in total. Nothing with more than the
- * first six digits is sent. An 8-character, all-digit BitLocker key ID (IA §5.1) stays searchable:
- * it has eight contiguous digits and no separator after a 6-digit run.
+ * search every earlier prefix would already have been sent (47 of 48 digits). So the browser also
+ * refuses the *shape* of a prefix, judged on the trailing run of decimal digits and separators: the
+ * text after the last letter, mark or other character (T-1284). A label in front ('pw: ', 'x ') is
+ * therefore no way past it. The run is refused when it has a complete 6-digit block followed by a
+ * separator, a separator between digits once there are seven digits, or nine or more digits in
+ * total. Nothing with more than the first six digits is sent. An 8-character, all-digit BitLocker
+ * key ID (IA §5.1) stays searchable, with or without a label: it has eight contiguous digits and no
+ * separator after a 6-digit run. Same counting as `recoveryShape` in internal/platform/searchkey.
  */
 export function looksLikeRecoveryPasswordPrefix(raw: string): boolean {
-  const norm = raw.normalize("NFKC");
-  if (!ONLY_DIGITS_AND_SEPS.test(norm)) return false;
-  if (BLOCK_THEN_SEP.test(norm)) return true;
-  const digits = (norm.match(/\p{Nd}/gu) ?? []).length;
-  if (digits >= 7 && DIGIT_SEP_DIGIT.test(norm)) return true;
+  const run = trailingDigitSepRun(raw.normalize("NFKC"));
+  if (BLOCK_THEN_SEP.test(run)) return true;
+  const digits = (run.match(/\p{Nd}/gu) ?? []).length;
+  if (digits >= 7 && DIGIT_SEP_DIGIT.test(run)) return true;
   return digits >= 9;
+}
+
+/**
+ * The text after the last character that is neither a decimal digit nor a separator. Walks back
+ * from the end by code point, so it is linear in the length of the run, not the query.
+ */
+function trailingDigitSepRun(norm: string): string {
+  const chars = Array.from(norm);
+  let start = chars.length;
+  while (start > 0 && DIGIT_OR_SEP.test(chars[start - 1] as string)) start--;
+  return chars.slice(start).join("");
 }
 
 /** True when the browser must refuse the query: a full recovery password or the start of one. */
