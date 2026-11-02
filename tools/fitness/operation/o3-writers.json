@@ -290,7 +290,8 @@
       "ticket": "T-1221",
       "callers": [
         "internal/compose/server.firstOwners.CreateFirstOwner",
-        "internal/compose/server.createLocalAccount"
+        "internal/compose/server.createLocalAccount",
+        "internal/platform/authn.Accounts.Create"
       ],
       "reason": "Creates the first owner at the setup-secret claim and the break-glass local account from the host CLI. An administrator creating an account is an authn.account.* Action (T-0096) and does not use this function. Widens: it creates an account that will hold tenant-owner. Bounded by the one-time setup secret (first run) or by host access (init-local), with no principal and so no Step yet."
     },
@@ -313,10 +314,8 @@
       "disposition": "system",
       "category": "signin",
       "ticket": "T-1221",
-      "callers": [
-        "internal/platform/authn/sso/signin.Service.applyAnchor"
-      ],
-      "reason": "Binds the signing-in SSO account to its directory anchor during the sign-in callback (system actor)."
+      "callers": [],
+      "reason": "Binds the signing-in SSO account to its directory anchor during the sign-in callback (system actor). It is reached only through the Accounts interface of internal/platform/authn/sso/signin (Service.applyAnchor), so it has no static caller to list (ADR-0005 rule 10, Residuals); fitness-modules' import rules bound who can wire the concrete value."
     },
     {
       "package": "internal/platform/authn",
@@ -650,7 +649,8 @@
       "ticket": "T-1221",
       "callers": [
         "internal/compose/server.firstOwners.CreateFirstOwner",
-        "internal/compose/server.createLocalAccount"
+        "internal/compose/server.createLocalAccount",
+        "internal/platform/rbac.OwnerAssignments.Grant"
       ],
       "reason": "Grants tenant-owner to the first owner at the setup-secret claim, and to the CLI's local account only when the tenant has no owner. Widens: tenant-owner. Bounded by the setup secret, or by host access only while the tenant has no owner."
     },
