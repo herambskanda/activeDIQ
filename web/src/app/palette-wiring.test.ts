@@ -72,6 +72,110 @@ describe("palette-wiring: recovery password prefixes", () => {
     }
   });
 
+  // T-1269: the separator class is every punctuation, symbol, white space and invisible format
+  // character, not only dashes. Mirrors Test_Prepare_recovery_password_any_separator in searchkey.
+  const separators = [
+    ".",
+    "_",
+    "/",
+    ":",
+    ";",
+    ",",
+    "|",
+    "\\",
+    "+",
+    "=",
+    "*",
+    "#",
+    "~",
+    "^",
+    "$",
+    "%",
+    "&",
+    "@",
+    "!",
+    "?",
+    "(",
+    ")",
+    "[",
+    "]",
+    "{",
+    "}",
+    "<",
+    ">",
+    "'",
+    '"',
+    "`",
+    "·",
+    "。",
+    "．",
+    "＿",
+    "／",
+    "：",
+    "、",
+    "‐",
+    "–",
+    "—",
+    "−",
+    "\u200b",
+    "\u00ad",
+    "\u2060",
+    "\t",
+    "\u00a0",
+    "\u3000",
+    "\u0001",
+    " - ",
+    ".-",
+    "._/",
+    " . ",
+    "\u200b-\u200b",
+  ];
+  const digitSets = [
+    ["ASCII", blocks],
+    [
+      "Devanagari",
+      blocks.map((b) => [...b].map((d) => String.fromCodePoint(0x966 + Number(d))).join("")),
+    ],
+    [
+      "full-width",
+      blocks.map((b) => [...b].map((d) => String.fromCodePoint(0xff10 + Number(d))).join("")),
+    ],
+  ] as const;
+
+  it.each(separators.flatMap((sep) => digitSets.map(([name, bs]) => [sep, name, bs] as const)))(
+    "refuses the whole password and every typed prefix past 6 digits with separator %j in %s digits",
+    (sep, _name, bs) => {
+      expect(isRecoveryPassword(bs.join(sep))).toBe(true);
+      expect(isRefusedQuery(bs.join(sep))).toBe(true);
+      // Typed key by key: once a prefix holds more than 6 digits with a separator between digits,
+      // or a complete first block plus a separator, it is refused and so is every longer one.
+      const full = bs.join(sep);
+      for (let n = 1; n <= full.length; n++) {
+        const prefix = full.slice(0, n);
+        const norm = prefix.normalize("NFKC");
+        const digits = (norm.match(/\p{Nd}/gu) ?? []).length;
+        const interior = /\p{Nd}[^\p{Nd}]+\p{Nd}/u.test(norm);
+        if (digits > 6 && interior)
+          expect(isRefusedQuery(prefix), JSON.stringify(prefix)).toBe(true);
+      }
+    },
+  );
+
+  it("refuses mixed punctuation", () => {
+    const mixed = "111111.222222_333333/444444:555555;666666,777777|888888";
+    expect(isRecoveryPassword(mixed)).toBe(true);
+    expect(isRefusedQuery("111111.222222_")).toBe(true);
+    expect(isRefusedQuery("111111.222")).toBe(true);
+    expect(isRefusedQuery("1111111.2")).toBe(true);
+    expect(isRefusedQuery("111111/")).toBe(true);
+  });
+
+  it("does not refuse 47 digits as a recovery password, nor a letter or mark that ends the run", () => {
+    expect(isRecoveryPassword("1".repeat(46) + ".1")).toBe(false);
+    expect(isRecoveryPassword("1".repeat(24) + "_x_" + "1".repeat(24))).toBe(false);
+    expect(isRecoveryPassword("1".repeat(24) + "\u0301" + "1".repeat(24))).toBe(false);
+  });
+
   it("refuses full-width digits the same way", () => {
     expect(looksLikeRecoveryPasswordPrefix("１１１１１１-２２２２２２")).toBe(true);
     expect(looksLikeRecoveryPasswordPrefix("１１１１１１ ")).toBe(true);

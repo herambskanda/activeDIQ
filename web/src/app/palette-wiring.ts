@@ -17,12 +17,25 @@ export const QUERY_TTL_MS = 5 * 60 * 1000;
 export const SEARCH_DEBOUNCE_MS = 250;
 
 /**
+ * A separator is anything a retyped or pasted recovery password can carry between its digits:
+ * white space, any punctuation (\p{P}: . _ / : - …), any symbol (\p{S}) and the invisible format
+ * and control characters (\p{Cf}, \p{Cc}). It is the same class as `isRecoverySeparator` in
+ * internal/platform/searchkey and ADR-0011 rule 7 (T-1269): change one, change all three. A letter, a
+ * combining mark or a non-decimal number is not a separator.
+ */
+const SEP = String.raw`[\s\p{P}\p{S}\p{Cf}\p{Cc}]`;
+const SEPS_GLOBAL = new RegExp(SEP, "gu");
+const ONLY_DIGITS_AND_SEPS = new RegExp(String.raw`^(?:\p{Nd}|${SEP})+$`, "u");
+const BLOCK_THEN_SEP = new RegExp(String.raw`(?<!\p{Nd})\p{Nd}{6}(?=${SEP})`, "u");
+const DIGIT_SEP_DIGIT = new RegExp(String.raw`\p{Nd}${SEP}+\p{Nd}`, "u");
+
+/**
  * Recognises a 48-digit recovery password (BitLocker) per IA §5.2 and ADR-0011 rule 7 / T-1096 AC5.
- * Normalises with NFKC, removes whitespace and dashes (\p{Pd}), then checks for 48+ decimal digits (\p{Nd}).
+ * Normalises with NFKC, removes every separator (see {@link SEP}), then checks for 48+ decimal digits (\p{Nd}).
  */
 export function isRecoveryPassword(raw: string): boolean {
   const norm = raw.normalize("NFKC");
-  const stripped = norm.replace(/[\s\p{Pd}]/gu, "");
+  const stripped = norm.replace(SEPS_GLOBAL, "");
   return /\p{Nd}{48}/u.test(stripped);
 }
 
@@ -30,16 +43,19 @@ export function isRecoveryPassword(raw: string): boolean {
  * Browser-only guard for a recovery password still being typed. {@link isRecoveryPassword} is the
  * exact mirror of the server rule and only fires once all 48 digits are present; with a debounced
  * search every earlier prefix would already have been sent (42 of 48 digits, block by block). So
- * the browser also refuses the *shape* of a prefix: the text is only decimal digits, whitespace
- * and dashes (after NFKC) and either has a complete 6-digit block followed by a separator, or
- * nine or more digits in total. An 8-character, all-digit BitLocker key ID (IA §5.1) stays
- * searchable: it has eight digits and no separator after a 6-digit run.
+ * the browser also refuses the *shape* of a prefix: the text is only decimal digits and separators
+ * (after NFKC) and it has a complete 6-digit block followed by a separator, or a separator between
+ * digits once there are seven digits, or nine or more digits in total. Nothing with more than the
+ * first six digits is sent. An 8-character, all-digit BitLocker key ID (IA §5.1) stays searchable:
+ * it has eight contiguous digits and no separator after a 6-digit run.
  */
 export function looksLikeRecoveryPasswordPrefix(raw: string): boolean {
   const norm = raw.normalize("NFKC");
-  if (!/^[\p{Nd}\s\p{Pd}]+$/u.test(norm)) return false;
-  if (/(?<!\p{Nd})\p{Nd}{6}(?=[\s\p{Pd}])/u.test(norm)) return true;
-  return (norm.match(/\p{Nd}/gu) ?? []).length >= 9;
+  if (!ONLY_DIGITS_AND_SEPS.test(norm)) return false;
+  if (BLOCK_THEN_SEP.test(norm)) return true;
+  const digits = (norm.match(/\p{Nd}/gu) ?? []).length;
+  if (digits >= 7 && DIGIT_SEP_DIGIT.test(norm)) return true;
+  return digits >= 9;
 }
 
 /** True when the browser must refuse the query: a full recovery password or the start of one. */
