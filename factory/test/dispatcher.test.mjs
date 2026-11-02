@@ -449,7 +449,9 @@ test('a handoff continuation is launched first, with the handoff in the prompt',
     createTicket(f.ctx, ticketInput({ type: 'docs', owner: 'docs-writer', status: 'ready', priority: 'P0' }), 'x');
     const d = new Dispatcher(f.ctx);
     await d.tick();
-    await waitFor(() => readArgsLog(log).length >= 1, { what: 'worker start' });
+    // Both tickets launch and each worker writes its own args-log entry; wait for the
+    // continuation's entry specifically, not for "any entry" (the P0 worker may log first).
+    await waitFor(() => readArgsLog(log).some((c) => c.ticket === t.id), { what: `worker start for ${t.id}` });
     const first = readArgsLog(log).find((c) => c.ticket === t.id);
     assert.ok(first, 'the continuation ticket launched despite the P0 ready ticket');
     assert.match(first.args[1], /This is a continuation/);
