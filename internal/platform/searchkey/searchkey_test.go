@@ -244,3 +244,45 @@ func Fuzz_NormName_idempotent_and_total(f *testing.F) {
 		}
 	})
 }
+
+// Test_Prepare_recovery_password_any_separator: the 48 digits are refused whatever sits between the
+// groups (T-1269): ASCII and full-width punctuation, symbols, other-script digits, invisible format
+// characters, and mixed separators.
+func Test_Prepare_recovery_password_any_separator(t *testing.T) {
+	group := "111111"
+	groups := func(sep string, g string) string { return strings.Join(strings.Fields(strings.Repeat(g+" ", 8)), sep) }
+	seps := []string{
+		".", "_", "/", ":", ";", ",", "|", "\\", "+", "=", "*", "#", "~", "^", "$", "%", "&", "@", "!", "?",
+		"(", ")", "[", "]", "{", "}", "<", ">", "'", "\"", "`", "·", "。", "．", "＿", "／", "：", "、",
+		"‐", "–", "—", "−", "\u200b", "\u00ad", "\u2060", "\t", "\u00a0", "\u3000", "\x01",
+		" - ", ".-", "._/", " . ", "\u200b-\u200b",
+	}
+	for _, sep := range seps {
+		for _, g := range []string{group, strings.Repeat("१", 6), strings.Repeat("１", 6)} {
+			in := groups(sep, g)
+			if _, err := searchkey.Prepare(in); !errors.Is(err, searchkey.ErrRecoveryPassword) {
+				t.Errorf("sep %q group %q: err = %v, want ErrRecoveryPassword", sep, g, err)
+			}
+			if _, err := searchkey.Classify(in); !errors.Is(err, searchkey.ErrRecoveryPassword) {
+				t.Errorf("sep %q group %q: Classify err = %v", sep, g, err)
+			}
+		}
+	}
+	mixed := "111111.222222_333333/444444:555555;666666,777777|888888"
+	if _, err := searchkey.Prepare(mixed); !errors.Is(err, searchkey.ErrRecoveryPassword) {
+		t.Errorf("mixed punctuation: %v", err)
+	}
+	// 47 digits stay searchable whatever the separator, and a letter or a mark still ends the run.
+	short := strings.Repeat("1", 46) + "."
+	for _, in := range []string{short + "1", strings.Repeat("1.", 23) + "1", strings.Repeat("1", 24) + "_x_" + strings.Repeat("1", 24),
+		strings.Repeat("1", 24) + "\u0301" + strings.Repeat("1", 24)} {
+		if _, err := searchkey.Prepare(in); err != nil {
+			t.Errorf("%q must not be refused: %v", in, err)
+		}
+	}
+	// the refusal never carries the text
+	_, err := searchkey.Prepare(mixed)
+	if strings.Contains(err.Error(), "111111") {
+		t.Fatal("refusal echoes the text")
+	}
+}

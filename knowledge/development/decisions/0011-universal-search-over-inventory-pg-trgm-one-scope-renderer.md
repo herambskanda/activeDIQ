@@ -1,7 +1,7 @@
 ---
 title: "ADR-0011: Universal search runs over the inventory with pg_trgm, and is trimmed in the same SQL statement by the one ReadScope renderer in store/reportsql"
 date: 2026-10-31
-updated: 2026-10-31
+updated: 2026-11-02
 status: ratified
 ratified_on: 2026-10-31
 ratified_by: factory-director
@@ -214,9 +214,16 @@ LDAP user search is retired.
      3. **On the NFKC form:**
         - more than 256 runes is refused (400);
         - **the recovery-password shape is refused**, never echoed and never logged (T-1096). The
-          shape is: after removing whitespace and every dash (`unicode.Pd`), the text holds a run of
-          48 or more decimal digits (`unicode.Nd`). NFKC turns full-width digits into ASCII, and
-          `unicode.Nd` also catches other scripts' digits, which NFKC leaves as they are.
+          shape is: after removing every separator, the text holds a run of 48 or more decimal
+          digits (`unicode.Nd`). A **separator** is white space, any punctuation (`unicode.P*`:
+          `.` `_` `/` `:` `-` and the rest), any symbol (`unicode.S*`), and the invisible format and
+          control characters (`unicode.Cf`, `unicode.Cc`) a paste can carry. Anything else (a letter,
+          a combining mark, a non-decimal number) ends the run. NFKC turns full-width digits and
+          full-width punctuation into ASCII, and `unicode.Nd` also catches other scripts' digits,
+          which NFKC leaves as they are. BitLocker shows dashes, but a recovery password retyped or
+          pasted with `.`, `_` or `/` is the same secret (T-1269). The console's palette applies
+          the same separator class (`web/src/app/palette-wiring.ts`) and the two are kept in
+          lockstep: a change to this definition changes both and their vector tests.
      4. Only then are the query's shape (rule 9) and its normalised forms computed.
    - **Name keys and name queries** (`NormName`) go through these steps in order. Case folding comes
      **before** the table, so the table needs lowercase entries only, and an upper-case and a
@@ -692,7 +699,8 @@ in the nightly job. Each static check has a failing self-test fixture (T-1126).
   - **Refusals.** NUL, invalid UTF-8, more than 4 KiB of raw bytes and 257 NFKC runes are refused
     (400).
   - **Recovery passwords.** A 48-digit recovery password, in ASCII, in full-width digits and in
-    another script's digits, with and without dashes, is refused. It does not appear in the logs, in
+    another script's digits, with and without dashes, and with `.`, `_`, `/`, `:`, other punctuation or symbols, white
+    space or invisible format characters between the digits, is refused. It does not appear in the logs, in
     the traces or in the access log.
   - **Search text.** `q` on the console's `/search` route appears in no access-log or trace line;
     only its length does (rule 15).
