@@ -406,20 +406,6 @@ func (r *runner) mintingFunc(fn *types.Func) bool {
 	return false
 }
 
-func (r *runner) calleeFunc(fun ast.Expr) *types.Func {
-	switch f := fun.(type) {
-	case *ast.Ident:
-		fn, _ := r.pass.TypesInfo.Uses[f].(*types.Func)
-		return fn
-	case *ast.SelectorExpr:
-		fn, _ := r.pass.TypesInfo.Uses[f.Sel].(*types.Func)
-		return fn
-	case *ast.IndexExpr:
-		return r.calleeFunc(f.X)
-	}
-	return nil
-}
-
 func (r *runner) minted(pos token.Pos, file, key, what string) {
 	r.obs.set(r.obs.Mints, key)
 	if !r.mintAllowed(file, key) {
