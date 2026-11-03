@@ -812,3 +812,65 @@ func TestPoolFunctionSQL(t *testing.T) {
 		t.Errorf("fleetsql may name the function; want 2 findings, got:\n%s", dump(fs))
 	}
 }
+
+// T-1430 security review: carriesID has no depth bound, so neither an ID nested four named structs
+// deep nor a shallow field whose type was first reached deep through a sibling escapes.
+func TestMintingCarrierNestedDeepAndBesideADeepSibling(t *testing.T) {
+	root := build(t, with(map[string]string{
+		"internal/platform/tenant/deep/deep.go": `package deep
+
+import "fx.test/internal/platform/tenant"
+
+type Pair struct{ ID tenant.ID }
+type W1 struct{ P Pair }
+type W2 struct{ W W1 }
+type W3 struct{ W W2 }
+type L4 struct{ X W3 }
+
+func MkL4() L4 { return L4{} }
+
+// Deep reaches Pair first; Flat must still be judged.
+type Mixed struct {
+	Deep W2
+	Flat Pair
+}
+
+func MkMixed() Mixed { return Mixed{} }
+
+// Recursive types and an ID-free generic terminate.
+type List struct{ Next *List }
+
+func MkList() *List { return nil }
+
+type Holder[P any] struct{ V P }
+
+func MkHeld() Holder[tenant.ID] { return Holder[tenant.ID]{} }
+func MkInt() Holder[int]        { return Holder[int]{} }
+`,
+		"internal/modules/p/p.go": `package p
+
+import (
+	"fx.test/internal/platform/tenant"
+	"fx.test/internal/platform/tenant/deep"
+)
+
+func Four() tenant.ID { return deep.MkL4().X.W.W.P.ID } // line 8
+
+func Beside() tenant.ID { return deep.MkMixed().Flat.ID } // line 10
+
+func Held() tenant.ID { return deep.MkHeld().V } // line 12
+
+func Innocent() int {
+	_ = deep.MkList()
+	return deep.MkInt().V // no ID
+}
+`,
+	}))
+	fs := runStatic(t, root, nil)
+	for _, line := range []int{8, 10, 12} {
+		wantAt(t, fs, RuleMint, "internal/modules/p/p.go", line)
+	}
+	if len(fs) != 3 {
+		t.Errorf("want exactly 3 findings, got:\n%s", dump(fs))
+	}
+}

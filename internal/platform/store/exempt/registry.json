@@ -66,7 +66,7 @@
     {
       "package": "internal/compose/server",
       "function": "createLocalAccount",
-      "reason": "The operator CLI (local-account init) finds the install's tenant by calling the registered provision.FirstRun with no initialisers, so it creates nothing. The tenant is that of the database the operator configured, never a request value, and the CLI runs on the server host under the operator's own credentials (ADR-0002 rule 5; T-1430, which widened T5 to values that carry a tenant.ID).",
+      "reason": "The operator CLI (local-account init) finds the install's tenant by calling the registered provision.FirstRun with no initialisers: it returns the existing tenant, or creates it with a random UUID if the server has never booted (the next server start runs the initialisers). The tenant is that of the database the operator configured, never a request value, and the CLI runs on the server host under the operator's own credentials (ADR-0002 rule 5; T-1430, which widened T5 to values that carry a tenant.ID).",
       "withPlatform": false,
       "mintsTenantID": true
     },
