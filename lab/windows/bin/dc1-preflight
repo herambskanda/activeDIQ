@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""Is the machine at the dc1 address really dc1? Compares the ARP/neighbour MAC of the DC address with DC_MAC (lab env file) (T-1275).
+
+  dc1-preflight     exit 0 = MAC matches, or DC_MAC unset (warns); 4 = IP conflict (prints both MACs and the recovery steps);
+                    5 = nobody answers ARP (outage); 2 = DC_MAC malformed. Makes no WinRM call, writes nothing.
+
+with-dc1-lock and dc1-policy run it for you before any WinRM call. Runbook: knowledge/development/runbooks/windows-lab.md section 19.
+"""
+import os, sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+import dc1arp
+
+sys.exit(dc1arp.preflight("dc1-preflight"))

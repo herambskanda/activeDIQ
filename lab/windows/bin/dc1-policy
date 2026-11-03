@@ -14,7 +14,7 @@ Runbook: knowledge/development/runbooks/windows-lab.md section 18.
 import os, sys, time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-import dc1policy, dc1winrm
+import dc1arp, dc1policy, dc1winrm
 
 
 SVC_DN = "svc-activediq@win.activediq.test"  # lab service account; its password is WIN_LAB_SVC_PASSWORD in the lab env file
@@ -79,6 +79,9 @@ def restore(ps, addr, say=print, svc_password=None):
 def main(argv):
     if len(argv) != 2 or argv[1] not in ("check", "restore"):
         sys.exit(__doc__)
+    rc = dc1arp.preflight("dc1-policy")  # an IP clash looks like an outage over WinRM: tell them apart before any WinRM call (T-1275)
+    if rc:
+        sys.exit(rc)
     env, _, addr = dc1winrm.load_env("dc1-policy")
     ps = dc1winrm.make_ps(env, addr)
     pw = env.get("WIN_LAB_SVC_PASSWORD")

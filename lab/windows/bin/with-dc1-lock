@@ -16,6 +16,10 @@
 # Nesting is safe: a COMMAND that is itself wrapped (agent-verify, windows-lab test-connector) sees
 # DIQ_DC1_LOCK_HELD=<pid of the holder> and runs straight through instead of deadlocking on itself.
 #
+# Before it takes the lock it runs dc1-preflight (T-1275): if the dc1 address answers ARP from a MAC other than DC_MAC it
+# exits 4 with "IP conflict: ..." and the recovery steps, without waiting and without running COMMAND; exit 5 = nobody
+# answers ARP (outage); DC_MAC unset = one warning, then carry on.
+#
 # Settings (environment): DIQ_DC1_LOCK lock file (default /tmp/claude-1000/activediq-dc1.lock),
 # DIQ_DC1_LOCK_WAIT seconds to wait (default 3600), DIQ_DC1_LOCK_WHO text shown to waiters.
 # Runbook: knowledge/development/runbooks/windows-lab.md section 10.
@@ -35,6 +39,12 @@ command -v flock >/dev/null 2>&1 || die "flock not found (util-linux)"
 # Re-entrant: only trust the marker if that holder process is still alive.
 if [ -n "${DIQ_DC1_LOCK_HELD:-}" ] && [[ "$DIQ_DC1_LOCK_HELD" =~ ^[0-9]+$ ]] && kill -0 "$DIQ_DC1_LOCK_HELD" 2>/dev/null; then
   exec "$@"
+fi
+
+# An IP clash is not an outage and not worth an hour in the queue: check the address before waiting for the lock.
+if [ -z "${DIQ_DC1_PREFLIGHT_DONE:-}" ]; then
+  "$(dirname "$0")/dc1-preflight" || exit $?
+  export DIQ_DC1_PREFLIGHT_DONE=1   # nested tools (dc1-policy, agent-verify) do not repeat it or warn again
 fi
 
 mkdir -p "$(dirname "$LOCK")" 2>/dev/null || die "cannot create $(dirname "$LOCK") (set DIQ_DC1_LOCK to a writable path)"
