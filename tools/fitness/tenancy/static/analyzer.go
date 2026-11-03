@@ -5,6 +5,7 @@
 package static
 
 import (
+	"fmt"
 	"go/ast"
 	"go/constant"
 	"go/token"
@@ -108,9 +109,10 @@ func UnderDir(relDir, dir string) bool {
 // New builds the analyzer.
 func New(cfg *Config, obs *Observed) *analysis.Analyzer {
 	return &analysis.Analyzer{
-		Name: "tenancy",
-		Doc:  "ADR-0002 T5: tenancy boundary rules",
-		Run:  func(p *analysis.Pass) (any, error) { return nil, (&runner{cfg: cfg, obs: obs, pass: p}).run() },
+		Name:      "tenancy",
+		Doc:       "ADR-0002 T5: tenancy boundary rules",
+		FactTypes: []analysis.Fact{(*assertsTypeParams)(nil)},
+		Run:       func(p *analysis.Pass) (any, error) { return nil, (&runner{cfg: cfg, obs: obs, pass: p}).run() },
 	}
 }
 
@@ -145,6 +147,11 @@ func (r *runner) report(pos token.Pos, rule, msg string) {
 
 func (r *runner) run() error {
 	pass := r.pass
+	// The analyzer carries facts, so the driver also runs it on every dependency, the standard library
+	// included. Only the module's own packages are judged (the rest has no generic that matters here).
+	if pp := strings.TrimSuffix(pass.Pkg.Path(), "_test"); pp != r.cfg.Module && !strings.HasPrefix(pp, r.cfg.Module+"/") {
+		return nil
+	}
 	r.dir = r.relDir(pass.Pkg.Path())
 	r.obs.set(r.obs.Packages, r.dir)
 	r.withPlat, r.mint, r.jobs = map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -163,6 +170,7 @@ func (r *runner) run() error {
 		r.globals = append(r.globals, globalRef{g.Table, TableRef(g.Table), g.Owner})
 	}
 	r.tenantID = r.findTenantID()
+	r.exportAssertionFacts()
 
 	for _, f := range pass.Files {
 		file := pass.Fset.File(f.Pos()).Name()
@@ -355,11 +363,25 @@ func (r *runner) scan(root ast.Node, file, key string) {
 			if r.isTenantID(info.TypeOf(x.X)) {
 				r.minted(x.Pos(), file, key, "a slice of tenant.ID bytes")
 			}
+		case *ast.TypeAssertExpr:
+			// x.(T) with T == nil is the `x.(type)` switch guard; its case clauses are judged below.
+			if x.Type != nil {
+				r.assertion(x.Type, file, key)
+			}
+		case *ast.TypeSwitchStmt:
+			for _, c := range x.Body.List {
+				if cc, ok := c.(*ast.CaseClause); ok {
+					for _, e := range cc.List {
+						r.assertion(e, file, key)
+					}
+				}
+			}
 		case *ast.Ident:
 			obj := info.Uses[x]
 			if obj == nil {
 				break
 			}
+			r.instantiation(x, file, key)
 			// Every use of a function, not only a call: `f := tenanttest.Seed; f()` and a method value
 			// mint just as the call does.
 			if fn, ok := obj.(*types.Func); ok {
@@ -381,6 +403,230 @@ func (r *runner) scan(root ast.Node, file, key string) {
 		}
 		return true
 	})
+}
+
+// assertion judges the target type of a type assertion or type-switch case. An interface-typed value
+// (any, or an interface without ID-carrying methods) can box a tenant.ID that a static-type check never
+// sees; asserting it back out is where product code gets the ID, so it is a mint (T-1433). The target
+// is judged by carriesID, so a type containing the ID at any depth, and a type parameter whose
+// constraint admits one, count.
+func (r *runner) assertion(typeExpr ast.Expr, file, key string) {
+	t := r.pass.TypesInfo.TypeOf(typeExpr)
+	if t != nil && r.carriesID(t) {
+		r.minted(typeExpr.Pos(), file, key, "a type assertion to "+types.TypeString(t, func(p *types.Package) string { return p.Name() })+", which carries a tenant.ID")
+	}
+}
+
+// assertsTypeParams is the object fact on a generic function or method: the positions of the type
+// parameters (of the function, or for a method of the receiver type) that its body type-asserts or
+// type-switches to, directly or by handing them to another generic that does. `func cast[T any](x any) T
+// { return x.(T) }` is the idiom; the assertion is only a mint where a caller picks a T that carries a
+// tenant.ID, so the instantiation is where it is judged (T-1433).
+type assertsTypeParams struct{ Idx []int }
+
+func (*assertsTypeParams) AFact()           {}
+func (f *assertsTypeParams) String() string { return "assertsTypeParams" + fmt.Sprint(f.Idx) }
+
+// genericFunc is one generic function or method of the package under analysis.
+type genericFunc struct {
+	fn     *types.Func
+	body   *ast.BlockStmt
+	params []*types.TypeParam
+}
+
+// exportAssertionFacts computes assertsTypeParams for every generic function and method of the package.
+// Generics call generics, so it iterates to a fixed point (the facts only grow, so it terminates);
+// callees in other packages arrive as facts from the earlier analysis of those packages.
+func (r *runner) exportAssertionFacts() {
+	info := r.pass.TypesInfo
+	var gens []genericFunc
+	for _, f := range r.pass.Files {
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			fn, ok := info.Defs[fd.Name].(*types.Func)
+			if !ok {
+				continue
+			}
+			sig := fn.Type().(*types.Signature)
+			var ps []*types.TypeParam
+			for _, list := range []*types.TypeParamList{sig.RecvTypeParams(), sig.TypeParams()} {
+				for i := 0; i < list.Len(); i++ {
+					ps = append(ps, list.At(i))
+				}
+			}
+			if len(ps) > 0 {
+				gens = append(gens, genericFunc{fn, fd.Body, ps})
+			}
+		}
+	}
+	if len(gens) == 0 {
+		return
+	}
+	asserted := map[*types.Func]map[int]bool{}
+	for _, g := range gens {
+		asserted[g.fn] = map[int]bool{}
+	}
+	assertedIdx := func(callee *types.Func) []int {
+		if m, ok := asserted[callee]; ok {
+			var out []int
+			for i := range m {
+				out = append(out, i)
+			}
+			return out
+		}
+		return r.importedAsserts(callee)
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, g := range gens {
+			pos := map[*types.TypeParam]int{}
+			for i, p := range g.params {
+				pos[p] = i
+			}
+			mark := func(t types.Type) {
+				for _, p := range typeParamsIn(t, nil) {
+					if i, ok := pos[p]; ok && !asserted[g.fn][i] {
+						asserted[g.fn][i] = true
+						changed = true
+					}
+				}
+			}
+			ast.Inspect(g.body, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.TypeAssertExpr:
+					if x.Type != nil {
+						mark(info.TypeOf(x.Type))
+					}
+				case *ast.TypeSwitchStmt:
+					for _, c := range x.Body.List {
+						if cc, ok := c.(*ast.CaseClause); ok {
+							for _, e := range cc.List {
+								mark(info.TypeOf(e))
+							}
+						}
+					}
+				case *ast.Ident:
+					if callee, targs := r.instance(x); callee != nil {
+						for _, i := range assertedIdx(callee) {
+							if i < len(targs) {
+								mark(targs[i])
+							}
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
+	for _, g := range gens {
+		if m := asserted[g.fn]; len(m) > 0 {
+			f := &assertsTypeParams{}
+			for i := range g.params {
+				if m[i] {
+					f.Idx = append(f.Idx, i)
+				}
+			}
+			r.pass.ExportObjectFact(g.fn, f)
+		}
+	}
+}
+
+func (r *runner) importedAsserts(callee *types.Func) []int {
+	var f assertsTypeParams
+	if r.pass.ImportObjectFact(callee, &f) {
+		return f.Idx
+	}
+	return nil
+}
+
+// instance resolves an identifier that uses a generic function, or a method of an instantiated generic
+// type, to the generic declaration and the type arguments it was given (inferred ones included).
+func (r *runner) instance(id *ast.Ident) (*types.Func, []types.Type) {
+	info := r.pass.TypesInfo
+	fn, ok := info.Uses[id].(*types.Func)
+	if !ok {
+		return nil, nil
+	}
+	list := func(l *types.TypeList) []types.Type {
+		out := make([]types.Type, l.Len())
+		for i := range out {
+			out[i] = l.At(i)
+		}
+		return out
+	}
+	if inst, ok := info.Instances[id]; ok {
+		return fn.Origin(), list(inst.TypeArgs)
+	}
+	if recv := fn.Type().(*types.Signature).Recv(); recv != nil {
+		rt := recv.Type()
+		if p, ok := rt.(*types.Pointer); ok {
+			rt = p.Elem()
+		}
+		if n, ok := rt.(*types.Named); ok && n.TypeArgs().Len() > 0 {
+			return fn.Origin(), list(n.TypeArgs())
+		}
+	}
+	return nil, nil
+}
+
+// instantiation judges a use of a generic function or method whose body type-asserts to one of its type
+// parameters, when the caller picks a type argument that carries a tenant.ID: the generic hands the
+// caller an ID boxed in an interface value, which is the assertion mint with the assertion elsewhere.
+func (r *runner) instantiation(id *ast.Ident, file, key string) {
+	callee, targs := r.instance(id)
+	if callee == nil {
+		return
+	}
+	for _, i := range r.importedAsserts(callee) {
+		if i < len(targs) && r.carriesID(targs[i]) {
+			r.minted(id.Pos(), file, key, "a use of "+callee.Name()+", which type-asserts to its type parameter, with "+
+				types.TypeString(targs[i], func(p *types.Package) string { return p.Name() })+", which carries a tenant.ID")
+			return
+		}
+	}
+}
+
+// typeParamsIn appends every type parameter mentioned by t: through type arguments of named types and
+// every composite form. A named type's own declaration is not entered (its parameters are its own).
+func typeParamsIn(t types.Type, out []*types.TypeParam) []*types.TypeParam {
+	switch u := t.(type) {
+	case *types.TypeParam:
+		return append(out, u)
+	case *types.Alias:
+		return typeParamsIn(types.Unalias(u), out)
+	case *types.Named:
+		for i := 0; i < u.TypeArgs().Len(); i++ {
+			out = typeParamsIn(u.TypeArgs().At(i), out)
+		}
+	case *types.Pointer:
+		return typeParamsIn(u.Elem(), out)
+	case *types.Slice:
+		return typeParamsIn(u.Elem(), out)
+	case *types.Array:
+		return typeParamsIn(u.Elem(), out)
+	case *types.Chan:
+		return typeParamsIn(u.Elem(), out)
+	case *types.Map:
+		return typeParamsIn(u.Elem(), typeParamsIn(u.Key(), out))
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			out = typeParamsIn(u.Field(i).Type(), out)
+		}
+	case *types.Signature:
+		for _, tup := range []*types.Tuple{u.Params(), u.Results()} {
+			for i := 0; i < tup.Len(); i++ {
+				out = typeParamsIn(tup.At(i).Type(), out)
+			}
+		}
+	case *types.Interface:
+		for i := 0; i < u.NumMethods(); i++ {
+			out = typeParamsIn(u.Method(i).Type(), out)
+		}
+	}
+	return out
 }
 
 // underTenantTree reports whether pkg is the tenant package or one of its subpackages (tenanttest).
@@ -419,10 +665,10 @@ func (r *runner) mintingFunc(fn *types.Func) bool {
 // instance are judged separately from its generic origin. Only named types are recorded, and a revisit returns false
 // because the first visit already reported any ID it found by returning true all the way up.
 func (r *runner) carriesID(t types.Type) bool {
-	return r.carries(t, map[*types.Named]bool{})
+	return r.carries(t, map[types.Type]bool{})
 }
 
-func (r *runner) carries(t types.Type, seen map[*types.Named]bool) bool {
+func (r *runner) carries(t types.Type, seen map[types.Type]bool) bool {
 	if t == nil || r.tenantID == nil {
 		return false
 	}
@@ -445,6 +691,20 @@ func (r *runner) carries(t types.Type, seen map[*types.Named]bool) bool {
 		return r.carries(origin.Underlying(), seen)
 	case *types.Alias:
 		return r.carries(types.Unalias(u), seen)
+	case *types.TypeParam:
+		// A type parameter carries what its constraint admits: `[T interface{ tenant.ID | X }]`, or a
+		// method returning one. Its constraint can name the parameter again, so it is recorded.
+		if seen[u] {
+			return false
+		}
+		seen[u] = true
+		return r.carries(u.Constraint(), seen)
+	case *types.Union:
+		for i := 0; i < u.Len(); i++ {
+			if r.carries(u.Term(i).Type(), seen) {
+				return true
+			}
+		}
 	case *types.Pointer:
 		return r.carries(u.Elem(), seen)
 	case *types.Slice:
@@ -470,6 +730,11 @@ func (r *runner) carries(t types.Type, seen map[*types.Named]bool) bool {
 	case *types.Interface:
 		for i := 0; i < u.NumMethods(); i++ {
 			if r.carries(u.Method(i).Type(), seen) {
+				return true
+			}
+		}
+		for i := 0; i < u.NumEmbeddeds(); i++ {
+			if r.carries(u.EmbeddedType(i), seen) {
 				return true
 			}
 		}

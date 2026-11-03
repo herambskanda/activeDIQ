@@ -521,6 +521,216 @@ var S = tenant.Shared
 	wantNone(t, runStatic(t, root, nil))
 }
 
+// T-1433: an interface (any) can box a tenant.ID that the static-type checks never see; asserting it
+// back out of the interface outside the mint allowlist is a mint.
+func TestMintingByTypeAssertion(t *testing.T) {
+	root := build(t, map[string]string{
+		"internal/platform/tenant/deep/deep.go": `package deep
+
+import "fx.test/internal/platform/tenant"
+
+type Carrier struct{ T tenant.ID }
+
+func Any() any { return tenant.ID{} } // the tenant tree may mint and box
+`,
+		"internal/modules/p/p.go": `package p
+
+import (
+	"fx.test/internal/platform/tenant"
+	"fx.test/internal/platform/tenant/deep"
+)
+
+func Value() tenant.ID { return deep.Any().(tenant.ID) } // line 8
+
+func Pointer(x any) *tenant.ID { return x.(*tenant.ID) } // line 10
+
+func CommaOk(x any) bool { _, ok := x.(tenant.ID); return ok } // line 12
+
+func Switch(x any) {
+	switch v := x.(type) {
+	case int:
+		_ = v
+	case tenant.ID: // line 18
+		_ = v
+	case *tenant.ID: // line 20
+		_ = v
+	}
+}
+
+func Carrying(x any) deep.Carrier { return x.(deep.Carrier) } // line 25
+
+var Pkg = deep.Any().(tenant.ID) // line 27
+
+func Slice(x any) []tenant.ID { return x.([]tenant.ID) } // line 29
+
+func Map(x any) map[string]tenant.ID { return x.(map[string]tenant.ID) } // line 31
+
+func Array(x any) [2]tenant.ID { return x.([2]tenant.ID) } // line 33
+
+func Chan(x any) chan tenant.ID { return x.(chan tenant.ID) } // line 35
+
+func DoublePtr(x any) **tenant.ID { return x.(**tenant.ID) } // line 37
+
+type Sl []tenant.ID
+
+func Named(x any) Sl { return x.(Sl) } // line 41
+
+type Inner struct{ T tenant.ID }
+type Outer struct{ In Inner }
+
+func Nested(x any) Outer { return x.(Outer) } // line 46
+
+func Unnamed(x any) struct{ T tenant.ID } { return x.(struct{ T tenant.ID }) } // line 48
+
+type Node struct {
+	Next *Node
+	T    tenant.ID
+}
+
+func Recursive(x any) *Node { return x.(*Node) } // line 55
+
+func Func(x any) func() tenant.ID { return x.(func() tenant.ID) } // line 57
+
+func Iface(x any) interface{ ID() tenant.ID } { return x.(interface{ ID() tenant.ID }) } // line 59
+
+type Loop struct{ Next *Loop }
+
+func FineRecursive(x any) *Loop { return x.(*Loop) }
+
+func FineFuncParam(x any) func(tenant.ID) { return x.(func(tenant.ID)) }
+
+func Fine(x any) string { s, _ := x.(string); return s }
+
+func FineSwitch(x any) {
+	switch x.(type) {
+	case error, int:
+	}
+}
+`,
+		"internal/modules/p/p_test.go": `package p
+
+import "fx.test/internal/platform/tenant"
+
+func fixture(x any) tenant.ID { return x.(tenant.ID) } // a test may assert
+`,
+		"internal/platform/authn/ctx.go": `package authn
+
+import "fx.test/internal/platform/tenant"
+
+func FromContext(x any) tenant.ID { return x.(tenant.ID) } // authn reads context values
+`,
+	})
+	fs := runStatic(t, root, nil)
+	for _, line := range []int{8, 10, 12, 18, 20, 25, 27, 29, 31, 33, 35, 37, 41, 46, 48, 55, 57, 59} {
+		wantAt(t, fs, RuleMint, "internal/modules/p/p.go", line)
+	}
+	if len(fs) != 18 {
+		t.Errorf("want exactly 18 findings, got:\n%s", dump(fs))
+	}
+}
+
+// T-1433: a type assertion to a type parameter is judged where a caller picks a type argument that
+// carries a tenant.ID, whichever package the generic lives in.
+// genericProduct is the product package of TestMintingByGenericTypeAssertion; every line marked
+// "// want" must be reported, and nothing else.
+const genericProduct = `package p
+
+import (
+	"context"
+
+	"fx.test/internal/modules/box"
+	"fx.test/internal/platform/authn"
+	"fx.test/internal/platform/tenant"
+	"fx.test/internal/platform/tenant/deep"
+)
+
+func cast[T any](x any) T { return x.(T) } // judged where instantiated, not here
+
+func Local() tenant.ID { return cast[tenant.ID](deep.Any()) } // want
+
+func TreeCast() tenant.ID { return deep.Cast[tenant.ID](deep.Any()) } // want
+
+func Ctx(ctx context.Context) tenant.ID { v, _ := authn.CtxVal[tenant.ID](ctx); return v } // want
+
+func Inferred(x any) []tenant.ID { var out []tenant.ID; return pick(x, out) } // want
+
+func pick[T any](x any, _ T) T { return cast[T](x) } // reaches the assertion through cast
+
+func Method() tenant.ID { return box.Box[tenant.ID]{}.Get(deep.Any()) } // want
+
+func Value() tenant.ID { b := box.Box[tenant.ID]{}; f := b.Get; return f(nil) } // want
+
+func Switch[T any](x any) {
+	switch x.(type) {
+	case T:
+	}
+}
+
+func UseSwitch(x any) { Switch[tenant.ID](x) } // want
+
+func Constrained[T interface{ tenant.ID | int }](x any) T { return x.(T) } // want
+
+type Holder[T any] struct{ V T }
+
+func Wrapped(x any) Holder[tenant.ID] { return cast[Holder[tenant.ID]](x) } // want
+
+func FineString(x any) string { return cast[string](x) }
+
+func FineCtx(ctx context.Context) int { v, _ := authn.CtxVal[int](ctx); return v }
+
+func FineBox() string { return box.Box[string]{}.Get(nil) }
+
+func Plain[T any](v T) T { return v } // no assertion, so passing an ID through is not a mint
+
+func FinePlain(id tenant.ID) tenant.ID { return Plain(id) }
+`
+
+func TestMintingByGenericTypeAssertion(t *testing.T) {
+	root := build(t, map[string]string{
+		"internal/platform/tenant/deep/deep.go": `package deep
+
+import "fx.test/internal/platform/tenant"
+
+func Any() any { return tenant.ID{} }
+
+// Cast lives in the tenant tree, where asserting is allowed.
+func Cast[T any](x any) T { return x.(T) }
+`,
+		"internal/modules/box/box.go": `package box
+
+// Box is outside the mint allowlist: its assertion to T is judged where a caller picks T.
+type Box[T any] struct{}
+
+func (Box[T]) Get(x any) T { return x.(T) }
+`,
+		"internal/platform/authn/ctx.go": `package authn
+
+import "context"
+
+type key struct{}
+
+func CtxVal[T any](ctx context.Context) (T, bool) { v, ok := ctx.Value(key{}).(T); return v, ok }
+`,
+		"internal/modules/p/p.go": genericProduct,
+	})
+	fs := runStatic(t, root, nil)
+	n := 0
+	for i, l := range strings.Split(genericProduct, "\n") {
+		if strings.Contains(l, "// want") {
+			wantAt(t, fs, RuleMint, "internal/modules/p/p.go", i+1)
+			n++
+		}
+	}
+	for _, f := range fs {
+		if f.File != "internal/modules/p/p.go" || f.Rule != RuleMint {
+			t.Errorf("unexpected finding %s", f)
+		}
+	}
+	if len(fs) != n {
+		t.Errorf("want exactly %d findings, got:\n%s", n, dump(fs))
+	}
+}
+
 func TestMintingByRegisteredFunction(t *testing.T) {
 	root := build(t, map[string]string{
 		"internal/modules/enroll/enroll.go": `package enroll

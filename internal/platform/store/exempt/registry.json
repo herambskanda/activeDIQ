@@ -43,6 +43,13 @@
   ],
   "platformPaths": [
     {
+      "package": "internal/platform/fleet",
+      "function": "IdentityFrom",
+      "reason": "Reads the authenticated component Identity (which carries the tenant.ID parsed from the verified leaf certificate) back out of the request context, where WithIdentity stored it as an interface value. The assertion is a read, not a mint: ctxKey is unexported, the only writers are the fleet gateway and Mux after the certificate chain verified, no message field is ever decoded into it, and the tenant it returns is the one the per-tenant CA check already bound (T-1433; T5 judges type assertions to a tenant-carrying type as minting; TM-Q8).",
+      "withPlatform": false,
+      "mintsTenantID": true
+    },
+    {
       "package": "internal/platform/fleet/fleetsql",
       "function": "TrustAnchors.Load",
       "reason": "The gateway's client-CA pool holds every tenant's CA certificates, so one read runs in platform scope and calls the SECURITY DEFINER function fleet_ca_trust_anchors(), the only path to those rows: its owner role can read public certificate columns only, never sealed_key, and the function refuses a tenant context (T-0712, T-0733; TM-A11, TM-D24). It parses the tenant IDs the function returns from fleet_ca rows into typed IDs; it grants no access with them and a per-tenant check of the leaf's issuer still runs on every RPC (TM-Q8).",
