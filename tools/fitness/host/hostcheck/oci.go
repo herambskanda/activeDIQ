@@ -191,8 +191,9 @@ func CollectOCI(ctx context.Context, repo string, pg *pgharness.Server, log func
 	defer func() { _, _ = docker(context.Background(), nil, "rmi", "-f", tag) }()
 
 	// --- remote DSN cases: each is a real boot of the real server, offered a DSN to a non-loopback host.
-	// 192.0.2.1 is TEST-NET-1 (RFC 5737): nothing answers, so "Contacted" is judged by how long the boot
-	// took to refuse, and by the refusal text, which the store emits before any dial.
+	// That host is a listener this harness owns (dialSink): "Contacted" is whether anything connected to it,
+	// not how long the boot took (T-1415). The refusal text, which the store emits before any dial, is
+	// asserted separately.
 	bad := []struct{ mode, extra string }{
 		{"disable", "sslmode=disable"},
 		{"allow", "sslmode=allow"},
@@ -206,25 +207,38 @@ func CollectOCI(ctx context.Context, repo string, pg *pgharness.Server, log func
 		return o, fmt.Errorf("provision the KEK: %v", err)
 	}
 	for _, b := range bad {
+		sink, err := newDialSink()
+		if err != nil {
+			return o, err
+		}
+		// Positive control: the sink counts a dial on this machine. Without it a green result could only
+		// mean the counter is unreachable from here.
+		if err := sinkSelfTest(sink); err != nil {
+			sink.Close()
+			return o, err
+		}
 		p, err := freePort()
 		if err != nil {
 			return o, err
 		}
 		c, err := runServer(ctx, tag, append([]string{
-			"ACTIVEDIQ_DATABASE_DSN=postgres://u:p@192.0.2.1:5432/d?" + b.extra,
+			"ACTIVEDIQ_DATABASE_DSN=postgres://u:p@" + sink.Addr() + "/d?" + b.extra,
 			fmt.Sprintf("ACTIVEDIQ_API_ADDR=127.0.0.1:%d", p),
 		}, kek.env...), append([]string{"--user", fmt.Sprintf("%d:%d", serviceUID, serviceUID), "--tmpfs", tlsMount + ":uid=10001,gid=10001,mode=0700"}, kek.mounts()...)...)
 		if err != nil {
+			sink.Close()
 			return o, err
 		}
 		start := time.Now()
-		code, _, exited := waitExit(ctx, c, 20*time.Second)
+		code, _, exited := waitExit(ctx, c, 60*time.Second)
 		logs := combinedLogs(ctx, c)
 		took := time.Since(start)
 		c.rm()
 		refused := exited && code != 0 && strings.Contains(logs, "refusing the database connection")
-		o.DSN = append(o.DSN, DSNProbe{Mode: b.mode, Remote: true, Accepted: !refused, Contacted: !refused || took > 5*time.Second})
-		log("dsn %-28s refused=%v exit=%d in %s", b.mode, refused, code, took.Round(time.Millisecond))
+		conns, nbytes := sink.Seen()
+		sink.Close()
+		o.DSN = append(o.DSN, dsnProbe(b.mode, refused, sink))
+		log("dsn %-28s refused=%v exit=%d in %s; sink saw %d connection(s), %d byte(s)", b.mode, refused, code, took.Round(time.Millisecond), conns, nbytes)
 	}
 
 	// --- the booted install: PostgreSQL on loopback (exempt from the TLS rule), migrated.
