@@ -370,13 +370,13 @@ func (r *runner) scan(root ast.Node, file, key string) {
 					}
 				}
 				if r.mintingFunc(fn) {
-					r.minted(x.Pos(), file, key, "a use of "+fn.Name()+", which returns a tenant.ID (a call, or a function or method value)")
+					r.minted(x.Pos(), file, key, "a use of "+fn.Name()+", whose result carries a tenant.ID (a call, or a function or method value)")
 				}
 			}
 			// An exported tenant.ID variable of the tenant tree hands every reader a ready-made ID.
 			if v, ok := obj.(*types.Var); ok && !v.IsField() && v.Exported() && v.Pkg() != nil && v.Parent() == v.Pkg().Scope() &&
-				r.underTenantTree(v.Pkg()) && r.isTenantID(v.Type()) {
-				r.minted(x.Pos(), file, key, "a read of the exported tenant.ID variable "+v.Name())
+				r.underTenantTree(v.Pkg()) && r.carriesID(v.Type()) {
+				r.minted(x.Pos(), file, key, "a read of the exported variable "+v.Name()+", whose type carries a tenant.ID")
 			}
 		}
 		return true
@@ -388,7 +388,8 @@ func (r *runner) underTenantTree(pkg *types.Package) bool {
 	return UnderDir(r.relDir(pkg.Path()), r.cfg.TenantDir)
 }
 
-// mintingFunc reports whether fn lives in the tenant tree and has a tenant.ID among its results.
+// mintingFunc reports whether fn lives in the tenant tree and has a result that carries a tenant.ID
+// (see carriesID).
 // Methods of tenant.ID itself (String, IsZero) only transform an ID that already exists.
 func (r *runner) mintingFunc(fn *types.Func) bool {
 	if r.tenantID == nil || fn.Pkg() == nil || !r.underTenantTree(fn.Pkg()) {
@@ -399,8 +400,68 @@ func (r *runner) mintingFunc(fn *types.Func) bool {
 		return false
 	}
 	for i := 0; i < sig.Results().Len(); i++ {
-		if r.isTenantID(sig.Results().At(i).Type()) {
+		if r.carriesID(sig.Results().At(i).Type()) {
 			return true
+		}
+	}
+	return false
+}
+
+// maxCarryDepth bounds carriesID's walk through nested types.
+const maxCarryDepth = 6
+
+// carriesID reports whether a value of type t can hand its holder a tenant.ID: t is the ID (or a
+// pointer to it), or is built from one through a pointer, slice, array, map key or element, channel,
+// struct field (embedded or not), or the results of a function or interface method. A func-typed
+// variable and a func returning a func are therefore judged by what they eventually return. The walk
+// is bounded by maxCarryDepth and visits each named type once, so recursive types terminate.
+func (r *runner) carriesID(t types.Type) bool {
+	return r.carries(t, 0, map[types.Type]bool{})
+}
+
+func (r *runner) carries(t types.Type, depth int, seen map[types.Type]bool) bool {
+	if t == nil || r.tenantID == nil || depth > maxCarryDepth {
+		return false
+	}
+	if r.isTenantID(t) {
+		return true
+	}
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	switch u := t.(type) {
+	case *types.Named:
+		return r.carries(u.Underlying(), depth+1, seen)
+	case *types.Alias:
+		return r.carries(types.Unalias(u), depth+1, seen)
+	case *types.Pointer:
+		return r.carries(u.Elem(), depth+1, seen)
+	case *types.Slice:
+		return r.carries(u.Elem(), depth+1, seen)
+	case *types.Array:
+		return r.carries(u.Elem(), depth+1, seen)
+	case *types.Chan:
+		return r.carries(u.Elem(), depth+1, seen)
+	case *types.Map:
+		return r.carries(u.Key(), depth+1, seen) || r.carries(u.Elem(), depth+1, seen)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			if r.carries(u.Field(i).Type(), depth+1, seen) {
+				return true
+			}
+		}
+	case *types.Signature:
+		for i := 0; i < u.Results().Len(); i++ {
+			if r.carries(u.Results().At(i).Type(), depth+1, seen) {
+				return true
+			}
+		}
+	case *types.Interface:
+		for i := 0; i < u.NumMethods(); i++ {
+			if r.carries(u.Method(i).Type(), depth+1, seen) {
+				return true
+			}
 		}
 	}
 	return false

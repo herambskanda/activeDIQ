@@ -338,6 +338,170 @@ var fixture = tenant.Shared // a test may mint
 	}
 }
 
+// carrierFiles are tenant-tree values whose type only carries a tenant.ID (T-1430): none is an ID
+// itself, each hands its holder one.
+var carrierFiles = map[string]string{
+	"internal/platform/tenant/tenanttest/carriers.go": `package tenanttest
+
+import "fx.test/internal/platform/tenant"
+
+var Mint = NewID
+var MintPtr = func() *tenant.ID { x := NewID(); return &x }
+
+func IDs() []tenant.ID { return []tenant.ID{{7}} }
+
+type Pair struct{ ID tenant.ID }
+
+func MkPair() Pair { return Pair{ID: tenant.ID{8}} }
+
+var Default = Pair{ID: tenant.ID{9}}
+
+func Maker() func() tenant.ID { return NewID }
+
+var All = []tenant.ID{{10}}
+
+type Named struct{ Pair }
+
+func MkNamed() Named { return Named{} }
+
+func ByName() map[string]tenant.ID { return nil }
+func Grid() [2]tenant.ID           { return [2]tenant.ID{} }
+func Feed() <-chan tenant.ID       { return nil }
+func Ptrs() []*tenant.ID           { return nil }
+
+type Minter interface{ Next() tenant.ID }
+
+var Source Minter
+
+// Carry no ID: reading these is fine.
+var Label = func() string { return "x" }
+var Names = []string{"a"}
+
+func Labels() map[string]string { return nil }
+
+type Plain struct{ Name string }
+
+func MkPlain() Plain { return Plain{} }
+
+// A func that only takes an ID mints nothing.
+var Accept = func(tenant.ID) {}
+
+// A recursive type that carries no ID must terminate.
+type List struct{ Next *List }
+
+func MkList() *List { return nil }
+`,
+}
+
+// T-1430 acceptance 1: a tenant-tree func whose result carries a tenant.ID is a mint.
+func TestMintingByFuncResultCarryingATenantID(t *testing.T) {
+	root := build(t, with(withCarriers(map[string]string{
+		"internal/modules/p/p.go": `package p
+
+import (
+	"fx.test/internal/platform/tenant"
+	"fx.test/internal/platform/tenant/tenanttest"
+)
+
+func B() tenant.ID { return tenanttest.IDs()[0] } // line 8: slice
+
+func C() tenant.ID { return tenanttest.MkPair().ID } // line 10: struct field
+
+func E() tenant.ID { return tenanttest.Maker()() } // line 12: func result
+
+func Embedded() tenant.ID { return tenanttest.MkNamed().ID } // line 14: embedded struct
+
+func Map() tenant.ID { return tenanttest.ByName()["a"] } // line 16: map element
+
+func Arr() tenant.ID { return tenanttest.Grid()[0] } // line 18: array
+
+func Chan() tenant.ID { return <-tenanttest.Feed() } // line 20: channel
+
+func PtrSlice() *tenant.ID { return tenanttest.Ptrs()[0] } // line 22: slice of pointers
+
+func Iface() tenant.ID { return tenanttest.Source.Next() } // line 24: interface var
+
+func Innocent() int { return len(tenanttest.Labels()) + len(tenanttest.MkPlain().Name) } // no ID
+
+func Recursive() *tenanttest.List { return tenanttest.MkList() } // terminates, no ID
+`,
+	})))
+	fs := runStatic(t, root, nil)
+	for _, line := range []int{8, 10, 12, 14, 16, 18, 20, 22, 24} {
+		wantAt(t, fs, RuleMint, "internal/modules/p/p.go", line)
+	}
+	for _, f := range fs {
+		if f.Line > 24 {
+			t.Errorf("a func whose result carries no ID is innocent, got %s", f)
+		}
+	}
+	if len(fs) != 10 { // line 24 is two: the variable and its Next method
+		t.Errorf("want exactly 10 findings, got:\n%s", dump(fs))
+	}
+}
+
+// T-1430 acceptance 2: an exported tenant-tree variable whose type carries a tenant.ID is a mint,
+// a func-typed variable included.
+func TestMintingByExportedVariableCarryingATenantID(t *testing.T) {
+	root := build(t, with(withCarriers(map[string]string{
+		"internal/modules/p/p.go": `package p
+
+import (
+	"fx.test/internal/platform/tenant"
+	"fx.test/internal/platform/tenant/tenanttest"
+)
+
+func A() tenant.ID { return tenanttest.Mint() } // line 8: func-typed var
+
+func D() tenant.ID { return tenanttest.Default.ID } // line 10: struct var
+
+func F() tenant.ID { return tenanttest.All[0] } // line 12: slice var
+
+func J() *tenant.ID { return tenanttest.MintPtr() } // line 14: func-typed var, *ID result
+
+func Innocent() int {
+	tenanttest.Accept(tenant.ID{}) // line 17: the literal is the only finding here
+	return len(tenanttest.Label()) + len(tenanttest.Names)
+}
+`,
+		"internal/modules/p/p_test.go": `package p
+
+import "fx.test/internal/platform/tenant/tenanttest"
+
+var fixture = tenanttest.Default // a test may mint
+`,
+	})))
+	fs := runStatic(t, root, nil)
+	for _, line := range []int{8, 10, 12, 14, 17} {
+		wantAt(t, fs, RuleMint, "internal/modules/p/p.go", line)
+	}
+	if len(fs) != 5 {
+		t.Errorf("want exactly 5 findings (Label, Names and Accept carry no ID, tests may mint), got:\n%s", dump(fs))
+	}
+}
+
+// The tenant tree, authn and the job wrapper may use carriers.
+func TestCarrierFormsAllowedInOwnerPackages(t *testing.T) {
+	root := build(t, with(withCarriers(map[string]string{
+		"internal/platform/authn/more.go": `package authn
+
+import "fx.test/internal/platform/tenant/tenanttest"
+
+var A = tenanttest.Mint()
+var B = tenanttest.IDs()
+var C = tenanttest.Default.ID
+`,
+	})))
+	wantNone(t, runStatic(t, root, nil))
+}
+
+func withCarriers(m map[string]string) map[string]string {
+	for k, v := range carrierFiles {
+		m[k] = v
+	}
+	return m
+}
+
 // The tenant tree itself, authn and the job wrapper keep their power in every form.
 func TestMintingFormsAllowedInOwnerPackages(t *testing.T) {
 	root := build(t, with(map[string]string{
