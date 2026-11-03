@@ -183,11 +183,22 @@ func (r *runner) findTenantID() *types.Named {
 	if r.pass.Pkg.Path() == want || strings.TrimSuffix(r.pass.Pkg.Path(), "_test") == want {
 		tp = r.pass.Pkg
 	}
-	for _, imp := range r.pass.Pkg.Imports() {
-		if imp.Path() == want {
-			tp = imp
+	// Transitively: a package that reaches tenant.ID only through tenanttest imports no tenant package.
+	seen := map[*types.Package]bool{}
+	var walk func(p *types.Package)
+	walk = func(p *types.Package) {
+		for _, imp := range p.Imports() {
+			if seen[imp] {
+				continue
+			}
+			seen[imp] = true
+			if imp.Path() == want {
+				tp = imp
+			}
+			walk(imp)
 		}
 	}
+	walk(r.pass.Pkg)
 	if tp == nil {
 		return nil
 	}
@@ -293,7 +304,6 @@ func (r *runner) mintAllowed(file string, key string) bool {
 
 func (r *runner) decls(f *ast.File, file string, isTest bool) {
 	info := r.pass.TypesInfo
-	storePkg := r.cfg.Module + "/" + r.cfg.StoreDir
 	for _, d := range f.Decls {
 		fd, isFunc := d.(*ast.FuncDecl)
 		key := ""
@@ -310,51 +320,90 @@ func (r *runner) decls(f *ast.File, file string, isTest bool) {
 				}
 			}
 		}
-		if !isFunc || fd.Body == nil {
-			continue
+		switch {
+		case isFunc && fd.Body != nil:
+			r.scan(fd.Body, file, key)
+		case !isFunc:
+			// Package-level var and const initializers run at import time, in no function: they are one
+			// pseudo-function so a mint there is judged like any other (it cannot be registered).
+			if gd, ok := d.(*ast.GenDecl); ok && (gd.Tok == token.VAR || gd.Tok == token.CONST) {
+				r.scan(gd, file, r.dir+".<package-level>")
+			}
 		}
-		ast.Inspect(fd.Body, func(n ast.Node) bool {
-			switch x := n.(type) {
-			case *ast.CompositeLit:
-				if r.isTenantID(info.TypeOf(x)) {
-					r.minted(x.Pos(), file, key, "a tenant.ID composite literal")
-				}
-			case *ast.CallExpr:
-				if tv, ok := info.Types[x.Fun]; ok && tv.IsType() && r.isTenantID(tv.Type) && len(x.Args) == 1 {
-					r.minted(x.Pos(), file, key, "a conversion to tenant.ID")
-				}
-				if fn := r.calleeFunc(x.Fun); fn != nil && r.tenantID != nil && fn.Pkg() != nil && fn.Pkg() == r.tenantID.Obj().Pkg() {
-					sig := fn.Type().(*types.Signature)
-					if recv := sig.Recv(); recv == nil || !r.isTenantID(recv.Type()) {
-						for i := 0; i < sig.Results().Len(); i++ {
-							if r.isTenantID(sig.Results().At(i).Type()) {
-								r.minted(x.Pos(), file, key, "a call to "+fn.Name()+", which returns a tenant.ID")
-								break
-							}
-						}
+	}
+}
+
+// scan applies the mint and WithPlatform rules to every node under root, which sits in function key.
+func (r *runner) scan(root ast.Node, file, key string) {
+	info := r.pass.TypesInfo
+	storePkg := r.cfg.Module + "/" + r.cfg.StoreDir
+	ast.Inspect(root, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.CompositeLit:
+			if r.isTenantID(info.TypeOf(x)) {
+				r.minted(x.Pos(), file, key, "a tenant.ID composite literal")
+			}
+		case *ast.CallExpr:
+			if tv, ok := info.Types[x.Fun]; ok && tv.IsType() && r.isTenantID(tv.Type) && len(x.Args) == 1 {
+				r.minted(x.Pos(), file, key, "a conversion to tenant.ID")
+			}
+		case *ast.IndexExpr:
+			if r.isTenantID(info.TypeOf(x.X)) {
+				r.minted(x.Pos(), file, key, "an index into tenant.ID bytes")
+			}
+		case *ast.SliceExpr:
+			if r.isTenantID(info.TypeOf(x.X)) {
+				r.minted(x.Pos(), file, key, "a slice of tenant.ID bytes")
+			}
+		case *ast.Ident:
+			obj := info.Uses[x]
+			if obj == nil {
+				break
+			}
+			// Every use of a function, not only a call: `f := tenanttest.Seed; f()` and a method value
+			// mint just as the call does.
+			if fn, ok := obj.(*types.Func); ok {
+				if fn.Name() == "WithPlatform" && fn.Pkg() != nil && fn.Pkg().Path() == storePkg && r.dir != r.cfg.StoreDir {
+					r.obs.set(r.obs.WithPlat, key)
+					if !r.withPlat[key] {
+						r.report(x.Pos(), RuleWithPlat, "WithPlatform used in "+key+", which is not a registered platform path (add it to the exemption registry with a reason)")
 					}
 				}
-			case *ast.IndexExpr:
-				if r.isTenantID(info.TypeOf(x.X)) {
-					r.minted(x.Pos(), file, key, "an index into tenant.ID bytes")
-				}
-			case *ast.SliceExpr:
-				if r.isTenantID(info.TypeOf(x.X)) {
-					r.minted(x.Pos(), file, key, "a slice of tenant.ID bytes")
-				}
-			case *ast.Ident:
-				if obj := info.Uses[x]; obj != nil {
-					if fn, ok := obj.(*types.Func); ok && fn.Name() == "WithPlatform" && fn.Pkg() != nil && fn.Pkg().Path() == storePkg && r.dir != r.cfg.StoreDir {
-						r.obs.set(r.obs.WithPlat, key)
-						if !r.withPlat[key] {
-							r.report(x.Pos(), RuleWithPlat, "WithPlatform used in "+key+", which is not a registered platform path (add it to the exemption registry with a reason)")
-						}
-					}
+				if r.mintingFunc(fn) {
+					r.minted(x.Pos(), file, key, "a use of "+fn.Name()+", which returns a tenant.ID (a call, or a function or method value)")
 				}
 			}
-			return true
-		})
+			// An exported tenant.ID variable of the tenant tree hands every reader a ready-made ID.
+			if v, ok := obj.(*types.Var); ok && !v.IsField() && v.Exported() && v.Pkg() != nil && v.Parent() == v.Pkg().Scope() &&
+				r.underTenantTree(v.Pkg()) && r.isTenantID(v.Type()) {
+				r.minted(x.Pos(), file, key, "a read of the exported tenant.ID variable "+v.Name())
+			}
+		}
+		return true
+	})
+}
+
+// underTenantTree reports whether pkg is the tenant package or one of its subpackages (tenanttest).
+func (r *runner) underTenantTree(pkg *types.Package) bool {
+	return UnderDir(r.relDir(pkg.Path()), r.cfg.TenantDir)
+}
+
+// mintingFunc reports whether fn lives in the tenant tree and has a tenant.ID among its results.
+// Methods of tenant.ID itself (String, IsZero) only transform an ID that already exists.
+func (r *runner) mintingFunc(fn *types.Func) bool {
+	if r.tenantID == nil || fn.Pkg() == nil || !r.underTenantTree(fn.Pkg()) {
+		return false
 	}
+	sig := fn.Type().(*types.Signature)
+	if recv := sig.Recv(); recv != nil && r.isTenantID(recv.Type()) {
+		return false
+	}
+	for i := 0; i < sig.Results().Len(); i++ {
+		if r.isTenantID(sig.Results().At(i).Type()) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *runner) calleeFunc(fun ast.Expr) *types.Func {

@@ -186,6 +186,177 @@ func fixture() tenant.ID { return tenant.ID{9} } // a test may mint
 	}
 }
 
+// tenanttestFiles is test support under the tenant tree, as in the product: it mints by design, so
+// product packages must not reach its minting functions in any form.
+var tenanttestFiles = map[string]string{
+	"internal/platform/tenant/tenanttest/tenanttest.go": `package tenanttest
+
+import "fx.test/internal/platform/tenant"
+
+func NewID() tenant.ID { return tenant.ID{3} }
+
+type Fixture struct{}
+
+func (Fixture) ID() tenant.ID { return tenant.ID{4} }
+
+// Name returns no ID: using it is fine.
+func Name() string { return "t" }
+`,
+	"internal/platform/tenant/vars.go": `package tenant
+
+// Shared is the kind of variable that must not exist: every reader would get a ready-made ID.
+var Shared = ID{5}
+
+var SharedPtr = &ID{6}
+
+var Count = 3
+`,
+}
+
+func with(m map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range tenanttestFiles {
+		out[k] = v
+	}
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+// T-1428 acceptance 1: package-level initializers are judged like function bodies, including a
+// package that reaches tenant.ID only through tenanttest.
+func TestMintingInPackageLevelInitializers(t *testing.T) {
+	root := build(t, with(map[string]string{
+		"internal/modules/p/p.go": `package p
+
+import (
+	"fx.test/internal/platform/tenant"
+	"fx.test/internal/platform/tenant/tenanttest"
+)
+
+var A = tenanttest.NewID() // line 8
+
+var B = tenant.FromBytes([16]byte{}) // line 10
+
+var C = tenant.ID{1} // line 12
+
+var D = tenant.ID([16]byte{}) // line 14
+
+var (
+	E, F = 1, tenant.ID{2} // line 17
+)
+
+var G = func() tenant.ID { return tenant.ID{} }() // line 20
+
+var Name = tenanttest.Name()
+`,
+	}))
+	fs := runStatic(t, root, nil)
+	for _, line := range []int{8, 10, 12, 14, 17, 20} {
+		wantAt(t, fs, RuleMint, "internal/modules/p/p.go", line)
+	}
+	if len(fs) != 6 {
+		t.Errorf("want exactly 6 findings (Name is innocent), got:\n%s", dump(fs))
+	}
+}
+
+// T-1428 acceptance 2: a function or method value is a mint at the point it is taken.
+func TestMintingByFunctionAndMethodValues(t *testing.T) {
+	root := build(t, with(map[string]string{
+		"internal/modules/p/p.go": `package p
+
+import (
+	"fx.test/internal/platform/tenant"
+	"fx.test/internal/platform/tenant/tenanttest"
+)
+
+func FuncValue() tenant.ID {
+	f := tenanttest.NewID // line 9
+	return f()
+}
+
+func MethodValue() tenant.ID {
+	m := tenanttest.Fixture{}.ID // line 14
+	return m()
+}
+
+func MethodExpr() tenant.ID {
+	return tenanttest.Fixture.ID(tenanttest.Fixture{}) // line 19
+}
+
+func TenantFuncValue() tenant.ID {
+	g := tenant.FromBytes // line 23
+	return g([16]byte{})
+}
+
+var Pkg = tenanttest.NewID // line 27
+
+func Innocent() string { return tenanttest.Name() + tenant.ID{}.String() } // ID{} is line 29
+
+type Embed struct{ tenanttest.Fixture }
+
+func Promoted(e Embed) tenant.ID { return e.ID() } // line 33
+`,
+	}))
+	fs := runStatic(t, root, nil)
+	for _, line := range []int{9, 14, 19, 23, 27, 29, 33} {
+		wantAt(t, fs, RuleMint, "internal/modules/p/p.go", line)
+	}
+	if len(fs) != 7 {
+		t.Errorf("want exactly 7 findings, got:\n%s", dump(fs))
+	}
+}
+
+// T-1428 acceptance 3: reading an exported tenant.ID variable of the tenant tree is a mint.
+func TestMintingByExportedTenantIDVariable(t *testing.T) {
+	root := build(t, with(map[string]string{
+		"internal/modules/p/p.go": `package p
+
+import "fx.test/internal/platform/tenant"
+
+func Read() tenant.ID { return tenant.Shared } // line 5
+
+func ReadPtr() *tenant.ID { return tenant.SharedPtr } // line 7
+
+func Other() int { return tenant.Count }
+
+func Tenanted(id tenant.ID) string { return id.String() }
+`,
+		"internal/modules/p/p_test.go": `package p
+
+import "fx.test/internal/platform/tenant"
+
+var fixture = tenant.Shared // a test may mint
+`,
+	}))
+	fs := runStatic(t, root, nil)
+	wantAt(t, fs, RuleMint, "internal/modules/p/p.go", 5)
+	wantAt(t, fs, RuleMint, "internal/modules/p/p.go", 7)
+	if len(fs) != 2 {
+		t.Errorf("want exactly 2 findings (Count is not an ID, tests may mint), got:\n%s", dump(fs))
+	}
+}
+
+// The tenant tree itself, authn and the job wrapper keep their power in every form.
+func TestMintingFormsAllowedInOwnerPackages(t *testing.T) {
+	root := build(t, with(map[string]string{
+		"internal/platform/authn/more.go": `package authn
+
+import (
+	"fx.test/internal/platform/tenant"
+	"fx.test/internal/platform/tenant/tenanttest"
+)
+
+var A = tenanttest.NewID()
+var f = tenanttest.NewID
+var m = tenanttest.Fixture{}.ID
+var S = tenant.Shared
+`,
+	}))
+	wantNone(t, runStatic(t, root, nil))
+}
+
 func TestMintingByRegisteredFunction(t *testing.T) {
 	root := build(t, map[string]string{
 		"internal/modules/enroll/enroll.go": `package enroll
