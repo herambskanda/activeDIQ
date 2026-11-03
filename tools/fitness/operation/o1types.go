@@ -76,7 +76,9 @@ func CheckO1Types(root string) ([]Violation, error) {
 				return nil, fmt.Errorf("O1 types: %s on %s: %w", act.Analyzer.Name, act.Package.PkgPath, act.Err)
 			}
 			for _, d := range act.Diagnostics {
-				pos := act.Package.Fset.Position(d.Pos)
+				// The real position, not the //line-adjusted one: a file that renames itself must not
+				// hide its true path from triage or from the dedupe key (T-1423).
+				pos := act.Package.Fset.PositionFor(d.Pos, false)
 				rel, err := filepath.Rel(absRoot, pos.Filename)
 				if err != nil {
 					rel = pos.Filename
