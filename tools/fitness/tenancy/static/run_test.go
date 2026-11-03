@@ -680,6 +680,18 @@ func FineCtx(ctx context.Context) int { v, _ := authn.CtxVal[int](ctx); return v
 
 func FineBox() string { return box.Box[string]{}.Get(nil) }
 
+func Factory() tenant.ID { return box.New[tenant.ID]().Get(deep.Any()) } // want
+
+func Convert() tenant.ID { var g box.Getter[tenant.ID] = box.Box[tenant.ID]{}; return g.Get(deep.Any()) } // want
+
+func Behind[T any]() box.Getter[T] { return box.New[T]() } // reaches the assertion through New
+
+func ViaBehind() tenant.ID { return Behind[tenant.ID]().Get(deep.Any()) } // want
+
+func FineFactory() string { return box.New[string]().Get(nil) }
+
+func FineConvert() string { var g box.Getter[string] = box.Box[string]{}; return g.Get(nil) }
+
 func Plain[T any](v T) T { return v } // no assertion, so passing an ID through is not a mint
 
 func FinePlain(id tenant.ID) tenant.ID { return Plain(id) }
@@ -702,6 +714,15 @@ func Cast[T any](x any) T { return x.(T) }
 type Box[T any] struct{}
 
 func (Box[T]) Get(x any) T { return x.(T) }
+
+// Getter behind an interface: the assertion is in impl, reached through New.
+type Getter[T any] interface{ Get(any) T }
+
+type impl[T any] struct{}
+
+func (impl[T]) Get(x any) T { return x.(T) }
+
+func New[T any]() Getter[T] { return impl[T]{} }
 `,
 		"internal/platform/authn/ctx.go": `package authn
 
@@ -714,20 +735,19 @@ func CtxVal[T any](ctx context.Context) (T, bool) { v, ok := ctx.Value(key{}).(T
 		"internal/modules/p/p.go": genericProduct,
 	})
 	fs := runStatic(t, root, nil)
-	n := 0
+	// A line may carry two findings (the generic type and the method call on it), so the exact check is
+	// on the set of lines.
+	wantLines := map[int]bool{}
 	for i, l := range strings.Split(genericProduct, "\n") {
 		if strings.Contains(l, "// want") {
 			wantAt(t, fs, RuleMint, "internal/modules/p/p.go", i+1)
-			n++
+			wantLines[i+1] = true
 		}
 	}
 	for _, f := range fs {
-		if f.File != "internal/modules/p/p.go" || f.Rule != RuleMint {
+		if f.File != "internal/modules/p/p.go" || f.Rule != RuleMint || !wantLines[f.Line] {
 			t.Errorf("unexpected finding %s", f)
 		}
-	}
-	if len(fs) != n {
-		t.Errorf("want exactly %d findings, got:\n%s", n, dump(fs))
 	}
 }
 

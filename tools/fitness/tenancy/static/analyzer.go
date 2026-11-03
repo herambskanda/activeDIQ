@@ -516,6 +516,15 @@ func (r *runner) exportAssertionFacts() {
 							}
 						}
 					}
+					// Instantiating a generic type whose methods assert to its parameter hands the
+					// assertion to whoever holds the value, possibly behind an interface (`New[T]() Getter[T]`).
+					if tn, targs := r.typeInstance(x); tn != nil {
+						for _, i := range typeAsserts(tn, assertedIdx) {
+							if i < len(targs) {
+								mark(targs[i])
+							}
+						}
+					}
 				}
 				return true
 			})
@@ -576,6 +585,15 @@ func (r *runner) instance(id *ast.Ident) (*types.Func, []types.Type) {
 // parameters, when the caller picks a type argument that carries a tenant.ID: the generic hands the
 // caller an ID boxed in an interface value, which is the assertion mint with the assertion elsewhere.
 func (r *runner) instantiation(id *ast.Ident, file, key string) {
+	if tn, targs := r.typeInstance(id); tn != nil {
+		for _, i := range typeAsserts(tn, r.importedAsserts) {
+			if i < len(targs) && r.carriesID(targs[i]) {
+				r.minted(id.Pos(), file, key, "a use of the generic type "+tn.Name()+", whose methods type-assert to its type parameter, with "+
+					types.TypeString(targs[i], func(p *types.Package) string { return p.Name() })+", which carries a tenant.ID")
+				return
+			}
+		}
+	}
 	callee, targs := r.instance(id)
 	if callee == nil {
 		return
@@ -587,6 +605,48 @@ func (r *runner) instantiation(id *ast.Ident, file, key string) {
 			return
 		}
 	}
+}
+
+// typeInstance resolves an identifier that instantiates a generic named type to the generic type and the
+// type arguments it was given.
+func (r *runner) typeInstance(id *ast.Ident) (*types.TypeName, []types.Type) {
+	tn, ok := r.pass.TypesInfo.Uses[id].(*types.TypeName)
+	if !ok {
+		return nil, nil
+	}
+	inst, ok := r.pass.TypesInfo.Instances[id]
+	if !ok {
+		return nil, nil
+	}
+	out := make([]types.Type, inst.TypeArgs.Len())
+	for i := range out {
+		out[i] = inst.TypeArgs.At(i)
+	}
+	if n, ok := tn.Type().(*types.Named); ok {
+		tn = n.Origin().Obj()
+	}
+	return tn, out
+}
+
+// typeAsserts is the set of type-parameter positions of a generic named type that any of its methods
+// type-asserts to (the receiver's parameters line up with the type's, in order). lookup gives a method's
+// positions: the facts of the method, or the in-progress fixed point.
+func typeAsserts(tn *types.TypeName, lookup func(*types.Func) []int) []int {
+	n, ok := tn.Type().(*types.Named)
+	if !ok {
+		return nil
+	}
+	seen := map[int]bool{}
+	var out []int
+	for i := 0; i < n.NumMethods(); i++ {
+		for _, p := range lookup(n.Method(i)) {
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	return out
 }
 
 // typeParamsIn appends every type parameter mentioned by t: through type arguments of named types and
