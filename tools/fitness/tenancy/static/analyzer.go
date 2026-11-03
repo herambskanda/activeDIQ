@@ -183,11 +183,23 @@ func (r *runner) findTenantID() *types.Named {
 	if r.pass.Pkg.Path() == want || strings.TrimSuffix(r.pass.Pkg.Path(), "_test") == want {
 		tp = r.pass.Pkg
 	}
-	for _, imp := range r.pass.Pkg.Imports() {
-		if imp.Path() == want {
-			tp = imp
+	// The tenant package may be reached only transitively: a package that imports tenanttest and not
+	// tenant still holds a tenant.ID the moment it calls tenanttest.NewID (T-1426).
+	seen := map[*types.Package]bool{}
+	var walk func(p *types.Package)
+	walk = func(p *types.Package) {
+		for _, imp := range p.Imports() {
+			if seen[imp] {
+				continue
+			}
+			seen[imp] = true
+			if imp.Path() == want {
+				tp = imp
+			}
+			walk(imp)
 		}
 	}
+	walk(r.pass.Pkg)
 	if tp == nil {
 		return nil
 	}
@@ -286,6 +298,14 @@ func (r *runner) isTenantID(t types.Type) bool {
 	return types.Identical(t, r.tenantID)
 }
 
+// underTenantDir reports whether an import path is the tenant package or any package beneath it. Those
+// packages may mint, so a function they export that returns a tenant.ID hands the power to every caller
+// (a tenanttest.NewID wrapper would launder tenant.New): T5 judges the call site, not only the tenant
+// package's own functions (T-1426).
+func (r *runner) underTenantDir(pkgPath string) bool {
+	return UnderDir(pkgPath, r.cfg.Module+"/"+r.cfg.TenantDir)
+}
+
 func (r *runner) mintAllowed(file string, key string) bool {
 	return strings.HasSuffix(file, "_test.go") || UnderDir(r.dir, r.cfg.TenantDir) || UnderDir(r.dir, r.cfg.AuthnDir) ||
 		UnderDir(r.dir, r.cfg.JobsDir) || r.mint[key]
@@ -323,7 +343,7 @@ func (r *runner) decls(f *ast.File, file string, isTest bool) {
 				if tv, ok := info.Types[x.Fun]; ok && tv.IsType() && r.isTenantID(tv.Type) && len(x.Args) == 1 {
 					r.minted(x.Pos(), file, key, "a conversion to tenant.ID")
 				}
-				if fn := r.calleeFunc(x.Fun); fn != nil && r.tenantID != nil && fn.Pkg() != nil && fn.Pkg() == r.tenantID.Obj().Pkg() {
+				if fn := r.calleeFunc(x.Fun); fn != nil && r.tenantID != nil && fn.Pkg() != nil && r.underTenantDir(fn.Pkg().Path()) {
 					sig := fn.Type().(*types.Signature)
 					if recv := sig.Recv(); recv == nil || !r.isTenantID(recv.Type()) {
 						for i := 0; i < sig.Results().Len(); i++ {

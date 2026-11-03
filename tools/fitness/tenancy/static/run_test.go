@@ -186,6 +186,64 @@ func fixture() tenant.ID { return tenant.ID{9} } // a test may mint
 	}
 }
 
+// T-1426: a sub-package of the tenant package may mint, so an exported function there that returns a
+// tenant.ID must not launder minting for its callers.
+func TestMintingThroughTenantSubpackageWrapper(t *testing.T) {
+	root := build(t, map[string]string{
+		"internal/platform/tenant/tenanttest/tenanttest.go": `package tenanttest
+
+import "fx.test/internal/platform/tenant"
+
+type Fixture struct{}
+
+func NewID() tenant.ID { return tenant.FromBytes([16]byte{1}) }
+
+func NewIDPtr() *tenant.ID { id := NewID(); return &id }
+
+func (Fixture) ID() tenant.ID { return NewID() }
+
+func Pair() (string, tenant.ID) { return "n", NewID() }
+
+func Name() string { return "n" }
+
+func Echo(id tenant.ID) tenant.ID { return id }
+`,
+		"internal/platform/tenant/provision/provision.go": `package provision
+
+import "fx.test/internal/platform/tenant/tenanttest"
+
+func Make() { _ = tenanttest.NewID() } // a package under the tenant dir may mint
+`,
+		"internal/modules/m/m.go": `package m
+
+import "fx.test/internal/platform/tenant/tenanttest"
+
+func A() { _ = tenanttest.NewID() } // line 5
+
+func B() { _ = tenanttest.NewIDPtr() } // line 7
+
+func C() { _ = tenanttest.Fixture{}.ID() } // line 9
+
+func D() { _, _ = tenanttest.Pair() } // line 11
+
+func E() string { return tenanttest.Name() }
+`,
+		"internal/modules/m/m_test.go": `package m
+
+import "fx.test/internal/platform/tenant/tenanttest"
+
+func fixture() { _ = tenanttest.NewID() } // a test may mint
+`,
+	})
+	fs := runStatic(t, root, nil)
+	for _, line := range []int{5, 7, 9, 11} {
+		wantAt(t, fs, RuleMint, "internal/modules/m/m.go", line)
+	}
+	if len(fs) != 4 {
+		t.Errorf("want exactly 4 findings (Name, Echo-free callers and tests are clean), got:\n%s", dump(fs))
+	}
+}
+
 func TestMintingByRegisteredFunction(t *testing.T) {
 	root := build(t, map[string]string{
 		"internal/modules/enroll/enroll.go": `package enroll
