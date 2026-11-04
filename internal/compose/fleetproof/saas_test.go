@@ -8,8 +8,14 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
+	"io/fs"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -21,6 +27,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/skenzeriq/activediq/internal/compose/connector"
 	"github.com/skenzeriq/activediq/internal/compose/profile"
@@ -532,7 +539,151 @@ func TestSaaSTwoTenantsTwoRemoteConnectorsCannotCrossTenants(t *testing.T) {
 				t.Fatalf("B's rows changed:\nbefore %s\nafter  %s", rowsB, got)
 			}
 		})
+
+		t.Run("2b a message that A's certificate sends, whose body names B, is refused", func(t *testing.T) {
+			// TM-TB6-T3's attacker holds A's certificate and writes frames of his own on a tunnel of A's
+			// tenant, bypassing A's Mux. He opens a component-to-server call on a Connector method (the
+			// contract binds the connector as the callee, never the caller) with a body that names B's
+			// connection and B's directory. The server must close the call PERMISSION_DENIED and attach
+			// nothing to B.
+			c.a.reads.Store(0)
+			c.b.reads.Store(0)
+			const hostile = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+			cc := c.dial(t, c.caA.clientCert(t, c.tidA, hostile))
+			s, err := cc.NewStream(ctx, &grpc.StreamDesc{ClientStreams: true, ServerStreams: true}, "/activediq.fleet.v1.Fleet/Tunnel")
+			if err != nil {
+				t.Fatalf("open the hostile tunnel: %v", err)
+			}
+			body, err := proto.Marshal(readReq(ref(connB, c.b.ident)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			const callID = 2 // even: opened by the component side
+			for _, f := range []*fleetv1.TunnelFrame{
+				{CallId: callID, Body: &fleetv1.TunnelFrame_Open{Open: &fleetv1.CallOpen{Method: connectorv1.Connector_Read_FullMethodName}}},
+				{CallId: callID, Body: &fleetv1.TunnelFrame_Data{Data: &fleetv1.CallData{Payload: body}}},
+				{CallId: callID, Body: &fleetv1.TunnelFrame_HalfClose{HalfClose: &fleetv1.CallHalfClose{}}},
+			} {
+				if err := s.SendMsg(f); err != nil {
+					break // the server may already have closed the tunnel; the answer is read below
+				}
+			}
+			var closed *fleetv1.CallClose
+			var recvErr error
+			for closed == nil {
+				var fr fleetv1.TunnelFrame
+				if recvErr = s.RecvMsg(&fr); recvErr != nil {
+					break
+				}
+				if fr.GetCallId() == callID && fr.GetClose() != nil {
+					closed = fr.GetClose()
+				}
+			}
+			switch {
+			case closed != nil:
+				if codes.Code(closed.GetStatusCode()) != codes.PermissionDenied {
+					t.Fatalf("a Connector call opened by A's certificate closed with code %d (%q), want PERMISSION_DENIED", closed.GetStatusCode(), closed.GetStatusMessage())
+				}
+			case status.Code(recvErr) == codes.PermissionDenied:
+				// the server ended the tunnel itself with the same refusal
+			default:
+				t.Fatalf("a Connector call opened by A's certificate ended with %v and no refusal", recvErr)
+			}
+
+			// Nothing attached to or reached B, and B's data is as it was.
+			if c.b.reads.Load() != 0 || c.b.plans.Load() != 0 || c.a.reads.Load() != 0 {
+				t.Fatalf("a connector served the hostile message: A reads %d, B reads %d, B write steps %d", c.a.reads.Load(), c.b.reads.Load(), c.b.plans.Load())
+			}
+			if _, err := connectorv1.NewConnectorClient(c.hub.Conn(c.tidB, hostile)).Describe(ctx, &connectorv1.DescribeRequest{}); status.Code(err) != codes.Unavailable {
+				t.Fatalf("the hostile component id is reachable in B's tenant: %v", err)
+			}
+			if hdr, err := readOnce(ctx, c.hub.Conn(c.tidB, saasCompB), readReq(ref(connB, c.b.ident))); err != nil || !strings.Contains(strings.ToLower(hdr), "dc=b2") {
+				t.Fatalf("B's own connector no longer answers B after the hostile tunnel: %q, %v", hdr, err)
+			}
+			c.b.reads.Store(0)
+			if got := rowsOf(ctx, t, c.db, c.tidB); got != rowsB {
+				t.Fatalf("B's rows changed:\nbefore %s\nafter  %s", rowsB, got)
+			}
+		})
 	})
+}
+
+// productGraphNewCallers returns the non-test Go files under root, outside the graph package itself,
+// that call graph.New: the product path that must choose a tenant's Entra credential. It parses the
+// imports, so an alias or a reformatted call is still found.
+func productGraphNewCallers(root string) ([]string, error) {
+	const graphPath = "github.com/skenzeriq/activediq/internal/connector/graph"
+	var found []string
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if rel != "." && (strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules" || rel == "internal/connector/graph") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return nil // a file that does not parse cannot be built either
+		}
+		local := ""
+		for _, im := range f.Imports {
+			if im.Path.Value == `"`+graphPath+`"` {
+				local = "graph"
+				if im.Name != nil {
+					local = im.Name.Name
+				}
+			}
+		}
+		if local == "" {
+			return nil
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "New" {
+					if id, ok := sel.X.(*ast.Ident); ok && id.Name == local && !slices.Contains(found, rel) {
+						found = append(found, rel)
+					}
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	return found, err
+}
+
+// TestSaaSEntraTripwireSeesProductCallers is the control of the tripwire below: a tree with a product
+// caller of graph.New is reported, an aliased import too, and graph's own package and tests are not.
+func TestSaaSEntraTripwireSeesProductCallers(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, src string) {
+		t.Helper()
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const imp = "github.com/skenzeriq/activediq/internal/connector/graph"
+	write("internal/jobs/entra.go", "package jobs\nimport g \""+imp+"\"\nfunc f() { _, _ = g.New(g.Config{}) }\n")
+	write("internal/connector/graph/own.go", "package graph\nfunc New() {}\n")
+	write("internal/jobs/entra_test.go", "package jobs\nimport \""+imp+"\"\nfunc f() { _, _ = graph.New(graph.Config{}) }\n")
+	write("internal/jobs/other.go", "package jobs\nimport \""+imp+"\"\nfunc f() { _ = graph.CodeOf(nil) }\n")
+	got, err := productGraphNewCallers(root)
+	if err != nil || !slices.Equal(got, []string{"internal/jobs/entra.go"}) {
+		t.Fatalf("callers = %v, %v, want only internal/jobs/entra.go", got, err)
+	}
 }
 
 // saasEntra is one tenant's Entra application: its own certificate, registered with its own fake Graph.
@@ -588,6 +739,18 @@ func entraJob(ctx context.Context, creds credentialsOf) error {
 }
 
 func TestSaaSEntraJobAuthenticatesWithItsOwnTenantsCertificate(t *testing.T) {
+	// Tripwire (security review of T-1465): bullet 3 below is proved against credentialsOf, a stand-in
+	// for the per-tenant credential port (T-1493). The day product code first calls graph.New, this
+	// test would be green over a resolver it never exercises, so it fails until it is rewritten to
+	// resolve credentials through that product path.
+	callers, err := productGraphNewCallers("../../..")
+	if err != nil {
+		t.Fatalf("scan for product callers of graph.New: %v", err)
+	}
+	if len(callers) != 0 {
+		t.Fatalf("product code calls graph.New (%v): P4 bullet 3 still runs on the stand-in credentialsOf. "+
+			"T-1493: resolve the tenant's credential in this test through that product path, then drop this tripwire", callers)
+	}
 	tidA, tidB := tenant.New(), tenant.New()
 	entraA := newSaasEntra(t, "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", "aaaaaaaa-2222-4222-8222-aaaaaaaaaaaa", "aaaaaaaa-3333-4333-8333-aaaaaaaaaaaa")
 	entraB := newSaasEntra(t, "bbbbbbbb-1111-4111-8111-bbbbbbbbbbbb", "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb", "bbbbbbbb-3333-4333-8333-bbbbbbbbbbbb")
