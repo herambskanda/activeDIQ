@@ -34,7 +34,7 @@ risk row for that patch is closed. The AC-amendment risk now points to T-0129.
 | E2.3 | E-009 | Bulk, CSV and templates | ADM-010–015, 017, 018, 034, 037; I360-004 | 2b |
 | E2.4 | E-010 | Preview, undo, history and audit trail | ADM-005, 033, 034, 098, 137–139; ADA-112 | 2a (history) |
 | E2.5 | E-011 | Delegation and help desk | ADM-125–136; I360-020; RMP-042; ERP-014 | 2a (scope evaluator) |
-| E2.6 | E-012 | Reports | ADM-083–087, 089, 092, 093, 096–103 | 2a |
+| E2.6 | E-002 | Reports | ADM-083–087, 089, 092, 093, 096–103 | 2a |
 | E2.7 | E-013 | Hybrid via Graph | ADM-009, 027, 131, 159–162, 164, 169; M365-005, 007; I360-003 | 2c |
 | E2.8 | E-014 | Workflow and approvals | ADM-116–121 | 2d |
 | E2.9 | E-015 | Automation and JML | ADM-039–045, 047, 104–107, 114, 146–148; ADSS-091. ADM-045 ships its licence, group, OU and mailbox blocks in M2; its NTFS block is M3 (FD-04). On the board since T-0127 | 2d |
@@ -153,11 +153,11 @@ E-006 (docs and video style) was already on the board for M2 and is unchanged.
    ADR-0002 linux-oci option that runs in CI containers and the Samba lab with no TPM, KMS or
    Vault. ADR-0002 rule 1 and blueprint §3.4 allow adapters to differ by profile, never
    capabilities. The `windows` profile is also v1 GA (ADR-0002 profile table), so four Windows
-   adapters close the gap before M2 exit, all in E-018:
-   - T-0123: the sspi GSSAPI adapter;
-   - T-0124: the gMSA credential source;
-   - T-0125: the DPAPI-NG/TPM KEK adapter;
-   - T-0126: the Windows service host.
+   adapters close the gap before M2 exit, all on E-001 (M2):
+   - T-1020: the sspi GSSAPI adapter;
+   - T-1021: the gMSA credential source;
+   - T-0527: the DPAPI-NG/TPM KEK adapter;
+   - T-1022: the Windows service host.
 
    All four need a Windows lab or runner, which waits on v1-scope §8 Q5 (§4 risk).
 10. **One owner for the connection model, built first.** T-0119 owns `directory/model` and the
@@ -219,7 +219,7 @@ Every primitive waits for both.
 - **UI lane:** T-0042 (CEO brand pick) → T-0043 → T-0122 (shell, EP-15) → T-0110 →
   T-0111–T-0115. T-0108 and T-0109 follow T-0043 + T-0105 + T-0022.
 - **Lab lane:** T-0049 → T-0120 (multiforest) → T-0116.
-- **Windows profile lane (M2 exit, not 2a):** Q5 Windows lab → T-0123 → T-0124; T-0125; T-0126.
+- **Windows profile lane (M2 exit, not 2a):** Q5 Windows lab → T-1020 → T-1021; T-0527; T-1022.
 
 ## 4. Risks and items for the director
 
@@ -227,7 +227,7 @@ Every primitive waits for both.
 |---|---|---|
 | solution-architect is a bottleneck. They write T-0045, T-0046, T-0047, T-0040, T-0048 and T-0061, and review every spec ticket (T-0064–T-0069) | High × high | Dispatcher order is P1 by age. The director may run the ADRs before T-0040/T-0048 |
 | The UI lane waits on the CEO's brand pick (T-0042). Screens cannot start before T-0043 | Medium × high | Backend and specs proceed. Greyscale designs (T-0105–T-0107) do not wait |
-| **No Windows lab and no CEO decision on lab spend (v1-scope §8 Q5).** This affects M1 demo criterion 2 (WS2025 with CBT), T-0051, T-0023's Windows leg and the FEAS Phase-1 exit. It also affects the four Windows-profile adapters T-0123–T-0126, without which the `windows` profile cannot reach GA at M2 exit (decision 9), and the multi-domain single-forest proof (decision 11) | High × high | **Director:** file decision-prep for Azure lab spend and counsel review (T-0027 covers signing only). T-0123–T-0126 stay in backlog until it is answered |
+| **No Windows lab and no CEO decision on lab spend (v1-scope §8 Q5).** This affects M1 demo criterion 2 (WS2025 with CBT), T-0051, T-0023's Windows leg and the FEAS Phase-1 exit. It also affects the four Windows-profile adapters T-1020, T-1021, T-0527, T-1022, without which the `windows` profile cannot reach GA at M2 exit (decision 9), and the multi-domain single-forest proof (decision 11) | High × high | **Director:** file decision-prep for Azure lab spend and counsel review (T-0027 covers signing only). T-1020, T-1021, T-0527, T-1022 stay in backlog until it is answered |
 | T-0047 may rule that configuration writes are EP-3 Actions. A `platform/operation` build ticket would then join 2a ahead of T-0093, T-0095, T-0096 and T-0104 (decision 7) | Medium × medium | solution-architect files it with the T-0047 fitness ticket (note on T-0047). Project-manager slots it at the next grooming |
 | AC changes on existing tickets live in notes, because the CLI cannot amend ACs (decision 12). QA could verify against the original list only | Low × medium | Every amendment note starts "AC AMENDMENT (binding…)". The director ruled these notes are the AC of record for reviewers and QA (T-0031 note, 2026-10-02 05:56). T-0129 (`ticket amend`, factory-director, P2) folds them into the AC lists |
 | M1 demo criterion 2 (the walking skeleton through the real UI) needs M2-labelled tickets T-0097, T-0110 and T-0112 | Certain × medium | **Director:** accept a connector-level skeleton for M1 exit, or count those tickets toward M1 |
@@ -244,7 +244,7 @@ Keys match the `Plan:` line in each ticket body. M1 = foundation (roadmap E1.6),
 | S1 | T-0064 | Specify the connector read contract: Describe, search, read, change feed | spec · directory-engineer | P1 | E-004 · M1 | T-0004,T-0005,T-0006,T-0007 |
 | S2 | T-0065 | Specify inventory tables, sync passes and the search index | spec · directory-engineer | P1 | E-007 · M2 | T-0064,T-0026,T-0047 |
 | S3 | T-0066 | Write the find spec: universal search, AD Explorer, object page, history | spec · product-manager | P1 | E-007 · M2 | T-0006,T-0008,T-0009 |
-| S4 | T-0067 | Write the 2a reports spec: library slice, run, scope, export, schedule | spec · product-manager | P1 | E-012 · M2 | T-0006,T-0019 |
+| S4 | T-0067 | Write the 2a reports spec: library slice, run, scope, export, schedule | spec · product-manager | P1 | E-002 · M2a | T-0006,T-0019 |
 | S5 | T-0068 | Write the AD forest connection spec: onboarding, rights check, sync health | spec · product-manager | P1 | E-018 · M2 | T-0006,T-0007 |
 | S6 | T-0069 | Define the 2a OpenAPI operations: sign-in, connections, search, reports | spec · api-engineer | P1 | E-016 · M2 | T-0046,T-0066,T-0067,T-0068 |
 | P3 | T-0070 | Build attribute codecs: GUID, SID, FILETIME, GeneralizedTime, flags | build · directory-engineer | P1 | E-004 · M1 | T-0033,T-0034 |
@@ -281,14 +281,14 @@ Keys match the `Plan:` line in each ticket body. M1 = foundation (roadmap E1.6),
 | B5 | T-0096 | Build console sign-in: first-run setup, local accounts with TOTP, sessions (scope narrowed: authn host moved to T-0121) | build · backend-engineer | P1 | E-019 · M2 | T-0086,T-0087,T-0088,T-0095,T-0069,T-0121,T-0047 |
 | B6 | T-0097 | Search the inventory across domains with RBAC trimming (search module) | build · backend-engineer | P1 | E-007 · M2 | T-0091,T-0094,T-0074,T-0069,T-0086 |
 | B7 | T-0098 | Serve object read, explorer children and the history timeline | build · backend-engineer | P1 | E-010 · M2 | T-0091,T-0094,T-0069,T-0086 |
-| B8 | T-0099 | Run canned reports with scope and filters (reports module) | build · reporting-engineer | P1 | E-012 · M2 | T-0075,T-0091,T-0094,T-0067,T-0069 |
-| B10 | T-0100 | Ship the remaining 2a canned report definitions | build · reporting-engineer | P2 | E-012 · M2 | T-0099 |
-| B11 | T-0101 | Build CSV and XLSX export encoders with formula neutralisation | build · reporting-engineer | P1 | E-012 · M2 | T-0029,T-0033,T-0034 |
-| B12 | T-0102 | Build PDF and HTML report encoders | build · reporting-engineer | P2 | E-012 · M2 | T-0101,T-0033,T-0034 |
-| B13 | T-0103 | Export report runs and store them as expiring artefacts | build · reporting-engineer | P1 | E-012 · M2 | T-0099,T-0101,T-0090 |
-| B14 | T-0104 | Schedule reports and deliver them by e-mail | build · reporting-engineer | P1 | E-012 · M2 | T-0103,T-0095,T-0084,T-0047 |
+| B8 | T-0099 | Run canned reports with scope and filters (reports module) | build · reporting-engineer | P1 | E-002 · M2a | T-0075,T-0091,T-0094,T-0067,T-0069 |
+| B10 | T-0100 | Ship the remaining 2a canned report definitions | build · reporting-engineer | P2 | E-002 · M2a | T-0099 |
+| B11 | T-0101 | Build CSV and XLSX export encoders with formula neutralisation | build · reporting-engineer | P1 | E-002 · M2a | T-0029,T-0033,T-0034 |
+| B12 | T-0102 | Build PDF and HTML report encoders | build · reporting-engineer | P2 | E-002 · M2a | T-0101,T-0033,T-0034 |
+| B13 | T-0103 | Export report runs and store them as expiring artefacts | build · reporting-engineer | P1 | E-002 · M2a | T-0099,T-0101,T-0090 |
+| B14 | T-0104 | Schedule reports and deliver them by e-mail | build · reporting-engineer | P1 | E-002 · M2a | T-0103,T-0095,T-0084,T-0047 |
 | D1 | T-0105 | Design the find flows: search, explorer, object page, history | design · product-designer | P1 | E-007 · M2 | T-0066,T-0009 |
-| D2 | T-0106 | Design the report flows: library, run, results, export, schedule | design · product-designer | P1 | E-012 · M2 | T-0067,T-0009 |
+| D2 | T-0106 | Design the report flows: library, run, results, export, schedule | design · product-designer | P1 | E-002 · M2a | T-0067,T-0009 |
 | D3 | T-0107 | Design sign-in, first-run and connection onboarding flows | design · product-designer | P1 | E-018 · M2 | T-0068,T-0009 |
 | UC1 | T-0108 | Build the data table and empty, error and loading states | build · component-designer | P1 | E-007 · M2 | T-0043,T-0105,T-0022 |
 | UC2 | T-0109 | Build the search field, command palette, tree and timeline components | build · component-designer | P1 | E-007 · M2 | T-0043,T-0105,T-0022 |
@@ -297,8 +297,8 @@ Keys match the `Plan:` line in each ticket body. M1 = foundation (roadmap E1.6),
 | W2 | T-0111 | Build connection onboarding and sync health screens | build · frontend-engineer | P1 | E-018 · M2 | T-0122,T-0110,T-0093,T-0092 |
 | W3 | T-0112 | Build universal search and results screens | build · frontend-engineer | P1 | E-007 · M2 | T-0122,T-0110,T-0097,T-0108,T-0109 |
 | W4 | T-0113 | Build AD Explorer, the object page and the history timeline screens | build · frontend-engineer | P1 | E-007 · M2 | T-0122,T-0110,T-0098,T-0108,T-0109 |
-| W5 | T-0114 | Build report library, run, results and export screens | build · frontend-engineer | P1 | E-012 · M2 | T-0122,T-0110,T-0103,T-0108 |
-| W6 | T-0115 | Build report schedule screens | build · frontend-engineer | P1 | E-012 · M2 | T-0122,T-0114,T-0104 |
+| W5 | T-0114 | Build report library, run, results and export screens | build · frontend-engineer | P1 | E-002 · M2a | T-0122,T-0110,T-0103,T-0108 |
+| W6 | T-0115 | Build report schedule screens | build · frontend-engineer | P1 | E-002 · M2a | T-0122,T-0114,T-0104 |
 | X1 | T-0116 | Prove checkpoint 2a on the lab: sync, search latency, report accuracy | test · test-engineer | P1 | E-007 · M2 | T-0092,T-0097,T-0100,T-0049,T-0120 |
 | L2 | T-0120 | AD lab: multiforest tier with two Samba forests for cross-domain tests | ops · devops-engineer | P1 | E-004 · M2 | T-0049 |
 
@@ -307,10 +307,10 @@ of Ready, but they stay in backlog until the Windows lab decision (Q5) exists.
 
 | Key | Ticket | Title | Type · owner | P | Epic · M | Depends on |
 |---|---|---|---|---|---|---|
-| WA1 | T-0123 | Build the SSPI GSSAPI adapter for the Windows server profile | build · directory-engineer | P2 | E-018 · M2 | T-0080 |
-| WA2 | T-0124 | Build the gMSA credential source for the Windows server profile | build · directory-engineer | P2 | E-018 · M2 | T-0123,T-0053 |
-| WA3 | T-0125 | Build the DPAPI-NG or TPM KEK adapter for the Windows server profile | build · backend-engineer | P2 | E-018 · M2 | T-0087 |
-| WA4 | T-0126 | Build the Windows service host for the server role | build · windows-engineer | P2 | E-018 · M2 | T-0038,T-0084,T-0085 |
+| WA1 | T-1020 | Build the SSPI GSSAPI adapter for the Windows server profile | build · directory-engineer | P2 | E-018 · M2 | T-0080 |
+| WA2 | T-1021 | Build the gMSA credential source for the Windows server profile | build · directory-engineer | P2 | E-018 · M2 | T-1020,T-0053 |
+| WA3 | T-0527 | Build the DPAPI-NG or TPM KEK adapter for the Windows server profile | build · backend-engineer | P2 | E-018 · M2 | T-0087 |
+| WA4 | T-1022 | Build the Windows service host for the server role | build · windows-engineer | P2 | E-018 · M2 | T-0038,T-0084,T-0085 |
 
 **Board housekeeping:** T-0127 (chore · factory-director) added `factory epic set` and patched
 ADM-045 onto E-015 (§1). It is done. T-0129 (`ticket amend`, P2) folds the AC AMENDMENT notes
