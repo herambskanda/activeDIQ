@@ -349,11 +349,16 @@ func (v *AssignmentRoot) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 }
 
 // AssignmentRootKind: What the root's guid names. The server refuses a kind it does not know.
+// naming_context: a whole naming context. ou_subtree: an OU and everything beneath it.
+// ou_one_level: only the direct children of an OU, not the OU itself or deeper levels; include mode only,
+// so a root with exclude true is refused with 422, and its guid is an OU, never a connection or tenant ID.
+// entra_tenant: an Entra tenant. tier0_scope: the Tier-0 scope. tenant: the whole activeDIQ tenant.
 type AssignmentRootKind string
 
 const (
 	AssignmentRootKindNamingContext AssignmentRootKind = "naming_context"
 	AssignmentRootKindOUSubtree     AssignmentRootKind = "ou_subtree"
+	AssignmentRootKindOUOneLevel    AssignmentRootKind = "ou_one_level"
 	AssignmentRootKindEntraTenant   AssignmentRootKind = "entra_tenant"
 	AssignmentRootKindTier0Scope    AssignmentRootKind = "tier0_scope"
 	AssignmentRootKindTenant        AssignmentRootKind = "tenant"
@@ -363,7 +368,7 @@ const (
 // (the enum is open), so no generated code rejects an unknown value.
 func (v AssignmentRootKind) Valid() bool {
 	switch v {
-	case AssignmentRootKindNamingContext, AssignmentRootKindOUSubtree, AssignmentRootKindEntraTenant, AssignmentRootKindTier0Scope, AssignmentRootKindTenant:
+	case AssignmentRootKindNamingContext, AssignmentRootKindOUSubtree, AssignmentRootKindOUOneLevel, AssignmentRootKindEntraTenant, AssignmentRootKindTier0Scope, AssignmentRootKindTenant:
 		return true
 	}
 	return false
