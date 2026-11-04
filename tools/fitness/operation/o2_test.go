@@ -38,6 +38,26 @@ func TestO2Violations(t *testing.T) {
 	}
 }
 
+func TestO2StructuralAssertion(t *testing.T) {
+	src := "package a\nimport \"context\"\nimport \"google.golang.org/grpc\"\n" + connImport +
+		"func f(cc any) {\n_, _ = cc.(interface {\nApply(context.Context, *connectorv1.ApplyRequest, ...grpc.CallOption) (*connectorv1.ApplyResponse, error)\n})\n}\n"
+	vs := runCheck(t, CheckO2, map[string]string{"internal/directory/sync/s.go": src})
+	var msgs []string
+	for _, v := range vs {
+		msgs = append(msgs, v.String())
+	}
+	all := strings.Join(msgs, "\n")
+	for _, want := range []string{"internal/directory/sync/s.go:", "connector write message (ApplyRequest)", "connector write message (ApplyResponse)", "interface method Apply"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in:\n%s", want, all)
+		}
+	}
+	// inside the client package the same shape is allowed.
+	if vs := runCheck(t, CheckO2, map[string]string{clientPath: strings.Replace(src, "package a", "package client", 1)}); len(vs) != 0 {
+		t.Errorf("client dir flagged: %v", vs)
+	}
+}
+
 func TestO2Allowed(t *testing.T) {
 	vs := runCheck(t, CheckO2, map[string]string{
 		clientPath: "package client\n" + stepImport + "type C struct{ transport T }\n" +
