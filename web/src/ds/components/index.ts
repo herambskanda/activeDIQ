@@ -3,6 +3,7 @@ export { Button, type ButtonProps } from "./button";
 export { Checkbox, type CheckboxProps } from "./checkbox";
 export { Chip, type ChipTone } from "./chip";
 export { DataGrid, type DataGridColumn, type DataGridProps, type DataGridSort } from "./data-grid";
+export { Highlight, normalizeRanges, type HighlightRange } from "./highlight";
 export { Kbd } from "./kbd";
 export { Progress } from "./progress";
 export { RadioCardGroup, type RadioCardGroupProps } from "./radio-card";

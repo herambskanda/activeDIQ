@@ -1184,8 +1184,8 @@ legend.diq-field__label {
   max-width: 100%;
   margin-inline-start: auto;
 }
-/* The match: heavier as well as coloured. */
-.diq-pal__mark {
+/* A matched stretch (Highlight): heavier as well as coloured. */
+.diq-highlight {
   color: var(--diq-signal-text);
   background: transparent;
   font-weight: var(--diq-weight-semibold);
