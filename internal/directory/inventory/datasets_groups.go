@@ -45,10 +45,15 @@ const (
 	hasMembersSQL       = "EXISTS (SELECT 1 FROM {rel.clo} JOIN {rel.mem} ON mem.connection_id = clo.connection_id AND mem.object_guid = clo.member_guid" +
 		" WHERE clo.connection_id = {t}.connection_id AND clo.group_guid = {t}.object_guid AND clo.depth = 1 AND clo.edge_kind NOT IN ('cycle', 'over_budget') AND mem.state = 'live')"
 
-	// A member edge whose target has no inventory row at all: a domain outside the inventory. Whether a
-	// row exists is not scoped (it names no object); what the row is would be.
+	// A member edge that names something this run cannot show: the target has no inventory row at all (a
+	// domain outside the inventory; whether a row exists is not scoped, it names no object), or the target is a
+	// foreign security principal whose SID is an object of another connection that is outside the runner's
+	// scope (DM-17.I4). The flag says that members are missing, never which.
 	outsideInventorySQL = "EXISTS (SELECT 1 FROM {rel.memb} WHERE memb.connection_id = {t}.connection_id AND memb.source_guid = {t}.object_guid" +
-		" AND NOT EXISTS (SELECT 1 FROM {rel.known} WHERE known.connection_id = memb.connection_id AND known.object_guid = memb.target_guid))"
+		" AND (NOT EXISTS (SELECT 1 FROM {rel.known} WHERE known.connection_id = memb.connection_id AND known.object_guid = memb.target_guid)" +
+		" OR EXISTS (SELECT 1 FROM {rel.known} JOIN {rel.fres} ON fres.sid_key = known.sid_key AND fres.connection_id <> known.connection_id" +
+		" AND fres.kind <> 'fsp' AND fres.state = 'live'" +
+		" WHERE known.connection_id = memb.connection_id AND known.object_guid = memb.target_guid AND known.kind = 'fsp' AND NOT {in_scope.fres})))"
 
 	// The manager shows only when it is a live, in-scope object of the same connection: a DN is only
 	// unique within a forest, so another connection's object with the same DN says nothing about this one.
@@ -66,7 +71,14 @@ const (
 	listingSQL = "CASE WHEN EXISTS (SELECT 1 FROM {rel.clo} WHERE clo.connection_id = {t}.connection_id AND clo.group_guid = {t}.object_guid" +
 		" AND clo.edge_kind = 'over_budget') THEN 'unknown_input_missing' ELSE 'listed' END"
 
-	memberNameSQL = "CASE WHEN {rel.mbr}.kind = 'fsp' THEN " + externalLabel +
+	// A foreign security principal shows the identity of the object with the same SID in another inventoried
+	// forest (DM-17.I4) when that object is in scope; otherwise it stays the masked label. fsp.kind is
+	// excluded so two FSPs never resolve to each other; the order makes a duplicate SID deterministic.
+	resolveFrom = " FROM {rel.res} WHERE res.sid_key = {rel.mbr}.sid_key AND res.connection_id <> {rel.mbr}.connection_id" +
+		" AND res.kind <> 'fsp' AND res.state = 'live' AND {in_scope.res}"
+	memberResolvedSQL = "EXISTS (SELECT 1" + resolveFrom + ")"
+	memberNameSQL     = "CASE WHEN {rel.mbr}.kind = 'fsp' THEN COALESCE((SELECT COALESCE(NULLIF(res.sam_account_name, ''), NULLIF(res.display_name, ''), res.rdn)" +
+		resolveFrom + " ORDER BY res.connection_id, res.object_guid LIMIT 1), " + externalLabel + ")" +
 		" ELSE COALESCE(NULLIF({rel.mbr}.sam_account_name, ''), NULLIF({rel.mbr}.display_name, ''), {rel.mbr}.rdn) END"
 )
 
@@ -136,7 +148,9 @@ func groupsDataset() report.Dataset {
 				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"},
 			{ID: "mgr", Table: "directory_objects", Mode: report.FilterAnchor, Project: idents("connection_id", "dn", "state"),
 				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"},
-			{ID: "known", Table: "directory_objects", Mode: report.MaskAnchor, Project: idents("connection_id", "object_guid"), Identity: idents("rdn"),
+			{ID: "known", Table: "directory_objects", Mode: report.MaskAnchor, Project: idents("connection_id", "object_guid", "kind", "sid_key"), Identity: idents("rdn"),
+				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"},
+			{ID: "fres", Table: "directory_objects", Mode: report.MaskAnchor, Project: idents("connection_id", "kind", "state", "sid_key"), Identity: idents("rdn"),
 				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"}},
 		Rels: []report.Rel{
 			{ID: "clo", Kind: report.RelEdge, Table: "inventory_group_members", Project: idents("connection_id", "group_guid", "member_guid", "edge_kind", "depth", "cut")},
@@ -167,7 +181,7 @@ func groupMembersDataset() report.Dataset {
 		derived("member_dn", "Member distinguished name", report.TypeText, report.SQL("{rel.mbr}.dn"), opsText),
 		derived("member_sid", "Member SID", report.TypeText, report.SQL("{rel.mbr}.sid_text"), opsText),
 		derived("member_enabled", "Member enabled", report.TypeBool, report.SQL("{rel.mbr}.enabled"), opsBool),
-		derived("member_unresolved", "External principal (unresolved)", report.TypeBool, report.SQL("{rel.mbr}.kind = 'fsp'"), opsBool),
+		derived("member_unresolved", "External principal (unresolved)", report.TypeBool, report.SQL("{rel.mbr}.kind = 'fsp' AND NOT "+memberResolvedSQL), opsBool),
 		derived("member_domain", "Member domain (naming context)", report.TypeGUID, report.SQL("{rel.mbr}.nc_guid"), opsGUID),
 		state("group_type", "Group type", report.SQL(memberGroupTypeSQL), "security", "distribution", report.UnknownInputMissing),
 		state("group_scope", "Group scope", report.SQL(memberGroupScopeSQL), "global", "domain_local", "universal", report.UnknownInputMissing),
@@ -196,6 +210,9 @@ func groupMembersDataset() report.Dataset {
 			}},
 		RowKey: report.SQL("{t}.group_guid::text || '|' || {t}.member_guid::text"),
 		Anchors: []report.Anchor{rowAnchor("grp"), rowAnchor("mbr"),
+			{ID: "res", Table: "directory_objects", Mode: report.MaskAnchor, Project: idents("connection_id", "object_guid", "kind", "state", "sid_key"),
+				Identity:   idents("sam_account_name", "display_name", "rdn"),
+				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"},
 			{ID: "via", Table: "directory_objects", Mode: report.MaskAnchor, Project: idents("connection_id", "object_guid"), Identity: idents("sam_account_name"),
 				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"}},
 		Columns:   cols,

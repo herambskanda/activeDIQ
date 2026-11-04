@@ -403,7 +403,9 @@ walk:
 - group nesting may cycle (DM-17.I3). The traversal keeps a visited set. A cycle is listed as a
   finding row "Circular nesting: A → B → A" and never loops or hides members;
 - a foreign security principal is shown as "External principal (unresolved)" with its SID, and is
-  not expanded unless that forest is a connection (DM-17.I4);
+  not expanded unless that forest is a connection (DM-17.I4). When it is, the principal resolves by
+  SID to that forest's object and shows its real name if the runner's scope covers it; otherwise it
+  stays masked and the group is flagged "includes members outside the covered domains";
 - a member from another domain of the same forest is an ordinary row;
 - **domain coverage:** the header lists the domains the run covered. A group whose members live in
   a domain outside the runner's scope or the inventory is flagged "includes members outside the

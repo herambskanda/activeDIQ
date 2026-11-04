@@ -293,6 +293,12 @@ and the ancestry-complete requirement. So:
   scope)" otherwise. The password state itself still uses the PSO's values: reading an in-scope
   user's expiry is the read being granted; the PSO's identity is not.
 - A `Via` hop outside scope shows as "(group outside your scope)".
+- A foreign security principal member (`group_members`) resolves by SID to the object of another
+  connection (DM-17.I4) through a `MaskAnchor`: the name shows only when that object is in scope,
+  otherwise the "External principal (unresolved)" label stays, and `member_unresolved` is true. The
+  join key is `directory_objects.sid_key` (a uuid digest of the SID, migration 0072), because a
+  relation may project no text. `groups.includes_members_outside_inventory` is also true when an FSP
+  member's SID matches an out-of-scope object of another connection; neither says which.
 - Counts over a `FilterAnchor` count in-scope objects only (post-trim, LF-39).
 - A count of an edge `Rel` alone, with no anchor joined, would count out-of-scope objects, and a
   GUID output straight from a `Rel` would name one. Review rule for dataset fragments: counts join

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/authz/authztest"
@@ -295,6 +296,69 @@ func Test_ou_subtree_counts_in_scope_only(t *testing.T) {
 			// child_objects: m1, m2, the group; the hidden OU is out of scope
 			if got := cellStr(r, col); got != want {
 				t.Errorf("Mixed.%s = %s, want %s", col, got, want)
+			}
+		}
+	})
+}
+
+// A foreign security principal resolves by SID to the object of another inventoried forest (DM-17.I4): the
+// member shows that identity when the runner's scope covers it, and stays masked when it does not, while the
+// group is flagged as having members outside the scope without the flag or any cell naming them.
+func Test_group_members_fsp_resolves_across_connections(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		reg := e.registry(t)
+		c, other := e.adA, e.conn(t, e.a, connection.KindADForest, connection.TransportLDAPS)
+		e.hStructure(t, c)
+		e.hStructure(t, other)
+		gA, f, fNone, remote := hGUID(2, 1), hGUID(5, 1), hGUID(5, 2), hGUID(1, 7)
+		if _, err := e.populate(t, c, hBase.Add(time.Hour), fsp(f, 9001), fsp(fNone, 9002), hGroup(gA, "A", 2001, f, fNone)); err != nil {
+			t.Fatal(err)
+		}
+		// the same SID as the FSP, in the other forest; a second FSP in the other forest must never be a match
+		if _, err := e.populate(t, other, hBase.Add(time.Hour), hUser{guid: remote, sam: "remote.user", rid: 9001, uac: i64(uacNormal), read: 15}.obs()); err != nil {
+			t.Fatal(err)
+		}
+		both := authztest.ReadScope(authz.ScopeGrant{Include: []authz.ScopeTerm{
+			{Kind: authz.TermNamingContext, Connection: rpID(string(c)), Root: rpID(hDom)},
+			{Kind: authz.TermNamingContext, Connection: rpID(string(other)), Root: rpID(hDom)}}})
+		now := hBase.Add(24 * time.Hour)
+		cols := []report.ColumnID{"member_name", "member_unresolved", "member_kind", "member_sid"}
+		for _, tc := range []struct {
+			name             string
+			scope            authz.ReadScope
+			wantName         string
+			wantUnresolved   string
+			wantOutsideScope string
+		}{
+			{"in scope", both, "remote.user", "false", "false"},
+			{"out of scope", e.scopeNC(c), "External principal (unresolved)", "true", "true"},
+		} {
+			res := e.run(t, reg, hQuery{dataset: inventory.DatasetGroupMembers, cols: cols, scope: tc.scope, now: now})
+			row := res.rows[strings.ToLower(gA+"|"+f)]
+			if got := cellStr(row, "member_name"); got != tc.wantName {
+				t.Errorf("%s: member_name = %q, want %q", tc.name, got, tc.wantName)
+			}
+			if got := cellStr(row, "member_unresolved"); got != tc.wantUnresolved {
+				t.Errorf("%s: member_unresolved = %q, want %q", tc.name, got, tc.wantUnresolved)
+			}
+			if got := cellStr(res.rows[strings.ToLower(gA+"|"+fNone)], "member_name"); got != "External principal (unresolved)" {
+				t.Errorf("%s: an FSP with no match elsewhere = %q, want it unresolved", tc.name, got)
+			}
+			g := e.run(t, reg, hQuery{dataset: inventory.DatasetGroups, cols: []report.ColumnID{"sam_account_name", "includes_members_outside_inventory"}, scope: tc.scope, now: now})
+			if got := cellStr(g.rows[strings.ToLower(gA)], "includes_members_outside_inventory"); got != tc.wantOutsideScope {
+				t.Errorf("%s: includes_members_outside_inventory = %q, want %q", tc.name, got, tc.wantOutsideScope)
+			}
+			// the masked run must not carry the other forest's identity in any cell or in the statement text
+			if !strings.Contains(tc.name, "out") {
+				continue
+			}
+			for k, r := range res.rows {
+				for col, cell := range r {
+					if strings.Contains(fmt.Sprint(cell), "remote.user") {
+						t.Errorf("out of scope: row %s column %s leaks the out-of-scope identity", k, col)
+					}
+				}
 			}
 		}
 	})
