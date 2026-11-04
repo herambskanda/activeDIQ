@@ -243,12 +243,13 @@ func (p *ConnectorPerDC) readOne(ctx context.Context, req *connectorv1.ReadPerDC
 		return notFoundPerDC(obj, err)
 	}
 	var (
-		results  []report.PerDCResult
-		seenGUID = map[string]bool{}
-		seenHost = map[string]bool{}
-		claimed  *connectorv1.PerDcSummary
-		needSet  = attrSet(attrs)
-		answered uint32
+		results   []report.PerDCResult
+		seenGUID  = map[string]bool{}
+		seenHost  = map[string]bool{}
+		seenLabel = map[string]bool{}
+		claimed   *connectorv1.PerDcSummary
+		needSet   = attrSet(attrs)
+		answered  uint32
 	)
 	for {
 		m, err := st.Recv()
@@ -272,9 +273,13 @@ func (p *ConnectorPerDC) readOne(ctx context.Context, req *connectorv1.ReadPerDC
 			}
 			// One answer per DC: a repeated DSA GUID, or a repeated hostname (even under a different
 			// GUID, which is two identities claiming one name), is a protocol error.
-			if (key.guid != "" && seenGUID[key.guid]) || (key.host != "" && seenHost[key.host]) {
+			// The display label must be unique too: a hostname spelled like another DC's GUID text.
+			label := strings.ToLower(r.DC)
+			if (key.guid != "" && seenGUID[key.guid]) || (key.host != "" && seenHost[key.host]) || seenLabel[label] {
 				return report.PerDCObject{}, report.PerDCSummary{}, ErrReadProtocol
 			}
+			seenLabel[label] = true
+			seenLabel[label] = true
 			if key.guid != "" {
 				seenGUID[key.guid] = true
 			}
@@ -474,7 +479,8 @@ func errCode(c connectorv1.ErrorCode) string {
 
 // plainDCName accepts a DNS host name or a GUID text and nothing that could be markup or a control.
 func plainDCName(s string) bool {
-	if s == "" || len(s) > maxDCNameLen {
+	// No empty label: a leading dot, "..", or a trailing dot left after the single root dot is trimmed.
+	if s == "" || len(s) > maxDCNameLen || strings.HasPrefix(s, ".") || strings.HasSuffix(s, ".") || strings.Contains(s, "..") {
 		return false
 	}
 	for _, r := range s {

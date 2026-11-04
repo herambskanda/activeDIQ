@@ -555,6 +555,10 @@ func TestReadPerDCStreamContract(t *testing.T) {
 		{name: "same GUID, hostname then none", resp: []*connectorv1.ReadPerDCResponse{okResult("dc1.corp", 1, allVals(1)), okResult("", 1, allVals(1)), summary(2, 2, complete)}, proto: true},
 		{name: "same GUID, different hostnames", resp: []*connectorv1.ReadPerDCResponse{okResult("dc1.corp", 1, allVals(1)), okResult("dc9.corp", 1, allVals(1)), summary(2, 2, complete)}, proto: true},
 		{name: "trailing dot is the same DC", resp: []*connectorv1.ReadPerDCResponse{okResult("dc1.corp", 1, allVals(1)), okResult("dc1.corp.", 2, allVals(1)), summary(2, 2, complete)}, proto: true},
+		{name: "double trailing dot", resp: []*connectorv1.ReadPerDCResponse{okResult("dc1.corp", 1, allVals(1)), okResult("dc1.corp..", 2, allVals(1)), summary(2, 2, complete)}, proto: true},
+		{name: "leading dot", resp: []*connectorv1.ReadPerDCResponse{okResult("dc1.corp", 1, allVals(1)), okResult(".dc1.corp", 2, allVals(1)), summary(2, 2, complete)}, proto: true},
+		{name: "empty inner label", resp: []*connectorv1.ReadPerDCResponse{okResult("dc1.corp", 1, allVals(1)), okResult("dc1..corp", 2, allVals(1)), summary(2, 2, complete)}, proto: true},
+		{name: "hostname spelled like another DC's GUID", resp: []*connectorv1.ReadPerDCResponse{okResult("", 1, allVals(1)), okResult("00000000-0000-0000-0000-000000000001", 0, allVals(1)), summary(2, 2, complete)}, proto: true},
 		{name: "one hostname under two GUIDs", resp: []*connectorv1.ReadPerDCResponse{okResult("dc1.corp", 1, allVals(1)), okResult("DC1.corp", 2, allVals(1)), summary(2, 2, complete)}, proto: true},
 		{name: "DC without identity", resp: []*connectorv1.ReadPerDCResponse{{Event: &connectorv1.ReadPerDCResponse_Result{Result: &connectorv1.PerDcResult{
 			Outcome: &connectorv1.PerDcResult_Values{Values: &connectorv1.PerDcValues{Values: allVals(1)}}}}}, summary(1, 1, complete)}, proto: true},
