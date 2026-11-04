@@ -269,10 +269,16 @@ func (s *Service) store(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, r 
 		}
 		delivered, err := reportsql.Exec(ctx, t, cq, BatchSize, func(ctx context.Context, rows []report.Row) error {
 			for _, row := range rows {
-				if g := firstHidden(row.Hidden); g >= 0 {
+				if g := firstHidden(row.Hidden, q.Hidden); g >= 0 {
 					hidden[q.Hidden[g].ID]++
 					hiddenN++
 					continue
+				}
+				// A listed group is counted for the header and its row stays.
+				for g, in := range row.Hidden {
+					if in && q.Hidden[g].Listed {
+						hidden[q.Hidden[g].ID]++
+					}
 				}
 				cj, err := jsonv2.Marshal(row.Cells)
 				if err != nil {
@@ -348,9 +354,9 @@ func (s *Service) store(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, r 
 	})
 }
 
-func firstHidden(h []bool) int {
+func firstHidden(h []bool, groups []report.HiddenGroup) int {
 	for i, x := range h {
-		if x {
+		if x && !groups[i].Listed {
 			return i
 		}
 	}

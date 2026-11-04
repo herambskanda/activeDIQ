@@ -470,6 +470,9 @@ func (b *builder) cmp(c report.Cmp) (string, error) {
 	if c.Param != "" {
 		return "", ErrInvalidQuery
 	}
+	if c.FloorColumn != "" && c.Op != report.OpWithinLastDays && c.Op != report.OpOlderThanDays && c.Op != report.OpWithinNextDays {
+		return "", ErrBadOperator
+	}
 	e, err := b.rawExpr(col)
 	if err != nil {
 		return "", err
@@ -517,7 +520,20 @@ func (b *builder) cmp(c report.Cmp) (string, error) {
 		if c.Value.Type() != report.TypeInt || c.Value.Int() < 0 || c.Value.Int() > 3660 {
 			return "", ErrBadValue
 		}
-		span := "(" + b.bind("bigint", c.Value.Int()) + " * interval '24 hours')"
+		days := b.bind("bigint", c.Value.Int())
+		if c.FloorColumn != "" {
+			fcol, ok := b.d.cols[c.FloorColumn]
+			if !ok || fcol.src.Type != report.TypeInt || fcol.src.IsPerDC() {
+				return "", ErrBadValue
+			}
+			fe, err := b.rawExpr(fcol)
+			if err != nil {
+				return "", err
+			}
+			// The per-row floor raises the bound day count; a NULL floor raises nothing.
+			days = "GREATEST(" + days + ", COALESCE(" + fe + ", 0))"
+		}
+		span := "(" + days + " * interval '24 hours')"
 		now := b.nowParam()
 		switch c.Op {
 		case report.OpWithinLastDays:

@@ -379,7 +379,11 @@ func skipped(r run.Run) []api.ReportSkippedConnection {
 func hiddenView(hs []run.HiddenGroup) []api.ReportHiddenGroup {
 	out := make([]api.ReportHiddenGroup, 0, len(hs))
 	for _, h := range hs {
-		out = append(out, api.ReportHiddenGroup{ID: h.ID, Label: h.Label, Count: h.Count, Locked: h.Locked})
+		g := api.ReportHiddenGroup{ID: h.ID, Label: h.Label, Count: h.Count, Locked: h.Locked}
+		if h.Listed {
+			g.Listed = &h.Listed
+		}
+		out = append(out, g)
 	}
 	return out
 }
