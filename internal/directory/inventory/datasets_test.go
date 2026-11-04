@@ -212,6 +212,8 @@ type hQuery struct {
 	limit   int
 	scope   authz.ReadScope
 	now     time.Time
+	// patterns are the tenant's service-account name patterns (reportsql.Inputs).
+	patterns []store.LikePattern
 }
 
 type hResult struct {
@@ -235,7 +237,7 @@ func (e *env) run(t *testing.T, reg *reportsql.Registry, q hQuery) hResult {
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	in := reportsql.Inputs{Now: q.now, Limit: q.limit}
+	in := reportsql.Inputs{Now: q.now, Limit: q.limit, ServiceAccountPatterns: q.patterns}
 	rowsQ, err := reportsql.Compile(rq, ds, q.scope, in)
 	if err != nil {
 		t.Fatalf("Compile: %v", err)

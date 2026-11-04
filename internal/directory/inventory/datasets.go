@@ -59,7 +59,7 @@ var enumLabels = map[string]string{
 	"never_account_flag":    "Never expires (account flag)", "not_applicable_smartcard": "Not applicable (smartcard required)",
 	"must_change": "Must change at next logon", "never_policy": "Never expires (policy)", "expired": "Password expired", "expires": "Expires",
 	"not_expired": "Not expired", "never": "Never", "recorded": "Recorded", "none_recorded": "None recorded",
-	"spn_set": "servicePrincipalName set", "none": "None",
+	"spn_set": "servicePrincipalName set", "password_never_expires": "Password never expires (flag set)", "name_pattern": "Logon name matches a service-account pattern", "none": "None",
 	"uac_not_read": "userAccountControl not read", "lockout_time_not_read": "lockoutTime not read", "pwd_last_set_not_read": "pwdLastSet not read",
 	"account_expires_not_read": "accountExpires not read", "last_logon_not_read": "lastLogonTimestamp not read",
 	"activity_inputs_not_read": "pwdLastSet and lastLogonTimestamp not read", "domain_policy_not_read": "Domain password policy not read",
@@ -144,7 +144,7 @@ func usersDataset() report.Dataset {
 		derived("logon_sync_interval_days", "Domain logon time sync interval (days)", report.TypeInt, report.SQL(logonSyncSQL), opsInt),
 		derived("policy_source", "Policy source", report.TypeText, report.SQL(policySourceSQL), opsText),
 		derived("probable_service_account", "Probable service account", report.TypeBool, report.SQL(probableSvcSQL), opsBool),
-		state("probable_service_account_reason", "Service account reason", report.SQL(probableReasonSQL), "spn_set", "none"),
+		state("probable_service_account_reason", "Service account reason", report.SQL(probableReasonSQL), "spn_set", "password_never_expires", "name_pattern", "none"),
 	)
 	return report.Dataset{
 		ID:     DatasetUsers,

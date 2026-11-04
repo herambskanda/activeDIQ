@@ -399,10 +399,15 @@ walk:
 
 ### 6.7 Probable service accounts (E2)
 
-A user is "probable service account" when it has a `servicePrincipalName` **or** both
-`DONT_EXPIRE_PASSWORD` is set and its logon name matches a tenant-editable pattern list. The
-default list is empty at install, so the default signal is the SPN. Signals come from the benchmark's
-T18 list (SPN, never-expires password, naming pattern). Rules:
+A user is "probable service account" when any one of three legs fires: it has a
+`servicePrincipalName`, `DONT_EXPIRE_PASSWORD` is set, or its logon name matches a tenant-editable
+pattern list (T-1476 settled the legs as independent; an earlier draft required the flag and a
+pattern together). A pattern is literal text matched case-insensitively anywhere in the logon name
+(`%`, `_`, quotes and backslashes are ordinary characters); the list is per tenant and empty at
+install. `krbtgt` is never flagged. The reason column names the leg, first match wins:
+`spn_set`, `password_never_expires`, `name_pattern`. A leg whose input was not read is unknown, and
+the signal is unknown only when no known leg fired. Signals come from the benchmark's T18 list
+(SPN, never-expires password, naming pattern). Rules:
 - on USR-03 (Inactive Users) and PWD-01 (expired and soon-to-expire) the group is **hidden by
   default** and the header says "7 probable service accounts hidden · Show";
 - every flagged row shows its reason ("servicePrincipalName set"); none is deleted from the data;

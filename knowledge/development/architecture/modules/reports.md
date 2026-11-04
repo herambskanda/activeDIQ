@@ -358,7 +358,7 @@ state column has a companion `<column>_reason` enum, which the UI shows on hover
 | `password_expires_at`, `days_to_password_expiry` | time, int | absent unless the state is `expires` or `expired` |
 | `account_expired` | enum | `expired`, `not_expired`, `never`, `unknown_input_missing` (`accountExpires` 0 or max means `never`, DM-16 codec) |
 | `policy_source` | text | "Domain policy", the PSO's name when the PSO is in scope, or "(policy outside your scope)" (PSO read through a `MaskAnchor`, §3.3) |
-| `probable_service_account`, `probable_service_account_reason` | bool, enum | spec §6.7 (SPN; or `DONT_EXPIRE_PASSWORD` plus the tenant pattern list) |
+| `probable_service_account`, `probable_service_account_reason` | bool, enum | spec §6.7 (SPN, `DONT_EXPIRE_PASSWORD`, or the tenant name-pattern list; three independent legs, T-1476) |
 | `last_activity`, `activity_source` (`inventory.computers`) | time, enum | later of `lastLogonTimestamp` and `pwdLastSet`, with a fallback to `whenCreated` (spec §6.4 CMP-02) |
 
 **Effective policy is resolved inside the query** from the D4 policy-input tables, which

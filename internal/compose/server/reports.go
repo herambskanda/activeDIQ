@@ -45,7 +45,7 @@ func buildReports(ctx context.Context, db *store.DB, host *report.Host, jreg *jo
 		return nil, apihost.TagHandlers{}, err
 	}
 	svc := &run.Service{DB: db, Jobs: jreg, Scopes: scopes, Audit: sink, Catalog: lib, Codec: reports.Codec{},
-		Fresh: inventoryFreshness{r: reader}}
+		Fresh: inventoryFreshness{r: reader}, Patterns: inventory.ServiceAccountPatterns{}}
 	exports := &export.Service{DB: db, Jobs: jreg, Runs: svc, Audit: sink, Authz: reportsAuthz{az}}
 	if blobDir != "" {
 		bs, err := blob.NewFS(blobDir)

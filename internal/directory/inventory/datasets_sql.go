@@ -136,8 +136,18 @@ const (
 
 	notKrbtgt = "substring({t}.sid from length({t}.sid) - 3) IS DISTINCT FROM decode('f6010000', 'hex')"
 
-	probableSvcSQL    = "CASE WHEN {t}.spn_present IS NULL THEN NULL ELSE ({t}.spn_present AND " + notKrbtgt + ") END"
-	probableReasonSQL = "CASE WHEN {t}.spn_present IS NULL THEN NULL WHEN {t}.spn_present AND " + notKrbtgt + " THEN 'spn_set' ELSE 'none' END"
+	// E2 (spec 6.7, T-1476): three independent legs, each enough on its own: an SPN, the
+	// DONT_EXPIRE_PASSWORD flag, or a tenant logon-name pattern (literal, case-insensitive contains,
+	// bound as one text[] through {svc_patterns}; an empty list never matches). krbtgt is never flagged.
+	// A leg whose input was not read is unknown, and the signal is unknown only when no known leg fired.
+	svcSpnLeg  = "({t}.spn_present IS TRUE AND " + notKrbtgt + ")"
+	svcFlagLeg = "(" + uac + " IS NOT NULL AND (" + uac + " & 65536) <> 0 AND " + notKrbtgt + ")"
+	svcNameLeg = "(COALESCE({t}.sam_account_name ILIKE ANY ({svc_patterns}), false) AND " + notKrbtgt + ")"
+	svcUnknown = "({t}.spn_present IS NULL OR " + uac + " IS NULL)"
+
+	probableSvcSQL    = "CASE WHEN " + svcSpnLeg + " OR " + svcFlagLeg + " OR " + svcNameLeg + " THEN true WHEN " + svcUnknown + " THEN NULL ELSE false END"
+	probableReasonSQL = "CASE WHEN " + svcSpnLeg + " THEN 'spn_set' WHEN " + svcFlagLeg + " THEN 'password_never_expires' WHEN " + svcNameLeg + " THEN 'name_pattern'" +
+		" WHEN " + svcUnknown + " THEN NULL ELSE 'none' END"
 
 	// CMP-02: the later of the replicated logon and pwdLastSet; whenCreated when neither is set.
 	activityKnown  = "({t}.inputs_read & 10) = 10"

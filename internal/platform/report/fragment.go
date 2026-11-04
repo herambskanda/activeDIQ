@@ -9,7 +9,8 @@ import (
 // call whose argument is not constant. A Fragment is never built from a request.
 //
 // Slots, filled by reportsql: {t} the base alias, {now} the run's bound now, {rel.<id>} a declared
-// relation, {in_scope.<anchor>} a MaskAnchor's scope flag. A fragment names no table.
+// relation, {in_scope.<anchor>} a MaskAnchor's scope flag, {svc_patterns} the tenant's service-account
+// name patterns as one bound text[] of escaped LIKE patterns (read it with ILIKE ANY). A fragment names no table.
 type Fragment struct{ text string }
 
 // SQL builds a Fragment. text must be a compile-time constant.
@@ -26,11 +27,12 @@ func (f Fragment) String() string { return f.text }
 type SlotKind uint8
 
 const (
-	SlotLiteral SlotKind = iota // constant SQL text
-	SlotBase                    // {t}
-	SlotNow                     // {now}
-	SlotRel                     // {rel.<id>}
-	SlotInScope                 // {in_scope.<anchor>}
+	SlotLiteral     SlotKind = iota // constant SQL text
+	SlotBase                        // {t}
+	SlotNow                         // {now}
+	SlotRel                         // {rel.<id>}
+	SlotInScope                     // {in_scope.<anchor>}
+	SlotSvcPatterns                 // {svc_patterns}: the run's bound text[] of LIKE patterns
 )
 
 // Part is one piece of a parsed fragment: literal SQL, or a slot with its anchor/relation ID.
@@ -108,6 +110,8 @@ func parseSlot(name string) (Part, error) {
 		return Part{Kind: SlotBase}, nil
 	case "now":
 		return Part{Kind: SlotNow}, nil
+	case "svc_patterns":
+		return Part{Kind: SlotSvcPatterns}, nil
 	}
 	if id, ok := strings.CutPrefix(name, "rel."); ok && AnchorID(id).Valid() {
 		return Part{Kind: SlotRel, ID: AnchorID(id)}, nil

@@ -21,6 +21,10 @@ type Inputs struct {
 	// Limit, when positive, caps the rows read (the run path passes its row cap plus one). The
 	// smaller of Limit and the preset's Top applies.
 	Limit int
+	// ServiceAccountPatterns are the tenant's logon-name patterns for the probable-service-account
+	// signal (spec 6.7). They are LikePatterns, already escaped, and travel as one text[] bind: never
+	// SQL text. Empty means the pattern leg never fires.
+	ServiceAccountPatterns []store.LikePattern
 }
 
 type outCol struct {
@@ -66,6 +70,8 @@ type builder struct {
 	plan    *scopePlan
 	relSQL  map[report.AnchorID]string
 	reasons []string
+	svcPats []string
+	svcSQL  string
 }
 
 func (b *builder) bind(cast string, v any) string {
@@ -85,6 +91,14 @@ func (b *builder) bindList(cast string, v any) string {
 	return "$" + strconv.Itoa(len(b.args)) + "::" + cast
 }
 
+// svcParam binds the service-account patterns once, as text[]. An empty list binds an empty array.
+func (b *builder) svcParam() string {
+	if b.svcSQL == "" {
+		b.svcSQL = b.bindList("text[]", b.svcPats)
+	}
+	return b.svcSQL
+}
+
 func (b *builder) nowParam() string {
 	if b.nowSQL == "" {
 		b.nowSQL = b.bind("timestamptz", b.now)
@@ -100,6 +114,14 @@ func newBuilder(ds Dataset, scope authz.ReadScope, in Inputs) (*builder, error) 
 		return nil, ErrNoNow
 	}
 	b := &builder{d: ds.d, idx: map[argKey]int{}, now: in.Now.UTC(), relSQL: map[report.AnchorID]string{}}
+	b.svcPats = make([]string, 0, len(in.ServiceAccountPatterns))
+	for _, p := range in.ServiceAccountPatterns {
+		v, err := p.Value()
+		if err != nil {
+			return nil, ErrInvalidQuery
+		}
+		b.svcPats = append(b.svcPats, v.(string))
+	}
 	var err error
 	if b.plan, err = b.planScope(scope); err != nil {
 		return nil, err
@@ -282,6 +304,8 @@ func (b *builder) expand(f *frag) (string, error) {
 				return "", err
 			}
 			sb.WriteString(s)
+		case report.SlotSvcPatterns:
+			sb.WriteString(b.svcParam())
 		case report.SlotInScope:
 			sb.WriteString(`"` + string(p.ID) + `".in_scope`)
 		}

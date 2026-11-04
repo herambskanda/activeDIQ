@@ -244,7 +244,11 @@ func (s *Service) store(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, r 
 		}
 		// 2.3 freshness was read before this snapshot opened, so as_of never claims newer data
 		// 2.4 compile
-		cq, err := reportsql.Compile(q, def.SQL, scope, reportsql.Inputs{Now: now, Limit: rowCap + 1})
+		pats, err := s.patterns(ctx, t)
+		if err != nil {
+			return err
+		}
+		cq, err := reportsql.Compile(q, def.SQL, scope, reportsql.Inputs{Now: now, Limit: rowCap + 1, ServiceAccountPatterns: pats})
 		switch {
 		case errors.Is(err, reportsql.ErrScopeTooLarge):
 			return &runFailure{reason: FailScopeTooLarge}
@@ -307,7 +311,7 @@ func (s *Service) store(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, r 
 		if delivered > int64(rowCap) {
 			// Refuse and explain (FR-18): count the whole result in this doomed transaction for the message.
 			total := delivered
-			if cc, err := reportsql.CompileCount(q, def.SQL, scope, reportsql.Inputs{Now: now}); err == nil {
+			if cc, err := reportsql.CompileCount(q, def.SQL, scope, reportsql.Inputs{Now: now, ServiceAccountPatterns: pats}); err == nil {
 				if n, err := reportsql.Count(ctx, t, cc); err == nil {
 					total = n
 				}
@@ -429,4 +433,11 @@ func LabelText(state string, stale []StaleEntry) string {
 		return "Stale"
 	}
 	return "Not synced yet"
+}
+
+func (s *Service) patterns(ctx context.Context, t store.Tx) ([]store.LikePattern, error) {
+	if s.Patterns == nil {
+		return nil, nil
+	}
+	return s.Patterns.Load(ctx, t)
 }
