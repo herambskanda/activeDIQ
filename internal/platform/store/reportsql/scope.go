@@ -145,14 +145,23 @@ func (b *builder) layerSQL(a *anchor, alias string, l layer) string {
 	return s
 }
 
-// termsSQL ORs the terms, each closed with COALESCE(term, unknown): an include's NULL is "no", an
-// exclude's NULL is "excluded".
+// termsSQL ORs the terms. An exclude term is closed with COALESCE(term, true): its NULL is
+// "excluded", and it sits under NOT, so the closure is needed. An include term (unknown "false") is
+// left bare: every include sits only under AND/OR, which are monotone, and the callers close the
+// whole expression (scopeSQL's outer COALESCE(..., false), or a WHERE clause), so a NULL include
+// is "no" exactly as COALESCE(term, false) would make it. Bare, the subtree arms
+// (conn AND (obj = root OR ancestry @> ARRAY[root])) are visible to the planner, which can answer
+// them with a BitmapOr of the object key and a GIN index on ancestry (T-1031).
 func (b *builder) termsSQL(a *anchor, alias string, ts []term, unknown string) string {
 	if len(ts) == 0 {
 		return "FALSE"
 	}
 	parts := make([]string, 0, len(ts))
 	for _, t := range ts {
+		if unknown == "false" {
+			parts = append(parts, b.termSQL(a, alias, t))
+			continue
+		}
 		parts = append(parts, "(COALESCE("+b.termSQL(a, alias, t)+", "+unknown+"))")
 	}
 	return strings.Join(parts, " OR ")
