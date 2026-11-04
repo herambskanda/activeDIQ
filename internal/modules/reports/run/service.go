@@ -80,7 +80,6 @@ const (
 	ReuseWindow     = 60 * time.Second
 	OpenRunLimit    = 4
 	DefaultRowCap   = 1_000_000
-	ResultRetention = 7 * 24 * time.Hour
 	RecordRetention = 30 * 24 * time.Hour
 	BatchSize       = 2000
 	JobTimeout      = 30 * time.Minute
@@ -496,7 +495,11 @@ func (s *Service) finish(ctx context.Context, tx store.Tx, r Run, to State, reas
 		x := string(b)
 		doc = &x
 	}
-	tag, err := tx.Exec(ctx, finishRun, r.ID.String(), string(to), fr, now, now.Add(ResultRetention), doc, string(r.State))
+	keep, err := RetentionIn(ctx, tx)
+	if err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, finishRun, r.ID.String(), string(to), fr, now, now.Add(keep), doc, string(r.State))
 	if err != nil {
 		return err
 	}

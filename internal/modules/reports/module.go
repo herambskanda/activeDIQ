@@ -28,4 +28,10 @@ func (*Module) ID() module.ID { return ModuleID }
 func (*Module) Requires() []capability.ID { return nil }
 
 // Register implements module.Module.
-func (*Module) Register(*module.Registrar) error { return nil }
+func (*Module) Register(r *module.Registrar) error {
+	a, err := SetRetention()
+	if err != nil {
+		return err
+	}
+	return r.Action(a)
+}

@@ -327,7 +327,11 @@ func (s *Service) store(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, r 
 			asOf = *fr.AsOf
 		}
 		sum := dig.Sum()
-		tag, err := t.Exec(ctx, succeedRun, r.ID.String(), attempt, stored, stored+hiddenN, string(hj), sum[:], asOf, string(fj), string(saj), now, now.Add(ResultRetention))
+		keep, err := RetentionIn(ctx, t)
+		if err != nil {
+			return err
+		}
+		tag, err := t.Exec(ctx, succeedRun, r.ID.String(), attempt, stored, stored+hiddenN, string(hj), sum[:], asOf, string(fj), string(saj), now, now.Add(keep))
 		if err != nil {
 			return err
 		}

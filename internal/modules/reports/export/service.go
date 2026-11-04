@@ -276,7 +276,11 @@ func (s *Service) insert(ctx context.Context, tx store.Tx, tid tenant.ID, c auth
 	now := s.now()
 	var rows *int64
 	var digest []byte
-	expires := now.Add(run.ResultRetention)
+	keep, err := run.RetentionIn(ctx, tx)
+	if err != nil {
+		return Export{}, err
+	}
+	expires := now.Add(keep)
 	if r.State == run.StateSucceeded {
 		if r.RowCount == nil || r.ExpiresAt == nil {
 			return Export{}, errors.New("export: a succeeded run has no row count")
