@@ -383,6 +383,8 @@ func errClass(err error) (phase, class string) {
 		return phase, "protocol"
 	case errors.Is(err, ErrNotDomainNC):
 		return phase, "not_domain_nc"
+	case errors.Is(err, ErrDomainTooLarge):
+		return phase, "domain_too_large"
 	case errors.Is(err, ErrSource):
 		return phase, "source"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):

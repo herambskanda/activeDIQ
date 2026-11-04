@@ -110,6 +110,7 @@ func (r *readJob) wrap(err error, phase string) error {
 // prescan streams the domain asking only for objectClass and objectSid.
 func (r *readJob) prescan(ctx context.Context) (*prescan, error) {
 	pre := &prescan{parent: map[[16]byte][16]byte{}, groups: NewGroupIndex()}
+	limit := r.e.maxPrescan()
 	done, err := r.stream(ctx, searchSpec{attrs: []string{"objectClass", "objectSid"}, pageSize: r.pageSize}, func(en *connectorv1.DirectoryEntry) error {
 		self := en.GetObjectGuid().GetValue()
 		if len(self) != 16 {
@@ -119,6 +120,9 @@ func (r *readJob) prescan(ctx context.Context) (*prescan, error) {
 		copy(k[:], self)
 		if pv := en.GetParentGuid().GetValue(); len(pv) == 16 {
 			copy(p[:], pv)
+		}
+		if _, seen := pre.parent[k]; !seen && len(pre.parent) >= limit {
+			return ErrDomainTooLarge
 		}
 		pre.parent[k] = p
 		if sid := groupSID(en); sid != nil {

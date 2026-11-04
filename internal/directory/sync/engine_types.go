@@ -93,6 +93,9 @@ var (
 	ErrIncomplete = errors.New("sync: the search ended without a completion marker")
 	// ErrProtocol: the connector's stream broke the ScopedSearch contract.
 	ErrProtocol = errors.New("sync: the search stream violates the contract")
+	// ErrDomainTooLarge: a domain has more objects than the engine will index in memory for one full read
+	// (Engine.MaxPrescanObjects). The read stopped during the pre-scan; nothing was ingested for the domain.
+	ErrDomainTooLarge = errors.New("sync: the domain is larger than the full read's pre-scan ceiling")
 	// ErrConnector: the connector refused or failed the call. The detail is *ConnectorError.
 	ErrConnector = errors.New("sync: the connector failed the call")
 )
@@ -190,11 +193,26 @@ type Engine struct {
 	Source   ConnectorSource
 	Ingester Ingest
 	Cursors  Cursors
+	// MaxPrescanObjects is the most objects of one domain the pre-scan will index (about 84 bytes of heap
+	// each, so ~170 MiB at the default). A larger domain fails typed with ErrDomainTooLarge before it can
+	// exhaust memory. Zero is DefaultMaxPrescanObjects.
+	MaxPrescanObjects int
 	// Clock is the time source; nil is time.Now.
 	Clock func() time.Time
 	// Log receives one summary line per domain: counts and fixed codes, never a directory value. Nil
 	// discards.
 	Log *slog.Logger
+}
+
+// DefaultMaxPrescanObjects is the pre-scan ceiling per domain when Engine.MaxPrescanObjects is zero. Measured
+// at about 84 bytes per object (T-1256): 2,000,000 objects is roughly 170 MiB for one read.
+const DefaultMaxPrescanObjects = 2_000_000
+
+func (e *Engine) maxPrescan() int {
+	if e.MaxPrescanObjects > 0 {
+		return e.MaxPrescanObjects
+	}
+	return DefaultMaxPrescanObjects
 }
 
 func (e *Engine) ready() error {
