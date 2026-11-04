@@ -23,7 +23,14 @@ import (
 // authorisation, the step-up check, audit and the write are the Action's and the runner's.
 type Handlers struct {
 	Runner *operation.Runner
+	StepUp StepUp       // required: the handler asks it itself; nil refuses every call
 	Log    *slog.Logger // nil: slog.Default()
+}
+
+// StepUp reports whether the console session passed MFA inside the tenant's window (TM-D30 SX-7).
+// The handler asks it directly so the kernel's step-up gate does not rest on the policy row alone.
+type StepUp interface {
+	Fresh(ctx context.Context, tid tenant.ID, sessionID string) (bool, error)
 }
 
 var _ api.Handlers = (*Handlers)(nil)
@@ -40,23 +47,22 @@ func (h *Handlers) log() *slog.Logger {
 
 // caller derives who asks from the authenticated principal. notify.settings.update is a control-plane
 // permission, personal to an account (authz.NeverCrosses): only a console session is accepted, never a
-// token. The apihost chain has already required a fresh step-up for the session before this runs, so
-// the submission carries it; the kernel refuses the Action without it as well.
-func caller(ctx context.Context) (tenant.ID, authority.Chain, error) {
+// token. The session handle is returned for the handler's own step-up check.
+func caller(ctx context.Context) (tenant.ID, authority.Chain, string, error) {
 	var none tenant.ID
 	p, ok := apihost.PrincipalFrom(ctx)
-	if !ok || p.ID == "" || p.Kind != apihost.KindSession {
-		return none, authority.Chain{}, apitypes.Forbidden("")
+	if !ok || p.ID == "" || p.Kind != apihost.KindSession || p.SessionID == "" {
+		return none, authority.Chain{}, "", apitypes.Forbidden("")
 	}
 	tid, err := tenantref.TenantFromText(p.Tenant)
 	if err != nil {
-		return none, authority.Chain{}, apitypes.Forbidden("")
+		return none, authority.Chain{}, "", apitypes.Forbidden("")
 	}
 	c := authority.Chain{Requester: authority.Principal{ID: authority.PrincipalID(p.ID), Kind: authority.Human}}
 	if err := c.Validate(); err != nil {
-		return none, authority.Chain{}, apitypes.Forbidden("")
+		return none, authority.Chain{}, "", apitypes.Forbidden("")
 	}
-	return tid, c, nil
+	return tid, c, p.SessionID, nil
 }
 
 func newOperationID() string {
@@ -71,9 +77,22 @@ func newOperationID() string {
 
 // UpdateNotifySettings implements api.Handlers.
 func (h *Handlers) UpdateNotifySettings(ctx context.Context, in api.UpdateNotifySettingsInput) (api.UpdateNotifySettingsOutput, error) {
-	tid, chain, err := caller(ctx)
+	tid, chain, sid, err := caller(ctx)
 	if err != nil {
 		return nil, err
+	}
+	// Fail closed: no port, an error or a stale session all refuse before the Action is submitted.
+	if h.StepUp == nil {
+		h.log().Error("notify: no step-up checker wired")
+		return nil, apitypes.Internal("")
+	}
+	fresh, err := h.StepUp.Fresh(ctx, tid, sid)
+	if err != nil {
+		h.log().Error("notify: step-up check failed", "err", err)
+		return nil, apitypes.Internal("")
+	}
+	if !fresh {
+		return nil, apitypes.StepUpRequired("")
 	}
 	si := SettingsInput{AllowedDomains: in.Body.AllowedDomains}
 	if si.AllowedDomains == nil {

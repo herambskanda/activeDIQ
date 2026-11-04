@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitest"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 // httpPorts authenticates one principal, allows every permission (the RBAC decision is the Action's own)
@@ -36,7 +38,20 @@ func (httpPorts) AllowPrincipal(context.Context, string, apihost.Principal) (api
 }
 func (x httpPorts) Fresh(context.Context, apihost.Principal) (bool, error) { return !x.stale, nil }
 
+type stepUpStub struct {
+	fresh bool
+	err   error
+}
+
+func (s stepUpStub) Fresh(context.Context, tenant.ID, string) (bool, error) { return s.fresh, s.err }
+
 func (e *env) api(t *testing.T, px httpPorts) http.Handler {
+	t.Helper()
+	return e.apiWith(t, px, nil, stepUpStub{fresh: !px.stale})
+}
+
+// apiWith builds the host with an optional policy edit and the handler's own step-up port.
+func (e *env) apiWith(t *testing.T, px httpPorts, edit func(*apihost.Policy), su notify.StepUp) http.Handler {
 	t.Helper()
 	doc, err := apihost.LoadDocument()
 	if err != nil {
@@ -46,10 +61,13 @@ func (e *env) api(t *testing.T, px httpPorts) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if edit != nil {
+		edit(&pol)
+	}
 	if px.p.ID == "" {
 		px.p = apihost.Principal{ID: "olga", Tenant: e.tid.String(), Kind: apihost.KindSession, SessionID: "s"}
 	}
-	h := &notify.Handlers{Runner: e.runner}
+	h := &notify.Handlers{Runner: e.runner, StepUp: su}
 	srv, err := apihost.Build(doc, []apihost.TagHandlers{h.Bind()}, pol, apitest.Catalogue(doc),
 		apihost.Ports{Authn: px, Authz: px, Limits: px, StepUp: px})
 	if err != nil {
@@ -92,6 +110,33 @@ func TestPutWithoutFreshStepUpIsRefused(t *testing.T) {
 		}
 		if len(e.rec.evs) != 0 {
 			t.Fatalf("a refused call was audited as a change: %d events", len(e.rec.evs))
+		}
+	})
+}
+
+// The handler asks the step-up port itself: with the policy row removed (the chain no longer asks), a
+// stale session, a failing checker or a missing port still refuses and writes nothing.
+func TestPutRefusesWithoutPolicyRow(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		noRow := func(p *apihost.Policy) {
+			p.StepUp = slices.DeleteFunc(slices.Clone(p.StepUp), func(x string) bool { return x == string(notify.PermUpdateSettings) })
+		}
+		for name, su := range map[string]notify.StepUp{
+			"stale":   stepUpStub{fresh: false},
+			"error":   stepUpStub{fresh: true, err: errors.New("down")},
+			"no port": nil,
+		} {
+			w := put(e.apiWith(t, httpPorts{}, noRow, su), `{"allowedDomains":["ok.example"]}`)
+			if w.Code < 400 {
+				t.Errorf("%s: got %d %s", name, w.Code, w.Body.String())
+			}
+			if name == "stale" && (w.Code != 401 || !strings.Contains(w.Body.String(), "/problems/step-up-required")) {
+				t.Errorf("stale: got %d %s", w.Code, w.Body.String())
+			}
+		}
+		if got := e.get(t); got.Version != 0 || len(e.rec.evs) != 0 {
+			t.Fatalf("a refused call changed state or audit: %+v, %d events", got, len(e.rec.evs))
 		}
 	})
 }

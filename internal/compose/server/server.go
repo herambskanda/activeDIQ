@@ -174,7 +174,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	}
 	tags = append(tags, syslog.Handlers{Store: siem}.Bind())
 	// The mail settings route (notify.settings.update): the Action runs through the operation runner.
-	tags = append(tags, (&notify.Handlers{Runner: ok.Runner}).Bind())
+	tags = append(tags, (&notify.Handlers{Runner: ok.Runner, StepUp: sessionStepUp{console.StepUp}}).Bind())
 	// The anonymous liveness and readiness probes (AN-1). Readiness is the store answering.
 	tags = append(tags, buildHealth(db, slog.Default()))
 	// First-run setup (TM-TB16-T7, AN-4): an unclaimed install holds a one-time secret the installing
