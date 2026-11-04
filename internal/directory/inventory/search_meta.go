@@ -41,8 +41,10 @@ type SearchStatus struct {
 	PasswordExpiresInDays *int64
 	// AccountExpires is accountExpires when the account has an expiry (past or future); zero for never or unread.
 	AccountExpires time.Time
-	// Tier0 is a stored tier0 fact: an active designation, or a correlation whose own side is tier0 with an
-	// as-of. An object with no stored fact is not marked; the live classifier is the authority at write time.
+	// Tier0 is a stored tier0 fact: an active designation, the connector's per-object verdict from the last
+	// completed verification run (protected groups and members, DCs, nested closure; tier0_verdicts, with its
+	// as-of), or a correlation whose own side is tier0 with an as-of. An object with no stored fact is not
+	// marked; the live classifier is the authority at write time.
 	Tier0 bool
 	// CloudOnly: an Entra user or group the sync read as not synced from on-premises (ad-expert, T-1097).
 	CloudOnly bool
@@ -120,6 +122,8 @@ func (s *Searcher) SearchMetadata(ctx context.Context, tx store.Tx, tid tenant.I
 			CASE WHEN jsonb_typeof(o.attributes -> 'department') = 'string' THEN o.attributes ->> 'department' ELSE '' END,
 			(EXISTS (SELECT 1 FROM public.tier0_designations d
 				WHERE d.tenant_id = o.tenant_id AND d.connection_id = o.connection_id AND d.object_guid = o.object_guid AND d.removed_at IS NULL)
+			 OR EXISTS (SELECT 1 FROM public.tier0_verdicts v
+				WHERE v.tenant_id = o.tenant_id AND v.connection_id = o.connection_id AND v.object_guid = o.object_guid)
 			 OR EXISTS (SELECT 1 FROM public.correlations c
 				WHERE c.tenant_id = o.tenant_id AND c.state <> 'removed' AND c.facts_as_of IS NOT NULL
 				AND ((c.ad_connection_id = o.connection_id AND c.ad_object_guid = o.object_guid AND c.ad_tier0)

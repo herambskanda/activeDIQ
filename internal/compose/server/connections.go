@@ -1,10 +1,13 @@
 package server
 
 import (
+	"context"
 	"fmt"
+	"time"
 
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
+	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -24,7 +27,7 @@ type connectionKernel struct {
 // write gate stays shut, so wiring ahead of the gRPC transport is safe.
 func buildConnections(db *store.DB, sink audit.Sink, c *client.Client, jreg *jobs.Registry) (*connectionKernel, error) {
 	fw := &lateScheduler{}
-	svc, err := connection.NewService(connection.NewRegistry(db), c, sink, connection.WithScheduler(fw))
+	svc, err := connection.NewService(connection.NewRegistry(db), c, sink, connection.WithScheduler(fw), connection.WithTier0Recorder(tier0Recorder{}))
 	if err != nil {
 		return nil, fmt.Errorf("server: connection service: %w", err)
 	}
@@ -39,3 +42,14 @@ func buildConnections(db *store.DB, sink audit.Sink, c *client.Client, jreg *job
 // lateScheduler breaks the construction cycle: the job body needs the service, the service needs the
 // scheduler. It is set before buildConnections returns.
 type lateScheduler struct{ connection.Scheduler }
+
+// tier0Recorder stores a completed run's tier0 set through the inventory writer (T-1239).
+type tier0Recorder struct{}
+
+func (tier0Recorder) RecordTier0Set(ctx context.Context, tx store.Tx, conn connection.ID, vid connection.VerificationID, asOf time.Time, set []connection.Tier0Member) error {
+	vs := make([]inventory.Tier0Verdict, len(set))
+	for i, m := range set {
+		vs[i] = inventory.Tier0Verdict{Object: inventory.GUID(m.Object), Bases: m.Bases}
+	}
+	return inventory.Writer{}.ReplaceTier0Verdicts(ctx, tx, inventory.ConnectionID(conn), string(vid), asOf, vs)
+}
