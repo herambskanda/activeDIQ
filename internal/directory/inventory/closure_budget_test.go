@@ -22,13 +22,13 @@ func Test_closure_budget_is_the_declared_one(t *testing.T) {
 }
 
 // Fan-out (security review of T-0961): one big group written into K groups must not grow the closure to
-// K x N rows. With the budget lowered to 1,000 rows per group and 2,500 per connection, the 600-member
+// K x N rows. With the budget lowered to 2,000 units per group and 4,500 per connection (a container is 601 rows, 1,201 units), the 600-member
 // group and three of the ten groups that contain it are expanded; the other seven get one marker row
 // each, their counts read Unknown and group_members says so. A change to the big group stays fast, the
 // outcome is the same when the groups are decided again, and room that frees up is used on the next refresh.
 func Test_group_closure_fanout_is_bounded(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		const users, k, rootBudget, connBudget = 600, 10, 1000, 2500
+		const users, k, rootBudget, connBudget = 600, 10, 2000, 4500
 		defer inventory.SetClosureBudget(rootBudget, connBudget)()
 		e := setup(t, s)
 		reg := e.registry(t)

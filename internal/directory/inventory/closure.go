@@ -37,6 +37,8 @@ const (
 	// group then rewrites all of them inside the sync transaction, under the connection's lock (security
 	// review of T-0961: 50 one-value writes made 306,050 rows and 13-15 s per batch).
 	//
+	// The budget counts cost units, not rows: a row costs 1 plus the length of its stored Via path (T-1176;
+	// a 127-deep chain over a big group stored 5x the bytes of a flat fan of the same rows, up to ~20x).
 	// A group's cost is estimated before anything is written: an upper bound of the rows it would hold, its
 	// own member and primary-group links plus the bound of each group it holds, computed once per group over
 	// the strongly connected components (estimates). A diamond (a group reachable by several paths) is
@@ -190,7 +192,7 @@ func (Writer) RefreshClosure(ctx context.Context, tx store.Tx, connection Connec
 		chunk = append(chunk, reach...)
 		cuts = append(cuts, cut...)
 		for _, g := range reach {
-			pending += counts[g.Grp]
+			pending += counts[g.Grp] * (1 + g.Depth)
 		}
 		if (i+1)%closureChunk == 0 || len(chunk) >= 20000 || pending >= closureChunkRows {
 			pending = 0
@@ -340,7 +342,8 @@ func splitByBudget(groups []string, privileged map[string]bool, edges map[string
 	return admitted, over
 }
 
-// estimates returns, per group, an upper bound of the member rows its closure would hold: the member and
+// estimates returns, per group, an upper bound of the cost units its closure would hold (a row is 1 unit
+// plus one per element of its stored Via path, so a deep chain costs more than a flat fan; T-1176): the member and
 // primary-group links of its own plus the bound of each group it holds directly, computed once per group
 // over the strongly connected components of the nesting graph (a cycle is one component, counted once).
 // Every group reached is counted at least once, so the bound is never below the exact sum of counts over
@@ -432,25 +435,42 @@ func estimates(groups []string, edges map[string][]string, counts map[string]int
 			}
 		}
 	}
+	// Two bounds per component: rows (R) and cost units (W), a row costing 1 + the length of its stored
+	// Via path (a member row at depth k costs 1 + k; depth 0 costs 1). A component of m groups puts what
+	// it holds up to s = min(m, maxClosureDepth) levels below the root, so its own links cost at most s
+	// each and each child component's rows are shifted by at most s levels: W = s*own + sum(W_d + s*R_d).
+	rows := make([]int, len(members))
 	bound := make([]int, len(members))
+	mul := func(a, k int) int {
+		if a == 0 || k == 0 {
+			return 0
+		}
+		if a >= limit/k+1 {
+			return limit
+		}
+		return min(a*k, limit)
+	}
 	lastSeen := make([]int, len(members)) // component c was already added to the one being summed
 	for i := range lastSeen {
 		lastSeen[i] = -1
 	}
 	for c, ms := range members {
-		total := 0
+		own := 0
 		for _, v := range ms {
-			total = sat(total, counts[groups[v]])
+			own = sat(own, counts[groups[v]])
 		}
+		s := min(len(ms), maxClosureDepth)
+		r, w := own, mul(own, s)
 		for _, v := range ms {
-			for _, w := range adj[v] {
-				if d := comp[w]; d != c && lastSeen[d] != c {
+			for _, x := range adj[v] {
+				if d := comp[x]; d != c && lastSeen[d] != c {
 					lastSeen[d] = c
-					total = sat(total, bound[d])
+					r = sat(r, rows[d])
+					w = sat(w, sat(bound[d], mul(rows[d], s)))
 				}
 			}
 		}
-		bound[c] = total
+		rows[c], bound[c] = r, w
 	}
 	out := make(map[string]int, n)
 	for i, g := range groups {
