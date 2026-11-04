@@ -512,7 +512,6 @@ func TestActivationSubjectWithoutCheckFails(t *testing.T) {
 		"P2-oci": "packaging/linux-oci/Dockerfile.server",
 		"P6":     "packaging/linux-oci/Dockerfile.server",
 		"P3":     "internal/connector/ldap/ldap.go",
-		"P4":     "internal/connector/ldap/ldap.go",
 		"P5":     "internal/platform/updater/updater.go",
 		"U3":     "proto/skenzeriq/agent/v1/agent.proto",
 		"U4":     "proto/skenzeriq/agent/v1/agent.proto",
@@ -521,6 +520,61 @@ func TestActivationSubjectWithoutCheckFails(t *testing.T) {
 			vs := run(t, repo(t, map[string]string{path: "package x\n"}), "ACT")
 			expect(t, vs, "ACT", "activation table "+check, "exists", "not implemented")
 		})
+	}
+}
+
+// P4 is implemented (T-1465): a connector package in a tree without the composed-cell test is not
+// "unimplemented", it is a registered command that cannot run, and the row fails either way.
+func TestActivationP4WithoutItsTestsFails(t *testing.T) {
+	vs := run(t, repo(t, map[string]string{"internal/connector/ldap/ldap.go": "package x\n"}), "ACT")
+	expect(t, vs, "ACT", "activation table P4", "activates P4", "cannot run", "./internal/compose/fleetproof/")
+}
+
+// The P4 command is `go test -run <regexp>`, which exits 0 when the regexp matches no test. So the
+// names in the shipped command must exist as test functions, or the row would be green by typo.
+func TestShippedP4CommandNamesRealTests(t *testing.T) {
+	cfg, err := LoadConfig("../../..", defaultManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cmd []string
+	for _, a := range cfg.Activation {
+		if a.Check == "P4" {
+			cmd = a.Command
+		}
+	}
+	if len(cmd) == 0 || cmd[0] != "go" || cmd[1] != "test" {
+		t.Fatalf("P4 command = %v, want a go test command", cmd)
+	}
+	var run, pkg string
+	for i, a := range cmd {
+		if a == "-run" && i+1 < len(cmd) {
+			run = cmd[i+1]
+		}
+		if strings.HasPrefix(a, "./") {
+			pkg = a
+		}
+	}
+	m := regexp.MustCompile(`^\^\(([A-Za-z0-9_|]+)\)\$$`).FindStringSubmatch(run)
+	if m == nil || pkg == "" {
+		t.Fatalf("P4 command -run %q, package %q: want ^(TestA|TestB)$ and a package", run, pkg)
+	}
+	files, err := filepath.Glob(filepath.Join("../../..", filepath.FromSlash(pkg), "*_test.go"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no test files in %s", pkg)
+	}
+	var src strings.Builder
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src.Write(b)
+	}
+	for _, name := range strings.Split(m[1], "|") {
+		if !strings.Contains(src.String(), "\nfunc "+name+"(t *testing.T)") {
+			t.Errorf("P4 command names %s, which is not a test function in %s", name, pkg)
+		}
 	}
 }
 
@@ -806,8 +860,8 @@ func TestShippedDeferralsMatchADRTable(t *testing.T) {
 			t.Errorf("%s: %s", a.Check, strings.Join(ps, "; "))
 		}
 	}
-	if n != 7 {
-		t.Errorf("manifest carries %d deferrals, ADR-0002 lists seven", n)
+	if n != 6 {
+		t.Errorf("manifest carries %d deferrals, ADR-0002 lists six (P4's was retired by T-1465)", n)
 	}
 }
 
