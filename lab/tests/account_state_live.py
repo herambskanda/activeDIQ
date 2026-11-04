@@ -309,13 +309,14 @@ def snapshot(snap):
             "lockoutTime": i(e, "lockoutTime", 0), "pwdLastSet": i(e, "pwdLastSet", 0), "accountExpires": i(e, "accountExpires", 0),
             "primaryGroupID": i(e, "primaryGroupID"), "memberOf": e.get("memberOf", []),
         })
+    domain_sid = adm(BASEDN, "(objectClass=domainDNS)", ["objectSid"], "base")[0]["objectSid"][0]
     # groups: BFS up from memberOf and the primary group
     groups = {}
     pend = []
     for u in users:
         pend += u["memberOf"]
         if u["class"] == "user":
-            pg = adm(BASEDN, f"(&(objectClass=group)(primaryGroupToken={u['primaryGroupID']}))", ["distinguishedName"])
+            pg = adm(BASEDN, f"(&(objectClass=group)(objectSid={domain_sid}-{u['primaryGroupID']}))", ["distinguishedName"])
             pend += [g["dn"][0] for g in pg]
             u["primary_group_dn"] = pg[0]["dn"][0] if pg else None
     while pend:
