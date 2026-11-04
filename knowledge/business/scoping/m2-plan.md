@@ -312,7 +312,7 @@ of Ready, but they stay in backlog until the Windows lab decision (Q5) exists.
 | WA3 | T-0527 | Build the DPAPI-NG or TPM KEK adapter for the Windows server profile | build · backend-engineer | P2 | E-001 · M2 | T-0520 |
 | WA4 | T-1022 | Build the Windows service host for the server role | build · windows-engineer | P2 | E-001 · M2 | T-0038,T-0084,T-0085 |
 
-Dependencies for WA3 match the board (T-0520). WA1, WA2 and WA4 carry no `depends_on` on the board; the plan-intended dependencies above are recorded in each ticket body and are not enforced until they are made Ready.
+Dependencies for WA3 match the board (T-0520). WA1, WA2 and WA4 carry no `depends_on` on the board; the dependencies listed above are plan intent only and must be set on the board when each ticket is made Ready.
 
 **Board housekeeping:** T-0127 (chore · factory-director) added `factory epic set` and patched
 ADM-045 onto E-015 (§1). It is done. T-0129 (`ticket amend`, P2) folds the AC AMENDMENT notes
