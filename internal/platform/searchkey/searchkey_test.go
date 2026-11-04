@@ -86,8 +86,8 @@ func Test_Prepare_refusals_in_order(t *testing.T) {
 	if _, err := searchkey.Prepare(strings.Repeat("1", 47)); err != nil {
 		t.Errorf("47 digits are not a recovery password: %v", err)
 	}
-	if _, err := searchkey.Prepare(strings.Repeat("1", 24) + "x" + strings.Repeat("1", 24)); err != nil {
-		t.Errorf("a letter breaks the run: %v", err)
+	if _, err := searchkey.Prepare(strings.Repeat("1", 24) + "xy" + strings.Repeat("1", 24)); err != nil {
+		t.Errorf("two strays in a row end the run (declared limit): %v", err)
 	}
 	if _, err := searchkey.Classify("   "); !errors.Is(err, searchkey.ErrEmpty) {
 		t.Errorf("blank: %v", err)
@@ -243,4 +243,48 @@ func Fuzz_NormName_idempotent_and_total(f *testing.F) {
 			t.Fatalf("not idempotent: %q -> %q -> %q", s, a, b)
 		}
 	})
+}
+
+// T-1540: one stray character anywhere in a 48-digit password does not get it past the check.
+func Test_Prepare_recovery_password_with_one_stray(t *testing.T) {
+	forms := map[string][]string{
+		"ascii":      strings.Split(strings.Repeat("1", 48), ""),
+		"fullwidth":  strings.Split(strings.Repeat("１", 48), ""),
+		"devanagari": strings.Split(strings.Repeat("१", 48), ""),
+	}
+	strays := []string{"x", "Z", "é", "\u0301", "#", "_", ".", "\u200b"}
+	for name, ds := range forms {
+		for _, sep := range []string{"", "-"} {
+			var units []string // digits with a separator after every 6th
+			for i, d := range ds {
+				units = append(units, d)
+				if sep != "" && (i+1)%6 == 0 && i != len(ds)-1 {
+					units = append(units, sep)
+				}
+			}
+			for pos := 0; pos <= len(units); pos++ {
+				for _, st := range strays {
+					in := strings.Join(units[:pos], "") + st + strings.Join(units[pos:], "")
+					if _, err := searchkey.Prepare(in); !errors.Is(err, searchkey.ErrRecoveryPassword) {
+						t.Fatalf("%s sep=%q stray %q at %d: err = %v", name, sep, st, pos, err)
+					}
+				}
+			}
+		}
+	}
+	// the example of the ticket
+	if _, err := searchkey.Prepare("111111-222222-33x3333-444444-555555-666666-777777-888888"); !errors.Is(err, searchkey.ErrRecoveryPassword) {
+		t.Errorf("ticket example: %v", err)
+	}
+}
+
+func Test_Prepare_short_numbers_and_key_ids_are_accepted(t *testing.T) {
+	for _, in := range []string{
+		"12345B78", "1A2B3C4D", "x 12345 y 6789", "room 4 floor 12", "2024-11-02 created",
+		"ticket T-1540 on 2024-11-02, 3 items", strings.Repeat("1", 47) + "x", "x" + strings.Repeat("1", 47),
+	} {
+		if _, err := searchkey.Prepare(in); err != nil {
+			t.Errorf("%q: %v", in, err)
+		}
+	}
 }

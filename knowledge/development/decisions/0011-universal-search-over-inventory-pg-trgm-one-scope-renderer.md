@@ -454,6 +454,11 @@ RLS and a non-owner role; warm cache; t = 0.5; SQL in `factory/demos/evidence/T-
           shape is: after removing whitespace and every dash (`unicode.Pd`), the text holds a run of
           48 or more decimal digits (`unicode.Nd`). NFKC turns full-width digits into ASCII, and
           `unicode.Nd` also catches other scripts' digits, which NFKC leaves as they are.
+          A **lone** letter, mark or other character between digits and separators, or at either
+          end of the text, is transparent: it neither counts nor ends the run, so one typo inside a
+          48-digit password does not get it past the check (T-1540). Two such characters in a row
+          end the run; that limit is declared and the browser (`trailingDigitSepRun` in
+          `web/src/app/palette-wiring.ts`, T-1288) has the same rule.
      4. Only then are the query's shape (rule 9) and its normalised forms computed.
    - **Name keys and name queries** (`NormName`) go through these steps in order. Case folding comes
      **before** the table, so the table needs lowercase entries only, and an upper-case and a
