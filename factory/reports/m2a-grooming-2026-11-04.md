@@ -12,9 +12,9 @@ Start: 150 M2a tickets in backlog. End: 62 in backlog, each with a one-line reas
 | Outcome | Count | Tickets |
 | --- | --- | --- |
 | Flipped to ready as written (summary, Given/When/Then, deps present) | 88 | all other M2a backlog tickets (list: `ticket list --status ready`) |
-| Re-authored as new ready tickets | 27 | T-1461..T-1489 (see below) |
-| Stay in backlog, superseded (director to cancel) | 33 | T-0870, T-0897-T-0900, T-0902, T-0919-T-0926, T-0935, T-1039, T-1079 and the re-authored originals |
-| Stay in backlog, other reason | 29 | see notes on each |
+| Re-authored as new ready tickets | 29 | T-1461..T-1489 (see below) |
+| Stay in backlog, superseded (director to cancel) | 41 | T-0870, T-0897-T-0900, T-0902, T-0919-T-0926, T-0935, T-1039, T-1079 and the re-authored originals |
+| Stay in backlog, other reason | 21 | see notes on each |
 
 Re-authored: T-1461-T-1468 (fitness-profiles chain, deps repointed to done T-0939/T-0940), T-1469 (ou_one_level API), T-1470 (gate ratchet, P1), T-1471 (dispatcher merge safety, P1), T-1472 (four-valued Cannot Change Password, per spec 4.2/D15), T-1473 + T-1474 (T-1127 split: console repoint, then deletion), T-1475 (AN-8 alert-channel ruling and split of T-0801), T-1476-T-1487 (reports/inventory/sync/lab items), T-1488 + T-1489 (step-up re-verify contract and handler: the external-recipient schedule of T-0965 cannot succeed without it).
 
