@@ -97,7 +97,8 @@ type Operation struct {
 	Scope                 string
 	Stability, Sunset     string
 	Anonymous             string
-	PeerIP                bool // x-activediq-peer-ip: the Input carries the TCP peer address
+	Action                string // x-activediq-action: the EP-3 Action ID an Action-backed write submits (ADR-0004 rule 14)
+	PeerIP                bool   // x-activediq-peer-ip: the Input carries the TCP peer address
 	Deprecated            bool
 	Class                 string
 	MaxBody               int64

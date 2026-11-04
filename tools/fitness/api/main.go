@@ -1,7 +1,7 @@
-// Command fitness-api is the ADR-0004 fitness job for the public API contract (A1 to A14). It is
-// the one place that says which of the fourteen checks run. A check whose input does not exist yet
+// Command fitness-api is the ADR-0004 fitness job for the public API contract (A1 to A15). It is
+// the one place that says which of the fifteen checks run. A check whose input does not exist yet
 // prints "inactive (<missing input>)" on every run and the job still exits 0, but ADR-0004 is
-// `accepted` only when no line says inactive. A1, A3 (document half), A4, A5, A6, A7, A8 (linter half), A10, A11, A12, A13 and A14 are
+// `accepted` only when no line says inactive. A1, A3 (document half), A4, A5, A6, A7, A8 (linter half), A10, A11, A12, A13, A14 and A15 (document half) are
 // active; a check with an unfinished part prints "inactive part". A2 and A9 are delegated.
 package main
 
@@ -14,7 +14,7 @@ import (
 
 func main() {
 	root := flag.String("root", ".", "repository root (the directory holding go.mod)")
-	only := flag.String("checks", "", "comma-separated active checks to run (for example A1,A13); default all. The status table always lists all fourteen")
+	only := flag.String("checks", "", "comma-separated active checks to run (for example A1,A13); default all. The status table always lists all fifteen")
 	flag.Parse()
 
 	var sel map[string]bool

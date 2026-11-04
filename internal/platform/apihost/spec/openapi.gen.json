@@ -7521,6 +7521,7 @@
         "tags": [
           "reports"
         ],
+        "x-activediq-action": "reports.schedule.create",
         "x-activediq-limits": {
           "class": "write",
           "maxBodyBytes": 32768
@@ -7829,6 +7830,7 @@
         "tags": [
           "reports"
         ],
+        "x-activediq-action": "reports.schedule.delete",
         "x-activediq-limits": {
           "class": "write"
         },
@@ -8007,6 +8009,7 @@
         "tags": [
           "reports"
         ],
+        "x-activediq-action": "reports.schedule.update",
         "x-activediq-limits": {
           "class": "write",
           "maxBodyBytes": 32768
@@ -8125,6 +8128,7 @@
         "tags": [
           "reports"
         ],
+        "x-activediq-action": "reports.schedule.reassign",
         "x-activediq-limits": {
           "class": "write",
           "maxBodyBytes": 1024
@@ -8215,6 +8219,7 @@
         "tags": [
           "reports"
         ],
+        "x-activediq-action": "reports.schedule.pause",
         "x-activediq-limits": {
           "class": "write"
         },
@@ -8666,6 +8671,7 @@
         "tags": [
           "reports"
         ],
+        "x-activediq-action": "reports.schedule.resume",
         "x-activediq-limits": {
           "class": "write",
           "maxBodyBytes": 8192

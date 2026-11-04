@@ -75,8 +75,8 @@ If `make ci` fails on a fresh clone, that is a bug in the scaffold; file an `ops
     package path in backticks in the Project cell. A transitive copyleft hit means picking another
     library, or an ADR plus a `licenceExceptions` entry.
   - F5: set the ADR's status through the `adr` skill first.
-- **`fitness-api`** (A1, A3, A5, A7 static, A8, A10, A11, A12, A13, ADR-0004): `make fitness-api` re-runs it alone;
-  `-checks A1` runs one. It prints a line per check A1-A14: `active`, `active ...; inactive part: <what is
+- **`fitness-api`** (A1, A3, A5, A7 static, A8, A10, A11, A12, A13, A15 document half, ADR-0004): `make fitness-api` re-runs it alone;
+  `-checks A1` runs one. It prints a line per check A1-A15: `active`, `active ...; inactive part: <what is
   missing>` (a check whose runtime half has no input yet), or `inactive (<missing input>)`. It exits 0 while
   anything is inactive: **a green run is not "the contract is fully checked"**, read the table. ADR-0004
   stays `ratified` until no line says inactive and no active line has an inactive part.
@@ -419,3 +419,13 @@ checkout (a failed `merge --abort`, for example "Unable to write index"). `merge
 that as an error and retries, instead of calling it the next ticket's conflict and reopening it
 (T-0941 was reopened twice that way). Finish or abort that merge by hand (`git -C <root> merge --abort`
 once its index is writable); every pending merge then proceeds on the next pass.
+
+### fitness-api A15 (Action surface, ADR-0004 rule 14; T-0976)
+
+- Add `x-activediq-action: <owner>.<noun>.<verb>` to each Action-backed write, then give it the preview twin
+  (`POST <R>/previews/<verb>`), the required `ActiveDIQ-Operation-Id` header on every 2xx, `202 OperationRef`, and
+  one undo pair per family (`POST <C>/operations/{operationId}/undo` and `…/previews/undo`, bound to the create or
+  update permission). Copy `api/openapi/modules/reports.yaml`; the failing fixtures are in
+  `tools/fitness/api/check_a15_test.go`, one per clause.
+- Runtime half (the ID is in `operation.Catalogue()`, its Descriptor permission) is still inactive and is printed as
+  the inactive part of the A15 line.

@@ -169,7 +169,7 @@ We use OpenAPI **3.1** with the JSON Schema 2020-12 dialect ([OAS 3.1.1](https:/
 | `x-activediq-secret` | schema | on `SecretInput` only | The schema carries a secret, so it is write-only (rule 9) |
 | `x-activediq-enum` | schema | on every enum reachable from a response | `open` (rule 2) |
 | `x-activediq-parity` | operation | no | ManageEngine feature IDs, for traceability |
-| `x-activediq-action` | operation | on every Action-backed write (rule 14) | The EP-3 Action ID the operation submits (`<owner>.<noun>.<verb>`, ADR-0005 rule 1). A15 derives the preview twin and the family undo pair from it, and its runtime half checks the ID is in `operation.Catalogue()`. Lands with T-0976; until then the write's description names the Action |
+| `x-activediq-action` | operation | on every Action-backed write (rule 14) | The EP-3 Action ID the operation submits (`<owner>.<noun>.<verb>`, ADR-0005 rule 1). A15 derives the preview twin and the family undo pair from it, and its runtime half checks the ID is in `operation.Catalogue()`. Landed with T-0976: `tools/gen/api` accepts it (an Action ID shape), and A15 reads it |
 
 Any other `x-` key fails A2. Third-party generator keys (`x-go-type` and similar) have no meaning here, because no third-party Go generator reads the bundle.
 

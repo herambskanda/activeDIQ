@@ -405,8 +405,8 @@ func TestStatusTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Lines) != 14 {
-		t.Fatalf("want one line per check A1 to A14, got %d", len(rep.Lines))
+	if len(rep.Lines) != 15 {
+		t.Fatalf("want one line per check A1 to A15, got %d", len(rep.Lines))
 	}
 	for i, l := range rep.Lines {
 		id := checks[i].ID
@@ -421,8 +421,8 @@ func TestStatusTable(t *testing.T) {
 			t.Errorf("%s should print inactive (<missing input>): %q", id, l)
 		}
 	}
-	if got := strings.Join(activeIDs(), ","); got != "A1,A3,A4,A5,A6,A7,A8,A10,A11,A12,A13,A14" {
-		t.Errorf("the active checks are A1, A3, A4, A5, A6, A7, A8, A10, A11, A12, A13, A14, got %v", activeIDs())
+	if got := strings.Join(activeIDs(), ","); got != "A1,A3,A4,A5,A6,A7,A8,A10,A11,A12,A13,A14,A15" {
+		t.Errorf("the active checks are A1, A3, A4, A5, A6, A7, A8, A10, A11, A12, A13, A14, A15, got %v", activeIDs())
 	}
 	if !strings.Contains(rep.Summary(), "2 INACTIVE") {
 		t.Errorf("the summary must name the inactive count: %s", rep.Summary())
