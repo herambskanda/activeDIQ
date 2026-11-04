@@ -27,7 +27,6 @@ const SEP = String.raw`[\s\p{P}\p{S}\p{Cf}\p{Cc}]`;
 const SEPS_GLOBAL = new RegExp(SEP, "gu");
 const DIGIT_OR_SEP = new RegExp(String.raw`^(?:\p{Nd}|${SEP})$`, "u");
 const BLOCK_THEN_SEP = new RegExp(String.raw`(?<!\p{Nd})\p{Nd}{6}(?=${SEP})`, "u");
-const DIGIT = /^\p{Nd}$/u;
 const DIGIT_SEP_DIGIT = new RegExp(String.raw`\p{Nd}${SEP}+\p{Nd}`, "u");
 
 /**
@@ -62,8 +61,8 @@ export function looksLikeRecoveryPasswordPrefix(raw: string): boolean {
 
 /**
  * The text after the last word that is neither a decimal digit nor a separator, with one
- * exception: a lone letter, mark or other character with a digit next to it is a typo inside the
- * number, not a word, so it is skipped and the run goes on through it (T-1288). '111111-222222-33x'
+ * exception: a lone letter, mark or other character (between run characters, or at either end of
+ * the text) is a typo inside the number, not a word, so it is skipped and the run goes on through it (T-1288). '111111-222222-33x'
  * is judged as '111111-222222-33'. A real word ('ada', 'host') is two or more characters and still
  * ends the run. The lone character is dropped, not turned into a separator, so an 8-character key
  * ID such as '12345B78' keeps its digits unseparated and stays searchable. Only one stray
@@ -72,7 +71,6 @@ export function looksLikeRecoveryPasswordPrefix(raw: string): boolean {
 function trailingDigitSepRun(norm: string): string {
   const chars = Array.from(norm);
   const isRun = (c: string | undefined) => c !== undefined && DIGIT_OR_SEP.test(c);
-  const isDigit = (c: string | undefined) => c !== undefined && DIGIT.test(c);
   const kept: string[] = [];
   for (let i = 0; i < chars.length; i++) {
     const c = chars[i] as string;
@@ -80,7 +78,7 @@ function trailingDigitSepRun(norm: string): string {
     const next = chars[i + 1];
     const lone =
       !isRun(c) && (prev === undefined || isRun(prev)) && (next === undefined || isRun(next));
-    if (lone && (isDigit(prev) || isDigit(next))) continue;
+    if (lone) continue;
     kept.push(c);
   }
   let start = kept.length;

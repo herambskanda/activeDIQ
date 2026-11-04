@@ -564,12 +564,12 @@ describe("palette-wiring: a stray character typed inside a recovery password (T-
     for (const sep of ["-", " ", ".", "–"]) {
       const pw = blocks.join(sep);
       for (const stray of strays) {
-        for (let at = 1; at < pw.length; at++) {
+        for (let at = 1; at <= pw.length; at++) {
           const typed = pw.slice(0, at) + stray + pw.slice(at);
           let sent = 0;
           for (let n = 1; n <= typed.length; n++) {
             const prefix = typed.slice(0, n);
-            if (isRefusedQuery(prefix)) break;
+            if (isRefusedQuery(prefix)) continue;
             sent = Math.max(sent, (prefix.normalize("NFKC").match(/\p{Nd}/gu) ?? []).length);
           }
           expect(sent, `${sep} ${stray} @${at}`).toBeLessThanOrEqual(6);
@@ -582,7 +582,13 @@ describe("palette-wiring: a stray character typed inside a recovery password (T-
     expect(isRefusedQuery("111111-222222-33x")).toBe(true);
     expect(isRefusedQuery("111111-222222-33x3")).toBe(true);
     expect(isRefusedQuery("111x111-222222")).toBe(true);
+    expect(isRefusedQuery("111111-222222-x")).toBe(true);
+    expect(isRefusedQuery("111111-222222- x")).toBe(true);
+    expect(isRefusedQuery("111111-222222-33-x")).toBe(true);
   });
+
+  it("declared limit: two stray characters in a row read as a word", () => {
+    expect(isRefusedQuery("111111-222222-33xy")).toBe(false);  });
 
   it("still sends ordinary searches, an 8-character key ID and a word after digits", () => {
     for (const q of [
