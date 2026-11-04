@@ -41,8 +41,12 @@ func grpcCode(c connectorv1.ErrorCode) codes.Code {
 		return codes.PermissionDenied
 	case connectorv1.ErrorCode_ERROR_CODE_ACTIVATION_REFUSED_OVERPRIVILEGED:
 		return codes.FailedPrecondition
-	case connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC:
+	case connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC, connectorv1.ErrorCode_ERROR_CODE_DC_IDENTITY_UNAVAILABLE:
 		return codes.Unavailable
+	case connectorv1.ErrorCode_ERROR_CODE_DC_PIN_MISMATCH:
+		return codes.FailedPrecondition
+	case connectorv1.ErrorCode_ERROR_CODE_CANCELLED:
+		return codes.Canceled
 	case connectorv1.ErrorCode_ERROR_CODE_TARGET_CHANGED:
 		return codes.Aborted
 	case connectorv1.ErrorCode_ERROR_CODE_OBJECT_NOT_FOUND:

@@ -150,7 +150,7 @@ func (h *Handler) Read(ctx context.Context, req *connectorv1.ReadRequest, out Se
 		return err
 	}
 	if !proto.Equal(before.GetDsaGuid(), after.GetDsaGuid()) {
-		return pinRefusal()
+		return dcSwitchRefusal(after)
 	}
 
 	entry, tails, err := h.build(e, id, parent, attrs)
@@ -175,10 +175,10 @@ func (h *Handler) Read(ctx context.Context, req *connectorv1.ReadRequest, out Se
 func (h *Handler) bound(ctx context.Context, pin *connectorv1.Guid) (*connectorv1.DcIdentity, error) {
 	dc, err := h.src.BoundDC(ctx)
 	if err != nil || dc == nil {
-		return nil, refuse(connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC, connectorv1.RetryAdvice_RETRY_ADVICE_AFTER_REPLAN, "domain controller identity unavailable")
+		return nil, identityRefusal(ctx, err)
 	}
 	if pin != nil && !proto.Equal(dc.GetDsaGuid(), pin) {
-		return nil, pinRefusal()
+		return nil, pinRefusal(dc)
 	}
 	return dc, nil
 }

@@ -51,11 +51,15 @@ type src struct {
 	parNone  bool   // naming-context head
 	dcAfter  string // identity reported from the second BoundDC call on
 	boundN   int
+	boundErr error // BoundDC fails with it
 }
 
 func (s *src) Identity() *connectorv1.DirectoryIdentity { return ident }
 func (s *src) BoundDC(context.Context) (*connectorv1.DcIdentity, error) {
 	s.boundN++
+	if s.boundErr != nil {
+		return nil, s.boundErr
+	}
 	d := s.dsa
 	if s.boundN > 1 && s.dcAfter != "" {
 		d = s.dcAfter
@@ -189,15 +193,61 @@ func proto3Eq(a, b *connectorv1.Guid) bool { return string(a.GetValue()) == stri
 func TestPinToAnotherDCFailsBeforeAnyRead(t *testing.T) {
 	s := &src{dsa: dsaA, entry: entry(map[string][][]byte{"cn": {[]byte("x")}})}
 	_, err := collect(t, start(t, s), req(dsaB, true))
-	if code(err) != connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC || len(s.calls) != 0 {
+	if code(err) != connectorv1.ErrorCode_ERROR_CODE_DC_PIN_MISMATCH || len(s.calls) != 0 {
 		t.Fatalf("code %v calls %v err %v", code(err), s.calls, err)
+	}
+	if !proto3Eq(errDC(err).GetDsaGuid(), write.GUIDToWire(g(dsaA))) {
+		t.Fatalf("pin mismatch does not name the DC that answered: %v", errDC(err))
+	}
+}
+
+func errDC(err error) *connectorv1.DcIdentity {
+	var re *client.RemoteError
+	if errors.As(client.FromStatus(err), &re) {
+		return re.Err.GetDc()
+	}
+	return nil
+}
+
+func TestIdentityUnavailableIsNotUnreachable(t *testing.T) {
+	s := &src{dsa: dsaA, boundErr: ad.NewError(ad.CodeUnreachable)}
+	_, err := collect(t, start(t, s), req("", true))
+	if code(err) != connectorv1.ErrorCode_ERROR_CODE_DC_IDENTITY_UNAVAILABLE || len(s.calls) != 0 {
+		t.Fatalf("code %v err %v", code(err), err)
+	}
+}
+
+func TestCancelledIdentityLookupIsCancelledNotUnreachable(t *testing.T) {
+	s := &src{dsa: dsaA, boundErr: ad.NewError(ad.CodeCanceled)}
+	_, err := collect(t, start(t, s), req("", true))
+	if code(err) != connectorv1.ErrorCode_ERROR_CODE_CANCELLED {
+		t.Fatalf("code %v err %v", code(err), err)
+	}
+}
+
+func TestCancelledReadIsCancelledNotUnreachable(t *testing.T) {
+	s := &src{dsa: dsaA, readErr: ad.NewError(ad.CodeCanceled)}
+	_, err := collect(t, start(t, s), req("", true))
+	if code(err) != connectorv1.ErrorCode_ERROR_CODE_CANCELLED {
+		t.Fatalf("code %v err %v", code(err), err)
+	}
+}
+
+func TestUnreachableReadCarriesTheBoundDCsDSAGUID(t *testing.T) {
+	s := &src{dsa: dsaA, readErr: ad.NewError(ad.CodeUnreachable)}
+	_, err := collect(t, start(t, s), req("", true))
+	if code(err) != connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC {
+		t.Fatalf("code %v err %v", code(err), err)
+	}
+	if !proto3Eq(errDC(err).GetDsaGuid(), write.GUIDToWire(g(dsaA))) {
+		t.Fatalf("unreachable error lacks the DC's DSA GUID: %v", errDC(err))
 	}
 }
 
 func TestDCChangingDuringTheReadFails(t *testing.T) {
 	s := &src{dsa: dsaA, dcAfter: dsaB, entry: entry(map[string][][]byte{"cn": {[]byte("x")}})}
 	ms, err := collect(t, start(t, s), req("", true))
-	if code(err) != connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC || len(ms) != 0 {
+	if code(err) != connectorv1.ErrorCode_ERROR_CODE_DC_PIN_MISMATCH || len(ms) != 0 {
 		t.Fatalf("code %v msgs %d", code(err), len(ms))
 	}
 }

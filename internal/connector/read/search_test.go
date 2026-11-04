@@ -159,7 +159,7 @@ func TestScopedSearchRefusals(t *testing.T) {
 		"sd attribute":  {bad(func(r *connectorv1.ScopedSearchRequest) { r.Attributes = []string{"nTSecurityDescriptor"} }), connectorv1.ErrorCode_ERROR_CODE_ATTRIBUTE_NOT_ALLOWED},
 		"pinned elsewhere": {bad(func(r *connectorv1.ScopedSearchRequest) {
 			r.Dc = &connectorv1.DcSelection{PinnedDsaGuid: write.GUIDToWire(g(dsaB))}
-		}), connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC},
+		}), connectorv1.ErrorCode_ERROR_CODE_DC_PIN_MISMATCH},
 	} {
 		s := &ssrc{src: &src{dsa: dsaA}, entries: []*ad.Entry{mk(1)}}
 		ms, err := searchAll(start(t, s), c.r)
@@ -191,6 +191,7 @@ func TestScopedSearchRootGoneAndMidStreamFailureAreErrorsNotCompletion(t *testin
 		"root gone": {ad.NewError(ad.CodeDelegationRootGone), connectorv1.ErrorCode_ERROR_CODE_DELEGATION_ROOT_GONE},
 		"referral":  {ad.NewError(ad.CodeUnexpectedReferral), connectorv1.ErrorCode_ERROR_CODE_UNEXPECTED_REFERRAL},
 		"dc down":   {ad.NewError(ad.CodeUnreachable), connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC},
+		"cancelled": {ad.NewError(ad.CodeCanceled), connectorv1.ErrorCode_ERROR_CODE_CANCELLED},
 	} {
 		ms, err := searchAll(start(t, &ssrc{src: &src{dsa: dsaA}, entries: []*ad.Entry{mk(1)}, err: c.err}), sreq())
 		if code(err) != c.want {
@@ -207,7 +208,7 @@ func TestScopedSearchRootGoneAndMidStreamFailureAreErrorsNotCompletion(t *testin
 func TestScopedSearchDCSwitchDuringSearchIsRefused(t *testing.T) {
 	s := &ssrc{src: &src{dsa: dsaA, dcAfter: dsaB}, entries: []*ad.Entry{mk(1)}}
 	ms, err := searchAll(start(t, s), sreq())
-	if code(err) != connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC {
+	if code(err) != connectorv1.ErrorCode_ERROR_CODE_DC_PIN_MISMATCH {
 		t.Fatalf("code=%v", code(err))
 	}
 	for _, m := range ms {

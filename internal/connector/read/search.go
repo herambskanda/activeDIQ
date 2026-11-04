@@ -165,7 +165,7 @@ func (h *Handler) ScopedSearch(ctx context.Context, req *connectorv1.ScopedSearc
 		return err
 	}
 	if !proto.Equal(before.GetDsaGuid(), after.GetDsaGuid()) {
-		return pinRefusal()
+		return dcSwitchRefusal(after)
 	}
 	return out.Send(&connectorv1.ScopedSearchResponse{Event: &connectorv1.ScopedSearchResponse_Completed{
 		Completed: &connectorv1.SearchCompleted{Observed: obs()}}})

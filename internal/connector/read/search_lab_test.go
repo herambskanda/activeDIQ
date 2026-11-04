@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/connector/read"
 	"github.com/skenzeriq/activediq/internal/connector/write"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
+	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
@@ -365,5 +367,60 @@ func TestLabScopedSearchDeletedRootIsDelegationRootGone(t *testing.T) {
 		if done {
 			t.Errorf("%s: stream ended in SearchCompleted after a gone root", name)
 		}
+	}
+}
+
+// closingSource closes the session between the connector's identity check and the search, so the
+// session answers the way it does when its DC has gone: the search fails with a DC failure while the
+// bound DC's identity is known (CC-SRCH-16).
+type closingSource struct {
+	*read.ADSource
+	sess *ad.Session
+}
+
+func (c closingSource) ScopedSearch(ctx context.Context, req ad.ScopedRequest, fn func(*ad.Entry) error) (ad.ScopedResult, error) {
+	c.sess.Close()
+	return c.ADSource.ScopedSearch(ctx, req, fn)
+}
+
+// T-1307: a bound DC that fails during a search is UNREACHABLE_DC and names the DC by its DSA GUID;
+// it is neither a pin mismatch nor a cancellation.
+func TestLabScopedSearchUnreachableBoundDCCarriesItsDSAGUID(t *testing.T) {
+	env := labEnv(t)
+	pem, err := os.ReadFile(filepath.Join("..", "..", "..", "lab", ".lab-ca.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(pem)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	sess, err := ad.Open(ctx, ad.Config{Servers: []string{"localhost:" + env["LAB_LDAPS_PORT"]}, RootCAs: pool, PageSize: searchPage,
+		Credential: ad.Credential{BindName: "svc-activediq@lab.activediq.test", Password: secret.FromBytes([]byte(env["LAB_SVC_PASSWORD"]))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sess.Close() })
+	l := newSearchLab(t)
+	prov := write.NewADProvider(sess, nil, l.ident, &memPins{})
+	src, err := read.NewADSource(sess, prov)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dc, err := src.BoundDC(ctx)
+	if err != nil || dc.GetDsaGuid() == nil {
+		t.Fatalf("bound DC: %v %v", dc, err)
+	}
+	cl := start(t, closingSource{ADSource: src, sess: sess})
+	_, done, err := rpc(t, cl, l.request(l.guid(t, labDom), connectorv1.SearchDepth_SEARCH_DEPTH_SUBTREE, "user", "cn"))
+	if done {
+		t.Fatal("stream ended in SearchCompleted")
+	}
+	var re *client.RemoteError
+	if !errors.As(client.FromStatus(err), &re) || re.Err.GetCode() != connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC {
+		t.Fatalf("want UNREACHABLE_DC, got %v", err)
+	}
+	if !proto3Eq(re.Err.GetDc().GetDsaGuid(), dc.GetDsaGuid()) {
+		t.Fatalf("error does not carry the bound DC's DSA GUID: %v", re.Err.GetDc())
 	}
 }
