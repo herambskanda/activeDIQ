@@ -552,6 +552,10 @@ func TestReadPerDCStreamContract(t *testing.T) {
 		{name: "answered above scope", resp: []*connectorv1.ReadPerDCResponse{okResult("dc1", 1, allVals(1)), summary(1, 2, partial)}, proto: true},
 		{name: "zero DCs complete", resp: []*connectorv1.ReadPerDCResponse{summary(0, 0, complete)}, proto: true},
 		{name: "same DC twice", resp: []*connectorv1.ReadPerDCResponse{okResult("DC1.corp", 1, allVals(1)), okResult("dc1.CORP", 1, allVals(1)), summary(2, 2, complete)}, proto: true},
+		{name: "same GUID, hostname then none", resp: []*connectorv1.ReadPerDCResponse{okResult("dc1.corp", 1, allVals(1)), okResult("", 1, allVals(1)), summary(2, 2, complete)}, proto: true},
+		{name: "same GUID, different hostnames", resp: []*connectorv1.ReadPerDCResponse{okResult("dc1.corp", 1, allVals(1)), okResult("dc9.corp", 1, allVals(1)), summary(2, 2, complete)}, proto: true},
+		{name: "trailing dot is the same DC", resp: []*connectorv1.ReadPerDCResponse{okResult("dc1.corp", 1, allVals(1)), okResult("dc1.corp.", 2, allVals(1)), summary(2, 2, complete)}, proto: true},
+		{name: "one hostname under two GUIDs", resp: []*connectorv1.ReadPerDCResponse{okResult("dc1.corp", 1, allVals(1)), okResult("DC1.corp", 2, allVals(1)), summary(2, 2, complete)}, proto: true},
 		{name: "DC without identity", resp: []*connectorv1.ReadPerDCResponse{{Event: &connectorv1.ReadPerDCResponse_Result{Result: &connectorv1.PerDcResult{
 			Outcome: &connectorv1.PerDcResult_Values{Values: &connectorv1.PerDcValues{Values: allVals(1)}}}}}, summary(1, 1, complete)}, proto: true},
 		{name: "markup in DC name", resp: []*connectorv1.ReadPerDCResponse{okResult("<script>alert(1)</script>", 1, allVals(1)), summary(1, 1, complete)}, proto: true},
