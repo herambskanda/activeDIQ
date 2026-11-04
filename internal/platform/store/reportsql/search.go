@@ -277,7 +277,7 @@ func CompileSearch(src SearchSource, q SearchQuery, scopes SearchScopes) (Query,
 		for _, k := range pp.kinds {
 			ks = append(ks, strconv.Itoa(int(k)))
 		}
-		scopeParts = append(scopeParts, "(c.key_kind IN ("+strings.Join(ks, ", ")+") AND "+b.scopeSQL(src.objects, "t")+")")
+		scopeParts = append(scopeParts, "(c.key_kind IN ("+strings.Join(ks, ", ")+") AND "+b.scopePredicate(src.objects, "t")+")")
 	}
 	scopeWhere := "FALSE"
 	if len(scopeParts) > 0 {

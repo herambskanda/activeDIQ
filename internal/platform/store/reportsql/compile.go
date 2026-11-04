@@ -209,7 +209,7 @@ func compile(q report.Query, ds Dataset, scope authz.ReadScope, in Inputs, count
 			continue
 		}
 		ca, alias := d.anchors[a.ID], `"`+string(a.ID)+`"`
-		where = append(where, "("+b.scopeSQL(ca, alias)+")")
+		where = append(where, "("+b.scopePredicate(ca, alias)+")")
 		if n := b.narrowSQL(q.Narrowing, ca, alias); n != "" {
 			where = append(where, "("+n+")")
 		}
@@ -304,7 +304,7 @@ func (b *builder) relation(id report.AnchorID) (string, error) {
 		scope := b.scopeSQL(a, alias)
 		switch a.src.Mode {
 		case report.FilterAnchor:
-			s = "(SELECT " + a.project + " FROM " + a.table + " AS " + alias + " WHERE " + scope + ") AS " + alias
+			s = "(SELECT " + a.project + " FROM " + a.table + " AS " + alias + " WHERE " + b.scopePredicate(a, alias) + ") AS " + alias
 		case report.MaskAnchor:
 			cols := append([]string{}, a.projectCols...)
 			for _, c := range a.identityCols {

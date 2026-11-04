@@ -120,8 +120,16 @@ func (b *builder) planScope(s authz.ReadScope) (*scopePlan, error) {
 	return p, nil
 }
 
-// scopeSQL is scope(a) of §4.3 over the alias.
+// scopeSQL is scope(a) of §4.3 over the alias, closed to a definite boolean (never NULL), for
+// value positions (in_scope, CASE WHEN).
 func (b *builder) scopeSQL(a *anchor, alias string) string {
+	return "COALESCE(" + b.scopePredicate(a, alias) + ", false)"
+}
+
+// scopePredicate is scopeSQL left open: it may evaluate to NULL, which a WHERE clause treats as
+// "no". Use it only as a top-level WHERE conjunct, or under AND/OR, never under NOT. Unwrapped, the
+// planner sees the subtree arms and can use a GIN index on ancestry (T-1031).
+func (b *builder) scopePredicate(a *anchor, alias string) string {
 	if b.plan.empty {
 		return "FALSE"
 	}
@@ -133,7 +141,7 @@ func (b *builder) scopeSQL(a *anchor, alias string) string {
 	if b.plan.token != nil {
 		s += " AND (" + b.layerSQL(a, alias, *b.plan.token) + ")"
 	}
-	return "COALESCE(" + s + ", false)"
+	return s
 }
 
 // layerSQL is inc(...) [AND NOT exc(...)] for a grant or the token layer.

@@ -54,7 +54,7 @@ func TestCompile_scope_shapes(t *testing.T) {
 		args  []string // canonical GUIDs that must be bound
 	}{
 		{"subtree", authztest.ReadScope(grant([]authz.ScopeTerm{term(authz.TermSubtree, 1, 2)})),
-			[]string{`"t"."ancestry_complete"`, `"t"."ancestry" @> ARRAY[$`, `"t"."object_guid" = $`, `COALESCE(`}, []string{guidText(1), guidText(2)}},
+			[]string{`"t"."ancestry_complete"`, `"t"."ancestry" @> ARRAY[$`, `"t"."object_guid" = $`}, []string{guidText(1), guidText(2)}},
 		{"naming context", authztest.ReadScope(grant([]authz.ScopeTerm{term(authz.TermNamingContext, 1, 3)})),
 			[]string{`"t"."nc_guid" = $`}, []string{guidText(3)}},
 		{"one level", authztest.ReadScope(grant([]authz.ScopeTerm{term(authz.TermOneLevel, 1, 4)})),
@@ -84,6 +84,10 @@ func TestCompile_scope_shapes(t *testing.T) {
 				if strings.Contains(sql, g) {
 					t.Errorf("GUID %s is in the SQL text", g)
 				}
+			}
+			// T-1031: the scope sits bare in WHERE so the planner can use GIN(ancestry).
+			if c.name != "exclude" && strings.Contains(sql, "COALESCE(") {
+				t.Errorf("scope arms are wrapped in COALESCE, the planner cannot use GIN(ancestry):\n%s", sql)
 			}
 			if strings.Contains(sql, "FALSE") {
 				t.Errorf("a satisfiable scope rendered FALSE:\n%s", sql)
