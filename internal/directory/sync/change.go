@@ -444,6 +444,11 @@ func (cm *ChangeMapper) entryOf(ch *connectorv1.ObjectChange, object inventory.G
 		}
 		switch c.GetOp() {
 		case connectorv1.ChangeOp_CHANGE_OP_SET, connectorv1.ChangeOp_CHANGE_OP_CLEARED:
+			// AD never removes these from a live object (a tombstone loses them, and is exempt): a CLEARED is a feed
+			// we cannot trust, and storing it would leave a half-identity row that membership edges derive from.
+			if c.GetOp() == connectorv1.ChangeOp_CHANGE_OP_CLEARED && state == inventory.ObjLive && isMandatory(name) {
+				return nil, nil, refuse(closedSpelling(name), CodeMissing)
+			}
 			e.Attributes = append(e.Attributes, &connectorv1.Attribute{Name: name, Values: c.GetValues(), Complete: true})
 		default:
 			// Incremental values are a link-attribute encoding; no other attribute on the closed list has one.
@@ -540,4 +545,14 @@ func (cm *ChangeMapper) carriesCreation(ch *connectorv1.ObjectChange, set attrSe
 		return has("objectSid") && has("sAMAccountName") && has("groupType")
 	}
 	return true
+}
+
+// isMandatory names the identity and system attributes AD never removes from a live object.
+func isMandatory(name string) bool {
+	for _, m := range []string{"objectSid", "sAMAccountName", "userAccountControl", "whenCreated", "primaryGroupID"} {
+		if strings.EqualFold(name, m) {
+			return true
+		}
+	}
+	return false
 }
