@@ -51,6 +51,13 @@
     },
     {
       "package": "internal/platform/tenant/provision",
+      "function": "ListTenants",
+      "reason": "A singleton tick (the DM-44 schedule tick) must find every tenant before it can work each in that tenant's own transaction, so the list is read outside a tenant context under WithPlatform; it returns IDs only and mints none.",
+      "withPlatform": true,
+      "mintsTenantID": false
+    },
+    {
+      "package": "internal/platform/tenant/provision",
       "function": "FirstRun",
       "reason": "First-run bootstrap creates the install's first tenant before any tenant exists, so it runs outside a tenant context under WithPlatform and mints the tenant ID (ADR-0002 rules 4 and 5).",
       "withPlatform": true,
