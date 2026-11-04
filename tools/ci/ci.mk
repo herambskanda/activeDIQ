@@ -2,7 +2,7 @@
 # Standard: knowledge/development/standards/ci-gates.md · Runbook: knowledge/development/runbooks/ci-and-build.md
 # Every gate below has a failing run proving it catches a violation: `make ci-proof` (part of `make ci`).
 
-.PHONY: gen-modules gen-modules-check fitness-sso fitness-reports fitness-fleet-ca-scope fitness-objectid fitness-grantbootstrap ci gen-proto gen-check lint lint-go lint-web fmt test test-go test-web fitness fitness-stack fitness-tenancy fitness-domain-keys fitness-profiles fitness-proto fitness-safeprim fitness-corpus fitness-oracles fitness-api fitness-oracles-windows fitness-oracles-lab fitness-fuzz-nightly fitness-nightly fuzz-saml build build-web web-install ci-proof fitness-operation fitness-audit fitness-disclosure fitness-packaging fitness-host fitness-agent-host fitness-built-msi fitness-update fitness-update-offline fitness-keys fitness-fleet-ca-scope workflows-check
+.PHONY: gen-modules gen-modules-check fitness-sso fitness-reports fitness-fleet-ca-scope fitness-objectid fitness-grantbootstrap ci gen-proto gen-check lint lint-go lint-web fmt test test-go test-web fitness fitness-stack fitness-tenancy fitness-domain-keys fitness-profiles fitness-proto fitness-safeprim fitness-corpus fitness-oracles fitness-api fitness-oracles-windows fitness-oracles-lab fitness-fuzz-nightly fitness-nightly fuzz-saml build build-web web-install ci-proof fitness-operation fitness-audit fitness-disclosure fitness-packaging build-server-msi fitness-host fitness-agent-host fitness-built-msi fitness-update fitness-update-offline fitness-keys fitness-fleet-ca-scope workflows-check
 
 ci: lint gen-check gen-modules-check gen-api-check lint-api test fitness workflows-check build secrets-scan vuln-scan fuzz-saml lab-test-unit lab-test-windows-unit ci-proof ## Everything a merge needs: lint, generated-code freshness (connector proto, table ownership map and the API contract), API lint, tests, fitness functions (incl. the ADR-0001 build matrix), web build, secret scan, dependency vulnerability scan, gate proofs
 	@echo "make ci: passed"
@@ -106,8 +106,13 @@ fitness-operation: ## T-0013: ADR-0005 O9, the kernel import DAG of rule 13: par
 fitness-audit: ## T-0133, ADR-0005 A1-A9 and TM-F-AUDIT: A1 catalogue of the audit tables and audit_head's genesis trigger against PostgreSQL 16 and 18 containers (needs Docker); A2, A3, A5, A6, A9 run the bound audit-chain, verifier and retention tests and fail when one is missing, failed or skipped; A4, A7, A8 are listed as pending, not as passes
 	go run ./tools/fitness/audit
 
-fitness-packaging: ## T-0104, TM-TB16-T3: the Windows ACL script (Administrators + service identity only, inheritance off), the linux-oci prepare script (run for real: non-root uid, mode 0700, refuses uid 0 and symlinks) and the Compose fragment (numeric non-root user, bind mount); the Windows lab test is packaging/windows/Test-ApiTlsDirAcl.ps1
-	go run ./tools/fitness/packaging
+SERVER_MSI ?= obj/msi/ActiveDIQ-Server.msi
+
+build-server-msi: ## T-1214: build packaging/windows/msi/Server.wxs into $(SERVER_MSI) with the pinned WiX 5.0.2 under Wine (tools/wix/build-msi.sh; needs Docker, builds the pinned image on first use); a compile defect fails the target. Kept out of dist/ until fitness-built-msi can judge a server MSI and the release signs it
+	tools/wix/build-msi.sh packaging/windows/msi/Server.wxs '$(SERVER_MSI)'
+
+fitness-packaging: build-server-msi ## T-0104, TM-TB16-T3: the Windows ACL script (Administrators + service identity only, inheritance off), the linux-oci prepare script (run for real: non-root uid, mode 0700, refuses uid 0 and symlinks) and the Compose fragment (numeric non-root user, bind mount); the Windows lab test is packaging/windows/Test-ApiTlsDirAcl.ps1. T-1214, TM-TB16-T1: builds Server.wxs and runs the check with ADIQ_SERVER_MSI on the built MSI (-require-built-msi: its LaunchCondition/InstallExecuteSequence tables are read with msidump from msitools, and a missing msidump or an unset path FAILS, never skips)
+	ADIQ_SERVER_MSI='$(abspath $(SERVER_MSI))' go run ./tools/fitness/packaging -require-built-msi
 
 fitness-host: ## T-0136, TM-F-HOST: build cmd/server into packaging/linux-oci/Dockerfile.server, boot it against PostgreSQL 16 and judge the named cases (needs Docker); the Windows half is packaging/windows/Get-HostObservation.ps1 judged by `go run ./tools/fitness/host evaluate`. Known gaps are listed in tools/fitness/host/known-gaps.json
 	go run ./tools/fitness/host oci

@@ -111,7 +111,9 @@ func checkServerWxs(file string, src []byte) []string {
 }
 
 // checkBuiltMsi inspects a built MSI (ADIQ_SERVER_MSI): the LaunchCondition row must be present and
-// LaunchConditions must be in the InstallExecuteSequence, unconditioned. Skipped when msidump is absent.
+// LaunchConditions must be in the InstallExecuteSequence, unconditioned. An unset path means "not asked"
+// (the CI and release jobs ask, and main's -require-built-msi fails when they did not); a set path with no
+// msidump on PATH is a failure, never a skip (T-1214): a silent skip leaves only the source-level check.
 func checkBuiltMsi(msi string) []string {
 	if msi == "" {
 		return nil
@@ -120,7 +122,7 @@ func checkBuiltMsi(msi string) []string {
 		return []string{"ADIQ_SERVER_MSI: " + err.Error()}
 	}
 	if _, err := exec.LookPath("msidump"); err != nil {
-		return nil
+		return []string{"ADIQ_SERVER_MSI is set (" + msi + ") but msidump is not installed, so the built MSI cannot be checked: install msitools (apt-get install msitools); it is never skipped"}
 	}
 	tmp, err := os.MkdirTemp("", "msidump-")
 	if err != nil {

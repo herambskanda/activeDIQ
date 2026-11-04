@@ -41,6 +41,14 @@ jobs:
           set -euo pipefail
           sudo apt-get update && sudo apt-get install -y --no-install-recommends msitools
           go run ./tools/fitness/builtmsi -glob 'dist/*.msi'
+      - name: Build and judge the server MSI (TM-TB16-T1, T-1214)
+        # Builds packaging/windows/msi/Server.wxs with the pinned WiX (tools/wix, under Wine in Docker) and runs
+        # fitness-packaging with ADIQ_SERVER_MSI on that MSI: Server.wxs structure plus the built LaunchCondition
+        # and InstallExecuteSequence tables. A missing msidump or an unset path fails, it never skips. The MSI is
+        # not published yet: it joins dist/ when fitness-built-msi can judge a server MSI and the release signs it.
+        run: |
+          set -euo pipefail
+          make fitness-packaging
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

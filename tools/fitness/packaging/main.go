@@ -3,19 +3,27 @@
 // script must hand it to a non-root uid at mode 0700 (and is run for real), and the Compose fragment must
 // run the server as a numeric non-root user with the directory bind-mounted. The Windows behaviour itself
 // (a non-administrator is denied) is the lab test packaging/windows/Test-ApiTlsDirAcl.ps1.
+//
+// It also judges the server MSI (TM-TB16-T1): Server.wxs structurally and, when ADIQ_SERVER_MSI names a
+// built MSI, its LaunchCondition and InstallExecuteSequence tables. -require-built-msi (CI and release)
+// fails when ADIQ_SERVER_MSI is unset, so the built-table check can never be silently skipped (T-1214).
 package main
 
 import (
+	"flag"
 	"fmt"
 	"os"
 )
 
 func main() {
+	require := flag.Bool("require-built-msi", false, "fail unless ADIQ_SERVER_MSI names a built server MSI (CI and release set it)")
+	flag.Parse()
 	root := "."
-	if len(os.Args) > 1 {
-		root = os.Args[1]
+	if flag.NArg() > 0 {
+		root = flag.Arg(0)
 	}
 	v := Check(root)
+	v = append(v, requireBuiltMsi(*require, os.Getenv("ADIQ_SERVER_MSI"))...)
 	for _, s := range v {
 		fmt.Fprintln(os.Stderr, s)
 	}
@@ -24,4 +32,12 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Println("fitness-packaging: ok")
+}
+
+// requireBuiltMsi is the -require-built-msi rule: asked for, but no MSI was named.
+func requireBuiltMsi(require bool, msi string) []string {
+	if require && msi == "" {
+		return []string{"ADIQ_SERVER_MSI is not set: the built-MSI check (LaunchCondition table, LaunchConditions sequenced and unconditioned) did not run. Build packaging/windows/msi/Server.wxs (make build-server-msi) and point ADIQ_SERVER_MSI at it"}
+	}
+	return nil
 }
