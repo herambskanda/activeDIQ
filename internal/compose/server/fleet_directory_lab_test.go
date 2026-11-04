@@ -265,12 +265,10 @@ func TestLabDirectoryReadsOverTheSharedFleetHub(t *testing.T) {
 			if conn.reads.Load() == 0 {
 				t.Fatal("no Read reached the connector")
 			}
-			// An object the directory does not have must never be reported as existing. Over the tunnel the
-			// typed OBJECT_NOT_FOUND detail is dropped (T-1141), so today this is an error (fail closed)
-			// rather than Exists=false; either is safe, only Exists=true or ErrNoReads would be wrong.
+			// An object the directory does not have is answered Exists=false, with no error (T-1141).
 			none, err := facts.Facts(ctxA, nil, authority.FactsQuery{
 				Target: authority.TargetRef{Connection: string(connA), GUID: "00000000-0000-4000-8000-00000000d00d", Class: "user"}, Tier0: true})
-			if errors.Is(err, client.ErrNoReads) || none.Exists {
+			if err != nil || none.Exists {
 				t.Fatalf("absent object facts = %+v, %v", none, err)
 			}
 		})
