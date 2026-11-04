@@ -16,6 +16,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/modules/search"
+	"github.com/skenzeriq/activediq/internal/modules/search/searchtest"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/authz/authztest"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -125,10 +126,7 @@ func (w *world) admin() authz.ReadScope { return w.scope(gDom, authz.TermNamingC
 
 func (w *world) service(t *testing.T, sc authz.ReadScope) (*search.Service, *bytes.Buffer) {
 	t.Helper()
-	cur, err := search.NewEphemeralCursors()
-	if err != nil {
-		t.Fatal(err)
-	}
+	cur := searchtest.New(1)
 	logs := &bytes.Buffer{}
 	return &search.Service{DB: w.db, Scopes: &fakeScopes{scope: sc}, Index: w.ix, Cursors: cur, Log: slog.New(slog.NewTextHandler(logs, nil))}, logs
 }

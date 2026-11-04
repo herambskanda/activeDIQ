@@ -87,7 +87,7 @@ type Service struct {
 	Scopes  ReadScopes
 	Index   Index
 	Fresh   Freshness
-	Cursors Cursors
+	Cursors CursorKeys
 	Log     *slog.Logger
 	Now     func() time.Time
 	// Timeout bounds one search; zero means DefaultTimeout.
@@ -237,11 +237,38 @@ func (s *Service) Search(ctx context.Context, c Call) (Result, error) {
 		}
 	}
 
+	// The cursor key is read at most once, and only when a cursor is verified or minted.
+	var cur *Cursors
+	cursors := func() (Cursors, error) {
+		if cur != nil {
+			return *cur, nil
+		}
+		if s.Cursors == nil {
+			return Cursors{}, ErrUnavailable
+		}
+		k, err := s.Cursors.CursorKey(ctx, c.Tenant)
+		if err == nil {
+			var cs Cursors
+			cs, err = NewCursors(k)
+			cur = &cs
+		}
+		clear(k)
+		if err != nil {
+			s.log().Error("directory search: cursor key unavailable", "error_class", "key")
+			return Cursors{}, ErrUnavailable
+		}
+		return *cur, nil
+	}
+
 	bind := cursorBinding{Query: prepared, Classes: classSet(parsed), Type: c.Type, Scopes: scopes}
 	var after *reportsql.SearchAfter
 	sent := 0
 	if c.Cursor != "" {
-		a, n, err := s.Cursors.Verify(c.Cursor, bind)
+		cs, err := cursors()
+		if err != nil {
+			return Result{}, err
+		}
+		a, n, err := cs.Verify(c.Cursor, bind)
 		if err != nil {
 			s.log().Info("directory search refused", "reason", CodeCursor)
 			return Result{}, err
@@ -317,7 +344,11 @@ func (s *Service) Search(ctx context.Context, c Call) (Result, error) {
 				default:
 					b := bind
 					b.Type = t
-					if g.NextCursor, err = s.Cursors.Sign(last[t], total, b); err != nil {
+					cs, kerr := cursors()
+					if kerr != nil {
+						return Result{}, kerr
+					}
+					if g.NextCursor, err = cs.Sign(last[t], total, b); err != nil {
 						s.log().Error("directory search: cursor signing failed", "error_class", "internal")
 						return Result{}, err
 					}

@@ -16,6 +16,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/modules/directory"
 	"github.com/skenzeriq/activediq/internal/modules/search"
+	"github.com/skenzeriq/activediq/internal/modules/search/searchtest"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitest"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -161,10 +162,7 @@ func TestSearchDirectoryRefusesARecoveryPasswordWithoutEchoOrLog(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var logs bytes.Buffer
 			ix := &countingIndex{}
-			cur, err := search.NewEphemeralCursors()
-			if err != nil {
-				t.Fatal(err)
-			}
+			cur := searchtest.New(1)
 			svc := &search.Service{DB: fakeTenants{}, Scopes: openScopes{}, Index: ix, Cursors: cur, Log: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}
 			body, _ := jsonv2.Marshal(map[string]string{"q": q})
 			w := postSearch(t, directory.Handlers{Searcher: svc, Log: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}, ports{}, ports{}, string(body))
@@ -192,10 +190,7 @@ func TestSearchDirectoryRefusesARecoveryPasswordWithoutEchoOrLog(t *testing.T) {
 // AC5: a normal query is logged as lengths and classes only, never as text — through the whole handler.
 func TestSearchDirectoryLogsANormalQueryWithoutItsText(t *testing.T) {
 	var logs bytes.Buffer
-	cur, err := search.NewEphemeralCursors()
-	if err != nil {
-		t.Fatal(err)
-	}
+	cur := searchtest.New(1)
 	svc := &search.Service{DB: fakeTenants{}, Scopes: openScopes{}, Index: &countingIndex{}, Cursors: cur, Log: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}
 	const q = "Zebediah Quillfeather"
 	w := postSearch(t, directory.Handlers{Searcher: svc}, ports{}, ports{}, `{"q":"`+q+`"}`)

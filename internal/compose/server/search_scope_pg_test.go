@@ -85,7 +85,7 @@ func TestSearchTakesItsScopeFromTheComposedProducer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		svc, err := buildSearch(ctx, db, txReadScopes{db: db, rs: rs})
+		svc, err := buildSearch(ctx, db, txReadScopes{db: db, rs: rs}, ks.KeySource())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -115,7 +115,7 @@ func TestSearchTakesItsScopeFromTheComposedProducer(t *testing.T) {
 		}
 
 		// No producer: the service is not built (fail closed), and a service without one refuses.
-		if _, err := buildSearch(ctx, db, nil); err == nil {
+		if _, err := buildSearch(ctx, db, nil, ks.KeySource()); err == nil {
 			t.Error("buildSearch accepted a nil producer")
 		}
 		noProducer := *svc

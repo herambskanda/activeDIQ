@@ -1,8 +1,8 @@
 package search
 
 import (
+	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/store/reportsql"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 // ErrCursorInvalid: the cursor is malformed, has a bad MAC, or was made for another query, type or scope
@@ -57,15 +58,12 @@ func NewCursors(key []byte) (Cursors, error) {
 	return Cursors{key: append([]byte(nil), key...)}, nil
 }
 
-// NewEphemeralCursors makes a random per-process key. A cursor then lives until the process restarts and is
-// not valid on another node; the verdict is 400 cursor_invalid and the client searches again. A key from the
-// key-custody service replaces this when a deployment needs paging across nodes.
-func NewEphemeralCursors() (Cursors, error) {
-	k := make([]byte, 32)
-	if _, err := rand.Read(k); err != nil {
-		return Cursors{}, err
-	}
-	return NewCursors(k)
+// CursorKeys gives the key cursors of one tenant are signed with. The composition root backs it with key
+// custody (a subkey derived from the tenant's data-encryption key), so every node and every restart sees the
+// same key and a cursor minted on one node pages on another. An error means the key could not be read; it is
+// never a verdict on a cursor.
+type CursorKeys interface {
+	CursorKey(ctx context.Context, tid tenant.ID) ([]byte, error)
 }
 
 func (c Cursors) mac(body []byte, b cursorBinding) []byte {

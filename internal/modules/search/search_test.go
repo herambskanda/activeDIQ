@@ -12,6 +12,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/modules/search"
+	"github.com/skenzeriq/activediq/internal/modules/search/searchtest"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/authz/authztest"
@@ -71,10 +72,7 @@ func oneOU() authz.ReadScope {
 
 func newSvc(t *testing.T, sc *fakeScopes, ix *fakeIndex, logs *bytes.Buffer) (*search.Service, *fakeDB) {
 	t.Helper()
-	cur, err := search.NewEphemeralCursors()
-	if err != nil {
-		t.Fatal(err)
-	}
+	cur := searchtest.New(1)
 	db := &fakeDB{}
 	s := &search.Service{DB: db, Scopes: sc, Index: ix, Cursors: cur, Log: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}
 	return s, db
@@ -230,5 +228,54 @@ func Test_cursor_is_bound_and_verified_before_anything_is_read(t *testing.T) {
 	}
 	if ix.searches != 0 {
 		t.Error("a bad cursor reached the index")
+	}
+}
+
+// T-1182: a cursor minted by one node pages on another that holds the same custody key; a changed text, type,
+// scope or key refuses it.
+func Test_cursor_pages_across_nodes_with_the_same_custody_key(t *testing.T) {
+	more := &fakeIndex{res: inventory.SearchResult{
+		Hits: []reportsql.SearchHit{{Connection: "c", Object: "o", Group: reportsql.TypeUser, Rank: reportsql.SearchAfter{Name: "praman", Connection: "c", Object: "o"}}},
+		More: map[reportsql.SearchType]bool{reportsql.TypeUser: true},
+	}}
+	node := func(key searchtest.CursorKey, sc authz.ReadScope) (*search.Service, *fakeIndex) {
+		ix := &fakeIndex{res: more.res}
+		svc, _ := newSvc(t, &fakeScopes{scope: sc}, ix, &bytes.Buffer{})
+		svc.Cursors = key
+		return svc, ix
+	}
+	call := search.Call{Tenant: tid, Text: "praman", Type: reportsql.TypeUser, Limit: 1}
+	n1, _ := node(searchtest.New(9), oneOU())
+	r, err := n1.Search(context.Background(), call)
+	if err != nil || len(r.Groups) != 1 || r.Groups[0].NextCursor == "" {
+		t.Fatalf("no cursor minted: %v %+v", err, r)
+	}
+	cur := r.Groups[0].NextCursor
+
+	n2, ix2 := node(searchtest.New(9), oneOU())
+	call.Cursor = cur
+	if _, err := n2.Search(context.Background(), call); err != nil || ix2.gotReq.After == nil {
+		t.Fatalf("node 2 refused node 1's cursor: %v", err)
+	}
+	other := oneOU()
+	if other.Fingerprint() == (authz.ReadScope{}).Fingerprint() {
+		t.Fatal("test scope is empty")
+	}
+	bad := map[string]func(search.Call) search.Call{
+		"text": func(c search.Call) search.Call { c.Text = "praman2"; return c },
+		"type": func(c search.Call) search.Call { c.Type = reportsql.TypeComputer; return c },
+	}
+	for name, f := range bad {
+		if _, err := n2.Search(context.Background(), f(call)); !errors.Is(err, search.ErrCursorInvalid) {
+			t.Errorf("changed %s: %v", name, err)
+		}
+	}
+	n3, _ := node(searchtest.New(9), authztest.ReadScope(authz.ScopeGrant{Include: []authz.ScopeTerm{{Kind: authz.TermSubtree, Connection: authz.ObjectID{15: 1}, Root: authz.ObjectID{15: 3}}}}))
+	if _, err := n3.Search(context.Background(), call); !errors.Is(err, search.ErrCursorInvalid) {
+		t.Errorf("changed scope: %v", err)
+	}
+	n4, _ := node(searchtest.New(8), oneOU())
+	if _, err := n4.Search(context.Background(), call); !errors.Is(err, search.ErrCursorInvalid) {
+		t.Errorf("another key: %v", err)
 	}
 }
