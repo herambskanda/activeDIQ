@@ -36,8 +36,7 @@ writes through `settings.Store` inside the runner's transaction.
 | --- | --- | --- |
 | Action (EP-3) | `notify.settings.update` | permission `notify.settings.update`; **StepUp** and **ControlPlane** (TM-D30 SX-7; the permission is in `authz.neverCrossPrefixes`, so no group, token, automation policy or hybrid correlation carries it); reversible (inverse = before-image); optimistic `version`, a concurrent change gives `ErrStaleState`; input `#/components/schemas/NotifySettingsUpdate` |
 | AuditKind (EP-7) | `notify.settings.updated` | changes: `allowed_domains`, `smtp_host`, `smtp_port`, `smtp_security`, `smtp_from`, `smtp_plaintext_opt_in`, before and after; no secret exists in the settings |
-
-No API operation yet: the HTTP operation, its OpenAPI schema and the `policy.yaml` step-up row are a follow-up (they cannot land before the contract has the permission).
+| API (EP-1) | `PUT /api/v1/notify/settings` (`updateNotifySettings`) | tag `notify`, `api/openapi/modules/notify.yaml`; `x-permission: notify.settings.update`; a `policy.yaml` `stepUp` row (ref TM-D30), so the apihost chain answers 401 `/problems/step-up-required` before the Action runs. `Handlers` (T-1003) only maps the request to `Runner.RunStore` and the runner's errors to problems; session principals only, a token is 403. Answers 200 `{version}` and `ActiveDIQ-Operation-Id`. No read operation yet (no read permission exists). |
 
 ## Library behind it (`internal/platform/notify/…`)
 
@@ -72,3 +71,4 @@ None yet.
 ## Changelog
 
 - 2026-10-30 · T-0950 · created: `notify.settings.update`.
+- 2026-11-04 · T-1003 · HTTP operation `updateNotifySettings`, `NotifySettingsUpdate` schema, catalogue entry and `stepUp` policy row.

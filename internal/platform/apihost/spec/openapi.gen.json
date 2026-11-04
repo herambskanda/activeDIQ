@@ -1471,6 +1471,93 @@
         "type": "string",
         "x-activediq-enum": "open"
       },
+      "NotifyRelay": {
+        "additionalProperties": false,
+        "description": "The SMTP relay.",
+        "properties": {
+          "from": {
+            "description": "The sender address, one plain addr-spec.",
+            "maxLength": 254,
+            "minLength": 3,
+            "type": "string"
+          },
+          "host": {
+            "description": "A plain host name or IP address. No scheme, port or path.",
+            "maxLength": 253,
+            "minLength": 1,
+            "type": "string"
+          },
+          "plaintextOptIn": {
+            "description": "Must be true with security none and false or absent otherwise.",
+            "type": "boolean"
+          },
+          "port": {
+            "description": "Absent takes 587 for starttls, 465 for tls and 25 for none.",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "security": {
+            "$ref": "#/components/schemas/NotifyRelaySecurity"
+          }
+        },
+        "required": [
+          "host",
+          "security",
+          "from"
+        ],
+        "type": "object",
+        "x-activediq-tag": "notify"
+      },
+      "NotifyRelaySecurity": {
+        "description": "starttls upgrades a plaintext connection and refuses to continue without it; tls is implicit TLS; none is plaintext and needs the opt-in.",
+        "enum": [
+          "starttls",
+          "tls",
+          "none"
+        ],
+        "type": "string",
+        "x-activediq-tag": "notify"
+      },
+      "NotifySettingsResult": {
+        "description": "The settings version written.",
+        "properties": {
+          "version": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object",
+        "x-activediq-tag": "notify"
+      },
+      "NotifySettingsUpdate": {
+        "additionalProperties": false,
+        "description": "The whole new mail settings (input of notify.settings.update). The field names are the JSON the Action decodes (internal/modules/notify/settings.go).",
+        "properties": {
+          "allowedDomains": {
+            "description": "Recipient domains that count as internal. At most 200; duplicates collapse.",
+            "items": {
+              "maxLength": 253,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "relay": {
+            "$ref": "#/components/schemas/NotifyRelay"
+          }
+        },
+        "required": [
+          "allowedDomains"
+        ],
+        "type": "object",
+        "x-activediq-tag": "notify"
+      },
       "ObjectView": {
         "description": "A directory object as the server shows it. dn is for display only.",
         "properties": {
@@ -6428,6 +6515,82 @@
         "x-permission": "anonymous"
       }
     },
+    "/notify/settings": {
+      "put": {
+        "description": "Replaces the tenant's allowed recipient domains and SMTP relay, as the Action notify.settings.update. The body is the whole new state: a domain not listed is removed, and an absent relay clears the relay. A domain is a plain DNS name, matched exactly after IDNA; it never admits its subdomains. An empty list makes every address external. Plaintext SMTP (security none) needs plaintextOptIn true, and TLS security needs it false or absent. The change is audited with the previous and the new values; no credential is part of the settings. Needs a fresh multi-factor check: 401 StepUpRequired otherwise. The permission is held by the tenant owner and by no built-in role. Each accepted call writes a new settings version, even when the body equals the stored settings. A concurrent change of the settings answers 409.",
+        "operationId": "updateNotifySettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotifySettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifySettingsResult"
+                }
+              }
+            },
+            "description": "The settings are applied",
+            "headers": {
+              "ActiveDIQ-Operation-Id": {
+                "description": "The operation that made this change.",
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "maxLength": 36,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/StepUpRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "Replace the mail settings",
+        "tags": [
+          "notify"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 16384
+        },
+        "x-activediq-parity": [
+          "ADM-205"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "notify.settings.update"
+      }
+    },
     "/notify/siem-destinations": {
       "get": {
         "description": "Answers every destination of the tenant, oldest first. A tenant has a handful of destinations, so the list is not paged.",
@@ -8817,6 +8980,10 @@
     {
       "description": "Read-only directory queries. Universal search (grouped, ranked, trimmed to the caller's scope) and user search by plain text; permission directory.read.",
       "name": "directory"
+    },
+    {
+      "description": "The tenant's mail settings. Allowed recipient domains and the SMTP relay; control-plane permission notify.settings.update, fresh step-up required.",
+      "name": "notify"
     },
     {
       "description": "Sign-in, second factor and sign-out for the console. A first factor yields a pending sign-in; only the second factor creates a session.",

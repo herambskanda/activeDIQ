@@ -266,6 +266,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/notify/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace the mail settings
+         * @description Replaces the tenant's allowed recipient domains and SMTP relay, as the Action notify.settings.update. The body is the whole new state: a domain not listed is removed, and an absent relay clears the relay. A domain is a plain DNS name, matched exactly after IDNA; it never admits its subdomains. An empty list makes every address external. Plaintext SMTP (security none) needs plaintextOptIn true, and TLS security needs it false or absent. The change is audited with the previous and the new values; no credential is part of the settings. Needs a fresh multi-factor check: 401 StepUpRequired otherwise. The permission is held by the tenant owner and by no built-in role. Each accepted call writes a new settings version, even when the body equals the stored settings. A concurrent change of the settings answers 409.
+         */
+        put: operations["updateNotifySettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/notify/siem-destinations": {
         parameters: {
             query?: never;
@@ -1066,6 +1086,33 @@ export interface components {
          * @enum {string}
          */
         JobStatus: "queued" | "running" | "succeeded" | "failed" | "cancelled" | (string & {});
+        /** @description The SMTP relay. */
+        NotifyRelay: {
+            /** @description The sender address, one plain addr-spec. */
+            from: string;
+            /** @description A plain host name or IP address. No scheme, port or path. */
+            host: string;
+            /** @description Must be true with security none and false or absent otherwise. */
+            plaintextOptIn?: boolean;
+            /** @description Absent takes 587 for starttls, 465 for tls and 25 for none. */
+            port?: number;
+            security: components["schemas"]["NotifyRelaySecurity"];
+        };
+        /**
+         * @description starttls upgrades a plaintext connection and refuses to continue without it; tls is implicit TLS; none is plaintext and needs the opt-in.
+         * @enum {string}
+         */
+        NotifyRelaySecurity: "starttls" | "tls" | "none";
+        /** @description The settings version written. */
+        NotifySettingsResult: {
+            version: number;
+        };
+        /** @description The whole new mail settings (input of notify.settings.update). The field names are the JSON the Action decodes (internal/modules/notify/settings.go). */
+        NotifySettingsUpdate: {
+            /** @description Recipient domains that count as internal. At most 200; duplicates collapse. */
+            allowedDomains: string[];
+            relay?: components["schemas"]["NotifyRelay"];
+        };
         /** @description A directory object as the server shows it. dn is for display only. */
         ObjectView: {
             dn: string;
@@ -3180,6 +3227,40 @@ export interface operations {
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
             503: components["responses"]["NotReady"];
+        };
+    };
+    updateNotifySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotifySettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The settings are applied */
+            200: {
+                headers: {
+                    /** @description The operation that made this change. */
+                    "ActiveDIQ-Operation-Id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifySettingsResult"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["StepUpRequired"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
         };
     };
     listSiemDestinations: {

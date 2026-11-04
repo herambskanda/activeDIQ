@@ -179,6 +179,11 @@
       "permission": "siem.destination.manage",
       "reason": "Creating or changing a SIEM destination can redirect or blind the tenant's audit stream, so it needs a fresh MFA (TM §7.4, AG-8). Reads do not.",
       "ref": "TM-D16"
+    },
+    {
+      "permission": "notify.settings.update",
+      "reason": "Widening the allowed recipient domains turns external addresses internal, and changing the SMTP relay re-points every outbound mail, so it needs a fresh MFA (TM §7.4, TM-TB15-T10). Reads do not exist.",
+      "ref": "TM-D30"
     }
   ]
 }

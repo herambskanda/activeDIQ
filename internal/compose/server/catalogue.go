@@ -6,6 +6,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/modules/connections"
 	"github.com/skenzeriq/activediq/internal/modules/directory"
+	"github.com/skenzeriq/activediq/internal/modules/notify"
 	"github.com/skenzeriq/activediq/internal/modules/reports"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/notify/syslog"
@@ -18,6 +19,7 @@ import (
 var moduleOperationPermissions = []string{
 	string(connections.TakeoverAttestPermission),
 	string(directory.ReadPermission),
+	string(notify.PermUpdateSettings),
 	string(reports.DeliverExternalPermission),
 	string(reports.ExportPermission),
 	string(reports.RunPermission),
