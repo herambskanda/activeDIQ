@@ -187,6 +187,26 @@ var SQLForwarders = []SQLForwarder{
 	{Pkg: Store, Recv: "tx"}, // store.Tx over pgx.Tx
 }
 
+// MigrationApplier names a function that executes the embedded migration files, which are repository
+// content (migrations/*.sql, compiled into the binary), as multi-statement text with no arguments. It is
+// the one place product code runs SQL that is not a constant in Go source.
+type MigrationApplier struct{ Pkg, Func string }
+
+// MigrationAppliers is the explicit list; a second applier is a reviewed change to it.
+var MigrationAppliers = []MigrationApplier{
+	{Pkg: Store + "/migrate", Func: "apply"}, // the migration runner (T-1316)
+}
+
+// IsMigrationApplier reports whether the plain function fn declared in package directory rel is listed.
+func IsMigrationApplier(rel, fn string) bool {
+	for _, a := range MigrationAppliers {
+		if a.Pkg == path.Clean(rel) && a.Func == fn {
+			return true
+		}
+	}
+	return false
+}
+
 // IsSQLForwarder reports whether the receiver type recv declared in package directory rel is listed.
 func IsSQLForwarder(rel, recv string) bool {
 	for _, f := range SQLForwarders {

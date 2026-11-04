@@ -61,3 +61,19 @@ func TestIsSQLForwarder(t *testing.T) {
 		}
 	}
 }
+
+func TestIsMigrationApplier(t *testing.T) {
+	for _, c := range []struct {
+		rel, fn string
+		want    bool
+	}{
+		{"internal/platform/store/migrate", "apply", true},
+		{"internal/platform/store/migrate", "load", false},
+		{"internal/platform/store", "apply", false},
+		{"internal/modules/m", "apply", false},
+	} {
+		if got := IsMigrationApplier(c.rel, c.fn); got != c.want {
+			t.Errorf("IsMigrationApplier(%q, %q) = %v, want %v", c.rel, c.fn, got, c.want)
+		}
+	}
+}

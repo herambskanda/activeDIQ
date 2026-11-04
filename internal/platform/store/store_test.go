@@ -564,3 +564,17 @@ func TestSetTrigramThresholdOnColdConnection(t *testing.T) {
 		}
 	})
 }
+
+func TestConnectOwnerRefusesUnverifiedRemoteTransportBeforeDialling(t *testing.T) {
+	_, err := ConnectOwner(context.Background(), "host=db.example.invalid user=o password=hunter2 dbname=d sslmode=disable", false)
+	var te *TransportError
+	if !errors.As(err, &te) {
+		t.Fatalf("err = %v, want a *TransportError", err)
+	}
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("the error leaks the password: %v", err)
+	}
+	if _, err := ConnectOwner(context.Background(), "postgres://u:hunter2@[bad", false); err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("err = %v", err)
+	}
+}
