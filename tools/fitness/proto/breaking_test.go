@@ -1,0 +1,352 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/bufbuild/protocompile/linker"
+)
+
+// writeTree writes name -> source below a fresh directory and compiles it.
+func writeTree(t *testing.T, srcs map[string]string) linker.Files {
+	t.Helper()
+	dir := t.TempDir()
+	for name, src := range srcs {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := Compile(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// ruleCount counts violations of one rule.
+func ruleCount(vs []Violation, rule string) int {
+	n := 0
+	for _, v := range vs {
+		if v.Rule == rule {
+			n++
+		}
+	}
+	return n
+}
+
+// ---- NS1: namespace purity ------------------------------------------------------------------
+
+const actThing = `syntax = "proto3";
+package activediq.thing.v1;
+message Thing { string id = 1; }
+enum Colour { COLOUR_UNSPECIFIED = 0; }
+`
+
+func TestNS1ImportAndTypeReferenceFail(t *testing.T) {
+	cases := map[string]string{
+		"a field of an activediq message type": `syntax = "proto3";
+package skenzeriq.agent.v1;
+import "activediq/thing/v1/thing.proto";
+message Status { activediq.thing.v1.Thing thing = 1; }
+`,
+		"a repeated field of an activediq enum": `syntax = "proto3";
+package skenzeriq.agent.v1;
+import "activediq/thing/v1/thing.proto";
+message Status { repeated activediq.thing.v1.Colour colours = 1; }
+`,
+		"a map value of an activediq type": `syntax = "proto3";
+package skenzeriq.agent.v1;
+import "activediq/thing/v1/thing.proto";
+message Status { map<string, activediq.thing.v1.Thing> things = 1; }
+`,
+		"an RPC request type": `syntax = "proto3";
+package skenzeriq.agent.v1;
+import "activediq/thing/v1/thing.proto";
+message Status {}
+service Host { rpc GetStatus(activediq.thing.v1.Thing) returns (Status); }
+`,
+		"an import that is never used": `syntax = "proto3";
+package skenzeriq.agent.v1;
+import "activediq/thing/v1/thing.proto";
+message Status {}
+`,
+	}
+	for name, agent := range cases {
+		t.Run(name, func(t *testing.T) {
+			files := writeTree(t, map[string]string{
+				"activediq/thing/v1/thing.proto": actThing,
+				"skenzeriq/agent/v1/agent.proto": agent,
+			})
+			vs := lintNamespace(files)
+			if ruleCount(vs, "NS1") == 0 {
+				t.Fatalf("want NS1, got %v", vs)
+			}
+			if !strings.Contains(rules(Lint(files)), "NS1") {
+				t.Fatalf("Lint does not run NS1: %v", Lint(files))
+			}
+		})
+	}
+}
+
+func TestNS1PureSkenzeriqAndActivediqImportsPass(t *testing.T) {
+	files := writeTree(t, map[string]string{
+		"activediq/thing/v1/thing.proto": actThing,
+		// The reverse direction is allowed: activediq may use the shared contract.
+		"activediq/user/v1/user.proto": `syntax = "proto3";
+package activediq.user.v1;
+import "skenzeriq/agent/v1/agent.proto";
+import "google/protobuf/timestamp.proto";
+message U { skenzeriq.agent.v1.Status s = 1; google.protobuf.Timestamp at = 2; }
+`,
+		"skenzeriq/agent/v1/agent.proto": `syntax = "proto3";
+package skenzeriq.agent.v1;
+import "google/protobuf/timestamp.proto";
+message Status { google.protobuf.Timestamp at = 1; }
+`,
+	})
+	if vs := lintNamespace(files); len(vs) != 0 {
+		t.Fatalf("want clean, got %v", vs)
+	}
+}
+
+// ---- BC: breaking-change check ---------------------------------------------------------------
+
+const bcBase = `syntax = "proto3";
+package activediq.bc.v1;
+enum Kind { KIND_UNSPECIFIED = 0; KIND_A = 1; KIND_B = 2; reserved 9; reserved "KIND_OLD"; }
+message Item {
+  reserved 7, 20 to 29;
+  reserved "legacy";
+  string id = 1;
+  int64 size = 2;
+  repeated string tags = 3;
+  Kind kind = 4;
+  optional string note = 5;
+  oneof pick { string a = 10; string b = 11; }
+}
+message Req { string id = 1; }
+message Res { Item item = 1; }
+message Other { string id = 1; }
+service Svc {
+  rpc Get(Req) returns (Res);
+  rpc Watch(Req) returns (stream Res);
+}
+`
+
+// checkAgainst records bcBase as the golden and checks mutated against it.
+func checkAgainst(t *testing.T, mutated string) ([]Violation, []string) {
+	t.Helper()
+	gdir := t.TempDir()
+	if _, err := UpdateGolden(writeTree(t, map[string]string{"bc.proto": bcBase}), gdir); err != nil {
+		t.Fatal(err)
+	}
+	vs, notes, err := CheckBreaking(writeTree(t, map[string]string{"bc.proto": mutated}), gdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return vs, notes
+}
+
+func TestBreakingChangesFailNamingTheChange(t *testing.T) {
+	const withKind = "enum Kind { KIND_UNSPECIFIED = 0; KIND_A = 1; KIND_B = 2; reserved 9; reserved \"KIND_OLD\"; }\n"
+	cases := []struct {
+		name, rule, want string
+		repl             []string // from, to, from, to...
+	}{
+		{"removed field", "BC2", "field 2 was removed", []string{"  int64 size = 2;\n", "  reserved 2;\n"}},
+		{"renumbered field", "BC2", "renumbered: 2 -> 12", []string{"int64 size = 2;", "int64 size = 12;"}},
+		{"renamed field", "BC2", "renamed to length", []string{"int64 size = 2;", "int64 length = 2;"}},
+		{"field type changed", "BC3", "int64 -> string", []string{"int64 size = 2;", "string size = 2;"}},
+		{"field message type changed", "BC3", "enum activediq.bc.v1.Kind -> message activediq.bc.v1.Req", []string{"Kind kind = 4;", "Req kind = 4;"}},
+		{"singular to repeated", "BC3", "singular -> repeated", []string{"int64 size = 2;", "repeated int64 size = 2;"}},
+		{"repeated to singular", "BC3", "repeated -> singular", []string{"repeated string tags = 3;", "string tags = 3;"}},
+		{"explicit presence dropped", "BC3", "optional -> singular", []string{"optional string note = 5;", "string note = 5;"}},
+		{"moved into a oneof", "BC3", "oneofs", []string{"repeated string tags = 3;", "oneof t { string tags = 3; }"}},
+		{"removed message", "BC1", "message was removed", []string{"message Other { string id = 1; }\n", ""}},
+		{"removed enum value", "BC2", "enum value 2 was removed", []string{"KIND_B = 2; ", ""}},
+		{"renumbered enum value", "BC2", "renumbered: 2 -> 3", []string{"KIND_B = 2;", "KIND_B = 3;"}},
+		{"removed enum", "BC1", "enum was removed", []string{withKind, "", "Kind kind = 4;", "int32 kind = 4;"}},
+		{"removed RPC", "BC4", "RPC was removed", []string{"  rpc Get(Req) returns (Res);\n", ""}},
+		{"changed request type", "BC4", "request type changed: activediq.bc.v1.Req -> activediq.bc.v1.Other", []string{"rpc Get(Req) returns (Res);", "rpc Get(Other) returns (Res);"}},
+		{"changed response type", "BC4", "response type changed", []string{"rpc Get(Req) returns (Res);", "rpc Get(Req) returns (Other);"}},
+		{"streaming changed", "BC4", "streaming changed", []string{"rpc Get(Req) returns (Res);", "rpc Get(Req) returns (stream Res);"}},
+		{"removed service", "BC1", "service was removed", []string{"service Svc {\n  rpc Get(Req) returns (Res);\n  rpc Watch(Req) returns (stream Res);\n}\n", ""}},
+		// The compiler refuses a field on a number the current file reserves, so a reuse reaches the
+		// breaking check only together with a dropped reservation: that is the case that matters.
+		{"reused reserved number", "BC5", "uses number 7, reserved", []string{"reserved 7, 20 to 29;", "reserved 20 to 29;", "  string id = 1;\n", "  string id = 1;\n  string revived = 7;\n"}},
+		{"reused number in a reserved range", "BC5", "uses number 25, reserved", []string{"reserved 7, 20 to 29;", "reserved 7;", "  string id = 1;\n", "  string id = 1;\n  string revived = 25;\n"}},
+		{"reused reserved name", "BC5", `reuses the name "legacy"`, []string{"  reserved \"legacy\";\n", "", "  string id = 1;\n", "  string id = 1;\n  string legacy = 30;\n"}},
+		{"dropped reservation", "BC5", "reservation of 7 was dropped", []string{"reserved 7, 20 to 29;", "reserved 20 to 29;"}},
+		{"narrowed reserved range", "BC5", "reservation of 20 to 29 was dropped", []string{"reserved 7, 20 to 29;", "reserved 7, 20 to 24;"}},
+		{"dropped reserved name", "BC5", `name "legacy" was dropped`, []string{"  reserved \"legacy\";\n", ""}},
+		{"reused enum reserved number", "BC5", "enum value uses number 9", []string{"reserved 9; reserved \"KIND_OLD\";", "reserved \"KIND_OLD\";", "KIND_B = 2;", "KIND_B = 2; KIND_Z = 9;"}},
+		{"reused enum reserved name", "BC5", `reuses the name "KIND_OLD"`, []string{"reserved 9; reserved \"KIND_OLD\";", "reserved 9;", "KIND_B = 2;", "KIND_B = 2; KIND_OLD = 5;"}},
+		{"dropped enum reservation", "BC5", "reservation of 9 was dropped", []string{"reserved 9; reserved \"KIND_OLD\";", "reserved \"KIND_OLD\";"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := strings.NewReplacer(c.repl...).Replace(bcBase)
+			if src == bcBase {
+				t.Fatal("fixture bug: the mutation changed nothing")
+			}
+			vs, _ := checkAgainst(t, src)
+			for _, v := range vs {
+				if v.Rule == c.rule && strings.Contains(v.Msg, c.want) {
+					return
+				}
+			}
+			t.Fatalf("want [%s] containing %q, got %v", c.rule, c.want, vs)
+		})
+	}
+}
+
+func TestAdditiveChangesPass(t *testing.T) {
+	added := strings.NewReplacer(
+		"string id = 1;\n  int64 size", "string id = 1;\n  string extra = 6;\n  int64 size", // a field
+		"message Other { string id = 1; }\n", "message Other { string id = 1; }\nmessage Fresh { Kind k = 1; }\nenum Mode { MODE_UNSPECIFIED = 0; }\n", // messages, an enum
+		"KIND_B = 2;", "KIND_B = 2; KIND_C = 3;", // an enum value
+		"rpc Watch(Req) returns (stream Res);\n}", "rpc Watch(Req) returns (stream Res);\n  rpc List(Req) returns (Res);\n}\nservice Svc2 { rpc Get(Req) returns (Res); }", // an RPC and a service
+	).Replace(bcBase)
+	if added == bcBase {
+		t.Fatal("fixture bug")
+	}
+	vs, notes := checkAgainst(t, added)
+	if len(vs) != 0 {
+		t.Fatalf("additions must pass, got %v", vs)
+	}
+	joined := strings.Join(notes, "\n")
+	for _, want := range []string{"field activediq.bc.v1.Item.extra = 6", "message activediq.bc.v1.Fresh", "enum activediq.bc.v1.Mode", "enum value activediq.bc.v1.Kind.KIND_C = 3", "RPC activediq.bc.v1.Svc.List", "service activediq.bc.v1.Svc2"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("notes do not list the addition %q:\n%s", want, joined)
+		}
+	}
+}
+
+func TestUnchangedAndMovedBetweenFilesPass(t *testing.T) {
+	gdir := t.TempDir()
+	if _, err := UpdateGolden(writeTree(t, map[string]string{"bc.proto": bcBase}), gdir); err != nil {
+		t.Fatal(err)
+	}
+	vs, notes, err := CheckBreaking(writeTree(t, map[string]string{"bc.proto": bcBase}), gdir)
+	if err != nil || len(vs) != 0 || len(notes) != 0 {
+		t.Fatalf("unchanged: %v %v %v", vs, notes, err)
+	}
+	// Splitting the file does not change the contract.
+	split := strings.Replace(bcBase, "message Other { string id = 1; }\n", "", 1)
+	files := writeTree(t, map[string]string{
+		"bc.proto":    split,
+		"other.proto": "syntax = \"proto3\";\npackage activediq.bc.v1;\nmessage Other { string id = 1; }\n",
+	})
+	if vs, _, err := CheckBreaking(files, gdir); err != nil || len(vs) != 0 {
+		t.Fatalf("moving a message between files must pass: %v %v", vs, err)
+	}
+}
+
+func TestVersionSuffixChangeIsNotCompared(t *testing.T) {
+	gdir := t.TempDir()
+	if _, err := UpdateGolden(writeTree(t, map[string]string{"bc.proto": bcBase}), gdir); err != nil {
+		t.Fatal(err)
+	}
+	v2 := strings.Replace(strings.Replace(bcBase, "package activediq.bc.v1;", "package activediq.bc.v2;", 1), "  int64 size = 2;\n", "  reserved 2;\n", 1)
+	vs, notes, err := CheckBreaking(writeTree(t, map[string]string{"bc.proto": v2}), gdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// v1 is not compared with v2 (the suffix changed) but v2 has no baseline until recorded.
+	if ruleCount(vs, "BC1")+ruleCount(vs, "BC2") != 0 || ruleCount(vs, "BC6") != 1 {
+		t.Fatalf("want only BC6 for the new v2 package, got %v", vs)
+	}
+	if !strings.Contains(strings.Join(notes, "\n"), "different version suffix") {
+		t.Fatalf("want a succession note, got %v", notes)
+	}
+	// With v1 still in the tree, removing a field from it is still caught.
+	both := writeTree(t, map[string]string{
+		"bc.proto":  strings.Replace(bcBase, "  int64 size = 2;\n", "  reserved 2;\n", 1),
+		"bc2.proto": strings.Replace(bcBase, "package activediq.bc.v1;", "package activediq.bc.v2;", 1),
+	})
+	vs, _, _ = CheckBreaking(both, gdir)
+	if ruleCount(vs, "BC2") != 1 {
+		t.Fatalf("v1 must still be compared while it exists: %v", vs)
+	}
+}
+
+func TestRemovedPackageAndMissingGolden(t *testing.T) {
+	gdir := t.TempDir()
+	if _, err := UpdateGolden(writeTree(t, map[string]string{"bc.proto": bcBase}), gdir); err != nil {
+		t.Fatal(err)
+	}
+	other := "syntax = \"proto3\";\npackage activediq.zzz.v1;\nmessage M {}\n"
+	vs, _, err := CheckBreaking(writeTree(t, map[string]string{"z.proto": other}), gdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ruleCount(vs, "BC1") != 1 || ruleCount(vs, "BC6") != 1 {
+		t.Fatalf("want BC1 for the vanished package and BC6 for the unrecorded one, got %v", vs)
+	}
+	if _, _, err := CheckBreaking(writeTree(t, map[string]string{"bc.proto": bcBase}), filepath.Join(gdir, "nope")); err == nil {
+		t.Fatal("a missing golden directory must be an error, not a pass")
+	}
+}
+
+func TestUpdateGoldenPrintsWhatItAccepts(t *testing.T) {
+	gdir := t.TempDir()
+	if _, err := UpdateGolden(writeTree(t, map[string]string{"bc.proto": bcBase}), gdir); err != nil {
+		t.Fatal(err)
+	}
+	mutated := strings.Replace(bcBase, "  int64 size = 2;\n", "  string extra = 6;\n", 1)
+	report, err := UpdateGolden(writeTree(t, map[string]string{"bc.proto": mutated}), gdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(report, "\n")
+	for _, want := range []string{"ACCEPTED BREAKING", "Item.size", "field 2 was removed", "added field activediq.bc.v1.Item.extra = 6"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("refresh report lacks %q:\n%s", want, joined)
+		}
+	}
+	// After the refresh the new tree is the baseline.
+	if vs, _, err := CheckBreaking(writeTree(t, map[string]string{"bc.proto": mutated}), gdir); err != nil || len(vs) != 0 {
+		t.Fatalf("refreshed golden must accept its own tree: %v %v", vs, err)
+	}
+}
+
+func TestGoldenIsDeterministic(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	for _, d := range []string{a, b} {
+		if _, err := UpdateGolden(writeTree(t, map[string]string{"bc.proto": bcBase}), d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	x, _ := os.ReadFile(filepath.Join(a, "activediq.bc.v1.json"))
+	y, _ := os.ReadFile(filepath.Join(b, "activediq.bc.v1.json"))
+	if len(x) == 0 || string(x) != string(y) {
+		t.Fatal("two refreshes of the same tree differ")
+	}
+}
+
+// The repository's own contracts hold against their committed golden descriptors, and each
+// contract package in the tree has one (a deleted golden fails here and in `make fitness-proto`).
+func TestRepositoryAgainstCommittedGolden(t *testing.T) {
+	files, err := Compile("../../../proto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs, _, err := CheckBreaking(files, "golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vs) != 0 {
+		t.Fatalf("proto/ breaks its golden descriptors: %v", vs)
+	}
+	for _, p := range []string{"skenzeriq.agent.v1", "activediq.connector.v1", "activediq.fleet.v1", "activediq.addc.v1"} {
+		if _, err := os.Stat(goldenPath("golden", p)); err != nil {
+			t.Errorf("no committed golden for %s: %v", p, err)
+		}
+	}
+}

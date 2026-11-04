@@ -1,0 +1,117 @@
+{
+  "format": 1,
+  "package": "activediq.addc.v1",
+  "messages": [
+    {
+      "name": "activediq.addc.v1.ChannelState",
+      "fields": [
+        {
+          "number": 1,
+          "name": "channel",
+          "type": "enum activediq.addc.v1.Channel",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "status",
+          "type": "enum activediq.addc.v1.ChannelStatus",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "last_event_record_id",
+          "type": "uint64",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "gaps_seen",
+          "type": "uint64",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "events_collected",
+          "type": "uint64",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "events_throttled",
+          "type": "uint64",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.addc.v1.GetCollectionStateRequest"
+    },
+    {
+      "name": "activediq.addc.v1.GetCollectionStateResponse",
+      "fields": [
+        {
+          "number": 1,
+          "name": "channels",
+          "type": "message activediq.addc.v1.ChannelState",
+          "card": "repeated"
+        }
+      ]
+    }
+  ],
+  "enums": [
+    {
+      "name": "activediq.addc.v1.Channel",
+      "values": [
+        {
+          "number": 0,
+          "name": "CHANNEL_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "CHANNEL_SECURITY"
+        },
+        {
+          "number": 2,
+          "name": "CHANNEL_DIRECTORY_SERVICE"
+        }
+      ]
+    },
+    {
+      "name": "activediq.addc.v1.ChannelStatus",
+      "values": [
+        {
+          "number": 0,
+          "name": "CHANNEL_STATUS_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "CHANNEL_STATUS_NOT_COLLECTED"
+        },
+        {
+          "number": 2,
+          "name": "CHANNEL_STATUS_COLLECTING"
+        },
+        {
+          "number": 3,
+          "name": "CHANNEL_STATUS_UNREADABLE"
+        },
+        {
+          "number": 4,
+          "name": "CHANNEL_STATUS_FAILED"
+        }
+      ]
+    }
+  ],
+  "services": [
+    {
+      "name": "activediq.addc.v1.Addc",
+      "methods": [
+        {
+          "name": "GetCollectionState",
+          "input": "activediq.addc.v1.GetCollectionStateRequest",
+          "output": "activediq.addc.v1.GetCollectionStateResponse"
+        }
+      ]
+    }
+  ]
+}

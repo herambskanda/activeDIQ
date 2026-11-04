@@ -106,9 +106,8 @@
       "check": "U3",
       "subject": "agent contract namespace: skenzeriq.agent.v1 references no activediq.* type; breaking-change check on both namespaces",
       "paths": ["proto/skenzeriq/"],
-      "command": [],
-      "deferral": {"ticket": "T-0933", "expires": "2026-11-30", "adr": "0002-deployment-model.md"},
-      "reason": "blueprint §1: proto/skenzeriq/agent/v1 is the shared host contract (T-0040)"
+      "command": ["go", "run", "./tools/fitness/proto", "-golden", "tools/fitness/proto/golden", "proto"],
+      "reason": "blueprint §1: proto/skenzeriq/agent/v1 is the shared host contract (T-0040); T-1467 implements NS1 (namespace purity) and BC1-BC6 (golden-descriptor breaking-change check on skenzeriq.* and activediq.*) in fitness-proto"
     },
     {
       "check": "U4",

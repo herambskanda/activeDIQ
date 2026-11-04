@@ -514,8 +514,7 @@ func TestActivationSubjectWithoutCheckFails(t *testing.T) {
 		"P3":     "internal/connector/ldap/ldap.go",
 		"P4":     "internal/connector/ldap/ldap.go",
 		"P5":     "internal/platform/updater/updater.go",
-		"U3":     "proto/skenzeriq/agent/v1/agent.proto",
-		"U4":     "proto/skenzeriq/agent/v1/agent.proto",
+		"U4":     "proto/skenzeriq/agent/v1/agent.proto", // U3 left this table with T-1467: it has its command
 	} {
 		t.Run(check, func(t *testing.T) {
 			vs := run(t, repo(t, map[string]string{path: "package x\n"}), "ACT")
@@ -545,27 +544,51 @@ func withCommand(t *testing.T, check string, command string) map[string]string {
 }
 
 func TestActivationImplementedCheckMustPass(t *testing.T) {
-	extra := withCommand(t, "U3", `["go", "version"]`)
+	extra := withCommand(t, "U4", `["go", "version"]`)
 	extra["proto/skenzeriq/agent/v1/agent.proto"] = "syntax = \"proto3\";\n"
 	extra["proto/skenzeriq/agent/v1/x.txt"] = "x"
-	// U3 passes now; U4 (same subject) is still unimplemented.
+	// U4 passes now. U3 (same subject) has its shipped command, which a throw-away tree cannot run
+	// because it has no tools/fitness/proto: the row is judged, not skipped.
 	vs := run(t, repo(t, extra), "ACT")
-	expect(t, vs, "ACT", "activation table U4", "not implemented")
+	expect(t, vs, "ACT", "activation table U3", "./tools/fitness/proto does not exist")
 	for _, v := range vs {
-		if strings.Contains(v.Pos, "U3") {
-			t.Errorf("U3 has an implemented, passing check: %s", v)
+		if strings.Contains(v.Pos, "U4") {
+			t.Errorf("U4 has an implemented, passing check: %s", v)
 		}
 	}
 
-	extra = withCommand(t, "U3", `["go", "tool", "no-such-tool-xyz"]`)
+	extra = withCommand(t, "U4", `["go", "tool", "no-such-tool-xyz"]`)
 	extra["proto/skenzeriq/agent/v1/agent.proto"] = "syntax = \"proto3\";\n"
 	vs = run(t, repo(t, extra), "ACT")
-	expect(t, vs, "ACT", "activation table U3", "fails")
+	expect(t, vs, "ACT", "activation table U4", "fails")
 
-	extra = withCommand(t, "U3", `["go", "run", "./tools/fitness/u3"]`)
+	extra = withCommand(t, "U4", `["go", "run", "./tools/fitness/u4"]`)
 	extra["proto/skenzeriq/agent/v1/agent.proto"] = "syntax = \"proto3\";\n"
 	vs = run(t, repo(t, extra), "ACT")
-	expect(t, vs, "ACT", "activation table U3", "./tools/fitness/u3 does not exist")
+	expect(t, vs, "ACT", "activation table U4", "./tools/fitness/u4 does not exist")
+}
+
+// U3 is implemented (T-1467): the shipped row has a command and no deferral, and the command is
+// the proto fitness function with the golden descriptors.
+func TestShippedU3HasItsCommandAndNoDeferral(t *testing.T) {
+	cfg, err := LoadConfig("../../..", defaultManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range cfg.Activation {
+		if a.Check != "U3" {
+			continue
+		}
+		if a.Deferral != nil {
+			t.Errorf("U3 still carries a deferral: %+v", a.Deferral)
+		}
+		got := strings.Join(a.Command, " ")
+		if want := "go run ./tools/fitness/proto -golden tools/fitness/proto/golden proto"; got != want {
+			t.Errorf("U3 command = %q, want %q", got, want)
+		}
+		return
+	}
+	t.Fatal("no U3 row")
 }
 
 func TestActivationRowCannotBeDeleted(t *testing.T) {
@@ -806,8 +829,9 @@ func TestShippedDeferralsMatchADRTable(t *testing.T) {
 			t.Errorf("%s: %s", a.Check, strings.Join(ps, "; "))
 		}
 	}
-	if n != 7 {
-		t.Errorf("manifest carries %d deferrals, ADR-0002 lists seven", n)
+	// ADR-0002 lists seven; U3 left the manifest with T-1467 (it has its command), the rest remain.
+	if n != 6 {
+		t.Errorf("manifest carries %d deferrals, want six (ADR-0002 lists seven; U3 is implemented)", n)
 	}
 }
 

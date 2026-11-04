@@ -140,6 +140,7 @@ func Lint(files linker.Files) []Violation {
 	requests := map[protoreflect.FullName]protoreflect.MessageDescriptor{}
 	vs = append(vs, lintFleet(files)...)
 	vs = append(vs, lintAgent(files)...)
+	vs = append(vs, lintNamespace(files)...)
 	for _, f := range files {
 		svcs := f.Services()
 		for i := 0; i < svcs.Len(); i++ {
@@ -304,10 +305,23 @@ func screamingSnake(s string) string {
 func main() {
 	dir := "proto"
 	optionalFleet := false
-	for _, a := range os.Args[1:] {
-		if a == "-optional-fleet" {
+	goldenDir := ""
+	update := false
+	args := os.Args[1:]
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; a {
+		case "-optional-fleet":
 			optionalFleet = true
-		} else {
+		case "-update-golden":
+			update = true
+		case "-golden":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "fitness-proto: -golden needs a directory")
+				os.Exit(2)
+			}
+			i++
+			goldenDir = args[i]
+		default:
 			dir = a
 		}
 	}
@@ -316,9 +330,34 @@ func main() {
 		fmt.Fprintln(os.Stderr, "fitness-proto: [P1] compile failed:", err)
 		os.Exit(1)
 	}
+	if update {
+		if goldenDir == "" {
+			fmt.Fprintln(os.Stderr, "fitness-proto: -update-golden needs -golden <dir>")
+			os.Exit(2)
+		}
+		report, err := UpdateGolden(files, goldenDir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "fitness-proto: update-golden:", err)
+			os.Exit(1)
+		}
+		for _, l := range report {
+			fmt.Println(l)
+		}
+		fmt.Printf("fitness-proto: golden descriptors in %s refreshed (%d line(s) of change); review the git diff\n", goldenDir, len(report))
+		return
+	}
 	vs := Lint(files)
 	if !optionalFleet {
 		vs = append(vs, RequireFleet(files)...)
+	}
+	var notes []string
+	if goldenDir != "" {
+		bv, n, err := CheckBreaking(files, goldenDir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "fitness-proto: [BC6]", err)
+			os.Exit(1)
+		}
+		vs, notes = append(vs, bv...), n
 	}
 	if len(vs) == 0 {
 		fmt.Printf("fitness-proto: ok (%d files)\n", len(files))
@@ -326,6 +365,15 @@ func main() {
 			fmt.Println("fitness-proto: AG1-AG8 inactive (no agent contract yet: T-0555 addc/host, T-0559 fileserver)")
 		} else {
 			fmt.Printf("fitness-proto: AG1-AG8 active on %s\n", strings.Join(have, ", "))
+		}
+		fmt.Println("fitness-proto: NS1 active (skenzeriq.* references no activediq.* type)")
+		if goldenDir == "" {
+			fmt.Println("fitness-proto: BC1-BC6 inactive (no -golden directory given)")
+		} else {
+			fmt.Printf("fitness-proto: BC1-BC6 active against %s\n", goldenDir)
+		}
+		for _, n := range notes {
+			fmt.Println("fitness-proto: note:", n)
 		}
 		return
 	}

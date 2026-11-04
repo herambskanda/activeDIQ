@@ -269,6 +269,30 @@ must_fail_with "fitness-proto on an addc RPC off the golden list" "\\[AG1\\]" go
 printf 'syntax = "proto3";\npackage activediq.fileserver.v1;\nmessage R { string root_id = 1; string path = 2; }\nmessage O {}\nservice Fileserver { rpc ReadAcl(R) returns (O); }\n' >"$pr/t.proto"
 must_fail_with "fitness-proto on a fileserver request carrying an absolute path" "\\[AG4\\]" go run ./tools/fitness/proto -optional-fleet "$pr"
 
+# ADR-0002 U3 (T-1467): namespace purity and the golden-descriptor breaking-change check, the real
+# CLI on a throw-away tree and a throw-away golden directory.
+ns="$tmp/ns" ; gd="$tmp/golden" ; rm -rf "$ns" "$gd" ; mkdir -p "$ns/activediq/x/v1" "$ns/skenzeriq/agent/v1"
+printf 'syntax = "proto3";\npackage activediq.x.v1;\nmessage Thing { string id = 1; }\n' >"$ns/activediq/x/v1/x.proto"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nimport "activediq/x/v1/x.proto";\nmessage S { activediq.x.v1.Thing t = 1; }\n' >"$ns/skenzeriq/agent/v1/agent.proto"
+must_fail_with "fitness-proto on a skenzeriq agent file importing an activediq proto" "\\[NS1\\]" go run ./tools/fitness/proto -optional-fleet "$ns"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; int64 size = 2; repeated string tags = 3; reserved 9; }\nmessage R {}\nservice Host { rpc GetStatus(R) returns (S); }\n' >"$ns/skenzeriq/agent/v1/agent.proto"
+must_fail_with "fitness-proto on a tree with no golden descriptors" "no such file|BC6" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+must_pass "fitness-proto -update-golden" go run ./tools/fitness/proto -optional-fleet -golden "$gd" -update-golden "$ns"
+must_pass "fitness-proto against its own golden" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+ag="$ns/skenzeriq/agent/v1/agent.proto"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; int64 size = 2; repeated string tags = 3; string added = 4; reserved 9; }\nmessage R {}\nmessage Fresh {}\nservice Host { rpc GetStatus(R) returns (S); rpc AckEvents(R) returns (R); }\n' >"$ag"
+must_pass "fitness-proto breaking check on added field, message and RPC" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; int64 size = 12; repeated string tags = 3; reserved 9; }\nmessage R {}\nservice Host { rpc GetStatus(R) returns (S); }\n' >"$ag"
+must_fail_with "fitness-proto on a renumbered field" "renumbered: 2 -> 12" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; string size = 2; repeated string tags = 3; reserved 9; }\nmessage R {}\nservice Host { rpc GetStatus(R) returns (S); }\n' >"$ag"
+must_fail_with "fitness-proto on a changed field type" "\\[BC3\\].*int64 -> string" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; int64 size = 2; repeated string tags = 3; reserved 9; }\nmessage R {}\nservice Host { }\n' >"$ag"
+must_fail_with "fitness-proto on a removed RPC" "\\[BC4\\].*RPC was removed" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; int64 size = 2; repeated string tags = 3; string revived = 9; }\nmessage R {}\nservice Host { rpc GetStatus(R) returns (S); }\n' >"$ag"
+must_fail_with "fitness-proto on a reused reserved number" "\\[BC5\\].*uses number 9" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+sed -i 's/package skenzeriq.agent.v1;/package skenzeriq.agent.v2;/' "$ag"
+must_fail_with "fitness-proto on a bumped package without a golden of its own" "\\[BC6\\] package has no golden descriptor" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+
 # --- gen-check (T-0157): generated connector code must match a fresh generation ------------------
 # Generate into a throw-away tree, then stale / orphan / delete a file and require the real
 # `-check` mode to refuse each; the untouched tree passes.
