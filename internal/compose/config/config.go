@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/net/idna"
 )
 
 // EnvLogLevel selects the log level: debug, info, warn or error. The default is info.
@@ -422,6 +424,9 @@ func ParsePublicURL(raw string) (PublicOrigin, error) {
 		if !validHostLabel(l) {
 			return bad("the host has a label that is not letters, digits and inner hyphens of at most 63 characters")
 		}
+		if !validALabel(l) {
+			return bad("the host has an xn-- label that is not a valid punycode A-label, which no browser can open")
+		}
 	}
 	// A browser reads a host whose last label is numeric (10.1, 0x7f.1, 2130706433) as an IPv4 address.
 	if last := labels[len(labels)-1]; last[0] >= '0' && last[0] <= '9' {
@@ -463,4 +468,19 @@ func (c Config) ValidatePrincipalStore() error {
 		return nil
 	}
 	return fmt.Errorf("%s: %q is not %q or %q", EnvPrincipalStore, c.PrincipalStore, PrincipalStorePostgres, PrincipalStoreMemory)
+}
+
+// validALabel reports whether l is acceptable as to IDNA: a label without the xn-- prefix always is (the LDH
+// check has passed); an xn-- label must decode under the UTS #46 lookup profile and re-encode to itself,
+// which is what a browser's host parser requires (T-1013).
+func validALabel(l string) bool {
+	if !strings.HasPrefix(l, "xn--") {
+		return true
+	}
+	u, err := idna.Lookup.ToUnicode(l)
+	if err != nil {
+		return false
+	}
+	a, err := idna.Lookup.ToASCII(u)
+	return err == nil && a == l
 }
