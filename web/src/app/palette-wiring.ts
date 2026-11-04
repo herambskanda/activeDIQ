@@ -27,6 +27,7 @@ const SEP = String.raw`[\s\p{P}\p{S}\p{Cf}\p{Cc}]`;
 const SEPS_GLOBAL = new RegExp(SEP, "gu");
 const DIGIT_OR_SEP = new RegExp(String.raw`^(?:\p{Nd}|${SEP})$`, "u");
 const BLOCK_THEN_SEP = new RegExp(String.raw`(?<!\p{Nd})\p{Nd}{6}(?=${SEP})`, "u");
+const DIGIT = /^\p{Nd}$/u;
 const DIGIT_SEP_DIGIT = new RegExp(String.raw`\p{Nd}${SEP}+\p{Nd}`, "u");
 
 /**
@@ -60,14 +61,31 @@ export function looksLikeRecoveryPasswordPrefix(raw: string): boolean {
 }
 
 /**
- * The text after the last character that is neither a decimal digit nor a separator. Walks back
- * from the end by code point, so it is linear in the length of the run, not the query.
+ * The text after the last word that is neither a decimal digit nor a separator, with one
+ * exception: a lone letter, mark or other character with a digit next to it is a typo inside the
+ * number, not a word, so it is skipped and the run goes on through it (T-1288). '111111-222222-33x'
+ * is judged as '111111-222222-33'. A real word ('ada', 'host') is two or more characters and still
+ * ends the run. The lone character is dropped, not turned into a separator, so an 8-character key
+ * ID such as '12345B78' keeps its digits unseparated and stays searchable. Only one stray
+ * character per gap is covered; two in a row ('11xy11') are a word to this guard.
  */
 function trailingDigitSepRun(norm: string): string {
   const chars = Array.from(norm);
-  let start = chars.length;
-  while (start > 0 && DIGIT_OR_SEP.test(chars[start - 1] as string)) start--;
-  return chars.slice(start).join("");
+  const isRun = (c: string | undefined) => c !== undefined && DIGIT_OR_SEP.test(c);
+  const isDigit = (c: string | undefined) => c !== undefined && DIGIT.test(c);
+  const kept: string[] = [];
+  for (let i = 0; i < chars.length; i++) {
+    const c = chars[i] as string;
+    const prev = chars[i - 1];
+    const next = chars[i + 1];
+    const lone =
+      !isRun(c) && (prev === undefined || isRun(prev)) && (next === undefined || isRun(next));
+    if (lone && (isDigit(prev) || isDigit(next))) continue;
+    kept.push(c);
+  }
+  let start = kept.length;
+  while (start > 0 && isRun(kept[start - 1])) start--;
+  return kept.slice(start).join("");
 }
 
 /** True when the browser must refuse the query: a full recovery password or the start of one. */

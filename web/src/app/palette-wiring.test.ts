@@ -549,3 +549,58 @@ describe("palette-wiring: hit destinations", () => {
     expect([...map.keys()]).toEqual(["a", "b"]);
   });
 });
+
+describe("palette-wiring: a stray character typed inside a recovery password (T-1288)", () => {
+  const block = (d: string) => d.repeat(6);
+  const digitSets: Array<[string, string]> = [
+    ["ascii", "0123456789"],
+    ["full-width", "０１２３４５６７８９"],
+    ["devanagari", "०१२३४५६७८९"],
+  ];
+  const strays = ["x", "Q", "é", "́", "я", "ー"];
+
+  it.each(digitSets)("sends no more than 6 digits at any stray position (%s)", (_n, ds) => {
+    const blocks = Array.from({ length: 8 }, (_, i) => block(ds[i + 1] as string));
+    for (const sep of ["-", " ", ".", "–"]) {
+      const pw = blocks.join(sep);
+      for (const stray of strays) {
+        for (let at = 1; at < pw.length; at++) {
+          const typed = pw.slice(0, at) + stray + pw.slice(at);
+          let sent = 0;
+          for (let n = 1; n <= typed.length; n++) {
+            const prefix = typed.slice(0, n);
+            if (isRefusedQuery(prefix)) break;
+            sent = Math.max(sent, (prefix.normalize("NFKC").match(/\p{Nd}/gu) ?? []).length);
+          }
+          expect(sent, `${sep} ${stray} @${at}`).toBeLessThanOrEqual(6);
+        }
+      }
+    }
+  });
+
+  it("refuses the exact example from the bug", () => {
+    expect(isRefusedQuery("111111-222222-33x")).toBe(true);
+    expect(isRefusedQuery("111111-222222-33x3")).toBe(true);
+    expect(isRefusedQuery("111x111-222222")).toBe(true);
+  });
+
+  it("still sends ordinary searches, an 8-character key ID and a word after digits", () => {
+    for (const q of [
+      "12345B78",
+      "1A2B3C4D",
+      "AB12CD34",
+      "123456x",
+      "x123456",
+      "111111-222222 ada",
+      "host 10",
+      "room 111111",
+      "pw: 12345678",
+      "user1234567",
+      "ws-12345",
+      "ada1-2",
+      "srv-12 rack 4",
+    ]) {
+      expect(isRefusedQuery(q), q).toBe(false);
+    }
+  });
+});
