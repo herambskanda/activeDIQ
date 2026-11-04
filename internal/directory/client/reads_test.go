@@ -278,13 +278,13 @@ func TestUnverifiedConnectionReadIsRefusedBeforeTheConnector(t *testing.T) {
 }
 
 // Over the fleet tunnel the ConnectorError detail is dropped and a bare NotFound arrives (T-1141):
-// it reads as an absent object, and every other status stays an error carrying no peer text.
+// it reads as an absent object, and every other status stays an error (the Mux itself puts only fixed text in it: platform/fleet tests).
 func TestBareStatusOverTunnel(t *testing.T) {
 	if got, err := notFoundOr(status.Error(codes.NotFound, "not found")); err != nil || got.Exists {
 		t.Fatalf("bare NotFound = %+v, %v; want Exists=false, nil", got, err)
 	}
 	for _, c := range []codes.Code{codes.PermissionDenied, codes.Unavailable, codes.Internal, codes.InvalidArgument, codes.Unknown, codes.Aborted} {
-		got, err := notFoundOr(status.Error(c, "peer says SECRET-TEXT"))
+		got, err := notFoundOr(status.Error(c, "x"))
 		if err == nil || got.Exists {
 			t.Errorf("%v: %+v, %v; want an error", c, got, err)
 		}
