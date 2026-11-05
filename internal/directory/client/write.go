@@ -43,9 +43,29 @@ type WriteOp struct {
 	Attrs      []step.Attr
 }
 
-// kindTable maps a plan-digest kind to the connector's WriteKind. Each kind ticket adds its row;
-// until one does, every write is refused as an unknown kind.
-var kindTable = map[string]connectorv1.WriteKind{}
+// KindClass is a row's TM-D28 class (connector-contract.md §8.10.1): the guarded-attribute class the
+// kind's write falls under, or KindClassNone where the kind is outside the classes.
+type KindClass string
+
+// The closed set of classes a kindTable row may carry (§8.10.1, TM-D28 class column).
+const (
+	KindClassNone          KindClass = "none"
+	KindClassMove          KindClass = "move"
+	KindClassResetPassword KindClass = "reset_password"
+	KindClassUnlock        KindClass = "unlock"
+	KindClassEnable        KindClass = "enable"
+)
+
+// kindRow is one kindTable row: the WriteKind and its explicit class. An unclassed row (empty
+// Class) is a defect that TestKindTableClosed fails.
+type kindRow struct {
+	Kind  connectorv1.WriteKind
+	Class KindClass
+}
+
+// kindTable maps a plan-digest kind to its row. Each kind ticket adds its row; until one does,
+// every write is refused as an unknown kind. Closed by TestKindTableClosed (§8.10.2).
+var kindTable = map[string]kindRow{}
 
 // wire is the request material derived from a validated WriteOp.
 type wire struct {
@@ -237,10 +257,11 @@ func (op WriteOp) derive() (wire, error) {
 	if op.DigestKind == "" || op.Target.Connection == "" {
 		return wire{}, ErrInvalidOp
 	}
-	kind, ok := kindTable[op.DigestKind]
-	if !ok || kind == connectorv1.WriteKind_WRITE_KIND_UNSPECIFIED {
+	row, ok := kindTable[op.DigestKind]
+	if !ok || row.Kind == connectorv1.WriteKind_WRITE_KIND_UNSPECIFIED {
 		return wire{}, ErrUnknownKind
 	}
+	kind := row.Kind
 	obj := op.Target.GUID
 	if obj == "" {
 		obj = op.Target.Parent // a create targets the planned parent container
