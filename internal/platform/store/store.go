@@ -509,14 +509,21 @@ func (x tx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 // so this walks the same prefix and stops where pgx does. In that prefix only pgx.NamedArgs and
 // pgx.StrictNamedArgs may appear as a rewriter (they ignore the connection), and at most once. The match
 // is on the concrete type, so a pointer to either, or a struct that embeds NamedArgs and overrides
-// RewriteQuery, is refused. The option types QueryExecMode and QueryResultFormats* are still allowed
-// (T-1358). It applies to the hook's Tx as well: no caller needs a custom rewriter.
+// RewriteQuery, is refused. The other option types are refused with ErrQueryOption: QueryResultFormats
+// and QueryResultFormatsByOID always, QueryExecMode unless it is one of the modes that bind parameters
+// on the server (safeExecMode); QueryExecModeSimpleProtocol interpolates them client-side, which is the
+// SQL-20 refusal Open applies to the DSN (T-1358). It applies to the hook's Tx as well: no caller needs a custom rewriter.
 func refuseRewriter(args []any) error {
 	rewriters := 0
 	for _, a := range args {
-		switch a.(type) {
-		case pgx.QueryExecMode, pgx.QueryResultFormats, pgx.QueryResultFormatsByOID:
+		switch m := a.(type) {
+		case pgx.QueryExecMode:
+			if !safeExecMode(m) {
+				return ErrQueryOption
+			}
 			continue
+		case pgx.QueryResultFormats, pgx.QueryResultFormatsByOID:
+			return ErrQueryOption
 		case pgx.NamedArgs, pgx.StrictNamedArgs:
 			rewriters++
 			if rewriters > 1 {
@@ -529,6 +536,16 @@ func refuseRewriter(args []any) error {
 		break
 	}
 	return nil
+}
+
+// safeExecMode reports whether m is a pgx execution mode that sends parameters to the server for binding.
+// Default deny: QueryExecModeSimpleProtocol, and any mode added later, is refused until reviewed.
+func safeExecMode(m pgx.QueryExecMode) bool {
+	switch m {
+	case pgx.QueryExecModeCacheStatement, pgx.QueryExecModeCacheDescribe, pgx.QueryExecModeDescribeExec, pgx.QueryExecModeExec:
+		return true
+	}
+	return false
 }
 
 // noTenant is the zero tenant.ID: the transaction has no tenant (WithPlatform).

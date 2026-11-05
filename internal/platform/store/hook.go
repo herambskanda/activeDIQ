@@ -39,6 +39,11 @@ var (
 	// (the ones pgx treats as options) include a pgx.QueryRewriter other than a single pgx.NamedArgs or
 	// pgx.StrictNamedArgs: pgx would pass it the raw connection. No SQL has been sent.
 	ErrQueryRewriter = errors.New("store: a custom pgx.QueryRewriter is not allowed as a statement argument: only pgx.NamedArgs and pgx.StrictNamedArgs")
+
+	// ErrQueryOption is returned by Tx.Exec, Query and QueryRow when the leading arguments include a pgx
+	// per-call option that changes how parameters are sent or results are encoded: QueryExecModeSimpleProtocol
+	// (client-side interpolation, SQL-20), QueryResultFormats or QueryResultFormatsByOID. No SQL has been sent.
+	ErrQueryOption = errors.New("store: this pgx per-call option is not allowed as a statement argument")
 )
 
 // BeforeCommitFunc runs after the body of a transaction and before COMMIT, in the same transaction,
