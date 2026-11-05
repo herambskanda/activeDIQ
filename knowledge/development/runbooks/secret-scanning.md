@@ -1,7 +1,7 @@
 ---
 title: "Runbook: secret scanning (gitleaks)"
 date: 2026-10-02
-updated: 2026-10-02
+updated: 2026-11-05
 status: draft
 owner: devops-engineer
 ticket: T-0013
@@ -28,9 +28,14 @@ arm64/x64. On other platforms install gitleaks at exactly the pinned version ont
 
 - Committing: the hook scans the staged diff. A refusal prints the rule, file and line (the secret
   itself is redacted). Fix the file; do not `--no-verify`.
-- `make secrets-scan` — full history + working tree. Exit 0 = clean. This is the CI gate command.
+- `make secrets-scan` — history reachable from `HEAD` + working tree. Exit 0 = clean. This is the CI
+  gate command; it deliberately ignores other branches (T-1610).
+- `make secrets-sweep` — all-refs sweep, **not a gate**. Run it on a schedule (daily). For each finding
+  it files a P0 `security-sensitive` bug naming the owning `factory/T-NNNN` ticket (deduplicated by a
+  `[sweep:<hash>]` marker in the title). `tools/secrets/sweep.sh --dry-run` lists without filing.
+  When you get such a bug: rotate/revoke first, then clean the branch.
 - `make secrets-test` — proves the gates fail on a fake AWS key and a literal lab credential and
-  pass on clean input (14 checks, throwaway repo, ~10 s). Run it whenever `.gitleaks.toml`, the hook
+  pass on clean input (25 checks, throwaway repos, ~20 s). Run it whenever `.gitleaks.toml`, the hook
   or the scripts change.
 
 ## 3. Upgrading gitleaks

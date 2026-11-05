@@ -98,6 +98,37 @@ check "T-1162: a planted key inside the allowlisted evidence file is still flagg
 fake_aws > planted-new-file.txt
 check "T-1162: a planted key in a new file is flagged" nonzero tools/secrets/scan.sh --tree-only
 
+# T-1610: the history scan covers the merge result's ancestry (HEAD), not every local ref
+new_repo "$work/r6"
+git checkout -q -b factory/T-9001
+fake_aws > other-branch-leak.txt; git add other-branch-leak.txt; git commit -q --no-verify -m "unmerged leak"
+git checkout -q main
+git checkout -q -b factory/T-9002
+echo ok > clean.txt; git add clean.txt; git commit -q -m "clean candidate"
+check "T-1610: an unmerged OTHER branch holding a key does not fail the gate for a clean candidate" 0 tools/secrets/scan.sh
+fake_aws > cand-leak.txt; git add cand-leak.txt; git commit -q --no-verify -m "candidate leak"
+check "T-1610: a key in the candidate's own commits fails the gate" nonzero tools/secrets/scan.sh --history-only
+git reset -q --hard HEAD~1
+git checkout -q main
+fake_aws > main-leak.txt; git add main-leak.txt; git commit -q --no-verify -m "direct main leak"
+git checkout -q factory/T-9002; git merge -q --no-edit main
+check "T-1610: a key that ever landed on main fails the gate for the merged candidate" nonzero tools/secrets/scan.sh --history-only
+
+# T-1610: the all-refs sweep files a P0 security-sensitive bug for the owning ticket and never blocks
+new_repo "$work/r7"
+git checkout -q -b factory/T-9001
+fake_aws > leak.txt; git add leak.txt; git commit -q --no-verify -m "unmerged leak"
+git checkout -q main
+stub="$work/stub-factory"; calls="$work/calls.txt"; : > "$calls"
+printf '#!/bin/sh\n[ "$2" = list ] && { echo "[]"; exit 0; }\necho "$@" >> "%s"\n' "$calls" > "$stub"; chmod +x "$stub"
+export FACTORY_BIN="$stub"
+check "T-1610: sweep exits 0 even when a ref has a finding (not a gate)" 0 tools/secrets/sweep.sh
+check "T-1610: sweep filed a P0 security-sensitive bug naming the owning ticket" 0 sh -c "grep -q -- '--priority P0' '$calls' && grep -q -- '--type bug' '$calls' && grep -q 'security-sensitive' '$calls' && grep -q 'T-9001' '$calls'"
+check "T-1610: the gate still passes on main while the sweep reports the branch" 0 tools/secrets/scan.sh --history-only
+: > "$calls"; git branch -q -D factory/T-9001
+check "T-1610: sweep files nothing when no ref has a finding" 0 sh -c "tools/secrets/sweep.sh && ! test -s '$calls'"
+unset FACTORY_BIN
+
 # gitignored secrets stay out of scope
 new_repo "$work/r2"
 fake_aws > .env; printf '.env\n' >> .gitignore
