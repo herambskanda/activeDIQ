@@ -1,6 +1,7 @@
 package reportsql
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,7 @@ type builder struct {
 	nowSQL  string
 	plan    *scopePlan
 	relSQL  map[report.AnchorID]string
+	rolled  []report.AnchorID // rollups a fragment read, in first-use order: the FROM joins them
 	reasons []string
 }
 
@@ -236,6 +238,13 @@ func compile(q report.Query, ds Dataset, scope authz.ReadScope, in Inputs, count
 		return Query{}, ErrPerDCInSQL
 	}
 
+	ord := ""
+	if !count {
+		// Before the FROM is written: a sort key may read a rollup, which the FROM must then join.
+		if ord, err = b.orderBy(q.Sort); err != nil {
+			return Query{}, err
+		}
+	}
 	var sb strings.Builder
 	if count {
 		sb.WriteString("SELECT count(*)")
@@ -243,12 +252,9 @@ func compile(q report.Query, ds Dataset, scope authz.ReadScope, in Inputs, count
 		sb.WriteString("SELECT " + strings.Join(sel, ", "))
 	}
 	sb.WriteString(from.String())
+	sb.WriteString(b.rollupJoins())
 	sb.WriteString(" WHERE " + strings.Join(where, " AND "))
 	if !count {
-		ord, err := b.orderBy(q.Sort)
-		if err != nil {
-			return Query{}, err
-		}
 		sb.WriteString(" ORDER BY " + ord)
 		limit := int64(in.Limit)
 		if q.Top > 0 && (limit <= 0 || int64(q.Top) < limit) {
@@ -284,6 +290,14 @@ func (b *builder) expand(f *frag) (string, error) {
 			sb.WriteString(s)
 		case report.SlotInScope:
 			sb.WriteString(`"` + string(p.ID) + `".in_scope`)
+		case report.SlotRoll:
+			if _, ok := b.d.rolls[p.ID]; !ok {
+				return "", ErrInvalidQuery
+			}
+			if !slices.Contains(b.rolled, p.ID) {
+				b.rolled = append(b.rolled, p.ID)
+			}
+			sb.WriteString(`COALESCE("roll_` + string(p.ID) + `"."` + string(p.Name) + `", 0)`)
 		}
 	}
 	return sb.String(), nil
@@ -636,4 +650,41 @@ func (b *builder) orderBy(keys []report.SortKey) (string, error) {
 	}
 	parts = append(parts, "1")
 	return strings.Join(parts, ", "), nil
+}
+
+// rollupJoins is the LEFT JOIN of each rollup a fragment read. Each is one grouped pass over the
+// anchor's scoped rows, credited to every ancestor (or to the parent) and keyed like the base row, so
+// the planner hashes it once instead of scanning the anchor for every row. Kinds are bound lists.
+func (b *builder) rollupJoins() string {
+	var sb strings.Builder
+	for _, id := range b.rolled {
+		ro := b.d.rolls[id]
+		a, alias := ro.anchor, `"sub"`
+		var key string
+		from := `(SELECT ` + a.project + ` FROM ` + a.table + ` AS ` + alias + ` WHERE ` + b.scopeSQL(a, alias) + `) AS ` + alias
+		if ro.src.Axis == report.RollupAncestors {
+			key = `"anc"."g"`
+			from += ` CROSS JOIN LATERAL unnest(` + alias + `.` + a.anc + `) AS "anc"("g")`
+		} else {
+			key = alias + `.` + a.parent
+		}
+		cols := []string{alias + "." + a.conn + ` AS "connection_id"`, key + ` AS "object_guid"`}
+		for _, c := range ro.src.Counts {
+			f := ""
+			if len(c.Kinds) > 0 {
+				op := "= ANY("
+				if c.Except {
+					op = "<> ALL("
+				}
+				f = " FILTER (WHERE " + alias + "." + ro.kind + " " + op + b.bindList("text[]", c.Kinds) + "))"
+			}
+			cols = append(cols, "count(*)"+f+` AS "`+string(c.ID)+`"`)
+		}
+		sb.WriteString(" LEFT JOIN (SELECT " + strings.Join(cols, ", ") + " FROM " + from +
+			" WHERE " + alias + "." + ro.state + " = " + b.bind("text", ro.src.Live) +
+			" GROUP BY " + alias + "." + a.conn + ", " + key + `) AS "roll_` + string(id) + `"` +
+			` ON ("roll_` + string(id) + `"."connection_id" = "t".` + b.d.anchors["t"].conn +
+			` AND "roll_` + string(id) + `"."object_guid" = "t".` + b.d.anchors["t"].obj + ")")
+	}
+	return sb.String()
 }

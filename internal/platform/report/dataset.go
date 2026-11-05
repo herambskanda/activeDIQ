@@ -14,6 +14,7 @@ type Dataset struct {
 	RowKey    Fragment        // unique per row within a run: object GUID, or an edge key
 	Anchors   []Anchor        // at least one RowAnchor; every RowAnchor must be in scope for the row to exist
 	Rels      []Rel           // every other relation a fragment may read, through {rel.<id>}
+	Rollups   []Rollup        // per-object counts computed in one pass, read through {roll.<id>.<count>}
 	Columns   []Column        //
 	Freshness FreshnessSource // which watermark says how current the rows are
 	Tables    []string        // every table any anchor or rel names; Boot checks the owner map
@@ -75,6 +76,38 @@ type Rel struct {
 	Table   Ident
 	Project []Ident
 	Where   Fragment
+}
+
+// RollupAxis says which objects a Rollup credits a row of its anchor to.
+type RollupAxis uint8
+
+const (
+	rollupInvalid   RollupAxis = iota
+	RollupAncestors            // every object in the row's ancestry: the subtree counts of a container
+	RollupParent               // the row's parent only: the direct children of a container
+)
+
+// Rollup counts, in one grouped pass over a FilterAnchor, how many of its live rows lie under each
+// object (by Axis), split by kind. It replaces a correlated count per base row, which the planner
+// answers with a scan of the anchor per row. The compiler joins the pass to the FROM only when a
+// fragment reads one of its counts; the anchor's scope applies, so a count holds in-scope rows only.
+// The anchor must project Kind and State.
+type Rollup struct {
+	ID     AnchorID
+	Anchor AnchorID
+	Axis   RollupAxis
+	Kind   Ident // the anchor's kind column
+	State  Ident // the anchor's state column
+	Live   string
+	Counts []RollupCount
+}
+
+// RollupCount is one count of a Rollup: the rows whose kind is in Kinds (or, with Except, not in
+// Kinds); no Kinds counts every live row.
+type RollupCount struct {
+	ID     Ident
+	Kinds  []string
+	Except bool
 }
 
 // EnumValue is one choice of an enum column.
@@ -259,6 +292,7 @@ func (d Dataset) Validate() error {
 			}
 		}
 	}
+	rolls := map[AnchorID]map[Ident]bool{} // filled by the rollups loop below, before any fragment is checked
 	// Fragments: every slot must be declared, and only MaskAnchors have in_scope.
 	checkFrag := func(path string, f Fragment) error {
 		parts, err := f.Parts()
@@ -274,6 +308,10 @@ func (d Dataset) Validate() error {
 			case SlotRel:
 				if _, isAnchor := anchors[pt.ID]; !(rels[pt.ID] || isAnchor && pt.ID != "t") {
 					return bad(path, "{rel.%s} is not declared", pt.ID)
+				}
+			case SlotRoll:
+				if !rolls[pt.ID][pt.Name] {
+					return bad(path, "{roll.%s.%s} is not declared", pt.ID, pt.Name)
 				}
 			case SlotInScope:
 				if a, ok := anchors[pt.ID]; !ok || a.Mode != MaskAnchor {
@@ -298,6 +336,38 @@ func (d Dataset) Validate() error {
 		}
 		if err := checkFrag(p, j.On); err != nil {
 			return err
+		}
+	}
+	for i, r := range d.Rollups {
+		p := fmt.Sprintf("rollups[%d]", i)
+		if !r.ID.Valid() {
+			return bad(p, "invalid rollup ID %q", r.ID)
+		}
+		if _, dup := ids[r.ID]; dup {
+			return bad(p, "rollup ID %q is already used", r.ID)
+		}
+		ids[r.ID] = "a rollup"
+		if a, ok := anchors[r.Anchor]; !ok || a.Mode != FilterAnchor {
+			return bad(p, "rollup %q needs a FilterAnchor", r.ID)
+		} else {
+			for _, c := range []Ident{r.Kind, r.State} {
+				if !slices.Contains(a.Project, c) {
+					return bad(p, "anchor %q does not project %q", a.ID, c)
+				}
+			}
+		}
+		if r.Axis <= rollupInvalid || r.Axis > RollupParent || r.Live == "" || len(r.Counts) == 0 {
+			return bad(p, "rollup %q needs an axis, a live state and counts", r.ID)
+		}
+		rolls[r.ID] = map[Ident]bool{}
+		for _, c := range r.Counts {
+			if !c.ID.Valid() || rolls[r.ID][c.ID] {
+				return bad(p, "invalid or duplicate count %q", c.ID)
+			}
+			if c.Except && len(c.Kinds) == 0 {
+				return bad(p, "count %q excepts no kind", c.ID)
+			}
+			rolls[r.ID][c.ID] = true
 		}
 	}
 	for i, r := range d.Rels {

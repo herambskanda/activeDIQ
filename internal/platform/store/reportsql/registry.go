@@ -56,6 +56,13 @@ type rel struct {
 	where   *frag
 }
 
+// rollup is a report.Rollup over a built anchor, its kind and state columns quoted.
+type rollup struct {
+	src         report.Rollup
+	anchor      *anchor
+	kind, state string
+}
+
 type column struct {
 	src  report.Column
 	attr string // quoted column, Attr and JSONAttr
@@ -75,6 +82,7 @@ type dataset struct {
 	joins     []join
 	anchors   map[report.AnchorID]*anchor
 	rels      map[report.AnchorID]*rel
+	rolls     map[report.AnchorID]*rollup
 	cols      map[report.ColumnID]*column
 }
 
@@ -128,7 +136,7 @@ func buildDataset(opt Options, src report.Dataset) (*dataset, error) {
 		}
 	}
 	d := &dataset{src: src, base: quote(src.Base.Table),
-		anchors: map[report.AnchorID]*anchor{}, rels: map[report.AnchorID]*rel{}, cols: map[report.ColumnID]*column{}}
+		anchors: map[report.AnchorID]*anchor{}, rels: map[report.AnchorID]*rel{}, rolls: map[report.AnchorID]*rollup{}, cols: map[report.ColumnID]*column{}}
 	tableNames := map[string]bool{}
 	for _, t := range sch.Tables() {
 		tableNames[strings.ToLower(t)] = true
@@ -151,6 +159,9 @@ func buildDataset(opt Options, src report.Dataset) (*dataset, error) {
 	for _, a := range src.Anchors {
 		env.ids[strings.ToLower(string(a.ID))] = true
 		dsTables[string(a.Table)] = true
+	}
+	for _, r := range src.Rollups {
+		env.ids[strings.ToLower(string(r.ID))] = true
 	}
 	for _, r := range src.Rels {
 		env.ids[strings.ToLower(string(r.ID))] = true
@@ -186,6 +197,9 @@ func buildDataset(opt Options, src report.Dataset) (*dataset, error) {
 		aliases = append(aliases, string(a.ID))
 	}
 	for _, r := range src.Rels {
+		aliases = append(aliases, string(r.ID))
+	}
+	for _, r := range src.Rollups {
 		aliases = append(aliases, string(r.ID))
 	}
 	for _, id := range aliases {
@@ -233,6 +247,21 @@ func buildDataset(opt Options, src report.Dataset) (*dataset, error) {
 		if a.Mode == report.RowAnchor && a.ID != "t" && !joined[a.ID] {
 			return nil, fmt.Errorf("RowAnchor %q is not joined into the FROM, so its scope could not be applied", a.ID)
 		}
+	}
+	for i, r := range src.Rollups {
+		a := d.anchors[r.Anchor]
+		ro := &rollup{src: r, anchor: a}
+		for _, c := range []struct {
+			dst *string
+			col report.Ident
+		}{{&ro.kind, r.Kind}, {&ro.state, r.State}} {
+			k, ok := sch.Column(string(a.src.Table), string(c.col))
+			if !ok || k != KindText && k != KindEnum {
+				return nil, fmt.Errorf("rollups[%d] %q: table %q has no text column %q", i, r.ID, a.src.Table, c.col)
+			}
+			*c.dst = quote(c.col)
+		}
+		d.rolls[r.ID] = ro
 	}
 	for i, r := range src.Rels {
 		cr := &rel{src: r, table: quote(r.Table)}

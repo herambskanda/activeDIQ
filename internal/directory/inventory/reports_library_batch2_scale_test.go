@@ -130,6 +130,9 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 				}
 				return
 			}()}})
+		if os.Getenv("ADIQ_SCALE_PLANS_ONLY") != "" { // the plans below, without the timed runs
+			runs = nil
+		}
 		for _, r := range runs {
 			start := time.Now()
 			rows, err := e.runB2(t, l, r.id, r.preset, r.rp, scope, now)
@@ -143,11 +146,19 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 				t.Errorf("%s/%s took %v: check the query plan", r.id, r.preset, took)
 			}
 		}
+		timing := "OFF" // per-node times cost clock reads; ADIQ_SCALE_TIMING=1 asks for them
+		if os.Getenv("ADIQ_SCALE_TIMING") != "" {
+			timing = "ON"
+		}
 		all := os.Getenv("ADIQ_SCALE_PLANS") != "" // every plan line, not only the scans of the objects table
 		if testing.Verbose() {                     // the plans behind the slowest timings
-			for _, k := range [][2]string{{"ou-01", "all"}, {"pwd-01", "never"}} {
+			for _, k := range [][2]string{{"ou-01", "all"}, {"pwd-01", "never"}, {"grp-02", "members"}, {"grp-01", "no_members"}} {
 				d, _ := l.Definition(k[0], 0)
-				q, err := report.Resolve(d.Def, k[1], report.RunParams{}, d.Dataset)
+				rp := report.RunParams{}
+				if k[0] == "grp-02" {
+					rp.Subjects = []authz.ObjectID{rpID(hGUID(2, 1))}
+				}
+				q, err := report.Resolve(d.Def, k[1], rp, d.Dataset)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -157,7 +168,7 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 				}
 				text, args := cq.Statement()
 				_ = e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
-					rows, err := tx.Query(ctx, "EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) "+text, args...)
+					rows, err := tx.Query(ctx, "EXPLAIN (ANALYZE, COSTS OFF, TIMING "+timing+") "+text, args...)
 					if err != nil {
 						return err
 					}

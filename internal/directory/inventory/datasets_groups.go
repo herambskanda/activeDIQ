@@ -204,20 +204,17 @@ func groupMembersDataset() report.Dataset {
 	}
 }
 
-const subtreeCount = "(SELECT count(*) FROM {rel.sub} WHERE sub.connection_id = {t}.connection_id AND sub.ancestry @> ARRAY[{t}.object_guid] AND sub.state = 'live'"
-
 func ousDataset() report.Dataset {
 	cols := objectColumns()
 	cols = append(cols,
-		counted("subtree_objects", "Objects in the subtree", report.SQL(subtreeCount+")")),
-		counted("subtree_users", "Users in the subtree", report.SQL(subtreeCount+" AND sub.kind IN ('user', 'inetorgperson'))")),
-		counted("subtree_computers", "Computers in the subtree", report.SQL(subtreeCount+" AND sub.kind IN ('computer', 'gmsa'))")),
-		counted("subtree_other", "Other objects in the subtree", report.SQL(subtreeCount+" AND sub.kind NOT IN ('user', 'inetorgperson', 'computer', 'gmsa', 'group', 'ou'))")),
-		counted("subtree_groups", "Groups in the subtree", report.SQL(subtreeCount+" AND sub.kind = 'group')")),
-		counted("subtree_contacts", "Contacts in the subtree", report.SQL(subtreeCount+" AND sub.kind = 'contact')")),
-		counted("subtree_ous", "Organizational units in the subtree", report.SQL(subtreeCount+" AND sub.kind = 'ou')")),
-		counted("child_objects", "Objects directly in the unit",
-			report.SQL("(SELECT count(*) FROM {rel.sub} WHERE sub.connection_id = {t}.connection_id AND sub.parent_guid = {t}.object_guid AND sub.state = 'live')")),
+		counted("subtree_objects", "Objects in the subtree", report.SQL("{roll.subtree.objects}")),
+		counted("subtree_users", "Users in the subtree", report.SQL("{roll.subtree.users}")),
+		counted("subtree_computers", "Computers in the subtree", report.SQL("{roll.subtree.computers}")),
+		counted("subtree_other", "Other objects in the subtree", report.SQL("{roll.subtree.other}")),
+		counted("subtree_groups", "Groups in the subtree", report.SQL("{roll.subtree.groups}")),
+		counted("subtree_contacts", "Contacts in the subtree", report.SQL("{roll.subtree.contacts}")),
+		counted("subtree_ous", "Organizational units in the subtree", report.SQL("{roll.subtree.ous}")),
+		counted("child_objects", "Objects directly in the unit", report.SQL("{roll.kids.objects}")),
 	)
 	return report.Dataset{
 		ID:     DatasetOUs,
@@ -226,6 +223,16 @@ func ousDataset() report.Dataset {
 		Anchors: []report.Anchor{rowAnchorT(),
 			{ID: "sub", Table: "directory_objects", Mode: report.FilterAnchor, Project: idents("connection_id", "object_guid", "parent_guid", "ancestry", "kind", "state"),
 				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"}},
+		// One grouped pass per statement credits every in-scope live object to each container above it (and to
+		// its parent), so the counts do not scan the directory once per unit. The pass is the unit's subtree
+		// by ancestry, the same set the old per-unit count read.
+		Rollups: []report.Rollup{
+			{ID: "subtree", Anchor: "sub", Axis: report.RollupAncestors, Kind: "kind", State: "state", Live: "live", Counts: []report.RollupCount{
+				{ID: "objects"}, {ID: "users", Kinds: []string{"user", "inetorgperson"}}, {ID: "computers", Kinds: []string{"computer", "gmsa"}},
+				{ID: "other", Kinds: []string{"user", "inetorgperson", "computer", "gmsa", "group", "ou"}, Except: true},
+				{ID: "groups", Kinds: []string{"group"}}, {ID: "contacts", Kinds: []string{"contact"}}, {ID: "ous", Kinds: []string{"ou"}}}},
+			{ID: "kids", Anchor: "sub", Axis: report.RollupParent, Kind: "kind", State: "state", Live: "live", Counts: []report.RollupCount{{ID: "objects"}}},
+		},
 		Columns:   cols,
 		Freshness: report.FreshNCWatermark,
 		Tables:    []string{"directory_objects"},
