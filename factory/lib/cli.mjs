@@ -350,7 +350,7 @@ function transitionCommand(c, fn, past) {
   c.print(t, () => `${t.id} ${past}: now ${t.status}${t.stage_role ? ` (${t.stage_role})` : ''}`);
 }
 
-const SUBCOMMAND_GROUPS = new Set(['ticket', 'decision', 'action', 'feedback', 'epic', 'milestone', 'handoff']);
+const SUBCOMMAND_GROUPS = new Set(['ticket', 'decision', 'action', 'feedback', 'epic', 'milestone', 'handoff', 'memory']);
 /** Commands whose first positional argument is an entity id. */
 const NEEDS_ID = /^(ticket (show|ready|note|advance|reject|block|unblock|cancel|set)|decision (show|answer|applied|withdraw|ack|veto)|action done|feedback triage|epic (show|set)|milestone (show|set)|handoff (new|latest)|premerge)$/;
 
