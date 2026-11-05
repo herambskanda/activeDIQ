@@ -473,6 +473,9 @@ func (x tx) refused(sql string) error {
 }
 
 func (x tx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if err := refuseRewriter(args); err != nil {
+		return pgconn.CommandTag{}, err
+	}
 	if err := x.refused(sql); err != nil {
 		return pgconn.CommandTag{}, err
 	}
@@ -480,6 +483,9 @@ func (x tx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTa
 }
 
 func (x tx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if err := refuseRewriter(args); err != nil {
+		return nil, err
+	}
 	if err := x.refused(sql); err != nil {
 		return nil, err
 	}
@@ -487,10 +493,42 @@ func (x tx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error
 }
 
 func (x tx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if err := refuseRewriter(args); err != nil {
+		return errRow{err}
+	}
 	if err := x.refused(sql); err != nil {
 		return errRow{err}
 	}
 	return x.t.QueryRow(ctx, sql, args...)
+}
+
+// refuseRewriter returns ErrQueryRewriter when the arguments hand pgx a custom pgx.QueryRewriter.
+// pgx calls RewriteQuery(ctx, *pgx.Conn, ...) on it, which gives the body the raw connection and with it
+// everything Tx withholds. pgx does not look only at the first argument: it consumes every leading
+// QueryExecMode, QueryResultFormats, QueryResultFormatsByOID and QueryRewriter (the last rewriter wins),
+// so this walks the same prefix and stops where pgx does. In that prefix only pgx.NamedArgs and
+// pgx.StrictNamedArgs may appear as a rewriter (they ignore the connection), and at most once. The match
+// is on the concrete type, so a pointer to either, or a struct that embeds NamedArgs and overrides
+// RewriteQuery, is refused. The option types QueryExecMode and QueryResultFormats* are still allowed
+// (T-1358). It applies to the hook's Tx as well: no caller needs a custom rewriter.
+func refuseRewriter(args []any) error {
+	rewriters := 0
+	for _, a := range args {
+		switch a.(type) {
+		case pgx.QueryExecMode, pgx.QueryResultFormats, pgx.QueryResultFormatsByOID:
+			continue
+		case pgx.NamedArgs, pgx.StrictNamedArgs:
+			rewriters++
+			if rewriters > 1 {
+				return ErrQueryRewriter
+			}
+			continue
+		case pgx.QueryRewriter:
+			return ErrQueryRewriter
+		}
+		break
+	}
+	return nil
 }
 
 // noTenant is the zero tenant.ID: the transaction has no tenant (WithPlatform).

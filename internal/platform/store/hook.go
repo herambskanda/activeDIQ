@@ -34,6 +34,11 @@ var (
 	// client_encoding is not UTF8: the guard's scanner reads UTF-8 text and cannot tell where a quote
 	// ends once a multibyte client encoding (SJIS, BIG5, GBK, ...) is in force.
 	ErrClientEncoding = fmt.Errorf("%w: the session client_encoding is not UTF8", ErrTxControl)
+
+	// ErrQueryRewriter is returned by Tx.Exec, Query and QueryRow when the leading arguments
+	// (the ones pgx treats as options) include a pgx.QueryRewriter other than a single pgx.NamedArgs or
+	// pgx.StrictNamedArgs: pgx would pass it the raw connection. No SQL has been sent.
+	ErrQueryRewriter = errors.New("store: a custom pgx.QueryRewriter is not allowed as a statement argument: only pgx.NamedArgs and pgx.StrictNamedArgs")
 )
 
 // BeforeCommitFunc runs after the body of a transaction and before COMMIT, in the same transaction,
