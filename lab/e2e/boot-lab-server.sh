@@ -47,13 +47,12 @@ SQL
   port="$(docker port "$cid" 5432/tcp | head -1 | sed 's/.*://')"
   # 4. The installation KEK (passphrase provider) and the server settings.
   mkdir -p "$dir/kek" "$dir/tls"; chmod 700 "$dir/kek" "$dir/tls"
-  # The lab chooses its custody model explicitly here (FF-KEY-3: shipped config never defaults it).
-  lab_kek_provider=passphrase
+  # The lab chooses its custody model explicitly in the env file below (FF-KEY-3: shipped config never defaults it).
   openssl rand -hex 24 > "$dir/kek.pass"; chmod 600 "$dir/kek.pass"
   apiport="$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
   cat > "$dir/env" <<ENV
 export ACTIVEDIQ_DATABASE_DSN='postgres://activediq_app:$apppass@127.0.0.1:$port/activediq?sslmode=disable'
-export ACTIVEDIQ_KEK_PROVIDER='$lab_kek_provider'
+export ACTIVEDIQ_KEK_PROVIDER=passphrase
 export ACTIVEDIQ_KEK_DIR='$dir/kek'
 export ACTIVEDIQ_KEK_PASSPHRASE_FILE='$dir/kek.pass'
 export ACTIVEDIQ_API_ADDR=127.0.0.1:$apiport

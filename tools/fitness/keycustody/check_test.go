@@ -81,6 +81,7 @@ func TestStaticRules(t *testing.T) {
 		{"FF-KEY-3 passphrase-file flag is fine", map[string]string{"cmd/s/m.go": "package main\n\nimport \"flag\"\n\nvar _ = flag.String(\"kek-passphrase-file\", \"\", \"\")\n"}, ""},
 		{"FF-KEY-3 passphrase column", map[string]string{"migrations/0099_x.sql": "CREATE TABLE t (\n  passphrase text NOT NULL\n);\n"}, "FF-KEY-3 [secret-column]"},
 		{"FF-KEY-3 default provider in packaging", map[string]string{"packaging/linux-oci/compose.yaml": "environment:\n  " + kekPrefix + "PROVIDER: passphrase\n"}, "FF-KEY-3 [provider-default]"},
+		{"FF-KEY-3 explicit provider in lab/ is not a shipped default", map[string]string{"lab/e2e/x.sh": "export " + kekPrefix + "PROVIDER=passphrase\n"}, ""},
 		{"FF-KEY-5 insert from KeySource", map[string]string{"internal/platform/keys/extra.go": "package keys\n\nfunc (k *KeySource) Lazy() { _ = `insert into tenant_keys (a) values (1)` }\n"}, "FF-KEY-5 [insert-site]"},
 		{"FF-KEY-5 insert outside keys", map[string]string{"internal/a/a.go": "package a\n\nfunc Provision() { _ = `INSERT INTO tenant_keys (a) VALUES (1)` }\n"}, "FF-KEY-5 [insert-site]"},
 		{"FF-KEY-5 Rotate from a stray package", map[string]string{"internal/a/a.go": imp + "func f(s *keys.Store) { s.Rotate() }\n"}, "FF-KEY-5 [callers]"},

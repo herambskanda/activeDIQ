@@ -220,7 +220,8 @@ func checkFFKey3(root string, files []goFile) ([]Violation, error) {
 		}
 		top := strings.SplitN(rel, "/", 2)[0]
 		inMig := top == "migrations" && strings.HasSuffix(rel, ".sql")
-		inShip := top == "packaging" || top == "helm.yaml" || top == "lab" || strings.HasPrefix(d.Name(), ".env") || strings.HasPrefix(d.Name(), "Dockerfile") || strings.HasSuffix(d.Name(), ".env")
+		// lab/ is deliberately not shipped: it is never packaged, and a lab script setting the provider explicitly is the operator choice §7 asks for, not a default.
+		inShip := top == "packaging" || top == "helm.yaml" || strings.HasPrefix(d.Name(), ".env") || strings.HasPrefix(d.Name(), "Dockerfile") || strings.HasSuffix(d.Name(), ".env")
 		if !inMig && !inShip {
 			return nil
 		}
