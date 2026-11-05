@@ -92,3 +92,5 @@ tickets created.
 lessons (preview techniques that worked, recurring review rejections, patterns the CEO responds
 to). Shared facts — CEO taste decisions, conventions — go to `knowledge/memory/` via the `memory`
 skill.
+
+**On a ticket, never edit `MEMORY.md` directly** (T-1616: every ticket of a role collides on it in the merge train). Write new lessons to `.claude/agent-memory/product-designer/fragments/<ticket-id>.md` (≤ 30 lines); the weekly garden pass runs `factory/bin/factory memory consolidate` on main and folds fragments into `MEMORY.md`. The guard hook blocks ticket workers from the shared file.
