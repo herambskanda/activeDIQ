@@ -21,6 +21,8 @@ type pass struct {
 	// props are the attribute keys the kind's PropertyWrite declared at step 4 (the ones the §8.9 guard
 	// and the step-7 Tier-0 checks were run for). Only the DACL kind declares nTSecurityDescriptor.
 	props []string
+	// sess is the provider's directory session for the kinds that write through one (account kinds).
+	sess AccountSession
 }
 
 // DeclaresProperty reports whether the write kind this token was issued for declared the attribute in
@@ -74,10 +76,9 @@ type WriteOp struct {
 	Apply  func(ctx context.Context, a Authorised, req *connectorv1.ApplyRequest) (*connectorv1.ApplyResponse, error)
 }
 
-// operations is the operation table. It is empty in v1.1: WriteKind has no kind, so every call that
-// passes the guard ends in CAPABILITY_UNSUPPORTED and no write path exists. The only place a
-// directory or Graph write may be called from is a WriteOp body reachable from this table; the
-// fitness test in fitness_test.go enforces that.
+// operations is the operation table. Kinds 8 to 10 (account.go) are wired; every other WriteKind ends,
+// after the guard, in CAPABILITY_UNSUPPORTED. The only place a directory or Graph write may be called
+// from is a WriteOp body reachable from this table; the fitness test in fitness_test.go enforces that.
 var operations = map[connectorv1.WriteKind]WriteOp{}
 
 // validateOps is the build-time check of contract §8.9 / CC-WRITE-22: every registered write kind
@@ -96,7 +97,8 @@ func validateOps(ops map[connectorv1.WriteKind]WriteOp) error {
 }
 
 // Capabilities reports the write group's rows for Describe (contract §4, §8.1): PLAN and APPLY are
-// UNSUPPORTED while the operation table is empty, whatever the handler's presence.
+// UNSUPPORTED while the operation table is empty, whatever the handler's presence. Kinds not in the
+// table are refused per call with CAPABILITY_UNSUPPORTED (a Describe row is per operation, not per kind).
 func Capabilities() []*connectorv1.OperationSupport {
 	state, reason := connectorv1.SupportState_SUPPORT_STATE_SUPPORTED, ""
 	if len(operations) == 0 {

@@ -68,7 +68,8 @@ func TestTier0FoundByLiveReread(t *testing.T) {
 	}
 }
 
-// AC4: a non-tier0 target ends in CAPABILITY_UNSUPPORTED on both RPCs; Describe says so too.
+// AC4: a non-tier0 target with a kind that is not in the operation table ends in CAPABILITY_UNSUPPORTED
+// on both RPCs. Describe reports PLAN and APPLY SUPPORTED because kinds 8 to 10 are wired (T-1625).
 func TestNonTier0IsUnsupported(t *testing.T) {
 	run := passRun(nil)
 	r := newRig(t, &run)
@@ -88,12 +89,19 @@ func TestNonTier0IsUnsupported(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 	for _, c := range got {
-		if c.GetState() != connectorv1.SupportState_SUPPORT_STATE_UNSUPPORTED {
+		if c.GetState() != connectorv1.SupportState_SUPPORT_STATE_SUPPORTED {
 			t.Errorf("%s reported %s", c.GetOperation(), c.GetState())
 		}
 	}
-	if len(operations) != 0 {
-		t.Fatal("the operation table must be empty until a kind ticket adds a row")
+	wired := map[connectorv1.WriteKind]bool{connectorv1.WriteKind_WRITE_KIND_USER_UNLOCK: true,
+		connectorv1.WriteKind_WRITE_KIND_ACCOUNT_ENABLE: true, connectorv1.WriteKind_WRITE_KIND_ACCOUNT_DISABLE: true}
+	if len(operations) != len(wired) {
+		t.Fatalf("operation table holds %d kinds, want exactly kinds 8 to 10", len(operations))
+	}
+	for k := range operations {
+		if !wired[k] {
+			t.Errorf("kind %s is wired without its build ticket", k)
+		}
 	}
 }
 

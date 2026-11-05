@@ -149,6 +149,9 @@ func (h *Handler) Apply(ctx context.Context, req *connectorv1.ApplyRequest) (*co
 		return nil, h.finish(&ev, err)
 	}
 	h.fillEvaluation(&resp.Tier0, p)
+	if resp.Written == nil && p.dc != nil {
+		resp.Written = &connectorv1.Observation{Dc: p.dc}
+	}
 	resp.Step, resp.Attempt, resp.Target = req.GetStep(), req.GetAttempt(), req.GetTarget()
 	if resp.GetOutcome() == connectorv1.ApplyOutcome_APPLY_OUTCOME_APPLIED {
 		resp.Tier0AfterWrite = h.afterWrite(ctx, p, &ev)
@@ -338,7 +341,7 @@ func (h *Handler) guard(ctx context.Context, c *call, ev *Event) (*passed, error
 	if bound != nil {
 		boundDSA, _ = fromWire(bound.GetDsaGuid()) // verified equal to the pin at step 2b
 	}
-	return &passed{op: op, touched: touched, designated: designated, dec: dec, dc: bound, auth: Authorised{p: &pass{evaluated: touched, dc: boundDSA, props: declared}}}, nil
+	return &passed{op: op, touched: touched, designated: designated, dec: dec, dc: bound, auth: Authorised{p: &pass{evaluated: touched, dc: boundDSA, props: declared, sess: sessionOf(h.prov)}}}, nil
 }
 
 // Refusal reasons recorded for a property-write refusal that is not a rule verdict.
@@ -655,4 +658,12 @@ func unionGUIDs(a, b []guid.GUID) []guid.GUID {
 		}
 	}
 	return out
+}
+
+// sessionOf is the provider's account session, nil when it has none.
+func sessionOf(p Provider) AccountSession {
+	if s, ok := p.(AccountSessioner); ok {
+		return s.AccountSession()
+	}
+	return nil
 }

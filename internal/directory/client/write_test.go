@@ -93,13 +93,19 @@ func withStepOf(t *testing.T, target authority.TargetRef, pins authority.Pins, f
 // withStepDSA is withStepOf with an explicit DSA pin set.
 func withStepDSA(t *testing.T, target authority.TargetRef, pins authority.Pins, dsas authority.DSAPins, fn func(ctx context.Context, s step.Step)) {
 	t.Helper()
+	withStepKind(t, "user.set", []operation.Change{{Attribute: "description", Before: []string{"old"}, After: []string{"new"}}}, target, pins, dsas, fn)
+}
+
+// withStepKind is the general form: the Step's digest covers the given kind, diff and target.
+func withStepKind(t *testing.T, kind string, diff []operation.Change, target authority.TargetRef, pins authority.Pins, dsas authority.DSAPins, fn func(ctx context.Context, s step.Step)) {
+	t.Helper()
 	type none struct{}
 	a, err := operation.Define(operation.Typed[none, none, none]{
 		Descriptor: operation.Descriptor{ID: "settings.thing.set", Version: 1, Permission: "settings.thing.set",
 			Input: "#/components/schemas/Thing", Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: "settings.thing.changed"},
 		Plan: func(context.Context, operation.PlanContext, none) ([]operation.TypedStep[none], error) {
-			return []operation.TypedStep[none]{{Plan: operation.StepPlan{Target: target, Kind: "user.set", Reversibility: operation.Reversible,
-				Diff: []operation.Change{{Attribute: "description", Before: []string{"old"}, After: []string{"new"}}}}}}, nil
+			return []operation.TypedStep[none]{{Plan: operation.StepPlan{Target: target, Kind: kind, Reversibility: operation.Reversible,
+				Diff: diff}}}, nil
 		},
 		Apply: func(ctx context.Context, s step.Step, _ operation.TypedStep[none]) (none, error) {
 			fn(ctx, s)
@@ -129,7 +135,13 @@ func withStepDSA(t *testing.T, target authority.TargetRef, pins authority.Pins, 
 	}
 }
 
-func init() { kindTable["user.set"] = testKind }
+// testKindKey is the one test-only row; TestKindTableClosed exempts it.
+const testKindKey = "user.set"
+
+func init() {
+	kindTable[testKindKey] = kindRow{Kind: testKind, Class: ClassNone,
+		change: func([]step.Attr) (*connectorv1.WriteChange, error) { return nil, nil }}
+}
 
 func goodOp() WriteOp {
 	return WriteOp{DigestKind: "user.set", Target: testTarget, Attrs: testAttrs}

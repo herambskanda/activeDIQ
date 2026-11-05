@@ -43,15 +43,58 @@ type WriteOp struct {
 	Attrs      []step.Attr
 }
 
-// kindTable maps a plan-digest kind to the connector's WriteKind. Each kind ticket adds its row;
-// until one does, every write is refused as an unknown kind.
-var kindTable = map[string]connectorv1.WriteKind{}
+// Class is the TM-D28 class of a kind (contract §8.10.2 rule 2). ClassNone is explicit: a tightening
+// or a kind with its own guard is "none", never an unset field.
+type Class string
+
+// The TM-D28 classes the registered kinds use.
+const (
+	ClassNone   Class = "none"
+	ClassUnlock Class = "unlock"
+	ClassEnable Class = "enable"
+)
+
+// kindRow is one row of kindTable: the WriteKind, its TM-D28 class, and the constructor that derives
+// the typed WriteChange from the operation's Attrs.
+type kindRow struct {
+	Kind  connectorv1.WriteKind
+	Class Class
+	// liveClass: the connector reads the object's class live and recomputes the digest from the
+	// request alone, so the TargetRef may carry only connection, GUID and naming context.
+	liveClass bool
+	change    func(attrs []step.Attr) (*connectorv1.WriteChange, error)
+}
+
+// kindTable maps a plan-digest kind to the connector's WriteKind (contract §8.10.2). It is the only such
+// map. Each kind ticket adds its row together with its constructor and the connector's operation-table
+// row; a key not in the table is refused as an unknown kind before any transport call.
+var kindTable = map[string]kindRow{
+	"ad.user.unlock": {connectorv1.WriteKind_WRITE_KIND_USER_UNLOCK, ClassUnlock, true, func(a []step.Attr) (*connectorv1.WriteChange, error) {
+		return emptyChange(a, &connectorv1.WriteChange{Change: &connectorv1.WriteChange_UserUnlock{UserUnlock: &connectorv1.UserUnlock{}}})
+	}},
+	"ad.account.enable": {connectorv1.WriteKind_WRITE_KIND_ACCOUNT_ENABLE, ClassEnable, true, func(a []step.Attr) (*connectorv1.WriteChange, error) {
+		return emptyChange(a, &connectorv1.WriteChange{Change: &connectorv1.WriteChange_AccountEnable{AccountEnable: &connectorv1.AccountEnable{}}})
+	}},
+	"ad.account.disable": {connectorv1.WriteKind_WRITE_KIND_ACCOUNT_DISABLE, ClassNone, true, func(a []step.Attr) (*connectorv1.WriteChange, error) {
+		return emptyChange(a, &connectorv1.WriteChange{Change: &connectorv1.WriteChange_AccountDisable{AccountDisable: &connectorv1.AccountDisable{}}})
+	}},
+}
+
+// emptyChange is the constructor of a kind whose change carries no field: the digest covers no
+// attribute, so Attrs must be empty (anything else would be covered by the digest and sent nowhere).
+func emptyChange(attrs []step.Attr, c *connectorv1.WriteChange) (*connectorv1.WriteChange, error) {
+	if len(attrs) != 0 {
+		return nil, fmt.Errorf("%w: kind takes no attributes", ErrInvalidOp)
+	}
+	return c, nil
+}
 
 // wire is the request material derived from a validated WriteOp.
 type wire struct {
 	conn   *connectorv1.ConnectionRef
 	target *connectorv1.WriteTarget
 	kind   connectorv1.WriteKind
+	change *connectorv1.WriteChange
 }
 
 // Result is what a completed Write returns.
@@ -201,7 +244,7 @@ func (c *Client) Write(ctx context.Context, s step.Step, op WriteOp) (Result, er
 	}
 	plan, err := c.sendPlan(ctx, clr, s, &connectorv1.PlanRequest{
 		Connection: w.conn, Step: key, Target: w.target, Kind: w.kind,
-		Tier0: t0.Context, Tier0Override: t0.Override, ActingPrincipal: acting,
+		Change: w.change, Tier0: t0.Context, Tier0Override: t0.Override, ActingPrincipal: acting,
 		Dc: &connectorv1.DcSelection{PinnedDsaGuid: &connectorv1.Guid{Value: dsaID}},
 	})
 	if err != nil {
@@ -224,7 +267,7 @@ func (c *Client) Write(ctx context.Context, s step.Step, op WriteOp) (Result, er
 	d := s.Digest()
 	resp, err := c.sendApply(ctx, clr, s, &connectorv1.ApplyRequest{
 		Connection: w.conn, Step: key, Attempt: uint32(s.Attempt()), Target: w.target,
-		Kind: w.kind, Tier0: t0.Context, Precondition: plan.GetPrecondition(),
+		Kind: w.kind, Change: w.change, Tier0: t0.Context, Precondition: plan.GetPrecondition(),
 		Tier0Override: t0.Override, ActingPrincipal: acting, PlanDigest: d[:],
 	})
 	if err != nil {
@@ -237,9 +280,18 @@ func (op WriteOp) derive() (wire, error) {
 	if op.DigestKind == "" || op.Target.Connection == "" {
 		return wire{}, ErrInvalidOp
 	}
-	kind, ok := kindTable[op.DigestKind]
-	if !ok || kind == connectorv1.WriteKind_WRITE_KIND_UNSPECIFIED {
+	row, ok := kindTable[op.DigestKind]
+	if !ok || row.Kind == connectorv1.WriteKind_WRITE_KIND_UNSPECIFIED || row.Class == "" || row.change == nil {
 		return wire{}, ErrUnknownKind
+	}
+	// Kinds 8 to 10 read the class live (§8.10.1) and the connector recomputes the digest from the
+	// request alone, which carries no class, parent or RDN: a TargetRef that sets them could never match.
+	if row.liveClass && (op.Target.Class != "" || op.Target.Parent != "" || op.Target.RDN != "") {
+		return wire{}, fmt.Errorf("%w: kind reads the class live; target carries only connection, GUID and naming context", ErrInvalidOp)
+	}
+	change, err := row.change(op.Attrs)
+	if err != nil {
+		return wire{}, err
 	}
 	obj := op.Target.GUID
 	if obj == "" {
@@ -250,7 +302,7 @@ func (op WriteOp) derive() (wire, error) {
 		return wire{}, fmt.Errorf("%w: target object", ErrInvalidOp)
 	}
 	wt := &connectorv1.WriteTarget{Object: &connectorv1.Guid{Value: id}}
-	return wire{conn: &connectorv1.ConnectionRef{ConnectionId: op.Target.Connection}, target: wt, kind: kind}, nil
+	return wire{conn: &connectorv1.ConnectionRef{ConnectionId: op.Target.Connection}, target: wt, kind: row.Kind, change: change}, nil
 }
 
 func (c *Client) buildTier0(ctx context.Context, st Stage, op WriteOp) (Tier0, error) {

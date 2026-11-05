@@ -82,6 +82,7 @@ func NewADProvider(sess *ad.Session, gc *ad.GCResolver, id *connectorv1.Director
 		ID:    id,
 		Pins:  pins,
 		Bound: SessionDC{S: sess},
+		Sess:  sess,
 	}
 }
 
@@ -154,6 +155,9 @@ type ADProvider struct {
 	Dynamic PropertyGuard
 	// Bound reports the DC the connector is bound to (rule 5). Nil refuses every write.
 	Bound DCBinder
+	// Sess is the session the account kinds (8 to 10) read and write through. It must be the session
+	// Dir and Bound are over; NewADProvider sets it. Nil makes those kinds answer PROVIDER_FAILURE.
+	Sess *ad.Session
 }
 
 var _ Provider = (*ADProvider)(nil)

@@ -85,7 +85,8 @@ package stops compiling if either generated interface gains one of those methods
 `Operation` enum loses one of those values. The same test pins the RPC list (nine in v1.1), the
 numbers of `PLAN`, `VERIFY_CONNECTION`, `APPLY`, `READ_SECRET` and `VERIFY_USER`, that a provider
 with no write path answers `Plan`, `Apply` and `VerifyConnection` only with `UNIMPLEMENTED`, and that
-`WriteKind` has ten kinds since v1.4 (§8.10); none is wired until its build ticket lands.
+`WriteKind` has ten kinds since v1.4 (§8.10); each is wired by its build ticket. Wired so far: kinds 8 to 10
+(`USER_UNLOCK`, `ACCOUNT_ENABLE`, `ACCOUNT_DISABLE`, T-1625).
 
 ## 4. Describe and the capability model
 
@@ -1180,8 +1181,8 @@ live rule edit. The Samba lab covers LDAP semantics; Entra Connect flows are `[U
 
 This section is the concrete `WriteKind` list for the M2b write-parity slice (ADM-008, ADM-033,
 ADM-038) and the amendment of §8.1's "envelope only" rule. The proto is the source
-(`write.proto`); if the two disagree the proto wins and this section is the bug. **Nothing here
-wires a kind.** `Describe` keeps `PLAN` and `APPLY` `UNSUPPORTED` and `kindTable` stays empty until
+(`write.proto`); if the two disagree the proto wins and this section is the bug. **This section wires no kind
+by itself; each is wired by its build ticket (status line at the end of §8.10.3).** `Describe` keeps `PLAN` and `APPLY` `UNSUPPORTED` and `kindTable` stays empty until
 a build ticket registers a kind with its operation-table row (`internal/connector/write.operations`)
 and its `kindTable` row together. Every kind goes through §8.1 steps 1 to 9 unchanged: the Tier-0
 guard, the write gate and the property guard (§8.9) run before the kind's own code.
@@ -1392,6 +1393,26 @@ compare. Allowed classes: user and computer. A group, contact or OU is `ClassNot
 `userAccountControl`). `ALREADY_APPLIED` when the bit is already in the requested state. Enable is class
 `enable` (it re-opens an account); disable is a tightening and has no class. Both are Reversible, the
 inverse being the other. UAC semantics: [KB 305144](https://support.microsoft.com/kb/305144).
+
+**Wired (T-1625): kinds 8 to 10.** Operation-table rows are `internal/connector/write/account.go`; the
+`kindTable` rows (`struct{Kind; Class; liveClass; change}`) and the `WriteChange` constructors are
+`internal/directory/client/write.go`. As built:
+- The digest of kinds 8 to 10 is `step.Compute(key, TargetRef{Connection, GUID, NC}, nil)`: **Class, Parent and RDN
+  stay empty and Attrs are empty**, because the connector recomputes the digest from the request alone and
+  reads the class live (§8.10.1). A `WriteOp` that sets them is `ErrInvalidOp` in the client.
+- `ALREADY_APPLIED` is decided **before** the `usn_changed` / `state_digest` precondition, so a retry after
+  success (whose `uSNChanged` has moved) answers `ALREADY_APPLIED`, not `TARGET_CHANGED`.
+- `state_digest` is SHA-256 over objectGUID, raw `userAccountControl`, raw `lockoutTime` and `uSNChanged`.
+- Class is read from `objectClass`: `computer` is allowed for 9 and 10 only; `msDS-ManagedServiceAccount` and
+  `msDS-GroupManagedServiceAccount` (computer subclasses) are `ClassNotAllowed`.
+- `PropertyWrite` declares `UPDATE` of `lockoutTime` (kind 8) or `userAccountControl` (9, 10) as a **user**
+  write whatever the live class, because the declaration is derived from the change alone. Entra dynamic
+  rules cover synced AD users, not computers, so this is conservative for a computer.
+- A `ModifyRequest` rejected with `noSuchAttribute` / `attributeOrValueExists` is `TARGET_CHANGED`
+  (`ad.Session.ReadModify`). After a write the connector re-reads on the same session; a failed or
+  disagreeing read-back is `PROVIDER_FAILURE`, never `APPLIED`.
+- Not proved on Samba: a real lockout from bad passwords, the delete-old + add-0 form for `lockoutTime`,
+  and the connector-identity Tier-0 case (CC-WK-24 W, 26 W, 27). Windows-lab ticket required.
 
 #### 8.10.4 The attribute deny-list for `OBJECT_UPDATE` and `OBJECT_CREATE.initial`
 

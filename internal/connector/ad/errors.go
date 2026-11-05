@@ -21,6 +21,7 @@ const (
 	CodeSecretNotSet        Code = "SECRET_NOT_SET"
 	CodeProtocol            Code = "PROTOCOL_ERROR"
 	CodeCanceled            Code = "CANCELED"
+	CodeTargetChanged       Code = "TARGET_CHANGED"
 )
 
 // Error is the package's error type.
