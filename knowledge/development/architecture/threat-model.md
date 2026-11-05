@@ -568,7 +568,7 @@ both kinds of agent, so both command sets are closed (TM-D13).
 
 | ID | STRIDE | Threat | Control | Proof | Residual |
 | --- | --- | --- | --- | --- | --- |
-| TM-TB16-T1 | E | The server is installed on a DC → management plane on Tier 0 | Installer refuses a DC (ADR-0002 rule 9) | TM-F-HOST | — |
+| TM-TB16-T1 | E | The server is installed on a DC → management plane on Tier 0 | Installer refuses a DC (ADR-0002 rule 9); **second control (T-0851):** the server process refuses at start (`platform/dchost`, product type = DC, fails closed), covering `msiexec /a`, copied binaries, repair/patch (`Installed OR`) and promotion after install | TM-F-HOST, `dchost` fitness test | Dc1 lab run pending |
 | TM-TB16-T2 | E | The service runs as LocalSystem or root | gMSA on Windows; non-root container on Linux | TM-F-HOST | — |
 | TM-TB16-T3 | I | Other local users read config, keytab or keystore → A2, A3 | File ACLs: service identity and administrators only; keytab mounted read-only, mode 0400 | TM-F-HOST | — |
 | TM-TB16-T4 | T | DLL planting or binary replacement in the install directory | Install directory ACL; Authenticode; absolute paths, never `PATH` (SP §6.3) | TM-F-HOST | — |

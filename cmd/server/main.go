@@ -10,6 +10,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
 	"github.com/skenzeriq/activediq/internal/compose/server"
+	"github.com/skenzeriq/activediq/internal/platform/dchost"
 	"github.com/skenzeriq/activediq/internal/platform/prochardening"
 )
 
@@ -17,6 +18,11 @@ func main() {
 	if err := prochardening.Apply(os.Getenv); err != nil {
 		fmt.Fprintln(os.Stderr, "server:", err)
 		os.Exit(2)
+	}
+	// Defence in depth for TM-TB16-T1: refuse on a domain controller before any subcommand, listener or
+	// secret (the MSI LaunchCondition does not cover msiexec /a, copied binaries or a later DC promotion).
+	if code := dchost.Enforce(os.Stderr); code != 0 {
+		os.Exit(code)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "kek" {
 		os.Exit(runKEK(os.Args[2:]))
