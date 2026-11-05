@@ -16,6 +16,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
 	"github.com/skenzeriq/activediq/internal/directory/ldapfilter"
+	"github.com/skenzeriq/activediq/internal/platform/ownerfile"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
@@ -78,9 +79,15 @@ func openBackend(ctx context.Context, loc Local, log *slog.Logger) (*backend, er
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(loc.DataDir, 0o700); err != nil {
-		return nil, errors.New("connector: data_dir unusable")
+	// The state directory's parent must exist and be trusted (not a link, not writable or deletable-from
+	// by an unprivileged principal) before anything is written (T-1339, TM-TB12-T2); an existing
+	// directory must already be owner-only. Refused: the connector does not start. The baseline and
+	// records are then opened through ownerfile.Dir on every use, which repeats the parent check.
+	sd, err := ownerfile.CreateDir(loc.DataDir)
+	if err != nil {
+		return nil, errors.New("connector: data_dir unusable or not trusted")
 	}
+	_ = sd.Close()
 	sess, err := ad.Open(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("connector: open directory session: code %s", ad.CodeOf(err))
@@ -132,8 +139,8 @@ func openBackend(ctx context.Context, loc Local, log *slog.Logger) (*backend, er
 	if err != nil {
 		return nil, errors.New("connector: write gate")
 	}
-	epoch := rights.NewEpochState(rights.FileBaselineStore{Path: filepath.Join(loc.DataDir, baselineFile)},
-		rights.FileRecordSink{Path: filepath.Join(loc.DataDir, recordsFile)}, nil)
+	epoch := rights.NewEpochState(rights.FileBaselineStore{Dir: loc.DataDir, Name: baselineFile},
+		rights.FileRecordSink{Dir: loc.DataDir, Name: recordsFile}, nil)
 	vh, err := rights.NewVerifyHandler(rights.VerifyConfig{Dir: rights.NewSessionDirectory(sess), Epoch: epoch, Identity: self,
 		Directory: ident, Gate: gate, OnLocalRecordFailed: gate.CloseLocalRecordFailed, ConnectionID: loc.ConnectionID, Log: log})
 	if err != nil {

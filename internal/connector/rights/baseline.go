@@ -15,8 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"sort"
 	"sync"
 	"time"
@@ -60,26 +58,31 @@ type BaselineStore interface {
 	Save(*Baseline) error
 }
 
-// ErrBaselineUnsafe is returned by FileBaselineStore.Load when the file is not restricted to the
+// ErrBaselineUnsafe is returned by the file store and sink when the file is not restricted to the
 // service identity (Windows: trusted owner and a protected DACL of the service identity and SYSTEM
-// only; Unix: owned by the euid, mode 0600) or is a link. Its content was not read.
+// only; Unix: owned by the euid, mode 0600) or is a link, or when the state directory or its parent
+// is not trusted (ownerfile.ErrDirUnsafe, ErrParentUnsafe). Its content was not read.
 var ErrBaselineUnsafe = errors.New("rights: baseline file is not restricted to the service identity")
 
-// FileBaselineStore keeps the baseline in one file readable and writable by the connector's service
-// identity only. Save writes a temporary file, flushes it, renames it over the target and flushes the
-// directory.
-type FileBaselineStore struct{ Path string }
+// FileBaselineStore keeps the baseline in one file, readable and writable by the connector's service
+// identity only, in the state directory Dir (T-1339). Every operation opens the directory with
+// ownerfile.OpenDir, which verifies the directory's parent as well as the directory, and then does
+// handle-relative I/O only: a squatted or swapped parent (ProgramData) cannot substitute a directory
+// of its own. Nothing is created here: the connector creates the directory at start (ownerfile.CreateDir).
+type FileBaselineStore struct{ Dir, Name string }
 
 func (s FileBaselineStore) Load() (*Baseline, error) {
-	// ownerfile.ReadFile opens without following links, checks owner and access on the open handle,
-	// then reads from that handle: no check-then-read race (T-0577). A file another principal could
-	// have written is ErrBaselineUnsafe, never a silent adoption of a forged baseline.
-	raw, err := ownerfile.ReadFile(s.Path)
+	d, err := ownerfile.OpenDir(s.Dir)
 	if err != nil {
-		if errors.Is(err, ownerfile.ErrUnsafe) {
-			return nil, fmt.Errorf("%w: %w", ErrBaselineUnsafe, err)
-		}
-		return nil, err
+		return nil, classify(err)
+	}
+	defer d.Close()
+	// Dir.ReadFile opens without following links, checks owner and access on the open handle, then
+	// reads from that handle: no check-then-read race (T-0577). A file another principal could have
+	// written is ErrBaselineUnsafe, never a silent adoption of a forged baseline.
+	raw, err := d.ReadFile(s.Name)
+	if err != nil {
+		return nil, classify(err)
 	}
 	var b Baseline
 	if err := json.Unmarshal(raw, &b, json.RejectUnknownMembers(true)); err != nil {
@@ -88,34 +91,26 @@ func (s FileBaselineStore) Load() (*Baseline, error) {
 	return &b, nil
 }
 
+// classify makes every ownerfile trust refusal an ErrBaselineUnsafe (reported as unsafe_acl).
+func classify(err error) error {
+	if errors.Is(err, ownerfile.ErrUnsafe) || errors.Is(err, ownerfile.ErrDirUnsafe) || errors.Is(err, ownerfile.ErrParentUnsafe) {
+		return fmt.Errorf("%w: %w", ErrBaselineUnsafe, err)
+	}
+	return err
+}
+
 func (s FileBaselineStore) Save(b *Baseline) error {
 	raw, err := json.Marshal(b, json.Deterministic(true))
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(s.Path)
-	// Owner-only from creation (no inherited-ACL window on Windows): T-0242.
-	tmp, err := ownerfile.CreateTemp(dir, ".baseline-*")
+	d, err := ownerfile.OpenDir(s.Dir)
 	if err != nil {
 		return err
 	}
-	name := tmp.Name()
-	cleanup := func(e error) error { _ = tmp.Close(); _ = os.Remove(name); return e }
-	if _, err := tmp.Write(raw); err != nil {
-		return cleanup(err)
-	}
-	if err := tmp.Sync(); err != nil {
-		return cleanup(err)
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(name)
-		return err
-	}
-	if err := renameDurable(name, s.Path); err != nil {
-		_ = os.Remove(name)
-		return err
-	}
-	return nil
+	defer d.Close()
+	// Owner-only temporary file, synced, renamed over the name, in the held directory (T-0242, T-1315).
+	return d.WriteFile(s.Name, raw)
 }
 
 // ShrinkRecord is the tier0_set_shrink record.
@@ -138,40 +133,33 @@ type RecordSink interface {
 	WriteBaselineMissing(ctx context.Context, verificationID string, cause error) error
 }
 
-// FileRecordSink appends JSON lines to a local log file restricted to the service identity (ownerfile) and flushes each one.
-type FileRecordSink struct{ Path string }
+// FileRecordSink keeps JSON lines in a local log file in the state directory Dir, restricted to the
+// service identity (ownerfile.Dir, parent verified as for the baseline). Each record is made durable
+// by rewriting the file atomically (owner-only temporary file, synced, renamed): the log holds one
+// short line per shrink event, so the whole file is small. A file another principal could have
+// written is refused (ErrBaselineUnsafe); it is never corrected in place, so the run ends with
+// LOCAL_RECORD_FAILED.
+type FileRecordSink struct{ Dir, Name string }
 
 func (s FileRecordSink) append(v any) error {
 	raw, err := json.Marshal(v, json.Deterministic(true))
 	if err != nil {
 		return err
 	}
-	// Owner-only from creation, also on Windows where the mode is a no-op (T-0577). A foreign-owned
-	// or non-regular file is refused: the record cannot be made durable-and-private, and the caller
-	// ends the run with LOCAL_RECORD_FAILED.
-	f, corrected, err := ownerfile.OpenAppend(s.Path)
+	d, err := ownerfile.OpenDir(s.Dir)
 	if err != nil {
-		return err
+		return classify(err)
 	}
-	line := append(raw, '\n')
-	if corrected {
-		// The file was wider than owner-only, so earlier lines may have been written by someone else.
-		note, merr := json.Marshal(map[string]any{"event": "records_acl_corrected", "time": time.Now().UTC()}, json.Deterministic(true))
-		if merr != nil {
-			_ = f.Close()
-			return merr
-		}
-		line = append(append(note, '\n'), line...)
+	defer d.Close()
+	prev, err := d.ReadFile(s.Name)
+	switch {
+	case err == nil:
+	case errors.Is(err, fs.ErrNotExist):
+		prev = nil
+	default:
+		return classify(err)
 	}
-	if _, err := f.Write(line); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
+	return d.WriteFile(s.Name, append(append(prev[:len(prev):len(prev)], raw...), '\n'))
 }
 
 func (s FileRecordSink) WriteShrink(_ context.Context, r ShrinkRecord) error { return s.append(r) }

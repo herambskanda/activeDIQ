@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // trustedParent returns a directory that passes the parent check whatever the umask of the test run.
@@ -231,5 +232,28 @@ func TestDirRefusesWiderOrPreexistingDirectory(t *testing.T) {
 	}
 	if _, err := OpenDir(filepath.Join(parent, "none")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("missing: %v", err)
+	}
+}
+
+// A FIFO planted under the name is refused, never blocks open(2).
+func TestDirReadFileRefusesFIFO(t *testing.T) {
+	dir := goodDir(t, nil)
+	if err := syscall.Mkfifo(filepath.Join(dir, "baseline.json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := OpenDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	ch := make(chan error, 1)
+	go func() { _, err := d.ReadFile("baseline.json"); ch <- err }()
+	select {
+	case err := <-ch:
+		if !errors.Is(err, ErrUnsafe) {
+			t.Fatalf("got %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocked on FIFO")
 	}
 }

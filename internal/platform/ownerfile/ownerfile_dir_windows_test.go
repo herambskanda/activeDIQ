@@ -280,3 +280,12 @@ func TestWindowsDirAncestorRenameNeverRedirectsIO(t *testing.T) {
 		t.Fatalf("something was written under the rebuilt path: %v", ents)
 	}
 }
+
+// widenACL grants a well-known SID (by string, so the test is locale independent) access through
+// icacls. Test-only; production code uses the typed ACL API.
+func widenACL(t *testing.T, path, sid, perm string) {
+	t.Helper()
+	if out, err := exec.Command("icacls", path, "/grant", "*"+sid+":"+perm).CombinedOutput(); err != nil {
+		t.Fatalf("icacls grant: %v\n%s", err, out)
+	}
+}
