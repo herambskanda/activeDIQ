@@ -16,6 +16,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/audit/chain"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/blob"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/report"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -146,6 +147,14 @@ type Service struct {
 	RowCap  int
 	// Log receives the loss of a read_denied event (slog.Default when nil).
 	Log *slog.Logger
+	// Blobs is the export file store whose expired files the retention job removes (blob.Sweep).
+	// Nil when no blob store is configured.
+	Blobs BlobSweeper
+}
+
+// BlobSweeper removes expired blobs; blob.Store satisfies it.
+type BlobSweeper interface {
+	Sweep(ctx context.Context) (blob.SweepResult, error)
 }
 
 func (s *Service) log() *slog.Logger {

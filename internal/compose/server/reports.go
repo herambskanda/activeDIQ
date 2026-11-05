@@ -53,6 +53,7 @@ func buildReports(ctx context.Context, db *store.DB, host *report.Host, jreg *jo
 			return nil, apihost.TagHandlers{}, fmt.Errorf("server: blob store: %w", err)
 		}
 		exports.Blob = bs
+		svc.Blobs = bs
 	}
 	for _, k := range []jobs.Kind{svc.Kind(), svc.RetentionKind(), exports.Kind()} {
 		if err := jreg.Register(k); err != nil {
