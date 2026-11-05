@@ -14,11 +14,12 @@ import (
 // builds the router with apihost.Build and checks the served route set, the anonymous set per
 // hostname binding and on an unbound hostname, then probes every route over HTTP.
 func checkA4(t *tree) []Violation {
+	mount := checkMounted(t)
 	env, vs := loadRuntime(t, "A4")
 	if env == nil {
-		return vs
+		return append(mount, vs...)
 	}
-	return runA4(env)
+	return append(mount, runA4(env)...)
 }
 
 func runA4(env *runtimeEnv) []Violation {

@@ -35,6 +35,15 @@ sources itself, not the bundle, so it still catches what a generator change woul
 before `make gen-api` to get the rule and the line. The status table it prints lists the checks still
 inactive; see `ci-and-build.md`.
 
+**Mount ratchet (T-1010, A4).** A tag with operations in the contract and a generated `api` package
+must be bound by a non-test file under `internal/compose` or `cmd` (it imports the `api` package, or
+imports the owning package and calls `.Bind(`). Otherwise `fitness-api` fails naming the tag: the
+routes would be in the contract and served by nothing. A tag that genuinely cannot be mounted yet goes
+in `tools/fitness/api/unmounted-allowlist.txt` as `tag | expires YYYY-MM-DD | T-NNNN | reason`; an
+expired entry, or one for a tag that is now mounted, fails too, so the list only shrinks. It is empty
+today. The import-plus-`.Bind(` rule is source-level (no type information), so a file that imports the
+owning package and binds some other handler can satisfy it; the A4 route-set check is the backstop.
+
 ## Changing the generator
 
 Edit `tools/gen/api`, then `go test ./tools/gen/api -run Golden -update` (rewrites the fixture's golden tree), `go run ./tools/gen/api`, review both diffs, and commit them with the emitter change.

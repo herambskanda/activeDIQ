@@ -1,0 +1,5 @@
+# fitness-api A4 mount ratchet (T-1010): a contract tag whose generated api package exists must be
+# bound by a non-test file under internal/compose or cmd. A tag that cannot be yet goes here:
+#   tag | expires YYYY-MM-DD | owning ticket T-NNNN | reason
+# An entry past its expiry, or for a tag that is now mounted, fails the job: the list only shrinks.
+# Empty on purpose: every tag with a generated api package is mounted.

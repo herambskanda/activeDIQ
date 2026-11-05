@@ -126,7 +126,7 @@ func runtimeGap(root string, nonAPI bool) string {
 	sort.Strings(pkgs)
 	var r []string
 	if len(pkgs) > 0 {
-		r = append(r, fmt.Sprintf("generated api package(s) no module mounts yet: %s (Registrar.API is not built), so the router the checks build serves no route and they run on fixtures only", strings.Join(pkgs, ", ")))
+		r = append(r, fmt.Sprintf("generated api package(s) %s: Registrar.API is not built, so the router the checks build comes from the tag source (tagSource), not from the module list; that every package is bound by a compose root is the A4 mount ratchet, not this gap", strings.Join(pkgs, ", ")))
 	}
 	if nonAPI {
 		if _, ok := nonAPIServedSource(""); !ok {
