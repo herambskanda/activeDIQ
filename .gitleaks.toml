@@ -57,3 +57,35 @@ targetRules = ["generic-api-key"]
 paths = ['''^factory/demos/evidence/T-0577/qa[34]-linux-tests-[0-9a-f]+\.txt$''']
 regexTarget = "line"
 regexes = ['''api_token_id="" plan_digest="" tier0_revision=7 ''']
+
+# T-1605: T-1002's SMTP AUTH tests carry two canary passwords, used ONLY against the in-process
+# mailtest fake relay (srv.RequireAuth) so the tests can assert the value never appears in clear,
+# in logs, in events or in the sealed blob. Never issued to any system; distinctive on purpose so
+# leak assertions cannot match by accident. Already in history (factory/T-1002 @ 4e3ccbfaf), so only an
+# allowlist clears the history scan. Scoped to ONE rule AND the exact file AND the exact literal
+# declaration line (condition = AND): a different value in these files, or these values elsewhere,
+# is still scanned.
+[[allowlists]]
+description = "T-1002 SMTP AUTH test canary passwords (T-1605)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = [
+  '''^internal/platform/notify/mail/auth_test\.go$''',
+  '''^internal/modules/notify/credentials_test\.go$''',
+]
+regexTarget = "line"
+regexes = [
+  '''\bauthPass\s*=\s*"p4ss-w0rd-unique-7f3a"\s*$''',
+  '''\bconst relayPassword = "Sup3r-Secret-relay-pw-91c4"\s*$''',
+]
+
+# T-1605: T-0537's committed linux test evidence log has the same slog line as T-0577 (T-1162 above):
+# generic-api-key reads the field NAME `plan_digest=` as the secret; the value is empty. Log output,
+# not a credential. Same scoping: ONE rule AND this exact file AND this exact line text.
+[[allowlists]]
+description = "T-0537 evidence log: empty plan_digest log field (T-1605)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^factory/demos/evidence/T-0537/linux-tests-main-376c7eebc\.txt$''']
+regexTarget = "line"
+regexes = ['''api_token_id="" plan_digest="" tier0_revision=7 ''']
