@@ -261,9 +261,8 @@ func FuzzMessage(f *testing.F) {
 			if !sameStrings(got.Headers, want) {
 				t.Fatalf("%q: headers %v, want %v", s, got.Headers, want)
 			}
-			// Header parsers trim the value's edges. A typed "=?" word is decoded by the client until
-			// the Subject is always encoded: EM-06, T-1166.
-			if got.Body != lf(s) || (!strings.Contains(s, "=?") && strings.TrimSpace(got.Subject) != strings.TrimSpace(s)) {
+			// Header parsers trim the value's edges.
+			if got.Body != lf(s) || strings.TrimSpace(got.Subject) != strings.TrimSpace(s) {
 				t.Fatalf("%q: subject %q body %q", s, got.Subject, got.Body)
 			}
 			if withAttachment && (got.Parts != 2 || got.Disposition != "attachment" || got.Type != "text/csv" || !strings.HasSuffix(got.Filename, ".csv")) {
