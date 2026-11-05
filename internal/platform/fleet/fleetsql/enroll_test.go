@@ -268,7 +268,18 @@ func TestEnrollRefusals(t *testing.T) {
 		csr, _ := csrFor(t, nil)
 
 		unknown := e.issue(t, e.a, fleetsql.KindADDC)
-		forged := unknown.Token.String()[:len(unknown.Token.String())-2] + "AA"
+		// Forge by changing the 3rd-last character, which carries a full 6 data bits of the secret
+		// (the last carries only 2), so the result is guaranteed to differ from the genuine token.
+		genuine := unknown.Token.String()
+		pos := len(genuine) - 3
+		repl := byte('A')
+		if genuine[pos] == repl {
+			repl = 'B'
+		}
+		forged := genuine[:pos] + string(repl) + genuine[pos+1:]
+		if forged == genuine {
+			t.Fatal("forged token equals the genuine token")
+		}
 		expired := e.issue(t, e.a, fleetsql.KindADDC)
 		// Test-only: superuser with the guard trigger off ages the row (the database is this test's own).
 		adm, err := e.d.Admin(ctx)
