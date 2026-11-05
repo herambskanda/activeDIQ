@@ -20,6 +20,15 @@ const MaxBatch = 10000
 
 const cursorName = "reportsql_cur"
 
+// noJIT turns off JIT compilation for the rest of tx. A compiled report query carries many correlated
+// subselects, so its estimated cost is far above jit_above_cost and the server compiles it, at 1.5 to 6
+// seconds a statement on the 4,000-user seed, to speed up an expression that touches a few thousand rows
+// (T-1181: PWD-01 6 s -> 30 ms, GRP-02 1.8 s -> 50 ms). SET LOCAL ends with the transaction.
+func noJIT(ctx context.Context, tx store.Tx) error {
+	_, err := tx.Exec(ctx, "SET LOCAL jit = off")
+	return wrapErr(ctx, err)
+}
+
 // Exec runs q through a cursor inside tx and hands the rows to fn in batches of at most batch, so a
 // 500k-row run holds one batch in memory (contract §5). It returns the number of rows delivered. A
 // batch is read completely before fn is called, so fn may use tx. The cursor lives in tx's
@@ -32,6 +41,9 @@ func Exec(ctx context.Context, tx store.Tx, q Query, batch int, fn func(ctx cont
 	}
 	if batch <= 0 || batch > MaxBatch {
 		batch = MaxBatch
+	}
+	if err := noJIT(ctx, tx); err != nil {
+		return 0, err
 	}
 	declare := CompiledSQL("DECLARE " + cursorName + " NO SCROLL CURSOR FOR " + string(q.sql))
 	if _, err := tx.Exec(ctx, string(declare), q.args...); err != nil {
@@ -65,6 +77,9 @@ func Exec(ctx context.Context, tx store.Tx, q Query, batch int, fn func(ctx cont
 func Count(ctx context.Context, tx store.Tx, q Query) (int64, error) {
 	if q.sql == "" || q.out != nil {
 		return 0, ErrInvalidQuery
+	}
+	if err := noJIT(ctx, tx); err != nil {
+		return 0, err
 	}
 	var n int64
 	if err := tx.QueryRow(ctx, string(q.sql), q.args...).Scan(&n); err != nil {
@@ -227,6 +242,9 @@ func scanRow(rs pgx.Rows, q Query) (report.Row, error) {
 func ExecAll(ctx context.Context, tx store.Tx, q Query, max int) ([]report.Row, error) {
 	if q.sql == "" || len(q.out) == 0 || q.search != nil || max < 1 {
 		return nil, ErrInvalidQuery
+	}
+	if err := noJIT(ctx, tx); err != nil {
+		return nil, err
 	}
 	rs, err := tx.Query(ctx, string(q.sql), append([]any{pgx.QueryExecModeExec}, q.args...)...)
 	if err != nil {

@@ -133,6 +133,9 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 		if os.Getenv("ADIQ_SCALE_PLANS_ONLY") != "" { // the plans below, without the timed runs
 			runs = nil
 		}
+		// The reports T-1181 fixed, streamed to the end at 20,000 users: well inside the 2 s first-page budget, with
+		// room for a loaded CI host. A regression to a per-row scan or a JIT-compiled plan is 5 to 10 times over.
+		budget := map[string]time.Duration{"ou-01": 3 * time.Second, "pwd-01": 3 * time.Second, "grp-01": 3 * time.Second, "grp-02": 3 * time.Second, "grp-03": 3 * time.Second}
 		for _, r := range runs {
 			start := time.Now()
 			rows, err := e.runB2(t, l, r.id, r.preset, r.rp, scope, now)
@@ -142,6 +145,9 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 				continue
 			}
 			t.Logf("%s/%s (%d subjects): %d rows in %v", r.id, r.preset, len(r.rp.Subjects), len(rows), took.Round(time.Millisecond))
+			if budget[r.id] > 0 && took > budget[r.id] {
+				t.Errorf("%s/%s took %v, over the %v budget (T-1181; spec 6.2 asks 2 s to the first page at 100,000 users)", r.id, r.preset, took, budget[r.id])
+			}
 			if took > 20*time.Second {
 				t.Errorf("%s/%s took %v: check the query plan", r.id, r.preset, took)
 			}
@@ -149,6 +155,10 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 		timing := "OFF" // per-node times cost clock reads; ADIQ_SCALE_TIMING=1 asks for them
 		if os.Getenv("ADIQ_SCALE_TIMING") != "" {
 			timing = "ON"
+		}
+		planWidth := 170 // ADIQ_SCALE_PLAN_WIDTH widens the lines, for a long filter
+		if n, err := strconv.Atoi(os.Getenv("ADIQ_SCALE_PLAN_WIDTH")); err == nil && n > 0 {
+			planWidth = n
 		}
 		all := os.Getenv("ADIQ_SCALE_PLANS") != "" // every plan line, not only the scans of the objects table
 		if testing.Verbose() {                     // the plans behind the slowest timings
@@ -179,7 +189,7 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 							return err
 						}
 						if all || strings.Contains(line, "Scan on directory_objects") || strings.Contains(line, "Execution Time") || strings.Contains(line, "Bitmap Index") {
-							t.Logf("plan %s/%s: %.170s", k[0], k[1], line)
+							t.Logf("plan %s/%s: %.*s", k[0], k[1], planWidth, line)
 						}
 					}
 					return rows.Err()

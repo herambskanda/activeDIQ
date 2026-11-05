@@ -12,6 +12,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/authz/authztest"
 	"github.com/skenzeriq/activediq/internal/platform/report"
+	"github.com/skenzeriq/activediq/internal/platform/store/reportsql"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 )
 
@@ -296,6 +297,42 @@ func Test_ou_subtree_counts_in_scope_only(t *testing.T) {
 			if got := cellStr(r, col); got != want {
 				t.Errorf("Mixed.%s = %s, want %s", col, got, want)
 			}
+		}
+	})
+}
+
+// The OU counts come from one grouped pass that the FROM joins only when a count is read, with the kinds bound
+// as parameters; a report that selects no count pays nothing for it (T-1181).
+func Test_ou_rollup_joined_only_when_read(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		reg := e.registry(t)
+		ds, ok := reg.Dataset(inventory.DatasetOUs)
+		if !ok {
+			t.Fatal("no OU dataset")
+		}
+		compile := func(cols ...report.ColumnID) string {
+			t.Helper()
+			q := report.Query{Dataset: inventory.DatasetOUs, Columns: cols, Sort: []report.SortKey{{Column: "rdn", Dir: report.Asc}}}
+			cq, err := reportsql.Compile(q, ds, e.scopeNC(e.adA), reportsql.Inputs{Now: hBase})
+			if err != nil {
+				t.Fatalf("Compile %v: %v", cols, err)
+			}
+			text, _ := cq.Statement()
+			return text
+		}
+		if got := compile("rdn"); strings.Contains(got, "roll_") {
+			t.Errorf("a query with no count joins a rollup: %s", got)
+		}
+		got := compile("rdn", "subtree_users", "child_objects")
+		if n := strings.Count(got, "LEFT JOIN (SELECT"); n != 2 {
+			t.Errorf("rollup joins = %d, want 2 (subtree and kids): %s", n, got)
+		}
+		if strings.Contains(got, "'inetorgperson'") || strings.Contains(got, "'ou'") {
+			t.Errorf("a kind is written into the statement, not bound: %s", got)
+		}
+		if got := compile("rdn", "child_objects"); strings.Count(got, "LEFT JOIN (SELECT") != 1 {
+			t.Errorf("a child count joins only the kids rollup: %s", got)
 		}
 	})
 }
