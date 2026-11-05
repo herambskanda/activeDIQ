@@ -167,3 +167,25 @@ func TestOpenRejectsBothOrNeitherIdentity(t *testing.T) {
 		t.Error("neither set accepted")
 	}
 }
+
+// T-1020: the integrated (SSPI) identity carries no secret material and exists on Windows only.
+func TestKerberosIntegratedValidate(t *testing.T) {
+	bad := []Kerberos{
+		{Integrated: true, Principal: "svc$"},
+		{Integrated: true, Realm: "CORP.EXAMPLE"},
+		{Integrated: true, KDCs: []string{"dc1"}},
+		{Integrated: true, Keytab: secret.FromBytes([]byte("x"))},
+	}
+	for i, k := range bad {
+		if err := k.validate(); err == nil {
+			t.Errorf("case %d: accepted", i)
+		}
+	}
+	err := Kerberos{Integrated: true}.validate()
+	if integratedSupported && err != nil {
+		t.Errorf("windows: %v", err)
+	}
+	if !integratedSupported && err == nil {
+		t.Error("integrated identity accepted off Windows")
+	}
+}
