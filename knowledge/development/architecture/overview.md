@@ -63,3 +63,7 @@ ratified ADR disagree, the ADR wins.
 `compose/server` passes it to `apihost.WithConsole`: a GET/HEAD outside `/api/` gets the file, or
 `index.html` for an extension-less client route, under a strict CSP; `/api/*` stays problem+json. A
 binary built without the console serves the API alone.
+
+## Windows service host (T-1022, WA4)
+
+On the `windows` profile `cmd/server` runs as the service `activeDIQServer` (`cmd/server/run_windows.go` → `internal/platform/svchost`). `svchost.Serve` is the portable lifecycle core (stop cancels the role's context and waits up to 25 s, under the SCM's 30 s timeout); `svc_windows.go` adapts it to the SCM and writes the Application log under source `activeDIQ Server`: 200 started, 201 stopped on request, 202 role failed (non-zero service exit code). From a console the same binary runs in the foreground. The source and the service registration belong to the server MSI (T-0928); until it exists neither is installed, and a missing source degrades to no log lines, never to a failed start. Linux keeps `run_other.go` (SIGTERM, PID 1 of the container).
