@@ -34,6 +34,8 @@ import (
 	tunnelserver "github.com/skenzeriq/activediq/internal/compose/server"
 	"github.com/skenzeriq/activediq/internal/compose/tunnelbind"
 	"github.com/skenzeriq/activediq/internal/connector/ad"
+	"github.com/skenzeriq/activediq/internal/connector/credential"
+	"github.com/skenzeriq/activediq/internal/connector/credential/credentialtest"
 	"github.com/skenzeriq/activediq/internal/connector/graph"
 	"github.com/skenzeriq/activediq/internal/connector/graph/graphtest"
 	"github.com/skenzeriq/activediq/internal/connector/read"
@@ -43,7 +45,6 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/ldapfilter"
-	"github.com/skenzeriq/activediq/internal/platform/authn/tenantref"
 	authctx "github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/fleet"
@@ -608,8 +609,9 @@ func TestSaaSTwoTenantsTwoRemoteConnectorsCannotCrossTenants(t *testing.T) {
 	})
 }
 
-// productGraphNewCallers returns the non-test Go files under root, outside the graph package itself,
-// that call graph.New: the product path that must choose a tenant's Entra credential. It parses the
+// productGraphNewCallers returns the non-test Go files under root, outside the graph package itself and
+// outside internal/connector/credential (the one product resolver, T-1493), that reference graph.New
+// (call, method value or dot-import): any other path would choose a tenant's Entra credential unseen. It parses the
 // imports, so an alias or a reformatted call is still found.
 func productGraphNewCallers(root string) ([]string, error) {
 	const graphPath = "github.com/skenzeriq/activediq/internal/connector/graph"
@@ -622,7 +624,7 @@ func productGraphNewCallers(root string) ([]string, error) {
 		rel, _ := filepath.Rel(root, path)
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if rel != "." && (strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules" || rel == "internal/connector/graph") {
+			if rel != "." && (strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules" || rel == "internal/connector/graph" || rel == "internal/connector/credential") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -634,24 +636,28 @@ func productGraphNewCallers(root string) ([]string, error) {
 		if err != nil {
 			return nil // a file that does not parse cannot be built either
 		}
-		local := ""
+		local, dot := "", false
 		for _, im := range f.Imports {
 			if im.Path.Value == `"`+graphPath+`"` {
 				local = "graph"
 				if im.Name != nil {
 					local = im.Name.Name
 				}
+				dot = local == "."
 			}
 		}
-		if local == "" {
+		if local == "" || local == "_" {
+			return nil
+		}
+		if dot { // a dot-import hides the qualifier; refuse the file outright
+			found = append(found, rel)
 			return nil
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
-			if call, ok := n.(*ast.CallExpr); ok {
-				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "New" {
-					if id, ok := sel.X.(*ast.Ident); ok && id.Name == local && !slices.Contains(found, rel) {
-						found = append(found, rel)
-					}
+			// any reference to graph.New: a call, or a method value such as f := graph.New
+			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "New" {
+				if id, ok := sel.X.(*ast.Ident); ok && id.Name == local && !slices.Contains(found, rel) {
+					found = append(found, rel)
 				}
 			}
 			return true
@@ -680,9 +686,13 @@ func TestSaaSEntraTripwireSeesProductCallers(t *testing.T) {
 	write("internal/connector/graph/own.go", "package graph\nfunc New() {}\n")
 	write("internal/jobs/entra_test.go", "package jobs\nimport \""+imp+"\"\nfunc f() { _, _ = graph.New(graph.Config{}) }\n")
 	write("internal/jobs/other.go", "package jobs\nimport \""+imp+"\"\nfunc f() { _ = graph.CodeOf(nil) }\n")
+	write("internal/connector/credential/resolve.go", "package credential\nimport \""+imp+"\"\nfunc f() { _, _ = graph.New(graph.Config{}) }\n")
+	write("internal/jobs/mv.go", "package jobs\nimport \""+imp+"\"\nvar f = graph.New\n")
+	write("internal/jobs/dot.go", "package jobs\nimport . \""+imp+"\"\nfunc f() { _, _ = New(Config{}) }\n")
 	got, err := productGraphNewCallers(root)
-	if err != nil || !slices.Equal(got, []string{"internal/jobs/entra.go"}) {
-		t.Fatalf("callers = %v, %v, want only internal/jobs/entra.go", got, err)
+	slices.Sort(got)
+	if want := []string{"internal/jobs/dot.go", "internal/jobs/entra.go", "internal/jobs/mv.go"}; err != nil || !slices.Equal(got, want) {
+		t.Fatalf("callers = %v, %v, want %v", got, err, want)
 	}
 }
 
@@ -705,32 +715,13 @@ func newSaasEntra(t *testing.T, tenantID, clientID, spID string) saasEntra {
 	return saasEntra{cred: cred, srv: graphtest.New(t, tn, cred)}
 }
 
-// credentialsOf stands for the per-tenant credential port (DM-11, owner connector/credential, not built
-// yet): the tenant on the job's context selects the Entra application and certificate. It is the one
-// seam of this test that is a stand-in; when the port lands it replaces this type and the assertions
-// below stay as they are.
-type credentialsOf map[tenant.ID]graph.Config
-
-func (m credentialsOf) config(ctx context.Context) (graph.Config, error) {
-	tid, err := tenantref.TenantFromContext(ctx)
-	if err != nil {
-		return graph.Config{}, err
-	}
-	cfg, ok := m[tid]
-	if !ok {
-		return graph.Config{}, errors.New("no Entra application for this tenant")
-	}
-	return cfg, nil
-}
+// entraCredID is the DM-11 row each tenant's Entra connection uses in this test.
+const entraCredID credential.ID = "entra-cert"
 
 // entraJob is a tenant's job that calls Graph: it takes the tenant from its context, never from its
-// arguments, builds the client with that tenant's credential and reads its own service principal.
-func entraJob(ctx context.Context, creds credentialsOf) error {
-	cfg, err := creds.config(ctx)
-	if err != nil {
-		return err
-	}
-	g, err := graph.New(cfg)
+// arguments, gets its client from the product resolver and reads its own service principal.
+func entraJob(ctx context.Context, res credential.Resolver) error {
+	g, err := res.Graph(ctx, entraCredID)
 	if err != nil {
 		return err
 	}
@@ -739,17 +730,16 @@ func entraJob(ctx context.Context, creds credentialsOf) error {
 }
 
 func TestSaaSEntraJobAuthenticatesWithItsOwnTenantsCertificate(t *testing.T) {
-	// Tripwire (security review of T-1465): bullet 3 below is proved against credentialsOf, a stand-in
-	// for the per-tenant credential port (T-1493). The day product code first calls graph.New, this
-	// test would be green over a resolver it never exercises, so it fails until it is rewritten to
-	// resolve credentials through that product path.
+	// Tripwire (security review of T-1465, closed by T-1493): the only product caller of graph.New is
+	// the credential resolver. A second one would choose a tenant's certificate where this test does
+	// not look.
 	callers, err := productGraphNewCallers("../../..")
 	if err != nil {
 		t.Fatalf("scan for product callers of graph.New: %v", err)
 	}
 	if len(callers) != 0 {
-		t.Fatalf("product code calls graph.New (%v): P4 bullet 3 still runs on the stand-in credentialsOf. "+
-			"T-1493: resolve the tenant's credential in this test through that product path, then drop this tripwire", callers)
+		t.Fatalf("product code outside internal/connector/credential references graph.New (%v): "+
+			"it bypasses the per-tenant credential resolver (T-1493) this test proves", callers)
 	}
 	tidA, tidB := tenant.New(), tenant.New()
 	entraA := newSaasEntra(t, "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", "aaaaaaaa-2222-4222-8222-aaaaaaaaaaaa", "aaaaaaaa-3333-4333-8333-aaaaaaaaaaaa")
@@ -757,7 +747,18 @@ func TestSaaSEntraJobAuthenticatesWithItsOwnTenantsCertificate(t *testing.T) {
 	if entraA.thumbprint() == entraB.thumbprint() {
 		t.Fatal("the two tenants share a certificate")
 	}
-	creds := credentialsOf{tidA: entraA.srv.Config(entraA.cred), tidB: entraB.srv.Config(entraB.cred)}
+	src := &credentialtest.Source{}
+	apps := map[tenant.ID]saasEntra{tidA: entraA, tidB: entraB}
+	for tid, app := range apps {
+		c := app.srv.Config(app.cred)
+		src.Put(entraCredID, credential.Entra{Tenant: tid, EntraTID: c.TenantID, ClientID: c.ClientID, Cert: app.cred.Cert, Key: app.cred.Key})
+	}
+	// The resolver is the product one; only the fake's URL and trust (transport) come from the test.
+	creds := credential.Resolver{Source: src, Transport: func(tid tenant.ID) graph.Config {
+		c := apps[tid].srv.Config(apps[tid].cred)
+		c.TenantID, c.ClientID, c.Credential = "", "", graph.Credential{}
+		return c
+	}}
 	ctx := context.Background()
 
 	// A's job authenticates with A's certificate; B's endpoint is never contacted.

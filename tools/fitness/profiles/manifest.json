@@ -84,7 +84,7 @@
       "subject": "multi-tenant saas composition: tenant A's connector certificate and Entra certificate cannot touch tenant B",
       "paths": ["internal/connector/*/"],
       "command": ["go", "test", "-count=1", "-run", "^(TestSaaSTwoTenantsTwoRemoteConnectorsCannotCrossTenants|TestSaaSEntraJobAuthenticatesWithItsOwnTenantsCertificate)$", "./internal/compose/fleetproof/"],
-      "reason": "ADR-0002 Fitness function: P3 and P4 need the connector; P4 additionally composes the saas manifest with two remote connectors, so it activates with the first connector package. T-1465: the check runs the two tests of internal/compose/fleetproof/saas_test.go (needs Docker for the PostgreSQL harness); check_test.go TestShippedP4CommandNamesRealTests fails if either name stops existing. Bullet 3 (Entra thumbprint) is proved against a stand-in tenant-to-credential resolver until T-1493 lands the credential port; the Entra test carries a tripwire that fails, naming T-1493, when product code first calls graph.New"
+      "reason": "ADR-0002 Fitness function: P3 and P4 need the connector; P4 additionally composes the saas manifest with two remote connectors, so it activates with the first connector package. T-1465: the check runs the two tests of internal/compose/fleetproof/saas_test.go (needs Docker for the PostgreSQL harness); check_test.go TestShippedP4CommandNamesRealTests fails if either name stops existing. Bullet 3 (Entra thumbprint) is proved through the product resolver internal/connector/credential (T-1493); the Entra test carries a tripwire that fails when any other product file references graph.New"
     },
     {
       "check": "P5",
