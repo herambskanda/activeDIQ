@@ -308,6 +308,15 @@ touch "$gp/activediq/connector/v1/removed.pb.go"
 must_fail_with "gen-check on an orphaned generated file" "orphaned" go run ./tools/gen/proto -out "$gp" -check
 rm "$gp/activediq/connector/v1/removed.pb.go" "$gp/activediq/connector/v1/read.pb.go"
 must_fail_with "gen-check on a missing generated file" "missing" go run ./tools/gen/proto -out "$gp" -check
+go run ./tools/gen/proto -out "$gp" || fails=$((fails + 1))
+# T-1425: a hand-written file the generator does not own is invisible to both O2 halves (they
+# exempt internal/proto), so -check must refuse it; a _test.go file stays allowed.
+mkdir -p "$gp/evil"
+printf 'package evil\n' >"$gp/evil/w_test.go"
+must_pass "gen-check with a hand-written _test.go file" go run ./tools/gen/proto -out "$gp" -check
+printf 'package evil\n' >"$gp/evil/w.go"
+must_fail_with "gen-check on a hand-written non-test .go file" "evil/w.go: hand-written" go run ./tools/gen/proto -out "$gp" -check
+rm -r "$gp/evil"
 
 # --- gen-modules -check (T-0997): the table ownership map must match the migrations ---------------
 # The real generator on a throw-away repository layout: a missing, hand-edited and stale map and a

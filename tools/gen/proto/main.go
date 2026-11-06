@@ -196,6 +196,32 @@ func existing(dir string) ([]string, error) {
 	return have, err
 }
 
+// strayFiles lists hand-written non-test .go files under dir. Both O2 halves exempt the whole
+// internal/proto tree on the grounds that only generated code lives there, so anything else would
+// be invisible to every check (T-1425). Judged by real filename, never by a "Code generated" header.
+func strayFiles(dir string) ([]string, error) {
+	var out []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || isGenerated(p) {
+			return nil
+		}
+		rel, rerr := filepath.Rel(dir, p)
+		if rerr != nil {
+			return rerr
+		}
+		out = append(out, filepath.ToSlash(rel)+": hand-written non-test .go file under the generated tree (only *.pb.go and *_test.go may live here; move it out of internal/proto)")
+		return nil
+	})
+	sort.Strings(out)
+	return out, err
+}
+
 func write(dir string, files map[string][]byte) error {
 	have, err := existing(dir)
 	if err != nil {
@@ -233,6 +259,11 @@ func compare(dir string, files map[string][]byte) error {
 			problems = append(problems, h+": orphaned (no .proto produces it any more)")
 		}
 	}
+	strays, err := strayFiles(dir)
+	if err != nil {
+		return err
+	}
+	problems = append(problems, strays...)
 	var names []string
 	for n := range files {
 		names = append(names, n)
