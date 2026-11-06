@@ -159,8 +159,10 @@ func TestRollupValidate(t *testing.T) {
 		"no axis":                      func(d *report.Dataset) { d.Rollups[0].Axis = 0 },
 		"no live state":                func(d *report.Dataset) { d.Rollups[0].Live = "" },
 		"no counts":                    func(d *report.Dataset) { d.Rollups[0].Counts = nil },
-		"duplicate count":              func(d *report.Dataset) { d.Rollups[0].Counts = append(d.Rollups[0].Counts, report.RollupCount{ID: "objects"}) },
-		"except without kinds":         func(d *report.Dataset) { d.Rollups[0].Counts[0].Except = true },
+		"duplicate count": func(d *report.Dataset) {
+			d.Rollups[0].Counts = append(d.Rollups[0].Counts, report.RollupCount{ID: "objects"})
+		},
+		"except without kinds": func(d *report.Dataset) { d.Rollups[0].Counts[0].Except = true },
 		"duplicate rollup ID": func(d *report.Dataset) {
 			d.Rollups = append(d.Rollups, d.Rollups[0])
 		},
