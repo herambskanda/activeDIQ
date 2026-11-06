@@ -133,3 +133,62 @@ func TestGUIDStringInvertsParse(t *testing.T) {
 		t.Fatalf("%v %s", err, report.GUIDString(g))
 	}
 }
+
+// A Rollup is a structured primitive: it must name a FilterAnchor that projects its kind and state,
+// carry unique counts, and every {roll.x.y} slot must resolve to a declared count.
+func TestRollupValidate(t *testing.T) {
+	valid := func() report.Dataset {
+		d := usersDataset()
+		d.Anchors = append([]report.Anchor(nil), d.Anchors...)
+		d.Anchors = append(d.Anchors, report.Anchor{ID: "sub", Table: "directory_objects", Mode: report.FilterAnchor,
+			Project:    []report.Ident{"object_guid", "kind", "state"},
+			Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"})
+		d.Rollups = []report.Rollup{{ID: "kids", Anchor: "sub", Axis: report.RollupParent, Kind: "kind", State: "state", Live: "live",
+			Counts: []report.RollupCount{{ID: "objects"}, {ID: "users", Kinds: []string{"user"}}}}}
+		d.Columns = append([]report.Column(nil), d.Columns...)
+		return d
+	}
+	if err := valid().Validate(); err != nil {
+		t.Fatalf("valid rollup dataset: %v", err)
+	}
+	cases := map[string]func(*report.Dataset){
+		"anchor is not a FilterAnchor": func(d *report.Dataset) { d.Rollups[0].Anchor = "t" },
+		"unknown anchor":               func(d *report.Dataset) { d.Rollups[0].Anchor = "ghost" },
+		"kind column not projected":    func(d *report.Dataset) { d.Rollups[0].Kind = "missing" },
+		"state column not projected":   func(d *report.Dataset) { d.Rollups[0].State = "missing" },
+		"no axis":                      func(d *report.Dataset) { d.Rollups[0].Axis = 0 },
+		"no live state":                func(d *report.Dataset) { d.Rollups[0].Live = "" },
+		"no counts":                    func(d *report.Dataset) { d.Rollups[0].Counts = nil },
+		"duplicate count":              func(d *report.Dataset) { d.Rollups[0].Counts = append(d.Rollups[0].Counts, report.RollupCount{ID: "objects"}) },
+		"except without kinds":         func(d *report.Dataset) { d.Rollups[0].Counts[0].Except = true },
+		"duplicate rollup ID": func(d *report.Dataset) {
+			d.Rollups = append(d.Rollups, d.Rollups[0])
+		},
+		"undeclared count slot": func(d *report.Dataset) {
+			d.Columns[1].Source = report.Derived{SQL: report.SQL("{roll.kids.ghost}")}
+		},
+		"undeclared rollup slot": func(d *report.Dataset) {
+			d.Columns[1].Source = report.Derived{SQL: report.SQL("{roll.ghost.objects}")}
+		},
+	}
+	for name, mut := range cases {
+		t.Run(name, func(t *testing.T) {
+			d := valid()
+			mut(&d)
+			err := d.Validate()
+			if err == nil {
+				t.Fatal("accepted")
+			}
+			if _, ok := report.CodeOf(err); !ok {
+				t.Fatalf("untyped: %v", err)
+			}
+		})
+	}
+	t.Run("declared count slot", func(t *testing.T) {
+		d := valid()
+		d.Columns[1].Source = report.Derived{SQL: report.SQL("{roll.kids.users}")}
+		if err := d.Validate(); err != nil {
+			t.Fatalf("declared slot refused: %v", err)
+		}
+	})
+}

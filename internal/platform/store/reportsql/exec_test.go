@@ -568,3 +568,53 @@ func TestCatalogSchema_classifies_columns(t *testing.T) {
 		})
 	})
 }
+
+// A report statement runs with JIT off for its transaction (T-1181): the compiled query's estimated
+// cost is far above jit_above_cost, and compiling it cost seconds to save milliseconds.
+func TestExec_runs_with_jit_off(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		jit := func(ctx context.Context, tx pgx.Tx) string {
+			var v string
+			if err := tx.QueryRow(ctx, "SHOW jit").Scan(&v); err != nil {
+				t.Fatal(err)
+			}
+			return v
+		}
+		scope := authztest.ReadScope(grant([]authz.ScopeTerm{sub(1, 0x11)}))
+		for name, run := range map[string]func(context.Context, pgx.Tx, reportsql.Query, reportsql.Query){
+			"Exec": func(ctx context.Context, tx pgx.Tx, rows, _ reportsql.Query) {
+				if _, err := reportsql.Exec(ctx, tx, rows, 10, func(context.Context, []report.Row) error { return nil }); err != nil {
+					t.Fatal(err)
+				}
+			},
+			"ExecAll": func(ctx context.Context, tx pgx.Tx, rows, _ reportsql.Query) {
+				if _, err := reportsql.ExecAll(ctx, tx, rows, 10); err != nil {
+					t.Fatal(err)
+				}
+			},
+			"Count": func(ctx context.Context, tx pgx.Tx, _, cnt reportsql.Query) {
+				if _, err := reportsql.Count(ctx, tx, cnt); err != nil {
+					t.Fatal(err)
+				}
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				withDB(t, s, nil, func(ctx context.Context, tx pgx.Tx) {
+					q, ds := resolve(t, report.RunParams{})
+					rows, err := reportsql.Compile(q, ds, scope, in())
+					if err != nil {
+						t.Fatal(err)
+					}
+					cnt, err := reportsql.CompileCount(q, ds, scope, in())
+					if err != nil {
+						t.Fatal(err)
+					}
+					run(ctx, tx, rows, cnt)
+					if got := jit(ctx, tx); got != "off" {
+						t.Errorf("jit after %s = %q, want off", name, got)
+					}
+				})
+			})
+		}
+	})
+}

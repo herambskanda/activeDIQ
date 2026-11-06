@@ -313,7 +313,13 @@ func Test_ou_rollup_joined_only_when_read(t *testing.T) {
 		}
 		compile := func(cols ...report.ColumnID) string {
 			t.Helper()
-			q := report.Query{Dataset: inventory.DatasetOUs, Columns: cols, Sort: []report.SortKey{{Column: "rdn", Dir: report.Asc}}}
+			def := report.Definition{ID: "t1181-01", Version: 1, Category: report.CategoryUsers, Title: "T-1181", Dataset: inventory.DatasetOUs,
+				Columns: cols, Sort: []report.SortKey{{Column: "rdn", Dir: report.Asc}}, Presets: []report.Preset{{ID: "all"}}}
+			src := slices.IndexFunc(inventory.Datasets(), func(d report.Dataset) bool { return d.ID == inventory.DatasetOUs })
+			q, err := report.Resolve(def, "all", report.RunParams{}, inventory.Datasets()[src])
+			if err != nil {
+				t.Fatalf("Resolve %v: %v", cols, err)
+			}
 			cq, err := reportsql.Compile(q, ds, e.scopeNC(e.adA), reportsql.Inputs{Now: hBase})
 			if err != nil {
 				t.Fatalf("Compile %v: %v", cols, err)
@@ -328,7 +334,7 @@ func Test_ou_rollup_joined_only_when_read(t *testing.T) {
 		if n := strings.Count(got, "LEFT JOIN (SELECT"); n != 2 {
 			t.Errorf("rollup joins = %d, want 2 (subtree and kids): %s", n, got)
 		}
-		if strings.Contains(got, "'inetorgperson'") || strings.Contains(got, "'ou'") {
+		if strings.Contains(got, `"sub"."kind" = ANY('`) || strings.Contains(got, `FILTER (WHERE "sub"."kind" = '`) {
 			t.Errorf("a kind is written into the statement, not bound: %s", got)
 		}
 		if got := compile("rdn", "child_objects"); strings.Count(got, "LEFT JOIN (SELECT") != 1 {
