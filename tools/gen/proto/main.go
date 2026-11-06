@@ -183,7 +183,7 @@ func existing(dir string) ([]string, error) {
 			}
 			return err
 		}
-		if !d.IsDir() && isGenerated(p) {
+		if d.Type().IsRegular() && isGenerated(p) {
 			rel, rerr := filepath.Rel(dir, p)
 			if rerr != nil {
 				return rerr
@@ -196,9 +196,13 @@ func existing(dir string) ([]string, error) {
 	return have, err
 }
 
-// strayFiles lists hand-written non-test .go files under dir. Both O2 halves exempt the whole
-// internal/proto tree on the grounds that only generated code lives there, so anything else would
-// be invisible to every check (T-1425). Judged by real filename, never by a "Code generated" header.
+// strayFiles is an allowlist over the generated tree. Both O2 halves exempt the whole internal/proto
+// tree on the grounds that only generated code lives there, so anything else would be invisible to
+// every check (T-1425). The tree may hold only real directories and regular files named *.pb.go
+// (the generator's set, matched by the orphaned/missing/stale checks) or *_test.go. Everything
+// else is named and refused: any symlink (WalkDir does not follow one, so a linked directory would
+// hide a package), any other non-regular entry, and any other file (.go, .s, .c, .h, .syso … are
+// all compiled into a package). Judged by real filename, never by a "Code generated" header.
 func strayFiles(dir string) ([]string, error) {
 	var out []string
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -208,14 +212,24 @@ func strayFiles(dir string) ([]string, error) {
 			}
 			return err
 		}
-		if d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || isGenerated(p) {
+		if p == dir {
 			return nil
 		}
 		rel, rerr := filepath.Rel(dir, p)
 		if rerr != nil {
 			return rerr
 		}
-		out = append(out, filepath.ToSlash(rel)+": hand-written non-test .go file under the generated tree (only *.pb.go and *_test.go may live here; move it out of internal/proto)")
+		rel = filepath.ToSlash(rel)
+		switch {
+		case d.Type()&fs.ModeSymlink != 0:
+			out = append(out, rel+": symbolic link under the generated tree (only real directories, *.pb.go and *_test.go files may live here)")
+		case d.IsDir():
+		case !d.Type().IsRegular():
+			out = append(out, rel+": non-regular file under the generated tree (only real directories, *.pb.go and *_test.go files may live here)")
+		case isGenerated(p), strings.HasSuffix(p, "_test.go"):
+		default:
+			out = append(out, rel+": hand-written file under the generated tree (only *.pb.go and *_test.go may live here; move it out of internal/proto)")
+		}
 		return nil
 	})
 	sort.Strings(out)
@@ -238,6 +252,11 @@ func write(dir string, files map[string][]byte) error {
 		p := filepath.Join(dir, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return err
+		}
+		if fi, lerr := os.Lstat(p); lerr == nil && !fi.Mode().IsRegular() {
+			if err := os.Remove(p); err != nil { // never write through a symlink
+				return err
+			}
 		}
 		if err := os.WriteFile(p, content, 0o644); err != nil {
 			return err

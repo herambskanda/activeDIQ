@@ -317,6 +317,16 @@ must_pass "gen-check with a hand-written _test.go file" go run ./tools/gen/proto
 printf 'package evil\n' >"$gp/evil/w.go"
 must_fail_with "gen-check on a hand-written non-test .go file" "evil/w.go: hand-written" go run ./tools/gen/proto -out "$gp" -check
 rm -r "$gp/evil"
+# Security review: a symlinked directory (WalkDir does not follow it), a symlinked *.pb.go and a foreign file type are refused too.
+mkdir -p "$tmp/gpelse"
+printf 'package evil\n' >"$tmp/gpelse/w.go"
+ln -s "$tmp/gpelse" "$gp/evil"
+must_fail_with "gen-check on a symlinked directory under the generated tree" "evil: symbolic link" go run ./tools/gen/proto -out "$gp" -check
+rm "$gp/evil"
+mkdir -p "$gp/evil"
+: >"$gp/evil/x.s"
+must_fail_with "gen-check on a non-Go source file under the generated tree" "evil/x.s: hand-written" go run ./tools/gen/proto -out "$gp" -check
+rm -r "$gp/evil"
 
 # --- gen-modules -check (T-0997): the table ownership map must match the migrations ---------------
 # The real generator on a throw-away repository layout: a missing, hand-edited and stale map and a
