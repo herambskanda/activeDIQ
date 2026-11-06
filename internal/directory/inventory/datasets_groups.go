@@ -250,17 +250,19 @@ func contactsDataset() report.Dataset {
 	}
 }
 
-// viaHopSQL names the group at position idx (1-based) of the row's via array.
-func viaHopSQL(idx string) string {
-	return "COALESCE((SELECT CASE WHEN {in_scope.via} THEN via.sam_account_name ELSE " + outsideGroup + " END FROM {rel.via}" +
-		" WHERE via.connection_id = {t}.connection_id AND via.object_guid = {t}.via[" + idx + "]), " + outsideGroup + ")"
-}
+// The via array holds the groups between group and member. viaHop1 names the first one and viaHopNext the one
+// after the walk's current position; they differ only in the index, spelled out so each stays a compile-time
+// constant (RP1: a fragment can never carry data).
+const (
+	viaHop1 = "COALESCE((SELECT CASE WHEN {in_scope.via} THEN via.sam_account_name ELSE " + outsideGroup + " END FROM {rel.via}" +
+		" WHERE via.connection_id = {t}.connection_id AND via.object_guid = {t}.via[1]), " + outsideGroup + ")"
+	viaHopNext = "COALESCE((SELECT CASE WHEN {in_scope.via} THEN via.sam_account_name ELSE " + outsideGroup + " END FROM {rel.via}" +
+		" WHERE via.connection_id = {t}.connection_id AND via.object_guid = {t}.via[hop.i + 1]), " + outsideGroup + ")"
 
-var (
 	// The hops between group and member, by name: a hop outside the scope is named only as such. A fragment
 	// may not call unnest or string_agg, so the path is built by a recursive walk down the via array.
-	viaPathSQL = "(WITH RECURSIVE hop(i, path) AS (SELECT 1, " + viaHopSQL("1") + " WHERE cardinality({t}.via) > 0" +
-		" UNION ALL SELECT hop.i + 1, hop.path || ' → ' || " + viaHopSQL("hop.i + 1") + " FROM hop WHERE hop.i < cardinality({t}.via))" +
+	viaPathSQL = "(WITH RECURSIVE hop(i, path) AS (SELECT 1, " + viaHop1 + " WHERE cardinality({t}.via) > 0" +
+		" UNION ALL SELECT hop.i + 1, hop.path || ' → ' || " + viaHopNext + " FROM hop WHERE hop.i < cardinality({t}.via))" +
 		" SELECT hop.path FROM hop WHERE hop.i = cardinality({t}.via))"
 	findingSQL = "CASE WHEN {t}.edge_kind = 'cycle' THEN 'Circular nesting: ' || {rel.grp}.sam_account_name || COALESCE(' → ' || (" + viaPathSQL + "), '') || ' → ' || {rel.grp}.sam_account_name" +
 		" WHEN {t}.edge_kind = 'over_budget' THEN 'Membership too large to list: the members of ' || {rel.grp}.sam_account_name || ' are not expanded'" +
