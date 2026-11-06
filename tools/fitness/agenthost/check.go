@@ -1391,12 +1391,6 @@ func dirChainParts(els []xmlEl, k, depth int) ([]dirPart, bool) {
 	return parts, len(parts) > 0
 }
 
-// dirChain returns the pin string "Element:Id:Name/..." for the directory defined by element k.
-func dirChain(els []xmlEl, k, depth int) (string, bool) {
-	p, ok := dirChainParts(els, k, depth)
-	return joinParts(p), ok
-}
-
 // dirByIDParts resolves a directory Id to its one defining Directory/StandardDirectory element in the file.
 func dirByIDParts(els []xmlEl, id string, depth int) ([]dirPart, bool) {
 	def := -1
@@ -1412,11 +1406,6 @@ func dirByIDParts(els []xmlEl, id string, depth int) ([]dirPart, bool) {
 		return nil, false
 	}
 	return dirChainParts(els, def, depth)
-}
-
-func dirByID(els []xmlEl, id string, depth int) (string, bool) {
-	p, ok := dirByIDParts(els, id, depth)
-	return joinParts(p), ok
 }
 
 // effectiveDirectoryParts resolves the directory a CreateFolder or File acts on, walking up from element i:
