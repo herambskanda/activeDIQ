@@ -675,3 +675,10 @@ sign-in API, runs `web/e2e/live-user-search.spec.ts` and records dc1's side with
 
 Needs `WIN_LAB_ENV` and `WIN_LAB_CA` as absolute paths (the env and CA files are gitignored and live in the main checkout), docker, go, node with the
 Playwright browser, and `pip install pywinrm requests-ntlm`. The script refuses to run outside `with-dc1-lock`. First record: `windows-lab-runs/T-0765-live-boot-20261101.md`.
+
+## 21. Extended-DN on link values (T-1331)
+
+`internal/connector/ad/extdn_windows_lab_test.go` (`TestWindowsLabExtendedDN*`) pins, on dc1, that `member;range=0-1499`
+and `;range=1500-*` with the valueless extended-DN control return `<GUID>;<SID>;dn` on every value of a 1600-member group,
+that the hex GUID octets equal `objectGUID`, and records the entry-name, FSP and Recycle-Bin-member forms as `RESULT` lines.
+Run it under `with-dc1-lock`; paste the `RESULT` lines into `knowledge/development/domain/` once observed. Not yet run: no dc1 access in the authoring session.
