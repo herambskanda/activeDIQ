@@ -821,3 +821,32 @@ func TestFormatsForWideTables(t *testing.T) {
 		t.Errorf("25 columns: %v", got)
 	}
 }
+
+// T-1085: an export of an expired source refused by the open-job limit leaves no rerun run behind.
+func TestRerunRefusedByJobLimitLeavesNoRun(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		ctx := context.Background()
+		r := e.finishedRun(alice)
+		for i := 0; i < run.OpenRunLimit-1; i++ { // one slot left: a rerun needs two (run + export)
+			if _, err := e.exp.Create(ctx, e.tid, chainOf(alice), r.ID, export.CSV); err != nil {
+				t.Fatalf("export %d: %v", i, err)
+			}
+		}
+		*e.clock = e.clock.Add(run.ResultRetention + time.Hour)
+		if _, err := e.runs.Retention(ctx, e.tid, *e.clock); err != nil {
+			t.Fatal(err)
+		}
+		runs, exports := `SELECT count(*) FROM public.report_runs`, `SELECT count(*) FROM public.report_exports`
+		baseRuns, baseExports := e.count(runs), e.count(exports)
+		if _, err := e.exp.Create(ctx, e.tid, chainOf(alice), r.ID, export.CSV); !errors.Is(err, run.ErrTooManyJobs) {
+			t.Fatalf("over the limit: %v", err)
+		}
+		if n := e.count(runs); n != baseRuns {
+			t.Errorf("report_runs %d, was %d: orphan rerun", n, baseRuns)
+		}
+		if n := e.count(exports); n != baseExports {
+			t.Errorf("report_exports %d, was %d", n, baseExports)
+		}
+	})
+}

@@ -265,11 +265,16 @@ func (s *Service) LockJobs(ctx context.Context, tx store.Tx) error {
 // CheckJobLimit returns ErrTooManyJobs when the tenant already has OpenRunLimit runs and exports not yet
 // finished. Call it under LockJobs.
 func (s *Service) CheckJobLimit(ctx context.Context, tx store.Tx) error {
+	return s.CheckJobRoom(ctx, tx, 1)
+}
+
+// CheckJobRoom returns ErrTooManyJobs unless n more jobs fit under OpenRunLimit. Call it under LockJobs.
+func (s *Service) CheckJobRoom(ctx context.Context, tx store.Tx, n int) error {
 	var open int
 	if err := tx.QueryRow(ctx, countOpen).Scan(&open); err != nil {
 		return err
 	}
-	if open >= OpenRunLimit {
+	if open+n > OpenRunLimit {
 		return ErrTooManyJobs
 	}
 	return nil
