@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Print dc1's current IPv4 address, read from Proxmox (VM 119 guest agent), so no doc or script has to hard-code it.
+
+  dc1-addr            print the address
+  dc1-addr --write    also set WIN_LAB_DC_ADDR in the lab env file (WIN_LAB_ENV, else lab/windows/.win-lab.env)
+
+Every lab script already reads WIN_LAB_DC_ADDR from that file, so --write is the only place the address lives.
+Needs PVE_HOST (host:port), PVE_USER (e.g. root@pam) and PVE_PASSWORD in the environment; optional PVE_NODE
+(default prod1), PVE_VMID (default 119), DC1_MAC (default BC:24:11:6E:FD:32). Never prints or stores the password.
+The Proxmox certificate is self-signed, so TLS verification is off unless PVE_CA points at a CA file.
+Standard library only.
+"""
+import json, os, re, ssl, sys, urllib.parse, urllib.request
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+
+
+def main(argv=None, E=None):
+    argv = sys.argv[1:] if argv is None else argv
+    E = os.environ if E is None else E
+    for k in ("PVE_HOST", "PVE_USER", "PVE_PASSWORD"):
+        if not E.get(k):
+            sys.exit(f"dc1-addr: set {k}")
+    node, vmid, mac = E.get("PVE_NODE", "prod1"), E.get("PVE_VMID", "119"), E.get("DC1_MAC", "BC:24:11:6E:FD:32").lower()
+    ctx = ssl.create_default_context(cafile=E["PVE_CA"]) if E.get("PVE_CA") else ssl._create_unverified_context()
+    base = f"https://{E['PVE_HOST']}/api2/json"
+
+    def call(path, data=None, ticket=None):
+        req = urllib.request.Request(base + path, data=urllib.parse.urlencode(data).encode() if data else None)
+        if ticket:
+            req.add_header("Cookie", "PVEAuthCookie=" + ticket)
+        return json.load(urllib.request.urlopen(req, timeout=20, context=ctx))["data"]
+
+    t = call("/access/ticket", {"username": E["PVE_USER"], "password": E["PVE_PASSWORD"]})["ticket"]
+    ifaces = call(f"/nodes/{node}/qemu/{vmid}/agent/network-get-interfaces", ticket=t)["result"]
+    addrs = [a["ip-address"] for i in ifaces if i.get("hardware-address", "").lower() == mac
+             for a in i.get("ip-addresses", []) if a["ip-address-type"] == "ipv4"]
+    good = [a for a in addrs if not a.startswith("169.254.")]
+    if not good:
+        sys.exit(f"dc1-addr: dc1 has no usable IPv4 (saw {addrs or 'none'}); check for an address clash")
+    if len(addrs) > len(good):
+        print("dc1-addr: warning: dc1 also has a 169.254 address, so Windows may have flagged its static IP as a duplicate",
+              file=sys.stderr)
+    print(good[0])
+
+    if "--write" in argv:
+        path = E.get("WIN_LAB_ENV") or os.path.join(REPO, "lab", "windows", ".win-lab.env")
+        if not os.path.exists(path):
+            sys.exit(f"dc1-addr: lab env file not found: {path} (set WIN_LAB_ENV)")
+        with open(path) as f:
+            text = f.read()
+        line = f"WIN_LAB_DC_ADDR={good[0]}"
+        text = re.sub(r"(?m)^WIN_LAB_DC_ADDR=.*$", line, text) if re.search(r"(?m)^WIN_LAB_DC_ADDR=", text) \
+            else text.rstrip("\n") + "\n" + line + "\n"
+        with open(path, "w") as f:
+            f.write(text)
+        print(f"dc1-addr: wrote WIN_LAB_DC_ADDR to {path}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
