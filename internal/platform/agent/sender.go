@@ -43,6 +43,7 @@ func (h *Host) sendLoop(ctx context.Context) {
 	t := time.NewTimer(idleEvery)
 	defer t.Stop()
 	lastFlush := time.Now()
+	var notBefore time.Time // end of the current error backoff; appends do not cut it short
 	for {
 		select {
 		case <-ctx.Done():
@@ -50,6 +51,11 @@ func (h *Host) sendLoop(ctx context.Context) {
 			return
 		case <-t.C:
 		case <-h.wake:
+		case <-h.appendWake:
+			if d := time.Until(notBefore); d > 0 {
+				t.Reset(d)
+				continue
+			}
 		}
 		if time.Since(lastFlush) >= flushEvery {
 			if err := h.outbox.Flush(); err != nil {
@@ -64,10 +70,13 @@ func (h *Host) sendLoop(ctx context.Context) {
 			case err != nil:
 				backoff = min(max(backoff*2, backoffMin), backoffMax)
 				wait = backoff/2 + rand.N(backoff/2+1)
+				notBefore = time.Now().Add(wait)
 			case more:
 				backoff, wait = 0, 0
+				notBefore = time.Time{}
 			default:
 				backoff = 0
+				notBefore = time.Time{}
 			}
 		}
 		t.Reset(max(wait, time.Millisecond))
