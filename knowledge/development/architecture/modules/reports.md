@@ -286,6 +286,7 @@ fragment reads directory data only through `{rel.<id>}`, and the compiler builds
 | `MaskAnchor` | `(SELECT <Project minus Identity>, CASE WHEN <scope> THEN <identity col> END AS <identity col>…, <scope> AS in_scope FROM <table>) AS "<id>"` | inputs that must be read whatever the scope, whose identity must not show: the PSO that sets a user's policy (`policy_source`), the `Via` hop of an effective membership |
 | joined `RowAnchor` | its quoted alias `"<id>"` (no subselect: the row is already in FROM, scope in WHERE) | reading a column of a joined endpoint object, `{rel.<id>}.col`. **It may not follow `FROM`**: there a bare name resolves as a relation on the search_path, so `FROM {rel.pg_class}` would read a catalog. The registry refuses it (T-1033), and refuses any anchor or `Rel` ID starting `pg_` or equal to `public` or `information_schema` (a schema name followed by `.table` would read it) |
 | `RelEdge`, `RelInput` | `(SELECT <Project> FROM <table> WHERE <Rel.Where>) AS "<id>"` | links, closure edges, D4 policy values. No text columns (enforced), so no name can come from them |
+| `Rollup` (not an anchor) | `LEFT JOIN (SELECT conn, <anc.g or parent> AS object_guid, count(*) FILTER (WHERE kind = ANY($n)) … GROUP BY …) AS "roll_<id>"`, read as `{roll.<id>.<count>}` (0 when the row has none) | OU-01 subtree and child counts (T-1181). One grouped pass over a `FilterAnchor` (unnest of `ancestry`, or `parent_guid`) replaces a correlated count per OU, which seq-scanned `directory_objects` per row (2.3-5 s -> 20-30 ms at 4,000 users). Joined only when a selected, filtered or sorted column reads a count; the anchor's scope applies, so counts hold in-scope rows only; kinds are bound arrays, never text. Fragments still cannot use `GROUP BY`, `unnest` or `LATERAL` |
 
 `<scope(alias)>` is the full rendered scope of §4.3 over that alias, including the token layer
 and the ancestry-complete requirement. So:
@@ -409,6 +410,13 @@ equals a pure-Go reference function `inventory.DeriveUserState(inputs, now)`. Th
   unresolved: the dependent states are `unknown_input_missing`, never the domain policy. This is not the
   lateral join over `{rel.pso}` sketched above: the PSO values come from `inventory_psos` through the
   `psoval` input Rel and only the PSO's name goes through the `pso` MaskAnchor (identity `rdn`).
+- **PSO fast path and JIT (T-1181).** When no row of `inventory_pso_applies` exists in the user's
+  connection (`hasPSOs`), a CASE per policy column takes the PSO-less resolution (`resFast`) and skips the
+  recursive walk; a domain with PSOs still walks per user (about 1 ms/user, follow-up ticket). The larger
+  cost was JIT: the compiled report query's many correlated subselects put its estimated cost far over
+  `jit_above_cost`, and compiling took 1.5-6 s (PWD-01 6.2 s -> 30 ms, GRP-02 1.8 s -> 50 ms, GRP-01
+  2 s -> 31 ms). `reportsql.Exec`, `Count` and `ExecAll` therefore `SET LOCAL jit = off` (per transaction,
+  nothing to deploy). Always check `JIT:` in EXPLAIN ANALYZE before blaming a plan.
 - **ad-expert corrections to spec §6.4** (T-0958 consult): the lockout test is inclusive
   (`now <= lockoutTime + duration`); the stored duration 0 and MinInt64 both mean "until unlocked"; expired is
   strictly `now > pwdLastSet + max age`; a negative `pwdLastSet` or `accountExpires` is Unknown; PSOs do not
