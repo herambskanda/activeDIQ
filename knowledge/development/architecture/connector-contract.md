@@ -926,7 +926,7 @@ T-0577):**
   (`write.NewFileBaseline` refuses a nil one) and is checked **before** the file is touched: a
   recorder-less append fails and leaves the file as found, so the finding is never lost by
   narrowing the file first. The connector composition wires the slog recorder (local log). The
-  Windows event-log sink for this event is **not yet implemented** (T-0837), so only the local-log
+  Windows event-log sink for this event is **not yet implemented** (T-1686), so only the local-log
   half runs today.
 - **The persisted reported set** (`baseline.json`, the file compared after a restart): its writes go
   through `ownerfile.CreateTemp` (owner-only from creation, no window under an inherited ACL) and a
