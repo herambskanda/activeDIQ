@@ -419,3 +419,26 @@ checkout (a failed `merge --abort`, for example "Unable to write index"). `merge
 that as an error and retries, instead of calling it the next ticket's conflict and reopening it
 (T-0941 was reopened twice that way). Finish or abort that merge by hand (`git -C <root> merge --abort`
 once its index is writable); every pending merge then proceeds on the next pass.
+
+## Go test parallelism and the shared PostgreSQL (T-1615)
+
+`make test-go` runs `go run ./tools/ci/gotest ./...`, not a bare `go test`:
+
+- **`-p` tracks the cores**: `GOMAXPROCS` (cgroup-aware) minus headroom for the dispatcher's concurrent
+  agent workers. Headroom is `ACTIVEDIQ_CI_HEADROOM` (default 3; on a 12-core box `-p 9`; `0` on a dedicated
+  runner). Never below 1. A malformed value fails the run. Pass `-p N` yourself to override. The old fixed
+  `-p 3` (T-0550) existed because every PG-backed package started its own containers and starved.
+- **One PostgreSQL per version per gate run** (16 and 18; `ACTIVEDIQ_TEST_PG_VERSIONS` narrows). The runner
+  starts them (`storetest.StartShared`, `max_connections=1000`), exports `ACTIVEDIQ_TEST_PG_SHARED_<v>`
+  (address and per-run generated passwords; never printed, never committed) and removes them at the end.
+  Every test still gets its own database (`NewDatabase`, dropped at cleanup), so parallel packages share a
+  server and never data. Without the variable a package starts its own container as before
+  (`go test ./pkg` by hand still works).
+- **Packages that change cluster-wide state** (roles, memberships: `Database.Break`) must use
+  `storetest.MainIsolated` in `TestMain`; they start their own containers. Today: `internal/platform/store`.
+  A new test that alters a role or `pg_hba` and uses plain `storetest.Main` will break other packages
+  intermittently; that is the symptom to look for.
+- Orphans: containers carry the harness labels and the runner's pid; the next run reaps those of a dead owner.
+- Proof: `tools/ci/proof.sh` (gate test runner section) checks a failing test fails the runner, a malformed
+  headroom is refused and `-p` is cores minus 3; `storetest.TestSharedServerGivesEachPackageItsOwnDatabase`
+  checks two attached packages get one server and two databases.

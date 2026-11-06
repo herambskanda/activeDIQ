@@ -67,6 +67,19 @@ must_fail_with "go test on a failing test" "deliberate" bash -c "cd '$tmp/gotest
 printf 'package x\n\nimport "testing"\n\nfunc TestPasses(t *testing.T) {}\n' >"$tmp/gotest/x_test.go"
 must_pass "go test" bash -c "cd '$tmp/gotest' && go test ./..."
 
+# --- gate test runner (T-1615): -p tracks the cores, a failing test still fails the gate -----------
+# ACTIVEDIQ_TEST_PG_SHARED_16 is set to a dummy so the runner does not start Docker for the fixture.
+go build -o "$tmp/gotest-runner" ./tools/ci/gotest
+gate_go() { (cd "$tmp/gotest" && ACTIVEDIQ_TEST_PG_SHARED_16=x ACTIVEDIQ_CI_HEADROOM="${HEADROOM:-}" "$tmp/gotest-runner" ./...); }
+printf 'package x\n\nimport "testing"\n\nfunc TestFails(t *testing.T) { t.Fatal("deliberate") }\n' >"$tmp/gotest/x_test.go"
+must_fail_with "the gate test runner on a failing test" "deliberate" gate_go
+printf 'package x\n\nimport "testing"\n\nfunc TestPasses(t *testing.T) {}\n' >"$tmp/gotest/x_test.go"
+must_pass "the gate test runner" gate_go
+cores=$(nproc); want=$(( cores > 3 ? cores - 3 : 1 ))
+must_fail_with "the gate test runner with a malformed headroom" "non-negative integer" env HEADROOM=lots bash -c "$(declare -f gate_go); tmp='$tmp' gate_go"
+gate_out=$(gate_go 2>&1)
+if grep -qE -- "-p $want( |$)" <<<"$gate_out"; then echo "ok: the gate test runner sets -p $want ($cores cores minus 3)"; else echo "PROOF FAILED: the gate test runner did not set -p $want"; fails=$((fails + 1)); fi
+
 # --- fitness-modules (the CLI, end to end) ----------------------------------------------------
 fit="$tmp/fit"
 mkdir -p "$fit/internal/platform/kernel" "$fit/internal/directory"

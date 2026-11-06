@@ -41,8 +41,8 @@ fmt: ## Format Go and web sources in place
 
 test: test-go test-web ## Go and web unit tests
 
-test-go: web-install ## Go tests; package parallelism bounded (-p 3) because PG-backed packages each start an embedded PostgreSQL and starve under full parallelism (T-0550)
-	go test -count=1 -p 3 -timeout 30m ./...
+test-go: web-install ## Go tests; -p = cores minus ACTIVEDIQ_CI_HEADROOM (default 3, for the dispatcher's agent workers), one shared PostgreSQL per version with a database per test (T-1615, replaces the fixed -p 3 of T-0550)
+	go run ./tools/ci/gotest ./...
 
 test-web: web-install
 	npm --prefix web run --silent test

@@ -62,6 +62,8 @@ var images = map[string]string{
 var (
 	mu      sync.Mutex
 	servers = map[string]*Server{}
+
+	isolated bool // MainIsolated: ignore the shared servers
 )
 
 // Main runs the package's tests and then removes every container the tests started.
@@ -73,6 +75,14 @@ func Main(m *testing.M) int {
 		s.stop()
 	}
 	return code
+}
+
+// MainIsolated is Main for a package whose tests change cluster-wide state (roles, role memberships and
+// attributes: Database.Break): it never uses the gate's shared server (StartShared) and starts its own
+// containers, so those changes cannot reach a test package running at the same time.
+func MainIsolated(m *testing.M) int {
+	isolated = true
+	return Main(m)
 }
 
 // Versions returns the PostgreSQL major versions the tests run against.
@@ -125,41 +135,79 @@ func start(t *testing.T, version string) *Server {
 	if s := servers[version]; s != nil {
 		return s
 	}
+	if !isolated {
+		s, err := attachShared(version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s != nil {
+			servers[version] = s
+			return s
+		}
+	}
+	if why := dockerUnavailable(); why != "" {
+		unavailable(t, why)
+	}
+	s, err := launch(version, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	servers[version] = s
+	return s
+}
+
+// dockerUnavailable returns why Docker cannot be used, or "".
+func dockerUnavailable() string {
 	if _, err := exec.LookPath("docker"); err != nil {
-		unavailable(t, "docker not found")
+		return "docker not found"
 	}
 	if out, err := exec.Command("docker", "info", "--format", "{{.ServerVersion}}").CombinedOutput(); err != nil {
-		unavailable(t, "the Docker daemon is not reachable: "+strings.TrimSpace(string(out)))
+		return "the Docker daemon is not reachable: " + strings.TrimSpace(string(out))
 	}
+	return ""
+}
+
+// launch starts one container of the major version and creates the roles. shared raises max_connections
+// for a server that many test packages use at once (see StartShared).
+func launch(version string, shared bool) (*Server, error) {
 	image := os.Getenv("ACTIVEDIQ_TEST_PG_IMAGE_" + version)
 	if image == "" {
 		image = images[version]
 	}
 	if image == "" {
-		t.Fatalf("storetest: no PostgreSQL image known for major version %q (known: 16, 18)", version)
+		return nil, fmt.Errorf("storetest: no PostgreSQL image known for major version %q (known: 16, 18)", version)
 	}
 	s := &Server{Version: version, Image: image, adminPass: randHex(12), ownerPass: randHex(12), appPass: randHex(12)}
 	harnessdocker.Reap() // containers a killed earlier run left behind
 	runArgs := append([]string{"run", "-d", "--rm"}, harnessdocker.RunArgs()...)
 	runArgs = append(runArgs, "-e", "POSTGRES_PASSWORD="+s.adminPass, "-p", "127.0.0.1::5432", image,
 		"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off")
+	if shared {
+		runArgs = append(runArgs, "-c", "max_connections=1000")
+	}
 	out, err := exec.Command("docker", runArgs...).CombinedOutput()
 	if err != nil {
-		t.Fatalf("storetest: docker run %s: %s", image, strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("storetest: docker run %s: %s", image, strings.TrimSpace(string(out)))
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	s.id = strings.TrimSpace(lines[len(lines)-1])
-	servers[version] = s
 	out, err = exec.Command("docker", "port", s.id, "5432/tcp").CombinedOutput()
 	if err != nil {
-		t.Fatalf("storetest: docker port: %s", strings.TrimSpace(string(out)))
+		s.stop()
+		return nil, fmt.Errorf("storetest: docker port: %s", strings.TrimSpace(string(out)))
 	}
 	addr := strings.TrimSpace(strings.Split(string(out), "\n")[0])
 	i := strings.LastIndex(addr, ":")
 	s.addr = strings.Trim(addr[:i], "[]") + ":" + addr[i+1:]
-	s.waitReady(t)
-	s.createRoles(t)
-	return s
+	if err := s.waitReady(); err != nil {
+		s.stop()
+		return nil, err
+	}
+	if err := s.createRoles(); err != nil {
+		s.stop()
+		return nil, err
+	}
+	return s, nil
 }
 
 func unavailable(t *testing.T, why string) {
@@ -190,8 +238,7 @@ func (s *Server) connect(ctx context.Context, user, pass, db string) (*pgx.Conn,
 	return pgx.ConnectConfig(ctx, cfg)
 }
 
-func (s *Server) waitReady(t *testing.T) {
-	t.Helper()
+func (s *Server) waitReady() error {
 	ctx := context.Background()
 	deadline := time.Now().Add(90 * time.Second)
 	var last error
@@ -204,21 +251,20 @@ func (s *Server) waitReady(t *testing.T) {
 			err = c.QueryRow(ctx, "SELECT 1").Scan(&one)
 			_ = c.Close(ctx)
 			if err == nil {
-				return
+				return nil
 			}
 		}
 		last = err
 		time.Sleep(300 * time.Millisecond)
 	}
-	t.Fatalf("storetest: PostgreSQL %s did not become ready: %v", s.Version, last)
+	return fmt.Errorf("storetest: PostgreSQL %s did not become ready: %v", s.Version, last)
 }
 
-func (s *Server) createRoles(t *testing.T) {
-	t.Helper()
+func (s *Server) createRoles() error {
 	ctx := context.Background()
 	c, err := s.connect(ctx, "postgres", s.adminPass, "postgres")
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	defer c.Close(ctx)
 	for _, r := range []struct{ name, pass string }{{OwnerRole, s.ownerPass}, {RuntimeRole, s.appPass}} {
@@ -226,26 +272,27 @@ func (s *Server) createRoles(t *testing.T) {
 		var stmt string
 		if err := c.QueryRow(ctx, `SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD %L', $1::text, $2::text)`,
 			r.name, r.pass).Scan(&stmt); err != nil {
-			t.Fatal(err)
+			return err
 		}
 		if _, err := c.Exec(ctx, stmt); err != nil {
-			t.Fatalf("storetest: create role %s: %v", r.name, err)
+			return fmt.Errorf("storetest: create role %s: %v", r.name, err)
 		}
 	}
 	// Created before the first migration, like the installer: NOLOGIN, no password, the owner its only member.
 	var stmt string
 	if err := c.QueryRow(ctx, `SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS', $1::text)`, CatrustRole).Scan(&stmt); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	if _, err := c.Exec(ctx, stmt); err != nil {
-		t.Fatalf("storetest: create role %s: %v", CatrustRole, err)
+		return fmt.Errorf("storetest: create role %s: %v", CatrustRole, err)
 	}
 	if err := c.QueryRow(ctx, `SELECT format('GRANT %I TO %I', $1::text, $2::text)`, CatrustRole, OwnerRole).Scan(&stmt); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	if _, err := c.Exec(ctx, stmt); err != nil {
-		t.Fatalf("storetest: grant %s to %s: %v", CatrustRole, OwnerRole, err)
+		return fmt.Errorf("storetest: grant %s to %s: %v", CatrustRole, OwnerRole, err)
 	}
+	return nil
 }
 
 // Database is one empty database owned by the owner role. Nothing is in it until Migrate.
