@@ -33,6 +33,10 @@ jobs:
           go run ./tools/release/sign sign -sig "dist/activediq-$TAG.cdx.json.sig" "dist/activediq-$TAG.cdx.json"
           go run ./tools/release/sign verify -pub packaging/release/release-signing.pub -sig dist/SHA256SUMS.sig dist/SHA256SUMS
           go run ./tools/release/sign verify -pub packaging/release/release-signing.pub -sig "dist/activediq-$TAG.cdx.json.sig" "dist/activediq-$TAG.cdx.json"
+      - name: Prove the agent MSI build fails on unsuppressed WiX warnings (T-1309)
+        # Builds Agent.wxs with the release flags (-wx, only -sw1149), then a fixture with an unsuppressed warning and the
+        # real file without -sw1149; exits non-zero unless the good build passes and both bad ones fail. Needs docker only.
+        run: tools/wix/test-agent-msi-gates.sh
       - name: Judge the built installer (ADR-0006 A1 on the artefact, T-0697)
         # Runs after the build and before Publish, so it gates what is uploaded. Opens every dist/*.msi with msidump and fails on a LocalSystem or other unpinned service account,
         # a non-restricted SID, privileges beyond the pinned set, or an unreviewed custom action. Prints

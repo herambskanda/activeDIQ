@@ -1,0 +1,21 @@
+<!-- Fixture (T-1309): the real Agent.wxs shape plus ONE warning that is NOT suppressed on purpose. The core
+     ServiceConfig has no failure-action attributes, so WiX 5.0.2 raises WIX0004 (the T-1249 defect). The release
+     build must fail on it: -wx, and only -sw1149 is suppressed. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="activeDIQ Agent" Manufacturer="skenzeriq" Version="$(var.Version)" UpgradeCode="6f3b8c1e-5d1a-4f6e-9a57-3c2b7d0e4a11" Scope="perMachine">
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="AgentDir" Name="agent" />
+    </StandardDirectory>
+    <ComponentGroup Id="AgentFiles" Directory="AgentDir">
+      <Component Id="AgentExe" Guid="*">
+        <File Id="AgentExeFile" Source="$(var.AgentExe)" Name="activediq-agent.exe" KeyPath="yes" />
+        <ServiceInstall Id="AgentService" Name="activeDIQAgent" Type="ownProcess" Start="auto" ErrorControl="normal" Account="NT SERVICE\activeDIQAgent" />
+        <ServiceConfig ServiceName="activeDIQAgent" FirstFailureActionType="restart" Install="yes" />
+      </Component>
+      <Component Id="SetupExe" Guid="*">
+        <File Id="SetupExeFile" Source="$(var.SetupExe)" Name="agentsetup.exe" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+    <Feature Id="Main"><ComponentGroupRef Id="AgentFiles" /></Feature>
+  </Package>
+</Wix>
