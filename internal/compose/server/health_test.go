@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	healthapi "github.com/skenzeriq/activediq/internal/platform/health/api"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
+	healthapi "github.com/skenzeriq/activediq/internal/platform/health/api"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 )
@@ -24,7 +24,7 @@ func (s stubPinger) Ping(context.Context) error { return s.err }
 // get serves one anonymous GET through the composed API handler (apihost over the embedded contract).
 func getHealth(t *testing.T, p pinger, log *slog.Logger, path string) *httptest.ResponseRecorder {
 	t.Helper()
-	h, err := buildAPI(config.Config{APIBodyBudget: config.DefaultAPIBodyBudget}, testLimiter(t), buildHealth(p, log))
+	h, err := buildAPI(config.Config{APIBodyBudget: config.DefaultAPIBodyBudget}, testLimiter(t), healthapi.Bind(newHealth(p, log)))
 	if err != nil {
 		t.Fatal(err)
 	}

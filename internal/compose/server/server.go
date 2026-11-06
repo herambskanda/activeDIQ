@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	healthapi "github.com/skenzeriq/activediq/internal/platform/health/api"
 	"github.com/skenzeriq/activediq/internal/platform/notify/syslog"
 	"log/slog"
 	"net"
@@ -23,6 +22,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apitls"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
+	healthapi "github.com/skenzeriq/activediq/internal/platform/health/api"
 	"github.com/skenzeriq/activediq/internal/webui"
 
 	"github.com/skenzeriq/activediq/internal/platform/fleet/gateway"
