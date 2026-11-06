@@ -1,7 +1,7 @@
 ---
 title: M2 delivery plan — epics and checkpoint 2a tickets
 date: 2026-10-02
-updated: 2026-10-02
+updated: 2026-11-06
 status: draft
 owner: project-manager
 ---
@@ -24,6 +24,10 @@ of truth; this file records the reasoning.
 
 **Revision 3 (2026-10-02).** T-0127 landed, so E-015 now carries ADM-045 on the board. The
 risk row for that patch is closed. The AC-amendment risk now points to T-0129.
+
+**Revision 4 (2026-11-06, T-1558).** Audit of every T-id against the board. The board was
+renumbered after revision 3, so 64 of the table keys name other work. The tables and prose keep
+the plan ids as history. **§5a maps each plan key to the real board tickets** and is what to use.
 
 ## 1. M2 epics on the board
 
@@ -237,6 +241,8 @@ Every primitive waits for both.
 
 ## 5. Checkpoint 2a tickets
 
+> **Plan ids, not board ids.** Most T-ids in this section no longer name the same ticket on the board. Use §5a.
+
 Keys match the `Plan:` line in each ticket body. M1 = foundation (roadmap E1.6), M2 = 2a feature.
 
 | Key | Ticket | Title | Type · owner | P | Epic · M | Depends on |
@@ -315,3 +321,95 @@ of Ready, but they stay in backlog until the Windows lab decision (Q5) exists.
 **Board housekeeping:** T-0127 (chore · factory-director) added `factory epic set` and patched
 ADM-045 onto E-015 (§1). It is done. T-0129 (`ticket amend`, P2) folds the AC AMENDMENT notes
 into the AC lists (decision 12).
+
+## 5a. Board crosswalk (T-1558 audit, 2026-11-06)
+
+**The `T-` ids in the §5 tables and the prose of this plan are revision-3 plan ids. The board was renumbered after T-0031, so most of them now name other work (T-1024 repointed WA1–WA4 only).** This crosswalk is authoritative: for each plan key it lists the real board tickets, read from `factory ticket list` on 2026-11-06. "None" means no ticket carries that work: it was re-cut or never cut. The plan text is kept as the historical record. Do not look up a plan id with `ticket show`.
+
+| Key | Plan id | Plan title | Board ticket(s) | Status · Epic · M | Note |
+|---|---|---|---|---|---|
+| S1 | T-0064 | Specify the connector read contract: Describe, search, read, change feed | T-0091 Contract v1.1: connector write group — Plan, Apply and Verif | done · E-001 · M1 | No v1 read-contract spec ticket; contract revisions v1.1/v1.2 are the nearest |
+|  |  |  | T-0122 Connector contract v1.2: apply T-0108 Tier-0 tightenings (co | done · E-001 · M1 |  |
+| S2 | T-0065 | Specify inventory tables, sync passes and the search index | T-1188 Plan the sync module: full sync + DirSync of active AD conne | done · E-002 · M2a | Sync plan only; inventory-table spec not a separate ticket |
+| S3 | T-0066 | Write the find spec: universal search, AD Explorer, object page, history | None | — | No find-spec ticket; M2a search work starts at T-1090/T-1093 |
+| S4 | T-0067 | Write the 2a reports spec: library slice, run, scope, export, schedule | T-0865 Spec the reports module contract: definition AST, compiler,  | done · E-002 · M2a | Spec of record: knowledge/product/specs/reports-2a.md; T-0865 is the module contract |
+| S5 | T-0068 | Write the AD forest connection spec: onboarding, rights check, sync health | None | — | No connection-spec ticket on the board |
+| S6 | T-0069 | Define the 2a OpenAPI operations: sign-in, connections, search, reports | T-0866 OpenAPI contract for the 2a report operations | done · E-002 · M2a | Reports operations (T-0866) and auth-plane operations (T-0193) |
+|  |  |  | T-0193 OpenAPI auth-plane operations: AN-8 break-glass, AN-10 secon | done · E-001 · M2a |  |
+| P3 | T-0070 | Build attribute codecs: GUID, SID, FILETIME, GeneralizedTime, flags | None | — | No attribute-codec ticket found (T-1043 is a later filetime bug) |
+| P3S | T-0071 | Build the Secret type and the unicodePwd codec | T-0057 Secret type + unicodePwd codec (safe-primitives §5.6): build | done · E-001 · M1 |  |
+| P2 | T-0072 | Build the DN parser and builder with ObjectRef and GUIDRef | T-0102 P2 dn: typed DN parse/build/compare (RFC 4514) and ObjectRef | done · E-001 · M1 |  |
+| P1 | T-0073 | Build the LDAP filter AST, renderer and admin-filter parser | T-0101 P1 ldapfilter: filter AST, RFC 4515 canonical renderer, bina | done · E-001 · M1 | AST/renderer T-0101; parser T-0114 |
+|  |  |  | T-0114 P1 ldapfilter: ParseAdminFilter / ParseFilterAST (strict RFC | done · E-001 · M1 |  |
+| P6S | T-0028 | Specify the typed security-descriptor primitive (MS-DTYP SD/ACL model) | T-0149 Build the security-descriptor primitive and golden tests per | done · E-001 · None | Primitive built directly; no separate spec ticket |
+| P6 | T-0118 | Build the security-descriptor read path: SD, ACL, object ACEs, SD_FLAGS | T-1019 Build the security-descriptor read path: fetch nTSecurityDes | done · E-002 · M2a |  |
+| P5 | T-0074 | Complete the SQL primitive: LikePattern, capped lists, protocol guard | T-0014 Add store.LikePattern with NUL and UTF-8 rejection and corpu | done · E-001 · M1 | LikePattern only |
+| P5R | T-0075 | Build the report compiler and dataset registry (reportsql, EP-8) | T-0957 store/reportsql: registry, Compile, CompileCount, Exec, scop | done · E-002 · M2a |  |
+| P4P | T-0076 | Build the constant-argv process runner platform/proc | None | — | Not cut; no proc/pslit/psx/pshost tickets exist |
+| P4L | T-0077 | Build the display-only PowerShell literal platform/pslit | None | — | Not cut |
+| P4X | T-0078 | Build the psx typed PowerShell client and op manifest | None | — | Not cut |
+| P4H | T-0079 | Build the pshost sidecar: typed AddCommand/AddParameter host | None | — | Not cut |
+| C1 | T-0080 | Bind the AD provider with signing and CBT; keytab credential; Describe | T-0092 Connector AD session: LDAPS bind, rootDSE, safe search and R | done · E-001 · M1 | LDAPS session; SASL GSSAPI bind |
+|  |  |  | T-0560 Connector AD session: SASL GSSAPI bind over LDAPS with signi | done · E-001 · None |  |
+| C2 | T-0081 | Serve the connector contract over the embedded transport with directory/client | T-0683 Mount Read and ScopedSearch on the connector tunnel (TunnelB | done · None · M1 | Read/ScopedSearch mounted on the tunnel |
+| C3 | T-0082 | Implement ScopedSearch, Read and ReadPerDC with scope enforcement | T-0115 P1 scope: ScopedSearch, ReadSecret, SecretAttrs schema half  | done · E-001 · M1 |  |
+| C4 | T-0083 | Implement ChangeFeed: DirSync with object security, deletes, cookies | T-1193 connector/ad: DirSync session primitive (object-security mod | done · E-002 · M2a | DirSync primitive, served feed, client reader |
+|  |  |  | T-1194 connector/read: serve ChangeFeed (prime, resume) with the co | done · E-002 · M2a |  |
+|  |  |  | T-1195 client: ChangeFeed stream reader that yields batches only fr | done · E-002 · M2a |  |
+| T1 | T-0053 | Tier-0 set computation, connector effective-rights verification and the connector-side Tier-0 guard (existing) | T-0093 Connector AD tier0 classifier: computed set C1-C15, designat | done · E-001 · M1 | Tier-0 classifier, rights check, Plan/Apply guard |
+|  |  |  | T-0096 Connector AD onboarding rights check (VerifyConnection, TM § | done · E-001 · M1 |  |
+|  |  |  | T-0098 Connector Plan/Apply RPC handlers with independent tier0 gua | done · E-001 · M1 |  |
+| K1 | T-0084 | Build platform/jobs: tenant-carrying jobs, leases and schedules | T-0025 jobs: kind registry (EP-5) with required timeout and typed-a | done · E-001 · M1 | Registry, tenant wrapper, leases, worker loop |
+|  |  |  | T-0026 jobs: tenant wrapper running a claimed job in WithTenant, pl | done · E-001 · M1 |  |
+|  |  |  | T-0027 jobs: DM-06 platform leases making Rescue and Clean singleto | done · E-001 · M1 |  |
+|  |  |  | T-0028 jobs: polling worker loop with graceful shutdown | done · E-001 · M1 |  |
+| K3 | T-0085 | Build the module host: Registrar, capabilities, generated module lists | None | — | Not cut; T-0652 (backlog) generates the agent module list |
+| K2 | T-0086 | Build apihost: strict JSON, problem types, x-permission, UI mount | T-0033 Build apihost: middleware chain, strict decode, problem rend | done · E-001 · M1 |  |
+| K4 | T-0087 | Build platform/keys: KEK adapter, tenant data keys, Seal and Unseal | T-0126 platform/keys: KEK provider, per-tenant DEK wrap (tenant ctx | done · E-001 · None | Provider and tenant key store |
+|  |  |  | T-0520 platform/keys: DM-02 tenant key store (migration), server-ro | done · E-001 · M1 |  |
+| K5 | T-0088 | Build platform/audit: per-tenant hash chain, checkpoints, verifier | T-0132 Build the audit chain of ADR-0005 (audit_event, audit_head,  | done · E-001 · M1 |  |
+| K6 | T-0089 | Build platform/authz: permissions, roles, scoped assignments (EP-6) | T-0880 authz.ReadScope types, EP-6 ScopeEvaluator host and delegati | done · E-002 · M2a | EP-6 read scope; roles live elsewhere |
+| K7 | T-0090 | Build platform/blob with the fs adapter and tenant-prefixed keys | None | — | No blob-platform build ticket (T-0498, T-1083 touch blob) |
+| K8 | T-0121 | Build platform/authn as the EP-10 host with password and TOTP methods | None | — | Split across session/TOTP/SSO tickets (T-0194, T-0361, T-0201) |
+| B0 | T-0119 | Build the connection model and tables: Connection, credential metadata, binding | T-0099 connections: DM-10 Connection store and lifecycle state mach | done · E-001 · M1 |  |
+| B1 | T-0091 | Create inventory tables and the inventory read API | None | — | Not cut as one ticket; inventory pieces under E-002 (T-0949) |
+| B2 | T-0092 | Sync each naming context into the inventory: full, incremental, resync | T-1188 Plan the sync module: full sync + DirSync of active AD conne | done · E-002 · M2a | Plan, patch apply, incremental cycle |
+|  |  |  | T-1197 sync: apply a DirSync ObjectChange patch to inventory (SET/C | done · E-002 · M2a |  |
+|  |  |  | T-1198 sync: DirSync incremental cycle per naming context with Sync | ready · E-002 · M2a |  |
+| B3 | T-0093 | Create and verify AD connections with sync status (connections module) (scope narrowed: model and tables moved to T-0119) | T-0099 connections: DM-10 Connection store and lifecycle state mach | done · E-001 · M1 | Lifecycle and activation gate |
+|  |  |  | T-0100 connections: activation gate on VerifyConnection, audited st | done · E-001 · M1 |  |
+| B4 | T-0094 | Evaluate directory delegation scopes over inventory ancestry (EP-6) | T-0880 authz.ReadScope types, EP-6 ScopeEvaluator host and delegati | done · E-002 · M2a |  |
+| B9 | T-0095 | Build platform/notify: SMTP delivery through the single egress client | T-0950 platform/notify: SMTP delivery, DM-84 Delivery, allowed reci | done · E-002 · M2a |  |
+| B5 | T-0096 | Build console sign-in: first-run setup, local accounts with TOTP, sessions (scope narrowed: authn host moved to T-0121) | T-0707 First-run setup wizard: create the first tenant owner after  | done · None · None | First-run wizard, sessions, auth-plane operations |
+|  |  |  | T-0194 authn session store: hashed session IDs in PostgreSQL, idle/ | done · E-001 · M2a |  |
+|  |  |  | T-0193 OpenAPI auth-plane operations: AN-8 break-glass, AN-10 secon | done · E-001 · M2a |  |
+| B6 | T-0097 | Search the inventory across domains with RBAC trimming (search module) | T-1096 search module: ranked, scope-trimmed universal search handle | done · E-002 · M2a |  |
+| B7 | T-0098 | Serve object read, explorer children and the history timeline | None | — | Not cut |
+| B8 | T-0099 | Run canned reports with scope and filters (reports module) | T-0891 Report run history list (GET /reports/runs) and run retry | done · E-002 · M2a | Run history, retry, definitions API |
+|  |  |  | T-0983 Handlers for listReportRuns and retryReportRun | done · E-002 · M2a |  |
+|  |  |  | T-1105 Reports API: serve listReportDefinitions and getReportDefini | done · E-002 · M2a |  |
+| B10 | T-0100 | Ship the remaining 2a canned report definitions | T-1091 P1 grooming: plan the reports library to 60+ reports and rea | done · E-002 · M2a | Library batches planned by T-1091 |
+| B11 | T-0101 | Build CSV and XLSX export encoders with formula neutralisation | T-0150 Build export encoders: CSV/XLSX formula neutralisation, stre | done · E-001 · None |  |
+| B12 | T-0102 | Build PDF and HTML report encoders | T-0964 Report export: PDF and HTML encoders and formats | done · E-002 · M2a |  |
+| B13 | T-0103 | Export report runs and store them as expiring artefacts | T-0963 Report export: digest, stored-run source, CSV and XLSX jobs, | done · E-002 · M2a |  |
+| B14 | T-0104 | Schedule reports and deliver them by e-mail | T-0965 Report schedules: Actions, fire job, owner-authority checks, | ready · E-002 · M2a |  |
+| D1 | T-0105 | Design the find flows: search, explorer, object page, history | None | — | No find-flows design ticket |
+| D2 | T-0106 | Design the report flows: library, run, results, export, schedule | T-0867 Design the 2a report flows: library, run, results, export, s | done · E-002 · M2a |  |
+| D3 | T-0107 | Design sign-in, first-run and connection onboarding flows | None | — | No sign-in/onboarding design ticket |
+| UC1 | T-0108 | Build the data table and empty, error and loading states | None | — | Not cut |
+| UC2 | T-0109 | Build the search field, command palette, tree and timeline components | T-1099 web: let a web module contribute palette entries and search- | done · E-002 · M2a | Palette contributions and Ctrl+K |
+|  |  |  | T-1101 console: Ctrl+K / '/' command palette wired to universal sea | done · E-002 · M2a |  |
+| W0 | T-0122 | Build the web console shell and the EP-15 screen-module on-ramp | None | — | Not cut |
+| W1 | T-0110 | Build the console shell with first-run, sign-in and MFA screens (scope narrowed: shell moved to T-0122) | T-0764 Console sign-in screen: a 401 shows only 'Your session has e | done · None · M1 | Sign-in screens |
+|  |  |  | T-0772 Console sign-in: WebAuthn second factor (follow-up to T-0764 | done · None · M2a |  |
+| W2 | T-0111 | Build connection onboarding and sync health screens | None | — | Not cut |
+| W3 | T-0112 | Build universal search and results screens | T-0670 Walking skeleton 3/4: console search page (real UI calls the | done · None · M1 | Walking-skeleton search page |
+| W4 | T-0113 | Build AD Explorer, the object page and the history timeline screens | None | — | Not cut |
+| W5 | T-0114 | Build report library, run, results and export screens | T-0966 Reports console: library, search hits, run and results scree | done · E-002 · M2a |  |
+| W6 | T-0115 | Build report schedule screens | T-0902 Reports console screens: export and schedule (from T-0867 de | backlog · E-002 · M2a |  |
+| X1 | T-0116 | Prove checkpoint 2a on the lab: sync, search latency, report accuracy | T-0671 Walking skeleton 4/4: end-to-end proof on the Windows lab (t | ready · None · M1 | Walking skeleton 4/4 is the nearest; 2a lab proof not cut |
+| L2 | T-0120 | AD lab: multiforest tier with two Samba forests for cross-domain tests | T-1620 Multiforest lab test: cross-domain assignment evaluated per  | backlog · E-006 · None | Multiforest lab test; the lab tier itself is not cut |
+| WA1 | T-0123 | Build the SSPI GSSAPI adapter for the Windows server profile | T-1020 Build the SSPI GSSAPI adapter for the Windows server profile | blocked · E-001 · M2 |  |
+| WA2 | T-0124 | Build the gMSA credential source for the Windows server profile | T-1021 Build the gMSA credential source for the Windows server prof | blocked · E-001 · M2 |  |
+| WA3 | T-0125 | Build the DPAPI-NG or TPM KEK adapter for the Windows server profile | T-0527 Production key providers: dpapi-ng, tpm2, kms, vault behind  | backlog · E-001 · M2 |  |
+| WA4 | T-0126 | Build the Windows service host for the server role | T-1022 Build the Windows service host for the server role (was WA4) | blocked · E-001 · M2 |  |
