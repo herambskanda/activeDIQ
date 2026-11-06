@@ -167,15 +167,28 @@ func IsTest(file string) bool { return strings.HasSuffix(file, "_test.go") }
 // TestSupport lists the packages that exist only to be imported by tests: they start the Docker
 // PostgreSQL of the integration suites and run DDL by hand, which product code may not do. They are
 // judged like test files, and product code may not import them (FF-SP1 test-support-import). Each is
-// named, never matched by a "…test" suffix, so a new one is a reviewed change to this list.
+// named, never matched by a "…test" suffix, so a new one is a reviewed change to this list; TestTestSupportComplete fails for any internal/ package named …test or …fake that is missing here.
 var TestSupport = []string{
 	"internal/platform/store/storetest",
-	"internal/platform/operation/operationtest", // the Contract kit: fake store, fake directory and an allow-all authoriser; tests only (T-1222)
-	"internal/platform/tenant/tenanttest",       // creates tenants and mints tenant IDs for tests; a product import would bypass ADR-0002 rule 5 (T-1222)
-	"internal/platform/jobs/jobstest",           // fleet-wide claim lapse: a product import could double-run jobs
-	"internal/testlab",                          // lab environment discovery (.lab.env, LDAPS dial to the lab DC); imported by *_test.go and storetest only (T-0800)
-	"internal/testlab/harnessdocker",            // docker run/rm/reap of harness Postgres containers, fixed argv (T-0377, T-0800)
-	"internal/connector/labadmin",               // lab-only LDAP admin that builds hostile DNs by hand in lab tests (T-0800)
+	"internal/platform/operation/operationtest",     // the Contract kit: fake store, fake directory and an allow-all authoriser; tests only (T-1222)
+	"internal/platform/tenant/tenanttest",           // creates tenants and mints tenant IDs for tests; a product import would bypass ADR-0002 rule 5 (T-1222)
+	"internal/platform/jobs/jobstest",               // fleet-wide claim lapse: a product import could double-run jobs
+	"internal/testlab",                              // lab environment discovery (.lab.env, LDAPS dial to the lab DC); imported by *_test.go and storetest only (T-0800)
+	"internal/testlab/harnessdocker",                // docker run/rm/reap of harness Postgres containers, fixed argv (T-0377, T-0800)
+	"internal/connector/labadmin",                   // lab-only LDAP admin that builds hostile DNs by hand in lab tests (T-0800)
+	"internal/platform/authz/authztest",             // forges authz.ReadScope; production must never import (T-1679)
+	"internal/platform/keys/keystest",               // fake KMS: a product import would run with fake key custody (T-1679)
+	"internal/platform/authn/sso/saml/samltest",     // SAML IdP/assertion kit: signs assertions for tests (T-1679)
+	"internal/platform/authn/sso/signin/signintest", // sign-in flow kit: bypasses the real identity providers (T-1679)
+	"internal/platform/notify/mailtest",             // fake mail transport (T-1679)
+	"internal/platform/apihost/apitest",             // API host test harness with test auth (T-1679)
+	"internal/platform/corpus/corpustest",           // corpus fixtures for tests (T-1679)
+	"internal/platform/module/moduletest",           // module-registry test kit (T-1679)
+	"internal/platform/export/pdf/pdftest",          // PDF test helpers (T-1679)
+	"internal/directory/odata/odatatest",            // fake OData directory server (T-1679)
+	"internal/directory/client/clienttest",          // fake directory client (T-1679)
+	"internal/directory/connection/connectiontest",  // fake directory connection (T-1679)
+	"internal/connector/graph/graphtest",            // fake Microsoft Graph (T-1679)
 }
 
 // SQLForwarder names one access wrapper whose Exec/Query/QueryRow pass their own SQL parameter to the
