@@ -323,6 +323,7 @@ func TestMismatchedOpRefusedBeforeTransport(t *testing.T) {
 		"other connection": {func(o *WriteOp) { o.Target.Connection = "other" }, ErrDigest},
 		"other object":     {func(o *WriteOp) { o.Target.GUID = ncGUID }, ErrDigest},
 		"unknown kind":     {func(o *WriteOp) { o.DigestKind = "user.unknown" }, ErrUnknownKind},
+		"empty kind":       {func(o *WriteOp) { o.DigestKind = "" }, ErrUnknownKind},
 		"no connection":    {func(o *WriteOp) { o.Target.Connection = "" }, ErrInvalidOp},
 		"other nc":         {func(o *WriteOp) { o.Target.NC = otherNC }, ErrDigest},
 		"empty nc":         {func(o *WriteOp) { o.Target.NC = "" }, ErrDigest},
