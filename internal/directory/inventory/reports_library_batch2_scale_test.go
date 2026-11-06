@@ -33,6 +33,8 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 		users, comps = n, n/4
 	}
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		t.Parallel() // each version has its own container; the two loads overlap instead of adding up
+		loadStart := time.Now()
 		e := setup(t, s)
 		reg := e.registry(t)
 		l, err := library.Load(library.Shipped(), library.Options{Datasets: inventory.Datasets(), Registry: reg})
@@ -45,16 +47,24 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 		var batch []inventory.Observation
 		flush := func() {
 			if len(batch) > 0 {
+				n, st := len(batch), time.Now()
+				defer func() { t.Logf("flush %d took %v", n, time.Since(st).Round(time.Millisecond)) }()
 				if _, err := e.populate(t, e.adA, hBase.Add(time.Hour), batch...); err != nil {
 					t.Fatal(err)
 				}
 				batch = batch[:0]
 			}
 		}
+		flushes := 0
 		add := func(o inventory.Observation) {
 			batch = append(batch, o)
 			if len(batch) == 1000 {
 				flush()
+				if flushes++; flushes%4 == 0 { // keep the planner's statistics current, as autovacuum would
+					if err := e.d.ExecOwner(context.Background(), "ANALYZE"); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
 		}
 		members := make([][]string, groups)
@@ -94,6 +104,7 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		t.Logf("setup and load of %d objects took %v", users+comps+ous+groups, time.Since(loadStart).Round(time.Second))
 		syncDays := 14
 		e.policyTx(t, func(ctx context.Context, tx store.Tx, w inventory.PolicyWriter) error {
 			return w.SetDomainPolicy(ctx, tx, e.adA, inventory.GUID(hDom),
