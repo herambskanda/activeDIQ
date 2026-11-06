@@ -461,6 +461,11 @@ const JOBS = {
     moved: 'internal/directory/x/y.go:30:9: conversion to authz.ObjectID is forbidden',
     other: 'internal/directory/x/z.go:3:2: conversion to authz.ObjectID is forbidden',
   },
+  'fitness-search': {
+    line: 'internal/modules/reports/export/e.go:5 SE1 [scope-renderer]: ReadScope.Terms is called outside authz and store/reportsql',
+    moved: 'internal/modules/reports/export/e.go:9 SE1 [scope-renderer]: ReadScope.Terms is called outside authz and store/reportsql',
+    other: 'internal/modules/users/u.go:6 SE1 [scope-renderer]: Admits is called outside authz',
+  },
   'fitness-grantbootstrap': {
     line: 'internal/modules/rbac/grant.go:55:4: reference to GrantBootstrap',
     moved: 'internal/modules/rbac/grant.go:70:4: reference to GrantBootstrap',
