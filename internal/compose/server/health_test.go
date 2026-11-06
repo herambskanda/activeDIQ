@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	healthapi "github.com/skenzeriq/activediq/internal/platform/health/api"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
+	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 )
@@ -82,4 +84,45 @@ func TestHealthReadyFollowsTheRealStore(t *testing.T) {
 			t.Fatalf("ready with a closed store = %d %q; want 503", rec.Code, rec.Body.String())
 		}
 	})
+}
+
+// T-1011 AC1: GET /healthz and /readyz (AN-1, nonApiRoutes) answer anonymously as the /api/v1/health
+// operations do, status and body, including the detail-free 503 and the log-only reason.
+func TestRootProbesAnswerAsTheHealthOperations(t *testing.T) {
+	pol, err := apihost.LoadPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	serve := func(p pinger, log *slog.Logger, method, path string) *httptest.ResponseRecorder {
+		hh := newHealth(p, log)
+		h, err := buildAPIPortsWith(config.Config{APIBodyBudget: config.DefaultAPIBodyBudget}, pol, permissionCatalogue(),
+			failClosedPorts(testLimiter(t)), healthProbes(hh, log), healthapi.Bind(hh))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+		return rec
+	}
+	pairs := map[string]string{"/healthz": "/api/v1/health/live", "/readyz": "/api/v1/health/ready"}
+	for root, op := range pairs {
+		got, want := serve(stubPinger{}, nil, http.MethodGet, root), serve(stubPinger{}, nil, http.MethodGet, op)
+		if got.Code != 200 || got.Body.String() != want.Body.String() || got.Header().Get("Content-Type") != want.Header().Get("Content-Type") {
+			t.Errorf("%s = %d %q (%s); want as %s: %d %q", root, got.Code, got.Body.String(), got.Header().Get("Content-Type"), op, want.Code, want.Body.String())
+		}
+	}
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	failing := stubPinger{errors.New("dial tcp 10.0.0.5:5432: connection refused")}
+	rec := serve(failing, log, http.MethodGet, "/readyz")
+	if rec.Code != http.StatusServiceUnavailable || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/problem+json") ||
+		strings.Contains(rec.Body.String(), "10.0.0.5") || strings.Contains(rec.Body.String(), "detail") {
+		t.Errorf("/readyz with the store down = %d %q; want a detail-free 503 problem", rec.Code, rec.Body.String())
+	}
+	if rec := serve(failing, log, http.MethodGet, "/healthz"); rec.Code != http.StatusOK {
+		t.Errorf("/healthz with the store down = %d; want 200", rec.Code)
+	}
+	if rec := serve(stubPinger{}, nil, http.MethodPost, "/healthz"); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST /healthz = %d; want 405", rec.Code)
+	}
 }
