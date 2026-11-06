@@ -3,8 +3,8 @@
 // job" into a Graph client that authenticates with that tenant's own certificate.
 //
 // The tenant comes from the job's context and from nowhere else (a job argument naming a tenant is not
-// consulted). The Source below is where material is read from; the sealed SQL implementation lives in
-// credential/sealed (DM-11.I1: only code under internal/connector unseals). Resolver is the single
+// consulted). The Source below is where material is read from; the sealed SQL implementation will live in
+// credential/sealed (T-1675; not built yet; DM-11.I1: only code under internal/connector unseals). Resolver is the single
 // caller of graph.New in product code; the fitness tripwire in compose/fleetproof pins that.
 package credential
 
