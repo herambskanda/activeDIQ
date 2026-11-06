@@ -16,7 +16,8 @@ package inventory
 //     leaves the policy unresolved: the states that need it are unknown_input_missing, never the
 //     domain policy.
 //   - Locked: lockoutTime non-zero and (duration indefinite, or now <= lockoutTime + duration).
-//     Expired: pwdLastSet + max age < now, strictly. Both ages are whole seconds; 0 is "forever".
+//     Expired: pwdLastSet + max age < now, strictly. Both ages are whole seconds; 0 is the codec's normalised "forever",
+//     produced from MinInt64 (max age) or 0/MinInt64 (lockout duration), never from a raw max age of 0 (T-1549).
 const (
 	uac            = "{t}.user_account_control"
 	trustMask      = "14336"

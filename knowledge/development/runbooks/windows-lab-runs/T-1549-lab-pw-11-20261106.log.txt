@@ -1,0 +1,69 @@
+# LAB-PW-11 raw output, dc1 (Windows Server 2025 Standard Evaluation, build 26100, domain functional level Windows2025Domain), 2026-11-06, under with-dc1-lock
+
+## Run 1 (pw11.ps1; its domain-policy decoder overflowed, only FGPP and error lines are valid)
+OS: Microsoft Windows Server 2025 Standard Evaluation build 26100
+Functional level: Windows2025Domain
+--- 1 Set-ADDefaultDomainPasswordPolicy -MaxPasswordAge 0
+ok
+--- 1b restore 42d then Set -MaxPasswordAge 00:00:00 via string
+--- 2 net accounts /maxpwage:unlimited
+--- 3 raw LDAP write of 0 (ADSI)
+ERR: Exception calling "SetInfo" with "0" argument(s): "A device attached to the system is not functioning.
+--- 4 GPO Default Domain Policy MaximumPasswordAge = 0 (GptTmpl.inf) + gpupdate
+--- 4b secedit export of effective policy
+--- 5 FGPP New-ADFineGrainedPasswordPolicy -MaxPasswordAge 0
+ok
+FGPP raw msDS-MaximumPasswordAge = -9223372036854775808
+--- 5b FGPP raw LDAP write 0
+ERR: The modification was not permitted for security reasons
+FGPP raw after = -9223372036854775808
+--- 5c FGPP -MaxPasswordAge 10675199.02:48:05.4775808 (max TimeSpan?)
+--- restore
+
+## Run 2 (pw11b.ps1, Int64 reads; script saved beside this file)
+with-dc1-lock: holding dc1 lock /tmp/claude-1000/activediq-dc1.lock (pid 2669036, waited 0s)
+ORIGINAL raw = -36288000000000 (0xFFFFDEFF0AA68000) cmdlet=42.00:00:00
+--- A Set-ADDefaultDomainPasswordPolicy -MaxPasswordAge 0
+raw = -9223372036854775808 (0x8000000000000000)
+restored 42d raw = -36288000000000
+--- B net accounts /maxpwage:unlimited
+raw = -9223372036854775808 (0x8000000000000000)
+--- C direct LDAP write maxPwdAge=0 via Set-ADObject
+ERR: The parameter is incorrect
+raw = -36288000000000
+--- D GPO MaximumPasswordAge via GptTmpl.inf (version bumped)
+GptTmpl MaximumPasswordAge=0 -> raw = -36288000000000 (0xFFFFDEFF0AA68000) cmdlet=42.00:00:00
+Set-Content : The process cannot access the file '\\win.activediq.test\SYSVOL\win.activediq.test\Policies\{31B2F340-016D-11D2-945F-00C04FB984F9}\MACHINE\Microsoft\Windows NT\SecEdit\GptTmpl.inf' because it is being used by another process.
+At C:\lab\pw11b.ps1:23 char:3
++   Set-Content $inf $new -Encoding Unicode
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:) [Set-Content], IOException
+    + FullyQualifiedErrorId : System.IO.IOException,Microsoft.PowerShell.Commands.SetContentCommand
+ 
+GptTmpl MaximumPasswordAge=-1 -> raw = -36288000000000 (0xFFFFDEFF0AA68000) cmdlet=42.00:00:00
+--- E FGPP
+New-ADFineGrainedPasswordPolicy -MaxPasswordAge 0 -> raw = -9223372036854775808 (0x8000000000000000)
+raw 0 write: ERR The modification was not permitted for security reasons
+--- restore
+Set-ADDefaultDomainPasswordPolicy : Illegal modify operation. Some aspect of the modification is not permitted
+At C:\lab\pw11b.ps1:41 char:1
++ Set-ADDefaultDomainPasswordPolicy -Identity $dns -MaxPasswordAge $ori ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (win.activediq.test:ADDefaultDomainPasswordPolicy) [Set-ADDefaultDomai    nPasswordPolicy], ADIllegalModifyOperationException
+    + FullyQualifiedErrorId : ActiveDirectoryServer:8311,Microsoft.ActiveDirectory.Management.Commands.SetADDefaultDom    ainPasswordPolicy
+ 
+FINAL raw = -36288000000000 original -36288000000000; GptTmpl restored: False; GPC version 15 (was 15)
+
+
+## Run 3 (pw11c.ps1, GPO path via local SYSVOL, version bumped)
+with-dc1-lock: holding dc1 lock /tmp/claude-1000/activediq-dc1.lock (pid 2719998, waited 0s)
+gp=C:\Windows\SYSVOL\domain\Policies\{31B2F340-016D-11D2-945F-00C04FB984F9}
+CURRENT inf lines: MinimumPasswordAge = 1;MaximumPasswordAge = 42
+CURRENT ini: [General];Version=15
+GPC version 15
+GptTmpl MaximumPasswordAge=0 (GPO ver 16) -> raw = -36288000000000 (0xFFFFDEFF0AA68000) cmdlet=42.00:00:00
+  effective: MaximumPasswordAge = 42
+GptTmpl MaximumPasswordAge=-1 (GPO ver 17) -> raw = -36288000000000 (0xFFFFDEFF0AA68000) cmdlet=42.00:00:00
+  effective: MaximumPasswordAge = 42
+restored inf identical: True; GPC ver 15; raw -36288000000000 (orig -36288000000000)
+

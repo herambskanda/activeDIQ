@@ -410,7 +410,7 @@ equals a pure-Go reference function `inventory.DeriveUserState(inputs, now)`. Th
   lateral join over `{rel.pso}` sketched above: the PSO values come from `inventory_psos` through the
   `psoval` input Rel and only the PSO's name goes through the `pso` MaskAnchor (identity `rdn`).
 - **ad-expert corrections to spec §6.4** (T-0958 consult): the lockout test is inclusive
-  (`now <= lockoutTime + duration`); the stored duration 0 and MinInt64 both mean "until unlocked"; expired is
+  (`now <= lockoutTime + duration`); the stored *lockout* duration 0 and MinInt64 both mean "until unlocked" (for a *max age* only MinInt64 means never; a raw 0 is Unknown, T-1549); expired is
   strictly `now > pwdLastSet + max age`; a negative `pwdLastSet` or `accountExpires` is Unknown; PSOs do not
   apply to computers or krbtgt.
 - **Deviations to know.** (1) The test oracle is the test function `world8.derive`, not an exported
@@ -423,7 +423,7 @@ equals a pure-Go reference function `inventory.DeriveUserState(inputs, now)`. Th
   `pso_precedence_not_read`, `pso_interval_not_read`, `domain_policy_not_read` (domain row or interval
   missing), `account_inputs_not_read` (uac, SID or logon name missing: the policy cannot be chosen, so it
   fails closed). They are evaluated in the same query from the same CTE row as the state. (3) The codec refuses a stored max age of 0 (`UnverifiedValue`), so
-  that value stays "not read" and shows Unknown although the expert says it means never. (4) The
+  that value stays "not read" and shows Unknown. LAB-PW-11 (T-1549) confirmed Windows never stores 0 for a max age ("never" is `MinInt64`), so Unknown is right; the earlier note that the expert said 0 means never was wrong. (4) The
   global-security-group filter on group-linked PSOs is not applied (`groupType` is jsonb and a Rel cannot
   project it); the Windows lab decides. (5) `probable_service_account` is the SPN leg only; the
   DONT_EXPIRE plus tenant pattern list leg needs a text bind route. (6) `Datasets()` is not wired to
