@@ -456,3 +456,77 @@ func TestNewChangeFeedReaderRequiresItsPorts(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// bareDesc is the free text a connector (or Go's net package on its host) can put in a bare status:
+// a DC name, an IP and a DN.
+const bareDesc = "dial tcp 10.20.30.40:636: connect: refused by dc01.corp.example.com for CN=Doe\\, Jane,OU=Staff,DC=corp,DC=example,DC=com"
+
+var bareLeaks = []string{"dc01", "corp.example.com", "10.20.30.40", "CN=Doe", "OU=Staff", "DC=corp", "refused"}
+
+func TestChangeFeedBareStatusCarriesNoDCIPOrDN(t *testing.T) {
+	for _, code := range []codes.Code{codes.Unavailable, codes.Internal, codes.PermissionDenied, codes.Unknown} {
+		for _, where := range []string{"open", "mid-stream"} {
+			t.Run(code.String()+"/"+where, func(t *testing.T) {
+				bare := status.Error(code, bareDesc)
+				f := &fakeFeed{}
+				if where == "open" {
+					f.openErr = bare
+				} else {
+					f.steps = []feedStep{batch(1, false), {err: bare}}
+				}
+				_, _, err := readFeed(newFeed(t, activeAD(), f, managedSet{feedNC: true}), feedReq())
+				if err == nil {
+					t.Fatal("no error")
+				}
+				for _, text := range []string{err.Error(), fmt.Sprintf("%+v", err), fmt.Sprintf("%#v", err), fmt.Sprintf("%v", errors.Unwrap(err))} {
+					for _, leak := range bareLeaks {
+						if strings.Contains(text, leak) {
+							t.Fatalf("%q leaks %q", text, leak)
+						}
+					}
+				}
+				var te *client.TransportError
+				if !errors.As(err, &te) || te.Code != code {
+					t.Fatalf("errors.As: %v, want TransportError %v", err, code)
+				}
+				if client.ResyncRequired(err) {
+					t.Fatalf("a transport error must not require resync")
+				}
+			})
+		}
+	}
+}
+
+func TestChangeFeedContextEndKeepsErrorsIs(t *testing.T) {
+	cases := map[string]struct {
+		err  error
+		want error
+	}{
+		"raw canceled":          {context.Canceled, context.Canceled},
+		"raw deadline":          {context.DeadlineExceeded, context.DeadlineExceeded},
+		"status canceled":       {status.Error(codes.Canceled, bareDesc), context.Canceled},
+		"status deadline":       {status.Error(codes.DeadlineExceeded, bareDesc), context.DeadlineExceeded},
+		"wrapped deadline text": {fmt.Errorf("rpc to dc01: %w", context.DeadlineExceeded), context.DeadlineExceeded},
+	}
+	for name, c := range cases {
+		for _, where := range []string{"open", "mid-stream"} {
+			t.Run(name+"/"+where, func(t *testing.T) {
+				f := &fakeFeed{}
+				if where == "open" {
+					f.openErr = c.err
+				} else {
+					f.steps = []feedStep{batch(1, false), {err: c.err}}
+				}
+				_, _, err := readFeed(newFeed(t, activeAD(), f, managedSet{feedNC: true}), feedReq())
+				if !errors.Is(err, c.want) {
+					t.Fatalf("errors.Is(%v, %v) false", err, c.want)
+				}
+				for _, leak := range bareLeaks {
+					if strings.Contains(err.Error(), leak) {
+						t.Fatalf("%q leaks %q", err.Error(), leak)
+					}
+				}
+			})
+		}
+	}
+}
