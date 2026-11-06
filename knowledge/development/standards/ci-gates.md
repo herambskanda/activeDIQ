@@ -87,7 +87,7 @@ What the dispatcher does now for a finished code ticket (`factory/lib/premerge.m
    as a multiset and refuse only if the merge result has one `main` does not. A finding is the check
    and message with the line and column, durations and the worktree path removed, so an old finding
    that moves does not count, a second copy of an old one does, and a job that turns red counts as the
-   finding `FAILED <target>`. A run that fails with no recognisable finding line is refused.
+   finding `FAILED <target>`. A run that fails with no recognisable finding line is refused. A red target with no recognised finding in its output also keys its normalised last line (`FAILED <target>: <line>`, T-1495), so a changed failure reads as new while an unchanged one (including environment noise present on main) passes.
 5. A refused ticket returns to `in_progress` for its owner with the findings and the log paths in the
    note. If the gate cannot judge (timeout, worktree failure, a scratch tree removed or replaced while
    the command ran) nothing merges and it is retried after 10 minutes.

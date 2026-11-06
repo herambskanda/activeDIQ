@@ -145,6 +145,10 @@ const stripTemp = (s) => s.replace(/\/tmp\/[\w.-]+/g, '<tmp>');
 export function extractFindings(text, roots = []) {
   const found = new Map();
   const add = (key) => { if (key !== null) found.set(key, (found.get(key) ?? 0) + 1); };
+  // T-1495: the output since the previous `make: ***` line belongs to the target that line names. When it
+  // holds no recognised finding, the target's normalised last line stands in, so a changed failure is new.
+  let recognised = 0;
+  let last = null;
   let block = null; // the id of a `<id> … : FAIL` header whose indented lines are its violations
   for (const raw of text.split('\n')) {
     const line = raw.replace(ANSI, '').replace(/\r$/, '');
@@ -153,13 +157,28 @@ export function extractFindings(text, roots = []) {
         let body = line.trim().replace(/^[-*]\s+/, '');
         for (const root of roots) body = body.split(root).join('<root>');
         add(stripTemp(`FAIL ${block}: ${stripTimes(body)}`));
+        recognised++;
         continue;
       }
       block = null;
     }
     const header = FAIL_BLOCK.map((re) => re.exec(line.trim())).find(Boolean);
     if (header && !/^\s/.test(line)) { block = header[1]; continue; }
-    add(findingKey(raw, roots));
+    const key = findingKey(raw, roots);
+    if (key !== null && /^FAILED \S+$/.test(key) && /^\s*make(?:\[\d+\])?: \*\*\*/.test(line)) {
+      if (recognised === 0 && last !== null) add(`${key}: ${last}`);
+      recognised = 0;
+      last = null;
+      add(key);
+      continue;
+    }
+    add(key);
+    if (key !== null) recognised++;
+    else if (line.trim() && !/^\s*make(?:\[\d+\])?: /.test(line)) {
+      let l = line.trim();
+      for (const root of roots) l = l.split(root).join('<root>');
+      last = stripTemp(stripTimes(l)).replace(/\b\d+:\d+\b/g, "").replace(/:\d+(?::\d+)?(?=[:\s]|$)/g, "").replace(/\s+/g, " ").trim();
+    }
   }
   return found;
 }
