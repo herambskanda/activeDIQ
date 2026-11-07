@@ -62,8 +62,9 @@ type Topology struct {
 }
 
 const (
-	extendedDNStringForm = 1 // extended DN control flag: GUID and SID as strings, not hex
-	crossRefSysDomain    = 0x2
+	extendedDNStringForm = 1   // extended DN control flag: GUID and SID as strings, not hex
+	crossRefSysNTDSNC    = 0x1 // FLAG_CR_NTDS_NC: the crossRef names a naming context this forest's DCs host
+	crossRefSysDomain    = 0x2 // FLAG_CR_NTDS_DOMAIN
 )
 
 // extendedDNControl asks for <GUID=…>;<SID=…>;dn in DN-valued attributes (string form).
@@ -156,6 +157,17 @@ func namingContextOf(e *Entry, cfg, schema, local dn.DN, hasLocal bool, rd *Root
 	if v := e.Strings("enabled"); len(v) == 1 && strings.EqualFold(v[0], "FALSE") {
 		return NamingContext{}, false, nil
 	}
+	// A crossRef without FLAG_CR_NTDS_NC (MS-ADTS 6.1.1.2.1.1.1) is an external reference, e.g. for
+	// LDAP referrals to a non-AD directory: not a naming context of this forest, and its phantom
+	// nCName may carry no GUID, so it is skipped before anything is parsed. systemFlags is
+	// system-maintained on real naming contexts; absent means 0, which is also external.
+	flags, _, err := e.Int32("systemFlags")
+	if err != nil {
+		return NamingContext{}, false, fail(CodeProtocol, "crossRef systemFlags unreadable", err)
+	}
+	if flags&crossRefSysNTDSNC == 0 {
+		return NamingContext{}, false, nil
+	}
 	names := e.Strings("nCName")
 	if len(names) != 1 {
 		return NamingContext{}, false, fail(CodeProtocol, "crossRef has no single nCName", nil)
@@ -163,10 +175,6 @@ func namingContextOf(e *Entry, cfg, schema, local dn.DN, hasLocal bool, rd *Root
 	x, err := dn.ParseExtendedDN(names[0])
 	if err != nil {
 		return NamingContext{}, false, fail(CodeProtocol, "crossRef nCName has no GUID", err)
-	}
-	flags, ok, err := e.Int32("systemFlags")
-	if err != nil || !ok {
-		return NamingContext{}, false, fail(CodeProtocol, "crossRef systemFlags unreadable", err)
 	}
 	head, err := dn.DNRef(x.DN).ForRequest()
 	if err != nil {
