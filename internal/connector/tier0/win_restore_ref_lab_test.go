@@ -20,9 +20,11 @@ package tier0
 // run unchanged against the product; that swap is a follow-up ticket (see the T-1736 advance note). The
 // reference is test code: nothing in product code imports it.
 //
-// The one safe-primitive rule that applies to a test too: the target DN is built by the DN type
+// Safe primitives as far as they reach: the target DN is built by the DN type
 // (dn.GUIDRef(...).ForRequest()), the container descriptor is decoded by the typed security-descriptor
-// primitive (sd.Decode) and evaluated by sd.Grants. No SDDL, no hand-built filter or DN.
+// primitive (sd.Decode) and evaluated by sd.Grants. Two things are not built by a primitive: the
+// schema-lookup filter in schemaGUIDs (the attribute name is escaped with ldap.EscapeFilter) and the
+// schema-container DN (CN=Schema,CN=Configuration, + the lab domain DN); both inputs are constants.
 
 import (
 	"crypto/tls"

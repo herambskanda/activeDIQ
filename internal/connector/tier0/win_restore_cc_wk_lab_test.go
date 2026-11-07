@@ -17,8 +17,10 @@ package tier0
 //
 // Run (Windows lab up, one dc1 session at a time):
 //
-//	make lab-test-connector-windows    # runs these under bin/with-dc1-lock with the rest of the suite
 //	go test -tags 'lab windowslab' ./internal/connector/tier0 -run 'TestWindowsLabCCWK3[2-5]' -v
+//
+// Run it under lab/windows/bin/with-dc1-lock. `make lab-test-connector-windows` does NOT run these
+// cases: it runs only ./internal/connector/ad/ (see runbook windows-lab.md).
 //
 // A missing lab fails loudly (newWinLab), never skips. These cases change the DACL and owner of
 // CN=Deleted Objects (lab only: it is the grant the product asks a customer to apply) and restore both
@@ -663,13 +665,20 @@ func TestWindowsLabCCWK35ClassesAndRetention(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		exercised := 0
 		for a, ok := range planted {
 			switch {
 			case !ok:
 				t.Logf("NOT PROVEN %s: the DC refused the plant, so retention was not exercised (needs the T-1734 recipe)", a)
 			case !entryHas(e, a):
+				exercised++
 				t.Errorf("%s was set before deletion and is not returned for the deleted user: the classifier would read it as unreadable", a)
+			default:
+				exercised++
 			}
+		}
+		if exercised == 0 {
+			t.Skipf("NOT PROVEN: the DC refused every plant, so no optional-value retention was exercised (needs the T-1734 recipe); this is not a pass")
 		}
 	})
 

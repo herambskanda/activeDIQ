@@ -14,7 +14,7 @@ package sd
 // What this file pins is the three-valued evaluator that rule stands on (Grants): that the only
 // Decision which may be read as "proven readable" is Yes, and that every hostile shape the contract
 // lists lands on No or Unknown. The classifier that consumes it (T-1624) is covered by the W half of
-// CC-WK-33 (windows_restore_cc_wk33_lab_test.go in internal/connector/tier0), which Samba cannot run.
+// CC-WK-33 (TestWindowsLabCCWK33AbsentAttributes in internal/connector/tier0/win_restore_cc_wk_lab_test.go), which Samba cannot run.
 //
 // The expected values are written from the contract, not read off Grants' output.
 
