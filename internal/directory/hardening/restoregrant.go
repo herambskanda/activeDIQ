@@ -156,26 +156,10 @@ func groupAllowed(g sid.SID) bool {
 		return false
 	}
 	if dom, ok := g.DomainSID(); ok && dom != (sid.SID{}) {
-		t := g.String()
-		var rid uint32
-		for _, c := range []byte(t[lastDash(t)+1:]) {
-			if c < '0' || c > '9' {
-				return false
-			}
-			rid = rid*10 + uint32(c-'0')
-		}
-		if refusedRIDs[rid] {
+		rid, ok := g.RID()
+		if !ok || refusedRIDs[rid] {
 			return false
 		}
 	}
 	return true
-}
-
-func lastDash(s string) int {
-	for i := len(s) - 1; i >= 0; i-- {
-		if s[i] == '-' {
-			return i
-		}
-	}
-	return -1
 }

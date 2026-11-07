@@ -4,41 +4,26 @@ import (
 	"context"
 	"strings"
 
-	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/skenzeriq/activediq/internal/connector/ad/scope"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
 	"github.com/skenzeriq/activediq/internal/directory/sd"
 )
 
 // This file holds function (b2) of TM-F-RIGHTS case (b) (TM-D33, threat-model §6.3 R15 (b)): the
-// container-descriptor read of CN=Deleted Objects. The show-deleted control is constructed here and
-// nowhere else in this package until the kind-6 deleted-target read (b1, T-1624) adds the second
-// allow-listed use; T-1737 turns "exactly two functions, each with an allow list of callers" into a
-// CI analyser check. Nothing here can list the container, page, or write it.
+// container-descriptor read of CN=Deleted Objects. The show-deleted control lives in the scope
+// package's named-operation table (DeletedObjectsDescriptorRead), the only place an escape-control OID
+// may be spelled; the kind-6 deleted-target read (b1, T-1624) adds the second named operation. T-1737 turns
+// "exactly two functions, each with an allow list of callers" into a CI analyser check. Nothing here can list the container, page, or write it.
 
 const (
-	// oidShowDeleted is LDAP_SERVER_SHOW_DELETED_OID (MS-ADTS 3.1.1.3.4.1.14).
-	oidShowDeleted = "1.2.840.113556.1.4.417"
 	// wkguidDeletedObjects is GUID_DELETED_OBJECTS_CONTAINER_W as it appears in wellKnownObjects
 	// (https://learn.microsoft.com/en-us/windows/win32/ad/binding-to-well-known-objects-using-wkguid).
 	wkguidDeletedObjects = "18E2EA80684F11D2B9AA00C04F79F805"
 	// deletedObjectsSDParts is owner and DACL: SD_FLAGS 0x5, never the group, never the SACL.
 	deletedObjectsSDParts = uint8(SDOwner) | uint8(SDDACL)
 )
-
-// showDeleted is the show-deleted control, sent critical and without a value. It is unexported and
-// built only by ReadDeletedObjectsDescriptor.
-type showDeleted struct{}
-
-func (showDeleted) GetControlType() string { return oidShowDeleted }
-func (showDeleted) String() string         { return "Show deleted control" }
-func (showDeleted) Encode() *ber.Packet {
-	p := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "Control")
-	p.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, oidShowDeleted, "Control Type (Show Deleted)"))
-	p.AppendChild(ber.NewBoolean(ber.ClassUniversal, ber.TypePrimitive, ber.TagBoolean, true, "Criticality"))
-	return p
-}
 
 // DeletedObjectsRDN is the relative name of the container; the resolved DN must be exactly this
 // child of the domain head, or the read is refused.
@@ -75,6 +60,7 @@ func (s *Session) ReadDeletedObjectsDescriptor(ctx context.Context, head dn.Obje
 		return nil, fail(CodeProtocol, "deleted objects container name", err)
 	}
 	flags := SDFlags{bits: deletedObjectsSDParts}
+	op := scope.DeletedObjectsDescriptorRead
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -84,7 +70,7 @@ func (s *Session) ReadDeletedObjectsDescriptor(ctx context.Context, head dn.Obje
 	stop := s.watch(ctx, s.conn)
 	defer stop()
 	res, err := s.searchOnceLocked(ctx, base, ldap.ScopeBaseObject, objectClassPresent,
-		[]string{"nTSecurityDescriptor"}, []ldap.Control{flags.control(), showDeleted{}})
+		op.Attributes(), append([]ldap.Control{flags.control()}, op.Controls()...))
 	if err != nil {
 		return nil, err
 	}

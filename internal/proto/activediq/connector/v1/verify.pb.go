@@ -554,7 +554,7 @@ const (
 	AdRightKind_AD_RIGHT_KIND_GENERIC_WRITE   AdRightKind = 12
 	// sDRightsEffective reports the identity may write the SACL (SACL_SECURITY_INFORMATION).
 	AdRightKind_AD_RIGHT_KIND_WRITE_SACL AdRightKind = 13
-	// List Contents (ADS_RIGHT_ACTRL_DS_LIST, 0x4): the R15 (b) grant on CN=Deleted Objects (TM-D33).
+	// List Contents (0x4): the R15 (b) grant on CN=Deleted Objects (TM-D33, contract §8.4).
 	AdRightKind_AD_RIGHT_KIND_LIST_CONTENTS AdRightKind = 14
 )
 
