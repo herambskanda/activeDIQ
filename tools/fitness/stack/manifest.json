@@ -376,6 +376,16 @@
     "thirdParty": [],
     "buildScripts": [
       {
+        "path": "internal/platform/export/pdf/tools/subset_kr.py",
+        "adr": "0001-technology-stack.md",
+        "reason": "build-time font subsetter that produced the committed Noto subset in fonts/ (T-1154); run by hand when the glyph set changes, never shipped"
+      },
+      {
+        "path": "internal/platform/export/pdf/tools/subset_sc.py",
+        "adr": "0001-technology-stack.md",
+        "reason": "build-time font subsetter that produced the committed Noto subset in fonts/ (T-1154); run by hand when the glyph set changes, never shipped"
+      },
+      {
         "path": ".githooks/pre-commit",
         "adr": "0001-technology-stack.md",
         "reason": "git hook that refuses a commit containing a secret (T-0013); a git hook must live at a fixed path outside lab/ and tools/"
