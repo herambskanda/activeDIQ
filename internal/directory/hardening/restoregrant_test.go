@@ -37,6 +37,13 @@ type ace struct {
 // baseSD is a container descriptor as a DC stores it: owner, DACL of plain allow ACEs.
 func baseSD(t *testing.T, owner string, aces ...ace) sd.SD {
 	t.Helper()
+	return baseSDControl(t, 0x8004, owner, aces...)
+}
+
+// baseSDControl is baseSD with an explicit control word (0x9004 adds SE_DACL_PROTECTED, the stock
+// state of CN=Deleted Objects: without it the container would inherit from the domain head).
+func baseSDControl(t *testing.T, control uint16, owner string, aces ...ace) sd.SD {
+	t.Helper()
 	var acl []byte
 	for _, a := range aces {
 		s := mustSID(t, a.trustee).Bytes()
@@ -51,7 +58,7 @@ func baseSD(t *testing.T, owner string, aces ...ace) sd.SD {
 	binary.LittleEndian.PutUint16(hdr[4:], uint16(len(aces)))
 	raw := make([]byte, 20)
 	raw[0] = 1
-	binary.LittleEndian.PutUint16(raw[2:], 0x8004)
+	binary.LittleEndian.PutUint16(raw[2:], control)
 	binary.LittleEndian.PutUint32(raw[4:], 20)
 	binary.LittleEndian.PutUint32(raw[16:], uint32(20+len(o)))
 	raw = append(append(append(raw, o...), hdr...), acl...)
@@ -67,7 +74,7 @@ func defaultBase(t *testing.T) sd.SD {
 }
 
 func input(t *testing.T, base sd.SD) hardening.RestoreInput {
-	return hardening.RestoreInput{Domain: adguid.GUID{1, 2, 3}, Group: mustSID(t, grpSID), Base: base}
+	return hardening.RestoreInput{Domain: adguid.GUID{1, 2, 3}, DomainSID: mustSID(t, dom), Group: mustSID(t, grpSID), Base: base}
 }
 
 func writeOf(t *testing.T, p hardening.RestoreGrantPlan) sd.OwnerResetWrite {
@@ -162,6 +169,35 @@ func TestRestoreRemovalDropsOnlyTheGrantAndResetsOwner(t *testing.T) {
 	}
 }
 
+// The stock container DACL is protected (PD); the plan must keep the flag in both directions.
+func TestPlansKeepTheProtectedDACLFlag(t *testing.T) {
+	const protected = 0x1000
+	base := baseSDControl(t, 0x9004, system, ace{allMask, 0, system}, ace{allMask, 0, admins})
+	p, err := hardening.PlanRestoreGrant(input(t, base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := sd.Decode(writeOf(t, p).Value())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Control&protected == 0 {
+		t.Fatalf("grant dropped the protected flag: %#x", got.Control)
+	}
+	granted := baseSDControl(t, 0x9004, admins, ace{allMask, 0, system}, ace{allMask, 0, admins}, ace{hardening.RestoreGrantMask, 0, grpSID})
+	r, err := hardening.PlanRestoreRemoval(input(t, granted))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = sd.Decode(writeOf(t, r).Value())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Control&protected == 0 || got.Owner.String() != system {
+		t.Fatalf("removal: control %#x owner %v", got.Control, got.Owner)
+	}
+}
+
 func TestRestorePlansRefuse(t *testing.T) {
 	granted := baseSD(t, admins, ace{allMask, 0, system}, ace{allMask, 0, admins}, ace{hardening.RestoreGrantMask, 0, grpSID})
 	in := input(t, granted)
@@ -182,12 +218,32 @@ func TestRestorePlansRefuse(t *testing.T) {
 		t.Fatalf("no domain: %v", err)
 	}
 	for _, s := range []string{"S-1-1-0", "S-1-5-11", system, admins, "S-1-5-32-545", "S-1-5-32-554",
-		dom + "-512", dom + "-513", dom + "-515", dom + "-519", dom + "-500", dom + "-521"} {
+		"S-1-2-0", "S-1-5-6", "S-1-5-80-0", "S-1-5-9", "S-1-5-32-555", "S-1-5-32-580", "S-1-5-32-573", "S-1-5-32-552", "S-1-5-32-547", "S-1-5-32",
+		dom + "-512", dom + "-513", dom + "-515", dom + "-519", dom + "-500", dom + "-521",
+		dom + "-498", dom + "-517", dom + "-525", dom + "-526", dom + "-527", dom + "-999",
+		"S-1-5-21-9-8-7-2001", // another domain's group
+		dom + "-5-2001",       // six sub-authorities
+		"S-1-5-21-1-2-2001"} { // four sub-authorities
 		in := input(t, defaultBase(t))
 		in.Group = mustSID(t, s)
 		if _, err := hardening.PlanRestoreGrant(in); !errors.Is(err, hardening.ErrGroupNotAllowed) {
 			t.Fatalf("trustee %s accepted: %v", s, err)
 		}
+		if _, err := hardening.PlanRestoreRemoval(in); !errors.Is(err, hardening.ErrGroupNotAllowed) {
+			t.Fatalf("removal trustee %s accepted: %v", s, err)
+		}
+	}
+	// the planned domain is required.
+	in = input(t, defaultBase(t))
+	in.DomainSID = sid.SID{}
+	if _, err := hardening.PlanRestoreGrant(in); !errors.Is(err, hardening.ErrGroupNotAllowed) {
+		t.Fatalf("missing DomainSID: %v", err)
+	}
+	// a group of the planned domain with an administrator-created RID is the one accepted shape.
+	in = input(t, defaultBase(t))
+	in.Group = mustSID(t, dom+"-1000")
+	if _, err := hardening.PlanRestoreGrant(in); err != nil {
+		t.Fatalf("RID 1000 refused: %v", err)
 	}
 	in = input(t, defaultBase(t))
 	in.Group = sid.SID{}

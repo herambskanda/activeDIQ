@@ -1,6 +1,8 @@
 package rights
 
 import (
+	"strings"
+
 	adguid "github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/attr/sid"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
@@ -125,7 +127,7 @@ func (c *adCheck) deletedFindings(dg adguid.GUID, s sd.SD, restore bool) {
 	// 4. a broad principal holds List Contents: the customer's own ACL, a deleted object's name and GUID
 	// to every authenticated user.
 	for _, a := range s.DACL.ACEs {
-		if !deletedAllow(a) || a.InheritOnly() || !(c.broadPrincipal(a.Trustee) || a.Trustee.String() == sidPreWin2000) {
+		if !deletedAllow(a) || a.InheritOnly() || !(c.broadPrincipal(a.Trustee) || accountDomainBroad(a.Trustee) || a.Trustee.String() == sidPreWin2000) {
 			continue
 		}
 		if a.Mask&(sd.MaskListContents|maskGenericAll|maskGenericRead) != 0 {
@@ -192,4 +194,17 @@ func deletedOwnerSource(on adguid.GUID, owner sid.SID) *v1.RightSource {
 		src.Trustee = &v1.Sid{Value: owner.Bytes()}
 	}
 	return &v1.RightSource{Source: &v1.RightSource_Ace{Ace: src}}
+}
+
+// accountDomainBroad reports Domain Users (513) and Domain Computers (515) of any account domain.
+// c.broadPrincipal only knows the connector identity's own domain; R15 (b) judges every managed
+// domain's container, and a child or second domain's Domain Users holding List Contents on its own
+// Deleted Objects is the same exposure.
+func accountDomainBroad(s sid.SID) bool {
+	t := s.String()
+	if !strings.HasPrefix(t, "S-1-5-21-") || strings.Count(t, "-") != 7 {
+		return false
+	}
+	rid, ok := s.RID()
+	return ok && (rid == 513 || rid == 515)
 }

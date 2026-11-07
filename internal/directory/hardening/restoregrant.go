@@ -2,6 +2,7 @@ package hardening
 
 import (
 	"errors"
+	"strings"
 
 	adguid "github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/attr/sid"
@@ -20,7 +21,7 @@ const RestoreGrantMask = sd.MaskListContents | sd.MaskReadControl
 // Errors of the restore-grant plans; stable text, never a value.
 var (
 	ErrNoDomain        = errors.New("hardening: restore grant needs the domain head GUID")
-	ErrGroupNotAllowed = errors.New("hardening: the grant trustee must be a dedicated group, not a built-in or broad principal")
+	ErrGroupNotAllowed = errors.New("hardening: the grant trustee must be a dedicated group of the container's own domain (RID 1000 or above), not a built-in, well-known or other-domain principal")
 	ErrAlreadyGranted  = errors.New("hardening: the container already has an ACE for this group")
 	ErrNoGrantACE      = errors.New("hardening: the container has no restore-grant ACE for this group to remove")
 	ErrBaseNotReadable = errors.New("hardening: the base descriptor needs an owner and a DACL list")
@@ -59,6 +60,10 @@ type RestoreGrantPlan struct {
 type RestoreInput struct {
 	// Domain is the domain NC head's objectGUID.
 	Domain adguid.GUID
+	// DomainSID is the domain head's objectSid (S-1-5-21-a-b-c). The group must belong to this domain:
+	// TM-D33 rule 1 asks for a per-domain domain-local group, and a group of another domain is
+	// controlled by that domain's administrators.
+	DomainSID sid.SID
 	// Group is the SID of the dedicated group (RestoreReadGroupName).
 	Group sid.SID
 	// Base is the container's descriptor as the administrator read it (owner and DACL).
@@ -119,7 +124,7 @@ func (in RestoreInput) check() error {
 	if in.Domain == (adguid.GUID{}) {
 		return ErrNoDomain
 	}
-	if !groupAllowed(in.Group) {
+	if !groupAllowed(in.Group, in.DomainSID) {
 		return ErrGroupNotAllowed
 	}
 	if in.Base.DACL.Kind != sd.List || !in.Base.HasOwner {
@@ -138,28 +143,30 @@ func mustSID(s string) sid.SID {
 	return v
 }
 
-// refused trustees: a grant to any of these is the exposure TM-D33 rule 1 forbids (broad principals,
-// built-in administrative groups, SYSTEM) and never reaches a plan. Domain-relative privileged and
-// broad groups are matched by RID.
-var refusedSIDs = map[string]bool{
-	"S-1-0-0": true, "S-1-1-0": true, "S-1-3-0": true, "S-1-5-2": true, "S-1-5-4": true, "S-1-5-7": true,
-	"S-1-5-11": true, "S-1-5-18": true, "S-1-5-32-544": true, "S-1-5-32-545": true, "S-1-5-32-546": true,
-	"S-1-5-32-548": true, "S-1-5-32-549": true, "S-1-5-32-550": true, "S-1-5-32-551": true, "S-1-5-32-554": true,
-}
+// minDedicatedRID is the first RID a domain hands to an object an administrator creates; everything
+// below it is a well-known or built-in account domain principal (Administrator, Domain Admins, Key
+// Admins, Domain Users, ...) and is never the dedicated group.
+const minDedicatedRID = 1000
 
-// refusedRIDs: Administrator, Domain Admins, Domain Users, Domain Guests, Domain Computers, Domain
-// Controllers, Schema Admins, Enterprise Admins, Group Policy Creator Owners, Read-only DCs.
-var refusedRIDs = map[uint32]bool{500: true, 502: true, 512: true, 513: true, 514: true, 515: true, 516: true, 518: true, 519: true, 520: true, 521: true}
+// accountDomainSubs is the sub-authority count of an account-domain group SID: 21, three domain
+// identifiers, the RID.
+const accountDomainSubs = 5
 
-func groupAllowed(g sid.SID) bool {
-	if g == (sid.SID{}) || refusedSIDs[g.String()] {
+// groupAllowed is an allow-list (TM-D33 rule 1): the trustee is an account-domain SID of the very
+// domain being planned, with a RID an administrator-created object gets. Anything else (well-known,
+// built-in, other domain, malformed) is refused.
+func groupAllowed(g, domain sid.SID) bool {
+	if g == (sid.SID{}) || domain == (sid.SID{}) {
 		return false
 	}
-	if dom, ok := g.DomainSID(); ok && dom != (sid.SID{}) {
-		rid, ok := g.RID()
-		if !ok || refusedRIDs[rid] {
-			return false
-		}
+	t := g.String()
+	if !strings.HasPrefix(t, "S-1-5-21-") || strings.Count(t, "-") != accountDomainSubs+2 {
+		return false
 	}
-	return true
+	rid, ok := g.RID()
+	if !ok || rid < minDedicatedRID {
+		return false
+	}
+	dom, ok := g.DomainSID()
+	return ok && dom == domain
 }

@@ -195,6 +195,19 @@ func TestR15bBroadPrincipalsAndOwner(t *testing.T) {
 	}
 }
 
+// A child or second domain's Domain Users and Domain Computers are broad too: c.broadPrincipal knows
+// only the connector identity's own domain.
+func TestR15bBroadPrincipalsOfOtherDomains(t *testing.T) {
+	const other = "S-1-5-21-900-901-902"
+	d := newDeletedWorld(t, grantSD(sidSystem,
+		tace{mask: sd.MaskListContents, trustee: other + "-513"},
+		tace{mask: sd.MaskListContents, trustee: other + "-515"},
+		tace{mask: sd.MaskListContents, trustee: other + "-1105"})) // an ordinary group: not broad
+	if n := count(d.run(t, true), CodeDeletedBroadPrincipal); n != 2 {
+		t.Fatalf("other-domain broad x%d", n)
+	}
+}
+
 func TestR15bUnexpectedErrorsCouldNotVerify(t *testing.T) {
 	d := newDeletedWorld(t, nil)
 	d.f.deletedErr[d.head.String()] = ad.NewError(ad.CodeUnreachable)
