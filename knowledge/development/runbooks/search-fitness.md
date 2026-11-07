@@ -56,7 +56,7 @@ violation (`stale-exception`): whoever removes the cause deletes the entry in th
 In `tools/fitness/search/bindings.go` set `Landed: true` (and `Pkg` if elsewhere). Do it in the same change as
 the test: a test that is declared while its binding is not `Landed` fails the job (`binding-not-landed`), and
 a landed one that is renamed, missing, failed, skipped, or lacks a `pg16`/`pg18` subtest fails. Pending rows
-today: T-1323's two (reportsql template, console route log) and SE6 from T-1102. T-1096's three tests
+today: SE6 from T-1102 (T-1323 landed the reportsql template and console route log tests). T-1096's three tests
 (`./internal/modules/search`) are landed and bound. A `binding-not-landed` failure on main means a flip was
 missed.
 
