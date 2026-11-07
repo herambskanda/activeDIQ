@@ -4,6 +4,7 @@ package ad
 
 import (
 	"context"
+	"os/exec"
 	"testing"
 
 	"github.com/skenzeriq/activediq/internal/directory/dn"
@@ -27,9 +28,30 @@ func TestLabReadDeletedObjectsDescriptor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Default posture: the container's DACL gives Administrators only LC|RP (no Read Control), so the
+	// DC returns the entry without the descriptor. Samba and Windows agree on this default; it is the
+	// "unreadable" path R15 (b) turns into MISSING_RIGHT when restore is on.
+	if _, err := s.ReadDeletedObjectsDescriptor(context.Background(), dn.DNRef(head)); CodeOf(err) != CodeInsufficientRights {
+		t.Fatalf("default container read: want INSUFFICIENT_RIGHTS, got %v", err)
+	}
+
+	// Setup (root on the DC, bypassing access checks): add Read Control for BA, restore the stock
+	// descriptor afterwards. This is lab seeding, not a product write.
+	const stock = "O:SYG:SYD:PAI(A;;CCDCLCSWRPWPSDRCWDWO;;;SY)(A;;LCRP;;;BA)"
+	setSD := func(sddl string) {
+		t.Helper()
+		script := "printf 'dn: CN=Deleted Objects," + labBase + "\\nchangetype: modify\\nreplace: nTSecurityDescriptor\\nnTSecurityDescriptor: " + sddl +
+			"\\n' > /tmp/t1735.ldif && ldbmodify -H /var/lib/samba/private/sam.ldb --show-deleted /tmp/t1735.ldif && rm -f /tmp/t1735.ldif"
+		if out, err := exec.Command("docker", "exec", env["LAB_CONTAINER"], "sh", "-c", script).CombinedOutput(); err != nil {
+			t.Fatalf("lab seeding: %v: %s", err, out)
+		}
+	}
+	setSD(stock + "(A;;RC;;;BA)")
+	t.Cleanup(func() { setSD(stock) })
+
 	raw, err := s.ReadDeletedObjectsDescriptor(context.Background(), dn.DNRef(head))
 	if err != nil {
-		t.Fatalf("b2 read: %v", err)
+		t.Fatalf("b2 read with Read Control: %v", err)
 	}
 	v, err := sd.Decode(raw)
 	if err != nil {
