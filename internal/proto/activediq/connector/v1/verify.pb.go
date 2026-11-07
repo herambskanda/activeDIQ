@@ -554,6 +554,8 @@ const (
 	AdRightKind_AD_RIGHT_KIND_GENERIC_WRITE   AdRightKind = 12
 	// sDRightsEffective reports the identity may write the SACL (SACL_SECURITY_INFORMATION).
 	AdRightKind_AD_RIGHT_KIND_WRITE_SACL AdRightKind = 13
+	// List Contents (ADS_RIGHT_ACTRL_DS_LIST, 0x4): the R15 (b) grant on CN=Deleted Objects (TM-D33).
+	AdRightKind_AD_RIGHT_KIND_LIST_CONTENTS AdRightKind = 14
 )
 
 // Enum value maps for AdRightKind.
@@ -573,6 +575,7 @@ var (
 		11: "AD_RIGHT_KIND_GENERIC_ALL",
 		12: "AD_RIGHT_KIND_GENERIC_WRITE",
 		13: "AD_RIGHT_KIND_WRITE_SACL",
+		14: "AD_RIGHT_KIND_LIST_CONTENTS",
 	}
 	AdRightKind_value = map[string]int32{
 		"AD_RIGHT_KIND_UNSPECIFIED":     0,
@@ -589,6 +592,7 @@ var (
 		"AD_RIGHT_KIND_GENERIC_ALL":     11,
 		"AD_RIGHT_KIND_GENERIC_WRITE":   12,
 		"AD_RIGHT_KIND_WRITE_SACL":      13,
+		"AD_RIGHT_KIND_LIST_CONTENTS":   14,
 	}
 )
 
@@ -3059,7 +3063,7 @@ const file_activediq_connector_v1_verify_proto_rawDesc = "" +
 	"\x18FINDING_KIND_ENTRA_OWNER\x10\b\x12!\n" +
 	"\x1dFINDING_KIND_COULD_NOT_VERIFY\x10\t\x12*\n" +
 	"&FINDING_KIND_ENTRA_PASSWORD_CREDENTIAL\x10\n" +
-	"*\xc7\x03\n" +
+	"*\xe8\x03\n" +
 	"\vAdRightKind\x12\x1d\n" +
 	"\x19AD_RIGHT_KIND_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bAD_RIGHT_KIND_READ_PROPERTY\x10\x01\x12 \n" +
@@ -3075,7 +3079,8 @@ const file_activediq_connector_v1_verify_proto_rawDesc = "" +
 	"\x12\x1d\n" +
 	"\x19AD_RIGHT_KIND_GENERIC_ALL\x10\v\x12\x1f\n" +
 	"\x1bAD_RIGHT_KIND_GENERIC_WRITE\x10\f\x12\x1c\n" +
-	"\x18AD_RIGHT_KIND_WRITE_SACL\x10\r*\xd4\x01\n" +
+	"\x18AD_RIGHT_KIND_WRITE_SACL\x10\r\x12\x1f\n" +
+	"\x1bAD_RIGHT_KIND_LIST_CONTENTS\x10\x0e*\xd4\x01\n" +
 	"\x11DelegationSetting\x12\"\n" +
 	"\x1eDELEGATION_SETTING_UNSPECIFIED\x10\x00\x12$\n" +
 	" DELEGATION_SETTING_UNCONSTRAINED\x10\x01\x12\"\n" +
