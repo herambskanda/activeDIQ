@@ -126,4 +126,3 @@ func Test_search_template_outer_query_shape_holds_for_a_scope_that_reads_nothing
 		t.Errorf("outer reads %v; key table in statement: %v", rels, strings.Contains(sql, keyTable))
 	}
 }
-
