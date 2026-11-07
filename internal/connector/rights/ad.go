@@ -254,6 +254,7 @@ func VerifyAD(ctx context.Context, d ADDirectory, in ADInput) (*ADResult, error)
 	c.step5(id)
 	c.v8()
 	c.v9()
+	c.r15b()
 
 	res.Findings = c.out
 	sort.SliceStable(res.Findings, func(i, j int) bool {

@@ -8,6 +8,7 @@ import (
 	adguid "github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
 	"github.com/skenzeriq/activediq/internal/directory/ldapfilter"
+	"github.com/skenzeriq/activediq/internal/directory/sd"
 )
 
 // SchemaObject is one attribute or class of the forest's schema.
@@ -34,6 +35,11 @@ type ADDirectory interface {
 	SchemaByName(ctx context.Context, name string, class bool) (obj SchemaObject, found bool, err error)
 	// SchemaByID resolves an attribute or class by schemaIDGUID.
 	SchemaByID(ctx context.Context, id adguid.GUID) (obj SchemaObject, found bool, err error)
+	// ReadDeletedObjectsDescriptor is TM-F-RIGHTS function (b2), the one container-descriptor read of
+	// CN=Deleted Objects of the domain whose head is given: owner and DACL only, base scope. Only the R15
+	// (b) findings of this package call it (TM-D33 rule 5). A descriptor the identity may not read is
+	// ad.CodeInsufficientRights or ad.CodeObjectNotFound, never an empty descriptor.
+	ReadDeletedObjectsDescriptor(ctx context.Context, head dn.ObjectRef) (sd.Raw, error)
 }
 
 // SessionDirectory adapts an *ad.Session.
@@ -50,6 +56,10 @@ var _ ADDirectory = SessionDirectory{}
 
 func (d SessionDirectory) Read(ctx context.Context, ref dn.ObjectRef, attrs []string, opts ad.ReadOptions) (*ad.Entry, error) {
 	return d.S.Read(ctx, ref, attrs, opts)
+}
+
+func (d SessionDirectory) ReadDeletedObjectsDescriptor(ctx context.Context, head dn.ObjectRef) (sd.Raw, error) {
+	return d.S.ReadDeletedObjectsDescriptor(ctx, head)
 }
 
 func (d SessionDirectory) SchemaByName(ctx context.Context, name string, class bool) (SchemaObject, bool, error) {

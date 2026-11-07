@@ -13,6 +13,7 @@ import (
 	adguid "github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/attr/sid"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
+	"github.com/skenzeriq/activediq/internal/directory/sd"
 	v1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
 
@@ -27,16 +28,19 @@ const (
 // ---- a tiny in-memory directory: it implements reads, nothing of the check ----
 
 type fakeAD struct {
-	byGUID  map[string]*ad.Entry
-	bySID   map[string]*ad.Entry
-	byDN    map[string]*ad.Entry
-	fail    map[string]error // key (guid text, "sid:<s>", lower dn) -> error from Read
-	rbcd    []*ad.Entry
-	findErr error
-	attrs   map[string]SchemaObject // by lower name
-	reads   []readCall
-	read    map[string]bool // keys Read was asked for
-	next    uint16
+	byGUID       map[string]*ad.Entry
+	bySID        map[string]*ad.Entry
+	byDN         map[string]*ad.Entry
+	fail         map[string]error // key (guid text, "sid:<s>", lower dn) -> error from Read
+	rbcd         []*ad.Entry
+	findErr      error
+	attrs        map[string]SchemaObject // by lower name
+	reads        []readCall
+	read         map[string]bool // keys Read was asked for
+	next         uint16
+	deleted      map[string][]byte
+	deletedErr   map[string]error
+	deletedReads []string
 }
 
 type readCall struct {
@@ -46,7 +50,8 @@ type readCall struct {
 
 func newFakeAD() *fakeAD {
 	return &fakeAD{byGUID: map[string]*ad.Entry{}, bySID: map[string]*ad.Entry{}, byDN: map[string]*ad.Entry{},
-		fail: map[string]error{}, attrs: map[string]SchemaObject{}}
+		fail: map[string]error{}, attrs: map[string]SchemaObject{},
+		deleted: map[string][]byte{}, deletedErr: map[string]error{}}
 }
 
 func (f *fakeAD) gid() adguid.GUID {
@@ -131,6 +136,20 @@ func (f *fakeAD) Read(_ context.Context, ref dn.ObjectRef, attrs []string, opts 
 		return nil, &ad.Error{Code: ad.CodeObjectNotFound}
 	}
 	return e, nil
+}
+
+// deleted holds the Deleted Objects descriptor per domain head GUID; a head with no entry (and no error)
+// answers insufficientAccessRights, as a DC does for a container the identity cannot read.
+func (f *fakeAD) ReadDeletedObjectsDescriptor(_ context.Context, head dn.ObjectRef) (sd.Raw, error) {
+	g, _ := head.GUID()
+	f.deletedReads = append(f.deletedReads, g.String())
+	if err := f.deletedErr[g.String()]; err != nil {
+		return nil, err
+	}
+	if raw, ok := f.deleted[g.String()]; ok {
+		return sd.Raw(raw), nil
+	}
+	return nil, ad.NewError(ad.CodeInsufficientRights)
 }
 
 func (f *fakeAD) SchemaByName(_ context.Context, name string, class bool) (SchemaObject, bool, error) {
