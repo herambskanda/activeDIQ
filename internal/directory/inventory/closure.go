@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tablekind"
@@ -250,8 +251,7 @@ type liveSet struct {
 // 526 (Key Admins), 527 (Enterprise Key Admins; the last two write msDS-KeyCredentialLink) and BUILTIN 544 (Administrators) and 548-551
 // (the operator groups). An attacker cannot create a group with such a SID.
 func liveGroups(ctx context.Context, tx store.Tx, connection ConnectionID) (liveSet, error) {
-	rows, err := tx.Query(ctx, `SELECT object_guid::text,
-			COALESCE(sid_text ~ '^S-1-5-21-[0-9]+-[0-9]+-[0-9]+-(512|516|518|519|521|526|527)$' OR sid_text IN ('S-1-5-32-544', 'S-1-5-32-548', 'S-1-5-32-549', 'S-1-5-32-550', 'S-1-5-32-551'), false)
+	rows, err := tx.Query(ctx, `SELECT object_guid::text, sid_text
 		FROM public.directory_objects
 		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND kind = 'group' AND state = 'live'`, string(connection))
 	if err != nil {
@@ -261,12 +261,12 @@ func liveGroups(ctx context.Context, tx store.Tx, connection ConnectionID) (live
 	out := liveSet{privileged: map[string]bool{}}
 	for rows.Next() {
 		var g string
-		var p bool
-		if err := rows.Scan(&g, &p); err != nil {
+		var sid *string
+		if err := rows.Scan(&g, &sid); err != nil {
 			return liveSet{}, fmt.Errorf("inventory: closure: live groups: %w", err)
 		}
 		out.guids = append(out.guids, g)
-		if p {
+		if sid != nil && isPrivilegedGroupSID(*sid) {
 			out.privileged[g] = true
 		}
 	}
@@ -274,6 +274,38 @@ func liveGroups(ctx context.Context, tx store.Tx, connection ConnectionID) (live
 		return liveSet{}, fmt.Errorf("inventory: closure: live groups: %w", err)
 	}
 	return out, nil
+}
+
+// builtinPrivilegedSIDs are the BUILTIN groups Administrators (544) and the operator groups (548-551).
+var builtinPrivilegedSIDs = map[string]bool{
+	"S-1-5-32-544": true, "S-1-5-32-548": true, "S-1-5-32-549": true, "S-1-5-32-550": true, "S-1-5-32-551": true,
+}
+
+// privilegedRIDs are the domain-relative RIDs of the privileged groups (see liveGroups).
+var privilegedRIDs = map[string]bool{"512": true, "516": true, "518": true, "519": true, "521": true, "526": true, "527": true}
+
+// isPrivilegedGroupSID reports whether sid is S-1-5-21-<a>-<b>-<c>-<rid> with a privileged rid (exactly
+// three all-digit sub-authorities, so S-1-5-21-1-2-3-5120 and S-1-5-21-1-2-3-51 do not qualify), or a
+// privileged BUILTIN SID. Exact comparisons only; the test is in Go so no SQL pattern operator is needed.
+func isPrivilegedGroupSID(sid string) bool {
+	if builtinPrivilegedSIDs[sid] {
+		return true
+	}
+	parts := strings.Split(sid, "-")
+	if len(parts) != 8 || parts[0] != "S" || parts[1] != "1" || parts[2] != "5" || parts[3] != "21" {
+		return false
+	}
+	for _, sub := range parts[4:7] {
+		if sub == "" {
+			return false
+		}
+		for i := 0; i < len(sub); i++ {
+			if sub[i] < '0' || sub[i] > '9' {
+				return false
+			}
+		}
+	}
+	return privilegedRIDs[parts[7]]
 }
 
 // memberCounts returns, per live group, its active member and primary-group links: the upper bound of the

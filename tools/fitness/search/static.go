@@ -54,8 +54,6 @@ func defaultExceptions() []*exception {
 			Why: "T-1127 deletes the live-LDAP user search and with it ReadScope.Admits and .SearchRoots"},
 		{Check: "SE1", Rule: "rbac-table-sql", File: "internal/compose/server/localaccount.go", Pending: true,
 			Why: "T-1138 moves its authz_roles count into rbac"},
-		{Check: "SE2", Rule: "pattern-operator", File: "internal/directory/inventory/closure.go", Pending: true,
-			Why: "the privileged-group SID test uses a regular expression; the follow-up ticket rewrites it without a pattern"},
 		{Check: "SE2", Rule: "set-config-persistent", File: "tools/fitness/tenancy/probes.go",
 			Why: "the SQL-14 session-leak probe passes $2 on purpose, to prove the product never does"},
 	}
