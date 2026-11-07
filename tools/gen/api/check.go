@@ -241,6 +241,22 @@ func (m *Model) checkSchema(p *parser, s *Schema) {
 				kinds[ks.Const] = v
 			}
 		}
+		// Without a mapping, generators name a variant by its schema (kind: "ReportCellText") instead of
+		// the wire value (kind: "text"), so a typed client switches on a value the server never sends.
+		if s.Mapping == nil {
+			p.fail(s.Where, "a oneOf discriminator declares a mapping from each kind value to its variant (T-1747)")
+		} else {
+			for k, v := range kinds {
+				if s.Mapping[k] != v {
+					p.fail(s.Where, "discriminator mapping must map %q to %s (found %q)", k, v, s.Mapping[k])
+				}
+			}
+			for k := range s.Mapping {
+				if kinds[k] == "" {
+					p.fail(s.Where, "discriminator mapping key %q names no variant", k)
+				}
+			}
+		}
 	}
 	if s.Nullable {
 		p.fail(s.Where, "a component schema is not nullable; nullability belongs to a required member")
