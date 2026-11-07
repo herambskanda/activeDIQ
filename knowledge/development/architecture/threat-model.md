@@ -831,8 +831,7 @@ visible to any user through control 2065 with no grant (measured), so `LC` adds 
 class of data.
 
 1. **The grant.** One explicit ACE on `CN=Deleted Objects,<domain NC>`, access mask List Contents (0x4) | Read Control
-   (0x20000), **no inheritance flags**, trustee a dedicated domain-local group (`adq-restore-read` `[PROPOSED]`; final name
-   with the hardening-wizard ticket) whose only member is the connector's connection identity, the identity that makes every
+   (0x20000), **no inheritance flags**, trustee a dedicated domain-local group (`adq-restore-read`, final name, T-1735) whose only member is the connector's connection identity, the identity that makes every
    step-7 read. Never Read Property (not needed, T-1633), never to `adq-restore` or any principal holding Reanimate-Tombstones,
    never to a technician or help-desk group, never to a broad principal, never through Administrators. Per domain: a child
    domain needs its own grant. **Standing, not JIT:** Plan must classify the deleted target and list the memberships the
