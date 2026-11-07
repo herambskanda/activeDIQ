@@ -376,6 +376,36 @@ Results 2026-10-28 (dc1, WS2025): DACL (WRITE_DAC vs read-only twin), owner and 
 cross-domain Tier-0 `sIDHistory` cannot be planted in a one-domain lab: needs a second domain + trust (M2 follow-up).
 `TestWinLabTM26GCOpens` is red on purpose until bug T-0619 (OpenGC fails on a real GC) is fixed.
 
+
+### Restore step 7 on the Windows lab: CC-WK-32..35 (T-1736)
+
+`win_restore_cc_wk_lab_test.go` and `win_restore_ref_lab_test.go` (tags `lab windowslab`, package `internal/connector/tier0`)
+carry the W cases of connector-contract §9.8 for kind 6 step 7 (TM-D33). Samba proves none of them. The CC-WK-33 unit half
+(the three-valued Read Property evaluation the absent-attribute rule stands on) is `internal/directory/sd/optional_attr_rights_test.go`
+and runs in every `go test`.
+
+```bash
+go test -count=1 -v -tags 'lab windowslab' ./internal/connector/tier0 -run 'TestWindowsLabCCWK3[2-5]'
+```
+
+| Case | Test | Pins |
+| --- | --- | --- |
+| CC-WK-32 | `TestWindowsLabCCWK32GrantCheck` | no LC ACE: `INSUFFICIENT_RIGHTS` naming List Contents on Deleted Objects and **zero** target reads (the raw read is `noSuchObject`, same as "never existed"); ACE present: grant proven from the container descriptor (RC half returns owner SYSTEM and the DACL), the R2 set is returned; the ACE is still there after the owner reset to SYSTEM; an unknown GUID after the grant is `OBJECT_NOT_FOUND` |
+| CC-WK-33 | `TestWindowsLabCCWK33AbsentAttributes` | untouched user: not tier0; a deny RP on each of the seven optional attributes, and RP+RC on the object, before deletion: basis `UNKNOWN` |
+| CC-WK-34 | `TestWindowsLabCCWK34C2BothSides`, `…DroppingControl2065IsCaught` | C2 from `memberOf` (read with 2065) and, with `memberOf` denied, from the group-side `member` cross-check; the second test runs the first case with 2065 removed from the target read and requires it to fail |
+| CC-WK-35 | `TestWindowsLabCCWK35ClassesAndRetention` | must-be-present set for group, computer, contact and OU; optional values retained; an inherited deny on the OU and a LAPS password are no more readable on the deleted object than live (a failure is TM-D33 rule 7) |
+
+The cases change the **owner and DACL of `CN=Deleted Objects`** (the grant the product asks a customer to apply: take
+ownership, one non-inheritable LC|RC ACE for a dedicated group holding `svc-activediq`, owner back to SYSTEM) and restore both
+in `t.Cleanup`; a failed restore says `RESTORE of the CN=Deleted Objects descriptor FAILED`: `make windows-lab-reset`. Each case first
+proves the connector account holds no List Contents, so a dirty lab fails with that reason. Run under `bin/with-dc1-lock`
+(one dc1 session at a time). Deleted fixtures remain in the container until they expire.
+
+The step-7 mechanics are driven through a reference reader written from the contract (`refStep7`), not through product code:
+T-1624/T-1737 had not merged. Not exercisable on this lab: a **recycled** GUID (needs `msDS-deletedObjectLifetime` to pass; an
+unknown GUID gives the same `noSuchObject`), a direct write of `sIDHistory` (Windows refuses it, TM-D26 section above; the case
+logs `NOT PROVEN`), and a child domain's own container.
+
 ## 11. Server MSI: build and the "refuses a domain controller" lab run (T-0702, T-0635)
 
 **Toolchain.** WiX **5.0.2**, pinned in `tools/wix/Dockerfile` (MS-RL, no fee; WiX 6 and 7 carry the Open
