@@ -1,0 +1,9 @@
+with-dc1-lock: holding dc1 lock /tmp/claude-1000/activediq-dc1.lock (pid 1607890, waited 0s)
+DC1
+Microsoft Windows NT 10.0.26100.0
+=== RUN   TestWindowsConfineAndBurstInChild
+--- PASS: TestWindowsConfineAndBurstInChild (6.03s)
+PASS
+
+exit=0
+cleaned
