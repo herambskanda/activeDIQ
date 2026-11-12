@@ -67,7 +67,7 @@ type fakeConnector struct {
 	// real connector does (SECRET_ATTRIBUTE). schemaErr fails DescribeSchema.
 	secrets   []string
 	schemaErr error
-	describe int
+	describe  int
 	// onEntries is called for every batch the fake sends (the memory test samples the heap there).
 	onBatch func()
 }

@@ -866,8 +866,7 @@ func TestFullCycleLogsOnlyAFixedClass(t *testing.T) {
 
 // TestFullCycleDropsSchemaSecrets is T-1242: a customer flags description confidential; the connector would
 // refuse any request naming it (SECRET_ATTRIBUTE), so the engine loads the set from DescribeSchema and
-// leaves it out. The read succeeds and no search names the attribute. A failing DescribeSchema fails the
-// cycle before anything is read.
+// leaves it out. The read succeeds and no search names the attribute.
 func TestFullCycleDropsSchemaSecrets(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		f := newFake(twoDomains().doms...)
@@ -887,7 +886,12 @@ func TestFullCycleDropsSchemaSecrets(t *testing.T) {
 				}
 			}
 		}
+	})
+}
 
+// TestFullCycleFailsWithoutTheSchema: a DescribeSchema failure fails the cycle before any search.
+func TestFullCycleFailsWithoutTheSchema(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
 		f2 := newFake(twoDomains().doms...)
 		f2.schemaErr = status.Error(codes.Unavailable, "down")
 		r2 := e.rig(t, f2, ncA, ncB)
