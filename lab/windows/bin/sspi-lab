@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""T-1665: run the T-1020 SSPI integrated-bind proof ON dc1 as the lab gMSA (WinRM HTTP 5985, NTLM, lab only, A-0025).
+
+  sspi-lab accept   require signing + CBT Always, cross-build the Windows test binary on this host (GOOS=windows go test -c -tags
+                    'lab windowslab'), copy it and the lab CA to C:\\lab\\sspi on dc1, then run as the gMSA from a scheduled task
+                    (LogonType Password, no password ever supplied):
+                      A. TestWindowsLabSSPIIntegratedBind: ad.Open with Kerberos{Integrated:true}; whoami must name the gMSA;
+                         dc1's Directory Service log must hold none of 2887/3039/3074/3075 in the window.
+                      B. TestWindowsLabSSPIWrongChannelBindingRejected: control bind works, a binding of another cert is refused
+                         (ldap 49) and event 3039 appears, so the empty log in A is not a blind query.
+                    Cleans up the task, the files and the diagnostics value in a finally. Exit 0 only when all of that holds.
+
+Source tree: SSPI_LAB_SRC (default: this repo). It must contain internal/connector/ad/sspi and the T-1020 test files.
+Wrap in the lock:  lab/windows/bin/with-dc1-lock -- lab/windows/bin/sspi-lab accept
+Needs: pip install pywinrm requests-ntlm; WIN_LAB_ENV, WIN_LAB_DC_ADDR; the gMSA file from `gssapi-lab prepare`. Runbook section 21.
+"""
+import datetime as dt, json, os, re, subprocess, sys, time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+import cbtevents, dc1policy, dc1winrm
+from labaddr import require_dc_addr
+
+require_dc_addr("sspi-lab", dc1winrm.REPO)
+REPO = dc1winrm.REPO
+SRC = os.environ.get("SSPI_LAB_SRC", REPO)
+DIAG = r"HKLM:\SYSTEM\CurrentControlSet\Services\NTDS\Diagnostics"
+DIR = r"C:\lab\sspi"
+TASK = "diq-t1665-sspi"
+NETBIOS = "WINLAB"
+env, path, ADDR = dc1winrm.load_env("sspi-lab")
+OUT = os.path.dirname(path)
+ps = dc1winrm.make_ps(env, ADDR)
+put = dc1winrm.make_put(env, ADDR)
+TESTS = {"A": "TestWindowsLabSSPIIntegratedBind", "B": "TestWindowsLabSSPIWrongChannelBindingRejected"}
+
+
+def dc_utc():
+    m = re.search(r"\d{4}-\d\d-\d\dT[\d:.]+", ps('[DateTime]::UtcNow.ToString("o")')[1])
+    return dt.datetime.fromisoformat(m.group(0)[:26]).replace(tzinfo=dt.timezone.utc)
+
+
+def policy_problems():
+    return dc1policy.problems(dc1policy.parse_policy(ps(dc1policy.READ_PS)[1]))
+
+
+def wrapper(who, test):
+    return f"""$ErrorActionPreference='Continue'
+$env:WIN_LAB_MODE='external'; $env:WIN_LAB_DC_ADDR='{ADDR}'; $env:WIN_LAB_CA='{DIR}\\ca.pem'
+$env:WIN_LAB_TLS_NAME='dc1.win.activediq.test'; $env:WIN_LAB_SSPI_WHO='{who}'
+'whoami: ' + (whoami) | Out-File '{DIR}\\{test}.out' -Encoding ascii
+& '{DIR}\\ad.test.exe' '-test.v' '-test.count=1' '-test.run=^{test}$' 2>&1 | Out-File '{DIR}\\{test}.out' -Append -Encoding ascii
+'exit ' + $LASTEXITCODE | Out-File '{DIR}\\{test}.out' -Append -Encoding ascii
+"""
+
+
+def run_as_gmsa(who, test):
+    expect = os.environ.get("SSPI_LAB_EXPECT", who)  # negative proof only: a wrong expected account must turn A red
+    """-> (task result, output text). The task runs as the gMSA; the password is fetched by Windows, never by us."""
+    open_ = os.path.join(OUT, f".sspi-{test}.ps1")
+    with open(open_, "w") as f:
+        f.write(wrapper(expect, test))
+    put(open_, rf"{DIR}\{test}.ps1")
+    os.remove(open_)
+    ps(rf"""Unregister-ScheduledTask -TaskName {TASK} -Confirm:$false -EA SilentlyContinue
+$a = New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -File {DIR}\{test}.ps1'
+$p = New-ScheduledTaskPrincipal -UserId '{NETBIOS}\{who}' -LogonType Password -RunLevel Limited
+Register-ScheduledTask -TaskName {TASK} -Action $a -Principal $p | Out-Null
+Start-ScheduledTask -TaskName {TASK}""")
+    for _ in range(60):
+        time.sleep(3)
+        st = ps(f"(Get-ScheduledTask -TaskName {TASK}).State; (Get-ScheduledTaskInfo -TaskName {TASK}).LastTaskResult")[1].split()
+        if st and st[0] == "Ready":
+            break
+    out = ps(rf"Get-Content {DIR}\{test}.out -Raw -EA SilentlyContinue")[1]
+    return (st[1] if len(st) > 1 else "?"), out
+
+
+def passed(out, test):
+    return bool(re.search(r"^--- PASS: %s " % test, out, re.M)) and re.search(r"^exit 0\s*$", out, re.M) is not None
+
+
+def accept():
+    fails = []
+    gm = json.load(open(os.environ.get("WIN_LAB_GMSA", os.path.join(OUT, ".win-lab-gmsa.json"))))
+    who = gm["principal"]  # e.g. gmsa-t0566$
+    bad = policy_problems()
+    if bad:
+        sys.exit("sspi-lab: dc1 is not enforcing signing and CBT: " + "; ".join(bad))
+    skew = dc_utc() - dt.datetime.now(dt.timezone.utc)
+    print("CLOCK: dc minus host =", skew)
+    exe = os.path.join(OUT, ".sspi-ad.test.exe")
+    subprocess.run(["go", "test", "-c", "-tags", "lab windowslab", "-o", exe, "./internal/connector/ad"], cwd=SRC, check=True,
+                   env=dict(os.environ, GOOS="windows", GOARCH="amd64"))
+    prior = ps(f"(Get-ItemProperty '{DIAG}' -Name '16 LDAP Interface Events').'16 LDAP Interface Events'")[1].strip() or "0"
+    print("DIAG prior =", prior, "; gMSA =", who)
+    try:
+        ps(f"New-Item -ItemType Directory -Force {DIR} | Out-Null; icacls {DIR} /grant '{NETBIOS}\\{who}:(OI)(CI)M' | Out-Null")
+        put(exe, rf"{DIR}\ad.test.exe")
+        put(os.environ.get("WIN_LAB_CA", os.path.join(OUT, ".win-lab-ca.pem")), rf"{DIR}\ca.pem")
+        ps(f"Set-ItemProperty '{DIAG}' -Name '16 LDAP Interface Events' -Type DWord -Value 2")
+        a0 = dc_utc()
+        res, out = run_as_gmsa(who, TESTS["A"])
+        a1 = dc_utc()
+        print(f"== A. task result {res}\n{out}")
+        if not passed(out, TESTS["A"]):
+            fails.append("A: integrated bind test did not pass as the gMSA")
+        if who.lower() not in out.lower().split("whoami:")[-1].split("\n")[0].lower():
+            fails.append("A: the task did not run as " + who)
+        b0 = dc_utc()
+        res, out = run_as_gmsa(who, TESTS["B"])
+        print(f"== B. task result {res}\n{out}")
+        if not passed(out, TESTS["B"]):
+            fails.append("B: wrong-binding test did not pass")
+        seen = []
+        for _ in range(30):
+            seen = cbtevents.parse(ps(cbtevents.events_ps(b0, dc_utc() + dt.timedelta(seconds=5)))[1])
+            if cbtevents.control_seen(seen):
+                break
+            time.sleep(3)
+        print(f"control window: {len(seen)} event(s)")
+        for i, t, m in seen:
+            print(f"  id={i} {t} {m[:120]}")
+        if not cbtevents.control_seen(seen):
+            fails.append("B: wrong binding produced no event 3039; the event query cannot be trusted")
+        window = cbtevents.parse(ps(cbtevents.events_ps(a0 - dt.timedelta(seconds=1), a1 + dt.timedelta(seconds=1)))[1])
+        print(f"window of A: dc1 {cbtevents.iso(a0)} .. {cbtevents.iso(a1)}: {len(window)} event(s), ids {list(cbtevents.QUERY_IDS)}")
+        for i, t, m in window:
+            print(f"  id={i} {t} {m[:120]}")
+        for i, t, m in cbtevents.violations(window):
+            fails.append(f"event {i} at {t} during the correct bind: {m[:100]}")
+    finally:
+        ps(f"Unregister-ScheduledTask -TaskName {TASK} -Confirm:$false -EA SilentlyContinue; Remove-Item {DIR} -Recurse -Force -EA SilentlyContinue")
+        ps(f"Set-ItemProperty '{DIAG}' -Name '16 LDAP Interface Events' -Type DWord -Value {prior}")
+        if os.path.exists(exe):
+            os.remove(exe)
+        print("cleaned: task, files, diagnostics restored")
+    bad = policy_problems()
+    if bad:
+        fails.append("policy after the run: " + "; ".join(bad))
+    return fails
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["accept"]:
+        sys.exit(__doc__)
+    problems = accept()
+    for f in problems:
+        print("ACCEPTANCE FAILED:", f, file=sys.stderr)
+    print("ACCEPTANCE", "FAILED" if problems else "PASSED: SSPI bind as the gMSA with signing + CBT Always; none of %s logged; wrong binding refused" % list(cbtevents.MUST_BE_ABSENT))
+    sys.exit(1 if problems else 0)
