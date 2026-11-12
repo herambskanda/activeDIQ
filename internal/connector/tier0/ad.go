@@ -67,6 +67,8 @@ const (
 var (
 	getChanges    = mustGUID("1131f6aa-9c07-11d1-f79f-00c04fc2dcd2") // DS-Replication-Get-Changes
 	getChangesAll = mustGUID("1131f6ad-9c07-11d1-f79f-00c04fc2dcd2") // DS-Replication-Get-Changes-All
+	// DS-Replication-Get-Changes-In-Filtered-Set
+	getChangesInFilteredSet = mustGUID("89e95b76-444d-4c62-991a-0facbeda640c")
 )
 
 func mustGUID(s string) guid.GUID {
@@ -177,7 +179,40 @@ type ADSet struct {
 	c13        []guid.GUID
 	findings   []Finding
 	c19Rights  []C19Right
+	sidRefs    []SIDRef
+	dcs        int // domain controller computer objects found (C5); zero means the snapshot cannot say
 }
+
+// SIDRef is one live reference to a SID that a restore of a deleted account would re-arm (T-1751,
+// TM-D33 rule 8): a trustee or owner of a C17 or C19 object, a trustee of a DC's RBCD descriptor
+// (C12) or the SID of a C13 group. Mask and ObjectType are the allow ACE's own (zero and nil for an
+// owner, an RBCD trustee's own mask, and a C13 group). Nothing here is resolved: a SID that names no
+// live object is recorded like any other.
+type SIDRef struct {
+	Basis      Basis
+	Object     guid.GUID // the object the reference sits on (the group itself for C13)
+	Trustee    sid.SID
+	Mask       uint32
+	ObjectType *guid.GUID
+	Owner      bool
+}
+
+// SIDRefs lists the references of the snapshot: C17 and C19 trustees and owners, C12 RBCD trustees,
+// C13 group SIDs. The C19 entries come from the same list the rights check uses.
+func (s *ADSet) SIDRefs() []SIDRef {
+	out := slices.Clone(s.sidRefs)
+	for _, r := range s.c19Rights {
+		out = append(out, SIDRef{Basis: C19, Object: r.Object, Trustee: r.Trustee, Mask: r.Mask, ObjectType: r.ObjectType, Owner: r.Owner})
+	}
+	return out
+}
+
+// DCCount is the number of domain controller computer objects the snapshot found.
+func (s *ADSet) DCCount() int { return s.dcs }
+
+// AddSIDRef and SetDCCount supply a snapshot from elsewhere (tests of the restore classifier).
+func (s *ADSet) AddSIDRef(r SIDRef) { s.sidRefs = append(s.sidRefs, r) }
+func (s *ADSet) SetDCCount(n int)   { s.dcs = n }
 
 // C19Rights lists every rule-2 right and every owner found on a C19 object (TM-D27 rule 8 input). A
 // trustee may be ignorable (SELF, SYSTEM) only when the classifier ignored it; those never appear.
@@ -839,6 +874,7 @@ func (b *builder) c5c6c15() error {
 			return nil
 		}
 		seen[g.String()] = true
+		b.s.dcs++
 		d, err := entryDN(e)
 		if err != nil {
 			return err
@@ -1443,6 +1479,9 @@ func (b *builder) c12() error {
 		}
 		for _, a := range aces {
 			all = append(all, a.trustee)
+			if og, perr := guid.Parse(k); perr == nil {
+				b.s.sidRefs = append(b.s.sidRefs, SIDRef{Basis: C12, Object: og, Trustee: a.trustee, Mask: a.mask, ObjectType: a.objectType})
+			}
 		}
 	}
 	return b.markPrincipals(all, C12)
@@ -1474,6 +1513,11 @@ func (b *builder) c13() error {
 			seen[g.String()] = true
 			groups = append(groups, e)
 			b.s.c13 = append(b.s.c13, g)
+			gs, serr := e.SIDs("objectSid")
+			if serr != nil || len(gs) != 1 {
+				return errors.New("tier0: a C13 group has no readable objectSid")
+			}
+			b.s.sidRefs = append(b.s.sidRefs, SIDRef{Basis: C13, Object: g, Trustee: gs[0]})
 		}
 		return nil
 	}
@@ -1742,6 +1786,17 @@ func (b *builder) c17() error {
 		}
 		if !d.HasOwner {
 			return errors.New("tier0: a root of trust has no readable owner")
+		}
+		og, err := e.GUID()
+		if err != nil {
+			return errors.New("tier0: a root of trust has no readable objectGUID")
+		}
+		b.s.sidRefs = append(b.s.sidRefs, SIDRef{Basis: C17, Object: og, Trustee: d.Owner, Owner: true})
+		for _, a := range aces {
+			// For the restore check only (TM-D33 rule 8) each replication right counts singly.
+			if a.controlsRoot(gp) || a.grantsAny(getChanges, getChangesAll, getChangesInFilteredSet) {
+				b.s.sidRefs = append(b.s.sidRefs, SIDRef{Basis: C17, Object: og, Trustee: a.trustee, Mask: a.mask, ObjectType: a.objectType})
+			}
 		}
 		seen := map[string]bool{}
 		var trustees []sid.SID

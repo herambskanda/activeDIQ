@@ -21,6 +21,9 @@ type Verdict struct {
 	// Regrants are the groups a restore re-grants, by group: the retained memberOf values and the
 	// primary group (contract §8.10.3 kind 6 step 4, §8.10.9 R2). Set only on a clean restore verdict.
 	Regrants []Regrant
+	// Hits are the SID references that made a deleted restore target tier0 (step 4a), all of them;
+	// Plan shows them. Empty for every other verdict.
+	Hits []RefHit
 }
 
 // Regrant is one group membership a restore brings back.
