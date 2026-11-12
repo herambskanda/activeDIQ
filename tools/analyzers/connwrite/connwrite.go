@@ -14,6 +14,10 @@
 //     expression may have such a type;
 //   - inside internal/directory/client an exported type, an exported field and an exported
 //     package-level variable may not have such a type (the package's own unexported plumbing may);
+//   - outside internal/directory/client no call or conversion may yield a value (or, for a multi-value
+//     call, a tuple) of such a type: that is the laundering route, hold(s.Connector(ctx, id)) with an
+//     any parameter, which no declaration of the client type betrays and reflect or unsafe then use;
+//   - a package outside internal/directory/client that imports it may not import reflect or unsafe;
 //   - a selector that resolves to the generated Plan or Apply (a call, a method value, a method
 //     expression, through any interface or embedding) is allowed only in internal/directory/client,
 //     in a function with a step.Clearance parameter, or in that package's test files.
@@ -113,6 +117,8 @@ func (e *exposer) compute(t types.Type) bool {
 		return e.exposes(x.Key()) || e.exposes(x.Elem())
 	case *types.Signature:
 		return e.tuple(x.Params()) || e.tuple(x.Results())
+	case *types.Tuple:
+		return e.tuple(x)
 	case *types.TypeParam:
 		return e.exposes(x.Constraint())
 	case *types.Named, *types.Interface, *types.Struct:
@@ -270,6 +276,29 @@ func run(pass *analysis.Pass) (any, error) {
 		for expr, tv := range info.Types {
 			if tv.IsType() && e.exposes(tv.Type) {
 				report(expr.Pos(), "a type that carries the generated connector-contract client's Plan/Apply write RPCs is named here; only internal/directory/client may hold it, write RPCs go through client.Write")
+				continue
+			}
+			// A call or conversion that yields the client, alone or in a result tuple, is the value
+			// laundered into an any / unrelated-interface holder (f(g()) forwards a tuple unnamed).
+			if _, isCall := expr.(*ast.CallExpr); isCall && !tv.IsType() && tv.Type != nil && e.exposes(tv.Type) {
+				report(expr.Pos(), "a call or conversion here yields the generated connector-contract client (its Plan/Apply write RPCs) and so can pass it on untyped (any, an unrelated interface, reflect); only internal/directory/client may take it")
+			}
+		}
+		// Even without a typed call, reflect.Value.MethodByName("Apply") or unsafe reaches the
+		// write RPCs of whatever was laundered, so a consumer of the client package gets neither.
+		importsClient := false
+		for _, imp := range pass.Pkg.Imports() {
+			if pathIs(mod, imp, clientDir) {
+				importsClient = true
+			}
+		}
+		if importsClient {
+			for _, f := range pass.Files {
+				for _, is := range f.Imports {
+					if p := strings.Trim(is.Path.Value, "\"`"); p == "reflect" || p == "unsafe" {
+						report(is.Pos(), "package imports "+p+" and internal/directory/client: reflect or unsafe could reach the generated client's Plan/Apply write RPCs without a step.Clearance; only the typed Write path may")
+					}
+				}
 			}
 		}
 	}
