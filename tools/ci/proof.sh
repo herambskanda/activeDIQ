@@ -1720,6 +1720,16 @@ fresh_kc; mkdir -p "$kct/packaging"; printf 'export ACTIVEDIQ_KEK_PROVIDER="${AC
 must_fail_with "fitness-keys FF-KEY-3 on a shell self-reference default (T-1650)" 'packaging/run.sh:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging"; printf 'ACTIVEDIQ_KEK_PROVIDER=${KP:?x}; ACTIVEDIQ_KEK_PROVIDER=passphrase\n' >"$kct/packaging/run.sh"
 must_fail_with "fitness-keys FF-KEY-3 on a default assigned after a compliant assignment on the same line (T-1650)" 'packaging/run.sh:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf 'environment:\n  ACTIVEDIQ_KEK_PROVIDER: |\n    passphrase\n' >"$kct/packaging/compose.yaml"
+must_fail_with "fitness-keys FF-KEY-3 on a YAML block-scalar ACTIVEDIQ_KEK_PROVIDER (T-1766)" 'packaging/compose.yaml:2 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf 'ENV ACTIVEDIQ_KEK_PROVIDER \\\n    passphrase\n' >"$kct/packaging/Dockerfile.server"
+must_fail_with "fitness-keys FF-KEY-3 on a Dockerfile ENV continuation ACTIVEDIQ_KEK_PROVIDER (T-1766)" 'packaging/Dockerfile.server:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf 'export ACTIVEDIQ_KEK_PROVIDER=\\passphrase\n' >"$kct/packaging/run.sh"
+must_fail_with "fitness-keys FF-KEY-3 on a backslash-escaped shell ACTIVEDIQ_KEK_PROVIDER (T-1766)" 'packaging/run.sh:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf '$env:activediq_kek_provider = "passphrase"\n' >"$kct/packaging/run.ps1"
+must_fail_with "fitness-keys FF-KEY-3 on a lower-case PowerShell ACTIVEDIQ_KEK_PROVIDER (T-1766)" 'packaging/run.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf 'environment:\n  ACTIVEDIQ_KEK_PROVIDER: |\n  OTHER: x\n' >"$kct/packaging/compose.yaml"
+must_pass "fitness-keys accepts an empty YAML block scalar ACTIVEDIQ_KEK_PROVIDER (T-1766)" "$kcbin" -root "$kct" -static-only
 fresh_kc; printf 'package keys\n\nfunc (k *KeySource) Lazy() { _ = `insert into tenant_keys (a) values (1)` }\n' >"$kct/internal/platform/keys/lazy.go"
 must_fail_with "fitness-keys FF-KEY-5 on an INSERT reachable from the KeySource" 'FF-KEY-5 \[insert-site\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; printf 'package keys\n\nvar _ = tablekind.Declare(tablekind.Table{Name: "public.tenant_keys", Entity: "DM-02", Kind: tablekind.Tenant})\n\nfunc Provision() { _ = `INSERT INTO tenant_keys` }\n' >"$kct/internal/platform/keys/store.go"

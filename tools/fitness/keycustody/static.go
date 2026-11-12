@@ -161,8 +161,8 @@ var (
 	// providerSet finds an assignment of the provider setting: NAME=v, NAME: v, "NAME": "v", ENV NAME v. The
 	// match is the name and separator; the value runs to the next assignment on the line (or the end of it),
 	// and providerDefault judges every such segment: a compliant first assignment must not hide a later default.
-	providerSet = regexp.MustCompile(kekPrefix + `PROVIDER["']?\s*[=:]\s*`)
-	providerEnv = regexp.MustCompile(`^\s*(?i:ENV)\s+` + kekPrefix + `PROVIDER\s+(\S.*)$`)
+	providerSet = regexp.MustCompile(`(?i:` + kekPrefix + `PROVIDER)["']?\s*[=:]\s*`)
+	providerEnv = regexp.MustCompile(`^\s*(?i:ENV)\s+(?i:` + kekPrefix + `PROVIDER)\s+(\S.*)$`)
 	// requiredForm is the only expansion that is not a default: ${VAR:?msg} / ${VAR?msg} fail when VAR is
 	// unset, so the operator has to choose.
 	requiredForm = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*:?\?[^}]*\}`)
@@ -171,7 +171,7 @@ var (
 	// launcher guard `: "${ACTIVEDIQ_KEK_PROVIDER:?must choose}"`. It is not an assignment: the ?-forms and an
 	// empty `${NAME:-}` (a test for "unset") are the operator-must-choose shapes; `${NAME:-x}`, `${NAME:=x}`
 	// and `${NAME-x}` hand the model a default, so a non-empty body is a violation.
-	providerRead = regexp.MustCompile(`\$\{` + kekPrefix + `PROVIDER(:?[-=+?])([^}]*)\}`)
+	providerRead = regexp.MustCompile(`\$\{(?i:` + kekPrefix + `PROVIDER)(:?[-=+?])([^}]*)\}`)
 )
 
 // providerDefault is true when the line gives ACTIVEDIQ_KEK_PROVIDER a value other than "operator must
@@ -187,27 +187,109 @@ func providerDefault(line string) bool {
 			return true
 		}
 	}
-	line = providerRead.ReplaceAllString(line, "")
-	var segs []string
+	segs, _ := providerSegments(providerRead.ReplaceAllString(line, ""))
+	for _, sg := range segs {
+		if providerValueDefault(sg.text) {
+			return true
+		}
+	}
+	return false
+}
+
+// providerSeg is the text after one assignment of the provider setting. colon: the separator was ':' (YAML,
+// JSON); space: the Dockerfile `ENV NAME value` form; col: column of the name, which a nested YAML value
+// must be indented beyond.
+type providerSeg struct {
+	text         string
+	colon, space bool
+	col          int
+}
+
+func providerSegments(line string) ([]providerSeg, bool) {
+	var segs []providerSeg
 	if locs := providerSet.FindAllStringIndex(line, -1); len(locs) > 0 {
 		for i, l := range locs {
 			end := len(line)
 			if i+1 < len(locs) {
 				end = locs[i+1][0]
 			}
-			segs = append(segs, line[l[1]:end])
+			segs = append(segs, providerSeg{text: line[l[1]:end], colon: strings.Contains(line[l[0]:l[1]], ":"), col: l[0]})
 		}
-	} else if m := providerEnv.FindStringSubmatch(line); m != nil {
-		segs = append(segs, m[1])
-	} else {
-		return false
+		return segs, true
 	}
-	for _, rest := range segs {
-		if providerValueDefault(rest) {
-			return true
+	if m := providerEnv.FindStringSubmatchIndex(line); m != nil {
+		return []providerSeg{{text: line[m[2]:m[3]], space: true, col: m[2]}}, true
+	}
+	return nil, false
+}
+
+var (
+	blockScalarRE = regexp.MustCompile(`^[|>][-+0-9]*$`)
+	commentTailRE = regexp.MustCompile(`(^|\s)#.*$`)
+	assignLikeRE  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+)
+
+func indentOf(s string) int { return len(s) - len(strings.TrimLeft(s, " \t")) }
+
+// providerDefaultLines returns the 0-based numbers of the lines on which the provider setting is given a
+// value. The line-local judgement (providerDefault) is extended to a value that is not on the line of the
+// name (T-1766): a backslash continuation (Dockerfile ENV, shell), a YAML block scalar (`NAME: |`), and a
+// YAML key whose value is a more-indented following line (plain or quoted multi-line scalar). An empty
+// block scalar, or a key followed by a sibling, is still "operator must choose".
+func providerDefaultLines(lines []string) []int {
+	var out []int
+	for i, ln := range lines {
+		if providerDefault(ln) {
+			out = append(out, i)
+			continue
+		}
+		segs, ok := providerSegments(providerRead.ReplaceAllString(ln, ""))
+		if !ok {
+			continue
+		}
+		sg := segs[len(segs)-1]
+		rest := strings.TrimSpace(commentTailRE.ReplaceAllString(sg.text, ""))
+		rest = strings.TrimSpace(strings.NewReplacer(`"`, "", `'`, "").Replace(rest))
+		var follow []string // the lines that continue the value
+		switch {
+		case rest == `\`:
+			for j := i + 1; j < len(lines); j++ {
+				t := strings.TrimSpace(lines[j])
+				if t == "" {
+					continue
+				}
+				// `NAME=\` then an indented NAME2=x: Dockerfile ends NAME's value at the whitespace, so the
+				// next assignment is not the value.
+				if !sg.space && indentOf(lines[j]) > 0 && assignLikeRE.MatchString(t) {
+					break
+				}
+				follow = append(follow, t)
+				break
+			}
+		case sg.colon && (rest == "" || blockScalarRE.MatchString(rest)):
+			block := rest != ""
+			for j := i + 1; j < len(lines); j++ {
+				t := strings.TrimSpace(lines[j])
+				if t == "" {
+					continue
+				}
+				if indentOf(lines[j]) <= sg.col {
+					break
+				}
+				if !block && strings.HasPrefix(t, "#") {
+					continue
+				}
+				follow = append(follow, t)
+			}
+		}
+		for _, t := range follow {
+			if providerValueDefault(t) {
+				out = append(out, i)
+				break
+			}
 		}
 	}
-	return false
+	return out
 }
 
 // providerValueDefault judges the text that follows one assignment of the provider setting.
@@ -216,6 +298,10 @@ func providerValueDefault(rest string) bool {
 	rest = strings.TrimLeft(rest, " \t\"'")
 	rest = strings.ReplaceAll(rest, `"`, "")
 	rest = strings.ReplaceAll(rest, `'`, "")
+	// A backslash before an ordinary character is an escape the shell drops: NAME=\passphrase is "passphrase".
+	if len(rest) > 1 && rest[0] == '\\' && rest[1] != ' ' && rest[1] != '\t' && rest[1] != '\\' {
+		rest = rest[1:]
+	}
 	return valueToken.MatchString(rest)
 }
 
@@ -288,13 +374,15 @@ func checkFFKey3(root string, files []goFile) ([]Violation, error) {
 		if err != nil {
 			return err
 		}
-		for i, ln := range strings.Split(string(b), "\n") {
-			at := rel + ":" + strconv.Itoa(i+1)
+		lines := strings.Split(string(b), "\n")
+		for i, ln := range lines {
 			if inMig && secretColRE.MatchString(ln) {
-				vs = append(vs, Violation{"FF-KEY-3", "secret-column", at, "a database column would hold a passphrase/KEK value"})
+				vs = append(vs, Violation{"FF-KEY-3", "secret-column", rel + ":" + strconv.Itoa(i+1), "a database column would hold a passphrase/KEK value"})
 			}
-			if inShip && providerDefault(ln) {
-				vs = append(vs, Violation{"FF-KEY-3", "provider-default", at, "the KEK provider setting is given a value in shipped config; there is no default custody model"})
+		}
+		if inShip {
+			for _, i := range providerDefaultLines(lines) {
+				vs = append(vs, Violation{"FF-KEY-3", "provider-default", rel + ":" + strconv.Itoa(i+1), "the KEK provider setting is given a value in shipped config; there is no default custody model"})
 			}
 		}
 		return nil
