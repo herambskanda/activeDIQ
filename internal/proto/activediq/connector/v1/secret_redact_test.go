@@ -45,11 +45,12 @@ func TestSecretValueMaterialDebugRedactOption(t *testing.T) {
 	if !ok || !opts.GetDebugRedact() {
 		t.Fatal("SecretValue.material must carry debug_redact = true")
 	}
-
 }
 
-// protojson ignores debug_redact (security-architect note), so prove no production path renders
-// the contract's write messages as JSON.
+// protobuf-go ignores debug_redact in prototext and protojson, so a direct Format/Marshal of an
+// ApplyRequest leaks the secret. Accepted residual (T-1645): prove no production path does it.
+// prototext is banned outright in non-test code (nothing uses it); protojson is banned in any
+// file that mentions the write messages.
 func TestNoProtojsonOnWriteMessages(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "..", "..")
 	for _, dir := range []string{"internal", "cmd"} {
@@ -60,6 +61,9 @@ func TestNoProtojsonOnWriteMessages(t *testing.T) {
 			}
 			b, _ := os.ReadFile(p)
 			s := string(b)
+			if strings.Contains(s, "encoding/prototext") {
+				t.Errorf("%s imports prototext, which does not honour debug_redact and would leak SecretValue", p)
+			}
 			if strings.Contains(s, "encoding/protojson") &&
 				(strings.Contains(s, "ApplyRequest") || strings.Contains(s, "SecretValue")) {
 				t.Errorf("%s renders write messages with protojson, which does not honour debug_redact", p)
