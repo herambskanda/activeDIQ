@@ -251,6 +251,11 @@ func TestAccountClassMatrix(t *testing.T) {
 		{"enable group", []string{"top", "group"}, connectorv1.WriteKind_WRITE_KIND_ACCOUNT_ENABLE, false},
 		{"disable OU", []string{"top", "organizationalUnit"}, connectorv1.WriteKind_WRITE_KIND_ACCOUNT_DISABLE, false},
 		{"enable gMSA", append(append([]string{}, computer...), "msDS-GroupManagedServiceAccount"), connectorv1.WriteKind_WRITE_KIND_ACCOUNT_ENABLE, false},
+		{"enable dMSA", append(append([]string{}, computer...), "msDS-DelegatedManagedServiceAccount"), connectorv1.WriteKind_WRITE_KIND_ACCOUNT_ENABLE, false},
+		{"enable unknown computer subclass", append(append([]string{}, computer...), "xyzComputerSubclass"), connectorv1.WriteKind_WRITE_KIND_ACCOUNT_ENABLE, false},
+		{"disable unknown computer subclass", append(append([]string{}, computer...), "xyzComputerSubclass"), connectorv1.WriteKind_WRITE_KIND_ACCOUNT_DISABLE, false},
+		{"enable inetOrgPerson", append(append([]string{}, user...), "inetOrgPerson"), connectorv1.WriteKind_WRITE_KIND_ACCOUNT_ENABLE, true},
+		{"unlock inetOrgPerson", append(append([]string{}, user...), "inetOrgPerson"), connectorv1.WriteKind_WRITE_KIND_USER_UNLOCK, true},
 		{"enable MSA", append(append([]string{}, computer...), "msDS-ManagedServiceAccount"), connectorv1.WriteKind_WRITE_KIND_ACCOUNT_ENABLE, false},
 	}
 	for _, c := range cases {

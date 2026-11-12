@@ -246,26 +246,26 @@ type accountState struct {
 	usn      uint64
 }
 
-// readAccount decodes the entry and applies the class rule of §8.10.1: user for kind 8, user or
-// computer for 9 and 10; managed service accounts (a computer subclass) and everything else are
-// ClassNotAllowed, from the live objectClass.
+// readAccount decodes the entry and applies the class rule of §8.10.1 as an allow-list on the most
+// specific structural class (the last objectClass value): user or inetOrgPerson for kind 8, user,
+// inetOrgPerson or computer for 9 and 10. Managed service accounts, delegated MSAs, any other
+// computer subclass and everything else are ClassNotAllowed, from the live objectClass.
 func readAccount(e *ad.Entry, k connectorv1.WriteKind) (accountState, *Refusal) {
 	var st accountState
-	user, computer := false, false
-	for _, c := range e.Strings("objectClass") {
-		switch strings.ToLower(c) {
-		case "user":
-			user = true
-		case "computer":
-			computer = true
-		case "msds-managedserviceaccount", "msds-groupmanagedserviceaccount":
-			return st, invalid("5", "ClassNotAllowed", "target")
-		}
-	}
-	if k == connectorv1.WriteKind_WRITE_KIND_USER_UNLOCK && computer || !user && !computer {
+	classes := e.Strings("objectClass")
+	if len(classes) == 0 {
 		return st, invalid("5", "ClassNotAllowed", "target")
 	}
-	st.computer = computer
+	switch strings.ToLower(classes[len(classes)-1]) {
+	case "user", "inetorgperson":
+	case "computer":
+		if k == connectorv1.WriteKind_WRITE_KIND_USER_UNLOCK {
+			return st, invalid("5", "ClassNotAllowed", "target")
+		}
+		st.computer = true
+	default:
+		return st, invalid("5", "ClassNotAllowed", "target")
+	}
 	raw := e.Raw("userAccountControl")
 	usn := e.Raw("uSNChanged")
 	if len(raw) != 1 || len(usn) != 1 {
