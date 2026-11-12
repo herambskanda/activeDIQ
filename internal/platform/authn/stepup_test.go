@@ -2,6 +2,7 @@ package authn
 
 import (
 	"context"
+	"encoding/base32"
 	"errors"
 	"net/netip"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
+	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
@@ -224,6 +226,101 @@ func Test_stepup_fresh_without_totp_factor(t *testing.T) {
 		}
 		if ok, err := (&StepUp{}).FreshSession(context.Background(), e.ten, e.res.Session.ID); ok || err == nil {
 			t.Fatalf("StepUp with no store = %v, %v", ok, err)
+		}
+	})
+}
+
+// T-1489: ReverifySession is Reverify for a caller that only holds the session's tenant, handle and
+// account (the HTTP endpoint via apihost.Principal; the session token itself never reaches a handler).
+// It must behave like Reverify, and a claimed account that does not own the session must fail closed
+// the same as a session that does not exist, never a distinct error a caller could use to probe another
+// account's session by guessing its handle.
+func Test_reverify_session_matches_reverify_and_pins_the_account(t *testing.T) {
+	eachStepUp(t, func(t *testing.T, e *stepEnv) {
+		ctx := context.Background()
+		if _, err := e.su.ReverifySession(ctx, e.ten, e.res.Session.ID, "not-"+e.account, e.good()); !errors.Is(err, ErrSessionNotFound) {
+			t.Fatalf("wrong claimed account: %v, want ErrSessionNotFound", err)
+		}
+		sess, err := e.su.ReverifySession(ctx, e.ten, e.res.Session.ID, e.account, e.good())
+		if err != nil {
+			t.Fatalf("ReverifySession: %v", err)
+		}
+		if sess.Account != e.account || sess.MFAAt == nil {
+			t.Fatalf("session = %+v", sess)
+		}
+	})
+}
+
+// T-1489 AC3: matchTOTP tries every active TOTP enrolment of the account per Reverify call, so the
+// online guess rate would scale with the account's enrolment count if that count were unbounded.
+// Migration 0036 (T-0422) already caps an account at 3 active TOTP enrolments (ErrActiveCap on the 4th
+// activation; its own tests prove the cap itself). This pins the other half: at the cap, Reverify's
+// matchTOTP still only ever consults that bounded set, so its guess surface stays a small fixed
+// multiple of one enrolment's budget, never unbounded.
+func Test_reverify_guess_surface_bounded_by_the_active_enrolment_cap(t *testing.T) {
+	eachStepUp(t, func(t *testing.T, e *stepEnv) {
+		ctx := context.Background()
+		enrol := func() string {
+			var id string
+			var seed []byte
+			if err := e.tx(t, e.ten, func(ctx context.Context, tx store.Tx) error {
+				p, err := e.svc.Enroll(ctx, tx, e.ten, Subject{AccountID: e.account}, "extra")
+				if err != nil {
+					return err
+				}
+				id = p.ID
+				p.Seed.Expose(func(b []byte) { seed, err = base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(string(b)) })
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.tx(t, e.ten, func(ctx context.Context, tx store.Tx) error {
+				return e.svc.Activate(ctx, tx, e.ten, id, hotp(seed, stepAt(e.now)))
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}
+		// eachPending's own setup already enrolled and activated one; two more reach the cap of three.
+		enrol()
+		enrol()
+		var n int
+		if err := e.tx(t, e.ten, func(ctx context.Context, tx store.Tx) error {
+			got, err := activeTOTPIDs(ctx, tx, e.ten, e.account)
+			n = len(got)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if n != 3 {
+			t.Fatalf("active TOTP enrolments = %d, want 3 (the cap)", n)
+		}
+		// A 4th cannot even activate: the cap, not Reverify, is what keeps the set bounded. Enroll and
+		// Activate are separate transactions (as enrol does above): charge, inside Activate, checks the
+		// row from its own connection (WithTenantSeparate), which cannot see an Enroll still uncommitted
+		// in the same transaction.
+		var fourth string
+		var seed []byte
+		if err := e.tx(t, e.ten, func(ctx context.Context, tx store.Tx) error {
+			p, err := e.svc.Enroll(ctx, tx, e.ten, Subject{AccountID: e.account}, "fourth")
+			if err != nil {
+				return err
+			}
+			fourth = p.ID
+			p.Seed.Expose(func(b []byte) { seed, err = base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(string(b)) })
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.tx(t, e.ten, func(ctx context.Context, tx store.Tx) error {
+			return e.svc.Activate(ctx, tx, e.ten, fourth, hotp(seed, stepAt(e.now)))
+		}); !errors.Is(err, ErrActiveCap) {
+			t.Fatalf("activating a 4th enrolment = %v, want ErrActiveCap", err)
+		}
+		// Reverify (and so matchTOTP) still only ever sees the capped set: a wrong code against all
+		// three active enrolments is one refusal, not a fourth enrolment's worth of extra guesses.
+		if _, err := e.su.Reverify(ctx, e.res.Token, "000000"); !errors.Is(err, ErrStepUpRefused) {
+			t.Fatalf("wrong code against the capped set: %v", err)
 		}
 	})
 }
