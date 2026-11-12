@@ -177,7 +177,7 @@ message AccountDisable {}
 // call, and never logs, echoes or persists it. It is never in a PlanRequest, a response, an error
 // or a log line; generated code that prints it is a defect (CC-WK-26).
 message SecretValue {
-  bytes material = 1;
+  bytes material = 1 [debug_redact = true];
 }
 
 // The typed content of the change. Exactly one arm, and the arm number equals the WriteKind number.

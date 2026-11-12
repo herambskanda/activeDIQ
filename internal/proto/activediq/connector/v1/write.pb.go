@@ -1088,7 +1088,7 @@ func (x *SecretValue) Reset() {
 }
 
 func (x *SecretValue) String() string {
-	return protoimpl.X.MessageStringOf(x)
+	return redactedString(x)
 }
 
 func (*SecretValue) ProtoMessage() {}
@@ -1962,7 +1962,7 @@ func (x *ApplyRequest) Reset() {
 }
 
 func (x *ApplyRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
+	return redactedString(x)
 }
 
 func (*ApplyRequest) ProtoMessage() {}
@@ -2237,9 +2237,9 @@ const file_activediq_connector_v1_write_proto_rawDesc = "" +
 	"\n" +
 	"UserUnlock\"\x0f\n" +
 	"\rAccountEnable\"\x10\n" +
-	"\x0eAccountDisable\")\n" +
-	"\vSecretValue\x12\x1a\n" +
-	"\bmaterial\x18\x01 \x01(\fR\bmaterial\"\xa9\x06\n" +
+	"\x0eAccountDisable\".\n" +
+	"\vSecretValue\x12\x1f\n" +
+	"\bmaterial\x18\x01 \x01(\fB\x03\x80\x01\x01R\bmaterial\"\xa9\x06\n" +
 	"\vWriteChange\x12K\n" +
 	"\robject_create\x18\x01 \x01(\v2$.activediq.connector.v1.ObjectCreateH\x00R\fobjectCreate\x12K\n" +
 	"\robject_update\x18\x02 \x01(\v2$.activediq.connector.v1.ObjectUpdateH\x00R\fobjectUpdate\x12K\n" +
