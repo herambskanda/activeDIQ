@@ -140,6 +140,9 @@ func childConfine(t *testing.T) {
 		t.Fatalf("second Confine: %v", err)
 	}
 	mustRate(t, 0, steadyCPURate, "after Confine")
+	if got, err := ioPriorityOf(); err != nil || got != ioPriorityLow {
+		t.Fatalf("I/O priority = %d (%v), want %d (low)", got, err, ioPriorityLow)
+	}
 	one := Burst()
 	mustRate(t, 0, burstCPURate, "inside Burst")
 	two := Burst()

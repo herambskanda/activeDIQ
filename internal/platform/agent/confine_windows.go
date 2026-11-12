@@ -24,6 +24,27 @@ const (
 	burstCPURate  = 10000 // 100 %: effectively uncapped; used only for connection set-up
 )
 
+// Process I/O priority. NtSetInformationProcess(ProcessIoPriority) takes an IO_PRIORITY_HINT; very low
+// and low need no privilege (only above-normal needs SeIncreaseBasePriorityPrivilege). The class is
+// documented only through the ntdll/WDK headers, and the Win32 alternative (PROCESS_MODE_BACKGROUND_BEGIN)
+// would also drop the CPU class to idle, so we use ProcessIoPriority and read it back.
+// https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/ne-wdm-_io_priority_hint
+const ioPriorityLow = 1 // IoPriorityLow; 0 = very low, 2 = normal
+
+// setIOPriority sets the calling process's I/O priority; new threads inherit it.
+func setIOPriority(v uint32) error {
+	return windows.NtSetInformationProcess(windows.CurrentProcess(), windows.ProcessIoPriority, unsafe.Pointer(&v), uint32(unsafe.Sizeof(v)))
+}
+
+// ioPriorityOf reads the calling process's I/O priority back (used by Confine and the tests).
+func ioPriorityOf() (uint32, error) {
+	var v, n uint32
+	if err := windows.NtQueryInformationProcess(windows.CurrentProcess(), windows.ProcessIoPriority, unsafe.Pointer(&v), uint32(unsafe.Sizeof(v)), &n); err != nil {
+		return 0, err
+	}
+	return v, nil
+}
+
 var (
 	confMu  sync.Mutex
 	confJob windows.Handle // 0 until Confine succeeded
@@ -53,8 +74,8 @@ func setCPURate(job windows.Handle, rate uint32) error {
 	return err
 }
 
-// Confine places the process in a job object with a hard CPU cap, a working-set ceiling and a
-// below-normal priority, so a runaway collector cannot starve a domain controller (spec resource
+// Confine places the process in a job object with a hard CPU cap, a committed-memory ceiling, a
+// below-normal CPU priority and low I/O priority, so a runaway collector cannot starve a domain controller (spec resource
 // limits: <= 5 % of one core, 256 MiB). It is idempotent: the idle enrolment loop calls it on every
 // pass and the process must be in exactly one job. Contract:
 // https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-setinformationjobobject
@@ -63,6 +84,17 @@ func Confine() error {
 	defer confMu.Unlock()
 	if confJob != 0 {
 		return nil
+	}
+	// Low I/O priority first (a process attribute, safe to repeat): a failure is returned like any other
+	// unapplied resource bound, so the agent never runs unconfined; the read-back proves it took effect.
+	if err := setIOPriority(ioPriorityLow); err != nil {
+		return err
+	}
+	if got, err := ioPriorityOf(); err != nil || got != ioPriorityLow {
+		if err == nil {
+			err = windows.ERROR_INVALID_DATA
+		}
+		return err
 	}
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
