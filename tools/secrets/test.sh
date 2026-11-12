@@ -98,6 +98,19 @@ check "T-1162: a planted key inside the allowlisted evidence file is still flagg
 fake_aws > planted-new-file.txt
 check "T-1162: a planted key in a new file is flagged" nonzero tools/secrets/scan.sh --tree-only
 
+# T-1657: the scoped allowlist for the T-0537 evidence log hides ONLY that exact line in that exact file
+new_repo "$work/r6"
+ev=factory/demos/evidence/T-0537; mkdir -p "$ev"
+pd() { printf '%s%s' 'plan_' 'digest'; }
+logline() { printf 'WARN connector write api_token_id="" %s="" tier0_revision=7 statements=1\n' "$(pd)"; }
+logline > "$ev/linux-tests-main-0123abcd.txt"
+check "T-1657: the known empty-digest line in the T-0537 evidence file is allowlisted" 0 tools/secrets/scan.sh --tree-only
+logline > elsewhere.txt
+check "T-1657: the same line in any other path is still flagged" nonzero tools/secrets/scan.sh --tree-only
+rm elsewhere.txt
+fake_aws >> "$ev/linux-tests-main-0123abcd.txt"
+check "T-1657: a planted key inside the allowlisted T-0537 file is still flagged" nonzero tools/secrets/scan.sh --tree-only
+
 # gitignored secrets stay out of scope
 new_repo "$work/r2"
 fake_aws > .env; printf '.env\n' >> .gitignore

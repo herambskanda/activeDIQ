@@ -57,3 +57,48 @@ targetRules = ["generic-api-key"]
 paths = ['''^factory/demos/evidence/T-0577/qa[34]-linux-tests-[0-9a-f]+\.txt$''']
 regexTarget = "line"
 regexes = ['''api_token_id="" plan_digest="" tier0_revision=7 ''']
+
+# T-1657: the history pass scans every ref, so commits that exist only on other ticket branches are
+# scanned too. Four generic-api-key findings there are not credentials. Each entry is scoped to ONE rule
+# AND one exact file AND one exact line (condition = AND), like T-0450/T-1162 above; the same text in any
+# other path, or any other value in these files, is still scanned.
+
+# Go test fixture (commit 4e3ccbfaf, factory/T-1002): obviously fake SMTP AUTH password used only
+# against an in-process fake server in a unit test; not a real credential.
+[[allowlists]]
+description = "mail auth_test.go fake SMTP password fixture (T-1657)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^internal/platform/notify/mail/auth_test\.go$''']
+regexTarget = "line"
+regexes = ['''authPass = "p4ss-w0rd-unique-7f3a"''']
+
+# Go test fixture (commit 4e3ccbfaf, factory/T-1002): fake relay password asserted never to appear in
+# API output or logs; it is a test sentinel, not a credential.
+[[allowlists]]
+description = "notify credentials_test.go fake relay password sentinel (T-1657)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^internal/modules/notify/credentials_test\.go$''']
+regexTarget = "line"
+regexes = ['''const relayPassword = "Sup3r-Secret-relay-pw-91c4"''']
+
+# T-0537 evidence log (commit 74132aab4, factory/T-0537): same empty `plan_digest=""` slog field as
+# T-1162; the rule reads the field name as the secret. Log output with all-zero test UUIDs.
+[[allowlists]]
+description = "T-0537 evidence log: empty plan_digest log field (T-1657)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^factory/demos/evidence/T-0537/linux-tests-main-[0-9a-f]+\.txt$''']
+regexTarget = "line"
+regexes = ['''api_token_id="" plan_digest="" tier0_revision=7 ''']
+
+# Go doc comment (commit 961166761, factory/T-1544): prose mentioning the package list
+# "authn, notify/delivery and jobs"; the entropy rule mis-reads it. No value at all.
+[[allowlists]]
+description = "alertjob.go import-rule doc comment (T-1657)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^internal/platform/authn/alertjob/alertjob\.go$''']
+regexTarget = "line"
+regexes = ['''// It sits above authn, notify/delivery and jobs because authn may import none of them''']
