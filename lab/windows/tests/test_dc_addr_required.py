@@ -28,7 +28,8 @@ class DcAddrRequired(unittest.TestCase):
         envf = d / "lab.env"
         envf.write_text(env_text); envf.chmod(0o600)
         env = {k: v for k, v in os.environ.items() if k != "WIN_LAB_DC_ADDR"}
-        env.update(WIN_LAB_ENV=str(envf), PYTHONPATH=str(d), DIQ_DC1_LOCK_DIR=str(d / "lock"))
+        env.update(WIN_LAB_ENV=str(envf), PYTHONPATH=str(d), DIQ_DC1_LOCK_DIR=str(d / "lock"),
+                   DIQ_DC1_LOCK=str(d / "dc1.lock"), DIQ_DC1_LOCK_WAIT="5")  # never the shared dc1 lock (T-1804)
         env.update(extra_env or {})
         if name == "dc1-evidence":
             args = ["now"]
