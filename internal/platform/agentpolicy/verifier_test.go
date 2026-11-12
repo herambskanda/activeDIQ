@@ -229,3 +229,42 @@ func TestPolicyRoundTripAndBounds(t *testing.T) {
 		t.Fatal("domains equal")
 	}
 }
+
+func TestP11SequenceJumpRefusedAndNextStillApplies(t *testing.T) {
+	a, k := tenant.New(), newKey()
+	v := anchored(t, a, k)
+	if _, err := v.ApplyPolicy(sign(a, k, 5, time.Hour), t0); err != nil {
+		t.Fatal(err)
+	}
+	for _, seq := range []uint64{^uint64(0), 5 + agentpolicy.MaxSeqStep + 1} {
+		if _, err := v.ApplyPolicy(sign(a, k, seq, time.Hour), t0); !errors.Is(err, agentpolicy.ErrSeqJump) {
+			t.Fatalf("policy seq %d: %v", seq, err)
+		}
+	}
+	snap, err := v.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := agentpolicy.RestoreVerifier(a, agentpolicy.KindADDC, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.PolicySeq() != 5 {
+		t.Fatalf("floor moved to %d", r.PolicySeq())
+	}
+	if _, err := r.ApplyPolicy(sign(a, k, 5+agentpolicy.MaxSeqStep, time.Hour), t0); err != nil {
+		t.Fatalf("at the bound: %v", err)
+	}
+	// Keysets: a jump is refused, the next link still applies.
+	if err := r.ApplyKeyset(ks(a, ^uint64(0), k, k)); !errors.Is(err, agentpolicy.ErrSeqJump) {
+		t.Fatalf("keyset jump: %v", err)
+	}
+	if err := r.ApplyKeyset(ks(a, 2, k, k)); err != nil {
+		t.Fatalf("keyset next: %v", err)
+	}
+	// The anchor is bounded too.
+	n, _ := agentpolicy.NewVerifier(a, agentpolicy.KindADDC)
+	if err := n.Anchor(ks(a, ^uint64(0), k, k)); !errors.Is(err, agentpolicy.ErrSeqJump) {
+		t.Fatalf("anchor jump: %v", err)
+	}
+}

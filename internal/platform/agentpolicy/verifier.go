@@ -24,7 +24,19 @@ var (
 	ErrKeysetReplay    = errors.New("agentpolicy: keyset sequence is not above the current one")        //
 	ErrAlreadyAnchored = errors.New("agentpolicy: keyset anchor is set; only re-enrolment replaces it") // P7
 	ErrNotAnchored     = errors.New("agentpolicy: no keyset anchor yet")                                //
+	ErrSeqJump         = errors.New("agentpolicy: sequence is too far above the highest seen")          // P11
 )
+
+// MaxSeqStep is the most a policy_seq or keyset_seq may exceed the highest the agent has seen
+// (ADR-0007 decision 9, P11). A legitimate server advances by 1; the slack covers agents that were
+// offline across many policies (only the head policy is delivered) and a server that resumed above
+// the fleet after a backup restore. A key holder signing 2^64-1 would otherwise freeze the agent's
+// updates until re-enrolment. Refusing does not move the floor, so the next document at highest+1
+// still applies, across restarts (the floor is part of State).
+const MaxSeqStep uint64 = 1 << 16
+
+// seqJump reports whether seq is more than MaxSeqStep above floor (overflow-safe).
+func seqJump(seq, floor uint64) bool { return seq > floor && seq-floor > MaxSeqStep }
 
 // Applied is what an agent records on the DC and reports to the server as an audit event whenever it
 // applies a policy or a keyset (ADR-0007 decision 8): a hostile policy leaves a trace on the DC.
@@ -123,6 +135,9 @@ func (v *Verifier) Anchor(sk SignedKeyset) error {
 	if !ed25519.Verify(key.Public, KeysetSigningBytes(sk.Keyset), sk.Signature) {
 		return ErrBadSignature
 	}
+	if seqJump(sk.Seq, 0) {
+		return ErrSeqJump
+	}
 	v.st.Anchored, v.st.KeysetSeq, v.st.Keys = true, sk.Seq, cloneKeys(sk.Keys)
 	v.applied(Applied{What: "keyset", Seq: sk.Seq, KeyID: sk.SignerKeyID, BodyHash: sha256.Sum256(KeysetSigningBytes(sk.Keyset))})
 	return nil
@@ -150,6 +165,9 @@ func (v *Verifier) ApplyKeyset(sk SignedKeyset) error {
 	}
 	if sk.Seq <= v.st.KeysetSeq {
 		return ErrKeysetReplay
+	}
+	if seqJump(sk.Seq, v.st.KeysetSeq) {
+		return ErrSeqJump
 	}
 	v.st.KeysetSeq, v.st.Keys = sk.Seq, cloneKeys(sk.Keys)
 	v.applied(Applied{What: "keyset", Seq: sk.Seq, KeyID: sk.SignerKeyID, BodyHash: sha256.Sum256(KeysetSigningBytes(sk.Keyset))})
@@ -179,6 +197,9 @@ func (v *Verifier) ApplyPolicy(sp SignedPolicy, now time.Time) (AddcPolicy, erro
 	}
 	if h.Seq <= v.st.HighestPolicySeq {
 		return AddcPolicy{}, ErrReplay
+	}
+	if seqJump(h.Seq, v.st.HighestPolicySeq) {
+		return AddcPolicy{}, ErrSeqJump
 	}
 	if !h.NotAfter.After(h.IssuedAt) || h.NotAfter.Sub(h.IssuedAt) > MaxLifetime {
 		return AddcPolicy{}, ErrLifetime

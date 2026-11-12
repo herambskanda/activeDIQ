@@ -315,3 +315,41 @@ func TestSealedKeyIsBoundToItsRowAndTenantAndAuditHasNoSecrets(t *testing.T) {
 		}
 	})
 }
+
+// ADR-0007 decision 9 / P11: a server restored from a backup (counters below the agents') resumes
+// above what the agents report, and the agent applies it within MaxSeqStep.
+func TestResumesAboveReportedSequencesAfterRestore(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		const reportedPolicy, reportedKeyset = 40, 7
+		var anchor agentpolicy.SignedKeyset
+		var p agentpolicy.SignedPolicy
+		var rotated agentpolicy.SignedKeyset
+		if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) (err error) {
+			if anchor, err = e.sg.EnsureKeyset(ctx, tx, e.a, actor); err != nil {
+				return err
+			}
+			rotated, err = e.sg.Rotate(ctx, tx, e.a, actor, "restore", signer.ResumeAbove(0, reportedKeyset))
+			if err != nil {
+				return err
+			}
+			p, err = e.sg.SignPolicy(ctx, tx, e.a, agentpolicy.KindADDC, body(), 0, actor, signer.ResumeAbove(reportedPolicy, 0))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if rotated.Seq != reportedKeyset+1 || p.Header.Seq != reportedPolicy+1 {
+			t.Fatalf("keyset seq %d, policy seq %d", rotated.Seq, p.Header.Seq)
+		}
+		v := must(agentpolicy.NewVerifier(e.a, agentpolicy.KindADDC))
+		if err := v.Anchor(anchor); err != nil {
+			t.Fatal(err)
+		}
+		if err := v.ApplyKeyset(rotated); err != nil {
+			t.Fatalf("agent refused the resumed keyset: %v", err)
+		}
+		if _, err := v.ApplyPolicy(p, e.now); err != nil {
+			t.Fatalf("agent refused the resumed policy: %v", err)
+		}
+	})
+}

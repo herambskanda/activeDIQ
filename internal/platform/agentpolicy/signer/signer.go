@@ -250,6 +250,39 @@ func insertKeyset(ctx context.Context, tx store.Tx, tid tenant.ID, sk agentpolic
 	return nil
 }
 
+// Option adjusts one signing call.
+type Option func(*options)
+
+type options struct{ policy, keyset uint64 }
+
+func collect(opts []Option) options {
+	var o options
+	for _, f := range opts {
+		f(&o)
+	}
+	return o
+}
+
+// maxReported keeps a reported sequence inside the bigint column and below any value that would
+// leave no room to advance.
+const maxReported = 1<<62 - 1
+
+// ResumeAbove makes the next document sign above the highest sequences the agents report
+// (ADR-0007 decision 9): after a restore from backup the stored counters are lower than what agents
+// hold, and signing at stored+1 would be refused as a replay for ever. The caller passes a value it
+// has vetted (one agent must not be able to push the whole fleet over MaxSeqStep); values above
+// 2^62-1 are ignored. The bound on the agent is never loosened.
+func ResumeAbove(policySeq, keysetSeq uint64) Option {
+	return func(o *options) {
+		if policySeq <= maxReported {
+			o.policy = max(o.policy, policySeq)
+		}
+		if keysetSeq <= maxReported {
+			o.keyset = max(o.keyset, keysetSeq)
+		}
+	}
+}
+
 // EnsureKeyset returns the tenant's current keyset, creating the first key and the self-signed
 // keyset 1 when there is none (generation is lazy: a tenant with no addc agent has no key). It is
 // what the first authenticated call after enrolment delivers as the anchor (decision 5).
@@ -326,7 +359,7 @@ func (s *Signer) Chain(ctx context.Context, tx store.Tx, since uint64) ([]agentp
 // Rotate introduces a new active key (decision 4). The old active key becomes retiring for the
 // overlap window and signs the new keyset, so every agent holding the old keyset can verify the link.
 // It refuses when the keyset has no room (ErrTooManyKeys) rather than dropping a key early.
-func (s *Signer) Rotate(ctx context.Context, tx store.Tx, tid tenant.ID, actor authority.Chain, reason string) (agentpolicy.SignedKeyset, error) {
+func (s *Signer) Rotate(ctx context.Context, tx store.Tx, tid tenant.ID, actor authority.Chain, reason string, opts ...Option) (agentpolicy.SignedKeyset, error) {
 	if err := s.ready(); err != nil {
 		return agentpolicy.SignedKeyset{}, err
 	}
@@ -365,13 +398,13 @@ func (s *Signer) Rotate(ctx context.Context, tx store.Tx, tid tenant.ID, actor a
 			ks[i].state, ks[i].retireAfter = agentpolicy.KeyRetiring, retire
 		}
 	}
-	return s.publish(ctx, tx, tid, actor, now, old, oldPriv, append(ks, fresh), "rotated:"+reason)
+	return s.publish(ctx, tx, tid, actor, now, old, oldPriv, append(ks, fresh), "rotated:"+reason, collect(opts))
 }
 
 // DropExpired publishes a keyset without the retiring keys whose overlap has ended, and erases their
 // sealed material. The new active key signs it, so agents already hold the signer. It returns
 // (zero, false) when nothing has expired.
-func (s *Signer) DropExpired(ctx context.Context, tx store.Tx, tid tenant.ID, actor authority.Chain) (agentpolicy.SignedKeyset, bool, error) {
+func (s *Signer) DropExpired(ctx context.Context, tx store.Tx, tid tenant.ID, actor authority.Chain, opts ...Option) (agentpolicy.SignedKeyset, bool, error) {
 	if err := s.ready(); err != nil {
 		return agentpolicy.SignedKeyset{}, false, err
 	}
@@ -403,7 +436,7 @@ func (s *Signer) DropExpired(ctx context.Context, tx store.Tx, tid tenant.ID, ac
 		return agentpolicy.SignedKeyset{}, false, err
 	}
 	defer clear(priv)
-	sk, err := s.publish(ctx, tx, tid, actor, now, active, priv, keep, "dropped")
+	sk, err := s.publish(ctx, tx, tid, actor, now, active, priv, keep, "dropped", collect(opts))
 	if err != nil {
 		return agentpolicy.SignedKeyset{}, false, err
 	}
@@ -417,11 +450,12 @@ func (s *Signer) DropExpired(ctx context.Context, tx store.Tx, tid tenant.ID, ac
 
 // publish signs the next keyset with signerKey, which is in the previous keyset, stores it and audits.
 func (s *Signer) publish(ctx context.Context, tx store.Tx, tid tenant.ID, actor authority.Chain, now time.Time,
-	signerKey keyRow, signerPriv ed25519.PrivateKey, ks []keyRow, what string) (agentpolicy.SignedKeyset, error) {
+	signerKey keyRow, signerPriv ed25519.PrivateKey, ks []keyRow, what string, o options) (agentpolicy.SignedKeyset, error) {
 	last, err := lastKeysetSeq(ctx, tx)
 	if err != nil {
 		return agentpolicy.SignedKeyset{}, err
 	}
+	last = max(last, o.keyset) // resume above the agents (ADR-0007 decision 9)
 	sk, err := agentpolicy.SignKeyset(keysetOf(tid, last+1, now, signerKey.keyID, ks), signerPriv)
 	if err != nil {
 		return agentpolicy.SignedKeyset{}, err
@@ -456,7 +490,7 @@ func (s *Signer) PendingMaintenance(ctx context.Context, tx store.Tx) (rotate, d
 // plus one, taken under the tenant lock, so it is strictly increasing (decision 2). The body is
 // validated against the schema bounds first; an out-of-bounds policy is never signed.
 func (s *Signer) SignPolicy(ctx context.Context, tx store.Tx, tid tenant.ID, kind string, body agentpolicy.AddcPolicy,
-	lifetime time.Duration, actor authority.Chain) (agentpolicy.SignedPolicy, error) {
+	lifetime time.Duration, actor authority.Chain, opts ...Option) (agentpolicy.SignedPolicy, error) {
 	if err := s.ready(); err != nil {
 		return agentpolicy.SignedPolicy{}, err
 	}
@@ -485,6 +519,7 @@ func (s *Signer) SignPolicy(ctx context.Context, tx store.Tx, tid tenant.ID, kin
 	if !ok {
 		return agentpolicy.SignedPolicy{}, ErrNoKeyset
 	}
+	o := collect(opts)
 	var floor int64
 	err = tx.QueryRow(ctx, `SELECT policy_seq FROM public.agent_policy_head WHERE agent_kind = $1`, kind).Scan(&floor)
 	if err != nil && !store.IsNoRows(err) {
@@ -496,7 +531,7 @@ func (s *Signer) SignPolicy(ctx context.Context, tx store.Tx, tid tenant.ID, kin
 	}
 	defer clear(priv)
 	now := s.now()
-	h := agentpolicy.PolicyHeader{Tenant: tid.String(), Kind: kind, Seq: uint64(floor) + 1, IssuedAt: now, NotAfter: now.Add(lifetime), KeyID: active.keyID}
+	h := agentpolicy.PolicyHeader{Tenant: tid.String(), Kind: kind, Seq: max(uint64(floor), o.policy) + 1, IssuedAt: now, NotAfter: now.Add(lifetime), KeyID: active.keyID}
 	sp, err := agentpolicy.SignPolicy(h, enc, priv)
 	if err != nil {
 		return agentpolicy.SignedPolicy{}, err
