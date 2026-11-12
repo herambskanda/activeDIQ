@@ -13,6 +13,7 @@ import (
 
 	"google.golang.org/grpc/status"
 
+	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
@@ -141,13 +142,17 @@ func (e *Engine) FullCycle(ctx context.Context, tid tenant.ID, id connection.ID,
 		return rep, err
 	}
 	pageSize := min(desc.GetLimits().GetMaxPageSize(), maxPageSize)
+	secrets, err := schemaSecrets(ctx, cc, ref)
+	if err != nil {
+		return rep, err
+	}
 
 	var failed []error
 	for i, t := range targets {
 		if t.skip {
 			continue
 		}
-		r := &readJob{e: e, tid: tid, conn: id, ref: ref, cc: cc, key: t.key, lease: t.lease, nc: t.d.NC, pageSize: pageSize, rep: &rep.Domains[i]}
+		r := &readJob{e: e, tid: tid, conn: id, ref: ref, cc: cc, key: t.key, lease: t.lease, nc: t.d.NC, pageSize: pageSize, secrets: secrets, rep: &rep.Domains[i]}
 		err := r.run(ctx)
 		e.logDomain(rep.Domains[i], err)
 		if err == nil {
@@ -348,6 +353,50 @@ func (r *readJob) stream(ctx context.Context, spec searchSpec, onEntry func(*con
 		return nil, ErrIncomplete
 	}
 	return done, nil
+}
+
+// maxSchemaChunks bounds the DescribeSchema stream: a connector that never says last is a protocol fault.
+const maxSchemaChunks = 1000
+
+// schemaSecrets loads the attributes the connection's schema flags as secret (AttributeSchema.Secret). The
+// connector refuses any request that names one (SECRET_ATTRIBUTE), so the engine must drop them from the
+// request before it asks. Failure is a failure of the cycle: reading without the set would either fail the
+// whole domain read or, worse, ask for what the customer marked confidential.
+func schemaSecrets(ctx context.Context, cc client.Reader, ref *connectorv1.ConnectionRef) ([]string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	st, err := cc.DescribeSchema(ctx, &connectorv1.DescribeSchemaRequest{Connection: ref})
+	if err != nil {
+		return nil, schemaErr(ctx, err)
+	}
+	var out []string
+	for n := 0; ; n++ {
+		if n >= maxSchemaChunks {
+			return nil, ErrProtocol
+		}
+		m, err := st.Recv()
+		if errors.Is(err, io.EOF) {
+			return nil, ErrProtocol // ended without last
+		}
+		if err != nil {
+			return nil, schemaErr(ctx, err)
+		}
+		for _, a := range m.GetAttributes() {
+			if a.GetSecret() && a.GetLdapDisplayName() != "" {
+				out = append(out, a.GetLdapDisplayName())
+			}
+		}
+		if m.GetLast() {
+			return out, nil
+		}
+	}
+}
+
+func schemaErr(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return &ConnectorError{Code: status.Code(err)}
 }
 
 func (r *readJob) connErr(ctx context.Context, err error) error {

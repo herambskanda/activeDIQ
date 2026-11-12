@@ -9,12 +9,13 @@ import (
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
 
-// Reader is the read-only slice of the connector client that the sync engine's full read uses: Describe
-// and ScopedSearch, never Plan or Apply. The directory write RPC is reachable only through a function that
+// Reader is the read-only slice of the connector client that the sync engine's full read uses: Describe,
+// DescribeSchema and ScopedSearch, never Plan or Apply. The directory write RPC is reachable only through a function that
 // takes a step.Clearance (ADR-0005 rule 2, fitness O2), so a package that only reads is handed this narrow
 // port and not the generated client. TestReaderIsReadOnly fixes its method set.
 type Reader interface {
 	Describe(ctx context.Context, in *connectorv1.DescribeRequest, opts ...grpc.CallOption) (*connectorv1.DescribeResponse, error)
+	DescribeSchema(ctx context.Context, in *connectorv1.DescribeSchemaRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[connectorv1.DescribeSchemaResponse], error)
 	ScopedSearch(ctx context.Context, in *connectorv1.ScopedSearchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[connectorv1.ScopedSearchResponse], error)
 }
 
@@ -46,6 +47,10 @@ type readOnly struct{ cc connectorv1.ConnectorClient }
 
 func (r readOnly) Describe(ctx context.Context, in *connectorv1.DescribeRequest, opts ...grpc.CallOption) (*connectorv1.DescribeResponse, error) {
 	return r.cc.Describe(ctx, in, opts...)
+}
+
+func (r readOnly) DescribeSchema(ctx context.Context, in *connectorv1.DescribeSchemaRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[connectorv1.DescribeSchemaResponse], error) {
+	return r.cc.DescribeSchema(ctx, in, opts...)
 }
 
 func (r readOnly) ScopedSearch(ctx context.Context, in *connectorv1.ScopedSearchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[connectorv1.ScopedSearchResponse], error) {

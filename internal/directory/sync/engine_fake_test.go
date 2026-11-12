@@ -63,6 +63,10 @@ type fakeConnector struct {
 	errAfter map[string]int // fail the stream after n entries with an error whose message holds a value
 
 	searches []searchRec
+	// secrets are the attributes the fake's schema flags secret; a search that names one is refused, as the
+	// real connector does (SECRET_ATTRIBUTE). schemaErr fails DescribeSchema.
+	secrets   []string
+	schemaErr error
 	describe int
 	// onEntries is called for every batch the fake sends (the memory test samples the heap there).
 	onBatch func()
@@ -108,6 +112,32 @@ func mustWire(text string) *connectorv1.Guid {
 	return &connectorv1.Guid{Value: b}
 }
 
+type fschema struct {
+	grpc.ClientStream
+	msgs []*connectorv1.DescribeSchemaResponse
+}
+
+func (s *fschema) Recv() (*connectorv1.DescribeSchemaResponse, error) {
+	if len(s.msgs) == 0 {
+		return nil, io.EOF
+	}
+	m := s.msgs[0]
+	s.msgs = s.msgs[1:]
+	return m, nil
+}
+
+func (f *fakeConnector) DescribeSchema(_ context.Context, _ *connectorv1.DescribeSchemaRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[connectorv1.DescribeSchemaResponse], error) {
+	if f.schemaErr != nil {
+		return nil, f.schemaErr
+	}
+	first := &connectorv1.DescribeSchemaResponse{Attributes: []*connectorv1.AttributeSchema{{LdapDisplayName: "cn"}, {LdapDisplayName: "objectClass"}}}
+	last := &connectorv1.DescribeSchemaResponse{Last: true}
+	for _, n := range f.secrets {
+		last.Attributes = append(last.Attributes, &connectorv1.AttributeSchema{LdapDisplayName: n, Secret: true})
+	}
+	return &fschema{msgs: []*connectorv1.DescribeSchemaResponse{first, last}}, nil
+}
+
 func (f *fakeConnector) ScopedSearch(_ context.Context, req *connectorv1.ScopedSearchRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[connectorv1.ScopedSearchResponse], error) {
 	rec := searchRec{depth: req.GetDepth(), attrs: req.GetAttributes(), pageSize: req.GetPageSize(), filter: req.GetFilter()}
 	for _, r := range req.GetRoots() {
@@ -120,6 +150,13 @@ func (f *fakeConnector) ScopedSearch(_ context.Context, req *connectorv1.ScopedS
 	f.mu.Lock()
 	f.searches = append(f.searches, rec)
 	f.mu.Unlock()
+	for _, a := range rec.attrs {
+		for _, sec := range f.secrets {
+			if strings.EqualFold(a, sec) {
+				return nil, status.Error(codes.PermissionDenied, "SECRET_ATTRIBUTE")
+			}
+		}
+	}
 	if len(rec.roots) != 1 {
 		return nil, status.Error(codes.InvalidArgument, "roots")
 	}

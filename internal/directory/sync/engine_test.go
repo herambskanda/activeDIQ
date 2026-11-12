@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"log/slog"
 	"sort"
 	"strings"
@@ -858,6 +860,43 @@ func TestFullCycleLogsOnlyAFixedClass(t *testing.T) {
 		}
 		if !strings.Contains(out, `"error_phase":"store"`) || !strings.Contains(out, `"error_class":"other"`) {
 			t.Fatalf("the log carries no fixed error class:\n%s", out)
+		}
+	})
+}
+
+// TestFullCycleDropsSchemaSecrets is T-1242: a customer flags description confidential; the connector would
+// refuse any request naming it (SECRET_ATTRIBUTE), so the engine loads the set from DescribeSchema and
+// leaves it out. The read succeeds and no search names the attribute. A failing DescribeSchema fails the
+// cycle before anything is read.
+func TestFullCycleDropsSchemaSecrets(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		f := newFake(twoDomains().doms...)
+		f.secrets = []string{"description"}
+		r := e.rig(t, f, ncA, ncB)
+		if _, err := r.run(context.Background()); err != nil {
+			t.Fatalf("FullCycle with description flagged secret: %v", err)
+		}
+		searches, _ := f.calls()
+		if len(searches) == 0 {
+			t.Fatal("no search was made")
+		}
+		for _, s := range searches {
+			for _, a := range s.attrs {
+				if strings.EqualFold(a, "description") {
+					t.Fatalf("a search requested the secret attribute: %v", s.attrs)
+				}
+			}
+		}
+
+		f2 := newFake(twoDomains().doms...)
+		f2.schemaErr = status.Error(codes.Unavailable, "down")
+		r2 := e.rig(t, f2, ncA, ncB)
+		_, err := r2.run(context.Background())
+		if !errors.Is(err, dsync.ErrConnector) {
+			t.Fatalf("schema failure = %v, want ErrConnector", err)
+		}
+		if s2, _ := f2.calls(); len(s2) != 0 {
+			t.Fatalf("%d searches ran without the secret set", len(s2))
 		}
 	})
 }

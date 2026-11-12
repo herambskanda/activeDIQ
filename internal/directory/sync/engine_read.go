@@ -23,6 +23,7 @@ type readJob struct {
 	conn     connection.ID
 	ref      *connectorv1.ConnectionRef
 	cc       client.Reader
+	secrets  []string // schema-flagged secret attributes, dropped from the request
 	key      Key
 	lease    jobs.Lease
 	nc       inventory.GUID
@@ -53,7 +54,7 @@ func (r *readJob) run(ctx context.Context) error {
 	if err := r.stillAllowed(ctx); err != nil {
 		return err
 	}
-	mp, err := NewMapper(Config{NC: r.nc, Groups: pre.groups})
+	mp, err := NewMapper(Config{NC: r.nc, SchemaSecrets: r.secrets, Groups: pre.groups})
 	if err != nil {
 		return err
 	}
