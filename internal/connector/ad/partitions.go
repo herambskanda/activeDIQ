@@ -86,7 +86,8 @@ func (extendedDNControl) Encode() *berPacket {
 // partitions come from the crossRef objects in CN=Partitions,<configuration NC> (paged, one DC):
 // kind from the crossRef's systemFlags, head GUID and domain SID from the extended form of nCName,
 // so a domain this DC does not hold is described too. A crossRef that is not yet enabled (a partition
-// being created) is not listed. Nothing is guessed: a crossRef whose nCName carries no GUID, or
+// being created) is not listed, nor is an external crossRef (systemFlags without FLAG_CR_NTDS_NC 0x1,
+// e.g. a referral target in a non-AD directory). Nothing is guessed: a crossRef whose nCName carries no GUID, or
 // whose systemFlags cannot be read, fails the call.
 func (s *Session) Topology(ctx context.Context) (*Topology, error) {
 	rd, err := s.RootDSE(ctx)
