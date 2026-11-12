@@ -27,7 +27,7 @@ var DeletedTargetMustBePresent = []string{"objectGUID", "objectClass", "isDelete
 // DeletedTargetOptional are read when present; an absent one is unreadable unless the retained
 // descriptor proves Read Property on it (the classifier decides).
 var DeletedTargetOptional = []string{"sIDHistory", "memberOf", "adminCount", "msDS-AllowedToDelegateTo",
-	"msDS-AllowedToActOnBehalfOfOtherIdentity", "msDS-SecondaryKrbTgtNumber", "isCriticalSystemObject"}
+	"msDS-AllowedToActOnBehalfOfOtherIdentity", "msDS-SecondaryKrbTgtNumber", "isCriticalSystemObject", "sAMAccountName"}
 
 // deletedTargetAttrs is the fixed R2 attribute list of the target read (objectGUID is added by Read).
 // objectSid, userAccountControl and primaryGroupID are must-be-present by class.

@@ -374,7 +374,7 @@ func (p *ADProvider) primaryGroup(ctx context.Context, e *ad.Entry, rid uint32) 
 }
 
 // r2Basis applies the §8.10.9 R2 bases to the attributes read: C4 (a secondary krbtgt number, or a
-// last known RDN of krbtgt or krbtgt_*), C14 (AZUREADSSOACC), C12 (any delegation or RBCD value),
+// last known RDN or sAMAccountName of krbtgt or krbtgt_*), C14 (AZUREADSSOACC as either), C12 (any delegation or RBCD value),
 // and isCriticalSystemObject TRUE (C8). The live rules are tier0/ad.go c4, c12 and c14; a deleted
 // object's own name is mangled, so the last known RDN stands in for it.
 func r2Basis(e *ad.Entry) (Basis, bool) {
@@ -382,6 +382,17 @@ func r2Basis(e *ad.Entry) (Basis, bool) {
 		return tier0.C4, true
 	}
 	for _, r := range e.Strings("msDS-LastKnownRDN") {
+		l := strings.ToLower(strings.TrimSuffix(r, "$"))
+		switch {
+		case l == "krbtgt" || strings.HasPrefix(l, "krbtgt_"):
+			return tier0.C4, true
+		case l == "azureadssoacc":
+			return tier0.C14, true
+		}
+	}
+	// sAMAccountName is retained on a deleted object and survives a native rename of the CN, which
+	// changes the last known RDN only; the live rules c4 and c14 match the account name.
+	for _, r := range e.Strings("sAMAccountName") {
 		l := strings.ToLower(strings.TrimSuffix(r, "$"))
 		switch {
 		case l == "krbtgt" || strings.HasPrefix(l, "krbtgt_"):

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/skenzeriq/activediq/internal/connector/ad"
@@ -223,6 +224,8 @@ func TestClassifyDeletedEntry(t *testing.T) {
 		{"C4 RODC krbtgt rdn", func(a map[string][][]byte) { a["msDS-LastKnownRDN"] = [][]byte{[]byte("KRBTGT_12345")} }, nil, tier0.C4},
 		{"C14 seamless SSO", func(a map[string][][]byte) { a["msDS-LastKnownRDN"] = [][]byte{[]byte("azureadssoacc")} }, nil, tier0.C14},
 		{"C14 seamless SSO sam name", func(a map[string][][]byte) { a["msDS-LastKnownRDN"] = [][]byte{[]byte("AZUREADSSOACC$")} }, nil, tier0.C14},
+		{"C14 renamed, sam name retained", func(a map[string][][]byte) { a["sAMAccountName"] = [][]byte{[]byte("AZUREADSSOACC$")} }, nil, tier0.C14},
+		{"C4 renamed, sam name retained", func(a map[string][][]byte) { a["sAMAccountName"] = [][]byte{[]byte("krbtgt_12345")} }, nil, tier0.C4},
 		{"C12 constrained delegation", func(a map[string][][]byte) { a["msDS-AllowedToDelegateTo"] = [][]byte{[]byte("ldap/dc01")} }, nil, tier0.C12},
 		{"C12 RBCD", func(a map[string][][]byte) { a["msDS-AllowedToActOnBehalfOfOtherIdentity"] = [][]byte{{1, 2, 3}} }, nil, tier0.C12},
 		{"critical system object", func(a map[string][][]byte) { a["isCriticalSystemObject"] = [][]byte{[]byte("TRUE")} }, nil, tier0.C8},
@@ -321,6 +324,22 @@ func TestClassifyDeletedOptionalProof(t *testing.T) {
 	both := buildSD(t, read, testACE{mask: sd.MaskControlAccess, sid: authenticatedUsers})
 	if v, err := r.classify(t, r.entry(t, func(a map[string][][]byte) { a["nTSecurityDescriptor"] = [][]byte{both} }), nil); err != nil || v.Tier0 {
 		t.Errorf("confidential with control access: %+v %v", v, err)
+	}
+}
+
+// sAMAccountName is in the optional set: absent and not proven readable is tier0 with basis
+// unknown (a renamed AZUREADSSOACC$ must not pass on an unreadable name); proven absent is clean.
+func TestClassifyDeletedSamAccountNameUnreadable(t *testing.T) {
+	if !slices.Contains(ad.DeletedTargetOptional, "sAMAccountName") {
+		t.Fatal("sAMAccountName is not in the fixed deleted-target read set")
+	}
+	r := newDelRig(t)
+	noGrant := buildSD(t, testACE{mask: sd.MaskListContents, sid: authenticatedUsers})
+	v, err := r.classify(t, r.entry(t, func(a map[string][][]byte) {
+		a["nTSecurityDescriptor"] = [][]byte{noGrant}
+	}), nil)
+	if err != nil || !v.Tier0 || len(v.Bases) != 0 {
+		t.Errorf("sAMAccountName unprovable: %+v %v", v, err)
 	}
 }
 
