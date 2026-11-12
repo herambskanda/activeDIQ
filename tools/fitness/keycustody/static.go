@@ -166,7 +166,6 @@ var (
 	// requiredForm is the only expansion that is not a default: ${VAR:?msg} / ${VAR?msg} fail when VAR is
 	// unset, so the operator has to choose.
 	requiredForm = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*:?\?[^}]*\}`)
-	valueToken   = regexp.MustCompile(`^[^\s;&|#,}\]\\]+`)
 	// providerRead is a read of the provider variable itself, `${ACTIVEDIQ_KEK_PROVIDER<op><body>}`, as in a
 	// launcher guard `: "${ACTIVEDIQ_KEK_PROVIDER:?must choose}"`. It is not an assignment: the ?-forms and an
 	// empty `${NAME:-}` (a test for "unset") are the operator-must-choose shapes; `${NAME:-x}`, `${NAME:=x}`
@@ -210,13 +209,39 @@ func providerDefault(line string) bool {
 	return false
 }
 
-// providerValueDefault judges the text that follows one assignment of the provider setting.
+// providerValueDefault judges the text that follows one assignment of the provider setting. It is an
+// allow-list (T-1768): the value is compliant only when it is empty (bare, or `""` / `”`), a comment
+// (`#` at the start of the text or after whitespace), or ends at a terminator right after the separator
+// (`;`, `&&`, `||`, and the JSON / flow-YAML `,` `}` `]`). Anything else is a default, including a YAML
+// anchor (`&a passphrase`), a YAML tag or alias, a `\u0070` / `\x70` escape that decodes to a value, a
+// block-scalar `|`, and a backslash.
 func providerValueDefault(rest string) bool {
 	rest = requiredForm.ReplaceAllString(rest, "")
-	rest = strings.TrimLeft(rest, " \t\"'")
-	rest = strings.ReplaceAll(rest, `"`, "")
-	rest = strings.ReplaceAll(rest, `'`, "")
-	return valueToken.MatchString(rest)
+	spaced := true // whitespace (or the start) precedes the cursor, so a `#` starts a comment
+	for {
+		t := strings.TrimLeft(rest, " \t")
+		if t != rest {
+			spaced = true
+		}
+		rest = t
+		if len(rest) >= 2 && (rest[0] == '"' || rest[0] == '\'') && rest[1] == rest[0] {
+			rest, spaced = rest[2:], false // an empty quoted string adds no value
+			continue
+		}
+		break
+	}
+	if rest == "" || rest[0] == '"' && len(rest) == 1 || rest[0] == '\'' && len(rest) == 1 {
+		return false
+	}
+	if rest[0] == '#' {
+		return !spaced
+	}
+	for _, term := range []string{";", "&&", "||", ",", "}", "]"} {
+		if strings.HasPrefix(rest, term) {
+			return false
+		}
+	}
+	return true
 }
 
 // checkFFKey3 is "config only in the root": the KEK settings are named only by the composition root (its
