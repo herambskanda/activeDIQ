@@ -25,8 +25,12 @@ import (
 )
 
 func Test_reports_library_batch2_at_scale(t *testing.T) {
-	if testing.Short() {
-		t.Skip("loads 25,000 objects")
+	// Opt-in (T-1668): loading 25,000 objects into each PostgreSQL version takes minutes and overran the
+	// default 10m go test timeout when the whole tree ran in one invocation. Run it with
+	//   ADIQ_SCALE=1 go test -timeout 30m -run Test_reports_library_batch2_at_scale ./internal/directory/inventory
+	// or set ADIQ_SCALE_USERS=<n> for a smaller load. It is never silently reported as passing: it shows as skipped.
+	if testing.Short() || (os.Getenv("ADIQ_SCALE") == "" && os.Getenv("ADIQ_SCALE_USERS") == "") {
+		t.Skip("at-scale test is opt-in: set ADIQ_SCALE=1 (loads 25,000 objects per PostgreSQL version; use -timeout 30m)")
 	}
 	users, comps, groups, ous := 20000, 5000, 1000, 100
 	if n, err := strconv.Atoi(os.Getenv("ADIQ_SCALE_USERS")); err == nil && n > 0 { // a smaller load to read plans quickly
