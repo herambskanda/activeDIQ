@@ -35,8 +35,12 @@ var (
 // still applies, across restarts (the floor is part of State).
 const MaxSeqStep uint64 = 1 << 16
 
-// seqJump reports whether seq is more than MaxSeqStep above floor (overflow-safe).
-func seqJump(seq, floor uint64) bool { return seq > floor && seq-floor > MaxSeqStep }
+// seqJump reports whether seq is more than MaxSeqStep above floor (overflow-safe). A zero floor means
+// nothing has been seen yet (a fresh or re-enrolled agent): the first anchor or policy is a bootstrap
+// and is not step-bounded, because the server's sequences are monotonic for the tenant's lifetime and
+// would otherwise exceed the bound for every new agent for ever. The first document arrives on the
+// channel enrolment authenticated (TM-D24); the bound applies from the moment a floor exists.
+func seqJump(seq, floor uint64) bool { return floor != 0 && seq > floor && seq-floor > MaxSeqStep }
 
 // Applied is what an agent records on the DC and reports to the server as an audit event whenever it
 // applies a policy or a keyset (ADR-0007 decision 8): a hostile policy leaves a trace on the DC.
