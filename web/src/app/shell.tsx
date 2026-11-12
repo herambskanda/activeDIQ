@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../api/client";
 import { Skeleton, StatePanel, Button } from "../ds/components";
+import { AppShell } from "./app-shell";
 import { collectContributions, matchRoute, type WebModule } from "./modules";
 import { loadSession, SIGN_IN_PATH, type SessionClient, safeNext } from "./session";
 import { SignInPage } from "./sign-in";
@@ -27,7 +28,7 @@ export function Shell({
   readonly modules: readonly WebModule[];
   readonly client?: SessionClient;
 }) {
-  const { routes } = collectContributions(modules);
+  const { routes, palette } = collectContributions(modules);
   const [path, setPath] = useState(currentPath);
   const [session, setSession] = useState<Session>("checking");
 
@@ -99,15 +100,18 @@ export function Shell({
   if (path === SIGN_IN_PATH) return null; // signed in already: the effect above moves on
   if (routes.length === 0) return null;
   const route = matchRoute(routes, path === "/" ? HOME_PATH : path);
-  if (!route) {
-    return (
-      <main style={{ padding: "var(--diq-space-5)" }}>
-        <h1>Page not found</h1>
-        <p>
-          <a href="/directory/users">Go to Users</a>
-        </p>
-      </main>
-    );
-  }
-  return <route.component />;
+  return (
+    <AppShell paletteEntries={palette} client={client} onSignedOut={() => setSession("none")}>
+      {route ? (
+        <route.component />
+      ) : (
+        <main style={{ padding: "var(--diq-space-5)" }}>
+          <h1>Page not found</h1>
+          <p>
+            <a href="/directory/users">Go to Users</a>
+          </p>
+        </main>
+      )}
+    </AppShell>
+  );
 }
