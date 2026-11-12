@@ -100,6 +100,8 @@ export function findingKey(raw, roots = []) {
 
   // Position-free fitness findings: the ADR checks end their rule with "fitness function)".
   if (/fitness function\)/.test(line)) return stripTemp(stripTimes(line));
+  // fitness-merge-order (ADR-0012): `M5: FAIL T-x (sha) merged before …` and `M1: fail - <why>`; not pass/pending lines.
+  if (/^M\d+: (?:FAIL|fail)\b/.test(line)) return stripTemp(stripTimes(line));
   // `fitness-xyz: FAIL: …` / `fitness-xyz: [P1] …` but not a pass line, a progress line or a count summary.
   if (/^fitness-[\w-]+:/.test(line)) {
     if (FITNESS_QUIET.some((re) => re.test(line))) return null;

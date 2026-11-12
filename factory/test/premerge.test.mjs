@@ -516,6 +516,16 @@ const JOBS = {
     moved: 'internal/modules/reports/run/x.go:25 RP2 [readscope]: ReadScope.Terms is called outside authz and reportsql',
     other: 'internal/platform/report/library/LOCK RP7 [append-only]: library/LOCK lost an entry against main',
   },
+  'fitness-merge-order': {
+    line: 'M5: FAIL T-1500 (4021303c8) merged before its dependency T-1499 reached main',
+    moved: 'M5: FAIL T-1500 (4021303c8) merged before its dependency T-1499 reached main',
+    other: 'M5: FAIL T-1600 (abcdef123) merged before its dependency T-1599 reached main',
+  },
+  'fitness-search': {
+    line: 'internal/modules/inventory/search.go:20 SE1 [scope-renderer]: ReadScope.Terms is called outside store/reportsql',
+    moved: 'internal/modules/inventory/search.go:25 SE1 [scope-renderer]: ReadScope.Terms is called outside store/reportsql',
+    other: 'internal/modules/inventory/search.go:30 SE2 [trigram-operator]: search SQL uses a trigram operator',
+  },
 };
 
 const fitnessTargets = () => {
