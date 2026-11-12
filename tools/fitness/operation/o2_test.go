@@ -221,7 +221,7 @@ func TestO2TypedViolations(t *testing.T) {
 			"internal/modules/a/a.go", 5, "yields the generated connector-contract client"},
 		"client converted to any": {
 			map[string]string{clientPath: aliasClient, "internal/modules/a/a.go": "package a\n" + clientImport + "func f(c client.Connector) any { return any(c) }\n"},
-			"internal/modules/a/a.go", 3, "yields the generated connector-contract client"},
+			"internal/modules/a/a.go", 3, "conversion here takes the generated"},
 		"reflect imported next to the client package": {
 			map[string]string{clientPath: aliasClient, "internal/modules/a/a.go": "package a\nimport \"reflect\"\n" + clientImport + "var _ = reflect.TypeOf\nvar _ client.Connector\n"},
 			"internal/modules/a/a.go", 2, "imports reflect and internal/directory/client"},

@@ -17,7 +17,7 @@
 //   - outside internal/directory/client no call or conversion may yield a value (or, for a multi-value
 //     call, a tuple) of such a type: that is the laundering route, hold(s.Connector(ctx, id)) with an
 //     any parameter, which no declaration of the client type betrays and reflect or unsafe then use;
-//   - a package outside internal/directory/client that imports it may not import reflect or unsafe;
+//   - a non-test file of a package outside internal/directory/client that imports it may not import reflect or unsafe;
 //   - a selector that resolves to the generated Plan or Apply (a call, a method value, a method
 //     expression, through any interface or embedding) is allowed only in internal/directory/client,
 //     in a function with a step.Clearance parameter, or in that package's test files.
@@ -280,7 +280,9 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 			// A call or conversion that yields the client, alone or in a result tuple, is the value
 			// laundered into an any / unrelated-interface holder (f(g()) forwards a tuple unnamed).
-			if _, isCall := expr.(*ast.CallExpr); isCall && !tv.IsType() && tv.Type != nil && e.exposes(tv.Type) {
+			if ce, isCall := expr.(*ast.CallExpr); isCall && len(ce.Args) == 1 && info.Types[ce.Fun].IsType() && e.exposes(info.TypeOf(ce.Args[0])) {
+				report(expr.Pos(), "a conversion here takes the generated connector-contract client (its Plan/Apply write RPCs) into another type and so can pass it on untyped (any, an unrelated interface, reflect); only internal/directory/client may")
+			} else if isCall && !tv.IsType() && tv.Type != nil && e.exposes(tv.Type) {
 				report(expr.Pos(), "a call or conversion here yields the generated connector-contract client (its Plan/Apply write RPCs) and so can pass it on untyped (any, an unrelated interface, reflect); only internal/directory/client may take it")
 			}
 		}
@@ -294,6 +296,9 @@ func run(pass *analysis.Pass) (any, error) {
 		}
 		if importsClient {
 			for _, f := range pass.Files {
+				if isTestFile(pass.Fset.PositionFor(f.Pos(), false).Filename) {
+					continue // tests are not shipped; the call/conversion check above still applies to them
+				}
 				for _, is := range f.Imports {
 					if p := strings.Trim(is.Path.Value, "\"`"); p == "reflect" || p == "unsafe" {
 						report(is.Pos(), "package imports "+p+" and internal/directory/client: reflect or unsafe could reach the generated client's Plan/Apply write RPCs without a step.Clearance; only the typed Write path may")
