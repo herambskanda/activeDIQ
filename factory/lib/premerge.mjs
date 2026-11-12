@@ -100,6 +100,10 @@ export function findingKey(raw, roots = []) {
 
   // Position-free fitness findings: the ADR checks end their rule with "fitness function)".
   if (/fitness function\)/.test(line)) return stripTemp(stripTimes(line));
+  // fitness-merge-order (ADR-0012): `M5: FAIL T-1 (9f3c2ab01) merged before its dependency T-0 reached main` and
+  // `M2: fail - failed or skipped: …`. The abbreviated sha names the commit, not the violation, so it comes out.
+  const mo = /^(M[1-5]): (?:FAIL|fail)\b(.*)$/.exec(line);
+  if (mo) return `${mo[1]}: FAIL${mo[2].replace(/ \([0-9a-f]{7,40}\)/g, '')}`;
   // `fitness-xyz: FAIL: …` / `fitness-xyz: [P1] …` but not a pass line, a progress line or a count summary.
   if (/^fitness-[\w-]+:/.test(line)) {
     if (FITNESS_QUIET.some((re) => re.test(line))) return null;

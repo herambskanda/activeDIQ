@@ -511,6 +511,16 @@ const JOBS = {
     moved: 'internal/platform/fleetca/sign.go:34 FCS-1 [key-use]: the server CA key is unsealed outside SignServerLeaf',
     other: 'migrations/0090.sql:4 FCS-5 [tenant-id]: fleet_server_ca is installation scope: no tenant_id column',
   },
+  'fitness-merge-order': {
+    line: 'M5: FAIL T-1002 (9f3c2ab01) merged before its dependency T-1001 reached main',
+    moved: 'M5: FAIL T-1002 (0d41e7c55) merged before its dependency T-1001 reached main',
+    other: 'M5: FAIL T-1003 (51aa90be2) merged before its dependency T-1001 reached main',
+  },
+  'fitness-search': {
+    line: 'internal/modules/inventory/x.go:20 SE1 [scope-renderer]: ReadScope.Terms is called outside store/reportsql',
+    moved: 'internal/modules/inventory/x.go:27 SE1 [scope-renderer]: ReadScope.Terms is called outside store/reportsql',
+    other: 'internal/store/search/q.go:9 SE2 [like-operand]: the pattern bound to LIKE is not store.LikePattern',
+  },
   'fitness-reports': {
     line: 'internal/modules/reports/run/x.go:20 RP2 [readscope]: ReadScope.Terms is called outside authz and reportsql',
     moved: 'internal/modules/reports/run/x.go:25 RP2 [readscope]: ReadScope.Terms is called outside authz and reportsql',
