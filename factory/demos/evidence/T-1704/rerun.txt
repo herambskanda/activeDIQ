@@ -1,0 +1,25 @@
+    reports_library_batch2_scale_test.go:141: ou-01/all (0 subjects): 101 rows in 3.241s
+    reports_library_batch2_scale_test.go:141: ou-01/empty (0 subjects): 100 rows in 6.061s
+    reports_library_batch2_scale_test.go:141: ou-01/users_only (0 subjects): 0 rows in 2.634s
+    reports_library_batch2_scale_test.go:141: ou-01/computers_only (0 subjects): 0 rows in 1.888s
+    reports_library_batch2_scale_test.go:141: ou-01/recently_created (0 subjects): 0 rows in 54ms
+    reports_library_batch2_scale_test.go:141: grp-02/members (1 subjects): 15 rows in 1.337s
+    reports_library_batch2_scale_test.go:141: grp-02/detailed (1 subjects): 135 rows in 1.531s
+    reports_library_batch2_scale_test.go:141: grp-02/detailed (20 subjects): 1609 rows in 1.626s
+    reports_library_batch2_scale_test.go:141: grp-02/users (1 subjects): 126 rows in 2.631s
+    reports_library_batch2_scale_test.go:141: grp-03/groups_for_users (1 subjects): 2 rows in 1.621s
+    reports_library_batch2_scale_test.go:141: grp-03/groups_for_users (100 subjects): 971 rows in 1.523s
+    reports_library_batch2_scale_test.go:171: plan ou-01/all:   ->  Seq Scan on directory_objects t (actual rows=101.00 loops=1)
+    reports_library_batch2_scale_test.go:171: plan ou-01/all:                 ->  Seq Scan on directory_objects sub (actual rows=69.31 loops=101)
+    reports_library_batch2_scale_test.go:171: plan ou-01/all:                 ->  Seq Scan on directory_objects sub_1 (actual rows=17.33 loops=101)
+    reports_library_batch2_scale_test.go:171: plan ou-01/all:                 ->  Seq Scan on directory_objects sub_2 (actual rows=9.90 loops=101)
+    reports_library_batch2_scale_test.go:171: plan ou-01/all:                 ->  Seq Scan on directory_objects sub_3 (actual rows=0.00 loops=101)
+    reports_library_batch2_scale_test.go:171: plan ou-01/all:                 ->  Seq Scan on directory_objects sub_4 (actual rows=97.52 loops=101)
+    reports_library_batch2_scale_test.go:171: plan ou-01/all: Execution Time: 2884.444 ms
+    reports_library_batch2_scale_test.go:171: plan pwd-01/never:   ->  Seq Scan on directory_objects t (actual rows=0.00 loops=1)
+    reports_library_batch2_scale_test.go:171: plan pwd-01/never: Execution Time: 3017.909 ms
+--- PASS: Test_reports_library_batch2_at_scale (367.31s)
+    --- PASS: Test_reports_library_batch2_at_scale/pg16 (183.46s)
+    --- PASS: Test_reports_library_batch2_at_scale/pg18 (183.85s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/directory/inventory	461.241s

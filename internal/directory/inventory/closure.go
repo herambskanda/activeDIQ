@@ -279,10 +279,14 @@ func liveGroups(ctx context.Context, tx store.Tx, connection ConnectionID) (live
 // memberCounts returns, per live group, its active member and primary-group links: the upper bound of the
 // rows the group itself adds to a closure. One read of the groups' own links; never the members.
 func memberCounts(ctx context.Context, tx store.Tx, connection ConnectionID) (map[string]int, error) {
-	rows, err := tx.Query(ctx, `SELECT l.source_guid::text, count(*) FROM public.links l
-		JOIN public.directory_objects s ON s.tenant_id = l.tenant_id AND s.connection_id = l.connection_id AND s.object_guid = l.source_guid
+	// Live groups are materialised first and the links semi-joined against them (same reason as nestingEdges, T-1704).
+	rows, err := tx.Query(ctx, `WITH g AS MATERIALIZED (SELECT o.object_guid FROM public.directory_objects o
+			WHERE o.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND o.connection_id = $1::uuid
+			AND o.kind = 'group' AND o.state = 'live')
+		SELECT l.source_guid::text, count(*) FROM public.links l
 		WHERE l.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND l.connection_id = $1::uuid
-		AND l.link_attr IN ('member', 'primary_group') AND l.state = 'active' AND s.kind = 'group' AND s.state = 'live'
+		AND l.link_attr IN ('member', 'primary_group') AND l.state = 'active'
+		AND l.source_guid IN (SELECT object_guid FROM g)
 		GROUP BY l.source_guid`, string(connection))
 	if err != nil {
 		return nil, fmt.Errorf("inventory: closure: budget counts: %w", err)
