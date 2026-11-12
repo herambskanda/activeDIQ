@@ -725,4 +725,4 @@ preceding 26 h. Run log and broken-run proof: `windows-lab-runs/T-0148-cbt-accep
 `internal/connector/ad/extdn_windows_lab_test.go` (`TestWindowsLabExtendedDN*`) pins, on dc1, that `member;range=0-1499`
 and `;range=1500-*` with the valueless extended-DN control return `<GUID>;<SID>;dn` on every value of a 1600-member group,
 that the hex GUID octets equal `objectGUID`, and records the entry-name, FSP and Recycle-Bin-member forms as `RESULT` lines.
-Run it under `with-dc1-lock`; paste the `RESULT` lines into `knowledge/development/domain/` once observed. Not yet run: no dc1 access in the authoring session.
+Run it under `with-dc1-lock`; paste the `RESULT` lines into `knowledge/development/domain/` once observed. Run 2026-11-12: PASS; observations in `domain/extended-dn-link-values-windows.md`.

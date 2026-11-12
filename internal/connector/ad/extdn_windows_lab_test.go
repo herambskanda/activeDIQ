@@ -81,7 +81,7 @@ func TestWindowsLabExtendedDNWithRangedMember(t *testing.T) {
 		if i == 0 {
 			cn = `Müller\, A+#"x`
 		}
-		d := "CN=" + cn + "," + ou
+		d := "CN=" + extdnEscRDN(cn) + "," + ou
 		a := ldap.NewAddRequest(d, nil)
 		a.Attribute("objectClass", []string{"top", "person", "organizationalPerson", "user"})
 		a.Attribute("sAMAccountName", []string{fmt.Sprintf("t1331%s_%04d", suffix, i)})
@@ -103,8 +103,8 @@ func TestWindowsLabExtendedDNWithRangedMember(t *testing.T) {
 		}
 	}
 	for _, d := range members {
-		want[strings.ToLower(d)] = l.objectGUID(t, d)
-		wantSID[strings.ToLower(d)] = l.objectSID(t, d)
+		want[extdnKey(d)] = l.objectGUID(t, d)
+		wantSID[extdnKey(d)] = l.objectSID(t, d)
 	}
 
 	// (1)+(4) raw: head and follow-up chunk, every value extended; hex octets == objectGUID octets.
@@ -124,7 +124,7 @@ func TestWindowsLabExtendedDNWithRangedMember(t *testing.T) {
 			if err != nil || !lv.HasGUID || !lv.HasSID {
 				t.Fatalf("raw %s value without GUID+SID: %.120q (%v)", what, v, err)
 			}
-			g, ok := want[strings.ToLower(lv.DN)]
+			g, ok := want[extdnKey(lv.DN)]
 			if !ok {
 				t.Fatalf("raw %s: unexpected member %q", what, lv.DN)
 			}
@@ -164,7 +164,7 @@ func TestWindowsLabExtendedDNWithRangedMember(t *testing.T) {
 		if err != nil || !lv.HasGUID || !lv.HasSID {
 			t.Fatalf("connector value without GUID+SID: %.120q (%v)", v, err)
 		}
-		k := strings.ToLower(lv.DN)
+		k := extdnKey(lv.DN)
 		if lv.GUID != want[k] {
 			t.Errorf("%s: guid %s, want %s", lv.DN, lv.GUID, want[k])
 		}
@@ -201,21 +201,24 @@ func TestWindowsLabExtendedDNForeignAndRecycledMembers(t *testing.T) {
 
 	// Foreign principals. A well-known SID always resolves to an FSP; an unresolvable domain SID is
 	// tried too, and what the DC does with it is recorded (it may refuse the add).
-	const wellKnown = "S-1-5-4" // NT AUTHORITY\INTERACTIVE
+	const wellKnown = "S-1-5-11" // NT AUTHORITY\Authenticated Users; dc1 refuses well-known SIDs (observed WILL_NOT_PERFORM)
 	const foreign = "S-1-5-21-111111111-222222222-333333333-1999"
 	m := ldap.NewModifyRequest(grp, nil)
 	m.Add("member", []string{live, gone})
 	if err := l.admin.Modify(m); err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{wellKnown, foreign} {
+	// dc1 refuses <SID=> adds (no trust), so also try the default FSP object the domain already holds.
+	fspDN := "CN=" + wellKnown + ",CN=ForeignSecurityPrincipals," + winBase
+	for _, s := range []string{wellKnown, foreign, fspDN} {
 		fm := ldap.NewModifyRequest(grp, nil)
-		fm.Add("member", []string{"<SID=" + s + ">"})
+		if strings.HasPrefix(s, "CN=") {
+			fm.Add("member", []string{s})
+		} else {
+			fm.Add("member", []string{"<SID=" + s + ">"})
+		}
 		err := l.admin.Modify(fm)
 		t.Logf("RESULT add member <SID=%s>: err=%v", s, err)
-		if err != nil && s == wellKnown {
-			t.Fatalf("a well-known SID must become an FSP member: %v", err)
-		}
 	}
 
 	// Recycle: delete a member (Recycle Bin is on in this lab). Wait for the link to leave the live group.
@@ -232,7 +235,7 @@ func TestWindowsLabExtendedDNForeignAndRecycledMembers(t *testing.T) {
 			t.Fatalf("raw value %.120q: %v", v, err)
 		}
 		t.Logf("RESULT observed form: dn=%.80q guid=%v sid=%v", lv.DN, lv.HasGUID, lv.HasSID)
-		rawBy[strings.ToLower(lv.DN)] = lv
+		rawBy[extdnKey(lv.DN)] = lv
 	}
 	for k, lv := range rawBy {
 		if strings.Contains(k, "cn=gone,") {
@@ -254,7 +257,7 @@ func TestWindowsLabExtendedDNForeignAndRecycledMembers(t *testing.T) {
 		if err != nil {
 			t.Fatalf("connector value %.120q: %v", v, err)
 		}
-		r, ok := rawBy[strings.ToLower(lv.DN)]
+		r, ok := rawBy[extdnKey(lv.DN)]
 		if !ok {
 			t.Errorf("connector member %q not in the DC's answer", lv.DN)
 			continue
@@ -262,10 +265,28 @@ func TestWindowsLabExtendedDNForeignAndRecycledMembers(t *testing.T) {
 		if lv.HasGUID != r.HasGUID || lv.HasSID != r.HasSID || (lv.HasGUID && lv.GUID != r.GUID) || (lv.HasSID && lv.SID.String() != r.SID.String()) {
 			t.Errorf("%q: connector guid=%v sid=%v, DC guid=%v sid=%v (the connector must pass on exactly what the DC supplies)", lv.DN, lv.HasGUID, lv.HasSID, r.HasGUID, r.HasSID)
 		}
-		if strings.Contains(strings.ToLower(lv.DN), "foreignsecurityprincipals") {
+		if strings.Contains(extdnKey(lv.DN), "foreignsecurityprincipals") {
 			if !lv.HasSID {
 				t.Errorf("FSP member %q carries no SID", lv.DN)
 			}
 		}
 	}
+}
+
+// extdnEscRDN escapes an RDN value per RFC 4514 (the lab builds DNs only for its own fixtures).
+func extdnEscRDN(v string) string {
+	var b strings.Builder
+	for i, r := range v {
+		switch {
+		case strings.ContainsRune(`\,+"<>;=`, r), i == 0 && (r == '#' || r == ' '):
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// extdnKey is a comparison key for a DN: the DC escapes '#' anywhere, a fixture may not.
+func extdnKey(d string) string {
+	return strings.ToLower(strings.ReplaceAll(d, `\#`, "#"))
 }
