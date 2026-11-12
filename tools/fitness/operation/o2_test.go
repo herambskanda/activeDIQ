@@ -219,6 +219,16 @@ func TestO2TypedViolations(t *testing.T) {
 				clientPath:                "package client\n" + connImport + ctxImport + "type Source interface{ Connector(ctx context.Context, id string) (connectorv1.ConnectorClient, error) }\n",
 				"internal/modules/a/a.go": "package a\n" + clientImport + ctxImport + "func hold(x any, _ error) any { return x }\nfunc f(s client.Source) any { return hold(s.Connector(context.Background(), \"id\")) }\n"},
 			"internal/modules/a/a.go", 5, "yields the generated connector-contract client"},
+		"connector method value passed as any": {
+			map[string]string{
+				clientPath:                "package client\n" + connImport + ctxImport + "type Source interface{ Connector(ctx context.Context, id string) (connectorv1.ConnectorClient, error) }\n",
+				"internal/modules/a/a.go": "package a\n" + clientImport + "func hold(x any) {}\nfunc f(s client.Source) { hold(s.Connector) }\n"},
+			"internal/modules/a/a.go", 4, "function value here"},
+		"connector method value assigned to an any variable": {
+			map[string]string{
+				clientPath:                "package client\n" + connImport + ctxImport + "type Source interface{ Connector(ctx context.Context, id string) (connectorv1.ConnectorClient, error) }\n",
+				"internal/modules/a/a.go": "package a\n" + clientImport + "func f(s client.Source) { var x any = s.Connector; _ = x }\n"},
+			"internal/modules/a/a.go", 3, "function value here"},
 		"client converted to any": {
 			map[string]string{clientPath: aliasClient, "internal/modules/a/a.go": "package a\n" + clientImport + "func f(c client.Connector) any { return any(c) }\n"},
 			"internal/modules/a/a.go", 3, "conversion here takes the generated"},

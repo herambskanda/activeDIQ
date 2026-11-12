@@ -17,7 +17,12 @@
 //   - outside internal/directory/client no call or conversion may yield a value (or, for a multi-value
 //     call, a tuple) of such a type: that is the laundering route, hold(s.Connector(ctx, id)) with an
 //     any parameter, which no declaration of the client type betrays and reflect or unsafe then use;
+//   - outside internal/directory/client no function value (a method value such as s.Connector, a function
+//     identifier, a literal) that takes or yields such a type may be used other than as the callee of a call;
 //   - a non-test file of a package outside internal/directory/client that imports it may not import reflect or unsafe;
+//     Residual, accepted: a package that imports reflect but not the client can only reach the write RPCs
+//     through a value that already crossed a boundary above, and every source of one outside the client
+//     package (call, tuple, conversion, function value, declaration) is a violation.
 //   - a selector that resolves to the generated Plan or Apply (a call, a method value, a method
 //     expression, through any interface or embedding) is allowed only in internal/directory/client,
 //     in a function with a step.Clearance parameter, or in that package's test files.
@@ -273,7 +278,35 @@ func run(pass *analysis.Pass) (any, error) {
 				}
 			}
 		}
+		// A function value that yields the client (s.Connector without the call) is the same laundering
+		// route one step earlier: hold(s.Connector) with an any parameter, then reflect Call.
+		callee := map[ast.Expr]bool{}
+		for _, f := range pass.Files {
+			ast.Inspect(f, func(n ast.Node) bool {
+				if ce, ok := n.(*ast.CallExpr); ok {
+					fun := ce.Fun
+					for {
+						p, ok := fun.(*ast.ParenExpr)
+						if !ok {
+							break
+						}
+						fun = p.X
+					}
+					callee[fun] = true
+				}
+				return true
+			})
+		}
 		for expr, tv := range info.Types {
+			if !tv.IsType() && tv.Type != nil && !callee[expr] {
+				_, isSig := types.Unalias(tv.Type).(*types.Signature)
+				switch expr.(type) {
+				case *ast.SelectorExpr, *ast.Ident, *ast.FuncLit:
+					if isSig && e.exposes(tv.Type) {
+						report(expr.Pos(), "a function value here takes or yields the generated connector-contract client (its Plan/Apply write RPCs) and is used as a value, so it can be passed on untyped (any, reflect) and called; only internal/directory/client may")
+					}
+				}
+			}
 			if tv.IsType() && e.exposes(tv.Type) {
 				report(expr.Pos(), "a type that carries the generated connector-contract client's Plan/Apply write RPCs is named here; only internal/directory/client may hold it, write RPCs go through client.Write")
 				continue
