@@ -153,7 +153,27 @@ func touched(op WriteOp) (inventory.ConnectionID, []inventory.GUID, error) {
 	if !ref.Valid() {
 		return "", nil, ctxErr(ReasonBadRef, nil)
 	}
-	return ref.Connection, []inventory.GUID{ref.Object}, nil
+	objs := []inventory.GUID{ref.Object}
+	if op.DigestKind == DigestObjectRestore {
+		// The connector's touched set for a restore is the deleted target and the new parent (§8.10.3
+		// kind 6, "the new parent is a touched object, live"); each needs its own statement (steps 3 and 6).
+		// The target's statement is built like any other: the connector classifies a deleted target from
+		// its fixed read set and never compares its evidence with anchors (a deleted object has none to
+		// re-read), so the peers and evidence stay in the statement and a tier0 peer still refuses.
+		ch, err := op.restoreChange()
+		if err != nil {
+			return "", nil, ctxErr(ReasonBadRef, err)
+		}
+		np := strings.ToLower(formatUUID(ch.GetObjectRestore().GetNewParent().GetObject().GetValue()))
+		pref := inventory.Ref{Connection: ref.Connection, Object: inventory.GUID(np)}
+		if !pref.Valid() {
+			return "", nil, ctxErr(ReasonBadRef, nil)
+		}
+		if pref.Object != ref.Object {
+			objs = append(objs, pref.Object)
+		}
+	}
+	return ref.Connection, objs, nil
 }
 
 func kinds(k connection.Kind) (own, peer connectorv1.ProviderKind, err error) {

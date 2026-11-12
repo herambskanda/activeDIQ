@@ -534,3 +534,32 @@ func TestNonTier0PeerWithoutFactsAsOfIsStale(t *testing.T) {
 		t.Fatalf("zero GateCheckedAt: %v", err)
 	}
 }
+
+// A restore touches its deleted target and its new parent (contract §8.10.3 kind 6); each gets a statement,
+// the target's built like any other, with its peers and evidence (T-1644).
+func TestRestoreStatesTargetAndNewParent(t *testing.T) {
+	const np = "6f1c2a40-0000-4000-8000-0000000000b2"
+	r := newRig()
+	r.corr.links = []inventory.Link{link(inventory.StateMatched, false)}
+	op := WriteOp{DigestKind: DigestObjectRestore, Target: authority.TargetRef{Connection: adConn, GUID: objGUID, NC: ncGUID},
+		Attrs: []step.Attr{one(AttrNewParent, np), one(AttrNewParentNC, ncGUID), one(AttrRDN, "Bob")}}
+	got, err := r.builder(t).Build(context.Background(), StageApply, op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Context.Statements) != 2 {
+		t.Fatalf("statements = %d, want the target and the new parent", len(got.Context.Statements))
+	}
+	for i, want := range []string{objGUID, np} {
+		if id, _ := parseUUID(want); !bytes.Equal(got.Context.Statements[i].GetObject().GetValue(), id) {
+			t.Fatalf("statement %d is about the wrong object", i)
+		}
+	}
+	if len(got.Context.Statements[0].GetPeers().GetPeers()) != 1 {
+		t.Fatal("the deleted target keeps its peers: dropping one would weaken a tier0 peer")
+	}
+	op.Attrs = op.Attrs[:2] // no rdn
+	if _, err := r.builder(t).Build(context.Background(), StageApply, op); err == nil {
+		t.Fatal("a restore with no valid change is not sent")
+	}
+}
