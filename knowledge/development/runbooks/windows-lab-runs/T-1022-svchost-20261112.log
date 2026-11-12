@@ -1,0 +1,33 @@
+T-1022 svchost-verify  commit 0070f8ad3a03afbf06715823a6cf9b82ea2ff54f  dc1 192.168.1.250  start 2026-11-12T10:42:23.579123+00:00
+dc1 OS: Microsoft Windows Server 2025 Standard Evaluation 10.0.26100
+sha256 69ddaf78707eb6bf858b467ad991402f8ca486952e95833f6e0593383d4ed4ef  probe.exe (./lab/windows/svchost-probe)
+sha256 a6fedcf776eb43cd34591785d3e681a174d6acad426ca12e996b196d7dd324ef  server.exe (./cmd/server)
+install probe.exe: rc=0 installed
+PASS  AC1 service Running  after 6.3s, pid 4236, account NT SERVICE\activeDIQServer
+PASS  AC1 runs as the virtual account  NT SERVICE\activeDIQServer
+PASS  AC1 still Running after 3 s
+PASS  AC2 Stopped on sc stop  after 0.8s (call took 1.6s)
+PASS  AC2 exit code 0 and process gone  exit=0 proc=0
+Application events:
+200|activeDIQ server started
+201|activeDIQ server stopped on request
+PASS  AC3 events 200 and 201 in the Application log, text rendered
+PASS  AC2 no SCM crash/failure events  []
+F1 events:
+200|activeDIQ server started
+202|activeDIQ server stopped: probe: injected role failure
+PASS  F1 role failure: service ends, exit code non-zero, event 202  stopped after 4.3s exit=1066
+F2 events:
+200|activeDIQ server started
+202|activeDIQ server stopped: svchost: the server role did not stop within the grace period
+PASS  F2 hung role: stopped by our grace (<= 30 s SCM timeout) with event 202  stop request to event 202 25.0s exit=1066
+PASS  F2 no SCM 7009/7022/7043 timeout events  []
+install server.exe: rc=0 installed
+F3 events:
+200|activeDIQ server started
+202|activeDIQ server stopped: server: kek: KEKDirUnsafe (ACTIVEDIQ_KEK_DIR)
+PASS  F3 real server fails closed on Windows without key custody: event 202, service Stopped  stopped after 0.6s
+PASS  F3 no password or DSN in the event text
+PASS  F3 dc1 LDAP still listening (the DC keeps authenticating)  True
+PASS  F3 no SCM crash events (7031/7034)
+PASS  restore: service, dir and event source removed  ['0', 'False', 'False']

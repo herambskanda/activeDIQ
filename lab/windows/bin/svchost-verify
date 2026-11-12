@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Lab proof for T-1022 on the Windows lab DC (dc1, Proxmox VM 119): the server role as a Windows service.
+
+Two binaries, both built from this checkout for windows/amd64 and installed as service activeDIQServer under the
+virtual account NT SERVICE\\activeDIQServer (least privilege; the MSI, T-0928, owns the production registration):
+  probe   lab/windows/svchost-probe: the REAL internal/platform/svchost (SCM handler, event log, stop grace)
+          around a role that needs no database or key custody. The server role itself cannot boot on Windows yet
+          (no KEK provider is available there until T-0527), so the lifecycle is proved with the probe.
+  server  cmd/server: proves that today it fails CLOSED on Windows (event 202, service ends, no crash event).
+Checks:
+  AC1  probe: start -> Running; process runs as the virtual account
+  AC2  probe: `sc stop` -> Stopped, exit code 0, process gone, no SCM 7031/7034
+  AC3  probe: events 200 and 201 of source "activeDIQ Server" are in the Application log and render their text
+  F1   probe fails 3 s after start -> service ends with the service-specific exit code, event 202, no hang
+  F2   probe ignores the stop request -> SCM stop ends within the 30 s SCM timeout via our 25 s grace (202)
+  F3   real server, no key custody available on Windows -> event 202, service Stopped, dc1 LDAP still listening
+Holds the dc1 lock for the whole run (T-0839), restores dc1 (service, event source, C:\\lab\\svc removed). Lab DC only
+(A-0025). Needs: pip install pywinrm requests-ntlm; go.
+"""
+import argparse, datetime, os, subprocess, sys, tempfile, time
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+if not os.environ.get("DIQ_DC1_LOCK_HELD"):
+    os.execv(os.path.join(REPO, "lab", "windows", "bin", "with-dc1-lock"),
+             ["with-dc1-lock", "--", sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
+sys.path.insert(0, os.path.join(REPO, "lab", "windows", "lib"))
+import dc1winrm  # noqa: E402
+
+SVC, SRC, D = "activeDIQServer", "activeDIQ Server", "C:\\lab\\svc"
+KEY = f"HKLM:\\SYSTEM\\CurrentControlSet\\Services\\{SVC}"
+LOG, FAILS = [], []
+
+
+def say(s=""):
+    print(s, flush=True)
+    LOG.append(s)
+
+
+def check(name, ok, detail=""):
+    say(f"{'PASS' if ok else 'FAIL'}  {name}  {detail}".rstrip())
+    if not ok:
+        FAILS.append(name)
+
+
+def build(pkg, out):
+    subprocess.run(["go", "build", "-o", out, pkg], cwd=REPO, check=True,
+                   env={**os.environ, "GOOS": "windows", "GOARCH": "amd64", "CGO_ENABLED": "0"})
+    sha = subprocess.run(["sha256sum", out], capture_output=True, text=True, check=True).stdout.split()[0]
+    say(f"sha256 {sha}  {os.path.basename(out)} ({pkg})")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--log", required=True)
+    a = ap.parse_args()
+    env, _p, addr = dc1winrm.load_env("svchost-verify")
+    ps = dc1winrm.make_ps(env, addr)
+    put = dc1winrm.make_put(env, addr)
+    say(f"T-1022 svchost-verify  commit {subprocess.run(['git', '-C', REPO, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()}"
+        f"  dc1 {addr}  start {datetime.datetime.now(datetime.timezone.utc).isoformat()}")
+    say("dc1 OS: " + ps("(Get-CimInstance Win32_OperatingSystem).Caption + ' ' + (Get-CimInstance Win32_OperatingSystem).Version")[1].strip())
+    tmp = tempfile.mkdtemp()
+    probe, server = os.path.join(tmp, "probe.exe"), os.path.join(tmp, "server.exe")
+    build("./lab/windows/svchost-probe", probe)
+    build("./cmd/server", server)
+
+    def cleanup():
+        ps(f"sc.exe stop {SVC} | Out-Null; Start-Sleep 3; sc.exe delete {SVC} | Out-Null; "
+           f"if([System.Diagnostics.EventLog]::SourceExists('{SRC}')){{[System.Diagnostics.EventLog]::DeleteEventSource('{SRC}')}}; "
+           f"Remove-Item -Recurse -Force '{D}' -ErrorAction SilentlyContinue")
+
+    def q(s):
+        return s.replace("'", "''")
+
+    def setenv(pairs):
+        arr = ",".join(f"'{q(p)}'" for p in pairs)
+        ps(f"Set-ItemProperty '{KEY}' -Name Environment -Type MultiString -Value @({arr})")
+
+    def now():
+        return ps("(Get-Date).ToString('o')")[1].strip()
+
+    def state():
+        return ps(f"(Get-Service {SVC}).Status")[1].strip()
+
+    def wait_state(want, secs):
+        t = time.time()
+        while time.time() - t < secs:
+            if state() == want:
+                return round(time.time() - t, 1)
+            time.sleep(1)
+        return None
+
+    def win32():
+        return ps(f"$s=Get-CimInstance Win32_Service -Filter \"Name='{SVC}'\"; \"$($s.ExitCode)|$($s.ProcessId)|$($s.StartName)\"")[1].strip().split("|")
+
+    def events(since):
+        return ps(f"Get-WinEvent -FilterHashtable @{{LogName='Application';ProviderName='{SRC}';StartTime=[datetime]'{since}'}} "
+                  "-ErrorAction SilentlyContinue | Sort-Object TimeCreated | ForEach-Object { \"$($_.Id)|$($_.Message)\" }")[1].strip()
+
+    def scm(since):
+        return ps(f"Get-WinEvent -FilterHashtable @{{LogName='System';ProviderName='Service Control Manager';StartTime=[datetime]'{since}'}} "
+                  f"-ErrorAction SilentlyContinue | Where-Object {{ $_.Message -like '*{SVC}*' }} | ForEach-Object {{ $_.Id }}")[1].split()
+
+    def install(exe):
+        rc, out = ps(f"""$ErrorActionPreference='Stop'
+sc.exe stop {SVC} | Out-Null; Start-Sleep 2; sc.exe delete {SVC} | Out-Null
+New-Item -ItemType Directory -Force '{D}' | Out-Null
+New-Service -Name {SVC} -BinaryPathName '{D}\\{exe}' -DisplayName 'activeDIQ Server (T-1022 lab)' -StartupType Manual | Out-Null
+sc.exe config {SVC} obj= "NT SERVICE\\{SVC}" | Out-Null
+icacls '{D}' /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' "NT SERVICE\\{SVC}:(OI)(CI)RX" | Out-Null
+if(-not [System.Diagnostics.EventLog]::SourceExists('{SRC}')){{ [System.Diagnostics.EventLog]::CreateEventSource('{SRC}','Application') }}
+$k='HKLM:\\SYSTEM\\CurrentControlSet\\Services\\EventLog\\Application\\{SRC}'
+Set-ItemProperty $k -Name EventMessageFile -Value "$env:SystemRoot\\System32\\EventCreate.exe"
+Set-ItemProperty $k -Name TypesSupported -Value 7 -Type DWord
+'installed'""")
+        say(f"install {exe}: rc={rc} {out.strip()}")
+
+    cleanup()
+    ps(f"New-Item -ItemType Directory -Force '{D}' | Out-Null")
+    put(probe, f"{D}\\probe.exe")
+    put(server, f"{D}\\server.exe")
+    try:
+        install("probe.exe")
+        # ---- AC1 / AC2 / AC3
+        setenv(["PROBE_MODE=run"])
+        t0 = now()
+        ps(f"sc.exe start {SVC} | Out-Null")
+        up = wait_state("Running", 30)
+        code, pid, acct = win32()
+        check("AC1 service Running", up is not None, f"after {up}s, pid {pid}, account {acct}")
+        check("AC1 runs as the virtual account", acct == f"NT SERVICE\\{SVC}", acct)
+        time.sleep(3)
+        check("AC1 still Running after 3 s", state() == "Running")
+        t1 = time.time()
+        ps(f"sc.exe stop {SVC} | Out-Null")
+        down = wait_state("Stopped", 35)
+        took = round(time.time() - t1, 1)
+        code, _pid, _a = win32()
+        gone = ps(f"(Get-Process -Id {pid} -ErrorAction SilentlyContinue | Measure-Object).Count")[1].strip()
+        check("AC2 Stopped on sc stop", down is not None, f"after {down}s (call took {took}s)")
+        check("AC2 exit code 0 and process gone", code == "0" and gone == "0", f"exit={code} proc={gone}")
+        ev = events(t0)
+        say("Application events:\n" + ev)
+        check("AC3 events 200 and 201 in the Application log, text rendered",
+              "200|activeDIQ server started" in ev and "201|activeDIQ server stopped on request" in ev)
+        bad = [e for e in scm(t0) if e in ("7031", "7034", "7023", "7024")]
+        check("AC2 no SCM crash/failure events", not bad, str(bad))
+
+        # ---- F1 role fails
+        setenv(["PROBE_MODE=fail"])
+        t2 = now()
+        ps(f"sc.exe start {SVC} | Out-Null")
+        d1 = wait_state("Stopped", 30)
+        code, *_ = win32()
+        ev = events(t2)
+        say("F1 events:\n" + ev)
+        check("F1 role failure: service ends, exit code non-zero, event 202",
+              d1 is not None and code not in ("0", "") and "202|activeDIQ server stopped: probe: injected role failure" in ev,
+              f"stopped after {d1}s exit={code}")
+
+        # ---- F2 role ignores stop
+        setenv(["PROBE_MODE=hang"])
+        t3 = now()
+        ps(f"sc.exe start {SVC} | Out-Null")
+        wait_state("Running", 30)
+        # timed on the host (stop request -> event 202): WinRM round trips add ~6 s to a client-side stopwatch
+        _rc, o = ps(f"$t=Get-Date; sc.exe stop {SVC} | Out-Null; $t.ToString('o')")
+        t4 = o.strip().splitlines()[-1]
+        d2 = wait_state("Stopped", 40)
+        took = ps(f"$e=Get-WinEvent -FilterHashtable @{{LogName='Application';ProviderName='{SRC}';Id=202;StartTime=[datetime]'{t4}'}} -EA SilentlyContinue | Select -First 1; "
+                  f"if($e){{[math]::Round(($e.TimeCreated-[datetime]'{t4}').TotalSeconds,1)}}else{{999}}")[1].strip()
+        took = float(took)
+        code, *_ = win32()
+        ev = events(t3)
+        say("F2 events:\n" + ev)
+        check("F2 hung role: stopped by our grace (<= 30 s SCM timeout) with event 202",
+              d2 is not None and took <= 30 and "202|" in ev, f"stop request to event 202 {took}s exit={code}")
+        check("F2 no SCM 7009/7022/7043 timeout events", not [e for e in scm(t3) if e in ("7009", "7022", "7043")], str(scm(t3)))
+
+        # ---- F3 the real server today
+        install("server.exe")
+        setenv(["ACTIVEDIQ_DATABASE_DSN=postgres://activediq_app@127.0.0.1:1/activediq", "ACTIVEDIQ_KEK_PROVIDER=passphrase",
+                f"ACTIVEDIQ_KEK_DIR={D}\\kek", f"ACTIVEDIQ_KEK_PASSPHRASE_FILE={D}\\kek.pass",
+                "ACTIVEDIQ_API_ADDR=127.0.0.1:8443", "ACTIVEDIQ_PUBLIC_URL=https://localhost:8443"])
+        t5 = now()
+        ps(f"sc.exe start {SVC} | Out-Null")
+        d3 = wait_state("Stopped", 40)
+        ev = events(t5)
+        say("F3 events:\n" + ev)
+        ldap = ps("(Test-NetConnection 127.0.0.1 -Port 389 -WarningAction SilentlyContinue).TcpTestSucceeded")[1].strip()
+        check("F3 real server fails closed on Windows without key custody: event 202, service Stopped",
+              d3 is not None and "202|" in ev, f"stopped after {d3}s")
+        check("F3 no password or DSN in the event text", "postgres://" not in ev and "activediq_app" not in ev)
+        check("F3 dc1 LDAP still listening (the DC keeps authenticating)", ldap == "True", ldap)
+        check("F3 no SCM crash events (7031/7034)", not [e for e in scm(t5) if e in ("7031", "7034")])
+    finally:
+        cleanup()
+        after = ps(f"(Get-Service {SVC} -ErrorAction SilentlyContinue | Measure-Object).Count; Test-Path '{D}'; [System.Diagnostics.EventLog]::SourceExists('{SRC}')")[1].split()
+        check("restore: service, dir and event source removed", after == ["0", "False", "False"], str(after))
+        os.makedirs(os.path.dirname(os.path.abspath(a.log)), exist_ok=True)
+        open(a.log, "w").write("\n".join(LOG) + "\n")
+    sys.exit(1 if FAILS else 0)
+
+
+main()
