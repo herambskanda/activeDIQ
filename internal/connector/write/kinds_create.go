@@ -276,12 +276,10 @@ func applyCreate(ctx context.Context, a Authorised, req *connectorv1.ApplyReques
 			pw = enc
 			attrs = append(attrs, ops.Attr{Name: "unicodePwd", Values: []string{string(enc)}})
 		}
-		dnText, err := dn.DNRef(c.child).ForRequest()
-		if err != nil {
+		rdnBad, err := addObject(tx, c.child, attrs, pw)
+		if rdnBad {
 			return invalid("5", "RdnInvalid", "change.rdn_value")
 		}
-		err = tx.Send(func(w ad.WriteConn) error { return ops.AddObject(w, dnText, attrs) })
-		clear(pw)
 		if err != nil {
 			if ad.CodeOf(err) == ad.CodeConstraint && p.oc.GetHasSecretInput() {
 				return invalid("5", "PasswordPolicy", "secret_input")
@@ -297,6 +295,17 @@ func applyCreate(ctx context.Context, a Authorised, req *connectorv1.ApplyReques
 		return p.fillBack(resp, tx, c)
 	})
 	return resp, err
+}
+
+// addObject renders the request DN and sends the add. pw (the encoded unicodePwd buffer) is zeroed on
+// every path out, including the RdnInvalid return before Send.
+func addObject(tx *ad.Tx, child dn.DN, attrs []ops.Attr, pw []byte) (rdnBad bool, err error) {
+	defer clear(pw)
+	dnText, err := dn.DNRef(child).ForRequest()
+	if err != nil {
+		return true, err
+	}
+	return false, tx.Send(func(w ad.WriteConn) error { return ops.AddObject(w, dnText, attrs) })
 }
 
 func editNamesOnly(edits []edit) []string {
