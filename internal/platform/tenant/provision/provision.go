@@ -1,6 +1,7 @@
 // Package provision is the tenant-provisioning platform path: the code that creates a tenant, which by
-// definition runs before that tenant exists. Today it holds the first-run bootstrap of a self-hosted
-// install; SaaS tenant provisioning (capability "tenant-provisioning") will add its entry point here.
+// definition runs before that tenant exists. It holds the first-run bootstrap of a self-hosted install
+// (FirstRun) and the SaaS entry point (NewTenant), which only a process with the capability
+// "tenant-provisioning" may call.
 //
 // It lives under internal/platform/tenant because tenant owns the tenants table (the exemption
 // registry's owning package): only SQL in this tree may name public.tenants. Its entry points are
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
@@ -36,6 +38,13 @@ var (
 	// bootstrap is for a single-tenant self-hosted install, and it will not guess which tenant is meant.
 	ErrNotSingleTenant = errors.New("provision: more than one tenant exists: first-run bootstrap is for a single-tenant install")
 )
+
+// ErrCapabilityDisabled is returned by NewTenant when the process does not have the tenant-provisioning
+// capability: a self-hosted install has exactly one tenant and no way to make another.
+var ErrCapabilityDisabled = errors.New("provision: the tenant-provisioning capability is not enabled in this deployment profile")
+
+// ErrInvalidKey is returned for a blank or over-long provisioning key, invalid UTF-8 or a NUL.
+var ErrInvalidKey = errors.New("provision: the provisioning key must be 1 to 200 characters of valid text without NUL")
 
 const maxNameLen = 200
 
@@ -128,4 +137,69 @@ func FirstRun(ctx context.Context, db *store.DB, name string, inits ...Initialis
 
 func validName(s string) bool {
 	return strings.TrimSpace(s) != "" && utf8.RuneCountInString(s) <= maxNameLen && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
+}
+
+// NewTenant provisions one tenant for key under the tenant-provisioning capability and runs the
+// initialisers for it (the tenant data key, the audit genesis head and checkpoint key: ADR-0005 rule 11).
+//
+// It refuses with ErrCapabilityDisabled unless caps enables capability.TenantProvisioning. key is the
+// caller's idempotency key: a second call with the same key creates nothing and returns the same tenant
+// (Created false) whatever name it carries, and two concurrent calls with one key create one tenant. The
+// tenant ID is a fresh random UUID (ADR-0002 rule 5). The initialisers run again on every call, so a
+// tenant left half-initialised by a crash is completed by repeating the call.
+func NewTenant(ctx context.Context, caps capability.Set, db *store.DB, name, key string, inits ...Initialiser) (Result, error) {
+	if !caps.Enabled(capability.TenantProvisioning) {
+		return Result{}, ErrCapabilityDisabled
+	}
+	if !validName(name) {
+		return Result{}, ErrInvalidName
+	}
+	if !validName(key) {
+		return Result{}, ErrInvalidKey
+	}
+	var res Result
+	err := db.WithPlatform(ctx, "tenant provisioning: create the tenant for one provisioning key", func(ctx context.Context, tx store.Tx) error {
+		id := tenant.New()
+		var got string
+		err := tx.QueryRow(ctx, `INSERT INTO public.tenants (id, name, provision_key) VALUES ($1::uuid, $2, $3)
+			ON CONFLICT (provision_key) WHERE provision_key IS NOT NULL DO NOTHING RETURNING id::text`, id.String(), name, key).Scan(&got)
+		switch {
+		case err == nil:
+			res = Result{Tenant: id, Created: true}
+			return nil
+		case !store.IsNoRows(err):
+			return fmt.Errorf("provision: create tenant: %w", err)
+		}
+		// The key exists: that tenant is the answer. The row is committed (the conflict waited for it).
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM public.tenants WHERE provision_key = $1`, key).Scan(&got); err != nil {
+			return fmt.Errorf("provision: read tenant for key: %w", err)
+		}
+		existing, err := tenant.Parse(got)
+		if err != nil {
+			return fmt.Errorf("provision: the stored tenant id is not a UUID: %w", err)
+		}
+		res = Result{Tenant: existing}
+		return nil
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	if res.Created {
+		slog.InfoContext(ctx, "tenant provisioned", "tenant_id", res.Tenant.String())
+	}
+	if len(inits) == 0 {
+		return res, nil
+	}
+	err = db.WithTenant(ctx, res.Tenant, func(ctx context.Context, tx store.Tx) error {
+		for _, init := range inits {
+			if err := init(ctx, tx, res.Tenant); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return res, fmt.Errorf("provision: initialise tenant %s: %w", res.Tenant, err)
+	}
+	return res, nil
 }

@@ -214,6 +214,19 @@ func runServer(ctx context.Context, tag string, env []string, extra ...string) (
 	return &container{id: strings.TrimSpace(out)}, nil
 }
 
+// runOnce runs one command of the image to completion with the same hardening as runServer and returns its
+// combined output; a non-zero exit is an error.
+func runOnce(ctx context.Context, tag string, env, extra []string, cmd ...string) (string, error) {
+	args := []string{"run", "--rm", "--network", "host", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true"}
+	args = append(args, extra...)
+	for _, e := range env {
+		args = append(args, "-e", e)
+	}
+	args = append(args, tag)
+	args = append(args, cmd...)
+	return docker(ctx, nil, args...)
+}
+
 func waitExit(ctx context.Context, c *container, d time.Duration) (code int, logs string, exited bool) {
 	deadline := time.Now().Add(d)
 	for time.Now().Before(deadline) {

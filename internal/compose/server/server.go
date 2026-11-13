@@ -47,6 +47,10 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if cfg.DatabaseDSN == "" {
 		return ErrNoDatabase
 	}
+	caps, err := capabilities(cfg)
+	if err != nil {
+		return err
+	}
 	// The identity is settled before anything is opened too: a non-loopback bind without a TLS
 	// directory, or an unwritable one, fails startup here.
 	kc, err := LoadKEKConfig(getenv)
@@ -67,9 +71,9 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 		return fmt.Errorf("server: open store: %w", err)
 	}
 	defer db.Close()
-	// Capabilities come from the deployment profile once config selects one; no module requires
-	// one yet. The directory services are built from the store, so boot follows the open.
-	contrib, reportHost, err := bootReport(ctx, capability.NewSet(), directoryServices(db), owners.Lookup)
+	// Capabilities come from the deployment profile config selects. The directory services are built
+	// from the store, so boot follows the open.
+	contrib, reportHost, err := bootReport(ctx, caps, directoryServices(db), owners.Lookup)
 	if err != nil {
 		return fmt.Errorf("server: boot modules: %w", err)
 	}
