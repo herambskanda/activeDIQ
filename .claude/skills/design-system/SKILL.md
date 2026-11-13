@@ -1,14 +1,14 @@
 ---
 name: design-system
-description: Build or review activeDIQ UI — activeDIQ's own tokens (--diq-*, direction A Ledger, D-0012) and brand guidelines, type, 4 px grid, signal-colour discipline, the standard admin patterns (tables, drawers, wizards, impact preview), states, WCAG 2.2 AA, copy. Use for any UI design or code.
+description: Build or review activeDIQ UI — activeDIQ's own tokens (--diq-*, Harbor Teal, D-0032) and brand guidelines, type, 4 px grid, signal-colour discipline, the standard admin patterns (tables, drawers, wizards, impact preview), states, WCAG 2.2 AA, copy. Use for any UI design or code.
 ---
 
-# Design system — activeDIQ's own (Ledger)
+# Design system — activeDIQ's own (Harbor Teal)
 
-> **activeDIQ is a separate brand (D-0005); its look is Ledger (D-0012).** The source of truth is:
+> **activeDIQ is a separate brand (D-0005); its look is Harbor Teal (D-0032, supersedes D-0012 Ledger).** The source of truth is:
 >
 > - **Tokens:** `web/src/ds/tokens.css` (prefix `--diq-`; light and dark; fonts are IBM Plex Sans and Mono). With
->   `base.css` (focus ring, mono, sort-header buttons, reduced motion) and `brand.css` (wordmark, ledger rule).
+>   `base.css` (focus ring, mono, sort-header buttons, reduced motion) and `brand.css` (wordmark, ledger-rule motif).
 > - **Brand guidelines:** `knowledge/product/design-system/brand-guidelines.md` (logo, palette, signal rules, type,
 >   motif, voice, publisher line). The IA is `knowledge/product/design-system/information-architecture.md`.
 > - **Taste decisions:** `knowledge/memory/ceo-preferences.md` § Taste wins where it says otherwise.
@@ -29,7 +29,7 @@ real clickable previews (`ceo-decisions` §4) if the CEO reopens it; answers are
 ## 1. The four principles, applied
 
 1. **Structure over decoration** — hairlines (`--diq-line`) and the grid separate things; no
-   shadows, gradients, illustrations or coloured panels. Ledger is flat: 2 px radii, hairlines.
+   gradients, illustrations or coloured panels. Harbor Teal is soft: 8/12 px radii, hairlines, one light shadow for cards and overlays only.
 2. **Monochrome first, one signal** — §3.
 3. **Grid discipline** — everything on 4 px (§2).
 4. **Say it exactly** — §6. Directory data is exact: DNs, SIDs, GUIDs and counts are never
@@ -39,7 +39,7 @@ real clickable previews (`ceo-decisions` §4) if the CEO reopens it; answers are
 
 - Colour, type, space, radius, motion: **`var(--diq-…)` only.** No hex, `rgb()`, px font sizes,
   or ad-hoc spacing in components. A raw value is a review blocker; propose a token instead (§8).
-- Themes: light (warm paper, the base and the shipped default) and dark (warm ink) both come from
+- Themes: light (cool slate, the base and the shipped default) and dark (cool slate ink) both come from
   the tokens (`data-theme` on `<html>`, else the OS preference). Both must work, and every
   text/background pair must pass WCAG 2.2 AA in both: add new pairs to `web/src/ds/tokens.test.ts`.
 - **Type**: `--diq-font-sans` (IBM Plex Sans) for UI; `--diq-font-mono` (IBM Plex Mono) for directory
@@ -52,9 +52,9 @@ real clickable previews (`ceo-decisions` §4) if the CEO reopens it; answers are
 - **Space**: `--diq-space-1…10` (4–128 px). Inside controls 8–12; between related fields 16;
   between sections 24–48. Rows 32 (`compact`, default) or 40 (`comfortable`) via `--diq-row` and
   `<html data-density>`. Controls 28 high (`--diq-control`); targets stay ≥ 24×24.
-- **Radii**: `--diq-radius-1` and `-2` (2) chips, checkboxes, buttons, inputs, menus, panels;
-  `--diq-radius-3` (4) sheets, dialogs, popovers. Only status dots and avatars are round
-  (`--diq-radius-round`). Shadows are `none`: a floating layer is separated by a `--diq-line-strong` border.
+- **Radii**: `--diq-radius-1` (4) chips and checkboxes, `--diq-radius-2` (8) buttons, inputs, menus, panels;
+  `--diq-radius-3` (12) sheets, dialogs, popovers. Only status dots and avatars are round
+  (`--diq-radius-round`). Elevation: `--diq-shadow-1` for cards and the masthead, `--diq-shadow-2` for sheets, popovers and dialogs; no other shadows.
 - **Motion**: `--diq-dur-fast` (120 ms) hover/press; `--diq-dur` (200 ms) sheets, reveals; easing
   `--diq-ease`. No bounce, parallax or looping decoration. Reduced motion: the tokens become 0 ms.
 - **Focus**: 2 px `--diq-focus` ring, 2 px offset, on every focusable element; never removed.
@@ -63,10 +63,10 @@ real clickable previews (`ceo-decisions` §4) if the CEO reopens it; answers are
 
 ## 3. Signal-colour discipline
 
-- `--diq-signal` (cobalt) does **one job per view**: the primary action, a link, live state, or the key
+- `--diq-signal` (teal) does **one job per view**: the primary action, a link, live state, or the key
   number. One primary button per view or dialog. Never a background wash; `--diq-signal-soft` is
-  for the selected row and the current nav item only. Cobalt as text is `--diq-signal-text`;
-  the label on a cobalt fill is `--diq-signal-ink`.
+  for the selected row and the current nav item only. Teal as text is `--diq-signal-text`;
+  the label on a teal fill is `--diq-signal-ink`.
 - Status colours mean state, nothing else, and are **always paired with text or an icon**
   (WCAG 1.4.1):
 
@@ -100,7 +100,7 @@ Details, states and rules are in `patterns.md`. Use the pattern; do not invent a
 ## 5. Density and accessibility
 
 - Density: compact (32 px rows) by default, with a per-user comfortable toggle (40 px), persisted
-  (CEO taste, D-0012: density and restraint win; about 19 rows fit a 1440×900 screen).
+  (CEO taste, D-0012, kept under D-0032: density and restraint win; about 19 rows fit a 1440×900 screen).
 - **WCAG 2.2 AA is the floor**: text contrast ≥ 4.5:1 (3:1 for large text and UI boundaries);
   visible focus that is never obscured by sticky headers or drawers (2.4.11); targets ≥ 24×24
   (2.5.8); every drag has a click alternative (2.5.7); help in a consistent place (3.2.6); no

@@ -10,6 +10,8 @@ Newest first. `date · who · decision · why/source`. CEO decisions also live o
 architecture decisions as ADRs in knowledge/development/decisions/. Roll entries older than the
 current milestone into archive/ when this file nears its budget.
 
+- 2026-11-13 · CEO · **D-0032 Brand: Harbor Teal ships, supersedes D-0012 Ledger** (answered b). Teal signal, cool slate neutrals, 8/12 px radii, two light shadow tokens; density and restraint (D-0012 taste) stand. Tokens landed in T-1421; Ledger references cleaned up or marked historical in T-1886.
+
 - 2026-11-12 · factory-director · **ADR-0013 ratified (T-1863, notice D-0031): modules wire through Registrar `API`/`Permission`; builders move into modules; no rule 2.5 exemption.** Impl T-1864..T-1869.
 - 2026-11-07 · CEO · **Model policy: Sonnet at medium effort for every role, no exceptions.** Replaces the prior split (Opus high for factory-director/solution-architect/security-architect/principal-engineer, Sonnet high for everyone else). `high` stays on the effort ladder as an escalation-only rung for a stuck ticket; nothing runs above it; never Haiku. Updated: CLAUDE.md rule 2, `factory/config.json` `models`, `.claude/settings.json` effort pins, all 24 `.claude/agents/*.md`. `factory doctor` confirms every agent complies.
 - 2026-11-07 · security-architect · **TM-D33 (T-1730): kind 6 restore ships in v1, gated on an optional, customer-applied List Contents + Read Control ACE on `CN=Deleted Objects` for the connection identity only; without it restore is refused with a named missing right and stays manual.** Why: T-1633 lab found no per-object grant; dropping restore would be a scope cut safety does not require. Residual TM-R28; follow-ups T-1734..T-1736.

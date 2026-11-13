@@ -8,6 +8,8 @@ owner: product-designer
 
 # Three brand + UI directions for activeDIQ
 
+> **Historical (D-0032, 2026-11-13):** activeDIQ shipped Harbor Teal, which supersedes the Ledger direction shown here. Kept as the record of the D-0012 decision; the live palette is `web/src/ds/tokens.css`.
+
 **Question for the CEO (taste, advisory):** which of three complete identities, each applied to the same two real screens, should activeDIQ's own brand start from? D-0005 made activeDIQ a separate brand; none of these uses skenzeriq's Electric Indigo (#6E5BFF) or the Geist pairing.
 
 Everything here is a **preview with invented sample data** (labelled "Preview — sample data" on every screen). No directory is read or changed. Open the `.html` files through the board; each one is self-contained (CSS, fonts and script inline), so they also work from disk.

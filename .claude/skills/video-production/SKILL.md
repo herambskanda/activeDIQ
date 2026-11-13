@@ -15,7 +15,7 @@ demos run under the `demo` skill, which calls this one for the recording.
 `knowledge/memory/ceo-preferences.md`. Until then the default is **"precise, calm,
 product-first"**: the product fills the frame; cuts and 200 ms fades only; no music; no stock
 footage; no zoom except to make small UI legible (≤ 1.5×, held still); paper title cards in the
-activeDIQ brand type (Ledger); narration says what the admin is doing and why it matters, never hype.
+activeDIQ brand type (Harbor Teal); narration says what the admin is doing and why it matters, never hype.
 
 ## 1. Formats
 
@@ -42,7 +42,7 @@ say -v Samantha "check"                                           # draft narrat
   If `make playwright-test` fails, fix the setup per the runbook — do not install ad hoc.
 - Fonts: IBM Plex Sans and Mono are vendored in `web/src/ds/fonts/` (SIL OFL 1.1, licence register: Clear) and
   load through `tokens.css`, so cards render in the brand type with no install. Do not add other typefaces.
-- **Brand scope:** product videos use activeDIQ's own brand (Ledger tokens and guidelines, D-0005). The
+- **Brand scope:** product videos use activeDIQ's own brand (Harbor Teal tokens and guidelines, D-0005, D-0032). The
   Factory Board and company documents stay on skenzeriq's.
 
 ## 3. Layout — `factory/demos/<M>/video/`
@@ -84,7 +84,7 @@ the text and scripts that reproduce the video. Never committed: media (`.gitigno
 
 ## 5. Title cards
 
-HTML on `web/src/ds/tokens.css` and `brand.css` (activeDIQ's own tokens, Ledger), light warm paper
+HTML on `web/src/ds/tokens.css` and `brand.css` (activeDIQ's own tokens, Harbor Teal), light slate-neutral
 ground (`--diq-bg`) with the ledger rule under a top bar, rendered at 1920×1080 by Playwright
 `page.screenshot`. Contents: mono eyebrow (`--diq-text-micro` scale, uppercase, `--diq-tracking-label`,
 e.g. `[ M1 · USER LIFECYCLE ]`), one heading in the sans at 600 weight, and the `activeDIQ` wordmark

@@ -6,7 +6,7 @@ status: draft
 owner: product-designer
 ticket: T-1123
 spec: ../specs/reports-2-second-slice.md
-decisions: [D-0005, D-0012]
+decisions: [D-0005, D-0012, D-0032]
 ---
 
 # Second report slice: the three screens that are not the 2a grid

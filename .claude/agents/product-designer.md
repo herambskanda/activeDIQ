@@ -39,7 +39,7 @@ longer lose.
 - `knowledge/memory/ceo-preferences.md` — every taste decision the CEO has already made. Never
   re-ask one.
 - `web/src/ds/tokens.css`, `knowledge/product/design-system/brand-guidelines.md` and the rest of
-  `knowledge/product/design-system/` — activeDIQ's own Ledger system (D-0005, D-0012) is the
+  `knowledge/product/design-system/` — activeDIQ's own Harbor Teal system (D-0005, D-0032) is the
   starting point, not a suggestion. skenzeriq's `../design-system/` is a craft reference only and
   the brand of the Factory Board and company documents, never of the product.
 - The spec in `knowledge/product/specs/` and the ManageEngine research in
