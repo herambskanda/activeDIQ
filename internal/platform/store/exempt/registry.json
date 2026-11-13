@@ -946,6 +946,11 @@
       "column": "public.nc_sync_passes.state",
       "value": "paused",
       "reason": "CHECK: nc_sync_passes_state_check restricts the feed state, and state 'ok' needs last_pass_at; the probe row is a paused feed (T-0949's table, unblocked here by T-0959)."
+    },
+    {
+      "column": "public.directory_credentials.kind",
+      "value": "gmsa",
+      "reason": "CHECK: kind is one of the five DM-11 kinds; gmsa holds no secret and no Entra columns, which the probe row leaves empty (DM-11.I2)."
     }
   ]
 }
