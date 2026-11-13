@@ -143,7 +143,11 @@ func buildDataset(opt Options, src report.Dataset) (*dataset, error) {
 			rowAnchors[a.ID] = true
 		}
 	}
-	env := &fragEnv{tables: tableNames, rowAnchors: rowAnchors, ids: map[string]bool{"t": true}}
+	args := map[string]report.ParamKind{}
+	for _, a := range src.Args {
+		args[a.Name] = a.Kind
+	}
+	env := &fragEnv{tables: tableNames, rowAnchors: rowAnchors, ids: map[string]bool{"t": true}, args: args}
 	dsTables := map[string]bool{string(src.Base.Table): true}
 	for _, t := range src.Tables {
 		dsTables[t] = true

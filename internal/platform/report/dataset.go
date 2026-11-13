@@ -17,6 +17,14 @@ type Dataset struct {
 	Columns   []Column        //
 	Freshness FreshnessSource // which watermark says how current the rows are
 	Tables    []string        // every table any anchor or rel names; Boot checks the owner map
+	Args      []Arg           // the run inputs a fragment reads through {arg.<name>}
+}
+
+// Arg declares a run input a fragment of the dataset reads as {arg.<Name>} (F-1). It is the
+// definition's parameter of that name; the value is bound, never text. Kind is Days or HourMask.
+type Arg struct {
+	Name string
+	Kind ParamKind
 }
 
 // Relation is the dataset's FROM.
@@ -259,6 +267,13 @@ func (d Dataset) Validate() error {
 			}
 		}
 	}
+	argKinds := map[string]bool{}
+	for i, a := range d.Args {
+		if !paramNamePattern.MatchString(a.Name) || argKinds[a.Name] || a.Kind != ParamDays && a.Kind != ParamHourMask {
+			return bad(fmt.Sprintf("args[%d]", i), "arg %q is malformed, duplicated or not a Days or HourMask kind", a.Name)
+		}
+		argKinds[a.Name] = true
+	}
 	// Fragments: every slot must be declared, and only MaskAnchors have in_scope.
 	checkFrag := func(path string, f Fragment) error {
 		parts, err := f.Parts()
@@ -274,6 +289,10 @@ func (d Dataset) Validate() error {
 			case SlotRel:
 				if _, isAnchor := anchors[pt.ID]; !(rels[pt.ID] || isAnchor && pt.ID != "t") {
 					return bad(path, "{rel.%s} is not declared", pt.ID)
+				}
+			case SlotArg:
+				if !argKinds[pt.Arg] {
+					return bad(path, "{arg.%s} is not declared in Dataset.Args", pt.Arg)
 				}
 			case SlotInScope:
 				if a, ok := anchors[pt.ID]; !ok || a.Mode != MaskAnchor {

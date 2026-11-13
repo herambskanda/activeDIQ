@@ -93,6 +93,7 @@ const (
 	ParamDays
 	ParamGUIDList
 	ParamEnum
+	ParamHourMask // the weekly permitted-hours set (contract §3.3a c, F-3); built only by HourMask
 )
 
 // ParamSpec declares one parameter a run may set. A Days parameter has a floor (Min) and a ceiling
@@ -112,6 +113,7 @@ type ParamValue struct {
 	days int64
 	enum string
 	ids  []authz.ObjectID
+	mask Mask168
 }
 
 // DaysP is a Days parameter value.
@@ -124,6 +126,13 @@ func EnumP(id string) ParamValue { return ParamValue{kind: ParamEnum, enum: id} 
 func GUIDsP(ids ...authz.ObjectID) ParamValue {
 	return ParamValue{kind: ParamGUIDList, ids: slices.Clone(ids)}
 }
+
+// MaskP is an HourMask parameter value. The run path makes it from HourMask(...); nothing else
+// builds a mask a query binds.
+func MaskP(m Mask168) ParamValue { return ParamValue{kind: ParamHourMask, mask: m} }
+
+// Mask returns the mask of a ParamHourMask value.
+func (p ParamValue) Mask() Mask168 { return p.mask }
 
 // Kind returns the value's kind.
 func (p ParamValue) Kind() ParamKind { return p.kind }
@@ -236,7 +245,7 @@ func (d Definition) Validate() error {
 			if len(p.Choices) == 0 {
 				return bad(path, "enum parameter %q has no choices", p.Name)
 			}
-		case ParamGUIDList:
+		case ParamGUIDList, ParamHourMask:
 		default:
 			return bad(path, "parameter %q has no kind", p.Name)
 		}
@@ -267,6 +276,10 @@ func (p ParamSpec) accepts(v ParamValue) error {
 		}
 	case ParamEnum:
 		if !slices.Contains(p.Choices, v.enum) {
+			return verr(CodeBadValue, "params")
+		}
+	case ParamHourMask:
+		if v.mask.Count() == 0 {
 			return verr(CodeBadValue, "params")
 		}
 	case ParamGUIDList:
@@ -307,6 +320,11 @@ func (d Definition) ValidateAgainst(ds Dataset) error {
 	if d.PerDC != nil && !slices.ContainsFunc(ds.Columns, Column.IsPerDC) {
 		return verrf(CodeInvalidDefinition, "perDC", "dataset %s has no per-DC column", ds.ID)
 	}
+	for _, a := range ds.Args {
+		if spec, ok := d.param(a.Name); !ok || spec.Kind != a.Kind {
+			return verrf(CodeInvalidDefinition, "params", "dataset %s reads {arg.%s}, which a definition on it must declare as a %s parameter", ds.ID, a.Name, a.Kind)
+		}
+	}
 	for _, pr := range d.Presets {
 		p := RunParams{Params: map[string]ParamValue{}}
 		for _, spec := range d.Params {
@@ -336,6 +354,24 @@ func sampleParam(s ParamSpec) ParamValue {
 		return DaysP(s.Min)
 	case ParamEnum:
 		return EnumP(s.Choices[0])
+	case ParamHourMask:
+		var m Mask168
+		m.Set(0)
+		return MaskP(m)
 	}
 	return GUIDsP(authz.ObjectID{1})
+}
+
+func (k ParamKind) String() string {
+	switch k {
+	case ParamDays:
+		return "days"
+	case ParamGUIDList:
+		return "guid_list"
+	case ParamEnum:
+		return "enum"
+	case ParamHourMask:
+		return "hour_mask"
+	}
+	return "invalid"
 }

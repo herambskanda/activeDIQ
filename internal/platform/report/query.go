@@ -208,6 +208,20 @@ func (r *resolver) params(p RunParams) error {
 	return nil
 }
 
+// ResolveArgs returns the effective value of every parameter of def the run sets, in the same checked form
+// Resolve uses, so the run path can hand the Days and HourMask values to the compiler (Inputs.Args). A
+// parameter with no value and no default is absent from the map.
+func ResolveArgs(def Definition, p RunParams) (map[string]ParamValue, error) {
+	if err := def.Validate(); err != nil {
+		return nil, err
+	}
+	r := &resolver{def: def, vals: map[string]ParamValue{}}
+	if err := r.params(p); err != nil {
+		return nil, err
+	}
+	return r.vals, nil
+}
+
 func (r *resolver) columnList(p RunParams, pr Preset) ([]ColumnID, error) {
 	cols := r.def.Columns
 	if pr.Columns != nil {
