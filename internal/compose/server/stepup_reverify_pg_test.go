@@ -180,28 +180,25 @@ func TestReverifyStepUpRefusalTable(t *testing.T) {
 			t.Fatalf("good code: %d %s", w.Code, w.Body)
 		}
 		add("replayed code", e.do(h, tok, http.MethodPost, stepUpPath, `{"code":"`+good+`"}`))
-		// Exhaust the enrolment's failure budget (ENH-09 §5); a correct code from the next step is then
-		// refused as paused. The route's own rate class (429) may trip first on a burst: that is a
-		// separate, also uniform, answer, so the test spaces nothing and accepts either only for the
-		// burst, never for the final paused check.
-		for i := 0; i < authn.MaxFailuresPerHour; i++ {
-			if w := e.do(h, tok, http.MethodPost, stepUpPath, `{"code":"000000"}`); w.Code != http.StatusForbidden && w.Code != http.StatusTooManyRequests {
-				t.Fatalf("wrong guess %d: %d %s", i, w.Code, w.Body)
-			}
+		// Exhaust the enrolment's failure budget (ENH-09 §5) directly in the database, not through the
+		// route: ten guesses through the route would trip the per-principal rate class (429) first and the
+		// paused branch (ErrFactorPaused -> 403 step-up-refused) would never be exercised. A correct code
+		// from the next step must then be refused exactly like any other code failure.
+		if err := e.db.WithTenant(context.Background(), e.ten, func(ctx context.Context, tx store.Tx) error {
+			_, err := tx.Exec(ctx, `INSERT INTO public.authn_totp_failures (tenant_id, enrollment_id, at)
+				SELECT tenant_id, id, now() FROM public.authn_authenticator_enrollments
+				CROSS JOIN generate_series(1, $2::int) WHERE account_id = $1::uuid AND state = 'active'`, e.acct, authn.MaxFailuresPerHour)
+			return err
+		}); err != nil {
+			t.Fatal(err)
 		}
 		add("exhausted budget", e.do(h, tok, http.MethodPost, stepUpPath, `{"code":"`+totpCode(seed, time.Now().Add(authn.StepSeconds*time.Second))+`"}`))
 
 		for _, g := range guessRefusals {
-			if g.w.Code == http.StatusTooManyRequests {
-				continue // rate class (per principal) answered first; its own uniform shape
-			}
 			wantStepUpRefusedResp(t, g.w)
 		}
 		wt, ws, wk := problemShape(t, guessRefusals[0].w)
 		for _, g := range guessRefusals[1:] {
-			if g.w.Code == http.StatusTooManyRequests {
-				continue
-			}
 			gt, gs, gk := problemShape(t, g.w)
 			if gt != wt || gs != ws || strings.Join(gk, ",") != strings.Join(wk, ",") || normalBody(g.w) != normalBody(guessRefusals[0].w) {
 				t.Errorf("%s differs from %s: %q vs %q", g.name, guessRefusals[0].name, g.w.Body, guessRefusals[0].w.Body)
