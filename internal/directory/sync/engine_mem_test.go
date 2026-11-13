@@ -219,3 +219,43 @@ func TestFullCycleFailsWhenPolicyStoreFails(t *testing.T) {
 		t.Fatalf("a failed policy write must not complete the domain: %+v", rep.Domains)
 	}
 }
+
+// pwdSettingsDomain is flatDomain with the Password Settings Container delivered in place of its first
+// user and, when psos > 0, that many msDS-PasswordSettings objects in place of the next users.
+func pwdSettingsDomain(nc uint64, n, psos int) *fdom {
+	d := flatDomain(nc, n)
+	base := d.at
+	head := fmt.Sprintf("DC=d%d,DC=test", nc)
+	d.at = func(i int) fnode {
+		switch {
+		case i == 0:
+			return fnode{n: nc + 900, parent: nc, class: []string{"top", "msDS-PasswordSettingsContainer"}, dn: "CN=Password Settings Container,CN=System," + head}
+		case i >= 1 && i <= psos:
+			return fnode{n: nc + 900 + uint64(i), parent: nc + 900, class: []string{"top", "msDS-PasswordSettings"}, dn: fmt.Sprintf("CN=pso%d,CN=Password Settings Container,CN=System,%s", i, head)}
+		}
+		return base(i)
+	}
+	return d
+}
+
+// TestFullCycleMarksPSOSetRead is T-1936: a delivered, empty Password Settings Container is the proof that
+// the domain has no PSO, so the stored policy carries PSOsReadAt == observed; with one PSO delivered the
+// edges are not read (T-1957), so it stays zero rather than guessing.
+func TestFullCycleMarksPSOSetRead(t *testing.T) {
+	const cid = "00000000-0000-4000-8000-0000000000c1"
+	run := func(psos int) policyCall {
+		t.Helper()
+		pol := &recordingPolicies{}
+		rep, err := policyEngine(newFake(pwdSettingsDomain(ncA, 50, psos)), pol, &countingIngest{}).FullCycle(context.Background(), tenant.New(), cid, policyLease)
+		if err != nil || len(rep.Domains) != 1 || !rep.Domains[0].Completed || len(pol.calls) != 1 {
+			t.Fatalf("FullCycle: %v %+v calls=%d", err, rep.Domains, len(pol.calls))
+		}
+		return pol.calls[0]
+	}
+	if c := run(0); c.p.PSOsReadAt.IsZero() || !c.p.PSOsReadAt.Equal(c.observed) {
+		t.Fatalf("empty visible container: PSOsReadAt = %v, observed = %v", c.p.PSOsReadAt, c.observed)
+	}
+	if c := run(1); !c.p.PSOsReadAt.IsZero() {
+		t.Fatalf("a PSO exists: PSOsReadAt must stay zero, got %v", c.p.PSOsReadAt)
+	}
+}
