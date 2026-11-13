@@ -57,3 +57,47 @@ targetRules = ["generic-api-key"]
 paths = ['''^factory/demos/evidence/T-0577/qa[34]-linux-tests-[0-9a-f]+\.txt$''']
 regexTarget = "line"
 regexes = ['''api_token_id="" plan_digest="" tier0_revision=7 ''']
+
+# T-1912: four generic-api-key false positives that live only on UNMERGED ticket branches and failed the
+# history pass of the merge gate. Each is scoped to ONE rule AND the exact file AND the exact literal
+# (condition = AND), so a different value planted in the same file, or the same text elsewhere, is still
+# scanned. Not bare path allowlists, and the history scan still covers every ref.
+
+# factory/T-1544 alertjob.go:4 -- a Go comment listing package names ("authn, notify/delivery and jobs");
+# the slash-separated package path "notify/delivery" looks like a high-entropy key to the detector.
+[[allowlists]]
+description = "alertjob.go package-list comment (T-1912, from T-1544)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^internal/platform/authn/alertjob/alertjob\.go$''']
+regexTarget = "line"
+regexes = ['''// It sits above authn, notify/delivery and jobs because authn may import none of them''']
+
+# factory/T-1002 notify/mail/auth_test.go:16 -- unit-test fixture SMTP password, a made-up string that
+# unlocks nothing; the test asserts it never leaks into logs/errors, so it must be a literal.
+[[allowlists]]
+description = "mail auth_test fixture password (T-1912, from T-1002)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^internal/platform/notify/mail/auth_test\.go$''']
+regexTarget = "line"
+regexes = ['''authPass\s*=\s*"p4ss-w0rd-unique-7f3a"''']
+
+# factory/T-1002 notify/credentials_test.go:29 -- unit-test fixture relay password, same reason as above.
+[[allowlists]]
+description = "notify credentials_test fixture relay password (T-1912, from T-1002)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^internal/modules/notify/credentials_test\.go$''']
+regexTarget = "line"
+regexes = ['''relayPassword\s*=\s*"Sup3r-Secret-relay-pw-91c4"''']
+
+# factory/T-0537 evidence log line 42 -- same pattern as T-1162: slog line with an EMPTY plan_digest
+# field; the detector reads the field name `plan_digest=` as the secret. Log output, not a credential.
+[[allowlists]]
+description = "T-0537 evidence log: empty plan_digest log field (T-1912)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^factory/demos/evidence/T-0537/linux-tests-main-[0-9a-f]+\.txt$''']
+regexTarget = "line"
+regexes = ['''api_token_id="" plan_digest="" tier0_revision=7 ''']
