@@ -97,8 +97,7 @@ func TestWindowsLabTopologySkipsExternalCrossRef(t *testing.T) {
 		}
 	}
 	if listed {
-		// Expected failure: bug T-1805 (namingContextOf ignores systemFlags&0x1). Remove this skip when it is fixed.
-		t.Skip("expected failure, bug T-1805: Topology lists an external crossRef as an application naming context")
+		t.Fatal("external crossRef (no systemFlags&0x1) must not be listed as a naming context (T-1268)")
 	}
 	if len(top.NamingContexts) < 3 {
 		t.Errorf("only %d naming contexts listed", len(top.NamingContexts))
