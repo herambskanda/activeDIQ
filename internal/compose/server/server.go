@@ -33,6 +33,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/report"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/owners"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 // ErrNoDatabase is returned by Run when no database DSN is configured. The server has nothing to do
@@ -258,7 +259,12 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	defer cancel()
 	workerErr := make(chan error, 1)
 	go func() {
-		workerErr <- runWorker(wctx, db, jreg, jobs.WorkerConfig{Holder: cfg.InstanceID, ShutdownGrace: cfg.ShutdownGrace})
+		// The schedule tick (T-1877) fires stored DM-44 schedules for the install tenant.
+		ticker := &jobs.ScheduleTick{
+			Schedules: jobs.NewSchedules(jreg, nil),
+			Tenants:   func(context.Context) ([]tenant.ID, error) { return []tenant.ID{tid}, nil },
+		}
+		workerErr <- runWorker(wctx, db, jreg, jobs.WorkerConfig{Holder: cfg.InstanceID, ShutdownGrace: cfg.ShutdownGrace, Schedules: ticker})
 	}()
 
 	var firstErr error

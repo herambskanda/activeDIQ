@@ -9,3 +9,10 @@ var jobsTable = tablekind.Declare(tablekind.Table{
 	Entity: "DM-43",
 	Kind:   tablekind.Platform,
 })
+
+// schedulesTable declares public.job_schedules (DM-44) for fitness-domain-keys.
+var schedulesTable = tablekind.Declare(tablekind.Table{
+	Name:   "public.job_schedules",
+	Entity: "DM-44",
+	Kind:   tablekind.Tenant,
+})

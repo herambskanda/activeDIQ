@@ -51,6 +51,7 @@ inventory_psos	inventory	system
 inventory_search_keys	inventory	system
 inventory_servers	invhost	config
 inventory_tier0_revisions	inventory	system
+job_schedules	jobs	system
 jobs	jobs	system
 links	inventory	system
 nc_sync_passes	inventory	system
