@@ -239,6 +239,19 @@ func (s *fstream) entry(n fnode) *connectorv1.DirectoryEntry {
 		}
 		as = as.with("member", vs...)
 	}
+	if n.parent == 0 && n.class[len(n.class)-1] == "domainDNS" {
+		// The domain head carries the policy inputs, as the connector returns them: 30 minutes (negative
+		// 100 ns ticks), "never expires", 14 days.
+		if s.want["lockoutduration"] {
+			as = as.with("lockoutDuration", &connectorv1.AttributeValue{Value: &connectorv1.AttributeValue_Int64Value{Int64Value: -1800 * 10_000_000}})
+		}
+		if s.want["maxpwdage"] {
+			as = as.with("maxPwdAge", &connectorv1.AttributeValue{Value: &connectorv1.AttributeValue_Int64Value{Int64Value: -9223372036854775808}})
+		}
+		if s.want["msds-logontimesyncinterval"] {
+			as = as.with("msDS-LogonTimeSyncInterval", i32(14))
+		}
+	}
 	var parent *connectorv1.Guid
 	if n.parent != 0 {
 		parent = gid(n.parent)

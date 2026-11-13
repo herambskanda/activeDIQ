@@ -138,3 +138,81 @@ func TestFullCycleMemoryIsBounded(t *testing.T) {
 		t.Fatalf("peak heap growth at 100k objects = %.1f MiB, over the %d MiB budget", float64(peaks[1])/(1<<20), budget>>20)
 	}
 }
+
+type policyCall struct {
+	nc       inventory.GUID
+	conn     inventory.ConnectionID
+	p        inventory.DomainPolicy
+	observed time.Time
+}
+
+type recordingPolicies struct {
+	calls []policyCall
+	err   error
+}
+
+func (r *recordingPolicies) SetDomainPolicy(_ context.Context, _ store.Tx, c inventory.ConnectionID, nc inventory.GUID, p inventory.DomainPolicy, at time.Time) error {
+	r.calls = append(r.calls, policyCall{nc: nc, conn: c, p: p, observed: at})
+	return r.err
+}
+
+func policyEngine(f *fakeConnector, pol dsync.PolicyStore, ing *countingIngest) *dsync.Engine {
+	return &dsync.Engine{Tenants: memTenants{}, Domains: &managedDomains{list: domainsOf(ncA)}, Source: &connSource{cc: f},
+		Ingester: ing, Cursors: memCursors{}, Policies: pol,
+		Conns: memConns{connection.Connection{ID: "00000000-0000-4000-8000-0000000000c1", Kind: connection.KindADForest,
+			State: connection.StateActive, DirectoryIdentity: connection.DirectoryIdentity(forestRoot)}}}
+}
+
+func policyLease(_ context.Context, name string) (jobs.Lease, error) {
+	return jobs.Lease{Name: name, Holder: "mem", Token: 1}, nil
+}
+
+// TestFullCycleStoresDomainPolicyOnce is T-1936: the full sync reads the domain head's lockout/password
+// policy and hands it to the policy store exactly once per domain, with the decoded values; with no store
+// wired nothing is written and the sync still completes.
+func TestFullCycleStoresDomainPolicyOnce(t *testing.T) {
+	const cid = "00000000-0000-4000-8000-0000000000c1"
+	pol := &recordingPolicies{}
+	ing := &countingIngest{}
+	rep, err := policyEngine(newFake(flatDomain(ncA, 450)), pol, ing).FullCycle(context.Background(), tenant.New(), cid, policyLease)
+	if err != nil || len(rep.Domains) != 1 || !rep.Domains[0].Completed {
+		t.Fatalf("FullCycle: %v %+v", err, rep.Domains)
+	}
+	if len(pol.calls) != 1 {
+		t.Fatalf("SetDomainPolicy calls = %d, want 1 (one per domain)", len(pol.calls))
+	}
+	c := pol.calls[0]
+	if string(c.nc) != gtext(ncA) || string(c.conn) != cid || c.observed.IsZero() {
+		t.Fatalf("call = %+v", c)
+	}
+	if c.p.LockoutDuration == nil || c.p.LockoutDuration.Ticks != 1800*10_000_000 {
+		t.Fatalf("lockout duration = %+v", c.p.LockoutDuration)
+	}
+	if c.p.MaxPwdAge == nil || !c.p.MaxPwdAge.Forever {
+		t.Fatalf("max pwd age = %+v", c.p.MaxPwdAge)
+	}
+	if c.p.LogonSyncIntervalDays == nil || *c.p.LogonSyncIntervalDays != 14 {
+		t.Fatalf("logon sync interval = %v", c.p.LogonSyncIntervalDays)
+	}
+	if ing.passes != 1 {
+		t.Fatalf("passes = %d", ing.passes)
+	}
+
+	// No store wired: the sync completes and writes no policy.
+	if _, err := policyEngine(newFake(flatDomain(ncA, 10)), nil, &countingIngest{}).FullCycle(context.Background(), tenant.New(), cid, policyLease); err != nil {
+		t.Fatalf("FullCycle without Policies: %v", err)
+	}
+}
+
+// A policy store that fails fails the domain's last batch: the policy and the pass commit together or not
+// at all, so a half-synced domain never claims to be complete.
+func TestFullCycleFailsWhenPolicyStoreFails(t *testing.T) {
+	pol := &recordingPolicies{err: fmt.Errorf("db down")}
+	rep, err := policyEngine(newFake(flatDomain(ncA, 10)), pol, &countingIngest{}).FullCycle(context.Background(), tenant.New(), "00000000-0000-4000-8000-0000000000c1", policyLease)
+	if len(pol.calls) != 1 {
+		t.Fatalf("calls = %d", len(pol.calls))
+	}
+	if err == nil && (len(rep.Domains) == 0 || rep.Domains[0].Completed) {
+		t.Fatalf("a failed policy write must not complete the domain: %+v", rep.Domains)
+	}
+}
