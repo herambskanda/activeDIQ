@@ -31,6 +31,8 @@ type readJob struct {
 
 	// observed is the as-of of the read: the start of the main pass.
 	observed time.Time
+	// policy is the head's policy, set when the main pass delivered the head entry.
+	policy *inventory.DomainPolicy
 }
 
 // prescan is what the first pass learns about a domain: the parent link of every object and the groups' SIDs.
@@ -67,6 +69,10 @@ func (r *readJob) run(ctx context.Context) error {
 	err = func() error {
 		_, err := r.stream(ctx, searchSpec{attrs: mp.Attributes(), pageSize: r.pageSize, pin: pre.pin}, func(en *connectorv1.DirectoryEntry) error {
 			r.rep.Entries++
+			if g := en.GetObjectGuid().GetValue(); len(g) == 16 && textOf(g) == string(r.nc) {
+				p := domainPolicyOf(en)
+				r.policy = &p
+			}
 			o, ok, err := r.mapEntry(mp, pre, en, dsa)
 			if err != nil {
 				return err
@@ -296,6 +302,11 @@ func (r *readJob) flush(ctx context.Context, obs []inventory.Observation, last b
 		}
 		if res, err = r.e.Ingester.Ingest(ctx, tx, c); err != nil {
 			return err
+		}
+		if last && r.policy != nil && r.e.Policies != nil {
+			if err := r.e.Policies.SetDomainPolicy(ctx, tx, inventory.ConnectionID(r.conn), r.nc, *r.policy, r.observed); err != nil {
+				return err
+			}
 		}
 		if last {
 			if _, err := r.e.Cursors.CompleteScan(ctx, tx, r.key, r.lease, r.observed); err != nil {

@@ -52,6 +52,11 @@ var attributes = []string{
 	"isDeleted",
 	"isRecycled",
 	"lastKnownParent",
+	// The domain head's policy inputs (T-1936): read from the naming-context head only, absent on every
+	// other object, and stored through inventory.PolicyWriter.SetDomainPolicy.
+	"lockoutDuration",
+	"maxPwdAge",
+	"msDS-LogonTimeSyncInterval",
 }
 
 // Attributes returns a copy of the closed attribute list.

@@ -43,6 +43,10 @@ type (
 		Claim(ctx context.Context, tx store.Tx, k Key, l jobs.Lease) (Cursor, error)
 		CompleteScan(ctx context.Context, tx store.Tx, k Key, l jobs.Lease, at time.Time) (Cursor, error)
 	}
+	// PolicyStore stores a domain's password and lockout policy (inventory.PolicyWriter).
+	PolicyStore interface {
+		SetDomainPolicy(ctx context.Context, tx store.Tx, connection inventory.ConnectionID, nc inventory.GUID, p inventory.DomainPolicy, observed time.Time) error
+	}
 	// Domains lists the domain naming contexts the admin manages on a connection (DM-14.I1, FR-24). The
 	// engine reads exactly these and nothing else; it re-checks that each is a domain NC.
 	Domains interface {
@@ -204,6 +208,9 @@ type Engine struct {
 	Source   ConnectorSource
 	Ingester Ingest
 	Cursors  Cursors
+	// Policies receives the policy read off each domain head in the domain's last batch, in the same
+	// transaction as the pass. Nil stores none (every account's lockout state then reads Unknown).
+	Policies PolicyStore
 	// Clock is the time source; nil is time.Now.
 	Clock func() time.Time
 	// Log receives one summary line per domain: counts and fixed codes, never a directory value. Nil
