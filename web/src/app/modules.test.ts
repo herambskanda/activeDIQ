@@ -149,3 +149,47 @@ describe("matchRoute", () => {
     expect(matchRoute(routes, "/ab")).toBeUndefined();
   });
 });
+
+describe("nav entries", () => {
+  const withNav = (
+    id: string,
+    paths: string[],
+    ...nav: { label: string; path: string; order: number }[]
+  ): WebModule => ({
+    id,
+    register: (r) => {
+      for (const path of paths) r.route({ path, component: Screen });
+      for (const n of nav) r.nav(n);
+    },
+  });
+
+  it("orders entries across modules by order", () => {
+    const c = collectContributions([
+      withNav("b", ["/b"], { label: "B", path: "/b", order: 20 }),
+      withNav("a", ["/a"], { label: "A", path: "/a", order: 10 }),
+    ]);
+    expect(c.nav.map((n) => n.label)).toEqual(["A", "B"]);
+  });
+
+  it("rejects a nav entry whose route nobody registered", () => {
+    expect(() =>
+      collectContributions([withNav("a", [], { label: "A", path: "/a", order: 1 })]),
+    ).toThrow(/no module registered/);
+  });
+
+  it("rejects a duplicate nav path and an empty label", () => {
+    expect(() =>
+      collectContributions([
+        withNav(
+          "a",
+          ["/a"],
+          { label: "A", path: "/a", order: 1 },
+          { label: "A2", path: "/a", order: 2 },
+        ),
+      ]),
+    ).toThrow(/already registered/);
+    expect(() =>
+      collectContributions([withNav("a", ["/a"], { label: " ", path: "/a", order: 1 })]),
+    ).toThrow(/needs a label/);
+  });
+});

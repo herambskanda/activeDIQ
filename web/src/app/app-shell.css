@@ -1,0 +1,88 @@
+/* The console frame: top bar, left rail, content area. Tokens only. */
+.shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+.shell-topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--diq-space-4);
+  height: var(--diq-topbar-h);
+  flex: 0 0 auto;
+  padding: 0 var(--diq-space-4);
+  background: var(--diq-surface);
+  border-bottom: var(--diq-border) solid var(--diq-line);
+  box-shadow: var(--diq-shadow-1);
+}
+.shell-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--diq-space-2);
+  color: inherit;
+  text-decoration: none;
+}
+.shell-brand__icon {
+  display: block;
+  border-radius: var(--diq-radius-1);
+}
+.shell-search {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--diq-space-3);
+  width: 100%;
+  max-width: 420px;
+  min-height: var(--diq-control);
+  padding: 0 var(--diq-space-3);
+  margin: 0 auto;
+  color: var(--diq-text-2);
+  background: var(--diq-surface-2);
+  border: var(--diq-border) solid var(--diq-line);
+  border-radius: var(--diq-radius-2);
+  font: inherit;
+  cursor: pointer;
+}
+.shell-search:hover {
+  background: var(--diq-line);
+}
+.shell-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.shell-rail {
+  flex: 0 0 var(--diq-nav-w);
+  padding: var(--diq-space-4) var(--diq-space-3);
+  background: var(--diq-surface);
+  border-right: var(--diq-border) solid var(--diq-line);
+}
+.shell-rail ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--diq-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shell-rail a {
+  display: block;
+  padding: var(--diq-space-2) var(--diq-space-3);
+  color: var(--diq-text-2);
+  text-decoration: none;
+  border-radius: var(--diq-radius-2);
+  font-weight: var(--diq-weight-medium);
+}
+.shell-rail a:hover {
+  background: var(--diq-surface-2);
+  color: var(--diq-text);
+}
+.shell-rail a[aria-current="page"] {
+  color: var(--diq-signal-text);
+  background: var(--diq-signal-soft);
+}
+.shell-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: auto;
+}

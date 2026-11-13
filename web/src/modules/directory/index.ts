@@ -8,6 +8,7 @@ export const directoryModule: WebModule = {
   id: "directory",
   register(r) {
     r.route({ path: USERS_PATH, component: UserSearchPage });
+    r.nav({ label: "Users", path: USERS_PATH, order: 10 });
     r.palette({
       id: "directory.search-users",
       label: "Search users",

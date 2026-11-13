@@ -7,6 +7,7 @@ export const reportsModule: WebModule = {
   id: "reports",
   register(r) {
     r.route({ path: "/reports", component: LibraryPage });
+    r.nav({ label: "Reports", path: "/reports", order: 20 });
     r.route({ path: "/reports/*", component: ReportPage });
   },
 };

@@ -36,8 +36,21 @@ export interface PaletteEntry {
  */
 export type SearchResultRenderer<T = unknown> = ComponentType<{ readonly result: T }>;
 
+/**
+ * A left-rail entry. It opens a screen, so it names the exact route it opens; start-up fails if no
+ * module registered that route. The first entry by `order` is also where the console opens.
+ */
+export interface NavEntry {
+  readonly label: string;
+  /** The absolute path of a registered route; the entry is active on it and on its children. */
+  readonly path: string;
+  /** Ascending; ties keep registration order. */
+  readonly order: number;
+}
+
 export interface Registrar {
   route(spec: RouteSpec): void;
+  nav(entry: NavEntry): void;
   palette(entry: PaletteEntry): void;
   searchResults(type: string, renderer: SearchResultRenderer): void;
 }
@@ -46,6 +59,8 @@ export interface Registrar {
 export interface Contributions {
   readonly routes: readonly RouteSpec[];
   readonly palette: readonly PaletteEntry[];
+  /** Left-rail entries, in display order. */
+  readonly nav: readonly NavEntry[];
   /** Search-result renderers by result type. */
   readonly searchResults: ReadonlyMap<string, SearchResultRenderer>;
 }
@@ -67,6 +82,7 @@ export function collectContributions(modules: readonly WebModule[]): Contributio
   const routes = new Map<string, RouteSpec>();
   const palette = new Map<string, { readonly entry: PaletteEntry; readonly module: string }>();
   const searchResults = new Map<string, SearchResultRenderer>();
+  const nav = new Map<string, { readonly entry: NavEntry; readonly module: string }>();
   for (const m of modules) {
     if (ids.has(m.id)) throw new Error(`duplicate web module id "${m.id}"`);
     ids.add(m.id);
@@ -79,6 +95,15 @@ export function collectContributions(modules: readonly WebModule[]): Contributio
           throw new Error(`module "${m.id}": route "${spec.path}" is already registered`);
         }
         routes.set(spec.path, spec);
+      },
+      nav(entry) {
+        if (entry.label.trim() === "") {
+          throw new Error(`module "${m.id}": nav entry "${entry.path}" needs a label`);
+        }
+        if (nav.has(entry.path)) {
+          throw new Error(`module "${m.id}": nav entry "${entry.path}" is already registered`);
+        }
+        nav.set(entry.path, { entry, module: m.id });
       },
       palette(entry) {
         if (entry.id === "" || entry.label.trim() === "") {
@@ -109,8 +134,16 @@ export function collectContributions(modules: readonly WebModule[]): Contributio
       );
     }
   }
+  for (const { entry, module } of nav.values()) {
+    if (!routes.has(entry.path)) {
+      throw new Error(
+        `module "${module}": nav entry "${entry.label}" names route "${entry.path}", which no module registered`,
+      );
+    }
+  }
   return {
     routes: [...routes.values()],
+    nav: [...nav.values()].map((n) => n.entry).sort((a, b) => a.order - b.order),
     palette: [...palette.values()].map((p) => p.entry),
     searchResults,
   };

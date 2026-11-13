@@ -19,6 +19,15 @@ export async function loadSession(client: SessionClient): Promise<boolean> {
   return true;
 }
 
+/** Ends the session on the server and clears the client's CSRF value, whether or not the call succeeds. */
+export async function signOut(client: SessionClient): Promise<void> {
+  try {
+    await client.POST("/auth/logout");
+  } finally {
+    setCsrfToken(undefined);
+  }
+}
+
 /** First factor. Resolves on 204 (a pending sign-in exists); throws ApiError otherwise. */
 export async function submitPassword(
   client: SessionClient,

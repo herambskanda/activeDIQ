@@ -70,6 +70,7 @@ const modules: WebModule[] = [
     id: "directory",
     register: (r) => {
       r.route({ path: "/directory/users", component: () => <p>Users screen</p> });
+      r.nav({ label: "Users", path: "/directory/users", order: 10 });
       r.palette({
         id: "directory.search-users",
         label: "Search users",
@@ -82,6 +83,8 @@ const modules: WebModule[] = [
     id: "other",
     register: (r) => {
       r.route({ path: "/other", component: () => <p>Other screen</p> });
+      r.route({ path: "/other/*", component: () => <p>Other child</p> });
+      r.nav({ label: "Other", path: "/other", order: 20 });
     },
   },
 ];
@@ -178,6 +181,38 @@ describe("Shell session gate", () => {
     expect(text()).not.toContain("Other screen");
     expect(window.location.pathname).toBe("/sign-in");
     expect(new URLSearchParams(window.location.search).get("next")).toBe("/other?x=1");
+  });
+
+  it("renders the rail from module nav entries and marks the active one, including nested paths", async () => {
+    hasSession = true;
+    await mount();
+    const links = () => [
+      ...container.querySelectorAll<HTMLAnchorElement>("nav[aria-label=Console] a"),
+    ];
+    expect(links().map((a) => a.textContent)).toEqual(["Users", "Other"]);
+    expect(links().find((a) => a.getAttribute("aria-current") === "page")?.textContent).toBe(
+      "Other",
+    );
+    await act(async () => {
+      window.history.pushState(null, "", "/other/deep");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(text()).toContain("Other child");
+    expect(links().find((a) => a.getAttribute("aria-current") === "page")?.textContent).toBe(
+      "Other",
+    );
+    expect(links().filter((a) => a.getAttribute("aria-current") === "page")).toHaveLength(1);
+  });
+
+  it("signs out: posts the logout, clears the CSRF value and returns to the sign-in page", async () => {
+    hasSession = true;
+    await mount();
+    const btn = [...container.querySelectorAll("button")].find((b) => b.textContent === "Sign out");
+    await act(async () => btn?.click());
+    expect(calls.some((c) => c.path === "/auth/logout" && c.method === "POST")).toBe(true);
+    expect(text()).toContain("Account name");
+    await client().POST("/auth/logout");
+    expect(calls.at(-1)?.csrf).toBeNull();
   });
 
   it("opens the requested screen at once when a session exists", async () => {
