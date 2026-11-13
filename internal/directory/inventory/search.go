@@ -51,6 +51,10 @@ type SearchResult = reportsql.SearchResult
 type Searcher struct {
 	src     reportsql.SearchSource
 	ceiling int
+	// users is the inventory.users dataset the status chips are derived through (T-1097): the one derivation
+	// of locked-out, password and account-expiry states, never a copy of its rules.
+	users    reportsql.Dataset
+	usersSrc report.Dataset
 }
 
 // SearcherOption configures a Searcher at construction.
@@ -62,13 +66,16 @@ func WithCeiling(w int) SearcherOption { return func(s *Searcher) { s.ceiling = 
 
 // NewSearcher registers the search source against the live schema, as the datasets are.
 func NewSearcher(sch reportsql.Schema, opts ...SearcherOption) (*Searcher, error) {
-	src, err := reportsql.NewSearchSource(sch, "inventory_search_keys", report.Anchor{ID: "t", Table: "directory_objects", Mode: report.RowAnchor,
+	src, err := reportsql.NewSearchSource(sch, "inventory_search_keys", "inventory_search_trigrams", report.Anchor{ID: "t", Table: "directory_objects", Mode: report.RowAnchor,
 		Project: idents("object_guid"), Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid",
 		Ancestry: "ancestry", Complete: "ancestry_complete"}, "kind", "state", "enabled", "display_name")
 	if err != nil {
 		return nil, fmt.Errorf("inventory: search source: %w", err)
 	}
 	s := &Searcher{src: src, ceiling: DefaultSearchCeiling}
+	if err := s.registerUsers(sch); err != nil {
+		return nil, err
+	}
 	for _, o := range opts {
 		o(s)
 	}

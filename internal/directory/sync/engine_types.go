@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
@@ -29,9 +30,11 @@ type (
 	Connections interface {
 		Get(ctx context.Context, tid tenant.ID, id connection.ID) (connection.Connection, error)
 	}
-	// ConnectorSource resolves a connection to its connector (client.TunnelSource).
+	// ConnectorSource resolves a connection to its read-only connector port (client.NewReaderSource over
+	// client.TunnelSource). The engine reads; it is never handed the generated client, so Plan and Apply are
+	// out of its reach.
 	ConnectorSource interface {
-		Connector(ctx context.Context, connectionID string) (connectorv1.ConnectorClient, error)
+		Reader(ctx context.Context, connectionID string) (client.Reader, error)
 	}
 	// Ingest is the inventory ingester's write side (inventory.Ingester).
 	Ingest interface {
@@ -169,6 +172,15 @@ type RefusalKey struct {
 	Code Code
 }
 
+// MaxRefusedEntries bounds DomainReport.RefusedEntries.
+const MaxRefusedEntries = 1000
+
+// RefusedEntry is one entry refused as malformed: who and why, never what.
+type RefusedEntry struct {
+	Object inventory.GUID
+	RefusalKey
+}
+
 // DomainReport is what the engine did for one managed domain.
 type DomainReport struct {
 	NC inventory.GUID
@@ -180,6 +192,11 @@ type DomainReport struct {
 	// Refused how many were refused as malformed and skipped (RefusedBy has the breakdown).
 	Entries, Mapped, Refused int
 	RefusedBy                map[RefusalKey]int
+	// RefusedEntries identifies the refused entries by objectGUID and reason (no value), so an object that
+	// does not reach the inventory is named, not only counted. It holds at most MaxRefusedEntries; the rest
+	// are in RefusedOmitted. Object is empty when the entry's own GUID was the malformed part.
+	RefusedEntries []RefusedEntry
+	RefusedOmitted int
 	// Batches is how many ingest transactions committed.
 	Batches                  int
 	Inserted, Updated, Stale int
