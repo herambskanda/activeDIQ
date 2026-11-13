@@ -89,7 +89,7 @@ func ExpireLeases(t testing.TB, exec Exec, prefix string) {
 	t.Helper()
 	if err := exec(context.Background(),
 		`UPDATE public.platform_leases SET expires_at = now() - interval '1 second' WHERE name LIKE $1 || '%'`, prefix); err != nil {
-		t.Fatalf("jobstest: expire leases %s: %v", prefix, err)
+		t.Errorf("jobstest: expire leases %s: %v", prefix, err) // Errorf, not Fatalf: callers may run on a non-test goroutine
 	}
 }
 

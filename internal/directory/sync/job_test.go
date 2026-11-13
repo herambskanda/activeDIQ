@@ -115,7 +115,10 @@ func TestSyncFullJobFillsInventory(t *testing.T) {
 		if len(after.Watermarks) != 2 {
 			t.Fatalf("watermarks = %d, want one per domain NC", len(after.Watermarks))
 		}
-		live, _ := jobstest.LiveLeaseNames(e.query, "sync.cursor.")
+		live, qerr := jobstest.LiveLeaseNames(e.query, "sync.cursor.")
+		if qerr != nil {
+			t.Fatalf("query: %v", qerr)
+		}
 		if len(live) != 0 {
 			t.Fatalf("leases still held after the job: %v", live)
 		}
@@ -173,7 +176,10 @@ func TestSyncFullTwoNodesOneReader(t *testing.T) {
 		if !bytes.Contains(b.logs.Bytes(), []byte("lease held by another node")) {
 			t.Fatalf("B did not log the held lease:\n%s", b.logs)
 		}
-		holders, _ := jobstest.LiveLeaseHolders(e.query, "sync.cursor.")
+		holders, qerr := jobstest.LiveLeaseHolders(e.query, "sync.cursor.")
+		if qerr != nil {
+			t.Fatalf("query: %v", qerr)
+		}
 		if len(holders) != 1 || holders[0] != "node-a" {
 			t.Fatalf("lease holders = %v, want only node-a", holders)
 		}
@@ -280,7 +286,10 @@ func TestSyncFullRenewsAndAbortsOnLoss(t *testing.T) {
 		if err != nil || res != jobs.Retried {
 			t.Fatalf("a lost lease must fail the run for a retry: %v %v\n%s", res, err, j.logs)
 		}
-		codes, _ := jobstest.QueuedErrorCodes(e.query, dsync.JobFull, 1)
+		codes, qerr := jobstest.QueuedErrorCodes(e.query, dsync.JobFull, 1)
+		if qerr != nil {
+			t.Fatalf("query: %v", qerr)
+		}
 		if len(codes) != 1 || codes[0] != dsync.CodeLeaseLost {
 			t.Fatalf("error code = %v, want %s", codes, dsync.CodeLeaseLost)
 		}
@@ -332,7 +341,10 @@ func TestSyncFullFaults(t *testing.T) {
 		if err != nil || res != jobs.Retried {
 			t.Fatalf("unreachable: %v %v", res, err)
 		}
-		cs, _ := jobstest.QueuedErrorCodes(e.query, dsync.JobFull, 1)
+		cs, qerr := jobstest.QueuedErrorCodes(e.query, dsync.JobFull, 1)
+		if qerr != nil {
+			t.Fatalf("query: %v", qerr)
+		}
 		if len(cs) != 1 || cs[0] != dsync.CodeUnreachable {
 			t.Fatalf("code = %v, want %s", cs, dsync.CodeUnreachable)
 		}
@@ -362,7 +374,10 @@ func TestSyncFullFaults(t *testing.T) {
 		if err != nil || res != jobs.Retried {
 			t.Fatalf("stale cookie: %v %v", res, err)
 		}
-		cs, _ = jobstest.QueuedErrorCodes(e.query, dsync.JobFull, 1)
+		cs, qerr = jobstest.QueuedErrorCodes(e.query, dsync.JobFull, 1)
+		if qerr != nil {
+			t.Fatalf("query: %v", qerr)
+		}
 		if len(cs) != 1 || cs[0] != dsync.CodeStaleCookie {
 			t.Fatalf("code = %v, want %s", cs, dsync.CodeStaleCookie)
 		}
@@ -376,7 +391,10 @@ func TestSyncFullFaults(t *testing.T) {
 				t.Fatalf("a directory value reached the log:\n%s", b)
 			}
 		}
-		stored, _ := jobstest.StoredErrorCodes(e.query, dsync.JobFull)
+		stored, qerr := jobstest.StoredErrorCodes(e.query, dsync.JobFull)
+		if qerr != nil {
+			t.Fatalf("query: %v", qerr)
+		}
 		for _, s := range stored {
 			if bytes.Contains([]byte(s), []byte(leakSentinel)) {
 				t.Fatalf("a directory value reached the job row: %q", s)
@@ -410,7 +428,10 @@ func TestSyncFullRefusesAndRightsFailuresDoNotRetry(t *testing.T) {
 		if res, err := j.exec(t); err != nil || res != jobs.Discarded {
 			t.Fatalf("a rights refusal must be discarded, not retried: %v %v", res, err)
 		}
-		codes, _ := jobstest.DiscardedErrorCodes(e.query, dsync.JobFull)
+		codes, qerr := jobstest.DiscardedErrorCodes(e.query, dsync.JobFull)
+		if qerr != nil {
+			t.Fatalf("query: %v", qerr)
+		}
 		if len(codes) != 1 || codes[0] != dsync.CodeInsufficient {
 			t.Fatalf("code = %v", codes)
 		}
