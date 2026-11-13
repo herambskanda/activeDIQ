@@ -275,7 +275,8 @@ func Test_scope_only_duplicates(t *testing.T) {
 		storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 			withSecond(t, s, func(ctx context.Context, c *pgx.Conn) {
 				ouWorld(ctx, t, c)
-				// 100,000 mail values, each shared by two users, all below OU_A.
+				// i/2 pairs i=2k with 2k+1; i=1 (value 0) and i=200000 (value 100000) are alone,
+				// so 199,998 users are duplicates.
 				_, err := c.Exec(ctx, `INSERT INTO dir2 (connection_id, object_guid, nc_guid, parent_guid, ancestry, kind, sam, attributes)
 					SELECT $1::uuid, md5('u' || i)::uuid, $2::uuid, $3::uuid, ARRAY[$3::uuid, $2::uuid], 'user', 'user' || i,
 					       jsonb_build_object('mail', 'Person' || (i / 2) || '@Big.test')
@@ -302,8 +303,8 @@ func Test_scope_only_duplicates(t *testing.T) {
 				must(t, err)
 				count := time.Since(cs)
 				t.Logf("200,000 users: first page %v, count of all duplicates %v (bound %v)", firstPage, count, bound)
-				if len(page) != 50 || n != 200000 {
-					t.Fatalf("page %d rows, count %d; want 50 and 200000", len(page), n)
+				if len(page) != 50 || n != 199998 {
+					t.Fatalf("page %d rows, count %d; want 50 and 199998", len(page), n)
 				}
 				if firstPage > bound || count > bound {
 					t.Fatalf("over the bound: first page %v, count %v", firstPage, count)
