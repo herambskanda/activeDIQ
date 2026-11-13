@@ -674,6 +674,66 @@
       "disposition": "convert",
       "ticket": "T-1228",
       "reason": "Removing a tenant owner is a principal's authz.* change. No product caller yet; delete it or make it Step-taking."
+    },
+    {
+      "package": "internal/modules/objects",
+      "function": "templateSQL.insert",
+      "tables": [
+        "objects_templates"
+      ],
+      "disposition": "convert",
+      "ticket": "T-1982",
+      "reason": "Backend of versioned[T] (T-1582): saveDraft/transition take a step.Step and write in its Tx, but this method is reached through the versioned[T].b interface with a store.Tx, which O3 cannot follow statically. T-1982 makes the writer statically guarded and deletes this row."
+    },
+    {
+      "package": "internal/modules/objects",
+      "function": "templateSQL.update",
+      "tables": [
+        "objects_templates"
+      ],
+      "disposition": "convert",
+      "ticket": "T-1982",
+      "reason": "Backend of versioned[T] (T-1582): saveDraft/transition take a step.Step and write in its Tx, but this method is reached through the versioned[T].b interface with a store.Tx, which O3 cannot follow statically. T-1982 makes the writer statically guarded and deletes this row."
+    },
+    {
+      "package": "internal/modules/objects",
+      "function": "templateSQL.move",
+      "tables": [
+        "objects_templates"
+      ],
+      "disposition": "convert",
+      "ticket": "T-1982",
+      "reason": "Backend of versioned[T] (T-1582): saveDraft/transition take a step.Step and write in its Tx, but this method is reached through the versioned[T].b interface with a store.Tx, which O3 cannot follow statically. T-1982 makes the writer statically guarded and deletes this row."
+    },
+    {
+      "package": "internal/modules/objects",
+      "function": "namingSQL.insert",
+      "tables": [
+        "objects_naming_formats"
+      ],
+      "disposition": "convert",
+      "ticket": "T-1982",
+      "reason": "Backend of versioned[T] (T-1582): saveDraft/transition take a step.Step and write in its Tx, but this method is reached through the versioned[T].b interface with a store.Tx, which O3 cannot follow statically. T-1982 makes the writer statically guarded and deletes this row."
+    },
+    {
+      "package": "internal/modules/objects",
+      "function": "namingSQL.update",
+      "tables": [
+        "objects_naming_formats"
+      ],
+      "disposition": "convert",
+      "ticket": "T-1982",
+      "reason": "Backend of versioned[T] (T-1582): saveDraft/transition take a step.Step and write in its Tx, but this method is reached through the versioned[T].b interface with a store.Tx, which O3 cannot follow statically. T-1982 makes the writer statically guarded and deletes this row."
+    },
+    {
+      "package": "internal/modules/objects",
+      "function": "namingSQL.move",
+      "tables": [
+        "objects_naming_formats"
+      ],
+      "disposition": "convert",
+      "ticket": "T-1982",
+      "reason": "Backend of versioned[T] (T-1582): saveDraft/transition take a step.Step and write in its Tx, but this method is reached through the versioned[T].b interface with a store.Tx, which O3 cannot follow statically. T-1982 makes the writer statically guarded and deletes this row."
     }
   ]
 }
