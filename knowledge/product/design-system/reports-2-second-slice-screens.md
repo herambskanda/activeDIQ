@@ -13,6 +13,8 @@ decisions: [D-0005, D-0012, D-0032]
 
 Design for [reports-2-second-slice.md](../specs/reports-2-second-slice.md) §4.1 (USR-06 and its four siblings), §7.1 (SYS-01), §7.3 (SYS-03), and the picker budget of §11. Everything on the 2a grid, run flow, scope and export is **unchanged** ([reports-2a-flows.md](reports-2a-flows.md)); this note adds one detail pattern, one cell pattern and three screens.
 
+> **Historical colours:** the preview was built on direction A Ledger (D-0012, cobalt #0A5CB0), superseded by Harbor Teal (D-0032). Layout and states remain valid; the colours in `preview.html` and `shots/` are frozen and not current.
+
 **Preview (clickable, every name, count and DC is generated sample data, labelled on screen):** `reports-2-second-slice-screens/preview.html`, open it in a browser. Every state is a deep link (`#/changes?state=partial`, `#/repl?state=cap&row=3`, `&theme=dark`). Screenshots of 33 states (light, plus dark for two) are in `reports-2-second-slice-screens/shots/`. Rebuild with `node build.mjs` then `node shots.mjs` from that folder (needs `npm ci --prefix tools/playwright`). The preview uses only `web/src/ds/tokens.css` values (`git diff web/src/ds/tokens.css` is empty), not a Storybook story: it is a design preview, the frontend tickets build the real screens on the design-system DataGrid.
 
 ## 1. Decisions (usability is ours; none of these is a taste question)
