@@ -293,6 +293,7 @@ func (r *readJob) flush(ctx context.Context, obs []inventory.Observation, last b
 			Now: r.e.utc(), MoreBatches: !last}
 		if last {
 			c.PassNCs = []inventory.GUID{r.nc}
+			c.Refusals = []inventory.PassRefusals{r.refusals()}
 		}
 		if res, err = r.e.Ingester.Ingest(ctx, tx, c); err != nil {
 			return err
@@ -314,4 +315,15 @@ func (r *readJob) flush(ctx context.Context, obs []inventory.Observation, last b
 	r.rep.Members += res.Members
 	r.rep.PrimaryGroups += res.PrimaryGroups
 	return nil
+}
+
+// refusals is the domain's refused entries as the inventory's finding: GUID, attribute name and code,
+// never a value (the report holds none).
+func (r *readJob) refusals() inventory.PassRefusals {
+	p := inventory.PassRefusals{NC: r.nc, Count: r.rep.Refused, Omitted: r.rep.RefusedOmitted,
+		Entries: make([]inventory.RefusedEntry, 0, len(r.rep.RefusedEntries))}
+	for _, e := range r.rep.RefusedEntries {
+		p.Entries = append(p.Entries, inventory.RefusedEntry{Object: e.Object, Attr: e.Attr, Code: string(e.Code)})
+	}
+	return p
 }
