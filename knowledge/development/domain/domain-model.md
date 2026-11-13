@@ -1567,7 +1567,7 @@ the step (a trigger allows it nowhere else), which removes it from the count. `p
 I6 **Pending expiry.** A `pending` enrollment expires 10 minutes after creation, or at the 5th wrong
 confirm (`confirm_attempts`), whichever is first; `expired` is terminal. A row is created `pending`,
 unused and unpaused, with `expires_at` set; the database refuses any other INSERT.
-I7 **Active cap.** An account has at most 3 `active` console TOTP enrolments (T-0422). Sign-in tests
+I7 **Active cap.** An account has at most 2 `active` console TOTP enrolments (T-0422). Sign-in tests
 every active enrolment per attempt, so without a cap the online guess rate would scale with N × the I5
 budget. A trigger refuses the transition into `active` (SQLSTATE `AD409`, `ErrActiveCap`) under a
 per-account advisory lock, and only under READ COMMITTED (the count is re-read after the lock). Under
