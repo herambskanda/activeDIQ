@@ -3,15 +3,9 @@ import { type ReactNode, useState } from "react";
 import "./app-shell.css";
 import brandIcon from "../ds/brand/icon.svg";
 import { Button, Kbd } from "../ds/components";
+import type { NavEntry } from "./modules";
 import { navigate, useLocation } from "./location";
 import { signOut, type SessionClient } from "./session";
-
-/** The console's nav sections. Hand-maintained until a module can contribute its own nav entry. */
-const HOME_PATH = "/directory/users";
-const NAV_ITEMS: ReadonlyArray<{ readonly path: string; readonly label: string }> = [
-  { path: HOME_PATH, label: "Users" },
-  { path: "/reports", label: "Reports" },
-];
 
 /**
  * The signed-in console frame: the top bar (brand, search trigger, sign out) and the left-rail nav,
@@ -22,12 +16,18 @@ export function AppShell({
   children,
   palette,
   onOpenSearch,
+  nav,
+  homePath,
   client,
   onSignedOut,
 }: {
   readonly children: ReactNode;
   readonly palette: ReactNode;
   readonly onOpenSearch: () => void;
+  /** The left-rail entries the registered modules contribute. */
+  readonly nav: readonly NavEntry[];
+  /** Where the brand link goes. */
+  readonly homePath: string;
   readonly client: SessionClient;
   readonly onSignedOut: () => void;
 }) {
@@ -50,9 +50,9 @@ export function AppShell({
       <header className="shell-topbar">
         <a
           className="shell-brand"
-          // eslint-disable-next-line safe-primitives/safe-url-attributes -- HOME_PATH is a fixed console path, not user input
-          href={HOME_PATH}
-          onClick={(e) => (e.preventDefault(), navigate(HOME_PATH))}
+          // eslint-disable-next-line safe-primitives/safe-url-attributes -- homePath comes from a module-registered route, not user input
+          href={homePath}
+          onClick={(e) => (e.preventDefault(), navigate(homePath))}
         >
           <img className="shell-brand__icon" src={brandIcon} width={20} height={20} alt="" />
           <span className="diq-wordmark">
@@ -79,12 +79,12 @@ export function AppShell({
       <div className="shell-body">
         <nav className="shell-rail" aria-label="Console">
           <ul>
-            {NAV_ITEMS.map((item) => {
+            {nav.map((item) => {
               const active = pathname === item.path || pathname.startsWith(`${item.path}/`);
               return (
                 <li key={item.path}>
                   <a
-                    // eslint-disable-next-line safe-primitives/safe-url-attributes -- item.path comes from the hand-maintained NAV_ITEMS above, not user input
+                    // eslint-disable-next-line safe-primitives/safe-url-attributes -- item.path comes from a module-registered nav entry, not user input
                     href={item.path}
                     aria-current={active ? "page" : undefined}
                     onClick={(e) => {
