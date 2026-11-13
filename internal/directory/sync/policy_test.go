@@ -2,6 +2,7 @@ package sync
 
 import (
 	"testing"
+	"time"
 
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
@@ -38,5 +39,28 @@ func TestDomainPolicyOf(t *testing.T) {
 	}})
 	if bad.LockoutDuration != nil || bad.MaxPwdAge != nil || bad.LogonSyncIntervalDays != nil {
 		t.Fatalf("expected nothing read: %+v", bad)
+	}
+}
+
+func TestPSOReadAt(t *testing.T) {
+	at := time.Unix(100, 0)
+	if !psoReadAt(true, 0, at).Equal(at) {
+		t.Fatal("visible empty container proves no PSO")
+	}
+	if !psoReadAt(false, 0, at).IsZero() {
+		t.Fatal("unreadable container proves nothing")
+	}
+	if !psoReadAt(true, 2, at).IsZero() {
+		t.Fatal("PSOs without applies edges are not a complete set")
+	}
+}
+
+func TestPSOKindOf(t *testing.T) {
+	cls := func(c string) *connectorv1.DirectoryEntry {
+		return &connectorv1.DirectoryEntry{Attributes: []*connectorv1.Attribute{{Name: "objectClass",
+			Values: []*connectorv1.AttributeValue{{Value: &connectorv1.AttributeValue_Text{Text: "top"}}, {Value: &connectorv1.AttributeValue_Text{Text: c}}}}}}
+	}
+	if psoKindOf(cls("msDS-PasswordSettings")) != psoEntry || psoKindOf(cls("msDS-PasswordSettingsContainer")) != psoContainerEntry || psoKindOf(cls("user")) != notPSO {
+		t.Fatal("classification")
 	}
 }

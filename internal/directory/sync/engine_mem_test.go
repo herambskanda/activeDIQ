@@ -194,6 +194,9 @@ func TestFullCycleStoresDomainPolicyOnce(t *testing.T) {
 	if c.p.LogonSyncIntervalDays == nil || *c.p.LogonSyncIntervalDays != 14 {
 		t.Fatalf("logon sync interval = %v", c.p.LogonSyncIntervalDays)
 	}
+	if !c.p.PSOsReadAt.IsZero() {
+		t.Fatalf("no Password Settings Container was delivered, so the PSO set is not read: %v", c.p.PSOsReadAt)
+	}
 	if ing.passes != 1 {
 		t.Fatalf("passes = %d", ing.passes)
 	}

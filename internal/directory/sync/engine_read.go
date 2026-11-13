@@ -33,6 +33,10 @@ type readJob struct {
 	observed time.Time
 	// policy is the head's policy, set when the main pass delivered the head entry.
 	policy *inventory.DomainPolicy
+	// psoContainer and psos record what the main pass saw of the PSO set: whether the Password Settings
+	// Container was visible to the bind and how many PSOs it delivered.
+	psoContainer bool
+	psos         int
 }
 
 // prescan is what the first pass learns about a domain: the parent link of every object and the groups' SIDs.
@@ -72,6 +76,12 @@ func (r *readJob) run(ctx context.Context) error {
 			if g := en.GetObjectGuid().GetValue(); len(g) == 16 && textOf(g) == string(r.nc) {
 				p := domainPolicyOf(en)
 				r.policy = &p
+			}
+			switch psoKindOf(en) {
+			case psoContainerEntry:
+				r.psoContainer = true
+			case psoEntry:
+				r.psos++
 			}
 			o, ok, err := r.mapEntry(mp, pre, en, dsa)
 			if err != nil {
@@ -304,6 +314,7 @@ func (r *readJob) flush(ctx context.Context, obs []inventory.Observation, last b
 			return err
 		}
 		if last && r.policy != nil && r.e.Policies != nil {
+			r.policy.PSOsReadAt = psoReadAt(r.psoContainer, r.psos, r.observed)
 			if err := r.e.Policies.SetDomainPolicy(ctx, tx, inventory.ConnectionID(r.conn), r.nc, *r.policy, r.observed); err != nil {
 				return err
 			}
