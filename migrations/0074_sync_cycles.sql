@@ -1,4 +1,4 @@
--- 0071_sync_cycles: DM-26 SyncCycle and its DcObservation, the per-cycle record of the sync (T-1200, under
+-- 0074_sync_cycles: DM-26 SyncCycle and its DcObservation, the per-cycle record of the sync (T-1200, under
 -- T-1188). Owner: internal/directory/sync (owner key `sync`). Its Cycles store is the ONLY writer.
 --
 --  * One row per sync cycle of one partition (DM-19): an AD naming context (partition = the NC's objectGUID)

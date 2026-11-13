@@ -1,6 +1,6 @@
 // retention.go is the sync-owned retention job of DM-26 (I4): the 30-day window of sync_cycles and
 // dc_observations. The window and the "newest complete row of each partition is kept" rule live in the
-// database function sync_cycles_retain (migration 0071), the only deletion path; this file only runs it on a
+// database function sync_cycles_retain (migration 0074), the only deletion path; this file only runs it on a
 // daily per-tenant cadence.
 
 package sync
