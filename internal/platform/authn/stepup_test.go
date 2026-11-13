@@ -5,6 +5,7 @@ import (
 	"encoding/base32"
 	"errors"
 	"net/netip"
+	"strconv"
 	"testing"
 	"time"
 
@@ -251,76 +252,82 @@ func Test_reverify_session_matches_reverify_and_pins_the_account(t *testing.T) {
 	})
 }
 
-// T-1489 AC3: matchTOTP tries every active TOTP enrolment of the account per Reverify call, so the
-// online guess rate would scale with the account's enrolment count if that count were unbounded.
-// Migration 0036 (T-0422) already caps an account at 3 active TOTP enrolments (ErrActiveCap on the 4th
-// activation; its own tests prove the cap itself). This pins the other half: at the cap, Reverify's
-// matchTOTP still only ever consults that bounded set, so its guess surface stays a small fixed
-// multiple of one enrolment's budget, never unbounded.
-func Test_reverify_guess_surface_bounded_by_the_active_enrolment_cap(t *testing.T) {
+// T-1489 AC3 (T-0199 requirement 4): matchTOTP tries every active TOTP enrolment of the account, so a
+// guess is tested against N seeds. The account is held to MaxActiveTOTPPerAccount (2, migration 0074)
+// enrolments: a third cannot activate, and every wrong Reverify charges exactly that many per-enrolment
+// budgets. guess_budget_not_multiplied_by_enrolments counts those charges and the attempts that fit in
+// one window until a correct code is refused as paused.
+func Test_reverify_guess_budget_not_multiplied_by_enrolments(t *testing.T) {
 	eachStepUp(t, func(t *testing.T, e *stepEnv) {
 		ctx := context.Background()
-		enrol := func() string {
-			var id string
-			var seed []byte
+		type enr struct {
+			id   string
+			seed []byte
+		}
+		create := func() enr {
+			var r enr
 			if err := e.tx(t, e.ten, func(ctx context.Context, tx store.Tx) error {
 				p, err := e.svc.Enroll(ctx, tx, e.ten, Subject{AccountID: e.account}, "extra")
 				if err != nil {
 					return err
 				}
-				id = p.ID
-				p.Seed.Expose(func(b []byte) { seed, err = base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(string(b)) })
+				r.id = p.ID
+				p.Seed.Expose(func(b []byte) { r.seed, err = base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(string(b)) })
 				return err
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if err := e.tx(t, e.ten, func(ctx context.Context, tx store.Tx) error {
-				return e.svc.Activate(ctx, tx, e.ten, id, hotp(seed, stepAt(e.now)))
-			}); err != nil {
-				t.Fatal(err)
+			return r
+		}
+		activate := func(r enr) error {
+			return e.tx(t, e.ten, func(ctx context.Context, tx store.Tx) error {
+				return e.svc.Activate(ctx, tx, e.ten, r.id, hotp(r.seed, stepAt(e.now)))
+			})
+		}
+		// eachPending already activated one; fill the account to the cap.
+		for i := 1; i < MaxActiveTOTPPerAccount; i++ {
+			if err := activate(create()); err != nil {
+				t.Fatalf("activate #%d: %v", i+1, err)
 			}
-			return id
 		}
-		// eachPending's own setup already enrolled and activated one; two more reach the cap of three.
-		enrol()
-		enrol()
-		var n int
-		if err := e.tx(t, e.ten, func(ctx context.Context, tx store.Tx) error {
-			got, err := activeTOTPIDs(ctx, tx, e.ten, e.account)
-			n = len(got)
-			return err
-		}); err != nil {
-			t.Fatal(err)
+		if MaxActiveTOTPPerAccount > 2 {
+			t.Fatalf("MaxActiveTOTPPerAccount = %d; T-0199 allows at most 2 console TOTP enrolments per account", MaxActiveTOTPPerAccount)
 		}
-		if n != 3 {
-			t.Fatalf("active TOTP enrolments = %d, want 3 (the cap)", n)
+		if err := activate(create()); !errors.Is(err, ErrActiveCap) {
+			t.Fatalf("activating past the cap = %v, want ErrActiveCap", err)
 		}
-		// A 4th cannot even activate: the cap, not Reverify, is what keeps the set bounded. Enroll and
-		// Activate are separate transactions (as enrol does above): charge, inside Activate, checks the
-		// row from its own connection (WithTenantSeparate), which cannot see an Enroll still uncommitted
-		// in the same transaction.
-		var fourth string
-		var seed []byte
-		if err := e.tx(t, e.ten, func(ctx context.Context, tx store.Tx) error {
-			p, err := e.svc.Enroll(ctx, tx, e.ten, Subject{AccountID: e.account}, "fourth")
-			if err != nil {
-				return err
+		count := func(q string) int {
+			r := e.query(t, q)
+			n, _ := strconv.Atoi(r[0])
+			return n
+		}
+		const charges = `SELECT count(*) FROM public.authn_totp_failures`
+		base := count(charges)
+		attempts := 0
+		for ; attempts < 3*MaxFailuresPerHour; attempts++ {
+			before := count(charges)
+			if _, err := e.su.Reverify(ctx, e.res.Token, e.bad()); !errors.Is(err, ErrStepUpRefused) {
+				t.Fatalf("wrong code: %v", err)
 			}
-			fourth = p.ID
-			p.Seed.Expose(func(b []byte) { seed, err = base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(string(b)) })
-			return err
-		}); err != nil {
-			t.Fatal(err)
+			got := count(charges) - before
+			if got == 0 {
+				break // every enrolment is paused: no verification is evaluated or charged any more
+			}
+			if got > MaxActiveTOTPPerAccount {
+				t.Fatalf("one Reverify charged %d enrolment budgets, cap is %d", got, MaxActiveTOTPPerAccount)
+			}
+			e.now = e.now.Add(time.Second)
 		}
-		if err := e.tx(t, e.ten, func(ctx context.Context, tx store.Tx) error {
-			return e.svc.Activate(ctx, tx, e.ten, fourth, hotp(seed, stepAt(e.now)))
-		}); !errors.Is(err, ErrActiveCap) {
-			t.Fatalf("activating a 4th enrolment = %v, want ErrActiveCap", err)
+		// The guesses that fit in a window equal one enrolment's budget, not N times it.
+		if attempts != MaxFailuresPerHour {
+			t.Fatalf("wrong guesses allowed per window = %d, want %d (one enrolment's budget)", attempts, MaxFailuresPerHour)
 		}
-		// Reverify (and so matchTOTP) still only ever sees the capped set: a wrong code against all
-		// three active enrolments is one refusal, not a fourth enrolment's worth of extra guesses.
-		if _, err := e.su.Reverify(ctx, e.res.Token, "000000"); !errors.Is(err, ErrStepUpRefused) {
-			t.Fatalf("wrong code against the capped set: %v", err)
+		if total := count(charges) - base; total != MaxFailuresPerHour*MaxActiveTOTPPerAccount {
+			t.Fatalf("total charges = %d, want %d", total, MaxFailuresPerHour*MaxActiveTOTPPerAccount)
+		}
+		// Paused: even the correct code is refused, uniformly.
+		if _, err := e.su.Reverify(ctx, e.res.Token, e.good()); !errors.Is(err, ErrStepUpRefused) {
+			t.Fatalf("correct code while paused = %v, want ErrStepUpRefused", err)
 		}
 	})
 }

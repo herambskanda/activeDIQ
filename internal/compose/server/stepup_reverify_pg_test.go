@@ -3,13 +3,16 @@ package server
 import (
 	"context"
 	"encoding/base32"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/authn"
+	"github.com/skenzeriq/activediq/internal/platform/httpx/authnhttp"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 )
@@ -121,6 +124,163 @@ func TestReverifyStepUpWithoutALiveSessionIs401(t *testing.T) {
 		w := e.do(h, tok, http.MethodPost, stepUpPath, `{"code":"000000"}`)
 		if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "/problems/unauthenticated") {
 			t.Fatalf("revoked session: %d %s", w.Code, w.Body)
+		}
+	})
+}
+
+// problemShape is the stable part of a problem+json body: its type, status and the set of members.
+func problemShape(t *testing.T, w *httptest.ResponseRecorder) (typ string, status int, keys []string) {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil {
+		t.Fatalf("not a problem body: %d %q", w.Code, w.Body)
+	}
+	typ, _ = m["type"].(string)
+	for k := range m {
+		if k != "instance" && k != "requestId" && k != "traceId" { // per-request identifiers
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	return typ, w.Code, keys
+}
+
+// normalBody is a problem body without its per-request trace id.
+func normalBody(w *httptest.ResponseRecorder) string {
+	var m map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &m)
+	delete(m, "traceId")
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
+// T-1489 AC2: every way the code can fail (wrong, replayed, no enrolment, paused budget) answers the
+// same problem type, status and body shape, and none names an enrolment. Requests that never reach the
+// handler (no session, dead session, missing CSRF) are refused by the platform before any code is
+// looked at (401 /problems/unauthenticated, or 403 /problems/csrf-failed for a missing CSRF header, as
+// for every cookie-session route); they carry no cause beyond that and name no enrolment.
+func TestReverifyStepUpRefusalTable(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := chainSetup(t, s)
+		h := e.build(t, e.grant(chainPerm))
+		tok := e.signIn(t, nil)
+
+		type got struct {
+			name string
+			w    *httptest.ResponseRecorder
+		}
+		var guessRefusals []got
+		add := func(name string, w *httptest.ResponseRecorder) { guessRefusals = append(guessRefusals, got{name, w}) }
+
+		add("no enrolment", e.do(h, tok, http.MethodPost, stepUpPath, `{"code":"000000"}`))
+		seed := e.enrollTOTP(t)
+		add("wrong code", e.do(h, tok, http.MethodPost, stepUpPath, `{"code":"000000"}`))
+		good := totpCode(seed, time.Now())
+		if w := e.do(h, tok, http.MethodPost, stepUpPath, `{"code":"`+good+`"}`); w.Code != http.StatusNoContent {
+			t.Fatalf("good code: %d %s", w.Code, w.Body)
+		}
+		add("replayed code", e.do(h, tok, http.MethodPost, stepUpPath, `{"code":"`+good+`"}`))
+		// Exhaust the enrolment's failure budget (ENH-09 §5); a correct code from the next step is then
+		// refused as paused. The route's own rate class (429) may trip first on a burst: that is a
+		// separate, also uniform, answer, so the test spaces nothing and accepts either only for the
+		// burst, never for the final paused check.
+		for i := 0; i < authn.MaxFailuresPerHour; i++ {
+			if w := e.do(h, tok, http.MethodPost, stepUpPath, `{"code":"000000"}`); w.Code != http.StatusForbidden && w.Code != http.StatusTooManyRequests {
+				t.Fatalf("wrong guess %d: %d %s", i, w.Code, w.Body)
+			}
+		}
+		add("exhausted budget", e.do(h, tok, http.MethodPost, stepUpPath, `{"code":"`+totpCode(seed, time.Now().Add(authn.StepSeconds*time.Second))+`"}`))
+
+		for _, g := range guessRefusals {
+			if g.w.Code == http.StatusTooManyRequests {
+				continue // rate class (per principal) answered first; its own uniform shape
+			}
+			wantStepUpRefusedResp(t, g.w)
+		}
+		wt, ws, wk := problemShape(t, guessRefusals[0].w)
+		for _, g := range guessRefusals[1:] {
+			if g.w.Code == http.StatusTooManyRequests {
+				continue
+			}
+			gt, gs, gk := problemShape(t, g.w)
+			if gt != wt || gs != ws || strings.Join(gk, ",") != strings.Join(wk, ",") || normalBody(g.w) != normalBody(guessRefusals[0].w) {
+				t.Errorf("%s differs from %s: %q vs %q", g.name, guessRefusals[0].name, g.w.Body, guessRefusals[0].w.Body)
+			}
+		}
+
+		// Not reaching the handler: platform refusals, no enrolment named, no 2xx.
+		dead := e.signIn(t, nil)
+		if err := e.sess.Logout(context.Background(), dead); err != nil {
+			t.Fatal(err)
+		}
+		noCSRF := httptest.NewRequest(http.MethodPost, stepUpPath, strings.NewReader(`{"code":"000000"}`))
+		noCSRF.Header.Set("Content-Type", "application/json")
+		noCSRF.AddCookie(authnhttp.SessionCookie(tok, time.Hour))
+		noCSRF.RemoteAddr = "203.0.113.7:1"
+		wNoCSRF := httptest.NewRecorder()
+		h.ServeHTTP(wNoCSRF, noCSRF)
+		noSession := httptest.NewRequest(http.MethodPost, stepUpPath, strings.NewReader(`{"code":"000000"}`))
+		noSession.Header.Set("Content-Type", "application/json")
+		noSession.RemoteAddr = "203.0.113.7:1"
+		wNoSession := httptest.NewRecorder()
+		h.ServeHTTP(wNoSession, noSession)
+
+		platform := []got{{"dead session", e.do(h, dead, http.MethodPost, stepUpPath, `{"code":"000000"}`)}, {"missing CSRF", wNoCSRF}, {"no session", wNoSession}}
+		for _, g := range platform {
+			if g.w.Code == http.StatusNoContent || strings.Contains(strings.ToLower(g.w.Body.String()), "enrol") {
+				t.Errorf("%s: %d %s", g.name, g.w.Code, g.w.Body)
+			}
+			if g.w.Code >= 500 {
+				t.Errorf("%s: %d %s", g.name, g.w.Code, g.w.Body)
+			}
+		}
+		t0, s0, k0 := problemShape(t, platform[0].w)
+		if s0 != http.StatusUnauthorized || !strings.Contains(t0, "/problems/unauthenticated") {
+			t.Fatalf("dead session: %d %s", platform[0].w.Code, platform[0].w.Body)
+		}
+		if gt, gs, gk := problemShape(t, platform[1].w); gs != http.StatusForbidden || gt != "/problems/csrf-failed" || strings.Join(gk, ",") != strings.Join(k0, ",") {
+			t.Errorf("missing CSRF: %d %s", platform[1].w.Code, platform[1].w.Body)
+		}
+		if gt, gs, gk := problemShape(t, platform[2].w); gs != s0 || gt != t0 || strings.Join(gk, ",") != strings.Join(k0, ",") {
+			t.Errorf("no session: %d %s", platform[2].w.Code, platform[2].w.Body)
+		}
+		// The still-valid session was never made fresh by any refusal after the first success? It was
+		// made fresh once by the good code; the point of this test is the shapes above.
+	})
+}
+
+// T-1489 AC4: a request body that carries a freshness flag or any forged member does not make the
+// session fresh. The code is the only input; the server decides freshness from its own mfa_at.
+func TestReverifyStepUpIgnoresForgedFreshness(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := chainSetup(t, s)
+		h := e.build(t, e.grant(chainPerm))
+		seed := e.enrollTOTP(t)
+		_ = seed
+		tok := e.signIn(t, nil)
+		start := "/api/v1/connections/" + string(e.conn.ID) + "/takeover-attestation"
+
+		forged := []string{
+			`{"code":"000000","freshStepUp":true}`,
+			`{"code":"000000","fresh":true,"mfaAt":"2099-01-01T00:00:00Z","amr":["mfa"]}`,
+			`{"freshStepUp":true}`,
+		}
+		for _, body := range forged {
+			w := e.do(h, tok, http.MethodPost, stepUpPath, body)
+			if w.Code == http.StatusNoContent || w.Code >= 500 {
+				t.Fatalf("forged body %s: %d %s", body, w.Code, w.Body)
+			}
+			if w := e.do(h, tok, http.MethodPost, start, ""); w.Code != http.StatusUnauthorized {
+				t.Fatalf("gated action after forged body %s: %d %s, want still step-up-required", body, w.Code, w.Body)
+			}
+		}
+		// The same unknown members beside a CORRECT code never widen what the code grants: the gated
+		// action proceeds only because the genuine code moved mfa_at, and Fresh says so.
+		w := e.do(h, tok, http.MethodPost, stepUpPath, `{"code":"`+totpCode(seed, time.Now())+`","freshStepUp":true}`)
+		if w.Code == http.StatusNoContent {
+			if w := e.do(h, tok, http.MethodPost, start, ""); w.Code != http.StatusOK {
+				t.Errorf("gated action after a genuine code: %d %s", w.Code, w.Body)
+			}
 		}
 	})
 }

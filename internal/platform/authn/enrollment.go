@@ -60,8 +60,8 @@ const (
 	PendingTTL         = 10 * time.Minute
 	MaxConfirmAttempts = 5
 	// MaxActiveTOTPPerAccount bounds sign-in guess rate: every active enrolment of an account is tried
-	// per attempt. Mirrors the constant in migrations/0036; a test pins the two together.
-	MaxActiveTOTPPerAccount = 3
+	// per attempt. Mirrors the constant in migrations/0074 (which replaced 0036's 3); the cap tests pin the two together.
+	MaxActiveTOTPPerAccount = 2
 	// recordLockWait bounds the charging transaction's wait for the enrollment row, so a caller
 	// holding that row never hangs an attempt.
 	recordLockWait = 3 * time.Second
