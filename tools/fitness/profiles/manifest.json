@@ -97,8 +97,7 @@
       "check": "P6",
       "subject": "self-hosted boot smoke with outbound traffic denied (except lab DC and PostgreSQL): boot, sign-in, directory read",
       "paths": ["packaging/linux-oci/"],
-      "command": [],
-      "deferral": {"ticket": "T-0932", "expires": "2026-12-15", "adr": "0002-deployment-model.md"},
+      "command": ["go", "run", "./tools/fitness/host", "p6"],
       "reason": "ADR-0002 erratum E-4: P6 runs on every merge against linux-oci (the boot smoke of P2-oci with egress denied), so it activates with packaging/linux-oci/"
     },
     {

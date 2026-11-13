@@ -128,13 +128,23 @@ func BuildImage(ctx context.Context, repo, tag string) error {
 // architecture builds on any host without emulation. labels are added to the image. The binary's ELF
 // machine is checked against arch, so an image labelled arm64 cannot hold an amd64 binary.
 func BuildImageFor(ctx context.Context, repo, tag, arch string, labels map[string]string) error {
+	return BuildImageTags(ctx, repo, tag, arch, "", labels)
+}
+
+// BuildImageTags is BuildImageFor with Go build tags (P6 builds the `lab` composition, the only one that
+// embeds a connector).
+func BuildImageTags(ctx context.Context, repo, tag, arch, goTags string, labels map[string]string) error {
 	dir, err := os.MkdirTemp("", "host-image-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
 	bin := filepath.Join(dir, "server")
-	build := exec.CommandContext(ctx, "go", "build", "-trimpath", "-o", bin, "./cmd/server")
+	bargs := []string{"build", "-trimpath"}
+	if goTags != "" {
+		bargs = append(bargs, "-tags", goTags)
+	}
+	build := exec.CommandContext(ctx, "go", append(bargs, "-o", bin, "./cmd/server")...)
 	build.Dir = repo
 	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
 	if b, err := build.CombinedOutput(); err != nil {
@@ -201,7 +211,12 @@ func (c *container) rm() {
 }
 
 func runServer(ctx context.Context, tag string, env []string, extra ...string) (*container, error) {
-	args := []string{"run", "-d", "--network", "host", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true"}
+	return runServerOn(ctx, "host", tag, env, extra...)
+}
+
+// runServerOn is runServer on the named network (P6 joins the network namespace of its holder container).
+func runServerOn(ctx context.Context, network, tag string, env []string, extra ...string) (*container, error) {
+	args := []string{"run", "-d", "--network", network, "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true"}
 	args = append(args, extra...)
 	for _, e := range env {
 		args = append(args, "-e", e)

@@ -1345,6 +1345,16 @@ else
   echo "SKIP: fitness-host p2-oci proof needs Docker (the gate itself, make fitness-profiles, fails without it)"
 fi
 
+# --- fitness-host p6 (T-1466, ADR-0002 P6) ---------------------------------------------------------
+# A server build that dials an outside address while it boots must fail the run at step=egress and print the
+# destination (TEST-NET-3, never routable). Needs Docker; the full boot/sign-in/read runs first (about 4 min).
+if docker info >/dev/null 2>&1; then
+  must_fail_with "fitness-host p6 on a fixture build that dials an outside address" 'P6 REFUSED outbound connection from the server: tcp 203\.0\.113\.9:443' \
+    go run ./tools/fitness/host p6 -repo "$root" -fixture-dial 203.0.113.9:443
+else
+  echo "SKIP: fitness-host p6 proof needs Docker (the gate itself, make fitness-profiles, fails without it)"
+fi
+
 # --- release tooling and workflows (T-0261) -----------------------------------------------------
 rt="$tmp/release"; mkdir -p "$rt"
 printf 'Contact: https://example.test/r\nExpires: 2020-01-01T00:00:00Z\n' >"$rt/security.txt"
