@@ -29,7 +29,8 @@ import (
 // no gated kind to build a world for. The "gated_kinds" subtest fails when one is added, so whoever adds
 // it extends SE3 with the world the ADR describes.
 
-const se3Seeds = 40 // random worlds per PostgreSQL version
+// se3Seeds is the number of random worlds per PostgreSQL version: 40 with ADIQ_SCALE_FULL=1, 10 by default (T-1831).
+var se3Seeds = scaled(40, 10)
 
 // se3User is the observation of user node i of connection conn in a world: a name shared by every user and
 // a fixed-width sam, so a sam prefix of the seed matches exactly the world's users.

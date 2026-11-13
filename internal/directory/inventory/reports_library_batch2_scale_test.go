@@ -25,6 +25,7 @@ import (
 )
 
 func Test_reports_library_batch2_at_scale(t *testing.T) {
+	requireScale(t)
 	if testing.Short() {
 		t.Skip("loads thousands of objects")
 	}

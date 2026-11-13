@@ -28,9 +28,12 @@ import (
 
 const (
 	rp6Perm  authz.Permission = "reports.run"
-	rp6Seeds                  = 80 // random worlds per PostgreSQL version
-	rp6Scope                  = 6  // random scopes per world
+	rp6Scope                  = 6 // random scopes per world
 )
+
+// rp6Seeds is the number of random worlds per PostgreSQL version: 80 with ADIQ_SCALE_FULL=1, a quarter of that
+// by default to keep the package inside the test timeout (T-1831).
+var rp6Seeds = scaled(80, 20)
 
 type rpNode struct {
 	guid   string
