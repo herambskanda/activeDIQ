@@ -569,3 +569,54 @@ func TestTenantIsolation(t *testing.T) {
 		}
 	})
 }
+
+// T-1876: an attempted event is audited before each send, per attempt, without address or body.
+func TestAttemptedAuditedBeforeSend(t *testing.T) {
+	each(t, mailtest.Plain, "none", func(t *testing.T, e *env) {
+		d := e.enqueue("att", delivery.Recipient{Address: "alice@ok.example"}, src, false)
+		// A worker sent attempt 1 and lost record(): the lease lapsed, so the Delivery is re-claimed.
+		err := e.db.WithTenant(context.Background(), e.ten, func(ctx context.Context, tx store.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE public.notify_deliveries SET attempts = 1, lease_until = now() - interval '1 minute' WHERE id = $1::uuid`, d.ID)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.disp.DispatchDue(context.Background(), e.ten, 10); err != nil {
+			t.Fatal(err)
+		}
+		e.snk.mu.Lock()
+		defer e.snk.mu.Unlock()
+		var att []audit.Event
+		attIdx, sentIdx := -1, -1
+		for i, ev := range e.snk.evs {
+			switch ev.Kind {
+			case delivery.KindAttempted:
+				att = append(att, ev)
+				attIdx = i
+			case delivery.KindSent:
+				sentIdx = i
+			}
+		}
+		if len(att) != 1 || attIdx > sentIdx {
+			t.Fatalf("attempted events = %d (idx %d, sent idx %d), want one before sent", len(att), attIdx, sentIdx)
+		}
+		ev := att[0]
+		if ev.Target.GUID != d.ID || ev.ID != "notify.delivery."+d.ID+".attempted.2" {
+			t.Errorf("target/id = %s / %s", ev.Target.GUID, ev.ID)
+		}
+		keys := map[string]string{}
+		for _, dt := range ev.Details {
+			keys[dt.Key] = dt.Value
+		}
+		if keys["purpose"] != "test.report" || keys["recipient_domain"] != "ok.example" || ev.At.IsZero() {
+			t.Errorf("details = %v at=%v", keys, ev.At)
+		}
+		dump := fmt.Sprintf("%+v", ev)
+		for _, bad := range []string{"SECRET-BODY-MARKER", "alice@", "@ok.example"} {
+			if strings.Contains(dump, bad) {
+				t.Errorf("attempted event carries %q: %s", bad, dump)
+			}
+		}
+	})
+}

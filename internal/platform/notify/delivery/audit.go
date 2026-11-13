@@ -33,8 +33,12 @@ func (s *Deliveries) event(d Delivery, kind audit.Kind, actor authority.Chain, o
 		details = append(details, chain.Detail{Key: "recipient_domain", Value: a.Domain()})
 	}
 	slices.SortFunc(details, func(a, b chain.Detail) int { return strings.Compare(a.Key, b.Key) })
+	id := "notify.delivery." + d.ID + "." + verb
+	if kind == KindAttempted {
+		id += "." + strconv.Itoa(d.Attempts) // one event per attempt: a re-claimed send is a second event
+	}
 	return audit.Event{
-		ID: "notify.delivery." + d.ID + "." + verb, Kind: kind, At: at, Actor: actor,
+		ID: id, Kind: kind, At: at, Actor: actor,
 		Target:    authority.TargetRef{GUID: d.ID, Class: "notify_delivery"},
 		Component: "notify.delivery", Outcome: out, Reason: reason, Details: details,
 	}

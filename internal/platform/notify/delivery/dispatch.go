@@ -270,7 +270,16 @@ func (d *Dispatcher) attempt(ctx context.Context, t tenant.ID, lease time.Durati
 			return err
 		}
 		o.lost = tag.RowsAffected() != 1
-		return nil
+		if o.lost {
+			return nil
+		}
+		// Audit the attempt in this transaction, which commits before the send: whatever happens to
+		// record() afterwards, the message that leaves the relay has an event. No address, no body.
+		cls := class.String()
+		if del.Recipient.Account != "" {
+			cls = "account" // as for the sent/given_up events: an account is identified by id
+		}
+		return d.Deliveries.audit.Append(ctx, tx, d.Deliveries.event(del, KindAttempted, System, audit.Success, "attempted", cls, time.Now().UTC()))
 	})
 	switch {
 	case err != nil && ctx.Err() != nil:
