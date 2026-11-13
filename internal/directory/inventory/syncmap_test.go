@@ -3,11 +3,13 @@ package inventory_test
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	dirsync "github.com/skenzeriq/activediq/internal/directory/sync"
+	"github.com/skenzeriq/activediq/internal/platform/report"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
@@ -74,6 +76,8 @@ func Test_mapped_entries_are_accepted_by_populate(t *testing.T) {
 			ent(compN, "CN=WS1,OU=Staff,DC=lab,DC=test", rfc(ouN), classes1("top", "person", "organizationalPerson", "user", "computer"),
 				at1("dNSHostName", tv("ws1.lab.test"))),
 			ent(grpN, "CN=Team,OU=Staff,DC=lab,DC=test", rfc(ouN), classes1("top", "group"), at1("groupType", iv(-2147483646)),
+				at1("managedBy", &connectorv1.AttributeValue{Value: &connectorv1.AttributeValue_Dn{Dn: &connectorv1.DnValue{
+					DisplayDn: `CN=Raman\, Priya,OU=Staff,DC=lab,DC=test`, Guid: rfc(userN)}}}),
 				at1("member", dv(rfc(userN)), dv(rfc(compN)), dv(rfc(ouN)))),
 			ent(delN, `CN=Gone\0ADEL:`+guidOf(delN)+",CN=Deleted Objects,DC=lab,DC=test", rfc(99), classes1("top", "contact"),
 				at1("isDeleted", &connectorv1.AttributeValue{Value: &connectorv1.AttributeValue_Boolean{Boolean: true}}),
@@ -111,6 +115,22 @@ func Test_mapped_entries_are_accepted_by_populate(t *testing.T) {
 		}
 		if n := e.count(t, `SELECT count(*) FROM public.links WHERE source_guid = $1::uuid AND link_attr = 'member' AND state = 'active'`, guidOf(grpN)); n != 3 {
 			t.Errorf("%d member edges, want 3", n)
+		}
+
+		// T-1071: read through inventory.groups, the mapped group is not Unknown and its manager shows.
+		reg := e.registry(t)
+		cols := []report.ColumnID{"group_type", "group_scope", "managed_by", "has_manager"}
+		got := e.run(t, reg, hQuery{dataset: inventory.DatasetGroups, cols: cols, scope: scopeOf(e.adA, guidOf(head)),
+			now: time.Now()})
+		row, ok := got.rows[guidOf(grpN)]
+		if !ok {
+			t.Fatalf("inventory.groups did not return the synced group; rows %v", got.order)
+		}
+		for col, want := range map[report.ColumnID]string{"group_type": "security", "group_scope": "global",
+			"managed_by": `CN=Raman\, Priya,OU=Staff,DC=lab,DC=test`, "has_manager": "true"} {
+			if g := cellStr(row, col); g != want {
+				t.Errorf("%s = %q, want %q", col, g, want)
+			}
 		}
 	})
 }
