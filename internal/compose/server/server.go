@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/skenzeriq/activediq/internal/platform/egress"
+	"github.com/skenzeriq/activediq/internal/platform/notify/dispatchjob"
 	"github.com/skenzeriq/activediq/internal/platform/notify/syslog"
 	"log/slog"
 	"net"
@@ -225,6 +227,16 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if syncEvery == 0 {
 		syncEvery = config.DefaultSyncInterval
 	}
+	// The notify.dispatch job (T-1875): the SMTP sender dials through the egress client; the cadence is
+	// seeded once the tenant exists.
+	notifyEgress, err := egress.New(egress.Config{})
+	if err != nil {
+		return fmt.Errorf("server: notify egress: %w", err)
+	}
+	notifyJobs, err := buildNotifyDispatch(db, ok.Chainer, jreg, notifyEgress, notifyRenderers(), dispatchjob.Config{})
+	if err != nil {
+		return err
+	}
 	syncKernel, err := buildSync(db, conns, csrc, jreg, holder, syncEvery, 0)
 	if err != nil {
 		return err
@@ -246,6 +258,9 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	}
 	// The report retention cadence is seeded for the install tenant, like the throttle purge.
 	if err := startReportRetention(ctx, db, reportRuns, tid); err != nil {
+		return err
+	}
+	if err := startNotifyDispatch(ctx, db, notifyJobs, tid); err != nil {
 		return err
 	}
 	// Lab builds only (T-0684): create and activate the lab connections through the real activation path.
