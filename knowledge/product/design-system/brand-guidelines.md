@@ -2,20 +2,14 @@
 title: "activeDIQ brand guidelines (Harbor Teal)"
 date: 2026-10-02
 updated: 2026-11-03
-status: draft
+status: ratified
 owner: component-designer
 ticket: T-0043
-decisions: [D-0005, D-0012]
+decisions: [D-0005, D-0012, D-0032]
 ---
 
-> **2026-11-03: brand changed from Ledger (cobalt) to Harbor Teal.** The tokens in
-> [`web/src/ds/tokens.css`](../../../web/src/ds/tokens.css) were switched to match the values already built and
-> proven out in `activeDIQ-mockup` (`css/tokens.css`), whose own brief names that mockup as "the reference the
-> real console will be built from." This page is updated to match the tokens, which are the source of truth.
-> **This has not yet gone through a CEO decision record superseding D-0012** — the colour and shape values
-> below are what the code now actually uses, but a proper decision (and an update to the D-0012 entry in
-> `knowledge/memory/decisions-log.md`) should still be filed to make that official. Treat this page as
-> descriptive of the current code, not yet as ratified brand direction.
+> **Ratified by D-0032 (2026-11-13):** brand changed from Ledger (cobalt) to Harbor Teal, superseding D-0012.
+> The tokens in [`web/src/ds/tokens.css`](../../../web/src/ds/tokens.css) are the source of truth.
 
 # activeDIQ brand guidelines
 
@@ -135,7 +129,7 @@ A new token or a changed value is a `design` or `chore` ticket owned by `compone
 
 ## 10. Open items
 
-- **File a CEO decision record superseding D-0012** for the Ledger → Harbor Teal switch, and update its entry in `knowledge/memory/decisions-log.md`. This page and the tokens were updated directly in code; the formal record has not been filed yet.
+- Ledger-reference cleanup across other docs is tracked in T-1886.
 - Re-render `factory/demos/evidence/T-0043/sample.html` (and its light/dark screenshots) against the current tokens — the stored ones still show cobalt.
 - Outlined final wordmark art and favicon set (16/32/48 px `.ico`, 180 px touch icon) are not made yet.
 - Non-Latin font subsets: only Latin and Latin Extended are embedded.

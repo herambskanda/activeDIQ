@@ -1,18 +1,9 @@
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import "./app-shell.css";
 import brandIcon from "../ds/brand/icon.svg";
-import {
-  Button,
-  CommandPalette,
-  Kbd,
-  type PaletteGroup,
-  type PaletteItem,
-  type PaletteStatus,
-  usePaletteShortcut,
-} from "../ds/components";
+import { Button, Kbd } from "../ds/components";
 import { navigate, useLocation } from "./location";
-import type { PaletteEntry } from "./modules";
 import { signOut, type SessionClient } from "./session";
 
 /** The console's nav sections. Hand-maintained until a module can contribute its own nav entry. */
@@ -23,45 +14,25 @@ const NAV_ITEMS: ReadonlyArray<{ readonly path: string; readonly label: string }
 ];
 
 /**
- * The signed-in console frame: the top bar (brand, search, sign out), the left-rail nav and the
- * global command palette, wrapped around whichever screen the address bar matches.
+ * The signed-in console frame: the top bar (brand, search trigger, sign out) and the left-rail nav,
+ * wrapped around whichever screen the address bar matches. The command palette itself is owned by
+ * the Shell (universal search, T-1101) and passed in as `palette`.
  */
 export function AppShell({
   children,
-  paletteEntries,
+  palette,
+  onOpenSearch,
   client,
   onSignedOut,
 }: {
   readonly children: ReactNode;
-  readonly paletteEntries: readonly PaletteEntry[];
+  readonly palette: ReactNode;
+  readonly onOpenSearch: () => void;
   readonly client: SessionClient;
   readonly onSignedOut: () => void;
 }) {
   const { pathname } = useLocation();
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
   const [signingOut, setSigningOut] = useState(false);
-
-  usePaletteShortcut(() => setOpen(true));
-
-  const groups = useMemo<readonly PaletteGroup[]>(() => {
-    const q = query.trim().toLowerCase();
-    const matches = paletteEntries.filter(
-      (e) => q === "" || e.label.toLowerCase().includes(q) || e.keywords.some((k) => k.toLowerCase().includes(q)),
-    );
-    if (matches.length === 0) return [];
-    const items: PaletteItem[] = matches.map((e) => ({ id: e.id, typeTag: "Page", name: e.label }));
-    return [{ id: "pages", label: "Pages", items }];
-  }, [paletteEntries, query]);
-
-  const status: PaletteStatus = query.trim() === "" && groups.length === 0 ? "idle" : "results";
-
-  const select = (item: PaletteItem) => {
-    const entry = paletteEntries.find((e) => e.id === item.id);
-    setOpen(false);
-    setQuery("");
-    if (entry) navigate(entry.route);
-  };
 
   const doSignOut = async () => {
     if (signingOut) return;
@@ -77,17 +48,29 @@ export function AppShell({
   return (
     <div className="shell">
       <header className="shell-topbar">
-        {/* eslint-disable-next-line safe-primitives/safe-url-attributes -- HOME_PATH is a fixed console path, not user input */}
-        <a className="shell-brand" href={HOME_PATH} onClick={(e) => (e.preventDefault(), navigate(HOME_PATH))}>
+        <a
+          className="shell-brand"
+          // eslint-disable-next-line safe-primitives/safe-url-attributes -- HOME_PATH is a fixed console path, not user input
+          href={HOME_PATH}
+          onClick={(e) => (e.preventDefault(), navigate(HOME_PATH))}
+        >
           <img className="shell-brand__icon" src={brandIcon} width={20} height={20} alt="" />
           <span className="diq-wordmark">
             <span className="diq-wordmark-a">active</span>
             <span className="diq-wordmark-b">DIQ</span>
           </span>
         </a>
-        <button type="button" className="shell-search" onClick={() => setOpen(true)}>
-          <span>Search pages</span>
-          <Kbd>/</Kbd>
+        <button
+          type="button"
+          className="shell-search"
+          data-testid="top-bar-search"
+          aria-label="Search"
+          onClick={onOpenSearch}
+        >
+          <span>Search people, groups, computers and pages</span>
+          <span>
+            <Kbd>Ctrl</Kbd> <Kbd>K</Kbd>
+          </span>
         </button>
         <Button onClick={() => void doSignOut()} loading={signingOut}>
           Sign out
@@ -118,17 +101,7 @@ export function AppShell({
         </nav>
         <main className="shell-main">{children}</main>
       </div>
-      <CommandPalette
-        label="Search"
-        placeholder="Search pages"
-        open={open}
-        onClose={() => setOpen(false)}
-        query={query}
-        onQueryChange={setQuery}
-        status={status}
-        groups={groups}
-        onSelect={select}
-      />
+      {palette}
     </div>
   );
 }
