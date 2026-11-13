@@ -26,10 +26,16 @@ import (
 
 func Test_reports_library_batch2_at_scale(t *testing.T) {
 	if testing.Short() {
-		t.Skip("loads 25,000 objects")
+		t.Skip("loads thousands of objects")
 	}
-	users, comps, groups, ous := 20000, 5000, 1000, 100
-	if n, err := strconv.Atoi(os.Getenv("ADIQ_SCALE_USERS")); err == nil && n > 0 { // a smaller load to read plans quickly
+	// The full 25,000-object load takes about 6 minutes per PostgreSQL version, which on its own overran the
+	// 10-minute default test timeout (T-1831). The default is a tenth of that; the B13 calibration run sets
+	// ADIQ_SCALE_FULL=1, or ADIQ_SCALE_USERS=n for any other size.
+	users, comps, groups, ous := 2000, 500, 1000, 100
+	if os.Getenv("ADIQ_SCALE_FULL") != "" {
+		users, comps = 20000, 5000
+	}
+	if n, err := strconv.Atoi(os.Getenv("ADIQ_SCALE_USERS")); err == nil && n > 0 {
 		users, comps = n, n/4
 	}
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
