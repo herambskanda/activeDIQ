@@ -8,6 +8,9 @@
 //   ADIQ_E2E_REPORT    the library id it must open (default "usr-03")
 // Run it by name: `npx playwright test live-reports`; with ADIQ_BASE_URL set the fixture suites would also
 // hit the live server and fail.
+import { createHash, X509Certificate } from "node:crypto";
+import { readFileSync } from "node:fs";
+
 import { expect, test } from "@playwright/test";
 
 import { createLocalAccount, nextStepCode } from "./support/lab-server";
@@ -17,6 +20,15 @@ const bin = process.env["ADIQ_E2E_SERVER_BIN"];
 const meName = process.env["ADIQ_E2E_ME_NAME"] ?? "Recently Logged on Users";
 const reportId = process.env["ADIQ_E2E_REPORT"] ?? "usr-03";
 const EVIDENCE = process.env["ADIQ_E2E_EVIDENCE_DIR"] ?? "../factory/demos/evidence/T-1077";
+
+// TLS stays verified: trust is pinned to the server certificate's public key (ADIQ_E2E_CA), as in the sign-in suite.
+const caPath = process.env["ADIQ_E2E_CA"];
+function pinnedSpki(): string[] {
+  if (!caPath) return [];
+  const spki = new X509Certificate(readFileSync(caPath)).publicKey.export({ type: "spki", format: "der" });
+  return [`--ignore-certificate-errors-spki-list=${createHash("sha256").update(spki).digest("base64")}`];
+}
+test.use({ launchOptions: { args: pinnedSpki() } });
 
 test.skip(!base || !bin, "set ADIQ_BASE_URL and ADIQ_E2E_SERVER_BIN (source the boot-lab-server.sh env)");
 
