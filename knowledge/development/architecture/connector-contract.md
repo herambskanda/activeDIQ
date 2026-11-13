@@ -1813,7 +1813,13 @@ left to the DC to refuse.
   As built, the check compares names only. A schema snapshot that gives OID 1.2.840.113556.1.4.138
   another ldapDisplayName would pass. The list gains an attributeID column, and step 4 refuses when
   the resolved attribute's OID **or** its lower-cased name is listed.
-- **`write.CheckAttribute(desc, schema) (AllowedAttr, error)` and the token** (**T-1740**). Steps
+- **`write.CheckAttribute(desc, schema) (AllowedAttr, error)` and the token** (**T-1740, done**; the
+  as-built list below is the pre-T-1740 shape, now behind `CheckAttribute` in `write/attr.go`;
+  `isDenied` is unexported and called only from it; `prepareEdits` calls it; `edit` carries an
+  `AllowedAttr`; the fixed system names the product writes itself stay literals inside `write/ops`,
+  which is the LDAP-send layer and not a `WriteOp` body; TS2(e) is the `attrtoken` analyzer in
+  `tools/analyzers`, fixtures in its `testdata`; there is no `psx` package yet, so its half of the
+  rule is covered by fixture only). Steps
   1-4 move behind one entry point. `AllowedAttr` has only an unexported constructor, and a `WriteOp`
   body or a `psx` operation takes `AllowedAttr`, never a bare `string` (TS2(e) runs from T-1740).
   T-1740 also reconciles §8.10.9's "a numeric OID is `ATTRIBUTE_NOT_ALLOWED`" with the code, which
@@ -2025,9 +2031,11 @@ keys, attribute names `set:`, `add:`, `del:`, `clr:` and the typed value prefixe
   or kind 7) run first, before any directory call (CC-WK-29). A second arm is not expressible (`oneof`).
 - **Vet runs before the property guard.** Deny-list, limits and shape of the edits are checked from the
   typed change alone (`WriteOp.Vet`), so a denied attribute is `ATTRIBUTE_NOT_ALLOWED` and never a
-  Tier-0 or rule refusal that would disclose designation state. Attribute names must be
-  ldapDisplayNames of the schema snapshot: a numeric OID or an option (`;binary`) is
-  `ATTRIBUTE_NOT_ALLOWED`.
+  Tier-0 or rule refusal that would disclose designation state. An option (`;binary`) is
+  `ATTRIBUTE_NOT_ALLOWED`. *Amended by T-1740:* a numeric OID is **not** refused as such. `CheckAttribute`
+  resolves it through the schema snapshot's OID alias to the ldapDisplayName and applies the list to
+  the name and to the OID, so a listed attribute is refused in either spelling and an OID the snapshot
+  does not know is refused as unknown. The code was right and the earlier wording was the shorthand.
 - **No `isSingleValued` in the schema snapshot,** so `NotMultiValued` is the DC's refusal and surfaces
   as `INVALID_ARGUMENT` `DirectoryRefused`, not as a connector pre-check.
 - **Kind 3 and the guard.** The target is removed by the write, so step 9 (re-evaluation after the

@@ -259,8 +259,7 @@ func hashParts(parts ...string) []byte {
 // ---- edits (kind 2 and the initial attributes of kind 1) -----------------------------------------
 
 type edit struct {
-	name string
-	syn  ldapfilter.Syntax
+	attr AllowedAttr
 	op   connectorv1.EditOp
 	vals []*connectorv1.EditValue
 }
@@ -282,14 +281,11 @@ func prepareEdits(d ObjectDirectory, in []*connectorv1.AttributeEdit, createInit
 	out := make([]edit, 0, len(in))
 	seen := map[string]bool{}
 	for _, e := range in {
-		base, opts := attrBase(e.GetAttribute())
-		if opts || isDenied(base) {
+		attr, err := CheckAttribute(e.GetAttribute(), d)
+		if err != nil {
 			return nil, attrNotAllowed("4")
 		}
-		name, syn, err := d.EditableAttr(base)
-		if err != nil || isDenied(name) || isDeniedOID(d.AttrOID(name)) {
-			return nil, attrNotAllowed("4")
-		}
+		name, syn := attr.Name(), attr.Syntax()
 		if seen[strings.ToLower(name)] {
 			return nil, invalid("4", "DuplicateAttribute", "change")
 		}
@@ -315,7 +311,7 @@ func prepareEdits(d ObjectDirectory, in []*connectorv1.AttributeEdit, createInit
 				return nil, r
 			}
 		}
-		out = append(out, edit{name: name, syn: syn, op: e.GetOp(), vals: e.GetValues()})
+		out = append(out, edit{attr: attr, op: e.GetOp(), vals: e.GetValues()})
 	}
 	return out, nil
 }
@@ -443,12 +439,12 @@ func buildChanges(tx *ad.Tx, e *ad.Entry, cls connectorv1.DirectoryObjectClass, 
 	parts := []string{cls.String()}
 	for _, ed := range edits {
 		for _, tr := range e.Truncated {
-			if strings.EqualFold(tr, ed.name) {
+			if ed.attr.equalFold(tr) {
 				return nil, limitExceeded("5")
 			}
 		}
-		old := rawStrings(e, ed.name)
-		parts = append(parts, ed.name, strconv.Itoa(len(old)))
+		old := rawStrings(e, ed.attr.Name())
+		parts = append(parts, ed.attr.Name(), strconv.Itoa(len(old)))
 		parts = append(parts, old...)
 		var vals []string
 		for _, v := range ed.vals {
@@ -480,10 +476,10 @@ func buildChanges(tx *ad.Tx, e *ad.Entry, cls connectorv1.DirectoryObjectClass, 
 			}
 		}
 		if len(del) > 0 {
-			p.changes = append(p.changes, ops.Change{Name: ed.name, Values: del})
+			p.changes = append(p.changes, ops.Change{Name: ed.attr.Name(), Values: del})
 		}
 		if len(add) > 0 {
-			p.changes = append(p.changes, ops.Change{Add: true, Name: ed.name, Values: add})
+			p.changes = append(p.changes, ops.Change{Add: true, Name: ed.attr.Name(), Values: add})
 		}
 	}
 	p.digest = hashParts(parts...)
@@ -493,7 +489,7 @@ func buildChanges(tx *ad.Tx, e *ad.Entry, cls connectorv1.DirectoryObjectClass, 
 func editNames(edits []edit) []string {
 	out := []string{"objectClass", "uSNChanged"}
 	for _, e := range edits {
-		out = append(out, e.name)
+		out = append(out, e.attr.Name())
 	}
 	return out
 }
@@ -526,12 +522,12 @@ func attrValue(syn ldapfilter.Syntax, raw []byte) *connectorv1.AttributeValue {
 func entryOf(e *ad.Entry, g guid.GUID, edits []edit) *connectorv1.DirectoryEntry {
 	out := &connectorv1.DirectoryEntry{ObjectGuid: toWire(g), Dn: targetEntryDN(e, g)}
 	for _, ed := range edits {
-		if !e.Has(ed.name) {
+		if !e.Has(ed.attr.Name()) {
 			continue
 		}
-		a := &connectorv1.Attribute{Name: ed.name, Complete: true}
-		for _, r := range e.Raw(ed.name) {
-			a.Values = append(a.Values, attrValue(ed.syn, r))
+		a := &connectorv1.Attribute{Name: ed.attr.Name(), Complete: true}
+		for _, r := range e.Raw(ed.attr.Name()) {
+			a.Values = append(a.Values, attrValue(ed.attr.Syntax(), r))
 		}
 		out.Attributes = append(out.Attributes, a)
 	}
@@ -550,11 +546,11 @@ func editsRecheck(ctx context.Context, a Authorised, cls connectorv1.DirectoryOb
 	var other []string
 	hasManager := false
 	for _, e := range edits {
-		if strings.EqualFold(e.name, "manager") {
+		if e.attr.equalFold("manager") {
 			hasManager = true
 			continue
 		}
-		other = append(other, e.name)
+		other = append(other, e.attr.Name())
 	}
 	if len(other) > 0 && hasManager {
 		if r := a.checkProperty(ctx, tier0.PropertyWrite{Plane: tier0.PlaneAD, Kind: tier0.WriteUser, Op: tier0.OpUpdate, Keys: other}, target, "5"); r != nil {

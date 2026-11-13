@@ -2,6 +2,7 @@ package write
 
 import (
 	"context"
+	"github.com/skenzeriq/activediq/internal/connector/write/ops"
 	"strconv"
 	"strings"
 	"time"
@@ -9,7 +10,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/skenzeriq/activediq/internal/connector/ad"
-	"github.com/skenzeriq/activediq/internal/connector/write/ops"
 	"github.com/skenzeriq/activediq/internal/directory/attr/unicodepwd"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
 	"github.com/skenzeriq/activediq/internal/directory/writechange"
@@ -114,7 +114,7 @@ func vetCreateFields(d ObjectDirectory, oc *connectorv1.ObjectCreate) (*createPl
 		if e.op != connectorv1.EditOp_EDIT_OP_SET {
 			return nil, invalid("4", "EditShape", "change")
 		}
-		if strings.EqualFold(e.name, "sAMAccountName") {
+		if e.attr.equalFold("sAMAccountName") {
 			if t, ok := e.vals[0].GetValue().(*connectorv1.EditValue_Text); ok {
 				p.sam = t.Text
 			}
@@ -149,7 +149,7 @@ func (p *createPlanned) attrs(tx *ad.Tx) ([]ops.Attr, *Refusal) {
 			}
 			vals = append(vals, s)
 		}
-		out = append(out, ops.Attr{Name: e.name, Values: vals})
+		out = append(out, ops.Attr{Name: e.attr.Name(), Values: vals})
 	}
 	if v, ok := groupTypeFor(oc.GetGroupScope(), oc.GetGroupIsSecurity()); ok && oc.GetObjectClass() == ctGroup {
 		out = append(out, ops.Attr{Name: "groupType", Values: []string{strconv.FormatInt(int64(v), 10)}})
@@ -195,7 +195,7 @@ func readForCreate(a Authorised, tx *ad.Tx, req interface {
 	obs.Dc = a.dcID()
 	names := []string{"objectClass", "whenCreated", "groupType", "userAccountControl"}
 	for _, e := range p.edits {
-		names = append(names, e.name)
+		names = append(names, e.attr.Name())
 	}
 	ex, err := tx.Read(dn.DNRef(child), names)
 	switch ad.CodeOf(err) {
@@ -302,7 +302,7 @@ func applyCreate(ctx context.Context, a Authorised, req *connectorv1.ApplyReques
 func editNamesOnly(edits []edit) []string {
 	var out []string
 	for _, e := range edits {
-		out = append(out, e.name)
+		out = append(out, e.attr.Name())
 	}
 	return out
 }
@@ -347,7 +347,7 @@ func (p *createPlanned) matches(e *ad.Entry, tx *ad.Tx) bool {
 			}
 			want = append(want, s)
 		}
-		if !sameSet(rawStrings(e, ed.name), want) {
+		if !sameSet(rawStrings(e, ed.attr.Name()), want) {
 			return false
 		}
 	}
