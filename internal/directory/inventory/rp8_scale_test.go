@@ -141,11 +141,14 @@ func Test_password_state_reads_closure_at_scale(t *testing.T) {
 			}
 		}
 		var plan strings.Builder
-		if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
-			// EXPLAIN ANALYZE runs the statement again with instrumentation: the 30 s default can cancel it.
-			if _, err := tx.Exec(ctx, "SELECT set_config('statement_timeout', '600s', true)"); err != nil {
-				return err
-			}
+		// EXPLAIN ANALYZE runs the statement again with instrumentation: the 30 s default can cancel it, so
+		// it runs on a store whose per-transaction statement timeout is raised.
+		slow, err := store.Open(context.Background(), store.Config{DSN: e.d.AppDSN(), StatementTimeout: 600 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(slow.Close)
+		if err := slow.WithTenant(context.Background(), e.a, func(ctx context.Context, tx store.Tx) error {
 			rows, err := tx.Query(ctx, "EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) "+res.sql[0], res.args[0]...)
 			if err != nil {
 				return err

@@ -73,3 +73,37 @@ func CountForTenant(q Query, kind, tenantID string) (string, error) {
 	}
 	return v[0], nil
 }
+
+// LiveLeaseNames returns the name of each unexpired lease whose name starts with the prefix.
+func LiveLeaseNames(q Query, prefix string) ([]string, error) {
+	return q(`SELECT name FROM public.platform_leases WHERE name LIKE $1 || '%' AND expires_at > now()`, prefix)
+}
+
+// LiveLeaseHolders returns the distinct holders of the unexpired leases whose name starts with the prefix.
+func LiveLeaseHolders(q Query, prefix string) ([]string, error) {
+	return q(`SELECT holder FROM public.platform_leases WHERE name LIKE $1 || '%' AND expires_at > now() GROUP BY holder`, prefix)
+}
+
+// ExpireLeases makes every lease whose name starts with the prefix lapse now.
+func ExpireLeases(t testing.TB, exec Exec, prefix string) {
+	t.Helper()
+	if err := exec(context.Background(),
+		`UPDATE public.platform_leases SET expires_at = now() - interval '1 second' WHERE name LIKE $1 || '%'`, prefix); err != nil {
+		t.Fatalf("jobstest: expire leases %s: %v", prefix, err)
+	}
+}
+
+// StoredErrorCodes returns the error_code ("" when none) of every job of the kind, in any state.
+func StoredErrorCodes(q Query, kind string) ([]string, error) {
+	return q(`SELECT coalesce(error_code, '') FROM public.jobs WHERE kind = $1`, kind)
+}
+
+// DiscardedErrorCodes returns the error_code ("" when none) of each discarded job of the kind.
+func DiscardedErrorCodes(q Query, kind string) ([]string, error) {
+	return q(`SELECT coalesce(error_code, '') FROM public.jobs WHERE kind = $1 AND state = 'discarded'`, kind)
+}
+
+// QueuedArgString returns args->>key of every job of the kind, in any state.
+func QueuedArgString(q Query, kind, key string) ([]string, error) {
+	return q(`SELECT args->>$2 FROM public.jobs WHERE kind = $1`, kind, key)
+}
