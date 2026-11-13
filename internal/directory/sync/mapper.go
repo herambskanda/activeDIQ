@@ -421,9 +421,16 @@ func (m *Mapper) principal(out *Mapped, set attrSet) error {
 		if err != nil {
 			return err
 		}
-		if t.read {
+		_, carried := set.get(in.attr)
+		switch {
+		case t.read:
 			o.InputsRead |= in.bit
 			*in.dst = t.t
+		case !carried && m.wanted[strings.ToLower(in.attr)]:
+			// LDAP omits an attribute that has no value. The attribute was in the effective
+			// request and the entry was read, so this is "read, no value" (never logged on,
+			// never locked out), not "not read".
+			o.InputsRead |= in.bit
 		}
 	}
 	if a, ok := set.get("servicePrincipalName"); ok {

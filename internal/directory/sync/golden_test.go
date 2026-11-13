@@ -98,12 +98,14 @@ func Test_lab_entries_map_to_observations_that_agree_with_the_dc(t *testing.T) {
 			if sid := sidOf(e); sid != nil && string(o.SID) != string(sid) {
 				t.Errorf("sid differs from the DC's")
 			}
-			// An attribute the entry does not carry is "not read": nothing fabricated, bit clear.
-			if o.LastLogonTimestamp.IsZero() && o.InputsRead&inventory.ReadLastLogonTimestamp != 0 {
-				t.Errorf("lastLogonTimestamp bit set for an attribute the DC did not return")
-			}
-			if o.LockoutTime.IsZero() && o.InputsRead&inventory.ReadLockoutTime != 0 {
-				t.Errorf("lockoutTime bit set for an attribute the DC did not return")
+			// A requested attribute the DC omits is "read, no value" (T-1935): nothing fabricated, bit set.
+			if o.Kind == inventory.KindUser && o.State == inventory.ObjLive {
+				if o.LastLogonTimestamp.IsZero() && o.InputsRead&inventory.ReadLastLogonTimestamp == 0 {
+					t.Errorf("lastLogonTimestamp bit clear for a requested attribute the DC omitted")
+				}
+				if o.LockoutTime.IsZero() && o.InputsRead&inventory.ReadLockoutTime == 0 {
+					t.Errorf("lockoutTime bit clear for a requested attribute the DC omitted")
+				}
 			}
 		})
 	}

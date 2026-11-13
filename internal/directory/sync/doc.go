@@ -13,9 +13,11 @@
 //   - Only the closed list (Attributes) is ever read from an entry. An attribute that is not in the
 //     effective request is not examined, copied or named, so a secret the directory returned anyway
 //     leaves no trace in the Observation or in an error.
-//   - "Not read" is not a value. An attribute the entry does not carry leaves its field nil or zero
-//     with the InputsRead bit clear. An attribute the entry carries with no values is read, and
-//     empty. Nothing is invented to fill a gap.
+//   - "Not read" is not a value. An attribute outside the effective request leaves its field nil or zero
+//     with the InputsRead bit clear. An account-state input (lockoutTime, pwdLastSet, accountExpires,
+//     lastLogonTimestamp) that was requested but that the entry does not carry is read with no value
+//     (LDAP omits valueless attributes): zero field, bit set. An attribute the entry carries with no
+//     values is read, and empty. Nothing is invented to fill a gap.
 //   - A malformed value refuses its entry with an *Error that names the attribute and a fixed
 //     reason code and never echoes the value, so a caller counts the refusal and keeps the batch.
 //   - Identity is the objectGUID. The DN, the sAMAccountName and the UPN are display data.
