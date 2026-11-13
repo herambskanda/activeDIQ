@@ -382,11 +382,13 @@ func (u *run) persistSucceeded(ctx context.Context, tx store.Tx, steps []StepPla
 
 // Codes of NotUndoableError, the errors[].code of /problems/operation-not-undoable.
 const (
-	UndoIrreversible   = "irreversible"
-	UndoAlreadyUndone  = "already_undone"
-	UndoSuperseded     = "superseded"
-	UndoNotFinished    = "not_finished"
-	UndoPlanRefused    = "plan_refused"
+	UndoIrreversible  = "irreversible"
+	UndoAlreadyUndone = "already_undone"
+	UndoSuperseded    = "superseded"
+	UndoNotFinished   = "not_finished"
+	UndoPlanRefused   = "plan_refused"
+	// UndoTier0Blocked: a target of the original is tier0 now; no role touches tier0 (ADR-0005 rule 7).
+	UndoTier0Blocked   = "tier0_blocked"
 	restoreActionSufix = ".restore"
 )
 
@@ -472,7 +474,14 @@ func (r *Runner) planUndo(ctx context.Context, ur UndoRequest) (undoPlan, error)
 	// Visibility first: no answer about an operation whose target the undoing principal cannot reach.
 	vis := &run{r: r, req: Request{Tenant: ur.Tenant, Actor: ur.Actor}, d: Descriptor{Permission: ur.Base, Target: TargetStore}}
 	for _, tg := range targets {
-		if _, err := vis.authorise(ctx, tg); err != nil {
+		if f, err := vis.authorise(ctx, tg); err != nil {
+			// tier0 is named only to a caller who could see the object otherwise: no oracle for the rest.
+			if f.Tier0 {
+				f.Tier0 = false
+				if r.recheck(ctx, ur.Tenant, ur.Actor, ur.Base, tg, f) == nil {
+					return up, &NotUndoableError{Code: UndoTier0Blocked}
+				}
+			}
 			return up, ErrNotFound
 		}
 	}
@@ -593,7 +602,7 @@ WHERE tenant_id = $1::uuid AND undo_of = $2::uuid AND state IN ('awaiting_approv
 		err = tx.QueryRow(ctx, `SELECT 1 FROM public.operations o
 JOIN public.operation_items i ON i.tenant_id = o.tenant_id AND i.operation_id = o.id
 JOIN public.operations orig ON orig.tenant_id = o.tenant_id AND orig.id = $2::uuid
-WHERE o.tenant_id = $1::uuid AND o.id <> orig.id AND o.undo_of IS NULL AND o.created_at > orig.created_at
+WHERE o.tenant_id = $1::uuid AND o.id <> orig.id AND o.undo_of IS NULL AND o.created_at > COALESCE(orig.approved_at, orig.created_at)
   AND i.state = 'succeeded' AND i.target = $3::jsonb LIMIT 1`, t.String(), id, string(target)).Scan(&one)
 		if err == nil {
 			return &NotUndoableError{Code: UndoSuperseded}
