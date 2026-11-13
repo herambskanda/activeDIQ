@@ -128,8 +128,8 @@ func Test_lab_entries_map_to_observations_that_agree_with_the_dc(t *testing.T) {
 		if o.InputsRead&inventory.ReadPwdLastSet == 0 || o.InputsRead&inventory.ReadAccountExpires == 0 {
 			t.Errorf("inputs read = %b", o.InputsRead)
 		}
-		if o.InputsRead&inventory.ReadLockoutTime != 0 {
-			t.Errorf("a never-locked user has no lockoutTime on the wire: it is not read, not zero-and-read")
+		if o.InputsRead&inventory.ReadLockoutTime == 0 || !o.LockoutTime.IsZero() {
+			t.Errorf("a never-locked user has no lockoutTime on the wire: it is read with no value (bit set, nothing fabricated)")
 		}
 	})
 	t.Run("computer fields", func(t *testing.T) {
