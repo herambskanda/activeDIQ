@@ -29,7 +29,7 @@ func TestMembership_direct_AD_fact_freshness(t *testing.T) {
 		{"beyond future skew", now.Add(10 * time.Minute).UTC().Format(time.RFC3339), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+			eachVersion(t, func(t *testing.T, s *storetest.Server) {
 				e := setup(t, s)
 				if _, err := e.populate(t, e.adA, t1, adUser(mUser, nc1), adGroup(mSec, -2147483646, false, mUser)); err != nil {
 					t.Fatal(err)
@@ -60,7 +60,7 @@ func TestMembership_direct_AD_fact_freshness(t *testing.T) {
 func TestPopulate_refuses_judge_keys_in_attributes(t *testing.T) {
 	keys := []string{inventory.AttrGroupType, inventory.AttrSecurityEnabled, inventory.AttrVisibility, inventory.AttrGroupTypes,
 		inventory.AttrBroadMembershipWrite, inventory.AttrWrittenBack, inventory.AttrBroadMembershipWriteAt, inventory.AttrOnPremisesSyncEnabled, "GROUPTYPE", "Diq_BroadMembershipWrite"}
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		for _, k := range keys {
 			g := adGroup(mSec, -2147483646, false)
@@ -77,7 +77,7 @@ func TestPopulate_refuses_judge_keys_in_attributes(t *testing.T) {
 
 func TestPopulate_refuses_inconsistent_facts(t *testing.T) {
 	yes := true
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		for name, tc := range map[string]struct {
 			c   inventory.ConnectionID

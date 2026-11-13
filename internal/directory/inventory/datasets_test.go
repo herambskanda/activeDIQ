@@ -38,7 +38,7 @@ func (e *env) registry(t *testing.T) *reportsql.Registry {
 }
 
 func Test_inventory_datasets_register(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		for _, id := range []string{"inventory.users", "inventory.computers"} {
@@ -52,7 +52,7 @@ func Test_inventory_datasets_register(t *testing.T) {
 // A dataset column that reads a secret attribute is refused at registration (D8, TM-TB15-T3), for every
 // name the writer refuses; the keys the inventory datasets read pass the same predicate.
 func Test_secret_attribute_keys_are_refused(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		var sc reportsql.Schema
 		if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) (err error) { sc, err = reportsql.CatalogSchema(ctx, tx); return }); err != nil {
@@ -278,7 +278,7 @@ func (e *env) run(t *testing.T, reg *reportsql.Registry, q hQuery) hResult {
 func cellKey(c report.Cell) string { return c.Tag() + ":" + string(c.DigestValue()) }
 
 func Test_inventory_users_smoke(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		e.hStructure(t, e.adA)

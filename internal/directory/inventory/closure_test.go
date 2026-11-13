@@ -53,7 +53,7 @@ func wantRows(t *testing.T, label string, got []string, want ...string) {
 // The closure holds each member once with its shortest path, the primary-group members, the cycle as a
 // finding row, and it follows edge removals and a deleted intermediate group (spec §6.6, FR-15).
 func Test_group_closure(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		c := e.adA
 		e.hStructure(t, c)
@@ -116,7 +116,7 @@ func Test_group_closure(t *testing.T) {
 
 // A group that contains itself is a cycle finding of depth 1.
 func Test_group_closure_self_loop(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		c := e.adA
 		e.hStructure(t, c)
@@ -132,7 +132,7 @@ func Test_group_closure_self_loop(t *testing.T) {
 // stops at 128 levels, and the group_members dataset and the groups dataset say that members beyond are
 // not listed. Whoever can build such a chain must not be able to freeze the inventory.
 func Test_group_closure_deep_chain_is_a_finding_not_a_failure(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		c := e.adA

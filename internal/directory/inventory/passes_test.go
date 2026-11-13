@@ -85,7 +85,7 @@ func (e *env) suspend(t *testing.T, c inventory.ConnectionID) {
 // AC-09: a quiet domain, no changes for 24 hours, successful passes: the watermark is the last pass and
 // the state is not stale.
 func TestFreshnessQuietDomainIsNotStale(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		now := t1.Add(24 * time.Hour)
 		// The last (and only) change was observed 24 hours ago; passes ran since, finding nothing.
@@ -124,7 +124,7 @@ func TestFreshnessQuietDomainIsNotStale(t *testing.T) {
 // AC-10: resync_required and paused (the NC's own, or the connection's suspension) are stale with age and
 // cause, and the other NCs are still reported.
 func TestFreshnessResyncAndPausedAreStaleAndOthersStillReported(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		now := t1.Add(10 * time.Hour)
 		okAt, rsAt, pzAt := now.Add(-3*time.Minute), now.Add(-3*time.Hour), now.Add(-90*time.Minute)
@@ -173,7 +173,7 @@ func TestFreshnessResyncAndPausedAreStaleAndOthersStillReported(t *testing.T) {
 
 // A suspended connection reads as paused without any write to inventory, and a recent pass does not hide it.
 func TestFreshnessSuspendedConnectionIsPaused(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		now := t1.Add(time.Hour)
 		if err := e.pass(t, e.adA, nc1, now.Add(-time.Minute)); err != nil {
@@ -189,7 +189,7 @@ func TestFreshnessSuspendedConnectionIsPaused(t *testing.T) {
 
 // AC-11: a connection that never completed a first sync is skipped and not in the oldest watermark.
 func TestFreshnessNeverSyncedIsSkipped(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		now := t1.Add(time.Hour)
 		synced := now.Add(-10 * time.Minute)
@@ -223,7 +223,7 @@ func TestFreshnessNeverSyncedIsSkipped(t *testing.T) {
 
 // AC-08: several covered NCs, as_of is the oldest covered watermark, whichever connection holds it.
 func TestFreshnessAsOfIsTheOldestCoveredWatermark(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		now := t1.Add(time.Hour)
 		other := e.conn(t, e.a, connection.KindADForest, connection.TransportLDAPS)
@@ -247,7 +247,7 @@ func TestFreshnessAsOfIsTheOldestCoveredWatermark(t *testing.T) {
 }
 
 func TestRecordPassIsMonotonicAndValidated(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		at := t1
 		if err := e.pass(t, e.adA, nc1, at); err != nil {
@@ -301,7 +301,7 @@ func TestRecordPassIsMonotonicAndValidated(t *testing.T) {
 }
 
 func TestFreshnessFailsClosed(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		now := t1
@@ -339,7 +339,7 @@ func TestFreshnessFailsClosed(t *testing.T) {
 
 // Ingest records the pass on the last batch only, for a quiet cycle as well, and a failed cycle records none.
 func TestIngestRecordsPassOnLastBatchOnly(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ing := inventory.Ingester{Classifier: stubClassifier{at: t1}}
 		run := func(c inventory.Cycle) error {

@@ -71,7 +71,7 @@ func hitSet(res inventory.SearchResult, class reportsql.SearchClass) []string {
 }
 
 func Test_search_scope_matches_read_oracle(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		t.Run("oracle", func(t *testing.T) { se3Oracle(t, s) })
 		t.Run("invariance_M4", func(t *testing.T) { se3Invariance(t, s) })
 		t.Run("above_ceiling", func(t *testing.T) { se3AboveCeiling(t, s) })

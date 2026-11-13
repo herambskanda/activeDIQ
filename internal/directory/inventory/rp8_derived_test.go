@@ -457,7 +457,7 @@ type want8 struct {
 }
 
 func Test_derived_columns_match_reference(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		e.hStructure(t, e.adA)

@@ -111,7 +111,7 @@ func (e *env) analyze(t *testing.T, scope authz.ReadScope, text string, w int, w
 }
 
 func Test_search_work_is_bounded(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		const w = 100
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
@@ -257,7 +257,7 @@ func Test_search_work_is_bounded(t *testing.T) {
 // today: the rows returned are still at most W+1, and the work is the tenant's fuzzy-eligible key set, not
 // the scope. When T-1180 lands this test fails with the instruction to require the GIN and the bound of rule 13.
 func Test_search_fuzzy_work_known_limit_T1180(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		const w = 100
 		e := setup(t, s)
 		e.hStructure(t, e.adA)

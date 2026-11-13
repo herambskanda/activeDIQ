@@ -209,7 +209,7 @@ func libSetup(t *testing.T, s *storetest.Server, syncDays int) (*env, *library.L
 
 // AC-23 (ground truth per preset) and AC-17 (six service accounts hidden, reasons on Show).
 func Test_reports_library_batch1_rows_equal_ground_truth(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e, l, now := libSetup(t, s, 14)
 		scope := e.scopeNC(e.adA)
 		seed := libSeed()
@@ -281,7 +281,7 @@ func Test_reports_library_batch1_rows_equal_ground_truth(t *testing.T) {
 
 // AC-16: a domain whose msDS-LogonTimeSyncInterval is 0 is disabled for the logon reports.
 func Test_reports_library_sync_interval_zero_disables_the_domain(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e, l, now := libSetup(t, s, 0)
 		scope := e.scopeNC(e.adA)
 		for p, wantHidden := range map[string]int{"inactive": 8, "recent": 8, "never": 2} {

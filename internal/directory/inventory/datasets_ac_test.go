@@ -45,7 +45,7 @@ func (e *env) observedAt(t *testing.T, guid string) (at time.Time) {
 // AC-14: a PSO, or a group membership, changes with no write to the user; the next run shows the new
 // policy.
 func Test_policy_change_is_reflected_without_a_user_write(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		c := e.adA
@@ -118,7 +118,7 @@ func Test_policy_change_is_reflected_without_a_user_write(t *testing.T) {
 // AC-15: fault injection. Each missing input turns the dependent states into "unknown_input_missing"
 // and the dependent columns into the unknown cell; nothing falls back to the domain policy.
 func Test_missing_inputs_are_unknown(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		c := e.adA
@@ -264,7 +264,7 @@ func Test_missing_inputs_are_unknown(t *testing.T) {
 // AC-49: 37 of the 40 lab users are locked out; filter, sort and page; the count is 37 and the
 // compiled SQL carries the predicate with bound arguments.
 func Test_locked_out_filter_count_and_page(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		c := e.adA
@@ -330,7 +330,7 @@ func Test_locked_out_filter_count_and_page(t *testing.T) {
 
 // The service-account signal (spec §6.7) and the computer activity rule (CMP-02).
 func Test_service_account_signal_and_computer_activity(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		c := e.adA

@@ -45,7 +45,7 @@ func (noBacking) BackedBy(context.Context, tenant.ID, authority.TargetRef) (rbac
 // TestReachWithRealAuthorizerEscalation runs the real rbac.Authorizer with the group guard over the
 // Postgres Reach (TM-D18, AC2/AC1): inner ⊂ middle ⊂ outer, a privileged role granted only to outer.
 func TestReachWithRealAuthorizerEscalation(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := authority.WithTenant(context.Background(), e.a.String())
 		if _, err := e.populate(t, e.adA, t1, adGroup(zInner, -2147483646, false), adGroup(zMiddle, -2147483646, false, zInner),

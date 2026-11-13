@@ -47,7 +47,7 @@ func (e *env) requireStoredDecisionIsFromScratch(t *testing.T, c inventory.Conne
 // one-member change to the large group is still fast.
 func Test_group_closure_no_displacement(t *testing.T) {
 	requireScale(t)
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		defer inventory.SetClosureBudget(1000, 2500)()
 		e := setup(t, s)
 		c := e.adA

@@ -643,7 +643,7 @@ func b2Setup(t *testing.T, s *storetest.Server) (*env, *library.Library, seed) {
 
 // AC-13, AC-19, AC-20, AC-23 for the ten batch-2 reports: every preset equals the oracle.
 func Test_reports_library_batch2_rows_equal_ground_truth(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+	eachVersion(t, func(t *testing.T, srv *storetest.Server) {
 		e, l, sd := b2Setup(t, srv)
 		scope := e.scopeNC(e.adA)
 		now := sd.now

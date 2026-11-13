@@ -428,7 +428,7 @@ func (e *env) rpRun(t *testing.T, r rpRun, scope authz.ReadScope, now time.Time)
 }
 
 func Test_compiled_scope_matches_read_oracle(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		conns := [2]inventory.ConnectionID{
 			e.conn(t, e.a, connection.KindADForest, connection.TransportLDAPS),

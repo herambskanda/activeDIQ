@@ -38,7 +38,7 @@ func (e *env) designate(t *testing.T, tid tenant.ID, c inventory.ConnectionID, o
 // Acceptance 1: adding, removing and re-adding a designation each strictly increase the revision;
 // a no-op designate does not.
 func TestTier0RevisionDesignations(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		const obj = "aaaaaaaa-0000-4000-8000-0000000000d1"
 		r0 := e.rev(t, e.a)
@@ -66,7 +66,7 @@ func TestTier0RevisionDesignations(t *testing.T) {
 // Acceptance 2: a change to the tier0 facts of a correlation increases the revision; re-stating the
 // same facts later (a refresh) and a non-tier0 correlation leave it unchanged.
 func TestTier0RevisionFacts(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		f := formation(e, adG1, enG1)
 		if _, err := e.form(t, f); err != nil { // not tier0
@@ -108,7 +108,7 @@ func TestTier0RevisionFacts(t *testing.T) {
 // Acceptance 3: one tenant's changes never move another's revision, and the counter cannot be
 // moved backwards through the runtime role.
 func TestTier0RevisionTenantIsolationAndMonotone(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		rb := e.rev(t, e.b)
 		e.designate(t, e.a, e.adA, "aaaaaaaa-0000-4000-8000-0000000000d2", true)
@@ -136,7 +136,7 @@ func TestTier0RevisionTenantIsolationAndMonotone(t *testing.T) {
 // forward-only triggers are disabled so only the policy's WITH CHECK can be what refuses it; with them
 // enabled the move is refused too.
 func TestTier0RevisionRowSecurityRefusesTenantReassignment(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.designate(t, e.a, e.adA, "aaaaaaaa-0000-4000-8000-0000000000e2", true)
 		move := `UPDATE public.inventory_tier0_revisions SET tenant_id = $1 WHERE tenant_id = $2`
@@ -169,7 +169,7 @@ func TestTier0RevisionRowSecurityRefusesTenantReassignment(t *testing.T) {
 // NO FORCE ROW LEVEL SECURITY (the owner is then exempt from the policy) and the BEFORE guard is
 // disabled, so nothing but the AFTER trigger can refuse the move. If it is dropped, this fails.
 func TestTier0RevisionAfterTriggerRefusesTenantMoveByRLSBypassingWriter(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		e.designate(t, e.a, e.adA, "aaaaaaaa-0000-4000-8000-0000000000f2", true)

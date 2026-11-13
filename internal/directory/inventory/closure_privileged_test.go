@@ -24,7 +24,7 @@ func hBuiltinSID(rid uint32) []byte {
 // Test_live_groups_privileged_classification pins the SQL that decides which groups are the well-known
 // privileged ones: domain RIDs 512, 516, 518, 519, 521 (RODC), 526 (Key Admins), 527 (Enterprise Key Admins) and BUILTIN 544, 548-551 - and nothing near them.
 func Test_live_groups_privileged_classification(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		c := e.adA
 		e.hStructure(t, c)
@@ -85,7 +85,7 @@ func Test_live_groups_privileged_classification(t *testing.T) {
 // is still listed, while an ordinary group of the same size (RID 5555, lower GUID than DA) is not. With
 // privilege detection off, smallest-first alone would leave Domain Admins out.
 func Test_group_closure_privileged_first_under_exhaustion(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		defer inventory.SetClosureBudget(100, 10)()
 		e := setup(t, s)
 		c := e.adA

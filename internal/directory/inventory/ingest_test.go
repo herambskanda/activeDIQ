@@ -123,7 +123,7 @@ func enUserFor(g string, anchorOf []byte, s []byte) inventory.Observation {
 }
 
 func TestIngestFormsMatchedPairWithMembersInOneTransaction(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		x := newIngestEnv(t, s)
 		x.link(t, true)
 		x.attest(t, true, true)
@@ -154,7 +154,7 @@ func TestIngestFormsMatchedPairWithMembersInOneTransaction(t *testing.T) {
 }
 
 func TestIngestGateReasonsFromStoredState(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		x := newIngestEnv(t, s)
 		cg := wire(t, "12345678-1234-4234-8234-123456789abc")
 		at := x.now.Add(-20 * time.Minute)
@@ -211,7 +211,7 @@ func TestIngestGateReasonsFromStoredState(t *testing.T) {
 }
 
 func TestIngestAmbiguousAnchorFormsNothingAndDemotesTheExistingPair(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		x := newIngestEnv(t, s)
 		x.link(t, true)
 		x.attest(t, true, true)
@@ -250,7 +250,7 @@ func TestIngestAmbiguousAnchorFormsNothingAndDemotesTheExistingPair(t *testing.T
 }
 
 func TestIngestPreconditions(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		x := newIngestEnv(t, s)
 		at := x.now.Add(-20 * time.Minute)
 		noClass := inventory.Ingester{}
@@ -277,7 +277,7 @@ func TestIngestPreconditions(t *testing.T) {
 }
 
 func TestIngestPrincipalTypeMismatchNeverPassesTheGate(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		cg := wire(t, "12345678-1234-4234-8234-123456789abc")
 		at := func(x *ingestEnv) time.Time { return x.now.Add(-20 * time.Minute) }
 		for _, kc := range []struct {

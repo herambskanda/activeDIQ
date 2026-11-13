@@ -107,7 +107,7 @@ var subtreeGUIDs = []string{ouX, uX, gX, cX, ouY, uY, gY, ouZ, cZ, uZ}
 func wantRow(f *forest, g string) row { return row{Ancestry: f.chains[g], Complete: true} }
 
 func TestMoveRewritesDescendantsAncestry(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		f := newForest()
 		obs := []inventory.Observation{head(), f.at(ouA, inventory.KindOU, nc1), f.at(ouB, inventory.KindOU, ouA)}
@@ -150,7 +150,7 @@ func TestMoveRewritesDescendantsAncestry(t *testing.T) {
 
 // A move out of one tree and back leaves the chain exactly as it started.
 func TestMoveAndMoveBack(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		f := newForest()
 		obs := []inventory.Observation{head(), f.at(ouA, inventory.KindOU, nc1), f.at(ouB, inventory.KindOU, nc1)}
@@ -182,7 +182,7 @@ func TestMoveAndMoveBack(t *testing.T) {
 // Acceptance 2: a move that fails part-way changes nothing. A trigger fails the rewrite at the deepest
 // leaf, after the moved OU and the rows above it were already written in the transaction.
 func TestMoveFailingPartWayRollsBack(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		f := newForest()
 		obs := []inventory.Observation{head(), f.at(ouA, inventory.KindOU, nc1), f.at(ouB, inventory.KindOU, nc1)}
@@ -223,7 +223,7 @@ func TestMoveFailingPartWayRollsBack(t *testing.T) {
 
 // A move that succeeds but whose transaction later rolls back changes nothing either.
 func TestMoveRolledBackByCaller(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		f := newForest()
 		obs := []inventory.Observation{head(), f.at(ouA, inventory.KindOU, nc1), f.at(ouB, inventory.KindOU, nc1)}
@@ -253,7 +253,7 @@ func TestMoveRolledBackByCaller(t *testing.T) {
 // Acceptance 3: a child whose parent is not synced is incomplete, in any order, and is repaired when
 // the parent arrives, in the same call.
 func TestIncompleteUntilParentArrives(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		f := newForest()
 		// The head and OU X are not synced yet; everything under X is.
@@ -296,7 +296,7 @@ func TestIncompleteUntilParentArrives(t *testing.T) {
 
 // The same repair within one batch, children listed before their parents.
 func TestIncompleteRepairedWithinOneBatch(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		f := newForest()
 		a := f.at(ouA, inventory.KindOU, nc1)
@@ -319,7 +319,7 @@ func TestIncompleteRepairedWithinOneBatch(t *testing.T) {
 
 // Unknown or partial chains are never complete.
 func TestAncestryCompleteness(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		f := newForest()
 		a := f.at(ouA, inventory.KindOU, nc1)
@@ -362,7 +362,7 @@ func TestAncestryCompleteness(t *testing.T) {
 // Moving under a parent whose chain is not complete makes the whole subtree incomplete, and it
 // recovers when that parent is completed.
 func TestMoveUnderIncompleteParent(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		f := newForest()
 		obs := []inventory.Observation{head(), f.at(ouA, inventory.KindOU, nc1)}
@@ -413,7 +413,7 @@ func TestMoveUnderIncompleteParent(t *testing.T) {
 // A deep tree: 100 nested OUs, a leaf at the bottom; moving the top under a 40-deep parent pushes the
 // bottom past the 128-hop chain limit. Rows that still fit are rewritten; the rest are unknown, never stale.
 func TestMoveDeepTree(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		f := newForest()
 		obs := []inventory.Observation{head()}
@@ -466,7 +466,7 @@ func TestMoveDeepTree(t *testing.T) {
 // Acceptance 4: a move in one tenant leaves another tenant's rows alone, even with the same GUIDs, and
 // another connection of the same tenant.
 func TestMoveIsTenantScoped(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		build := func() ([]inventory.Observation, *forest) {
 			f := newForest()
@@ -513,7 +513,7 @@ func TestMoveIsTenantScoped(t *testing.T) {
 // open; the other Populate (a child under the pre-move chain) must wait for the lock, then see the
 // committed move and so store the child incomplete, never complete under a stale chain.
 func TestConcurrentMoveAndChildInsert(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		f := newForest()
 		if _, err := e.populate(t, e.adA, t1, head(), f.at(ouA, inventory.KindOU, nc1), f.at(ouB, inventory.KindOU, nc1), f.at(ouX, inventory.KindOU, ouA)); err != nil {
@@ -537,7 +537,7 @@ func TestConcurrentMoveAndChildInsert(t *testing.T) {
 // The same race for a descendant already present: the stale-snapshot writer re-observes it under the old
 // chain while the move commits. It must not end complete with a chain that disagrees with its parent's.
 func TestConcurrentMoveAndKnownDescendant(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		f := newForest()
 		obs := []inventory.Observation{head(), f.at(ouA, inventory.KindOU, nc1), f.at(ouB, inventory.KindOU, nc1)}
@@ -607,7 +607,7 @@ func (e *env) raceWithMove(t *testing.T, move, late inventory.Observation) {
 func TestPopulateRefusesNonReadCommitted(t *testing.T) {
 	for _, level := range []string{"repeatable read", "serializable"} {
 		t.Run(level, func(t *testing.T) {
-			storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+			eachVersion(t, func(t *testing.T, s *storetest.Server) {
 				e := setup(t, s)
 				iso, err := store.Open(context.Background(), store.Config{DSN: e.d.AppDSN() + " default_transaction_isolation='" + level + "'"})
 				if err != nil {

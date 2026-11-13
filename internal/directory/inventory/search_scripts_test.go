@@ -38,7 +38,7 @@ func Test_search_fuzzy_kind_list_matches_the_migration_index(t *testing.T) {
 	if len(fuzzy) != 5 {
 		t.Fatalf("fuzzy-eligible kinds %v", fuzzy)
 	}
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		def := e.strings(t, `SELECT pg_get_indexdef(indexrelid) FROM pg_index WHERE indexrelid = 'public.inventory_search_keys_fuzzy'::regclass`)
 		t.Logf("fuzzy index: %v", def)
@@ -52,7 +52,7 @@ func Test_search_fuzzy_kind_list_matches_the_migration_index(t *testing.T) {
 // [UNVERIFIED]. Each script gets a misspelling of a seeded name; the result is recorded in the test log
 // and asserted, so a change of image shows here.
 func Test_search_fuzzy_per_script(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		sr := e.searcher(t)
@@ -121,7 +121,7 @@ func explain(ctx context.Context, tx store.Tx, sql string, args []any) (string, 
 // an index condition on a table with policy quals. The second half pins that known limit (follow-up
 // ticket); when a fix lands, it flips to requiring the index.
 func Test_search_plan_uses_the_indexes(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		var obs []inventory.Observation

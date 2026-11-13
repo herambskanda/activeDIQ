@@ -101,7 +101,7 @@ func (s synced) populate_(c inventory.ConnectionID, at time.Time, obs ...invento
 }
 
 func run(t *testing.T, f func(s synced)) {
-	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) { f(synced{setup(t, srv), t}) })
+	eachVersion(t, func(t *testing.T, srv *storetest.Server) { f(synced{setup(t, srv), t}) })
 }
 
 func TestMembership_synced_weak_good_and_flip(t *testing.T) { // cases 1 and 3

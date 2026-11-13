@@ -35,7 +35,7 @@ func fsp(guid string, rid uint32) inventory.Observation {
 // disabled member: each once, with its Via path, the cycle as a finding, and the principal unresolved
 // (AC-20). The oracle is an independent walk over the model (the tokenGroups comparison needs the lab).
 func Test_group_members_nested_cycle_fsp(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		c := e.adA
@@ -130,7 +130,7 @@ func sortedKeys(m map[string]bool) []string {
 // A user whose primary group is not Domain Users shows it, and a group whose only members are
 // primary-group users is not empty (AC-19). Ground truth is the model, not the dataset.
 func Test_primary_group_user_and_group_without_member_values(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		c := e.adA
@@ -171,7 +171,7 @@ func Test_primary_group_user_and_group_without_member_values(t *testing.T) {
 // Groups with 1,501 and 6,000 direct members count as many, with the measured times (AC-21).
 func Test_group_member_counts_at_scale(t *testing.T) {
 	requireScale(t)
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		c := e.adA
@@ -257,7 +257,7 @@ func (e *env) under(o inventory.Observation, parent string, chain ...string) inv
 
 // subtree counts of an OU with objects partly out of scope count the in-scope objects only (AC-5).
 func Test_ou_subtree_counts_in_scope_only(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		c := e.adA

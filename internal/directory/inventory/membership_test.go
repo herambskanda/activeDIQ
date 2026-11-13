@@ -83,7 +83,7 @@ func guids(g authz.Groups) []string {
 }
 
 func TestMembership_eligible_groups(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		if _, err := e.populate(t, e.adA, t1, adUser(mUser, nc1),
@@ -131,7 +131,7 @@ func TestMembership_eligible_groups(t *testing.T) {
 
 // TM-D18 D18-1 rule 6: a written-back AD copy, or one whose marker was not read, is unknown.
 func TestMembership_writtenBackADGroup(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		const mWB, mNoMark = "aaaaaaaa-0000-4000-8000-0000000000d1", "aaaaaaaa-0000-4000-8000-0000000000d2"
@@ -160,7 +160,7 @@ func TestMembership_writtenBackADGroup(t *testing.T) {
 }
 
 func TestMembership_via(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		// user -> sec -> outer, and a cycle outer -> sec.
@@ -235,7 +235,7 @@ func TestMembership_via(t *testing.T) {
 }
 
 func TestMembership_incomplete_not_complete(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		// The weak-DACL fact was never computed for mSec: it cannot be established, so it is omitted.
@@ -277,7 +277,7 @@ func TestMembership_incomplete_not_complete(t *testing.T) {
 }
 
 func TestMembership_unbound_account_has_no_groups(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		m := inventory.NewMembership(e.db, acctSrc{mAcct: {ID: mAcct, Kind: authn.KindLocal, State: authn.AccountActive}}, e.r, nil)
 		g, err := m.GroupsOf(context.Background(), e.a.String(), mAcct)
