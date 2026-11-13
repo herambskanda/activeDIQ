@@ -89,18 +89,6 @@ func (Writer) RefreshClosure(ctx context.Context, tx store.Tx, connection Connec
 	if len(dirty) == 0 {
 		return 0, nil
 	}
-	// The dirty groups and every live group above them: their rows are stale.
-	affected, err := scanGUIDs(tx.Query(ctx, `WITH RECURSIVE up(g) AS (
-			SELECT x FROM unnest($2::uuid[]) AS x
-		UNION
-			SELECT l.source_guid FROM public.links l JOIN up ON l.target_guid = up.g
-			JOIN public.directory_objects s ON s.tenant_id = l.tenant_id AND s.connection_id = l.connection_id AND s.object_guid = l.source_guid
-			WHERE l.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND l.connection_id = $1::uuid
-			AND l.link_attr = 'member' AND l.state = 'active' AND s.kind = 'group' AND s.state = 'live')
-		SELECT g::text FROM up`, string(connection), dirty))
-	if err != nil {
-		return 0, fmt.Errorf("inventory: closure: affected groups: %w", err)
-	}
 	// The decision about which groups are expanded is made over every live group of the connection, from the
 	// current links alone, so it never depends on what an earlier refresh held (see defaultRootRows).
 	universe, err := liveGroups(ctx, tx, connection)
@@ -115,6 +103,16 @@ func (Writer) RefreshClosure(ctx context.Context, tx store.Tx, connection Connec
 	if err != nil {
 		return 0, err
 	}
+	// The dirty groups and every live group above them: their rows are stale.
+	parents, err := scanGUIDs(tx.Query(ctx, `SELECT DISTINCT l.source_guid::text FROM public.links l
+		JOIN public.directory_objects s ON s.tenant_id = l.tenant_id AND s.connection_id = l.connection_id AND s.object_guid = l.source_guid
+		WHERE l.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND l.connection_id = $1::uuid
+		AND l.target_guid = ANY($2::uuid[]) AND l.link_attr = 'member' AND l.state = 'active' AND s.kind = 'group' AND s.state = 'live'`,
+		string(connection), dirty))
+	if err != nil {
+		return 0, fmt.Errorf("inventory: closure: affected groups: %w", err)
+	}
+	affected := affectedGroups(dirty, parents, edges)
 	marked, err := scanGUIDs(tx.Query(ctx, `SELECT group_guid::text FROM public.inventory_group_members
 		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND edge_kind = 'over_budget'`, string(connection)))
 	if err != nil {
@@ -215,6 +213,45 @@ func (Writer) RefreshClosure(ctx context.Context, tx store.Tx, connection Connec
 		return 0, fmt.Errorf("inventory: closure: clear marks: %w", err)
 	}
 	return rows, nil
+}
+
+// affectedGroups returns the dirty groups and every live group above them. The upward walk runs in Go over
+// the nesting edges already read, not as a recursive SQL join: that join's plan on a connection nobody has
+// ANALYZEd visited every link per level and every object per link (T-1175: 150 s for 127 levels over a
+// 2,000-member group), so the plan, not the data, decided whether the batch failed. parents are the direct
+// live parents of the dirty groups (a dirty group that is no longer a live group has no edge into it).
+// Linear in groups + edges.
+func affectedGroups(dirty, parents []string, edges map[string][]string) []string {
+	up := map[string][]string{}
+	for p, cs := range edges {
+		for _, c := range cs {
+			up[c] = append(up[c], p)
+		}
+	}
+	seen := make(map[string]bool, len(dirty)+len(parents))
+	var out, queue []string
+	visit := func(g string) {
+		if !seen[g] {
+			seen[g] = true
+			out = append(out, g)
+			queue = append(queue, g)
+		}
+	}
+	for _, g := range dirty {
+		visit(g)
+	}
+	for _, g := range parents {
+		visit(g)
+	}
+	for len(queue) > 0 {
+		g := queue[0]
+		queue = queue[1:]
+		for _, p := range up[g] {
+			visit(p)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // insertClosureSQL turns the groups each root reaches (root itself at depth 0) into member rows: every

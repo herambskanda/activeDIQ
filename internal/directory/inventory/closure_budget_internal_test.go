@@ -242,3 +242,12 @@ func Test_estimates_deep_chain(t *testing.T) {
 		t.Errorf("chain of %d took %v", n, took)
 	}
 }
+
+func Test_affectedGroups_walks_up_and_through_cycles(t *testing.T) {
+	edges := map[string][]string{"b": {"a"}, "c": {"b"}, "a": {"c"}, "x": {"y"}}
+	got := affectedGroups([]string{"a"}, []string{"gone-parent"}, edges)
+	want := []string{"a", "b", "c", "gone-parent"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
