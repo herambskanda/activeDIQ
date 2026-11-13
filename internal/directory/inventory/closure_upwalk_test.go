@@ -39,11 +39,10 @@ func Test_group_closure_upward_walk_needs_no_statistics(t *testing.T) {
 		}
 		took := time.Since(start)
 		t.Logf("one member added under a %d-deep chain: %v", depth, took)
-		// The batch rewrites all 128 groups (about 254,000 rows, most of the time spent in the foreign-key
-		// checks of the insert, not in the walk), so the bound here only guards:
-		// no statement near the 30 s timeout and no failure.
-		if took > 90*time.Second {
-			t.Errorf("took %v, want under 90 s", took)
+		// Acceptance of T-1175: the whole batch, not only the walk, finishes within 30 s on both versions. The
+		// closure of all 128 groups is recomputed (about 254,000 rows) but only the rows that differ are written.
+		if took > 30*time.Second {
+			t.Errorf("took %v, want under 30 s", took)
 		}
 		top := hGUID(2, depth)
 		if n := e.count(t, `SELECT count(*) FROM public.inventory_group_members WHERE group_guid = $1::uuid AND member_guid = $2::uuid`, top, guids[members]); n != 1 {
