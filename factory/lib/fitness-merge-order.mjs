@@ -23,6 +23,9 @@ export const GRANDFATHER_UNTIL = '6cb96d24d8d21c7bb211c6b296ad777fb9a02a44';
 export const KNOWN_EXCEPTIONS = Object.freeze([
   // T-1191 landed carrying T-1189's mapper (stacked by hand) while T-1189 itself was still in its own train.
   { sha: '1e0f197596cd', id: 'T-1191', dep: 'T-1189', reason: 'stacked by hand before T-1706 existed' },
+  // Waiver T-1946, approved by principal-engineer 2026-11-13, CEO notified (see ADR-0012 "Recorded waivers").
+  // T-1101 was merged while its dependency T-1100 was still blocked and unmerged; history cannot be rewritten.
+  { sha: '1514a36eff53', id: 'T-1101', dep: 'T-1100', reason: 'merged before dependency T-1100 reached main (historical; waiver T-1946, 2026-11-13)' },
 ]);
 
 /** The bound tests: id -> test file and the title prefix every subtest of that part carries. */

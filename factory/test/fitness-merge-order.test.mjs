@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { checkHistory, checkBound, stackingLanded } from '../lib/fitness-merge-order.mjs';
+import { checkHistory, checkBound, stackingLanded, KNOWN_EXCEPTIONS } from '../lib/fitness-merge-order.mjs';
 
 const g = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8' }).trim();
 
@@ -93,4 +93,23 @@ test('M5 recorded exceptions are exact: the listed merge+dependency passes, a si
   assert.equal(checkHistory({ ...base, exceptions: [{ sha: sha.slice(0, 12), id: 'T-2', dep: 'T-9' }] }).violations.length, 1);
   assert.equal(checkHistory({ ...base, exceptions: [{ sha: '000000000000', id: 'T-2', dep: 'T-1' }] }).violations.length, 1);
   assert.equal(checkHistory({ ...base, exceptions: [] }).violations.length, 1);
+});
+
+test('M5 waiver T-1946 is exact: the recorded T-1101/T-1100 pair passes, another pair or a re-merge still fails', () => {
+  const d = repo(); land(d, 'T-1101'); land(d, 'T-1100');
+  const sha = g(d, 'log', '--first-parent', '--format=%H', '--grep=^Merge T-1101:');
+  const waiver = { sha: sha.slice(0, 12), id: 'T-1101', dep: 'T-1100', reason: 'test' };
+  const deps1 = { 'T-1101': ['T-1100'] };
+  assert.equal(checkHistory(opts(d, deps1)).violations.length, 1); // unwaived: fails
+  assert.deepEqual(checkHistory({ ...opts(d, deps1), exceptions: [waiver] }).violations, []);
+  land(d, 'T-1102'); land(d, 'T-1103');
+  assert.equal(checkHistory({ ...opts(d, { 'T-1102': ['T-1103'] }), exceptions: [waiver] }).violations.length, 1); // other pair
+  const e = repo(); land(e, 'T-1101'); land(e, 'T-1100');
+  assert.equal(checkHistory({ ...opts(e, deps1), exceptions: [{ ...waiver, sha: 'deadbeef0000' }] }).violations.length, 1); // other merge commit
+});
+
+test('the real waiver list holds exactly the recorded entries', () => {
+  const w = KNOWN_EXCEPTIONS.find((e) => e.id === 'T-1101');
+  assert.deepEqual({ sha: w.sha, dep: w.dep }, { sha: '1514a36eff53', dep: 'T-1100' });
+  assert.equal(KNOWN_EXCEPTIONS.length, 2);
 });
