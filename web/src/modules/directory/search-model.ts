@@ -1,4 +1,5 @@
 import { ApiError, type Problem } from "../../api/client";
+import { t } from "./messages";
 
 /** How many users one search asks for. The API defaults to 25 and caps at 100. */
 export const SEARCH_LIMIT = 25;
@@ -15,10 +16,10 @@ const REFUSED_CHARACTERS = /[()*\\&|=!<>~\x00-\x1f\x7f]/;
 /** Answers why `q` would be refused, or undefined when it can be sent. An empty q is not an error: it is no search. */
 export function validateQuery(q: string): string | undefined {
   if (q.length > MAX_QUERY_LENGTH) {
-    return `Search text can be at most ${MAX_QUERY_LENGTH} characters.`;
+    return t("queryTooLong", { max: MAX_QUERY_LENGTH });
   }
   if (REFUSED_CHARACTERS.test(q)) {
-    return "Search text can't contain ( ) * \\ & | = ! < > ~ or control characters.";
+    return t("queryRefused");
   }
   return undefined;
 }
@@ -49,45 +50,43 @@ export function failureOf(error: unknown): Failure {
       case 403:
         return {
           kind: "denied",
-          title: "You don't have permission to search users",
-          detail:
-            "Searching directory users needs the directory.read permission. Ask an administrator to grant it.",
+          title: t("deniedTitle"),
+          detail: t("deniedDetail"),
           ...withId,
         };
       case 401:
         return {
           kind: "unauthenticated",
-          title: "Your session has ended",
-          detail: "Sign in again; you will come back to this search.",
+          title: t("unauthTitle"),
+          detail: t("unauthDetail"),
           ...withId,
         };
       case 400:
         return {
           kind: "invalid",
-          title: "The server rejected that search",
+          title: t("invalidTitle"),
           detail: error.problem.detail ?? error.problem.title,
           ...withId,
         };
       case 429:
         return {
           kind: "rate-limited",
-          title: "Too many searches",
-          detail: "Wait a moment, then retry.",
+          title: t("rateTitle"),
+          detail: t("rateDetail"),
           ...withId,
         };
       default:
         return {
           kind: "error",
-          title: "The search failed",
-          detail:
-            "The server could not answer. Retry; if it keeps failing, quote the trace ID to your administrator.",
+          title: t("errorTitle"),
+          detail: t("errorDetail"),
           ...withId,
         };
     }
   }
   return {
     kind: "unreachable",
-    title: "Can't reach the server",
-    detail: "Check your connection, then retry.",
+    title: t("unreachableTitle"),
+    detail: t("unreachableDetail"),
   };
 }

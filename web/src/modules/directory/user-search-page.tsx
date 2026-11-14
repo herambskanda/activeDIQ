@@ -13,6 +13,7 @@ import { api } from "../../api/client";
 import { SEARCH_LIMIT, validateQuery } from "./search-model";
 import { type ApiClient, type DirectoryUser, useUserSearch } from "./use-user-search";
 import { useQueryInUrl } from "./use-query-in-url";
+import { t } from "./messages";
 
 /** How long typing must pause before the search is sent. */
 export const DEBOUNCE_MS = 300;
@@ -46,36 +47,34 @@ export function UserSearchPage({ client = api }: { readonly client?: ApiClient }
 
   return (
     <main className="diq-page">
-      <h1 className="diq-page__title">Users</h1>
+      <h1 className="diq-page__title">{t("pageTitle")}</h1>
       <form role="search" onSubmit={submit}>
         <TextInput
-          label="Search users"
+          label={t("searchLabel")}
           inputRef={input}
           type="search"
           autoComplete="off"
           spellCheck={false}
-          placeholder="Name, account name or user principal name"
+          placeholder={t("searchPlaceholder")}
           value={text}
           error={invalid}
           onChange={(e) => setText(e.target.value)}
-          trailing={text !== "" && <Button onClick={clear}>Clear</Button>}
+          trailing={text !== "" && <Button onClick={clear}>{t("clear")}</Button>}
         />
       </form>
 
       <section aria-labelledby={`${resultsId}-results`} aria-busy={state.status === "loading"}>
         <h2 id={`${resultsId}-results`} className="diq-sr-only">
-          Results
+          {t("resultsHeading")}
         </h2>
-        {state.status === "idle" && (
-          <StatePanel>Type a name, account name or user principal name to find users.</StatePanel>
-        )}
-        {state.status === "loading" && <Skeleton label="Searching" />}
+        {state.status === "idle" && <StatePanel>{t("idlePrompt")}</StatePanel>}
+        {state.status === "loading" && <Skeleton label={t("searching")} />}
         {state.status === "failed" && (
           <StatePanel tone="error" title={state.failure.title}>
             <p>{state.failure.detail}</p>
             {state.failure.traceId !== undefined && (
               <p>
-                Trace ID <span className="diq-mono">{state.failure.traceId}</span>
+                {t("traceId")} <span className="diq-mono">{state.failure.traceId}</span>
               </p>
             )}
             {state.failure.kind === "unauthenticated" && (
@@ -86,20 +85,20 @@ export function UserSearchPage({ client = api }: { readonly client?: ApiClient }
                   window.location.assign(`/sign-in?next=${encodeURIComponent(here)}`);
                 }}
               >
-                Sign in
+                {t("signIn")}
               </Button>
             )}
             {state.failure.kind !== "denied" && state.failure.kind !== "unauthenticated" && (
               <Button variant="primary" onClick={retry}>
-                Retry
+                {t("retry")}
               </Button>
             )}
           </StatePanel>
         )}
         {state.status === "done" && state.users.length === 0 && (
-          <StatePanel title={`No users match “${committed}”`}>
-            <p>Check the spelling, or try part of the account name or user principal name.</p>
-            <Button onClick={clear}>Clear search</Button>
+          <StatePanel title={t("noMatchTitle", { query: committed })}>
+            <p>{t("noMatchHint")}</p>
+            <Button onClick={clear}>{t("clearSearch")}</Button>
           </StatePanel>
         )}
         {state.status === "done" && state.users.length > 0 && <Results users={state.users} />}
@@ -108,33 +107,34 @@ export function UserSearchPage({ client = api }: { readonly client?: ApiClient }
   );
 }
 
-const COLUMNS: readonly Column<DirectoryUser>[] = [
+// A function, not a constant: headers come from the catalogue in the locale current at render.
+const columns = (): readonly Column<DirectoryUser>[] => [
   {
     key: "name",
-    header: "Display name",
+    header: t("colDisplayName"),
     rowHeader: true,
     cell: (u) => u.displayName,
     title: (u) => u.displayName,
   },
   {
     key: "sam",
-    header: "Account name",
+    header: t("colAccountName"),
     mono: true,
     cell: (u) => u.samAccountName,
     title: (u) => u.samAccountName,
   },
   {
     key: "upn",
-    header: "User principal name",
+    header: t("colUpn"),
     mono: true,
     cell: (u) => u.userPrincipalName,
     title: (u) => u.userPrincipalName,
   },
   {
     key: "status",
-    header: "Status",
+    header: t("colStatus"),
     cell: (u) => (
-      <Chip tone={u.enabled ? "ok" : "muted"}>{u.enabled ? "Enabled" : "Disabled"}</Chip>
+      <Chip tone={u.enabled ? "ok" : "muted"}>{u.enabled ? t("enabled") : t("disabled")}</Chip>
     ),
   },
 ];
@@ -145,10 +145,15 @@ function Results({ users }: { readonly users: readonly DirectoryUser[] }) {
     <>
       <p className="diq-hint" role="status">
         {capped
-          ? `Showing the first ${users.length} matches. Type more to narrow the search.`
-          : `${users.length} ${users.length === 1 ? "user" : "users"} found.`}
+          ? t("resultsCapped", { count: users.length })
+          : t("resultsFound", { count: users.length })}
       </p>
-      <Table caption="Matching users" columns={COLUMNS} rows={users} rowKey={(u) => u.objectGuid} />
+      <Table
+        caption={t("resultsCaption")}
+        columns={columns()}
+        rows={users}
+        rowKey={(u) => u.objectGuid}
+      />
     </>
   );
 }

@@ -1,4 +1,5 @@
 import type { WebModule } from "../../app/modules";
+import { t } from "./messages";
 import { UserSearchPage } from "./user-search-page";
 
 const USERS_PATH = "/directory/users";
@@ -10,7 +11,7 @@ export const directoryModule: WebModule = {
     r.route({ path: USERS_PATH, component: UserSearchPage });
     r.palette({
       id: "directory.search-users",
-      label: "Search users",
+      label: t("paletteSearchUsers"),
       keywords: ["find", "user", "account", "people", "directory"],
       route: USERS_PATH,
     });
