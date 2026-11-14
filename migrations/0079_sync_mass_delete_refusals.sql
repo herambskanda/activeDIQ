@@ -4,10 +4,12 @@
 --  * One row per refusal episode of one connection. A refusal that meets an open row of the same
 --    connection refreshes its counts (state open); an acknowledgement turns open into acknowledged,
 --    recording the operator's note and the human behind the request; the next reconcile that takes the
---    allowance turns it into consumed, whatever the outcome. The allowance is one-shot: a second
+--    allowance turns it into consumed (spent by the reconcile that deletes or is refused
+--    again; a lease or listing failure leaves it in force). The allowance is one-shot: a second
 --    refusal inserts a new open row and needs a new note.
 --  * allow_share is the largest delete share the one reconcile may use: the share the refused diff
---    needed (forest and every naming context) plus a margin, never above 1. The note is operator text, bounded; it is never a secret. The same note
+--    needed (forest and every naming context) plus a margin, never above 1.
+--  * The note is operator text, bounded; it is never a secret. The same note
 --    and principal are written to the audit trail by the acknowledging Action.
 
 -- write-class: sync_mass_delete_refusals config

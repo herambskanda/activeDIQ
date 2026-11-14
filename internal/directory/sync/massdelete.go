@@ -17,8 +17,8 @@ var _ = tablekind.Declare(tablekind.Table{Name: "public.sync_mass_delete_refusal
 
 // Mass-delete acknowledgement (T-1298). A reconcile that inventory.ErrMassDelete refused is recorded; an
 // operator with the permission acknowledges the refusal with a note; the next reconcile of the connection
-// may delete up to the acknowledged share once. The allowance is spent by that reconcile whatever its
-// outcome, so a second refusal needs a new note.
+// may delete up to the acknowledged share once. The allowance is spent by the reconcile that deletes or is
+// refused again (a lease or listing failure leaves it in force), so a second refusal needs a new note.
 
 // Acknowledgement errors.
 var (
