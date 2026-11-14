@@ -30,6 +30,19 @@ accepted height leak. The rows-examined requirement (exactly equal) and SE5's pl
 unchanged, so no fitness check weakens. The T-1335 test already implements this formula.
 Ratified by factory-director 2026-11-04 (notice D-0028).
 
+E2 (2026-11-04, T-1183, from the T-1096 and T-1100 builds and security-architect's T-1183 note).
+Both parts make a rule stricter or state what was built; no rule or fitness check weakens.
+- **`cursor_requires_type` is confirmed in the contract** (rule 12). A cursor pages one group, and
+  the MAC binds the type facet, so a cursor without `type` could never verify. It gets its own code
+  (rather than `cursor_invalid`) because the client's fix differs: send the type back, not search
+  again. It is a 400 `search-query-invalid` at `/cursor`, refused before anything is read
+  (`Test_cursor_is_bound_and_verified_before_anything_is_read`).
+- **Rule 15 names the cursor and the server-side guarantee.** A cursor holds the lower-cased display
+  name and GUIDs of the last hit (MAC'd, not encrypted), so it is kept out of the URL like refused
+  text, and redacted like `q` if it ever arrives in one. The server records the path only today
+  (apihost has no access-log or trace middleware), and the console sends `Referrer-Policy:
+  no-referrer`. `Test_console_search_query_never_reaches_a_log_line` (apihost) is the SE4 check.
+
 **Revision 2 (2026-10-31, after the T-1093 review).** These are the changes in this revision:
 - **M1:** rule 7 now case-folds before the fold table.
 - **M2, M3 and M4:** rules 12 and 13 replace the silent candidate cap with a work ceiling W. The
@@ -534,15 +547,15 @@ RLS and a non-owner role; warm cache; t = 0.5; SQL in `factory/demos/evidence/T-
 
    | IA §5.2 shape | Served at 2a from | Key kinds (class) | Not served at 2a → follow-up |
    |---|---|---|---|
-   | Free text | `display_name`; `rdn` (cn) | `name` (prefix, fuzzy), `name_word` (prefix; rev 3: no longer fuzzy, §3a) | `givenName` + `sn` in both orders, `title`, `department` → **T-1129** (until then "Raman, Priya" matches a displayName or cn written in either order, through the comma swap and trigram order-insensitivity) |
+   | Free text | `display_name`; `rdn` (cn) | `name` (prefix, fuzzy), `name_word` (prefix; rev 3: no longer fuzzy, §3a) | Served since T-1129: `givenName` + `sn` in both orders (`name`, `name_word` keys), `title` and `department` (`org_text`, prefix, whole value and words) |
    | `sam`, `DOMAIN\sam`, `sam@dnsdomain` | `sam_account_name`; computers also without the trailing `$` | `sam` (exact, prefix, fuzzy) | The `DOMAIN\` and `@dnsdomain` parts narrow to the connection whose NetBIOS or DNS domain name matches, **if** the connection record holds that name (T-1095 confirms). Otherwise the domain part is dropped and `sam` matches in every connection. It is never an error |
-   | `x@y` | `upn`; contact `mail` (D3) | `upn`, `mail` (exact, prefix; rev 3: no longer fuzzy, §3a. A misspelt address finds its object through the `name` or `sam` key) | user `mail`, `proxyAddresses`, `mailNickname` → **T-1129** |
-   | Digits | none | | `employeeID`, `employeeNumber` → **T-1129**. Until then digits are matched as free text |
-   | `S-1-5-…` | `sid` (canonical string form) | `sid` (exact) | `sIDHistory` → **T-1129** |
+   | `x@y` | `upn`; contact `mail` (D3) | `upn`, `mail` (exact, prefix; rev 3: no longer fuzzy, §3a. A misspelt address finds its object through the `name` or `sam` key) | Served since T-1129: user `mail` (any kind), `proxyAddresses` of type smtp (`mail` key), `mailNickname` (`mail_nickname`, exact, prefix) |
+   | Digits | none | | T-1129: `employeeID`, `employeeNumber` (`employee_id`, exact, prefix; leading zeros kept) |
+   | `S-1-5-…` | `sid` (canonical string form) | `sid` (exact) | T-1129: `sIDHistory` (`sid_history`, exact) |
    | GUID, with or without braces | `object_guid`; `consistency_guid` (as a GUID and as base64) | `guid`, `consistency_guid` (exact) | The Entra object ID is indexed, but Entra objects are **admitted by no 2a scope kind**: they carry no `nc_guid`, and the 2a kinds are AD-only. They become findable when an Entra read-scope root kind exists → **T-1131** |
    | `CN=…,DC=…` | `dn` snapshot | `dn` (exact) | Descendants of a moved OU have stale `dn` keys until T-0988 lands. Rule 5 requires T-0988 to rewrite their keys too |
-   | Host name or FQDN | computer `rdn`/`sam` without `$`; `dNSHostName` | `name`, `dns_host` (exact, prefix) | `servicePrincipalName` values → **T-1129** |
-   | 8 hex characters (BitLocker key ID) | none | | `msFVE-RecoveryInformation` child CN only, **never** the recovery password; Entra-escrowed keys come from Graph → **T-1129**. **Gated by the BitLocker read permission, not `directory.read`** (below) |
+   | Host name or FQDN | computer `rdn`/`sam` without `$`; `dNSHostName` | `name`, `dns_host` (exact, prefix) | T-1129: `servicePrincipalName` values (`spn`, exact, prefix; the host part is also a `dns_host` key). At most 64 values per object are kept |
+   | 8 hex characters (BitLocker key ID) | none | | `msFVE-RecoveryInformation` child CN only, **never** the recovery password; Entra-escrowed keys come from Graph → **T-1931** (split from T-1129: the catalogue has no BitLocker permission yet, so the kind is not indexed). **Gated by the BitLocker read permission, not `directory.read`** (below) |
    | 48-digit recovery password | **refused**: 400, never echoed or logged (T-1096 AC5). It is recognised on the NFKC form (rule 7), so full-width digits and other scripts' digits are refused too. The browser also refuses it (IA §5.2) and never puts it in a URL | | |
 
    The shape is recognised in `searchkey.Classify` and is never passed through to SQL as a string
@@ -651,8 +664,10 @@ RLS and a non-owner role; warm cache; t = 0.5; SQL in `factory/demos/evidence/T-
     - **The cursor is opaque and bound to its query.** It carries the rank tuple of the last admitted
       hit and an HMAC-SHA256 under a server key. The MAC covers that tuple, the normalised query, the
       class set, the type facet and `ReadScope.Fingerprint()` of every scope passed. A cursor
-      presented with a different query, facet or scope, or with a bad MAC, is 400, and the request
-      reads nothing.
+      presented with a different query, facet or scope, or with a bad MAC, is 400
+      (`cursor_invalid`), and the request reads nothing. A cursor sent without its type facet is 400
+      `cursor_requires_type` at `/cursor`, before anything is read (amendment E2): the MAC binds the
+      facet, and the client's fix is to send the type back, not to search again.
     - **No frozen pages.** Search is not a frozen report run, so ADR-0010 does not apply. A page
       re-runs the statement, so pages may shift if the inventory changes in between.
 13. **The work per query is bounded, whatever the scope's shape (T-0995 class).** The values are
@@ -733,6 +748,15 @@ RLS and a non-owner role; warm cache; t = 0.5; SQL in `factory/demos/evidence/T-
       bar for back, forward and bookmarking. When that page is loaded straight from the server,
       the access log and the traces **redact `q` on every route**. The server records only the rune
       length, the recognised shape and the class set (T-1096).
+    - **Cursor (E2).** A "show all" cursor holds the lower-cased display name and GUIDs of the last
+      hit; it is MAC'd but not encrypted. The API carries it in the `POST` body. The console keeps
+      it in client or history state, **never in the URL**. A cursor that arrives in a URL is
+      redacted exactly like `q`.
+    - **Server today (E2).** apihost has no access-log or trace middleware, and its only request
+      log line (`render.go`, an unexpected error) records `r.URL.Path`, never the query string.
+      Any access log, trace exporter or request logger added later records the path and status
+      only, never `RawQuery`, `RequestURI` or `URL.String()`. The console answers with
+      `Referrer-Policy: no-referrer`, so the `/search` URL does not leave in a `Referer` header.
     - **Handler.** The search handler, its errors and its traces never echo the text. A refused
       query (rule 7) is logged only with its refusal reason.
     - **Browser.** The console never navigates to a URL holding a query the browser has refused
@@ -999,7 +1023,10 @@ in the nightly job. Each static check has a failing self-test fixture (T-1126).
     another script's digits, with and without dashes, is refused. It does not appear in the logs, in
     the traces or in the access log.
   - **Search text.** `q` on the console's `/search` route appears in no access-log or trace line;
-    only its length does (rule 15).
+    only its length does (rule 15). The same holds for a cursor in that URL, and the console
+    answers with `Referrer-Policy: no-referrer`. Bound test:
+    `Test_console_search_query_never_reaches_a_log_line` in `internal/platform/apihost` (E2;
+    mutation-checked: logging `r.URL.String()` or relaxing the referrer policy fails it).
   - **Folding.** Every row of rule 7's vector table folds the same way for keys and for queries.
     That includes the upper-case and lower-case pairs Ł/ł, Ø/ø and İ/i, and `ẞ`.
   - **`PrefixUpper`.** The U+D7FF and U+10FFFF edges give the bounds rule 8 states.
