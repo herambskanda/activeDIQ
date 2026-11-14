@@ -11,8 +11,8 @@ package rights
 //
 // Scope (stated, not hidden): one domain (the bound DC's) plus the Configuration and Schema NCs, the
 // same scope as the tier0 classifier. Windows-lab-only: exact ACE semantics of inherited
-// AdminSDHolder ACEs (SDProp, CC-VER-06), `tokenGroupsGlobalAndUniversal` readability (R1), R10 and
-// R11 expectations, and the second-domain and global-catalog cases.
+// AdminSDHolder ACEs (SDProp, CC-VER-06), `tokenGroupsGlobalAndUniversal` readability (R1), R10/R11 ACE
+// semantics on real LAPS/BitLocker child objects (T-2069 states them; Samba cannot prove them), and the second-domain and global-catalog cases.
 
 import (
 	"context"
@@ -1237,4 +1237,19 @@ func (c *adCheck) broad(m *member, d *descriptor, basis []v1.Tier0Basis) {
 				m.g, "broad:"+h.kind.String()+":"+aceQualifier(a))
 		}
 	}
+}
+
+// MissingReadRight reports whether a V9 finding is the named "rights missing" result for a secret
+// read family (R10 LAPS, R11 BitLocker). OBJ7 and OBJ8 call it on a run's findings to degrade to a
+// named result instead of a generic error; a finding for a held right never exists, so a clean run
+// returns false.
+func MissingReadRight(f *v1.RightsFinding) (v1.RightsFamily, bool) {
+	if f.GetCode() != CodeMissingFamily || f.GetKind() != v1.FindingKind_FINDING_KIND_MISSING_RIGHT {
+		return 0, false
+	}
+	switch fam := f.GetFamily(); fam {
+	case v1.RightsFamily_RIGHTS_FAMILY_AD_R10_LAPS_READ, v1.RightsFamily_RIGHTS_FAMILY_AD_R11_BITLOCKER_READ:
+		return fam, true
+	}
+	return 0, false
 }
