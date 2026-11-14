@@ -17,7 +17,8 @@
 // and is otherwise reported in ApplyReport.NeedsRead, never stored half. Member edges are an authorization input,
 // so a change that cannot be applied in full fails closed: a removal (or a whole set) naming a member without a
 // GUID, and any change the mapper refuses whose object GUID parsed, put that object in NeedsRead and end a stored
-// group's active member edges until the engine's read names them again. The write itself is the inventory
+// group's active member edges, or a stored principal's primary_group edge, until the engine's read names
+// them again. The write itself is the inventory
 // writer's patch mode (inventory.Ingester.ApplyPatches); the engine that reads the feed is a later brick.
 //
 // The rules the mapping holds to:
