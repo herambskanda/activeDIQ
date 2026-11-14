@@ -41,7 +41,7 @@ type (
 	// Cursors is the lease-fenced cursor store (Store).
 	Cursors interface {
 		Claim(ctx context.Context, tx store.Tx, k Key, l jobs.Lease) (Cursor, error)
-		CompleteScan(ctx context.Context, tx store.Tx, k Key, l jobs.Lease, at time.Time) (Cursor, error)
+		CompleteScan(ctx context.Context, tx store.Tx, k Key, l jobs.Lease, at time.Time, dsa string) (Cursor, error)
 	}
 	// Domains lists the domain naming contexts the admin manages on a connection (DM-14.I1, FR-24). The
 	// engine reads exactly these and nothing else; it re-checks that each is a domain NC.
@@ -93,6 +93,9 @@ var (
 	ErrIncomplete = errors.New("sync: the search ended without a completion marker")
 	// ErrProtocol: the connector's stream broke the ScopedSearch contract.
 	ErrProtocol = errors.New("sync: the search stream violates the contract")
+	// ErrPinUnverified: the reconcile listing cannot be tied to the DC the full read used, because no full
+	// read recorded one or the connector answered from another DC. Nothing is deleted.
+	ErrPinUnverified = errors.New("sync: the listing is not from the DC the full read used")
 	// ErrConnector: the connector refused or failed the call. The detail is *ConnectorError.
 	ErrConnector = errors.New("sync: the connector failed the call")
 )

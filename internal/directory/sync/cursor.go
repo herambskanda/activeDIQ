@@ -248,6 +248,7 @@ type Cursor struct {
 	State          State
 	HasCookie      bool
 	IssuingDSA     string // the DC that issued the AD cookie (DM-19.I4); empty for Graph or no cookie
+	FullReadDSA    string // the DC that served the last completed full read; empty until one recorded it (T-1482)
 	LastFullSync   time.Time
 	LastChange     time.Time
 	FencingToken   int64
@@ -269,7 +270,7 @@ func (c Cursor) LogValue() slog.Value { return slog.StringValue(c.String()) }
 type Store struct{}
 
 const cursorColumns = `connection_id::text, partition, state, cookie IS NOT NULL, COALESCE(issuing_dsa_guid::text, ''),
-  last_full_sync_at, last_change_at, lease_fencing_token, state_changed_at`
+  COALESCE(full_read_dsa_guid::text, ''), last_full_sync_at, last_change_at, lease_fencing_token, state_changed_at`
 
 const keyMatch = `tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND partition = $2`
 
@@ -283,7 +284,7 @@ func scanCursor(r rowScanner, extra ...any) (Cursor, error) {
 		st       string
 		full, ch *time.Time
 	)
-	dest := append([]any{&conn, &p, &st, &c.HasCookie, &c.IssuingDSA, &full, &ch, &c.FencingToken, &c.StateChangedAt}, extra...)
+	dest := append([]any{&conn, &p, &st, &c.HasCookie, &c.IssuingDSA, &c.FullReadDSA, &full, &ch, &c.FencingToken, &c.StateChangedAt}, extra...)
 	if err := r.Scan(dest...); err != nil {
 		return Cursor{}, err
 	}
@@ -495,8 +496,14 @@ func (Store) CompleteFull(ctx context.Context, tx store.Tx, k Key, l jobs.Lease,
 // cookie, because an AD initial state is a ScopedSearch and not a DirSync read (connector contract §6.1): the
 // change-feed ticket primes the cookie, so an incremental cursor with no cookie (Position's Cookie.IsZero)
 // means "no feed position yet", never "feed caught up". A paused cursor is ErrIllegalTransition. Call it in
-// the transaction that stores the last batch of the read's inventory rows (DM-19.I1).
-func (Store) CompleteScan(ctx context.Context, tx store.Tx, k Key, l jobs.Lease, at time.Time) (Cursor, error) {
+// the transaction that stores the last batch of the read's inventory rows (DM-19.I1). dsa is the objectGUID of
+// the DC that served the read (empty when the connector did not say); Reconcile pins its listing to it, and an
+// older read finishing later does not replace it.
+func (Store) CompleteScan(ctx context.Context, tx store.Tx, k Key, l jobs.Lease, at time.Time, dsa string) (Cursor, error) {
+	fullDSA, err := optGUID(dsa)
+	if err != nil {
+		return Cursor{}, err
+	}
 	if err := k.checkLease(l); err != nil {
 		return Cursor{}, err
 	}
@@ -508,11 +515,12 @@ func (Store) CompleteScan(ctx context.Context, tx store.Tx, k Key, l jobs.Lease,
 	}
 	return written(ctx, tx, k, l.Token, StateIncremental, tx.QueryRow(ctx, `UPDATE public.sync_cursors SET state = 'incremental',
 		last_full_sync_at = GREATEST(last_full_sync_at, $5::timestamptz),
+		full_read_dsa_guid = CASE WHEN last_full_sync_at IS NULL OR $5::timestamptz >= last_full_sync_at THEN $6::uuid ELSE full_read_dsa_guid END,
 		state_changed_at = CASE WHEN state = 'incremental' THEN state_changed_at ELSE now() END,
 		lease_fencing_token = $3, updated_at = now()
 		WHERE `+keyMatch+` AND lease_fencing_token <= $3 AND state = ANY($4)
 		RETURNING `+cursorColumns, string(k.Connection), string(k.Partition), l.Token,
-		[]string{string(StateInitialSync), string(StateResyncRequired), string(StateIncremental)}, at.UTC()))
+		[]string{string(StateInitialSync), string(StateResyncRequired), string(StateIncremental)}, at.UTC(), fullDSA))
 }
 
 // RequireResync records that the cookie is unusable (DM-19.I3: invalid or expired; I4: issued by another

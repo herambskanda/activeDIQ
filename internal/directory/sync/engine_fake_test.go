@@ -59,6 +59,13 @@ type fakeConnector struct {
 	extraNCs map[string]connectorv1.NamingContextKind // configuration/schema NCs Describe also reports
 	maxPage  uint32
 	dsa      uint64
+	// peers are other DCs of the same forest by DSA id: a request pinned to one is served from its domains
+	// (its replication state), and a pin that names none of them, nor this fake's own dsa, is unavailable.
+	peers map[uint64]map[string]*fdom
+	// ignorePin answers from this fake's own dsa whatever the request pinned.
+	ignorePin bool
+	// served is the DSA that answered each search, in order.
+	served []uint64
 
 	// Faults, applied to the main pass of the named domain (the one asking for more than two attributes).
 	cutAfter map[string]int // end the stream after n entries with no completion marker
@@ -130,11 +137,30 @@ func (f *fakeConnector) ScopedSearch(_ context.Context, req *connectorv1.ScopedS
 		return nil, status.Error(codes.InvalidArgument, "roots")
 	}
 	rec.nc = rec.roots[0]
-	d := f.doms[rec.nc]
+	doms, dsa := f.doms, f.dsa
+	if p := rec.pin; p != "" && !f.ignorePin {
+		switch {
+		case p == gtext(f.dsa):
+		default:
+			found := false
+			for id, pd := range f.peers {
+				if p == gtext(id) {
+					doms, dsa, found = pd, id, true
+				}
+			}
+			if !found {
+				return nil, status.Error(codes.Unavailable, "pinned dc unreachable")
+			}
+		}
+	}
+	f.mu.Lock()
+	f.served = append(f.served, dsa)
+	f.mu.Unlock()
+	d := doms[rec.nc]
 	if d == nil {
 		return nil, status.Error(codes.NotFound, "no such root")
 	}
-	s := &fstream{f: f, d: d, rec: rec, want: map[string]bool{}}
+	s := &fstream{f: f, d: d, dsa: dsa, rec: rec, want: map[string]bool{}}
 	for _, a := range rec.attrs {
 		s.want[strings.ToLower(a)] = true
 	}
@@ -169,6 +195,7 @@ type fstream struct {
 	grpc.ClientStream
 	f     *fakeConnector
 	d     *fdom
+	dsa   uint64
 	rec   searchRec
 	want  map[string]bool
 	pos   int
@@ -210,7 +237,7 @@ func (s *fstream) Recv() (*connectorv1.ScopedSearchResponse, error) {
 	case 2:
 		s.stage = 3
 		return &connectorv1.ScopedSearchResponse{Event: &connectorv1.ScopedSearchResponse_Completed{Completed: &connectorv1.SearchCompleted{
-			Observed: &connectorv1.Observation{Dc: &connectorv1.DcIdentity{DsaGuid: gid(s.f.dsa)}}}}}, nil
+			Observed: &connectorv1.Observation{Dc: &connectorv1.DcIdentity{DsaGuid: gid(s.dsa)}}}}}, nil
 	}
 	return nil, io.EOF
 }
