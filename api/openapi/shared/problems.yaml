@@ -77,6 +77,11 @@ components:
             $ref: shared/problems.yaml#/components/schemas/ProblemError
         directory:
           $ref: shared/problems.yaml#/components/schemas/ProblemDirectory
+        current:
+          description: >-
+            On a 409 preference-revision-conflict only: the stored preference (the UiPreference shape of getUiPreference), so the client can merge without a
+            second call. Absent when the preference was reset in between.
+          $ref: shared/uiprefs.yaml#/components/schemas/UiPreference
   responses:
     Validation:
       description: The request is invalid
@@ -219,6 +224,30 @@ components:
             type: /problems/conflict
             title: The object already exists or the request conflicts
             status: 409
+    PreferenceRevisionConflict:
+      description: >-
+        ifRevision does not match the stored revision of the preference. errors[].code is preference_revision_conflict and current is the
+        stored preference (absent when none is stored).
+      content:
+        application/problem+json:
+          schema:
+            $ref: shared/problems.yaml#/components/schemas/Problem
+          example:
+            type: /problems/preference-revision-conflict
+            title: The preference changed since it was read
+            status: 409
+            errors:
+              - {in: body, pointer: /ifRevision, code: preference_revision_conflict, detail: "ifRevision 2 does not match the stored revision 3."}
+            current:
+              key: home.widgets
+              schemaVersion: 1
+              revision: 3
+              value:
+                widgets:
+                  - id: 6f1d2c4a-8b3e-4f57-9a10-2d5c7e8b9a01
+                    definitionId: Stale-users
+                    presetId: default
+                    view: count
     PreconditionFailed:
       description: The precondition failed
       content:

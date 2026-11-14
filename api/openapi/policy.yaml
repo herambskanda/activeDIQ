@@ -34,6 +34,9 @@
 #                    update, delete and resume answer a non-owner 404, or a manage_all holder 403 not_owner; run now answers any non-owner 404. reports.deliver.external
 #                    is bound to NO operation: it guards only the external-recipient case of a schedule write (create, update, resume).
 #                    TM 7.4 has no reports row. Step-up is conditional and in-operation (TM-D30, kernel predicate): no stepUp row.
+#   uiprefs.self     getUiPreference, putUiPreference, deleteUiPreference (T-2081) are ordinary permissioned operations on the caller's own
+#                    rows: one x-permission, session cookie + CSRF only (no bearer scheme), no account or tenant parameter, no step-up,
+#                    not audited (bookkeeping, home-report-widgets.md W5). No row is stale or missing.
 #   stepUp           one row per permission of the TM §7.4 table (TM-D16), named when its operation lands.
 #   largeBodies      none planned.
 

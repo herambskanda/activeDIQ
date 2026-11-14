@@ -288,6 +288,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/preferences/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one of my preferences
+         * @description Answers the caller's own preference for the key, with the revision to send as ifRevision when changing it. 404 when the preference was never set (or was reset): the client then uses its default (for home.widgets, no widgets). The server never invents a value. Session principals only: an API token is refused with 403. Needs uiprefs.self.
+         */
+        get: operations["getUiPreference"];
+        /**
+         * Set one of my preferences
+         * @description Creates or replaces the caller's own preference for the key. The body carries ifRevision, the revision the client read: 0 creates, and any other value must equal the stored revision. A mismatch is 409 /problems/preference-revision-conflict with errors[].code preference_revision_conflict, and the body carries current, the stored preference, so two tabs never silently overwrite each other and the loser can merge. The value is validated against the key's schema: 400 with a per-field errors[] entry for a value that does not fit, and a key outside the closed registry is 400. Every write increments revision. No Idempotency-Key: ifRevision already makes a retry of the same write safe (a retry after success is a 409 that carries the value just written). Session principals only: an API token is refused with 403. Needs uiprefs.self. Bookkeeping class: not audited, no step-up.
+         */
+        put: operations["putUiPreference"];
+        post?: never;
+        /**
+         * Reset one of my preferences to its default
+         * @description Deletes the caller's own preference, so the client uses its default again. Idempotent: 204 whether or not a value was stored, and a later read is 404. It takes no ifRevision (a reset is a deliberate overwrite of whatever is stored). A later first write starts again at ifRevision 0. Session principals only: an API token is refused with 403. Needs uiprefs.self. Bookkeeping class: not audited.
+         */
+        delete: operations["deleteUiPreference"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/notify/siem-destinations": {
         parameters: {
             query?: never;
@@ -1057,6 +1085,40 @@ export interface components {
         HealthStatus: {
             status: components["schemas"]["HealthState"];
         };
+        /** @description One pinned report as stored. id is the server-minted identity of the widget. */
+        HomeWidget: {
+            definitionId: string;
+            /** Format: uuid */
+            id: string;
+            presetId: string;
+            view: components["schemas"]["HomeWidgetViewOut"];
+        };
+        /** @description One pinned report in a write. definitionId and presetId are references checked for shape only on write; whether the report still exists and is visible is decided on read. id is minted by the server: omit it for a new widget, send it back to keep an existing one. */
+        HomeWidgetIn: {
+            definitionId: string;
+            /** Format: uuid */
+            id?: string;
+            presetId: string;
+            view: components["schemas"]["HomeWidgetView"];
+        };
+        /** @description Value of home.widgets (schemaVersion 1) as stored. Array order is the order on screen. */
+        HomeWidgetsValue: {
+            widgets: components["schemas"]["HomeWidget"][];
+        };
+        /** @description Value of home.widgets (schemaVersion 1) in a write. Array order is the order on screen; at most 12; a duplicate (definitionId, presetId, view) triple is 400. No layout coordinates and no run parameters. */
+        HomeWidgetsValueIn: {
+            widgets: components["schemas"]["HomeWidgetIn"][];
+        };
+        /**
+         * @description How a pinned report is drawn (spec 3.1), as a request accepts it.
+         * @enum {string}
+         */
+        HomeWidgetView: "count" | "table" | "trend";
+        /**
+         * @description How a pinned report is drawn. Clients accept views they do not know.
+         * @enum {string}
+         */
+        HomeWidgetViewOut: "count" | "table" | "trend" | (string & {});
         /** @description How the user stands in the cross-directory correlation (DM-20) under TM-D17, computed from the stored correlation and the Entra connection's takeover protection. not_hybrid: no correlation is recorded. candidate, matched, broken: the strongest recorded state (matched over candidate over broken). unknown: the facts could not be read; treat as no authority. Only a matched correlation can carry authority, and only while takeover protection is attested and neither side is Tier 0. */
         HybridClassification: {
             carriesAuthority: boolean;
@@ -1287,6 +1349,8 @@ export interface components {
         /** @description An RFC 9457 problem. type is a relative reference, /problems/<slug>, from a closed catalogue. */
         Problem: {
             code?: string;
+            /** @description On a 409 preference-revision-conflict only: the stored preference (the UiPreference shape of getUiPreference), so the client can merge without a second call. Absent when the preference was reset in between. */
+            current?: components["schemas"]["UiPreference"];
             detail?: string;
             directory?: components["schemas"]["ProblemDirectory"];
             errors?: components["schemas"]["ProblemError"][];
@@ -2370,6 +2434,31 @@ export interface components {
         TotpCodeRequest: {
             code: components["schemas"]["SecretInput"];
         };
+        /** @description One stored preference of the caller's own account. value is shaped by key (today only home.widgets); a later key adds its own value schema. */
+        UiPreference: {
+            key: components["schemas"]["UiPreferenceKeyOut"];
+            /** @description Increments on every write. Send it back as ifRevision. */
+            revision: number;
+            /** @description The version of the key's value schema the stored value was written with. */
+            schemaVersion: number;
+            value: components["schemas"]["HomeWidgetsValue"];
+        };
+        /**
+         * @description The registered preference keys, as a request accepts them. Closed; a key outside it is 400. Later keys are additive.
+         * @enum {string}
+         */
+        UiPreferenceKey: "home.widgets";
+        /**
+         * @description The key of a stored preference. Clients accept keys they do not know.
+         * @enum {string}
+         */
+        UiPreferenceKeyOut: "home.widgets" | (string & {});
+        /** @description A write of the caller's own preference. The value is validated against the key in the path. */
+        UiPreferencePut: {
+            /** @description The revision read, or 0 to create. Anything else must equal the stored revision. */
+            ifRevision: number;
+            value: components["schemas"]["HomeWidgetsValueIn"];
+        };
         /** @description The authenticator's assertion, each field base64url (RFC 4648 section 5) without padding. */
         WebAuthnAssertion: {
             authenticatorData: string;
@@ -2692,6 +2781,45 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description ifRevision does not match the stored revision of the preference. errors[].code is preference_revision_conflict and current is the stored preference (absent when none is stored). */
+        PreferenceRevisionConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "current": {
+                 *         "key": "home.widgets",
+                 *         "revision": 3,
+                 *         "schemaVersion": 1,
+                 *         "value": {
+                 *           "widgets": [
+                 *             {
+                 *               "definitionId": "Stale-users",
+                 *               "id": "6f1d2c4a-8b3e-4f57-9a10-2d5c7e8b9a01",
+                 *               "presetId": "default",
+                 *               "view": "count"
+                 *             }
+                 *           ]
+                 *         }
+                 *       },
+                 *       "errors": [
+                 *         {
+                 *           "code": "preference_revision_conflict",
+                 *           "detail": "ifRevision 2 does not match the stored revision 3.",
+                 *           "in": "body",
+                 *           "pointer": "/ifRevision"
+                 *         }
+                 *       ],
+                 *       "status": 409,
+                 *       "title": "The preference changed since it was read",
+                 *       "type": "/problems/preference-revision-conflict"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description Too many requests */
         RateLimited: {
             headers: {
@@ -2949,6 +3077,8 @@ export interface components {
         IdempotencyKey: string;
         /** @description The ETag of the version being changed; a stale value answers precondition-failed. */
         IfMatch: string;
+        /** @description The preference key. A closed registry; a key outside it is 400. */
+        Key: components["schemas"]["UiPreferenceKey"];
         /** @description The operation to undo: the value of the ActiveDIQ-Operation-Id header that the Action-backed write answered. */
         OperationId: string;
         /** @description The nextCursor of the previous page. */
@@ -3384,6 +3514,96 @@ export interface operations {
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
             503: components["responses"]["NotReady"];
+        };
+    };
+    getUiPreference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The preference key. A closed registry; a key outside it is 400. */
+                key: components["parameters"]["Key"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The preference */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UiPreference"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    putUiPreference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The preference key. A closed registry; a key outside it is 400. */
+                key: components["parameters"]["Key"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UiPreferencePut"];
+            };
+        };
+        responses: {
+            /** @description The stored preference, with its new revision */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UiPreference"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["PreferenceRevisionConflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    deleteUiPreference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The preference key. A closed registry; a key outside it is 400. */
+                key: components["parameters"]["Key"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The preference is not stored */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
         };
     };
     listSiemDestinations: {

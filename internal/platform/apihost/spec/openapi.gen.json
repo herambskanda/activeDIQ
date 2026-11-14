@@ -105,6 +105,16 @@
           "type": "string"
         }
       },
+      "Key": {
+        "description": "The preference key. A closed registry; a key outside it is 400.",
+        "in": "path",
+        "name": "key",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/UiPreferenceKey"
+        },
+        "x-activediq-tag": "uiprefs"
+      },
       "OperationId": {
         "description": "The operation to undo: the value of the ActiveDIQ-Operation-Id header that the Action-backed write answered.",
         "in": "path",
@@ -518,6 +528,44 @@
           }
         },
         "description": "A precondition header is required"
+      },
+      "PreferenceRevisionConflict": {
+        "content": {
+          "application/problem+json": {
+            "example": {
+              "current": {
+                "key": "home.widgets",
+                "revision": 3,
+                "schemaVersion": 1,
+                "value": {
+                  "widgets": [
+                    {
+                      "definitionId": "Stale-users",
+                      "id": "6f1d2c4a-8b3e-4f57-9a10-2d5c7e8b9a01",
+                      "presetId": "default",
+                      "view": "count"
+                    }
+                  ]
+                }
+              },
+              "errors": [
+                {
+                  "code": "preference_revision_conflict",
+                  "detail": "ifRevision 2 does not match the stored revision 3.",
+                  "in": "body",
+                  "pointer": "/ifRevision"
+                }
+              ],
+              "status": 409,
+              "title": "The preference changed since it was read",
+              "type": "/problems/preference-revision-conflict"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "description": "ifRevision does not match the stored revision of the preference. errors[].code is preference_revision_conflict and current is the stored preference (absent when none is stored)."
       },
       "RateLimited": {
         "content": {
@@ -1316,6 +1364,118 @@
         "type": "object",
         "x-activediq-tag": "platform.health"
       },
+      "HomeWidget": {
+        "description": "One pinned report as stored. id is the server-minted identity of the widget.",
+        "properties": {
+          "definitionId": {
+            "maxLength": 64,
+            "minLength": 2,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "presetId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/HomeWidgetViewOut"
+          }
+        },
+        "required": [
+          "id",
+          "definitionId",
+          "presetId",
+          "view"
+        ],
+        "type": "object"
+      },
+      "HomeWidgetIn": {
+        "additionalProperties": false,
+        "description": "One pinned report in a write. definitionId and presetId are references checked for shape only on write; whether the report still exists and is visible is decided on read. id is minted by the server: omit it for a new widget, send it back to keep an existing one.",
+        "properties": {
+          "definitionId": {
+            "maxLength": 64,
+            "minLength": 2,
+            "pattern": "^[A-Za-z][A-Za-z0-9-]{1,63}$",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "presetId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/HomeWidgetView"
+          }
+        },
+        "required": [
+          "definitionId",
+          "presetId",
+          "view"
+        ],
+        "type": "object"
+      },
+      "HomeWidgetView": {
+        "description": "How a pinned report is drawn (spec 3.1), as a request accepts it.",
+        "enum": [
+          "count",
+          "table",
+          "trend"
+        ],
+        "type": "string"
+      },
+      "HomeWidgetViewOut": {
+        "description": "How a pinned report is drawn. Clients accept views they do not know.",
+        "enum": [
+          "count",
+          "table",
+          "trend"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open"
+      },
+      "HomeWidgetsValue": {
+        "description": "Value of home.widgets (schemaVersion 1) as stored. Array order is the order on screen.",
+        "properties": {
+          "widgets": {
+            "items": {
+              "$ref": "#/components/schemas/HomeWidget"
+            },
+            "maxItems": 12,
+            "type": "array"
+          }
+        },
+        "required": [
+          "widgets"
+        ],
+        "type": "object"
+      },
+      "HomeWidgetsValueIn": {
+        "additionalProperties": false,
+        "description": "Value of home.widgets (schemaVersion 1) in a write. Array order is the order on screen; at most 12; a duplicate (definitionId, presetId, view) triple is 400. No layout coordinates and no run parameters.",
+        "properties": {
+          "widgets": {
+            "items": {
+              "$ref": "#/components/schemas/HomeWidgetIn"
+            },
+            "maxItems": 12,
+            "type": "array"
+          }
+        },
+        "required": [
+          "widgets"
+        ],
+        "type": "object"
+      },
       "HybridClassification": {
         "description": "How the user stands in the cross-directory correlation (DM-20) under TM-D17, computed from the stored correlation and the Entra connection's takeover protection. not_hybrid: no correlation is recorded. candidate, matched, broken: the strongest recorded state (matched over candidate over broken). unknown: the facts could not be read; treat as no authority. Only a matched correlation can carry authority, and only while takeover protection is attested and neither side is Tier 0.",
         "properties": {
@@ -2075,6 +2235,10 @@
           "code": {
             "maxLength": 100,
             "type": "string"
+          },
+          "current": {
+            "$ref": "#/components/schemas/UiPreference",
+            "description": "On a 409 preference-revision-conflict only: the stored preference (the UiPreference shape of getUiPreference), so the client can merge without a second call. Absent when the preference was reset in between."
           },
           "detail": {
             "maxLength": 2048,
@@ -5718,6 +5882,71 @@
         "type": "object",
         "x-activediq-tag": "platform.authn"
       },
+      "UiPreference": {
+        "description": "One stored preference of the caller's own account. value is shaped by key (today only home.widgets); a later key adds its own value schema.",
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/UiPreferenceKeyOut"
+          },
+          "revision": {
+            "description": "Increments on every write. Send it back as ifRevision.",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "schemaVersion": {
+            "description": "The version of the key's value schema the stored value was written with.",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "value": {
+            "$ref": "#/components/schemas/HomeWidgetsValue"
+          }
+        },
+        "required": [
+          "key",
+          "schemaVersion",
+          "revision",
+          "value"
+        ],
+        "type": "object"
+      },
+      "UiPreferenceKey": {
+        "description": "The registered preference keys, as a request accepts them. Closed; a key outside it is 400. Later keys are additive.",
+        "enum": [
+          "home.widgets"
+        ],
+        "type": "string"
+      },
+      "UiPreferenceKeyOut": {
+        "description": "The key of a stored preference. Clients accept keys they do not know.",
+        "enum": [
+          "home.widgets"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open"
+      },
+      "UiPreferencePut": {
+        "additionalProperties": false,
+        "description": "A write of the caller's own preference. The value is validated against the key in the path.",
+        "properties": {
+          "ifRevision": {
+            "description": "The revision read, or 0 to create. Anything else must equal the stored revision.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "value": {
+            "$ref": "#/components/schemas/HomeWidgetsValueIn"
+          }
+        },
+        "required": [
+          "ifRevision",
+          "value"
+        ],
+        "type": "object"
+      },
       "WebAuthnAssertion": {
         "additionalProperties": false,
         "description": "The authenticator's assertion, each field base64url (RFC 4648 section 5) without padding.",
@@ -6876,6 +7105,223 @@
         "x-activediq-scope": "platform",
         "x-activediq-stability": "stable",
         "x-permission": "anonymous"
+      }
+    },
+    "/me/preferences/{key}": {
+      "delete": {
+        "description": "Deletes the caller's own preference, so the client uses its default again. Idempotent: 204 whether or not a value was stored, and a later read is 404. It takes no ifRevision (a reset is a deliberate overwrite of whatever is stored). A later first write starts again at ifRevision 0. Session principals only: an API token is refused with 403. Needs uiprefs.self. Bookkeeping class: not audited.",
+        "operationId": "deleteUiPreference",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Key"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The preference is not stored"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Reset one of my preferences to its default",
+        "tags": [
+          "uiprefs"
+        ],
+        "x-activediq-limits": {
+          "class": "write"
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "uiprefs.self"
+      },
+      "get": {
+        "description": "Answers the caller's own preference for the key, with the revision to send as ifRevision when changing it. 404 when the preference was never set (or was reset): the client then uses its default (for home.widgets, no widgets). The server never invents a value. Session principals only: an API token is refused with 403. Needs uiprefs.self.",
+        "operationId": "getUiPreference",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Key"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "homeWidgets": {
+                    "summary": "A Home layout with one count widget",
+                    "value": {
+                      "key": "home.widgets",
+                      "revision": 3,
+                      "schemaVersion": 1,
+                      "value": {
+                        "widgets": [
+                          {
+                            "definitionId": "Stale-users",
+                            "id": "6f1d2c4a-8b3e-4f57-9a10-2d5c7e8b9a01",
+                            "presetId": "default",
+                            "view": "count"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/UiPreference"
+                }
+              }
+            },
+            "description": "The preference"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Read one of my preferences",
+        "tags": [
+          "uiprefs"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "uiprefs.self"
+      },
+      "put": {
+        "description": "Creates or replaces the caller's own preference for the key. The body carries ifRevision, the revision the client read: 0 creates, and any other value must equal the stored revision. A mismatch is 409 /problems/preference-revision-conflict with errors[].code preference_revision_conflict, and the body carries current, the stored preference, so two tabs never silently overwrite each other and the loser can merge. The value is validated against the key's schema: 400 with a per-field errors[] entry for a value that does not fit, and a key outside the closed registry is 400. Every write increments revision. No Idempotency-Key: ifRevision already makes a retry of the same write safe (a retry after success is a 409 that carries the value just written). Session principals only: an API token is refused with 403. Needs uiprefs.self. Bookkeeping class: not audited, no step-up.",
+        "operationId": "putUiPreference",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Key"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "create": {
+                  "summary": "First write (ifRevision 0); the server mints the widget id",
+                  "value": {
+                    "ifRevision": 0,
+                    "value": {
+                      "widgets": [
+                        {
+                          "definitionId": "Stale-users",
+                          "presetId": "default",
+                          "view": "count"
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/UiPreferencePut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiPreference"
+                }
+              }
+            },
+            "description": "The stored preference, with its new revision"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/PreferenceRevisionConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Set one of my preferences",
+        "tags": [
+          "uiprefs"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 16384
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "uiprefs.self"
       }
     },
     "/notify/siem-destinations": {
@@ -9355,6 +9801,10 @@
     {
       "description": "Canned reports. The library, runs over a frozen result, paging and export of a stored run, and schedules with delivery. Permissions reports.run, reports.export, reports.schedule and reports.schedule.manage_all.",
       "name": "reports"
+    },
+    {
+      "description": "The caller's own console preferences (the Home layout). Session principals only; one row per account per key, with a revision for optimistic concurrency. Permission uiprefs.self.",
+      "name": "uiprefs"
     }
   ]
 }

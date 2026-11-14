@@ -6,38 +6,39 @@ package apitypes
 // constructor's result, or a plain error, which renders as /problems/internal.
 
 const (
-	ProblemTypeConflict                = "/problems/conflict"
-	ProblemTypeCSRFFailed              = "/problems/csrf-failed"
-	ProblemTypeDirectoryAccessDenied   = "/problems/directory-access-denied"
-	ProblemTypeDirectoryConstraint     = "/problems/directory-constraint"
-	ProblemTypeDirectoryUnavailable    = "/problems/directory-unavailable"
-	ProblemTypeForbidden               = "/problems/forbidden"
-	ProblemTypeIdempotencyKeyReuse     = "/problems/idempotency-key-reuse"
-	ProblemTypeInternal                = "/problems/internal"
-	ProblemTypeMalformedRequest        = "/problems/malformed-request"
-	ProblemTypeMethodNotAllowed        = "/problems/method-not-allowed"
-	ProblemTypeNotFound                = "/problems/not-found"
-	ProblemTypeNotImplemented          = "/problems/not-implemented"
-	ProblemTypeNotReady                = "/problems/not-ready"
-	ProblemTypeOperationNotUndoable    = "/problems/operation-not-undoable"
-	ProblemTypePasswordPolicyViolation = "/problems/password-policy-violation"
-	ProblemTypePayloadTooLarge         = "/problems/payload-too-large"
-	ProblemTypePreconditionFailed      = "/problems/precondition-failed"
-	ProblemTypePreconditionRequired    = "/problems/precondition-required"
-	ProblemTypeRateLimited             = "/problems/rate-limited"
-	ProblemTypeReportResultExpired     = "/problems/report-result-expired"
-	ProblemTypeReportRowCapExceeded    = "/problems/report-row-cap-exceeded"
-	ProblemTypeReportScopeEmpty        = "/problems/report-scope-empty"
-	ProblemTypeReportScopeUnsupported  = "/problems/report-scope-unsupported"
-	ProblemTypeSearchQueryInvalid      = "/problems/search-query-invalid"
-	ProblemTypeSearchUnavailable       = "/problems/search-unavailable"
-	ProblemTypeSetupRefused            = "/problems/setup-refused"
-	ProblemTypeSignInFailed            = "/problems/sign-in-failed"
-	ProblemTypeStepUpRefused           = "/problems/step-up-refused"
-	ProblemTypeStepUpRequired          = "/problems/step-up-required"
-	ProblemTypeUnauthenticated         = "/problems/unauthenticated"
-	ProblemTypeUnsupportedMediaType    = "/problems/unsupported-media-type"
-	ProblemTypeValidation              = "/problems/validation"
+	ProblemTypeConflict                   = "/problems/conflict"
+	ProblemTypeCSRFFailed                 = "/problems/csrf-failed"
+	ProblemTypeDirectoryAccessDenied      = "/problems/directory-access-denied"
+	ProblemTypeDirectoryConstraint        = "/problems/directory-constraint"
+	ProblemTypeDirectoryUnavailable       = "/problems/directory-unavailable"
+	ProblemTypeForbidden                  = "/problems/forbidden"
+	ProblemTypeIdempotencyKeyReuse        = "/problems/idempotency-key-reuse"
+	ProblemTypeInternal                   = "/problems/internal"
+	ProblemTypeMalformedRequest           = "/problems/malformed-request"
+	ProblemTypeMethodNotAllowed           = "/problems/method-not-allowed"
+	ProblemTypeNotFound                   = "/problems/not-found"
+	ProblemTypeNotImplemented             = "/problems/not-implemented"
+	ProblemTypeNotReady                   = "/problems/not-ready"
+	ProblemTypeOperationNotUndoable       = "/problems/operation-not-undoable"
+	ProblemTypePasswordPolicyViolation    = "/problems/password-policy-violation"
+	ProblemTypePayloadTooLarge            = "/problems/payload-too-large"
+	ProblemTypePreconditionFailed         = "/problems/precondition-failed"
+	ProblemTypePreconditionRequired       = "/problems/precondition-required"
+	ProblemTypePreferenceRevisionConflict = "/problems/preference-revision-conflict"
+	ProblemTypeRateLimited                = "/problems/rate-limited"
+	ProblemTypeReportResultExpired        = "/problems/report-result-expired"
+	ProblemTypeReportRowCapExceeded       = "/problems/report-row-cap-exceeded"
+	ProblemTypeReportScopeEmpty           = "/problems/report-scope-empty"
+	ProblemTypeReportScopeUnsupported     = "/problems/report-scope-unsupported"
+	ProblemTypeSearchQueryInvalid         = "/problems/search-query-invalid"
+	ProblemTypeSearchUnavailable          = "/problems/search-unavailable"
+	ProblemTypeSetupRefused               = "/problems/setup-refused"
+	ProblemTypeSignInFailed               = "/problems/sign-in-failed"
+	ProblemTypeStepUpRefused              = "/problems/step-up-refused"
+	ProblemTypeStepUpRequired             = "/problems/step-up-required"
+	ProblemTypeUnauthenticated            = "/problems/unauthenticated"
+	ProblemTypeUnsupportedMediaType       = "/problems/unsupported-media-type"
+	ProblemTypeValidation                 = "/problems/validation"
 )
 
 // Conflict builds a 409 /problems/conflict problem.
@@ -128,6 +129,11 @@ func PreconditionFailed(detail string) *Problem {
 // PreconditionRequired builds a 428 /problems/precondition-required problem.
 func PreconditionRequired(detail string) *Problem {
 	return newProblem(ProblemTypePreconditionRequired, "A precondition header is required", 428, detail)
+}
+
+// PreferenceRevisionConflict builds a 409 /problems/preference-revision-conflict problem.
+func PreferenceRevisionConflict(detail string) *Problem {
+	return newProblem(ProblemTypePreferenceRevisionConflict, "The preference changed since it was read", 409, detail)
 }
 
 // RateLimited builds a 429 /problems/rate-limited problem.
