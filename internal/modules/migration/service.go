@@ -90,6 +90,8 @@ func (s *Service) SubmitJob(ctx context.Context, t tenant.ID, actor authority.Ch
 		switch {
 		case errors.Is(err, ErrQuotaUser):
 			return Job{}, ErrQuotaUser
+		case errors.Is(err, ErrRejectedBudget):
+			return Job{}, ErrRejectedBudget
 		case errors.Is(err, ErrQuotaTenant):
 			return Job{}, ErrQuotaTenant
 		case errors.As(err, &pr) && pr.Code == "quota_tenant":

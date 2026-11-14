@@ -1,0 +1,134 @@
+package migration
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/store"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
+)
+
+// QuarantineSink receives the bytes of an upload. The migration module never parses them; a later stage
+// scans and releases them. Begin opens the destination of one job.
+type QuarantineSink interface {
+	Begin(ctx context.Context, tenantID, jobID string) (QuarantineWriter, error)
+}
+
+// QuarantineWriter is one quarantined object. Abort discards it and is valid before and after Commit
+// (Upload aborts a committed object when the job is then refused).
+type QuarantineWriter interface {
+	io.Writer
+	Commit() error
+	Abort() error
+}
+
+// UploadInput is one streamed upload. DeclaredSize and DeclaredSHA256 are the caller's claims: the size
+// is only used to refuse early, and neither is trusted. A negative DeclaredSize means unknown.
+type UploadInput struct {
+	ProjectID      string
+	SourceKind     SourceKind
+	ADMPBuild      string
+	DeclaredSize   int64
+	DeclaredSHA256 string // optional, hex
+	Body           io.Reader
+}
+
+// UploadResult is what was recorded. SHA256Matched is false when the caller declared a digest that is not
+// the one computed here; the recorded digest is always the computed one.
+type UploadResult struct {
+	Job           Job
+	SHA256Matched bool
+}
+
+// Upload streams the body to quarantine behind a hard byte cap and records the job.
+//
+//   - The cap is the kind's limit, applied with a LimitReader on the stream itself, whatever the declared
+//     size or Content-Length says. A stream over it is aborted, discarded, and recorded as rejected.
+//   - The SHA-256 of record and the size of record are computed here, while the bytes stream to
+//     quarantine. A caller-declared digest is only compared and reported, never stored.
+//   - Rejected uploads are bounded per tenant (MaxRejectedPerWindow per RejectedWindow): over the bound
+//     the upload is refused with ErrRejectedBudget before any byte is read, and nothing is written.
+func (s *Service) Upload(ctx context.Context, t tenant.ID, actor authority.Chain, sink QuarantineSink, in UploadInput) (UploadResult, error) {
+	max, _ := in.SourceKind.Limit()
+	if _, err := SizeGate(in.SourceKind, 0); err != nil {
+		return UploadResult{}, err
+	}
+	if in.Body == nil || sink == nil {
+		return UploadResult{}, fmt.Errorf("%w: no body or quarantine", ErrInvalid)
+	}
+	declared := strings.ToLower(in.DeclaredSHA256)
+	if declared != "" {
+		if b, err := hex.DecodeString(declared); err != nil || len(b) != sha256.Size {
+			return UploadResult{}, fmt.Errorf("%w: declared SHA-256 must be 64 hex characters", ErrInvalid)
+		}
+	}
+	if err := s.checkRejectBudget(ctx, t); err != nil {
+		return UploadResult{}, err
+	}
+	sub := SubmitJobInput{ProjectID: in.ProjectID, SourceKind: string(in.SourceKind), ADMPBuild: in.ADMPBuild}
+
+	// A declared size over the limit is refused before the first read; the job records that size.
+	if in.DeclaredSize > max {
+		sub.SizeBytes = in.DeclaredSize
+		j, err := s.SubmitJob(ctx, t, actor, sub)
+		return UploadResult{Job: j}, err
+	}
+
+	jobID, err := newUUID()
+	if err != nil {
+		return UploadResult{}, err
+	}
+	w, err := sink.Begin(ctx, t.String(), jobID)
+	if err != nil {
+		return UploadResult{}, fmt.Errorf("migration: open quarantine: %w", err)
+	}
+	h := sha256.New()
+	// max+1 bytes at most: reading one more than the limit is what proves the stream is over it.
+	n, copyErr := io.Copy(io.MultiWriter(w, h), io.LimitReader(in.Body, max+1))
+	if copyErr != nil {
+		_ = w.Abort()
+		return UploadResult{}, fmt.Errorf("migration: upload stream: %w", copyErr)
+	}
+	if n > max {
+		_ = w.Abort()
+		sub.SizeBytes = n // max+1: "over the limit", the true size is never read
+		j, err := s.SubmitJob(ctx, t, actor, sub)
+		return UploadResult{Job: j}, err
+	}
+	if err := w.Commit(); err != nil {
+		_ = w.Abort()
+		return UploadResult{}, fmt.Errorf("migration: commit quarantine: %w", err)
+	}
+	sum := h.Sum(nil)
+	sub.JobID, sub.SizeBytes, sub.SourceSHA256 = jobID, n, hex.EncodeToString(sum)
+	j, err := s.SubmitJob(ctx, t, actor, sub)
+	if err != nil {
+		_ = w.Abort()
+		return UploadResult{Job: j}, err
+	}
+	return UploadResult{Job: j, SHA256Matched: declared == "" || declared == sub.SourceSHA256}, nil
+}
+
+func (s *Service) checkRejectBudget(ctx context.Context, t tenant.ID) error {
+	var n int
+	err := s.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+		tid, err := tenantIDOf(ctx, tx)
+		if err != nil {
+			return err
+		}
+		n, err = rejectedRecent(ctx, tx, tid)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if n >= MaxRejectedPerWindow {
+		return ErrRejectedBudget
+	}
+	return nil
+}
