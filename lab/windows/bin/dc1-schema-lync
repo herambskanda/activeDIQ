@@ -21,12 +21,12 @@ if($a -and $a.attributeSyntax -eq '2.5.5.8' -and ($u.mayContain -contains 'msRTC
 
 
 def main(argv, ps=None):
-    if len(argv) != 1 or argv[0] not in ("apply", "check"):
-        sys.exit(__doc__)
-    if ps is None:
+    if ps is None:  # the required-address gate (T-1279) runs first, before any argument handling
         import dc1winrm
         env, _path, addr = dc1winrm.load_env("dc1-schema-lync")
         ps = dc1winrm.make_ps(env, addr)
+    if len(argv) != 1 or argv[0] not in ("apply", "check"):
+        sys.exit(__doc__)
     if argv[0] == "check":
         out = ps(CHECK_PS)[1]
         print(out.strip())
