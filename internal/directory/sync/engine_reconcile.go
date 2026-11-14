@@ -21,8 +21,8 @@ type Reconciler interface {
 
 // MassDeleteGate is the engine's view of the operator acknowledgement (MassDeleteStore implements it).
 type MassDeleteGate interface {
-	// Allowance is the acknowledged share of the connection, not spent.
-	Allowance(ctx context.Context, tx store.Tx, conn inventory.ConnectionID) (share float64, id string, ok bool, err error)
+	// Allowance is the acknowledged share of the connection, not spent and not lapsed at now.
+	Allowance(ctx context.Context, tx store.Tx, conn inventory.ConnectionID, now time.Time) (share float64, id string, ok bool, err error)
 	// Spend consumes the allowance, in the reconcile's transaction on success.
 	Spend(ctx context.Context, tx store.Tx, id string, at time.Time) error
 	// Refused records the refusal for the console.
@@ -150,7 +150,7 @@ func (e *Engine) Reconcile(ctx context.Context, tid tenant.ID, id connection.ID,
 		}
 		var err error
 		if e.MassDelete != nil {
-			share, id, ok, err := e.MassDelete.Allowance(ctx, tx, in.Connection)
+			share, id, ok, err := e.MassDelete.Allowance(ctx, tx, in.Connection, e.utc())
 			if err != nil {
 				return err
 			}

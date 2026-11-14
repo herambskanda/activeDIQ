@@ -64,7 +64,7 @@ func TestMassDeleteAcknowledge(t *testing.T) {
 			t.Helper()
 			if err := e.db.WithTenant(ctx, e.tid, func(ctx context.Context, tx store.Tx) error {
 				var err error
-				share, _, ok, err = st.Allowance(ctx, tx, conn)
+				share, _, ok, err = st.Allowance(ctx, tx, conn, time.Now())
 				return err
 			}); err != nil {
 				t.Fatal(err)
@@ -118,7 +118,7 @@ func TestMassDeleteAcknowledge(t *testing.T) {
 		}
 		// Spending it and refusing again needs a new note.
 		if err := e.db.WithTenant(ctx, e.tid, func(ctx context.Context, tx store.Tx) error {
-			_, id, _, err := st.Allowance(ctx, tx, conn)
+			_, id, _, err := st.Allowance(ctx, tx, conn, time.Now())
 			if err != nil {
 				return err
 			}

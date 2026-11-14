@@ -31,6 +31,13 @@ var (
 // MaxNoteRunes is the longest acknowledgement note.
 const MaxNoteRunes = 1000
 
+// AllowanceTTL is how long an acknowledgement stays in force. A lapsed one is not honoured, and the next refusal
+// needs a new note: an acknowledgement for a cleanup that never ran must not silently disarm the 20 % net later.
+const AllowanceTTL = 24 * time.Hour
+
+// ErrRefusalChanged: the refusal differs from the one the operator reviewed (refreshed, superseded or spent).
+var ErrRefusalChanged = errors.New("sync: the refusal changed since it was reviewed; review it again")
+
 // allowanceMargin is added to the share the refused diff needed: the directory may have moved between the refusal and the
 // next reconcile, and the operator acknowledged "about this much", not "exactly these objects".
 const allowanceMargin = 0.05
@@ -49,6 +56,7 @@ type MassDeleteRefusal struct {
 	AcknowledgedBy string
 	AcknowledgedAt time.Time
 	AllowShare     float64
+	ExpiresAt      time.Time
 }
 
 // MassDeleteStore is the only code that touches public.sync_mass_delete_refusals. The zero value is ready;
@@ -79,6 +87,12 @@ func (MassDeleteStore) Refused(ctx context.Context, tx store.Tx, conn inventory.
 	if needed < float64(e.Gone)/float64(e.Considered) {
 		needed = float64(e.Gone) / float64(e.Considered)
 	}
+	// A lapsed acknowledgement is spent so that it neither blocks the unspent-row index nor is honoured later.
+	if _, err := tx.Exec(ctx, `UPDATE public.sync_mass_delete_refusals SET state = 'consumed', consumed_at = $2
+WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid
+AND state = 'acknowledged' AND expires_at <= $2`, string(conn), at.UTC()); err != nil {
+		return fmt.Errorf("sync: lapsing a mass-delete acknowledgement: %w", err)
+	}
 	_, err := tx.Exec(ctx, `INSERT INTO public.sync_mass_delete_refusals (tenant_id, connection_id, nc_guid, gone, considered, share_limit, needed_share, refused_at)
 VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2, $3, $4, $5, LEAST(1.0, $7), $6)
 ON CONFLICT (tenant_id, connection_id) WHERE state <> 'consumed' DO UPDATE
@@ -92,7 +106,7 @@ WHERE sync_mass_delete_refusals.state = 'open'`, string(conn), string(e.NC), e.G
 
 // Acknowledge records the operator's note against the connection's open refusal and grants the one-shot
 // allowance. by is the human behind the request. The allowance is the refused share plus a margin, at most 1.
-func (MassDeleteStore) Acknowledge(ctx context.Context, tx store.Tx, conn inventory.ConnectionID, note, by string, at time.Time) (MassDeleteRefusal, error) {
+func (MassDeleteStore) Acknowledge(ctx context.Context, tx store.Tx, conn inventory.ConnectionID, reviewed MassDeleteRefusal, note, by string, at time.Time) (MassDeleteRefusal, error) {
 	note = strings.TrimSpace(note)
 	if n := utf8.RuneCountInString(note); n == 0 || n > MaxNoteRunes || !utf8.ValidString(note) || strings.ContainsRune(note, 0) {
 		return MassDeleteRefusal{}, ErrInvalidNote
@@ -101,21 +115,27 @@ func (MassDeleteStore) Acknowledge(ctx context.Context, tx store.Tx, conn invent
 		return MassDeleteRefusal{}, fmt.Errorf("sync: an acknowledgement names its principal")
 	}
 	r, err := scanRefusal(tx.QueryRow(ctx, `UPDATE public.sync_mass_delete_refusals
-SET state = 'acknowledged', note = $2, acknowledged_by = $3, acknowledged_at = $4,
-    allow_share = LEAST(1.0, needed_share + $5)
+SET state = 'acknowledged', note = $2, acknowledged_by = $3, acknowledged_at = $4::timestamptz,
+    allow_share = LEAST(1.0, needed_share + $5), expires_at = $4::timestamptz + make_interval(secs => $10)
 WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND state = 'open'
-RETURNING `+refusalCols, string(conn), note, by, at.UTC(), allowanceMargin))
+AND id = $6::uuid AND gone = $7 AND considered = $8 AND nc_guid = $9
+RETURNING `+refusalCols, string(conn), note, by, at.UTC(), allowanceMargin,
+		reviewed.ID, reviewed.Gone, reviewed.Considered, string(reviewed.NC), AllowanceTTL.Seconds()))
 	if store.IsNoRows(err) {
+		// Distinguish "nothing to acknowledge" from "not what was reviewed".
+		if _, oerr := (MassDeleteStore{}).Open(ctx, tx, conn); oerr == nil {
+			return MassDeleteRefusal{}, ErrRefusalChanged
+		}
 		return MassDeleteRefusal{}, ErrNoRefusal
 	}
 	return r, err
 }
 
-// Allowance returns the acknowledged share of the connection and the refusal's ID, or ok false. It does
-// not spend it.
-func (s MassDeleteStore) Allowance(ctx context.Context, tx store.Tx, conn inventory.ConnectionID) (share float64, id string, ok bool, err error) {
+// Allowance returns the acknowledged share of the connection and the refusal's ID, or ok false (none, or lapsed
+// at now). It does not spend it.
+func (s MassDeleteStore) Allowance(ctx context.Context, tx store.Tx, conn inventory.ConnectionID, now time.Time) (share float64, id string, ok bool, err error) {
 	r, err := s.Open(ctx, tx, conn)
-	if errors.Is(err, ErrNoRefusal) || (err == nil && r.State != "acknowledged") {
+	if errors.Is(err, ErrNoRefusal) || (err == nil && r.State != "acknowledged" || !now.Before(r.ExpiresAt)) {
 		return 0, "", false, nil
 	}
 	if err != nil {
@@ -135,13 +155,13 @@ WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND i
 }
 
 const refusalCols = `id::text, connection_id::text, nc_guid, gone, considered, share_limit, state, refused_at,
-COALESCE(note, ''), COALESCE(acknowledged_by, ''), COALESCE(acknowledged_at, 'epoch'::timestamptz), COALESCE(allow_share, 0)`
+COALESCE(note, ''), COALESCE(acknowledged_by, ''), COALESCE(acknowledged_at, 'epoch'::timestamptz), COALESCE(allow_share, 0), COALESCE(expires_at, 'epoch'::timestamptz)`
 const refusalSelect = `SELECT ` + refusalCols + ` FROM public.sync_mass_delete_refusals`
 
 func scanRefusal(row interface{ Scan(...any) error }) (MassDeleteRefusal, error) {
 	var r MassDeleteRefusal
 	var conn, nc string
-	err := row.Scan(&r.ID, &conn, &nc, &r.Gone, &r.Considered, &r.ShareLimit, &r.State, &r.RefusedAt, &r.Note, &r.AcknowledgedBy, &r.AcknowledgedAt, &r.AllowShare)
+	err := row.Scan(&r.ID, &conn, &nc, &r.Gone, &r.Considered, &r.ShareLimit, &r.State, &r.RefusedAt, &r.Note, &r.AcknowledgedBy, &r.AcknowledgedAt, &r.AllowShare, &r.ExpiresAt)
 	r.Connection, r.NC = inventory.ConnectionID(conn), inventory.GUID(nc)
 	return r, err
 }

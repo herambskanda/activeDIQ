@@ -28,11 +28,14 @@ CREATE TABLE public.sync_mass_delete_refusals (
   note text CHECK (note IS NULL OR (length(btrim(note)) BETWEEN 1 AND 1000)),
   acknowledged_by text CHECK (acknowledged_by IS NULL OR acknowledged_by <> ''),
   acknowledged_at timestamptz,
+  -- An acknowledgement lapses (sync.AllowanceTTL): a stale one never lifts the safety net.
+  expires_at timestamptz,
   allow_share double precision CHECK (allow_share IS NULL OR (allow_share > 0 AND allow_share <= 1)),
   consumed_at timestamptz,
   PRIMARY KEY (tenant_id, id),
   FOREIGN KEY (tenant_id, connection_id) REFERENCES public.connections (tenant_id, id),
-  CHECK ((state = 'open') = (note IS NULL AND acknowledged_by IS NULL AND acknowledged_at IS NULL AND allow_share IS NULL)),
+  CHECK ((state = 'open') = (note IS NULL AND acknowledged_by IS NULL AND acknowledged_at IS NULL AND allow_share IS NULL AND expires_at IS NULL)),
+  CHECK ((state = 'open') OR expires_at IS NOT NULL),
   CHECK ((state = 'consumed') = (consumed_at IS NOT NULL))
 );
 -- At most one open or acknowledged (unspent) row per connection.

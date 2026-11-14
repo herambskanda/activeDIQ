@@ -50,11 +50,11 @@ func TestReconcileMassDeleteAcknowledgement(t *testing.T) {
 
 		// An empty or oversized note is refused; a real one grants the allowance.
 		if err := with(func(ctx context.Context, tx store.Tx) error {
-			_, err := st.Acknowledge(ctx, tx, conn, " ", "alice", time.Now())
+			_, err := st.Acknowledge(ctx, tx, conn, open, " ", "alice", time.Now())
 			if !errors.Is(err, dsync.ErrInvalidNote) {
 				t.Fatalf("empty note: %v", err)
 			}
-			_, err = st.Acknowledge(ctx, tx, conn, "decommissioned the branch OU", "alice", time.Now())
+			_, err = st.Acknowledge(ctx, tx, conn, open, "decommissioned the branch OU", "alice", time.Now())
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -69,7 +69,7 @@ func TestReconcileMassDeleteAcknowledgement(t *testing.T) {
 			t.Fatalf("second refusal: %v", err)
 		}
 		if err := with(func(ctx context.Context, tx store.Tx) error {
-			sh, _, ok, err := st.Allowance(ctx, tx, conn)
+			sh, _, ok, err := st.Allowance(ctx, tx, conn, time.Now())
 			if ok || sh != 0 {
 				t.Fatalf("allowance survived: %v %v", sh, ok)
 			}
@@ -80,6 +80,86 @@ func TestReconcileMassDeleteAcknowledgement(t *testing.T) {
 			return err
 		}); err != nil {
 			t.Fatal(err)
+		}
+	})
+}
+
+// T-1298 review: an acknowledgement is bound to the refusal the operator reviewed, and it lapses.
+func TestMassDeleteAcknowledgementBoundAndExpiring(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		var st dsync.MassDeleteStore
+		conn := inventory.ConnectionID(e.conn)
+		with := func(fn func(ctx context.Context, tx store.Tx) error) error { return e.tx(e.a, fn) }
+		now := time.Now().UTC()
+		refuse := func(gone int, at time.Time) {
+			t.Helper()
+			if err := with(func(ctx context.Context, tx store.Tx) error {
+				return st.Refused(ctx, tx, conn, &inventory.MassDeleteError{Gone: gone, Considered: 100, Share: 0.2, Needed: float64(gone) / 100}, at)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		open := func() (r dsync.MassDeleteRefusal) {
+			t.Helper()
+			if err := with(func(ctx context.Context, tx store.Tx) (err error) { r, err = st.Open(ctx, tx, conn); return }); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		ack := func(reviewed dsync.MassDeleteRefusal, note string) (err error) {
+			_ = with(func(ctx context.Context, tx store.Tx) error {
+				_, err = st.Acknowledge(ctx, tx, conn, reviewed, note, "alice", now)
+				return nil
+			})
+			return
+		}
+		allowance := func(at time.Time) (ok bool) {
+			t.Helper()
+			if err := with(func(ctx context.Context, tx store.Tx) (err error) {
+				_, _, ok, err = st.Allowance(ctx, tx, conn, at)
+				return
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+
+		// The operator reviewed 30 of 100; the row is refreshed to 90 of 100 before Apply: refused, nothing granted.
+		refuse(30, now)
+		reviewed := open()
+		refuse(90, now)
+		if err := ack(reviewed, "reviewed 30"); !errors.Is(err, dsync.ErrRefusalChanged) {
+			t.Fatalf("refreshed refusal: %v", err)
+		}
+		if got := open(); got.State != "open" || allowance(now) {
+			t.Fatalf("a changed refusal was acknowledged: %+v", got)
+		}
+		// Reviewing the current one works; a control-character note is stored verbatim as data.
+		reviewed = open()
+		note := "line1\nline2,\"=cmd\"\t\x1b[31m"
+		if err := ack(reviewed, note); err != nil {
+			t.Fatal(err)
+		}
+		if got := open(); got.Note != note || got.AcknowledgedBy != "alice" {
+			t.Fatalf("note not stored verbatim: %q", got.Note)
+		}
+		// In force before the TTL, lapsed after it.
+		if !allowance(now.Add(dsync.AllowanceTTL-time.Minute)) || allowance(now.Add(dsync.AllowanceTTL+time.Minute)) {
+			t.Fatal("allowance TTL not honoured")
+		}
+		// A refusal after the TTL supersedes the lapsed row with a fresh open one that needs a new note.
+		later := now.Add(dsync.AllowanceTTL + time.Hour)
+		refuse(40, later)
+		fresh := open()
+		if fresh.State != "open" || fresh.ID == reviewed.ID || fresh.Gone != 40 {
+			t.Fatalf("lapsed acknowledgement not superseded: %+v", fresh)
+		}
+		if allowance(later) {
+			t.Fatal("allowance survived supersession")
+		}
+		// The old refusal's id cannot be acknowledged any more.
+		if err := ack(reviewed, "stale"); !errors.Is(err, dsync.ErrRefusalChanged) {
+			t.Fatalf("stale refusal: %v", err)
 		}
 	})
 }

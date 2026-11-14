@@ -42,6 +42,9 @@ type massDeletePayload struct {
 	ConnectionID string `json:"connection_id"`
 	Note         string `json:"note"`
 	RefusalID    string `json:"refusal_id"`
+	Gone         int    `json:"gone"`
+	Considered   int    `json:"considered"`
+	NC           string `json:"nc"`
 }
 
 // MassDeleteAckOutcome is what Apply did.
@@ -93,7 +96,7 @@ func MassDeleteAcknowledge() (operation.Action, error) {
 					Reversibility:       operation.Irreversible,
 					ReversibilityReason: "an acknowledgement is evidence; the next reconcile spends it",
 				},
-				Payload: massDeletePayload{ConnectionID: string(cid), Note: note, RefusalID: r.ID},
+				Payload: massDeletePayload{ConnectionID: string(cid), Note: note, RefusalID: r.ID, Gone: r.Gone, Considered: r.Considered, NC: string(r.NC)},
 			}}, nil
 		},
 		Apply: func(ctx context.Context, s step.Step, p operation.TypedStep[massDeletePayload]) (MassDeleteAckOutcome, error) {
@@ -105,9 +108,13 @@ func MassDeleteAcknowledge() (operation.Action, error) {
 				return MassDeleteAckOutcome{}, errors.New("connections: acknowledgement needs the runner's transaction")
 			}
 			// The human behind the request, never the token or automation that carried it.
-			r, err := st.Acknowledge(ctx, tx, dirinv.ConnectionID(p.Payload.ConnectionID), p.Payload.Note, string(s.Actor().Requester.ID), time.Now().UTC())
+			r, err := st.Acknowledge(ctx, tx, dirinv.ConnectionID(p.Payload.ConnectionID),
+				dirsync.MassDeleteRefusal{ID: p.Payload.RefusalID, Gone: p.Payload.Gone, Considered: p.Payload.Considered, NC: dirinv.GUID(p.Payload.NC)}, p.Payload.Note, string(s.Actor().Requester.ID), time.Now().UTC())
 			if errors.Is(err, dirsync.ErrNoRefusal) {
 				return MassDeleteAckOutcome{}, fmt.Errorf("%w: the refusal is gone or already acknowledged", operation.ErrInvalid)
+			}
+			if errors.Is(err, dirsync.ErrRefusalChanged) {
+				return MassDeleteAckOutcome{}, fmt.Errorf("%w: %v", operation.ErrInvalid, err)
 			}
 			if err != nil {
 				return MassDeleteAckOutcome{}, err
@@ -115,7 +122,7 @@ func MassDeleteAcknowledge() (operation.Action, error) {
 			return MassDeleteAckOutcome{RefusalID: r.ID, AllowShare: r.AllowShare}, nil
 		},
 		Verify: func(ctx context.Context, s step.Step, p operation.TypedStep[massDeletePayload], o MassDeleteAckOutcome) (operation.Verdict, error) {
-			sh, id, ok, err := st.Allowance(ctx, s.Tx(), dirinv.ConnectionID(p.Payload.ConnectionID))
+			sh, id, ok, err := st.Allowance(ctx, s.Tx(), dirinv.ConnectionID(p.Payload.ConnectionID), time.Now().UTC())
 			if err != nil {
 				return operation.Verdict{}, err
 			}
