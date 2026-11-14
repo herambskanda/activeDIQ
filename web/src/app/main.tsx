@@ -12,7 +12,8 @@ import { Shell } from "./shell";
 const root = document.getElementById("root");
 if (!root) throw new Error("index.html has no #root element");
 
-// Locale: the account's saved language (no API field carries it yet), then Accept-Language.
+// Locale at boot: Accept-Language. Once the session is confirmed the shell re-resolves it with the
+// account's saved language (GET /account/profile).
 // The pseudo-locale exists only in a build that asks for it (the Playwright suite).
 const pseudo = import.meta.env["VITE_DIQ_PSEUDO_LOCALE"];
 if (typeof pseudo === "string" && pseudo !== "") registerPseudoLocale(pseudo);
