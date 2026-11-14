@@ -206,6 +206,11 @@ type Engine struct {
 	Cursors  Cursors
 	// Reconciler is the write side of Reconcile; Reconcile needs it, FullCycle does not.
 	Reconciler Reconciler
+	// Feed, FeedCursors and Patches are what FeedCycle needs (the change feed, the cursor store, the patch
+	// write side of the inventory ingester); FullCycle does not.
+	Feed        FeedSource
+	FeedCursors FeedCursors
+	Patches     PatchWriter
 	// Clock is the time source; nil is time.Now.
 	Clock func() time.Time
 	// Log receives one summary line per domain: counts and fixed codes, never a directory value. Nil

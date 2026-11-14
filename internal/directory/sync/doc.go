@@ -18,7 +18,7 @@
 // so a change that cannot be applied in full fails closed: a removal (or a whole set) naming a member without a
 // GUID, and any change the mapper refuses whose object GUID parsed, put that object in NeedsRead and end a stored
 // group's active member edges until the engine's read names them again. The write itself is the inventory
-// writer's patch mode (inventory.Ingester.ApplyPatches); the engine that reads the feed is a later brick.
+// writer's patch mode (inventory.Ingester.ApplyPatches); the engine that reads the feed is FeedCycle (engine_feed.go).
 //
 // The rules the mapping holds to:
 //
