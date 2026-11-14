@@ -303,6 +303,12 @@ func TestPatchRefusedChangeOfPrincipalEndsPrimaryGroupEdge(t *testing.T) {
 		if e.grants(t, u, grpExtr) {
 			t.Errorf("the user still reaches its old primary group")
 		}
+		// Before the read, a later ordinary patch of the user and of its old primary group must not re-grant it.
+		e.apply(t, ap, t1.Add(time.Second), live(u, "", 0, cset("title", txt("x"))))
+		e.apply(t, ap, t1.Add(2*time.Second), live(grpExtr, "", 0, cset("description", txt("renamed"))))
+		if e.grants(t, u, grpExtr) || len(e.edges(t, grpExtr, "primary_group")) != 0 {
+			t.Fatalf("a later patch re-granted the old primary group before the read")
+		}
 		// The read (a full change) names the new primary group, and the edge follows it.
 		e.apply(t, ap, t2, newUser(u, "m43", ouDN, staff, 2043, rid))
 		if got := e.edges(t, grpAll, "primary_group"); !slices.Contains(got, texts_(u)[0]) || !e.grants(t, u, grpAll) {

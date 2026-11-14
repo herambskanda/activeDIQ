@@ -821,6 +821,13 @@ func endPrimaryGroupEdges(ctx context.Context, tx store.Tx, connection Connectio
 	for i, o := range objects {
 		ids[i] = string(o)
 	}
+	// The stored primaryGroupID is cleared too: followPrimaryGroups re-derives edges from it, so a later patch of the
+	// principal or of its group would otherwise bring the old grant back before the read. A full write restores it.
+	if _, err := tx.Exec(ctx, `UPDATE public.directory_objects SET primary_group_id = NULL
+		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid
+		AND object_guid = ANY($2::uuid[]) AND primary_group_id IS NOT NULL`, string(connection), ids); err != nil {
+		return writeErr("clear primary group id of refused patch", err)
+	}
 	_, err := tx.Exec(ctx, `WITH edge AS (
 			UPDATE public.links SET state = 'removed', observed_at = GREATEST(observed_at, $3)
 			WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid
