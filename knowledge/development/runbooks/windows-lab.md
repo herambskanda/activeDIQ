@@ -206,6 +206,13 @@ against dc1 should call `Update-LapsADSchema` (idempotent) first. The `t1734-*` 
 `CN=Deleted Objects` is back to its default descriptor (owner SYSTEM): by default not even a Domain Admin can read it, see
 `knowledge/development/domain/deleted-object-read-access.md`.
 
+**Lync schema attribute `msRTCSIP-UserEnabled` (T-2053, 2026-11-14, for T-2020).** Samba cannot carry it, so dc1's schema has a lab-only
+Boolean, single-valued attribute of that name, in `user.mayContain` (no Lync/Skype/Exchange install; OID is lab-only, not Microsoft's [UNVERIFIED]).
+`lab/windows/bin/dc1-schema-lync apply|check` (script `lab/windows/guest/schema-lync.ps1`, idempotent, under `with-dc1-lock`) adds and proves it
+(sets TRUE then FALSE on a throwaway user, deletes it). Snapshots: `pre-lync-schema-20261114` (before) and **`clean-lync-schema-20261114`**
+(after; the rollback target for tests that need the attribute). A rollback to any older snapshot removes the attribute; run `apply` again.
+Offline proof: `make lab-test-windows-unit`.
+
 ### Proxmox lab pool (D-0022)
 
 **Decision.** The CEO answered D-0022 (a) on 2026-11-02: workers get a Proxmox API token that can reach only
