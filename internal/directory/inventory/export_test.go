@@ -45,3 +45,18 @@ func LivePrivileged(ctx context.Context, tx store.Tx, connection ConnectionID) (
 	}
 	return u.privileged, nil
 }
+
+// GrowSyncSet raises the sync set version and declares the bag keys it introduces, as a ticket that
+// extends the sync set does; the returned function restores the previous state.
+func GrowSyncSet(version int, keys ...string) (restore func()) {
+	oldV, oldK := syncSetVersion, keysIntroduced
+	syncSetVersion = version
+	keysIntroduced = map[string]int{}
+	for k, v := range oldK {
+		keysIntroduced[k] = v
+	}
+	for _, k := range keys {
+		keysIntroduced[k] = version
+	}
+	return func() { syncSetVersion, keysIntroduced = oldV, oldK }
+}
