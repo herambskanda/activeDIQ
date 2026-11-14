@@ -206,6 +206,9 @@ type Engine struct {
 	Cursors  Cursors
 	// Reconciler is the write side of Reconcile; Reconcile needs it, FullCycle does not.
 	Reconciler Reconciler
+	// MassDelete records mass-delete refusals and applies an operator's acknowledgement of one; nil keeps
+	// the fixed limit.
+	MassDelete MassDeleteGate
 	// Clock is the time source; nil is time.Now.
 	Clock func() time.Time
 	// Log receives one summary line per domain: counts and fixed codes, never a directory value. Nil
