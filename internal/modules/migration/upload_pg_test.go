@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/skenzeriq/activediq/internal/modules/migration"
+	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 )
@@ -19,6 +20,7 @@ type memSink struct {
 	begun, committed, aborted int
 	last                      *bytes.Buffer
 	discard                   bool // do not keep the bytes (the cap test streams 256 MiB)
+	onBegin                   func()
 }
 
 type memW struct {
@@ -28,6 +30,9 @@ type memW struct {
 
 func (m *memSink) Begin(context.Context, string, string) (migration.QuarantineWriter, error) {
 	m.begun++
+	if m.onBegin != nil {
+		m.onBegin()
+	}
 	m.last = &bytes.Buffer{}
 	return &memW{m, m.last}, nil
 }
@@ -120,23 +125,71 @@ func TestUpload(t *testing.T) {
 			}
 		})
 
-		t.Run("migration_upload_quota_refusal_discards_quarantine", func(t *testing.T) {
+		t.Run("migration_upload_quota_race_discards_quarantine", func(t *testing.T) {
 			e := setup(t, s)
 			p := e.project(t)
 			sink := &memSink{}
-			up := func() error {
-				_, err := e.svc.Upload(ctx, e.tid, chain("ann"), sink, migration.UploadInput{
-					ProjectID: p, SourceKind: migration.SourceCSV, ADMPBuild: "1", DeclaredSize: -1, Body: bytes.NewReader([]byte("a"))})
-				return err
+			// The caller's other job lands between admission and the record: only the recheck under the
+			// lock can refuse, and the quarantined object must then be discarded.
+			sink.onBegin = func() {
+				if _, err := e.svc.SubmitJob(ctx, e.tid, chain("ann"), in(p, 1)); err != nil {
+					t.Error(err)
+				}
 			}
-			if err := up(); err != nil {
-				t.Fatal(err)
-			}
-			if err := up(); !errors.Is(err, migration.ErrQuotaUser) {
+			_, err := e.svc.Upload(ctx, e.tid, chain("ann"), sink, migration.UploadInput{
+				ProjectID: p, SourceKind: migration.SourceCSV, ADMPBuild: "1", DeclaredSize: -1, Body: bytes.NewReader([]byte("a"))})
+			if !errors.Is(err, migration.ErrQuotaUser) {
 				t.Fatalf("err = %v", err)
 			}
-			if sink.aborted != 1 {
-				t.Fatalf("second object must be discarded: %+v", sink)
+			if sink.committed != 1 || sink.aborted != 1 {
+				t.Fatalf("object must be discarded: %+v", sink)
+			}
+		})
+
+		t.Run("migration_upload_admission_before_read", func(t *testing.T) {
+			e := setup(t, s)
+			p := e.project(t)
+			const unknown = "00000000-0000-4000-8000-000000000001"
+			try := func(user, project string, want error) {
+				t.Helper()
+				sink, src := &memSink{}, &endless{}
+				_, err := e.svc.Upload(ctx, e.tid, chain(user), sink, migration.UploadInput{
+					ProjectID: project, SourceKind: migration.SourceCSV, ADMPBuild: "1", DeclaredSize: -1, Body: src})
+				if !errors.Is(err, want) {
+					t.Fatalf("%s/%s: err = %v, want %v", user, project, err, want)
+				}
+				if src.n != 0 || sink.begun != 0 {
+					t.Fatalf("%s/%s: read %d bytes, Begin called %d times", user, project, src.n, sink.begun)
+				}
+			}
+			// (i) no migration.import
+			try("mallory", p, operation.ErrDenied)
+			// (iii) unknown project
+			try("ann", unknown, migration.ErrNoSuchProject)
+			// closed project
+			if err := e.db.WithTenant(ctx, e.tid, func(ctx context.Context, tx store.Tx) error {
+				_, err := tx.Exec(ctx, `UPDATE public.migration_projects SET closed_at = now() WHERE project_id = $1::uuid`, p)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			try("ann", p, migration.ErrNoSuchProject)
+			// (ii) quota: the user's one active job
+			p2 := e.project(t)
+			if _, err := e.svc.SubmitJob(ctx, e.tid, chain("ann"), in(p2, 1)); err != nil {
+				t.Fatal(err)
+			}
+			try("ann", p2, migration.ErrQuotaUser)
+			// tenant quota
+			for _, u := range []string{"bob", "cy"} {
+				if _, err := e.svc.SubmitJob(ctx, e.tid, chain(u), in(p2, 1)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			try("di", p2, migration.ErrQuotaTenant)
+			// refused callers wrote no audit event: 2 projects + 3 jobs
+			if n := len(e.rec.evs); n != 5 {
+				t.Fatalf("audit events = %d", n)
 			}
 		})
 

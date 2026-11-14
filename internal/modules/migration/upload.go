@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
@@ -67,7 +68,9 @@ func (s *Service) Upload(ctx context.Context, t tenant.ID, actor authority.Chain
 			return UploadResult{}, fmt.Errorf("%w: declared SHA-256 must be 64 hex characters", ErrInvalid)
 		}
 	}
-	if err := s.checkRejectBudget(ctx, t); err != nil {
+	// Admission comes before the first byte is read or a quarantine object opened: who may upload, into
+	// which project, with what headroom. SubmitJob re-checks all of it under the lock for the race.
+	if err := s.admit(ctx, t, actor, in.ProjectID); err != nil {
 		return UploadResult{}, err
 	}
 	sub := SubmitJobInput{ProjectID: in.ProjectID, SourceKind: string(in.SourceKind), ADMPBuild: in.ADMPBuild}
@@ -114,20 +117,46 @@ func (s *Service) Upload(ctx context.Context, t tenant.ID, actor authority.Chain
 	return UploadResult{Job: j, SHA256Matched: declared == "" || declared == sub.SourceSHA256}, nil
 }
 
-func (s *Service) checkRejectBudget(ctx context.Context, t tenant.ID) error {
-	var n int
+// admit is the pre-read admission check. It is advisory: the Action's Plan and Apply stay authoritative.
+// Permission first, so a caller without migration.import learns nothing about projects or quotas; then
+// the project, the active-job quotas and the rejected-job bound, all in one tenant transaction.
+func (s *Service) admit(ctx context.Context, t tenant.ID, actor authority.Chain, projectID string) error {
+	if s.Authz == nil {
+		return fmt.Errorf("%w: no authoriser configured", operation.ErrDenied)
+	}
+	if !uuidRe.MatchString(projectID) {
+		return fmt.Errorf("%w: project id malformed", ErrInvalid)
+	}
+	target := authority.TargetRef{GUID: projectID, Class: TargetClassProject}
+	if err := s.Authz.Authorize(authority.WithTenant(ctx, t.String()), actor, PermImport, target, authority.Facts{Exists: true}); err != nil {
+		return fmt.Errorf("%w: %w", operation.ErrDenied, err)
+	}
+	var rejected, tenantN, userN int
+	var open bool
 	err := s.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
 		tid, err := tenantIDOf(ctx, tx)
 		if err != nil {
 			return err
 		}
-		n, err = rejectedRecent(ctx, tx, tid)
+		if open, err = projectOpen(ctx, tx, tid, projectID); err != nil || !open {
+			return err
+		}
+		if tenantN, userN, err = activeCounts(ctx, tx, tid, string(actor.Requester.ID)); err != nil {
+			return err
+		}
+		rejected, err = rejectedRecent(ctx, tx, tid)
 		return err
 	})
-	if err != nil {
+	switch {
+	case err != nil:
 		return err
-	}
-	if n >= MaxRejectedPerWindow {
+	case !open:
+		return ErrNoSuchProject
+	case userN >= MaxActivePerUser:
+		return ErrQuotaUser
+	case tenantN >= MaxActivePerTenant:
+		return ErrQuotaTenant
+	case rejected >= MaxRejectedPerWindow:
 		return ErrRejectedBudget
 	}
 	return nil

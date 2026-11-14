@@ -19,6 +19,8 @@ import (
 type Service struct {
 	Runner *operation.Runner
 	DB     *store.DB
+	// Authz is the same authoriser the Runner uses; Upload asks it before reading a byte. Nil denies.
+	Authz operation.Authorizer
 }
 
 // Job is the recorded intake of one source.
