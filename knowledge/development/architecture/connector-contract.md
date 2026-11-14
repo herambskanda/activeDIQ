@@ -866,6 +866,15 @@ therefore states, the following; every `[UNVERIFIED]` needs a Windows lab case (
    maximum of one `MaxPageSize` of objects, so small batches cannot be forced there either.
    `cookie_after` at every response boundary is nevertheless defined, and mid-cycle cookies are
    tested on Windows (CC-FEED-21).
+6. **A batch is bounded at 3 MiB on the wire (T-1283).** The client's gRPC receive limit is the
+   4 MiB default. A batch cannot be split: `cookie_after` is valid only after every change in it,
+   and a `SET` value list has no range form, so a newly visible 50,000-member group arrives whole.
+   The connector measures each `ChangeBatch` before sending it and, over the bound, refuses the
+   call with `LIMIT_EXCEEDED`, `LimitDetails{limit: "batch_bytes", value: <size>}` and
+   `RETRY_ADVICE_NEVER` (a retry rebuilds the same batch). Batches already sent stand and their
+   cookie is committed. The caller treats it as a resync for that partition: a `ScopedSearch` with
+   `ValueChunk` ranges reads the group, which the feed cannot. Splitting a batch or range-chunking
+   `AttributeChange` is a contract amendment, not made here.
 
 ### 6.6 Entra
 
