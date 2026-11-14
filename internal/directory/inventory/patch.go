@@ -660,6 +660,35 @@ const belowSQL = `WITH RECURSIVE sub AS (
 	WHERE d.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND d.connection_id = $1::uuid
 	AND d.object_guid = sub.object_guid AND (d.ancestry IS DISTINCT FROM sub.chain OR d.ancestry_complete IS DISTINCT FROM sub.complete)`
 
+// dnSQL derives the display dn (DM-16.I2, DM-19.I5) of $2 and of every row below it, top down, as the row's own
+// rdn plus the dn of its stored parent: DirSync reports a renamed or moved parent but not its children, whose
+// stored dn would stay at the old path. Rdn and dn are stored, already escaped values, so this is a join of two
+// display snapshots, never a name sent to a directory. A row with no rdn, a live row whose parent has no dn, a
+// dn past the column limit or a row that is not live keeps the dn it has, and its children derive from that.
+const dnSQL = `WITH RECURSIVE sub AS (
+		SELECT r.object_guid,
+			CASE WHEN r.state = 'live' AND r.rdn <> '' AND p.dn <> '' AND length(r.rdn) + length(p.dn) < 4096
+				THEN r.rdn || ',' || p.dn ELSE r.dn END AS dn,
+			0 AS depth
+		FROM public.directory_objects r
+		LEFT JOIN public.directory_objects p ON p.tenant_id = r.tenant_id AND p.connection_id = r.connection_id
+			AND p.object_guid = r.parent_guid AND p.object_guid <> r.object_guid
+		WHERE r.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND r.connection_id = $1::uuid AND r.object_guid = $2::uuid
+	UNION ALL
+		SELECT c.object_guid,
+			CASE WHEN c.state = 'live' AND c.rdn <> '' AND s.dn <> '' AND length(c.rdn) + length(s.dn) < 4096
+				THEN c.rdn || ',' || s.dn ELSE c.dn END,
+			s.depth + 1
+		FROM sub s
+		JOIN public.directory_objects c ON c.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+			AND c.connection_id = $1::uuid AND c.parent_guid = s.object_guid
+		WHERE s.depth <= 128 AND c.object_guid <> $2::uuid
+	)
+	UPDATE public.directory_objects d SET dn = sub.dn
+	FROM (SELECT DISTINCT ON (object_guid) object_guid, dn FROM sub ORDER BY object_guid, depth) sub
+	WHERE d.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND d.connection_id = $1::uuid
+	AND d.object_guid = sub.object_guid AND d.dn IS DISTINCT FROM sub.dn`
+
 // settleChain derives the chain of object from its stored parent and re-derives everything below it. It runs after every write of a row, so a child that arrived before its parent is completed when the
 // parent arrives, and the rows below a moved parent follow it.
 func settleChain(ctx context.Context, tx store.Tx, connection ConnectionID, object GUID) error {
@@ -670,6 +699,11 @@ func settleChain(ctx context.Context, tx store.Tx, connection ConnectionID, obje
 	// that rows waiting for it have not yet been completed against. The lookup is the parent index.
 	if _, err := tx.Exec(ctx, belowSQL, string(connection), string(object)); err != nil {
 		return writeErr("rederive descendants", err)
+	}
+	// The display dn follows the same parent links, and is derived after the chain so that the order of a parent
+	// and its children does not matter.
+	if _, err := tx.Exec(ctx, dnSQL, string(connection), string(object)); err != nil {
+		return writeErr("rederive descendants dn", err)
 	}
 	return nil
 }
