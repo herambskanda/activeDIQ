@@ -744,6 +744,44 @@
       }
     },
     "schemas": {
+      "AccountLanguage": {
+        "additionalProperties": false,
+        "description": "A language preference as a BCP 47 tag.",
+        "properties": {
+          "language": {
+            "$ref": "#/components/schemas/LanguageTag"
+          }
+        },
+        "required": [
+          "language"
+        ],
+        "type": "object",
+        "x-activediq-tag": "platform.authn"
+      },
+      "AccountProfile": {
+        "description": "The signed-in account's own profile.",
+        "properties": {
+          "displayName": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "id": {
+            "description": "The account's ID, a lower-case UUID.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "language": {
+            "$ref": "#/components/schemas/LanguageTag",
+            "description": "The account's saved language. Absent when the account has not chosen one."
+          }
+        },
+        "required": [
+          "id",
+          "displayName"
+        ],
+        "type": "object",
+        "x-activediq-tag": "platform.authn"
+      },
       "AssignmentGrant": {
         "additionalProperties": false,
         "description": "Input of delegation.assignment.grant. The caller chooses assignmentId, so a retry is the same grant. A role holding a control_plane permission is granted to an account only.",
@@ -1497,6 +1535,17 @@
         ],
         "type": "string",
         "x-activediq-enum": "open"
+      },
+      "LanguageTag": {
+        "description": "A BCP 47 language tag in canonical case, such as `de` or `pt-BR`. Never private-use or `und`.",
+        "examples": [
+          "pt-BR"
+        ],
+        "maxLength": 35,
+        "minLength": 2,
+        "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,6}$",
+        "type": "string",
+        "x-activediq-tag": "platform.authn"
       },
       "ObjectView": {
         "description": "A directory object as the server shows it. dn is for display only.",
@@ -5861,6 +5910,142 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/account/profile": {
+      "get": {
+        "description": "Returns the caller's own account profile: who they are and the language they chose for the console. The console reads it at start-up and passes `language` to its locale resolution, which falls back to Accept-Language when it is absent. Only a console session has an account behind it; a bearer token answers 401. Never reads another principal.",
+        "operationId": "getAccountProfile",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountProfile"
+                }
+              }
+            },
+            "description": "The caller's profile."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "The signed-in account's profile",
+        "tags": [
+          "platform.authn"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      }
+    },
+    "/account/profile/language": {
+      "delete": {
+        "description": "Removes the caller's language preference, so the console resolves its language from the browser again. Idempotent: clearing an unset language is a 204 with no new audit event.",
+        "operationId": "clearAccountLanguage",
+        "responses": {
+          "204": {
+            "description": "The language is cleared."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Clear the signed-in account's language",
+        "tags": [
+          "platform.authn"
+        ],
+        "x-activediq-limits": {
+          "class": "write"
+        },
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      },
+      "put": {
+        "description": "Sets the caller's own language preference. The tag must be a well-formed BCP 47 language tag; it is stored in canonical case (`pt-br` becomes `pt-BR`). A tag that is malformed, private-use or `und` is 400 and nothing changes. The change is audited with the account as actor. Idempotent: setting the stored value again is a 204 with no new audit event.",
+        "operationId": "setAccountLanguage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountLanguage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The language is set."
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Set the signed-in account's language",
+        "tags": [
+          "platform.authn"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 256
+        },
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      }
+    },
     "/auth/break-glass/password": {
       "post": {
         "description": "The first factor of a local break-glass account (ADM-142). Success answers 204 and sets exactly one cookie, the pending-sign-in cookie (__Host-adiq_pending: HttpOnly, Secure, SameSite=Strict, Path=/, at most 5 minutes). The response carries no session, no token and no body. The cookie authorises nothing except the second-factor operations. Every failure has one shape, 401 /problems/sign-in-failed: unknown account, wrong password, non-local account, disabled account and throttled account are indistinguishable by status, body, headers and timing class (an unknown account still costs one password verification). A throttled account is delayed on the server, never locked (rule 3). The source-IP limiter may answer 429 with Retry-After, which does not depend on the account named. Refused on any hostname bound to AN-5 or AN-7, and outside the console source-CIDR allow-list, with the same 401.",
