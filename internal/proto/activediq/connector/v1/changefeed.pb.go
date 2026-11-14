@@ -704,7 +704,8 @@ type ObjectChange struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	ObjectGuid *Guid                  `protobuf:"bytes,1,opt,name=object_guid,json=objectGuid,proto3" json:"object_guid,omitempty"`
 	State      ObjectState            `protobuf:"varint,2,opt,name=state,proto3,enum=activediq.connector.v1.ObjectState" json:"state,omitempty"`
-	// Display only; for a tombstone it is the CN=…\0ADEL:<guid>,CN=Deleted Objects,… form.
+	// Display only; for a tombstone it is the CN=…\0ADEL:<guid>,CN=Deleted Objects,… form, or absent
+	// when the DC supplies none to a non-administrator identity (Windows, T-1282). Key on object_guid.
 	Dn         *DnValue `protobuf:"bytes,3,opt,name=dn,proto3" json:"dn,omitempty"`
 	ParentGuid *Guid    `protobuf:"bytes,4,opt,name=parent_guid,json=parentGuid,proto3" json:"parent_guid,omitempty"`
 	// The changed attributes among those requested plus the mandatory set. Zero attributes is

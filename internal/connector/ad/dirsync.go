@@ -54,7 +54,7 @@ type AttributeChange struct {
 type ObjectChange struct {
 	GUID  guid.GUID
 	State ChangeState
-	DN    string // display only; for a tombstone the CN=…\0ADEL:<guid>,CN=Deleted Objects,… form
+	DN    string // display only; a tombstone's is the CN=…\0ADEL:<guid>,CN=Deleted Objects,… form or EMPTY (Windows, non-admin identity, T-2033); key on GUID
 	// Parent is the DC-supplied parentGUID; HasParent is false when the DC did not send one (a
 	// tombstone, an NC head, or a DC that does not supply it).
 	Parent    guid.GUID
@@ -239,8 +239,8 @@ func (s *Session) dirSyncOnce(ctx context.Context, base string, cookie []byte, a
 const resultUnavailableCriticalExtension = 12
 
 // cookieRejection reports whether err is the DC refusing the cookie of a DirSync request: LDAP
-// protocolError (Windows answers 0000203D this way) or unsupportedCriticalExtension (Samba, for an
-// unparsable cookie). Only the result code is read, never the DC's text (contract §6.3).
+// protocolError (Windows, truncated cookie; 0000203D is only its diagnostic text) or
+// unavailableCriticalExtension (12: Windows for a garbage cookie, Samba for an unparsable one). Only the result code is read, never the DC's text (contract §6.3).
 func cookieRejection(err error) bool {
 	var e *Error
 	if !errors.As(err, &e) || e.Code != CodeProtocol {

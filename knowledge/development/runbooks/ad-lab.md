@@ -139,7 +139,7 @@ tier (50k users) and a second DC (`2dc`) are not built yet — see §8.
   (`internal/connector/read/feed_lab_test.go`). Covers prime, resume, the cookie pre-checks (CC-FEED-01/03/07-12), the
   refusals and the tombstone mandatory set (CC-FEED-17/18), issuer-down is UNREACHABLE never STALE (CC-FEED-13, through a
   TCP relay) and the stuck-DC bound (a relay that rewrites DirSync results to MoreData). Windows-only (not provable on
-  Samba): result code `0000203D` for a rejected cookie, MoreResults and mid-cycle cookies, non-admin tombstone reads,
+  Samba): the `0000203D` diagnostic text of a rejected cookie (the result code is 2 or 12), MoreResults and mid-cycle cookies, non-admin tombstone reads,
   Recycle Bin DELETED vs RECYCLED.
 
 ## 5. Entra lab (Microsoft 365 Developer sandbox) — T-0183

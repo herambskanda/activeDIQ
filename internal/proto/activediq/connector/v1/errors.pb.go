@@ -334,7 +334,7 @@ const (
 	// Cookie age is at or beyond the smaller of tombstoneLifetime and msDS-deletedObjectLifetime
 	// minus a safety margin: deletions may have been purged unseen.
 	ResyncReason_RESYNC_REASON_COOKIE_TOO_OLD ResyncReason = 4
-	// The DC rejected the cookie (0000203D, protocolError, unsupported critical extension).
+	// The DC rejected the cookie (LDAP result 2 protocolError, diagnostic 0000203D, for a truncated cookie; result 12 unavailableCriticalExtension, diagnostic 00000057, for a garbage one; Samba: result 12).
 	ResyncReason_RESYNC_REASON_SERVER_REJECTED ResyncReason = 5
 	// The cookie's format version is not understood by this connector build.
 	ResyncReason_RESYNC_REASON_COOKIE_FORMAT_UNKNOWN ResyncReason = 6

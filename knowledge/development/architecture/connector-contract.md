@@ -796,8 +796,8 @@ Each failure is a `STALE_COOKIE` raised **before any batch**:
 | Cookie age (now minus `issued_at`) is at or beyond the smaller of `tombstoneLifetime` and `msDS-deletedObjectLifetime`, less a margin | `COOKIE_TOO_OLD` |
 | `format_version` unknown to this build | `COOKIE_FORMAT_UNKNOWN` |
 
-The DC is also asked, and may itself reject the cookie (`0000203D`, `protocolError`; Samba answers
-`unsupportedCriticalExtension` for an unparsable one): `SERVER_REJECTED`. Classification is on the
+The DC is also asked, and may itself reject the cookie (Windows, observed T-1282: a truncated cookie gives LDAP result 2 `protocolError` whose diagnostic text is `0000203D`; a garbage cookie gives result 12 `unavailableCriticalExtension`, diagnostic `00000057`; Samba gives 12 or 2.
+A cookie with only its last bytes altered is accepted, so corruption is not always detectable): `SERVER_REJECTED`. Classification is on the
 LDAP result code, never on the Windows text. Replays and near-full resyncs after a wrong-DC cookie
 are the third outcome in DM-19.I4 and cannot be detected; the pre-checks exist so that is only
 reachable by a DNS change that the `dsa_guid` check missed. The margin is provisional (the larger of
@@ -2407,7 +2407,7 @@ properties. AC-TS07 runs end to end as TS8 (T-1733). These are the contract-leve
 | CC-FEED-08 | `highest_committed_usn_before` raised above the DC's | `STALE_COOKIE` `USN_ROLLBACK` before any batch | S |
 | CC-FEED-09 | Edited `issuer.dsa_guid` | `STALE_COOKIE` `ISSUER_MISMATCH` | S |
 | CC-FEED-10 | `issued_at` set to the smaller lifetime minus the margin, and just inside it | `COOKIE_TOO_OLD` at and beyond the boundary, a normal batch just inside | S |
-| CC-FEED-11 | Corrupted `provider_state` | `STALE_COOKIE` `SERVER_REJECTED` (Samba: unsupported critical extension; Windows: `0000203D`); classified on the result code | S; W for the Windows code |
+| CC-FEED-11 | Corrupted `provider_state` | `STALE_COOKIE` `SERVER_REJECTED` (result 2 or 12 on both; Windows puts `0000203D` in the diagnostic text only, never the result code); classified on the result code | S; W for the Windows code |
 | CC-FEED-12 | Unknown `format_version` | `STALE_COOKIE` `COOKIE_FORMAT_UNKNOWN` | S |
 | CC-FEED-13 | The issuing DC is down | `UNREACHABLE_DC` (retry the same DC), not `STALE_COOKIE`; no silent switch | S |
 | CC-FEED-14 | Cut-off stream | kill the stream after a batch: the caller's last committed cookie resumes, and the union of both runs equals an uninterrupted run (property test) | S |
@@ -2446,7 +2446,7 @@ properties. AC-TS07 runs end to end as TS8 (T-1733). These are the contract-leve
 | Tombstone visibility to a non-admin in an object-security feed; ACL-driven visibility; removal encoding of link values; restore and `invocationId` | Samba's code path differs; a Samba pass proves nothing | W (CC-FEED-04, 19 to 22) |
 | Multiple DCs: failover, per-DC maxima, partial coverage, replication lag | no (one DC) | 2dc tier (T-0049), then W |
 | RODC behaviour, `fSMORoleOwner` staleness | no | W |
-| Windows error text and `0000203D` | no | W |
+| Windows diagnostic text (`0000203D`, `00000057`); the result codes (2, 12) are proven on both | partial | W |
 | Entra delta, throttling, token expiry | no | E (Entra test tenant) |
 | 50,000-user and 50,000-member scale | partial | scale tier (T-0049) |
 

@@ -185,6 +185,17 @@ func TestDecodeChangeNormalisesAndStrips(t *testing.T) {
 	}
 }
 
+// A tombstone the DC sends without a DN (Windows, non-administrator identity, T-1282) decodes with an
+// empty DN and still carries its GUID and state: the DN is display only, consumers key on the GUID.
+func TestDecodeChangeTombstoneEmptyDN(t *testing.T) {
+	s := secretSession()
+	g := guid.GUID{7}
+	oc, _, err := s.decodeChange(ldapEntry("", rawAttr("objectGUID", g.Bytes()), attr("isDeleted", "TRUE")), wantSet())
+	if err != nil || oc.DN != "" || oc.GUID != g || oc.State != StateDeleted {
+		t.Errorf("empty-DN tombstone: %+v %v", oc, err)
+	}
+}
+
 func TestDecodeChangeStates(t *testing.T) {
 	s := secretSession()
 	g := guid.GUID{9}

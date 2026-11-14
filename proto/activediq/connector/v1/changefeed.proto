@@ -119,7 +119,8 @@ message AttributeChange {
 message ObjectChange {
   Guid object_guid = 1;
   ObjectState state = 2;
-  // Display only; for a tombstone it is the CN=…\0ADEL:<guid>,CN=Deleted Objects,… form.
+  // Display only; for a tombstone it is the CN=…\0ADEL:<guid>,CN=Deleted Objects,… form, or absent
+  // when the DC supplies none to a non-administrator identity (Windows, T-1282). Key on object_guid.
   DnValue dn = 3;
   Guid parent_guid = 4;
   // The changed attributes among those requested plus the mandatory set. Zero attributes is
