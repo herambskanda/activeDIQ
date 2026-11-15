@@ -150,6 +150,17 @@ func adminState(t *testing.T, adm *ldap.Conn, g guid.GUID) (dnStr string, displa
 
 func eqDN(a, b string) bool { return strings.EqualFold(a, b) }
 
+// isMember reports whether a feed member value names the user: the extended-DN form (CC-FEED-23) must
+// carry the user's GUID and the plain DN must match.
+func isMember(t *testing.T, v []byte, dnWant string, want guid.GUID) bool {
+	t.Helper()
+	lv, err := dn.ParseLinkValue(string(v))
+	if err != nil {
+		return false
+	}
+	return lv.HasGUID && lv.GUID == want && eqDN(lv.DN, dnWant)
+}
+
 func newOU(t *testing.T, adm *ldap.Conn, name string) string {
 	t.Helper()
 	d := "OU=" + name + "," + labBase
@@ -308,6 +319,7 @@ func TestLabDirSyncIncrementalMember(t *testing.T) {
 	ou := newOU(t, adm, "t1193m"+time.Now().Format("150405.000"))
 	u := "CN=member1," + ou
 	adminAdd(t, adm, u, userAttrs("t1193m"+time.Now().Format("150405")))
+	ug := adminGUID(t, adm, u)
 
 	_, prime := feedCycle(t, s, nil, "member")
 	m := ldap.NewModifyRequest(bigDN, nil)
@@ -329,7 +341,7 @@ func TestLabDirSyncIncrementalMember(t *testing.T) {
 		}
 	}
 	add, ok := attrOf(c, "member", OpValuesAdded)
-	if !ok || len(add.Values) != 1 || !eqDN(string(add.Values[0]), u) {
+	if !ok || len(add.Values) != 1 || !isMember(t, add.Values[0], u, ug) {
 		t.Fatalf("VALUES_ADDED: %+v ok=%v", add, ok)
 	}
 
@@ -347,7 +359,7 @@ func TestLabDirSyncIncrementalMember(t *testing.T) {
 		t.Error("removal arrived as a SET")
 	}
 	rem, ok := attrOf(c, "member", OpValuesRemoved)
-	if !ok || len(rem.Values) != 1 || !eqDN(string(rem.Values[0]), u) {
+	if !ok || len(rem.Values) != 1 || !isMember(t, rem.Values[0], u, ug) {
 		t.Fatalf("VALUES_REMOVED: %+v ok=%v (attrs %+v)", rem, ok, c.Attributes)
 	}
 }
