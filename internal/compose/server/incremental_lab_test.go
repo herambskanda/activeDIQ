@@ -236,9 +236,15 @@ func TestLabIncrementalCycle(t *testing.T) {
 		if dn, st, ok := l.row(t, renG); !ok || st != "live" || !strings.EqualFold(dn, renamedDN) {
 			t.Errorf("renamed user: %q %q %v, directory %q", dn, st, ok, renamedDN)
 		}
-		// Samba's DirSync shows a tombstone (and a removed link) only to an administrator, and the lab service
-		// account must not be one (V7 refuses it): the deletion reaches inventory by the resync below. The
-		// delivered-deletion path is the fake-feed engine test and T-1282 on Windows.
+		// Acceptance 2 (T-2056): the lab service account (not an administrator, V7) has read on CN=Deleted
+		// Objects (lab/seed/post-start.sh), which is the right Samba needs to hand it a tombstone. The
+		// deletion and the removed member arrive through the feed, with no resync.
+		if _, st, ok := l.row(t, delG); !ok || st == "live" {
+			t.Errorf("deleted user after the incremental cycle: state %q found %v, want not live (T-2056)", st, ok)
+		}
+		if l.activeMembers(t, grpG)[delG] {
+			t.Error("the deleted user is still an active member after the incremental cycle (T-2056)")
+		}
 		// Acceptance 1 (T-2056): the DirSync request carries the extended-DN control, so the added member
 		// arrives with its GUID and the patch names it: the active edge exists without a resync.
 		if !l.activeMembers(t, grpG)[newG] {
