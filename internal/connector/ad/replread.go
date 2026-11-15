@@ -94,6 +94,20 @@ func (s *Session) ReadReplication(ctx context.Context, attrs []ReplAttr) (ReplRe
 	return out, nil
 }
 
+// replBaseDN is the only base DN a replication read may use: the answering DC's rootDSE (the empty
+// DN). It is a constant, not a parameter of ReadReplication, so no caller can name another object
+// (T-1903, E1).
+const replBaseDN = ""
+
+// replSearch is the single place a replication attribute is read. It refuses any base DN other than
+// the rootDSE and any scope other than base, before anything is sent.
+func (s *Session) replSearch(ctx context.Context, base string, scope int, attr string) (*ldap.SearchResult, error) {
+	if base != replBaseDN || scope != ldap.ScopeBaseObject {
+		return nil, fail(CodeInvalidArgument, "replication attributes are read from the rootDSE only", nil)
+	}
+	return s.searchRaw(ctx, base, scope, objectClassPresent, []string{attr}, nil)
+}
+
 func (s *Session) readOneReplAttr(ctx context.Context, a ReplAttr) (ReplValues, error) {
 	name := a.LDAPName()
 	lower := strings.ToLower(name)
@@ -101,7 +115,7 @@ func (s *Session) readOneReplAttr(ctx context.Context, a ReplAttr) (ReplValues, 
 	size := 0
 	req := name
 	for round := 0; round < maxRangeRequests; round++ {
-		res, err := s.searchRaw(ctx, "", ldap.ScopeBaseObject, objectClassPresent, []string{req}, nil)
+		res, err := s.replSearch(ctx, replBaseDN, ldap.ScopeBaseObject, req)
 		if err != nil {
 			return ReplValues{}, err
 		}
