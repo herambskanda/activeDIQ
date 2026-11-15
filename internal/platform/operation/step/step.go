@@ -1,5 +1,5 @@
 // Package step is the step token of ADR-0005 rule 2: the only key to a write. It is a leaf below every
-// write API (rule 13): it imports authority, store and tenant, never operation.
+// write API (rule 13): it imports authority and tenant, never operation.
 //
 // A Step is minted by the operation runner alone (TakeMinter hands the one Minter to the first
 // caller), is bound to one claimed step and one plan digest, and dies when the runner revokes it after
@@ -15,10 +15,20 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
-	"github.com/skenzeriq/activediq/internal/platform/store"
 )
+
+// Tx is the statement surface of a recording transaction. It has exactly the method set of store.Tx
+// (asserted in step_test.go) and is declared here so the step token, which the connector binary links,
+// does not pull internal/platform/store into it (blueprint §2.7).
+type Tx interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
 
 // OperationID identifies one operation.
 type OperationID string
@@ -59,7 +69,7 @@ type state struct {
 	pins    authority.Pins
 	dsas    authority.DSAPins
 	nc      authority.NamingContextID
-	tx      store.Tx
+	tx      Tx
 	query   authority.FactsQuery
 	digest  Digest
 	recheck RecheckFunc
@@ -140,7 +150,7 @@ func (s Step) NC() authority.NamingContextID {
 
 // Tx returns the recording transaction of a Store Action. It is nil for a zero or revoked Step and
 // for a Directory step.
-func (s Step) Tx() store.Tx {
+func (s Step) Tx() Tx {
 	if s.Valid() != nil {
 		return nil
 	}
@@ -216,7 +226,7 @@ type Spec struct {
 	DSAs authority.DSAPins
 	// NC is the target naming context; it must equal the NC in the digested TargetRef.
 	NC      authority.NamingContextID
-	Tx      store.Tx
+	Tx      Tx
 	Query   authority.FactsQuery
 	Digest  Digest
 	Recheck RecheckFunc
