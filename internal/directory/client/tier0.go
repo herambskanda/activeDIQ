@@ -96,8 +96,8 @@ func NewTier0Builder(s Tier0Sources) (Tier0Builder, error) {
 type tier0Builder struct{ Tier0Sources }
 
 // Build builds the context for the operation's target. The connector derives the touched set from the
-// typed change; until a kind carries a typed change, the touched set is the target (for a create, its
-// planned parent), and a kind that touches more extends touched() with the same statement shape. The
+// typed change; the server states the target (for a create, its
+// planned parent) and, for a move or restore, the new parent; a kind that touches more extends touched(). The
 // context is built from scratch at every stage: Apply does not reuse Plan's.
 func (b *tier0Builder) Build(ctx context.Context, _ Stage, op WriteOp) (Tier0, error) {
 	conn, objs, err := touched(op)
@@ -153,7 +153,29 @@ func touched(op WriteOp) (inventory.ConnectionID, []inventory.GUID, error) {
 	if !ref.Valid() {
 		return "", nil, ctxErr(ReasonBadRef, nil)
 	}
-	return ref.Connection, []inventory.GUID{ref.Object}, nil
+	objs := []inventory.GUID{ref.Object}
+	// A move and a restore also touch the new parent (connector Touched, step 6): it needs its own statement.
+	var newParent []string
+	switch op.DigestKind {
+	case DigestObjectMove:
+		newParent = []string{AttrNewParent, AttrNewParentNC}
+	case DigestObjectRestore:
+		newParent = []string{AttrNewParent, AttrNewParentNC, AttrRDN}
+	}
+	if newParent != nil {
+		v, err := op.objectAttrs(newParent...)
+		if err != nil {
+			return "", nil, ctxErr(ReasonBadRef, err)
+		}
+		np := inventory.Ref{Connection: ref.Connection, Object: inventory.GUID(v[AttrNewParent])}
+		if !np.Valid() {
+			return "", nil, ctxErr(ReasonBadRef, nil)
+		}
+		if np.Object != ref.Object {
+			objs = append(objs, np.Object)
+		}
+	}
+	return ref.Connection, objs, nil
 }
 
 func kinds(k connection.Kind) (own, peer connectorv1.ProviderKind, err error) {
