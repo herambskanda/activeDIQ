@@ -12,6 +12,13 @@
 // nothing else; it reads the caller's destination and the technician's authority through ports
 // (ports.go) and never builds an LDAP filter, DN or message string from caller input.
 //
+// The ports have implementations over narrower seams (T-2143): NewDestinations over a live AccountSource
+// (one uniform ErrNoDestination), NewAuthorizer over a ScopeCheck and Identities, NewSender over a
+// Transport (NewMailTransport: TLS-only relay), NewMACKey over a DEKSource (HKDF of the tenant DEK, 32
+// bytes, never stored). NewVerifier refuses a Config with any port nil. The production AccountSource,
+// ScopeCheck and Identities adapters are follow-up tickets; until they exist compose does not start the
+// Verifier.
+//
 // Like the directory module it has no Action and no Module value yet, so it is not in modules.gen.go; the
 // HTTP routes and the sheet are the api-engineer's and frontend-engineer's follow-ups on this engine.
 package helpdesk
