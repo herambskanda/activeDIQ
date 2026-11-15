@@ -68,6 +68,10 @@ type ReadScope struct {
 	token   *TokenLayer
 	reasons []ScopeReason
 	summary string
+	// perm is the permission the producer computed this scope for; tenantWide says the principal holds
+	// perm with a tenant-wide root (and no token narrowing). Both are set only by Granting.
+	perm       Permission
+	tenantWide bool
 }
 
 // NewReadScope builds a ReadScope. It is for the rbac producer (and authztest) only; no other
@@ -85,6 +89,22 @@ func NewReadScope(grants []ScopeGrant, token *TokenLayer, reasons []ScopeReason,
 	}
 	return s
 }
+
+// Granting records the permission the scope was produced for and whether the principal holds it
+// tenant-wide (a tenant root, no token layer). Like NewReadScope it is for the rbac producer and
+// authztest only (RP2). A scope without it is for no permission and is not tenant-wide, so a dataset
+// that requires a permission refuses it (fail closed).
+func (s ReadScope) Granting(perm Permission, tenantWide bool) ReadScope {
+	s.perm, s.tenantWide = perm, tenantWide && s.token == nil
+	return s
+}
+
+// Permission is the permission the scope was produced for ("" when the producer did not say).
+func (s ReadScope) Permission() Permission { return s.perm }
+
+// TenantWide reports whether the principal holds the permission with a tenant-wide root. It says
+// nothing about directory reach: that is Terms.
+func (s ReadScope) TenantWide() bool { return s.tenantWide }
 
 // Empty reports whether the scope grants nothing: it has no grants, or its token layer has no
 // include. A consumer renders an empty scope as FALSE; there is no "empty means everything" path.
@@ -150,6 +170,9 @@ func (s ReadScope) Fingerprint() [32]byte {
 	} else {
 		h.Write([]byte{1})
 		h.Write(canonLayer(s.token.Include, s.token.Exclude))
+	}
+	if s.tenantWide { // appended only when set, so every other scope keeps its fingerprint
+		h.Write([]byte("\x00tenant-wide"))
 	}
 	var out [32]byte
 	h.Sum(out[:0])

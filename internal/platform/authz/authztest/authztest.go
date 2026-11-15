@@ -20,3 +20,9 @@ func ReadScopeWithToken(token authz.TokenLayer, grants ...authz.ScopeGrant) auth
 func ReadScopeWithReasons(reasons []authz.ScopeReason, grants ...authz.ScopeGrant) authz.ReadScope {
 	return authz.NewReadScope(grants, nil, reasons, "test scope")
 }
+
+// ReadScopeFor is a scope produced for perm, as the rbac producer does. tenantWide says the principal
+// holds perm with a tenant root.
+func ReadScopeFor(perm authz.Permission, tenantWide bool, grants ...authz.ScopeGrant) authz.ReadScope {
+	return authz.NewReadScope(grants, nil, nil, "test scope").Granting(perm, tenantWide)
+}

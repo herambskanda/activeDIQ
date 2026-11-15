@@ -135,6 +135,7 @@ func (r *ReadScopes) For(ctx context.Context, tx store.Tx, t tenant.ID, chain au
 
 	reasons := reasonSet{}
 	var grants []authz.ScopeGrant
+	tenantWide := false
 	for _, a := range as {
 		if !(authz.Role{Permissions: a.Permissions, TenantOwner: a.TenantOwner}).Holds(perm) {
 			continue
@@ -142,6 +143,9 @@ func (r *ReadScopes) For(ctx context.Context, tx store.Tx, t tenant.ID, chain au
 		if a.Via != nil {
 			reasons.add(ReasonScopeViaNotApplied)
 			continue
+		}
+		if holdsTenantRoot(a) {
+			tenantWide = true
 		}
 		if g, ok := r.grantOf(a, reasons); ok {
 			grants = append(grants, g)
@@ -154,7 +158,23 @@ func (r *ReadScopes) For(ctx context.Context, tx store.Tx, t tenant.ID, chain au
 			return authz.ReadScope{}, err
 		}
 	}
-	return authz.NewReadScope(grants, layer, reasons.sorted(), summary(len(grants), layer != nil)), nil
+	return authz.NewReadScope(grants, layer, reasons.sorted(), summary(len(grants), layer != nil)).Granting(perm, tenantWide), nil
+}
+
+// holdsTenantRoot reports whether an assignment carries an include tenant root and no exclude of it.
+// A tenant-wide holder sees activeDIQ's own store rows of a scope_class dataset (spec §5.3).
+func holdsTenantRoot(a Assignment) bool {
+	has := false
+	for _, root := range a.Roots {
+		if root.Kind != TenantStore {
+			continue
+		}
+		if root.Exclude {
+			return false
+		}
+		has = true
+	}
+	return has
 }
 
 // token reads the chain's token constraint and refuses it unless it can exercise perm now.

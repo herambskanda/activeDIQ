@@ -271,6 +271,7 @@ var freshnessKinds = map[report.FreshnessSource]string{
 	report.FreshNCWatermark: "nc_watermark",
 	report.FreshPolicyRead:  "policy_read",
 	report.FreshPerDC:       "per_dc",
+	report.FreshProjection:  "projection",
 }
 
 // exportFormats are the formats this installation can produce for d: none without an export service, and
