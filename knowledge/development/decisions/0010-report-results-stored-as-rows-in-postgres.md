@@ -1,7 +1,7 @@
 ---
 title: "ADR-0010: A report run's result is stored as rows in PostgreSQL; exports are blobs serialised from those rows"
 date: 2026-10-30
-updated: 2026-11-01
+updated: 2026-11-15
 status: accepted
 ratified_on: 2026-10-30
 ratified_by: factory-director
@@ -101,6 +101,28 @@ Rules:
    - Artefact blobs carry the same expiry, so `blob.Sweep` removes them.
 6. **No other result store.** No materialized view, no temporary table, no session-held cursor or
    exported snapshot, and no second engine holds a result.
+
+## Amendment 1 (2026-11-15, T-2128): personal values are stored as references
+
+**Why.** Rule 1 stores typed `report.Cell` values. A column showing a personal value (audit
+`actor_name`, `target_name`) would, if resolved at run time, persist clear text in `report_run_rows`
+for the run's retention and past a subject erasure, against ADR-0005 rule 12. Review ruling R2
+(T-2103) and spec audit-dataset-history §5.4 / Q2 require otherwise.
+
+**Change.** Rule 1's cell encoding gains one kind, **`PersonalRef`** (tag `"p"`, modules/reports.md
+§6.2): the cell holds the `platform/personal` reference, never the resolved text. The page query
+(rule 3) and the export serialiser (rule 4) resolve it through `personal.Resolve` when they read or
+serialise, per page and per row, and keep nothing. Such a column has no sort key or filter. The
+digest covers the reference, so it is unchanged by erasure. Rules 2, 3 and 5 are otherwise
+unchanged: rows stay immutable once `succeeded`, pages stay static SQL (resolution runs after the
+query, not in SQL), and no second result store appears.
+
+**Effect.** A stored run read after an erasure shows the erasure placeholder; an export made after
+the erasure does too. A file exported before it is outside our reach, and its About block says when
+names were resolved.
+
+**Fitness.** `Test_personal_cells_hold_no_clear_text` joins `fitness-reports` as RP-P1 (to be added
+by the build ticket); RP3–RP5 are unchanged and still bind this ADR's acceptance.
 
 ## Alternatives considered
 
