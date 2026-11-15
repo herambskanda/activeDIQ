@@ -10,7 +10,8 @@ from pathlib import Path
 LAB = Path(__file__).resolve().parent.parent
 REPO = LAB.parent.parent
 OLD = "192.168.1." + "9"  # assembled so this file does not match its own scan
-DRIVERS = ["agent-verify", "agent-unenrolled-verify", "gssapi-lab", "dc1-clock", "dc1-policy", "dc1-evidence", "skeleton-proof-evidence"]
+DRIVERS = ["agent-verify", "agent-unenrolled-verify", "gssapi-lab", "dc1-clock", "dc1-policy", "dc1-evidence", "skeleton-proof-evidence",
+           "capture-tsprops", "probe-reserved-data"]
 HOOK = """import socket
 def _no(*a, **k):
     open(%r, "a").write("connect\\n"); raise OSError("network blocked by test")
@@ -32,6 +33,8 @@ class DcAddrRequired(unittest.TestCase):
         env.update(extra_env or {})
         if name == "dc1-evidence":
             args = ["now"]
+        elif name in ("capture-tsprops", "probe-reserved-data"):
+            args = ["capture" if name == "capture-tsprops" else "run"]
         elif name == "agent-unenrolled-verify":
             args = ["--log", str(d / "x.log")]  # no subcommand; the address gate runs right after parse_args
         else:
