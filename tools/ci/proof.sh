@@ -1889,5 +1889,18 @@ must_fail_with "fitness-sso on a corpus record with no subtest" 'subtest-missing
 sed -i 's/"S-6"/"S-5"/; s/t.Run(id, func(t \*testing.T) {})/t.Run(id, func(t *testing.T) { if id == "S-3" { t.Skip("x") } })/' "$ss/b/internal/platform/authn/sso/saml/c_test.go"
 must_fail_with "fitness-sso on a skipped corpus subtest" 'TestCorpus/S-3 .*subtest-skip' sso -root "$ss/b"
 
+# --- fitness-chartimg (T-2134, ADR-0014 CI1; CI2-CI5 failing fixtures are the tool's own tests) ----
+ci="$tmp/chartimg"; mkdir -p "$ci/internal/platform/chartimg"
+printf 'package chartimg\n' >"$ci/internal/platform/chartimg/ok.go"
+must_pass "fitness-chartimg CI1-CI5 fixtures (clean and violating trees, goldens, fonts, asm drift)" go test -count=1 ./tools/fitness/chartimg
+printf 'package chartimg\n\nimport _ "os/exec"\n' >"$ci/internal/platform/chartimg/bad.go"
+printf 'module fx\n\ngo 1.27\n' >"$ci/go.mod"
+must_fail_with "fitness-chartimg when chartimg spawns a process" 'CI1 .*imports "os/exec"' go run ./tools/fitness/chartimg -root "$ci"
+rm "$ci/internal/platform/chartimg/bad.go"; printf 'package chartimg\n' >"$ci/internal/platform/chartimg/font_windows.go"
+must_fail_with "fitness-chartimg on an OS-specific file" 'OS- or architecture-specific' go run ./tools/fitness/chartimg -root "$ci"
+rm "$ci/internal/platform/chartimg/font_windows.go"; mkdir -p "$ci/internal/platform/export"; printf 'package export\n\nimport _ "golang.org/x/image/vector"\n' >"$ci/internal/platform/export/x.go"
+must_fail_with "fitness-chartimg on a second renderer" 'outside internal/platform/chartimg' go run ./tools/fitness/chartimg -root "$ci"
+must_pass "fitness-chartimg CI3 cross-profile compare self-tests (exact and arm64 tolerance)" go test -count=1 -run 'TestCI3' ./tools/fitness/chartimg
+
 if [ "$fails" -ne 0 ]; then echo "ci-proof: $fails proof(s) failed" >&2; exit 1; fi
 echo "ci-proof: every gate rejects its violation and accepts clean input"
