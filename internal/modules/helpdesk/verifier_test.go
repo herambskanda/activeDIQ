@@ -198,7 +198,7 @@ func Test_verified_caller_satisfies_stepup(t *testing.T) {
 		in, _ := json.Marshal(map[string]any{"connectionId": conn, "objectGuid": user, "mustChangeAtNextLogon": true})
 		req := operation.Request{Tenant: e.ten, Action: "ad.user.resetPassword", Input: in, Operation: "op-1",
 			Actor: authority.Chain{Requester: authority.Principal{ID: authority.PrincipalID(tech), Kind: authority.Human}}}
-		a := AuthoriseInput{Tenant: e.ten, Technician: tech, ChallengeID: c.ID, Target: Target{conn, user}, Action: "ad.user.resetPassword", Operation: "op-1"}
+		a := AuthoriseInput{Tenant: e.ten, Technician: tech, ChallengeID: c.ID, Target: Target{conn, user}, Actions: []string{"ad.user.resetPassword"}, Operation: "op-1"}
 
 		bad := a
 		bad.Technician = tech2
@@ -211,7 +211,7 @@ func Test_verified_caller_satisfies_stepup(t *testing.T) {
 			t.Fatalf("another target: %v", err)
 		}
 		bad = a
-		bad.Action = "ad.user.disable"
+		bad.Actions = []string{"ad.user.disable"}
 		if _, err := e.v.Authorise(context.Background(), bad); !errors.Is(err, ErrRefused) {
 			t.Fatalf("an Action the caller cannot stand in for: %v", err)
 		}
@@ -328,7 +328,7 @@ func Test_verified_window(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.advance(VerifiedWindow + time.Second)
-		_, err := e.v.Authorise(context.Background(), AuthoriseInput{Tenant: e.ten, Technician: tech, ChallengeID: c.ID, Target: Target{conn, user}, Action: "ad.user.unlock", Operation: "o"})
+		_, err := e.v.Authorise(context.Background(), AuthoriseInput{Tenant: e.ten, Technician: tech, ChallengeID: c.ID, Target: Target{conn, user}, Actions: []string{"ad.user.unlock"}, Operation: "o"})
 		if !errors.Is(err, ErrRefused) {
 			t.Fatalf("after the window: %v", err)
 		}

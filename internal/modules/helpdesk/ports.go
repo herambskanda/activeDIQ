@@ -3,21 +3,61 @@ package helpdesk
 import (
 	"context"
 	"errors"
+	"time"
 
+	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
-// Factor is how a caller is verified (DM-38). Only the one-time-code factors are issued here; totp is
-// reserved for the enrolment ticket and refused by Issue until its verifier port exists.
+// Factor is how a caller is verified (DM-38). email_otp and sms_otp send a code; totp sends nothing and
+// is checked against the caller's own enrolled authenticator (ENH-09 §5), available only when the Verifier
+// has its TOTP and Notices ports.
 type Factor string
 
 // Factors.
 const (
 	FactorEmailOTP Factor = "email_otp"
 	FactorSMSOTP   Factor = "sms_otp"
+	FactorTOTP     Factor = "totp"
 )
 
-func (f Factor) valid() bool { return f == FactorEmailOTP || f == FactorSMSOTP }
+func (f Factor) valid() bool { return f == FactorEmailOTP || f == FactorSMSOTP || f == FactorTOTP }
+
+// TOTPFactor is the caller's enrolled authenticator, read and checked inside the Verifier's own tenant
+// transaction. Status refuses a factor that is cooling off, whose notice was not accepted, or that does not
+// exist, before any code is looked at (DM-37.I7, I9); Check charges and evaluates one code. Errors are the
+// package's sentinels: ErrCoolingOff and ErrNoDestination from Status, ErrRefused from Check for every
+// reason a code does not verify; anything else is an infrastructure fault and fails the call closed.
+type TOTPFactor interface {
+	Status(ctx context.Context, tx store.Tx, t tenant.ID, target Target) (TOTPStatus, error)
+	Check(ctx context.Context, tx store.Tx, t tenant.ID, target Target, code string) error
+}
+
+// TOTPStatus is what the technician's badge and the audit trail need about a usable factor (§3 item 3).
+type TOTPStatus struct {
+	EnrolledAt time.Time
+}
+
+// Notice is raised when a technician tries a factor that DM-37 forbids for caller verification: someone
+// who may have just enrolled a factor of their own is being used to verify a caller.
+type Notice struct {
+	Kind       NoticeKind
+	Technician string
+	Target     Target
+	At         time.Time
+}
+
+// NoticeKind names what a Notice reports.
+type NoticeKind string
+
+// NoticeCoolingOff: a TOTP was tried for caller verification inside its cooling-off.
+const NoticeCoolingOff NoticeKind = "totp_cooling_off_attempt"
+
+// Notices raises a Notice in the same transaction as the refusal's audit event, so neither exists without
+// the other. The channel (alert to tenant owners and holders of authenticator.reset, EP-9) is the adapter's.
+type Notices interface {
+	Raise(ctx context.Context, tx store.Tx, t tenant.ID, n Notice) error
+}
 
 // Target names the caller being verified: a directory object by connection and objectGUID, never a DN.
 type Target struct {
@@ -68,4 +108,8 @@ var (
 	ErrQuota         = errors.New("helpdesk: verification limit reached for this target")
 	ErrPaused        = errors.New("helpdesk: technician's verification is paused")
 	ErrDelivery      = errors.New("helpdesk: the code could not be delivered")
+	// ErrCoolingOff: the caller's TOTP was enrolled too recently (or its notice has not been accepted) to
+	// verify a caller; email or SMS stay available (ENH-09 §5, DM-37.I7). Shown to a technician whose scope
+	// already includes the target, after the authorisation check (4.18).
+	ErrCoolingOff = errors.New("helpdesk: the caller's authenticator was enrolled too recently to verify them")
 )

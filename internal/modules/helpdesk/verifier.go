@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
@@ -39,6 +41,8 @@ const (
 	KindFailed   audit.Kind = "authenticator.challenge.failed"
 	KindVerified audit.Kind = "authenticator.challenge.verified"
 	KindConsumed audit.Kind = "authenticator.challenge.consumed"
+	// KindCoolingOff records a TOTP tried inside its cooling-off (T-2144, DM-37.I7); the notice is raised with it.
+	KindCoolingOff audit.Kind = "authenticator.challenge.cooling_off"
 )
 
 // Verifier issues, checks and consumes caller-verification challenges.
@@ -49,7 +53,10 @@ type Verifier struct {
 	Authorizer   Authorizer
 	Sender       Sender
 	Keys         MACKey
-	Clock        func() time.Time // nil: time.Now
+	// TOTP and Notices together enable FactorTOTP; with either nil it is refused as unavailable.
+	TOTP    TOTPFactor
+	Notices Notices
+	Clock   func() time.Time // nil: time.Now
 }
 
 func (v *Verifier) now() time.Time {
@@ -58,6 +65,8 @@ func (v *Verifier) now() time.Time {
 	}
 	return time.Now().UTC()
 }
+
+func (v *Verifier) totpEnabled() bool { return v.TOTP != nil && v.Notices != nil }
 
 func (v *Verifier) ready() error {
 	if v == nil || v.DB == nil || v.Audit == nil || v.Destinations == nil || v.Authorizer == nil || v.Sender == nil || v.Keys == nil {
@@ -75,6 +84,8 @@ type IssueInput struct {
 	Factor     Factor
 	Resend     bool
 }
+
+const totpMasked = "authenticator app"
 
 // Challenge is what the technician sees: no code, a masked destination (4.14).
 type Challenge struct {
@@ -104,21 +115,34 @@ func (v *Verifier) Issue(ctx context.Context, in IssueInput) (Challenge, error) 
 	if self != nil && *self == in.Target {
 		return Challenge{}, ErrNotAuthorised // 4.15
 	}
-	offered, err := v.Destinations.Offered(ctx, in.Tenant, in.Target)
-	if err != nil || !contains(offered, in.Factor) {
-		return Challenge{}, ErrNoDestination
-	}
-	dest, err := v.Destinations.Resolve(ctx, in.Tenant, in.Target, in.Factor)
-	if err != nil || dest.Address == "" || dest.Masked == "" {
-		return Challenge{}, ErrNoDestination
-	}
-	key, err := v.Keys.Key(ctx, in.Tenant)
-	if err != nil || len(key) < 16 {
-		return Challenge{}, errors.New("helpdesk: no MAC key for the tenant")
-	}
-	code, err := newCode()
-	if err != nil {
-		return Challenge{}, err
+	isTOTP := in.Factor == FactorTOTP
+	var (
+		dest Destination
+		key  []byte
+		code string
+	)
+	if isTOTP {
+		if !v.totpEnabled() {
+			return Challenge{}, ErrNoDestination
+		}
+		dest = Destination{Masked: totpMasked} // nothing is sent; the caller reads their own app
+	} else {
+		offered, err := v.Destinations.Offered(ctx, in.Tenant, in.Target)
+		if err != nil || !contains(offered, in.Factor) {
+			return Challenge{}, ErrNoDestination
+		}
+		dest, err = v.Destinations.Resolve(ctx, in.Tenant, in.Target, in.Factor)
+		if err != nil || dest.Address == "" || dest.Masked == "" {
+			return Challenge{}, ErrNoDestination
+		}
+		key, err = v.Keys.Key(ctx, in.Tenant)
+		if err != nil || len(key) < 16 {
+			return Challenge{}, errors.New("helpdesk: no MAC key for the tenant")
+		}
+		code, err = newCode()
+		if err != nil {
+			return Challenge{}, err
+		}
 	}
 	id, err := newUUID()
 	if err != nil {
@@ -143,6 +167,27 @@ func (v *Verifier) Issue(ctx context.Context, in IssueInput) (Challenge, error) 
 WHERE tenant_id = $1::uuid AND connection_id = $2::uuid AND object_guid = $3::uuid AND state = 'issued' AND expires_at <= $4`,
 			in.Tenant.String(), in.Target.ConnectionID, in.Target.ObjectGUID, now); err != nil {
 			return err
+		}
+		var enrolledAt *time.Time
+		if isTOTP {
+			// DM-37.I7, I9: decided before any challenge exists, so a refusal spends no quota (C3). The audit
+			// event and the notice commit together even though the call is refused.
+			st, err := v.TOTP.Status(ctx, tx, in.Tenant, in.Target)
+			switch {
+			case errors.Is(err, ErrCoolingOff):
+				outcome = ErrCoolingOff
+				if err := v.emit(ctx, tx, now, KindCoolingOff, audit.Denied, "cooling_off", in.Tenant, in.Technician, in.Target, id, "",
+					audit.Detail{Key: "factor", Value: string(FactorTOTP)}); err != nil {
+					return err
+				}
+				return v.Notices.Raise(ctx, tx, in.Tenant, Notice{Kind: NoticeCoolingOff, Technician: in.Technician, Target: in.Target, At: now})
+			case errors.Is(err, ErrNoDestination):
+				outcome = ErrNoDestination
+				return nil
+			case err != nil:
+				return err
+			}
+			enrolledAt = &st.EnrolledAt
 		}
 		if !in.Resend {
 			var (
@@ -187,11 +232,15 @@ WHERE tenant_id = $1::uuid AND connection_id = $2::uuid AND object_guid = $3::uu
 			return err
 		}
 		exp := now.Add(Lifetime)
+		var mac []byte // NULL for totp: there is no code of ours to keep (helpdesk_cv_code)
+		if !isTOTP {
+			mac = codeMAC(key, id, code)
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO public.helpdesk_caller_verifications
-  (tenant_id, id, technician_id, connection_id, object_guid, factor, destination_masked, code_mac, trigger, created_at, expires_at)
-VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6, $7, $8, $9, $10, $11)`,
+  (tenant_id, id, technician_id, connection_id, object_guid, factor, destination_masked, code_mac, trigger, created_at, expires_at, factor_enrolled_at)
+VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6, $7, $8, $9, $10, $11, $12)`,
 			in.Tenant.String(), id, in.Technician, in.Target.ConnectionID, in.Target.ObjectGUID, string(in.Factor), dest.Masked,
-			codeMAC(key, id, code), trigger, now, exp); err != nil {
+			mac, trigger, now, exp, enrolledAt); err != nil {
 			return err
 		}
 		out = Challenge{ID: id, Factor: in.Factor, Masked: dest.Masked, Destination: dest.Masked, ExpiresAt: exp, Technician: in.Technician}
@@ -205,7 +254,7 @@ VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6, $7, $8, $9, $10, $11)`,
 	if outcome != nil {
 		return Challenge{}, outcome
 	}
-	if out.Reused {
+	if out.Reused || isTOTP {
 		return out, nil
 	}
 	if err := v.Sender.Send(ctx, in.Tenant, in.Factor, dest, CodeMessage(code)); err != nil {
@@ -262,14 +311,14 @@ func (v *Verifier) Verify(ctx context.Context, in VerifyInput) (Verified, error)
 	err = v.DB.WithTenant(ctx, in.Tenant, func(ctx context.Context, tx store.Tx) error {
 		now := v.now()
 		var (
-			tech, state, conn, guid string
-			attempts                int
-			mac                     []byte
-			exp                     time.Time
+			tech, state, conn, guid, factor string
+			attempts                        int
+			mac                             []byte
+			exp                             time.Time
 		)
-		err := tx.QueryRow(ctx, `SELECT technician_id, state, attempts, code_mac, expires_at, connection_id::text, object_guid::text
+		err := tx.QueryRow(ctx, `SELECT technician_id, state, attempts, code_mac, expires_at, connection_id::text, object_guid::text, factor
 FROM public.helpdesk_caller_verifications WHERE tenant_id = $1::uuid AND id = $2::uuid FOR UPDATE`,
-			in.Tenant.String(), in.ChallengeID).Scan(&tech, &state, &attempts, &mac, &exp, &conn, &guid)
+			in.Tenant.String(), in.ChallengeID).Scan(&tech, &state, &attempts, &mac, &exp, &conn, &guid, &factor)
 		if store.IsNoRows(err) {
 			return nil
 		}
@@ -289,7 +338,23 @@ FROM public.helpdesk_caller_verifications WHERE tenant_id = $1::uuid AND id = $2
 			return nil // already failed in the call that spent the last attempt; unreachable, kept as a bound
 		}
 		attempts++
-		if mac != nil && hmac.Equal(mac, codeMAC(key, in.ChallengeID, in.Code)) {
+		match := false
+		if Factor(factor) == FactorTOTP {
+			if !v.totpEnabled() {
+				return nil
+			}
+			// Cooling-off and notice are re-decided here: the enrolment may have been replaced since issue.
+			switch err := v.TOTP.Check(ctx, tx, in.Tenant, target, in.Code); {
+			case err == nil:
+				match = true
+			case errors.Is(err, ErrRefused), errors.Is(err, ErrCoolingOff), errors.Is(err, ErrNoDestination):
+			default:
+				return err // infrastructure fault: fail closed, nothing verified
+			}
+		} else {
+			match = mac != nil && hmac.Equal(mac, codeMAC(key, in.ChallengeID, in.Code))
+		}
+		if match {
 			until := now.Add(VerifiedWindow)
 			if _, err := tx.Exec(ctx, `UPDATE public.helpdesk_caller_verifications SET state = 'verified', attempts = $3, verified_at = $4, authorised_until = $5
 WHERE tenant_id = $1::uuid AND id = $2::uuid`, in.Tenant.String(), in.ChallengeID, attempts, now, until); err != nil {
@@ -329,18 +394,27 @@ type AuthoriseInput struct {
 	Technician  string
 	ChallengeID string
 	Target      Target
-	Action      string // an ActionID in StepUpActions
-	Operation   step.OperationID
+	// Actions are the Actions this one operation runs, each in stepUpActions: reset alone, unlock alone, or
+	// both for the combined "Reset & unlock". Anything else is refused whole.
+	Actions   []string
+	Operation step.OperationID
 }
 
 // Authorise spends a verified challenge, once, for the technician and target it was issued for, inside its
-// window (4.16, DM-38.I3). It writes the audit event that records which factor verified the caller, apart
+// window (4.16, DM-38.I3). The single spend covers every Action of the one operation named, so unlock plus
+// reset needs one verification, and a second Authorise of the same challenge, for any operation, is refused. It writes the audit event that records which factor verified the caller, apart
 // from the technician's own identity (DM-38.I4), and returns the Grant that Bind turns into a satisfied step-up.
 func (v *Verifier) Authorise(ctx context.Context, in AuthoriseInput) (Grant, error) {
 	if err := v.ready(); err != nil {
 		return Grant{}, err
 	}
-	if in.Tenant.IsZero() || in.Technician == "" || !validUUID(in.ChallengeID) || in.Operation == "" || !stepUpActions[in.Action] {
+	if in.Tenant.IsZero() || in.Technician == "" || !validUUID(in.ChallengeID) || in.Operation == "" {
+		return Grant{}, ErrRefused
+	}
+	actions := slices.Clone(in.Actions)
+	slices.Sort(actions)
+	actions = slices.Compact(actions)
+	if len(actions) == 0 || slices.ContainsFunc(actions, func(a string) bool { return !stepUpActions[a] }) {
 		return Grant{}, ErrRefused
 	}
 	var (
@@ -375,10 +449,10 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid`, in.Tenant.String(), in.ChallengeI
 			return err
 		}
 		g = Grant{tenant: in.Tenant, technician: tech, target: Target{ConnectionID: conn, ObjectGUID: guid},
-			action: in.Action, operation: in.Operation, factor: Factor(factor), challenge: in.ChallengeID}
+			actions: actions, operation: in.Operation, factor: Factor(factor), challenge: in.ChallengeID}
 		outcome = nil
 		return v.emit(ctx, tx, now, KindConsumed, audit.Success, "", in.Tenant, tech, g.target, in.ChallengeID, in.Operation,
-			audit.Detail{Key: "action", Value: in.Action}, audit.Detail{Key: "challenge", Value: in.ChallengeID},
+			audit.Detail{Key: "action", Value: strings.Join(actions, "+")}, audit.Detail{Key: "challenge", Value: in.ChallengeID},
 			audit.Detail{Key: "operation", Value: string(in.Operation)}, audit.Detail{Key: "verified_by_factor", Value: factor})
 	})
 	if err != nil {
