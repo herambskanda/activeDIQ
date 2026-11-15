@@ -65,7 +65,7 @@ func keyManifest(ctx context.Context, tx store.Tx, sc chainScope) ([]chain.KeyIn
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, sc.sql.keyEvents, sc.id, chain.KindKeyCreated, chain.KindKeyRetired)
+	rows, err := sc.keyEvents(ctx, tx, sc.id, chain.KindKeyCreated, chain.KindKeyRetired)
 	if err != nil {
 		return nil, fmt.Errorf("audit: read key events: %w", err)
 	}
@@ -104,7 +104,7 @@ func keyManifest(ctx context.Context, tx store.Tx, sc chainScope) ([]chain.KeyIn
 func purgedKeyWindows(ctx context.Context, tx store.Tx, sc chainScope) ([]chain.KeyInfo, map[string]int, error) {
 	idx := map[string]int{}
 	var raw []byte
-	err := tx.QueryRow(ctx, sc.sql.purgeEvent, sc.id, string(KindRetentionPurged)).Scan(&raw)
+	err := sc.purgeEvent(ctx, tx, sc.id, string(KindRetentionPurged)).Scan(&raw)
 	if store.IsNoRows(err) {
 		return nil, idx, nil
 	} else if err != nil {

@@ -294,6 +294,14 @@ func (d *DB) Close() {
 
 // Tx is what fn receives: the statement methods of a transaction and nothing else. It has the shape
 // sqlc generates against for pgx/v5 (its DBTX), so generated query packages take it directly.
+// Row, Rows and CommandTag name the result types of Tx for code outside this package, which may not import
+// pgx (FF-SP1): a helper that picks one of several constant statements returns them.
+type (
+	Row        = pgx.Row
+	Rows       = pgx.Rows
+	CommandTag = pgconn.CommandTag
+)
+
 type Tx interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)

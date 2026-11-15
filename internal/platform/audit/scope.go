@@ -13,29 +13,14 @@ import (
 
 // A chain scope is one hash chain: a tenant's (ADR-0005 rule 11) or the installation's platform chain
 // (ADR-0009 section 6). Both have one shape (head, events, checkpoints, keys), so the chaining, checkpoint
-// signing and export logic below is written once and takes the scope. What differs is only the table names,
-// which the sqlconst analyzer (FF-SP2) requires to be part of constant statement text: so each scope
-// supplies its statements as constants (scopeSQL, declared next to the scope) and no code is shared by
-// copying. Every statement binds the scope id as $1::uuid.
-type scopeSQL struct {
-	lockHead         string // SELECT seq, hash, at ... FOR UPDATE
-	readHead         string // SELECT seq, hash
-	eventByID        string // SELECT envelope WHERE event_id = $2
-	insertEvent      string // (scope, seq, at, event_id, kind, envelope, prev_hash, hash)
-	advanceHead      string // SET seq=$2, hash=$3, at=$4 WHERE seq=$5
-	eventsInRange    string // seq, envelope, prev_hash, hash WHERE seq BETWEEN $2 AND $3
-	keyEvents        string // seq, envelope WHERE kind IN ($2, $3)
-	purgeEvent       string // newest envelope of kind $2
-	insertCheckpoint string
-	listCheckpoints  string
-}
-
+// signing and export logic below is written once and takes the scope. The per-scope statements are in
+// scopes.go.
 type chainScope struct {
-	id      string
-	raw     [16]byte
-	sql     *scopeSQL
-	noHead  error
-	openKey func(ctx context.Context, tx store.Tx) (keyID string, priv ed25519.PrivateKey, err error)
+	id       string
+	raw      [16]byte
+	platform bool
+	noHead   error
+	openKey  func(ctx context.Context, tx store.Tx) (keyID string, priv ed25519.PrivateKey, err error)
 }
 
 // chainEvents chains events onto the scope's head inside tx (ADR-0005 rule 11, steps 1 to 4). enrich, when
@@ -51,7 +36,7 @@ func chainEvents(ctx context.Context, tx store.Tx, sc chainScope, events []Event
 	var seq uint64
 	var hashB []byte
 	var at time.Time
-	err := tx.QueryRow(ctx, sc.sql.lockHead, sc.id).Scan(&seq, &hashB, &at)
+	err := sc.lockHead(ctx, tx, sc.id).Scan(&seq, &hashB, &at)
 	switch {
 	case store.IsNoRows(err):
 		return sc.noHead
@@ -78,7 +63,7 @@ func chainEvents(ctx context.Context, tx store.Tx, sc chainScope, events []Event
 		}
 		seen[ev.ID] = ident
 		var stored []byte
-		err = tx.QueryRow(ctx, sc.sql.eventByID, sc.id, ev.ID).Scan(&stored)
+		err = sc.eventByID(ctx, tx, sc.id, ev.ID).Scan(&stored)
 		switch {
 		case err == nil:
 			// A retried append after an ambiguous COMMIT is the same event; anything else under this
@@ -118,7 +103,7 @@ func chainEvents(ctx context.Context, tx store.Tx, sc chainScope, events []Event
 			return fmt.Errorf("audit: encode event: %w", err)
 		}
 		h := chain.Link(sc.raw, env.Seq, prev, chain.BodyHash(raw))
-		if _, err := tx.Exec(ctx, sc.sql.insertEvent, sc.id, env.Seq, at, ev.ID, string(ev.Kind), raw, prev[:], h[:]); err != nil {
+		if _, err := sc.insertEvent(ctx, tx, sc.id, env.Seq, at, ev.ID, string(ev.Kind), raw, prev[:], h[:]); err != nil {
 			return fmt.Errorf("audit: insert event: %w", err)
 		}
 		prev, seq = h, env.Seq
@@ -126,7 +111,7 @@ func chainEvents(ctx context.Context, tx store.Tx, sc chainScope, events []Event
 	if seq == head {
 		return nil
 	}
-	tag, err := tx.Exec(ctx, sc.sql.advanceHead, sc.id, seq, prev[:], at, head)
+	tag, err := sc.advanceHead(ctx, tx, sc.id, seq, prev[:], at, head)
 	if err != nil {
 		return fmt.Errorf("audit: advance chain head: %w", err)
 	}
@@ -139,7 +124,7 @@ func chainEvents(ctx context.Context, tx store.Tx, sc chainScope, events []Event
 // listCheckpointRows reads the scope's checkpoints with after < seq <= upTo (upTo 0: no upper bound),
 // oldest first, at most limit; newest first when newestFirst.
 func listCheckpointRows(ctx context.Context, tx store.Tx, sc chainScope, after, upTo uint64, limit int, newestFirst bool) ([]chain.Checkpoint, error) {
-	rows, err := tx.Query(ctx, sc.sql.listCheckpoints, sc.id, after, upTo, limit, newestFirst)
+	rows, err := sc.listCheckpoints(ctx, tx, sc.id, after, upTo, limit, newestFirst)
 	if err != nil {
 		return nil, fmt.Errorf("audit: list checkpoints: %w", err)
 	}
@@ -174,7 +159,7 @@ func signHeadInTx(ctx context.Context, tx store.Tx, sc chainScope, due duePolicy
 		seq  uint64
 		hash []byte
 	}
-	if err := tx.QueryRow(ctx, sc.sql.readHead, sc.id).Scan(&head.seq, &head.hash); err != nil {
+	if err := sc.readHead(ctx, tx, sc.id).Scan(&head.seq, &head.hash); err != nil {
 		if store.IsNoRows(err) {
 			return chain.Checkpoint{}, false, sc.noHead
 		}
@@ -219,7 +204,7 @@ func signAt(ctx context.Context, tx store.Tx, sc chainScope, seq uint64, hash []
 	if err := cp.Sign(priv); err != nil {
 		return chain.Checkpoint{}, err
 	}
-	if _, err := tx.Exec(ctx, sc.sql.insertCheckpoint, sc.id, cp.Seq, cp.Hash[:], cp.SignedAt, cp.KeyID, cp.PrevSeq, cp.PrevHash[:], cp.Signature); err != nil {
+	if _, err := sc.insertCheckpoint(ctx, tx, sc.id, cp.Seq, cp.Hash[:], cp.SignedAt, cp.KeyID, cp.PrevSeq, cp.PrevHash[:], cp.Signature); err != nil {
 		return chain.Checkpoint{}, fmt.Errorf("audit: record checkpoint: %w", err)
 	}
 	return cp, nil
@@ -240,7 +225,7 @@ func lockSigner(ctx context.Context, tx store.Tx, sc chainScope) error {
 // bundle. It is the read half of an export; the caller appends its own audit.*exported event.
 func exportRange(ctx context.Context, tx store.Tx, sc chainScope, from, to uint64) (b chain.Bundle, f, t uint64, err error) {
 	var head uint64
-	if err := tx.QueryRow(ctx, sc.sql.readHead, sc.id).Scan(&head, new([]byte)); err != nil {
+	if err := sc.readHead(ctx, tx, sc.id).Scan(&head, new([]byte)); err != nil {
 		if store.IsNoRows(err) {
 			return b, 0, 0, sc.noHead
 		}
@@ -256,7 +241,7 @@ func exportRange(ctx context.Context, tx store.Tx, sc chainScope, from, to uint6
 		return b, 0, 0, fmt.Errorf("audit: empty range %d..%d", from, to)
 	}
 	b = chain.Bundle{Format: chain.BundleFormat, Tenant: sc.id, FromSeq: from, ToSeq: to}
-	rows, err := tx.Query(ctx, sc.sql.eventsInRange, sc.id, from, to)
+	rows, err := sc.eventsInRange(ctx, tx, sc.id, from, to)
 	if err != nil {
 		return b, 0, 0, fmt.Errorf("audit: read events: %w", err)
 	}
