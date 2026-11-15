@@ -337,6 +337,15 @@ func TestWindowsLabDirSyncNonAdminTombstone(t *testing.T) {
 	if c.State == StateLive {
 		t.Errorf("a delete arrived as LIVE")
 	}
+	// T-2033 AC1: the tombstone is keyed on GUID; its DN is the documented CN=…\0ADEL form or EMPTY
+	// (the DC supplies none to a non-administrator). Anything else is an undocumented shape.
+	if c.GUID != g {
+		t.Errorf("tombstone GUID = %v, want %v", c.GUID, g)
+	}
+	if c.DN != "" && !strings.Contains(c.DN, "\nDEL:") && !strings.Contains(strings.ToUpper(c.DN), "\\0ADEL:") {
+		t.Errorf("tombstone DN is neither empty nor the ADEL form: %q", c.DN)
+	}
+	t.Logf("T-2033 AC1: tombstone DN empty = %v", c.DN == "")
 	if rb && c.State != StateDeleted {
 		t.Errorf("Recycle Bin on: a just-deleted object must be DELETED (isDeleted only), got %s", names[c.State])
 	}
