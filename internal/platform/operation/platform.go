@@ -65,7 +65,7 @@ func (u *run) platformReady() error {
 	return nil
 }
 
-// details returns the event's public details in key order: the co-signer, the input digest and the
+// platformDetails returns the event's public details in key order: the co-signer, the input digest and the
 // tenant binding (ADR-0009 §6). A digest and IDs only: the platform chain never holds input values.
 func (u *run) platformDetails(extra []audit.Detail) []audit.Detail {
 	sum := sha256.Sum256(u.req.Input)

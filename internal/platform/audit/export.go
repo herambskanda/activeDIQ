@@ -41,59 +41,16 @@ func (x *Exporter) Export(ctx context.Context, db *store.DB, id tenant.ID, actor
 	}
 	var b chain.Bundle
 	err := db.WithTenant(ctx, id, func(ctx context.Context, tx store.Tx) error {
-		var head uint64
-		if err := tx.QueryRow(ctx, `SELECT seq FROM audit_head WHERE tenant_id = $1::uuid`, id.String()).Scan(&head); err != nil {
-			if store.IsNoRows(err) {
-				return ErrNoHead
-			}
-			return fmt.Errorf("audit: read head: %w", err)
-		}
-		if from == 0 {
-			from = 1
-		}
-		if to == 0 || to > head {
-			to = head
-		}
-		if from > to && head > 0 {
-			return fmt.Errorf("audit: empty range %d..%d", from, to)
-		}
-		b = chain.Bundle{Format: chain.BundleFormat, Tenant: id.String(), FromSeq: from, ToSeq: to}
-		rows, err := tx.Query(ctx, `SELECT seq, envelope, prev_hash, hash FROM audit_event WHERE tenant_id = $1::uuid AND seq BETWEEN $2 AND $3 ORDER BY seq`, id.String(), from, to)
-		if err != nil {
-			return fmt.Errorf("audit: read events: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var ev chain.StoredEvent
-			var ph, h []byte
-			if err := rows.Scan(&ev.Seq, &ev.Envelope, &ph, &h); err != nil {
-				return fmt.Errorf("audit: read event: %w", err)
-			}
-			copy(ev.PrevHash[:], ph)
-			copy(ev.Hash[:], h)
-			b.Events = append(b.Events, ev)
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("audit: read events: %w", err)
-		}
-		rows.Close()
-		lo := from - 1 // the checkpoint just below the range is where verification starts
-		after := uint64(0)
-		if lo > 0 {
-			after = lo - 1
-		}
-		cps, err := ListCheckpoints(ctx, tx, id, after, to, 1<<20, false)
+		sc, err := x.cp.scope(id)
 		if err != nil {
 			return err
 		}
-		b.Checkpoints = cps
-		if from > 1 && (len(cps) == 0 || cps[0].Seq != lo) {
-			return ErrNoBoundary
-		}
-		b.Keys, err = keyManifest(ctx, tx, id)
+		var from2, to2 uint64
+		b, from2, to2, err = exportRange(ctx, tx, sc, from, to)
 		if err != nil {
 			return err
 		}
+		from, to = from2, to2
 		return x.cp.chainer.Append(ctx, tx, Event{ID: "audit.exported." + strconv.FormatInt(time.Now().UnixNano(), 36), Kind: KindExported, At: time.Now(),
 			Actor: actor, Component: "audit", Outcome: Success,
 			Details: []chain.Detail{{Key: "from_seq", Value: strconv.FormatUint(from, 10)}, {Key: "rows", Value: strconv.Itoa(len(b.Events))}, {Key: "to_seq", Value: strconv.FormatUint(to, 10)}}})
@@ -103,12 +60,12 @@ func (x *Exporter) Export(ctx context.Context, db *store.DB, id tenant.ID, actor
 }
 
 // keyManifest lists the checkpoint keys with their windows, read from the chain's own key events.
-func keyManifest(ctx context.Context, tx store.Tx, id tenant.ID) ([]chain.KeyInfo, error) {
-	out, idx, err := purgedKeyWindows(ctx, tx, id)
+func keyManifest(ctx context.Context, tx store.Tx, sc chainScope) ([]chain.KeyInfo, error) {
+	out, idx, err := purgedKeyWindows(ctx, tx, sc)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT seq, envelope FROM audit_event WHERE tenant_id = $1::uuid AND kind IN ($2, $3) ORDER BY seq`, id.String(), chain.KindKeyCreated, chain.KindKeyRetired)
+	rows, err := tx.Query(ctx, sc.sql.keyEvents, sc.id, chain.KindKeyCreated, chain.KindKeyRetired)
 	if err != nil {
 		return nil, fmt.Errorf("audit: read key events: %w", err)
 	}
@@ -144,10 +101,10 @@ func keyManifest(ctx context.Context, tx store.Tx, id tenant.ID) ([]chain.KeyInf
 
 // purgedKeyWindows lists the keys whose introduction was purged, from the windows the newest purge event
 // carries (retention.go). The key events still in the chain are added after them.
-func purgedKeyWindows(ctx context.Context, tx store.Tx, id tenant.ID) ([]chain.KeyInfo, map[string]int, error) {
+func purgedKeyWindows(ctx context.Context, tx store.Tx, sc chainScope) ([]chain.KeyInfo, map[string]int, error) {
 	idx := map[string]int{}
 	var raw []byte
-	err := tx.QueryRow(ctx, `SELECT envelope FROM audit_event WHERE tenant_id = $1::uuid AND kind = $2 ORDER BY seq DESC LIMIT 1`, id.String(), string(KindRetentionPurged)).Scan(&raw)
+	err := tx.QueryRow(ctx, sc.sql.purgeEvent, sc.id, string(KindRetentionPurged)).Scan(&raw)
 	if store.IsNoRows(err) {
 		return nil, idx, nil
 	} else if err != nil {

@@ -1,7 +1,6 @@
 package audit
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -71,90 +70,10 @@ func platformScope() [16]byte {
 	return u
 }
 
-// chainPlatform chains a transaction's buffered platform events at commit, after the tenant's own.
+// chainPlatform chains a transaction's buffered platform events at commit, after the tenant's own. The
+// platform chain carries no personal values, so there is nothing to enrich.
 func (c *Chainer) chainPlatform(ctx context.Context, tx store.Tx, events []Event) error {
-	scope := platformScope()
-	var iso string
-	if err := tx.QueryRow(ctx, `SELECT current_setting('transaction_isolation')`).Scan(&iso); err != nil {
-		return fmt.Errorf("audit: read isolation: %w", err)
-	}
-	if iso != "read committed" {
-		return ErrIsolation
-	}
-	var seq uint64
-	var hashB []byte
-	var at time.Time
-	err := tx.QueryRow(ctx, `SELECT seq, hash, at FROM platform_audit_head WHERE scope_id = $1::uuid FOR UPDATE`, PlatformScopeID).Scan(&seq, &hashB, &at)
-	switch {
-	case store.IsNoRows(err):
-		return ErrNoPlatformHead
-	case err != nil:
-		return fmt.Errorf("audit: lock platform chain head: %w", err)
-	}
-	var prev chain.Hash
-	copy(prev[:], hashB)
-	head := seq
-	seen := map[string][]byte{}
-	for _, ev := range events {
-		env, _ := toEnvelope(ev)
-		ident, err := env.Marshal()
-		if err != nil {
-			return fmt.Errorf("audit: encode platform event: %w", err)
-		}
-		if prior, ok := seen[ev.ID]; ok {
-			if !bytes.Equal(prior, ident) {
-				return fmt.Errorf("%w: %q", ErrEventIDReused, ev.ID)
-			}
-			continue
-		}
-		seen[ev.ID] = ident
-		var stored []byte
-		err = tx.QueryRow(ctx, `SELECT envelope FROM platform_audit_event WHERE scope_id = $1::uuid AND event_id = $2`, PlatformScopeID, ev.ID).Scan(&stored)
-		switch {
-		case err == nil:
-			old, perr := chain.ParseEnvelope(stored)
-			if perr != nil {
-				return fmt.Errorf("audit: stored platform event %q: %w", ev.ID, perr)
-			}
-			old.Tenant, old.Seq, old.At = [16]byte{}, 0, time.Time{}
-			oldIdent, merr := old.Marshal()
-			if merr != nil {
-				return fmt.Errorf("audit: stored platform event %q: %w", ev.ID, merr)
-			}
-			if !bytes.Equal(oldIdent, ident) {
-				return fmt.Errorf("%w: %q", ErrEventIDReused, ev.ID)
-			}
-			continue
-		case !store.IsNoRows(err):
-			return fmt.Errorf("audit: check platform event id: %w", err)
-		}
-		if err := tx.QueryRow(ctx, `SELECT greatest(clock_timestamp(), $1::timestamptz)`, at).Scan(&at); err != nil {
-			return fmt.Errorf("audit: read clock: %w", err)
-		}
-		at = at.UTC().Truncate(time.Microsecond)
-		env.Tenant, env.Seq, env.At = scope, seq+1, at
-		raw, err := env.Marshal()
-		if err != nil {
-			return fmt.Errorf("audit: encode platform event: %w", err)
-		}
-		h := chain.Link(scope, env.Seq, prev, chain.BodyHash(raw))
-		if _, err := tx.Exec(ctx, `INSERT INTO platform_audit_event (scope_id, seq, at, event_id, kind, envelope, prev_hash, hash)
-			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)`, PlatformScopeID, env.Seq, at, ev.ID, string(ev.Kind), raw, prev[:], h[:]); err != nil {
-			return fmt.Errorf("audit: insert platform event: %w", err)
-		}
-		prev, seq = h, env.Seq
-	}
-	if seq == head {
-		return nil
-	}
-	tag, err := tx.Exec(ctx, `UPDATE platform_audit_head SET seq = $2, hash = $3, at = $4 WHERE scope_id = $1::uuid AND seq = $5`, PlatformScopeID, seq, prev[:], at, head)
-	if err != nil {
-		return fmt.Errorf("audit: advance platform chain head: %w", err)
-	}
-	if tag.RowsAffected() != 1 {
-		return ErrStaleHead
-	}
-	return nil
+	return chainEvents(ctx, tx, platformChainScope(), events, nil)
 }
 
 // InstallationKeySource gives the installation data key (T-0715) under which the platform checkpoint
@@ -234,53 +153,14 @@ func (c *PlatformCheckpointer) InitPlatform(ctx context.Context, tx store.Tx) er
 // Sign signs the platform chain's head if anything was appended since the last checkpoint and hands the
 // checkpoint to every anchor after the commit. recorded is false when there was nothing new to sign.
 func (c *PlatformCheckpointer) Sign(ctx context.Context, db *store.DB) (cp chain.Checkpoint, recorded bool, err error) {
+	sc := c.scope()
 	err = db.WithPlatform(ctx, "audit: sign the platform chain head", func(ctx context.Context, tx store.Tx) error {
-		if _, e := tx.Exec(ctx, `SELECT 1 FROM platform_audit_head WHERE scope_id = $1::uuid FOR UPDATE`, PlatformScopeID); e != nil {
-			return fmt.Errorf("audit: lock platform chain: %w", e)
-		}
-		var seq uint64
-		var hash []byte
-		if e := tx.QueryRow(ctx, `SELECT seq, hash FROM platform_audit_head WHERE scope_id = $1::uuid`, PlatformScopeID).Scan(&seq, &hash); e != nil {
-			if store.IsNoRows(e) {
-				return ErrNoPlatformHead
-			}
-			return fmt.Errorf("audit: read platform head: %w", e)
-		}
-		cps, e := ListPlatformCheckpoints(ctx, tx, 0, 0, 1, true)
-		if e != nil {
+		if e := lockSigner(ctx, tx, sc); e != nil {
 			return e
 		}
-		var last chain.Checkpoint
-		if len(cps) > 0 {
-			last = cps[0]
-		}
-		if seq == 0 || (len(cps) > 0 && last.Seq == seq) {
-			cp = last
-			return nil
-		}
-		keyID, priv, e := c.currentKey(ctx, tx)
-		if e != nil {
-			return e
-		}
-		defer clear(priv)
-		n := chain.Checkpoint{Tenant: platformScope(), Seq: seq, KeyID: keyID}
-		copy(n.Hash[:], hash)
-		if len(cps) > 0 {
-			n.PrevSeq, n.PrevHash = last.Seq, last.Hash
-		}
-		if e := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&n.SignedAt); e != nil {
-			return fmt.Errorf("audit: read clock: %w", e)
-		}
-		n.SignedAt = n.SignedAt.UTC().Truncate(time.Microsecond)
-		if e := n.Sign(priv); e != nil {
-			return e
-		}
-		if _, e := tx.Exec(ctx, `INSERT INTO platform_audit_checkpoint (scope_id, seq, hash, signed_at, key_id, prev_checkpoint_seq, prev_checkpoint_hash, signature)
-			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)`, PlatformScopeID, n.Seq, n.Hash[:], n.SignedAt, n.KeyID, n.PrevSeq, n.PrevHash[:], n.Signature); e != nil {
-			return fmt.Errorf("audit: record platform checkpoint: %w", e)
-		}
-		cp, recorded = n, true
-		return nil
+		var e error
+		cp, recorded, e = signHeadInTx(ctx, tx, sc, nil)
+		return e
 	})
 	if err != nil || !recorded {
 		return cp, false, err
@@ -296,6 +176,15 @@ func (c *PlatformCheckpointer) Sign(ctx context.Context, db *store.DB) (cp chain
 	return cp, true, nil
 }
 
+// scope is the platform chain scope with this checkpointer's key opener. Opening the key differs from the
+// tenant's only in where the sealed key lives and which data key unseals it, so that part is its own.
+func (c *PlatformCheckpointer) scope() chainScope {
+	sc := platformChainScope()
+	sc.openKey = c.currentKey
+	return sc
+}
+
+// currentKey opens the platform chain's newest checkpoint key. The caller clears the returned private key.
 func (c *PlatformCheckpointer) currentKey(ctx context.Context, tx store.Tx) (string, ed25519.PrivateKey, error) {
 	var keyID string
 	var sealed []byte
@@ -319,26 +208,7 @@ func (c *PlatformCheckpointer) currentKey(ctx context.Context, tx store.Tx) (str
 // ListPlatformCheckpoints reads platform checkpoints with after < seq <= upTo (upTo 0: no bound), oldest
 // first, at most limit; newest first when newestFirst.
 func ListPlatformCheckpoints(ctx context.Context, tx store.Tx, after, upTo uint64, limit int, newestFirst bool) ([]chain.Checkpoint, error) {
-	rows, err := tx.Query(ctx, `SELECT seq, hash, signed_at, key_id, prev_checkpoint_seq, prev_checkpoint_hash, signature
-		FROM platform_audit_checkpoint WHERE scope_id = $1::uuid AND seq > $2 AND ($3 = 0 OR seq <= $3)
-		ORDER BY CASE WHEN $5::boolean THEN -seq ELSE seq END LIMIT $4`, PlatformScopeID, after, upTo, limit, newestFirst)
-	if err != nil {
-		return nil, fmt.Errorf("audit: list platform checkpoints: %w", err)
-	}
-	defer rows.Close()
-	var out []chain.Checkpoint
-	for rows.Next() {
-		cp := chain.Checkpoint{Tenant: platformScope()}
-		var h, ph []byte
-		if err := rows.Scan(&cp.Seq, &h, &cp.SignedAt, &cp.KeyID, &cp.PrevSeq, &ph, &cp.Signature); err != nil {
-			return nil, fmt.Errorf("audit: read platform checkpoint: %w", err)
-		}
-		copy(cp.Hash[:], h)
-		copy(cp.PrevHash[:], ph)
-		cp.SignedAt = cp.SignedAt.UTC()
-		out = append(out, cp)
-	}
-	return out, rows.Err()
+	return listCheckpointRows(ctx, tx, platformChainScope(), after, upTo, limit, newestFirst)
 }
 
 // ExportPlatform builds an adq-audit-export/1 bundle of the platform chain for from <= seq <= to (0, 0: all
@@ -350,88 +220,10 @@ func (c *PlatformCheckpointer) ExportPlatform(ctx context.Context, db *store.DB,
 	}
 	var b chain.Bundle
 	err := db.WithPlatform(ctx, "audit: export the platform chain", func(ctx context.Context, tx store.Tx) error {
-		var head uint64
-		if err := tx.QueryRow(ctx, `SELECT seq FROM platform_audit_head WHERE scope_id = $1::uuid`, PlatformScopeID).Scan(&head); err != nil {
-			if store.IsNoRows(err) {
-				return ErrNoPlatformHead
-			}
-			return fmt.Errorf("audit: read platform head: %w", err)
-		}
-		if from == 0 {
-			from = 1
-		}
-		if to == 0 || to > head {
-			to = head
-		}
-		if from > to && head > 0 {
-			return fmt.Errorf("audit: empty range %d..%d", from, to)
-		}
-		b = chain.Bundle{Format: chain.BundleFormat, Tenant: PlatformScopeID, FromSeq: from, ToSeq: to}
-		rows, err := tx.Query(ctx, `SELECT seq, envelope, prev_hash, hash FROM platform_audit_event WHERE scope_id = $1::uuid AND seq BETWEEN $2 AND $3 ORDER BY seq`, PlatformScopeID, from, to)
-		if err != nil {
-			return fmt.Errorf("audit: read platform events: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var ev chain.StoredEvent
-			var ph, h []byte
-			if err := rows.Scan(&ev.Seq, &ev.Envelope, &ph, &h); err != nil {
-				return fmt.Errorf("audit: read platform event: %w", err)
-			}
-			copy(ev.PrevHash[:], ph)
-			copy(ev.Hash[:], h)
-			b.Events = append(b.Events, ev)
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("audit: read platform events: %w", err)
-		}
-		rows.Close()
-		after := uint64(0)
-		if from > 1 {
-			after = from - 2
-		}
-		cps, err := ListPlatformCheckpoints(ctx, tx, after, to, 1<<20, false)
-		if err != nil {
-			return err
-		}
-		b.Checkpoints = cps
-		if from > 1 && (len(cps) == 0 || cps[0].Seq != from-1) {
-			return ErrNoBoundary
-		}
-		krows, err := tx.Query(ctx, `SELECT seq, envelope FROM platform_audit_event WHERE scope_id = $1::uuid AND kind IN ($2, $3) ORDER BY seq`, PlatformScopeID, chain.KindKeyCreated, chain.KindKeyRetired)
-		if err != nil {
-			return fmt.Errorf("audit: read platform key events: %w", err)
-		}
-		defer krows.Close()
-		idx := map[string]int{}
-		for krows.Next() {
-			var seq uint64
-			var raw []byte
-			if err := krows.Scan(&seq, &raw); err != nil {
-				return fmt.Errorf("audit: read platform key event: %w", err)
-			}
-			env, err := chain.ParseEnvelope(raw)
-			if err != nil {
-				return fmt.Errorf("audit: platform key event %d: %w", seq, err)
-			}
-			keyID, _ := env.Detail("key_id")
-			switch env.Kind {
-			case chain.KindKeyCreated:
-				pub, _ := env.Detail("public_key")
-				pb, err := hex.DecodeString(pub)
-				if err != nil {
-					return fmt.Errorf("audit: platform key event %d: %w", seq, err)
-				}
-				idx[keyID] = len(b.Keys)
-				b.Keys = append(b.Keys, chain.KeyInfo{KeyID: keyID, PublicKey: pb, CreatedSeq: seq})
-			case chain.KindKeyRetired:
-				if i, ok := idx[keyID]; ok {
-					b.Keys[i].RetiredSeq = seq
-				}
-			}
-		}
-		if err := krows.Err(); err != nil {
-			return err
+		var e error
+		b, from, to, e = exportRange(ctx, tx, platformChainScope(), from, to)
+		if e != nil {
+			return e
 		}
 		return c.chainer.AppendPlatform(ctx, tx, Event{ID: "audit.platform.exported." + strconv.FormatInt(time.Now().UnixNano(), 36), Kind: KindPlatformExported, At: time.Now(),
 			Actor: actor, Component: "audit", Outcome: Success,
