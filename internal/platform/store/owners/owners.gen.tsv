@@ -72,6 +72,10 @@ operations	operation	system
 personal_hold	personal	config
 personal_subject	personal	system
 personal_value	personal	system
+platform_audit_checkpoint	platform	system
+platform_audit_checkpoint_key	platform	system
+platform_audit_event	platform	system
+platform_audit_head	platform	system
 platform_leases	jobs	system
 platform_rate_buckets	limiter	system
 report_exports	reports	system

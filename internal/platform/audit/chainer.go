@@ -30,7 +30,7 @@ var (
 )
 
 // pending is what Append buffers in the transaction's slot until the commit hook chains it.
-type pending struct{ events []Event }
+type pending struct{ events, platform []Event }
 
 // Chainer implements Sink with the per-tenant hash chain (ADR-0005 rule 11). Append buffers; the commit
 // hook it installs on the store chains, so the chain's order is commit order and has no gaps.
@@ -105,9 +105,22 @@ func toEnvelope(ev Event) (chain.Envelope, error) {
 // beforeCommit chains the transaction's buffered events (ADR-0005 rule 11, steps 1 to 4).
 func (c *Chainer) beforeCommit(ctx context.Context, tx store.Tx, tid tenantpkg.ID) error {
 	p, ok := c.slot.Take(tx)
-	if !ok || len(p.events) == 0 {
+	if !ok || (len(p.events) == 0 && len(p.platform) == 0) {
 		return nil
 	}
+	if len(p.events) > 0 {
+		if err := c.chainTenant(ctx, tx, tid, p.events); err != nil {
+			return err
+		}
+	}
+	if len(p.platform) > 0 {
+		return c.chainPlatform(ctx, tx, p.platform)
+	}
+	return nil
+}
+
+// chainTenant chains a tenant transaction's buffered events (ADR-0005 rule 11, steps 1 to 4).
+func (c *Chainer) chainTenant(ctx context.Context, tx store.Tx, tid tenantpkg.ID, events []Event) error {
 	if tid.IsZero() {
 		return ErrNoTenantTx
 	}
@@ -138,7 +151,7 @@ func (c *Chainer) beforeCommit(ctx context.Context, tx store.Tx, tid tenantpkg.I
 	head := seq
 
 	seen := map[string][]byte{}
-	for _, ev := range p.events {
+	for _, ev := range events {
 		// The event's identity is its content without the fields the chain assigns (tenant, seq, at).
 		env, _ := toEnvelope(ev) // refs are minted per attempt (random value IDs), so identity excludes them
 		ident, err := env.Marshal()

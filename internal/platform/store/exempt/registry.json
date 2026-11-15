@@ -29,6 +29,26 @@
       "table": "public.update_verifier_floor",
       "reason": "The update verifier's rollback floor is install-level: one monotone row shared by the server, connector and agent update paths, read before and outside any tenant transaction, so it has no tenant_id and no RLS. The guard trigger refuses any lowering and the runtime role cannot DELETE or TRUNCATE it (ENH-07, TM-D12 rule 2). Any tenant transaction can read it, so only its owning package may name it in SQL.",
       "owner": "internal/platform/updateverify/floorpg"
+    },
+    {
+      "table": "public.platform_audit_head",
+      "reason": "The installation-scope platform audit chain (ADR-0009 section 6, T-0829): chain head (the one mutable table; its row lock serialises appenders). It belongs to no tenant, so it has no tenant_id and no RLS (ADR-0002 rule 4); a platform Action writes its tenant record and its platform record in one tenant transaction, which needs the table reachable from it. The runtime role can only INSERT (and, for the head, move it forward through a trigger). Any tenant transaction can read it, so only its owning package may name it in SQL.",
+      "owner": "internal/platform/audit"
+    },
+    {
+      "table": "public.platform_audit_event",
+      "reason": "The installation-scope platform audit chain (ADR-0009 section 6, T-0829): chained events. It belongs to no tenant, so it has no tenant_id and no RLS (ADR-0002 rule 4); a platform Action writes its tenant record and its platform record in one tenant transaction, which needs the table reachable from it. The runtime role can only INSERT (and, for the head, move it forward through a trigger). Any tenant transaction can read it, so only its owning package may name it in SQL.",
+      "owner": "internal/platform/audit"
+    },
+    {
+      "table": "public.platform_audit_checkpoint",
+      "reason": "The installation-scope platform audit chain (ADR-0009 section 6, T-0829): signed checkpoints. It belongs to no tenant, so it has no tenant_id and no RLS (ADR-0002 rule 4); a platform Action writes its tenant record and its platform record in one tenant transaction, which needs the table reachable from it. The runtime role can only INSERT (and, for the head, move it forward through a trigger). Any tenant transaction can read it, so only its owning package may name it in SQL.",
+      "owner": "internal/platform/audit"
+    },
+    {
+      "table": "public.platform_audit_checkpoint_key",
+      "reason": "The installation-scope platform audit chain (ADR-0009 section 6, T-0829): checkpoint signing keys, private key sealed under the installation DEK. It belongs to no tenant, so it has no tenant_id and no RLS (ADR-0002 rule 4); a platform Action writes its tenant record and its platform record in one tenant transaction, which needs the table reachable from it. The runtime role can only INSERT (and, for the head, move it forward through a trigger). Any tenant transaction can read it, so only its owning package may name it in SQL.",
+      "owner": "internal/platform/audit"
     }
   ],
   "securityDefiner": [
