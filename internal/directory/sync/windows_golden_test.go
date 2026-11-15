@@ -120,15 +120,17 @@ func Test_windows_a_modification_names_only_the_changed_attribute(t *testing.T) 
 	}
 }
 
-// A Windows DirSync member value is a DN with no GUID (the capture): an add cannot be named (nothing is granted), a
-// removal cannot be named either, so the group's edges are ended and it is read (DM-19.I5: never leave a removed edge active).
+// A Windows DirSync member value is a DN with no GUID (the capture): an add cannot be named, so no edge is written
+// and the group is read (its existing edges stay); a removal cannot be named either, so the group's edges are
+// ended and it is read (DM-19.I5: never leave a removed edge active). T-2038: the engine reads exactly the groups
+// with member deltas.
 func Test_windows_member_deltas_name_members_by_dn_only(t *testing.T) {
 	ch, p := winPlan(t, "member-added")
 	a := attrOf(ch, "member")
 	if a.GetOp() != connectorv1.ChangeOp_CHANGE_OP_VALUES_ADDED || len(a.GetValues()) != 2 || a.GetValues()[0].GetDn().GetGuid() != nil {
 		t.Fatalf("capture is not a DN-only VALUES_ADDED of 2: %v", a)
 	}
-	if len(p.Patch.Members) != 0 || p.MembersUnresolved != 2 || p.Patch.Reread || p.Patch.MembersComplete {
+	if len(p.Patch.Members) != 0 || p.MembersUnresolved != 2 || p.Patch.Reread || !p.Patch.NeedsRead || p.Patch.MembersComplete {
 		t.Errorf("add: members %v unresolved %d reread %v complete %v", p.Patch.Members, p.MembersUnresolved, p.Patch.Reread, p.Patch.MembersComplete)
 	}
 	ch, p = winPlan(t, "member-removed")
@@ -299,9 +301,9 @@ func Test_windows_captured_cycle_gives_the_expected_inventory(t *testing.T) {
 			t.Errorf("description not stored: %v", after["attributes"])
 		}
 
-		// Poll 3: DN-only member deltas. The add grants nothing; the removal leaves no active edge and names the group for a read.
+		// Poll 3: DN-only member deltas. The add writes no edge and names the group for a read; the removal leaves no active edge and names the group for a read.
 		rep = e.apply(t, ap, t2, loadWin(t, "member-added"))
-		if rep.Refused != 0 || len(winMembers(t, e, gG)) != 0 {
+		if rep.Refused != 0 || !slices.Equal(rep.NeedsRead, []inventory.GUID{inventory.GUID(gG)}) || len(winMembers(t, e, gG)) != 0 {
 			t.Errorf("member add: %+v edges %v", rep, winMembers(t, e, gG))
 		}
 		rep = e.apply(t, ap, t2, loadWin(t, "member-removed"))

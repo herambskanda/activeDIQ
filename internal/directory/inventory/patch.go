@@ -85,6 +85,9 @@ type Patch struct {
 	// removed must never stay active (the edges are an authorization input), so the group grants nothing until a
 	// full read names its members again; an unresolved add needs no such care (it under-grants).
 	Reread bool
+	// NeedsRead reports the object for a full read without touching its edges: an add that named a member by DN
+	// only could not be written, and under-grants until the group is read.
+	NeedsRead bool
 	// Refused says the mapper could not map the change at all. The patch then names only Object and NC, nothing
 	// is written to the row, and the object is reported in NeedsRead with the effect of Reread: the change is
 	// consumed with its cookie, so what it carried (a removal, a disable) is lost unless the object is read.
@@ -251,6 +254,8 @@ func (p Populator) applyPatches(ctx context.Context, tx store.Tx, c PatchCycle) 
 			if pt.Reread {
 				out.NeedsRead = append(out.NeedsRead, pt.Object)
 				distrust = append(distrust, pt.Object)
+			} else if pt.NeedsRead {
+				out.NeedsRead = append(out.NeedsRead, pt.Object)
 			}
 			updates = append(updates, pt)
 		}

@@ -849,9 +849,10 @@ observation.
     `primaryGroupID`, `pwdLastSet` on a user): no class, SID or account name. `isDeleted`/`isRecycled` arrive as
     `state`, never as attributes. The state is reached by garbage collection after `msDS-DeletedObjectLifetime`.
   - A `member` delta names its values **by DN only, with no GUID**, in one `VALUES_ADDED` or `VALUES_REMOVED`
-    attribute. 1600 values (above MaxValRange 1500) arrive in one attribute with no `;range=` suffix. With the
-    mapper's rule an add of DN-only members is not applied and a removal ends the group's edges and asks for a
-    read, so on Windows membership is in practice kept by the group read, not by deltas (bug T-2038).
+    attribute. 1600 values (above MaxValRange 1500) arrive in one attribute with no `;range=` suffix. The
+    mapper therefore writes no edge from a DN-only delta: an add keeps the group's edges and reports the group in
+    `NeedsRead`; a removal ends the group's edges and reports it too (T-2038). The engine reads exactly the groups
+    with member deltas; the read, not the delta, names the members.
 
 ### 6.5 What the feed cannot promise, and what the caller must do
 
