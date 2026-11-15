@@ -56,6 +56,11 @@ const (
 		" WHEN EXISTS (SELECT 1 FROM {rel.mgr} WHERE mgr.connection_id = {t}.connection_id AND mgr.state = 'live'" +
 		" AND lower(mgr.dn) = lower({t}.attributes ->> 'managedBy')) THEN {t}.attributes ->> 'managedBy'" +
 		" ELSE '(manager outside your scope)' END"
+	// Direct reports of a user: the live, in-scope objects of the same connection whose manager is this
+	// user's DN (what directReports is the backlink of). A report outside the scope is not counted (RP11).
+	// The lower() pair is served by directory_objects_by_manager (migration 0082).
+	directReportsSQL = "(SELECT count(*) FROM {rel.rep} WHERE rep.connection_id = {t}.connection_id AND rep.state = 'live'" +
+		" AND lower(rep.attributes ->> 'manager') = lower({t}.dn))"
 	hasManagerSQL = "COALESCE(jsonb_typeof({t}.attributes -> 'managedBy') = 'string', false)" // a missing key is false, not NULL
 
 	// A group whose nesting is deeper than the closure follows: some effective members are not listed.
