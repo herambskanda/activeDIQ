@@ -1910,7 +1910,7 @@ the schedule pauses. I2 Delivery to an external address requires its own permiss
 
 ## 8. Evidence and integration
 
-### DM-80 AuditEvent · T · append-only · owner `platform/audit` (guarantees: T-0047)
+### DM-80 AuditEvent · T (tenant chain) and P (platform chain, ADR-0009 §6) · append-only · owner `platform/audit` (guarantees: T-0047)
 **Definition.** One entry in activeDIQ's own audit trail. Each tenant has one hash chain.
 **Replaces (ME):** the help-desk audit (ADM-137), admin audit (ADM-138), technician logons
 (ADM-139) and automation audit history (ADM-114).
@@ -1939,7 +1939,7 @@ Console-side events (`authn.*`) are listed with their owning package in the blue
 and the checkpoints. `purged` means the retention role dropped the partition, which it may do
 only below a checkpoint (I2).
 
-### DM-81 ChainCheckpoint · T · append-only · owner `platform/audit`
+### DM-81 ChainCheckpoint · T (tenant chain) and P (platform chain, ADR-0009 §6) · append-only · owner `platform/audit`
 **Definition.** A signed statement of the chain head at a given `seq`.
 **Key attributes:** `seq` · `hash` · `signed_at` · `signature` · `key_id`.
 **Invariants.** I1 Checkpoints are kept for the tenant's life, so verification starts from any
