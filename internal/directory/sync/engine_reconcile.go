@@ -96,7 +96,7 @@ func (e *Engine) Reconcile(ctx context.Context, tid tenant.ID, id connection.ID,
 	if err != nil {
 		return rep, err
 	}
-	cc, pageSize, err := e.connect(ctx, id, ref, domains)
+	cc, pageSize, err := e.connect(ctx, tid, id, ref, domains)
 	if err != nil {
 		return rep, err
 	}

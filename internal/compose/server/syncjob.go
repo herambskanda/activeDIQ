@@ -36,7 +36,7 @@ func buildSync(db *store.DB, conns *connection.Registry, csrc client.ConnectorSo
 	if err != nil {
 		return nil, fmt.Errorf("server: sync job: %w", err)
 	}
-	eng := &dsync.Engine{Tenants: db, Conns: conns, Domains: connectionDomains{conns: conns}, Source: rsrc,
+	eng := &dsync.Engine{Tenants: db, Conns: conns, DCs: conns, Domains: connectionDomains{conns: conns}, Source: rsrc,
 		Ingester: dsync.NewIngester(), Cursors: dsync.Store{}, Log: slog.Default()}
 	j, err := dsync.RegisterJobs(jreg, dsync.JobConfig{DB: db, Cycle: eng, Passes: inventory.Writer{}, Holder: holder, LeaseTTL: leaseTTL, Log: slog.Default()})
 	if err != nil {

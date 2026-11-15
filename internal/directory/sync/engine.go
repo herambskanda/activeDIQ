@@ -101,7 +101,7 @@ func (e *Engine) FullCycle(ctx context.Context, tid tenant.ID, id connection.ID,
 		return rep, nil
 	}
 
-	cc, pageSize, err := e.connect(ctx, id, ref, domains)
+	cc, pageSize, err := e.connect(ctx, tid, id, ref, domains)
 	if err != nil {
 		return rep, err
 	}
@@ -129,7 +129,7 @@ func (e *Engine) FullCycle(ctx context.Context, tid tenant.ID, id connection.ID,
 
 // connect resolves the connection's connector, checks that every domain to read is a domain NC of this
 // directory, and returns the page size to ask for.
-func (e *Engine) connect(ctx context.Context, id connection.ID, ref *connectorv1.ConnectionRef, domains []Domain) (client.Reader, uint32, error) {
+func (e *Engine) connect(ctx context.Context, tid tenant.ID, id connection.ID, ref *connectorv1.ConnectionRef, domains []Domain) (client.Reader, uint32, error) {
 	cc, err := e.Source.Reader(ctx, string(id))
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: connector: %w", ErrSource, err)
@@ -144,7 +144,28 @@ func (e *Engine) connect(ctx context.Context, id connection.ID, ref *connectorv1
 	if err := confirmDomains(desc, domains); err != nil {
 		return nil, 0, err
 	}
+	e.recordDCs(ctx, tid, id, desc)
 	return cc, min(desc.GetLimits().GetMaxPageSize(), maxPageSize), nil
+}
+
+// recordDCs stores the DCs the connector described, so connection health reads them without a live call. It
+// is bookkeeping: a failure is logged (code only) and never fails the cycle. A DC without a usable GUID is
+// skipped, not stored under a made-up key.
+func (e *Engine) recordDCs(ctx context.Context, tid tenant.ID, id connection.ID, desc *connectorv1.DescribeResponse) {
+	if e.DCs == nil {
+		return
+	}
+	var obs []connection.DCObservation
+	for _, dc := range desc.GetDomainControllers() {
+		raw := dc.GetIdentity().GetDsaGuid().GetValue()
+		if len(raw) != 16 {
+			continue
+		}
+		obs = append(obs, connection.DCObservation{DSAGUID: textOf(raw), Reachable: dc.GetReachable()})
+	}
+	if err := e.DCs.RecordDomainControllers(ctx, tid, id, obs, e.utc()); err != nil && ctx.Err() == nil {
+		e.log().Warn("sync: recording domain controllers failed", "connection", string(id), "dcs", len(obs))
+	}
 }
 
 // claim is a managed domain whose partition cursor this holder has claimed under its lease.

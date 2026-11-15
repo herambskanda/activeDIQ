@@ -391,7 +391,7 @@ func (c *incCycle) establish(ctx context.Context) (*connectorv1.FeedCookie, erro
 	}
 	dom := &DomainReport{NC: c.nc}
 	c.rep.Full = dom
-	cc, pageSize, err := c.e.connect(ctx, c.conn, c.ref, []Domain{{NC: c.nc, Kind: NCDomain}})
+	cc, pageSize, err := c.e.connect(ctx, c.tid, c.conn, c.ref, []Domain{{NC: c.nc, Kind: NCDomain}})
 	if err != nil {
 		return nil, err
 	}

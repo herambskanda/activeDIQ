@@ -27,6 +27,14 @@ var attestationAttemptsTable = tablekind.Declare(tablekind.Table{
 	Kind:   tablekind.Tenant,
 })
 
+// domainControllersTable declares public.domain_controllers (DM-15): the DCs of a connection as the last sync
+// cycle saw them. Keyed by the DC's NTDS Settings objectGUID, never by a name.
+var domainControllersTable = tablekind.Declare(tablekind.Table{
+	Name:   "public.domain_controllers",
+	Entity: "DM-15",
+	Kind:   tablekind.Directory,
+})
+
 // Kind is what a connection connects to.
 type Kind string
 
@@ -107,6 +115,8 @@ type Connection struct {
 	Transport          Transport // empty for Entra
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	// SyncInterval is the persisted cadence of the connection's sync (DefaultSyncInterval until changed).
+	SyncInterval time.Duration
 }
 
 // New is what Create needs. A connection is born a draft with no identity (L1).

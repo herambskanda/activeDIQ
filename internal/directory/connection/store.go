@@ -17,7 +17,7 @@ import (
 type Store struct{}
 
 const columns = `id, kind, display_name, directory_identity, credential_id, state,
-	last_verification_id, verified_at, retired_at, last_stamp_at, COALESCE(transport_security, ''), created_at, updated_at`
+	last_verification_id, verified_at, retired_at, last_stamp_at, COALESCE(transport_security, ''), created_at, updated_at, sync_interval_seconds`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -25,11 +25,13 @@ func scan(r scanner) (Connection, error) {
 	var c Connection
 	var kind, ident, state, tr string
 	var lastVer *string
+	var secs int
 	if err := r.Scan(&c.ID, &kind, &c.DisplayName, &ident, &c.CredentialID, &state,
-		&lastVer, &c.VerifiedAt, &c.RetiredAt, &c.LastStampAt, &tr, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		&lastVer, &c.VerifiedAt, &c.RetiredAt, &c.LastStampAt, &tr, &c.CreatedAt, &c.UpdatedAt, &secs); err != nil {
 		return Connection{}, err
 	}
 	c.Kind, c.DirectoryIdentity, c.State, c.Transport = Kind(kind), DirectoryIdentity(ident), State(state), Transport(tr)
+	c.SyncInterval = time.Duration(secs) * time.Second
 	if lastVer != nil {
 		c.LastVerificationID = *lastVer
 	}
@@ -153,14 +155,16 @@ func lock(ctx context.Context, tx store.Tx, id ID) (c Connection, stamp time.Tim
 		FROM public.connections WHERE id = $1::uuid FOR UPDATE`, string(id))
 	var kind, ident, state, tr string
 	var lastVer *string
+	var secs int
 	if err := row.Scan(&c.ID, &kind, &c.DisplayName, &ident, &c.CredentialID, &state,
-		&lastVer, &c.VerifiedAt, &c.RetiredAt, &c.LastStampAt, &tr, &c.CreatedAt, &c.UpdatedAt, &stamp); err != nil {
+		&lastVer, &c.VerifiedAt, &c.RetiredAt, &c.LastStampAt, &tr, &c.CreatedAt, &c.UpdatedAt, &secs, &stamp); err != nil {
 		if store.IsNoRows(err) {
 			return Connection{}, time.Time{}, ErrNotFound
 		}
 		return Connection{}, time.Time{}, fmt.Errorf("connection: lock: %w", err)
 	}
 	c.Kind, c.DirectoryIdentity, c.State, c.Transport = Kind(kind), DirectoryIdentity(ident), State(state), Transport(tr)
+	c.SyncInterval = time.Duration(secs) * time.Second
 	if lastVer != nil {
 		c.LastVerificationID = *lastVer
 	}
