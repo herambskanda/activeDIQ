@@ -154,8 +154,10 @@ func sortLinks(ls []Link) {
 	})
 }
 
-// ParentOf implements ParentSource: the stored parent of an object. found is false when inventory has no
-// row for the object or the row has no parent; the caller decides what that means.
+// ParentOf implements ParentSource: the stored parent of a current object. found is false when inventory
+// has no row for the object, the row has no parent, or the row is not current (deleted, recycled, purged,
+// soft_deleted, out_of_scope): a stale parent of a gone object must not feed an authorisation statement, so
+// the caller fails closed. The caller decides what not-found means.
 func (r *Reader) ParentOf(ctx context.Context, tid tenant.ID, ref Ref) (parent GUID, found bool, err error) {
 	if !ref.Valid() {
 		return "", false, ErrInvalid
@@ -163,7 +165,8 @@ func (r *Reader) ParentOf(ctx context.Context, tid tenant.ID, ref Ref) (parent G
 	err = r.with(ctx, tid, func(ctx context.Context, tx store.Tx) error {
 		var p *string
 		if err := tx.QueryRow(ctx, `SELECT parent_guid::text FROM public.directory_objects
-			WHERE tenant_id = $1::uuid AND connection_id = $2::uuid AND object_guid = $3::uuid`,
+			WHERE tenant_id = $1::uuid AND connection_id = $2::uuid AND object_guid = $3::uuid
+			AND state IN ('live', 'active')`,
 			tid.String(), string(ref.Connection), string(ref.Object)).Scan(&p); err != nil {
 			if store.IsNoRows(err) {
 				return nil
