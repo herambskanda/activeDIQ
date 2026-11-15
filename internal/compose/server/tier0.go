@@ -28,6 +28,7 @@ type tier0Sources struct {
 	HybridLinks  client.HybridLinks
 	Overrides    client.OverrideSource
 	Revision     client.RevisionSource
+	Parents      client.ParentSource
 	Refresh      client.LiveRefresher // optional
 }
 
@@ -55,7 +56,7 @@ func newTenantTier0(s tier0Sources) (*tenantTier0, error) {
 func (s tier0Sources) sources(t tenant.ID) client.Tier0Sources {
 	return client.Tier0Sources{
 		Tenant: t, Connections: s.Connections, Correlations: s.Correlations, Designations: s.Designations,
-		HybridLinks: s.HybridLinks, Overrides: s.Overrides, Revision: s.Revision, Refresh: s.Refresh,
+		HybridLinks: s.HybridLinks, Overrides: s.Overrides, Revision: s.Revision, Parents: s.Parents, Refresh: s.Refresh,
 	}
 }
 
@@ -101,7 +102,7 @@ func buildTier0(db *store.DB, reads client.Reads) (*tenantTier0, error) {
 	inv := inventory.NewReader(db, inventory.NewGroups(db))
 	s := tier0Sources{
 		Connections: conns, Correlations: inv, Designations: inv,
-		HybridLinks: conns, Overrides: conns, Revision: inv,
+		HybridLinks: conns, Overrides: conns, Revision: inv, Parents: inv,
 	}
 	if reads != nil {
 		r, err := client.NewInventoryRefresher(conns, reads, inventory.NewFacts(db), nil)

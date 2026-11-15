@@ -18,6 +18,8 @@ type (
 	CorrelationSource = inventory.CorrelationSource
 	// Designations answers the customer's Tier-0 designations (DM-16.I8).
 	Designations = inventory.Designations
+	// ParentSource answers where an object sits now (the old parent of a move).
+	ParentSource = inventory.ParentSource
 	// HybridLinks is the registry's read port over DM-21, reused unchanged.
 	HybridLinks = connection.HybridLinks
 )

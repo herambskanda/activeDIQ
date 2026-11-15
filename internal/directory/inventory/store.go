@@ -21,6 +21,7 @@ type Reader struct {
 var (
 	_ CorrelationSource = (*Reader)(nil)
 	_ Designations      = (*Reader)(nil)
+	_ ParentSource      = (*Reader)(nil)
 )
 
 // NewReader binds a reader to a database. groups is required for DesignationsFor; without it that
@@ -151,6 +152,30 @@ func sortLinks(ls []Link) {
 		}
 		return a.ID < b.ID
 	})
+}
+
+// ParentOf implements ParentSource: the stored parent of an object. found is false when inventory has no
+// row for the object or the row has no parent; the caller decides what that means.
+func (r *Reader) ParentOf(ctx context.Context, tid tenant.ID, ref Ref) (parent GUID, found bool, err error) {
+	if !ref.Valid() {
+		return "", false, ErrInvalid
+	}
+	err = r.with(ctx, tid, func(ctx context.Context, tx store.Tx) error {
+		var p *string
+		if err := tx.QueryRow(ctx, `SELECT parent_guid::text FROM public.directory_objects
+			WHERE tenant_id = $1::uuid AND connection_id = $2::uuid AND object_guid = $3::uuid`,
+			tid.String(), string(ref.Connection), string(ref.Object)).Scan(&p); err != nil {
+			if store.IsNoRows(err) {
+				return nil
+			}
+			return fmt.Errorf("inventory: parent of object: %w", err)
+		}
+		if p != nil {
+			parent, found = GUID(*p), true
+		}
+		return nil
+	})
+	return parent, found, err
 }
 
 // DesignationsFor implements Designations.

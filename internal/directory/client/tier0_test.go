@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -108,17 +109,26 @@ func (f *fakeRefresh) RefreshCorrelations(context.Context, tenant.ID, inventory.
 	return t0Now, nil
 }
 
+// fakeParents is the inventory's parent_guid by object; a missing object is "not found".
+type fakeParents map[inventory.GUID]inventory.GUID
+
+func (f fakeParents) ParentOf(_ context.Context, _ tenant.ID, ref inventory.Ref) (inventory.GUID, bool, error) {
+	p, ok := f[ref.Object]
+	return p, ok, nil
+}
+
 type rig struct {
-	corr  *fakeCorr
-	des   fakeDes
-	links fakeLinks
-	ov    fakeOv
-	ref   *fakeRefresh
-	conns fakeConns
+	corr    *fakeCorr
+	des     fakeDes
+	links   fakeLinks
+	ov      fakeOv
+	ref     *fakeRefresh
+	conns   fakeConns
+	parents fakeParents
 }
 
 func newRig() *rig {
-	return &rig{corr: &fakeCorr{}, conns: fakeConns{
+	return &rig{corr: &fakeCorr{}, parents: fakeParents{objGUID: oldParent}, conns: fakeConns{
 		adConn:    {ID: adConn, Kind: connection.KindADForest, DirectoryIdentity: "6f1c2a40-0000-4000-8000-0000000000c9"},
 		entraConn: {ID: entraConn, Kind: connection.KindEntraTenant, DirectoryIdentity: "6f1c2a40-0000-4000-8000-0000000000c8"},
 	}}
@@ -131,7 +141,7 @@ func (r *rig) builder(t *testing.T) Tier0Builder {
 		t.Fatal(err)
 	}
 	s := Tier0Sources{Tenant: tid, Connections: r.conns, Correlations: r.corr, Designations: r.des, HybridLinks: r.links,
-		Overrides: r.ov, Revision: fakeRev{}, Now: func() time.Time { return t0Now }}
+		Overrides: r.ov, Revision: fakeRev{}, Parents: r.parents, Now: func() time.Time { return t0Now }}
 	if r.ref != nil {
 		s.Refresh = r.ref
 	}
@@ -557,8 +567,12 @@ func TestBuildStatesNewParentOfMoveAndRestore(t *testing.T) {
 			for _, s := range got.Context.Statements {
 				objs = append(objs, formatUUID(s.GetObject().GetValue()))
 			}
-			if len(objs) != 2 || objs[0] != objGUID || objs[1] != newParent {
-				t.Fatalf("statements for %v, want target and new parent", objs)
+			want := []string{objGUID, newParent}
+			if name == "move" { // the connector's TouchedLive adds the old parent (T-2141)
+				want = append(want, oldParent)
+			}
+			if !slices.Equal(objs, want) {
+				t.Fatalf("statements for %v, want %v", objs, want)
 			}
 		})
 	}
@@ -566,6 +580,41 @@ func TestBuildStatesNewParentOfMoveAndRestore(t *testing.T) {
 	r := newRig()
 	bad := WriteOp{DigestKind: DigestObjectMove, Target: tg, Attrs: []step.Attr{{Name: AttrNewParent, Values: []string{"nope"}}, {Name: AttrNewParentNC, Values: []string{ncGUID}}}}
 	if _, err := r.builder(t).Build(context.Background(), StagePlan, bad); !isReason(err, ReasonBadRef) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// T-2141: a move states target, new parent and old parent, the three objects the connector's Plan
+// checks (write.TestMoveChecksBothParents). An old parent inventory cannot name refuses the write.
+const oldParent = "6f1c2a40-0000-4000-8000-0000000000a1"
+
+func TestMoveStatesOldParentFromInventory(t *testing.T) {
+	const newParent = "6f1c2a40-0000-4000-8000-0000000000b7"
+	op := WriteOp{DigestKind: DigestObjectMove, Target: authority.TargetRef{Connection: adConn, GUID: objGUID, NC: ncGUID},
+		Attrs: []step.Attr{{Name: AttrNewParent, Values: []string{newParent}}, {Name: AttrNewParentNC, Values: []string{ncGUID}}}}
+	r := newRig()
+	got, err := r.builder(t).Build(context.Background(), StageApply, op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var objs []string
+	for _, s := range got.Context.Statements {
+		objs = append(objs, formatUUID(s.GetObject().GetValue()))
+	}
+	if want := []string{objGUID, newParent, oldParent}; !slices.Equal(objs, want) {
+		t.Fatalf("statements for %v, want %v", objs, want)
+	}
+	// a move within one parent states it once
+	r = newRig()
+	r.parents[objGUID] = newParent
+	got, err = r.builder(t).Build(context.Background(), StagePlan, op)
+	if err != nil || len(got.Context.Statements) != 2 {
+		t.Fatalf("same-parent move: %v %v", got.Context, err)
+	}
+	// target unknown to inventory: refused, nothing guessed
+	r = newRig()
+	r.parents = fakeParents{}
+	if _, err := r.builder(t).Build(context.Background(), StagePlan, op); !isReason(err, ReasonInconsistent) {
 		t.Fatalf("got %v", err)
 	}
 }
