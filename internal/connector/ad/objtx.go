@@ -194,6 +194,38 @@ func (t *Tx) DCTime() (time.Time, error) {
 	return ParseGeneralizedTime(res.Entries[0].GetAttributeValue("currentTime"))
 }
 
+// RecycleBinEnabled reports whether the AD Recycle Bin is enabled for the forest: the Recycle Bin
+// Feature object under CN=Optional Features in the configuration NC has a value in the
+// msDS-EnabledFeatureBL back-link exactly when a scope has enabled it (CC-WK-11, T-1642). An absent
+// object or attribute (Samba, a pre-2008 R2 schema) is "not enabled"; any other failure is an error
+// so the caller can fail closed to the worse class instead of reporting a guess.
+func (t *Tx) RecycleBinEnabled() (bool, error) {
+	res, err := t.s.searchOnceLocked(t.ctx, "", ldap.ScopeBaseObject, objectClassPresent, []string{"configurationNamingContext"}, nil)
+	if err != nil {
+		return false, err
+	}
+	if len(res.Entries) != 1 {
+		return false, fail(CodeProtocol, "rootDSE not returned", nil)
+	}
+	d, err := dn.Parse(res.Entries[0].GetAttributeValue("configurationNamingContext"), dn.Strict)
+	if err != nil || d.Len() == 0 {
+		return false, fail(CodeProtocol, "configurationNamingContext malformed", err)
+	}
+	for _, rdn := range [][2]string{{"CN", "Services"}, {"CN", "Windows NT"}, {"CN", "Directory Service"}, {"CN", "Optional Features"}, {"CN", "Recycle Bin Feature"}} {
+		if d, err = dn.Child(d, dn.CN, rdn[1]); err != nil {
+			return false, fail(CodeProtocol, "recycle bin feature DN", err)
+		}
+	}
+	res, err = t.s.searchOnceLocked(t.ctx, d.String(), ldap.ScopeBaseObject, objectClassPresent, []string{"msDS-EnabledFeatureBL"}, nil)
+	if err != nil {
+		if CodeOf(err) == CodeObjectNotFound || CodeOf(err) == CodeInvalidArgument {
+			return false, nil
+		}
+		return false, err
+	}
+	return len(res.Entries) == 1 && len(res.Entries[0].GetAttributeValues("msDS-EnabledFeatureBL")) > 0, nil
+}
+
 // ParseGeneralizedTime parses an LDAP GeneralizedTime in UTC ("20060102150405.0Z").
 func ParseGeneralizedTime(s string) (time.Time, error) {
 	for _, layout := range []string{"20060102150405.0Z", "20060102150405Z"} {

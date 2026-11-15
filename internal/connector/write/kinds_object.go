@@ -698,6 +698,7 @@ type deleteTx interface {
 	Read(ref dn.ObjectRef, attrs []string) (*ad.Entry, error)
 	ReadDeleted(ref dn.ObjectRef, attrs []string) (*ad.Entry, error)
 	HasChildren(ref dn.ObjectRef) (bool, error)
+	RecycleBinEnabled() (bool, error)
 	Send(send func(ad.WriteConn) error) error
 }
 
@@ -733,6 +734,27 @@ func readForDelete(ctx context.Context, tx deleteTx, a Authorised, target guid.G
 	return &deleteRead{entry: e, obs: obs, dct: dct, usn: usn, dig: hashParts(cls.String(), e.DN)}, nil
 }
 
+// Plan class reasons of kind 3 (CC-WK-11). They are the vocabulary the preview and the gate show.
+const (
+	ReasonRecycleBinEnabled  = "recycle_bin_enabled"
+	ReasonRecycleBinDisabled = "recycle_bin_disabled"
+	ReasonRecycleBinUnknown  = "recycle_bin_unknown"
+)
+
+// deletePlanClass is LOSSY with the Recycle Bin (restorable until the deleted-object lifetime ends,
+// minus the non-replicated attributes) and IRREVERSIBLE without. A read that fails is
+// IRREVERSIBLE too: never promise a restore the connector could not confirm.
+func deletePlanClass(tx deleteTx) (connectorv1.PlanClass, string) {
+	on, err := tx.RecycleBinEnabled()
+	switch {
+	case err != nil:
+		return connectorv1.PlanClass_PLAN_CLASS_IRREVERSIBLE, ReasonRecycleBinUnknown
+	case on:
+		return connectorv1.PlanClass_PLAN_CLASS_LOSSY, ReasonRecycleBinEnabled
+	}
+	return connectorv1.PlanClass_PLAN_CLASS_IRREVERSIBLE, ReasonRecycleBinDisabled
+}
+
 func planDelete(ctx context.Context, a Authorised, req *connectorv1.PlanRequest) (*connectorv1.PlanResponse, error) {
 	target, err := targetOf(req)
 	if err != nil {
@@ -753,7 +775,9 @@ func planDeleteIn(ctx context.Context, a Authorised, tx deleteTx, target guid.GU
 		return nil, r
 	}
 	usn := d.usn
+	cls, reason := deletePlanClass(tx)
 	return &connectorv1.PlanResponse{TargetDn: targetEntryDN(d.entry, target), Observed: d.obs, NoOp: d.gone,
+		PlanClass: cls, PlanClassReason: reason,
 		Before:       &connectorv1.DirectoryEntry{ObjectGuid: toWire(target), Dn: targetEntryDN(d.entry, target)},
 		Precondition: &connectorv1.TargetPrecondition{UsnChanged: &usn, StateDigest: d.dig, PlanObservedAt: timestamppb.New(d.dct)}}, nil
 }

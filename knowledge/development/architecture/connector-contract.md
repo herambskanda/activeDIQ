@@ -2274,9 +2274,14 @@ keys, attribute names `set:`, `add:`, `del:`, `clr:` and the typed value prefixe
   be zeroed; the connector clears its own copies and records this as a residual.
 - **Rule ids added** (all `INVALID_ARGUMENT`): `DuplicateAttribute`, `EditShape`, `ValueSyntax`,
   `RdnRequired`, `RdnInvalid`, `CreateFields`, `TargetRequired`.
-- **Not carried yet:** `PlanResponse` has no reversibility or class field, so the Lossy or Irreversible
-  class of kind 3 (CC-WK-11, Recycle Bin on or off) is not reported by Plan. Follow-up ticket filed
-  below (G).
+- **Plan class (v1.7, T-1642).** `PlanResponse.plan_class` (`PlanClass`: UNSPECIFIED, REVERSIBLE, LOSSY,
+  IRREVERSIBLE; field 9) and `plan_class_reason` (field 10) are an additive minor revision. Only kind 3
+  sets them: `LOSSY` / `recycle_bin_enabled` when the Recycle Bin Feature object
+  (`CN=Recycle Bin Feature,CN=Optional Features,CN=Directory Service,CN=Windows NT,CN=Services,<configNC>`)
+  has a value in `msDS-EnabledFeatureBL`; `IRREVERSIBLE` / `recycle_bin_disabled` when it has none or the
+  object is absent (Samba); `IRREVERSIBLE` / `recycle_bin_unknown` when the read fails (fail closed:
+  never promise a restore that was not confirmed). Every other kind leaves it UNSPECIFIED and its
+  Descriptor worst case stands. Server-side consumption (preview, gate, API) is a separate ticket.
 
 Follow-ups: (F, T-1641) Windows-lab run of the W cases (CC-WK-01, 03, 05, 09, 10 on a Windows DC);
 (G, T-1642) proto minor revision for the Plan class of kind 3 plus the Recycle Bin read

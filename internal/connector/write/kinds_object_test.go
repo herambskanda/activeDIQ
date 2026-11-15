@@ -362,7 +362,11 @@ type fakeDeleteTx struct {
 	readErr   error
 	conn      fakeConn
 	sendCalls int
+	bin       bool
+	binErr    error
 }
+
+func (f *fakeDeleteTx) RecycleBinEnabled() (bool, error) { return f.bin, f.binErr }
 
 func (f *fakeDeleteTx) DCTime() (time.Time, error) { return t0time, nil }
 func (f *fakeDeleteTx) Read(_ dn.ObjectRef, attrs []string) (*ad.Entry, error) {
@@ -602,5 +606,32 @@ func TestDenyList_userParameters_OID_row(t *testing.T) {
 	}
 	if !isDenied("1.2.840.113556.1.4.138") {
 		t.Fatal("isDenied does not match the OID")
+	}
+}
+
+// CC-WK-11 (the connector half; the Windows half is T-1641): the Plan class follows the Recycle Bin
+// and never promises a restore the connector could not confirm.
+func TestPlanDeleteClassFollowsRecycleBin(t *testing.T) {
+	target := guid.GUID{1, 2, 3}
+	for _, c := range []struct {
+		name   string
+		bin    bool
+		binErr error
+		want   connectorv1.PlanClass
+		reason string
+	}{
+		{"bin on", true, nil, connectorv1.PlanClass_PLAN_CLASS_LOSSY, ReasonRecycleBinEnabled},
+		{"bin off", false, nil, connectorv1.PlanClass_PLAN_CLASS_IRREVERSIBLE, ReasonRecycleBinDisabled},
+		{"read fails", true, errors.New("down"), connectorv1.PlanClass_PLAN_CLASS_IRREVERSIBLE, ReasonRecycleBinUnknown},
+	} {
+		r0, tok := deleteRig(t)
+		r0.prov.guard = &refuseDelete{}
+		resp, r := planDeleteIn(context.Background(), tok, &fakeDeleteTx{class: "user", bin: c.bin, binErr: c.binErr}, target)
+		if r != nil {
+			t.Fatalf("%s: %v", c.name, r)
+		}
+		if resp.GetPlanClass() != c.want || resp.GetPlanClassReason() != c.reason {
+			t.Errorf("%s: class %v reason %q, want %v %q", c.name, resp.GetPlanClass(), resp.GetPlanClassReason(), c.want, c.reason)
+		}
 	}
 }

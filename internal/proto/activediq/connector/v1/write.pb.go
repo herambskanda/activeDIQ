@@ -321,6 +321,60 @@ func (EditOp) EnumDescriptor() ([]byte, []int) {
 	return file_activediq_connector_v1_write_proto_rawDescGZIP(), []int{3}
 }
 
+// Reversibility class of one planned step (ADR-0005 rule 1), as the connector found it live.
+type PlanClass int32
+
+const (
+	PlanClass_PLAN_CLASS_UNSPECIFIED PlanClass = 0
+	PlanClass_PLAN_CLASS_REVERSIBLE  PlanClass = 1
+	// An inverse exists but loses something (non-replicated attributes, a time window).
+	PlanClass_PLAN_CLASS_LOSSY        PlanClass = 2
+	PlanClass_PLAN_CLASS_IRREVERSIBLE PlanClass = 3
+)
+
+// Enum value maps for PlanClass.
+var (
+	PlanClass_name = map[int32]string{
+		0: "PLAN_CLASS_UNSPECIFIED",
+		1: "PLAN_CLASS_REVERSIBLE",
+		2: "PLAN_CLASS_LOSSY",
+		3: "PLAN_CLASS_IRREVERSIBLE",
+	}
+	PlanClass_value = map[string]int32{
+		"PLAN_CLASS_UNSPECIFIED":  0,
+		"PLAN_CLASS_REVERSIBLE":   1,
+		"PLAN_CLASS_LOSSY":        2,
+		"PLAN_CLASS_IRREVERSIBLE": 3,
+	}
+)
+
+func (x PlanClass) Enum() *PlanClass {
+	p := new(PlanClass)
+	*p = x
+	return p
+}
+
+func (x PlanClass) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PlanClass) Descriptor() protoreflect.EnumDescriptor {
+	return file_activediq_connector_v1_write_proto_enumTypes[4].Descriptor()
+}
+
+func (PlanClass) Type() protoreflect.EnumType {
+	return &file_activediq_connector_v1_write_proto_enumTypes[4]
+}
+
+func (x PlanClass) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PlanClass.Descriptor instead.
+func (PlanClass) EnumDescriptor() ([]byte, []int) {
+	return file_activediq_connector_v1_write_proto_rawDescGZIP(), []int{4}
+}
+
 type ApplyOutcome int32
 
 const (
@@ -356,11 +410,11 @@ func (x ApplyOutcome) String() string {
 }
 
 func (ApplyOutcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_activediq_connector_v1_write_proto_enumTypes[4].Descriptor()
+	return file_activediq_connector_v1_write_proto_enumTypes[5].Descriptor()
 }
 
 func (ApplyOutcome) Type() protoreflect.EnumType {
-	return &file_activediq_connector_v1_write_proto_enumTypes[4]
+	return &file_activediq_connector_v1_write_proto_enumTypes[5]
 }
 
 func (x ApplyOutcome) Number() protoreflect.EnumNumber {
@@ -369,7 +423,7 @@ func (x ApplyOutcome) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ApplyOutcome.Descriptor instead.
 func (ApplyOutcome) EnumDescriptor() ([]byte, []int) {
-	return file_activediq_connector_v1_write_proto_rawDescGZIP(), []int{4}
+	return file_activediq_connector_v1_write_proto_rawDescGZIP(), []int{5}
 }
 
 // A value in a write. Typed; no DN text and no SID text. An object reference is a Guid that the
@@ -2043,9 +2097,17 @@ type PlanResponse struct {
 	NoOp bool `protobuf:"varint,7,opt,name=no_op,json=noOp,proto3" json:"no_op,omitempty"`
 	// The before-state of the attributes the change touches, for the planned diff (DM-42).
 	// Secret attributes never appear (SecretAttrs).
-	Before        *DirectoryEntry `protobuf:"bytes,8,opt,name=before,proto3" json:"before,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Before *DirectoryEntry `protobuf:"bytes,8,opt,name=before,proto3" json:"before,omitempty"`
+	// Contract v1.7 (T-1642, CC-WK-11): the reversibility class Plan found for THIS target. Unset
+	// (UNSPECIFIED) means the kind does not report one and the Descriptor's worst case stands.
+	// OBJECT_DELETE: LOSSY when the AD Recycle Bin is enabled, IRREVERSIBLE when it is not or when the
+	// connector could not tell (fail closed to the worse class).
+	PlanClass PlanClass `protobuf:"varint,9,opt,name=plan_class,json=planClass,proto3,enum=activediq.connector.v1.PlanClass" json:"plan_class,omitempty"`
+	// Why, for the preview and the gate: a stable machine reason id, never free text from the directory.
+	// OBJECT_DELETE: "recycle_bin_enabled", "recycle_bin_disabled" or "recycle_bin_unknown".
+	PlanClassReason string `protobuf:"bytes,10,opt,name=plan_class_reason,json=planClassReason,proto3" json:"plan_class_reason,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *PlanResponse) Reset() {
@@ -2132,6 +2194,20 @@ func (x *PlanResponse) GetBefore() *DirectoryEntry {
 		return x.Before
 	}
 	return nil
+}
+
+func (x *PlanResponse) GetPlanClass() PlanClass {
+	if x != nil {
+		return x.PlanClass
+	}
+	return PlanClass_PLAN_CLASS_UNSPECIFIED
+}
+
+func (x *PlanResponse) GetPlanClassReason() string {
+	if x != nil {
+		return x.PlanClassReason
+	}
+	return ""
 }
 
 type ApplyRequest struct {
@@ -2515,7 +2591,7 @@ const file_activediq_connector_v1_write_proto_rawDesc = "" +
 	"\x0etier0_override\x18\a \x01(\v2).activediq.connector.v1.WriteGateOverrideH\x00R\rtier0Override\x88\x01\x01\x12R\n" +
 	"\x10acting_principal\x18\b \x01(\v2'.activediq.connector.v1.ActingPrincipalR\x0factingPrincipal\x123\n" +
 	"\x02dc\x18\t \x01(\v2#.activediq.connector.v1.DcSelectionR\x02dcB\x11\n" +
-	"\x0f_tier0_override\"\xe3\x03\n" +
+	"\x0f_tier0_override\"\xd1\x04\n" +
 	"\fPlanResponse\x123\n" +
 	"\x04step\x18\x01 \x01(\v2\x1f.activediq.connector.v1.StepKeyR\x04step\x12;\n" +
 	"\x06target\x18\x02 \x01(\v2#.activediq.connector.v1.WriteTargetR\x06target\x12<\n" +
@@ -2524,7 +2600,11 @@ const file_activediq_connector_v1_write_proto_rawDesc = "" +
 	"\fprecondition\x18\x05 \x01(\v2*.activediq.connector.v1.TargetPreconditionR\fprecondition\x12=\n" +
 	"\x05tier0\x18\x06 \x01(\v2'.activediq.connector.v1.Tier0EvaluationR\x05tier0\x12\x13\n" +
 	"\x05no_op\x18\a \x01(\bR\x04noOp\x12>\n" +
-	"\x06before\x18\b \x01(\v2&.activediq.connector.v1.DirectoryEntryR\x06before\"\x9e\x06\n" +
+	"\x06before\x18\b \x01(\v2&.activediq.connector.v1.DirectoryEntryR\x06before\x12@\n" +
+	"\n" +
+	"plan_class\x18\t \x01(\x0e2!.activediq.connector.v1.PlanClassR\tplanClass\x12*\n" +
+	"\x11plan_class_reason\x18\n" +
+	" \x01(\tR\x0fplanClassReason\"\x9e\x06\n" +
 	"\fApplyRequest\x12E\n" +
 	"\n" +
 	"connection\x18\x01 \x01(\v2%.activediq.connector.v1.ConnectionRefR\n" +
@@ -2589,7 +2669,12 @@ const file_activediq_connector_v1_write_proto_rawDesc = "" +
 	"\vEDIT_OP_SET\x10\x01\x12\x11\n" +
 	"\rEDIT_OP_CLEAR\x10\x02\x12\x15\n" +
 	"\x11EDIT_OP_ADD_VALUE\x10\x03\x12\x18\n" +
-	"\x14EDIT_OP_REMOVE_VALUE\x10\x04*k\n" +
+	"\x14EDIT_OP_REMOVE_VALUE\x10\x04*u\n" +
+	"\tPlanClass\x12\x1a\n" +
+	"\x16PLAN_CLASS_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15PLAN_CLASS_REVERSIBLE\x10\x01\x12\x14\n" +
+	"\x10PLAN_CLASS_LOSSY\x10\x02\x12\x1b\n" +
+	"\x17PLAN_CLASS_IRREVERSIBLE\x10\x03*k\n" +
 	"\fApplyOutcome\x12\x1d\n" +
 	"\x19APPLY_OUTCOME_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15APPLY_OUTCOME_APPLIED\x10\x01\x12!\n" +
@@ -2607,130 +2692,132 @@ func file_activediq_connector_v1_write_proto_rawDescGZIP() []byte {
 	return file_activediq_connector_v1_write_proto_rawDescData
 }
 
-var file_activediq_connector_v1_write_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
+var file_activediq_connector_v1_write_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
 var file_activediq_connector_v1_write_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_activediq_connector_v1_write_proto_goTypes = []any{
 	(WriteKind)(0),                // 0: activediq.connector.v1.WriteKind
 	(DirectoryObjectClass)(0),     // 1: activediq.connector.v1.DirectoryObjectClass
 	(GroupScope)(0),               // 2: activediq.connector.v1.GroupScope
 	(EditOp)(0),                   // 3: activediq.connector.v1.EditOp
-	(ApplyOutcome)(0),             // 4: activediq.connector.v1.ApplyOutcome
-	(*EditValue)(nil),             // 5: activediq.connector.v1.EditValue
-	(*AttributeEdit)(nil),         // 6: activediq.connector.v1.AttributeEdit
-	(*ObjectCreate)(nil),          // 7: activediq.connector.v1.ObjectCreate
-	(*ObjectUpdate)(nil),          // 8: activediq.connector.v1.ObjectUpdate
-	(*ObjectDelete)(nil),          // 9: activediq.connector.v1.ObjectDelete
-	(*ObjectMove)(nil),            // 10: activediq.connector.v1.ObjectMove
-	(*ObjectRename)(nil),          // 11: activediq.connector.v1.ObjectRename
-	(*ObjectRestore)(nil),         // 12: activediq.connector.v1.ObjectRestore
-	(*UserPasswordReset)(nil),     // 13: activediq.connector.v1.UserPasswordReset
-	(*UserUnlock)(nil),            // 14: activediq.connector.v1.UserUnlock
-	(*AccountEnable)(nil),         // 15: activediq.connector.v1.AccountEnable
-	(*AccountDisable)(nil),        // 16: activediq.connector.v1.AccountDisable
-	(*GroupMemberAdd)(nil),        // 17: activediq.connector.v1.GroupMemberAdd
-	(*GroupMemberRemove)(nil),     // 18: activediq.connector.v1.GroupMemberRemove
-	(*ComputerAccountReset)(nil),  // 19: activediq.connector.v1.ComputerAccountReset
-	(*SecretValue)(nil),           // 20: activediq.connector.v1.SecretValue
-	(*WriteChange)(nil),           // 21: activediq.connector.v1.WriteChange
-	(*WriteTarget)(nil),           // 22: activediq.connector.v1.WriteTarget
-	(*TargetPrecondition)(nil),    // 23: activediq.connector.v1.TargetPrecondition
-	(*StepKey)(nil),               // 24: activediq.connector.v1.StepKey
-	(*ActingPrincipal)(nil),       // 25: activediq.connector.v1.ActingPrincipal
-	(*Tier0Evaluation)(nil),       // 26: activediq.connector.v1.Tier0Evaluation
-	(*WriteGateOverride)(nil),     // 27: activediq.connector.v1.WriteGateOverride
-	(*PlanRequest)(nil),           // 28: activediq.connector.v1.PlanRequest
-	(*PlanResponse)(nil),          // 29: activediq.connector.v1.PlanResponse
-	(*ApplyRequest)(nil),          // 30: activediq.connector.v1.ApplyRequest
-	(*ApplyResponse)(nil),         // 31: activediq.connector.v1.ApplyResponse
-	(*TimeValue)(nil),             // 32: activediq.connector.v1.TimeValue
-	(*Guid)(nil),                  // 33: activediq.connector.v1.Guid
-	(*DcIdentity)(nil),            // 34: activediq.connector.v1.DcIdentity
-	(*timestamppb.Timestamp)(nil), // 35: google.protobuf.Timestamp
-	(*ConnectionRef)(nil),         // 36: activediq.connector.v1.ConnectionRef
-	(*Tier0Context)(nil),          // 37: activediq.connector.v1.Tier0Context
-	(*DcSelection)(nil),           // 38: activediq.connector.v1.DcSelection
-	(*DnValue)(nil),               // 39: activediq.connector.v1.DnValue
-	(*Observation)(nil),           // 40: activediq.connector.v1.Observation
-	(*DirectoryEntry)(nil),        // 41: activediq.connector.v1.DirectoryEntry
-	(*Tier0Member)(nil),           // 42: activediq.connector.v1.Tier0Member
+	(PlanClass)(0),                // 4: activediq.connector.v1.PlanClass
+	(ApplyOutcome)(0),             // 5: activediq.connector.v1.ApplyOutcome
+	(*EditValue)(nil),             // 6: activediq.connector.v1.EditValue
+	(*AttributeEdit)(nil),         // 7: activediq.connector.v1.AttributeEdit
+	(*ObjectCreate)(nil),          // 8: activediq.connector.v1.ObjectCreate
+	(*ObjectUpdate)(nil),          // 9: activediq.connector.v1.ObjectUpdate
+	(*ObjectDelete)(nil),          // 10: activediq.connector.v1.ObjectDelete
+	(*ObjectMove)(nil),            // 11: activediq.connector.v1.ObjectMove
+	(*ObjectRename)(nil),          // 12: activediq.connector.v1.ObjectRename
+	(*ObjectRestore)(nil),         // 13: activediq.connector.v1.ObjectRestore
+	(*UserPasswordReset)(nil),     // 14: activediq.connector.v1.UserPasswordReset
+	(*UserUnlock)(nil),            // 15: activediq.connector.v1.UserUnlock
+	(*AccountEnable)(nil),         // 16: activediq.connector.v1.AccountEnable
+	(*AccountDisable)(nil),        // 17: activediq.connector.v1.AccountDisable
+	(*GroupMemberAdd)(nil),        // 18: activediq.connector.v1.GroupMemberAdd
+	(*GroupMemberRemove)(nil),     // 19: activediq.connector.v1.GroupMemberRemove
+	(*ComputerAccountReset)(nil),  // 20: activediq.connector.v1.ComputerAccountReset
+	(*SecretValue)(nil),           // 21: activediq.connector.v1.SecretValue
+	(*WriteChange)(nil),           // 22: activediq.connector.v1.WriteChange
+	(*WriteTarget)(nil),           // 23: activediq.connector.v1.WriteTarget
+	(*TargetPrecondition)(nil),    // 24: activediq.connector.v1.TargetPrecondition
+	(*StepKey)(nil),               // 25: activediq.connector.v1.StepKey
+	(*ActingPrincipal)(nil),       // 26: activediq.connector.v1.ActingPrincipal
+	(*Tier0Evaluation)(nil),       // 27: activediq.connector.v1.Tier0Evaluation
+	(*WriteGateOverride)(nil),     // 28: activediq.connector.v1.WriteGateOverride
+	(*PlanRequest)(nil),           // 29: activediq.connector.v1.PlanRequest
+	(*PlanResponse)(nil),          // 30: activediq.connector.v1.PlanResponse
+	(*ApplyRequest)(nil),          // 31: activediq.connector.v1.ApplyRequest
+	(*ApplyResponse)(nil),         // 32: activediq.connector.v1.ApplyResponse
+	(*TimeValue)(nil),             // 33: activediq.connector.v1.TimeValue
+	(*Guid)(nil),                  // 34: activediq.connector.v1.Guid
+	(*DcIdentity)(nil),            // 35: activediq.connector.v1.DcIdentity
+	(*timestamppb.Timestamp)(nil), // 36: google.protobuf.Timestamp
+	(*ConnectionRef)(nil),         // 37: activediq.connector.v1.ConnectionRef
+	(*Tier0Context)(nil),          // 38: activediq.connector.v1.Tier0Context
+	(*DcSelection)(nil),           // 39: activediq.connector.v1.DcSelection
+	(*DnValue)(nil),               // 40: activediq.connector.v1.DnValue
+	(*Observation)(nil),           // 41: activediq.connector.v1.Observation
+	(*DirectoryEntry)(nil),        // 42: activediq.connector.v1.DirectoryEntry
+	(*Tier0Member)(nil),           // 43: activediq.connector.v1.Tier0Member
 }
 var file_activediq_connector_v1_write_proto_depIdxs = []int32{
-	32, // 0: activediq.connector.v1.EditValue.time:type_name -> activediq.connector.v1.TimeValue
-	33, // 1: activediq.connector.v1.EditValue.object_ref:type_name -> activediq.connector.v1.Guid
+	33, // 0: activediq.connector.v1.EditValue.time:type_name -> activediq.connector.v1.TimeValue
+	34, // 1: activediq.connector.v1.EditValue.object_ref:type_name -> activediq.connector.v1.Guid
 	3,  // 2: activediq.connector.v1.AttributeEdit.op:type_name -> activediq.connector.v1.EditOp
-	5,  // 3: activediq.connector.v1.AttributeEdit.values:type_name -> activediq.connector.v1.EditValue
+	6,  // 3: activediq.connector.v1.AttributeEdit.values:type_name -> activediq.connector.v1.EditValue
 	1,  // 4: activediq.connector.v1.ObjectCreate.object_class:type_name -> activediq.connector.v1.DirectoryObjectClass
-	6,  // 5: activediq.connector.v1.ObjectCreate.initial:type_name -> activediq.connector.v1.AttributeEdit
+	7,  // 5: activediq.connector.v1.ObjectCreate.initial:type_name -> activediq.connector.v1.AttributeEdit
 	2,  // 6: activediq.connector.v1.ObjectCreate.group_scope:type_name -> activediq.connector.v1.GroupScope
-	6,  // 7: activediq.connector.v1.ObjectUpdate.edits:type_name -> activediq.connector.v1.AttributeEdit
-	22, // 8: activediq.connector.v1.ObjectMove.new_parent:type_name -> activediq.connector.v1.WriteTarget
-	22, // 9: activediq.connector.v1.ObjectRestore.new_parent:type_name -> activediq.connector.v1.WriteTarget
-	33, // 10: activediq.connector.v1.GroupMemberAdd.member:type_name -> activediq.connector.v1.Guid
+	7,  // 7: activediq.connector.v1.ObjectUpdate.edits:type_name -> activediq.connector.v1.AttributeEdit
+	23, // 8: activediq.connector.v1.ObjectMove.new_parent:type_name -> activediq.connector.v1.WriteTarget
+	23, // 9: activediq.connector.v1.ObjectRestore.new_parent:type_name -> activediq.connector.v1.WriteTarget
+	34, // 10: activediq.connector.v1.GroupMemberAdd.member:type_name -> activediq.connector.v1.Guid
 	1,  // 11: activediq.connector.v1.GroupMemberAdd.member_class:type_name -> activediq.connector.v1.DirectoryObjectClass
-	33, // 12: activediq.connector.v1.GroupMemberRemove.member:type_name -> activediq.connector.v1.Guid
+	34, // 12: activediq.connector.v1.GroupMemberRemove.member:type_name -> activediq.connector.v1.Guid
 	1,  // 13: activediq.connector.v1.GroupMemberRemove.member_class:type_name -> activediq.connector.v1.DirectoryObjectClass
-	7,  // 14: activediq.connector.v1.WriteChange.object_create:type_name -> activediq.connector.v1.ObjectCreate
-	8,  // 15: activediq.connector.v1.WriteChange.object_update:type_name -> activediq.connector.v1.ObjectUpdate
-	9,  // 16: activediq.connector.v1.WriteChange.object_delete:type_name -> activediq.connector.v1.ObjectDelete
-	10, // 17: activediq.connector.v1.WriteChange.object_move:type_name -> activediq.connector.v1.ObjectMove
-	11, // 18: activediq.connector.v1.WriteChange.object_rename:type_name -> activediq.connector.v1.ObjectRename
-	12, // 19: activediq.connector.v1.WriteChange.object_restore:type_name -> activediq.connector.v1.ObjectRestore
-	13, // 20: activediq.connector.v1.WriteChange.user_password_reset:type_name -> activediq.connector.v1.UserPasswordReset
-	14, // 21: activediq.connector.v1.WriteChange.user_unlock:type_name -> activediq.connector.v1.UserUnlock
-	15, // 22: activediq.connector.v1.WriteChange.account_enable:type_name -> activediq.connector.v1.AccountEnable
-	16, // 23: activediq.connector.v1.WriteChange.account_disable:type_name -> activediq.connector.v1.AccountDisable
-	17, // 24: activediq.connector.v1.WriteChange.group_member_add:type_name -> activediq.connector.v1.GroupMemberAdd
-	18, // 25: activediq.connector.v1.WriteChange.group_member_remove:type_name -> activediq.connector.v1.GroupMemberRemove
-	19, // 26: activediq.connector.v1.WriteChange.computer_account_reset:type_name -> activediq.connector.v1.ComputerAccountReset
-	33, // 27: activediq.connector.v1.WriteTarget.object:type_name -> activediq.connector.v1.Guid
-	33, // 28: activediq.connector.v1.WriteTarget.nc_guid:type_name -> activediq.connector.v1.Guid
-	34, // 29: activediq.connector.v1.TargetPrecondition.dc:type_name -> activediq.connector.v1.DcIdentity
-	35, // 30: activediq.connector.v1.TargetPrecondition.plan_observed_at:type_name -> google.protobuf.Timestamp
-	33, // 31: activediq.connector.v1.StepKey.operation_id:type_name -> activediq.connector.v1.Guid
-	33, // 32: activediq.connector.v1.ActingPrincipal.account_id:type_name -> activediq.connector.v1.Guid
-	33, // 33: activediq.connector.v1.ActingPrincipal.api_token_id:type_name -> activediq.connector.v1.Guid
-	33, // 34: activediq.connector.v1.Tier0Evaluation.evaluated:type_name -> activediq.connector.v1.Guid
-	35, // 35: activediq.connector.v1.Tier0Evaluation.tier0_set_computed_at:type_name -> google.protobuf.Timestamp
-	33, // 36: activediq.connector.v1.Tier0Evaluation.verification_id:type_name -> activediq.connector.v1.Guid
-	33, // 37: activediq.connector.v1.WriteGateOverride.override_id:type_name -> activediq.connector.v1.Guid
-	36, // 38: activediq.connector.v1.PlanRequest.connection:type_name -> activediq.connector.v1.ConnectionRef
-	24, // 39: activediq.connector.v1.PlanRequest.step:type_name -> activediq.connector.v1.StepKey
-	22, // 40: activediq.connector.v1.PlanRequest.target:type_name -> activediq.connector.v1.WriteTarget
+	8,  // 14: activediq.connector.v1.WriteChange.object_create:type_name -> activediq.connector.v1.ObjectCreate
+	9,  // 15: activediq.connector.v1.WriteChange.object_update:type_name -> activediq.connector.v1.ObjectUpdate
+	10, // 16: activediq.connector.v1.WriteChange.object_delete:type_name -> activediq.connector.v1.ObjectDelete
+	11, // 17: activediq.connector.v1.WriteChange.object_move:type_name -> activediq.connector.v1.ObjectMove
+	12, // 18: activediq.connector.v1.WriteChange.object_rename:type_name -> activediq.connector.v1.ObjectRename
+	13, // 19: activediq.connector.v1.WriteChange.object_restore:type_name -> activediq.connector.v1.ObjectRestore
+	14, // 20: activediq.connector.v1.WriteChange.user_password_reset:type_name -> activediq.connector.v1.UserPasswordReset
+	15, // 21: activediq.connector.v1.WriteChange.user_unlock:type_name -> activediq.connector.v1.UserUnlock
+	16, // 22: activediq.connector.v1.WriteChange.account_enable:type_name -> activediq.connector.v1.AccountEnable
+	17, // 23: activediq.connector.v1.WriteChange.account_disable:type_name -> activediq.connector.v1.AccountDisable
+	18, // 24: activediq.connector.v1.WriteChange.group_member_add:type_name -> activediq.connector.v1.GroupMemberAdd
+	19, // 25: activediq.connector.v1.WriteChange.group_member_remove:type_name -> activediq.connector.v1.GroupMemberRemove
+	20, // 26: activediq.connector.v1.WriteChange.computer_account_reset:type_name -> activediq.connector.v1.ComputerAccountReset
+	34, // 27: activediq.connector.v1.WriteTarget.object:type_name -> activediq.connector.v1.Guid
+	34, // 28: activediq.connector.v1.WriteTarget.nc_guid:type_name -> activediq.connector.v1.Guid
+	35, // 29: activediq.connector.v1.TargetPrecondition.dc:type_name -> activediq.connector.v1.DcIdentity
+	36, // 30: activediq.connector.v1.TargetPrecondition.plan_observed_at:type_name -> google.protobuf.Timestamp
+	34, // 31: activediq.connector.v1.StepKey.operation_id:type_name -> activediq.connector.v1.Guid
+	34, // 32: activediq.connector.v1.ActingPrincipal.account_id:type_name -> activediq.connector.v1.Guid
+	34, // 33: activediq.connector.v1.ActingPrincipal.api_token_id:type_name -> activediq.connector.v1.Guid
+	34, // 34: activediq.connector.v1.Tier0Evaluation.evaluated:type_name -> activediq.connector.v1.Guid
+	36, // 35: activediq.connector.v1.Tier0Evaluation.tier0_set_computed_at:type_name -> google.protobuf.Timestamp
+	34, // 36: activediq.connector.v1.Tier0Evaluation.verification_id:type_name -> activediq.connector.v1.Guid
+	34, // 37: activediq.connector.v1.WriteGateOverride.override_id:type_name -> activediq.connector.v1.Guid
+	37, // 38: activediq.connector.v1.PlanRequest.connection:type_name -> activediq.connector.v1.ConnectionRef
+	25, // 39: activediq.connector.v1.PlanRequest.step:type_name -> activediq.connector.v1.StepKey
+	23, // 40: activediq.connector.v1.PlanRequest.target:type_name -> activediq.connector.v1.WriteTarget
 	0,  // 41: activediq.connector.v1.PlanRequest.kind:type_name -> activediq.connector.v1.WriteKind
-	21, // 42: activediq.connector.v1.PlanRequest.change:type_name -> activediq.connector.v1.WriteChange
-	37, // 43: activediq.connector.v1.PlanRequest.tier0:type_name -> activediq.connector.v1.Tier0Context
-	27, // 44: activediq.connector.v1.PlanRequest.tier0_override:type_name -> activediq.connector.v1.WriteGateOverride
-	25, // 45: activediq.connector.v1.PlanRequest.acting_principal:type_name -> activediq.connector.v1.ActingPrincipal
-	38, // 46: activediq.connector.v1.PlanRequest.dc:type_name -> activediq.connector.v1.DcSelection
-	24, // 47: activediq.connector.v1.PlanResponse.step:type_name -> activediq.connector.v1.StepKey
-	22, // 48: activediq.connector.v1.PlanResponse.target:type_name -> activediq.connector.v1.WriteTarget
-	39, // 49: activediq.connector.v1.PlanResponse.target_dn:type_name -> activediq.connector.v1.DnValue
-	40, // 50: activediq.connector.v1.PlanResponse.observed:type_name -> activediq.connector.v1.Observation
-	23, // 51: activediq.connector.v1.PlanResponse.precondition:type_name -> activediq.connector.v1.TargetPrecondition
-	26, // 52: activediq.connector.v1.PlanResponse.tier0:type_name -> activediq.connector.v1.Tier0Evaluation
-	41, // 53: activediq.connector.v1.PlanResponse.before:type_name -> activediq.connector.v1.DirectoryEntry
-	36, // 54: activediq.connector.v1.ApplyRequest.connection:type_name -> activediq.connector.v1.ConnectionRef
-	24, // 55: activediq.connector.v1.ApplyRequest.step:type_name -> activediq.connector.v1.StepKey
-	22, // 56: activediq.connector.v1.ApplyRequest.target:type_name -> activediq.connector.v1.WriteTarget
-	0,  // 57: activediq.connector.v1.ApplyRequest.kind:type_name -> activediq.connector.v1.WriteKind
-	21, // 58: activediq.connector.v1.ApplyRequest.change:type_name -> activediq.connector.v1.WriteChange
-	37, // 59: activediq.connector.v1.ApplyRequest.tier0:type_name -> activediq.connector.v1.Tier0Context
-	23, // 60: activediq.connector.v1.ApplyRequest.precondition:type_name -> activediq.connector.v1.TargetPrecondition
-	27, // 61: activediq.connector.v1.ApplyRequest.tier0_override:type_name -> activediq.connector.v1.WriteGateOverride
-	25, // 62: activediq.connector.v1.ApplyRequest.acting_principal:type_name -> activediq.connector.v1.ActingPrincipal
-	20, // 63: activediq.connector.v1.ApplyRequest.secret_input:type_name -> activediq.connector.v1.SecretValue
-	24, // 64: activediq.connector.v1.ApplyResponse.step:type_name -> activediq.connector.v1.StepKey
-	22, // 65: activediq.connector.v1.ApplyResponse.target:type_name -> activediq.connector.v1.WriteTarget
-	4,  // 66: activediq.connector.v1.ApplyResponse.outcome:type_name -> activediq.connector.v1.ApplyOutcome
-	40, // 67: activediq.connector.v1.ApplyResponse.written:type_name -> activediq.connector.v1.Observation
-	41, // 68: activediq.connector.v1.ApplyResponse.read_back:type_name -> activediq.connector.v1.DirectoryEntry
-	26, // 69: activediq.connector.v1.ApplyResponse.tier0:type_name -> activediq.connector.v1.Tier0Evaluation
-	42, // 70: activediq.connector.v1.ApplyResponse.tier0_after_write:type_name -> activediq.connector.v1.Tier0Member
-	71, // [71:71] is the sub-list for method output_type
-	71, // [71:71] is the sub-list for method input_type
-	71, // [71:71] is the sub-list for extension type_name
-	71, // [71:71] is the sub-list for extension extendee
-	0,  // [0:71] is the sub-list for field type_name
+	22, // 42: activediq.connector.v1.PlanRequest.change:type_name -> activediq.connector.v1.WriteChange
+	38, // 43: activediq.connector.v1.PlanRequest.tier0:type_name -> activediq.connector.v1.Tier0Context
+	28, // 44: activediq.connector.v1.PlanRequest.tier0_override:type_name -> activediq.connector.v1.WriteGateOverride
+	26, // 45: activediq.connector.v1.PlanRequest.acting_principal:type_name -> activediq.connector.v1.ActingPrincipal
+	39, // 46: activediq.connector.v1.PlanRequest.dc:type_name -> activediq.connector.v1.DcSelection
+	25, // 47: activediq.connector.v1.PlanResponse.step:type_name -> activediq.connector.v1.StepKey
+	23, // 48: activediq.connector.v1.PlanResponse.target:type_name -> activediq.connector.v1.WriteTarget
+	40, // 49: activediq.connector.v1.PlanResponse.target_dn:type_name -> activediq.connector.v1.DnValue
+	41, // 50: activediq.connector.v1.PlanResponse.observed:type_name -> activediq.connector.v1.Observation
+	24, // 51: activediq.connector.v1.PlanResponse.precondition:type_name -> activediq.connector.v1.TargetPrecondition
+	27, // 52: activediq.connector.v1.PlanResponse.tier0:type_name -> activediq.connector.v1.Tier0Evaluation
+	42, // 53: activediq.connector.v1.PlanResponse.before:type_name -> activediq.connector.v1.DirectoryEntry
+	4,  // 54: activediq.connector.v1.PlanResponse.plan_class:type_name -> activediq.connector.v1.PlanClass
+	37, // 55: activediq.connector.v1.ApplyRequest.connection:type_name -> activediq.connector.v1.ConnectionRef
+	25, // 56: activediq.connector.v1.ApplyRequest.step:type_name -> activediq.connector.v1.StepKey
+	23, // 57: activediq.connector.v1.ApplyRequest.target:type_name -> activediq.connector.v1.WriteTarget
+	0,  // 58: activediq.connector.v1.ApplyRequest.kind:type_name -> activediq.connector.v1.WriteKind
+	22, // 59: activediq.connector.v1.ApplyRequest.change:type_name -> activediq.connector.v1.WriteChange
+	38, // 60: activediq.connector.v1.ApplyRequest.tier0:type_name -> activediq.connector.v1.Tier0Context
+	24, // 61: activediq.connector.v1.ApplyRequest.precondition:type_name -> activediq.connector.v1.TargetPrecondition
+	28, // 62: activediq.connector.v1.ApplyRequest.tier0_override:type_name -> activediq.connector.v1.WriteGateOverride
+	26, // 63: activediq.connector.v1.ApplyRequest.acting_principal:type_name -> activediq.connector.v1.ActingPrincipal
+	21, // 64: activediq.connector.v1.ApplyRequest.secret_input:type_name -> activediq.connector.v1.SecretValue
+	25, // 65: activediq.connector.v1.ApplyResponse.step:type_name -> activediq.connector.v1.StepKey
+	23, // 66: activediq.connector.v1.ApplyResponse.target:type_name -> activediq.connector.v1.WriteTarget
+	5,  // 67: activediq.connector.v1.ApplyResponse.outcome:type_name -> activediq.connector.v1.ApplyOutcome
+	41, // 68: activediq.connector.v1.ApplyResponse.written:type_name -> activediq.connector.v1.Observation
+	42, // 69: activediq.connector.v1.ApplyResponse.read_back:type_name -> activediq.connector.v1.DirectoryEntry
+	27, // 70: activediq.connector.v1.ApplyResponse.tier0:type_name -> activediq.connector.v1.Tier0Evaluation
+	43, // 71: activediq.connector.v1.ApplyResponse.tier0_after_write:type_name -> activediq.connector.v1.Tier0Member
+	72, // [72:72] is the sub-list for method output_type
+	72, // [72:72] is the sub-list for method input_type
+	72, // [72:72] is the sub-list for extension type_name
+	72, // [72:72] is the sub-list for extension extendee
+	0,  // [0:72] is the sub-list for field type_name
 }
 
 func init() { file_activediq_connector_v1_write_proto_init() }
@@ -2773,7 +2860,7 @@ func file_activediq_connector_v1_write_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_activediq_connector_v1_write_proto_rawDesc), len(file_activediq_connector_v1_write_proto_rawDesc)),
-			NumEnums:      5,
+			NumEnums:      6,
 			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   0,

@@ -29,7 +29,7 @@ import (
 )
 
 // CC-WK-01..10, 28, 29 against Samba AD: `make lab-up && go test -tags lab ./internal/connector/write -run TestWK`.
-// CC-WK-11 (Plan class with the Recycle Bin) and the Windows halves are the Windows-lab ticket.
+// CC-WK-11 is proved on Samba for Recycle Bin off (TestWKDelete); the on half and the Windows halves are the Windows-lab ticket (T-1641).
 
 type wkRig struct {
 	t      *testing.T
@@ -674,6 +674,11 @@ func TestWKDelete(t *testing.T) {
 	pr, err := r.plan(p)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// CC-WK-11, Recycle Bin off half (Samba has none): Irreversible with the reason. The Recycle Bin
+	// on half (Lossy) is Windows-only: T-1641.
+	if pr.GetPlanClass() != connectorv1.PlanClass_PLAN_CLASS_IRREVERSIBLE || pr.GetPlanClassReason() != ReasonRecycleBinDisabled {
+		t.Fatalf("plan class %v %q, want IRREVERSIBLE %q", pr.GetPlanClass(), pr.GetPlanClassReason(), ReasonRecycleBinDisabled)
 	}
 	a := r.applyFrom(p, pr, nil)
 	resp, err := r.apply(a)
