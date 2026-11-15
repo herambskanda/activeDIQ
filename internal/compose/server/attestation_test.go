@@ -15,11 +15,24 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/store"
 )
 
-// Unconfigured, the attestation is not offered: no tag, so its routes answer a problem.
-func Test_attestation_unmounted_without_config(t *testing.T) {
+// Unconfigured, the attestation is not offered: its routes answer 404 (Attester nil) while the tag stays
+// mounted for getConnectionSummary.
+func Test_attestation_unconfigured_still_mounts_summary(t *testing.T) {
 	tags, err := buildAttestation(config.Config{}, nil, nil, nil, nil)
-	if err != nil || len(tags) != 0 {
+	if err != nil || len(tags) != 1 {
 		t.Fatalf("tags %d err %v", len(tags), err)
+	}
+	cfg := config.Config{APIBodyBudget: config.DefaultAPIBodyBudget}
+	h, err := buildAPI(cfg, testLimiter(t), tags...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/v1/connections/summary", "/api/v1/connections/health"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 401 {
+			t.Fatalf("%s without a session: %d, want 401", path, w.Code)
+		}
 	}
 }
 

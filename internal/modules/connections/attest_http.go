@@ -121,9 +121,10 @@ func sourceKey(src string) string {
 
 // AttestHandlers implements the generated Handlers of the connections tag for the attestation.
 type AttestHandlers struct {
-	Attester *Attester
+	Attester *Attester // nil: the attestation is not configured and its routes answer 404
 	Gate     CallbackGate
 	Log      *slog.Logger // nil: slog.Default()
+	DB       TxRunner     // the tenant-scoped reads (getConnectionSummary); nil refuses with 500
 }
 
 var _ api.Handlers = (*AttestHandlers)(nil)
@@ -171,6 +172,9 @@ func (h *AttestHandlers) StartTakeoverAttestation(ctx context.Context, in api.St
 	if err != nil {
 		return nil, err
 	}
+	if h.Attester == nil {
+		return nil, apitypes.NotFound("")
+	}
 	u, err := h.Attester.Start(ctx, StartRequest{Tenant: t, ConnectionID: connection.ID(in.ConnectionID.String()), Chain: c, SessionID: sid})
 	if err != nil {
 		return nil, h.problem(err)
@@ -183,6 +187,9 @@ func (h *AttestHandlers) SetTakeoverAttestationMaxAge(ctx context.Context, in ap
 	t, c, sid, err := sessionRequest(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if h.Attester == nil {
+		return nil, apitypes.NotFound("")
 	}
 	err = h.Attester.SetMaxAge(ctx, MaxAgeRequest{Tenant: t, ConnectionID: connection.ID(in.ConnectionID.String()), Chain: c,
 		SessionID: sid, MaxAge: time.Duration(in.Body.MaxAgeSeconds) * time.Second})
@@ -197,6 +204,9 @@ func (h *AttestHandlers) SetTakeoverAttestationMaxAge(ctx context.Context, in ap
 // but a recorded attestation is the same redirect; the cause is in the audit.
 func (h *AttestHandlers) CompleteTakeoverAttestation(ctx context.Context, in api.CompleteTakeoverAttestationInput) (api.CompleteTakeoverAttestationOutput, error) {
 	failed := api.CompleteTakeoverAttestation303{Location: AttestFailedLocation}
+	if h.Attester == nil {
+		return nil, apitypes.NotFound("")
+	}
 	if h.Gate == nil || !h.Gate.AllowSource(in.PeerIP) {
 		return nil, apitypes.RateLimited("")
 	}

@@ -32,7 +32,10 @@ const (
 // configured an attestation app registration, so the routes stay unmounted.
 func buildAttestation(cfg config.Config, db *store.DB, sink audit.Sink, az operation.Authorizer, su connections.StepUp) ([]apihost.TagHandlers, error) {
 	if cfg.AttestClientID == "" {
-		return nil, nil
+		// The attestation is not configured: its routes answer 404, but the connections routes that need no
+		// attestation (getConnectionSummary) stay mounted.
+		h := &connections.AttestHandlers{DB: db}
+		return []apihost.TagHandlers{h.Bind()}, nil
 	}
 	hc, err := egress.New(egress.Config{})
 	if err != nil {
@@ -52,7 +55,7 @@ func buildAttestation(cfg config.Config, db *store.DB, sink audit.Sink, az opera
 	if err != nil {
 		return nil, fmt.Errorf("server: attester: %w", err)
 	}
-	h := &connections.AttestHandlers{Attester: at, Gate: &connections.WindowGate{}}
+	h := &connections.AttestHandlers{Attester: at, Gate: &connections.WindowGate{}, DB: db}
 	return []apihost.TagHandlers{h.Bind()}, nil
 }
 

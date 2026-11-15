@@ -112,6 +112,19 @@ func (Store) List(ctx context.Context, tx store.Tx, includeDiscarded bool) ([]Co
 	return out, nil
 }
 
+// Count returns how many connections the tenant has, discarded ones excluded like List (spec L9).
+// It reads one number: no row, name or state leaves the database.
+func (Store) Count(ctx context.Context, tx store.Tx) (int64, error) {
+	if err := requireTenant(ctx, tx); err != nil {
+		return 0, err
+	}
+	var n int64
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM public.connections WHERE state <> 'discarded'`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("connection: count: %w", err)
+	}
+	return n, nil
+}
+
 // ListStranded returns the connections that have been verifying since before the cutoff, oldest
 // first. A verifying connection has a run in flight only for the length of one connector call, so one
 // that has been in the state longer than any run can last has lost its run (a crash between the
