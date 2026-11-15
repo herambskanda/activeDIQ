@@ -76,8 +76,13 @@ type Config struct {
 	Settings   Settings       // tenant settings read by the kernel hold rules
 	Provenance Provenance     // the sock-puppet check of rule 8
 	Alerts     Alerter
-	Lease      time.Duration // a step claim's lease; default 2 minutes
-	Slots      int           // concurrent writes per (connection, DC); default 4
+	// Consent is the profile's tenant-consent check (ADR-0009 §7.3); nil for self-hosted, where
+	// RequiresTenantConsent is inert. PlatformAudit records PlatformAudit Actions on the platform chain
+	// (ADR-0009 §6); a PlatformAudit Action fails closed on a runner without one.
+	Consent       ConsentPolicy
+	PlatformAudit audit.PlatformSink
+	Lease         time.Duration // a step claim's lease; default 2 minutes
+	Slots         int           // concurrent writes per (connection, DC); default 4
 	// Attempts is the transient-error attempt limit of one step; default 5. Backoff is the base delay.
 	Attempts int
 	Backoff  time.Duration
@@ -153,6 +158,9 @@ type Request struct {
 	Input       Input
 	Operation   step.OperationID
 	FreshStepUp bool // the submitter completed a fresh MFA (TM-D16)
+	// Consent is the tenant-owner's co-signature of this plan, for a RequiresTenantConsent Action under a
+	// profile that asks for it (ADR-0009 §7.3).
+	Consent *TenantConsent
 	// Pins are the DCs pinned per naming context for this operation (rule 5), chosen by the caller of
 	// the runner, never by an Action.
 	Pins authority.Pins
@@ -271,8 +279,14 @@ func (u *run) exec(ctx context.Context) (Result, error) {
 	if u.d.StepUp && !u.req.FreshStepUp && (!u.persist || canStepUp(u.req.Actor)) {
 		return Result{}, u.denied("step_up_required", ErrStepUpRequired)
 	}
+	if err := u.platformReady(); err != nil {
+		return Result{}, err
+	}
 	steps, err := u.planSteps(ctx)
 	if err != nil {
+		return Result{}, err
+	}
+	if err := u.checkConsent(ctx); err != nil {
 		return Result{}, err
 	}
 	res := Result{Operation: u.req.Operation, PlanHash: u.planHash}
@@ -350,6 +364,7 @@ func (u *run) exec(ctx context.Context) (Result, error) {
 	if u.persist {
 		res.State = OpSucceeded
 	}
+	u.alertOwners(ctx)
 	return res, nil
 }
 
@@ -447,7 +462,7 @@ func (u *run) applyOne(ctx context.Context, tx store.Tx, idx int, sp StepPlan) (
 	if idx > 0 {
 		ev.ID = u.eventID + fmt.Sprintf("-%d", idx)
 	}
-	if err := r.cfg.Audit.Append(ctx, tx, ev); err != nil {
+	if err := u.appendBoth(ctx, tx, ev); err != nil {
 		return StepResult{}, u.failed("audit_failed", err)
 	}
 	return StepResult{Key: key, Outcome: out}, nil
@@ -605,7 +620,7 @@ func (u *run) recordFailure(ctx context.Context, cause error) error {
 	var last error
 	for attempt := 0; attempt < recordAttempts; attempt++ {
 		last = u.r.cfg.DB.WithTenant(rctx, u.req.Tenant, func(ctx context.Context, tx store.Tx) error {
-			return u.r.cfg.Audit.Append(ctx, tx, ev)
+			return u.appendBoth(ctx, tx, ev)
 		})
 		if last == nil {
 			return cause

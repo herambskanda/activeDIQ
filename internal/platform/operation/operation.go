@@ -79,6 +79,24 @@ type Descriptor struct {
 	// the tenant: personal to an account, never carried by a group, token, automation policy or hybrid
 	// correlation. It must equal authz.NeverCrosses(Permission); a test in compose/server holds the two.
 	ControlPlane bool
+	// PlatformAudit marks an Action of installation scope (ADR-0009 §6): the runner also records it, in the
+	// same transaction, on the platform audit chain, and alerts the tenant-owners of the bound tenant.
+	// It needs StepUp and an AuditKind. Neither write may succeed without the other.
+	PlatformAudit bool
+	// RequiresTenantConsent (ADR-0009 §7.3) says the Action also needs a tenant-owner co-signature on
+	// this plan, with a step-up on that tenant, whenever the profile asks for consent (Config.Consent
+	// set by the composition root). Self-hosted leaves Config.Consent nil and the attribute is inert
+	// there. It needs PlatformAudit.
+	RequiresTenantConsent bool
+}
+
+// TenantConsent is a tenant-owner's co-signature of one plan (ADR-0009 §7.3). The operator requests,
+// the owner confirms; the runner binds the confirmation to the plan hash and records both.
+type TenantConsent struct {
+	Owner    authority.PrincipalID // the confirming tenant-owner account
+	PlanHash string                // the plan the owner saw and confirmed
+	StepUp   bool                  // the owner completed a fresh MFA on this tenant
+	At       time.Time
 }
 
 // Input is the validated, canonically encodable input of one invocation.

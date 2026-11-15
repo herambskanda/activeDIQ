@@ -20,7 +20,8 @@ import (
 // fakeDB models transaction semantics: events appended in a transaction exist only if it commits.
 type fakeDB struct {
 	committed []audit.Event
-	writes    []string // committed store writes
+	platform  []audit.Event // committed platform-chain records
+	writes    []string      // committed store writes
 	txs       int
 	failOpen  int // the next n transactions fail to open (a lock_timeout stand-in)
 	readOnly  int
@@ -40,6 +41,10 @@ func (d *fakeDB) WithTenant(ctx context.Context, id tenant.ID, fn func(context.C
 		return err // rollback: tx.events and tx.writes are dropped
 	}
 	for _, e := range tx.Records {
+		if p, ok := e.(platformRec); ok {
+			d.platform = append(d.platform, p.Event)
+			continue
+		}
 		d.committed = append(d.committed, e.(audit.Event))
 	}
 	d.writes = append(d.writes, tx.Writes...)
@@ -110,15 +115,20 @@ type behaviour struct {
 	plan     func() []TypedStep[payload]
 	class    Reversibility
 	onPlan   func(PlanContext)
+	desc     func(*Descriptor)
 }
 
 func (b behaviour) action(t *testing.T, db *fakeDB) Action {
 	if b.applied == nil {
 		b.applied = new(int)
 	}
+	d := Descriptor{ID: "settings.thing.set", Version: 1, Permission: "settings.thing.set",
+		Input: "#/components/schemas/Thing", Target: TargetStore, Reversibility: Irreversible, AuditKind: "settings.thing.changed"}
+	if b.desc != nil {
+		b.desc(&d)
+	}
 	a, err := Define(Typed[in, payload, out]{
-		Descriptor: Descriptor{ID: "settings.thing.set", Version: 1, Permission: "settings.thing.set",
-			Input: "#/components/schemas/Thing", Target: TargetStore, Reversibility: Irreversible, AuditKind: "settings.thing.changed"},
+		Descriptor: d,
 		Plan: func(_ context.Context, pc PlanContext, i in) ([]TypedStep[payload], error) {
 			if b.onPlan != nil {
 				b.onPlan(pc)
@@ -167,6 +177,11 @@ func (b behaviour) action(t *testing.T, db *fakeDB) Action {
 
 func newRunner(t *testing.T, b behaviour, az *authzFake, f LiveFacts, s sink) (*Runner, *fakeDB) {
 	t.Helper()
+	return newRunnerCfg(t, b, az, f, s, nil)
+}
+
+func newRunnerCfg(t *testing.T, b behaviour, az *authzFake, f LiveFacts, s sink, tune func(*Config)) (*Runner, *fakeDB) {
+	t.Helper()
 	db := &fakeDB{}
 	reg, err := NewRegistry(b.action(t, db))
 	if err != nil {
@@ -175,8 +190,12 @@ func newRunner(t *testing.T, b behaviour, az *authzFake, f LiveFacts, s sink) (*
 	if az == nil {
 		az = &authzFake{}
 	}
-	r, err := NewRunner(Config{DB: db, Audit: s, Authz: az, Registry: reg, Facts: f,
-		Now: func() time.Time { return time.Unix(1_700_000_000, 0) }})
+	cfg := Config{DB: db, Audit: s, Authz: az, Registry: reg, Facts: f,
+		Now: func() time.Time { return time.Unix(1_700_000_000, 0) }}
+	if tune != nil {
+		tune(&cfg)
+	}
+	r, err := NewRunner(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

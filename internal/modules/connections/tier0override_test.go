@@ -51,14 +51,23 @@ func (h holders) Authorize(_ context.Context, c authority.Chain, p authz.Permiss
 }
 
 type recorder struct {
-	mu  sync.Mutex
-	evs []audit.Event
+	mu   sync.Mutex
+	evs  []audit.Event
+	plat []audit.Event
 }
 
 func (r *recorder) Append(_ context.Context, _ store.Tx, ev audit.Event) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.evs = append(r.evs, ev)
+	return nil
+}
+
+// AppendPlatform records the platform-chain copy of an event (ADR-0009 section 6).
+func (r *recorder) AppendPlatform(_ context.Context, _ store.Tx, ev audit.Event) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.plat = append(r.plat, ev)
 	return nil
 }
 
@@ -141,7 +150,7 @@ func refusedDraftWith(t *testing.T, s *storetest.Server, mk func(*testing.T, *st
 	if mk != nil {
 		az = mk(t, db, tid)
 	}
-	runner, err := operation.NewRunner(operation.Config{DB: db, Audit: rec, Authz: az, Facts: facts, Registry: r,
+	runner, err := operation.NewRunner(operation.Config{DB: db, Audit: rec, PlatformAudit: rec, Authz: az, Facts: facts, Registry: r,
 		Now: time.Now, NewID: nil})
 	if err != nil {
 		t.Fatal(err)
@@ -221,6 +230,14 @@ func TestOverrideSucceeds(t *testing.T) {
 					t.Fatalf("the audit event carries a finding fingerprint (DM-24.I5)")
 				}
 			}
+		}
+		// T-0829 (ADR-0009 section 6): the same transaction also wrote the platform-chain copy, bound to the
+		// tenant, without any attribute value.
+		if len(e.rec.plat) != 1 || e.rec.plat[0].ID != "platform:"+ev.ID || len(e.rec.plat[0].Changes) != 0 {
+			t.Fatalf("platform records = %+v", e.rec.plat)
+		}
+		if v := e.rec.plat[0].Details; len(v) < 2 || v[len(v)-1].Key != "tenant" || v[len(v)-1].Value != e.tid.String() {
+			t.Fatalf("platform record details = %+v", v)
 		}
 		// DM-25.I7: the event commits to the acknowledged set by count and a salted digest of its own tag.
 		got := map[string]string{}
