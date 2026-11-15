@@ -133,7 +133,7 @@ func (e *Engine) incrementalReady() error {
 	if err := e.ready(); err != nil {
 		return err
 	}
-	if e.Feed == nil || e.Applier == nil || e.FeedCursors == nil || e.Passes == nil {
+	if e.Feed == nil || (e.Applier == nil && e.Patches == nil) || e.FeedCursors == nil || e.Passes == nil {
 		return fmt.Errorf("%w: feed, applier, feed cursors or pass marker", ErrNotConfigured)
 	}
 	return nil
@@ -203,6 +203,7 @@ type incCycle struct {
 	// observed is the cycle's as-of: the pass watermark and the row as-of of every batch.
 	observed time.Time
 	mapper   *ChangeMapper
+	applier  *Applier
 }
 
 // errStopForResync ends a feed read whose batch was committed with RequireResync: the feed is not resumed
@@ -215,6 +216,9 @@ func (c *incCycle) run(ctx context.Context) error {
 		return err
 	}
 	c.mapper = m
+	if c.applier = c.e.Applier; c.applier == nil {
+		c.applier = &Applier{Mapper: m, Writer: c.e.Patches}
+	}
 
 	// Decide the path from the stored position, in the transaction that claims (fences) the cursor.
 	var cookie *connectorv1.FeedCookie
@@ -518,7 +522,7 @@ func (c *incCycle) batch(ctx context.Context, b *connectorv1.ChangeBatch) error 
 		if cur.State == StatePaused {
 			return ErrPaused
 		}
-		if ar, err = c.e.Applier.Apply(ctx, tx, b, o); err != nil {
+		if ar, err = c.applier.Apply(ctx, tx, b, o); err != nil {
 			return err
 		}
 		if len(ar.NeedsRead) > 0 {

@@ -19,13 +19,13 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
-// syncKernel is what buildSync wires: the sync.full job kind and the supervisor that queues it.
+// syncKernel is what buildSync wires: the sync.full and sync.incremental job kinds and the supervisor that queues it.
 type syncKernel struct {
 	Jobs       *dsync.Jobs
 	Supervisor *syncSupervisor
 }
 
-// buildSync registers sync.full (T-1192) over the engine of T-1191 and returns the supervisor that queues
+// buildSync registers sync.full (T-1192) and sync.incremental (T-2040) over the engine of T-1191 and returns the supervisor that queues
 // one job per active AD connection. The engine reads through csrc, the same connector source the other
 // directory paths use, so a lab build's in-process connector and a production tunnel are both served.
 // holder names this node on the platform leases the job takes (one reader per naming context). The
@@ -36,9 +36,17 @@ func buildSync(db *store.DB, conns *connection.Registry, csrc client.ConnectorSo
 	if err != nil {
 		return nil, fmt.Errorf("server: sync job: %w", err)
 	}
-	eng := &dsync.Engine{Tenants: db, Conns: conns, Domains: connectionDomains{conns: conns}, Source: rsrc,
-		Ingester: dsync.NewIngester(), Cursors: dsync.Store{}, Log: slog.Default()}
-	j, err := dsync.RegisterJobs(jreg, dsync.JobConfig{DB: db, Cycle: eng, Passes: inventory.Writer{}, Holder: holder, LeaseTTL: leaseTTL, Log: slog.Default()})
+	doms := connectionDomains{conns: conns}
+	feed, err := client.NewChangeFeedReader(conns, csrc, doms)
+	if err != nil {
+		return nil, fmt.Errorf("server: sync job: %w", err)
+	}
+	ing := dsync.NewIngester()
+	eng := &dsync.Engine{Tenants: db, Conns: conns, Domains: doms, Source: rsrc,
+		Ingester: ing, Cursors: dsync.Store{}, Reconciler: ing, Feed: feed, Patches: ing,
+		FeedCursors: dsync.Store{}, Passes: inventory.Writer{}, Log: slog.Default()}
+	j, err := dsync.RegisterJobs(jreg, dsync.JobConfig{DB: db, Cycle: eng, Incremental: eng, Domains: doms,
+		Passes: inventory.Writer{}, Holder: holder, LeaseTTL: leaseTTL, Log: slog.Default()})
 	if err != nil {
 		return nil, fmt.Errorf("server: sync job: %w", err)
 	}
@@ -65,7 +73,22 @@ func (d connectionDomains) ManagedDomains(ctx context.Context, tid tenant.ID, id
 	return []dsync.Domain{{NC: inventory.GUID(strings.ToLower(string(c.DirectoryIdentity))), Kind: dsync.NCDomain}}, nil
 }
 
-// syncSupervisor queues sync.full for every ACTIVE AD connection of the install tenant: at boot, after an
+// Managed is the client.ManagedPartitions of the change feed: only the connection's own domain NC may be
+// read through it, the same set ManagedDomains names.
+func (d connectionDomains) Managed(ctx context.Context, tid tenant.ID, id connection.ID, nc string) (bool, error) {
+	doms, err := d.ManagedDomains(ctx, tid, id)
+	if err != nil {
+		return false, err
+	}
+	for _, m := range doms {
+		if string(m.NC) == strings.ToLower(nc) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// syncSupervisor queues sync.incremental for every ACTIVE AD connection of the install tenant: at boot, after an
 // activation (the connection service's hook does that one) and every interval. It starts nothing itself:
 // the job runs on the worker, under the platform lease. A duplicate is harmless: the job is de-duplicated
 // on the connection while one is queued or running, and the lease allows one reader per partition.

@@ -20,6 +20,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/jobs/jobstest"
 	"github.com/skenzeriq/activediq/internal/platform/report"
 	"github.com/skenzeriq/activediq/internal/platform/store"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
 
@@ -447,4 +448,121 @@ func TestRegisterJobsNeedsItsPorts(t *testing.T) {
 	if !errors.Is(err, dsync.ErrNotConfigured) {
 		t.Fatalf("RegisterJobs with nothing: %v", err)
 	}
+}
+
+// fakeInc is an IncrementalCycler that answers from a script and records each call, the lease it was given
+// and the naming context.
+type fakeInc struct {
+	mu     gosync.Mutex
+	script []error // one result per call; past the end: success
+	calls  []inventory.GUID
+	leased []string
+}
+
+func (f *fakeInc) IncrementalCycle(ctx context.Context, _ tenant.ID, id connection.ID, nc inventory.GUID, lease dsync.LeaseFunc) (dsync.IncrementalReport, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, nc)
+	part, err := dsync.NCPartition(string(nc))
+	if err != nil {
+		return dsync.IncrementalReport{}, err
+	}
+	name, err := dsync.LeaseName(dsync.Key{Connection: inventory.ConnectionID(id), Partition: part})
+	if err != nil {
+		return dsync.IncrementalReport{}, err
+	}
+	l, err := lease(ctx, name)
+	if err != nil {
+		return dsync.IncrementalReport{NC: nc}, err
+	}
+	f.leased = append(f.leased, l.Name)
+	var res error
+	if n := len(f.calls) - 1; n < len(f.script) {
+		res = f.script[n]
+	}
+	return dsync.IncrementalReport{NC: nc, Completed: res == nil}, res
+}
+
+const (
+	incNCA inventory.GUID = "11111111-1111-4111-8111-111111111111"
+	incNCB inventory.GUID = "22222222-2222-4222-8222-222222222222"
+)
+
+type oneDomain struct{ ncs []inventory.GUID }
+
+func (o oneDomain) ManagedDomains(context.Context, tenant.ID, connection.ID) ([]dsync.Domain, error) {
+	var out []dsync.Domain
+	for _, n := range o.ncs {
+		out = append(out, dsync.Domain{NC: n, Kind: dsync.NCDomain})
+	}
+	return out, nil
+}
+
+func (e *env) incJobRig(t *testing.T, inc *fakeInc, ncs []inventory.GUID, waits *[]time.Duration) *jrig {
+	t.Helper()
+	logs := &bytes.Buffer{}
+	reg := jobs.NewRegistry()
+	j, err := dsync.RegisterJobs(reg, dsync.JobConfig{DB: e.db, Cycle: &fakeCycler{}, Incremental: inc, Domains: oneDomain{ncs}, Passes: inventory.Writer{},
+		Holder: "node-1", LeaseTTL: time.Minute, Log: slog.New(slog.NewJSONHandler(logs, nil)),
+		Wait: func(_ context.Context, d time.Duration) error { *waits = append(*waits, d); return nil }})
+	if err != nil {
+		t.Fatalf("RegisterJobs: %v", err)
+	}
+	return &jrig{e: e, reg: reg, jobs: j, logs: logs}
+}
+
+type fakeCycler struct{}
+
+func (*fakeCycler) FullCycle(context.Context, tenant.ID, connection.ID, dsync.LeaseFunc) (dsync.Report, error) {
+	return dsync.Report{}, errors.New("sync.full must not run when the incremental job is configured")
+}
+
+// T-2040 acceptance 1: the job calls IncrementalCycle per NC with a working LeaseFunc, and a RetryableError
+// is retried after its After; a lease it took is given back.
+func TestSyncIncrementalJobCyclesPerNCAndRetriesAfter(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		inc := &fakeInc{script: []error{&dsync.RetryableError{After: 7 * time.Second, Err: errors.New("unreachable")}}}
+		var waits []time.Duration
+		jr := e.incJobRig(t, inc, []inventory.GUID{incNCA, incNCB}, &waits)
+		if first := jr.enqueue(t); first.Duplicate {
+			t.Fatal("duplicate")
+		}
+		res, err := jr.exec(t)
+		if err != nil || res != jobs.Completed {
+			t.Fatalf("exec: %v %v\n%s", res, err, jr.logs)
+		}
+		want := []inventory.GUID{incNCA, incNCA, incNCB}
+		if len(inc.calls) != 3 || inc.calls[0] != want[0] || inc.calls[1] != want[1] || inc.calls[2] != want[2] {
+			t.Fatalf("calls = %v, want %v", inc.calls, want)
+		}
+		if len(waits) != 1 || waits[0] != 7*time.Second {
+			t.Fatalf("waits = %v, want [7s]", waits)
+		}
+		live, err := jobstest.ActiveLeaseNames(e.query, "sync.cursor.%")
+		if err != nil || len(live) != 0 {
+			t.Fatalf("leases after the job: %v %v", live, err)
+		}
+	})
+}
+
+// A cycle that stays retryable past the in-job attempts fails the job as unreachable (retried by the platform
+// backoff), not permanently and not as success.
+func TestSyncIncrementalJobGivesUpAsUnreachable(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		r := &dsync.RetryableError{Err: errors.New("throttled")}
+		inc := &fakeInc{script: []error{r, r, r, r, r}}
+		var waits []time.Duration
+		jr := e.incJobRig(t, inc, []inventory.GUID{incNCA}, &waits)
+		jr.enqueue(t)
+		res, _ := jr.exec(t)
+		if res != jobs.Retried {
+			t.Fatalf("result = %v, want Retried\n%s", res, jr.logs)
+		}
+		if len(inc.calls) != 3 || len(waits) != 2 {
+			t.Fatalf("calls %d waits %v", len(inc.calls), waits)
+		}
+		if n := e.count(t, `SELECT count(*) FROM public.jobs WHERE error_code = 'unreachable'`); n != 1 {
+			t.Fatalf("jobs with unreachable code = %d", n)
+		}
+	})
 }

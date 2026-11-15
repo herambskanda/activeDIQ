@@ -39,7 +39,7 @@ func TestSyncSupervisorQueuesOnlyActiveADConnections(t *testing.T) {
 		}
 		query := func(sql string, args ...any) ([]string, error) { return d.OwnerStrings(ctx, sql, args...) }
 		queued := func() string {
-			out, err := jobstest.CountQueued(query, dsync.JobFull)
+			out, err := jobstest.CountQueued(query, dsync.JobIncremental)
 			if err != nil {
 				t.Fatalf("count jobs: %v", err)
 			}
@@ -96,7 +96,7 @@ func TestSyncSupervisorQueuesOnlyActiveADConnections(t *testing.T) {
 		if n, err := k.Supervisor.enqueueActive(ctx, tid); err != nil || n != 0 || queued() != "1" {
 			t.Fatalf("second pass: queued %d err %v rows %s", n, err, queued())
 		}
-		args, err := jobstest.JobArgText(query, dsync.JobFull, "connection")
+		args, err := jobstest.JobArgText(query, dsync.JobIncremental, "connection")
 		if err != nil || len(args) != 1 || args[0] != string(active.ID) {
 			t.Fatalf("the queued job is for %v, want only the active connection %s (%v)", args, active.ID, err)
 		}

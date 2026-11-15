@@ -208,8 +208,11 @@ type Engine struct {
 	Reconciler Reconciler
 	// Feed, Applier, FeedCursors and Passes are what IncrementalCycle needs on top of the above; FullCycle
 	// and Reconcile do not.
-	Feed        Feed
-	Applier     *Applier
+	Feed    Feed
+	Applier *Applier
+	// Patches is the writer an Applier is built over, per cycle with that cycle's naming-context mapper, when
+	// Applier is nil (a mapper is bound to its NC, so an engine serving many connections cannot hold one).
+	Patches     PatchWriter
 	FeedCursors FeedCursors
 	Passes      PassMarker
 	// Clock is the time source; nil is time.Now.

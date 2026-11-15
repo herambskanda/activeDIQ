@@ -62,6 +62,11 @@ type Cycler interface {
 	FullCycle(ctx context.Context, tid tenant.ID, id connection.ID, lease LeaseFunc) (Report, error)
 }
 
+// IncrementalCycler is the engine's change-feed cycle (*Engine). It is optional in JobConfig.
+type IncrementalCycler interface {
+	IncrementalCycle(ctx context.Context, tid tenant.ID, id connection.ID, nc inventory.GUID, lease LeaseFunc) (IncrementalReport, error)
+}
+
 // PassMarker records a naming context's feed state in the freshness watermark (inventory.Writer).
 type PassMarker interface {
 	MarkNC(ctx context.Context, tx store.Tx, connection inventory.ConnectionID, nc inventory.GUID, state inventory.PassState) error
@@ -70,8 +75,15 @@ type PassMarker interface {
 // JobConfig is what the job needs.
 type JobConfig struct {
 	// DB holds the platform leases (public.platform_leases).
-	DB     *store.DB
-	Cycle  Cycler
+	DB    *store.DB
+	Cycle Cycler
+	// Incremental and Domains, both set, register sync.incremental and make Enqueue queue it instead of
+	// sync.full: one IncrementalCycle per managed domain naming context (it primes and fully reads a cursor
+	// that has no position, so it is also the first read).
+	Incremental IncrementalCycler
+	Domains     Domains
+	// Wait sleeps between retries of a retryable cycle; nil waits on a timer. Tests replace it.
+	Wait   func(ctx context.Context, d time.Duration) error
 	Passes PassMarker
 	// Holder names this node on its leases (the install's instance id).
 	Holder string
@@ -101,10 +113,22 @@ func RegisterJobs(reg *jobs.Registry, cfg JobConfig) (*Jobs, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
+	if (cfg.Incremental == nil) != (cfg.Domains == nil) {
+		return nil, fmt.Errorf("%w: the incremental job needs both the cycle and the managed-domain list", ErrNotConfigured)
+	}
+	if cfg.Wait == nil {
+		cfg.Wait = sleepCtx
+	}
 	j := &Jobs{reg: reg, cfg: cfg}
 	err := reg.Register(jobs.Kind{Name: JobFull, Timeout: fullTimeout, Mode: jobs.ModeManagedTx, ValidateArgs: fullArgs, RunManaged: j.run})
 	if err != nil {
 		return nil, fmt.Errorf("sync: registering job kind: %w", err)
+	}
+	if cfg.Incremental != nil {
+		err = reg.Register(jobs.Kind{Name: JobIncremental, Timeout: fullTimeout, Mode: jobs.ModeManagedTx, ValidateArgs: fullArgs, RunManaged: j.runIncremental})
+		if err != nil {
+			return nil, fmt.Errorf("sync: registering job kind: %w", err)
+		}
 	}
 	return j, nil
 }
@@ -132,12 +156,16 @@ func fullArgs(raw jsontext.Value) error {
 	return nil
 }
 
-// Enqueue queues a full read of the connection in the caller's tenant transaction. It is de-duplicated on
+// Enqueue queues a read (sync.incremental when configured, else sync.full) of the connection in the caller's tenant transaction. It is de-duplicated on
 // the connection while a job for it is queued or running, so the boot pass, the activation and the interval
 // can all call it: the surplus is dropped (jobs.Enqueued.Duplicate), and the lease allows one reader per
 // partition even if two nodes race here.
 func (j *Jobs) Enqueue(ctx context.Context, tx store.Tx, tid tenant.ID, id connection.ID) (jobs.Enqueued, error) {
-	return j.reg.Enqueue(ctx, tx, jobs.Job{Kind: JobFull, Tenant: tid, Args: fullJobArgs{Connection: string(id)},
+	kind := JobFull
+	if j.cfg.Incremental != nil {
+		kind = JobIncremental
+	}
+	return j.reg.Enqueue(ctx, tx, jobs.Job{Kind: kind, Tenant: tid, Args: fullJobArgs{Connection: string(id)},
 		UniqueKey: string(id), MaxAttempts: fullAttempts})
 }
 
@@ -249,6 +277,8 @@ func (j *Jobs) classify(ctx context.Context, run jobs.TenantTx, id connection.ID
 			case codes.PermissionDenied, codes.Unauthenticated:
 				insufficient = true
 			}
+		case errors.Is(one, ErrRetryable):
+			cls = CodeUnreachable
 		case errors.Is(one, ErrIncomplete):
 			cls = CodeIncomplete
 		case errors.Is(one, ErrSource):

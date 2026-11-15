@@ -109,9 +109,9 @@ func TestLabFirstSyncFillsInventoryAndReportsRunOnIt(t *testing.T) {
 		connID, _ := authz.ParseObjectID(string(cid))
 		ncID, _ := authz.ParseObjectID(strings.ToLower(string(all[0].DirectoryIdentity)))
 		r.scope = authztest.ReadScope(authz.ScopeGrant{Include: []authz.ScopeTerm{{Kind: authz.TermNamingContext, Connection: connID, Root: ncID}}})
-		queued, err := d.OwnerStrings(ctx, `SELECT count(*)::text FROM public.jobs WHERE kind = $1 AND state = 'available'`, dsync.JobFull)
+		queued, err := d.OwnerStrings(ctx, `SELECT count(*)::text FROM public.jobs WHERE kind = $1 AND state = 'available'`, dsync.JobIncremental)
 		if err != nil || len(queued) != 1 || queued[0] != "1" {
-			t.Fatalf("the activation must have queued exactly one sync.full: %v %v", queued, err)
+			t.Fatalf("the activation must have queued exactly one sync.incremental: %v %v", queued, err)
 		}
 		if n := countRows(t, db, tid, ctx, `SELECT count(*) FROM public.directory_objects`); n != 0 {
 			t.Fatalf("inventory holds %d objects before the first sync", n)
@@ -126,7 +126,7 @@ func TestLabFirstSyncFillsInventoryAndReportsRunOnIt(t *testing.T) {
 		t.Logf("before the sync: freshness=%v rowCount=%v skipped=%v", fr["label"], before["rowCount"], before["skippedConnections"])
 
 		// Acceptance 1: the first sync job completes.
-		runKinds(dsync.JobFull)
+		runKinds(dsync.JobIncremental)
 
 		// Direct LDAP counts of the lab, by a separate session.
 		pem := le.CAPath

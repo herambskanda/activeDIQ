@@ -204,6 +204,6 @@ func (r *reportsRig) activateAndSync() inventory.ConnectionID {
 	connID, _ := authz.ParseObjectID(string(cid))
 	ncID, _ := authz.ParseObjectID(strings.ToLower(string(all[0].DirectoryIdentity)))
 	r.scope = authztest.ReadScope(authz.ScopeGrant{Include: []authz.ScopeTerm{{Kind: authz.TermNamingContext, Connection: connID, Root: ncID}}})
-	r.runKinds(dsync.JobFull)
+	r.runKinds(dsync.JobIncremental)
 	return cid
 }
