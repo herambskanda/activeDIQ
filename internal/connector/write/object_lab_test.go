@@ -37,6 +37,7 @@ type labObj struct {
 	h     *Handler
 	dc    *connectorv1.DcIdentity
 	dom   guidT
+	base  string // the domain DN the objects are created under: labDom (Samba) or the Windows lab's
 }
 
 func newLabObj(t *testing.T) *labObj {
@@ -81,7 +82,7 @@ func newLabObj(t *testing.T) *labObj {
 		t.Fatal(err)
 	}
 	dom := labGUID(t, ctx, sess, labDom)
-	return &labObj{ctx: ctx, sess: sess, admin: admin, h: h, dc: dc, dom: dom}
+	return &labObj{ctx: ctx, sess: sess, admin: admin, h: h, dc: dc, dom: dom, base: labDom}
 }
 
 func labGUID(t *testing.T, ctx context.Context, s *ad.Session, dnText string) guidT {
@@ -158,13 +159,15 @@ func labUser(name string) (string, []string, map[string][]string) {
 }
 
 // CC-WK-12 and 13.
-func TestLabObjectMove(t *testing.T) {
-	l := newLabObj(t)
+func TestLabObjectMove(t *testing.T) { objectMove(t, newLabObj(t)) }
+
+func objectMove(t *testing.T, l *labObj) {
+	t.Helper()
 	sfx := fmt.Sprint(time.Now().UnixNano() % 1_000_000)
-	ouA := l.add(t, "OU=wk12a"+sfx+","+labDom, []string{"top", "organizationalUnit"}, nil)
-	ouB := l.add(t, "OU=wk12b"+sfx+","+labDom, []string{"top", "organizationalUnit"}, nil)
+	ouA := l.add(t, "OU=wk12a"+sfx+","+l.base, []string{"top", "organizationalUnit"}, nil)
+	ouB := l.add(t, "OU=wk12b"+sfx+","+l.base, []string{"top", "organizationalUnit"}, nil)
 	n, cls, at := labUser("wk12u" + sfx)
-	u := l.add(t, "CN="+n+",OU=wk12a"+sfx+","+labDom, cls, at)
+	u := l.add(t, "CN="+n+",OU=wk12a"+sfx+","+l.base, cls, at)
 	kind := connectorv1.WriteKind_WRITE_KIND_OBJECT_MOVE
 	ch := moveChangeTo(ouB, l.dom)
 	attrs := []step.Attr{{Name: client.AttrNewParent, Values: []string{ouB.String()}}, {Name: client.AttrNewParentNC, Values: []string{l.dom.String()}}}
@@ -190,7 +193,7 @@ func TestLabObjectMove(t *testing.T) {
 	}
 
 	// Into the Domain Controllers OU: refused before any write.
-	dcOU := labGUID(t, l.ctx, l.sess, "OU=Domain Controllers,"+labDom)
+	dcOU := labGUID(t, l.ctx, l.sess, "OU=Domain Controllers,"+l.base)
 	_, err = l.plan(kind, u, moveChangeTo(dcOU, l.dom), u, ouB, dcOU)
 	wantTier0(t, err, connectorv1.Tier0RefusalStage_TIER0_REFUSAL_STAGE_LIVE_REREAD)
 	// To another domain's OU.
@@ -205,12 +208,14 @@ func TestLabObjectMove(t *testing.T) {
 }
 
 // CC-WK-14 and 15: rename keeps sAMAccountName, builds special-character RDNs with the DN type.
-func TestLabObjectRename(t *testing.T) {
-	l := newLabObj(t)
+func TestLabObjectRename(t *testing.T) { objectRename(t, newLabObj(t)) }
+
+func objectRename(t *testing.T, l *labObj) {
+	t.Helper()
 	sfx := fmt.Sprint(time.Now().UnixNano() % 1_000_000)
 	n, cls, at := labUser("wk14u" + sfx)
-	u := l.add(t, "CN="+n+","+labDom, cls, at)
-	other := l.add(t, "CN=wk14other"+sfx+","+labDom, []string{"top", "group"}, nil)
+	u := l.add(t, "CN="+n+","+l.base, cls, at)
+	other := l.add(t, "CN=wk14other"+sfx+","+l.base, []string{"top", "group"}, nil)
 	kind := connectorv1.WriteKind_WRITE_KIND_OBJECT_RENAME
 	for _, name := range []string{"wk14 new" + sfx, `wk15,+"\<>;=` + sfx, "#wk15 lead" + sfx, " wk15 sp" + sfx, "wk15 tr" + sfx + " "} {
 		ch := &connectorv1.WriteChange{Change: &connectorv1.WriteChange_ObjectRename{ObjectRename: &connectorv1.ObjectRename{NewRdnValue: name}}}

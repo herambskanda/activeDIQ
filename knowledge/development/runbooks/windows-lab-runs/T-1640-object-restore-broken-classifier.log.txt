@@ -1,0 +1,48 @@
+# T-1640 raw lab output, dc1 192.168.1.250. Throwaway objects only (OU=wk1*); passwords are never printed.
+## Recycle Bin: 2
+## Deleted Objects container as found:
+Insufficient access rights to perform the operation.
+
+
+The command failed to complete successfully.
+
+## Phase 1: no grant (owner SYSTEM)
+$ go test -count=1 -v -tags lab windowslab ./internal/connector/write -run ^TestWinRestoreNoGrant$ -timeout 20m
+=== RUN   TestWinRestoreNoGrant
+--- PASS: TestWinRestoreNoGrant (0.08s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/connector/write	0.114s
+
+exit 0
+
+## Phase 2: dsacls /takeownership (Domain Admins owns the container)
+                          WRITE PROPERTY
+                              READ PROPERTY
+
+The command completed successfully
+$ go test -count=1 -v -tags lab windowslab ./internal/connector/write -run ^(TestWinObjectMove|TestWinObjectRename|TestWinRestore|TestWinRestoreTier0Refused)$ -timeout 20m
+=== RUN   TestWinObjectMove
+--- PASS: TestWinObjectMove (11.20s)
+=== RUN   TestWinObjectRename
+--- PASS: TestWinObjectRename (14.16s)
+=== RUN   TestWinRestore
+    object_windowslab_test.go:212: old: restored under CN=wk16old529474,OU=wk16old529474,DC=win,DC=activediq,DC=test; description/department kept; memberOf [CN=wk16grp529474,OU=wk16old529474,DC=win,DC=activediq,DC=test] (group link back: true)
+    object_windowslab_test.go:212: new: restored under CN=wk16new529474,OU=wk16new529474,DC=win,DC=activediq,DC=test; description/department kept; memberOf [CN=wk16grp529474,OU=wk16old529474,DC=win,DC=activediq,DC=test] (group link back: true)
+--- PASS: TestWinRestore (21.67s)
+=== RUN   TestWinRestoreTier0Refused
+    object_windowslab_test.go:279: domain-admin-member: ERROR_CODE_TIER0_REFUSED object:{value:"w\x0f}\x98J\xc0G\x0e\x95\xa4\x9d\x10+\xb4`\xae"} basis:TIER0_BASIS_C2_PROTECTED_GROUP_MEMBER stage:TIER0_REFUSAL_STAGE_LIVE_REREAD
+    object_windowslab_test.go:275: dc-computer: restore planned, want TIER0_REFUSED
+    object_windowslab_test.go:275: trusted-for-delegation: restore planned, want TIER0_REFUSED
+    object_windowslab_test.go:275: adminCount-1: restore planned, want TIER0_REFUSED
+--- FAIL: TestWinRestoreTier0Refused (11.84s)
+FAIL
+FAIL	github.com/skenzeriq/activediq/internal/connector/write	58.904s
+FAIL
+
+exit 1
+
+## Container written back as found (0x5): True success
+Insufficient access rights to perform the operation.
+
+
+The command failed to complete successfully.

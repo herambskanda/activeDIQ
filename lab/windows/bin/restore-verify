@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Windows-lab proof of object move, rename and restore (T-1640): CC-WK-12/14 (W), 16, 17, 18 (W) and ClassifyDeleted.
+
+  lab/windows/bin/with-dc1-lock -- lab/windows/bin/restore-verify [LOGFILE]
+
+Phase 1 runs TestWinRestoreNoGrant with CN=Deleted Objects as found (owner SYSTEM, descriptor unreadable to a
+Domain Admin): INSUFFICIENT_RIGHTS. Phase 2 takes ownership of the container for Domain Admins (dsacls /takeownership,
+KB 892806, as T-1633/T-1734 did), runs the other TestWin* tests, and ALWAYS writes the as-found descriptor back
+(typed SD_FLAGS 0x5 write, owner SYSTEM) in a finally. Recycle Bin must already be enabled (it cannot be turned off, so
+"Recycle Bin off" and "past msDS-deletedObjectLifetime" of CC-WK-17 are not exercised here; see the run note).
+Needs: pip install pywinrm requests-ntlm ldap3; WIN_LAB_ENV, WIN_LAB_CA, WIN_LAB_DC_ADDR as the other lab drivers.
+Credentials are read from the env file and never printed. Wrap in with-dc1-lock.
+"""
+import base64, os, ssl, subprocess, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "lib"))
+import dc1winrm
+import ldap3
+from ldap3 import Connection, MODIFY_REPLACE, Server, Tls
+from ldap3.protocol.microsoft import security_descriptor_control
+
+REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+env, path, addr = dc1winrm.load_env("restore-verify")
+ps = dc1winrm.make_ps(env, addr)
+DOM, BASE = "win.activediq.test", "DC=win,DC=activediq,DC=test"
+CONT = "CN=Deleted Objects," + BASE
+SHOWDEL = ("1.2.840.113556.1.4.417", True, None)
+AS_FOUND_SDDL = "O:SYG:SYD:PAI(A;;KA;;;SY)(A;;LCRP;;;BA)"  # the documented default (T-1734 P1)
+ca = os.environ.get("WIN_LAB_CA") or os.path.join(REPO, "lab", "windows", ".win-lab-ca.pem")
+
+
+def admin():
+    tls = Tls(validate=ssl.CERT_REQUIRED, ca_certs_file=ca, valid_names=["dc1." + DOM, addr])
+    return Connection(Server(addr, port=636, use_ssl=True, tls=tls), user="Administrator@" + DOM,
+                      password=env["WIN_LAB_ADMIN_PASSWORD"], auto_bind=True)
+
+
+def sddl_of_container():
+    return ps('dsacls "%s"' % CONT)[1].strip()
+
+
+def baseline_bytes():
+    rc, o = ps("$s=New-Object Security.AccessControl.RawSecurityDescriptor '%s';$b=New-Object byte[] $s.BinaryLength;$s.GetBinaryForm($b,0);[Convert]::ToBase64String($b)" % AS_FOUND_SDDL)
+    return base64.b64decode(o.strip().splitlines()[-1].strip())
+
+
+def go_test(run, log):
+    e = dict(os.environ, WIN_LAB_ENV=path, WIN_LAB_CA=ca, WIN_LAB_DC_ADDR=addr)
+    cmd = ["go", "test", "-count=1", "-v", "-tags", "lab windowslab", "./internal/connector/write", "-run", run, "-timeout", "20m"]
+    p = subprocess.run(cmd, cwd=REPO, env=e, capture_output=True, text=True)
+    log.write("$ " + " ".join(cmd) + "\n" + p.stdout + p.stderr + "\nexit %d\n\n" % p.returncode)
+    log.flush()
+    return p.returncode
+
+
+def main():
+    logp = sys.argv[1] if len(sys.argv) > 1 else os.path.join(REPO, "knowledge", "development", "runbooks", "windows-lab-runs", "T-1640-object-restore.log.txt")
+    rc = 0
+    with open(logp, "w") as log:
+        log.write("# T-1640 raw lab output, dc1 %s. Throwaway objects only (OU=wk1*); passwords are never printed.\n" % addr)
+        log.write("## Recycle Bin: %s\n" % ps("(Get-ADOptionalFeature 'Recycle Bin Feature').EnabledScopes.Count")[1].strip())
+        log.write("## Deleted Objects container as found:\n%s\n\n" % sddl_of_container())
+        log.write("## Phase 1: no grant (owner SYSTEM)\n")
+        rc |= go_test("^TestWinRestoreNoGrant$", log)
+        base = baseline_bytes()
+        try:
+            log.write("## Phase 2: dsacls /takeownership (Domain Admins owns the container)\n%s\n" % ps('dsacls "%s" /takeownership' % CONT)[1].strip()[-120:])
+            rc |= go_test("^(TestWinObjectMove|TestWinObjectRename|TestWinRestore|TestWinRestoreTier0Refused)$", log)
+        finally:
+            c = admin()
+            ok = c.modify(CONT, {"nTSecurityDescriptor": [(MODIFY_REPLACE, [base])]},
+                          controls=[SHOWDEL] + security_descriptor_control(criticality=True, sdflags=0x5))
+            log.write("## Container written back as found (0x5): %s %s\n%s\n" % (ok, c.result["description"], sddl_of_container()))
+            c.unbind()
+    print("restore-verify: log", logp, "rc", rc)
+    return rc
+
+
+sys.exit(main())
