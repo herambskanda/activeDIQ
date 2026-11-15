@@ -201,13 +201,22 @@ function Banners({
     );
   }
   if (run.coverage && !run.coverage.complete) {
-    const { dcsAnswered: a, dcsInScope: m } = run.coverage;
+    const { dcsAnswered: a, dcsInScope: m, unreachable = [] } = run.coverage;
     out.push(
-      <Banner key="dc" tone="warn" title={`Read from ${a} of ${m} domain controllers`}>
+      <Banner key="dc" tone="warn" title={`Read from ${a} of ${m} DCs`}>
         <p>
           {m - a} did not answer. Dates are the latest logon found, “at least”: no value from the{" "}
           {a} that answered does not mean the account never logged on.
         </p>
+        {unreachable.length > 0 && (
+          <ul aria-label="Unreachable DCs">
+            {unreachable.map((u) => (
+              <li key={u.dc}>
+                <strong>{u.dc}</strong>: {u.error}
+              </li>
+            ))}
+          </ul>
+        )}
       </Banner>,
     );
   }
