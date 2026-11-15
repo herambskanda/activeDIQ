@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Pin the boundary of Windows' ReservedData validity rule for userParameters (T-2122, KD-1).
+
+T-1890 found that Windows' readers ignore a whole blob when the 96-byte ReservedData is all zero (or zero but one unit) yet honour all-space and
+non-zero data. This runs one decisive probe family per hypothesis on ONE fixture user, rewriting userParameters by plain LDAP modify and reading
+back through WTSQueryUserConfig (Shadowing sentinel 4, default otherwise) and the ADSI EnableRemoteControl property. "honoured" = the sentinel is read.
+
+  probe-reserved-data run [--out FILE]     run every probe on the lab DC, write FILE (default testdata/tsprops/windows/reserved-<os>.json)
+  probe-reserved-data summarize FILE       offline: print the honoured/ignored boundary per family (also: --check for the self-test)
+
+Wrap `run` in the shared lock:  lab/windows/bin/with-dc1-lock lab/windows/bin/probe-reserved-data run
+Lab DC only (A-0025: dc1). The fixture user is disabled with no password, in OU=tspfix. Credentials come from WIN_LAB_ENV, never printed.
+Runbook: knowledge/development/runbooks/windows-lab.md ("userParameters ReservedData probes").
+"""
+import argparse, json, os, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "lib"))
+sys.path.insert(0, os.path.join(HERE, "..", "tsprops"))
+import blob as B  # noqa: E402
+
+DEFAULT_DIR = os.path.join(HERE, "..", "..", "..", "testdata", "tsprops", "windows")
+SP = 0x0020
+GATE = B.prop("CtxCfgPresent", B.hexval(B.u32(0xB00B1E55)))
+FLAGS = B.prop("CtxCfgFlags1", B.hexval(B.u32(0x9020F000)))
+SHADOW4 = B.prop("CtxShadow", B.hexval(B.u32(4)))
+
+
+def units(us):
+    assert len(us) == 48
+    return b"".join(u.to_bytes(2, "little") for u in us)
+
+
+def probes():
+    """(id, family, description, 96 reserved bytes). Units are UTF-16 code units (48 per ReservedData)."""
+    P = []
+    def add(i, fam, desc, rb):
+        assert len(rb) == 96, i
+        P.append((i, fam, desc, rb))
+    add("CONTROL-WINDOWS-DEFAULT", "control", "what Windows writes: 'CtxCfgPresent' padded with spaces", ("CtxCfgPresent".ljust(48)).encode("utf-16le"))
+    add("CONTROL-ZERO", "control", "all zero (known ignored on WS2025)", b"\0" * 96)
+    for n in range(1, 49):
+        add("PREFIX-%02d" % n, "prefix", "first %d units U+0020, rest 0" % n, units([SP] * n + [0] * (48 - n)))
+    for n in range(1, 48):
+        add("SUFFIX-%02d" % n, "suffix", "last %d units U+0020, rest 0" % n, units([0] * (48 - n) + [SP] * n))
+    for k in range(48):
+        add("HOLE-%02d" % k, "hole", "all U+0020 except unit %d = 0" % k, units([SP if i != k else 0 for i in range(48)]))
+    for k in range(48):
+        add("ONE-%02d" % k, "one", "only unit %d = U+0020, rest 0" % k, units([SP if i == k else 0 for i in range(48)]))
+    for v in (0x0001, 0x0020, 0x0041, 0x00FF, 0x0100, 0x0201, 0x2000, 0x4141, 0x7FFF, 0xD7FF, 0xE000, 0xFFFD, 0xFFFF):
+        add("ALLUNIT-%04X" % v, "unitvalue", "all 48 units = U+%04X" % v, units([v] * 48))
+    for k in (0, 1, 23, 24, 46, 47):
+        add("BYTEHOLE-LO-%02d" % k, "bytehole", "all U+4141, but the low byte of unit %d is 0 (U+4100)" % k, units([0x4141 if i != k else 0x4100 for i in range(48)]))
+        add("BYTEHOLE-HI-%02d" % k, "bytehole", "all U+4141, but the high byte of unit %d is 0 (U+0041)" % k, units([0x4141 if i != k else 0x0041 for i in range(48)]))
+    add("BYTES-1-96", "bytes", "bytes 1..96 (T-1890 PROBE-RES-RAS)", bytes(range(1, 97)))
+    add("BYTES-ASCII-A", "bytes", "96 x 0x41", b"A" * 96)
+    add("BYTES-ASCII-RAMP", "bytes", "bytes 0x20..0x7f twice (printable ASCII ramp)", bytes(range(0x20, 0x80)) )
+    return P
+
+
+def build_blob(rb):
+    return B.build([GATE, FLAGS, SHADOW4], reserved=rb)
+
+
+def build_script(P):
+    L = [". C:\\Windows\\Temp\\tsp\\helpers.ps1", "try {", "$dn = New-TspUser 'tsprd'", "$sam = 'tsprd'"]
+    for i, fam, desc, rb in P:
+        try:
+            octets = B.bytes_to_octets(build_blob(rb)).hex()
+        except UnicodeDecodeError:
+            continue  # not representable as LDAP octets (lone surrogate); none of ours, kept as a guard
+        L.append("Set-RawOctets $dn ([byte[]]@(%s))" % ",".join(str(b) for b in bytes.fromhex(octets)))
+        L.append("$o = Get-RawOctets $dn; $w = [Wts]::Q($env:COMPUTERNAME, $sam, 14, $false); $a = (Get-AdsiReadback $dn)['EnableRemoteControl']")
+        L.append("'PR|' + (@{id='%s'; stored=($o -eq '%s'); wts_shadowing=$w; adsi_remote_control=$a} | ConvertTo-Json -Compress)" % (i, octets))
+    L.append("'OS|' + (Get-CimInstance Win32_OperatingSystem | % { $_.Caption + ' build ' + $_.BuildNumber + ' ' + $_.Version })")
+    L.append("'LEVEL|' + (Get-ADDomain).DomainMode + '/' + (Get-ADForest).ForestMode")
+    L.append("Remove-ADUser tsprd -Confirm:$false")
+    L.append("} catch { 'ERROR: ' + $_.Exception.Message }")
+    return "\n".join(L) + "\n"
+
+
+def honoured(r):
+    return str(r["wts_shadowing"]) == "4"
+
+
+def cmd_run(a):
+    import dc1winrm
+    env, _p, addr = dc1winrm.load_env("probe-reserved-data")
+    dc = dc1winrm.DC(env, addr)
+    P = probes()
+    dc.ps("New-Item -ItemType Directory -Force C:\\Windows\\Temp\\tsp | Out-Null")
+    dc.put(os.path.join(HERE, "..", "tsprops", "helpers.ps1"), "C:\\Windows\\Temp\\tsp\\helpers.ps1")
+    dc.put_bytes(build_script(P).encode("ascii"), "C:\\Windows\\Temp\\tsp\\rd.ps1")
+    try:
+        rc, out = dc.ps("powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Windows\\Temp\\tsp\\rd.ps1 2>&1 | Out-String -Width 1000000")
+    finally:
+        dc.ps("Remove-Item C:\\Windows\\Temp\\tsp\\rd.ps1 -Force -ErrorAction SilentlyContinue")
+    res = {"probes": {}, "os": None, "levels": None}
+    meta = {i: (fam, desc) for i, fam, desc, _ in P}
+    for line in out.replace("\r", "").splitlines():
+        if line.startswith("PR|"):
+            r = json.loads(line[3:]); fam, desc = meta[r["id"]]
+            r.update(family=fam, desc=desc); r["honoured"] = honoured(r); res["probes"][r["id"]] = r
+        elif line.startswith("OS|"): res["os"] = line[3:].strip()
+        elif line.startswith("LEVEL|"): res["levels"] = line[6:].strip()
+        elif line.startswith("ERROR"): sys.exit("probe run failed after %d probes: %s" % (len(res["probes"]), line))
+    miss = set(meta) - set(res["probes"])
+    if miss: sys.exit("missing %d probes, e.g. %s" % (len(miss), sorted(miss)[:3]))
+    tag = ("ws" + (res["os"] or "unknown").split("Server")[-1].strip().split()[0]) if res["os"] else "unknown"
+    out_path = a.out or os.path.join(DEFAULT_DIR, "reserved-%s.json" % tag)
+    with open(out_path, "w") as f:
+        json.dump(res, f, indent=1, sort_keys=True)
+    print("wrote %s: %d probes on %s (%s)" % (out_path, len(res["probes"]), res["os"], res["levels"]))
+    summarize(res)
+
+
+def summarize(res):
+    fams = {}
+    for i, r in sorted(res["probes"].items()):
+        fams.setdefault(r["family"], []).append(r)
+    for fam, rs in fams.items():
+        ok = "".join("H" if r["honoured"] else "." for r in rs)
+        print("%-10s %s   (H=honoured .=ignored, %d probes)" % (fam, ok, len(rs)))
+        if fam in ("control", "unitvalue", "bytehole", "bytes"):
+            for r in rs: print("    %-24s %s  %s" % (r["id"], "honoured" if r["honoured"] else "IGNORED ", r["desc"]))
+    bad = [i for i, r in res["probes"].items() if not r["stored"]]
+    print("stored losslessly: %s" % ("all" if not bad else "NOT: " + ", ".join(bad)))
+
+
+def selftest():
+    P = probes(); ids = [p[0] for p in P]
+    assert len(ids) == len(set(ids)), "duplicate probe ids"
+    for i, fam, desc, rb in P:
+        assert len(rb) == 96
+        B.bytes_to_octets(build_blob(rb))     # must be LDAP-representable
+    s = build_script(P)
+    assert s.count("Set-RawOctets") == len(P) + 0 and "Remove-ADUser tsprd" in s and "WIN_LAB" not in s
+    assert honoured({"wts_shadowing": "4"}) and not honoured({"wts_shadowing": "1"})
+    print("selftest ok: %d probes" % len(P))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run"); r.add_argument("--out"); r.set_defaults(fn=cmd_run)
+    s = sub.add_parser("summarize"); s.add_argument("file"); s.set_defaults(fn=lambda a: summarize(json.load(open(a.file))))
+    t = sub.add_parser("selftest"); t.set_defaults(fn=lambda a: selftest())
+    a = ap.parse_args(); a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
