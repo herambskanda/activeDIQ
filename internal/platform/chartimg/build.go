@@ -351,4 +351,3 @@ func sector(cx, cy, rIn, rOut, a0, a1 int64) []Pt {
 	}
 	return pts
 }
-

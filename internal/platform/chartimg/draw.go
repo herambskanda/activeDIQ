@@ -3,11 +3,13 @@ package chartimg
 import (
 	"bytes"
 	"context"
-	"fmt"
+	"encoding/xml"
 	"image"
+	"image/color"
 	"image/draw"
 	"image/png"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -155,25 +157,35 @@ func RenderPNG(ctx context.Context, s Spec) ([]byte, error) {
 	return encodePNG(img)
 }
 
-// SVG writes the scene as markup for the HTML export. Every string goes through the XML escaper;
-// there is no other path from data to markup.
+// SVG writes the scene as markup for the HTML export. It is built with encoding/xml tokens: every
+// attribute value and text node is escaped by the encoder, and no markup is assembled from strings.
 func (sc *Scene) SVG() []byte {
-	var b strings.Builder
-	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" role="img"><title>%s</title>`,
-		sc.W, sc.H, sc.W, sc.H, xmlEscape(sc.Desc))
-	fmt.Fprintf(&b, `<rect width="%d" height="%d" fill="#ffffff"/>`, sc.W, sc.H)
+	var b bytes.Buffer
+	e := xml.NewEncoder(&b)
+	attr := func(k, v string) xml.Attr { return xml.Attr{Name: xml.Name{Local: k}, Value: v} }
+	num := func(k string, v int) xml.Attr { return attr(k, strconv.Itoa(v)) }
+	hex := func(c color.RGBA) xml.Attr { return attr("fill", "#"+hex2(c.R)+hex2(c.G)+hex2(c.B)) }
+	start := func(name string, a ...xml.Attr) {
+		_ = e.EncodeToken(xml.StartElement{Name: xml.Name{Local: name}, Attr: a})
+	}
+	end := func(name string) { _ = e.EncodeToken(xml.EndElement{Name: xml.Name{Local: name}}) }
+	leaf := func(name string, a ...xml.Attr) { start(name, a...); end(name) }
+
+	start("svg", attr("xmlns", "http://www.w3.org/2000/svg"), num("width", sc.W), num("height", sc.H),
+		attr("viewBox", "0 0 "+strconv.Itoa(sc.W)+" "+strconv.Itoa(sc.H)), attr("role", "img"))
+	start("title")
+	_ = e.EncodeToken(xml.CharData(sc.Desc))
+	end("title")
+	leaf("rect", num("width", sc.W), num("height", sc.H), attr("fill", "#ffffff"))
 	for _, r := range sc.Rects {
-		fmt.Fprintf(&b, `<rect x="%d" y="%d" width="%d" height="%d" fill="#%02x%02x%02x"/>`, r.X, r.Y, r.W, r.H, r.Fill.R, r.Fill.G, r.Fill.B)
+		leaf("rect", num("x", r.X), num("y", r.Y), num("width", r.W), num("height", r.H), hex(r.Fill))
 	}
 	for _, p := range sc.Polys {
-		b.WriteString(`<polygon points="`)
-		for i, q := range p.Pts {
-			if i > 0 {
-				b.WriteByte(' ')
-			}
-			fmt.Fprintf(&b, "%d.%02d,%d.%02d", q.X>>6, (q.X&63)*100/64, q.Y>>6, (q.Y&63)*100/64)
+		var pts []string
+		for _, q := range p.Pts {
+			pts = append(pts, frac(q.X)+","+frac(q.Y))
 		}
-		fmt.Fprintf(&b, `" fill="#%02x%02x%02x"/>`, p.Fill.R, p.Fill.G, p.Fill.B)
+		leaf("polygon", attr("points", strings.Join(pts, " ")), hex(p.Fill))
 	}
 	anchors := [...]string{"start", "middle", "end"}
 	families := [...]string{"IBM Plex Sans", "IBM Plex Sans", "IBM Plex Mono"}
@@ -182,13 +194,23 @@ func (sc *Scene) SVG() []byte {
 		if t.Font == SansBold {
 			w = 600
 		}
-		fmt.Fprintf(&b, `<text x="%d" y="%d" font-family="%s, sans-serif" font-weight="%d" font-size="%d" text-anchor="%s" fill="#%02x%02x%02x">%s</text>`,
-			t.X, t.Y, families[t.Font], w, t.Size, anchors[t.Anchor], t.Fill.R, t.Fill.G, t.Fill.B, xmlEscape(t.Str))
+		start("text", num("x", t.X), num("y", t.Y), attr("font-family", families[t.Font]+", sans-serif"), num("font-weight", w),
+			num("font-size", t.Size), attr("text-anchor", anchors[t.Anchor]), hex(t.Fill))
+		_ = e.EncodeToken(xml.CharData(t.Str))
+		end("text")
 	}
-	b.WriteString(`</svg>`)
-	return []byte(b.String())
+	end("svg")
+	_ = e.Flush()
+	return b.Bytes()
 }
 
-var xmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#39;")
+// frac prints a 1/64 pixel value with two decimals.
+func frac(v int32) string {
+	s := ""
+	if v < 0 {
+		s, v = "-", -v
+	}
+	return s + strconv.Itoa(int(v>>6)) + "." + string([]byte{'0' + byte((v&63)*100/64/10), '0' + byte((v&63)*100/64%10)})
+}
 
-func xmlEscape(s string) string { return xmlEscaper.Replace(s) }
+func hex2(b byte) string { return string([]byte{"0123456789abcdef"[b>>4], "0123456789abcdef"[b&15]}) }

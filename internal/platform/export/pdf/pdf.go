@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"fmt"
+	"image"
 	"io"
 	"strconv"
 	"strings"
@@ -73,7 +74,18 @@ type Options struct {
 	About []export.AboutLine
 	// Location is the time zone Time cells are shown in, with its abbreviation; nil means UTC.
 	Location *time.Location
+	// Chart, when not nil, is drawn on page 1 under the About block as a Flate image XObject of its
+	// pixels (ADR-0014 decision 5), 1 point per 2 pixels, scaled down to fit a page. The writer takes
+	// pixels only: no PNG, JPEG or any other embedded file format reaches the PDF. Alpha is flattened
+	// onto white. An image larger than MaxChartPixels is refused by NewWriter.
+	Chart image.Image
 }
+
+// MaxChartPixels bounds the embedded chart (ADR-0014 decision 8: 2,400 x 1,600).
+const MaxChartPixels = 2400 * 1600
+
+// ErrChartSize is returned by NewWriter for an empty or oversized chart image.
+var ErrChartSize = fmt.Errorf("pdf: chart image is empty or larger than %d pixels", MaxChartPixels)
 
 // Writer streams a PDF. It is not safe for concurrent use.
 type Writer struct {
@@ -101,7 +113,8 @@ type Writer struct {
 	table  bool    // the header row repeats on a new page
 	fresh  bool    // nothing but the header is on this page yet
 
-	fonts fontRegistry
+	fonts   fontRegistry
+	chartID int // object number of the chart image, 0 until it is placed
 }
 
 var _ export.Encoder = (*Writer)(nil)
@@ -119,6 +132,12 @@ const (
 func NewWriter(w io.Writer, o Options) (*Writer, error) {
 	if len(o.About) > export.MaxAboutLines {
 		return nil, export.ErrTooManyColumns
+	}
+	if o.Chart != nil {
+		b := o.Chart.Bounds()
+		if b.Empty() || b.Dx()*b.Dy() > MaxChartPixels {
+			return nil, ErrChartSize
+		}
 	}
 	max := o.MaxRows
 	if max <= 0 || max > MaxRows {
@@ -426,6 +445,52 @@ func (p *Writer) drawTitleAndAbout() {
 	if len(p.o.About) > 0 || p.o.Title != "" {
 		p.y -= 8
 	}
+	p.drawChart()
+}
+
+// drawChart places the chart under the About block, starting a page if it does not fit the room left
+// (the page then carries only the chart, and the table follows). It is written once.
+func (p *Writer) drawChart() {
+	if p.o.Chart == nil || p.chartID != 0 || p.err != nil {
+		return
+	}
+	b := p.o.Chart.Bounds()
+	w, h := float64(b.Dx())/2, float64(b.Dy())/2 // 2 pixels per point
+	maxW, fullH := pageW-2*margin, pageH-2*margin-footerH
+	if w > maxW {
+		h, w = h*maxW/w, maxW
+	}
+	if h > fullH {
+		w, h = w*fullH/h, fullH
+	}
+	if p.y-h < p.bottom() {
+		p.flushPage()
+		p.pageNo++
+		p.page.Reset()
+		p.y = pageH - margin
+	}
+	// Raw RGB, alpha flattened onto white, so the same pixels give the same bytes everywhere.
+	rgb := make([]byte, 0, b.Dx()*b.Dy()*3)
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			r, g, bl, a := p.o.Chart.At(x, y).RGBA() // premultiplied, 16 bit
+			rgb = append(rgb, flat(r, a), flat(g, a), flat(bl, a))
+		}
+	}
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	zw.Write(rgb)
+	zw.Close()
+	p.chartID = p.newID()
+	p.obj(p.chartID, "<< /Type /XObject /Subtype /Image /Width "+strconv.Itoa(b.Dx())+" /Height "+strconv.Itoa(b.Dy())+
+		" /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length "+strconv.Itoa(z.Len())+" >>\nstream\n", z.Bytes(), "\nendstream")
+	fmt.Fprintf(&p.page, "q %.2f 0 0 %.2f %.2f %.2f cm /Im1 Do Q\n", w, h, margin, p.y-h)
+	p.y -= h + 8
+}
+
+// flat is a premultiplied 16-bit channel composited onto white, as 8 bits.
+func flat(c, a uint32) byte {
+	return byte((c + (0xffff - a)) >> 8)
 }
 
 // drawRow lays one row out and draws it, across pages if it is taller than the room left.
@@ -573,7 +638,13 @@ func (p *Writer) writeTail() {
 	for i, id := range fontIDs {
 		res.WriteString(" /" + fontName(i) + " " + ref(id))
 	}
-	res.WriteString(" >> /ProcSet [/PDF /Text] >>")
+	res.WriteString(" >>")
+	if p.chartID != 0 {
+		res.WriteString(" /XObject << /Im1 " + ref(p.chartID) + " >> /ProcSet [/PDF /Text /ImageC]")
+	} else {
+		res.WriteString(" /ProcSet [/PDF /Text]")
+	}
+	res.WriteString(" >>")
 	p.obj(idResources, res.String(), nil, "")
 
 	var kids strings.Builder

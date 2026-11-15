@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"image/png"
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
@@ -14,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/skenzeriq/activediq/internal/platform/htmlx"
 	"github.com/skenzeriq/activediq/internal/platform/httpx"
 	"github.com/skenzeriq/activediq/internal/platform/notify/mailaddr"
 )
@@ -24,6 +26,10 @@ const (
 	MaxBody        = 1 << 20
 	MaxAttachments = 20
 	MaxMessage     = 25 << 20
+	// MaxChartBytes and MaxChartPixels are the chart renderer's limits (chartimg, ADR-0014 decision 8).
+	MaxChartBytes  = 4 << 20
+	MaxChartWidth  = 2400
+	MaxChartHeight = 1600
 )
 
 // Attachment is one file of a message.
@@ -43,6 +49,12 @@ type Message struct {
 	Subject     string // one line, no CR, LF or NUL
 	Text        string // UTF-8 plain text
 	Attachments []Attachment
+	// Chart, when not empty, is a PNG shown inline in the message (ADR-0014 decision 6): the message
+	// becomes multipart/alternative of the text and a multipart/related HTML part whose <img> points at
+	// the PNG by Content-ID. There is no attachment fallback; an image that is not a PNG within
+	// MaxChartPixels is refused. ChartAlt is its alternative text (the chart's text description).
+	Chart    []byte
+	ChartAlt string
 	// At is the Date header. The zero value takes time.Now.
 	At time.Time
 }
@@ -61,7 +73,10 @@ func (m Message) build() (raw []byte, messageID string, err error) {
 	if len(m.Attachments) > MaxAttachments {
 		return nil, "", badMessage("too many attachments")
 	}
-	total := len(m.Text)
+	if err := m.checkChart(); err != nil {
+		return nil, "", err
+	}
+	total := len(m.Text) + len(m.Chart)
 	for _, a := range m.Attachments {
 		total += len(a.Data)
 	}
@@ -88,7 +103,7 @@ func (m Message) build() (raw []byte, messageID string, err error) {
 	hdr("MIME-Version", "1.0")
 	hdr("Auto-Submitted", "auto-generated")
 
-	if len(m.Attachments) == 0 {
+	if len(m.Attachments) == 0 && len(m.Chart) == 0 {
 		hdr("Content-Type", `text/plain; charset="utf-8"`)
 		hdr("Content-Transfer-Encoding", "quoted-printable")
 		buf.WriteString("\r\n")
@@ -99,19 +114,39 @@ func (m Message) build() (raw []byte, messageID string, err error) {
 	}
 
 	mw := multipart.NewWriter(&buf)
+	if len(m.Attachments) == 0 { // chart only: the body is the message
+		hdr("Content-Type", "multipart/alternative; boundary="+mw.Boundary())
+		buf.WriteString("\r\n")
+		if err := m.writeAlternative(mw, messageID); err != nil {
+			return nil, "", err
+		}
+		if err := mw.Close(); err != nil {
+			return nil, "", err
+		}
+		return normalizeCRLF(buf.Bytes()), messageID, nil
+	}
 	hdr("Content-Type", "multipart/mixed; boundary="+mw.Boundary())
 	buf.WriteString("\r\n")
-	th := textproto.MIMEHeader{}
-	th.Set("Content-Type", `text/plain; charset="utf-8"`)
-	th.Set("Content-Transfer-Encoding", "quoted-printable")
-	pw, err := mw.CreatePart(th)
-	if err != nil {
-		return nil, "", err
-	}
-	if err := writeQP(pw, m.Text); err != nil {
-		return nil, "", err
+	if len(m.Chart) > 0 {
+		if err := nestedPart(mw, "alternative", func(aw *multipart.Writer) error { return m.writeAlternative(aw, messageID) }); err != nil {
+			return nil, "", err
+		}
+	} else {
+		th := textproto.MIMEHeader{}
+		th.Set("Content-Type", `text/plain; charset="utf-8"`)
+		th.Set("Content-Transfer-Encoding", "quoted-printable")
+		pw, err := mw.CreatePart(th)
+		if err != nil {
+			return nil, "", err
+		}
+		if err := writeQP(pw, m.Text); err != nil {
+			return nil, "", err
+		}
 	}
 	for _, a := range m.Attachments {
+		if a.Format == httpx.PNG { // charts are inline (Message.Chart); there is no attachment fallback
+			return nil, "", badMessage("a chart image is not an attachment: use Message.Chart")
+		}
 		ah := textproto.MIMEHeader{}
 		if err := httpx.PartHeaders(ah, a.Filename, a.Format); err != nil {
 			return nil, "", badMessage("attachment format is not supported")
@@ -146,4 +181,89 @@ func writeQP(w interface{ Write([]byte) (int, error) }, s string) error {
 func normalizeCRLF(b []byte) []byte {
 	b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
 	return bytes.ReplaceAll(b, []byte("\n"), []byte("\r\n"))
+}
+
+// checkChart refuses a chart that is not a PNG within the renderer's limits. It reads the header
+// only; the bytes are never decoded to pixels here.
+func (m Message) checkChart() error {
+	if len(m.Chart) == 0 {
+		return nil
+	}
+	if len(m.Chart) > MaxChartBytes {
+		return badMessage("chart image is too large")
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(m.Chart))
+	if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > MaxChartWidth || cfg.Height > MaxChartHeight {
+		return badMessage("chart image must be a PNG of at most 2400 x 1600 pixels")
+	}
+	if len(m.ChartAlt) > MaxBody || !utf8.ValidString(m.ChartAlt) {
+		return badMessage("chart description must be valid UTF-8 text")
+	}
+	return nil
+}
+
+// nestedPart writes one multipart child of mw whose own parts are written by fill.
+func nestedPart(mw *multipart.Writer, subtype string, fill func(*multipart.Writer) error) error {
+	boundary := multipart.NewWriter(nil).Boundary() // a fresh random boundary
+	h := textproto.MIMEHeader{}
+	h.Set("Content-Type", "multipart/"+subtype+"; boundary="+boundary)
+	pw, err := mw.CreatePart(h)
+	if err != nil {
+		return err
+	}
+	w := multipart.NewWriter(pw)
+	if err := w.SetBoundary(boundary); err != nil {
+		return err
+	}
+	if err := fill(w); err != nil {
+		return err
+	}
+	return w.Close()
+}
+
+// writeAlternative writes the plain-text part, then the HTML part with its inline chart. The HTML is
+// built by htmlx.MailBody (html/template), so no recipient-visible markup comes from data.
+func (m Message) writeAlternative(w *multipart.Writer, messageID string) error {
+	th := textproto.MIMEHeader{}
+	th.Set("Content-Type", `text/plain; charset="utf-8"`)
+	th.Set("Content-Transfer-Encoding", "quoted-printable")
+	pw, err := w.CreatePart(th)
+	if err != nil {
+		return err
+	}
+	if err := writeQP(pw, m.Text); err != nil {
+		return err
+	}
+	cid := "chart-" + strings.Trim(messageID, "<>")
+	return nestedPart(w, "related", func(rw *multipart.Writer) error {
+		hh := textproto.MIMEHeader{}
+		hh.Set("Content-Type", `text/html; charset="utf-8"`)
+		hh.Set("Content-Transfer-Encoding", "quoted-printable")
+		hw, err := rw.CreatePart(hh)
+		if err != nil {
+			return err
+		}
+		page, err := htmlx.MailBody(m.Subject, m.Text, cid, m.ChartAlt)
+		if err != nil {
+			return err
+		}
+		if err := writeQP(hw, page); err != nil {
+			return err
+		}
+		ih := textproto.MIMEHeader{}
+		ih.Set("Content-Type", "image/png")
+		ih.Set("Content-Transfer-Encoding", "base64")
+		ih.Set("Content-ID", "<"+cid+">")
+		iw, err := rw.CreatePart(ih)
+		if err != nil {
+			return err
+		}
+		enc := base64.StdEncoding.EncodeToString(m.Chart)
+		for len(enc) > 76 {
+			_, _ = iw.Write([]byte(enc[:76] + "\r\n"))
+			enc = enc[76:]
+		}
+		_, err = iw.Write([]byte(enc + "\r\n"))
+		return err
+	})
 }

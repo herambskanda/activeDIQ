@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"flag"
 	"fmt"
@@ -326,3 +327,27 @@ func BenchmarkRender1000Line(b *testing.B) {
 }
 
 func goVersion() string { return runtimeVersion() }
+
+func TestSVGIsWellFormedAndOnlyKnownElements(t *testing.T) {
+	l, v := sample(5)
+	for _, k := range []Kind{Bar, Column, Line, Donut} {
+		sc, err := Build(Spec{Kind: k, Title: `<x>&"`, Labels: append(l[:4:4], "</text><script>"), Values: v})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dec := xml.NewDecoder(bytes.NewReader(sc.SVG()))
+		known := map[string]bool{"svg": true, "title": true, "rect": true, "polygon": true, "text": true}
+		for {
+			tok, err := dec.Token()
+			if err != nil {
+				if err.Error() != "EOF" {
+					t.Fatalf("%s: %v", k, err)
+				}
+				break
+			}
+			if se, ok := tok.(xml.StartElement); ok && !known[se.Name.Local] {
+				t.Errorf("%s: unexpected element %q", k, se.Name.Local)
+			}
+		}
+	}
+}

@@ -196,7 +196,7 @@ facts so a pasted chart is traceable. Caps, encoders and formula safety are 2a ย
 
 A grouped report schedules and delivers exactly as 2a ยง8.4, including notify-only-if-data (a grouped
 run with zero groups counts as no data). The delivery email shows the table, with the chart as an
-image only if the renderer is on both profiles (Q3); otherwise an attachment.
+inline PNG (`Content-ID`) from the in-process renderer, which is on both profiles (ADR-0014, T-2135). There is no attachment fallback.
 
 ## 7. Security and audit
 
