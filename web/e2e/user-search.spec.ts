@@ -126,6 +126,9 @@ test("the whole screen works from the keyboard", async ({ page }) => {
   await answerWith(page, () => undefined);
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Users" })).toBeVisible();
+  // The shell header's palette button (T-1101) is the first Tab stop; the search box follows it.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Search", exact: true })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("searchbox", { name: "Search users" })).toBeFocused();
   await page.keyboard.type("ada");
