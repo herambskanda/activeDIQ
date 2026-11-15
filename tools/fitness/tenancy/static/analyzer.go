@@ -31,6 +31,7 @@ type Config struct {
 	JobsDir      string // the job wrapper: may mint tenant.ID, the only importer of River
 	ReportSQLDir string // the report compiler's identifier registry
 	FleetSQLDir  string // the only package that may name fleet_ca_trust_anchors in SQL (F-POOL-1)
+	AuditSQLDir  string // the only package that may name audit_event in SQL (ADR-0005 rule 11)
 	Registry     *registry.Registry
 }
 
@@ -38,7 +39,7 @@ type Config struct {
 func DefaultConfig(module string, reg *registry.Registry) *Config {
 	return &Config{Module: module, StoreDir: "internal/platform/store", TenantDir: "internal/platform/tenant",
 		AuthnDir: "internal/platform/authn", JobsDir: "internal/platform/jobs",
-		ReportSQLDir: "internal/platform/store/reportsql", FleetSQLDir: "internal/platform/fleet/fleetsql", Registry: reg}
+		ReportSQLDir: "internal/platform/store/reportsql", FleetSQLDir: "internal/platform/fleet/fleetsql", AuditSQLDir: "internal/platform/audit", Registry: reg}
 }
 
 // PoolFunction is the SECURITY DEFINER reader of every tenant's CA certificates (fleet-contract, T-0712).
@@ -68,6 +69,7 @@ const (
 	RuleSetConfig  = "set-config-text"
 	RuleGlobalSQL  = "global-table-sql"
 	RulePoolSQL    = "pool-function-sql"
+	RuleAuditSQL   = "audit-event-sql"
 	RuleMint       = "tenant-id-minting"
 	RuleWithPlat   = "with-platform-site"
 	RuleJob        = "job-carries-tenant"
@@ -75,7 +77,9 @@ const (
 )
 
 var (
-	setConfigRe = regexp.MustCompile(`(?i)\bset_config\b`)
+	// AuditEventRe matches the audit chain table by name, with or without a schema prefix or quotes.
+	AuditEventRe = regexp.MustCompile(`(?i)\baudit_event\b`)
+	setConfigRe  = regexp.MustCompile(`(?i)\bset_config\b`)
 	// A statement that starts with SET or RESET and changes a session setting, role or authorization.
 	setStmtRe = regexp.MustCompile(`(?i)(?:^|;)\s*(?:set|reset)\s+(?:session\s+|local\s+)?(?:role\b|session\s+authorization\b|all\b|[a-z_][\w.]*\s*(?:=|\bto\b|\bfrom\s+current\b))`)
 )
@@ -243,6 +247,10 @@ func (r *runner) strings(f *ast.File, isTest bool) {
 		}
 		if strings.Contains(s, PoolFunction) && !UnderDir(r.dir, r.cfg.FleetSQLDir) {
 			r.report(e.Pos(), RulePoolSQL, "SQL names "+PoolFunction+"() outside "+r.cfg.FleetSQLDir+" (F-POOL-1: the trust-anchor reader has one caller)")
+		}
+		// Test files may read the chain to assert on it; product code reads it through audit.Reader.
+		if !isTest && AuditEventRe.MatchString(s) && !UnderDir(r.dir, r.cfg.AuditSQLDir) {
+			r.report(e.Pos(), RuleAuditSQL, "SQL names audit_event outside "+r.cfg.AuditSQLDir+" (ADR-0005 rule 11: read the chain through audit.Reader)")
 		}
 		for _, g := range r.globals {
 			bare := strings.Trim(strings.TrimSpace(s), `"`)

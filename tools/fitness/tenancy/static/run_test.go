@@ -477,3 +477,20 @@ func TestPoolFunctionSQL(t *testing.T) {
 		t.Errorf("fleetsql may name the function; want 2 findings, got:\n%s", dump(fs))
 	}
 }
+
+// ADR-0005 rule 11: audit_event is named in SQL only inside platform/audit; tests may read the chain.
+func TestAuditEventSQL(t *testing.T) {
+	root := build(t, map[string]string{
+		"internal/modules/m/m.go":           "package m\n\nconst q = \"SELECT envelope FROM audit_event WHERE seq > 1\" // line 3\n",
+		"internal/modules/m/queries.sql":    "-- name: Events :many\nSELECT * FROM public.audit_event;\n",
+		"internal/modules/m/m_test.go":      "package m\n\nconst qt = \"SELECT count(*) FROM audit_event\"\n",
+		"internal/platform/audit/reader.go": "package audit\n\nconst q = \"SELECT seq FROM audit_event\"\n",
+		"internal/modules/m/unrelated.go":   "package m\n\nconst ok = \"SELECT 1 FROM audit_event_kinds, audit_head\"\n",
+	})
+	fs := runStatic(t, root, nil)
+	wantAt(t, fs, RuleAuditSQL, "internal/modules/m/m.go", 3)
+	wantAt(t, fs, RuleAuditSQL, "internal/modules/m/queries.sql", 2)
+	if len(fs) != 2 {
+		t.Errorf("platform/audit and test files may name the table; want 2 findings, got:\n%s", dump(fs))
+	}
+}
