@@ -47,6 +47,11 @@ type DefinitionState =
   | { readonly status: "failed"; readonly failure: Failure }
   | { readonly status: "ready"; readonly definition: Definition };
 
+/** Headers are set in capitals with letter-spacing, plus a sort mark: size the column so a server qualifier such as "(at least)" is never cut off. */
+function headerWidthCh(label: string): number {
+  return Math.ceil(label.length * 1.3) + 5;
+}
+
 function useDefinition(client: ApiClient, id: string) {
   const [state, setState] = useState<DefinitionState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
@@ -280,7 +285,7 @@ function Grid({
             key: c.id,
             header: c.label,
             sortable: c.sortable,
-            width: i === 0 ? 26 : 18,
+            width: Math.max(i === 0 ? 26 : 18, headerWidthCh(c.label)),
             ...(c.type === "integer" ? { align: "end" as const, mono: true } : {}),
             ...(c.type === "time" ? { mono: true } : {}),
             cell: (row: Row) => {
