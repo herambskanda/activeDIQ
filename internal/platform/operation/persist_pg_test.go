@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"os"
 	"slices"
 	"strings"
@@ -77,7 +78,7 @@ type dirOut struct {
 
 func (d *dirFake) action(t *testing.T, id ActionID, stepUp, secretIn bool, class Reversibility) Action {
 	a, err := Define(Typed[dirIn, dirPayload, dirOut]{
-		Descriptor: Descriptor{ID: id, Version: 1, Permission: "ad.user.set", Input: "#/components/schemas/Dir", Target: TargetAD,
+		Descriptor: Descriptor{ID: id, Version: 1, Permission: "ad.user.set", ScopeClass: authz.ScopeTenant, Input: "#/components/schemas/Dir", Target: TargetAD,
 			Reversibility: class, AuditKind: "directory.user.changed", StepUp: stepUp, SecretInput: secretIn},
 		Plan: func(_ context.Context, _ PlanContext, in dirIn) ([]TypedStep[dirPayload], error) {
 			nc := authority.NamingContextID("dc=example")

@@ -253,7 +253,7 @@ func LifecycleActions(p LifecyclePorts) ([]operation.Action, error) {
 func buildLife[In any](p LifecyclePorts, sp lifeSpec[In]) (operation.Action, error) {
 	return operation.Define(operation.Typed[In, lifePayload, LifeOutcome]{
 		Descriptor: operation.Descriptor{
-			ID: sp.id, Version: 1, Permission: sp.perm, Input: sp.schema, Target: operation.TargetAD,
+			ID: sp.id, Version: 1, Permission: sp.perm, ScopeClass: authz.ScopeTenant, Input: sp.schema, Target: operation.TargetAD,
 			Reversibility: sp.reversibility, AuditKind: sp.audit, SecretInput: sp.secret,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in In) ([]operation.TypedStep[lifePayload], error) {

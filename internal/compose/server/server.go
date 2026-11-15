@@ -220,6 +220,9 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err := checkCatalogue(cat); err != nil {
 		return err
 	}
+	if err := registerScopeClasses(contrib, cat); err != nil {
+		return err
+	}
 	api, err := buildAPIPorts(cfg, cat, console.ports(lim, authzr, cat), tags...)
 	if err != nil {
 		return err

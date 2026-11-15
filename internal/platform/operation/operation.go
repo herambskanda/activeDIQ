@@ -64,6 +64,9 @@ type Descriptor struct {
 	ID         ActionID
 	Version    int
 	Permission authz.Permission // checked at Plan and again at Apply
+	// ScopeClass declares where Permission is exercised (ADR-0009 §1). It has no default: the zero
+	// value is refused by NewRegistry and by the descriptor drift test, so it can never be read as tenant.
+	ScopeClass authz.ScopeClass
 	Input      SchemaRef
 	Target     TargetKind
 	// TargetClass, when set, is the object class every step's Target must have (checked at Plan). An

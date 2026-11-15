@@ -45,7 +45,7 @@ type rout struct{}
 func chainedAction(t *testing.T, applyErr error) operation.Action {
 	t.Helper()
 	a, err := operation.Define(operation.Typed[rin, rpayload, rout]{
-		Descriptor: operation.Descriptor{ID: "settings.thing.set", Version: 1, Permission: "settings.thing.set",
+		Descriptor: operation.Descriptor{ID: "settings.thing.set", Version: 1, Permission: "settings.thing.set", ScopeClass: authz.ScopeTenant,
 			Input: "#/components/schemas/Thing", Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: "settings.thing.changed"},
 		Plan: func(context.Context, operation.PlanContext, rin) ([]operation.TypedStep[rpayload], error) {
 			return []operation.TypedStep[rpayload]{{Plan: operation.StepPlan{Target: authority.TargetRef{GUID: "row-1", Class: "thing"}, Kind: "set",

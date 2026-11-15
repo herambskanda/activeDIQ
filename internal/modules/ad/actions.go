@@ -198,7 +198,7 @@ func Actions(r client.AccountReader, w client.AccountWriter) ([]operation.Action
 func build[In any](p ports, sp spec, target func(In) Target, mustChange func(In) bool) (operation.Action, error) {
 	return operation.Define(operation.Typed[In, payload, Outcome]{
 		Descriptor: operation.Descriptor{
-			ID: sp.id, Version: 1, Permission: sp.perm, Input: sp.schema,
+			ID: sp.id, Version: 1, Permission: sp.perm, ScopeClass: authz.ScopeTenant, Input: sp.schema,
 			Target: operation.TargetAD, TargetClass: ClassUser, Reversibility: sp.reversibility,
 			AuditKind: sp.audit, StepUp: sp.stepUp, SecretInput: sp.secret,
 		},

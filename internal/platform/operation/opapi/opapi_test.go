@@ -98,7 +98,7 @@ func (i inv) Inverse(p operation.StepPlan, _ operation.Outcome) (operation.Input
 
 func (k *kv) action(t *testing.T, id operation.ActionID) operation.Action {
 	a, err := operation.Define(operation.Typed[in, pl, out]{
-		Descriptor: operation.Descriptor{ID: id, Version: 1, Permission: "p.write", Input: "#/x", Target: operation.TargetStore,
+		Descriptor: operation.Descriptor{ID: id, Version: 1, Permission: "p.write", ScopeClass: authz.ScopeTenant, Input: "#/x", Target: operation.TargetStore,
 			Reversibility: operation.Reversible, AuditKind: "p.thing.changed"},
 		Plan: func(_ context.Context, _ operation.PlanContext, i in) ([]operation.TypedStep[pl], error) {
 			k.mu.Lock()

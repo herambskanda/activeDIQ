@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 )
 
 // validate checks the Descriptor fields every Action must carry (O5 "lacks a Descriptor field").
@@ -15,6 +17,11 @@ func (d Descriptor) validate() error {
 		return fmt.Errorf("%w: %q has no version", ErrInvalid, d.ID)
 	case d.Permission == "":
 		return fmt.Errorf("%w: %q has no permission", ErrInvalid, d.ID)
+	case !d.ScopeClass.Valid():
+		return fmt.Errorf("%w: %q declares no scope class for %q", ErrInvalid, d.ID, d.Permission)
+	case d.ScopeClass == authz.ScopePlatform && !d.StepUp:
+		// A platform Action changes the installation: it needs a fresh step-up (ADR-0009 fitness 2).
+		return fmt.Errorf("%w: platform action %q must require step-up", ErrInvalid, d.ID)
 	case d.Input == "":
 		return fmt.Errorf("%w: %q has no input schema", ErrInvalid, d.ID)
 	case d.AuditKind == "":
@@ -54,6 +61,9 @@ func NewRegistry(actions ...Action) (*Registry, error) {
 		}
 		if _, dup := r.byID[d.ID]; dup {
 			return nil, fmt.Errorf("%w: action %q registered twice", ErrInvalid, d.ID)
+		}
+		if err := authz.RegisterScopeClass(d.Permission, d.ScopeClass); err != nil {
+			return nil, fmt.Errorf("%w: action %q: %w", ErrInvalid, d.ID, err)
 		}
 		r.byID[d.ID] = a
 		r.ids = append(r.ids, d.ID)

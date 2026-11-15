@@ -3,6 +3,7 @@ package operationtest
 import (
 	"context"
 	"fmt"
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,7 +49,7 @@ type fixtureAction struct {
 }
 
 func (a *fixtureAction) Describe() operation.Descriptor {
-	return operation.Descriptor{ID: a.id, Version: 1, Permission: "test.permission",
+	return operation.Descriptor{ID: a.id, Version: 1, Permission: "test.permission", ScopeClass: authz.ScopeTenant,
 		Input: "#/components/schemas/Test", Target: operation.TargetAD,
 		Reversibility: operation.Reversible, AuditKind: "test.changed"}
 }
@@ -229,7 +230,7 @@ type sqlAction struct {
 }
 
 func (*sqlAction) Describe() operation.Descriptor {
-	return operation.Descriptor{ID: "test.sql.set", Version: 1, Permission: "test.permission",
+	return operation.Descriptor{ID: "test.sql.set", Version: 1, Permission: "test.permission", ScopeClass: authz.ScopeTenant,
 		Input: "#/components/schemas/Test", Target: operation.TargetStore,
 		Reversibility: operation.Reversible, AuditKind: "test.changed"}
 }

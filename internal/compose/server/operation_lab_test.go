@@ -131,7 +131,7 @@ type resetOut struct{}
 func resetAction(t *testing.T, conn, nc string) operation.Action {
 	t.Helper()
 	a, err := operation.Define(operation.Typed[resetIn, resetPayload, resetOut]{
-		Descriptor: operation.Descriptor{ID: "objects.user.reset_password", Version: 1, Permission: "objects.user.reset_password",
+		Descriptor: operation.Descriptor{ID: "objects.user.reset_password", Version: 1, Permission: "objects.user.reset_password", ScopeClass: authz.ScopeTenant,
 			Input: "#/components/schemas/ResetPassword", Target: operation.TargetAD, Reversibility: operation.Irreversible, AuditKind: "directory.user.password_reset"},
 		Plan: func(_ context.Context, _ operation.PlanContext, in resetIn) ([]operation.TypedStep[resetPayload], error) {
 			return []operation.TypedStep[resetPayload]{{Plan: operation.StepPlan{
