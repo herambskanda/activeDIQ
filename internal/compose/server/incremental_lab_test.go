@@ -239,10 +239,11 @@ func TestLabIncrementalCycle(t *testing.T) {
 		// Samba's DirSync shows a tombstone (and a removed link) only to an administrator, and the lab service
 		// account must not be one (V7 refuses it): the deletion reaches inventory by the resync below. The
 		// delivered-deletion path is the fake-feed engine test and T-1282 on Windows.
-		// The feed's member values carry no GUID (the DirSync request has no extended-DN control), so the
-		// patch cannot name the added member and does not apply it (T-1197, fail closed): the group edge
-		// arrives with the resync below. Delivering it incrementally is T-2056.
-		t.Logf("group edge for the added member after the incremental cycle: %v", l.activeMembers(t, grpG)[newG])
+		// Acceptance 1 (T-2056): the DirSync request carries the extended-DN control, so the added member
+		// arrives with its GUID and the patch names it: the active edge exists without a resync.
+		if !l.activeMembers(t, grpG)[newG] {
+			t.Error("no active group edge for the added member after the incremental cycle (T-2056)")
+		}
 		_, after := l.passAt(t)
 		if !after.After(before) {
 			t.Errorf("pass watermark did not move: %s -> %s", before, after)

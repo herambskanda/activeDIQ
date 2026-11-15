@@ -19,7 +19,8 @@ import (
 // response is one DirSyncPage; a cycle is the pages until the DC reports no more results. What it
 // does not do: wrap itself in gRPC, and check a cookie against the DC that issued it (the pre-checks
 // of §6.3 belong to the layer above). The request carries the DirSync control with flags exactly
-// object-security | incremental-values, the show-deleted control and nothing else (CC-FEED-23); no
+// object-security | incremental-values, the show-deleted control, the non-critical extended-DN control
+// and nothing else (CC-FEED-23); no
 // parameter can change either, and the OIDs are written only in package scope.
 
 // ChangeState is the lifecycle state of a changed object (DM-19).
@@ -196,9 +197,11 @@ func (s *Session) dirSyncBase(ctx context.Context, nc dn.ObjectRef) (string, err
 }
 
 // dirSyncControls is the whole control list of a DirSync request. It is closed: no caller input but
-// the opaque cookie reaches it.
+// the opaque cookie reaches it. The extended-DN control (non-critical) makes every DN-syntax value,
+// member above all, arrive as <GUID=…>;<SID=…>;dn, so an added or removed link names its target by
+// GUID (T-2056); a DC that ignores it sends plain DNs and the consumer then leaves the GUID empty.
 func dirSyncControls(cookie []byte) []ldap.Control {
-	return []ldap.Control{scope.DirSync(cookie), scope.ShowDeleted()}
+	return []ldap.Control{scope.DirSync(cookie), scope.ShowDeleted(), extendedDN{}}
 }
 
 func (s *Session) dirSyncOnce(ctx context.Context, base string, cookie []byte, attrs []string, want map[string]struct{}) (DirSyncPage, error) {
@@ -253,7 +256,7 @@ func cookieRejection(err error) bool {
 // counted before anything else is looked at; attributes that were not requested are ignored.
 func (s *Session) decodeChange(e *ldap.Entry, want map[string]struct{}) (ObjectChange, int, error) {
 	var (
-		oc       = ObjectChange{DN: e.DN, State: StateLive}
+		oc       = ObjectChange{DN: plainDN(e.DN), State: StateLive}
 		dropped  int
 		sawGUID  bool
 		deleted  bool

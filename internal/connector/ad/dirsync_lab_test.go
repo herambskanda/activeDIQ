@@ -638,7 +638,7 @@ func parseSearch(pkt *ber.Packet) (wireSearch, bool) {
 }
 
 // CC-FEED-23: the DirSync request on the wire carries exactly the DirSync control (critical, flags
-// 0x1|0x80000000) and the show-deleted control (critical), is based at the NC root, and no other search
+// 0x1|0x80000000), the show-deleted control (critical) and the non-critical extended-DN control, is based at the NC root, and no other search
 // the session sends carries either control.
 func TestLabDirSyncOnTheWire(t *testing.T) {
 	_, cfg := labAdmin(t)
@@ -649,7 +649,7 @@ func TestLabDirSyncOnTheWire(t *testing.T) {
 	_, last := feedCycle(t, s, nil, "displayName")
 	feedCycle(t, s, last.Cookie, "displayName")
 
-	const dirSyncOID, showDeletedOID = "1.2.840.113556.1.4.841", "1.2.840.113556.1.4.417"
+	const dirSyncOID, showDeletedOID, extendedDNOID = "1.2.840.113556.1.4.841", "1.2.840.113556.1.4.417", "1.2.840.113556.1.4.529"
 	dirsyncs := 0
 	for _, w := range px.searches() {
 		has := map[string]wireControl{}
@@ -665,11 +665,15 @@ func TestLabDirSyncOnTheWire(t *testing.T) {
 			continue
 		}
 		dirsyncs++
-		if len(w.controls) != 2 || !hasSD {
-			t.Errorf("DirSync request controls = %d (%v), want exactly DirSync and show-deleted", len(w.controls), w.controls)
+		xd, hasXD := has[extendedDNOID]
+		if len(w.controls) != 3 || !hasSD || !hasXD {
+			t.Errorf("DirSync request controls = %d (%v), want exactly DirSync, show-deleted and extended DN", len(w.controls), w.controls)
+		}
+		if hasXD && xd.critical {
+			t.Error("extended DN control must be non-critical")
 		}
 		for _, c := range w.controls {
-			if !c.critical {
+			if c.oid != extendedDNOID && !c.critical {
 				t.Errorf("control %s is not critical", c.oid)
 			}
 		}
