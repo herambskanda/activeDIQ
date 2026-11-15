@@ -1388,7 +1388,9 @@ the audit dataset's `actor_name` and `target_name` (spec audit-dataset-history �
 2. **Read.** The page query and the export serialiser resolve a `"p"` cell through
    `personal.Resolve(ctx, ref)` at that moment, per page and per export row, in batches, within the
    reader's tenant transaction. The result is a `text` cell in the API and `export.Cell` text in
-   exports; it is held in memory for the response only. An erased value resolves to `[erased]`
+   exports; it is held in memory for the response only. `Resolve` runs under the reader's authz;
+   the reader-scope fingerprint check (§6.6) still gates the page first, and `ErrTampered` fails
+   the read closed with no cached fallback. An erased value resolves to `[erased]`
    (`Resolve`'s placeholder); a value the reader may not see resolves as `Resolve` decides, never
    from a cache.
 3. **No sort, no filter.** A `"p"` cell has no sort key (like `a` and `u`), so the column is
@@ -1399,13 +1401,24 @@ the audit dataset's `actor_name` and `target_name` (spec audit-dataset-history �
    parse-back recompute excludes `Personal` columns and checks them from the run's digest instead
    (follow-on in B9 / T-0963's fitness; recorded as a ticket, not done here).
 5. **Exports.** An export resolves at serialisation. The About block states `names resolved at
-   <generated-at>`; a file already downloaded is outside our reach (spec §5.4).
-6. **Retention.** Erasure removes `personal_value`, so a stored run read after it shows the
-   placeholder with no change to `report_run_rows` (rows stay immutable, ADR-0010 rule 2).
-   `PurgeValues` and the retention job need no knowledge of reports.
+   <generated-at>`. The export blob is stored for the run's retention (ADR-0010 rule 4), so it is
+   inside our reach: a file already downloaded is the only copy outside it.
+6. **Erasure and stored artefacts.** The run path records the run's distinct subject references in
+   `report_run_personal_subjects (tenant_id, run_id, subject_id)` (references only; RLS + `FORCE`;
+   expires with the run). Erasure calls a `reports` erasure sink in the same transaction. It
+   selects, tenant-scoped, the unexpired `report_exports` rows whose run references the subject,
+   sets them `deleted` and enqueues blob deletion (`blob.Sweep` is the backstop). A `deleted`
+   export answers 410 at once. Stored rows stay immutable (ADR-0010 rule 2); `PurgeValues` and the
+   retention job still need no knowledge of reports, because the sink is registered on
+   `personal/erasure` by `compose/server`, not called from `personal`.
+7. **Delivery.** Link delivery is covered by rule 6 (it points at the export). Email attachments
+   and webhook payloads never carry a `Personal` column; the renderer drops it and the message
+   says so.
 Fitness: `Test_personal_cells_hold_no_clear_text` (reconciles AC-AD-11): run an audit report, assert
 every `Personal` column of `report_run_rows.cells` decodes to `"p"` and contains no substring of the
-subject's name; erase the subject; page-read the stored run and export it, and assert `[erased]`.
+subject's name; erase the subject; page-read the stored run and export it, and assert `[erased]`;
+assert the earlier export refuses download (410) and its blob is gone, and that a mail or webhook
+render holds no `Personal` column.
 
 `u` has no sort key, like `a`, so unknown rows sort `NULLS LAST`. That is where
 `unknown_input_missing` sits in every state enum's `SortRank` anyway.
@@ -1991,7 +2004,7 @@ threshold, the 10 MB limit) are confirmed by row B13, and the defaults apply unt
 
 ## Changelog
 
-- 2026-11-15 · T-2128 · §6.2 gains the `"p"` `PersonalRef` cell kind, resolved at page read and export through `personal.Resolve`; amends ADR-0010 (amendment 1). Resolves audit-dataset-history Q2.
+- 2026-11-15 · T-2128 · §6.2 gains the `"p"` `PersonalRef` cell kind, resolved at page read and export through `personal.Resolve`; amends ADR-0010 (amendment 1). Resolves audit-dataset-history Q2.  Rework after security review: export-erasure sink (`report_run_personal_subjects`), delivery rule, Resolve under reader authz.
 
 - 2026-11-04 · T-1124 · §3.3a second-slice fragments (duplicates, direct reports, logon hours in a zone, noise-filtered change aggregation, policy rows), slot `{arg}`, `HourMask`, RP12 to RP16, decisions 12 and 13. No AST change.
 - 2026-11-04 · T-0981 · §8 aligned with TM-D30 and spec reports-2a §8.4–§8.6: owner-only update, delete and resume with `not_owner` (was `owner_only`), run now 404 to every non-owner, resume `confirmedExternal` (R5), SX-1/SX-2 step-up, SX-5 and SX-6 in the fire checks, SX-8 audit fields. Proof: spec AC-51–AC-57 (B11).

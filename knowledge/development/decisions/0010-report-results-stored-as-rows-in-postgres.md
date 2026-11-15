@@ -117,12 +117,35 @@ digest covers the reference, so it is unchanged by erasure. Rules 2, 3 and 5 are
 unchanged: rows stay immutable once `succeeded`, pages stay static SQL (resolution runs after the
 query, not in SQL), and no second result store appears.
 
-**Effect.** A stored run read after an erasure shows the erasure placeholder; an export made after
-the erasure does too. A file exported before it is outside our reach, and its About block says when
-names were resolved.
+**Resolution runs under the reader.** `personal.Resolve` runs in the reader's tenant transaction
+and authz. The reader-scope fingerprint check (rule 2) still gates the page before any resolution.
+`ErrTampered` from `Resolve` fails the read closed (the page or export errors; no cached or
+partial fallback is shown).
+
+**Stored artefacts (the export blob).** Rule 4 puts export bytes in `platform/blob` for the run's
+retention (rule 5), so a file resolved at serialisation would keep clear names in our store after
+an erasure. One mechanism closes that, and it is the one in force:
+- At run time the run path records, for a run with a `Personal` column, the distinct subject
+  references it holds in `report_run_personal_subjects (tenant_id, run_id, subject_id)`. These are
+  references only, never text. The table follows rule 1's RLS and expiry.
+- Erasure (`personal/erasure` and the `personal.subject.erase` Action, ADR-0005 rule 12) calls a
+  `reports` erasure sink in the same transaction. The sink looks up, tenant-scoped, the unexpired
+  `report_exports` rows whose run references the subject, sets them `deleted`, and enqueues their
+  blob keys for deletion (`blob.Delete`, with `blob.Sweep` as backstop). A `deleted` export refuses
+  download (410) from that commit on, even before the blob is gone.
+- Scheduled-delivery artefacts follow the same rule. Link delivery points at the export, so it is
+  covered. **Email attachment and webhook payloads never carry a `Personal` column**: the renderer
+  drops it and says so in the message. A schedule that needs names uses link delivery.
+
+**Effect.** A stored run read after an erasure shows the erasure placeholder, an export made after
+it does too, and an export made before it stops being downloadable at the erasure commit. Only a
+copy the user already downloaded is outside our reach; its About block says when names were
+resolved. No residual window stays in our store, so no risk acceptance is needed.
 
 **Fitness.** `Test_personal_cells_hold_no_clear_text` joins `fitness-reports` as RP-P1 (to be added
-by the build ticket); RP3–RP5 are unchanged and still bind this ADR's acceptance.
+by the build ticket, T-2133): after the erasure a page read and a new export show `[erased]`, a
+prior export of the same run refuses download and its blob is gone, and a mail or webhook render
+holds no `Personal` column. RP3–RP5 are unchanged and still bind this ADR's acceptance.
 
 ## Alternatives considered
 
