@@ -728,3 +728,14 @@ writes `userParameters` via ADSI `IADsTSUserEx` or a plain LDAP modify, reads ea
 user with a per-run random password (never printed) to test the ordinary-user read, and deletes it. Needs `pip install pywinrm requests-ntlm`
 and `WIN_LAB_DC_ADDR`. The fixture users stay on dc1 for ADUC comparison (spec V4); `Remove-ADOrganizationalUnit tspfix -Recursive` clears them. Findings:
 `knowledge/development/domain/userparameters-windows-findings.md`. No new tool; pywinrm/requests-ntlm are already in the licence register.
+
+## T-1641: running the CC-WK W cases for kinds 1-3
+
+`internal/connector/write/wk_windows_lab_test.go` (tags `lab windowslab`) runs CC-WK-01, 03, 05, 09, 10 against dc1 as `svc-activediq` in a scratch OU under `OU=Managed`; it removes the scratch tree and re-opens the deny ACEs on exit. Run it under the lock, from a worktree with the env file and CA of the main checkout:
+
+```bash
+WIN_LAB_ENV=<main>/lab/windows/.win-lab.env WIN_LAB_CA=<main>/lab/windows/.win-lab-ca.pem \
+  lab/windows/bin/with-dc1-lock -- go test -tags 'lab windowslab' ./internal/connector/write -run TestWKWin -v
+```
+
+Log: `windows-lab-runs/T-1641-wk-object-write-20261115.log.txt`. The test needs no WinRM. Protecting an object from accidental deletion is two ACEs (object and parent); see connector-contract §8.10.7.

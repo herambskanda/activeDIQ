@@ -1,0 +1,29 @@
+with-dc1-lock: holding dc1 lock /tmp/claude-1000/activediq-dc1.lock (pid 207356, waited 0s)
+=== RUN   TestWKWinCreate
+=== RUN   TestWKWinCreate/Jane,_"Q"_Doé
+=== RUN   TestWKWinCreate/g-global-sec
+=== RUN   TestWKWinCreate/g-universal-dist
+=== RUN   TestWKWinCreate/g-dl-sec
+=== RUN   TestWKWinCreate/WKWPC1
+=== RUN   TestWKWinCreate/WKWPC2
+=== RUN   TestWKWinCreate/wkw_contact
+=== RUN   TestWKWinCreate/wkwou
+--- PASS: TestWKWinCreate (25.82s)
+    --- PASS: TestWKWinCreate/Jane,_"Q"_Doé (3.36s)
+    --- PASS: TestWKWinCreate/g-global-sec (3.42s)
+    --- PASS: TestWKWinCreate/g-universal-dist (3.15s)
+    --- PASS: TestWKWinCreate/g-dl-sec (3.08s)
+    --- PASS: TestWKWinCreate/WKWPC1 (3.18s)
+    --- PASS: TestWKWinCreate/WKWPC2 (3.11s)
+    --- PASS: TestWKWinCreate/wkw_contact (3.11s)
+    --- PASS: TestWKWinCreate/wkwou (3.09s)
+=== RUN   TestWKWinCreateUserPassword
+--- PASS: TestWKWinCreateUserPassword (5.21s)
+=== RUN   TestWKWinUpdate
+--- PASS: TestWKWinUpdate (7.35s)
+=== RUN   TestWKWinDelete
+--- PASS: TestWKWinDelete (4.22s)
+=== RUN   TestWKWinDeleteRetryWithoutDeletedObjectsRights
+--- PASS: TestWKWinDeleteRetryWithoutDeletedObjectsRights (1.91s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/connector/write	44.553s
