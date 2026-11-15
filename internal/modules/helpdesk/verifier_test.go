@@ -112,6 +112,7 @@ type env struct {
 	send   *fakeSender
 	sink   *recSink
 	db     *store.DB
+	owner  func(context.Context, string, ...any) error
 	ten    tenant.ID
 	now    time.Time
 	clockM sync.Mutex
@@ -127,6 +128,7 @@ func each(t *testing.T, self *Target, fn func(t *testing.T, e *env)) {
 		}
 		t.Cleanup(db.Close)
 		e := &env{db: db, send: &fakeSender{}, sink: &recSink{}, now: time.Now().UTC()}
+		e.owner = d.ExecOwner
 		e.ten = tenanttest.Seed(t, d.ExecOwner, "A")
 		e.v = &Verifier{DB: db, Audit: e.sink, Destinations: fakeDirs{}, Authorizer: fakeAuth{self: self}, Sender: e.send, Keys: fakeKey{},
 			Clock: func() time.Time { e.clockM.Lock(); defer e.clockM.Unlock(); return e.now }}

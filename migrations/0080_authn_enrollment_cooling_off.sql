@@ -9,7 +9,8 @@
 -- 'failed' (retrying) and 'abandoned' never start it, so such a factor can never satisfy caller verification
 -- (DM-37.I9). The state machine is pending -> sent | failed | abandoned, failed -> sent | abandoned; sent and
 -- abandoned are final, and the cooling-off window can never be shortened or moved (an attacker with the
--- application role could otherwise pull it forward). Console-account rows keep notice_state NULL.
+-- application role could otherwise pull it forward). The window is stamped from the database clock by the
+-- guard trigger when the state becomes 'sent'; any times in the statement are overwritten. Console-account rows keep notice_state NULL.
 
 ALTER TABLE public.authn_authenticator_enrollments
   ADD COLUMN notice_state text CHECK (notice_state IN ('pending', 'sent', 'failed', 'abandoned')),
@@ -56,12 +57,19 @@ BEGIN
     RAISE EXCEPTION 'authn_authenticator_enrollments: refund_attempt changes only when a step is spent' USING ERRCODE = 'AD403';
   END IF;
   IF NEW.notice_state IS DISTINCT FROM OLD.notice_state THEN
-    IF NOT ((OLD.notice_state = 'pending' AND NEW.notice_state IN ('sent', 'failed', 'abandoned'))
-         OR (OLD.notice_state = 'failed' AND NEW.notice_state IN ('sent', 'abandoned'))) THEN
-      RAISE EXCEPTION 'authn_authenticator_enrollments: notice_state % -> % is not allowed', OLD.notice_state, NEW.notice_state USING ERRCODE = 'AD403';
+    -- IS NOT DISTINCT / COALESCE: a legacy row (notice_state NULL) has no transition out; it stays fail-closed.
+    IF NOT ((OLD.notice_state IS NOT DISTINCT FROM 'pending' AND NEW.notice_state IN ('sent', 'failed', 'abandoned'))
+         OR (OLD.notice_state IS NOT DISTINCT FROM 'failed' AND NEW.notice_state IN ('sent', 'abandoned'))) THEN
+      RAISE EXCEPTION 'authn_authenticator_enrollments: notice_state % -> % is not allowed', COALESCE(OLD.notice_state, 'NULL'), COALESCE(NEW.notice_state, 'NULL') USING ERRCODE = 'AD403';
     END IF;
     IF NEW.state <> 'active' THEN
       RAISE EXCEPTION 'authn_authenticator_enrollments: a notice is recorded only for an active enrolment' USING ERRCODE = 'AD403';
+    END IF;
+    -- The window starts at the database clock, never at a time the caller supplies: whatever the statement
+    -- said is overwritten, so a backdated or future-dated acceptance cannot be forged.
+    IF NEW.notice_state = 'sent' THEN
+      NEW.notice_accepted_at := pg_catalog.now();
+      NEW.cooling_off_until := pg_catalog.now() + interval '24 hours';
     END IF;
   END IF;
   IF OLD.cooling_off_until IS NOT NULL AND (NEW.cooling_off_until IS DISTINCT FROM OLD.cooling_off_until

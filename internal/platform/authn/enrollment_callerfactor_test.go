@@ -162,3 +162,52 @@ func Test_caller_factor_is_tenant_scoped(t *testing.T) {
 		}
 	})
 }
+
+// Security review of T-2144: the first set of the window is stamped by the database clock. A statement that
+// supplies a backdated acceptance, or starts the window on a legacy row (notice_state NULL), gains nothing.
+func Test_cooling_off_start_is_database_clock_and_legacy_rows_stay_closed(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		id, _ := e.enrolDirectory(t, e.a, cfUser)
+		if _, err := e.exec(t, e.a, `UPDATE public.authn_authenticator_enrollments
+			SET notice_state = 'sent', notice_accepted_at = now() - interval '48 hours', cooling_off_until = now() - interval '24 hours'
+			WHERE id = $1::uuid`, id); err != nil {
+			t.Fatalf("a forged 'sent' should be overwritten, not error: %v", err)
+		}
+		var ahead bool
+		if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
+			return tx.QueryRow(ctx, `SELECT cooling_off_until > now() + interval '23 hours' AND notice_accepted_at > now() - interval '1 minute'
+				FROM public.authn_authenticator_enrollments WHERE id = $1::uuid`, id).Scan(&ahead)
+		}); err != nil || !ahead {
+			t.Fatalf("window not stamped from the database clock: %v %v", ahead, err)
+		}
+		if err := e.verifyCaller(t, e.a, cfUser, "000000"); !errors.Is(err, ErrCoolingOff) {
+			t.Fatalf("backdated notice verified: %v", err)
+		}
+
+		// Legacy row: notice_state NULL (predates 0080) cannot be moved to any notice state.
+		lid, _ := e.enrolDirectory(t, e.a, "55555555-5555-4555-8555-555555555555")
+		if err := e.d.ExecOwner(context.Background(), `ALTER TABLE public.authn_authenticator_enrollments DISABLE TRIGGER authn_enrollments_guard;
+			ALTER TABLE public.authn_authenticator_enrollments DISABLE TRIGGER authn_enrollments_insert_guard;
+			SELECT set_config('app.tenant_id', '`+e.a.String()+`', false);
+			UPDATE public.authn_authenticator_enrollments SET notice_state = NULL WHERE id = '`+lid+`'::uuid;
+			ALTER TABLE public.authn_authenticator_enrollments ENABLE TRIGGER authn_enrollments_guard;
+			ALTER TABLE public.authn_authenticator_enrollments ENABLE TRIGGER authn_enrollments_insert_guard`); err != nil {
+			t.Fatal(err)
+		}
+		var legacy string
+		if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
+			return tx.QueryRow(ctx, `SELECT coalesce(notice_state, 'NULL') FROM public.authn_authenticator_enrollments WHERE id = $1::uuid`, lid).Scan(&legacy)
+		}); err != nil || legacy != "NULL" {
+			t.Fatalf("legacy fixture not NULL: %q %v", legacy, err)
+		}
+		for _, st := range []string{"sent", "failed", "abandoned"} {
+			if _, err := e.exec(t, e.a, `UPDATE public.authn_authenticator_enrollments SET notice_state = $2 WHERE id = $1::uuid`, lid, st); err == nil {
+				t.Fatalf("legacy row moved NULL -> %s", st)
+			}
+		}
+		if err := e.notice(t, e.a, lid, NoticeSent); !errors.Is(err, ErrNoticeTransition) && err == nil {
+			t.Fatalf("RecordNotice on legacy row: %v", err)
+		}
+	})
+}

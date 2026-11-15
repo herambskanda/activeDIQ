@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -90,14 +91,28 @@ func totpEnv(t *testing.T, e *env, guid string) (svc *authn.Service, id string, 
 	return svc, id, seed
 }
 
-// notice records the transport's outcome as if it happened `ago` earlier.
+// notice records the transport's outcome, then (for an accepted notice) ages the window as if it had been
+// accepted `ago` earlier. The database stamps the window from its own clock, so ageing is a privileged,
+// test-only step: the owner role switches the guard off for exactly this statement.
 func (e *env) notice(t *testing.T, svc *authn.Service, id string, o authn.NoticeState, ago time.Duration) {
 	t.Helper()
-	skew = -ago
-	defer func() { skew = 0 }()
 	if err := e.db.WithTenant(context.Background(), e.ten, func(ctx context.Context, tx store.Tx) error {
 		return svc.RecordNotice(ctx, tx, e.ten, id, o)
 	}); err != nil {
+		t.Fatal(err)
+	}
+	if o != authn.NoticeSent || ago == 0 {
+		return
+	}
+	if _, err := tenant.Parse(id); err != nil {
+		t.Fatal(err)
+	}
+	sql := fmt.Sprintf(`ALTER TABLE public.authn_authenticator_enrollments DISABLE TRIGGER authn_enrollments_guard;
+		SELECT set_config('app.tenant_id', '%s', false);
+		UPDATE public.authn_authenticator_enrollments SET notice_accepted_at = notice_accepted_at - interval '%d seconds',
+		  cooling_off_until = cooling_off_until - interval '%d seconds' WHERE id = '%s'::uuid;
+		ALTER TABLE public.authn_authenticator_enrollments ENABLE TRIGGER authn_enrollments_guard`, e.ten, int(ago.Seconds()), int(ago.Seconds()), id)
+	if err := e.owner(context.Background(), sql); err != nil {
 		t.Fatal(err)
 	}
 }

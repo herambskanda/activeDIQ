@@ -112,7 +112,7 @@ func (s *Service) VerifyCaller(ctx context.Context, tx store.Tx, tid tenant.ID, 
 }
 
 // RecordNotice records what the transport did with the enrolment notice (ENH-09 §6.5). Accepted starts the
-// 24-hour cooling-off, atomically with the state change; the database refuses any other way to set it, and
+// 24-hour cooling-off at the DATABASE clock, atomically with the state change; the database refuses any other way to set it, and
 // refuses to move it once set. A failure or abandonment never starts it.
 func (s *Service) RecordNotice(ctx context.Context, tx store.Tx, tid tenant.ID, enrollmentID string, outcome NoticeState) error {
 	if tid.IsZero() {
@@ -121,14 +121,13 @@ func (s *Service) RecordNotice(ctx context.Context, tx store.Tx, tid tenant.ID, 
 	if _, err := tenant.Parse(enrollmentID); err != nil {
 		return ErrInvalidInput
 	}
-	now := s.now().UTC()
 	var q string
 	var args []any
 	switch outcome {
 	case NoticeSent:
 		q, args = `UPDATE public.authn_authenticator_enrollments
-			SET notice_state = 'sent', notice_accepted_at = $2, cooling_off_until = $2::timestamptz + interval '24 hours'
-			WHERE id = $1::uuid AND object_guid IS NOT NULL AND state = 'active' AND notice_state IN ('pending', 'failed')`, []any{enrollmentID, now}
+			SET notice_state = 'sent'
+			WHERE id = $1::uuid AND object_guid IS NOT NULL AND state = 'active' AND notice_state IN ('pending', 'failed')`, []any{enrollmentID}
 	case NoticeFailed:
 		q, args = `UPDATE public.authn_authenticator_enrollments SET notice_state = 'failed'
 			WHERE id = $1::uuid AND object_guid IS NOT NULL AND state = 'active' AND notice_state = 'pending'`, []any{enrollmentID}
