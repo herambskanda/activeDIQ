@@ -32,14 +32,22 @@ information a reviewer needs to answer "does this change belong here, and does i
 ## Index
 
 The planned server modules are in [blueprint §5.4](../blueprint.md#54-server-feature-modules-internalmodulesid)
-and the agent modules in §5.5. Add a row here when a page is created.
+and the agent modules in §5.5. Add a row here when a page is created. Pages for platform packages (`keys`, `rbac`, `operation-persistence`) are in [../platform/](../platform/), not here: a page here must have a module (M3a).
 
 | Module | Tier | Owner | Page | Spec |
 | --- | --- | --- | --- | --- |
+| `addc` | agent | windows-engineer | [addc.md](addc.md) | [agent-host-addc-contract](../agent-host-addc-contract.md) |
 | `ad` | server | backend-engineer | [ad.md](ad.md) | [connector-contract §8.10](../connector-contract.md) |
 | `agentfleet` | server | backend-engineer | [agentfleet.md](agentfleet.md) | [agent-host-addc-contract](../agent-host-addc-contract.md) |
+| `compliance` | server | backend-engineer | [compliance.md](compliance.md) | ADR-0005 rule 11 |
+| `connections` | server | backend-engineer | [connections.md](connections.md) | ADR-0013 |
+| `delegation` | server | backend-engineer | [delegation.md](delegation.md) | domain-model DM-34 to DM-36 |
+| `directory` | server | backend-engineer | [directory.md](directory.md) (handlers only; no Module yet) | ADR-0011 |
+| `helpdesk` | server | backend-engineer | [helpdesk.md](helpdesk.md) (engine only; no Module yet) | [enh-09](../../../product/specs/enh-09-otp-and-totp-enrolment.md) |
+| `inventory` | server | backend-engineer | [inventory.md](inventory.md) | domain-model DM-16 |
 | `notify` | server | backend-engineer | [notify.md](notify.md) | [reports-2a](../../../product/specs/reports-2a.md) |
 | `objects` | server | backend-engineer | [objects.md](objects.md) (library package; owns no directory-writing Action, ADR-0015 D2; Module registration is an ADR-0015 follow-up) | domain-model DM-50, DM-51 |
+| `search` | server | backend-engineer | [search.md](search.md) (library; no Module yet) | ADR-0011 |
 | `reports` | server | reporting-engineer | [reports.md](reports.md) (contract ahead of the module, T-0865) | [reports-2a](../../../product/specs/reports-2a.md) |
 
 ## Template

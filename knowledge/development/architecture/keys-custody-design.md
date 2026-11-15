@@ -14,7 +14,7 @@ Addendum to [ADR-0002](../decisions/0002-deployment-model.md) ("Keys and secrets
 a tenant data key (DEK) wrapped by an installation KEK from the profile's key-provider adapter. This
 document specifies what ADR-0002 left open. It adds no new CEO-level decision. Domain: DM-02
 ([domain-model](../domain/domain-model.md)); threat rows TM-TB5-T1..T5, TM-D7, TM-F-SEAL
-([threat-model](threat-model.md)); code: `internal/platform/keys/` ([module note](modules/keys.md)).
+([threat-model](threat-model.md)); code: `internal/platform/keys/` ([platform note](platform/keys.md)).
 Status `draft` until security-architect reviews it; it becomes ADR-0002's accepted addendum when
 FF-KEY-1..6 (below) are green in `make ci`.
 
