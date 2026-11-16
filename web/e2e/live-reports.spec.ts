@@ -37,6 +37,10 @@ test("an ME name opens a library report with real rows in 3 interactions (AC-04,
 }) => {
   const account = await createLocalAccount(`reports-${Date.now().toString(36)}`);
   const runPosts: unknown[] = [];
+  const rowPages: { columns: unknown[]; rows: { cells: unknown[] }[]; rowCount: number }[] = [];
+  page.on("response", async (r) => {
+    if (/\/api\/v1\/reports\/runs\/[^/]+\/rows/.test(r.url()) && r.ok()) rowPages.push(await r.json());
+  });
   page.on("request", (r) => {
     if (r.method() === "POST" && r.url().endsWith("/api/v1/reports/runs")) runPosts.push(r.postData());
   });
@@ -47,7 +51,7 @@ test("an ME name opens a library report with real rows in 3 interactions (AC-04,
   await page.keyboard.press("Enter");
   await page.getByLabel("Authenticator code").fill(nextStepCode(account.seed));
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("combobox", { name: "Search reports" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Search reports/ })).toBeVisible();
   await page.screenshot({ path: `${EVIDENCE}/live-library.png` });
 
   let interactions = 0;
@@ -66,6 +70,15 @@ test("an ME name opens a library report with real rows in 3 interactions (AC-04,
   const rows = page.locator("tbody tr[data-row]");
   await expect(rows.first()).toBeVisible({ timeout: 60_000 });
   expect(await rows.count()).toBeGreaterThan(0);
+  // Rows must show data, not just exist (T-1077 found 3,859 rows of blank cells): the first row's display name
+  // and logon name, as the API returned them, are on screen.
+  const first = rowPages[0]?.rows[0]?.cells ?? [];
+  const shown = first
+    .slice(0, 2)
+    .map((c) => (c as { value?: string }).value ?? "")
+    .filter((v) => v !== "");
+  expect(shown.length, "the API returned a text name for the first row").toBeGreaterThan(0);
+  for (const v of shown) await expect(rows.first()).toContainText(v);
   await expect(page.getByRole("button", { name: /generate/i })).toHaveCount(0);
   expect(interactions).toBeLessThanOrEqual(3);
   expect(runPosts).toHaveLength(1);
