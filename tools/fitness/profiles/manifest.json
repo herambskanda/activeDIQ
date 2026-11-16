@@ -12,6 +12,8 @@
     {"term": "onPremisesSyncEnabled", "kind": "graph-property", "source": "https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0"},
     {"term": "onPremisesDomainName", "kind": "graph-property", "source": "https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0"},
     {"term": "onPremisesImmutableId", "kind": "graph-property", "source": "https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0"},
+    {"term": "onPremisesSecurityIdentifier", "kind": "graph-property", "source": "https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0"},
+    {"term": "onPremisesSynchronization", "kind": "graph-segment", "source": "https://learn.microsoft.com/en-us/graph/api/onpremisesdirectorysynchronization-get?view=graph-rest-1.0"},
     {"term": "onprem_sid", "kind": "token-claim", "source": "https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference"}
   ],
   "literalDenylist": ["saas", "linux-oci"],
@@ -57,8 +59,7 @@
       "check": "P2-oci",
       "subject": "multi-arch (amd64, arm64) OCI server images and the boot smoke of linux-oci and saas (with TM-F-HOST and TM-F-PORTS from threat-model §15)",
       "paths": ["packaging/linux-oci/"],
-      "command": [],
-      "deferral": {"ticket": "T-0927", "expires": "2026-12-15", "adr": "0002-deployment-model.md"},
+      "command": ["go", "run", "./tools/fitness/host", "p2-oci"],
       "reason": "ADR-0002 erratum E-3: packaging/linux-oci/ holds the Dockerfiles and Compose files; the first of them is the first OCI artefact a profile must build and boot"
     },
     {

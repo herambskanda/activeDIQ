@@ -39,7 +39,11 @@ func buildOperation(holdsMinter func() bool, db *store.DB, facts operation.LiveF
 		return nil, ErrNoFacts
 	}
 	ch := audit.NewChainer(db)
-	r, err := operation.NewRunner(operation.Config{DB: db, Audit: ch, Authz: authzr, Registry: reg, Facts: facts, Pinner: pinner, Component: "server"})
+	cfg := operation.Config{DB: db, Audit: ch, Authz: authzr, Registry: reg, Facts: facts, Pinner: pinner, Component: "server"}
+	if sh, ok := authzr.(operation.SiteHints); ok { // the rbac authorizer reads the assignments' site preferences (ADM-133)
+		cfg.Sites = sh
+	}
+	r, err := operation.NewRunner(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("server: operation runner: %w", err)
 	}
@@ -78,7 +82,7 @@ func directoryFacts(reads client.Reads, opts ...client.Option) *client.Client {
 // TM-D19 rule 5 backing-object guard wired to the account and correlation stores and a live root
 // resolver over facts, and the TM-D18 group-membership guard over inventory's group edges. Without a
 // guard its permissions are refused.
-func rbacAuthorizer(db *store.DB, facts rbac.FactsReader) (operation.Authorizer, error) {
+func rbacAuthorizer(db *store.DB, facts rbac.FactsReader) (*rbac.Authorizer, error) {
 	src, err := rbac.NewStore(db)
 	if err != nil {
 		return nil, fmt.Errorf("server: rbac store: %w", err)
@@ -101,3 +105,5 @@ func rbacAuthorizer(db *store.DB, facts rbac.FactsReader) (operation.Authorizer,
 	}
 	return az, nil
 }
+
+var _ operation.SiteHints = (*rbac.Authorizer)(nil)
