@@ -114,13 +114,14 @@ func (s *syncSupervisor) enqueueActive(ctx context.Context, tid tenant.ID) (int,
 // run queues once now (boot) and then every interval until ctx ends. A failed pass is logged and the next
 // tick tries again: the supervisor never stops the server.
 func (s *syncSupervisor) run(ctx context.Context, tid tenant.ID) {
+	log := slog.Default().With("tenant_id", tid.String())
 	pass := func() {
 		n, err := s.enqueueActive(ctx, tid)
 		switch {
 		case err != nil && ctx.Err() == nil:
-			slog.Warn("server: queueing the directory sync failed; will retry", "err", err)
+			log.Warn("server: queueing the directory sync failed; will retry", "err", err)
 		case err == nil && n > 0:
-			slog.Info("server: directory sync queued", "connections", n)
+			log.Info("server: directory sync queued", "connections", n)
 		}
 	}
 	pass()
