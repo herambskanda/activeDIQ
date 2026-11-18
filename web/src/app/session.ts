@@ -19,6 +19,21 @@ export async function loadSession(client: SessionClient): Promise<boolean> {
   return true;
 }
 
+/**
+ * The permission names the session holds (GET /auth/session), for showing navigation the session
+ * can use. Display only: the API authorises every request itself. Any failure answers an empty set,
+ * so a gated entry stays hidden rather than being guessed.
+ */
+export async function loadPermissions(client: SessionClient): Promise<ReadonlySet<string>> {
+  try {
+    const { data, response } = await client.GET("/auth/session");
+    if (!response.ok || data === undefined) return new Set();
+    return new Set(data.permissions);
+  } catch {
+    return new Set();
+  }
+}
+
 /** First factor. Resolves on 204 (a pending sign-in exists); throws ApiError otherwise. */
 export async function submitPassword(
   client: SessionClient,
