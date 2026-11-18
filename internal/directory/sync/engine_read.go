@@ -83,6 +83,9 @@ func (r *readJob) run(ctx context.Context) error {
 			}
 			// More may follow: this batch is not the last. If the stream then ends exactly here, the last
 			// batch is an empty one that carries the pass and the cursor.
+			if err := r.readPasswordChanges(ctx, buf, pre.pin); err != nil {
+				return err
+			}
 			if err := r.flush(ctx, buf, false); err != nil {
 				return err
 			}
@@ -94,6 +97,9 @@ func (r *readJob) run(ctx context.Context) error {
 	}()
 	if err != nil {
 		return r.wrap(err, "read")
+	}
+	if err := r.readPasswordChanges(ctx, buf, pre.pin); err != nil {
+		return err
 	}
 	if err := r.flush(ctx, buf, !r.deferFinish); err != nil {
 		return err
@@ -188,11 +194,6 @@ func (r *readJob) mapEntry(ctx context.Context, mp *Mapper, pre *prescan, en *co
 			o.Ancestry = chain
 		} else {
 			r.rep.AncestryUnresolved++
-		}
-	}
-	if (o.Kind == inventory.KindUser || o.Kind == inventory.KindInetOrgPerson) && o.State == inventory.ObjLive {
-		if err := r.readPasswordChange(ctx, &o, pre.pin); err != nil {
-			return inventory.Observation{}, false, err
 		}
 	}
 	if o.Kind == inventory.KindGroup && o.State == inventory.ObjLive {

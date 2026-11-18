@@ -7,6 +7,8 @@ import (
 	"io"
 	"strings"
 	gosync "sync"
+	"sync/atomic"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -76,6 +78,9 @@ type fakeConnector struct {
 	pwFaults map[string]pwFault
 	// onEntries is called for every batch the fake sends (the memory test samples the heap there).
 	onBatch func()
+	// inFlight/peakReads track the concurrent per-object reads; readDelay holds each one so they overlap.
+	inFlight, peakReads atomic.Int32
+	readDelay           time.Duration
 }
 
 const leakSentinel = "SENTINEL-CN=secret,OU=hidden,DC=leak"
@@ -279,6 +284,13 @@ const (
 // Read serves the per-object read that carries the Cannot Change Password verdict. Without a fault the
 // object is NO_DENY_ACE unless pwStates names another state.
 func (f *fakeConnector) Read(_ context.Context, req *connectorv1.ReadRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[connectorv1.ReadResponse], error) {
+	n := f.inFlight.Add(1)
+	defer f.inFlight.Add(-1)
+	for p := f.peakReads.Load(); n > p && !f.peakReads.CompareAndSwap(p, n); p = f.peakReads.Load() {
+	}
+	if f.readDelay > 0 {
+		time.Sleep(f.readDelay)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.reads) < 10_000 { // the memory test reads 100k users: the fake must not be what grows
