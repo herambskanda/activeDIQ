@@ -3,11 +3,14 @@ package inventory_test
 // Batch-2 library reports on a larger directory (T-0962; ADR-0010 budgets are calibrated by B13). The test
 // loads 20,000 users, 5,000 computers, 1,000 groups (about 40 members each, one chain of nested groups) and
 // 100 OUs, then runs every preset of the ten reports to the end and logs the time. It asserts the counts
-// that must hold at any size, and that no preset takes longer than a generous bound that would catch a
-// nested-loop plan (the planner needs statistics; see Test_group_member_counts_at_scale).
+// that must hold at any size, and that each preset's EXPLAIN plan stays within a budget (planner cost and
+// sequential scans of directory_objects). Plan cost comes from table statistics, not the clock, so it is the same
+// under load (T-2290); a nested-loop plan costs orders of magnitude more (the planner needs statistics; see
+// Test_group_member_counts_at_scale). Timings are logged only.
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strconv"
@@ -29,8 +32,9 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 		t.Skip("loads 25,000 objects")
 	}
 	users, comps, groups, ous := 20000, 5000, 1000, 100
+	full := true
 	if n, err := strconv.Atoi(os.Getenv("ADIQ_SCALE_USERS")); err == nil && n > 0 { // a smaller load to read plans quickly
-		users, comps = n, n/4
+		users, comps, full = n, n/4, false // plan budgets are calibrated for the full load only
 	}
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
@@ -134,13 +138,21 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 			start := time.Now()
 			rows, err := e.runB2(t, l, r.id, r.preset, r.rp, scope, now)
 			took := time.Since(start)
+			pl := e.planOf(t, l, r.id, r.preset, r.rp, scope, now)
+			t.Logf("PLAN %s/%s cost=%.0f seqscans=%d", r.id, r.preset, pl.cost, pl.seqScans)
 			if err != nil {
 				t.Errorf("%s/%s: %v", r.id, r.preset, err)
 				continue
 			}
 			t.Logf("%s/%s (%d subjects): %d rows in %v", r.id, r.preset, len(r.rp.Subjects), len(rows), took.Round(time.Millisecond))
-			if took > 20*time.Second {
-				t.Errorf("%s/%s took %v: check the query plan", r.id, r.preset, took)
+			if full { // wall-clock time depends on machine load, so the plan is what is asserted
+				b, ok := planBudgets[r.id]
+				if !ok {
+					t.Errorf("%s: no plan budget", r.id)
+				} else if pl.cost > b.cost || pl.seqScans > b.seqScans {
+					t.Errorf("%s/%s plan cost %.0f (budget %.0f), %d seq scans of directory_objects (budget %d): check the query plan",
+						r.id, r.preset, pl.cost, b.cost, pl.seqScans, b.seqScans)
+				}
 			}
 		}
 		all := os.Getenv("ADIQ_SCALE_PLANS") != "" // every plan line, not only the scans of the objects table
@@ -186,4 +198,75 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 			t.Errorf("ou-01/all rows = %d, want at least %d", len(rows), ous)
 		}
 	})
+}
+
+type planInfo struct {
+	cost     float64
+	seqScans int // sequential scans of directory_objects anywhere in the plan
+}
+
+// planOf EXPLAINs the compiled statement (no execution) and summarises the planner's view.
+func (e *env) planOf(t *testing.T, l *library.Library, id, preset string, rp report.RunParams, scope authz.ReadScope, now time.Time) planInfo {
+	t.Helper()
+	d, _ := l.Definition(id, 0)
+	q, err := report.Resolve(d.Def, preset, rp, d.Dataset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cq, err := reportsql.Compile(q, d.SQL, scope, reportsql.Inputs{Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, args := cq.Statement()
+	var raw string
+	if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
+		rows, err := tx.Query(ctx, "EXPLAIN (FORMAT JSON) "+text, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			if err := rows.Scan(&raw); err != nil {
+				return err
+			}
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatalf("explain %s/%s: %v", id, preset, err)
+	}
+	var top []struct{ Plan map[string]any }
+	if err := json.Unmarshal([]byte(raw), &top); err != nil || len(top) != 1 {
+		t.Fatalf("explain json %s/%s: %v", id, preset, err)
+	}
+	var pi planInfo
+	pi.cost, _ = top[0].Plan["Total Cost"].(float64)
+	var walk func(n map[string]any)
+	walk = func(n map[string]any) {
+		if n["Node Type"] == "Seq Scan" && n["Relation Name"] == "directory_objects" {
+			pi.seqScans++
+		}
+		if kids, ok := n["Plans"].([]any); ok {
+			for _, k := range kids {
+				if m, ok := k.(map[string]any); ok {
+					walk(m)
+				}
+			}
+		}
+	}
+	walk(top[0].Plan)
+	return pi
+}
+
+// planBudgets are twice the planner cost measured at the full load on PostgreSQL 16 and 18 (T-2290), the maximum
+// over each report's presets, and the measured number of sequential scans of directory_objects (a plan with more
+// has regressed). Several presets are still costly (ou-01 is a correlated count per OU, pwd-01 compares per
+// user); a budget is a regression guard, not a promise that the plan is good. Recalibrate with the PLAN log lines.
+var planBudgets = map[string]struct {
+	cost     float64
+	seqScans int
+}{
+	"pwd-01": {1.3e9, 1}, "pwd-02": {6e3, 1},
+	"grp-01": {1.6e7, 3}, "grp-02": {1.8e7, 1}, "grp-03": {9e6, 1}, "grp-04": {2.3e5, 1},
+	"cmp-01": {6.1e3, 1}, "cmp-02": {6.9e3, 1},
+	"ctc-01": {4.5e3, 1}, "ou-01": {4.6e8, 10},
 }
