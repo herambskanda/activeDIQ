@@ -2055,6 +2055,17 @@ after insert (trigger). I2 at most 3 active jobs (`quarantined`, `running`) per 
 checked under a per-tenant advisory lock. I3 `limit_hit` is set exactly when `state = rejected`, and a
 rejected job has no SHA-256 (nothing was read).
 
+### DM-92 HealthFinding · T · owner `platform/health`
+**Definition.** A condition a producer asks the tenant owner to look at (for example an abandoned TOTP
+enrolment notice, ENH-09 AC-ENR-10), raised under a stable key and cleared by the producer when the
+condition ends. The console lists the open ones. A cleared finding stays as history.
+**Key attributes:** `finding_id` · `key` · `severity` (`info`, `warning`, `critical`) · `message` ·
+`raised_at` · `cleared_at`.
+**Invariants.** I1 at most one open finding per (tenant, key) (partial unique index), so raising again is
+idempotent and a re-raise after a clear opens a new row. I2 raise and clear each append an audit event in
+the same transaction, and only when they change something. I3 `message` is fixed producer text: no secret,
+no personal or directory value. I4 the runtime role cannot delete.
+
 ---
 
 ## 9. ManageEngine concepts → activeDIQ entities
