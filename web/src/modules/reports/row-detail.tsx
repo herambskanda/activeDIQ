@@ -208,7 +208,7 @@ function Membership({
       {moreFailed && <p role="alert">The next names could not be read. Try again.</p>}
       {more && (
         <Button loading={loadingMore} onClick={onMore}>
-          Show more
+          Show {formatCount(Math.min(60, total - out - names.length))} more
         </Button>
       )}
     </Section>

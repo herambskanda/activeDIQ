@@ -177,7 +177,7 @@ const client = () =>
       calls.push(url);
       const path = url.pathname.replace(API_BASE_URL, "");
       if (path === "/reports/definitions/usr-06") return json(200, definition);
-      if (path === "/reports/runs" && req.method === "POST") return json(202, run);
+      if (path === "/reports/runs" && req.method === "POST") return json(202, runOverride ?? run);
       if (path === `/reports/runs/${RUN}/rows`) return json(200, rows);
       const m = path.match(/\/rows\/([^/]+)\/detail$/);
       if (m) return detail(m[1]!, url);
@@ -197,6 +197,7 @@ async function mount(path: string) {
   await settle();
   await settle();
 }
+let runOverride: object | null = null;
 const dock = () => container.querySelector("aside.diq-dock");
 const button = (name: string | RegExp) => {
   const b = [...container.querySelectorAll("button")].find((x) =>
@@ -282,10 +283,10 @@ describe("the change-history row detail pane", () => {
     expect(names()).toBe(60);
     expect(dock()!.textContent).toContain("37 members are outside your scope: counted, not named");
     expect(dock()!.textContent).toContain("Showing 60 of 1,167 added members");
-    await click(button("Show more"));
+    await click(button(/^Show \d+ more$/));
     expect(names()).toBe(120);
     expect(calls.at(-1)!.searchParams.get("cursor")).toBe("c1");
-    expect(() => button("Show more")).toThrow();
+    expect(() => button(/^Show \d+ more$/)).toThrow();
     await click(button("Removed"));
     expect(names()).toBe(3);
     expect(calls.at(-1)!.searchParams.get("side")).toBe("removed");
@@ -350,5 +351,19 @@ describe("the change-history row detail pane", () => {
     expect(dock()!.textContent).toContain(
       "A password was changed or reset. No value is ever shown",
     );
+  });
+
+  it("an empty change-history run says so and offers a wider period", async () => {
+    runOverride = { ...run, rowCount: 0, hiddenGroups: [] };
+    try {
+      await mount("/reports/usr-06?preset=modified");
+      const t = container.textContent!;
+      expect(t).toContain("No changes in the last 7 days");
+      expect(t).not.toContain("No rows match");
+      await click(button("Widen to 30 days"));
+      expect(window.location.search).toContain("days=30");
+    } finally {
+      runOverride = null;
+    }
   });
 });

@@ -259,6 +259,60 @@ function Banners({
   return <>{out}</>;
 }
 
+const hasHistoryEmpty = (d: Pick<Definition, "dataset">) => isChangeHistory(d);
+
+/**
+ * The empty state of a change-history report (design §2): a real none for the period asked, with
+ * the way out (a wider period, the hidden group). Where the history starts per domain is not in the
+ * run record, so no "covers X to now" claim is made here.
+ */
+function HistoryEmpty({
+  run,
+  definition,
+  view,
+  change,
+}: {
+  readonly run: Run;
+  readonly definition: Definition;
+  readonly view: View;
+  readonly change: (n: Partial<View>) => void;
+}) {
+  const preset = definition.presets.find((p) => p.id === (view.preset ?? run.presetId));
+  const days = view.days ?? preset?.periodDays ?? null;
+  const presetHides = preset !== undefined && filtersTest(preset.filters, SERVICE_ACCOUNT_COLUMN);
+  const hidden = run.hiddenGroups.find((g) => !g.locked && presetHides);
+  const wider = days !== null && days < 30;
+  return (
+    <StatePanel
+      title={days !== null ? `No changes in the last ${days} days` : "No changes in this period"}
+      actions={
+        <>
+          {wider && <Button onClick={() => change({ days: 30 })}>Widen to 30 days</Button>}
+          {hidden && (
+            <Button onClick={() => change({ showServiceAccounts: true })}>
+              Show {hidden.label}
+            </Button>
+          )}
+          {view.filters.length > 0 && (
+            <Button onClick={() => change({ filters: [] })}>
+              Remove {view.filters.length === 1 ? "the filter" : "all filters"}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <p>
+        {run.objectsChecked !== null
+          ? `${formatCount(run.objectsChecked)} objects were checked`
+          : "The objects in scope were checked"}
+        {run.asOf !== null ? ` as of ${formatTime(run.asOf)}` : ""}. None had a recorded change that
+        matches.
+        {hidden ? ` ${formatCount(hidden.count)} ${hidden.label} are hidden, not missing.` : ""}
+      </p>
+    </StatePanel>
+  );
+}
+
 function Grid({
   client,
   definition,
@@ -537,6 +591,8 @@ function RunBody({
         </p>
       </StatePanel>
     );
+  } else if ((r.rowCount ?? 0) === 0 && hasHistoryEmpty(definition)) {
+    body = <HistoryEmpty run={r} definition={definition} view={view} change={change} />;
   } else if ((r.rowCount ?? 0) === 0) {
     body = (
       <StatePanel
