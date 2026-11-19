@@ -40,6 +40,10 @@ func (e *env) requireStoredDecisionIsFromScratch(t *testing.T, c inventory.Conne
 	}
 }
 
+// rowVersions identifies every physical row version of the closure table; a row that is inserted or updated gets
+// a new (ctid, xmin), so the versions absent from an earlier snapshot are exactly the rows written since.
+const rowVersions = `SELECT group_guid::text || '/' || ctid::text || '/' || xmin::text FROM public.inventory_group_members`
+
 // Security review of T-0961 (displacement): someone who fills the connection budget before joining a
 // privileged group must not make that group's membership read "too large to list" at the moment they join.
 // Run with a well-known privileged group (RID 512) and an ordinary small group (RID 5555): both are listed
@@ -64,15 +68,12 @@ func Test_group_closure_no_displacement(t *testing.T) {
 			batch = append(batch, hUser{guid: g, sam: fmt.Sprintf("adm%d", i), rid: uint32(19000 + i), uac: i64(uacNormal), read: 15}.obs())
 		}
 		step := 0
-		next := func(obs ...inventory.Observation) time.Duration {
+		next := func(obs ...inventory.Observation) {
 			step++
-			start := time.Now()
 			if _, err := e.populate(t, c, hBase.Add(time.Duration(step)*time.Hour), obs...); err != nil {
 				t.Fatal(err)
 			}
-			took := time.Since(start)
 			e.requireStoredDecisionIsFromScratch(t, c, fmt.Sprintf("after step %d", step))
-			return took
 		}
 		next(batch...)
 		next(hGroup(da, "DomainAdmins", 512, admin1, admin2), hGroup(ops, "Ops", 5555, admin1, admin2), hGroup(big, "Big", 2001, members...))
@@ -100,12 +101,34 @@ func Test_group_closure_no_displacement(t *testing.T) {
 		if rows := e.count(t, `SELECT count(*) FROM public.inventory_group_members`); rows > 2500+200 {
 			t.Errorf("%d closure rows exceed the connection budget plus markers", rows)
 		}
-		// A one-member change to the large group: fast, and the decision is still the from-scratch one.
-		took := next(hUser{guid: hGUID(1, 601), sam: "newcomer", rid: 20001, uac: i64(uacNormal), read: 15}.obs(),
+		// A one-member change to the large group must rewrite only the groups it affects. This is asserted as work
+		// done (physical row versions written), never a wall clock, so host load cannot flake it.
+		before := e.strings(t, rowVersions)
+		total := len(before)
+		next(hUser{guid: hGUID(1, 601), sam: "newcomer", rid: 20001, uac: i64(uacNormal), read: 15}.obs(),
 			hGroup(big, "Big", 2001, append(members, hGUID(1, 601))...))
-		t.Logf("one-member change to the large group: %v", took)
-		if took > 5*time.Second {
-			t.Errorf("a one-member change took %v at a 2,500-row budget, want under 5 s", took)
+		seen := make(map[string]bool, total)
+		for _, v := range before {
+			seen[v] = true
+		}
+		t.Logf("closure held %d rows before the one-member change", total)
+		if total < 1000 {
+			t.Fatalf("only %d closure rows before the change; the test no longer exercises a large closure", total)
+		}
+		// The writer rewrites each affected group in full (Big and the three groups nesting it) and nothing else:
+		// every row of the privileged group, the ordinary group and the 120 filler groups must keep its version.
+		affected := map[string]bool{big: true}
+		for j := 1; j <= 3; j++ {
+			affected[hGUID(3, j)] = true
+		}
+		collateral := 0
+		for _, v := range e.strings(t, rowVersions) {
+			if !seen[v] && !affected[strings.SplitN(v, "/", 2)[0]] {
+				collateral++
+			}
+		}
+		if collateral != 0 {
+			t.Errorf("a one-member change to Big rewrote %d closure rows of groups it does not affect", collateral)
 		}
 		// Privileged members leave: Domain Admins is emptied; still decided from the graph.
 		next(hGroup(da, "DomainAdmins", 512))
