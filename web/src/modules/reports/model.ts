@@ -5,6 +5,9 @@ import type {
   ColumnInfo,
   Definition,
   DefinitionSummary,
+  DetailInteger,
+  DetailText,
+  DetailTime,
   Filter,
   FilterView,
   Preset,
@@ -291,6 +294,8 @@ export interface View {
   readonly order: SortOrder;
   /** The objectGUIDs of the groups or users a subject report is about (GRP-02, GRP-03). */
   readonly subjects: readonly string[];
+  /** The row whose detail pane is open (`?row=<rowKey>`); not part of the run. */
+  readonly row: string | null;
 }
 
 export const EMPTY_VIEW: View = {
@@ -302,6 +307,7 @@ export const EMPTY_VIEW: View = {
   sort: null,
   order: "asc",
   subjects: [],
+  row: null,
 };
 
 export const PERIOD_DAYS: readonly number[] = [7, 30, 90, 180, 365];
@@ -340,6 +346,7 @@ export function parseView(search: URLSearchParams): View {
     sort: sort || null,
     order: search.get("order") === "desc" ? "desc" : "asc",
     subjects: [...new Set(search.getAll("s").filter((g) => GUID.test(g)))].slice(0, MAX_SUBJECTS),
+    row: search.get("row") || null,
   };
 }
 
@@ -351,6 +358,7 @@ export function viewToSearch(v: View): string {
   for (const f of v.filters) p.append("f", `${f.column}:${f.operator}:${f.value}`);
   for (const g of v.subjects) p.append("s", g);
   if (v.showServiceAccounts) p.set("svc", "1");
+  if (v.row) p.set("row", v.row);
   if (v.sort) {
     p.set("sort", v.sort);
     if (v.order === "desc") p.set("order", "desc");
@@ -361,7 +369,7 @@ export function viewToSearch(v: View): string {
 
 /** The part of the view that defines a run: the sort is not part of it (sorting re-orders the same run). */
 export function runKey(v: View): string {
-  return viewToSearch({ ...v, sort: null, order: "asc" });
+  return viewToSearch({ ...v, sort: null, order: "asc", row: null });
 }
 
 /**
@@ -395,6 +403,56 @@ export function buildRunBody(
     ...(view.preset ? { presetId: view.preset } : {}),
     ...(Object.keys(parameters).length > 0 ? { parameters } : {}),
   };
+}
+
+// ---- change-history row detail -------------------------------------------------------------
+
+/** The reports whose rows have a detail pane (USR-06, GRP-05, CMP-03, CTC-02, OU-02) share this dataset. */
+export const CHANGE_HISTORY_DATASET = "inventory.object_changes";
+
+export const isChangeHistory = (d: Pick<Definition, "dataset">) =>
+  d.dataset === CHANGE_HISTORY_DATASET;
+
+/** A time the history holds, or the words for one it does not (FR-09: never blank, never a guess). */
+export function detailTimeText(t: DetailTime, unknown = "Not recorded"): string {
+  return t.kind === "time" ? formatTime(t.value) : unknown;
+}
+
+export function detailTextValue(t: DetailText, absent = "—", unknown = "Not read"): string {
+  if (t.kind === "text") return t.value;
+  return t.kind === "absent" ? absent : unknown;
+}
+
+export function detailIntegerText(n: DetailInteger, unknown = "Not recorded"): string {
+  return n.kind === "integer" ? n.value : unknown;
+}
+
+/** The chip beside the changed-at time: where that time comes from. */
+export function basisText(basis: string): string {
+  switch (basis) {
+    case "origin":
+      return "DC time, originating";
+    case "observed":
+      return "Observed by activeDIQ";
+    case "last_seen":
+      return "Last seen by activeDIQ";
+    default:
+      return basis.replace(/_/g, " ");
+  }
+}
+
+/** The gap line: minutes between the previous observation and this change, with the rule it comes from. */
+export function gapText(minutes: DetailInteger): string {
+  if (minutes.kind !== "integer") return "No earlier observation to compare with";
+  const n = Number(minutes.value);
+  return `${formatCount(n)} min between change and observation`;
+}
+
+/** Why a removed object's restore status is not known (never inferred from elapsed time, spec rule 7). */
+export function restoreReasonText(reason: string): string {
+  if (reason === "deleted_objects_not_readable")
+    return "The connection account cannot read Deleted Objects, and “no such object” there is not proof the tombstone expired.";
+  return reason.replace(/_/g, " ");
 }
 
 // ---- header facts ------------------------------------------------------------------------

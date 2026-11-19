@@ -12,10 +12,12 @@ module (edited by hand until `tools/gen/modules` exists).
 | Module      | Routes                   | Palette                                   | Reads                                                                                                                                       |
 | ----------- | ------------------------ | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `directory` | `/directory/users`       | `directory.search-users` ("Search users") | `searchDirectoryUsers` only                                                                                                                 |
-| `reports`   | `/reports`, `/reports/*` | none (its own `/` search)                 | `listReportDefinitions`, `getReportDefinition`, `createReportRun`, `getReportRun`, `cancelReportRun`, `retryReportRun`, `listReportRunRows` |
+| `reports`   | `/reports`, `/reports/*` | none (its own `/` search)                 | `listReportDefinitions`, `getReportDefinition`, `createReportRun`, `getReportRun`, `cancelReportRun`, `retryReportRun`, `listReportRunRows`, `getReportRunRowDetail` |
 
 Routes end in `/*` for a prefix match (`matchRoute` in `src/app/modules.ts`: an exact path wins, then
 the longest prefix). Screens move between routes with `navigate()` and read the URL with
 `useLocation()` from `src/app/location.ts` (pushState plus a synthetic `popstate`, so back and
 forward work); every report view (preset, period, columns, filters, sort, hidden-account choice) is in
-the URL: `/reports/<id>?preset=&days=&cols=&f=col:op:value&svc=1&sort=&order=`.
+the URL: `/reports/<id>?preset=&days=&cols=&f=col:op:value&svc=1&sort=&order=&row=`. `row` is the open
+row of a change-history report (dataset `inventory.object_changes`: USR-06, GRP-05, CMP-03, CTC-02,
+OU-02): it opens the docked `RowDetailPane` (`row-detail.tsx`) and is not part of the run key.

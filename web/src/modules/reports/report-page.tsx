@@ -8,6 +8,8 @@ import {
   Chip,
   DataGrid,
   type DataGridColumn,
+  DockLayout,
+  Link,
   Progress,
   Skeleton,
   StatePanel,
@@ -23,6 +25,7 @@ import {
 } from "./api";
 import { Controls } from "./controls";
 import { ReportsFrame } from "./frame";
+import { RowDetailPane } from "./row-detail";
 import { SubjectPicker } from "./subjects";
 import {
   ageFromSeconds,
@@ -30,10 +33,12 @@ import {
   failureText,
   filtersTest,
   formatCount,
+  isChangeHistory,
   formatTime,
   freshnessTone,
   OPERATOR_LABEL,
   parseView,
+  runKey,
   SERVICE_ACCOUNT_COLUMN,
   staleCauseText,
   staleChipDetail,
@@ -255,19 +260,26 @@ function Banners({
 }
 
 function Grid({
+  client,
   definition,
   run,
   view,
   rows,
   onSort,
+  onRow,
 }: {
+  readonly client: ApiClient;
   readonly definition: Definition;
   readonly run: Run;
   readonly view: View;
   readonly rows: ReturnType<typeof useRows>;
   readonly onSort: (key: string) => void;
+  /** Opens (or moves, or with null closes) the detail pane: `?row=`. */
+  readonly onRow: (rowKey: string | null, mode: "open" | "step") => void;
 }) {
   const s = rows.state;
+  const hasDetail = isChangeHistory(definition);
+  const pathBase = `/reports/${encodeURIComponent(definition.id)}`;
   const columns = useMemo<DataGridColumn<Row>[]>(
     () =>
       s.status !== "ready"
@@ -281,10 +293,17 @@ function Grid({
             ...(c.type === "time" ? { mono: true } : {}),
             cell: (row: Row) => {
               const cell = row.cells[i];
-              return cell ? cellText(cell, c) : "";
+              const text = cell ? cellText(cell, c) : "";
+              // The first column opens the row's detail pane: a real link to `?row=`, so it works by
+              // pointer and keyboard and can be opened in a new tab.
+              return hasDetail && i === 0 ? (
+                <Link to={`${pathBase}${viewToSearch({ ...view, row: row.rowKey })}`}>{text}</Link>
+              ) : (
+                text
+              );
             },
           })),
-    [s],
+    [s, hasDetail, pathBase, view],
   );
   if (s.status === "loading" || s.status === "idle")
     return <Skeleton label="Loading rows" rows={8} />;
@@ -293,19 +312,57 @@ function Grid({
     if (f.kind === "expired" || f.kind === "scope-changed") return null; // the run panel above says it
     return <FailurePanel failure={f} onRetry={rows.retry} />;
   }
+  const index = view.row === null ? -1 : s.rows.findIndex((r) => r.rowKey === view.row);
+  const at = (i: number) => s.rows[i];
+  const cellOf = (row: Row | undefined, id: string) => {
+    const i = s.columns.findIndex((c) => c.id === id);
+    const cell = row && i >= 0 ? row.cells[i] : undefined;
+    return cell ? cellText(cell, s.columns[i]) : undefined;
+  };
+  const current = index >= 0 ? at(index) : undefined;
+  const prev = index > 0 ? at(index - 1) : undefined;
+  const next = index >= 0 ? at(index + 1) : undefined;
+  const dock =
+    hasDetail && view.row !== null ? (
+      <RowDetailPane
+        client={client}
+        runId={run.id}
+        rowKey={view.row}
+        rowName={cellOf(current, "name")}
+        rowKind={cellOf(current, "change_kind")}
+        position={
+          index >= 0 ? { index: index + 1, total: run.rowCount ?? s.rows.length } : undefined
+        }
+        linkPath={`${pathBase}${viewToSearch(view)}`}
+        onClose={() => onRow(null, "open")}
+        onPrev={prev ? () => onRow(prev.rowKey, "step") : undefined}
+        onNext={next ? () => onRow(next.rowKey, "step") : undefined}
+      />
+    ) : undefined;
+  const grid = (
+    <DataGrid
+      caption={`${definition.name}: ${formatCount(run.rowCount ?? s.rows.length)} rows`}
+      columns={columns}
+      rows={s.rows}
+      rowKey={(r) => r.rowKey}
+      sort={view.sort ? { key: view.sort, dir: view.order } : null}
+      onSort={onSort}
+      busy={s.busy}
+      resizable
+      visibleRows={18}
+      {...(hasDetail
+        ? {
+            currentRowKey: view.row,
+            // With the pane open, moving through the grid moves the pane; opening it is a link.
+            onActiveRowChange: (r: Row) => view.row !== null && onRow(r.rowKey, "step"),
+            onEscape: () => view.row !== null && onRow(null, "open"),
+          }
+        : {})}
+    />
+  );
   return (
     <>
-      <DataGrid
-        caption={`${definition.name}: ${formatCount(run.rowCount ?? s.rows.length)} rows`}
-        columns={columns}
-        rows={s.rows}
-        rowKey={(r) => r.rowKey}
-        sort={view.sort ? { key: view.sort, dir: view.order } : null}
-        onSort={onSort}
-        busy={s.busy}
-        resizable
-        visibleRows={18}
-      />
+      {hasDetail ? <DockLayout dock={dock}>{grid}</DockLayout> : grid}
       <p className="rp-pager" role="status">
         Showing {formatCount(s.rows.length)} of {formatCount(run.rowCount ?? s.rows.length)} rows
         {s.more && (
@@ -334,7 +391,7 @@ function RunBody({
   readonly client: ApiClient;
   readonly definition: Definition;
   readonly view: View;
-  readonly change: (n: Partial<View>) => void;
+  readonly change: (n: Partial<View>, o?: { readonly replace?: boolean }) => void;
   readonly rs: RunState;
   readonly rerun: () => void;
   readonly cancel: (id: string) => void;
@@ -354,6 +411,10 @@ function RunBody({
     else if (view.order === "asc") change({ order: "desc" });
     else change({ sort: null, order: "asc" });
   };
+
+  // Opening a row is a new history entry; stepping to the next row rewrites it, so back does not replay every arrow key.
+  const onRow = (rowKey: string | null, mode: "open" | "step") =>
+    change({ row: rowKey }, { replace: mode === "step" });
 
   if (rs.status === "starting") return <Skeleton label="Starting the report" rows={8} />;
   if (rs.status === "failed")
@@ -498,7 +559,17 @@ function RunBody({
       </StatePanel>
     );
   } else {
-    body = <Grid definition={definition} run={r} view={view} rows={rows} onSort={onSort} />;
+    body = (
+      <Grid
+        client={client}
+        definition={definition}
+        run={r}
+        view={view}
+        rows={rows}
+        onSort={onSort}
+        onRow={onRow}
+      />
+    );
   }
   return (
     <>
@@ -527,8 +598,12 @@ export function ReportPage({ client = api }: { readonly client?: ApiClient }) {
   const { state: rs, rerun, cancel, retry } = useReportRun(client, runnable, view);
   const run = rs.status === "run" ? rs.run : null;
 
-  const change = (next: Partial<View>) =>
-    navigate(`/reports/${encodeURIComponent(id)}${viewToSearch({ ...view, ...next })}`);
+  const change = (next: Partial<View>, options: { readonly replace?: boolean } = {}) => {
+    const merged = { ...view, ...next };
+    // A different run has different rows: the open row does not carry over to it.
+    const row = "row" in next || runKey(merged) === runKey(view) ? merged.row : null;
+    navigate(`/reports/${encodeURIComponent(id)}${viewToSearch({ ...merged, row })}`, options);
+  };
 
   let content: ReactNode;
   if (def.status === "loading") content = <Skeleton label="Loading the report" rows={8} />;
