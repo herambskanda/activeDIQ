@@ -15,5 +15,7 @@
 // Handlers (handlers.go, contract api/openapi/modules/helpdesk.yaml) are the HTTP edge: POST only, CSRF through apihost,
 // idempotent through IssueOnce and VerifyOnce (idempotency.go), one uniform refusal per route padded to RefusalFloor, and
 // per-session and per-IP limits on top of the engine's. Like the directory module it has no Action and no Module value yet,
-// so it is not in modules.gen.go; the sheet and the port adapters in the composition root are follow-ups.
+// so it is not in modules.gen.go. The four port adapters, the engine and the routes are built in the composition root
+// (internal/compose/server/helpdesk.go) because they need the connector read, the inventory, RBAC, the tenant key and the
+// mail relay; the same package runs the request-key retention job (helpdeskpurge.go). The sheet is a follow-up.
 package helpdesk
