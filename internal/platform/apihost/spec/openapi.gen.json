@@ -71,6 +71,28 @@
         },
         "x-activediq-tag": "platform.notify"
       },
+      "ExplorerConnectionId": {
+        "description": "Narrows to one AD connection.",
+        "in": "query",
+        "name": "connection_id",
+        "required": false,
+        "schema": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "x-activediq-tag": "directory"
+      },
+      "ExplorerObjectGuid": {
+        "description": "The objectGUID of the container or object. A DN is never accepted.",
+        "in": "path",
+        "name": "objectGuid",
+        "required": true,
+        "schema": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "x-activediq-tag": "directory"
+      },
       "ExportId": {
         "description": "The export.",
         "in": "path",
@@ -105,6 +127,16 @@
           "type": "string"
         }
       },
+      "MembershipSide": {
+        "description": "Which side of a membership change the names are paged from. Absent is added. Ignored for a row that is not a membership change.",
+        "in": "query",
+        "name": "side",
+        "required": false,
+        "schema": {
+          "$ref": "#/components/schemas/ReportMembershipSide"
+        },
+        "x-activediq-tag": "reports"
+      },
       "OperationId": {
         "description": "The operation to undo: the value of the ActiveDIQ-Operation-Id header that the Action-backed write answered.",
         "in": "path",
@@ -135,6 +167,17 @@
           "type": "integer"
         }
       },
+      "PolicyId": {
+        "description": "The rowKey of a policy row of the run (a GUID).",
+        "in": "path",
+        "name": "policyId",
+        "required": true,
+        "schema": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "x-activediq-tag": "reports"
+      },
       "RequiredIdempotencyKey": {
         "description": "The request ID. It names the audit events of the change and makes a retry of a create safe.",
         "in": "header",
@@ -156,6 +199,17 @@
         "schema": {
           "maxLength": 256,
           "minLength": 1,
+          "type": "string"
+        },
+        "x-activediq-tag": "reports"
+      },
+      "RowKey": {
+        "description": "The rowKey of a row of the run; for a change-history run, the object's GUID.",
+        "in": "path",
+        "name": "rowKey",
+        "required": true,
+        "schema": {
+          "format": "uuid",
           "type": "string"
         },
         "x-activediq-tag": "reports"
@@ -311,6 +365,47 @@
           }
         },
         "description": "The directory is unavailable"
+      },
+      "ExplorerCursorInvalid": {
+        "content": {
+          "application/problem+json": {
+            "example": {
+              "errors": [
+                {
+                  "code": "cursor_invalid",
+                  "detail": "The cursor cannot be used. Start again from the first page.",
+                  "in": "query",
+                  "pointer": "cursor"
+                }
+              ],
+              "status": 400,
+              "title": "The paging parameters cannot be used",
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "type": "/problems/explorer-query-invalid"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "description": "The paging parameters cannot be used. errors[].code says why: cursor_invalid (bad, forged or mismatched cursor: a cursor from another node, view or scope; nothing is read), or a malformed limit or view. No DN or cursor content is echoed."
+      },
+      "ExplorerUnavailable": {
+        "content": {
+          "application/problem+json": {
+            "example": {
+              "detail": "The directory is busy. Try again.",
+              "status": 503,
+              "title": "The directory is busy",
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "type": "/problems/explorer-unavailable"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "description": "Explorer could not finish in time"
       },
       "Forbidden": {
         "content": {
@@ -656,6 +751,21 @@
         },
         "description": "The sign-in did not succeed. One answer for every cause (unknown account, wrong secret, non-local account, disabled account, throttled account, expired or exhausted pending sign-in), so the response teaches a caller nothing (TM section 7.6 rule 2). It never carries a detail."
       },
+      "StepUpRefused": {
+        "content": {
+          "application/problem+json": {
+            "example": {
+              "status": 403,
+              "title": "Step-up verification refused",
+              "type": "/problems/step-up-refused"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "description": "The step-up re-verification did not succeed. One answer for every cause (wrong, replayed or paused code, no enrolled factor, an account that is no longer active, a spent failure budget), so the response teaches a caller nothing about which enrolment exists or matched (TM-D16, TM-D30). It never carries a detail or an errors member."
+      },
       "StepUpRequired": {
         "content": {
           "application/problem+json": {
@@ -773,7 +883,7 @@
       },
       "AssignmentRoot": {
         "additionalProperties": false,
-        "description": "One scope root of an assignment (DM-35). exclude subtracts the subtree from the scope.",
+        "description": "One scope root of an assignment (DM-35). exclude subtracts the subtree from the scope; ou_one_level is an include only and its guid is an OU, never the connection.",
         "properties": {
           "connectionId": {
             "format": "uuid",
@@ -803,6 +913,7 @@
         "enum": [
           "naming_context",
           "ou_subtree",
+          "ou_one_level",
           "entra_tenant",
           "tier0_scope",
           "tenant"
@@ -853,6 +964,109 @@
         ],
         "type": "object",
         "x-activediq-tag": "platform.authn"
+      },
+      "ConnectionHealth": {
+        "additionalProperties": false,
+        "description": "The health of one connection. Nothing here is a credential or an identity the connection binds as.",
+        "properties": {
+          "dcReachable": {
+            "description": "Domain controllers that answered the last probe.",
+            "maximum": 1000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "dcTotal": {
+            "description": "Domain controllers known for the connection.",
+            "maximum": 1000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "displayName": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "lagSeconds": {
+            "description": "Seconds since the last successful sync, at the time of the answer. Null when it has never synced.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lastSyncAt": {
+            "description": "The last successful sync, UTC. Null when the connection has never synced.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/ConnectionHealthState"
+          }
+        },
+        "required": [
+          "id",
+          "displayName",
+          "state",
+          "lastSyncAt",
+          "lagSeconds",
+          "dcReachable",
+          "dcTotal"
+        ],
+        "type": "object",
+        "x-activediq-tag": "connections"
+      },
+      "ConnectionHealthList": {
+        "additionalProperties": false,
+        "description": "One row per readable connection. Not paged, because a tenant has few connections; at most 256.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionHealth"
+            },
+            "maxItems": 256,
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object",
+        "x-activediq-tag": "connections"
+      },
+      "ConnectionHealthState": {
+        "description": "synced, lagging (last sync older than its interval, or some DCs unreachable), dc_unreachable (no DC reachable) or suspended (paused by an administrator).",
+        "enum": [
+          "synced",
+          "lagging",
+          "dc_unreachable",
+          "suspended"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "connections"
+      },
+      "ConnectionSummary": {
+        "additionalProperties": false,
+        "description": "How many connections the tenant has. A count only; no connection is identified.",
+        "properties": {
+          "connectionCount": {
+            "maximum": 256,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "connectionCount"
+        ],
+        "type": "object",
+        "x-activediq-tag": "connections"
       },
       "CsrfValue": {
         "description": "Which header carries the CSRF value and what it is. Named value, not token, because it is not a credential.",
@@ -1251,6 +1465,247 @@
           "items"
         ],
         "type": "object",
+        "x-activediq-tag": "directory"
+      },
+      "ExplorerChildren": {
+        "description": "One keyset page of admitted children. No count is returned.",
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExplorerEntry"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "more": {
+            "description": "True when the page may not be the last, including a short page that stopped at the examination ceiling.",
+            "type": "boolean"
+          },
+          "nextCursor": {
+            "description": "Pass back unchanged for the next page. Null on the last page.",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "more",
+          "asOf"
+        ],
+        "type": "object",
+        "x-activediq-tag": "directory"
+      },
+      "ExplorerEntry": {
+        "description": "One live AD object, the same shape in the tree and the table. Keyed by objectGuid; there is no DN. name is the RDN value (or the display name), never a path. parentGuid is the row's own parent read in the same statement as the row.",
+        "properties": {
+          "connectionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "hasChildren": {
+            "description": "For a container, whether an admitted live child exists; null for a leaf.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "isContainer": {
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ExplorerKind"
+          },
+          "name": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "objectClass": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "objectGuid": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "parentGuid": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "readOnly": {
+            "description": "True for a Tier-0 object; the console disables write actions on it.",
+            "type": "boolean"
+          },
+          "samAccountName": {
+            "description": "Empty when absent.",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "tier0": {
+            "description": "True unless the inventory holds a classifier result saying otherwise (fails closed).",
+            "type": "boolean"
+          },
+          "upn": {
+            "description": "Empty when absent.",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "whenChanged": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "objectGuid",
+          "connectionId",
+          "parentGuid",
+          "kind",
+          "objectClass",
+          "name",
+          "isContainer",
+          "hasChildren",
+          "tier0",
+          "readOnly",
+          "samAccountName",
+          "upn",
+          "enabled",
+          "whenChanged"
+        ],
+        "type": "object",
+        "x-activediq-tag": "directory"
+      },
+      "ExplorerKind": {
+        "description": "What the object is. Domain heads and built-in containers are other or container; isContainer, not kind, says whether it can hold children.",
+        "enum": [
+          "ou",
+          "container",
+          "user",
+          "inetorgperson",
+          "group",
+          "computer",
+          "contact",
+          "gmsa",
+          "fsp",
+          "other"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "directory"
+      },
+      "ExplorerNode": {
+        "description": "One node, the admitted path to it, and the freshness of the inventory behind them.",
+        "properties": {
+          "ambiguous": {
+            "description": "True when the GUID had more than one admitted live row and the newest was chosen. Absent otherwise.",
+            "type": "boolean"
+          },
+          "asOf": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "node": {
+            "$ref": "#/components/schemas/ExplorerEntry"
+          },
+          "path": {
+            "description": "Admitted live ancestors ending at the node's parent, root first. Empty when the node is a root.",
+            "items": {
+              "$ref": "#/components/schemas/ExplorerPathItem"
+            },
+            "maxItems": 128,
+            "type": "array"
+          }
+        },
+        "required": [
+          "node",
+          "path",
+          "asOf"
+        ],
+        "type": "object",
+        "x-activediq-tag": "directory"
+      },
+      "ExplorerPathItem": {
+        "description": "One admitted live ancestor, for the breadcrumb and for expanding the tree by GUID.",
+        "properties": {
+          "name": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "objectGuid": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "objectGuid",
+          "name"
+        ],
+        "type": "object",
+        "x-activediq-tag": "directory"
+      },
+      "ExplorerRoots": {
+        "description": "The containers the caller's scope admits as tree roots, with the freshness of the inventory behind them.",
+        "properties": {
+          "asOf": {
+            "description": "The oldest last-sync time of the connections the caller may read. Null when nothing has synced yet.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExplorerEntry"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          "more": {
+            "description": "True when more than 500 roots exist; the console says to refine in Search. There is no cursor.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "more",
+          "asOf"
+        ],
+        "type": "object",
+        "x-activediq-tag": "directory"
+      },
+      "ExplorerView": {
+        "description": "containers is the tree level (containers only); all is the table (every kind).",
+        "enum": [
+          "containers",
+          "all"
+        ],
+        "type": "string",
         "x-activediq-tag": "directory"
       },
       "GUIDRef": {
@@ -1790,6 +2245,10 @@
       },
       "OperationTarget": {
         "discriminator": {
+          "mapping": {
+            "directory": "#/components/schemas/OperationTargetDirectory",
+            "store": "#/components/schemas/OperationTargetStore"
+          },
           "propertyName": "kind"
         },
         "oneOf": [
@@ -1887,6 +2346,15 @@
       "OperationValue": {
         "description": "One side of a change, rendered by the Action for display. redacted stands for a secret or an erased personal value.",
         "discriminator": {
+          "mapping": {
+            "absent": "#/components/schemas/OperationValueAbsent",
+            "boolean": "#/components/schemas/OperationValueBoolean",
+            "integer": "#/components/schemas/OperationValueInteger",
+            "redacted": "#/components/schemas/OperationValueRedacted",
+            "text": "#/components/schemas/OperationValueText",
+            "textList": "#/components/schemas/OperationValueTextList",
+            "time": "#/components/schemas/OperationValueTime"
+          },
           "propertyName": "kind"
         },
         "oneOf": [
@@ -2204,6 +2672,18 @@
       "ReportCell": {
         "description": "One typed cell; the kinds map one to one onto report.Cell in modules/reports.md 6.2 (text s, integer i, boolean b, time t, enum e, guid g, textList l, absent a, never n, unknown u). unknown is shown rather than an inferred value when an input is missing (FR-09). absent is a missing value, distinct from empty text; never is a value that cannot occur, such as a last logon of an account that has never logged on.",
         "discriminator": {
+          "mapping": {
+            "absent": "#/components/schemas/ReportCellAbsent",
+            "boolean": "#/components/schemas/ReportValueBoolean",
+            "enum": "#/components/schemas/ReportValueEnum",
+            "guid": "#/components/schemas/ReportCellGuid",
+            "integer": "#/components/schemas/ReportCellInteger",
+            "never": "#/components/schemas/ReportCellNever",
+            "text": "#/components/schemas/ReportCellText",
+            "textList": "#/components/schemas/ReportCellTextList",
+            "time": "#/components/schemas/ReportValueTime",
+            "unknown": "#/components/schemas/ReportCellUnknown"
+          },
           "propertyName": "kind"
         },
         "oneOf": [
@@ -2297,7 +2777,7 @@
       },
       "ReportCellNever": {
         "additionalProperties": false,
-        "description": "The value can never exist for this object, as distinct from absent (not yet set).",
+        "description": "The value can never exist for this object, as distinct from absent (not yet set). In the SYS-01 policy columns it is the policy's own no-limit setting, read from 0 or the minimum signed 64-bit value by the 2a codec: in max_age it is \"Never expires\", in lockout_threshold \"Never locks\", in lockout_duration \"Until an administrator unlocks\". The column says which; no other policy column carries it. For a client that compares policies, such a cell is the loosest value of its column, not the smallest number: it is never an integer 0 and must not be ordered as one.",
         "properties": {
           "kind": {
             "const": "never",
@@ -2387,7 +2867,7 @@
         "x-activediq-tag": "reports"
       },
       "ReportColumnId": {
-        "description": "A column of the dataset registry (DM-70) that a 2a report carries. Closed: a column name that is not listed is refused, and a column the chosen definition does not carry is a 400 with code column_not_available. The registry holds no secret attribute (D8).",
+        "description": "A column of the dataset registry (DM-70) that a 2a report carries. Closed: a column name that is not listed is refused, and a column the chosen definition does not carry is a 400 with code column_not_available. The registry holds no secret attribute (D8). Policy columns (SYS-01, one row per policy, rowKey the policy GUID): policy_name (text); policy_kind (enum domain or pso, the ReportPolicyKindValue); precedence (integer, count; absent on the domain row); applies_to_count (integer, count of direct targets in the runner's scope, 0 for a PSO with none, absent on the domain row); applies_to_first (textList, the first two target names by name order, empty when none; the full list is listReportRunPolicyTargets); min_length, history_length, lockout_threshold (integer, count); max_age, min_age, lockout_duration, lockout_window (integer, seconds; max_age, lockout_threshold and lockout_duration are a never cell when the policy sets no limit, see ReportCellNever); complexity and reversible_encryption (boolean). A value that was not read is an unknown cell, never 0 or false. Deltas against the domain row are computed by the client from these typed cells (the unit is on the column); the server sends no delta text.",
         "enum": [
           "name",
           "logon_name",
@@ -2439,13 +2919,27 @@
           "groups",
           "other_objects",
           "objects_in_subtree",
-          "email"
+          "email",
+          "policy_name",
+          "policy_kind",
+          "precedence",
+          "applies_to_count",
+          "applies_to_first",
+          "min_length",
+          "history_length",
+          "max_age",
+          "min_age",
+          "complexity",
+          "reversible_encryption",
+          "lockout_threshold",
+          "lockout_duration",
+          "lockout_window"
         ],
         "type": "string",
         "x-activediq-tag": "reports"
       },
       "ReportColumnInfo": {
-        "description": "A column of a definition, or of one run (a label can change with the run, such as Last logon (at least)). filterOperators are the operators the column takes.",
+        "description": "A column of a definition, or of one run (a label can change with the run, such as Last logon (at least)). filterOperators are the operators the column takes. unit is present on an integer column that measures something, so a client can compare and format its cells without parsing text.",
         "properties": {
           "choices": {
             "items": {
@@ -2482,6 +2976,9 @@
           },
           "type": {
             "$ref": "#/components/schemas/ReportColumnTypeValue"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/ReportColumnUnitValue"
           }
         },
         "required": [
@@ -2505,6 +3002,16 @@
           "boolean",
           "time",
           "enum"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "reports"
+      },
+      "ReportColumnUnitValue": {
+        "description": "What an integer column counts. count: a number of things (characters, remembered passwords, failed attempts, targets) or a rank (precedence). seconds: a length of time in whole seconds (maximum and minimum password age, lockout duration and observation window); the cell is the exact value, the console formats it.",
+        "enum": [
+          "count",
+          "seconds"
         ],
         "type": "string",
         "x-activediq-enum": "open",
@@ -2540,6 +3047,19 @@
             "maximum": 100000,
             "minimum": 0,
             "type": "integer"
+          },
+          "label": {
+            "description": "The header text, \"Read from 2 of 3 DCs · 1 unreachable: dc2.example.test: timeout\".",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "unreachable": {
+            "description": "The DCs that did not answer, each with the fixed code it gave (never driver text). Empty when coverage is complete.",
+            "items": {
+              "$ref": "#/components/schemas/ReportUnreachableDc"
+            },
+            "maxItems": 50,
+            "type": "array"
           }
         },
         "required": [
@@ -2621,6 +3141,9 @@
             "maximum": 1000000,
             "minimum": 1,
             "type": "integer"
+          },
+          "widget": {
+            "$ref": "#/components/schemas/ReportWidgetProfile"
           }
         },
         "required": [
@@ -2764,6 +3287,225 @@
         ],
         "type": "string",
         "x-activediq-enum": "open",
+        "x-activediq-tag": "reports"
+      },
+      "ReportDetailActor": {
+        "description": "Who made the change. notRecorded: the directory does not hold it (spec rule 6). activediq: the change was made through activeDIQ, so the principal and the operation are known; operation is the handle of the operation.",
+        "discriminator": {
+          "mapping": {
+            "activediq": "#/components/schemas/ReportDetailActorActiveDiq",
+            "notRecorded": "#/components/schemas/ReportDetailActorNotRecorded"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ReportDetailActorNotRecorded"
+          },
+          {
+            "$ref": "#/components/schemas/ReportDetailActorActiveDiq"
+          }
+        ],
+        "x-activediq-tag": "reports"
+      },
+      "ReportDetailActorActiveDiq": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "activediq",
+            "type": "string"
+          },
+          "operation": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "principal": {
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "principal",
+          "operation"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportDetailActorNotRecorded": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "notRecorded",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportDetailAttribute": {
+        "additionalProperties": false,
+        "description": "One attribute the change touched, with its name, the originating time and the replication version where recorded, each unknown where not. Never a value.",
+        "properties": {
+          "name": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "originAt": {
+            "$ref": "#/components/schemas/ReportDetailTime"
+          },
+          "version": {
+            "$ref": "#/components/schemas/ReportDetailInteger"
+          }
+        },
+        "required": [
+          "name",
+          "originAt",
+          "version"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportDetailBasisValue": {
+        "description": "Where a time comes from. origin: the DC time of the change, from replication metadata (independent of the DC). observed: the time activeDIQ observed it. last_seen: the object as last observed before it left the feed.",
+        "enum": [
+          "origin",
+          "observed",
+          "last_seen"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "reports"
+      },
+      "ReportDetailInteger": {
+        "description": "A whole number as a decimal string, or unknown when the history does not hold it.",
+        "discriminator": {
+          "mapping": {
+            "integer": "#/components/schemas/ReportCellInteger",
+            "unknown": "#/components/schemas/ReportCellUnknown"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ReportCellInteger"
+          },
+          {
+            "$ref": "#/components/schemas/ReportCellUnknown"
+          }
+        ],
+        "x-activediq-tag": "reports"
+      },
+      "ReportDetailObject": {
+        "additionalProperties": false,
+        "description": "The object the change is on. dn is the full distinguished name, an attribute of the object and never a key; the client addresses the object by objectGuid. For a removed row every field is as last seen by activeDIQ. logonName is absent for a kind without one (a group or OU).",
+        "properties": {
+          "dn": {
+            "$ref": "#/components/schemas/ReportDetailText"
+          },
+          "domain": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "logonName": {
+            "$ref": "#/components/schemas/ReportDetailText"
+          },
+          "name": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "objectGuid": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "ouPath": {
+            "$ref": "#/components/schemas/ReportDetailText"
+          }
+        },
+        "required": [
+          "objectGuid",
+          "name",
+          "logonName",
+          "domain",
+          "ouPath",
+          "dn"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportDetailText": {
+        "description": "Text, absent when the object has none, or unknown when it was not read.",
+        "discriminator": {
+          "mapping": {
+            "absent": "#/components/schemas/ReportCellAbsent",
+            "text": "#/components/schemas/ReportCellText",
+            "unknown": "#/components/schemas/ReportCellUnknown"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ReportCellText"
+          },
+          {
+            "$ref": "#/components/schemas/ReportCellAbsent"
+          },
+          {
+            "$ref": "#/components/schemas/ReportCellUnknown"
+          }
+        ],
+        "x-activediq-tag": "reports"
+      },
+      "ReportDetailTime": {
+        "description": "An instant the history holds, or unknown when it does not.",
+        "discriminator": {
+          "mapping": {
+            "time": "#/components/schemas/ReportValueTime",
+            "unknown": "#/components/schemas/ReportCellUnknown"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ReportValueTime"
+          },
+          {
+            "$ref": "#/components/schemas/ReportCellUnknown"
+          }
+        ],
+        "x-activediq-tag": "reports"
+      },
+      "ReportDetailWhen": {
+        "additionalProperties": false,
+        "description": "When the change happened. changedAt is the originating time where the history holds one, else the observed time, and basis says which. observedAt is always the observation time. gapMinutes is the minutes between the previous observation and this one, unknown when there is no previous observation. observationBased is always true: several changes between two observations show as one.",
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/ReportDetailBasisValue"
+          },
+          "changedAt": {
+            "$ref": "#/components/schemas/ReportDetailTime"
+          },
+          "gapMinutes": {
+            "$ref": "#/components/schemas/ReportDetailInteger"
+          },
+          "observationBased": {
+            "type": "boolean"
+          },
+          "observedAt": {
+            "$ref": "#/components/schemas/ReportDetailTime"
+          }
+        },
+        "required": [
+          "changedAt",
+          "basis",
+          "observedAt",
+          "gapMinutes",
+          "observationBased"
+        ],
+        "type": "object",
         "x-activediq-tag": "reports"
       },
       "ReportEmptyReason": {
@@ -2964,6 +3706,13 @@
       "ReportFilter": {
         "description": "A typed filter tree over registry columns. A node names a column from the closed list and a typed value; there is no expression, no raw LDAP, no SQL. The tree is at most four levels deep and 64 nodes; deeper is a 400 with code filter_too_complex. The server checks each operator and value against the column's type.",
         "discriminator": {
+          "mapping": {
+            "compare": "#/components/schemas/ReportFilterCompare",
+            "group": "#/components/schemas/ReportFilterGroup",
+            "in": "#/components/schemas/ReportFilterIn",
+            "presence": "#/components/schemas/ReportFilterPresence",
+            "relative_time": "#/components/schemas/ReportFilterRelative"
+          },
           "propertyName": "kind"
         },
         "oneOf": [
@@ -3225,6 +3974,10 @@
       "ReportFilterView": {
         "description": "A filter as the server stores it. A condition's column is a registry column ID.",
         "discriminator": {
+          "mapping": {
+            "condition": "#/components/schemas/ReportFilterConditionView",
+            "group": "#/components/schemas/ReportFilterGroupView"
+          },
           "propertyName": "kind"
         },
         "oneOf": [
@@ -3349,6 +4102,113 @@
         "x-activediq-enum": "open",
         "x-activediq-tag": "reports"
       },
+      "ReportLatestRun": {
+        "description": "The caller's latest run of one report for a widget. runId, asOf, rowCount, finishedAt and expiresAt describe the run the state names and are null for never_run and unavailable. rowCount is null when state is scope_changed, expired, failed or running without a current result. table is present only when rows=10 was asked and the state serves rows. inFlight is a newer queued or running run. failure is the reason of a failed run.",
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "failure": {
+            "$ref": "#/components/schemas/ReportFailure"
+          },
+          "finishedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/ReportFreshness"
+          },
+          "inFlight": {
+            "$ref": "#/components/schemas/ReportRunSummary"
+          },
+          "rowCount": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "runId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReportLatestState"
+          },
+          "table": {
+            "$ref": "#/components/schemas/ReportLatestTable"
+          }
+        },
+        "required": [
+          "state",
+          "runId",
+          "asOf",
+          "rowCount",
+          "finishedAt",
+          "expiresAt"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportLatestState": {
+        "description": "What a Home widget renders for the caller's latest run (specs/home-report-widgets.md 3.3).",
+        "enum": [
+          "current",
+          "stale_data",
+          "scope_changed",
+          "expired",
+          "running",
+          "failed",
+          "never_run",
+          "unavailable"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "reports"
+      },
+      "ReportLatestTable": {
+        "description": "The first rows of a current run in the columns of the definition's widget profile, in the profile's order.",
+        "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/ReportColumnInfo"
+            },
+            "maxItems": 5,
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ReportRow"
+            },
+            "maxItems": 10,
+            "type": "array"
+          }
+        },
+        "required": [
+          "columns",
+          "rows"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
       "ReportMeName": {
         "description": "An exact ManageEngine report name and the preset that answers it (spec 6.2).",
         "properties": {
@@ -3366,6 +4226,67 @@
           "presetId"
         ],
         "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportMembershipName": {
+        "additionalProperties": false,
+        "description": "One member added or removed, addressed by objectGUID. The name is the one last observed.",
+        "properties": {
+          "name": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "objectGuid": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "objectGuid",
+          "name"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportMembershipNamePage": {
+        "additionalProperties": false,
+        "description": "One page of in-scope member names of one side of a membership change, by name then objectGUID, stable.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReportMembershipName"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "items",
+          "page"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportMembershipSide": {
+        "description": "Which side of a membership change to page. A closed request enum.",
+        "enum": [
+          "added",
+          "removed"
+        ],
+        "type": "string",
+        "x-activediq-tag": "reports"
+      },
+      "ReportMembershipSideValue": {
+        "description": "Which side of a membership change a page of names is.",
+        "enum": [
+          "added",
+          "removed"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
         "x-activediq-tag": "reports"
       },
       "ReportOuRef": {
@@ -3473,6 +4394,10 @@
       "ReportPeriod": {
         "description": "The period a report looks at. The server refuses a range whose to is not after from, or longer than ten years.",
         "discriminator": {
+          "mapping": {
+            "last_days": "#/components/schemas/ReportPeriodLastDays",
+            "range": "#/components/schemas/ReportPeriodRange"
+          },
           "propertyName": "kind"
         },
         "oneOf": [
@@ -3529,6 +4454,306 @@
           "to"
         ],
         "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportPolicyDomainNoneExist": {
+        "additionalProperties": false,
+        "description": "The container was read and holds no fine-grained policy: a real zero, true at readAt. Only the domain policy row exists for this domain. It is never sent for a container that could not be read.",
+        "properties": {
+          "domainId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "domainName": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "domainPolicyRowKey": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "const": "none_exist",
+            "type": "string"
+          },
+          "readAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "domainId",
+          "domainName",
+          "domainPolicyRowKey",
+          "readAt"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportPolicyDomainRead": {
+        "description": "The read of one domain's Password Settings Container. Three kinds, never collapsed: readable (the container was read and holds at least one policy), none_exist (the container was read and is empty: a real zero) and unreadable (it could not be read, so how many policies exist is not known).",
+        "discriminator": {
+          "mapping": {
+            "none_exist": "#/components/schemas/ReportPolicyDomainNoneExist",
+            "readable": "#/components/schemas/ReportPolicyDomainReadable",
+            "unreadable": "#/components/schemas/ReportPolicyDomainUnreadable"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ReportPolicyDomainReadable"
+          },
+          {
+            "$ref": "#/components/schemas/ReportPolicyDomainNoneExist"
+          },
+          {
+            "$ref": "#/components/schemas/ReportPolicyDomainUnreadable"
+          }
+        ],
+        "x-activediq-tag": "reports"
+      },
+      "ReportPolicyDomainReadable": {
+        "additionalProperties": false,
+        "description": "The container was read. psoCount is the number of fine-grained policies in it that the runner's scope shows, at least 1; the rows hold each of them. readAt is the policy sync read time.",
+        "properties": {
+          "domainId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "domainName": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "domainPolicyRowKey": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "const": "readable",
+            "type": "string"
+          },
+          "psoCount": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "readAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "domainId",
+          "domainName",
+          "domainPolicyRowKey",
+          "readAt",
+          "psoCount"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportPolicyDomainUnreadable": {
+        "additionalProperties": false,
+        "description": "The container could not be read, so whether this domain has fine-grained policies is not known. containerName is the container as the console names it (Password Settings Container) and reason says why. readAt is when the attempt was made, absent when none was (reason not_read). The domain policy row is still present and is the only policy shown for this domain.",
+        "properties": {
+          "containerName": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "domainId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "domainName": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "domainPolicyRowKey": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "const": "unreadable",
+            "type": "string"
+          },
+          "readAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/ReportPolicyUnreadableReasonValue"
+          }
+        },
+        "required": [
+          "kind",
+          "domainId",
+          "domainName",
+          "domainPolicyRowKey",
+          "containerName",
+          "reason"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportPolicyKindValue": {
+        "description": "What a policy row is. domain: the domain's own policy, the baseline. pso: a fine-grained policy.",
+        "enum": [
+          "domain",
+          "pso"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "reports"
+      },
+      "ReportPolicyReads": {
+        "additionalProperties": false,
+        "description": "What a policy report (SYS-01) could read of the Password Settings Container, one entry per domain in the runner's scope, stored with the run and frozen. It exists so that a container that could not be read is never shown as a container that holds no policies (spec 7.1 rule 3, AC-S19): each domain is exactly one of three kinds, readable, none_exist or unreadable, and a client branches on kind and never infers one from another or from a missing row. domainsInScope is the number of entries; domainsReadable is the number of entries of kind readable or none_exist (the read succeeded); complete is true when every domain was read. When complete is false the rows hold the domain policy of every domain and the fine-grained policies of the readable ones only, and users of an unreadable domain may be governed by policies not shown.",
+        "properties": {
+          "complete": {
+            "type": "boolean"
+          },
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/ReportPolicyDomainRead"
+            },
+            "maxItems": 10000,
+            "type": "array"
+          },
+          "domainsInScope": {
+            "maximum": 10000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "domainsReadable": {
+            "maximum": 10000,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "domainsInScope",
+          "domainsReadable",
+          "complete",
+          "domains"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportPolicyTarget": {
+        "additionalProperties": false,
+        "description": "One direct target of a policy: a user or a global security group, addressed by objectGUID. A group is one entry; its members are never listed here.",
+        "properties": {
+          "domain": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "objectGuid": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "targetClass": {
+            "$ref": "#/components/schemas/ReportPolicyTargetClassValue"
+          }
+        },
+        "required": [
+          "objectGuid",
+          "name",
+          "targetClass",
+          "domain"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportPolicyTargetBasisValue": {
+        "description": "What a list of policy targets is. direct_targets: the objects the policy is applied to; never the resultant set.",
+        "enum": [
+          "direct_targets"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "reports"
+      },
+      "ReportPolicyTargetClassValue": {
+        "description": "The kind of object a PSO is applied to.",
+        "enum": [
+          "user",
+          "group"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "reports"
+      },
+      "ReportPolicyTargetPage": {
+        "additionalProperties": false,
+        "description": "A page of the direct targets of one policy row. basis is always direct_targets: the list is what the policy is applied to, not the resultant set, and says nothing about which policy governs a given user. count is the direct targets in the caller's scope, not the length of the page. policyName and kind repeat the policy row so the page stands alone.",
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/ReportPolicyTargetBasisValue"
+          },
+          "count": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ReportPolicyKindValue"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          },
+          "policyId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "policyName": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "runId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/ReportPolicyTarget"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          }
+        },
+        "required": [
+          "runId",
+          "policyId",
+          "policyName",
+          "kind",
+          "basis",
+          "count",
+          "targets",
+          "page"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportPolicyUnreadableReasonValue": {
+        "description": "Why a Password Settings Container could not be read. permission_denied: the connection account lacks the read right (Domain Admins hold it by default). container_absent: the container is not there, such as a domain below functional level 2008, and the report cannot tell it from an unreadable one. not_read: no read was attempted, such as a connection that was skipped.",
+        "enum": [
+          "permission_denied",
+          "container_absent",
+          "not_read"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
         "x-activediq-tag": "reports"
       },
       "ReportPresence": {
@@ -3598,6 +4823,10 @@
       "ReportRecipient": {
         "description": "Who receives the schedule's files.",
         "discriminator": {
+          "mapping": {
+            "account": "#/components/schemas/ReportRecipientAccount",
+            "email": "#/components/schemas/ReportRecipientEmail"
+          },
           "propertyName": "kind"
         },
         "oneOf": [
@@ -3747,6 +4976,10 @@
       "ReportRecipientView": {
         "description": "A recipient as stored.",
         "discriminator": {
+          "mapping": {
+            "account": "#/components/schemas/ReportRecipientAccountView",
+            "email": "#/components/schemas/ReportRecipientEmailView"
+          },
           "propertyName": "kind"
         },
         "oneOf": [
@@ -3762,6 +4995,17 @@
       "ReportRecurrence": {
         "description": "When a schedule fires, in the schedule's time zone. The minimum interval is one hour (spec 8.4).",
         "discriminator": {
+          "mapping": {
+            "custom_days": "#/components/schemas/ReportRecurrenceCustomDays",
+            "custom_hours": "#/components/schemas/ReportRecurrenceCustomHours",
+            "custom_months": "#/components/schemas/ReportRecurrenceCustomMonths",
+            "custom_weeks": "#/components/schemas/ReportRecurrenceCustomWeeks",
+            "daily": "#/components/schemas/ReportRecurrenceDaily",
+            "hourly": "#/components/schemas/ReportRecurrenceHourly",
+            "monthly_day": "#/components/schemas/ReportRecurrenceMonthlyDay",
+            "monthly_last_day": "#/components/schemas/ReportRecurrenceMonthlyLastDay",
+            "weekly": "#/components/schemas/ReportRecurrenceWeekly"
+          },
           "propertyName": "kind"
         },
         "oneOf": [
@@ -4041,6 +5285,24 @@
         "type": "string",
         "x-activediq-tag": "reports"
       },
+      "ReportRestoreStateValue": {
+        "description": "What is known of a removed object. removed_restore_unknown: it left the feed, and whether it is a restorable tombstone, recycled or purged is not readable by the connection account and is never guessed from elapsed time.",
+        "enum": [
+          "removed_restore_unknown"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "reports"
+      },
+      "ReportRestoreUnknownReasonValue": {
+        "description": "Why the restore status is unknown. deleted_objects_not_readable: the connection account is least-privilege and cannot read CN=Deleted Objects; noSuchObject there is not proof the tombstone expired (spec rule 7).",
+        "enum": [
+          "deleted_objects_not_readable"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "reports"
+      },
       "ReportRow": {
         "description": "One row of a stored result. rowKey is the object GUID or edge key; cells follow the page's columns.",
         "properties": {
@@ -4060,6 +5322,290 @@
         "required": [
           "rowKey",
           "cells"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportRowDetail": {
+        "description": "The detail of one change-history row, exactly one of five kinds. A client branches on kind and on nothing else.",
+        "discriminator": {
+          "mapping": {
+            "credential": "#/components/schemas/ReportRowDetailCredential",
+            "edited": "#/components/schemas/ReportRowDetailEdited",
+            "membership": "#/components/schemas/ReportRowDetailMembership",
+            "permissions": "#/components/schemas/ReportRowDetailPermissions",
+            "removed": "#/components/schemas/ReportRowDetailRemoved"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ReportRowDetailEdited"
+          },
+          {
+            "$ref": "#/components/schemas/ReportRowDetailMembership"
+          },
+          {
+            "$ref": "#/components/schemas/ReportRowDetailCredential"
+          },
+          {
+            "$ref": "#/components/schemas/ReportRowDetailPermissions"
+          },
+          {
+            "$ref": "#/components/schemas/ReportRowDetailRemoved"
+          }
+        ],
+        "x-activediq-tag": "reports"
+      },
+      "ReportRowDetailCredential": {
+        "additionalProperties": false,
+        "description": "A credential event: a password was changed or reset, recognised from replication metadata. It carries no value and no attribute list beyond the fact (spec rule 2).",
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/ReportDetailActor"
+          },
+          "kind": {
+            "const": "credential",
+            "type": "string"
+          },
+          "object": {
+            "$ref": "#/components/schemas/ReportDetailObject"
+          },
+          "rowKey": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "runId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "when": {
+            "$ref": "#/components/schemas/ReportDetailWhen"
+          }
+        },
+        "required": [
+          "kind",
+          "runId",
+          "rowKey",
+          "when",
+          "object",
+          "actor"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportRowDetailEdited": {
+        "additionalProperties": false,
+        "description": "An edit (also a created, moved or renamed change, whose attributes are the ones it touched). attributes are names with originating time and version; valuesRecorded is always false (names only, old and new values are not recorded).",
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/ReportDetailActor"
+          },
+          "attributes": {
+            "items": {
+              "$ref": "#/components/schemas/ReportDetailAttribute"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "kind": {
+            "const": "edited",
+            "type": "string"
+          },
+          "object": {
+            "$ref": "#/components/schemas/ReportDetailObject"
+          },
+          "rowKey": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "runId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "valuesRecorded": {
+            "type": "boolean"
+          },
+          "when": {
+            "$ref": "#/components/schemas/ReportDetailWhen"
+          }
+        },
+        "required": [
+          "kind",
+          "runId",
+          "rowKey",
+          "when",
+          "attributes",
+          "valuesRecorded",
+          "object",
+          "actor"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportRowDetailMembership": {
+        "additionalProperties": false,
+        "description": "A membership change of a group. The four counts are totals over the whole change in the caller's scope or outside it; names is one page of the side asked for. A member outside the caller's scope is counted in addedOutOfScope or removedOutOfScope and never named.",
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/ReportDetailActor"
+          },
+          "addedCount": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "addedOutOfScope": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "const": "membership",
+            "type": "string"
+          },
+          "names": {
+            "$ref": "#/components/schemas/ReportMembershipNamePage"
+          },
+          "object": {
+            "$ref": "#/components/schemas/ReportDetailObject"
+          },
+          "removedCount": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "removedOutOfScope": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rowKey": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "runId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "side": {
+            "$ref": "#/components/schemas/ReportMembershipSideValue"
+          },
+          "when": {
+            "$ref": "#/components/schemas/ReportDetailWhen"
+          }
+        },
+        "required": [
+          "kind",
+          "runId",
+          "rowKey",
+          "when",
+          "side",
+          "addedCount",
+          "removedCount",
+          "addedOutOfScope",
+          "removedOutOfScope",
+          "names",
+          "object",
+          "actor"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportRowDetailPermissions": {
+        "additionalProperties": false,
+        "description": "A permissions change, recognised from the replication metadata of nTSecurityDescriptor. descriptorRead is always false: no descriptor was read or compared, so the change cannot be told from inheritance or SDProp propagation (spec rule 2).",
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/ReportDetailActor"
+          },
+          "descriptorRead": {
+            "type": "boolean"
+          },
+          "kind": {
+            "const": "permissions",
+            "type": "string"
+          },
+          "object": {
+            "$ref": "#/components/schemas/ReportDetailObject"
+          },
+          "rowKey": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "runId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "when": {
+            "$ref": "#/components/schemas/ReportDetailWhen"
+          }
+        },
+        "required": [
+          "kind",
+          "runId",
+          "rowKey",
+          "when",
+          "descriptorRead",
+          "object",
+          "actor"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportRowDetailRemoved": {
+        "additionalProperties": false,
+        "description": "A row of a Deleted preset. deletedAt is the time activeDIQ first observed the object gone and means on or before that time (onOrBefore is always true; no DC time is shown for a deletion that was not read). object is as last seen by activeDIQ. state and restorableUntil are the restore-status fields; restorableUntil is always the typed unknown (a time is never shown, because the connection account cannot read it and elapsed time is no proof) with restoreUnknownReason saying why; a later read that can know it is an additive change. There is no restore link in this read.",
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/ReportDetailActor"
+          },
+          "deletedAt": {
+            "$ref": "#/components/schemas/ReportDetailTime"
+          },
+          "kind": {
+            "const": "removed",
+            "type": "string"
+          },
+          "object": {
+            "$ref": "#/components/schemas/ReportDetailObject"
+          },
+          "onOrBefore": {
+            "type": "boolean"
+          },
+          "restorableUntil": {
+            "$ref": "#/components/schemas/ReportCellUnknown"
+          },
+          "restoreUnknownReason": {
+            "$ref": "#/components/schemas/ReportRestoreUnknownReasonValue"
+          },
+          "rowKey": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "runId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReportRestoreStateValue"
+          },
+          "when": {
+            "$ref": "#/components/schemas/ReportDetailWhen"
+          }
+        },
+        "required": [
+          "kind",
+          "runId",
+          "rowKey",
+          "when",
+          "deletedAt",
+          "onOrBefore",
+          "state",
+          "restorableUntil",
+          "restoreUnknownReason",
+          "object",
+          "actor"
         ],
         "type": "object",
         "x-activediq-tag": "reports"
@@ -4187,6 +5733,9 @@
           "parameters": {
             "$ref": "#/components/schemas/ReportParametersView"
           },
+          "policyReads": {
+            "$ref": "#/components/schemas/ReportPolicyReads"
+          },
           "presetId": {
             "maxLength": 64,
             "type": [
@@ -4281,6 +5830,13 @@
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "type": "string"
+          },
+          "timeZone": {
+            "description": "The runner's IANA time zone, such as Europe/Berlin. PDF and HTML exports of the run show Time cells in it, with the zone abbreviation. Absent means UTC. It does not change the run's rows or digest.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$",
             "type": "string"
           }
         },
@@ -4889,9 +6445,35 @@
         "type": "object",
         "x-activediq-tag": "reports"
       },
+      "ReportUnreachableDc": {
+        "description": "A DC that did not answer a per-DC read.",
+        "properties": {
+          "dc": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "error": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "dc",
+          "error"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
       "ReportValue": {
         "description": "A typed filter value. Never an expression.",
         "discriminator": {
+          "mapping": {
+            "boolean": "#/components/schemas/ReportValueBoolean",
+            "enum": "#/components/schemas/ReportValueEnum",
+            "integer": "#/components/schemas/ReportValueInteger",
+            "text": "#/components/schemas/ReportValueText",
+            "time": "#/components/schemas/ReportValueTime"
+          },
           "propertyName": "kind"
         },
         "oneOf": [
@@ -5016,6 +6598,42 @@
         "type": "object",
         "x-activediq-tag": "reports"
       },
+      "ReportWidgetProfile": {
+        "description": "The views a Home widget may render for the report (specs/home-report-widgets.md 3.1). count is always allowed and is listed. tableColumns are the at most 5 columns of the table view, in order, and are empty unless views holds table. trend plots the run's row count only. A definition without this member supports the count view only.",
+        "properties": {
+          "tableColumns": {
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 5,
+            "type": "array"
+          },
+          "views": {
+            "items": {
+              "$ref": "#/components/schemas/ReportWidgetView"
+            },
+            "maxItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "views",
+          "tableColumns"
+        ],
+        "type": "object",
+        "x-activediq-tag": "reports"
+      },
+      "ReportWidgetView": {
+        "enum": [
+          "count",
+          "table",
+          "trend"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "reports"
+      },
       "RoleCreate": {
         "additionalProperties": false,
         "description": "Input of delegation.role.create. The caller chooses roleId, so a retry is the same role. A role is never deleted; empty it with delegation.role.update.",
@@ -5070,6 +6688,25 @@
         "type": "string",
         "writeOnly": true,
         "x-activediq-secret": true
+      },
+      "SessionInfo": {
+        "description": "What the calling session may do, as permission names only.",
+        "properties": {
+          "permissions": {
+            "description": "The catalogue permission names the session holds at tenant scope, sorted. Display only.",
+            "items": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "maxItems": 1024,
+            "type": "array"
+          }
+        },
+        "required": [
+          "permissions"
+        ],
+        "type": "object",
+        "x-activediq-tag": "platform.authn"
       },
       "SetupClaimRequest": {
         "additionalProperties": false,
@@ -5862,6 +7499,213 @@
         "x-permission": "anonymous"
       }
     },
+    "/auth/session": {
+      "get": {
+        "description": "Answers the names of the catalogue permissions the calling console session holds at tenant scope, sorted, so the console can hide navigation the session could not use (for example Reports without reports.run). Names only: no scope, role or grant detail. It is display only; every operation still authorises the request itself and stays the authority. Needs a cookie session and no permission beyond it. The answer is never cached. Additive to the preview auth plane.",
+        "operationId": "getSession",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionInfo"
+                }
+              }
+            },
+            "description": "The permission names this session holds."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "The permission names the calling session holds",
+        "tags": [
+          "platform.authn"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      }
+    },
+    "/auth/step-up": {
+      "post": {
+        "description": "Lets a signed-in console session obtain the fresh multi-factor check that a step-up operation (operations whose permission is a stepUp row of policy.yaml, TM section 7.4) requires. The caller sends a TOTP code of the session's own account. Success answers 204 with no body: the server moves the session's MFA time forward, and the next step-up operation is judged against that server-side time alone. Nothing in the request or response carries, sets or reports freshness, and no client field can assert it. Only a console session can call this: an API token has no interactive second factor and is refused 401. Needs the CSRF header like any cookie-session mutation.\nEvery refusal has one shape, 403 /problems/step-up-refused: a wrong, replayed or paused code, no enrolled factor, an account that is no longer active and an exhausted failure budget are indistinguishable by status, body, headers and timing class. The response and the request name no enrolment, so a caller cannot learn which one matched. A refusal keeps the session's earlier MFA time as it was. A session that is revoked or expired is the ordinary 401 /problems/unauthenticated. The route is a guessing oracle for a stolen session, so it is limited per principal in the secret class, and the server also charges every failure to the account's enrolment budget. Every attempt is audited with the principal and the outcome, never the code.\nLater addition, not in this version: WebAuthn re-verification. Only TOTP re-verifies today (authn.StepUp.Reverify); a WebAuthn variant will be an additive operation or an additive request member, announced in the changelog.",
+        "operationId": "reverifyStepUp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The code was right. The session's MFA time is now; there is no body."
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/StepUpRefused"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Re-verify the second factor of the calling console session (step-up, TM-D16)",
+        "tags": [
+          "platform.authn"
+        ],
+        "x-activediq-limits": {
+          "class": "secret",
+          "maxBodyBytes": 1024
+        },
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      }
+    },
+    "/connections/health": {
+      "get": {
+        "description": "Answers one row per directory connection in the caller's tenant that the caller may read, for the Home \"Directory health\" and \"Needs you\" panels. The row set is trimmed to the connections the caller's connections.read grant covers before anything is counted or ordered; a connection outside it is not in the answer and not in any total. Rows are ordered by displayName, then id, so the order is stable. state is synced (last sync inside its expected interval, every DC reachable), lagging (the last successful sync is older than the interval, or some but not all DCs are unreachable), dc_unreachable (no DC is reachable) or suspended (an administrator paused the connection). lastSyncAt is null and lagSeconds is null when the connection has never synced. The rows carry no credential, keytab, bind identity or service-account DN. A tenant with no connection answers 200 with an empty items list. A caller without connections.read gets 403 (never an empty list) and learns nothing about which connections exist; getConnectionSummary is the count any signed-in administrator may read.",
+        "operationId": "listConnectionHealth",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "items": [
+                    {
+                      "dcReachable": 2,
+                      "dcTotal": 3,
+                      "displayName": "corp.example.com",
+                      "id": "3f0c8a52-6a1e-4c1b-9d57-2a7b1e5c9a10",
+                      "lagSeconds": 1260,
+                      "lastSyncAt": "2026-11-12T08:14:03Z",
+                      "state": "lagging"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionHealthList"
+                }
+              }
+            },
+            "description": "One health row per readable connection"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "List the health of the caller's connections",
+        "tags": [
+          "connections"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "connections.read"
+      }
+    },
+    "/connections/summary": {
+      "get": {
+        "description": "Answers how many directory connections the caller's tenant has, and nothing else, so the console can tell a tenant that has not connected a directory yet (connectionCount 0, the Home first-run state) from one that has. Any signed-in administrator may call it: it needs no connections.read, because the first-run screen must render for an administrator whose grant covers no connection. The count is the whole tenant's, not trimmed to the caller's grant, and carries no name, id, state or other detail; the detail is listConnectionHealth, which needs connections.read. The three outcomes stay distinct: a tenant with no connection answers 200 with connectionCount 0 (never an error and never an empty list), an unauthenticated caller gets 401, and a caller without connections.read who calls listConnectionHealth gets 403 there, not an empty list.",
+        "operationId": "getConnectionSummary",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "connectionCount": 0
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionSummary"
+                }
+              }
+            },
+            "description": "The number of connections in the tenant"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Count the tenant's connections (Home first-run)",
+        "tags": [
+          "connections"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      }
+    },
     "/connections/takeover-attestation/callback": {
       "get": {
         "description": "The redirect URI of the attestation sign-in. No session or token is read: the single-use state issued by the start is the credential, and the tenant is the one the state names, used only to look the state up. A bad, expired or replayed state, a refused code, a token of another tenant and a failed read all answer the same 303 to the failed page, so the caller learns nothing about the cause (the cause is in the audit). Success answers 303 to the recorded page. The response carries no token and no directory value.",
@@ -6045,6 +7889,287 @@
         },
         "x-activediq-stability": "preview",
         "x-permission": "connections.takeover.attest"
+      }
+    },
+    "/directory/explorer/nodes/{objectGuid}": {
+      "get": {
+        "description": "One live container or object by objectGUID, with path: the admitted live ancestors ending at its parent, root first, so a deep link can expand the tree by GUID. If the parent is not admitted the node is itself a root and path is empty. A GUID that does not exist, is not live, is not an AD object or is not admitted by the caller's scope answers the same 404 with the same body (hidden is absent). connection_id picks one row in the transient case of a GUID live in two connections; without it ambiguous is true when two admitted live rows remained and the newest was chosen. No DN is returned.",
+        "operationId": "getExplorerNode",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExplorerObjectGuid"
+          },
+          {
+            "$ref": "#/components/parameters/ExplorerConnectionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "asOf": "2026-11-14T09:11:04Z",
+                  "node": {
+                    "connectionId": "0b6f2c9e-18a4-4d73-8e5a-7c3d9f1e2a64",
+                    "enabled": null,
+                    "hasChildren": true,
+                    "isContainer": true,
+                    "kind": "ou",
+                    "name": "Staff",
+                    "objectClass": "organizationalUnit",
+                    "objectGuid": "8a4e6f10-2c9b-4d35-b7e1-3f5a6b7c8d90",
+                    "parentGuid": "5d1c8e2a-3b7f-4c60-a9d4-0e1f2a3b4c5d",
+                    "readOnly": false,
+                    "samAccountName": "",
+                    "tier0": false,
+                    "upn": "",
+                    "whenChanged": "2026-11-10T08:02:51Z"
+                  },
+                  "path": [
+                    {
+                      "name": "corp",
+                      "objectGuid": "5d1c8e2a-3b7f-4c60-a9d4-0e1f2a3b4c5d"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ExplorerNode"
+                }
+              }
+            },
+            "description": "The node, its path and the freshness of the inventory behind it"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "503": {
+            "$ref": "#/components/responses/ExplorerUnavailable"
+          }
+        },
+        "summary": "Get one Explorer node and its path",
+        "tags": [
+          "directory"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-004"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "directory.read"
+      }
+    },
+    "/directory/explorer/nodes/{objectGuid}/children": {
+      "get": {
+        "description": "One keyset page of the live children the caller's scope admits, containers first, then by name (byte order), then objectGuid. view=containers gives the tree level, view=all the table. Scope is applied before the limit, the more flag and hasChildren: none of them reveals what is hidden, except that each request examines at most 5,000 child rows, so a page can be short with more true; the cursor then continues from the last row examined. There is no total count. A cursor is opaque, bound to the node, view, sort position and the caller's scope; any mismatch is 400 with code cursor_invalid and reads nothing. A node that is missing, not live or not admitted answers 404 (hidden is absent). 503 when the request cannot finish in 2 seconds, generic and with a trace ID.",
+        "operationId": "listExplorerChildren",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExplorerObjectGuid"
+          },
+          {
+            "$ref": "#/components/parameters/ExplorerConnectionId"
+          },
+          {
+            "description": "containers (the default) answers the tree level; all answers every kind, for the table.",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ExplorerView"
+            }
+          },
+          {
+            "description": "The page size. 100 when absent.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The nextCursor of the previous page, with the same node, view and connection_id.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "asOf": "2026-11-14T09:11:04Z",
+                  "items": [
+                    {
+                      "connectionId": "0b6f2c9e-18a4-4d73-8e5a-7c3d9f1e2a64",
+                      "enabled": true,
+                      "hasChildren": null,
+                      "isContainer": false,
+                      "kind": "user",
+                      "name": "Pat Example",
+                      "objectClass": "user",
+                      "objectGuid": "3f9c1e52-7a4b-4d0e-9b1a-0c5e8d2a6f10",
+                      "parentGuid": "8a4e6f10-2c9b-4d35-b7e1-3f5a6b7c8d90",
+                      "readOnly": false,
+                      "samAccountName": "pexample",
+                      "tier0": false,
+                      "upn": "pexample@corp.example.test",
+                      "whenChanged": "2026-11-09T13:20:00Z"
+                    }
+                  ],
+                  "more": true,
+                  "nextCursor": "Y3Vyc29yLTAxLW9wYXF1ZS1leGFtcGxl"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ExplorerChildren"
+                }
+              }
+            },
+            "description": "One page of admitted children"
+          },
+          "400": {
+            "$ref": "#/components/responses/ExplorerCursorInvalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "503": {
+            "$ref": "#/components/responses/ExplorerUnavailable"
+          }
+        },
+        "summary": "List the children of an Explorer node",
+        "tags": [
+          "directory"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-004"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "directory.read"
+      }
+    },
+    "/directory/explorer/roots": {
+      "get": {
+        "description": "The top of the AD Explorer tree for the caller (ADM-004, spec ad-explorer-read-api.md section 3). A root is a live container the caller's directory.read scope admits whose parent is absent, or is a live object the scope does not admit; a scoped technician's tree therefore starts at their scope roots and never names a hidden ancestor. Read from the inventory, not the live directory; AD connections only. Returns containers only, at most 500, with no cursor: when more exist, more is true and the console says to refine in Search. connection_id narrows to one connection. A connection the caller may not read is simply absent. 403 when the caller has no directory.read producer.",
+        "operationId": "listExplorerRoots",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExplorerConnectionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "asOf": "2026-11-14T09:11:04Z",
+                  "items": [
+                    {
+                      "connectionId": "0b6f2c9e-18a4-4d73-8e5a-7c3d9f1e2a64",
+                      "enabled": null,
+                      "hasChildren": true,
+                      "isContainer": true,
+                      "kind": "other",
+                      "name": "corp",
+                      "objectClass": "domainDNS",
+                      "objectGuid": "5d1c8e2a-3b7f-4c60-a9d4-0e1f2a3b4c5d",
+                      "parentGuid": null,
+                      "readOnly": true,
+                      "samAccountName": "",
+                      "tier0": true,
+                      "upn": "",
+                      "whenChanged": "2026-11-12T16:40:11Z"
+                    }
+                  ],
+                  "more": false
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ExplorerRoots"
+                }
+              }
+            },
+            "description": "The roots the caller's scope admits"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "503": {
+            "$ref": "#/components/responses/ExplorerUnavailable"
+          }
+        },
+        "summary": "List the Explorer roots",
+        "tags": [
+          "directory"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-004"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "directory.read"
       }
     },
     "/directory/search": {
@@ -7046,6 +9171,88 @@
         "x-permission": "reports.run"
       }
     },
+    "/reports/runs/latest": {
+      "get": {
+        "description": "Answers the one thing a Home widget needs (specs/home-report-widgets.md 3.2): the caller's own latest succeeded run of definitionId and presetId, or why there is none. It never creates a run. The runner is the caller, taken from the principal; no parameter names another account, so a schedule owned by someone else that delivers to the caller never makes a candidate and the caller sees never_run until they run it themselves. The latest succeeded run is preferred over a newer failed one; a newer queued or running run is reported as inFlight and the state is running. state is one of current, stale_data (current and the freshness state is stale: asOf and freshness.stale name the connections), scope_changed (the caller's read scope differs from the one the run was trimmed with: no rows and no count), expired (past expiresAt: no rows), running, failed (no earlier run is current; failure is on the run header), never_run, unavailable (the definition or preset is not in the library). With rows=10 and a current run, table holds the first 10 rows of the definition's widget-profile columns (at most 5), read through the run-read gate (run.ReadAccess, 6.6 checks 1 to 5); there is no second gate. rows is 0 or 10, anything else is a 400; rows=10 on a definition whose widget profile has no table view is a 400. The response never carries the digest, the parameters or the scope text; getReportRun answers those. asOf is the freshness watermark of the run and is the age to show; it is never called live.",
+        "operationId": "getLatestReportRun",
+        "parameters": [
+          {
+            "description": "The report definition.",
+            "in": "query",
+            "name": "definitionId",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 2,
+              "pattern": "^[A-Za-z][A-Za-z0-9-]{1,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The preset; absent means the definition's default preset.",
+            "in": "query",
+            "name": "presetId",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "0 (the default) answers the header only; 10 adds the first 10 rows of the widget table.",
+            "in": "query",
+            "name": "rows",
+            "required": false,
+            "schema": {
+              "maximum": 10,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportLatestRun"
+                }
+              }
+            },
+            "description": "The latest run state for the widget"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "Get the caller's latest run of a report, for a Home widget",
+        "tags": [
+          "reports"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "reports.run"
+      }
+    },
     "/reports/runs/{runId}": {
       "get": {
         "description": "Answers the run record: state, as_of, the freshness label, row count, digest, scope applied, parameters and any failure. Poll this while the state is queued or running. Run-read gate (modules/reports.md 6.6, run.ReadAccess), in order: the run must belong to the caller (runner account equals the caller; the schedule's owner for a scheduled run), otherwise 404, which does not say whether the run exists; and the caller's current read scope must equal the scope the run was trimmed with, otherwise 409 with errors[].code scope_changed_rerun and the client creates a new run. A scope revoke or a narrower token therefore stops reads at once. reports.schedule.manage_all never opens a run. An expired run stays readable as a record with state expired; its rows are gone (ADR-0010). A failed run answers 200 with its state and failure.",
@@ -7230,6 +9437,74 @@
         "x-permission": "reports.export"
       }
     },
+    "/reports/runs/{runId}/policies/{policyId}/targets": {
+      "get": {
+        "description": "Reads a page of the objects one policy row of a stored policy run (SYS-01) applies to directly: for a fine-grained policy (PSO) the users and global security groups in its msDS-PSOAppliesTo, in scope. policyId is the rowKey of the policy row in the run's rows (the PSO's objectGUID, or the domain head's objectGUID for a domain policy). These are the direct targets, not the resultant set: which policy wins for one user is resolved per user (the Policy source column of the user reports) and is never answered here, and a target group is one entry, never its members. basis says so on every page. count is the number of direct targets in the caller's scope, the same number as the policy row's applies_to_count cell, and is never a count over the page. A domain policy has no direct targets (it governs every account of its domain unless a PSO overrides it): it answers 200 with count 0 and no targets. Order is by name, then objectGUID, stable; the cursor is bound to this run and policy. The result is stored and frozen with the run (ADR-0010 rule 3). The run-read gate is that of listReportRunRows, in the same order: runner equals the caller, otherwise 404; not expired, otherwise 410 report-result-expired; scope fingerprint unchanged, otherwise 409 with errors[].code scope_changed_rerun; succeeded, otherwise 409 with errors[].code run_not_ready or run_failed. A policyId that is not a policy row of the run (or whose run is not a policy report) is a 404.",
+        "operationId": "listReportRunPolicyTargets",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          },
+          {
+            "$ref": "#/components/parameters/PolicyId"
+          },
+          {
+            "$ref": "#/components/parameters/PageCursor"
+          },
+          {
+            "$ref": "#/components/parameters/PageLimit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportPolicyTargetPage"
+                }
+              }
+            },
+            "description": "A page of the policy's direct targets"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/ReportResultExpired"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "Page the direct targets of one policy row of a run",
+        "tags": [
+          "reports"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-092"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "reports.run"
+      }
+    },
     "/reports/runs/{runId}/retry": {
       "post": {
         "description": "Creates a new run with the definition, version, preset and parameters stored with this one, and answers it as createReportRun does (202, ReportRun, rerunOf set to this run). The new run is computed under the caller's current read scope, not the old one, so a retry is how a run that answers 409 scope_changed_rerun, or whose result has expired, is made readable again. Relative periods are evaluated again against the new run's own now (FR-09); the stored result of this run is untouched. Only the account that started the run may retry it; anyone else, and a run that does not exist, get 404 without saying which (6.6 check 2). Allowed from succeeded, failed, cancelled and expired. A run that is queued or running is refused with 409 and errors[].code run_in_progress; poll it or cancel it instead. A retry goes through the same create path as createReportRun, so the 60 second reuse window applies (a second retry while the first is queued or running answers the first new run) and so does the tenant job limit (429 with errors[].code too_many_report_jobs). If the definition version was retired meanwhile, the new run fails with reason definition_retired, as it would for any run. A retry is not an Action (ADR-0005 rule 10): it is system bookkeeping, audited as a run event with row count and digest and the rerunOf run id. It carries no request body, so it has nothing to carry a client idempotency key for; a double submit is absorbed by the reuse window.",
@@ -7357,6 +9632,77 @@
         },
         "x-activediq-parity": [
           "ADM-099"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "reports.run"
+      }
+    },
+    "/reports/runs/{runId}/rows/{rowKey}/detail": {
+      "get": {
+        "description": "The docked detail of one row of a change-history run (USR-06, GRP-05, CMP-03, CTC-02, OU-02: spec reports-2-second-slice 4.1, design 2). The rows read carries no per-row detail; this read does, for the row whose rowKey (the object GUID) is given. The body is exactly one of five kinds, chosen by kind: edited, membership, credential, permissions, removed (the Deleted presets). Every kind carries when, object and actor; the fields beyond those are the kind's own and no kind carries a field of another. A value the history does not hold (no originating time because the change was only observed, a replication version that was not recorded, a restore status the connection account cannot read) is a typed unknown, never an empty string, 0 or a guess (FR-09). Names only: no kind carries an old or new value, a password or a security descriptor (spec rule 3). actor is notRecorded for a native change (spec rule 6, DM-18.I3) and activediq, with the principal and the operation, only for a change made through activeDIQ. Scope: the object is shown only when its recorded ancestry is in the caller's read scope, otherwise 404 (the existence of an object outside scope is not disclosed). For a membership row the member names are paged and trimmed to the caller's scope: membership.names is one page of the side chosen by side (added by default), and addedCount, removedCount, addedOutOfScope and removedOutOfScope are totals over the whole change, never over the page; members outside scope are counted, never named. The cursor is bound to this run, row and side. The run-read gate is that of listReportRunRows, in the same order: runner equals the caller, otherwise 404; not expired, otherwise 410 report-result-expired; scope fingerprint unchanged, otherwise 409 with errors[].code scope_changed_rerun; succeeded, otherwise 409 with errors[].code run_not_ready or run_failed. A rowKey that is not a row of the run, or whose run is not a change-history report, is a 404. The result is stored and frozen with the run (ADR-0010 rule 3). Read-only; the detail offers no restore (restore is 2b, ADM-098).",
+        "operationId": "getReportRunRowDetail",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          },
+          {
+            "$ref": "#/components/parameters/RowKey"
+          },
+          {
+            "$ref": "#/components/parameters/MembershipSide"
+          },
+          {
+            "$ref": "#/components/parameters/PageCursor"
+          },
+          {
+            "$ref": "#/components/parameters/PageLimit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportRowDetail"
+                }
+              }
+            },
+            "description": "The detail of the row"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/ReportResultExpired"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "Read the detail of one change-history row of a run",
+        "tags": [
+          "reports"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-092"
         ],
         "x-activediq-stability": "preview",
         "x-permission": "reports.run"
@@ -8807,7 +11153,7 @@
   ],
   "tags": [
     {
-      "description": "Directory connections. Attestation of an Entra connection's takeover protection (TM-D17), its maximum age, and the IdP callback.",
+      "description": "Directory connections. Attestation of an Entra connection's takeover protection (TM-D17), its maximum age, and the IdP callback. Connection health for the Home panels (connections.read).",
       "name": "connections"
     },
     {

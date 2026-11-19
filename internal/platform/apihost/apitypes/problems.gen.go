@@ -11,6 +11,8 @@ const (
 	ProblemTypeDirectoryAccessDenied   = "/problems/directory-access-denied"
 	ProblemTypeDirectoryConstraint     = "/problems/directory-constraint"
 	ProblemTypeDirectoryUnavailable    = "/problems/directory-unavailable"
+	ProblemTypeExplorerQueryInvalid    = "/problems/explorer-query-invalid"
+	ProblemTypeExplorerUnavailable     = "/problems/explorer-unavailable"
 	ProblemTypeForbidden               = "/problems/forbidden"
 	ProblemTypeIdempotencyKeyReuse     = "/problems/idempotency-key-reuse"
 	ProblemTypeInternal                = "/problems/internal"
@@ -33,6 +35,7 @@ const (
 	ProblemTypeSearchUnavailable       = "/problems/search-unavailable"
 	ProblemTypeSetupRefused            = "/problems/setup-refused"
 	ProblemTypeSignInFailed            = "/problems/sign-in-failed"
+	ProblemTypeStepUpRefused           = "/problems/step-up-refused"
 	ProblemTypeStepUpRequired          = "/problems/step-up-required"
 	ProblemTypeUnauthenticated         = "/problems/unauthenticated"
 	ProblemTypeUnsupportedMediaType    = "/problems/unsupported-media-type"
@@ -62,6 +65,16 @@ func DirectoryConstraint(detail string) *Problem {
 // DirectoryUnavailable builds a 503 /problems/directory-unavailable problem.
 func DirectoryUnavailable(detail string) *Problem {
 	return newProblem(ProblemTypeDirectoryUnavailable, "The directory is unavailable", 503, detail)
+}
+
+// ExplorerQueryInvalid builds a 400 /problems/explorer-query-invalid problem.
+func ExplorerQueryInvalid(detail string) *Problem {
+	return newProblem(ProblemTypeExplorerQueryInvalid, "The paging parameters cannot be used", 400, detail)
+}
+
+// ExplorerUnavailable builds a 503 /problems/explorer-unavailable problem.
+func ExplorerUnavailable(detail string) *Problem {
+	return newProblem(ProblemTypeExplorerUnavailable, "The directory is busy", 503, detail)
 }
 
 // Forbidden builds a 403 /problems/forbidden problem.
@@ -172,6 +185,11 @@ func SetupRefused(detail string) *Problem {
 // SignInFailed builds a 401 /problems/sign-in-failed problem.
 func SignInFailed(detail string) *Problem {
 	return newProblem(ProblemTypeSignInFailed, "Sign-in failed", 401, detail)
+}
+
+// StepUpRefused builds a 403 /problems/step-up-refused problem.
+func StepUpRefused(detail string) *Problem {
+	return newProblem(ProblemTypeStepUpRefused, "Step-up verification refused", 403, detail)
 }
 
 // StepUpRequired builds a 401 /problems/step-up-required problem.

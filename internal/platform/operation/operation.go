@@ -5,8 +5,10 @@
 package operation
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"regexp"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
@@ -73,7 +75,14 @@ type Descriptor struct {
 	Reversibility Reversibility // worst case
 	AuditKind     audit.Kind    // the step event kind, declared by the same owner
 	StepUp        bool          // submit needs a fresh MFA (TM-D16 §7.4)
-	SecretInput   bool          // the input carries a secret (rule 9)
+	// StepUpWhen makes step-up depend on the Input (TM-D30 SX-1: a report schedule needs it only when
+	// the after-state has an external recipient). It runs over the canonical validated Input, wherever
+	// StepUp is read: submit, the kernel hold, Plan and approval. It must be pure and deterministic, and
+	// it receives a copy of the Input (the kernel clones it), so writing to it cannot change what Plan
+	// plans or what is persisted. An error, or an absent Input (a SecretInput Action persists none),
+	// counts as "required" (fail closed). Mutually exclusive with StepUp; the registry refuses both.
+	StepUpWhen  func(Input) (bool, error)
+	SecretInput bool // the input carries a secret (rule 9)
 	// ControlPlane marks an Action whose permission administers RBAC, delegation, scopes, connections or
 	// the tenant: personal to an account, never carried by a group, token, automation policy or hybrid
 	// correlation. It must equal authz.NeverCrosses(Permission); a test in compose/server holds the two.
@@ -82,6 +91,25 @@ type Descriptor struct {
 
 // Input is the validated, canonically encodable input of one invocation.
 type Input []byte
+
+// NeedsStepUp reports whether an invocation with this Input requires a fresh MFA: the static StepUp
+// flag, or StepUpWhen over the Input. It fails closed: a predicate that errors, panics or sees no
+// Input requires step-up. Every place the kernel reads step-up goes through here.
+func (d Descriptor) NeedsStepUp(in Input) (need bool) {
+	if d.StepUpWhen == nil {
+		return d.StepUp
+	}
+	if len(in) == 0 {
+		return true
+	}
+	defer func() {
+		if recover() != nil {
+			need = true
+		}
+	}()
+	need, err := d.StepUpWhen(bytes.Clone(in)) // a copy: the predicate cannot change what Plan plans
+	return need || err != nil
+}
 
 // Change is one planned attribute change, before and after. Secret values are never held.
 type Change struct {
@@ -104,6 +132,10 @@ type StepPlan struct {
 	// Credential marks a step that sets a credential. Reconciliation never re-applies it (rule 6):
 	// a repeat would be refused by password history and record a false failure.
 	Credential bool
+	// Confirmations are what the caller must confirm before this step is submitted, such as external
+	// recipients (ADR-0004 rule 14). They are recomputed by every Plan, so they are not part of the plan
+	// hash or of the persisted plan.
+	Confirmations []Confirmation `json:"-"`
 }
 
 // Outcome is what Apply did, as the Action read it back.
@@ -123,6 +155,28 @@ type Verdict struct {
 	Tier0 []step.Tier0Finding
 }
 
+// Confirmation is one thing a caller confirms after reading a preview. Kind is a closed vocabulary shared
+// with the API ("external_recipients"); Items are the subjects, such as the external addresses.
+type Confirmation struct {
+	Kind  string
+	Items []string
+}
+
+// PlanRefusal is what an Action's Plan returns when the change is refused by a rule of its own, such as
+// "owner_only" or "external_not_permitted". The code is machine-readable and shown to the admin: in a
+// preview as a blocked entry, and on a submit as the denied attempt's audited reason. Target is the
+// object the rule refused, when there is one.
+type PlanRefusal struct {
+	Code   string
+	Target authority.TargetRef
+}
+
+func (e *PlanRefusal) Error() string { return "operation: plan refused: " + e.Code }
+
+var refusalCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+func (e *PlanRefusal) valid() bool { return e != nil && refusalCode.MatchString(e.Code) }
+
 // Errors of the pipeline. None carries a secret or a directory response.
 var (
 	ErrIrreversible = errors.New("operation: step is irreversible")
@@ -131,6 +185,8 @@ var (
 	ErrInvalid      = errors.New("operation: invalid action or plan")
 	ErrVerify       = errors.New("operation: verification failed")
 	ErrHeld         = errors.New("operation: held for approval")
+	// ErrConfirmation is wrapped by the refusal of a submit whose confirmations differ from its plan's.
+	ErrConfirmation = errors.New("operation: confirmations differ from the plan")
 	ErrTarget       = errors.New("operation: target kind not supported by this runner")
 	ErrRecord       = errors.New("operation: outcome could not be recorded")
 	// ErrStaleState is what an Action's Apply returns, wrapped, when the target no longer shows the
