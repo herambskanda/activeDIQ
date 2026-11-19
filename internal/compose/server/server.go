@@ -209,6 +209,14 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 		return err
 	}
 	tags = append(tags, dirTag)
+	// The help desk's caller verification (ENH-09): the four engine ports over the connector read, the
+	// inventory, RBAC, the tenant key and the mail relay, and the two routes. The limiter store is the
+	// one the API's limits use, so every node shares each technician's budget.
+	hd, err := buildHelpdesk(db, ok.Chainer, authzr, dirClient, reads, keys.NewStore(kekp).KeySource(), ps)
+	if err != nil {
+		return err
+	}
+	tags = append(tags, hd.Tag)
 	if err := lateScopes.Bind(readScopes); err != nil {
 		return err
 	}
@@ -264,6 +272,10 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	console.SetTenant(tid)    // and the sign-in plane knows whose accounts it checks
 	// Dead AN-8 throttle rows are purged on a cadence so one-off submitted names cannot grow the table (T-0868).
 	if err := startThrottlePurge(ctx, db, jreg, console.Local, tid); err != nil {
+		return err
+	}
+	// Idempotency keys older than 24 hours are purged hourly (T-2147).
+	if err := startHelpdeskPurge(ctx, db, jreg, hd.Verifier, tid); err != nil {
 		return err
 	}
 	// Module job seeds (such as the report retention cadence) run for the install tenant, like the throttle purge.

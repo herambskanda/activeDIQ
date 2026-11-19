@@ -22,7 +22,9 @@ package keys
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 
@@ -101,6 +103,29 @@ func DEKFromBytes(version uint32, b []byte) (DEK, error) {
 		return DEK{}, newErr(InvalidKey)
 	}
 	return DEK{Version: version, key: secret.FromBytes(b)}, nil
+}
+
+// Derive returns a 32-byte key for one named purpose, HMAC-SHA256 under the DEK over a fixed domain
+// prefix and the purpose. A key derived for one purpose reveals nothing of the DEK or of another purpose's
+// key, so a caller that needs a MAC key (not an AEAD) never holds the DEK itself. The caller clears the
+// result. The same DEK version and purpose always give the same key; a new DEK version gives a new one.
+func (d DEK) Derive(purpose string) ([]byte, error) {
+	if purpose == "" || d.Version == 0 {
+		return nil, newErr(InvalidKey)
+	}
+	var out []byte
+	d.key.Expose(func(b []byte) {
+		if len(b) != DEKSize {
+			return
+		}
+		m := hmac.New(sha256.New, b)
+		m.Write([]byte("activediq/dek-derive/v1\x00" + purpose))
+		out = m.Sum(nil)
+	})
+	if out == nil {
+		return nil, newErr(InvalidKey)
+	}
+	return out, nil
 }
 
 // Destroy zeroes the key material of every copy of d.
