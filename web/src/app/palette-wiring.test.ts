@@ -588,7 +588,8 @@ describe("palette-wiring: a stray character typed inside a recovery password (T-
   });
 
   it("declared limit: two stray characters in a row read as a word", () => {
-    expect(isRefusedQuery("111111-222222-33xy")).toBe(false);  });
+    expect(isRefusedQuery("111111-222222-33xy")).toBe(false);
+  });
 
   it("still sends ordinary searches, an 8-character key ID and a word after digits", () => {
     for (const q of [
