@@ -231,7 +231,7 @@ func (v *AssignmentRevoke) Validate(at jsontext.Pointer, errs *apitypes.Errors) 
 	}
 }
 
-// AssignmentRoot: One scope root of an assignment (DM-35). exclude subtracts the subtree from the scope.
+// AssignmentRoot: One scope root of an assignment (DM-35). exclude subtracts the subtree from the scope; ou_one_level is an include only and its guid is an OU, never the connection.
 type AssignmentRoot struct {
 	ConnectionID apitypes.UUID      `json:"connectionId"`
 	Exclude      *bool              `json:"exclude,omitzero"`

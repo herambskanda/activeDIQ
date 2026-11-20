@@ -138,7 +138,9 @@ components:
           type: string
           format: uuid
     AssignmentRoot:
-      description: One scope root of an assignment (DM-35). exclude subtracts the subtree from the scope.
+      description: >-
+        One scope root of an assignment (DM-35). exclude subtracts the subtree from the scope; ou_one_level
+        is an include only and its guid is an OU, never the connection.
       type: object
       required: [kind, connectionId, guid]
       additionalProperties: false
