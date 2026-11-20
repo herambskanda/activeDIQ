@@ -84,5 +84,6 @@ lab/windows/.win-lab-gmsa.json
 /internal/webui/dist/*
 !/internal/webui/dist/.gitkeep
 
-# Go build output from a bare `go build ./tools/fitness/operation` (T-0391 review)
+# Go build output from a bare `go build ./pkg`
 /operation
+.search-latency.lock
