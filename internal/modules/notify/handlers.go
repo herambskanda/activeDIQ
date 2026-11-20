@@ -81,6 +81,10 @@ func (h *Handlers) UpdateNotifySettings(ctx context.Context, in api.UpdateNotify
 	if err != nil {
 		return nil, err
 	}
+	if h.Runner == nil {
+		h.log().Error("notify: no operation runner wired")
+		return nil, apitypes.Internal("")
+	}
 	// Fail closed: no port, an error or a stale session all refuse before the Action is submitted.
 	if h.StepUp == nil {
 		h.log().Error("notify: no step-up checker wired")
