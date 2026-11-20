@@ -1,12 +1,12 @@
 ---
 title: "Connector contract v1.6: the read side (Describe, search, read, per-DC read, change feed), the write group (Plan, Apply) and VerifyConnection"
 date: 2026-10-02
-updated: 2026-11-13
+updated: 2026-11-15
 status: review
 owner: heramb
 author: directory-engineer
 ticket: T-0064
-amended_by: T-0236 (§8.1 C17/C18 live rows, CC-WRITE-15, author solution-architect), T-0091 (v1.1, author solution-architect), T-0122 (v1.2, author solution-architect: TM-D23 rules 7-11), T-0230 (§8.9, author security-architect: TM-D25 rule 7 guard input), T-0240 (§8.9, author security-architect: group-based licensing, canonical keys), T-1124 (v1.3, author solution-architect: §5.6 `ReadReplicationStatus`, §5.7 replication-metadata decoder, §9.4a), T-1581 (v1.4, author solution-architect: §8.10 the first ten `WriteKind` values, `SecretValue`, CC-WK-01..31), T-1621 (§8.9 `DELETE` op, §8.10.9 security review, author security-architect), T-1567 (v1.5, author solution-architect: §5.9 `attr/tsprops` read-only `userParameters` decoder and `TsPropertiesValue`, wire-value identity gate, `NOT_CONFIRMED` readability proof, `not_filterable` schema flag, §8.10.4 OID-resolved deny-list and `AllowedAttr`, §9.4b CC-TS-01..10, fitness TS1-TS8; rounds 2 and 3 after review: shared `wirevalue` builder, as-built T-1623 deny-list and its delta, rights-check token set), T-1643 (§8.1 basis C20, §8.10.3 kinds 7/9/10, CC-WK-27/28/36-40, TM-D34, author security-architect), T-1730 (§8.10.3 kind 6 step-7 read mechanics, §8.10.9 R2 conflict resolved, §8.4 R15 (b) findings, CC-WK-32..35, author security-architect), T-1751 (§8.10.3 kind 6 step 4a, §8.10.9 R2 amendment, CC-WK-41..44, author security-architect), T-1632 (§8.10.9 DELETE as built; security review: delete of a manager also checked as CLEAR_MANAGER; author directory-engineer), T-1899 (v1.6, author solution-architect: §8.10 kinds 11-13 `GROUP_MEMBER_ADD`, `GROUP_MEMBER_REMOVE`, `COMPUTER_ACCOUNT_RESET`, CC-WK-45..62, §5.3a `ReadHeader.child_count` for OU delete, fitness GM1-GM4)
+amended_by: T-0236 (§8.1 C17/C18 live rows, CC-WRITE-15, author solution-architect), T-0091 (v1.1, author solution-architect), T-0122 (v1.2, author solution-architect: TM-D23 rules 7-11), T-0230 (§8.9, author security-architect: TM-D25 rule 7 guard input), T-0240 (§8.9, author security-architect: group-based licensing, canonical keys), T-1124 (v1.3, author solution-architect: §5.6 `ReadReplicationStatus`, §5.7 replication-metadata decoder, §9.4a), T-1581 (v1.4, author solution-architect: §8.10 the first ten `WriteKind` values, `SecretValue`, CC-WK-01..31), T-1621 (§8.9 `DELETE` op, §8.10.9 security review, author security-architect), T-1567 (v1.5, author solution-architect: §5.9 `attr/tsprops` read-only `userParameters` decoder and `TsPropertiesValue`, wire-value identity gate, `NOT_CONFIRMED` readability proof, `not_filterable` schema flag, §8.10.4 OID-resolved deny-list and `AllowedAttr`, §9.4b CC-TS-01..10, fitness TS1-TS8; rounds 2 and 3 after review: shared `wirevalue` builder, as-built T-1623 deny-list and its delta, rights-check token set), T-1643 (§8.1 basis C20, §8.10.3 kinds 7/9/10, CC-WK-27/28/36-40, TM-D34, author security-architect), T-1730 (§8.10.3 kind 6 step-7 read mechanics, §8.10.9 R2 conflict resolved, §8.4 R15 (b) findings, CC-WK-32..35, author security-architect), T-1751 (§8.10.3 kind 6 step 4a, §8.10.9 R2 amendment, CC-WK-41..44, author security-architect), T-1632 (§8.10.9 DELETE as built; security review: delete of a manager also checked as CLEAR_MANAGER; author directory-engineer), T-1899 (v1.6, author solution-architect: §8.10 kinds 11-13 `GROUP_MEMBER_ADD`, `GROUP_MEMBER_REMOVE`, `COMPUTER_ACCOUNT_RESET`, CC-WK-45..62, §5.3a `ReadHeader.child_count` for OU delete, fitness GM1-GM4), T-1909 (§5.9.1 `Millis`, T7 Windows findings: ANSI/`W` twin rule, little-endian, inherit precedence, missing `CtxCfgFlags1`; author solution-architect)
 binding_sources: blueprint §7.1-7.2, safe-primitives §3.6-3.7, domain-model DM-10, DM-13..DM-20, DM-24, DM-25, threat-model §6.2-§6.6 (TM-D1, TM-D2, TM-D4, TM-D5, TM-D23), §16.1 TM-R14..R17, §6.3 R1/R2 and TM-TB3-*, ADR-0005 rules 2, 4, 5, 7
 ---
 
@@ -285,6 +285,15 @@ reserved for the SD flags) asks for `ReadHeader.child_count`, a `ChildCount{coun
   Deleting a non-empty OU is a different, later kind (subtree delete, every descendant a touched object),
   not a bigger count here.
 
+**As built (T-1586).** `read.ChildCounter` is an optional half of `Source` (`ADSource.CountChildren`); a
+Source without it answers `CAPABILITY_UNSUPPORTED`. `client.ConnectorReads.ObjectWithChildCount` treats a
+count that is present when not asked, or absent when asked, as `ErrReadProtocol`. The Action
+(`ad.ou.delete`, `modules/ad.md`) turns children into a Plan refusal naming the count; cascade is refused.
+Kinds 11-13 themselves are T-1913's (`kinds_group.go`, `writechange`); the module digests kinds 11/12
+with the group as target class `group` and the member GUID and class as `~member`/`~memberClass`. The
+Plan-time `member` write-property probe and the C20 refusals are not built; kind 13's cluster-object
+refusal is proven on Windows only (CC-WK-59).
+
 ### 5.4 Typed values
 
 The connector's codecs (P3) decode, so no caller sees raw bytes of a known syntax.
@@ -523,7 +532,7 @@ Counts}`:
 - `BlobReason` is the closed reason enum of spec §4 rule 6. It is set when `State` is not
   `Configured`.
 - `Fields` holds one `Field[T]` per row of spec §3, each `{Status: Value | NotConfigured |
-  Unreadable, Reason, Value T}`. `T` is `bool`, `uint32`, a `Shadow` enum, a `Minutes` value or a
+  Unreadable, Reason, Value T}`. `T` is `bool`, `uint32`, a `Shadow` enum, a `Millis` value (u32 milliseconds, T-1909) or a
   bounded display `Text`.
 - `Counts` is `{unknown_properties, skipped_properties, duplicates}`.
 
@@ -539,7 +548,7 @@ Nothing else is exported except these types and their constants.
 | T4 | **Not a filter or sort attribute.** `userParameters` stays readable, but no filter or sort may name it. A substring or ordering filter on it would be a byte-by-byte oracle on `ReservedData` (spec §4 rule 1). The control is a schema flag that survives a reload: see §5.9.3 | TS6 `TestUserParameters_not_filterable`, CC-TS-06, CC-TS-10 |
 | T5 | **Spec §4 rules 2 to 11 hold as written.** These are the hard bounds, strict hex, signature and `CtxCfgPresent` gate, per-field status, duplicate policy, typed output, text hygiene, cost budget and logging rule. Limits are constants in the package, and a test pins each one to the spec's number | TS1, unit tests |
 | T6 | **Pure.** Imports only the **tsprops import allowlist**: `unicode/utf16`, `unicode/utf8`, `encoding/binary`, `errors`, `math`, `strings` and `internal/directory/attr/codec`. This one list is used by T6, §5.9.7 and TS4. That excludes the X6 deny list of §5.7 (`net`, `os`, `net/http`, `io/ioutil`, `os/exec`, `plugin`, `unsafe`, `reflect`) and any `log`, `log/slog` or project logger. Logging happens in the read path, with only the object GUID, the reason enum and the counts (spec §4 rule 11). At most 256 KiB allocated per call | TS4, TS1 |
-| T7 | **Ships only with Windows fixtures.** The text encoding of each text field is chosen from the fixtures captured in T-1565 (spec §2 trap 2). Until those fixtures are committed under `testdata/tsprops/windows/`, `Decode` returns `Unreadable(bad_encoding)` for every text field, and the D16 text columns stay off. The build ticket (T-1566) may not close without them | T-1566 acceptance, CC-TS-01 |
+| T7 | **Windows fixtures are committed; the decoder follows them (T-1565 became T-1890, T-1909).** The fixtures are under `testdata/tsprops/windows/` (Windows Server 2025 build 26100; 2019/2022 re-capture is a follow-up) and TSP-W01 to TSP-W18 join `attr.tsprops.jsonl`. The decoder rules they fix, normative in spec §3 and §4: **(a)** u32 values are little-endian; session limits are **milliseconds**, typed `Millis`, any u32 valid, no minute bound; **(b)** each text field is an ANSI property plus a `W` UTF-16LE twin: ANSI accepted only as printable ASCII, `W` strict UTF-16, `W`-only accepted only with a non-ASCII code point, both present must be equal, anything else `unreadable(bad_encoding)`; the twin names are known names and never count as unknown; **(c)** `inherit_initial_program` is the 0x10000000 bit **and** no `CtxInitialProgram`/`W` present; **(d)** duplicates stay `unreadable(duplicate)` (a twin is not a duplicate of its pair); **(e)** a blob without `CtxCfgFlags1` is `NotConfigured(bad_signature)`; **(f)** KD-1: an all-zero `ReservedData` that Windows ignores is **not** emulated. The old interim `Unreadable(bad_encoding)` for every text field no longer applies and the D16 text columns may turn on when T-1566 lands. The build ticket may not close until TSP-W01 to TSP-W18 pass | T-1566 acceptance, CC-TS-01, TSP-W01 to TSP-W18, TSP-44 to TSP-48 |
 
 #### 5.9.3 Not filterable: the schema flag (T4)
 
@@ -600,7 +609,13 @@ as Basis *Default*. That breaks rule 10. So:
   is safe. A missing deny-carrying SID gives a false *Yes*, and so a false `NOT_CONFIGURED`. T-1741
   exports that set as `TokenSet {IdentityGUID, DomainSID, Epoch, SIDs, Complete}`: the identity's
   `objectSid`, its `tokenGroups`, the implicit SIDs and its `sIDHistory`, recorded with the newest
-  clean rights check (§8.4). The principal is built from it with `WithObjectSID(target objectSid)`,
+  clean rights check (§8.4). **As built (T-1741):** `rights.TokenSet` is recorded by
+  `EpochState.CompleteWithTokens` only when the run's verdict is PASS, and `EpochState.TokenSet() (TokenSet, ok)`
+  returns a copy; `Epoch` is the run's `verification_id`. `ok` is false before any run in this process (the set is in
+  memory only, like the gate), after a run that did not pass, and after a failed `Complete`. `Complete` is
+  false when the domain SID cannot be derived, `tokenGroups` came back empty or a `sIDHistory` value did not decode.
+  `rights.PrincipalFromTokenSet(ts)` returns an `sd.Principal` that is Incomplete unless `Complete`. The
+  principal gets `WithObjectSID(target objectSid)`,
   so PRINCIPAL_SELF ACEs apply. The proof uses it only when **all** of these hold, and otherwise
   answers `readability_unknown`:
   1. The identity that bound this session (its object GUID) is the rights check's `IdentityGUID`.
@@ -614,6 +629,10 @@ as Basis *Default*. That breaks rule 10. So:
      A forest that puts `userParameters` in the filtered set (`searchFlags` 0x200) already makes it a
      SecretAttr (§3.7, `internal/connector/ad/secrets.go`). This condition covers a schema snapshot
      older than the RODC's set.
+- **Lab record (T-1762, Samba AD 4.x):** a live `sIDHistory` on the identity is in `TokenSet` (`TestLabADTokenSetSIDHistory`).
+  Samba's `tokenGroups` does **not** hold the `sIDHistory` of a group the user belongs to, and the exported set
+  does not either. Windows result for the same case, and `tokenGroups` vs the real access token, is **not yet
+  recorded** `[LAB: Windows]` (follow-up ticket); T-1763 item 2 must not treat Samba as proof for Windows.
 - **The answer maps to a state:**
   - `Yes`, not `Incomplete` and not `Anomalous`: `NOT_CONFIGURED`, `blob_reason: absent`.
   - `No`: `NOT_CONFIRMED`, `read_denied`.
@@ -802,6 +821,14 @@ LDAP result code, never on the Windows text. Replays and near-full resyncs after
 are the third outcome in DM-19.I4 and cannot be detected; the pre-checks exist so that is only
 reachable by a DNS change that the `dsa_guid` check missed. The margin is provisional (the larger of
 one day and 10 % of the lifetime) `[OPEN → T-0065]`.
+
+**The caller (T-1198).** `sync.Engine.IncrementalCycle` is the DM-19 caller for one AD naming context. It stores the
+whole marshalled `FeedCookie` (not only `provider_state`) with the SyncCursor; per batch it commits the lease claim,
+the applied patches and the cursor advance in one transaction (I1); and it treats any `ResyncRequired` error, a
+`SERVER_REJECTED` or unreadable stored cookie, and a batch the applier could not apply in full (`NeedsRead`) as I3:
+`resync_required` is written first, then prime, full read, forest-wide reconcile and cookie store happen in one
+re-establish step. `UNREACHABLE_DC`, `THROTTLED` and an incomplete feed are retryable and leave cookie and cursor
+untouched. A suspended connection pauses the NC and resumes as a resync. Not yet wired to a job (follow-up).
 
 ### 6.4 The batch
 
@@ -2187,6 +2214,12 @@ an `AccountProvider`, so these kinds are `CAPABILITY_UNSUPPORTED` there. Samba c
 policy-hints control, the `lockoutTime` and `userAccountControl` modify forms or Windows reset
 semantics; those are `[UNVERIFIED]` until the Windows-lab ticket for CC-WK-19, 21, 24 and 26 runs.
 
+**Kinds 11 to 13 as built (T-1913, directory-engineer, 2026-11-13).** Operation-table rows and `kindTable` rows are wired together.
+- Kinds 11 and 12 live in `internal/connector/write/kinds_group.go`; their digest codec is `writechange` (`ad.group.addMember`, `ad.group.removeMember`; attributes `~member` = the member's objectGUID as canonical text and `~memberClass`; the target is the group and the **digest carries no class**). **Amended (T-2214, ADR-0017, 2026-11-16):** `WriteOp.Target.Class` for kinds 11 and 12 must be empty or exactly `group`; the value is the kernel's authz class (`Descriptor.TargetClass=group`, GM1 text-identity) and is an unhashed assertion, never put on the wire or in the digest. The connector's live `objectClass` read of the group is the enforcement. Fitness GM5. They run through `ad.Tx`: two base-scope GUID reads (group: `objectClass`, `objectSid`, `groupType`, `tokenGroups`, `adminCount`; member: `objectClass`, `objectSid`, `primaryGroupID`, `memberOf`, `adminCount`), one `ModifyRequest` built by `ops.ModifyObject` (`add` or `delete` of the one member value, addressed `<GUID=group>`), and a read-after-write on the same DC. The group's `member` is never read. `state_digest` is `{group objectSid, groupType, group adminCount, member objectSid, member class, member parent DN, member adminCount}`; Tier-0 facts are not hashed because the guard re-reads them at step 7 on Apply (`TIER0_REFUSED` is the stronger answer), and the member's parent is hashed as its DN rather than its GUID (a rename of the parent OU fails the compare and re-plans, the conservative direction). `CrossDomainMemberUnsupported` compares the `DC=` suffix of the two DNs. A DC `unwillingToPerform` is `GroupScopeRule`; `attributeOrValueExists`/`noSuchAttribute` re-reads the member and answers `ALREADY_APPLIED` or `TARGET_CHANGED`.
+- Kind 13 is a fifth `accountkind` spec (`ad.computer.resetAccount`, class computer, rights family R5): `accountOp` is reused with its own `state_digest` (`{uSNChanged, pwdLastSet, userAccountControl, objectSid}`), preview (`pwdLastSet`, `lastLogonTimestamp`, `userAccountControl`, `operatingSystem`), `ClusterObject` test (SPN class `MSServerClusterMgmtAPI` or `MSClusterVirtualServer`) and sender `resetComputer`, which checks the verified-TLS proof first and only then draws 128 printable characters from `crypto/rand` (rejection sampling) and sends `replace unicodePwd` through the kind 7 sender without `pwdLastSet`. `ad.AccountState` gains `LastLogonTS`, `OperatingSystem` and `SPNs`, read for every account kind.
+- **Not done here, and why.** `guarded.ComputerReset()` and the `[object class]` key of the `guarded-v1` table (B1, B3, B4, GM3) have no code to extend: no `internal/directory/guarded` package exists in the tree. Follow-up T-1925 (backend-engineer) filed. The CC-WK-45..62 S cases are written as unit cases over a fake `groupTx` and the real refusal, digest and request code (`kinds_group_test.go`, `account_computer_test.go`); the lab (`-tags lab`) cases were not run because this worktree has no Docker, so the Samba proof of CC-WK-45..48, 50..53, 55..57 and 62 is still owed and T-1926 (test-engineer) carries the lab run and the Windows cases CC-WK-47, 51, 56 (ghost), 57, 58 and 59.
+- **Samba lab run (T-1913, `groupkinds_lab_test.go`, `-tags lab`).** Passed on Samba: CC-WK-45, 46, 48, 49, 53, 54, 55, 56 (remove race and Tier-0 nesting between Plan and Apply), 47 (Domain Admins, Account Operators, nested group), 52 (1,600-member group, unrelated membership change between Plan and Apply), 57 (`pwdLastSet` advances, `SecretInputMismatch`), 58 (user and contact target `ClassNotAllowed`; a DC target `TIER0_REFUSED` when `CN=DC1` exists). The lab found a bug fixed here: a contact has no `objectSid`, so the member read refused every contact member. **Not provable on Samba:** `NestingCycle` (Samba returns no `tokenGroups` for a group object) and `GroupScopeRule` (Samba's LDAP path accepts a domain-local group in a global group); both are unit cases and are Windows-lab cases for T-1926. Not run: CC-WK-59 (W), the proxy-log assertions of CC-WK-45/52, CC-WK-61 retry, CC-WK-62 dynamic-group guard, the old-machine-password secure-channel bind of CC-WK-57.
+
 #### 8.10.8 Follow-ups this section creates
 
 **Kinds 11 to 13 (T-1899, solution-architect, 2026-11-13).** Build, one ticket per group: directory-engineer for kinds 11 and 12 and for kind 13 (operation-table rows, `kindTable` rows with class, reads), with `guarded.ComputerReset()` and the `[object class]` key in the guarded table (B1 parser); backend-engineer for the Actions (`objects.group.*`, `objects.computer.reset_account`, authz `Target` = the group, `Descriptor` bits, RBAC catalogue and `GroupMembershipPermissions` unchanged); devops-engineer for GM1-GM4 below; test-engineer for CC-WK-45..62; ad-expert for the `[UNVERIFIED Windows]` items (scope-rule result code, loop acceptance, cluster SPN detection, machine-side repair rights, Samba computer reset); security-architect review of R-GM-1 and the TM §6.9a / §7.4 edits. Fitness added in v1.6:
@@ -2383,7 +2416,7 @@ properties. AC-TS07 runs end to end as TS8 (T-1733). These are the contract-leve
 
 | ID | Case | Expectation | Lab |
 | --- | --- | --- | --- |
-| CC-TS-01 | Windows fixtures | `Read` of each T-1565 fixture user returns `TsPropertiesValue` whose fields equal the fixture's expected file, which was checked against ADUC (spec V4) | W |
+| CC-TS-01 | Windows fixtures | `Read` of each T-1565/T-1890 fixture user (TSP-W01 to TSP-W18) returns `TsPropertiesValue` whose fields equal the fixture's expected file, which was checked against ADUC (spec V4) | W |
 | CC-TS-02 | Never raw | `Read`, `ScopedSearch` and `ChangeFeed` (once served) asking for `userParameters`, `userparameters`, `userParameters;binary` and the OID return only `TsPropertiesValue`, never `octets` or `text`. This holds with the live schema (syntax 2.5.5.12, which would otherwise route to `text`), with `DefaultSchema`, and with a schema that lacks the attribute. A value forced across a `ValueChunk` boundary is typed too, and so is `wirevalue.Of` called directly the way the `Plan` before-image calls it. A wire capture (FI proxy) of each response has no byte of the fixture's `ReservedData` sentinel | S, FI |
 | CC-TS-03 | Absent and gated | `Read`, with readability proved, of a user with no `userParameters`, one with signature "Q", and one without `CtxCfgPresent`: each gives `state: NOT_CONFIGURED` with no field `UNREADABLE` (FR-TS03, AC-TS04). A `Read` that names the attribute **by OID** (`1.2.840.113556.1.4.138`) for a user whose blob is set gives `CONFIGURED`. The DC returns the value under the name `userParameters`, so a builder that filters returned attributes by the requested string would drop it and fall into the absent path | S |
 | CC-TS-04 | Read right withheld | The connection identity is denied `READ_PROPERTY` on `userParameters` by (a) a per-object deny ACE on one user and (b) an OU-inherited deny on the property set. `Read` gives `NOT_CONFIRMED`, `read_denied` for both, never `NOT_CONFIGURED`. An identity that cannot read the DACL, and a connection with no clean rights check in the current epoch, give `NOT_CONFIRMED`, `readability_unknown`. So do: a session bound as an identity other than the rights check's; a target user in another domain of the forest; and a base read served by an RODC. A deny ACE on (c) Everyone or Authenticated Users, (d) a SID in the identity's `sIDHistory`, and (e) a domain-local group of the target's domain gives `read_denied`, never `NOT_CONFIGURED`. An ACE with (f) the user class GUID as object type applies, and one with (g) an object-type GUID the snapshot cannot resolve gives `readability_unknown`. A user with the attribute absent in `ScopedSearch` gives `NOT_CONFIRMED`, `readability_not_evaluated`. On Windows, each `sd.Grants` answer equals the DC's own (an LDAP read as that identity). Samba rows do not count as evidence of the access check | S, W |
@@ -2776,6 +2809,27 @@ session, same DC) and calls `DACLWrite.VerifyAfter` (SD-R10). A mismatch is `sd.
 User-Change-Password deny ACEs for Everyone and SELF; four states, see safe-primitives-security-descriptor
 §14). The state is `NotConfirmed` exactly when the error is non-nil; the sync records "Not confirmed" and
 continues. One base read per user: `nTSecurityDescriptor` is not searchable in bulk (`constructedReadOnly`).
+
+### As served to the sync (T-1551)
+
+`ReadRequest.include_password_change` (field 17) asks for `ReadHeader.password_change`, a
+`PasswordChangeVerdict{state, object_guid, error_code}`. The connector classifies; **no descriptor byte
+crosses the contract**. A failed, withheld, malformed or out-of-order descriptor is not an error of the
+call: it is `state = NOT_CONFIRMED` with a fixed `error_code` (`read.PasswordChanger` is an optional
+`Source` half; without it the code is `CAPABILITY_UNSUPPORTED`). The AD sync (`directory/sync`,
+`engine_pwchange.go`) asks once per live `user`/`inetOrgPerson` of the main pass, pinned to the DC of the
+pre-scan, and stores `password_change_state` + `password_change_at` for **every** such user:
+
+- any failure (transport, status, no verdict, second header, `NOT_CONFIRMED`) stores `not_confirmed`
+  *with* the as-of time, never the previous value and never `no_deny_ace`;
+- a verdict whose `object_guid` is not the observed object (or a definite state without one) is refused
+  the same way, so a foreign state is never stored for the object;
+- the report counts outcomes by fixed key (`DomainReport.PasswordChange`) and the domain log line carries
+  `password_change.<outcome>` counts with the connector's error-code name, no descriptor and no message.
+
+Cost: one extra Read per user per full read, sequential in the main pass. A bounded-concurrency read is a
+follow-up. Samba proves the mechanics and the decode of what it stores; the Windows ACE shape and ACL
+ordering remain a Windows-lab test (T-1484).
 
 ## User search path (T-0669, walking skeleton 2/4)
 
