@@ -138,7 +138,8 @@ root never imports generated protos. The listener that mounts it is T-0156.
   `IsCA`, `KeyUsageCertSign`), at most 8 rows and 64 KiB, SPKI hash matching, and the active CA present.
   Otherwise `Enroll` returns the generic `ErrTokenInvalid`, and an `Alerter` raises `fleet.ca.material_invalid`
   (plus `fleet.ca.suspected_key_exposure` when a private-key marker is seen).
-- **Pin.** `Enroller.CAPin` returns `sha256:<hex>` of the CA SPKI for the enrolment material (D1).
+- **Pin.** `Enroller.ServerPin` returns `sha256:<hex>` of the installation **server CA** SPKI for the enrolment material (D1; ADR-0008, T-0735): one value for every tenant. `CAPin` (the tenant CA's SPKI) is gone; a tenant CA is no longer what a component pins.
+- **Server CA (T-0735).** `fleet_server_ca` (migration `0084`, registered-global, no `tenant_id`): ECDSA P-384, `IsCA`, `MaxPathLen 0`, `KeyUsageCertSign` only, EKU ServerAuth; key sealed under the installation DEK (`keys.SealInstallation`), `sealed_key` CHECK and guard trigger as `fleet_ca` (key destroyed when the row leaves `active`). `Enroller.SignServerLeaf(ctx, names)` (`fleetsql/serverca.go`) is the only user of that key: names checked against `Enroller.Endpoints`, own P-256 key, ServerAuth-only leaf, 30-day cap, no URI SAN, ECDSA-SHA384, refused within 90 days of CA expiry, capped at 12 per node per hour, each issuance audited through `ServerCertAuditor` (`fleet.server_cert.issued`); returns `Certificate = [leaf, server CA]`. Not yet built: the `dial` roots split, `RotateServerCA`, the renewal timer and listener wiring (T-0716/T-0717).
 - **Rotation (DM-12.I3).** `Enroller.Rotate(leaf, csr)` takes the verified leaf, reads the identity from it and
   requires that one of the named tenant's own CAs (active or retired) signed it (a verified chain only proves
   some tenant's CA did; per-tenant CA isolation depends on this check); it requires an `enrolled` or `active` component of the same kind whose current `cert_serial` equals the
@@ -235,7 +236,40 @@ Threat-model links: TM-A11 (key never leaves the sealed column; unreachable here
   both roots, new pin, bundle without the old root). One audit event per use (Application log 4102/4103).
 - **Persistence.** `ca-bundle.pem`, `ca-pin.txt`, `endpoints.txt`, `key.pem` (0600, PKCS#8), `leaf.pem`
   in a 0700 directory, each by temp+rename, leaf last; `Load` re-validates everything. Nothing is written on
-  any failure. On Windows the directory is created atomically with a protected DACL (SYSTEM, Administrators, the service identity; typed ACL API, no SDDL), a pre-existing directory is never adopted unless already owner-only, and Load re-checks owner and DACL of the directory and every file (T-0291). Reparse points (junctions, symlinks) are refused via the file attributes, not Go's FileInfo mapping. **Enrol identity:** the directory is owned by, and grants, the token user at enrol time, so enrol as the identity the service runs as (gMSA/virtual account); enrolling as an interactive admin and running as another account fails closed on Load. The installer should own the parent directory. Load returns ErrExpired for an expired leaf or CA.
+  any failure. All of it goes through `internal/platform/ownerfile` (`Dir`, T-1315); `fleet/dial` has no owner-only code of its own.
+  - **One principal set** (T-1249; Administrators ACE accepted by the T-2215 ruling, which supersedes the T-1315 text): on Windows the
+    state directory is owned by `BUILTIN\Administrators` and its PROTECTED DACL grants `FILE_ALL_ACCESS` to **SYSTEM, Administrators and
+    the service account** (`NT SERVICE\activeDIQAgent`), nothing else; the invoking administrator's own user SID, `Users`,
+    `Authenticated Users` and `Everyone` are never granted. On a DC, local Administrators is Domain Admins, who can already run as SYSTEM, so the
+    ACE adds no capability ([ruling](../decisions/agent-state-dir-administrators-ace-ruling.md)). The service never holds SeBackup,
+    SeRestore or SeTakeOwnership; `TrustAdministrators` only widens what the service accepts on read, never what a plain write
+    produces. On Unix: mode 0700 / 0600, owned by the euid. Typed ACL API, never SDDL. A non-administrator is refused by the DACL
+    alone (lab-verified on dc1, T-1341), with no code gate.
+  - **Handle-based, no check-by-path-then-use-by-path.** `Load`, `Enroll` and `Repin` call `ownerfile.OpenDir` / `CreateDir` once and then
+    only `Dir.ReadFile` / `Dir.WriteFile` on that handle. Unix: the parent is opened `O_DIRECTORY|O_NOFOLLOW`, the directory is opened
+    relative to it, and files are `openat`'d with `O_NOFOLLOW`; owner and mode are read with `fstat` on the open descriptor. Windows:
+    `FILE_FLAG_OPEN_REPARSE_POINT` opens, `GetSecurityInfo` on the handle, the held handle shares read and write but never `FILE_SHARE_DELETE` (the directory cannot
+    be renamed or replaced while held; write sharing is needed so the temp-file rename into the directory is not a sharing violation),
+    each file's `GetFinalPathNameByHandle` must equal the directory's final path plus its name, and every read and write re-checks
+    before and after that the held handle's final path is still the path it was opened by, so a rename of an ancestor above the
+    parent after open is refused (`ErrDirUnsafe`) instead of redirecting I/O into a rebuilt tree. A rename that lands inside the
+    window of a single write can place only the owner-only temp file in that tree; it is removed and the write fails. A directory swapped for a junction or symlink after the open cannot redirect a read or a write; a fresh open of the
+    swapped path is refused (`ErrDirUnsafe`).
+  - **Parent trust.** The parent of the state directory must be a real directory (not a link or reparse point) that nobody but the
+    service identity, SYSTEM and (Windows) Administrators owns, can create in, can delete children of, can rename in or can change the
+    permissions of (`ErrParentUnsafe`; Unix: owned by root or the euid, no group or other write bit, sticky or not). It is verified
+    **before** anything is created, so an untrusted parent means nothing is written. Dial does not create the parent: the installer
+    does, with a protected DACL (`agentsetup prepare-datadir` for the agent). Read-only grants to other principals do not matter.
+  - **Created owner-only.** Every state file is written via a temp file created with an explicit PROTECTED descriptor in the
+    `CreateFile` call (Windows) or `openat(O_CREAT|O_EXCL, 0600)` (Unix), then synced and renamed; no file exists with an inherited
+    ACL, so the key is never in a readable file. A pre-existing directory is never adopted or repaired, only accepted if it passes.
+  - **Enrol identity:** `agent enroll` and `agentsetup repin` are run by an elevated administrator and pass `ForAccount(NT SERVICE\activeDIQAgent)`:
+    the state is written for the service account, not for the caller, so the service's own `Load` accepts it and the audit event (4102/4103)
+    names the administrator who ran the verb. The account must resolve before the single-use token is spent. gMSA is not supported (ADR-0006).
+  - **Residual risk, accepted:** a service identity shared with other services (LocalService, NetworkService, a shared domain
+    account) lets every service on the host that runs as it read `key.pem`. Only a gMSA or a virtual account (`NT SERVICE\<name>`) is
+    supported. Ancestors above the parent are followed (the checks are on the objects actually reached); a principal who controls an
+    ancestor can redirect the path but cannot produce a directory that passes both checks. Load returns ErrExpired for an expired leaf or CA.
 - **Dial-out.** `dial.DialOut(addr, state)` uses `Credentials`: TLS 1.3, roots exactly `State.Roots` (the pinned server CA); a leaf signed by a tenant CA is refused as a server.
   Nothing retries or falls back; retry policy is the caller's and must reuse the same pin.
 - **Seam.** `dial` imports no generated proto; the role package supplies `Exchange` (fleetv1 Enroll call).
