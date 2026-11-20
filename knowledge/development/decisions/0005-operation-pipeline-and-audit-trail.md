@@ -454,8 +454,8 @@ Every other widening decision is an Action, so O3 requires the Step. A widening 
 bootstrap internal/platform/authn.CreateIn <- internal/compose/server.firstOwners.CreateFirstOwner, internal/compose/server.createLocalAccount, internal/platform/authn.Accounts.Create
 bootstrap internal/platform/authn.Accounts.SetState <- internal/compose/server.confirmTOTP
 bootstrap internal/platform/authn.LocalCredentials.SetPassword <- internal/compose/server.createLocalAccount
-bootstrap internal/platform/authn.Service.Enroll <- internal/compose/server.createLocalAccount
-bootstrap internal/platform/authn.Service.Activate <- internal/compose/server.confirmTOTP
+bootstrap internal/platform/authn.Service.Enroll <- internal/compose/server.createLocalAccount, internal/platform/authn.SelfEnrolment.Start
+bootstrap internal/platform/authn.Service.Activate <- internal/compose/server.confirmTOTP, internal/platform/authn.SelfEnrolment.Confirm
 bootstrap internal/platform/rbac.SeedBuiltIns <- internal/compose/server.firstOwners.CreateFirstOwner, internal/compose/server.createLocalAccount
 bootstrap internal/platform/rbac.Grants.GrantBootstrap <- internal/compose/server.grantConsoleRole
 bootstrap internal/platform/rbac.OwnerAssignments.GrantIn <- internal/compose/server.firstOwners.CreateFirstOwner, internal/compose/server.createLocalAccount, internal/platform/rbac.OwnerAssignments.Grant

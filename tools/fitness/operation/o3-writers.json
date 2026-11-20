@@ -455,9 +455,10 @@
       "category": "bootstrap",
       "ticket": "T-1221",
       "callers": [
-        "internal/compose/server.createLocalAccount"
+        "internal/compose/server.createLocalAccount",
+        "internal/platform/authn.SelfEnrolment.Start"
       ],
-      "reason": "Creates the pending TOTP enrolment of the break-glass local account that the host CLI (`account init-local`) is creating. Widens: it issues a factor seed, a credential. Bounded by host access, and the enrolment is pending (it verifies nothing) until confirmTOTP activates it. Any other enrolment (the end-user page, item 10; a console account adding a factor, T-1230) must not call it through this row."
+      "reason": "Creates the pending TOTP enrolment of the break-glass local account that the host CLI (`account init-local`) is creating. Widens: it issues a factor seed, a credential. Bounded by host access, and the enrolment is pending (it verifies nothing) until confirmTOTP activates it. Any other enrolment (the end-user page, item 10; a console account adding a factor, T-1230) must not call it through this row. PROVISIONAL (T-0391 merge of main, T-0205): AN-5 SelfEnrolment is a new caller; this widening-category amendment needs security-architect confirmation, and T-2386 decides the final shape."
     },
     {
       "package": "internal/platform/authn",
@@ -469,9 +470,10 @@
       "category": "bootstrap",
       "ticket": "T-1221",
       "callers": [
-        "internal/compose/server.confirmTOTP"
+        "internal/compose/server.confirmTOTP",
+        "internal/platform/authn.SelfEnrolment.Confirm"
       ],
-      "reason": "Moves the CLI-created pending TOTP enrolment to active on the first valid code (through check), in confirmTOTP of `account init-local`. Widens: the factor becomes usable. Bounded by host access and possession of the seed the operator was just shown; a wrong code only charges attempts and pauses."
+      "reason": "Moves the CLI-created pending TOTP enrolment to active on the first valid code (through check), in confirmTOTP of `account init-local`. Widens: the factor becomes usable. Bounded by host access and possession of the seed the operator was just shown; a wrong code only charges attempts and pauses. PROVISIONAL (T-0391 merge of main, T-0205): AN-5 SelfEnrolment is a new caller; this widening-category amendment needs security-architect confirmation, and T-2386 decides the final shape."
     },
     {
       "package": "internal/platform/authn",
@@ -484,7 +486,8 @@
       "ticket": "T-1221",
       "callers": [
         "internal/platform/authn.SecondFactor.VerifyTOTP",
-        "internal/platform/authn.StepUp.matchTOTP"
+        "internal/platform/authn.StepUp.matchTOTP",
+        "internal/platform/authn.SelfEnrolment.Start"
       ],
       "reason": "Checks a code against an active enrolment at sign-in (AN-10) and step-up (through check, charge, pause and settleFailure). It spends the time step, counts attempts, pauses and expires: values derived from the verified code and the clock, or narrowing only. It cannot activate a pending enrolment (it checks state active)."
     },
@@ -606,7 +609,9 @@
       "function": "Grants.Grant",
       "tables": [
         "authz_assignments",
-        "authz_assignment_roots"
+        "authz_assignment_roots",
+        "authz_assignment_templates",
+        "authz_assignment_sites"
       ],
       "disposition": "convert",
       "ticket": "T-1228",
@@ -617,7 +622,9 @@
       "function": "Grants.GrantBootstrap",
       "tables": [
         "authz_assignments",
-        "authz_assignment_roots"
+        "authz_assignment_roots",
+        "authz_assignment_templates",
+        "authz_assignment_sites"
       ],
       "disposition": "system",
       "category": "bootstrap",
@@ -625,7 +632,7 @@
       "callers": [
         "internal/compose/server.grantConsoleRole"
       ],
-      "reason": "The host CLI's grant path that skips the grantor-holds-it check, accepted only for principal cli-account-init-local (T-0808; fitness-grantbootstrap already restricts its mentions to localaccount.go). Widens: it grants directory-reader and console-report-runner (reports.run only, same roots) to the CLI's local account (T-1928 amendment, 2026-11-13). Bounded by host access and the single principal it accepts."
+      "reason": "The host CLI's grant path that skips the grantor-holds-it check, accepted only for principal cli-account-init-local (T-0808; fitness-grantbootstrap already restricts its mentions to localaccount.go). Widens: it grants directory-reader and console-report-runner (reports.run only, same roots) to the CLI's local account (T-1928 amendment, 2026-11-13). Bounded by host access and the single principal it accepts. Its shared grant helper also writes the assignment's template and site constraint rows (insertConstraints, narrowing the grant's reach); the tables were added to this row for security-architect to confirm."
     },
     {
       "package": "internal/platform/rbac",
@@ -734,6 +741,101 @@
       "disposition": "convert",
       "ticket": "T-1982",
       "reason": "Backend of versioned[T] (T-1582): saveDraft/transition take a step.Step and write in its Tx, but this method is reached through the versioned[T].b interface with a store.Tx, which O3 cannot follow statically. T-1982 makes the writer statically guarded and deletes this row."
+    },
+    {
+      "package": "internal/modules/reports/schedule",
+      "function": "Store.Create",
+      "tables": [
+        "report_schedules",
+        "report_schedule_versions",
+        "report_schedule_recipients"
+      ],
+      "disposition": "convert",
+      "ticket": "T-2384",
+      "reason": "Report-schedule configuration: a principal's change. Take a step.Step and write in its Tx; T-2384 converts it and deletes this row."
+    },
+    {
+      "package": "internal/modules/reports/schedule",
+      "function": "Store.Replace",
+      "tables": [
+        "report_schedules",
+        "report_schedule_versions",
+        "report_schedule_recipients"
+      ],
+      "disposition": "convert",
+      "ticket": "T-2384",
+      "reason": "Report-schedule configuration: a principal's change. Take a step.Step and write in its Tx; T-2384 converts it and deletes this row."
+    },
+    {
+      "package": "internal/modules/reports/schedule",
+      "function": "Fire.tickJob",
+      "tables": [
+        "report_schedules"
+      ],
+      "disposition": "convert",
+      "ticket": "T-2384",
+      "reason": "The scheduler's own bookkeeping on a schedule row (next-run advance); T-2384 decides whether it is a reviewed system row (item 4) or takes a Step, and deletes this row."
+    },
+    {
+      "package": "internal/modules/migration",
+      "function": "CreateProject",
+      "tables": [
+        "migration_projects"
+      ],
+      "disposition": "convert",
+      "ticket": "T-2385",
+      "reason": "Migration-module configuration write reached without a step.Step; T-2385 takes the Step (or adds a reviewed system row) and deletes this row."
+    },
+    {
+      "package": "internal/modules/migration",
+      "function": "SubmitJob",
+      "tables": [
+        "migration_jobs"
+      ],
+      "disposition": "convert",
+      "ticket": "T-2385",
+      "reason": "Migration-module configuration write reached without a step.Step; T-2385 takes the Step (or adds a reviewed system row) and deletes this row."
+    },
+    {
+      "package": "internal/modules/migration",
+      "function": "RecordFidelity",
+      "tables": [
+        "migration_fidelity",
+        "migration_proposals"
+      ],
+      "disposition": "convert",
+      "ticket": "T-2385",
+      "reason": "Migration-module configuration write reached without a step.Step; T-2385 takes the Step (or adds a reviewed system row) and deletes this row."
+    },
+    {
+      "package": "internal/platform/authn",
+      "function": "SelfEnrolment.Start",
+      "tables": [
+        "authn_authenticator_enrollments"
+      ],
+      "disposition": "convert",
+      "ticket": "T-2386",
+      "reason": "AN-5 self-enrolment (T-0205) writes the authenticator enrolment table and calls the system writers Service.Enroll, Service.Activate and Service.Verify from a caller not in their rows. It is a widening path (ADR-0005 rule 10 item 10, category enduser-enrolment). T-2386 makes it Step-taking or amends the enduser-enrolment rows with security-architect review, and deletes this row."
+    },
+    {
+      "package": "internal/platform/authn",
+      "function": "SelfEnrolment.Confirm",
+      "tables": [
+        "authn_authenticator_enrollments"
+      ],
+      "disposition": "convert",
+      "ticket": "T-2386",
+      "reason": "AN-5 self-enrolment (T-0205) writes the authenticator enrolment table and calls the system writers Service.Enroll, Service.Activate and Service.Verify from a caller not in their rows. It is a widening path (ADR-0005 rule 10 item 10, category enduser-enrolment). T-2386 makes it Step-taking or amends the enduser-enrolment rows with security-architect review, and deletes this row."
+    },
+    {
+      "package": "internal/platform/authn",
+      "function": "SelfEnrolment.RetryNotices",
+      "tables": [
+        "authn_authenticator_enrollments"
+      ],
+      "disposition": "convert",
+      "ticket": "T-2386",
+      "reason": "AN-5 self-enrolment (T-0205) writes the authenticator enrolment table and calls the system writers Service.Enroll, Service.Activate and Service.Verify from a caller not in their rows. It is a widening path (ADR-0005 rule 10 item 10, category enduser-enrolment). T-2386 makes it Step-taking or amends the enduser-enrolment rows with security-architect review, and deletes this row."
     }
   ]
 }
