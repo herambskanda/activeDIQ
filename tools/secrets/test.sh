@@ -98,7 +98,7 @@ check "T-1162: a planted key inside the allowlisted evidence file is still flagg
 fake_aws > planted-new-file.txt
 check "T-1162: a planted key in a new file is flagged" nonzero tools/secrets/scan.sh --tree-only
 
-# T-1605: the T-1002 canary-password and T-0537 evidence-log allowlists hide ONLY those exact lines in
+# T-1605: the T-1002 canary-password and T-0537 evidence-log allowlists (.gitleaks.toml, T-2239) hide ONLY those exact lines in
 # those exact files, in both tree and history mode.
 new_repo "$work/r6"
 mkdir -p internal/platform/notify/mail internal/modules/notify factory/demos/evidence/T-0537

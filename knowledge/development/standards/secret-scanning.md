@@ -36,10 +36,12 @@ prints `make secrets-install`.
   generating it (`$(…)`, `${…}`) is fine, pasting a value is not.
 - **Allowlist policy — provably fake values only.** Today: the two AWS documentation example values;
   one enum label (T-0450); the empty `plan_digest=` slog field in the T-0577 and T-0537 evidence logs
-  (T-1162, T-1605); and the two T-1002 SMTP AUTH test canary passwords, which live only in history and
-  are used only against the in-process `mailtest` fake relay (T-1605). Every non-vendor entry is
+  (T-1162, T-2239); the two T-1002 SMTP AUTH test canary passwords, which live only in history and
+  are used only against the in-process `mailtest` fake relay (T-2239, verified by T-1605); one
+  package doc comment (T-2239); and the public demo TOTP seed (T-2351). Every non-vendor entry is
   scoped `condition = "AND"`: one rule + an exact file + the exact line, and `tools/secrets/test.sh`
-  proves the same line elsewhere and a different value in the same file are still flagged. There are **no path allowlists**: a path exemption hides a real secret
+  proves the same line elsewhere and a different value in the same file are still flagged. There
+  are **no bare path allowlists** (a path with no rule and line condition): a path exemption hides a real secret
   pasted into it. Rules:
   1. Prefer building a fake secret at test runtime (as `tools/secrets/test.sh` does by splitting the
      literal across a `printf`) over allowlisting anything.
