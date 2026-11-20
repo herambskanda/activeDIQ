@@ -95,7 +95,7 @@ func TestRootProbesAnswerAsTheHealthOperations(t *testing.T) {
 	}
 	serve := func(p pinger, log *slog.Logger, method, path string) *httptest.ResponseRecorder {
 		hh := newHealth(p, log)
-		h, err := buildAPIPortsWith(config.Config{APIBodyBudget: config.DefaultAPIBodyBudget}, pol, permissionCatalogue(),
+		h, err := buildAPIPortsWith(config.Config{APIBodyBudget: config.DefaultAPIBodyBudget}, pol, bootedCatalogue(),
 			failClosedPorts(testLimiter(t)), healthProbes(hh, log), healthapi.Bind(hh))
 		if err != nil {
 			t.Fatal(err)
