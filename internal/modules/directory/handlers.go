@@ -60,12 +60,15 @@ type ReadScopes interface {
 // principal; the text of q reaches the directory only as a value inside a typed filter tree. Results
 // are trimmed to the principal's ReadScope for directory.read; without a producer nothing is answered.
 type Handlers struct {
+	explorerPending
 	Connections Connections
 	Search      UserSearcher
 	Scopes      ReadScopes
 	Hybrid      Classifier
-	Now         func() time.Time
-	Log         *slog.Logger
+	// Searcher answers searchDirectory (universal search over the inventory, T-1096). Nil refuses every search.
+	Searcher UniversalSearch
+	Now      func() time.Time
+	Log      *slog.Logger
 }
 
 var _ api.Handlers = Handlers{}
