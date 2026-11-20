@@ -1,4 +1,4 @@
--- 0087_inventory_ancestors: a tenant-led edge table (ancestor, object) derived from directory_objects.ancestry, so a
+-- 0094_inventory_ancestors: a tenant-led edge table (ancestor, object) derived from directory_objects.ancestry, so a
 -- subtree count is an index-only probe by ancestor instead of a seq scan of the tenant (ADR-0018, T-2295).
 --
 --  * Why: `ancestry @> ARRAY[guid]` is not leakproof, so under FORCE RLS the GIN directory_objects_by_ancestry is never
@@ -59,6 +59,13 @@ BEGIN
     WHERE p.tenant_id = d.tenant_id AND p.connection_id = d.connection_id
       AND p.ancestor_guid = d.ancestor_guid AND p.object_guid = d.object_guid;
   ELSIF TG_OP = 'UPDATE' THEN
+    -- Fast exit: the common statement (an attribute upsert, a state change) leaves every key and ancestry as it was,
+    -- so one anti-join decides there is nothing to move and the set comparison below is never planned or run.
+    IF NOT EXISTS (SELECT 1 FROM new_objs y
+                   WHERE NOT EXISTS (SELECT 1 FROM old_objs x WHERE x.tenant_id = y.tenant_id AND x.connection_id = y.connection_id
+                                     AND x.object_guid = y.object_guid AND x.ancestry = y.ancestry)) THEN
+      RETURN NULL;
+    END IF;
     -- Only rows whose ancestry changed, or whose key changed (no counterpart with the same key and ancestry in the
     -- other image), contribute edges: an ordinary attribute update writes nothing. The edges of the two images are
     -- then compared as sets, so a connection_id change (a new key) moves its edges and a swap of keys is harmless.

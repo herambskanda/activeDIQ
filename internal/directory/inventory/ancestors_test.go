@@ -18,7 +18,7 @@ import (
 // T-2295 (ADR-0018): inventory_ancestors holds one edge per element of directory_objects.ancestry, kept by
 // statement-level triggers, for every writer.
 
-const ancMig = "0087_inventory_ancestors.sql"
+const ancMig = "0094_inventory_ancestors.sql"
 
 // ancDiff counts the edges the arrays give that the table lacks, and the edges the table has that the arrays do not give.
 func (e *env) ancDiff(t *testing.T, tid tenant.ID) (missing, extra, want int) {
@@ -124,7 +124,7 @@ func (e *env) ancSnapshot(t *testing.T, tid tenant.ID) string {
 
 // The migration over a populated database: the backfill equals the arrays for both tenants, FORCE is back on, and the
 // structure and privileges are as ADR-0018 and the security review (T-2294) say.
-func Test_migration_0087_backfills_and_is_shaped_as_the_ADR_says(t *testing.T) {
+func Test_migration_0094_backfills_and_is_shaped_as_the_ADR_says(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setupFS(t, s, migrationsFS(t, func(n string) bool { return n < ancMig }))
 		for _, x := range []struct {
