@@ -48,6 +48,20 @@
   ],
   "platformPaths": [
     {
+      "package": "internal/directory/inventory/invtest",
+      "function": "Setup",
+      "reason": "Exported inventory test kit: it seeds two fixture tenants into a throwaway storetest database through tenanttest.Seed so a module's tests can read what they seed. Tests only: no product package imports it (the policy analyzer lists it as test support), so the IDs it returns are fixtures, never a request value or an identity input (ADR-0013 section 4, ADR-0002 rule 5; T-1433, which made T5 judge uses of a function returning a tenant.ID).",
+      "withPlatform": false,
+      "mintsTenantID": true
+    },
+    {
+      "package": "internal/platform/operation/operationtest",
+      "function": "check",
+      "reason": "The Contract kit runs an Action against a fake, always-rolled-back store under a freshly generated tenant.ID from tenanttest.NewID, because the Contract needs some tenant and the fake store has none. Tests only: no product package imports it (the policy analyzer lists it as test support); the ID is a random fixture, never a request value or an identity input (ADR-0002 rule 5; T-1433, which made T5 judge uses of a function returning a tenant.ID).",
+      "withPlatform": false,
+      "mintsTenantID": true
+    },
+    {
       "package": "internal/platform/fleet",
       "function": "IdentityFrom",
       "reason": "Reads the authenticated component Identity (which carries the tenant.ID parsed from the verified leaf certificate) back out of the request context, where WithIdentity stored it as an interface value. The assertion is a read, not a mint: ctxKey is unexported, the only writers are the fleet gateway and Mux after the certificate chain verified, no message field is ever decoded into it, and the tenant it returns is the one the per-tenant CA check already bound (T-1433; T5 judges type assertions to a tenant-carrying type as minting; TM-Q8).",
