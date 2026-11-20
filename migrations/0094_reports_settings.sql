@@ -1,4 +1,4 @@
--- 0072_reports_settings: the tenant's report settings (T-0969; modules/reports.md §11, reports-2a.md §8.1, row B15).
+-- 0094_reports_settings: the tenant's report settings (T-0969; modules/reports.md §11, reports-2a.md §8.1, row B15).
 -- Owner: internal/modules/reports.
 --
 --   report_settings   one row per tenant. retention_days is how long a finished run's stored result and its
