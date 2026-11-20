@@ -1,6 +1,6 @@
 module github.com/skenzeriq/activediq
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/alexbrainman/sspi v0.0.0-20250919150558-7d374ff0d59e
