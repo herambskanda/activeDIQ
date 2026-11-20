@@ -13,8 +13,8 @@ import (
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
 
-// smallForest is two domains of 60 and 40 objects: enough for a cycle of each, quick on two Postgres versions.
-func smallForest() *forest {
+// cyclesForest is two domains of 60 and 40 objects: enough for a cycle of each, quick on two Postgres versions.
+func cyclesForest() *forest {
 	f := newForest()
 	f.build(ncA, 1, 60, 10)
 	f.build(ncB, 2, 40, 5)
@@ -81,7 +81,7 @@ func (a afterRecord) Record(ctx context.Context, tx store.Tx, rec dsync.CycleRec
 // time; and a cycle whose last transaction rolls back leaves no complete row, no pass and no cursor move.
 func TestCompleteCycleRowIsInTheTransactionOfTheLastBatch(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
-		r := e.rig(t, newFake(smallForest().doms...), ncA, ncB)
+		r := e.rig(t, newFake(cyclesForest().doms...), ncA, ncB)
 		r.fake.skew = 2500 * time.Millisecond
 		if _, err := r.run(context.Background()); err != nil {
 			t.Fatalf("FullCycle: %v", err)
@@ -116,7 +116,7 @@ func TestCompleteCycleRowIsInTheTransactionOfTheLastBatch(t *testing.T) {
 	})
 
 	each(t, func(t *testing.T, e *env) {
-		r := e.rig(t, newFake(smallForest().doms...), ncA)
+		r := e.rig(t, newFake(cyclesForest().doms...), ncA)
 		r.eng.Cycles = afterRecord{}
 		if _, err := r.run(context.Background()); err == nil {
 			t.Fatal("a rolled-back last batch was a success")
@@ -142,7 +142,7 @@ func TestCompleteCycleRowIsInTheTransactionOfTheLastBatch(t *testing.T) {
 // good run adds the complete row.
 func TestFailedCycleRowIsItsOwnAndMovesNothing(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
-		f := newFake(smallForest().doms...)
+		f := newFake(cyclesForest().doms...)
 		f.typedErr[gtext(ncB)] = connectorv1.ErrorCode_ERROR_CODE_BIND_FAILED
 		f.typedAfter = 15
 		r := e.rig(t, f, ncA, ncB)
@@ -218,7 +218,7 @@ func TestFailedCycleRowIsItsOwnAndMovesNothing(t *testing.T) {
 // for it; the report says the failure is unrecorded and nothing moved.
 func TestUnreachableDCWritesNoCauseRow(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
-		f := newFake(smallForest().doms...)
+		f := newFake(cyclesForest().doms...)
 		f.typedErr[gtext(ncB)] = connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC
 		f.typedAfter = 15
 		r := e.rig(t, f, ncB)
@@ -242,7 +242,7 @@ func TestUnreachableDCWritesNoCauseRow(t *testing.T) {
 // one; the report says so. A Describe failure fails every domain it was to read.
 func TestFailureWithoutRegisteredCauseWritesNoRow(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
-		f := newFake(smallForest().doms...)
+		f := newFake(cyclesForest().doms...)
 		f.cutAfter[gtext(ncB)] = 10
 		r := e.rig(t, f, ncB)
 		rep, err := r.run(context.Background())
@@ -257,7 +257,7 @@ func TestFailureWithoutRegisteredCauseWritesNoRow(t *testing.T) {
 		}
 	})
 	each(t, func(t *testing.T, e *env) {
-		f := newFake(smallForest().doms...)
+		f := newFake(cyclesForest().doms...)
 		f.describeErr = connectorv1.ErrorCode_ERROR_CODE_BIND_FAILED
 		r := e.rig(t, f, ncA, ncB)
 		if _, err := r.run(context.Background()); !errors.Is(err, dsync.ErrConnector) {

@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/skenzeriq/activediq/internal/directory/client"
 	"log/slog"
 	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
@@ -215,6 +215,10 @@ type DomainReport struct {
 	FailureUnrecorded bool
 	// PrimaryGroupUnresolved counts principals whose primaryGroupID named no group of the domain.
 	PrimaryGroupUnresolved int
+	// PasswordChange counts, per outcome, the users whose Cannot Change Password state was read: the
+	// state name (sd.PasswordChange.String()) or "not_confirmed.<cause>" with a fixed cause. Every user
+	// of the domain is in exactly one bucket (T-1551).
+	PasswordChange map[string]int
 }
 
 // Report is the outcome of FullCycle: one entry per managed domain, in the order they were offered.
@@ -234,6 +238,14 @@ type Engine struct {
 	// Cycles records the DM-26 row of every cycle: the complete row in the transaction of the last batch,
 	// a failed row in a transaction of its own.
 	Cycles CycleWriter
+	// Reconciler is the write side of Reconcile; Reconcile needs it, FullCycle does not.
+	Reconciler Reconciler
+	// Feed, Applier, FeedCursors and Passes are what IncrementalCycle needs on top of the above; FullCycle
+	// and Reconcile do not.
+	Feed        Feed
+	Applier     *Applier
+	FeedCursors FeedCursors
+	Passes      PassMarker
 	// Clock is the time source; nil is time.Now.
 	Clock func() time.Time
 	// Log receives one summary line per domain: counts and fixed codes, never a directory value. Nil
