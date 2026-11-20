@@ -393,20 +393,6 @@ type noTunnel struct{}
 
 func (noTunnel) Conn(tenant.ID, string) grpc.ClientConnInterface { return nil }
 
-// viaTunnelSource resolves the connector through the production client.TunnelSource (which refuses a
-// context without a tenant, client.ErrReadTenant) and then talks to the in-memory directory.
-type viaTunnelSource struct {
-	ts  *client.TunnelSource
-	dir *clienttest.Directory
-}
-
-func (v viaTunnelSource) Connector(ctx context.Context, id string) (connectorv1.ConnectorClient, error) {
-	if _, err := v.ts.Connector(ctx, id); err != nil {
-		return nil, err
-	}
-	return v.dir.Connector(ctx, id)
-}
-
 // T-0843 acceptance 1: GET /api/v1/directory/users through the whole request path with the production
 // TunnelSource as the connector source answers 200 with items, not 500: the handler puts the tenant of the
 // authenticated principal on the context the source reads it from.
@@ -419,7 +405,7 @@ func TestSearchThroughTunnelSourceFindsUsers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	us, err := client.NewUserSearch(adConns{}, viaTunnelSource{ts, dir}, dir)
+	us, err := client.NewUserSearch(adConns{}, clienttest.Gated{Gate: ts, Dir: dir}, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
