@@ -13,7 +13,7 @@ import {
   RECOVERY_PASSWORD_MESSAGE,
   searchFailureOf,
   searchHref,
-  segmentsOf,
+  rangesOf,
   type SearchHit,
   typeOf,
   validateSearchText,
@@ -145,33 +145,14 @@ describe("row text", () => {
     );
     expect(disambiguatorOf(hit({ disambiguator: { department: "Finance" } }))).toBe("Finance");
   });
-  it("splits by code point, so an emoji before the match does not shift it", () => {
-    const segs = segmentsOf("😀 Priya", "displayName", [
-      { field: "displayName", start: 2, length: 3 },
-      { field: "mail", start: 0, length: 1 },
-    ]);
-    expect(segs).toEqual([
-      { text: "😀 ", match: false },
-      { text: "Pri", match: true },
-      { text: "ya", match: false },
-    ]);
-  });
-  it("clips overlapping and out-of-range highlights and treats no range as plain text", () => {
+  it("turns the API ranges of one field into code-point ranges", () => {
     expect(
-      segmentsOf("abcdef", "mail", [
-        { field: "mail", start: 1, length: 3 },
-        { field: "mail", start: 2, length: 99 },
-        { field: "mail", start: 3, length: 0 },
+      rangesOf("displayName", [
+        { field: "displayName", start: 2, length: 3 },
+        { field: "mail", start: 0, length: 1 },
       ]),
-    ).toEqual([
-      { text: "a", match: false },
-      { text: "bcdef", match: true },
-    ]);
-    expect(segmentsOf("abc", "mail", [])).toEqual([{ text: "abc", match: false }]);
-    expect(segmentsOf("", "mail", [])).toEqual([]);
-  });
-  it("keeps markup characters as text", () => {
-    expect(segmentsOf("<b>x</b>", "mail", [])).toEqual([{ text: "<b>x</b>", match: false }]);
+    ).toEqual([[2, 5]]);
+    expect(rangesOf("mail", [])).toEqual([]);
   });
 });
 
