@@ -22,7 +22,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/tablekind"
 )
 
-var _ = tablekind.Declare(tablekind.Table{Name: "public.health_findings", Entity: "DM-92", Kind: tablekind.Tenant})
+var _ = tablekind.Declare(tablekind.Table{Name: "public.health_findings", Entity: "DM-94", Kind: tablekind.Tenant})
 
 // Audit kinds, registered here by the owner of the events.
 const (
