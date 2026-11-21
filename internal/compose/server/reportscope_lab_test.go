@@ -11,6 +11,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"sort"
 	"testing"
 	"time"
@@ -21,8 +22,10 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
+	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/directory/ldapfilter"
 	dsync "github.com/skenzeriq/activediq/internal/directory/sync"
+	"github.com/skenzeriq/activediq/internal/modules/reports/library"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/authz/authztest"
@@ -274,4 +277,27 @@ func TestLabScopedReportEqualsDirectLDAPCountOfTheOU(t *testing.T) {
 			}
 		}
 	})
+}
+
+// reportLibrary loads the shipped report library over the sealed host's datasets and the live schema,
+// the same steps the reports module runs in its ready hook (the module keeps its library private).
+func reportLibrary(ctx context.Context, db *store.DB, host *report.Host) (*library.Library, error) {
+	var ds []report.Dataset
+	for _, id := range host.Datasets() {
+		d, _ := host.Dataset(id)
+		ds = append(ds, d)
+	}
+	var sc reportsql.Schema
+	if err := db.WithPlatform(ctx, "test: read the schema catalogue to compile the shipped report library", func(ctx context.Context, tx store.Tx) error {
+		var err error
+		sc, err = reportsql.CatalogSchema(ctx, tx)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	reg, err := reportsql.NewRegistry(reportsql.Options{Schema: sc, SecretKey: inventory.SecretKey}, ds...)
+	if err != nil {
+		return nil, fmt.Errorf("report datasets: %w", err)
+	}
+	return library.Load(library.Shipped(), library.Options{Datasets: ds, Registry: reg})
 }
