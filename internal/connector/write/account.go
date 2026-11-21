@@ -3,340 +3,483 @@ package write
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
+	"errors"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
+
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/skenzeriq/activediq/internal/connector/ad"
 	"github.com/skenzeriq/activediq/internal/connector/tier0"
 	"github.com/skenzeriq/activediq/internal/connector/write/ops"
+	"github.com/skenzeriq/activediq/internal/directory/accountkind"
 	"github.com/skenzeriq/activediq/internal/directory/attr/flags"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
+	"github.com/skenzeriq/activediq/internal/directory/attr/unicodepwd"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
-	"github.com/skenzeriq/activediq/internal/platform/authority"
-	"github.com/skenzeriq/activediq/internal/platform/operation/step"
+	"github.com/skenzeriq/activediq/internal/platform/operation/digest"
+	"github.com/skenzeriq/activediq/internal/platform/secret"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
 
-// The digest keys of kinds 8 to 10 (contract §8.10.1). They are compile-time constants and the same
-// strings internal/directory/client.kindTable holds; a test in each package pins them.
-const (
-	DigestUserUnlock     = "ad.user.unlock"
-	DigestAccountEnable  = "ad.account.enable"
-	DigestAccountDisable = "ad.account.disable"
-)
+// The four account kinds of connector-contract §8.10.3 (T-1583): reset password, unlock, enable and
+// disable. Each is a WriteOp row; the Tier-0 guard, the write gate and the property guard run before
+// any of this code (§8.1 steps 1 to 7), and the LDAP requests are built in write/ops.
 
-// AccountSession is what the account kinds need from a directory session; *ad.Session is the
-// implementation. Reads and the single Modify happen under one hold of the session's lock, on the one
-// DC the session is bound to.
+// AccountSession is what the account kinds need from a directory session; *ad.Session implements it.
 type AccountSession interface {
-	ReadModify(ctx context.Context, ref dn.ObjectRef, attrs []string, decide func(*ad.Entry) (ad.ModifySender, error)) (bool, error)
+	DCIdentity(ctx context.Context) (ad.DCIdentity, error)
+	ReadAccount(ctx context.Context, ref dn.ObjectRef) (ad.AccountState, error)
+	ModifyAccount(ctx context.Context, ref dn.ObjectRef, check ad.AccountCheck, send ad.AccountSender, needSecure bool) error
 }
 
-// AccountSessioner is the optional Provider facet that hands an operation body its session. A provider
-// without one (Entra, a test double) makes the account kinds answer PROVIDER_FAILURE.
-type AccountSessioner interface{ AccountSession() AccountSession }
+// AccountProvider is implemented by a Provider that can write accounts. The AD provider built over a
+// session is one; the Entra provider is not (those kinds answer CAPABILITY_UNSUPPORTED).
+type AccountProvider interface {
+	AccountSession() AccountSession
+}
 
-// AccountSession implements AccountSessioner. A nil Sess is a nil interface, not a typed nil.
+// AccountSession returns the session the provider's reads and DC binding run on.
 func (p *ADProvider) AccountSession() AccountSession {
-	if p == nil || p.Sess == nil {
+	if p == nil || p.Accounts == nil {
 		return nil
 	}
-	return p.Sess
+	return p.Accounts
 }
-
-var accountAttrs = []string{"objectClass", "userAccountControl", "lockoutTime", "uSNChanged"}
 
 func init() {
-	operations[connectorv1.WriteKind_WRITE_KIND_USER_UNLOCK] = accountOp(connectorv1.WriteKind_WRITE_KIND_USER_UNLOCK)
-	operations[connectorv1.WriteKind_WRITE_KIND_ACCOUNT_ENABLE] = accountOp(connectorv1.WriteKind_WRITE_KIND_ACCOUNT_ENABLE)
-	operations[connectorv1.WriteKind_WRITE_KIND_ACCOUNT_DISABLE] = accountOp(connectorv1.WriteKind_WRITE_KIND_ACCOUNT_DISABLE)
+	for _, sp := range accountkind.Specs() {
+		operations[sp.Kind] = accountOp(sp)
+	}
 }
 
-// accountOp is the operation-table row of one of kinds 8 to 10. The three share their reads, their
-// class rule and their precondition; they differ in the change arm, the digest key, the attribute the
-// §8.9 guard is told about and the write itself.
-func accountOp(k connectorv1.WriteKind) WriteOp {
-	key, prop := DigestAccountEnable, "userAccountControl"
-	switch k {
-	case connectorv1.WriteKind_WRITE_KIND_USER_UNLOCK:
-		key, prop = DigestUserUnlock, "lockoutTime"
-	case connectorv1.WriteKind_WRITE_KIND_ACCOUNT_DISABLE:
-		key = DigestAccountDisable
-	}
-	arm := func(c *connectorv1.WriteChange) bool {
-		switch k {
-		case connectorv1.WriteKind_WRITE_KIND_USER_UNLOCK:
-			return c.GetUserUnlock() != nil
-		case connectorv1.WriteKind_WRITE_KIND_ACCOUNT_ENABLE:
-			return c.GetAccountEnable() != nil
-		}
-		return c.GetAccountDisable() != nil
-	}
+func accountDecl(sp accountkind.Spec, k tier0.WriteKind) tier0.PropertyWrite {
+	keys := map[string][]string{
+		accountkind.KeyResetPassword: {"unicodePwd", "pwdLastSet"},
+		accountkind.KeyComputerReset: {"unicodePwd"},
+		accountkind.KeyUnlock:        {"lockoutTime"},
+		accountkind.KeyEnable:        {"userAccountControl"},
+		accountkind.KeyDisable:       {"userAccountControl"},
+	}[sp.Key]
+	return tier0.PropertyWrite{Plane: tier0.PlaneAD, Kind: k, Op: tier0.OpUpdate, Keys: keys}
+}
+
+func accountOp(sp accountkind.Spec) WriteOp {
 	return WriteOp{
-		// The target is the only object written: lockoutTime and userAccountControl are its own.
+		WantsSecret: sp.Key == accountkind.KeyResetPassword,
+		Arm: func(c *connectorv1.WriteChange) bool {
+			_, err := accountkind.AttrsOf(sp.Key, c, sp.Key == accountkind.KeyResetPassword)
+			return err == nil
+		},
 		Touched: func(target guid.GUID, c *connectorv1.WriteChange) ([]guid.GUID, error) {
-			if !arm(c) {
-				return nil, errChangeArm
-			}
 			return []guid.GUID{target}, nil
 		},
 		PropertyWrite: func(c *connectorv1.WriteChange) (tier0.PropertyWrite, error) {
-			if !arm(c) {
-				return tier0.PropertyWrite{}, errChangeArm
-			}
-			// The class is read live (§8.10.1), so a computer is declared as a user here: both are
-			// UPDATE of one attribute, and the AD-plane rule scope is keyed by attribute name.
-			return tier0.PropertyWrite{Plane: tier0.PlaneAD, Kind: tier0.WriteUser, Op: tier0.OpUpdate, Keys: []string{prop}}, nil
+			return accountDecl(sp, tier0.WriteUser), nil
 		},
-		Digest: func(req *connectorv1.ApplyRequest) ([]byte, error) {
-			if !arm(req.GetChange()) || req.GetKind() != k {
-				return nil, errChangeArm
-			}
-			obj, err := fromWire(req.GetTarget().GetObject())
-			if err != nil {
-				return nil, err
-			}
-			nc, err := fromWire(req.GetTarget().GetNcGuid())
-			if err != nil {
-				return nil, err
-			}
-			// Class, Parent and RDN stay empty: the class is read live, never taken from the request.
-			d := step.Compute(key, authority.TargetRef{
-				Connection: req.GetConnection().GetConnectionId(), GUID: wireText(obj), NC: authority.NamingContextID(wireText(nc)),
-			}, nil)
-			return d[:], nil
+		// The object's class is read live later and userAccountControl feeds device.accountEnabled
+		// as well as user.accountEnabled, so the device declaration must pass too.
+		AlsoDeclares: func(c *connectorv1.WriteChange) ([]tier0.PropertyWrite, error) {
+			return []tier0.PropertyWrite{accountDecl(sp, tier0.WriteDevice)}, nil
 		},
+		Digest: func(req *connectorv1.ApplyRequest) ([]byte, error) { return accountDigest(sp, req) },
 		Plan: func(ctx context.Context, a Authorised, req *connectorv1.PlanRequest) (*connectorv1.PlanResponse, error) {
-			sess, id, err := accountEnv(a)
-			if err != nil {
-				return nil, err
-			}
-			var st accountState
-			var rerr *Refusal
-			_, err = sess.ReadModify(ctx, dn.GUIDRef(id), accountAttrs, func(e *ad.Entry) (ad.ModifySender, error) {
-				st, rerr = readAccount(e, k)
-				return nil, nil
-			})
-			if err != nil {
-				return nil, mapSessionErr(err)
-			}
-			if rerr != nil {
-				return nil, rerr
-			}
-			return &connectorv1.PlanResponse{
-				NoOp:         st.done(k),
-				Precondition: &connectorv1.TargetPrecondition{UsnChanged: &st.usn, StateDigest: st.digest(id)},
-				Before:       st.entry(id),
-			}, nil
+			return planAccount(ctx, sp, a, req)
 		},
 		Apply: func(ctx context.Context, a Authorised, req *connectorv1.ApplyRequest) (*connectorv1.ApplyResponse, error) {
-			sess, id, err := accountEnv(a)
-			if err != nil {
-				return nil, err
-			}
-			pre := req.GetPrecondition()
-			var rerr *Refusal
-			already := false
-			sent, err := sess.ReadModify(ctx, dn.GUIDRef(id), accountAttrs, func(e *ad.Entry) (ad.ModifySender, error) {
-				var st accountState
-				if st, rerr = readAccount(e, k); rerr != nil {
-					return nil, nil
-				}
-				// A retry after success finds the after-state in place (its uSNChanged has moved, so this
-				// comes before the precondition): nothing is written (ADR-0005 rule 4).
-				if st.done(k) {
-					already = true
-					return nil, nil
-				}
-				if pre.UsnChanged == nil || *pre.UsnChanged != st.usn || !bytes.Equal(pre.GetStateDigest(), st.digest(id)) {
-					rerr = targetChanged()
-					return nil, nil
-				}
-				if k == connectorv1.WriteKind_WRITE_KIND_USER_UNLOCK {
-					return ops.ClearLockout, nil
-				}
-				want := flags.Change{Clear: []flags.UACFlag{flags.UACAccountDisable}}
-				if k == connectorv1.WriteKind_WRITE_KIND_ACCOUNT_DISABLE {
-					want = flags.Change{Set: []flags.UACFlag{flags.UACAccountDisable}}
-				}
-				edit, err := st.uac.Apply(want, flags.Privileges{})
-				if err != nil {
-					rerr = invalid("5", "UACNotSettable", "change")
-					return nil, nil
-				}
-				return ops.SwapUAC(st.rawUAC, edit.New.Encode()), nil
-			})
-			if err != nil {
-				return nil, mapSessionErr(err)
-			}
-			if rerr != nil {
-				return nil, rerr
-			}
-			resp := &connectorv1.ApplyResponse{Outcome: connectorv1.ApplyOutcome_APPLY_OUTCOME_ALREADY_APPLIED}
-			if sent && !already {
-				resp.Outcome = connectorv1.ApplyOutcome_APPLY_OUTCOME_APPLIED
-			}
-			return readBack(ctx, sess, id, k, resp)
+			return applyAccount(ctx, sp, a, req)
 		},
 	}
 }
 
-// readBack re-reads the touched attributes on the same session (the same DC) and fills read_back and
-// usn_changed_after. A write that landed but whose read-back fails or disagrees is an error, never a
-// success: the stored state is unknown and the caller must re-read.
-func readBack(ctx context.Context, sess AccountSession, id guid.GUID, k connectorv1.WriteKind, resp *connectorv1.ApplyResponse) (*connectorv1.ApplyResponse, error) {
-	var st accountState
-	var rerr *Refusal
-	_, err := sess.ReadModify(ctx, dn.GUIDRef(id), accountAttrs, func(e *ad.Entry) (ad.ModifySender, error) {
-		st, rerr = readAccount(e, k)
-		return nil, nil
-	})
-	if err != nil || rerr != nil || !st.done(k) {
-		return nil, newRefusal(connectorv1.ErrorCode_ERROR_CODE_PROVIDER_FAILURE, connectorv1.RetryAdvice_RETRY_ADVICE_AFTER_REPLAN, "9", "write could not be confirmed")
+// uuidText is the canonical lower-case text of a wire Guid (RFC 4122 order), the form the server
+// digests.
+func uuidText(g *connectorv1.Guid) (string, error) {
+	b := g.GetValue()
+	if len(b) != 16 {
+		return "", errBadGUID
 	}
-	resp.UsnChangedAfter = &st.usn
-	resp.ReadBack = st.entry(id)
-	return resp, nil
+	h := hex.EncodeToString(b)
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:], nil
 }
 
-var errChangeArm = newRefusal(connectorv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, connectorv1.RetryAdvice_RETRY_ADVICE_NEVER, "5", "invalid request")
-
-func targetChanged() *Refusal {
-	return newRefusal(connectorv1.ErrorCode_ERROR_CODE_TARGET_CHANGED, connectorv1.RetryAdvice_RETRY_ADVICE_AFTER_REPLAN, "7", "target changed since the plan")
+// accountDigest recomputes the plan digest from the typed request with the shared function. The class
+// label is the server's (user or computer); the live class is checked separately, so each class the
+// kind allows is tried and the one that matches the request is returned.
+func accountDigest(sp accountkind.Spec, req *connectorv1.ApplyRequest) ([]byte, error) {
+	obj, err := uuidText(req.GetTarget().GetObject())
+	if err != nil {
+		return nil, err
+	}
+	nc, err := uuidText(req.GetTarget().GetNcGuid())
+	if err != nil {
+		return nil, err
+	}
+	attrs, err := accountkind.AttrsOf(sp.Key, req.GetChange(), req.GetSecretInput() != nil)
+	if err != nil {
+		return nil, err
+	}
+	var first []byte
+	for _, cls := range sp.Classes {
+		d := digest.Compute(sp.Key, accountkind.Target(req.GetConnection().GetConnectionId(), obj, cls, nc), attrs)
+		if first == nil {
+			first = d[:]
+		}
+		if bytes.Equal(d[:], req.GetPlanDigest()) {
+			return d[:], nil
+		}
+	}
+	return first, nil
 }
 
-// accountEnv checks the token covers this write, and returns the session and the evaluated target.
-func accountEnv(a Authorised) (AccountSession, guid.GUID, error) {
-	ev := a.Evaluated()
-	if !a.Valid() || len(ev) == 0 || a.DC() == (guid.GUID{}) {
-		return nil, guid.GUID{}, newRefusal(connectorv1.ErrorCode_ERROR_CODE_PROVIDER_FAILURE, connectorv1.RetryAdvice_RETRY_ADVICE_NEVER, "5", "write not authorised")
+// session returns the account session behind the token, after the checks every body repeats: the token
+// is the guard's and the session is bound to the DC the guard evaluated on.
+func session(ctx context.Context, a Authorised, target guid.GUID) (AccountSession, ad.DCIdentity, error) {
+	if !a.Valid() || a.p.prov == nil {
+		return nil, ad.DCIdentity{}, unsupported()
 	}
-	s := a.p.sess
-	if s == nil {
-		return nil, guid.GUID{}, newRefusal(connectorv1.ErrorCode_ERROR_CODE_PROVIDER_FAILURE, connectorv1.RetryAdvice_RETRY_ADVICE_NEVER, "5", "no directory session")
+	ap, ok := a.p.prov.(AccountProvider)
+	if !ok || ap.AccountSession() == nil {
+		return nil, ad.DCIdentity{}, unsupported()
 	}
-	return s, ev[0], nil
+	if ev := a.Evaluated(); len(ev) == 0 || ev[0] != target || a.DC() == (guid.GUID{}) {
+		return nil, ad.DCIdentity{}, errors.New("write: account write targets an object the guard did not evaluate")
+	}
+	s := ap.AccountSession()
+	id, err := s.DCIdentity(ctx)
+	if err != nil {
+		return nil, ad.DCIdentity{}, adRefusal(err)
+	}
+	if id.DSAGUID != a.DC() {
+		return nil, ad.DCIdentity{}, pinRefusal("7")
+	}
+	return s, id, nil
 }
 
-func mapSessionErr(err error) error {
-	code, retry, msg := connectorv1.ErrorCode_ERROR_CODE_PROVIDER_FAILURE, connectorv1.RetryAdvice_RETRY_ADVICE_NEVER, "directory write failed"
+// adRefusal maps a session error to a contract error with fixed text.
+func adRefusal(err error) error {
+	var r *Refusal
+	if errors.As(err, &r) {
+		return err
+	}
 	switch ad.CodeOf(err) {
 	case ad.CodeObjectNotFound:
-		code, msg = connectorv1.ErrorCode_ERROR_CODE_OBJECT_NOT_FOUND, "object not found"
+		return newRefusal(connectorv1.ErrorCode_ERROR_CODE_OBJECT_NOT_FOUND, connectorv1.RetryAdvice_RETRY_ADVICE_NEVER, "7", "object not found")
 	case ad.CodeInsufficientRights:
-		code, msg = connectorv1.ErrorCode_ERROR_CODE_INSUFFICIENT_RIGHTS, "insufficient rights"
-	case ad.CodeTargetChanged:
-		code, retry, msg = connectorv1.ErrorCode_ERROR_CODE_TARGET_CHANGED, connectorv1.RetryAdvice_RETRY_ADVICE_AFTER_REPLAN, "target changed since the plan"
+		return newRefusal(connectorv1.ErrorCode_ERROR_CODE_INSUFFICIENT_RIGHTS, connectorv1.RetryAdvice_RETRY_ADVICE_AFTER_OPERATOR_ACTION, "8", "insufficient rights")
+	case ad.CodeInsecure:
+		return newRefusal(connectorv1.ErrorCode_ERROR_CODE_TRANSPORT_SECURITY, connectorv1.RetryAdvice_RETRY_ADVICE_NEVER, "8", "connection is not encrypted and verified")
+	case ad.CodeStaleValue:
+		return newRefusal(connectorv1.ErrorCode_ERROR_CODE_TARGET_CHANGED, connectorv1.RetryAdvice_RETRY_ADVICE_AFTER_REPLAN, "8", "target changed since plan")
+	case ad.CodePasswordPolicy:
+		return invalid("8", "PasswordPolicy", "secret_input")
+	case ad.CodeInvalidArgument:
+		return invalid("8", "SecretInvalid", "secret_input")
 	case ad.CodeUnreachable, ad.CodeCanceled:
-		code, retry, msg = connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC, connectorv1.RetryAdvice_RETRY_ADVICE_AFTER_REPLAN, "domain controller unreachable"
-	case ad.CodeUnexpectedReferral:
-		code, msg = connectorv1.ErrorCode_ERROR_CODE_UNEXPECTED_REFERRAL, "unexpected referral"
+		return newRefusal(connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC, connectorv1.RetryAdvice_RETRY_ADVICE_AFTER_REPLAN, "8", "domain controller unreachable")
 	}
-	return newRefusal(code, retry, "7", msg)
+	return newRefusal(connectorv1.ErrorCode_ERROR_CODE_PROVIDER_FAILURE, connectorv1.RetryAdvice_RETRY_ADVICE_NEVER, "8", "directory call failed")
 }
 
-// accountState is one live read of the attributes kinds 8 to 10 read or change.
-type accountState struct {
-	computer bool
-	rawUAC   string
-	uac      flags.UAC
-	lockout  string // raw lockoutTime; "" when absent
-	usn      uint64
-}
-
-// readAccount decodes the entry and applies the class rule of §8.10.1 as an allow-list on the most
-// specific structural class (the last objectClass value): user or inetOrgPerson for kind 8, user,
-// inetOrgPerson or computer for 9 and 10. Managed service accounts, delegated MSAs, any other
-// computer subclass and everything else are ClassNotAllowed, from the live objectClass.
-func readAccount(e *ad.Entry, k connectorv1.WriteKind) (accountState, *Refusal) {
-	var st accountState
-	classes := e.Strings("objectClass")
-	if len(classes) == 0 {
-		return st, invalid("5", "ClassNotAllowed", "target")
-	}
-	switch strings.ToLower(classes[len(classes)-1]) {
-	case "user", "inetorgperson":
-	case "computer":
-		if k == connectorv1.WriteKind_WRITE_KIND_USER_UNLOCK {
-			return st, invalid("5", "ClassNotAllowed", "target")
+// classOf reads the live class: computer first (a computer is also a user), then user. Every
+// objectClass value must be in the known chain (top, person, organizationalPerson, inetOrgPerson, user,
+// computer): LDAP gives the values as an unordered set (RFC 4511 §4.1.7), so a class outside the chain
+// refuses the target wherever it sits in the list (T-1803). That covers the managed service accounts,
+// which are a computer subclass, and anything else, which is not in the slice.
+func classOf(st ad.AccountState) string {
+	var user, computer, other bool
+	for _, c := range st.Classes {
+		switch strings.ToLower(c) {
+		case "computer":
+			computer = true
+		case "user":
+			user = true
+		case "top", "person", "organizationalperson", "inetorgperson":
+		default:
+			other = true
 		}
-		st.computer = true
-	default:
-		return st, invalid("5", "ClassNotAllowed", "target")
 	}
-	raw := e.Raw("userAccountControl")
-	usn := e.Raw("uSNChanged")
-	if len(raw) != 1 || len(usn) != 1 {
-		return st, newRefusal(connectorv1.ErrorCode_ERROR_CODE_PROVIDER_FAILURE, connectorv1.RetryAdvice_RETRY_ADVICE_NEVER, "7", "target attributes unreadable")
+	switch {
+	case other:
+		return ""
+	case computer:
+		return accountkind.ClassComputer
+	case user:
+		return accountkind.ClassUser
 	}
-	var err error
-	st.rawUAC = string(raw[0])
-	if st.uac, err = flags.DecodeUAC(st.rawUAC); err != nil {
-		return st, newRefusal(connectorv1.ErrorCode_ERROR_CODE_PROVIDER_FAILURE, connectorv1.RetryAdvice_RETRY_ADVICE_NEVER, "7", "target attributes unreadable")
-	}
-	if st.usn, err = strconv.ParseUint(string(usn[0]), 10, 64); err != nil {
-		return st, newRefusal(connectorv1.ErrorCode_ERROR_CODE_PROVIDER_FAILURE, connectorv1.RetryAdvice_RETRY_ADVICE_NEVER, "7", "target attributes unreadable")
-	}
-	if l := e.Raw("lockoutTime"); len(l) == 1 {
-		st.lockout = string(l[0])
-	}
-	return st, nil
+	return ""
 }
 
-// done reports whether the after-state of the kind is already in place.
-func (s accountState) done(k connectorv1.WriteKind) bool {
-	switch k {
-	case connectorv1.WriteKind_WRITE_KIND_USER_UNLOCK:
-		return s.lockout == "" || s.lockout == "0"
-	case connectorv1.WriteKind_WRITE_KIND_ACCOUNT_ENABLE:
-		return !s.uac.Has(flags.UACAccountDisable)
+func classCheck(sp accountkind.Spec, st ad.AccountState) error {
+	if !sp.AllowsClass(classOf(st)) {
+		return invalid("5", "ClassNotAllowed", "target")
 	}
-	return s.uac.Has(flags.UACAccountDisable)
+	if !st.HasUAC && sp.Key != accountkind.KeyUnlock {
+		return invalid("5", "UnreadableAttribute", "target")
+	}
+	if sp.Key == accountkind.KeyComputerReset && isClusterObject(st) {
+		return invalid("5", "ClusterObject", "target")
+	}
+	return nil
 }
 
-// digest is the state_digest of the precondition: SHA-256 over length-prefixed objectGUID, raw
-// userAccountControl, raw lockoutTime and uSNChanged.
-func (s accountState) digest(id guid.GUID) []byte {
+// isClusterObject reports whether the account is a failover-cluster name object or virtual computer
+// object: resetting it takes the cluster offline. The test is the cluster SPN service class
+// (contract §8.10.3 kind 13); that AD sets these SPNs on a CNO and VCO is [UNVERIFIED Windows], CC-WK-59.
+func isClusterObject(st ad.AccountState) bool {
+	for _, spn := range st.SPNs {
+		class, _, _ := strings.Cut(spn, "/")
+		if strings.EqualFold(class, "MSServerClusterMgmtAPI") || strings.EqualFold(class, "MSClusterVirtualServer") {
+			return true
+		}
+	}
+	return false
+}
+
+var errAlready = errors.New("write: already in the requested state")
+
+func disabled(st ad.AccountState) bool { return uint32(st.UAC)&uint32(flags.UACAccountDisable) != 0 }
+
+// satisfied reports whether the account is already in the state the kind asks for. A reset is never.
+func satisfied(sp accountkind.Spec, st ad.AccountState) bool {
+	switch sp.Key {
+	case accountkind.KeyUnlock:
+		return st.LockoutTime == 0
+	case accountkind.KeyEnable:
+		return !disabled(st)
+	case accountkind.KeyDisable:
+		return disabled(st)
+	}
+	return false
+}
+
+// stateDigest is the precondition: the attributes the kind reads or changes, hashed (contract
+// §8.10.3). Enable and disable also carry their compare in the Modify itself.
+func stateDigest(sp accountkind.Spec, st ad.AccountState) []byte {
 	h := sha256.New()
-	put := func(b []byte) {
+	put := func(s string) {
 		var n [8]byte
-		binary.BigEndian.PutUint64(n[:], uint64(len(b)))
+		binary.BigEndian.PutUint64(n[:], uint64(len(s)))
 		h.Write(n[:])
-		h.Write(b)
+		h.Write([]byte(s))
 	}
-	put([]byte("adq-account-state/1"))
-	put([]byte(id.String()))
-	put([]byte(s.rawUAC))
-	put([]byte(s.lockout))
-	var u [8]byte
-	binary.BigEndian.PutUint64(u[:], s.usn)
-	put(u[:])
+	put("adq-account-state/1")
+	put(sp.Key)
+	g := st.GUID.String()
+	put(g)
+	i := func(n int64) { put(strconv.FormatInt(n, 10)) }
+	switch sp.Key {
+	case accountkind.KeyResetPassword:
+		put(strconv.FormatUint(st.USN, 10))
+		i(st.PwdLastSet)
+		i(int64(st.UAC))
+		i(st.LockoutTime)
+		put(hex.EncodeToString(st.SID))
+	case accountkind.KeyComputerReset:
+		// {uSNChanged, pwdLastSet, userAccountControl, objectSid} (contract §8.10.3 kind 13).
+		put(strconv.FormatUint(st.USN, 10))
+		i(st.PwdLastSet)
+		i(int64(st.UAC))
+		put(hex.EncodeToString(st.SID))
+	case accountkind.KeyUnlock:
+		put(strconv.FormatUint(st.USN, 10))
+		i(st.LockoutTime)
+	default:
+		i(int64(st.UAC))
+	}
 	return h.Sum(nil)
 }
 
-// entry is the touched attributes as a DirectoryEntry (before-state and read-back).
-func (s accountState) entry(id guid.GUID) *connectorv1.DirectoryEntry {
-	attrs := []*connectorv1.Attribute{{Name: "userAccountControl", Complete: true, Values: []*connectorv1.AttributeValue{
-		{Value: &connectorv1.AttributeValue_Text{Text: s.rawUAC}}}}}
-	if s.lockout != "" {
-		attrs = append(attrs, &connectorv1.Attribute{Name: "lockoutTime", Complete: true, Values: []*connectorv1.AttributeValue{
-			{Value: &connectorv1.AttributeValue_Text{Text: s.lockout}}}})
+func attrEntry(st ad.AccountState, sp accountkind.Spec) *connectorv1.DirectoryEntry {
+	e := &connectorv1.DirectoryEntry{ObjectGuid: toWire(st.GUID)}
+	add := func(name string, v *connectorv1.AttributeValue) {
+		e.Attributes = append(e.Attributes, &connectorv1.Attribute{Name: name, Values: []*connectorv1.AttributeValue{v}, Complete: true})
 	}
-	return &connectorv1.DirectoryEntry{ObjectGuid: toWire(id), Attributes: attrs}
+	switch sp.Key {
+	case accountkind.KeyComputerReset:
+		// What the preview shows (contract §8.10.3 kind 13). No secret attribute is ever listed.
+		add("pwdLastSet", &connectorv1.AttributeValue{Value: &connectorv1.AttributeValue_Int64Value{Int64Value: st.PwdLastSet}})
+		add("lastLogonTimestamp", &connectorv1.AttributeValue{Value: &connectorv1.AttributeValue_Int64Value{Int64Value: st.LastLogonTS}})
+		add("userAccountControl", &connectorv1.AttributeValue{Value: &connectorv1.AttributeValue_Int32Value{Int32Value: st.UAC}})
+		if st.OperatingSystem != "" {
+			add("operatingSystem", &connectorv1.AttributeValue{Value: &connectorv1.AttributeValue_Text{Text: st.OperatingSystem}})
+		}
+	case accountkind.KeyResetPassword:
+		add("pwdLastSet", &connectorv1.AttributeValue{Value: &connectorv1.AttributeValue_Int64Value{Int64Value: st.PwdLastSet}})
+	case accountkind.KeyUnlock:
+		add("lockoutTime", &connectorv1.AttributeValue{Value: &connectorv1.AttributeValue_Int64Value{Int64Value: st.LockoutTime}})
+	default:
+		add("userAccountControl", &connectorv1.AttributeValue{Value: &connectorv1.AttributeValue_Int32Value{Int32Value: st.UAC}})
+	}
+	return e
 }
 
-// wireText is the canonical RFC 4122 text of a GUID, the form the client's digest uses.
-func wireText(g guid.GUID) string {
-	b := toWire(g).GetValue()
-	const hexd = "0123456789abcdef"
-	out := make([]byte, 0, 36)
-	for i, c := range b {
-		if i == 4 || i == 6 || i == 8 || i == 10 {
-			out = append(out, '-')
-		}
-		out = append(out, hexd[c>>4], hexd[c&15])
+func observation(id ad.DCIdentity) *connectorv1.Observation {
+	return &connectorv1.Observation{
+		Dc:         &connectorv1.DcIdentity{DsaGuid: toWire(id.DSAGUID), InvocationId: toWire(id.InvocationID), DnsHostname: id.DNSHostName, Site: id.Site},
+		ReceivedAt: timestamppb.New(time.Now()),
 	}
-	return string(out)
+}
+
+func planAccount(ctx context.Context, sp accountkind.Spec, a Authorised, req *connectorv1.PlanRequest) (*connectorv1.PlanResponse, error) {
+	target, err := fromWire(req.GetTarget().GetObject())
+	if err != nil {
+		return nil, invalid("1", "TargetRequired", "target.object")
+	}
+	s, id, err := session(ctx, a, target)
+	if err != nil {
+		return nil, err
+	}
+	st, err := s.ReadAccount(ctx, dn.GUIDRef(target))
+	if err != nil {
+		return nil, adRefusal(err)
+	}
+	if st.GUID != target {
+		return nil, invalid("5", "TargetRequired", "target.object")
+	}
+	if err := classCheck(sp, st); err != nil {
+		return nil, err
+	}
+	usn := st.USN
+	return &connectorv1.PlanResponse{
+		Observed:     observation(id),
+		Precondition: &connectorv1.TargetPrecondition{UsnChanged: &usn, StateDigest: stateDigest(sp, st)},
+		NoOp:         satisfied(sp, st),
+		Before:       attrEntry(st, sp),
+	}, nil
+}
+
+// validSecret is the S3 gate for a password: non-empty, valid UTF-8, no NUL, at most 256 code points
+// and 1,024 bytes. It runs before any directory call and reports nothing about the input.
+func validSecret(m []byte) bool {
+	return len(m) > 0 && len(m) <= 1024 && utf8.Valid(m) && !bytes.ContainsRune(m, 0) &&
+		utf8.RuneCount(m) <= 256
+}
+
+func applyAccount(ctx context.Context, sp accountkind.Spec, a Authorised, req *connectorv1.ApplyRequest) (*connectorv1.ApplyResponse, error) {
+	if sp.Key == accountkind.KeyResetPassword && !validSecret(req.GetSecretInput().GetMaterial()) {
+		return nil, invalid("1", "SecretInvalid", "secret_input")
+	}
+	target, err := fromWire(req.GetTarget().GetObject())
+	if err != nil {
+		return nil, invalid("1", "TargetRequired", "target.object")
+	}
+	s, id, err := session(ctx, a, target)
+	if err != nil {
+		return nil, err
+	}
+	var seen ad.AccountState
+	check := func(st ad.AccountState) error {
+		seen = st
+		if st.GUID != target {
+			return invalid("5", "TargetRequired", "target.object")
+		}
+		if err := classCheck(sp, st); err != nil {
+			return err
+		}
+		if satisfied(sp, st) {
+			return errAlready
+		}
+		if !bytes.Equal(stateDigest(sp, st), req.GetPrecondition().GetStateDigest()) ||
+			(req.GetPrecondition().UsnChanged != nil && req.GetPrecondition().GetUsnChanged() != st.USN) {
+			return newRefusal(connectorv1.ErrorCode_ERROR_CODE_TARGET_CHANGED, connectorv1.RetryAdvice_RETRY_ADVICE_AFTER_REPLAN, "8", "target changed since plan")
+		}
+		return nil
+	}
+	var send ad.AccountSender
+	secure := false
+	switch sp.Key {
+	case accountkind.KeyUnlock:
+		send = ops.ClearLockout()
+	case accountkind.KeyEnable, accountkind.KeyDisable:
+		// The delete-old value is the one the check is about to read; read it inside the lock via a
+		// late-bound sender so a bit changed by a second writer between Plan and now fails the delete.
+		send = func(m ad.Modifier, d string, sc unicodepwd.SecureConn) error {
+			next := seen.UAC
+			if sp.Key == accountkind.KeyEnable {
+				next &^= int32(flags.UACAccountDisable)
+			} else {
+				next |= int32(flags.UACAccountDisable)
+			}
+			return ops.ReplaceUAC(seen.UAC, next)(m, d, sc)
+		}
+	case accountkind.KeyComputerReset:
+		secure = true // ModifyAccount acquires the verified-TLS proof before check or send run
+		send = resetComputer()
+	case accountkind.KeyResetPassword:
+		secure = true
+		pw := secret.FromBytes(req.GetSecretInput().GetMaterial()) // copies; the deferred clear wipes the request buffer
+		defer pw.Destroy()
+		send = ops.ResetPassword(pw, req.GetChange().GetUserPasswordReset().GetMustChangeAtNextLogon())
+	}
+	err = s.ModifyAccount(ctx, dn.GUIDRef(target), check, send, secure)
+	switch {
+	case errors.Is(err, errAlready):
+		return &connectorv1.ApplyResponse{Outcome: connectorv1.ApplyOutcome_APPLY_OUTCOME_ALREADY_APPLIED,
+			Written: observation(id), ReadBack: attrEntry(seen, sp)}, nil
+	case err != nil:
+		return nil, adRefusal(err)
+	}
+	after, err := s.ReadAccount(ctx, dn.GUIDRef(target)) // read-after-write on the same bound DC
+	if err != nil {
+		return nil, adRefusal(err)
+	}
+	usn := after.USN
+	if sp.Key != accountkind.KeyResetPassword && sp.Key != accountkind.KeyComputerReset && !satisfied(sp, after) {
+		return nil, newRefusal(connectorv1.ErrorCode_ERROR_CODE_PROVIDER_FAILURE, connectorv1.RetryAdvice_RETRY_ADVICE_NEVER, "8", "write not visible on the bound domain controller")
+	}
+	return &connectorv1.ApplyResponse{Outcome: connectorv1.ApplyOutcome_APPLY_OUTCOME_APPLIED,
+		Written: observation(id), UsnChangedAfter: &usn, ReadBack: attrEntry(after, sp)}, nil
+}
+
+// machinePasswordLen is the length of a generated machine password: at least 120 characters (contract
+// §8.10.3 kind 13). Printable ASCII only, so the UTF-16LE encoding is exactly twice the length.
+const machinePasswordLen = 128
+
+const machinePasswordAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+
+// newMachinePassword draws a password from crypto/rand by rejection sampling (no modulo bias). It is
+// derived from no attribute and returned to no one: the caller wraps it in a secret that is destroyed
+// after the one Modify.
+func newMachinePassword() (secret.Secret, error) {
+	const limit = 256 - 256%len(machinePasswordAlphabet)
+	out := make([]byte, 0, machinePasswordLen)
+	buf := make([]byte, 64)
+	defer clear(buf)
+	for len(out) < machinePasswordLen {
+		if _, err := rand.Read(buf); err != nil {
+			clear(out)
+			return secret.Secret{}, err
+		}
+		for _, b := range buf {
+			if int(b) < limit && len(out) < machinePasswordLen {
+				out = append(out, machinePasswordAlphabet[int(b)%len(machinePasswordAlphabet)])
+			}
+		}
+	}
+	pw := secret.FromBytes(out) // copies
+	clear(out)
+	return pw, nil
+}
+
+// resetComputer is kind 13's sender. The channel proof is checked before the password is generated,
+// so a plain channel (TRANSPORT_SECURITY) never reaches crypto/rand.
+func resetComputer() ad.AccountSender {
+	return func(m ad.Modifier, d string, sc unicodepwd.SecureConn) error {
+		if err := sc.Verify(); err != nil {
+			return ad.NewError(ad.CodeInsecure)
+		}
+		pw, err := newMachinePassword()
+		if err != nil {
+			return ad.NewError(ad.CodeProtocol)
+		}
+		defer pw.Destroy()
+		return ops.ResetPassword(pw, false)(m, d, sc)
+	}
 }
