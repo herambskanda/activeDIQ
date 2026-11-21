@@ -58,46 +58,51 @@ paths = ['''^factory/demos/evidence/T-0577/qa[34]-linux-tests-[0-9a-f]+\.txt$'''
 regexTarget = "line"
 regexes = ['''api_token_id="" plan_digest="" tier0_revision=7 ''']
 
-# T-1912: four generic-api-key false positives that live only on UNMERGED ticket branches and failed the
-# history pass of the merge gate. Each is scoped to ONE rule AND the exact file AND the exact literal
-# (condition = AND), so a different value planted in the same file, or the same text elsewhere, is still
-# scanned. Not bare path allowlists, and the history scan still covers every ref.
-
-# factory/T-1544 alertjob.go:4 -- a Go comment listing package names ("authn, notify/delivery and jobs");
-# the slash-separated package path "notify/delivery" looks like a high-entropy key to the detector.
+# T-2239: four history-only generic-api-key findings (files since deleted from the tree). None is a
+# credential. Each entry is scoped to ONE rule AND the exact path AND the exact literal (condition = AND).
+# (1) alertjob.go line 4 is a Go doc comment: prose "authn, notify/delivery and jobs because ..." was read as key=value.
 [[allowlists]]
-description = "alertjob.go package-list comment (T-1912, from T-1544)"
+description = "alertjob package doc comment prose (T-2239)"
 condition = "AND"
 targetRules = ["generic-api-key"]
 paths = ['''^internal/platform/authn/alertjob/alertjob\.go$''']
 regexTarget = "line"
-regexes = ['''// It sits above authn, notify/delivery and jobs because authn may import none of them''']
+regexes = ['''It sits above authn, notify/delivery and jobs because authn may import none of them''']
 
-# factory/T-1002 notify/mail/auth_test.go:16 -- unit-test fixture SMTP password, a made-up string that
-# unlocks nothing; the test asserts it never leaks into logs/errors, so it must be a literal.
+# (2) Unit-test fixture: a made-up SMTP password for a fake "relay-user" against an in-process fake relay.
 [[allowlists]]
-description = "mail auth_test fixture password (T-1912, from T-1002)"
+description = "mail auth_test fake SMTP password fixture (T-2239)"
 condition = "AND"
 targetRules = ["generic-api-key"]
 paths = ['''^internal/platform/notify/mail/auth_test\.go$''']
 regexTarget = "line"
-regexes = ['''authPass\s*=\s*"p4ss-w0rd-unique-7f3a"''']
+regexes = ['''authPass = "p4ss-w0rd-unique-7f3a"''']
 
-# factory/T-1002 notify/credentials_test.go:29 -- unit-test fixture relay password, same reason as above.
+# (3) Unit-test fixture: made-up relay password used to assert it is never logged or returned.
 [[allowlists]]
-description = "notify credentials_test fixture relay password (T-1912, from T-1002)"
+description = "notify credentials_test fake relay password fixture (T-2239)"
 condition = "AND"
 targetRules = ["generic-api-key"]
 paths = ['''^internal/modules/notify/credentials_test\.go$''']
 regexTarget = "line"
-regexes = ['''relayPassword\s*=\s*"Sup3r-Secret-relay-pw-91c4"''']
+regexes = ['''relayPassword = "Sup3r-Secret-relay-pw-91c4"''']
 
-# factory/T-0537 evidence log line 42 -- same pattern as T-1162: slog line with an EMPTY plan_digest
-# field; the detector reads the field name `plan_digest=` as the secret. Log output, not a credential.
+# (4) Same slog-field-name false positive as T-1162 (empty plan_digest), in the T-0537 evidence log.
 [[allowlists]]
-description = "T-0537 evidence log: empty plan_digest log field (T-1912)"
+description = "T-0537 evidence log: empty plan_digest log field (T-2239)"
 condition = "AND"
 targetRules = ["generic-api-key"]
 paths = ['''^factory/demos/evidence/T-0537/linux-tests-main-[0-9a-f]+\.txt$''']
 regexTarget = "line"
 regexes = ['''api_token_id="" plan_digest="" tier0_revision=7 ''']
+
+# T-2351: history-only generic-api-key finding in the T-2125 enrolment HTTP test (file since removed from the
+# tree). The literal is the public base32 demo seed "JBSWY3DPEHPK3PXP" (the one in every TOTP tutorial),
+# asserted against the fake enrolment response; not a credential. Scoped to rule AND path AND literal.
+[[allowlists]]
+description = "enrolhttp_test public demo TOTP seed fixture (T-2351)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^internal/platform/authn/enrolhttp_test\.go$''']
+regexTarget = "line"
+regexes = ['''seed\.SetupKey != "JBSWY3DPEHPK3PXP"''']
