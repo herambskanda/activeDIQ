@@ -1,4 +1,4 @@
--- 0074_inventory_nc_sync_refusals: the entries a naming context's last completed sync pass refused as
+-- 0096_inventory_nc_sync_refusals: the entries a naming context's last completed sync pass refused as
 -- malformed (T-1879; T-1250 DomainReport.Refused/RefusedEntries). Owner: internal/directory/inventory
 -- (DM-14 NamingContext), read alongside nc_sync_passes (Freshness, T-0949).
 --
