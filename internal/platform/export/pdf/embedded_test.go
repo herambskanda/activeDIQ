@@ -7,8 +7,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/skenzeriq/activediq/internal/platform/export"
 	"github.com/skenzeriq/activediq/internal/platform/export/pdf/pdftest"
@@ -83,9 +85,21 @@ func TestEmbeddedSharedGlyphIDs(t *testing.T) {
 	for _, r := range "⼀一⼁丨〇○⼂丶" { // radical / ideograph look-alikes
 		pair = append(pair, r)
 	}
+	// Deterministic: walk code points in order and take the first two visible
+	// graphic runes sharing a glyph id. Invisible/format runes (U+00AD …) are
+	// neutralised to a visible marker by design and are not this test's subject.
+	cmap := loadFaces()[0].cmap
+	runes := make([]rune, 0, len(cmap))
+	for r := range cmap {
+		if unicode.IsGraphic(r) && !unicode.Is(unicode.Cf, r) {
+			runes = append(runes, r)
+		}
+	}
+	sort.Slice(runes, func(i, j int) bool { return runes[i] < runes[j] })
 	seen := map[uint16]rune{}
-	for r, g := range loadFaces()[0].cmap {
-		if o, ok := seen[g]; ok && o != r {
+	for _, r := range runes {
+		g := cmap[r]
+		if o, ok := seen[g]; ok {
 			pair = append(pair, o, r)
 			break
 		}
