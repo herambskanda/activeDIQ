@@ -58,47 +58,51 @@ paths = ['''^factory/demos/evidence/T-0577/qa[34]-linux-tests-[0-9a-f]+\.txt$'''
 regexTarget = "line"
 regexes = ['''api_token_id="" plan_digest="" tier0_revision=7 ''']
 
-# T-1657: the history pass scans every ref, so commits that exist only on other ticket branches are
-# scanned too. Four generic-api-key findings there are not credentials. Each entry is scoped to ONE rule
-# AND one exact file AND one exact line (condition = AND), like T-0450/T-1162 above; the same text in any
-# other path, or any other value in these files, is still scanned.
-
-# Go test fixture (commit 4e3ccbfaf, factory/T-1002): obviously fake SMTP AUTH password used only
-# against an in-process fake server in a unit test; not a real credential.
+# T-2239: four history-only generic-api-key findings (files since deleted from the tree). None is a
+# credential. Each entry is scoped to ONE rule AND the exact path AND the exact literal (condition = AND).
+# (1) alertjob.go line 4 is a Go doc comment: prose "authn, notify/delivery and jobs because ..." was read as key=value.
 [[allowlists]]
-description = "mail auth_test.go fake SMTP password fixture (T-1657)"
+description = "alertjob package doc comment prose (T-2239)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^internal/platform/authn/alertjob/alertjob\.go$''']
+regexTarget = "line"
+regexes = ['''It sits above authn, notify/delivery and jobs because authn may import none of them''']
+
+# (2) Unit-test fixture: a made-up SMTP password for a fake "relay-user" against an in-process fake relay.
+[[allowlists]]
+description = "mail auth_test fake SMTP password fixture (T-2239)"
 condition = "AND"
 targetRules = ["generic-api-key"]
 paths = ['''^internal/platform/notify/mail/auth_test\.go$''']
 regexTarget = "line"
 regexes = ['''authPass = "p4ss-w0rd-unique-7f3a"''']
 
-# Go test fixture (commit 4e3ccbfaf, factory/T-1002): fake relay password asserted never to appear in
-# API output or logs; it is a test sentinel, not a credential.
+# (3) Unit-test fixture: made-up relay password used to assert it is never logged or returned.
 [[allowlists]]
-description = "notify credentials_test.go fake relay password sentinel (T-1657)"
+description = "notify credentials_test fake relay password fixture (T-2239)"
 condition = "AND"
 targetRules = ["generic-api-key"]
 paths = ['''^internal/modules/notify/credentials_test\.go$''']
 regexTarget = "line"
-regexes = ['''const relayPassword = "Sup3r-Secret-relay-pw-91c4"''']
+regexes = ['''relayPassword = "Sup3r-Secret-relay-pw-91c4"''']
 
-# T-0537 evidence log (commit 74132aab4, factory/T-0537): same empty `plan_digest=""` slog field as
-# T-1162; the rule reads the field name as the secret. Log output with all-zero test UUIDs.
+# (4) Same slog-field-name false positive as T-1162 (empty plan_digest), in the T-0537 evidence log.
 [[allowlists]]
-description = "T-0537 evidence log: empty plan_digest log field (T-1657)"
+description = "T-0537 evidence log: empty plan_digest log field (T-2239)"
 condition = "AND"
 targetRules = ["generic-api-key"]
 paths = ['''^factory/demos/evidence/T-0537/linux-tests-main-[0-9a-f]+\.txt$''']
 regexTarget = "line"
 regexes = ['''api_token_id="" plan_digest="" tier0_revision=7 ''']
 
-# Go doc comment (commit 961166761, factory/T-1544): prose mentioning the package list
-# "authn, notify/delivery and jobs"; the entropy rule mis-reads it. No value at all.
+# T-2351: history-only generic-api-key finding in the T-2125 enrolment HTTP test (file since removed from the
+# tree). The literal is the public base32 demo seed "JBSWY3DPEHPK3PXP" (the one in every TOTP tutorial),
+# asserted against the fake enrolment response; not a credential. Scoped to rule AND path AND literal.
 [[allowlists]]
-description = "alertjob.go import-rule doc comment (T-1657)"
+description = "enrolhttp_test public demo TOTP seed fixture (T-2351)"
 condition = "AND"
 targetRules = ["generic-api-key"]
-paths = ['''^internal/platform/authn/alertjob/alertjob\.go$''']
+paths = ['''^internal/platform/authn/enrolhttp_test\.go$''']
 regexTarget = "line"
-regexes = ['''// It sits above authn, notify/delivery and jobs because authn may import none of them''']
+regexes = ['''seed\.SetupKey != "JBSWY3DPEHPK3PXP"''']
