@@ -239,6 +239,11 @@
   "platformJobs": [],
   "probeValues": [
     {
+      "column": "public.nc_sync_refusals.entries",
+      "value": "[]",
+      "reason": "CHECK: entries is a JSON array (jsonb_typeof = 'array', at most 1000 elements); the probe row refused nothing, so an empty array, with refused_count 0 and omitted 0."
+    },
+    {
       "column": "public.migration_jobs.state",
       "value": "quarantined",
       "reason": "CHECK: state is one of a closed set and ties limit_hit, source_sha256 and finished_at to it (migration_jobs_check*); the probe row is an ordinary quarantined job."

@@ -68,6 +68,7 @@ migration_jobs	migration	config
 migration_projects	migration	config
 migration_proposals	migration	config
 nc_sync_passes	inventory	system
+nc_sync_refusals	inventory	system
 notify_deliveries	notify	system
 notify_settings	notify	config
 notify_syslog_destinations	notify	config
