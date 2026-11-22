@@ -11,13 +11,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skenzeriq/activediq/internal/modules/connections"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 )
 
+// The Tier-0 override's identifiers. compose/server may not import a module package (ADR-0015 D3 M3a),
+// so they are named here; the descriptor lookup below proves the module declares exactly these.
+const (
+	tier0OverridePermission authz.Permission = "connections.tier0_override.acknowledge"
+	tier0OverrideActionID                    = "connections.tier0_override.acknowledge"
+)
+
 // ADR-0009 fitness 1: the catalogue's platform set equals what authz.IsPlatformOnly accepts, it holds
-// connections.Tier0OverridePermission, and the descriptor built from that constant declares platform.
+// tier0OverridePermission, and the descriptor built from that constant declares platform.
 func Test_scope_class_drift_guard(t *testing.T) {
 	cat := catalogue(t)
 	fromCatalogue := map[authz.Permission]bool{}
@@ -44,14 +50,14 @@ func Test_scope_class_drift_guard(t *testing.T) {
 			t.Errorf("authz registers %s as platform but no catalogue descriptor declares it", p)
 		}
 	}
-	if !fromCatalogue[connections.Tier0OverridePermission] || !authz.IsPlatformOnly(connections.Tier0OverridePermission) {
-		t.Fatalf("%s must be platform in the catalogue and in authz", connections.Tier0OverridePermission)
+	if !fromCatalogue[tier0OverridePermission] || !authz.IsPlatformOnly(tier0OverridePermission) {
+		t.Fatalf("%s must be platform in the catalogue and in authz", tier0OverridePermission)
 	}
 	found := false
 	for _, d := range cat {
-		if d.ID == connections.Tier0OverrideActionID {
+		if d.ID == tier0OverrideActionID {
 			found = true
-			if d.Permission != connections.Tier0OverridePermission || d.ScopeClass != authz.ScopePlatform {
+			if d.Permission != tier0OverridePermission || d.ScopeClass != authz.ScopePlatform {
 				t.Errorf("%s: permission %s class %s", d.ID, d.Permission, d.ScopeClass)
 			}
 		}
@@ -60,7 +66,7 @@ func Test_scope_class_drift_guard(t *testing.T) {
 		t.Error("the tier0 override Action is not in the catalogue")
 	}
 	// A platform permission needs a row here: adding one without a row fails the build.
-	known := map[authz.Permission]bool{connections.Tier0OverridePermission: true}
+	known := map[authz.Permission]bool{tier0OverridePermission: true}
 	for p := range fromCatalogue {
 		if !known[p] {
 			t.Errorf("platform permission %s has no row in the drift guard", p)
