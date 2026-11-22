@@ -758,6 +758,15 @@ The domain Administrator password is dc1's; the snapshot holds no password in pl
 The gMSA's KDS root key is backdated 10 hours (lab shortcut: it is usable immediately; never do this on a customer domain).
 Run logs: `windows-lab-runs/T-1328-fs1-20261112.md`.
 
+## 23. msDS-Repl* location and right, DirSync delete visibility (T-1510, TM-D31 rules 3 and 7)
+
+`lab/windows/bin/repl-rights-lab run [LOG]` (under `with-dc1-lock`, `WIN_LAB_ENV` set; ~50 s). It creates `OU=T1510-Lab` with two unprivileged users and a few throwaway objects, adds one
+`DS-Replication-Monitor-Topology` ACE (rightsGuid read from the forest) for one of them on the domain head, then on the configuration and schema heads, reads the four `msDS-Repl*` attributes at
+rootDSE / the three heads / dc1's NTDS Settings as Administrator, `svc-activediq`, the right-holder and a no-right user, and runs DirSync (OBJECT_SECURITY | INCREMENTAL_VALUES) over a modify and a delete for the same principals.
+Everything is removed in a `finally`; the run fails (exit 3) if a head's DACL hash differs afterwards, the OU remains, a throwaway principal is privileged, or the no-right read is an error. It prints `INCONCLUSIVE`
+when the Administrator control returns none of the four attributes (a DC with no replication partner: empty cannot be told from denied). Judge: `lib/replrights.py`; offline proof `tests/test_repl_rights.py`.
+First record, with the single-DC limitation and the DirSync result: `windows-lab-runs/T-1510-repl-rights-20261107.md`.
+
 ## 21. userParameters fixtures (T-1890)
 
 `lab/windows/bin/capture-tsprops capture` (under `with-dc1-lock`) creates disabled, password-less users `tspw01..` and probe users in `OU=tspfix` on dc1,
@@ -784,3 +793,19 @@ test on Windows (`go test -c -tags 'lab windowslab' ./internal/connector/ad`), r
 account (scheduled task or `psexec -u`), with `WIN_LAB_SSPI_WHO=<sAMAccountName>` set, and
 `-test.run TestWindowsLabSSPIIntegratedBind`. Expect PASS, and no events 3039/3074/3075 on dc1. Ticket
 T-1020's AC1 evidence is this run; follow-up test ticket T-1665.
+
+## 23. Sync mapper golden capture from dc1 (T-1787)
+
+`internal/connector/read` `TestWindowsLabSyncCapture` (tags `lab windowslab`) seeds users with accountExpires
+`0`, `9223372036854775807` and a far-future value plus a never-logged-on user in a throw-away
+`OU=t1787-<stamp>` by LDAPS adds as the lab Administrator, reads them (and the Administrator's real
+lastLogonTimestamp, which is system-only and cannot be written) back through the real ScopedSearch handler with
+the widened sync attribute list, and removes the OU. It refuses to run outside `with-dc1-lock`. Recapture:
+
+```bash
+export WIN_LAB_ENV=<main checkout>/lab/windows/.win-lab.env WIN_LAB_CA=<main checkout>/lab/windows/.win-lab-ca.pem
+lab/windows/bin/with-dc1-lock -- env SYNC_CAPTURE_DIR=$PWD/internal/directory/sync/testdata/windows \
+  go test -tags 'lab windowslab' ./internal/connector/read -run TestWindowsLabSyncCapture
+go test ./internal/directory/sync -run Test_windows_dc
+```
+Recycled/tombstone and raw ranged-member captures stay with T-1205.
