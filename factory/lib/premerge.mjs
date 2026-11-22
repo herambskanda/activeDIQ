@@ -71,11 +71,17 @@ export const PRE_MERGE_DEFAULTS = Object.freeze({
   // use; the size actually used follows the pass rate of the last 20 gate verdicts (`trainsize.mjs`):
   // this many at 0.85 or better, 2 at 0.6 or better, 1 below. Rollback: 0.
   train_size_max: 0,
+  train_prescreened_max: 0,
   // Merge plan 4.4: while a gate run is in flight, run `prescreen_argv` (the cheap checks, about 5 minutes) on the tickets
   // at the front of the line, side by side with it. A ticket that fails is reopened to its owner at once, with no strike,
   // so the failure costs no gate run. A pass changes nothing: the ticket still gets the full gate. Off by default.
   prescreen_ahead: false,
   prescreen_argv: ['make', 'prescreen'],
+  // Merge plan 5.4: how many tickets are pre-screened at the same time, and how far down the line it looks (0 = as many as the
+  // next train). With `prescreen_argv` set to the light filter (`bash factory/bin/light-filter.sh`) this is the stage that sends a
+  // failing ticket back before it uses a gate run.
+  prescreen_parallel: 1,
+  prescreen_lookahead: 0,
   // Merge plan 5.1: before a ticket is refused for new findings, run the failing jobs once more in the same
   // candidate tree. A finding counts only if it shows up in both runs, so a flaky test (a block-count tolerance,
   // a timing check) no longer refuses a good ticket. A `make` command re-runs just the targets that failed
@@ -108,6 +114,9 @@ export function preMergeSettings(config) {
   if (typeof s.keep_unread_moves !== 'boolean') {
     throw new FactoryError('dispatcher.pre_merge.keep_unread_moves must be true or false');
   }
+  if (!Number.isInteger(s.train_prescreened_max) || s.train_prescreened_max === 1 || s.train_prescreened_max < 0) {
+    throw new FactoryError('dispatcher.pre_merge.train_prescreened_max must be 0 (off) or a whole number of 2 or more');
+  }
   if (!Number.isInteger(s.train_size_max) || s.train_size_max < 0) {
     throw new FactoryError('dispatcher.pre_merge.train_size_max must be a whole number, 0 (off) or more');
   }
@@ -119,6 +128,12 @@ export function preMergeSettings(config) {
   }
   if (!Array.isArray(s.prescreen_argv) || !s.prescreen_argv.length || s.prescreen_argv.some((a) => typeof a !== 'string')) {
     throw new FactoryError('dispatcher.pre_merge.prescreen_argv must be a non-empty array of strings');
+  }
+  if (!Number.isInteger(s.prescreen_parallel) || s.prescreen_parallel < 1) {
+    throw new FactoryError('dispatcher.pre_merge.prescreen_parallel must be a whole number of at least 1');
+  }
+  if (!Number.isInteger(s.prescreen_lookahead) || s.prescreen_lookahead < 0) {
+    throw new FactoryError('dispatcher.pre_merge.prescreen_lookahead must be a whole number, 0 or more');
   }
   if (typeof s.retry_failed_jobs !== 'boolean') {
     throw new FactoryError('dispatcher.pre_merge.retry_failed_jobs must be true or false');
