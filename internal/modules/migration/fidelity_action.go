@@ -8,6 +8,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 )
@@ -45,7 +46,7 @@ type FidelityOutcome struct {
 func RecordFidelity(r Tier0Resolver) (operation.Action, error) {
 	return operation.Define(operation.Typed[RecordFidelityInput, fidelityPayload, FidelityOutcome]{
 		Descriptor: operation.Descriptor{
-			ID: RecordFidelityActionID, Version: 1, Permission: PermImport,
+			ID: RecordFidelityActionID, Version: 1, Permission: PermImport, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/MigrationFidelityRecord",
 			Target: operation.TargetStore, TargetClass: TargetClassJob,
 			Reversibility: operation.Irreversible, AuditKind: AuditFidelityRecorded,

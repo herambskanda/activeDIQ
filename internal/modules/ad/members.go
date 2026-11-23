@@ -153,9 +153,9 @@ func (in MemberInput) attrs() []step.Attr {
 // memberDescriptors hold the identity and the one permission of each Action as constants, so the GM1
 // fitness check can read them statically; buildMember completes the rest of the Descriptor.
 var memberDescriptors = map[operation.ActionID]operation.Descriptor{
-	AddMemberID:    operation.Descriptor{ID: AddMemberID, Permission: PermAddMember},
-	NestGroupID:    operation.Descriptor{ID: NestGroupID, Permission: PermNestGroup},
-	RemoveMemberID: operation.Descriptor{ID: RemoveMemberID, Permission: PermRemoveMember},
+	AddMemberID:    operation.Descriptor{ID: AddMemberID, Permission: PermAddMember, ScopeClass: authz.ScopeTenant},
+	NestGroupID:    operation.Descriptor{ID: NestGroupID, Permission: PermNestGroup, ScopeClass: authz.ScopeTenant},
+	RemoveMemberID: operation.Descriptor{ID: RemoveMemberID, Permission: PermRemoveMember, ScopeClass: authz.ScopeTenant},
 }
 
 func buildMember(p LifecyclePorts, sp memberSpec) (operation.Action, error) {
