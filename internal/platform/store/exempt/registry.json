@@ -239,6 +239,11 @@
   "platformJobs": [],
   "probeValues": [
     {
+      "column": "public.health_findings.severity",
+      "value": "info",
+      "reason": "CHECK: severity is one of info, warning, critical; the probe row is an info finding."
+    },
+    {
       "column": "public.nc_sync_refusals.entries",
       "value": "[]",
       "reason": "CHECK: entries is a JSON array (jsonb_typeof = 'array', at most 1000 elements); the probe row refused nothing, so an empty array, with refused_count 0 and omitted 0."
