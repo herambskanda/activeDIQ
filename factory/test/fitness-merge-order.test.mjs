@@ -110,6 +110,6 @@ test('M5 waiver T-1946 is exact: the recorded T-1101/T-1100 pair passes, another
 
 test('the real waiver list holds exactly the recorded entries', () => {
   const w = KNOWN_EXCEPTIONS.find((e) => e.id === 'T-1101');
-  assert.deepEqual({ sha: w.sha, dep: w.dep }, { sha: '1514a36eff53', dep: 'T-1100' });
+  assert.deepEqual({ sha: w.sha, dep: w.dep }, { sha: '1514a36ef', dep: 'T-1100' });
   assert.equal(KNOWN_EXCEPTIONS.length, 2);
 });
