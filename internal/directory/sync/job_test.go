@@ -115,9 +115,9 @@ func TestSyncFullJobFillsInventory(t *testing.T) {
 		if len(after.Watermarks) != 2 {
 			t.Fatalf("watermarks = %d, want one per domain NC", len(after.Watermarks))
 		}
-		live, qerr := jobstest.LiveLeaseNames(e.query, "sync.cursor.")
-		if qerr != nil {
-			t.Fatalf("query: %v", qerr)
+		live, err := jobstest.ActiveLeaseNames(e.query, cursorLeases(t))
+		if err != nil {
+			t.Fatal(err)
 		}
 		if len(live) != 0 {
 			t.Fatalf("leases still held after the job: %v", live)
@@ -176,9 +176,9 @@ func TestSyncFullTwoNodesOneReader(t *testing.T) {
 		if !bytes.Contains(b.logs.Bytes(), []byte("lease held by another node")) {
 			t.Fatalf("B did not log the held lease:\n%s", b.logs)
 		}
-		holders, qerr := jobstest.LiveLeaseHolders(e.query, "sync.cursor.")
-		if qerr != nil {
-			t.Fatalf("query: %v", qerr)
+		holders, err := jobstest.ActiveLeaseHolders(e.query, cursorLeases(t))
+		if err != nil {
+			t.Fatal(err)
 		}
 		if len(holders) != 1 || holders[0] != "node-a" {
 			t.Fatalf("lease holders = %v, want only node-a", holders)
@@ -277,7 +277,9 @@ func TestSyncFullRenewsAndAbortsOnLoss(t *testing.T) {
 		var once gosync.Once
 		f.onBatch = func() {
 			once.Do(func() {
-				jobstest.ExpireLeases(t, e.d.ExecOwner, "sync.cursor.")
+				if err := jobstest.ExpireLeases(e.d.ExecOwner, cursorLeases(t)); err != nil {
+					t.Error(err)
+				}
 				time.Sleep(900 * time.Millisecond)
 			})
 		}
@@ -286,10 +288,7 @@ func TestSyncFullRenewsAndAbortsOnLoss(t *testing.T) {
 		if err != nil || res != jobs.Retried {
 			t.Fatalf("a lost lease must fail the run for a retry: %v %v\n%s", res, err, j.logs)
 		}
-		codes, qerr := jobstest.QueuedErrorCodes(e.query, dsync.JobFull, 1)
-		if qerr != nil {
-			t.Fatalf("query: %v", qerr)
-		}
+		codes, _ := jobstest.QueuedErrorCodes(e.query, dsync.JobFull, 1)
 		if len(codes) != 1 || codes[0] != dsync.CodeLeaseLost {
 			t.Fatalf("error code = %v, want %s", codes, dsync.CodeLeaseLost)
 		}
@@ -341,10 +340,7 @@ func TestSyncFullFaults(t *testing.T) {
 		if err != nil || res != jobs.Retried {
 			t.Fatalf("unreachable: %v %v", res, err)
 		}
-		cs, qerr := jobstest.QueuedErrorCodes(e.query, dsync.JobFull, 1)
-		if qerr != nil {
-			t.Fatalf("query: %v", qerr)
-		}
+		cs, _ := jobstest.QueuedErrorCodes(e.query, dsync.JobFull, 1)
 		if len(cs) != 1 || cs[0] != dsync.CodeUnreachable {
 			t.Fatalf("code = %v, want %s", cs, dsync.CodeUnreachable)
 		}
@@ -374,10 +370,7 @@ func TestSyncFullFaults(t *testing.T) {
 		if err != nil || res != jobs.Retried {
 			t.Fatalf("stale cookie: %v %v", res, err)
 		}
-		cs, qerr = jobstest.QueuedErrorCodes(e.query, dsync.JobFull, 1)
-		if qerr != nil {
-			t.Fatalf("query: %v", qerr)
-		}
+		cs, _ = jobstest.QueuedErrorCodes(e.query, dsync.JobFull, 1)
 		if len(cs) != 1 || cs[0] != dsync.CodeStaleCookie {
 			t.Fatalf("code = %v, want %s", cs, dsync.CodeStaleCookie)
 		}
@@ -391,9 +384,9 @@ func TestSyncFullFaults(t *testing.T) {
 				t.Fatalf("a directory value reached the log:\n%s", b)
 			}
 		}
-		stored, qerr := jobstest.StoredErrorCodes(e.query, dsync.JobFull)
-		if qerr != nil {
-			t.Fatalf("query: %v", qerr)
+		stored, err := jobstest.ErrorCodesByKind(e.query, dsync.JobFull)
+		if err != nil {
+			t.Fatal(err)
 		}
 		for _, s := range stored {
 			if bytes.Contains([]byte(s), []byte(leakSentinel)) {
@@ -428,9 +421,9 @@ func TestSyncFullRefusesAndRightsFailuresDoNotRetry(t *testing.T) {
 		if res, err := j.exec(t); err != nil || res != jobs.Discarded {
 			t.Fatalf("a rights refusal must be discarded, not retried: %v %v", res, err)
 		}
-		codes, qerr := jobstest.DiscardedErrorCodes(e.query, dsync.JobFull)
-		if qerr != nil {
-			t.Fatalf("query: %v", qerr)
+		codes, err := jobstest.ErrorCodesByState(e.query, dsync.JobFull, "discarded")
+		if err != nil {
+			t.Fatal(err)
 		}
 		if len(codes) != 1 || codes[0] != dsync.CodeInsufficient {
 			t.Fatalf("code = %v", codes)
@@ -454,4 +447,14 @@ func TestRegisterJobsNeedsItsPorts(t *testing.T) {
 	if !errors.Is(err, dsync.ErrNotConfigured) {
 		t.Fatalf("RegisterJobs with nothing: %v", err)
 	}
+}
+
+// cursorLeases is the LIKE pattern matching every sync cursor lease name.
+func cursorLeases(t testing.TB) store.LikePattern {
+	t.Helper()
+	p, err := store.LikePattern{}.Prefix("sync.cursor.")
+	if err != nil {
+		t.Fatalf("cursor lease pattern: %v", err)
+	}
+	return p
 }
