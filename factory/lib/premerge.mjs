@@ -783,16 +783,33 @@ async function checkMigrationNumbering(ctx, settings, dir, mainSha, subject, { s
  */
 async function retryFailedJobs(ctx, settings, dir, head, log, members, { signal } = {}) {
   let argv = settings.argv;
-  if (settings.argv[0] === 'make') {
-    const targets = [...new Set([...head.keys()].map((k) => /^FAILED (\S+)$/.exec(k)?.[1]).filter(Boolean))];
-    if (!targets.length) return null;
-    argv = ['make', ...settings.argv.slice(1).filter((a) => a.startsWith('-')), ...targets];
-  }
+  /** @type {{argv: string[], log: string}[]} */
+  const runs = [];
   const log2 = log.replace(/\.log$/, '-retry.log');
-  const ran = await runLogged(argv, dir, log2, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: false });
-  if (ran.aborted) throw new FactoryError(`pre-merge: the re-run of the failed jobs was stopped (${log2})`);
-  if (ran.timedOut) return null;
-  const { kept: head2 } = excuseRefFindings(extractFindings(readLog(log2), [fs.realpathSync(dir), dir]), members.map(branchName));
+  if (settings.argv[0] === 'make') {
+    let targets = [...new Set([...head.keys()].map((k) => /^FAILED (\S+)$/.exec(k)?.[1]).filter(Boolean))];
+    if (!targets.length) return null;
+    // `test-go` is about 50 minutes: re-run only the Go tests that failed, in their own packages (a few minutes at most).
+    const scoped = targets.includes(GO_TEST_TARGET) ? goTestRetryArgv(readLog(log)) : null;
+    if (scoped) {
+      targets = targets.filter((t) => t !== GO_TEST_TARGET);
+      runs.push({ argv: scoped, log: targets.length ? log2.replace(/\.log$/, '-go.log') : log2, scopedGo: true });
+    }
+    if (targets.length) runs.push({ argv: ['make', ...settings.argv.slice(1).filter((a) => a.startsWith('-')), ...targets], log: log2 });
+    argv = runs.flatMap((r, i) => (i ? ['&&', ...r.argv] : r.argv));
+  } else {
+    runs.push({ argv, log: log2 });
+  }
+  const head2 = new Map();
+  for (const r of runs) {
+    const ran = await runLogged(r.argv, dir, r.log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: false });
+    if (ran.aborted) throw new FactoryError(`pre-merge: the re-run of the failed jobs was stopped (${r.log})`);
+    if (ran.timedOut) return null;
+    const { kept } = excuseRefFindings(extractFindings(readLog(r.log), [fs.realpathSync(dir), dir]), members.map(branchName));
+    for (const [k, c] of kept) head2.set(k, (head2.get(k) ?? 0) + c);
+    // A direct `go test` prints no `make: *** [... test-go]` line, so a red re-run stands in for it.
+    if (r.scopedGo && ran.code !== 0) head2.set(`FAILED ${GO_TEST_TARGET}`, Math.max(1, head2.get(`FAILED ${GO_TEST_TARGET}`) ?? 0));
+  }
   const confirmed = new Map();
   const dropped = [];
   for (const [key, count] of head) {
@@ -800,7 +817,55 @@ async function retryFailedJobs(ctx, settings, dir, head, log, members, { signal 
     if (again > 0) confirmed.set(key, again);
     if (again < count) dropped.push(key);
   }
-  return { argv, log: log2, confirmed, dropped };
+  return { argv, log: runs[runs.length - 1].log, confirmed, dropped };
+}
+
+const GO_TEST_TARGET = 'test-go';
+const GO_PKG = /^[\w./@~-]+$/;
+const GO_TEST_NAME = /^Test[\w]*$/;
+
+/**
+ * The Go packages that failed in a `go test ./...` log and, per package, the top-level tests that failed
+ * (a package with no named failing test, such as a build failure, panic or timeout, maps to an empty set).
+ * go test prints one package's output together, ending in `FAIL\t<pkg>\t<time>`, so the `--- FAIL:` lines
+ * seen since the last package result belong to the next package line.
+ * @param {string} text
+ * @returns {Map<string, Set<string>>}
+ */
+export function failedGoTests(text) {
+  const out = new Map();
+  let tests = new Set();
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(ANSI, '').replace(/\r$/, '');
+    const t = /^\s*--- FAIL: (\S+)/.exec(line);
+    if (t) { tests.add(t[1].split('/')[0]); continue; }
+    const pkg = /^(ok|FAIL|\?)\s+(\S+)/.exec(line);
+    if (!pkg) continue;
+    if (pkg[1] === 'FAIL' && GO_PKG.test(pkg[2])) out.set(pkg[2], tests);
+    tests = new Set();
+  }
+  return out;
+}
+
+/**
+ * The command that re-runs just the failed Go tests, or null when the log names no failed package or a name
+ * is not a plain Go identifier or import path (the whole target is then re-run, as before). Test names come
+ * from a log, so they only reach the command line as separate, validated arguments, never through a shell.
+ * A package with no named failing test is re-run whole.
+ * @param {string} text
+ * @returns {string[]|null}
+ */
+export function goTestRetryArgv(text) {
+  const failed = failedGoTests(text);
+  if (!failed.size) return null;
+  const names = new Set();
+  let whole = false;
+  for (const tests of failed.values()) {
+    if (!tests.size) whole = true;
+    for (const n of tests) { if (!GO_TEST_NAME.test(n)) return null; names.add(n); }
+  }
+  const run = whole || !names.size ? [] : ['-run', `^(${[...names].sort().join('|')})$`];
+  return ['go', 'test', '-count=1', '-p', '3', '-timeout', '30m', ...run, ...[...failed.keys()].sort()];
 }
 
 const mainNumbering = new Map(); // main commit → whether the numbering check fails on main alone
