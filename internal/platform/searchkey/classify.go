@@ -27,7 +27,7 @@ const (
 	KindSIDHistory   Kind = 13 // sIDHistory values, canonical S-1-5-… text
 	KindSPN          Kind = 14 // a whole servicePrincipalName, NormIdent form (the host part is also a dns_host key)
 	KindOrgText      Kind = 15 // title and department: NormName of the whole value, and its words
-	// Added by T-1931 (migration 0080). The only gated kind: read under BitLockerKeyRead, never directory.read.
+	// Added by T-1931 (migration 0104). The only gated kind: read under BitLockerKeyRead, never directory.read.
 	KindBitLockerKeyID Kind = 16 // the 8 hex characters of an msFVE-RecoveryInformation child's GUID, lower case
 )
 
