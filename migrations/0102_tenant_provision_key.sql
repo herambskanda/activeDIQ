@@ -1,4 +1,4 @@
--- 0074_tenant_provision_key: the idempotency key of SaaS tenant provisioning (T-1490). Owner: internal/platform/tenant.
+-- 0102_tenant_provision_key: the idempotency key of SaaS tenant provisioning (T-1490). Owner: internal/platform/tenant.
 --
 -- provision.NewTenant (capability tenant-provisioning) creates a tenant for a caller-supplied key, for example the
 -- order or contract reference of the hosted cell, and answers the same tenant when it is called again with that
