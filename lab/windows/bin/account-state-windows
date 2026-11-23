@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Run the account-state W rows on the Windows lab DC and write the raw-value run log (T-1135).
+
+Uploads lab/windows/guest/account-state-w-rows.ps1 to dc1 over WinRM (HTTP/5985, NTLM, lab network only,
+runbook windows-lab.md section 10), runs it, and writes its OBS/NOTE lines to --log. Holds the dc1 lock for the
+whole run. Credentials come from the gitignored lab env file (WIN_LAB_ENV) and are never printed.
+Needs: pip install pywinrm requests-ntlm.
+"""
+import argparse, base64, os, sys
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+import dc1winrm  # noqa: E402
+ENV, ENV_PATH, DC_ADDR = dc1winrm.load_env("account-state-windows")  # the address gate runs before the lock or any connection (T-1279)
+if not os.environ.get("DIQ_DC1_LOCK_HELD"):
+    os.execv(os.path.join(REPO, "lab", "windows", "bin", "with-dc1-lock"),
+             ["with-dc1-lock", "--", sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
+try:
+    from winrm.protocol import Protocol
+except ImportError:
+    sys.exit("account-state-windows: pip install pywinrm requests-ntlm")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--log", required=True)
+    a = ap.parse_args()
+    env = ENV
+    script = open(os.path.join(REPO, "lab", "windows", "guest", "account-state-w-rows.ps1")).read()
+    p = Protocol(endpoint=f"http://{DC_ADDR}:5985/wsman", transport="ntlm", username="Administrator",
+                 password=env["WIN_LAB_ADMIN_PASSWORD"], read_timeout_sec=900, operation_timeout_sec=800)
+    def run_ps(cmd_args, stdin=None):
+        sh = p.open_shell()
+        cid = p.run_command(sh, "powershell", ["-NoProfile", "-NonInteractive", *cmd_args])
+        if stdin is not None:
+            data = stdin
+            for i in range(0, len(data), 32000):
+                p.send_command_input(sh, cid, data[i:i + 32000])
+            p.send_command_input(sh, cid, b"", end=True)
+        o, e, r = p.get_command_output(sh, cid)
+        p.cleanup_command(sh, cid)
+        p.close_shell(sh)
+        return o, e, r
+
+    dst = r"C:\Windows\Temp\t1135-account-state.ps1"
+    up = (f"$o=[IO.File]::Create('{dst}');$i=[Console]::OpenStandardInput();$b=New-Object byte[] 65536;"
+          "while(($n=$i.Read($b,0,$b.Length)) -gt 0){$o.Write($b,0,$n)};$o.Close()")
+    run_ps(["-EncodedCommand", base64.b64encode(up.encode("utf-16le")).decode()], stdin=script.encode("utf-8-sig"))
+    try:
+        out, err, rc = run_ps(["-ExecutionPolicy", "Bypass", "-File", dst])
+    finally:
+        run_ps(["-Command", f"Remove-Item '{dst}' -ErrorAction SilentlyContinue"])
+    text = out.decode(errors="replace")
+    lines = [l.rstrip("\r") for l in text.splitlines() if l.startswith(("OBS|", "NOTE|"))]
+    errtxt = err.decode(errors="replace")
+    errs = [l for l in errtxt.splitlines() if l.strip() and not l.startswith(("#< CLIXML", "<Objs"))]
+    with open(a.log, "w") as f:
+        f.write("\n".join(lines) + "\n")
+        f.write(f"EXIT|{rc}\n")
+        if rc != 0:
+            f.write("STDERR|" + errtxt[:3000].replace("\n", " ") + "\n")
+    print("\n".join(lines))
+    print(f"exit {rc}")
+    if rc != 0:
+        print(errtxt[:3000], file=sys.stderr)
+    return 0 if rc == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

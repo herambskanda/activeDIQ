@@ -55,6 +55,7 @@ func (Codec) Decode(raw jsontext.Value, def report.Definition) (report.RunParams
 	for _, c := range p.Columns {
 		out.Columns = append(out.Columns, report.ColumnID(c))
 	}
+	out.ShowHidden = append(out.ShowHidden, p.ShowHidden...)
 	for i, f := range p.Filters {
 		e, err := expr(f, fmt.Sprintf("filters[%d]", i), 0)
 		if err != nil {
@@ -486,7 +487,7 @@ func summaryView(it run.Item, now time.Time) api.ReportRunSummary {
 // decodes shows as empty rather than failing the read; the columns are the resolved ones.
 func paramsView(r run.Run) api.ReportParametersView {
 	v := api.ReportParametersView{Columns: append([]string{}, r.Columns...), ConnectionIds: []apitypes.UUID{}, Filters: []api.ReportFilterView{},
-		OUExclude: []api.ReportOuRef{}, OUInclude: []api.ReportOuRef{}, Subjects: []api.ReportSubjectRef{}}
+		OUExclude: []api.ReportOuRef{}, OUInclude: []api.ReportOuRef{}, Subjects: []api.ReportSubjectRef{}, ShowHidden: []string{}}
 	var p api.ReportRunParameters
 	if len(r.Params) == 0 || jsonv2.Unmarshal(r.Params, &p) != nil {
 		return v
@@ -495,6 +496,7 @@ func paramsView(r run.Run) api.ReportParametersView {
 	v.OUInclude = append(v.OUInclude, p.OUInclude...)
 	v.OUExclude = append(v.OUExclude, p.OUExclude...)
 	v.Subjects = append(v.Subjects, p.Subjects...)
+	v.ShowHidden = append(v.ShowHidden, p.ShowHidden...)
 	v.Period = p.Period
 	if p.IncludeReadOnlyDcs != nil {
 		v.IncludeReadOnlyDcs = *p.IncludeReadOnlyDcs
@@ -653,5 +655,42 @@ func pageView(p run.Page) (api.ReportRowPage, error) {
 		out.Rows = append(out.Rows, row)
 	}
 	out.Page = apitypes.PageInfo{NextCursor: strp(p.Next)}
+	return out, nil
+}
+
+// latestView renders the widget answer. The header describes the run the state names; the row count and
+// the table appear only when the run is the caller's current-scope succeeded result. The digest, the
+// parameters and the scope text are not part of it.
+func latestView(l run.Latest, now time.Time) (api.ReportLatestRun, error) {
+	out := api.ReportLatestRun{State: api.ReportLatestState(l.State)}
+	if l.InFlight != nil {
+		sv := summaryView(run.Item{Run: *l.InFlight}, now)
+		out.InFlight = &sv
+	}
+	r := l.Run
+	if r == nil {
+		return out, nil
+	}
+	id := uuid(r.ID.String())
+	out.RunID, out.AsOf, out.FinishedAt, out.ExpiresAt = &id, tsp(r.AsOf), tsp(r.FinishedAt), tsp(r.ExpiresAt)
+	if r.State == run.StateFailed {
+		out.Failure = failure(*r)
+	}
+	if r.State != run.StateSucceeded && r.State != run.StateExpired {
+		return out, nil // a queued, running or failed run has no result, so no freshness or count
+	}
+	fr := freshness(*r)
+	out.Freshness = &fr
+	if !l.Serves {
+		return out, nil
+	}
+	out.RowCount = r.RowCount
+	if l.Columns != nil || l.Rows != nil {
+		pv, err := pageView(run.Page{Run: *r, Columns: l.Columns, Rows: l.Rows})
+		if err != nil {
+			return api.ReportLatestRun{}, err
+		}
+		out.Table = &api.ReportLatestTable{Columns: pv.Columns, Rows: pv.Rows}
+	}
 	return out, nil
 }

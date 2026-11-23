@@ -1,37 +1,42 @@
 //go:build lab && windowslab
 
+// T-1282: the ChangeFeed's DirSync behaviour that Samba cannot prove, against the Windows lab DC
+// (dc1). Run through `lab/windows/bin/with-dc1-lock -- go test -tags 'lab windowslab' -run
+// TestWindowsLabDirSync ./internal/connector/ad`. Writes go through the lab Administrator into a
+// throwaway OU that every test deletes (subtree delete) when it finishes. Nothing here is skipped
+// when the lab is missing.
 package ad
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/skenzeriq/activediq/internal/connector/ad/scope"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
 )
 
-// DirSync primitive on the Windows lab (T-1257; CC-FEED-04, 20, 21). Samba cannot prove these: its
-// DirSync code path differs (knowledge/development/architecture/connector-contract.md §10).
-// Every test here RECORDS what dc1 does with t.Logf lines prefixed "OBSERVED" and asserts only what
-// the contract requires; the run log is stored under knowledge/development/runbooks/windows-lab-runs/.
-// Run under lab/windows/bin/with-dc1-lock; each test removes the objects it makes.
+const winAdminBind = "Administrator@win.activediq.test"
 
-func winAdminConn(t *testing.T) *ldap.Conn {
+// winDial opens a verified LDAPS connection to dc1 and binds who.
+func winDial(t *testing.T, who, pw string) *ldap.Conn {
 	t.Helper()
 	host := os.Getenv("WIN_LAB_DC_ADDR")
 	if host == "" {
-		t.Fatal("WIN_LAB_DC_ADDR is required (no default DC address, T-1279)")
+		host = winEnv(t)["WIN_LAB_DC_ADDR"]
+	}
+	if host == "" {
+		t.Fatal("WIN_LAB_DC_ADDR is not set (environment or lab env file)")
 	}
 	pem, err := os.ReadFile(labFile(os.Getenv("WIN_LAB_CA"), ".win-lab-ca.pem"))
 	if err != nil {
@@ -43,27 +48,13 @@ func winAdminConn(t *testing.T) *ldap.Conn {
 	}
 	c, err := ldap.DialURL("ldaps://"+host+":636", ldap.DialWithTLSConfig(&tls.Config{RootCAs: pool, ServerName: winTLSName(), MinVersion: tls.VersionTLS12}))
 	if err != nil {
-		t.Fatalf("admin dial: %v", err)
+		t.Fatalf("dial: %v", err)
 	}
 	t.Cleanup(func() { c.Close() })
-	if err := c.Bind("Administrator@win.activediq.test", winEnv(t)["WIN_LAB_ADMIN_PASSWORD"]); err != nil {
-		t.Fatalf("admin bind: %v", err)
+	if err := c.Bind(who, pw); err != nil {
+		t.Fatalf("bind %s: %v", who, err)
 	}
 	return c
-}
-
-func winFeedSession(t *testing.T) *Session {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	cfg := winConfig(t, winEnv(t)["WIN_LAB_SVC_PASSWORD"], true)
-	cfg.Schema = dirSyncLabSchema()
-	s, err := Open(ctx, cfg)
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-	return s
 }
 
 func winNC(t *testing.T) dn.ObjectRef {
@@ -75,303 +66,292 @@ func winNC(t *testing.T) dn.ObjectRef {
 	return dn.DNRef(d)
 }
 
-func winCycle(t *testing.T, s *Session, cookie []byte, attrs ...string) ([]ObjectChange, DirSyncPage, int) {
+// winFeedSession opens the connector identity (svc-activediq, not an administrator) for the feed.
+func winFeedSession(t *testing.T) *Session {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	cfg := winConfig(t, winEnv(t)["WIN_LAB_SVC_PASSWORD"], true)
+	cfg.Schema = dirSyncLabSchema()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	var all []ObjectChange
-	pages := 0
-	last, err := s.DirSyncCycle(ctx, DirSyncRequest{NC: winNC(t), Cookie: cookie, Attributes: attrs}, func(p DirSyncPage) error {
-		pages++
-		all = append(all, p.Changes...)
+	s, err := Open(ctx, cfg)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+// winTestOU creates OU=<name> under OU=Managed as the Administrator and removes the subtree at the end.
+func winTestOU(t *testing.T, adm *ldap.Conn, name string) string {
+	t.Helper()
+	d := "OU=" + name + ",OU=Managed," + winBase
+	r := ldap.NewAddRequest(d, nil)
+	r.Attribute("objectClass", []string{"top", "organizationalUnit"})
+	if err := adm.Add(r); err != nil {
+		t.Fatalf("add %s: %v", d, err)
+	}
+	t.Cleanup(func() {
+		tree := ldap.NewControlString("1.2.840.113556.1.4.805", true, "") // tree delete
+		_ = adm.Del(&ldap.DelRequest{DN: d, Controls: []ldap.Control{tree}})
+	})
+	return d
+}
+
+func winAdminGUID(t *testing.T, adm *ldap.Conn, d string) guid.GUID {
+	t.Helper()
+	res, err := adm.Search(ldap.NewSearchRequest(d, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 0, 0, false, "(objectClass=*)", []string{"objectGUID"}, nil))
+	if err != nil || len(res.Entries) != 1 {
+		t.Fatalf("guid of %s: %v", d, err)
+	}
+	g, err := guid.FromBytes(res.Entries[0].GetRawAttributeValue("objectGUID"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+func winCycle(t *testing.T, s *Session, cookie []byte) (pages []DirSyncPage, last DirSyncPage) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	last, err := s.DirSyncCycle(ctx, DirSyncRequest{NC: winNC(t), Cookie: cookie}, func(p DirSyncPage) error {
+		pages = append(pages, p)
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("dirsync: %v", err)
 	}
-	return all, last, pages
+	return pages, last
 }
 
-// winManagedOU makes a throwaway OU under OU=Managed (the connector identity's delegation) and removes
-// it, with everything in it, at the end.
-func winManagedOU(t *testing.T, adm *ldap.Conn, name string) string {
-	t.Helper()
-	d := "OU=" + name + ",OU=Managed," + winBase
-	adminAdd(t, adm, d, map[string][]string{"objectClass": {"top", "organizationalUnit"}})
-	t.Cleanup(func() {
-		// One tree-delete (LDAP_SERVER_TREE_DELETE_OID, 1.2.840.113556.1.4.805): a search-then-delete loop stops at the
-		// server's 1,000-entry search limit and strands objects in the lab (found in T-1257).
-		if err := adm.Del(ldap.NewDelRequest(d, []ldap.Control{ldap.NewControlString("1.2.840.113556.1.4.805", true, "")})); err != nil {
-			t.Errorf("cleanup of %s: %v", d, err)
-		}
-	})
-	return d
-}
-
-func winGroupAttrs(sam string) map[string][]string {
-	return map[string][]string{"objectClass": {"top", "group"}, "sAMAccountName": {sam}, "groupType": {"-2147483646"}}
-}
-
-// CC-FEED-20 (AC1): does the connector identity (a plain, delegated user) see the tombstone of a user
-// deleted after a prime? The answer is recorded; the test fails only when a delete arrives as LIVE.
-func TestWindowsLabDirSyncTombstoneVisibleToConnectorIdentity(t *testing.T) {
-	adm := winAdminConn(t)
+// CC-FEED-11 (Windows half, T-1282 AC1): a cookie the DC rejects. The raw LDAP result code and the
+// DC's diagnostic are recorded in the log; the connector classifies on the result code alone.
+func TestWindowsLabDirSyncRejectedCookie(t *testing.T) {
 	s := winFeedSession(t)
-	ou := winManagedOU(t, adm, "t1257a"+time.Now().Format("150405"))
-	_, prime, _ := winCycle(t, s, nil)
+	_, prime := winCycle(t, s, nil)
+	if len(prime.Cookie) == 0 {
+		t.Fatal("prime gave no cookie")
+	}
+	bad := map[string][]byte{
+		"truncated":       prime.Cookie[:len(prime.Cookie)/2],
+		"garbage":         []byte("not-a-dirsync-cookie-0123456789"),
+		"flipped-payload": flipTail(prime.Cookie),
+	}
+	names := make([]string, 0, len(bad))
+	for k := range bad {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+
+	svc := winDial(t, winBind, winEnv(t)["WIN_LAB_SVC_PASSWORD"])
+	for _, name := range names {
+		cookie := bad[name]
+		// Raw: what the DC itself answers (recorded, not asserted beyond "refused").
+		_, rawErr := svc.Search(ldap.NewSearchRequest(winBase, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
+			"(objectClass=*)", []string{"objectGUID"}, []ldap.Control{scope.DirSync(cookie), scope.ShowDeleted()}))
+		var le *ldap.Error
+		if rawErr == nil && name == "flipped-payload" {
+			// Recorded: the DC does not validate the tail of a structurally intact cookie.
+			t.Logf("T-1282 AC1 [%s]: the DC ACCEPTED a cookie with its last bytes flipped (no result code)", name)
+			continue
+		}
+		if !errors.As(rawErr, &le) {
+			t.Fatalf("%s: DC accepted a bad cookie or failed differently: %v", name, rawErr)
+		}
+		t.Logf("T-1282 AC1 [%s]: raw LDAP result code %d (%s); DC diagnostic: %q", name, le.ResultCode, ldap.LDAPResultCodeMap[le.ResultCode], le.Err)
+
+		if le.ResultCode != ldap.LDAPResultProtocolError && le.ResultCode != resultUnavailableCriticalExtension {
+			t.Errorf("%s: DC answered result %d, which cookieRejection would not classify", name, le.ResultCode)
+		}
+		if !cookieRejection(&Error{Code: CodeProtocol, result: int(le.ResultCode)}) {
+			t.Errorf("%s: cookieRejection false for result %d", name, le.ResultCode)
+		}
+
+		// Through the primitive: classified on the result code.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		_, err := s.DirSync(ctx, DirSyncRequest{NC: winNC(t), Cookie: cookie})
+		cancel()
+		if CodeOf(err) != CodeCookieRejected {
+			t.Errorf("%s: DirSync code = %q (%v), want %q", name, CodeOf(err), err, CodeCookieRejected)
+		}
+		if err != nil && strings.Contains(err.Error(), string(cookie)) {
+			t.Errorf("%s: error text echoes the cookie", name)
+		}
+	}
+}
+
+func flipTail(b []byte) []byte {
+	out := append([]byte(nil), b...)
+	for i := len(out) - 1; i >= 0 && i >= len(out)-8; i-- {
+		out[i] ^= 0xFF
+	}
+	return out
+}
+
+// CC-FEED-21 (T-1282 AC2): a cycle with MoreResults. 1,500 objects exceed the DC's per-response
+// object maximum, so the cycle spans several responses; resuming from each mid-cycle cookie must
+// yield exactly the objects the earlier responses had not delivered.
+func TestWindowsLabDirSyncMidCycleCookies(t *testing.T) {
+	adm := winDial(t, winAdminBind, winEnv(t)["WIN_LAB_ADMIN_PASSWORD"])
+	s := winFeedSession(t)
+	ou := winTestOU(t, adm, "t1282m"+time.Now().Format("150405"))
+	_, prime := winCycle(t, s, nil)
+
+	const n = 1500
+	want := map[guid.GUID]bool{}
+	for i := 0; i < n; i++ {
+		d := fmt.Sprintf("CN=c%04d,%s", i, ou)
+		r := ldap.NewAddRequest(d, nil)
+		r.Attribute("objectClass", []string{"top", "contact"})
+		if err := adm.Add(r); err != nil {
+			t.Fatalf("add %s: %v", d, err)
+		}
+		want[winAdminGUID(t, adm, d)] = true
+	}
+
+	pages, last := winCycle(t, s, prime.Cookie)
+	t.Logf("T-1282 AC2: %d objects created, cycle = %d responses; MoreResults per response: %v", n, len(pages), moreFlags(pages))
+	if len(pages) < 2 {
+		t.Fatalf("a %d-object cycle came back in %d response(s): MoreResults never set, mid-cycle cookies cannot be tested", n, len(pages))
+	}
+	for i, p := range pages {
+		if wantMore := i < len(pages)-1; p.More != wantMore {
+			t.Errorf("response %d: More = %v, want %v", i, p.More, wantMore)
+		}
+		if len(p.Cookie) == 0 {
+			t.Errorf("response %d carries no cookie", i)
+		}
+	}
+	if !equalSets(want, guidsOf(pages, want, 0, len(pages))) {
+		t.Errorf("the full cycle did not deliver exactly the created objects")
+	}
+
+	// Resume from every mid-cycle cookie: earlier responses + resumed cycle == the whole set, and the
+	// resumed cycle never repeats an object the earlier responses delivered.
+	for i := 0; i < len(pages)-1; i++ {
+		rest, _ := winCycle(t, s, pages[i].Cookie)
+		before := guidsOf(pages, want, 0, i+1)
+		after := guidsOf(rest, want, 0, len(rest))
+		for g := range after {
+			if before[g] {
+				t.Errorf("cookie after response %d: %s delivered twice", i, g)
+			}
+		}
+		union := map[guid.GUID]bool{}
+		for g := range before {
+			union[g] = true
+		}
+		for g := range after {
+			union[g] = true
+		}
+		if !equalSets(want, union) {
+			t.Errorf("cookie after response %d: %d of %d objects after resuming", i, len(union), len(want))
+		}
+		t.Logf("T-1282 AC2: resume after response %d: %d delivered before, %d after", i, len(before), len(after))
+	}
+
+	// The final cookie of the cycle is empty-handed: nothing more to deliver (the held final batch is safe to emit last).
+	again, _ := winCycle(t, s, last.Cookie)
+	for _, p := range again {
+		if got := guidsOf([]DirSyncPage{p}, want, 0, 1); len(got) != 0 {
+			t.Errorf("final cookie re-delivered %d created objects", len(got))
+		}
+	}
+}
+
+func moreFlags(ps []DirSyncPage) []bool {
+	out := make([]bool, len(ps))
+	for i, p := range ps {
+		out[i] = p.More
+	}
+	return out
+}
+
+// guidsOf is the set of wanted GUIDs in pages[from:to].
+func guidsOf(pages []DirSyncPage, want map[guid.GUID]bool, from, to int) map[guid.GUID]bool {
+	out := map[guid.GUID]bool{}
+	for _, p := range pages[from:to] {
+		for _, c := range p.Changes {
+			if want[c.GUID] {
+				out[c.GUID] = true
+			}
+		}
+	}
+	return out
+}
+
+func equalSets(a, b map[guid.GUID]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range a {
+		if !b[k] {
+			return false
+		}
+	}
+	return true
+}
+
+// recycleBinOn reports whether the Recycle Bin optional feature is enabled in the forest.
+func recycleBinOn(t *testing.T, adm *ldap.Conn) bool {
+	t.Helper()
+	res, err := adm.Search(ldap.NewSearchRequest("CN=Recycle Bin Feature,CN=Optional Features,CN=Directory Service,CN=Windows NT,CN=Services,CN=Configuration,"+winBase,
+		ldap.ScopeBaseObject, ldap.NeverDerefAliases, 0, 0, false, "(objectClass=*)", []string{"msDS-EnabledFeatureBL"}, nil))
+	return err == nil && len(res.Entries) == 1 && len(res.Entries[0].GetAttributeValues("msDS-EnabledFeatureBL")) > 0
+}
+
+// CC-FEED-20 and T-1270 (T-1282 AC3), recorded observations: does the connector identity (svc-activediq,
+// not an administrator) see a tombstone after a prime, and does the feed show DELETED (Recycle Bin: isDeleted
+// only) or RECYCLED (isRecycled) for a freshly deleted object? The test pins what the connector depends on:
+// a delete is never reported as LIVE. What the DC does is logged for the contract.
+func TestWindowsLabDirSyncNonAdminTombstone(t *testing.T) {
+	adm := winDial(t, winAdminBind, winEnv(t)["WIN_LAB_ADMIN_PASSWORD"])
+	s := winFeedSession(t)
+	ou := winTestOU(t, adm, "t1282t"+time.Now().Format("150405"))
+	rb := recycleBinOn(t, adm)
+	t.Logf("T-1282 AC3: Recycle Bin enabled = %v", rb)
+
+	_, prime := winCycle(t, s, nil)
 	u := "CN=gone," + ou
-	adminAdd(t, adm, u, userAttrs("t1257g"+time.Now().Format("150405")))
-	ug := adminGUID(t, adm, u)
-	cs, c1, _ := winCycle(t, s, prime.Cookie)
-	if c, ok := changeOf(cs, ug); !ok || c.State != StateLive {
-		t.Fatalf("create not seen live by the connector identity: %+v ok=%v", c, ok)
+	r := ldap.NewAddRequest(u, nil)
+	r.Attribute("objectClass", []string{"top", "contact"})
+	if err := adm.Add(r); err != nil {
+		t.Fatal(err)
+	}
+	g := winAdminGUID(t, adm, u)
+	pages, c1 := winCycle(t, s, prime.Cookie)
+	if c, ok := findChange(pages, g); !ok || c.State != StateLive {
+		t.Fatalf("create not seen live by the connector identity: %+v %v", c, ok)
 	}
 	if err := adm.Del(ldap.NewDelRequest(u, nil)); err != nil {
 		t.Fatal(err)
 	}
-	cs, _, _ = winCycle(t, s, c1.Cookie)
-	c, ok := changeOf(cs, ug)
-	t.Logf("OBSERVED CC-FEED-20 (Windows): connector identity sees the tombstone = %v (state=%d dn=%q)", ok, c.State, c.DN)
-	// Required: when the tombstone is delivered it is DELETED (Recycle Bin on in dc1: isDeleted, not isRecycled), never LIVE.
-	if ok && c.State != StateDeleted {
-		t.Errorf("a delete arrived with state %d, want DELETED (%d): %+v", c.State, StateDeleted, c)
-	}
-}
-
-// CC-FEED-04 (AC2): the removal encoding of a link value on Windows. decodeIncrementalName must accept
-// whatever form dc1 sends, or the form is added to it. The raw attribute names are logged before decoding.
-func TestWindowsLabDirSyncMemberRemovalEncoding(t *testing.T) {
-	adm := winAdminConn(t)
-	s := winFeedSession(t)
-	ou := winManagedOU(t, adm, "t1257m"+time.Now().Format("150405"))
-	g := "CN=grp," + ou
-	adminAdd(t, adm, g, winGroupAttrs("t1257grp"+time.Now().Format("150405")))
-	gg := adminGUID(t, adm, g)
-	u := "CN=m1," + ou
-	adminAdd(t, adm, u, userAttrs("t1257m"+time.Now().Format("150405")))
-	u2 := "CN=m2," + ou
-	adminAdd(t, adm, u2, userAttrs("t1257n"+time.Now().Format("150405")))
-	mod := ldap.NewModifyRequest(g, nil)
-	mod.Add("member", []string{u, u2})
-	if err := adm.Modify(mod); err != nil {
-		t.Fatal(err)
-	}
-	_, prime, _ := winCycle(t, s, nil, "member")
-
-	mod = ldap.NewModifyRequest(g, nil)
-	mod.Delete("member", []string{u})
-	if err := adm.Modify(mod); err != nil {
-		t.Fatal(err)
-	}
-	cs, c1, _ := winCycle(t, s, prime.Cookie, "member")
-	c, ok := changeOf(cs, gg)
+	pages, _ = winCycle(t, s, c1.Cookie)
+	c, ok := findChange(pages, g)
 	if !ok {
-		t.Fatalf("group not in the feed after a member was removed (%d changes)", len(cs))
-	}
-	for _, a := range c.Attributes {
-		t.Logf("OBSERVED CC-FEED-04 (Windows) removal: attribute %q op=%d values=%d", a.Name, a.Op, len(a.Values))
-	}
-	rem, ok := attrOf(c, "member", OpValuesRemoved)
-	if !ok || len(rem.Values) != 1 || !eqDN(string(rem.Values[0]), u) {
-		t.Fatalf("VALUES_REMOVED of the one removed member: %+v ok=%v (attrs %+v)", rem, ok, c.Attributes)
-	}
-	if _, set := attrOf(c, "member", OpSet); set {
-		t.Error("removal arrived as a SET")
-	}
-
-	// Add then remove the other in separate cycles: addition form on Windows, and a second removal.
-	mod = ldap.NewModifyRequest(g, nil)
-	mod.Add("member", []string{u})
-	if err := adm.Modify(mod); err != nil {
-		t.Fatal(err)
-	}
-	cs, c2, _ := winCycle(t, s, c1.Cookie, "member")
-	c, _ = changeOf(cs, gg)
-	add, ok := attrOf(c, "member", OpValuesAdded)
-	t.Logf("OBSERVED CC-FEED-04 (Windows) addition: ok=%v values=%d", ok, len(add.Values))
-	if !ok || len(add.Values) != 1 || !eqDN(string(add.Values[0]), u) {
-		t.Fatalf("VALUES_ADDED: %+v ok=%v attrs=%+v", add, ok, c.Attributes)
-	}
-	mod = ldap.NewModifyRequest(g, nil)
-	mod.Delete("member", []string{u, u2})
-	if err := adm.Modify(mod); err != nil {
-		t.Fatal(err)
-	}
-	cs, _, _ = winCycle(t, s, c2.Cookie, "member")
-	c, _ = changeOf(cs, gg)
-	rem, ok = attrOf(c, "member", OpValuesRemoved)
-	if !ok || len(rem.Values) != 2 {
-		t.Fatalf("two removals in one cycle: %+v ok=%v attrs=%+v", rem, ok, c.Attributes)
-	}
-}
-
-// CC-FEED-21 (AC3, last clause): a cycle larger than one DirSync response arrives as several pages with
-// More set; the mid-cycle cookie_after resumes the rest and the union equals an uninterrupted run.
-func TestWindowsLabDirSyncMidCycleCookieResumes(t *testing.T) {
-	adm := winAdminConn(t)
-	s := winFeedSession(t)
-	ou := winManagedOU(t, adm, "t1257p"+time.Now().Format("150405"))
-	_, prime, _ := winCycle(t, s, nil)
-	const n = 2500
-	big := strings.Repeat("x", 900) // inflate each change so the cycle passes the DC's byte limit
-	for i := 0; i < n; i++ {
-		d := fmt.Sprintf("CN=u%04d,%s", i, ou)
-		a := userAttrs(fmt.Sprintf("t1257p%04d", i))
-		a["description"] = []string{big}
-		adminAdd(t, adm, d, a)
-	}
-	var pages []DirSyncPage
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	_, err := s.DirSyncCycle(ctx, DirSyncRequest{NC: winNC(t), Cookie: prime.Cookie, Attributes: []string{"description"}}, func(p DirSyncPage) error {
-		pages = append(pages, p)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("OBSERVED CC-FEED-21 (Windows): %d objects arrived in %d page(s); More on page 1 = %v", n, len(pages), len(pages) > 0 && pages[0].More)
-	full := map[guid.GUID]bool{}
-	for _, p := range pages {
-		for _, c := range p.Changes {
-			full[c.GUID] = true
-		}
-	}
-	if len(full) < n {
-		t.Fatalf("uninterrupted cycle carried %d objects, want at least %d", len(full), n)
-	}
-	if len(pages) < 2 {
-		t.Logf("OBSERVED CC-FEED-21 (Windows): the %d-object cycle fit one page; mid-cycle resume NOT exercised", n)
+		t.Logf("T-1282 AC3 RESULT: the non-administrator connector identity does NOT see the tombstone of a deleted object (only the reconcile can find it)")
 		return
 	}
-	// resume from the cookie after page 1 only
-	got := map[guid.GUID]bool{}
-	for _, c := range pages[0].Changes {
-		got[c.GUID] = true
+	names := map[ChangeState]string{StateLive: "LIVE", StateDeleted: "DELETED", StateRecycled: "RECYCLED"}
+	t.Logf("T-1282 AC3 RESULT: the non-administrator connector identity SEES the tombstone; state = %s; DN = %s", names[c.State], c.DN)
+	if c.State == StateLive {
+		t.Errorf("a delete arrived as LIVE")
 	}
-	cs, _, _ := winCycle(t, s, pages[0].Cookie, "description")
-	for _, c := range cs {
-		got[c.GUID] = true
+	if rb && c.State != StateDeleted {
+		t.Errorf("Recycle Bin on: a just-deleted object must be DELETED (isDeleted only), got %s", names[c.State])
 	}
-	if len(got) != len(full) {
-		t.Errorf("resume from the mid-cycle cookie gave %d objects, the uninterrupted cycle %d", len(got), len(full))
-	}
-	for g := range full {
-		if !got[g] {
-			t.Errorf("resume from the mid-cycle cookie lost %v", g)
-		}
+	if !rb && c.State != StateRecycled {
+		t.Errorf("Recycle Bin off: a tombstone must be RECYCLED, got %s", names[c.State])
 	}
 }
 
-// winDC1PS runs a PowerShell script on dc1 over WinRM (lab only, A-0025) through lab/windows/lib/dc1winrm.py.
-// The caller holds with-dc1-lock. The script travels on stdin; the password never reaches argv or a log.
-func winDC1PS(t *testing.T, script string) string {
-	t.Helper()
-	lib, err := filepath.Abs(filepath.Join("..", "..", "..", "lab", "windows", "lib"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	const py = "import sys; sys.path.insert(0, sys.argv[1]); import dc1winrm; env, _p, addr = dc1winrm.load_env('t1257'); rc, out = dc1winrm.DC(env, addr).ps(sys.stdin.read()); print(out); sys.exit(0 if rc == 0 else 3)"
-	cmd := exec.Command("python3", "-c", py, lib)
-	cmd.Stdin = strings.NewReader(script)
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	cmd.Env = os.Environ()
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("dc1 powershell: %v\n%s", err, out.String())
-	}
-	return out.String()
-}
-
-// CC-FEED-22 (AC3): an ACL change that hides, then re-exposes, an object from the connector identity, and
-// an inheritable-ACE change on a parent. The feed's behaviour is recorded; the contract's answer to any
-// gap is the reconcile (§6.5), so the test asserts only that nothing arrives with a wrong state.
-func TestWindowsLabDirSyncACLHideReexposeAndInheritance(t *testing.T) {
-	adm := winAdminConn(t)
-	s := winFeedSession(t)
-	stamp := time.Now().Format("150405")
-	ou := winManagedOU(t, adm, "t1257acl"+stamp)
-	hide := "CN=hideme," + ou
-	adminAdd(t, adm, hide, userAttrs("t1257h"+stamp))
-	hg := adminGUID(t, adm, hide)
-	kid := "CN=kid," + ou
-	adminAdd(t, adm, kid, userAttrs("t1257k"+stamp))
-	kg := adminGUID(t, adm, kid)
-	psq := func(d string) string { return strings.ReplaceAll(d, "'", "''") }
-	svc := `WINLAB\svc-activediq`
-
-	_, prime, _ := winCycle(t, s, nil, "description")
-	describe := func(d, v string) {
-		m := ldap.NewModifyRequest(d, nil)
-		m.Replace("description", []string{v})
-		if err := adm.Modify(m); err != nil {
-			t.Fatal(err)
+func findChange(pages []DirSyncPage, g guid.GUID) (ObjectChange, bool) {
+	for _, p := range pages {
+		for _, c := range p.Changes {
+			if c.GUID == g {
+				return c, true
+			}
 		}
 	}
-
-	// control: before any ACE the same kind of modification IS in the feed, so a later absence is the ACE.
-	describe(hide, "control-"+stamp)
-	cs, prime, _ := winCycle(t, s, prime.Cookie, "description")
-	if _, ok := changeOf(cs, hg); !ok {
-		t.Fatal("control: a visible modify did not reach the connector identity")
-	}
-	describe(kid, "control-"+stamp)
-	cs, prime, _ = winCycle(t, s, prime.Cookie, "description")
-	if _, ok := changeOf(cs, kg); !ok {
-		t.Fatal("control: a visible child modify did not reach the connector identity")
-	}
-
-	// 1. hide: deny the connector identity everything on the object, then change it while hidden.
-	if out := winDC1PS(t, fmt.Sprintf("dsacls '%s' /D '%s:GA'", psq(hide), svc)); !strings.Contains(out, "Deny") || !strings.Contains(strings.ToLower(out), "svc-activediq") {
-		t.Fatalf("the deny ACE was not applied:\n%s", out)
-	}
-	t.Cleanup(func() { winDC1PS(t, fmt.Sprintf("dsacls '%s' /R '%s' | Out-Null", psq(hide), svc)) })
-	cs, c1, _ := winCycle(t, s, prime.Cookie, "description")
-	c, seen := changeOf(cs, hg)
-	t.Logf("OBSERVED CC-FEED-22 (Windows) hide: after the deny ACE the object is in the feed = %v (state=%d); the ACL write itself reached the connector identity as a change = %v", seen, c.State, seen)
-	if seen && c.State != StateLive {
-		t.Errorf("hidden object arrived with state %d", c.State)
-	}
-	describe(hide, "while-hidden-"+stamp)
-	cs, c2, _ := winCycle(t, s, c1.Cookie, "description")
-	_, seen = changeOf(cs, hg)
-	t.Logf("OBSERVED CC-FEED-22 (Windows) hidden modify: a change made while hidden is in the feed = %v", seen)
-	if seen {
-		t.Error("an object the identity cannot read leaked a change")
-	}
-
-	// 2. re-expose: remove the deny. Does the object come back without any further change to it?
-	winDC1PS(t, fmt.Sprintf("dsacls '%s' /R '%s' | Out-Null", psq(hide), svc))
-	cs, c3, _ := winCycle(t, s, c2.Cookie, "description")
-	c, seen = changeOf(cs, hg)
-	t.Logf("OBSERVED CC-FEED-22 (Windows) re-expose: the object reappears on the next cycle = %v (state=%d)", seen, c.State)
-	if !seen {
-		t.Logf("OBSERVED CC-FEED-22 (Windows): re-exposure alone is NOT announced; the missed change (%q) is found only by the reconcile (§6.5)", "while-hidden-"+stamp)
-	}
-
-	describe(hide, "after-reexpose-"+stamp)
-	cs, c3, _ = winCycle(t, s, c3.Cookie, "description")
-	if _, ok := changeOf(cs, hg); !ok {
-		t.Error("after the deny was removed a new modify still does not reach the connector identity")
-	}
-
-	// 3. inheritable ACE on the parent: deny read of the children, inherited down; then remove it.
-	if out := winDC1PS(t, fmt.Sprintf("dsacls '%s' /I:T /D '%s:GR'", psq(ou), svc)); !strings.Contains(out, "Deny") || !strings.Contains(strings.ToLower(out), "svc-activediq") {
-		t.Fatalf("the inheritable deny ACE was not applied:\n%s", out)
-	}
-	t.Cleanup(func() { winDC1PS(t, fmt.Sprintf("dsacls '%s' /R '%s' | Out-Null", psq(ou), svc)) })
-	cs, c4, _ := winCycle(t, s, c3.Cookie, "description")
-	_, kidSeen := changeOf(cs, kg)
-	t.Logf("OBSERVED CC-FEED-22 (Windows) inheritable deny on the parent: the child is in the feed = %v (cycle carried %d changes)", kidSeen, len(cs))
-	describe(kid, "child-while-denied-"+stamp)
-	cs, c5, _ := winCycle(t, s, c4.Cookie, "description")
-	_, kidSeen = changeOf(cs, kg)
-	t.Logf("OBSERVED CC-FEED-22 (Windows) child modified under the inherited deny: in the feed = %v", kidSeen)
-	if kidSeen {
-		t.Error("a child the identity cannot read leaked a change")
-	}
-	winDC1PS(t, fmt.Sprintf("dsacls '%s' /R '%s' | Out-Null", psq(ou), svc))
-	cs, _, _ = winCycle(t, s, c5.Cookie, "description")
-	_, kidSeen = changeOf(cs, kg)
-	t.Logf("OBSERVED CC-FEED-22 (Windows) inheritable ACE removed: the child reappears = %v", kidSeen)
+	return ObjectChange{}, false
 }

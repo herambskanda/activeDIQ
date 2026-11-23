@@ -1,0 +1,39 @@
+NOTE|dc1 DC1; domain mode Windows2025Domain; forest mode Windows2025Forest; Microsoft Windows NT 10.0.26100.0
+OBS|domain|maxPwdAge_raw=-36288000000000
+OBS|domain|lockoutDuration_raw=-6000000000
+OBS|domain|lockoutThreshold=0
+OBS|domain|ExpirePasswordsOnSmartCardOnlyAccounts_original=True
+OBS|LAB-PS-07|psos_created=3
+OBS|LAB-PS-07|text_and_wire_order_differ=True
+OBS|LAB-PS-07|min_by_guid_text_order=T1135-P7-03 21472de5-395b-4c17-abd9-1892ecccbb21
+OBS|LAB-PS-07|min_by_guid_wire_bytes=T1135-P7-02 c5cece68-e32a-4c0f-99e4-ee1cbcea5106
+OBS|LAB-PS-07|msDS-ResultantPSO_winner=T1135-P7-02 c5cece68-e32a-4c0f-99e4-ee1cbcea5106
+OBS|LAB-PS-07|Get-ADUserResultantPasswordPolicy=T1135-P7-02
+OBS|LAB-PS-07|verdict=WINDOWS=WIRE_BYTES
+OBS|LAB-PS-08|DomainLocal-Security=link_error='' resultant_pso='' applies=False
+OBS|LAB-PS-08|Universal-Security=link_error='' resultant_pso='' applies=False
+OBS|LAB-PS-08|Global-Distribution=link_error='' resultant_pso='' applies=False
+OBS|LAB-PS-08|Global-Security=link_error='' resultant_pso='CN=T1135-P8,CN=Password Settings Container,CN=System,DC=win,DC=activediq,DC=test' applies=True
+OBS|LAB-PW-08|attribute_as_found(True)=PE_bit=False computed=0x0 expiry_raw=134419052672124501 pwdLastSet_raw=134382764672124501 uac=0x40200
+OBS|LAB-PW-08|attribute_False=PE_bit=False computed=0x0 expiry_raw=9223372036854775807 pwdLastSet_raw=134382764672124501 uac=0x40200
+OBS|LAB-PW-08|attribute_True=PE_bit=False computed=0x0 expiry_raw=134419052672124501 pwdLastSet_raw=134382764672124501 uac=0x40200
+OBS|LAB-PW-09|baseline=expiry_raw=134419052676282728 pwdLastSet_raw=134382764676282728 PE_bit=False
+OBS|LAB-PW-09|ldap_write_of_0=error='The parameter is incorrect' stored_raw=-36288000000000
+OBS|LAB-PW-09|oracle_with_stored_value=stored_raw=-36288000000000 expiry_raw=134419052676282728 PE_bit=False computed=0x0
+OBS|LAB-PW-09|restored_raw=-36288000000000
+OBS|LAB-PW-11|Set-ADDefaultDomainPasswordPolicy -MaxPasswordAge 0=error='' stored_raw=-9223372036854775808
+OBS|LAB-PW-11|New-ADFineGrainedPasswordPolicy -MaxPasswordAge 0=error='' stored_raw=-9223372036854775808
+OBS|LAB-PW-11|Set-ADFineGrainedPasswordPolicy -MaxPasswordAge 0=error='' stored_raw=-9223372036854775808
+OBS|LAB-PW-11|security template MaximumPasswordAge=0 (secedit; GPO "0 days" path)=secedit_output='' stored_raw=-36288000000000
+NOTE|LAB-PW-11: ADAC "Domain password policy" and an interactive GPO editor were NOT driven (GUI); they are not measured here.
+OBS|LAB-AX-03|accountExpires=now+10s=bind OK
+OBS|LAB-AX-03|accountExpires=now-1s=bind FAILED: MethodInvocationException | Exception calling "Bind" with "0" argument(s): "The supplied credential is invalid." | code=49 | server='80090308: LdapErr: DSID-0C090523, comment: AcceptSecurityContext error, data 701, v65f4'
+OBS|LAB-AX-03|raw_accountExpires=134382764693516266
+OBS|LAB-AX-04|Set-ADAccountExpiration -DateTime 2027-01-15 (local midnight)=raw=134444736000000000 as_local=2027-01-15T00:00:00.0000000-08:00 as_utc=2027-01-15T08:00:00.0000000Z
+OBS|LAB-AX-04|ADSI IADsUser.AccountExpirationDate = 2027-01-20=raw=134449056000000000 as_local=2027-01-20T00:00:00.0000000-08:00
+OBS|LAB-AX-04|local_time_zone=Pacific Standard Time
+NOTE|LAB-AX-04: the ADUC dialog "End of <date>" was NOT driven (GUI); the stored value ADUC writes is not measured here.
+OBS|cleanup|maxPwdAge_raw_after=-36288000000000
+OBS|cleanup|leftover_T1135_psos=0
+OBS|cleanup|leftover_ou=False
+EXIT|0
