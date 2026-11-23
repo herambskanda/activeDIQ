@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/skenzeriq/activediq/internal/directory/attr/secretattr"
 	"testing"
 	"time"
 
@@ -45,7 +46,7 @@ func TestMassDeleteAcknowledge(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		runner, err := operation.NewRunner(operation.Config{DB: e.db, Audit: e.rec, Authz: ackHolders{"owner": true}, Registry: reg, Now: time.Now})
+		runner, err := operation.NewRunner(operation.Config{SecretAttr: secretattr.IsStatic, DB: e.db, Audit: e.rec, Authz: ackHolders{"owner": true}, Registry: reg, Now: time.Now})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -58,7 +58,7 @@ func MassDeleteAcknowledge() (operation.Action, error) {
 	var st dirsync.MassDeleteStore
 	return operation.Define(operation.Typed[MassDeleteAckInput, massDeletePayload, MassDeleteAckOutcome]{
 		Descriptor: operation.Descriptor{
-			ID: MassDeleteAckActionID, Version: 1, Permission: MassDeleteAckPermission,
+			ID: MassDeleteAckActionID, Version: 1, Permission: MassDeleteAckPermission, ScopeClass: authz.ScopeTenant,
 			Input: "#/components/schemas/MassDeleteAcknowledge", Target: operation.TargetStore,
 			Reversibility: operation.Irreversible, // an acknowledgement is evidence: no undo; it is spent by the next reconcile
 			AuditKind:     AuditMassDeleteAcknowledged, StepUp: true, ControlPlane: true,
