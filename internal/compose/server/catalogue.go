@@ -7,6 +7,8 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory"
 	"github.com/skenzeriq/activediq/internal/platform"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
+	auditread "github.com/skenzeriq/activediq/internal/platform/audit/read"
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/module"
 	"github.com/skenzeriq/activediq/internal/platform/notify/syslog"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
@@ -16,7 +18,7 @@ import (
 // role holds plus the platform packages' own operation permissions. Module permissions arrive through
 // Registrar.Permission (EP-6), so the catalogue cannot drift from the code that checks them.
 func kernelPermissions() []string {
-	set := []string{syslog.ManagePermission, syslog.ReadPermission}
+	set := []string{syslog.ManagePermission, syslog.ReadPermission, auditread.Permission}
 	for _, r := range rbac.BuiltInRoles() {
 		for _, p := range r.Permissions {
 			set = append(set, string(p))
@@ -44,6 +46,33 @@ func permissionCatalogue(c *module.Contributions) apihost.Permissions {
 	}
 	slices.Sort(set)
 	return apihost.Permissions(slices.Compact(set))
+}
+
+// registerScopeClasses declares the scope class of every catalogued permission (ADR-0009 §1). An
+// Action's descriptor is the single source for its permission's class; every other catalogued
+// permission (reads, kernel operations) is tenant by construction, because a platform permission is
+// only ever an Action's. Anything left unregistered stays platform (fail closed). It runs once at boot,
+// and this file plus operation.NewRegistry are the only callers of authz.RegisterScopeClass.
+func registerScopeClasses(c *module.Contributions, cat apihost.Permissions) error {
+	for _, a := range c.Actions() {
+		d := a.Describe()
+		if !d.ScopeClass.Valid() {
+			return fmt.Errorf("server: action %q declares no scope class", d.ID)
+		}
+		if err := authz.RegisterScopeClass(d.Permission, d.ScopeClass); err != nil {
+			return fmt.Errorf("server: action %q: %w", d.ID, err)
+		}
+	}
+	declared := authz.ScopeClasses()
+	for _, p := range cat {
+		if _, ok := declared[authz.Permission(p)]; ok {
+			continue
+		}
+		if err := authz.RegisterScopeClass(authz.Permission(p), authz.ScopeTenant); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // checkCatalogue fails when a role grants or a module declares an empty permission name: a boot
