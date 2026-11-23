@@ -285,6 +285,11 @@
   "platformJobs": [],
   "probeValues": [
     {
+      "column": "public.health_findings.severity",
+      "value": "info",
+      "reason": "CHECK: severity is one of info, warning, critical; the probe row is an info finding."
+    },
+    {
       "column": "public.sync_cycles.cause",
       "value": "H2",
       "reason": "CHECK: sync_cycles_cause_iff_not_complete and sync_cycles_cause_shape: a cause is a registered code H1 to H14 and only a partial or failed cycle has one; the probe row is a failed cycle (T-1200)."
