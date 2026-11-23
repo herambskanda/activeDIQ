@@ -3,15 +3,16 @@ package sync_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/skenzeriq/activediq/internal/directory/client"
 	"log/slog"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	dsync "github.com/skenzeriq/activediq/internal/directory/sync"
@@ -223,7 +224,7 @@ func (e *env) rig(t *testing.T, f *fakeConnector, ncs ...uint64) *rig {
 	r := &rig{e: e, fake: f, src: &connSource{cc: f}, list: &managedDomains{list: domainsOf(ncs...)}, logs: &bytes.Buffer{}, holder: "engine", held: map[string]jobs.Lease{}}
 	r.ingest = &ingestLog{inner: dsync.NewIngester()}
 	r.eng = &dsync.Engine{Tenants: e.db, Conns: connection.NewRegistry(e.db), Domains: r.list, Source: r.src, Ingester: r.ingest,
-		Cursors: dsync.Store{}, Log: slog.New(slog.NewJSONHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+		Cursors: dsync.Store{}, Cycles: dsync.Cycles{}, Log: slog.New(slog.NewJSONHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}
 	return r
 }
 
@@ -692,6 +693,23 @@ func TestFullCycleSkipsMalformedEntries(t *testing.T) {
 			}
 			seen[re.Object] = true
 		}
+		// T-1879: the same entries are a sync health finding, read through the inventory (outside this
+		// package), by GUID + attribute + code and nothing else.
+		fs, err := inventory.NewReader(e.db, nil).RefusalFindings(context.Background(), e.a, []inventory.ConnectionID{e.conn})
+		if err != nil || len(fs) != 1 || fs[0].NC != inventory.GUID(gtext(ncA)) || fs[0].Count != 3 || fs[0].Omitted != 0 || len(fs[0].Entries) != 3 {
+			t.Fatalf("findings = %+v, %v", fs, err)
+		}
+		for _, fe := range fs[0].Entries {
+			if !seen[fe.Object] || fe.Attr != "userAccountControl" || fe.Code != string(dsync.CodeType) {
+				t.Fatalf("finding entry = %+v", fe)
+			}
+		}
+		raw, _ := json.Marshal(fs)
+		for _, leak := range []string{"BADUSER-SECRET", "not-a-number", "user0", "DC=d"} {
+			if strings.Contains(string(raw), leak) {
+				t.Fatalf("the finding carries a directory value %q: %s", leak, raw)
+			}
+		}
 		out := r.logs.String()
 		for _, leak := range []string{"BADUSER-SECRET", "not-a-number", "user0", "DC=d"} {
 			if strings.Contains(out, leak) {
@@ -870,6 +888,65 @@ func TestFullCycleLogsOnlyAFixedClass(t *testing.T) {
 		}
 		if !strings.Contains(out, `"error_phase":"store"`) || !strings.Contains(out, `"error_class":"other"`) {
 			t.Fatalf("the log carries no fixed error class:\n%s", out)
+		}
+	})
+}
+
+// T-1879: a cycle that refuses nothing records no finding (no false-positive health degradation).
+func TestFullCycleCleanDomainRecordsNoRefusalFinding(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		f := newFake(flatDomain(ncA, 50))
+		r := e.rig(t, f, ncA)
+		rep, err := r.run(context.Background())
+		if err != nil || rep.Domains[0].Refused != 0 {
+			t.Fatalf("report = %+v, %v", rep, err)
+		}
+		fs, err := inventory.NewReader(e.db, nil).RefusalFindings(context.Background(), e.a, []inventory.ConnectionID{e.conn})
+		if err != nil || len(fs) != 0 {
+			t.Fatalf("findings = %+v, %v", fs, err)
+		}
+	})
+}
+
+// A group past the DC's value limit arrives as its first range; the engine finishes it with Read, so every
+// edge is stored and nothing is partial.
+func TestFullCycleCompletesRangedMembers(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		fo := newForest()
+		fo.build(ncA, 1, 3500, 3200)
+		fake := newFake(fo.doms...)
+		r := e.rig(t, fake, ncA)
+		rep, err := r.run(context.Background())
+		if err != nil {
+			t.Fatalf("FullCycle: %v", err)
+		}
+		d := rep.Domains[0]
+		if d.GroupsPartial != 0 || d.GroupsCompleted != 1 {
+			t.Fatalf("partial=%d completed=%d, want 0 and 1", d.GroupsPartial, d.GroupsCompleted)
+		}
+		if len(fake.memberReads) != 1 || fake.memberReads[0].pin != gtext(fake.dsa) || len(fake.memberReads[0].attrs) != 1 || fake.memberReads[0].attrs[0] != "member" {
+			t.Fatalf("reads = %+v", fake.memberReads)
+		}
+		if n := e.count(t, `SELECT count(*) FROM public.links WHERE connection_id = $1::uuid AND link_attr = 'member' AND state = 'active' AND source_guid = $2::uuid`, string(e.conn), gtext(ncA+11)); n != 3200 {
+			t.Fatalf("member edges of the big group = %d, want 3200", n)
+		}
+	})
+}
+
+// A member list the connector cut off at its cap is not whole: the group stays partial.
+func TestFullCycleKeepsATruncatedGroupPartial(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		fo := newForest()
+		fo.build(ncA, 1, 3500, 3200)
+		fake := newFake(fo.doms...)
+		fake.readTruncate = true
+		r := e.rig(t, fake, ncA)
+		rep, err := r.run(context.Background())
+		if err != nil {
+			t.Fatalf("FullCycle: %v", err)
+		}
+		if d := rep.Domains[0]; d.GroupsPartial != 1 || d.GroupsCompleted != 0 {
+			t.Fatalf("partial=%d completed=%d, want 1 and 0", d.GroupsPartial, d.GroupsCompleted)
 		}
 	})
 }
