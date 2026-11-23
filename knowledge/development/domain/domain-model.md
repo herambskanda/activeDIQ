@@ -1297,6 +1297,25 @@ DcObservation.
   rules 3–5) are computed when read, from DM-26, DM-24 and DM-19, and are never stored.
   Rights rows come from DM-24. DM-26 holds only the per-cycle checks (connectivity, clock, DCs).
 
+- I6 **Written by** `directory/sync` (T-1200, migration 0101). The complete row and the cycle's
+  `PassNCs` pass, cursor move and inventory rows of the last batch share one transaction, so their
+  `xmin` is the same and `data_as_of` is that transaction's time. `last_change_at` is that time when
+  the cycle changed an object, else the previous complete row's value. A failed row is written only when
+  the typed failure maps to a registered cause (`sync.CauseOf`, by the connector's `ErrorCode`:
+  `BIND_FAILED` H7, `TRANSPORT_SECURITY` H8, `INSUFFICIENT_RIGHTS` H11); `UNREACHABLE_DC` maps to
+  nothing, because one code covers a dead DC, a cancelled call, a DSA pin mismatch (the DC answered) and
+  an unnamed bound DC, and H2 is a fact about the whole DC set that a reader bound to one DC cannot
+  observe (T-1307 splits the code, T-1308 maps it); a failure
+  no cause fits (a stream cut off, a store error, an unreachable DC) writes no row and the cycle report says so, because
+  a nearest-looking cause would put a cause on the timeline nobody observed `[OPEN → product: a
+  registered "read failed, cause unknown" code]`. A DcObservation is written for the DC that served a
+  complete read, with `clock_skew_ms` from the connector's observation; `invocation_id_changed` is NULL
+  ("not checked") until the change-feed brick compares invocation ids (H3/H4). Only complete rows exist
+  today: `partial` is in the schema for the multi-resource Entra cycle.
+- I7 **Deletion** is the database function `sync_cycles_retain()` (SECURITY DEFINER, tenant from
+  `app.tenant_id`, window fixed at 30 days, newest complete row per partition kept); the runtime role
+  has no DELETE and no UPDATE, and a trigger refuses UPDATE from every role.
+
 **Lifecycle.** None is stored (X5).
 
 ### DM-27 InventoryServer · T · owner `directory/invhost` (safe-primitives §6.3)
@@ -2390,4 +2409,4 @@ rules are what they leave open.
   ([msDS-User-Account-Control-Computed](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/b80798ae-1f8c-4d30-9d80-a1f3281e96e2)),
   so a disabled user with a live `lockoutTime` is locked out as the DC computes it. The lock holds while
   `now <= lockoutTime + duration` (inclusive).
-- 2026-11-01 · T-1245: V7 or EV3 `warn` is not a `fail`. DM-10.I9 (a) and I11 read the over-privilege outcome `pass` or `warn` as clear, DM-25 clearance accepts `warn`, and the activation guard trigger (migration 0071) agrees. `warn` is never acknowledged; the override still covers `fail` alone. Before this, a stock AD CS forest (Certificate-Enrollment for a broad principal, T-0237) could not activate.
+- 2026-11-01 · T-1245: V7 or EV3 `warn` is not a `fail`. DM-10.I9 (a) and I11 read the over-privilege outcome `pass` or `warn` as clear, DM-25 clearance accepts `warn`, and the activation guard trigger (migration 0074) agrees. `warn` is never acknowledged; the override still covers `fail` alone. Before this, a stock AD CS forest (Certificate-Enrollment for a broad principal, T-0237) could not activate.
