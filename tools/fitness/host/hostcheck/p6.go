@@ -401,7 +401,8 @@ func (r *p6run) startDC(ctx context.Context, ip netip.Addr) (id string, ca []byt
 	svcPW = labPassword()
 	envs := []string{"-e", "LAB_TIER=small", "-e", "LAB_ADMIN_PASSWORD=" + labPassword(), "-e", "LAB_USER_PASSWORD=" + labPassword(), "-e", "LAB_SVC_PASSWORD=" + svcPW, "-e", "LAB_SEED_VERSION=p6-" + r.nonce}
 	vols := []string{"-v", state + ":/var/lib/samba", "-v", snap + ":/snapshots"}
-	initArgs := append(append([]string{"run", "--rm", "--network", "none", "--cap-add", "SYS_ADMIN"}, append(vols, envs...)...), img, "init")
+	// The seed script binds over ldaps://dc1.lab.activediq.test, so that name must resolve to the container itself.
+	initArgs := append(append([]string{"run", "--rm", "--network", "none", "--hostname", "dc1.lab.activediq.test", "--add-host", "dc1.lab.activediq.test:127.0.0.1", "--cap-add", "SYS_ADMIN"}, append(vols, envs...)...), img, "init")
 	if out, e := docker(ctx, nil, initArgs...); e != nil {
 		return "", nil, "", fmt.Errorf("provisioning the lab DC: %v %s", e, redact(out, svcPW))
 	}

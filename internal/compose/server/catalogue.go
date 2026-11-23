@@ -86,3 +86,19 @@ func checkCatalogue(c apihost.Permissions) error {
 	}
 	return nil
 }
+
+// registerConsoleRoleScopes declares the scope class of the permissions the install-time console roles
+// carry, for the `account init-local` process, which does not run the boot-time registerScopeClasses.
+// Both are reads/run permissions, tenant by construction (see registerScopeClasses); unregistered they
+// would read as platform-only and CreateRole would refuse the role (ErrInvalidGrant). Declaring the same
+// class again is a no-op.
+func registerConsoleRoleScopes() error {
+	for _, r := range consoleRoles {
+		for _, p := range r.Perms {
+			if err := authz.RegisterScopeClass(p, authz.ScopeTenant); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
