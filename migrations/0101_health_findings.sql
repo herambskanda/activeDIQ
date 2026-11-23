@@ -1,4 +1,4 @@
--- 0094_health_findings: tenant-scoped health findings (T-2344; ENH-09 AC-ENR-10). Owner: internal/platform/health.
+-- 0101_health_findings: tenant-scoped health findings (T-2344; ENH-09 AC-ENR-10). Owner: internal/platform/health.
 --
 --   health_findings  one row per raised finding. A producer raises a finding under a stable key and clears it
 --                    when the condition ends; the console lists the open ones. At most one OPEN row per
