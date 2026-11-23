@@ -299,6 +299,11 @@
         "reason": "MSI custom actions that edit the event-log channel ACE and the data-dir DACL through typed Windows ACL APIs (run_windows.go); run_other.go is the non-Windows stub"
       },
       {
+        "path": "internal/connector/ad",
+        "adr": "0001-technology-stack.md",
+        "reason": "Windows-hosted server binds through the Windows SSPI client (gMSA has no keytab; ADR-0001 consequences): kerberos_integrated_windows.go and sspi/client_windows.go, with *_other.go stubs returning a typed unsupported error (T-1020)"
+      },
+      {
         "path": "internal/platform/agent",
         "adr": "0001-technology-stack.md",
         "reason": "agent token/privilege pin, job-object confinement, event-log writer and data-dir DACL (*_windows.go) with *_other.go stubs; Windows-only OS APIs with no portable form"

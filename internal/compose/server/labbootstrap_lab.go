@@ -9,17 +9,18 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 
-	"google.golang.org/grpc"
-
 	"github.com/skenzeriq/activediq/internal/connector/ad"
-	"github.com/skenzeriq/activediq/internal/connector/read"
+	"github.com/skenzeriq/activediq/internal/connector/provider"
+	adprov "github.com/skenzeriq/activediq/internal/connector/provider/ad"
 	"github.com/skenzeriq/activediq/internal/connector/rights"
+	"github.com/skenzeriq/activediq/internal/connector/service"
 	"github.com/skenzeriq/activediq/internal/connector/write"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/client"
@@ -42,23 +43,31 @@ import (
 //
 // Environment (nothing configured = nothing seeded):
 //
-//	Windows lab (VM 119): WIN_LAB_DC_ADDR [WIN_LAB_TLS_NAME] WIN_LAB_SVC_PASSWORD WIN_LAB_CA (CA PEM path)
+//	Windows lab (VM 119): WIN_LAB_DC_ADDR [WIN_LAB_TLS_NAME] WIN_LAB_SVC_KEYTAB (keytab path) WIN_LAB_CA (CA PEM path)
 //	Samba lab:            LAB_LDAPS_PORT LAB_SVC_PASSWORD LAB_CA (CA PEM path) [LAB_LDAPS_HOST (default localhost)] [LAB_TLS_NAME]
+//
+// The Windows lab binds like the shipping connector (T-1267): SASL GSSAPI from a keytab over verified
+// LDAPS with channel binding (internal/compose/connector adConfig). The Samba lab keeps a simple bind
+// over verified LDAPS: the Samba lab's KDC is not reachable the way the connector needs (no keytab or
+// channel-binding lab on the CI Samba), and the shipping bind is proven against Samba by T-0560.
 //
 // A lab that is partly configured fails boot, naming the missing variable; it never half-seeds.
 // Passwords are read into a secret.Secret and are never logged.
 
 type labSpec struct {
-	Name       string // display name suffix: "win" or "samba"
-	Server     string // host:port
-	ServerName string // certificate name; "" = host
-	BindName   string
-	Password   secret.Secret
+	Name       string        // display name suffix: "win" or "samba"
+	Server     string        // host:port
+	ServerName string        // certificate name; "" = host
+	BindName   string        // the account's UPN: identity lookup, and the simple-bind name of the Samba lab
+	Password   secret.Secret // Samba lab only; the win lab has none
+	Kerberos   *ad.Kerberos  // win lab: keytab identity (GSSAPI + channel binding); nil for Samba
 	CAPath     string
 }
 
 const (
 	winLabBind   = "svc-activediq@win.activediq.test"
+	winLabPrinc  = "svc-activediq"
+	winLabRealm  = "WIN.ACTIVEDIQ.TEST"
 	winLabTLS    = "dc1.win.activediq.test"
 	sambaLabBind = "svc-activediq@lab.activediq.test"
 )
@@ -72,8 +81,8 @@ func errLabConfig(lab, missing string) error {
 func labSpecs(getenv func(string) string) ([]labSpec, error) {
 	var out []labSpec
 	if addr := getenv("WIN_LAB_DC_ADDR"); addr != "" {
-		if getenv("WIN_LAB_SVC_PASSWORD") == "" {
-			return nil, errLabConfig("windows", "WIN_LAB_SVC_PASSWORD")
+		if getenv("WIN_LAB_SVC_KEYTAB") == "" {
+			return nil, errLabConfig("windows", "WIN_LAB_SVC_KEYTAB")
 		}
 		if getenv("WIN_LAB_CA") == "" {
 			return nil, errLabConfig("windows", "WIN_LAB_CA")
@@ -85,8 +94,13 @@ func labSpecs(getenv func(string) string) ([]labSpec, error) {
 		if tls == "" {
 			tls = winLabTLS
 		}
-		out = append(out, labSpec{Name: "win", Server: addr, ServerName: tls, BindName: winLabBind,
-			Password: secret.FromBytes([]byte(getenv("WIN_LAB_SVC_PASSWORD"))), CAPath: getenv("WIN_LAB_CA")})
+		kt, err := readKeytab(getenv("WIN_LAB_SVC_KEYTAB"))
+		if err != nil {
+			return nil, err
+		}
+		host, _, _ := net.SplitHostPort(addr)
+		out = append(out, labSpec{Name: "win", Server: addr, ServerName: tls, BindName: winLabBind, CAPath: getenv("WIN_LAB_CA"),
+			Kerberos: &ad.Kerberos{Principal: winLabPrinc, Realm: winLabRealm, Keytab: kt, KDCs: []string{host}}})
 	}
 	if port := getenv("LAB_LDAPS_PORT"); port != "" {
 		if getenv("LAB_SVC_PASSWORD") == "" {
@@ -107,7 +121,20 @@ func labSpecs(getenv func(string) string) ([]labSpec, error) {
 	return out, nil
 }
 
-// labPinStore is the in-memory write.PinStore of a lab connector.
+// readKeytab loads the keytab file as a secret; the error names the variable, never the path's content.
+func readKeytab(path string) (secret.Secret, error) {
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 || fi.Size() > 64<<10 {
+		return secret.Secret{}, errors.New("server: lab bootstrap (windows): WIN_LAB_SVC_KEYTAB is not a usable keytab file")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return secret.Secret{}, errors.New("server: lab bootstrap (windows): WIN_LAB_SVC_KEYTAB is unreadable")
+	}
+	return secret.FromBytes(b), nil
+}
+
+// labPinStore is the in-memory provider.PinStore of a lab connector.
 type labPinStore struct {
 	mu sync.Mutex
 	g  []guid.GUID
@@ -193,9 +220,9 @@ func openLab(ctx context.Context, sp labSpec) (client.LabConnector, func(), erro
 	return cl, func() { stop(); closeSrv() }, nil
 }
 
-// openLabServer opens the lab session and builds the connector's served side over it: the real rights
-// check and the real read handler. openLab dials it in process; the tunnel e2e serves it over a fleet tunnel.
-func openLabServer(ctx context.Context, sp labSpec) (*labServer, func(), error) {
+// openLabServer opens the lab session and builds the connector's served side over it: the connector service
+// (verification, reads, plan and apply) over it. openLab dials it in process; the tunnel e2e serves it over a fleet tunnel.
+func openLabServer(ctx context.Context, sp labSpec) (connectorv1.ConnectorServer, func(), error) {
 	pem, err := os.ReadFile(sp.CAPath)
 	if err != nil {
 		return nil, nil, errors.New("CA file unreadable")
@@ -204,8 +231,13 @@ func openLabServer(ctx context.Context, sp labSpec) (*labServer, func(), error) 
 	if !pool.AppendCertsFromPEM(pem) {
 		return nil, nil, errors.New("CA file is not valid PEM")
 	}
-	sess, err := ad.Open(ctx, ad.Config{Servers: []string{sp.Server}, ServerName: sp.ServerName, RootCAs: pool, PageSize: 500,
-		Credential: ad.Credential{BindName: sp.BindName, Password: sp.Password}})
+	cfg := ad.Config{Servers: []string{sp.Server}, ServerName: sp.ServerName, RootCAs: pool, PageSize: 500}
+	if sp.Kerberos != nil {
+		cfg.Kerberos = sp.Kerberos
+	} else {
+		cfg.Credential = ad.Credential{BindName: sp.BindName, Password: sp.Password}
+	}
+	sess, err := ad.Open(ctx, cfg)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open directory session: code %s", ad.CodeOf(err))
 	}
@@ -232,21 +264,11 @@ func openLabServer(ctx context.Context, sp labSpec) (*labServer, func(), error) 
 	if err != nil {
 		return nil, nil, errors.New("forest root has no objectGUID")
 	}
-	ident := &connectorv1.DirectoryIdentity{Identity: &connectorv1.DirectoryIdentity_AdForest{AdForest: &connectorv1.AdForestIdentity{ForestRootNcGuid: write.GUIDToWire(g)}}}
+	ident := &connectorv1.DirectoryIdentity{Identity: &connectorv1.DirectoryIdentity_AdForest{AdForest: &connectorv1.AdForestIdentity{ForestRootNcGuid: provider.GUIDToWire(g)}}}
 
 	self, err := selfRef(ctx, sess, ref, sp.BindName)
 	if err != nil {
 		return nil, nil, err
-	}
-	prov := write.NewADProvider(sess, nil, ident, &labPinStore{})
-	prov.Self = self
-	src, err := read.NewADSource(sess, prov)
-	if err != nil {
-		return nil, nil, errors.New("read source")
-	}
-	h, err := read.New(src)
-	if err != nil {
-		return nil, nil, errors.New("read handler")
 	}
 	// The verification handler: the real rights check over this session. Its epoch baseline and records
 	// live in a private directory that goes with the process (a lab connector has no host to keep them).
@@ -261,14 +283,15 @@ func openLabServer(ctx context.Context, sp labSpec) (*labServer, func(), error) 
 	}
 	epoch := rights.NewEpochState(rights.FileBaselineStore{Path: filepath.Join(dir, "baseline.json")},
 		rights.FileRecordSink{Path: filepath.Join(dir, "records.log")}, nil)
-	vh, err := rights.NewVerifyHandler(rights.VerifyConfig{Dir: rights.NewSessionDirectory(sess), Epoch: epoch, Identity: self,
-		Directory: ident, Gate: gate, OnLocalRecordFailed: gate.CloseLocalRecordFailed})
+	prov := adprov.NewADProvider(sess, nil, ident, &labPinStore{})
+	prov.Self = self
+	svc, err := service.New(prov, service.Deps{Gate: gate, Epoch: epoch, Self: self})
 	if err != nil {
 		_ = os.RemoveAll(dir)
-		return nil, nil, errors.New("verify handler")
+		return nil, nil, errors.New("connector service")
 	}
 	ok = true
-	return &labServer{verify: rights.NewServer(vh), read: read.NewServer(h)}, func() { sess.Close(); _ = os.RemoveAll(dir) }, nil
+	return svc.Server(), func() { sess.Close(); _ = os.RemoveAll(dir) }, nil
 }
 
 // labBaseline is the in-memory write.Baseline of a lab connector: the ratchet needs no durability
@@ -369,27 +392,4 @@ func newUUID() (string, error) {
 	b[6] = b[6]&0x0f | 0x40
 	b[8] = b[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:]), nil
-}
-
-// labServer routes each served RPC to its group's server, as the tunnel binding does.
-type labServer struct {
-	connectorv1.UnimplementedConnectorServer
-	verify *rights.Server
-	read   *read.Server
-}
-
-func (s *labServer) VerifyConnection(req *connectorv1.VerifyConnectionRequest, st grpc.ServerStreamingServer[connectorv1.VerifyConnectionResponse]) error {
-	return s.verify.VerifyConnection(req, st)
-}
-
-func (s *labServer) Read(req *connectorv1.ReadRequest, st grpc.ServerStreamingServer[connectorv1.ReadResponse]) error {
-	return s.read.Read(req, st)
-}
-
-func (s *labServer) ScopedSearch(req *connectorv1.ScopedSearchRequest, st grpc.ServerStreamingServer[connectorv1.ScopedSearchResponse]) error {
-	return s.read.ScopedSearch(req, st)
-}
-
-func (s *labServer) Describe(ctx context.Context, req *connectorv1.DescribeRequest) (*connectorv1.DescribeResponse, error) {
-	return s.read.Describe(ctx, req)
 }
