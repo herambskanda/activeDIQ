@@ -176,6 +176,8 @@ Security log. Two sessions at once corrupt each other's result. So every worker 
 lab/windows/bin/with-dc1-lock -- <your command>          # e.g. python3 my-winrm-session.py
 ```
 
+Account-state W rows (T-1135): `WIN_LAB_ENV=… lab/windows/bin/account-state-windows --log <file>` (takes the dc1 lock itself; results in `windows-lab-runs/T-1135-account-state-w-rows-20261104.md`).
+
 It takes an exclusive `flock` on `/tmp/claude-1000/activediq-dc1.lock`, waits up to 3600 s if another
 session holds it (printing who holds it: user, pid, branch, directory, start time, command), runs your
 command, and passes its exit status through (75 = gave up waiting). Hold it for the *whole* session,
@@ -783,6 +785,21 @@ and `WIN_LAB_DC_ADDR`. The fixture users stay on dc1 for ADUC comparison (spec V
 (both deleted at the end and before the run), writes lone surrogates over raw LDAPS, ADSI and SAMR (`lab/windows/bin/t1880-surrogate-write`
 over WinRM; the password goes on stdin, never argv or the environment) and logs the bytes LDAP returns; the mapper side (CodeBadText on those bytes, bounds at the measured rangeUpper) is pinned offline in `internal/directory/sync/bounds_windows_evidence_test.go`. Findings and the verdict for
 T-1713: `knowledge/development/domain/sync-refusal-bounds.md`.
+
+## 25. SSPI integrated bind (T-1020)
+
+Proves the Windows server profile binds with `ad.Kerberos{Integrated: true}` (SSPI, no keytab, no password,
+tls-server-end-point channel binding) against dc1 with LDAP signing required and CBT=Always (section 15 and 18
+preconditions). **Run 2026-11-12 on dc1** as a gMSA: PASS, signing=2, CBT=2, wrong-binding rejected (ldap 49, event 3039). Records: `windows-lab-runs/T-1665-sspi-gmsa-20261112.md` (lands with T-1665, merged after T-1020) and `factory/demos/evidence/T-1020/AC1-qa-rerun-20261112.md`; the harness is `lab/windows/bin/sspi-lab` (also T-1665). Not verified: non-gMSA accounts, other DCs. To repeat: build the
+test on Windows (`go test -c -tags 'lab windowslab' ./internal/connector/ad`), run it as the gMSA or a domain
+account (scheduled task or `psexec -u`), with `WIN_LAB_SSPI_WHO=<sAMAccountName>` set, and
+`-test.run TestWindowsLabSSPIIntegratedBind`. Expect PASS, and no events 3039/3074/3075 on dc1. Ticket
+T-1020's AC1 evidence is this run; follow-up test ticket T-1665.
+
+## 24. Tunnel-failure events in the Application log (T-1277)
+
+`lab/windows/bin/agent-tunnel-events-verify --log knowledge/development/runbooks/windows-lab-runs/T-1277-tunnel-events-<date>.log [--window-wait]`
+(under `with-dc1-lock`; `WIN_LAB_ENV=<main checkout>/lab/windows/.win-lab.env`; ~20 min with `--window-wait`, ~5 min without). It builds and installs the MSI of this checkout, enrols against `enrol-stub`, kills the stub and checks: AC1 exactly one event 110 after 75 s of retries (and, with `--window-wait`, the next one after 15 min says `(N more since the last report)`); AC2 a restarted stub (new server CA) gives event 112; AC3 every 110-119 event renders (`wevtutil /f:text`, no "cannot be found") and none contains the stub address, port, token, pin, a PEM header or a JWT prefix (the same search finds them when planted); AC4 `Stop-Service` during the retry loop reaches Stopped, exit code 0, no SCM 7031/7034/7024/7023/7009/7000, no Application Error. dc1 is restored (before/after snapshot). First run 2026-11-06, commit 96ab0ae14: 0 failures; log in `windows-lab-runs/`.
 
 ## 23. Sync mapper golden capture from dc1 (T-1787)
 

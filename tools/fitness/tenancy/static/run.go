@@ -14,6 +14,11 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
+// BuildTagSets are the build-tag sets T5 analyses, each as a comma-separated -tags value. "" is the
+// production build; "lab" adds the lab-only files (//go:build lab: seeding and bootstrap helpers that
+// call provision.FirstRun and the like). A new product build tag must be added here.
+var BuildTagSets = []string{"", "lab"}
+
 // Run loads the product packages (cmd/ and internal/, tests included) under root, applies the
 // analyzer, scans .sql files and the OpenAPI documents, and checks the registry for stale entries.
 func Run(root string, cfg *Config) ([]Finding, error) {
@@ -28,10 +33,19 @@ func Run(root string, cfg *Config) ([]Finding, error) {
 	}
 	var fnd []Finding
 	seen := map[string]bool{}
-	// One pass per target OS: the host's, then windows, so files behind //go:build windows (the agent,
-	// the KEK opener, the owner-file code) are type-checked and analysed too. Observed is shared, so
-	// registry entries naming a function that exists only on one OS are not reported stale.
+	// One pass per (target OS, tag set): the host's then windows (T-1701: files behind //go:build
+	// windows), each with every tag set in BuildTagSets (T-1431: files behind a build tag are invisible
+	// to a load without it). Findings are deduplicated and Observed is shared, so registry entries
+	// naming a function that exists in only one pass are not reported stale.
+	type pass struct{ goos, tags string }
+	var passes []pass
 	for _, goos := range []string{"", "windows"} {
+		for _, tags := range BuildTagSets {
+			passes = append(passes, pass{goos, tags})
+		}
+	}
+	for _, ps := range passes {
+		goos, tags := ps.goos, ps.tags
 		if len(patterns) == 0 {
 			break
 		}
@@ -39,6 +53,9 @@ func Run(root string, cfg *Config) ([]Finding, error) {
 			Mode:  packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedImports | packages.NeedTypes | packages.NeedTypesSizes | packages.NeedSyntax | packages.NeedTypesInfo | packages.NeedDeps,
 			Dir:   root,
 			Tests: true,
+		}
+		if tags != "" {
+			pkgCfg.BuildFlags = []string{"-tags=" + tags}
 		}
 		if goos != "" {
 			pkgCfg.Env = append(os.Environ(), "GOOS="+goos, "CGO_ENABLED=0")
@@ -53,7 +70,7 @@ func Run(root string, cfg *Config) ([]Finding, error) {
 				continue // the generated test main
 			}
 			if len(p.Errors) > 0 {
-				return nil, fmt.Errorf("package %s does not type-check (GOOS=%q; run go build ./... first): %v", p.PkgPath, goos, p.Errors[0])
+				return nil, fmt.Errorf("package %s does not type-check (GOOS=%q, tags %q; run go build first): %v", p.PkgPath, goos, tags, p.Errors[0])
 			}
 			use = append(use, p)
 		}

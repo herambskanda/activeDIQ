@@ -1105,6 +1105,26 @@ func Innocent() int {
 	}
 }
 
+// T-1431: a file behind the lab build tag is analysed by the second pass.
+func TestLabTaggedFilesAreAnalysed(t *testing.T) {
+	root := build(t, map[string]string{
+		"internal/modules/m/m.go": "package m\n",
+		"internal/modules/m/lab_lab.go": `//go:build lab
+
+package m
+
+import "fx.test/internal/platform/tenant"
+
+func Mint(b [16]byte) tenant.ID { return tenant.ID(b) } // line 7
+`,
+	})
+	fs := runStatic(t, root, nil)
+	wantAt(t, fs, RuleMint, "internal/modules/m/lab_lab.go", 7)
+	if len(fs) != 1 {
+		t.Errorf("want exactly 1 finding, got:\n%s", dump(fs))
+	}
+}
+
 // T-1701: a windows-only file is type-checked and analysed (it used to be invisible to the host-GOOS load).
 func TestWindowsOnlyFilesAreAnalysed(t *testing.T) {
 	root := build(t, map[string]string{

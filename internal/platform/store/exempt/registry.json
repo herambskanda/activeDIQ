@@ -97,6 +97,13 @@
     },
     {
       "package": "internal/compose/server",
+      "function": "LabAddPasskey",
+      "reason": "Lab-build-tag only (labpasskey_lab.go, absent from the production binary): the lab CLI finds the install's tenant by calling the registered provision.FirstRun with no initialisers, to enrol a WebAuthn credential for a seeded account in the e2e lab. The tenant is that of the database the lab operator configured, never a request value (ADR-0002 rule 5; T-1431 made T5 judge lab-tagged files; T-1433).",
+      "withPlatform": false,
+      "mintsTenantID": true
+    },
+    {
+      "package": "internal/compose/server",
       "function": "createLocalAccount",
       "reason": "The operator CLI (local-account init) finds the install's tenant by calling the registered provision.FirstRun with no initialisers: it returns the existing tenant, or creates it with a random UUID if the server has never booted (the next server start runs the initialisers). The tenant is that of the database the operator configured, never a request value, and the CLI runs on the server host under the operator's own credentials (ADR-0002 rule 5; T-1430, which widened T5 to values that carry a tenant.ID).",
       "withPlatform": false,
@@ -273,6 +280,11 @@
   ],
   "platformJobs": [],
   "probeValues": [
+    {
+      "column": "public.nc_sync_refusals.entries",
+      "value": "[]",
+      "reason": "CHECK: entries is a JSON array (jsonb_typeof = 'array', at most 1000 elements); the probe row refused nothing, so an empty array, with refused_count 0 and omitted 0."
+    },
     {
       "column": "public.operation_plan_chunks.chunk_hash",
       "value": "0000000000000000000000000000000000000000000000000000000000000000",

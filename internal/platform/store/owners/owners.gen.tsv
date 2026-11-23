@@ -52,6 +52,7 @@ helpdesk_caller_verifications	helpdesk	system
 helpdesk_request_keys	helpdesk	system
 hybrid_links	connection	config
 installation_keys	keys	system
+inventory_ancestors	inventory	system
 inventory_domain_policies	inventory	system
 inventory_group_closure_dirty	inventory	system
 inventory_group_members	inventory	system
@@ -69,6 +70,7 @@ migration_jobs	migration	config
 migration_projects	migration	config
 migration_proposals	migration	config
 nc_sync_passes	inventory	system
+nc_sync_refusals	inventory	system
 notify_deliveries	notify	system
 notify_settings	notify	config
 notify_syslog_destinations	notify	config
