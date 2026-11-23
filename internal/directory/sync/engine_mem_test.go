@@ -165,7 +165,7 @@ func (r *recordingPolicies) SetDomainPolicy(_ context.Context, _ store.Tx, c inv
 
 func policyEngine(f *fakeConnector, pol dsync.PolicyStore, ing *countingIngest) *dsync.Engine {
 	return &dsync.Engine{Tenants: memTenants{}, Domains: &managedDomains{list: domainsOf(ncA)}, Source: &connSource{cc: f},
-		Ingester: ing, Cursors: memCursors{}, Policies: pol,
+		Ingester: ing, Cursors: memCursors{}, Cycles: memCycles{}, Policies: pol,
 		Conns: memConns{connection.Connection{ID: "00000000-0000-4000-8000-0000000000c1", Kind: connection.KindADForest,
 			State: connection.StateActive, DirectoryIdentity: connection.DirectoryIdentity(forestRoot)}}}
 }
