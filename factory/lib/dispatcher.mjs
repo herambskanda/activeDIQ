@@ -25,10 +25,11 @@ import {
 } from './worktree.mjs';
 import { candidateKey, launchGate, selectCandidates } from './candidates.mjs';
 import { setting } from './settings.mjs';
-import { EMBARGO_TAG, orderDoneQueue } from './mergequeue.mjs';
+import { EMBARGO_TAG, PARKED_TAG, mergeHold, orderDoneQueue } from './mergequeue.mjs';
 import { applyMigrationRenumber, blockedNote, preMergeSettings, runPreMergeTrain, splitTrain, unreadMove } from './premerge.mjs';
 import { postMergeVerifySettings, readKnownFindings, runPostMergeVerify } from './postmerge.mjs';
 import { git } from './git.mjs';
+import { loadPrescreenPass, savePrescreenPass } from './prescreenpass.mjs';
 import { planDrop } from './culprit.mjs';
 import { effectiveTrainSize, mustGoAlone } from './trainsize.mjs';
 import { recordShadowSkip, runShadowGate, shadowGateSettings } from './shadowgate.mjs';
@@ -100,6 +101,7 @@ const kTokens = (n) => `${Math.round((n ?? 0) / 1000)}k`;
 
 /** The dispatcher. Create one per process; call {@link Dispatcher#run}. */
 const EMBARGO_REASON = 'tagged embargoed — held until fix day; remove the tag to merge (security-disclosure runbook §6)';
+const PARKED_REASON = 'parked — started while the merge queue clears; it merges when dispatcher.park_new_work is switched off';
 
 export class Dispatcher {
   /**
@@ -142,8 +144,8 @@ export class Dispatcher {
     this.shadowRun = null; // shadow gate in flight (logs only, never blocks or decides anything)
     this.shadowAbort = null;
     this.prescreenRuns = new Map(); // merge plan 4.4/5.4: ticket id -> {promise, abort} of each pre-screen in flight
-    this.prescreened = new Map(); // ticket id → the branch commit already pre-screened
-    this.prescreenPass = new Map(); // merge plan 5.5: ticket id → the branch commit that passed the pre-screen
+    this.prescreenPass = loadPrescreenPass(ctx); // merge plan 5.5/5.7: ticket id → the branch commit that passed the pre-screen (saved across restarts)
+    this.prescreened = new Map(this.prescreenPass); // ticket id → the branch commit already pre-screened (a saved pass is not screened again)
     this.screenedSize = null; // merge plan 5.5: the size of the next train of pre-screened tickets (pre_merge.train_prescreened_max)
     this.verifyRun = null; // post-merge ci-full check in flight (never blocks a merge)
     this.verifyAbort = null;
@@ -560,7 +562,7 @@ export class Dispatcher {
     for (const ticket of orderDoneQueue(done, all).slice(0, reach)) {
       if (this.prescreenRuns.size >= settings.prescreen_parallel) return;
       if (this.prescreenRuns.has(ticket.id)) continue;
-      if ((ticket.tags ?? []).includes(EMBARGO_TAG) || (ticket.prescreen_failures ?? 0) >= MAX_PRESCREEN_FAILURES) continue;
+      if (mergeHold(ticket, ctx.config) || (ticket.prescreen_failures ?? 0) >= MAX_PRESCREEN_FAILURES) continue;
       if (head && this.heldOnMain.get(ticket.id) === head) continue;
       const sha = (await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${branchName(ticket.id)}`])).stdout.trim();
       if (!sha || this.prescreened.get(ticket.id) === sha) continue;
@@ -582,6 +584,7 @@ export class Dispatcher {
     const now = (await git(this.ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${branchName(ticket.id)}`])).stdout.trim();
     if (now === sha) return true;
     this.prescreenPass.delete(ticket.id);
+    savePrescreenPass(this.ctx, this.prescreenPass);
     return false;
   }
 
@@ -601,7 +604,7 @@ export class Dispatcher {
     const { ctx } = this;
     const sha = this.prescreened.get(ticket.id);
     const verdict = await this.runGate(ctx, [ticket], { signal, argv: settings.prescreen_argv });
-    if (verdict.status === 'pass' && sha) this.prescreenPass.set(ticket.id, sha);
+    if (verdict.status === 'pass' && sha) { this.prescreenPass.set(ticket.id, sha); savePrescreenPass(ctx, this.prescreenPass); }
     if (verdict.status !== 'blocked' || verdict.mainBroken) return;
     const now = listEntities(ctx, 'tickets').find((t) => t.id === ticket.id);
     if (!now || now.status !== 'done' || this.gateLanes.some((lane) => lane.ids.includes(ticket.id))) return; // it moved on meanwhile
@@ -715,13 +718,15 @@ export class Dispatcher {
    */
   holdEmbargoed(ticket) {
     const { ctx } = this;
-    if (!(ticket.tags ?? []).includes(EMBARGO_TAG)) {
+    const hold = mergeHold(ticket, ctx.config);
+    if (!hold) {
       if (ticket.links?.held) setTicketLinks(ctx, ticket.id, { held: null });
       return false;
     }
-    if (ticket.links?.held !== EMBARGO_REASON) {
-      setTicketLinks(ctx, ticket.id, { held: EMBARGO_REASON });
-      appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: `${ticket.id} merge held: ${EMBARGO_REASON}` });
+    const reason = hold === EMBARGO_TAG ? EMBARGO_REASON : PARKED_REASON;
+    if (ticket.links?.held !== reason) {
+      setTicketLinks(ctx, ticket.id, { held: reason });
+      appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: `${ticket.id} merge held: ${reason}` });
     }
     return true;
   }
@@ -1163,6 +1168,11 @@ export class Dispatcher {
 
     let ticket = candidate.create ? this.materialize(candidate.create) : candidate.ticket;
     if (ticket.status === 'ready') ticket = claimTicket(ctx, ticket.id, 'dispatcher', await unmergedBranches(ctx, ticket.depends_on ?? []));
+    // Merge plan 5.8: work started under hold_ready by park_new_work is tagged, so its branch stays out of the merge queue.
+    if (candidate.park && !(ticket.tags ?? []).includes(PARKED_TAG)) {
+      ticket = updateEntity(ctx, 'tickets', ticket.id, (t) => { t.tags = [...(t.tags ?? []), PARKED_TAG]; });
+      appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: `${ticket.id} started as parked work (park_new_work): it will not enter the merge queue` });
+    }
 
     const isolated = isCodeType(config, ticket.type) && !this.shared;
     let cwd = ctx.root;

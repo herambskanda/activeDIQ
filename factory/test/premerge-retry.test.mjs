@@ -3,8 +3,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { runPreMergeGate, preMergeSettings } from '../lib/premerge.mjs';
+import { runPreMergeGate, preMergeSettings, failedGoTests, goTestRetryArgv } from '../lib/premerge.mjs';
 import { ensureWorktree } from '../lib/worktree.mjs';
 import { commitAll, initRepo, makeFactory } from './helpers.mjs';
 
@@ -92,6 +93,69 @@ test('with make, only the failed target is re-run', async () => {
     assert.equal(v.status, 'pass', v.summary);
     assert.deepEqual(v.retry.argv, ['make', '-k', 'flaky']);
   } finally { f.cleanup(); }
+});
+
+const GO_LOG = [
+  'ok  \tgithub.com/x/good\t1.2s',
+  '--- FAIL: TestAlpha (0.10s)',
+  '    --- FAIL: TestAlpha/sub (0.00s)',
+  '--- FAIL: TestBeta (0.20s)',
+  'FAIL',
+  'FAIL\tgithub.com/x/one\t3.4s',
+  '?   \tgithub.com/x/none\t[no test files]',
+  'panic: boom',
+  'FAIL\tgithub.com/x/two\t0.5s',
+  'FAIL\tgithub.com/x/three [build failed]',
+].join('\n');
+
+test('failedGoTests pairs each failed test with its own package', () => {
+  const m = failedGoTests(GO_LOG);
+  assert.deepEqual([...m.keys()], ['github.com/x/one', 'github.com/x/two', 'github.com/x/three']);
+  assert.deepEqual([...m.get('github.com/x/one')].sort(), ['TestAlpha', 'TestBeta']);
+  assert.equal(m.get('github.com/x/two').size, 0);
+  assert.equal(failedGoTests('ok  \tgithub.com/x/good\t1s\n').size, 0);
+});
+
+test('goTestRetryArgv names the failed tests, re-runs a package with no named failure whole, and refuses odd names', () => {
+  const one = 'x\n--- FAIL: TestB (0s)\n--- FAIL: TestA/s (0s)\nFAIL\tgithub.com/x/p\t1s\n';
+  assert.deepEqual(goTestRetryArgv(one), ['go', 'test', '-count=1', '-p', '3', '-timeout', '30m', '-run', '^(TestA|TestB)$', 'github.com/x/p']);
+  assert.deepEqual(goTestRetryArgv(GO_LOG), ['go', 'test', '-count=1', '-p', '3', '-timeout', '30m', 'github.com/x/one', 'github.com/x/three', 'github.com/x/two']);
+  assert.equal(goTestRetryArgv('no go output here'), null);
+  assert.equal(goTestRetryArgv('--- FAIL: Test$(rm) (0s)\nFAIL\tgithub.com/x/p\t1s\n'), null);
+  assert.equal(goTestRetryArgv('--- FAIL: TestA (0s)\nFAIL\tgithub.com/x/p;rm\t1s\n'), null);
+});
+
+test('a failed test-go is re-run as just the failed tests, and a pass on the re-run clears the ticket', async () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'fakego-'));
+  const argsFile = path.join(bin, 'args.txt');
+  fs.writeFileSync(path.join(bin, 'go'), `#!/bin/sh\necho "$@" > ${argsFile}\nexit 0\n`, { mode: 0o755 });
+  const makefile = 'ci: test-go\ntest-go:\n\t@case "$$PWD" in *cand-*) printf -- "--- FAIL: TestFlaky (0.1s)\\nFAIL\\nFAIL\\tgithub.com/x/pkg\\t0.2s\\n"; exit 1;; esac\n';
+  const f = setup({ retry: true, argv: ['make', '-k', 'ci'], makefile });
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const t = await branchWith(f, 'T-9001', { 'noop.txt': 'x\n' });
+    const v = await runPreMergeGate(f.ctx, t);
+    assert.equal(v.status, 'pass', v.summary);
+    assert.deepEqual(v.retry.argv, ['go', 'test', '-count=1', '-p', '3', '-timeout', '30m', '-run', '^(TestFlaky)$', 'github.com/x/pkg']);
+    assert.equal(fs.readFileSync(argsFile, 'utf8').trim(), 'test -count=1 -p 3 -timeout 30m -run ^(TestFlaky)$ github.com/x/pkg');
+  } finally { process.env.PATH = oldPath; f.cleanup(); fs.rmSync(bin, { recursive: true, force: true }); }
+});
+
+test('a Go test that fails again on the scoped re-run still refuses the ticket', async () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'fakego-'));
+  fs.writeFileSync(path.join(bin, 'go'), '#!/bin/sh\nprintf -- "--- FAIL: TestFlaky (0.1s)\\nFAIL\\nFAIL\\tgithub.com/x/pkg\\t0.2s\\n"\nexit 1\n', { mode: 0o755 });
+  const makefile = 'ci: test-go\ntest-go:\n\t@case "$$PWD" in *cand-*) printf -- "--- FAIL: TestFlaky (0.1s)\\nFAIL\\nFAIL\\tgithub.com/x/pkg\\t0.2s\\n"; exit 1;; esac\n';
+  const f = setup({ retry: true, argv: ['make', '-k', 'ci'], makefile });
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const t = await branchWith(f, 'T-9001', { 'noop.txt': 'x\n' });
+    const v = await runPreMergeGate(f.ctx, t);
+    assert.equal(v.status, 'blocked', v.summary);
+    assert.ok(v.findings.some((l) => l.includes('FAIL TestFlaky')), v.findings.join('|'));
+    assert.ok(v.findings.some((l) => l.includes('FAILED test-go')), v.findings.join('|'));
+  } finally { process.env.PATH = oldPath; f.cleanup(); fs.rmSync(bin, { recursive: true, force: true }); }
 });
 
 test('a saved baseline is reused on the day it was made and run again the next UTC day (daily refresh)', async () => {

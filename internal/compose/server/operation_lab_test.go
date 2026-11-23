@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/skenzeriq/activediq/internal/connector/provider"
+	adprov "github.com/skenzeriq/activediq/internal/connector/provider/ad"
 	"github.com/skenzeriq/activediq/internal/directory/attr/secretattr"
 	"strings"
 	"sync"
@@ -15,12 +17,12 @@ import (
 	"github.com/skenzeriq/activediq/internal/connector/ad"
 	"github.com/skenzeriq/activediq/internal/connector/labadmin"
 	"github.com/skenzeriq/activediq/internal/connector/read"
-	"github.com/skenzeriq/activediq/internal/connector/write"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
@@ -132,7 +134,7 @@ type resetOut struct{}
 func resetAction(t *testing.T, conn, nc string) operation.Action {
 	t.Helper()
 	a, err := operation.Define(operation.Typed[resetIn, resetPayload, resetOut]{
-		Descriptor: operation.Descriptor{ID: "objects.user.reset_password", Version: 1, Permission: "objects.user.reset_password",
+		Descriptor: operation.Descriptor{ID: "objects.user.reset_password", Version: 1, Permission: "objects.user.reset_password", ScopeClass: authz.ScopeTenant,
 			Input: "#/components/schemas/ResetPassword", Target: operation.TargetAD, Reversibility: operation.Irreversible, AuditKind: "directory.user.password_reset"},
 		Plan: func(_ context.Context, _ operation.PlanContext, in resetIn) ([]operation.TypedStep[resetPayload], error) {
 			return []operation.TypedStep[resetPayload]{{Plan: operation.StepPlan{
@@ -175,7 +177,7 @@ type labRig struct {
 	admin                     *labadmin.Admin
 	plainDN                   string
 	sess                      *ad.Session
-	prov                      *write.ADProvider
+	prov                      *adprov.ADProvider
 	conns                     *connection.Registry
 	jr                        *jobs.Registry
 	le                        *testlab.Env
@@ -185,7 +187,7 @@ type labRig struct {
 type labParts struct {
 	conn, nc string
 	sess     *ad.Session
-	prov     *write.ADProvider
+	prov     *adprov.ADProvider
 	reads    client.Reads
 }
 
@@ -213,7 +215,7 @@ func newLabRigWith(t *testing.T, s *storetest.Server, actions func(*testing.T, l
 			if err != nil {
 				t.Fatal(err)
 			}
-			return uuidText(write.GUIDToWire(g).GetValue())
+			return uuidText(provider.GUIDToWire(g).GetValue())
 		}
 		seq := time.Now().UnixNano() % 1_000_000
 		mkOU := admin.CreateOU
@@ -229,12 +231,8 @@ func newLabRigWith(t *testing.T, s *storetest.Server, actions func(*testing.T, l
 		// the connection record carries.
 		ident := &connectorv1.DirectoryIdentity{Identity: &connectorv1.DirectoryIdentity_AdForest{AdForest: &connectorv1.AdForestIdentity{
 			ForestRootNcGuid: &connectorv1.Guid{Value: mustUUID(t, nc)}}}}
-		prov := write.NewADProvider(sess, nil, ident, &labPins{})
-		src, err := read.NewADSource(sess, prov)
-		if err != nil {
-			t.Fatal(err)
-		}
-		h, err := read.New(src)
+		prov := adprov.NewADProvider(sess, nil, ident, &labPins{})
+		h, err := read.New(prov)
 		if err != nil {
 			t.Fatal(err)
 		}
