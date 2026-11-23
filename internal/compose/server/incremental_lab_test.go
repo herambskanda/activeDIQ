@@ -101,7 +101,7 @@ func newIncLab(t *testing.T, s *storetest.Server) *incLab {
 	}
 	nc := inventory.GUID(strings.ToLower(string(all[0].DirectoryIdentity)))
 	eng := &dsync.Engine{Tenants: r.db, Conns: r.conns, Domains: connectionDomains{conns: r.conns}, Source: rsrc,
-		Ingester: dsync.NewIngester(), Cursors: dsync.Store{}, Reconciler: dsync.NewIngester(), FeedCursors: dsync.Store{}, Passes: inventory.Writer{}}
+		Ingester: dsync.NewIngester(), Cursors: dsync.Store{}, Cycles: dsync.Cycles{}, Reconciler: dsync.NewIngester(), FeedCursors: dsync.Store{}, Passes: inventory.Writer{}}
 	feed, err := client.NewChangeFeedReader(r.conns, r.src, allManaged{})
 	if err != nil {
 		t.Fatal(err)
