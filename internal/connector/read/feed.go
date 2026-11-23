@@ -97,7 +97,7 @@ const maxFeedBatchBytes = 3 << 20
 // is valid only after every change in it, and a SET value list has no range form (contract §6.5).
 // A retry would rebuild the same batch, so the advice is NEVER.
 func batchTooLarge(size int) error {
-	r := write.NewRefusal(connectorv1.ErrorCode_ERROR_CODE_LIMIT_EXCEEDED, connectorv1.RetryAdvice_RETRY_ADVICE_NEVER, "feed batch too large")
+	r := refusal.New(connectorv1.ErrorCode_ERROR_CODE_LIMIT_EXCEEDED, connectorv1.RetryAdvice_RETRY_ADVICE_NEVER, "", "feed batch too large")
 	r.Err.Details = &connectorv1.ConnectorError_Limit{Limit: &connectorv1.LimitDetails{Limit: "batch_bytes", Value: uint64(size)}}
 	return r
 }
