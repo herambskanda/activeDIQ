@@ -462,6 +462,9 @@ type FullSync struct {
 	Cookie Cookie
 	// IssuingDSA is the DC that issued an AD cookie; empty for Graph.
 	IssuingDSA string
+	// ReadDSA is the DC that served the full read's scoped search (empty when unknown); Reconcile pins its
+	// listing to it, as it does for CompleteScan.
+	ReadDSA string
 }
 
 // CompleteFull moves an initial_sync or resync_required cursor to incremental with the position the full
@@ -475,6 +478,10 @@ func (Store) CompleteFull(ctx context.Context, tx store.Tx, k Key, l jobs.Lease,
 	if err != nil {
 		return Cursor{}, err
 	}
+	readDSA, err := optGUID(f.ReadDSA)
+	if err != nil {
+		return Cursor{}, err
+	}
 	if f.Cookie.IsZero() {
 		return Cursor{}, errBadCookie
 	}
@@ -485,9 +492,10 @@ func (Store) CompleteFull(ctx context.Context, tx store.Tx, k Key, l jobs.Lease,
 		return Cursor{}, err
 	}
 	return written(ctx, tx, k, l.Token, StateIncremental, tx.QueryRow(ctx, `UPDATE public.sync_cursors SET state = 'incremental', cookie = $5, issuing_dsa_guid = $6::uuid,
+		full_read_dsa_guid = CASE WHEN last_full_sync_at IS NULL OR $7::timestamptz >= last_full_sync_at THEN $8::uuid ELSE full_read_dsa_guid END,
 		last_full_sync_at = GREATEST(last_full_sync_at, $7::timestamptz), state_changed_at = now(), lease_fencing_token = $3, updated_at = now()
 		WHERE `+keyMatch+` AND lease_fencing_token <= $3 AND state = ANY($4)
-		RETURNING `+cursorColumns, string(k.Connection), string(k.Partition), l.Token, movesTo(StateIncremental), f.Cookie.Bytes(), dsa, f.At.UTC()))
+		RETURNING `+cursorColumns, string(k.Connection), string(k.Partition), l.Token, movesTo(StateIncremental), f.Cookie.Bytes(), dsa, f.At.UTC(), readDSA))
 }
 
 // CompleteScan records that a full read of the partition by a scoped search (no change feed) finished: an

@@ -59,7 +59,7 @@ type ReconcileReport struct {
 //   - A listing that ends without its completion marker, or fails, stops the whole reconcile before any
 //     write: an incomplete listing never deletes, and the pass is not complete (*DomainError, phase "list").
 //   - Each listing is pinned to the DC the last full read of its naming context used (the DSA GUID
-//     CompleteScan recorded on the cursor, migration 0079), so a DC that has not replicated an object created
+//     CompleteScan recorded on the cursor, migration 0103), so a DC that has not replicated an object created
 //     and read since cannot make that live row look gone. A partition with no recorded DC, a pinned DC that
 //     cannot be reached (*ConnectorError) and an answer from any other DC (ErrPinUnverified) all stop the
 //     reconcile before any write; none is read as an empty listing.
@@ -75,6 +75,13 @@ type ReconcileReport struct {
 //
 // The listings take memory of 16 bytes per object of the forest, and are held until the write.
 func (e *Engine) Reconcile(ctx context.Context, tid tenant.ID, id connection.ID, lease LeaseFunc, opts ReconcileOptions) (ReconcileReport, error) {
+	return e.reconcile(ctx, tid, id, lease, opts, nil)
+}
+
+// reconcile is Reconcile with the DCs of reads whose cursor is not finished yet: the incremental cycle
+// reconciles between its full read and the transaction that records it, so the read's DC is handed in
+// (keyed by NC) instead of read from the cursor. An NC not in the map uses the cursor's recorded DC.
+func (e *Engine) reconcile(ctx context.Context, tid tenant.ID, id connection.ID, lease LeaseFunc, opts ReconcileOptions, readDSA map[inventory.GUID]string) (ReconcileReport, error) {
 	rep := ReconcileReport{Connection: inventory.ConnectionID(id)}
 	if err := e.ready(); err != nil {
 		return rep, err
@@ -111,8 +118,12 @@ func (e *Engine) Reconcile(ctx context.Context, tid tenant.ID, id connection.ID,
 	// replicated an object created and read since would make that live row look gone.
 	pins := make([]*connectorv1.Guid, len(claims))
 	for i, c := range claims {
-		w, err := wireOf(c.fullReadDSA)
-		if c.fullReadDSA == "" || err != nil {
+		dsa := c.fullReadDSA
+		if v := readDSA[c.d.NC]; v != "" {
+			dsa = v
+		}
+		w, err := wireOf(dsa)
+		if dsa == "" || err != nil {
 			return e.reconcileDone(rep, &DomainError{NC: c.d.NC, Phase: "list", Err: fmt.Errorf("%w: no full read recorded its DC", ErrPinUnverified)})
 		}
 		pins[i] = w
