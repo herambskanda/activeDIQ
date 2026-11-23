@@ -376,13 +376,13 @@ func TestLabScopedSearchDeletedRootIsDelegationRootGone(t *testing.T) {
 // session answers the way it does when its DC has gone: the search fails with a DC failure while the
 // bound DC's identity is known (CC-SRCH-16).
 type closingSource struct {
-	*read.ADSource
+	*adprov.ADProvider
 	sess *ad.Session
 }
 
 func (c closingSource) ScopedSearch(ctx context.Context, req ad.ScopedRequest, fn func(*ad.Entry) error) (ad.ScopedResult, error) {
 	c.sess.Close()
-	return c.ADSource.ScopedSearch(ctx, req, fn)
+	return c.ADProvider.ScopedSearch(ctx, req, fn)
 }
 
 // T-1307: a bound DC that fails during a search is UNREACHABLE_DC and names the DC by its DSA GUID;
@@ -404,16 +404,12 @@ func TestLabScopedSearchUnreachableBoundDCCarriesItsDSAGUID(t *testing.T) {
 	}
 	t.Cleanup(func() { sess.Close() })
 	l := newSearchLab(t)
-	prov := write.NewADProvider(sess, nil, l.ident, &memPins{})
-	src, err := read.NewADSource(sess, prov)
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := adprov.NewADProvider(sess, nil, l.ident, &memPins{})
 	dc, err := src.BoundDC(ctx)
 	if err != nil || dc.GetDsaGuid() == nil {
 		t.Fatalf("bound DC: %v %v", dc, err)
 	}
-	cl := start(t, closingSource{ADSource: src, sess: sess})
+	cl := start(t, closingSource{ADProvider: src, sess: sess})
 	_, done, err := rpc(t, cl, l.request(l.guid(t, labDom), connectorv1.SearchDepth_SEARCH_DEPTH_SUBTREE, "user", "cn"))
 	if done {
 		t.Fatal("stream ended in SearchCompleted")
