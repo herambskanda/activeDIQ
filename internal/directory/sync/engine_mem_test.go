@@ -30,6 +30,13 @@ func (m memConns) Get(context.Context, tenant.ID, connection.ID) (connection.Con
 	return m.c, nil
 }
 
+// memCycles records nothing: the DB-free memory test has no transaction to record into.
+type memCycles struct{}
+
+func (memCycles) Record(context.Context, store.Tx, dsync.CycleRecord) (dsync.Recorded, error) {
+	return dsync.Recorded{}, nil
+}
+
 type memCursors struct{}
 
 func (memCursors) Claim(_ context.Context, _ store.Tx, k dsync.Key, _ jobs.Lease) (dsync.Cursor, error) {
@@ -94,7 +101,7 @@ func heapGrowth(t *testing.T, n int) (peak uint64, ing *countingIngest) {
 		}
 	}
 	eng := &dsync.Engine{Tenants: memTenants{}, Domains: &managedDomains{list: domainsOf(ncA)}, Source: &connSource{cc: f},
-		Ingester: ing, Cursors: memCursors{},
+		Ingester: ing, Cursors: memCursors{}, Cycles: memCycles{},
 		Conns: memConns{connection.Connection{ID: "00000000-0000-4000-8000-0000000000c1", Kind: connection.KindADForest,
 			State: connection.StateActive, DirectoryIdentity: connection.DirectoryIdentity(forestRoot)}}}
 	lease := func(_ context.Context, name string) (jobs.Lease, error) {
