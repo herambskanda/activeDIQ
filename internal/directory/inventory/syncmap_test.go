@@ -103,7 +103,7 @@ func Test_mapped_entries_are_accepted_by_populate(t *testing.T) {
 			t.Errorf("%d rows with complete ancestry, want 5 (head, OU, user, computer, group; the tombstone has no chain)", n)
 		}
 		if n := e.count(t, `SELECT count(*) FROM public.directory_objects WHERE object_guid = $1::uuid AND kind = 'user' AND user_account_control = 512
-			AND enabled AND inputs_read = 7 AND account_expires IS NULL AND pwd_last_set IS NOT NULL AND lockout_time IS NULL`, guidOf(userN)); n != 1 {
+			AND enabled AND inputs_read = 15 AND account_expires IS NULL AND pwd_last_set IS NOT NULL AND lockout_time IS NULL`, guidOf(userN)); n != 1 {
 			t.Errorf("user row does not say what the entry said")
 		}
 		if n := e.count(t, `SELECT count(*) FROM public.directory_objects WHERE object_guid = $1::uuid AND state = 'deleted' AND parent_guid = $2::uuid AND NOT ancestry_complete`, guidOf(delN), guidOf(ouN)); n != 1 {
