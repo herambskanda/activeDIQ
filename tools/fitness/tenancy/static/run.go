@@ -33,9 +33,19 @@ func Run(root string, cfg *Config) ([]Finding, error) {
 	}
 	var fnd []Finding
 	seen := map[string]bool{}
-	// One pass per tag set: files behind a build tag are invisible to a load without it (T-1431), so
-	// every product tag set in BuildTagSets is analysed and the findings and observations are merged.
-	for _, tags := range BuildTagSets {
+	// One pass per (target OS, tag set): the host's then windows (T-1701: files behind //go:build
+	// windows), each with every tag set in BuildTagSets (T-1431: files behind a build tag are invisible
+	// to a load without it). Findings are deduplicated and Observed is shared, so registry entries
+	// naming a function that exists in only one pass are not reported stale.
+	type pass struct{ goos, tags string }
+	var passes []pass
+	for _, goos := range []string{"", "windows"} {
+		for _, tags := range BuildTagSets {
+			passes = append(passes, pass{goos, tags})
+		}
+	}
+	for _, ps := range passes {
+		goos, tags := ps.goos, ps.tags
 		if len(patterns) == 0 {
 			break
 		}
@@ -47,6 +57,9 @@ func Run(root string, cfg *Config) ([]Finding, error) {
 		if tags != "" {
 			pkgCfg.BuildFlags = []string{"-tags=" + tags}
 		}
+		if goos != "" {
+			pkgCfg.Env = append(os.Environ(), "GOOS="+goos, "CGO_ENABLED=0")
+		}
 		pkgs, err := packages.Load(pkgCfg, patterns...)
 		if err != nil {
 			return nil, err
@@ -57,7 +70,7 @@ func Run(root string, cfg *Config) ([]Finding, error) {
 				continue // the generated test main
 			}
 			if len(p.Errors) > 0 {
-				return nil, fmt.Errorf("package %s does not type-check with tags %q (run go build -tags %q ./... first): %v", p.PkgPath, tags, tags, p.Errors[0])
+				return nil, fmt.Errorf("package %s does not type-check (GOOS=%q, tags %q; run go build first): %v", p.PkgPath, goos, tags, p.Errors[0])
 			}
 			use = append(use, p)
 		}

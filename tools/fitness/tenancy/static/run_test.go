@@ -497,3 +497,16 @@ func Mint(b [16]byte) tenant.ID { return tenant.ID(b) } // line 7
 		t.Errorf("want exactly 1 finding, got:\n%s", dump(fs))
 	}
 }
+
+// T-1701: a windows-only file is type-checked and analysed (it used to be invisible to the host-GOOS load).
+func TestWindowsOnlyFilesAreAnalysed(t *testing.T) {
+	root := build(t, map[string]string{
+		"internal/platform/agent/mint_windows.go": `package agent
+
+import "fx.test/internal/platform/tenant"
+
+func Mint() tenant.ID { return tenant.ID{3} } // line 5
+`,
+	})
+	wantAt(t, runStatic(t, root, nil), RuleMint, "internal/platform/agent/mint_windows.go", 5)
+}
