@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"github.com/skenzeriq/activediq/internal/directory/attr/secretattr"
 	"os"
 	"slices"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/authz/authztest"
 	"github.com/skenzeriq/activediq/internal/platform/module/moduletest"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -24,7 +26,11 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/tenant/tenanttest"
 )
 
-func TestMain(m *testing.M) { os.Exit(storetest.Main(m)) }
+// Unregistered permissions are platform-class (ADR-0009 section 1) and the classifier reads that; declare the tenant ones the tests grant.
+func TestMain(m *testing.M) {
+	authztest.Tenant("inventory.read")
+	os.Exit(storetest.Main(m))
+}
 
 // granted holds migration.import for the listed principals only.
 type granted map[authority.PrincipalID]bool
@@ -102,7 +108,7 @@ func setup(t *testing.T, s *storetest.Server) *env {
 		t.Fatal(err)
 	}
 	rec := &recorder{}
-	runner, err := operation.NewRunner(operation.Config{DB: db, Audit: rec, Facts: facts{}, Registry: reg, Now: time.Now,
+	runner, err := operation.NewRunner(operation.Config{SecretAttr: secretattr.IsStatic, DB: db, Audit: rec, Facts: facts{}, Registry: reg, Now: time.Now,
 		Authz: granted{"ann": true, "bob": true, "cy": true, "di": true, "eve": true}})
 	if err != nil {
 		t.Fatal(err)

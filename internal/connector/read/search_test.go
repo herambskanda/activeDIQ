@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/skenzeriq/activediq/internal/connector/ad"
+	"github.com/skenzeriq/activediq/internal/connector/provider"
 	"github.com/skenzeriq/activediq/internal/connector/read"
-	"github.com/skenzeriq/activediq/internal/connector/write"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/ldapfilter"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
@@ -55,7 +55,7 @@ func (s *ssrc) ScopedSearch(_ context.Context, r ad.ScopedRequest, fn func(*ad.E
 func sreq() *connectorv1.ScopedSearchRequest {
 	return &connectorv1.ScopedSearchRequest{
 		Connection: &connectorv1.ConnectionRef{ConnectionId: "c1", DirectoryIdentity: ident},
-		Roots:      []*connectorv1.SearchRoot{{Guid: write.GUIDToWire(g(parGUID))}},
+		Roots:      []*connectorv1.SearchRoot{{Guid: provider.GUIDToWire(g(parGUID))}},
 		Depth:      connectorv1.SearchDepth_SEARCH_DEPTH_SUBTREE,
 		Filter: &connectorv1.Filter{Node: &connectorv1.Filter_Equal{Equal: &connectorv1.Comparison{Attribute: "cn",
 			Value: &connectorv1.FilterValue{Value: &connectorv1.FilterValue_Text{Text: "a*)(b"}}}}},
@@ -161,7 +161,7 @@ func TestScopedSearchRefusals(t *testing.T) {
 		"no attributes": {bad(func(r *connectorv1.ScopedSearchRequest) { r.Attributes = nil }), connectorv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT},
 		"sd attribute":  {bad(func(r *connectorv1.ScopedSearchRequest) { r.Attributes = []string{"nTSecurityDescriptor"} }), connectorv1.ErrorCode_ERROR_CODE_ATTRIBUTE_NOT_ALLOWED},
 		"pinned elsewhere": {bad(func(r *connectorv1.ScopedSearchRequest) {
-			r.Dc = &connectorv1.DcSelection{PinnedDsaGuid: write.GUIDToWire(g(dsaB))}
+			r.Dc = &connectorv1.DcSelection{PinnedDsaGuid: provider.GUIDToWire(g(dsaB))}
 		}), connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC},
 	} {
 		s := &ssrc{src: &src{dsa: dsaA}, entries: []*ad.Entry{mk(1)}}
@@ -228,7 +228,7 @@ func TestScopedSearchWithoutSearcherIsUnsupported(t *testing.T) {
 }
 
 var _ = guid.GUID{}
-var _ read.Searcher = (*ssrc)(nil)
+var _ provider.Searcher = (*ssrc)(nil)
 
 // T-0694: parent_guid is set on every entry that has a parent, and absent on a naming-context head;
 // the connector asks the search layer to resolve parents.
@@ -246,7 +246,7 @@ func TestScopedSearchSetsParentGUIDExceptNCHead(t *testing.T) {
 	if len(es) != 2 || es[0].GetParentGuid() != nil {
 		t.Fatalf("NC head must carry no parent_guid: %v", es)
 	}
-	want := write.GUIDToWire(g(parGUID))
+	want := provider.GUIDToWire(g(parGUID))
 	if es[1].GetParentGuid().String() != want.String() {
 		t.Fatalf("parent_guid = %v, want %v", es[1].GetParentGuid(), want)
 	}
@@ -269,6 +269,65 @@ func (u *unresolvedSrc) ScopedSearch(_ context.Context, _ ad.ScopedRequest, fn f
 		}
 	}
 	return ad.ScopedResult{}, nil
+}
+
+func TestScopedSearchEmitsEmptyAttributeForAbsentReadableOnly(t *testing.T) {
+	r := sreq()
+	r.Attributes = []string{"cn", "lockoutTime", "member", "servicePrincipalName", "sIDHistory", "msDS-AllowedToDelegateTo", "memberOf", "unicodePwd"}
+	s := &ssrc{src: &src{dsa: dsaA}, entries: []*ad.Entry{mk(1)}}
+	ms, err := searchAll(start(t, s), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]*connectorv1.Attribute{}
+	for _, a := range ms[0].GetBatch().GetEntries()[0].GetAttributes() {
+		got[a.GetName()] = a
+	}
+	if a := got["lockouttime"]; a == nil || !a.GetComplete() || len(a.GetValues()) != 0 {
+		t.Fatalf("lockouttime: want read-and-empty, got %v", a)
+	}
+	for _, n := range []string{"member", "memberof", "serviceprincipalname", "sidhistory", "msds-allowedtodelegateto"} {
+		if got[n] != nil {
+			t.Fatalf("%s: a deny-able security attribute must stay not-read, got %v", n, got[n])
+		}
+	}
+	if got["unicodepwd"] != nil {
+		t.Fatal("an attribute outside the read-empty allow-list must stay not-read")
+	}
+	if a := got["cn"]; a == nil || len(a.GetValues()) != 1 {
+		t.Fatalf("present attribute altered: %v", a)
+	}
+}
+
+// A Windows DC answers a search for a 1500+ member group with "member;range=0-1499". That is a
+// slice, never an empty or a complete attribute (security-architect F1).
+func TestScopedSearchRangedReplyIsIncompleteNeverEmpty(t *testing.T) {
+	for _, tc := range []struct {
+		key      string
+		complete bool
+	}{{"member;range=0-1499", false}, {"member;range=0-*", true}, {"member;range=1500-*", false}} {
+		vals := make([][]byte, 1500)
+		for i := range vals {
+			vals[i] = []byte("CN=m" + strconv.Itoa(i) + ",DC=lab")
+		}
+		id := g(objGUID)
+		e := ad.NewEntry("CN=grp,DC=lab", map[string][][]byte{"objectGUID": {id[:]}, tc.key: vals})
+		r := sreq()
+		r.Attributes = []string{"member"}
+		ms, err := searchAll(start(t, &ssrc{src: &src{dsa: dsaA}, entries: []*ad.Entry{e}}), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m *connectorv1.Attribute
+		for _, a := range ms[0].GetBatch().GetEntries()[0].GetAttributes() {
+			if a.GetName() == "member" {
+				m = a
+			}
+		}
+		if m == nil || len(m.GetValues()) != 1500 || m.GetComplete() != tc.complete || (!tc.complete && m.GetRange() == nil) {
+			t.Fatalf("%s: got %v", tc.key, m)
+		}
+	}
 }
 
 // Entries the connector withheld are never silent: the completed search logs the fixed count (the
