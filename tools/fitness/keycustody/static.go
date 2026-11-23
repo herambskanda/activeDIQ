@@ -401,7 +401,7 @@ func checkFFKey3(root string, files []goFile) ([]Violation, error) {
 			if inMig && secretColRE.MatchString(ln) {
 				vs = append(vs, Violation{"FF-KEY-3", "secret-column", at, "a database column would hold a passphrase/KEK value"})
 			}
-			if inShip && !strings.HasPrefix(rel, labHarnessDir) && !reported[i+1] && providerDefault(ln) {
+			if inShip && !reported[i+1] && providerDefault(ln) {
 				vs = append(vs, Violation{"FF-KEY-3", "provider-default", at, "the KEK provider setting is given a value in shipped config; there is no default custody model"})
 			}
 		}
@@ -409,12 +409,6 @@ func checkFFKey3(root string, files []goFile) ([]Violation, error) {
 	})
 	return vs, err
 }
-
-// labHarnessDir is the end-to-end lab boot harness (T-1941). It generates a throw-away per-run env file
-// for a server started on the developer's or CI machine; it is never installed, so choosing the
-// passphrase provider there is a test fixture, not a shipped default custody model. The rest of lab/
-// is still scanned.
-const labHarnessDir = "lab/e2e/"
 
 // nodeIsStructField is true for every *ast.Field found by Inspect that has names; interface methods and
 // parameters also appear as Fields, but their types are funcs or are filtered by name+type above.

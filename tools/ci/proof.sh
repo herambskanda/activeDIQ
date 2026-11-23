@@ -1801,10 +1801,6 @@ fresh_kc; printf 'package a\n\nvar e = "ACTIVEDIQ_KEK_DIR"\n' >"$kct/internal/a/
 must_fail_with "fitness-keys FF-KEY-3 on ACTIVEDIQ_KEK_* read outside the composition root" 'FF-KEY-3 \[env-owner\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging"; printf 'environment:\n  ACTIVEDIQ_KEK_PROVIDER: passphrase\n' >"$kct/packaging/compose.yaml"
 must_fail_with "fitness-keys FF-KEY-3 on a default ACTIVEDIQ_KEK_PROVIDER" 'FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
-fresh_kc; mkdir -p "$kct/lab/e2e"; printf 'export ACTIVEDIQ_KEK_PROVIDER=passphrase\n' >"$kct/lab/e2e/boot.sh"
-must_pass "fitness-keys FF-KEY-3 allows the throw-away lab/e2e boot harness (T-1941)" "$kcbin" -root "$kct" -static-only
-fresh_kc; mkdir -p "$kct/lab/samba"; printf 'export ACTIVEDIQ_KEK_PROVIDER=passphrase\n' >"$kct/lab/samba/up.sh"
-must_fail_with "fitness-keys FF-KEY-3 still scans the rest of lab/" 'FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging"; printf 'environment:\n  ACTIVEDIQ_KEK_PROVIDER: ${KP:-passphrase}\n' >"$kct/packaging/compose.yaml"
 must_fail_with "fitness-keys FF-KEY-3 on a \${KP:-passphrase} default ACTIVEDIQ_KEK_PROVIDER (T-1650)" 'packaging/compose.yaml:2 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging"; printf 'ARG P=passphrase\nENV ACTIVEDIQ_KEK_PROVIDER=${P}\n' >"$kct/packaging/Dockerfile.server"
