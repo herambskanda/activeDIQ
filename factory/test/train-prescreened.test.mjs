@@ -190,3 +190,20 @@ test('an unreadable or malformed saved file is an empty set, and a pass for a ti
     assert.deepEqual([...d.prescreenPass.keys()], [a.id], 'T-9999 does not exist');
   } finally { f.cleanup(); }
 });
+
+test('a parked ticket is not pre-screened while park_new_work is on (it is not in line for the gate)', async () => {
+  const f = setup({ train_prescreened_max: 4, prescreen_ahead: true, prescreen_argv: ['node', 'pre.mjs'], prescreen_parallel: 2 });
+  try {
+    const normal = await finished(f, 'normal');
+    const parked = await finished(f, 'parked');
+    const { updateEntity } = await import('../lib/store.mjs');
+    updateEntity(f.ctx, 'tickets', parked.id, (t) => { t.tags = ['parked']; });
+    f.ctx.config.dispatcher.park_new_work = true;
+    const d = dispatcher(f);
+    d.gateLanes.push({ ids: ['T-9999'], abort: new AbortController(), run: Promise.resolve() });
+    const screenedIds = [];
+    d.runGate = async (ctx, tickets) => { screenedIds.push(tickets[0].id); return { status: 'pass', findings: [], summary: 'ok', members: [tickets[0].id], conflicts: [] }; };
+    await d.prescreenAhead(preMergeSettings(f.ctx.config)); await d.prescreenIdle();
+    assert.deepEqual(screenedIds, [normal.id]);
+  } finally { f.cleanup(); }
+});

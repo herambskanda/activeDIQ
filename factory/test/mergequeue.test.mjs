@@ -8,7 +8,7 @@ import { Dispatcher } from '../lib/dispatcher.mjs';
 import { buildMergeQueue, orderDoneQueue } from '../lib/mergequeue.mjs';
 import { advanceTicket, claimTicket, createTicket, setTicketLinks } from '../lib/tickets.mjs';
 import { ensureWorktree } from '../lib/worktree.mjs';
-import { listEntities, updateDispatcherState } from '../lib/store.mjs';
+import { listEntities, updateDispatcherState, updateEntity } from '../lib/store.mjs';
 import { startBoard } from '../board/server.mjs';
 import { commitAll, git, initRepo, makeFactory, ticketInput } from './helpers.mjs';
 
@@ -201,4 +201,25 @@ test('a gate-first ticket goes ahead of waiting dependents and of priority, and 
   assert.deepEqual(ids([p0, awaited, { ...first, tags: [] }, lookalike]), ['T-0002', 'T-0004', 'T-0001', 'T-0003'], 'without the tag it sorts last, as before');
   const two = ids([{ ...first, id: 'T-0010', history: [{ to: 'done', ts: '2026-11-01T13:00:00Z' }] }, first]);
   assert.deepEqual(two, ['T-0003', 'T-0010'], 'two tagged tickets keep the usual order between themselves (earliest done first)');
+});
+
+test('a finished ticket tagged parked is outside the queue and the pre-merge pass while park_new_work is on, and joins it when it is off', async () => {
+  const f = setup();
+  try {
+    const a = await withBranch(f, { priority: 'P2', title: 'normal' });
+    const b = await withBranch(f, { priority: 'P0', title: 'parked work' });
+    finish(f, a); finish(f, b);
+    updateEntity(f.ctx, 'tickets', b.id, (t) => { t.tags = ['parked']; });
+    assert.deepEqual(buildMergeQueue(f.ctx).waiting, [b.id, a.id], 'park off: the tag changes nothing');
+    f.ctx.config.dispatcher.park_new_work = true;
+    assert.deepEqual(buildMergeQueue(f.ctx).waiting, [a.id], 'park on: b is held');
+    const d = new Dispatcher(f.ctx);
+    d.shared = false;
+    await d.mergePass();
+    const cur = Object.fromEntries(listEntities(f.ctx, 'tickets').map((t) => [t.id, t]));
+    assert.match(cur[b.id].links.held ?? '', /parked/, 'the board shows why');
+    assert.equal(cur[b.id].links.merged, undefined, 'b did not merge');
+    f.ctx.config.dispatcher.park_new_work = false;
+    assert.ok(buildMergeQueue(f.ctx).waiting.includes(b.id), 'park off again: b is back in line');
+  } finally { f.cleanup(); }
 });
