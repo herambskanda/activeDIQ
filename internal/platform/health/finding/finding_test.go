@@ -168,7 +168,7 @@ func TestTenantIsolation(t *testing.T) {
 func TestNoTenantAndInvalid(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		if err := e.db.WithTenant(context.Background(), e.a, func(ctx context.Context, tx store.Tx) error {
-			if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', '', true)`); err != nil {
+			if _, err := tx.Exec(ctx, `RESET app.tenant_id`); err != nil {
 				return err
 			}
 			if _, _, err := e.st.Raise(ctx, tx, sys, totp); err != ErrNoTenant {
