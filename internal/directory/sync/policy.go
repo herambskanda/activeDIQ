@@ -30,6 +30,11 @@ func domainPolicyOf(en *connectorv1.DirectoryEntry) inventory.DomainPolicy {
 				d := int(n.Int32Value)
 				p.LogonSyncIntervalDays = &d
 			}
+		case "msds-behavior-version":
+			if n, ok := vs[0].GetValue().(*connectorv1.AttributeValue_Int32Value); ok {
+				d := int(n.Int32Value)
+				p.FunctionalLevel = &d
+			}
 		}
 	}
 	return p

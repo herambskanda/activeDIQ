@@ -309,6 +309,9 @@ func (s *fstream) entry(n fnode) *connectorv1.DirectoryEntry {
 		if s.want["msds-logontimesyncinterval"] {
 			as = as.with("msDS-LogonTimeSyncInterval", i32(14))
 		}
+		if s.want["msds-behavior-version"] {
+			as = as.with("msDS-Behavior-Version", i32(7))
+		}
 	}
 	var parent *connectorv1.Guid
 	if n.parent != 0 {

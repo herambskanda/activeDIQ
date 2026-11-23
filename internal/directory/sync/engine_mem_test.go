@@ -198,6 +198,9 @@ func TestFullCycleStoresDomainPolicyOnce(t *testing.T) {
 	if c.p.MaxPwdAge == nil || !c.p.MaxPwdAge.Forever {
 		t.Fatalf("max pwd age = %+v", c.p.MaxPwdAge)
 	}
+	if c.p.FunctionalLevel == nil || *c.p.FunctionalLevel != 7 {
+		t.Fatalf("functional level = %v", c.p.FunctionalLevel)
+	}
 	if c.p.LogonSyncIntervalDays == nil || *c.p.LogonSyncIntervalDays != 14 {
 		t.Fatalf("logon sync interval = %v", c.p.LogonSyncIntervalDays)
 	}

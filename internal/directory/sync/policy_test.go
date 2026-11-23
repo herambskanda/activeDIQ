@@ -21,8 +21,12 @@ func TestDomainPolicyOf(t *testing.T) {
 		attr("lockoutDuration", i64(-min30)),
 		attr("maxPwdAge", i64(-9223372036854775808)),
 		attr("msDS-LogonTimeSyncInterval", &connectorv1.AttributeValue{Value: &connectorv1.AttributeValue_Int32Value{Int32Value: 14}}),
+		attr("msDS-Behavior-Version", &connectorv1.AttributeValue{Value: &connectorv1.AttributeValue_Int32Value{Int32Value: 7}}),
 	}}
 	p := domainPolicyOf(en)
+	if p.FunctionalLevel == nil || *p.FunctionalLevel != 7 {
+		t.Fatalf("functional level: %v", p.FunctionalLevel)
+	}
 	if p.LockoutDuration == nil || p.LockoutDuration.Ticks != min30 {
 		t.Fatalf("lockout duration: %+v", p.LockoutDuration)
 	}
