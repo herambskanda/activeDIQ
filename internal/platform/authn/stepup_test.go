@@ -253,7 +253,7 @@ func Test_reverify_session_matches_reverify_and_pins_the_account(t *testing.T) {
 }
 
 // T-1489 AC3 (T-0199 requirement 4): matchTOTP tries every active TOTP enrolment of the account, so a
-// guess is tested against N seeds. The account is held to MaxActiveTOTPPerAccount (2, migration 0074)
+// guess is tested against N seeds. The account is held to MaxActiveTOTPPerAccount (2, migration 0104)
 // enrolments: a third cannot activate, and every wrong Reverify charges exactly that many per-enrolment
 // budgets. guess_budget_not_multiplied_by_enrolments counts those charges and the attempts that fit in
 // one window until a correct code is refused as paused.
