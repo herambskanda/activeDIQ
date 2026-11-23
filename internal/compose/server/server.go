@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	auditread "github.com/skenzeriq/activediq/internal/platform/audit/read"
+	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
 	"github.com/skenzeriq/activediq/internal/platform/notify/syslog"
 	"log/slog"
 	"net"
@@ -148,10 +150,16 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	// requires one yet. Modules build their services from these kernel ports in Register (ADR-0013); the
 	// read-scope producer is made from what they contribute, so it is bound after Boot.
 	jreg := jobs.NewRegistry()
+	deliveries, err := delivery.New(ok.Chainer)
+	if err != nil {
+		return err
+	}
 	lateScopes := &rbac.LateReadScopes{}
 	deps := platform.Deps{DB: db, Jobs: jreg, Audit: ok.Chainer, Authz: authzr, ReadScopes: lateScopes, BlobDir: cfg.BlobDir,
-		StepUp: console.StepUp, Attestation: attest}
+		StepUp: console.StepUp, Attestation: attest,
+		Runner: ok.Runner, OwnerStatus: accountOwnerStatus{}, Deliveries: deliveries, Accounts: accountMail{}}
 	dirSvc := directoryServices(db)
+	dirSvc.Source, dirSvc.Reads = csrc, reads // the connector transport the directory module's user search reads over
 	perDCTr, err := client.NewGRPCPerDCTransport(csrc)
 	if err != nil {
 		return fmt.Errorf("server: per-DC transport: %w", err)
@@ -171,7 +179,6 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	_ = tunnelDeps // handed to NewFleetService by the fleet listener (T-0717)
 	ownerWriter, err := buildOwnerAssignments(db, ok.Chainer, console.Sessions)
 	if err != nil {
 		return err
@@ -187,6 +194,8 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 		return err
 	}
 	tags = append(tags, syslog.Handlers{Store: siem}.Bind())
+	// The admin audit read (audit.read, T-2300): a typed search of the chain that records itself.
+	tags = append(tags, auditread.Handlers{DB: db, Sink: ok.Chainer}.Bind())
 	// The anonymous liveness and readiness probes (AN-1). Readiness is the store answering.
 	tags = append(tags, buildHealth(db, slog.Default()))
 	// First-run setup (TM-TB16-T7, AN-4): an unclaimed install holds a one-time secret the installing
@@ -204,11 +213,6 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	dirTag, err := buildDirectory(ctx, db, conns, csrc, reads, txReadScopes{db: db, rs: readScopes})
-	if err != nil {
-		return err
-	}
-	tags = append(tags, dirTag)
 	if err := lateScopes.Bind(readScopes); err != nil {
 		return err
 	}
@@ -230,6 +234,9 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	// until each builder moves into its module (ADR-0013 decision 3).
 	tags = append(tags, contrib.API()...)
 	if err := checkCatalogue(cat); err != nil {
+		return err
+	}
+	if err := registerScopeClasses(contrib, cat); err != nil {
 		return err
 	}
 	api, err := buildAPIPorts(cfg, cat, console.ports(lim, authzr, cat), tags...)
@@ -260,10 +267,34 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
+	// The fleet Enroller (T-0716): the console's key source, the alert queue and the install's tenant.
+	// A key source that cannot serve the tenant stops startup here.
+	alerter, err := newQueueAlerter(db, ok.Chainer, slog.Default())
+	if err != nil {
+		return err
+	}
+	apiPorts := console.ports(lim, authzr, cat)
+	enroller, err := buildEnroller(ctx, fleetEnrollerDeps{DB: db, Audit: ok.Chainer, Keys: keys.NewStore(kekp).KeySource(),
+		Authz: apiPorts.Authz, StepUp: apiPorts.StepUp, Alerts: alerter}, tid)
+	if err != nil {
+		return err
+	}
+	fleetSvc, err := NewFleetService(enroller, tunnelDeps)
+	if err != nil {
+		return err
+	}
+	_ = fleetSvc // registered by the fleet listener (T-0717), which also sets the enrolment endpoints
+	actx, acancel := context.WithCancel(ctx)
+	defer func() { acancel(); alerter.Wait() }()
+	go alerter.Run(actx)
 	firstOwner.SetTenant(tid) // the claim route can now create the first owner
 	console.SetTenant(tid)    // and the sign-in plane knows whose accounts it checks
 	// Dead AN-8 throttle rows are purged on a cadence so one-off submitted names cannot grow the table (T-0868).
 	if err := startThrottlePurge(ctx, db, jreg, console.Local, tid); err != nil {
+		return err
+	}
+	// The AN-8 owner alert is drained to the tenant-owners on a cadence (T-1544, RULING AN8-A1).
+	if _, _, err := startAN8Alert(ctx, db, jreg, ok.Chainer, tid); err != nil {
 		return err
 	}
 	// Module job seeds (such as the report retention cadence) run for the install tenant, like the throttle purge.
