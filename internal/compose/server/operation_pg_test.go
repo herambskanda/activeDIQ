@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/skenzeriq/activediq/internal/directory/attr/secretattr"
 	"testing"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
@@ -45,7 +46,7 @@ type rout struct{}
 func chainedAction(t *testing.T, applyErr error) operation.Action {
 	t.Helper()
 	a, err := operation.Define(operation.Typed[rin, rpayload, rout]{
-		Descriptor: operation.Descriptor{ID: "settings.thing.set", Version: 1, Permission: "settings.thing.set",
+		Descriptor: operation.Descriptor{ID: "settings.thing.set", Version: 1, Permission: "settings.thing.set", ScopeClass: authz.ScopeTenant,
 			Input: "#/components/schemas/Thing", Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: "settings.thing.changed"},
 		Plan: func(context.Context, operation.PlanContext, rin) ([]operation.TypedStep[rpayload], error) {
 			return []operation.TypedStep[rpayload]{{Plan: operation.StepPlan{Target: authority.TargetRef{GUID: "row-1", Class: "thing"}, Kind: "set",
@@ -76,12 +77,12 @@ func TestRunnerEventsAreChainedAtCommit(t *testing.T) {
 				t.Fatal(err)
 			}
 			if k == nil {
-				if k, err = buildOperation(operation.HoldsMinter, e.db, directoryFacts(nil), allowAuthz{}, reg, nil); err != nil {
+				if k, err = buildOperation(operation.HoldsMinter, e.db, directoryFacts(nil), allowAuthz{}, reg, nil, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
 			// Each run uses its own registry, so build a runner over it against the same chainer.
-			rn, err := operation.NewRunner(operation.Config{DB: e.db, Audit: k.Chainer, Authz: allowAuthz{}, Registry: reg, Component: "test"})
+			rn, err := operation.NewRunner(operation.Config{SecretAttr: secretattr.IsStatic, DB: e.db, Audit: k.Chainer, Authz: allowAuthz{}, Registry: reg, Component: "test"})
 			if err != nil {
 				t.Fatal(err)
 			}

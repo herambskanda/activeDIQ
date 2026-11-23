@@ -22,6 +22,18 @@ var stepUpActions = map[string]bool{
 	"ad.user.unlock":        true,
 }
 
+// enrolmentResetActions are the Actions that revoke a user's authenticator enrolment (ENH-09 §6.4). The ID is
+// reserved for the technician-reset ticket; it is not in stepUpActions yet. A TOTP may never verify the caller
+// for the reset of that same TOTP (AC-ENR-7), so Authorise refuses the pair whatever stepUpActions later holds.
+var enrolmentResetActions = map[string]bool{
+	"authn.enrolment.reset": true,
+}
+
+// factorMayAuthorise is the rule that the factor being reset cannot vouch for its own reset.
+func factorMayAuthorise(f Factor, action string) bool {
+	return !(f == FactorTOTP && enrolmentResetActions[action])
+}
+
 // Grant is a spent, verified challenge. Only Authorise builds one, so holding a Grant is the proof that a
 // caller was verified for this technician, target, operation and the fixed set of Actions that operation
 // runs. The help desk's "Reset & unlock" is one operation of two Actions (ADM-136, ENH-09 4.16): one

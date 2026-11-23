@@ -9,9 +9,8 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
-// Factor is how a caller is verified (DM-38). email_otp and sms_otp send a code; totp sends nothing and
-// is checked against the caller's own enrolled authenticator (ENH-09 §5), available only when the Verifier
-// has its TOTP and Notices ports.
+// Factor is how a caller is verified (DM-38). The one-time-code factors send a code; totp sends nothing and is
+// checked against the caller's own enrolled authenticator through TOTPVerifier.
 type Factor string
 
 // Factors.
@@ -22,42 +21,6 @@ const (
 )
 
 func (f Factor) valid() bool { return f == FactorEmailOTP || f == FactorSMSOTP || f == FactorTOTP }
-
-// TOTPFactor is the caller's enrolled authenticator, read and checked inside the Verifier's own tenant
-// transaction. Status refuses a factor that is cooling off, whose notice was not accepted, or that does not
-// exist, before any code is looked at (DM-37.I7, I9); Check charges and evaluates one code. Errors are the
-// package's sentinels: ErrCoolingOff and ErrNoDestination from Status, ErrRefused from Check for every
-// reason a code does not verify; anything else is an infrastructure fault and fails the call closed.
-type TOTPFactor interface {
-	Status(ctx context.Context, tx store.Tx, t tenant.ID, target Target) (TOTPStatus, error)
-	Check(ctx context.Context, tx store.Tx, t tenant.ID, target Target, code string) error
-}
-
-// TOTPStatus is what the technician's badge and the audit trail need about a usable factor (§3 item 3).
-type TOTPStatus struct {
-	EnrolledAt time.Time
-}
-
-// Notice is raised when a technician tries a factor that DM-37 forbids for caller verification: someone
-// who may have just enrolled a factor of their own is being used to verify a caller.
-type Notice struct {
-	Kind       NoticeKind
-	Technician string
-	Target     Target
-	At         time.Time
-}
-
-// NoticeKind names what a Notice reports.
-type NoticeKind string
-
-// NoticeCoolingOff: a TOTP was tried for caller verification inside its cooling-off.
-const NoticeCoolingOff NoticeKind = "totp_cooling_off_attempt"
-
-// Notices raises a Notice in the same transaction as the refusal's audit event, so neither exists without
-// the other. The channel (alert to tenant owners and holders of authenticator.reset, EP-9) is the adapter's.
-type Notices interface {
-	Raise(ctx context.Context, tx store.Tx, t tenant.ID, n Notice) error
-}
 
 // Target names the caller being verified: a directory object by connection and objectGUID, never a DN.
 type Target struct {
@@ -88,6 +51,18 @@ type Authorizer interface {
 	MayVerify(ctx context.Context, t tenant.ID, technician string, target Target) (self *Target, err error)
 }
 
+// TOTPVerifier checks a code against the caller's enrolled TOTP (ENH-09 §5, DM-37 I7/I9, DM-38 I9). The
+// implementation owns the gate: a factor is usable only when it is active, its notice was delivered
+// (notice_state = 'sent') and cooling_off_until has passed. A factor that is not usable is never evaluated and
+// is never charged an attempt. tx is the Verifier's own transaction.
+type TOTPVerifier interface {
+	// Usable reports whether the target has a TOTP that may verify a caller, and when it was enrolled.
+	Usable(ctx context.Context, tx store.Tx, t tenant.ID, connectionID, objectGUID string) (enrolledAt time.Time, ok bool, err error)
+	// Check evaluates code. usable=false means the gate refused and the code was not looked at; matched=false
+	// with usable=true is a wrong, replayed or paused code. A non-nil error is a fault: fail closed.
+	Check(ctx context.Context, tx store.Tx, t tenant.ID, connectionID, objectGUID, code string) (matched, usable bool, err error)
+}
+
 // Sender delivers a message. The text is fixed by this package (C6); an error is a transport rejection (4.17).
 type Sender interface {
 	Send(ctx context.Context, t tenant.ID, f Factor, to Destination, m Message) error
@@ -108,8 +83,4 @@ var (
 	ErrQuota         = errors.New("helpdesk: verification limit reached for this target")
 	ErrPaused        = errors.New("helpdesk: technician's verification is paused")
 	ErrDelivery      = errors.New("helpdesk: the code could not be delivered")
-	// ErrCoolingOff: the caller's TOTP was enrolled too recently (or its notice has not been accepted) to
-	// verify a caller; email or SMS stay available (ENH-09 §5, DM-37.I7). Shown to a technician whose scope
-	// already includes the target, after the authorisation check (4.18).
-	ErrCoolingOff = errors.New("helpdesk: the caller's authenticator was enrolled too recently to verify them")
 )
