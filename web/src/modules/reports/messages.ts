@@ -206,9 +206,14 @@ export const catalogue = defineCatalogue("reports", {
   noRowsBody:
     "{known, select, true {{count, number} objects were checked} other {The objects in scope were checked}}{hasAsOf, select, true { as of {at}} other {}}. The filters on this report matched none of them.",
   alsoKnownAs: "Also known as: {name}",
-  subjectTitle: "This report is about a specific group or user",
-  subjectBody:
-    "Choosing the {kind} it covers needs an object picker, which the console does not have yet. Nothing has been run.",
+  chooseGroupTitle: "Choose the group this report covers",
+  chooseUserTitle: "Choose the user this report covers",
+  chooseBody: "Search above, pick one or more, then run the report. Nothing has been run.",
+  subjectGroups: "Groups",
+  subjectUsers: "Users",
+  runReport: "Run report",
+  runForGroups: "{count, plural, one {Run for # group} other {Run for # groups}}",
+  runForUsers: "{count, plural, one {Run for # user} other {Run for # users}}",
   filtersApplied: "Filters applied",
   removeFilterLabel: "Remove filter: ",
   loadingReport: "Loading the report",

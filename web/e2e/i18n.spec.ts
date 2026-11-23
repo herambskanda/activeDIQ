@@ -7,15 +7,31 @@ import { expect, test, type Page } from "@playwright/test";
 const EVIDENCE = "../factory/demos/evidence/T-1839";
 const AS_OF = "2026-11-14T10:05:00Z";
 
-const users = [
-  {
-    objectGuid: "00000000-0000-4000-8000-000000000001",
-    displayName: "Ada Lovelace",
-    samAccountName: "alovelace",
-    userPrincipalName: "alovelace@lab.test",
-    enabled: true,
-  },
-];
+const searchResult = {
+  refine: false,
+  asOf: "2026-11-14T10:05:00Z",
+  groups: [
+    {
+      type: "users",
+      count: 1,
+      more: false,
+      limitReached: false,
+      items: [
+        {
+          objectId: "00000000-0000-4000-8000-000000000001",
+          type: "users",
+          displayName: "Ada Lovelace",
+          distinguishedName: "CN=Ada Lovelace,OU=People,DC=lab,DC=test",
+          domain: "lab.test",
+          samAccountName: "alovelace",
+          userPrincipalName: "alovelace@lab.test",
+          highlights: [],
+          status: [],
+        },
+      ],
+    },
+  ],
+};
 
 const column = (id: string, label: string, type = "text") => ({
   id,
@@ -88,9 +104,7 @@ async function serve(page: Page) {
   await page.route("**/api/v1/auth/csrf", (route) =>
     route.fulfill({ json: { header: "X-CSRF-Token", value: "csrf-e2e" } }),
   );
-  await page.route("**/api/v1/directory/users?*", (route) =>
-    route.fulfill({ json: { items: users } }),
-  );
+  await page.route("**/api/v1/directory/search", (route) => route.fulfill({ json: searchResult }));
   await page.route(/\/api\/v1\/reports\//, (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname.replace("/api/v1/reports", "");
