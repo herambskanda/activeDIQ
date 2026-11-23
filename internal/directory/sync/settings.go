@@ -13,7 +13,7 @@ import (
 
 var _ = tablekind.Declare(tablekind.Table{Name: "public.sync_settings", Entity: "DM-19", Kind: tablekind.Tenant})
 
-// The cadence of the incremental cycle (T-1199). The bounds are also a CHECK in migration 0080.
+// The cadence of the incremental cycle (T-1199). The bounds are also a CHECK in migration 0104.
 const (
 	DefaultCadence = 5 * time.Minute
 	MinCadence     = time.Minute

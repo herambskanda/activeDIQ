@@ -114,7 +114,7 @@ func TestIncrementalJobLoopsNCsUnderOwnLeases(t *testing.T) {
 		if len(got) != 2 || got[0] != inventory.GUID(gtext(ncA)) || got[1] != inventory.GUID(gtext(ncB)) {
 			t.Fatalf("cycles ran for %v, want each managed NC once, in order", got)
 		}
-		if live, err := jobstest.ActiveLeaseNames(e.query, "sync.cursor.%"); err != nil || len(live) != 0 {
+		if live, err := jobstest.ActiveLeaseNames(e.query, cursorLeases(t)); err != nil || len(live) != 0 {
 			t.Fatalf("leases still held: %v %v", live, err)
 		}
 	})
@@ -150,7 +150,7 @@ func TestIncrementalTwoNodesOneReader(t *testing.T) {
 		if !bytes.Contains(b.logs.Bytes(), []byte("lease held by another node")) {
 			t.Fatalf("B did not log the held lease:\n%s", b.logs)
 		}
-		holders, err := jobstest.ActiveLeaseHolders(e.query, "sync.cursor.%")
+		holders, err := jobstest.ActiveLeaseHolders(e.query, cursorLeases(t))
 		if err != nil || len(holders) != 1 || holders[0] != "node-a" {
 			t.Fatalf("lease holders = %v (%v), want only node-a", holders, err)
 		}

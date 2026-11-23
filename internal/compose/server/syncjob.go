@@ -40,7 +40,7 @@ func buildSync(db *store.DB, conns *connection.Registry, csrc client.ConnectorSo
 	doms := connectionDomains{conns: conns}
 	eng := &dsync.Engine{Tenants: db, Conns: conns, Domains: doms, Source: rsrc,
 		Ingester: dsync.NewIngester(), Cursors: dsync.Store{}, Reconciler: dsync.NewIngester(), FeedCursors: dsync.Store{},
-		Passes: inventory.Writer{}, Log: slog.Default()}
+		Passes: inventory.Writer{}, Cycles: dsync.Cycles{}, Log: slog.Default()}
 	feed, err := client.NewChangeFeedReader(conns, csrc, doms)
 	if err != nil {
 		return nil, fmt.Errorf("server: sync job: %w", err)
@@ -56,9 +56,6 @@ func buildSync(db *store.DB, conns *connection.Registry, csrc client.ConnectorSo
 		return nil, err
 	}
 	sup.doms = doms
-	if err != nil {
-		return nil, err
-	}
 	return &syncKernel{Jobs: j, Supervisor: sup}, nil
 }
 
@@ -269,9 +266,9 @@ func (s *syncSupervisor) run(ctx context.Context, tid tenant.ID) {
 		n, err := s.enqueueActive(ctx, tid)
 		switch {
 		case err != nil && ctx.Err() == nil:
-			slog.Warn("server: queueing the directory sync failed; will retry", "err", err)
+			slog.Warn("server: queueing the directory sync failed; will retry", "tenant_id", tid.String(), "err", err)
 		case err == nil && n > 0:
-			slog.Info("server: directory sync queued", "connections", n)
+			slog.Info("server: directory sync queued", "tenant_id", tid.String(), "connections", n)
 		}
 	}
 	pass()
