@@ -19,6 +19,13 @@
 // ScopeCheck and Identities adapters are follow-up tickets; until they exist compose does not start the
 // Verifier.
 //
-// Like the directory module it has no Action and no Module value yet, so it is not in modules.gen.go; the
-// HTTP routes and the sheet are the api-engineer's and frontend-engineer's follow-ups on this engine.
+// Handlers (handlers.go, contract api/openapi/modules/helpdesk.yaml) are the HTTP edge: POST only, CSRF through apihost,
+// idempotent through IssueOnce and VerifyOnce (idempotency.go), one uniform refusal per route padded to RefusalFloor, and
+// per-session and per-IP limits on top of the engine's. The Module (module.go) is in modules.gen.go and contributes the
+// verify permission; the routes are bound in the composition root by a follow-up.
+//
+// The totp factor sends nothing: Issue opens a challenge with no code and Verify asks the TOTPVerifier port,
+// whose gate (authn.CallerTOTP) admits only an active factor with notice_state = 'sent' and cooling_off_until
+// passed. A factor that fails the gate is refused with no code evaluated and no attempt charged (AC-ENR-10,
+// AC-ENR-11), and a TOTP can never authorise the reset of that same TOTP (AC-ENR-7).
 package helpdesk

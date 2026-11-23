@@ -49,6 +49,7 @@ type Verifier struct {
 	Authorizer   Authorizer
 	Sender       Sender
 	Keys         MACKey
+	TOTP         TOTPVerifier     // nil: the totp factor is refused
 	Clock        func() time.Time // nil: time.Now
 }
 
@@ -96,6 +97,10 @@ func (v *Verifier) Issue(ctx context.Context, in IssueInput) (Challenge, error) 
 	if in.Tenant.IsZero() || in.Technician == "" || !validUUID(in.Target.ConnectionID) || !validUUID(in.Target.ObjectGUID) || !in.Factor.valid() {
 		return Challenge{}, ErrInvalid
 	}
+	isTOTP := in.Factor == FactorTOTP
+	if isTOTP && (in.Resend || v.TOTP == nil) {
+		return Challenge{}, ErrInvalid // nothing is sent for a TOTP, so there is nothing to resend
+	}
 	in.Target = Target{ConnectionID: lower(in.Target.ConnectionID), ObjectGUID: lower(in.Target.ObjectGUID)}
 	self, err := v.Authorizer.MayVerify(ctx, in.Tenant, in.Technician, in.Target)
 	if err != nil {
@@ -104,21 +109,30 @@ func (v *Verifier) Issue(ctx context.Context, in IssueInput) (Challenge, error) 
 	if self != nil && *self == in.Target {
 		return Challenge{}, ErrNotAuthorised // 4.15
 	}
-	offered, err := v.Destinations.Offered(ctx, in.Tenant, in.Target)
-	if err != nil || !contains(offered, in.Factor) {
-		return Challenge{}, ErrNoDestination
-	}
-	dest, err := v.Destinations.Resolve(ctx, in.Tenant, in.Target, in.Factor)
-	if err != nil || dest.Address == "" || dest.Masked == "" {
-		return Challenge{}, ErrNoDestination
-	}
-	key, err := v.Keys.Key(ctx, in.Tenant)
-	if err != nil || len(key) < MinKeyBytes {
-		return Challenge{}, errors.New("helpdesk: no MAC key for the tenant")
-	}
-	code, err := newCode()
-	if err != nil {
-		return Challenge{}, err
+	// A TOTP has no destination and no code: the caller's own authenticator answers. Its eligibility is
+	// decided inside the transaction below, by the TOTPVerifier's gate.
+	dest := Destination{Masked: totpMasked}
+	var (
+		key  []byte
+		code string
+	)
+	if !isTOTP {
+		offered, err := v.Destinations.Offered(ctx, in.Tenant, in.Target)
+		if err != nil || !contains(offered, in.Factor) {
+			return Challenge{}, ErrNoDestination
+		}
+		dest, err = v.Destinations.Resolve(ctx, in.Tenant, in.Target, in.Factor)
+		if err != nil || dest.Address == "" || dest.Masked == "" {
+			return Challenge{}, ErrNoDestination
+		}
+		key, err = v.Keys.Key(ctx, in.Tenant)
+		if err != nil || len(key) < MinKeyBytes {
+			return Challenge{}, errors.New("helpdesk: no MAC key for the tenant")
+		}
+		code, err = newCode()
+		if err != nil {
+			return Challenge{}, err
+		}
 	}
 	id, err := newUUID()
 	if err != nil {
@@ -134,6 +148,20 @@ func (v *Verifier) Issue(ctx context.Context, in IssueInput) (Challenge, error) 
 	)
 	err = v.DB.WithTenant(ctx, in.Tenant, func(ctx context.Context, tx store.Tx) error {
 		now := v.now()
+		var enrolledAt *time.Time
+		if isTOTP {
+			// DM-38 I9: a TOTP in cooling-off, or whose notice was not delivered, is not offered: refuse before
+			// anything is written. The same refusal as any other ineligible target (4.18).
+			at, ok, err := v.TOTP.Usable(ctx, tx, in.Tenant, in.Target.ConnectionID, in.Target.ObjectGUID)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				outcome = ErrNoDestination
+				return nil
+			}
+			enrolledAt = &at
+		}
 		// One writer per target at a time: counters and the one-open rule are decided under this lock.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
 			"helpdesk.cv:"+in.Tenant.String()+":"+in.Target.ConnectionID+":"+in.Target.ObjectGUID); err != nil {
@@ -187,11 +215,15 @@ WHERE tenant_id = $1::uuid AND connection_id = $2::uuid AND object_guid = $3::uu
 			return err
 		}
 		exp := now.Add(Lifetime)
+		var mac []byte // NULL for a TOTP: the table requires it
+		if !isTOTP {
+			mac = codeMAC(key, id, code)
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO public.helpdesk_caller_verifications
-  (tenant_id, id, technician_id, connection_id, object_guid, factor, destination_masked, code_mac, trigger, created_at, expires_at)
-VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6, $7, $8, $9, $10, $11)`,
+  (tenant_id, id, technician_id, connection_id, object_guid, factor, destination_masked, code_mac, trigger, created_at, expires_at, factor_enrolled_at)
+VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6, $7, $8, $9, $10, $11, $12)`,
 			in.Tenant.String(), id, in.Technician, in.Target.ConnectionID, in.Target.ObjectGUID, string(in.Factor), dest.Masked,
-			codeMAC(key, id, code), trigger, now, exp); err != nil {
+			mac, trigger, now, exp, enrolledAt); err != nil {
 			return err
 		}
 		out = Challenge{ID: id, Factor: in.Factor, Masked: dest.Masked, Destination: dest.Masked, ExpiresAt: exp, Technician: in.Technician}
@@ -205,7 +237,7 @@ VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6, $7, $8, $9, $10, $11)`,
 	if outcome != nil {
 		return Challenge{}, outcome
 	}
-	if out.Reused {
+	if out.Reused || isTOTP {
 		return out, nil
 	}
 	if err := v.Sender.Send(ctx, in.Tenant, in.Factor, dest, CodeMessage(code)); err != nil {
@@ -262,14 +294,14 @@ func (v *Verifier) Verify(ctx context.Context, in VerifyInput) (Verified, error)
 	err = v.DB.WithTenant(ctx, in.Tenant, func(ctx context.Context, tx store.Tx) error {
 		now := v.now()
 		var (
-			tech, state, conn, guid string
-			attempts                int
-			mac                     []byte
-			exp                     time.Time
+			tech, state, conn, guid, factor string
+			attempts                        int
+			mac                             []byte
+			exp                             time.Time
 		)
-		err := tx.QueryRow(ctx, `SELECT technician_id, state, attempts, code_mac, expires_at, connection_id::text, object_guid::text
+		err := tx.QueryRow(ctx, `SELECT technician_id, state, attempts, code_mac, expires_at, connection_id::text, object_guid::text, factor
 FROM public.helpdesk_caller_verifications WHERE tenant_id = $1::uuid AND id = $2::uuid FOR UPDATE`,
-			in.Tenant.String(), in.ChallengeID).Scan(&tech, &state, &attempts, &mac, &exp, &conn, &guid)
+			in.Tenant.String(), in.ChallengeID).Scan(&tech, &state, &attempts, &mac, &exp, &conn, &guid, &factor)
 		if store.IsNoRows(err) {
 			return nil
 		}
@@ -288,8 +320,27 @@ FROM public.helpdesk_caller_verifications WHERE tenant_id = $1::uuid AND id = $2
 		if attempts >= MaxAttempts {
 			return nil // already failed in the call that spent the last attempt; unreachable, kept as a bound
 		}
+		var matched bool
+		if Factor(factor) == FactorTOTP {
+			if v.TOTP == nil {
+				return nil
+			}
+			// The gate runs before the attempt is charged or the code looked at (AC-ENR-10, AC-ENR-11): a factor
+			// that is not usable, whether its notice is not 'sent' or its cooling-off has not ended, is refused here.
+			m, usable, err := v.TOTP.Check(ctx, tx, in.Tenant, conn, guid, in.Code)
+			if err != nil {
+				return err
+			}
+			if !usable {
+				return v.emit(ctx, tx, now, KindRefused, audit.Denied, "factor_not_usable", in.Tenant, tech, target, in.ChallengeID, "",
+					audit.Detail{Key: "challenge", Value: in.ChallengeID}, audit.Detail{Key: "factor", Value: factor})
+			}
+			matched = m
+		} else {
+			matched = mac != nil && hmac.Equal(mac, codeMAC(key, in.ChallengeID, in.Code))
+		}
 		attempts++
-		if mac != nil && hmac.Equal(mac, codeMAC(key, in.ChallengeID, in.Code)) {
+		if matched {
 			until := now.Add(VerifiedWindow)
 			if _, err := tx.Exec(ctx, `UPDATE public.helpdesk_caller_verifications SET state = 'verified', attempts = $3, verified_at = $4, authorised_until = $5
 WHERE tenant_id = $1::uuid AND id = $2::uuid`, in.Tenant.String(), in.ChallengeID, attempts, now, until); err != nil {
@@ -340,7 +391,7 @@ func (v *Verifier) Authorise(ctx context.Context, in AuthoriseInput) (Grant, err
 	if err := v.ready(); err != nil {
 		return Grant{}, err
 	}
-	if in.Tenant.IsZero() || in.Technician == "" || !validUUID(in.ChallengeID) || in.Operation == "" || !stepUpActions[in.Action] {
+	if in.Tenant.IsZero() || in.Technician == "" || !validUUID(in.ChallengeID) || in.Operation == "" || !(stepUpActions[in.Action] || enrolmentResetActions[in.Action]) {
 		return Grant{}, ErrRefused
 	}
 	var (
@@ -364,6 +415,9 @@ FROM public.helpdesk_caller_verifications WHERE tenant_id = $1::uuid AND id = $2
 		}
 		if tech != in.Technician || state != "verified" || until == nil || conn != lower(in.Target.ConnectionID) || guid != lower(in.Target.ObjectGUID) {
 			return nil
+		}
+		if !factorMayAuthorise(Factor(factor), in.Action) {
+			return nil // AC-ENR-7: refused, and the challenge is not spent
 		}
 		if !now.Before(*until) {
 			_, err := tx.Exec(ctx, `UPDATE public.helpdesk_caller_verifications SET state = 'expired' WHERE tenant_id = $1::uuid AND id = $2::uuid`,
@@ -406,6 +460,9 @@ func (v *Verifier) emit(ctx context.Context, tx store.Tx, at time.Time, kind aud
 	}
 	return nil
 }
+
+// totpMasked stands where a masked destination would: a TOTP is read off the caller's own device.
+const totpMasked = "authenticator app"
 
 // codeMAC is the keyed MAC stored in place of the code. It binds the challenge ID so a MAC copied to
 // another row verifies nothing.

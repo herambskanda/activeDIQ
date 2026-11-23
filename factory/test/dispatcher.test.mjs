@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { buildMergeQueue, mergeHold } from '../lib/mergequeue.mjs';
 import { Dispatcher, planDryRun } from '../lib/dispatcher.mjs';
 import { buildWorkerArgs, launchWorker, runFiles } from '../lib/launcher.mjs';
 import { advanceTicket, claimTicket, createTicket, setTicketFields, setTicketLinks, summarizeTicket } from '../lib/tickets.mjs';
@@ -117,9 +118,9 @@ test('a worker that advances its ticket: run recorded, ticket moves, daily count
 
 test('a ticket runs through every stage with the right role at each stage', async () => {
   await withFactory({}, {}, async (f, log) => {
-    const t = createTicket(f.ctx, ticketInput({ type: 'docs', owner: 'docs-writer', status: 'ready' }), 'x');
+    const t = createTicket(f.ctx, ticketInput({ type: 'design', owner: 'docs-writer', status: 'ready' }), 'x');
     const d = new Dispatcher(f.ctx);
-    await drive(f, d, () => tickets(f)[t.id].status === 'done', 'docs ticket to finish');
+    await drive(f, d, () => tickets(f)[t.id].status === 'done', 'design ticket to finish');
     assert.deepEqual(readArgsLog(log).map((c) => c.role), ['docs-writer', 'product-manager']);
     assert.equal(tickets(f)[t.id].result, 'advance by fake claude');
   });
@@ -127,7 +128,7 @@ test('a ticket runs through every stage with the right role at each stage', asyn
 
 test('a rejecting reviewer sends the ticket back to the owner', async () => {
   await withFactory({}, { FAKE_CLAUDE_MODE: 'reject' }, async (f) => {
-    const t = createTicket(f.ctx, ticketInput({ type: 'docs', owner: 'docs-writer', status: 'ready' }), 'x');
+    const t = createTicket(f.ctx, ticketInput({ type: 'design', owner: 'docs-writer', status: 'ready' }), 'x');
     claimTicket(f.ctx, t.id);
     advanceTicket(f.ctx, t.id, 'docs-writer', 'drafted');
     const d = new Dispatcher(f.ctx);
@@ -636,4 +637,23 @@ test('dry run reports gate, candidates, models and commands without changing any
     assert.equal(JSON.stringify(getEntity(f.ctx, 'tickets', t.id)), before);
     assert.equal(runs(f).length, 0);
   } finally { f.cleanup(); }
+});
+
+test('park_new_work: a never-started ticket starts under hold_ready, is tagged parked, and stays out of the merge queue until parking is switched off', async () => {
+  await withFactory({ config: (c) => { c.dispatcher.hold_ready = true; c.dispatcher.park_new_work = true; c.dispatcher.pre_merge = { enabled: true, argv: ['true'], timeout_minutes: 5 }; } }, {}, async (f) => {
+    initRepo(f.root);
+    const t = createTicket(f.ctx, ticketInput({ type: 'meta', owner: 'project-manager', status: 'ready' }), 'x');
+    const d = new Dispatcher(f.ctx);
+    d.shared = false;
+    await drive(f, d, () => runs(f).length > 0, 'the held ticket to start as parked work');
+    const cur = tickets(f)[t.id];
+    assert.ok(cur.tags.includes('parked'), 'tagged parked');
+    assert.match(texts(f).join('\n'), /started as parked work/);
+    const q = buildMergeQueue(f.ctx);
+    assert.equal(q.waiting.includes(t.id), false, 'not in the merge queue while park_new_work is on');
+    f.ctx.config.dispatcher.park_new_work = false;
+    assert.equal(mergeHold(tickets(f)[t.id], f.ctx.config), null, 'switching it off releases the ticket');
+    f.ctx.config.dispatcher.park_new_work = true;
+    assert.equal(mergeHold(tickets(f)[t.id], f.ctx.config), 'parked');
+  });
 });
