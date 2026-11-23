@@ -1,5 +1,5 @@
 // cycles.go is DM-26 SyncCycle and its DcObservation: the per-cycle record of the sync, and the only writer of
-// public.sync_cycles and public.dc_observations (migration 0094). It feeds the freshness cause and the Health
+// public.sync_cycles and public.dc_observations (migration 0101). It feeds the freshness cause and the Health
 // tab's 30-day timeline; it holds identifiers, counts and codes, never a name, a DN or an error text.
 
 package sync

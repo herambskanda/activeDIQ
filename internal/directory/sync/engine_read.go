@@ -212,10 +212,26 @@ func (r *readJob) mapEntry(ctx context.Context, mp *Mapper, pre *prescan, en *co
 			// without it has none. The set is complete (and empty), so edges from an earlier read are removed.
 			o.MembersComplete = true
 		}
+		unresolved := m.MembersUnresolved
+		if !o.MembersComplete && ranged(en) {
+			// The search never follows attr;range=: finish the member list with Read before the group is
+			// ingested, so the ingester sees the whole set and drops removed members.
+			full, err := r.completeMembers(ctx, mp, en, dsa)
+			if err != nil {
+				return inventory.Observation{}, false, err
+			}
+			if full != nil {
+				o.Members, o.MembersComplete = full.Observation.Members, full.Observation.MembersComplete
+				unresolved = full.MembersUnresolved
+				if o.MembersComplete {
+					r.rep.GroupsCompleted++
+				}
+			}
+		}
 		if !o.MembersComplete {
 			r.rep.GroupsPartial++
 		}
-		r.rep.MembersUnresolved += m.MembersUnresolved
+		r.rep.MembersUnresolved += unresolved
 	}
 	if m.PrimaryGroup == PrimaryGroupUnresolved {
 		r.rep.PrimaryGroupUnresolved++
@@ -312,6 +328,7 @@ func (r *readJob) flush(ctx context.Context, obs []inventory.Observation, last b
 			Now: r.e.utc(), MoreBatches: !last}
 		if last {
 			c.PassNCs = []inventory.GUID{r.nc}
+			c.Refusals = []inventory.PassRefusals{r.refusals()}
 		}
 		if res, err = r.e.Ingester.Ingest(ctx, tx, c); err != nil {
 			return err
@@ -340,4 +357,15 @@ func (r *readJob) flush(ctx context.Context, obs []inventory.Observation, last b
 	r.rep.Members += res.Members
 	r.rep.PrimaryGroups += res.PrimaryGroups
 	return nil
+}
+
+// refusals is the domain's refused entries as the inventory's finding: GUID, attribute name and code,
+// never a value (the report holds none).
+func (r *readJob) refusals() inventory.PassRefusals {
+	p := inventory.PassRefusals{NC: r.nc, Count: r.rep.Refused, Omitted: r.rep.RefusedOmitted,
+		Entries: make([]inventory.RefusedEntry, 0, len(r.rep.RefusedEntries))}
+	for _, e := range r.rep.RefusedEntries {
+		p.Entries = append(p.Entries, inventory.RefusedEntry{Object: e.Object, Attr: e.Attr, Code: string(e.Code)})
+	}
+	return p
 }
