@@ -4,6 +4,7 @@ import { claimBlockers, indexById, isOpen } from './tickets.mjs';
 import { currentRole, isCodeType } from './flows.mjs';
 import { localDate } from './store.mjs';
 import { setting } from './settings.mjs';
+import { PARKED_TAG } from './mergequeue.mjs';
 
 const RANK = { P0: 0, P1: 1, P2: 2, P3: 3 };
 /** Auto-created meta work competes in the ready pool at these priorities (see README "Development"). */
@@ -192,14 +193,18 @@ export function selectCandidates(state, now, config) {
   const hold = config.dispatcher.hold_ready === true;
   const only = config.dispatcher.only_milestone ?? null;
   const exempt = hold ? holdExempt(tickets, config.dispatcher.hold_ready_exempt_tags ?? HOLD_EXEMPT_TAGS) : new Set();
+  // dispatcher.park_new_work (merge plan 5.8, with hold_ready): never-started ready tickets may start, at most park_max_parallel
+  // parked-ticket workers at once, and what they finish waits outside the merge queue (tag `parked`).
+  const park = hold && config.dispatcher.park_new_work === true;
+  const isParkStart = (t) => park && !startedBefore(t) && !exempt.has(t.id);
   const pool = state.tickets
-    .filter((t) => t.status === 'ready' && idle(t) && (!hold || startedBefore(t) || exempt.has(t.id)))
+    .filter((t) => t.status === 'ready' && idle(t) && (!hold || startedBefore(t) || exempt.has(t.id) || park))
     .filter((t) => only === null || t.milestone === only)
     .filter((t) => {
       const b = claimBlockers(t, tickets, decisions, unmerged);
       return b.deps.length === 0 && b.unmerged.length === 0 && b.decisions.length === 0;
     })
-    .map((t) => ({ sort: t, candidate: { kind: 'ready', ticket: t, role: t.owner, stage: 'in_progress', continuation: false } }));
+    .map((t) => ({ sort: t, candidate: { kind: 'ready', ticket: t, role: t.owner, stage: 'in_progress', continuation: false, ...(isParkStart(t) ? { park: true } : {}) } }));
   for (const p of metaProposals(state, now, config)) {
     if (hold && p.kind === 'grooming') continue;
     const candidate = { kind: 'meta', ticket: null, create: p, role: p.owner, stage: 'in_progress', continuation: false };
@@ -212,8 +217,16 @@ export function selectCandidates(state, now, config) {
   const sharedCode = (c) => state.sharedCheckout && c.ticket && isCodeType(config, c.ticket.type);
   let codeRunning = running.filter((r) => isCodeType(config, tickets.get(r.ticket)?.type)).length > 0 && state.sharedCheckout;
   const picks = [];
+  // park_max_parallel (default 2) caps every worker on a parked ticket, new starts and their review, qa and rework alike.
+  const parkCap = Number(config.dispatcher.park_max_parallel ?? 2);
+  const isParked = (c) => Boolean(c.park) || (park && c.ticket && (c.ticket.tags ?? []).includes(PARKED_TAG));
+  let parkedBusy = park ? running.filter((r) => (tickets.get(r.ticket)?.tags ?? []).includes(PARKED_TAG)).length : 0;
   for (const c of ordered) {
     if (picks.length >= free) break;
+    if (isParked(c)) {
+      if (parkedBusy >= parkCap) continue;
+      parkedBusy++;
+    }
     if (sharedCode(c)) {
       if (codeRunning) continue;
       codeRunning = true;
