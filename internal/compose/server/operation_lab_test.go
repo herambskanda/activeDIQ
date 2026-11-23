@@ -6,6 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/skenzeriq/activediq/internal/connector/provider"
+	adprov "github.com/skenzeriq/activediq/internal/connector/provider/ad"
+	"github.com/skenzeriq/activediq/internal/directory/attr/secretattr"
 	"strings"
 	"sync"
 	"testing"
@@ -14,7 +17,6 @@ import (
 	"github.com/skenzeriq/activediq/internal/connector/ad"
 	"github.com/skenzeriq/activediq/internal/connector/labadmin"
 	"github.com/skenzeriq/activediq/internal/connector/read"
-	"github.com/skenzeriq/activediq/internal/connector/write"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
@@ -173,9 +175,25 @@ type labRig struct {
 	helpdsk                   string
 	admin                     *labadmin.Admin
 	plainDN                   string
+	sess                      *ad.Session
+	prov                      *adprov.ADProvider
+	conns                     *connection.Registry
+	jr                        *jobs.Registry
+	le                        *testlab.Env
 }
 
-func newLabRig(t *testing.T, s *storetest.Server) *labRig {
+// labParts is what a rig variant's action builder sees of the rig being built.
+type labParts struct {
+	conn, nc string
+	sess     *ad.Session
+	prov     *adprov.ADProvider
+	reads    client.Reads
+}
+
+func newLabRig(t *testing.T, s *storetest.Server) *labRig { return newLabRigWith(t, s, nil) }
+
+// newLabRigWith builds the rig; actions, when set, replaces the stand-in reset Action with the real ones.
+func newLabRigWith(t *testing.T, s *storetest.Server, actions func(*testing.T, labParts) []operation.Action) *labRig {
 	t.Helper()
 	{
 		le := testlab.Load(t)
@@ -196,7 +214,7 @@ func newLabRig(t *testing.T, s *storetest.Server) *labRig {
 			if err != nil {
 				t.Fatal(err)
 			}
-			return uuidText(write.GUIDToWire(g).GetValue())
+			return uuidText(provider.GUIDToWire(g).GetValue())
 		}
 		seq := time.Now().UnixNano() % 1_000_000
 		mkOU := admin.CreateOU
@@ -212,12 +230,8 @@ func newLabRig(t *testing.T, s *storetest.Server) *labRig {
 		// the connection record carries.
 		ident := &connectorv1.DirectoryIdentity{Identity: &connectorv1.DirectoryIdentity_AdForest{AdForest: &connectorv1.AdForestIdentity{
 			ForestRootNcGuid: &connectorv1.Guid{Value: mustUUID(t, nc)}}}}
-		prov := write.NewADProvider(sess, nil, ident, &labPins{})
-		src, err := read.NewADSource(sess, prov)
-		if err != nil {
-			t.Fatal(err)
-		}
-		h, err := read.New(src)
+		prov := adprov.NewADProvider(sess, nil, ident, &labPins{})
+		h, err := read.New(prov)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -254,7 +268,11 @@ func newLabRig(t *testing.T, s *storetest.Server) *labRig {
 		if err := e.db.WithTenant(ctx, e.ten, func(ctx context.Context, tx store.Tx) error { return cp.InitTenant(ctx, tx, e.ten) }); err != nil {
 			t.Fatal(err)
 		}
-		actions, err := operation.NewRegistry(resetAction(t, e.ad, nc))
+		acts := []operation.Action{resetAction(t, e.ad, nc)}
+		if actions != nil {
+			acts = actions(t, labParts{conn: e.ad, nc: nc, sess: sess, prov: prov, reads: reads})
+		}
+		areg, err := operation.NewRegistry(acts...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -262,7 +280,8 @@ func newLabRig(t *testing.T, s *storetest.Server) *labRig {
 		if err != nil {
 			t.Fatal(err)
 		}
-		runner, err := operation.NewRunner(operation.Config{DB: e.db, Audit: ch, Authz: az, Registry: actions, Facts: facts, Jobs: jobs.NewRegistry(),
+		jr := jobs.NewRegistry()
+		runner, err := operation.NewRunner(operation.Config{SecretAttr: secretattr.IsStatic, DB: e.db, Audit: ch, Authz: az, Registry: areg, Facts: facts, Jobs: jr, Credentials: connectionCredentials{reg},
 			Keys: fixedKeys{}, Pinner: labPin, Settings: labSettings{}, Component: "lab"})
 		if err != nil {
 			t.Fatal(err)
@@ -280,7 +299,7 @@ func newLabRig(t *testing.T, s *storetest.Server) *labRig {
 		assignRole(t, e, "helpdesk-operator", helpdsk, kid)
 		assignRole(t, e, "platform-administrator", admAcct, broad)
 
-		return &labRig{rd: reads, e: e, ctx: ctx, tr: tr, az: az, runner: runner, cp: cp, dsa: dsa, site: site, nc: nc, broad: broad, kid: kid, plain: plain, backer: backer, helpdsk: helpdsk, admin: admin, plainDN: plainDN}
+		return &labRig{rd: reads, e: e, ctx: ctx, tr: tr, az: az, runner: runner, cp: cp, dsa: dsa, site: site, nc: nc, broad: broad, kid: kid, plain: plain, backer: backer, helpdsk: helpdsk, admin: admin, plainDN: plainDN, sess: sess, prov: prov, conns: reg, jr: jr, le: le}
 	}
 }
 
