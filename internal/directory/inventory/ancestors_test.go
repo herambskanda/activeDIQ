@@ -18,7 +18,7 @@ import (
 // T-2295 (ADR-0018): inventory_ancestors holds one edge per element of directory_objects.ancestry, kept by
 // statement-level triggers, for every writer.
 
-const ancMig = "0094_inventory_ancestors.sql"
+const ancMig = "0101_inventory_ancestors.sql"
 
 // ancDiff counts the edges the arrays give that the table lacks, and the edges the table has that the arrays do not give.
 func (e *env) ancDiff(t *testing.T, tid tenant.ID) (missing, extra, want int) {
