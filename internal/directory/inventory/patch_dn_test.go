@@ -34,7 +34,7 @@ func (e *env) dnTree(t *testing.T) {
 	}
 }
 
-func (e *env) dns(t *testing.T) map[string]string {
+func (e *env) dnOnly(t *testing.T) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
@@ -114,7 +114,7 @@ func TestPatchRederivesDescendantDN(t *testing.T) {
 				e.dnTree(t)
 				before := e.rows(t, e.a, e.adA)
 				run(e)
-				got := e.dns(t)
+				got := e.dnOnly(t)
 				for g, w := range want {
 					if got[g] != w {
 						t.Errorf("dn of %s = %q, want %q", g, got[g], w)
@@ -144,7 +144,7 @@ func TestPatchKeepsDNWhenParentHasNone(t *testing.T) {
 		e := setup(t, s)
 		e.dnTree(t)
 		e.patch(t, t2, inventory.Patch{Object: ouX, DN: inventory.Some(""), RDN: inventory.Some("")})
-		got := e.dns(t)
+		got := e.dnOnly(t)
 		if want := "OU=Y,OU=Ops\\, Ünï,OU=A," + baseDN; got[ouY] != want {
 			t.Errorf("dn of Y = %q, want %q", got[ouY], want)
 		}
