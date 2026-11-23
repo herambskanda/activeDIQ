@@ -9,6 +9,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -82,6 +83,10 @@ func (l *incLab) cycle(t *testing.T) dsync.IncrementalReport {
 	t.Helper()
 	rep, err := l.eng.IncrementalCycle(l.ctx, l.tid, connection.ID(l.cid), l.nc, l.lease)
 	if err != nil {
+		var fe *dsync.FeedError
+		if errors.As(err, &fe) {
+			t.Fatalf("IncrementalCycle: %v (cause %v) (report %+v)", err, fe.Err, rep)
+		}
 		t.Fatalf("IncrementalCycle: %v (report %+v)", err, rep)
 	}
 	return rep

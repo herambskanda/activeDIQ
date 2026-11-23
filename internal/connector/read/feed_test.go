@@ -500,3 +500,13 @@ func TestFeedWithoutFeederIsUnsupported(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// T-2056: a plain tombstone (Recycle Bin off) is delivered as RECYCLED, not refused with PROVIDER_FAILURE.
+func TestFeedTombstoneIsDeliveredAsRecycled(t *testing.T) {
+	f := newFsrc()
+	f.pages = []ad.DirSyncPage{{Cookie: []byte("p1"), Changes: []ad.ObjectChange{{GUID: g(objGUID), State: ad.StateTombstone, DN: "CN=x\\0ADEL:y,CN=Deleted Objects,DC=lab"}}}}
+	bs, err := feedAll(startFeed(t, f), resumeReq(validCookie()))
+	if err != nil || len(bs) != 1 || bs[0].GetChanges()[0].GetState() != connectorv1.ObjectState_OBJECT_STATE_RECYCLED {
+		t.Fatalf("%v %v", err, bs)
+	}
+}

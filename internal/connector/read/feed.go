@@ -480,7 +480,9 @@ func (h *Handler) objectChange(c ad.ObjectChange) (*connectorv1.ObjectChange, er
 		out.State = connectorv1.ObjectState_OBJECT_STATE_LIVE
 	case ad.StateDeleted:
 		out.State = connectorv1.ObjectState_OBJECT_STATE_DELETED
-	case ad.StateRecycled:
+	case ad.StateRecycled, ad.StateTombstone:
+		// The wire has no tombstone state: a plain tombstone (Recycle Bin off) is never restorable, which
+		// is what RECYCLED says. Leaving it unmapped failed the whole feed (T-2056).
 		out.State = connectorv1.ObjectState_OBJECT_STATE_RECYCLED
 	default:
 		return nil, errBadChange
