@@ -20,3 +20,14 @@ func ReadScopeWithToken(token authz.TokenLayer, grants ...authz.ScopeGrant) auth
 func ReadScopeWithReasons(reasons []authz.ScopeReason, grants ...authz.ScopeGrant) authz.ReadScope {
 	return authz.NewReadScope(grants, nil, reasons, "test scope")
 }
+
+// Tenant declares each permission tenant-class, as the server's catalogue does at boot (ADR-0009 §1);
+// an unregistered permission is platform and denied. It panics on a conflicting declaration so a
+// test cannot silently turn a platform permission into a tenant one.
+func Tenant(perms ...authz.Permission) {
+	for _, p := range perms {
+		if err := authz.RegisterScopeClass(p, authz.ScopeTenant); err != nil {
+			panic(err)
+		}
+	}
+}
