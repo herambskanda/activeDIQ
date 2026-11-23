@@ -181,6 +181,14 @@ func buildDataset(opt Options, src report.Dataset) (*dataset, error) {
 		}
 		return false
 	}
+	env.isJSON = func(name string) bool {
+		for t := range dsTables {
+			if k, ok := sch.Column(t, name); ok && k == KindJSON {
+				return true
+			}
+		}
+		return false
+	}
 	mkFrag := func(path string, f report.Fragment) (*frag, error) {
 		if f.IsZero() {
 			return nil, nil
