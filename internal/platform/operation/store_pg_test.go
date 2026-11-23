@@ -55,7 +55,7 @@ func kvTarget(n string) authority.TargetRef { return authority.TargetRef{GUID: n
 
 func (k *kvStore) setAction(t *testing.T, id ActionID, rev Reversibility, stepUp bool) Action {
 	a, err := Define(Typed[kvIn, kvPayload, kvOut]{
-		Descriptor: Descriptor{ID: id, Version: 1, Permission: "thing.write", Input: "#/x", Target: TargetStore, Reversibility: rev,
+		Descriptor: Descriptor{ID: id, Version: 1, Permission: "thing.write", ScopeClass: authz.ScopeTenant, Input: "#/x", Target: TargetStore, Reversibility: rev,
 			AuditKind: "thing.item.changed", StepUp: stepUp},
 		Plan: func(_ context.Context, _ PlanContext, in kvIn) ([]TypedStep[kvPayload], error) {
 			cur := k.get(in.Name)
@@ -118,7 +118,7 @@ func (r restoreInv) Inverse(p StepPlan, o Outcome) (Input, error) {
 
 func (k *kvStore) restoreAction(t *testing.T) Action {
 	a, err := Define(Typed[kvRestoreIn, kvPayload, kvOut]{
-		Descriptor: Descriptor{ID: "thing.item.restore", Version: 1, Permission: "thing.restore", Input: "#/x", Target: TargetStore,
+		Descriptor: Descriptor{ID: "thing.item.restore", Version: 1, Permission: "thing.restore", ScopeClass: authz.ScopeTenant, Input: "#/x", Target: TargetStore,
 			Reversibility: Reversible, AuditKind: "thing.item.changed"},
 		Plan: func(_ context.Context, pc PlanContext, in kvRestoreIn) ([]TypedStep[kvPayload], error) {
 			cur := k.get(in.Name)
@@ -217,7 +217,7 @@ func newSRig(t *testing.T, s *storetest.Server) *srig {
 	}
 	az.grants["carol/thing.write"], az.grants["carol/thing.base"] = true, true // no thing.restore
 	gate := &swapGate{g: PermissionOnly{}}
-	rn, err := NewRunner(Config{DB: db, Audit: ch, Authz: az, Registry: reg, Gate: gate, Component: "test"})
+	rn, err := NewRunner(Config{SecretAttr: testSecretAttr, DB: db, Audit: ch, Authz: az, Registry: reg, Gate: gate, Component: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
