@@ -238,7 +238,7 @@ func TestLabReportsMatchLDAPGroundTruth(t *testing.T) {
 			"usr-03/never": true, "usr-05/locked_out": true}
 		// Product bugs this test found, by preset (kept as failing-by-design, not skipped).
 		knownBugs := map[string]string{
-			"usr-03/never":      "T-1935: the sync records an attribute the DC omits as not read",
+			"usr-03/never": "T-1935: the sync records an attribute the DC omits as not read",
 		}
 		for _, key := range sortedKeys2(truths) {
 			t.Run(strings.ReplaceAll(key, "/", "_"), func(t *testing.T) {
