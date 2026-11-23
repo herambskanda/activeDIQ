@@ -487,9 +487,22 @@
       "callers": [
         "internal/platform/authn.SecondFactor.VerifyTOTP",
         "internal/platform/authn.StepUp.matchTOTP",
-        "internal/platform/authn.SelfEnrolment.Start"
+        "internal/platform/authn.SelfEnrolment.Start",
+        "internal/platform/authn.CallerTOTP.Check"
       ],
       "reason": "Checks a code against an active enrolment at sign-in (AN-10) and step-up (through check, charge, pause and settleFailure). It spends the time step, counts attempts, pauses and expires: values derived from the verified code and the clock, or narrowing only. It cannot activate a pending enrolment (it checks state active)."
+    },
+    {
+      "package": "internal/platform/authn",
+      "function": "CallerTOTP.Check",
+      "tables": [
+        "authn_authenticator_enrollments"
+      ],
+      "disposition": "system",
+      "category": "signin",
+      "ticket": "T-1221",
+      "callers": [],
+      "reason": "The help desk caller-verification gate (ENH-09, T-2345): checks a code against the user's usable active TOTP enrolment through Service.Verify. Listed because it re-exports a system writer from the owning package (the closure rule); it spends the time step, counts attempts and pauses, narrowing only, and it cannot activate a pending enrolment. Called from the helpdesk Verifier through an interface field, which is not a static reference, so callers is empty. Reviewed row added at the T-0391 merge of main; security-architect to confirm."
     },
     {
       "package": "internal/platform/authn",
