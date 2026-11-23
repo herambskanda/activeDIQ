@@ -32,6 +32,12 @@ func columnIDs(ds report.Dataset) []report.ColumnID {
 	for _, c := range ds.Columns {
 		out = append(out, c.ID)
 	}
+	// A definition lists at most report.MaxQueryCols columns (64); inventory.users registers more. The tail
+	// of the dataset is the plain JSON attribute reads (T-1111), which no anchor masks; the derived, anchored
+	// and scope-dependent columns come first and are all kept.
+	if len(out) > report.MaxQueryCols {
+		out = out[:report.MaxQueryCols]
+	}
 	return out
 }
 
@@ -212,7 +218,7 @@ func rpUsers(t *testing.T, e *env, reg *reportsql.Registry, c inventory.Connecti
 	}
 	e.policyTx(t, func(ctx context.Context, tx store.Tx, pw inventory.PolicyWriter) error {
 		step := at.Add(time.Second)
-		if err := pw.SetDomainPolicy(ctx, tx, c, inventory.GUID(hDom), inventory.DomainPolicy{MaxPwdAge: days(42), LockoutDuration: mins(30), PSOsReadAt: at}, step); err != nil {
+		if err := pw.SetDomainPolicy(ctx, tx, c, inventory.GUID(hDom), inventory.DomainPolicy{MaxPwdAge: days(42), LockoutDuration: mins(30), PSOsReadAt: at, FunctionalLevel: lvl(7)}, step); err != nil {
 			return err
 		}
 		for _, p := range []struct {
