@@ -140,3 +140,53 @@ test('the pre-screen sends a ticket that conflicts with main back at once, with 
     assert.equal(d.prescreenPass.get(clean.id), sha(f, clean));
   } finally { f.cleanup(); }
 });
+
+// Merge plan 5.7: the passes survive a dispatcher restart or reload.
+async function screened(f, d, t) {
+  d.prescreened.set(t.id, sha(f, t));
+  await d.prescreenOne(t, preMergeSettings(f.ctx.config));
+}
+
+test('a pre-screen pass is saved, and a new dispatcher (a restart or reload) still has it', async () => {
+  const f = setup({ train_prescreened_max: 6, prescreen_argv: ['node', 'gate.mjs'] });
+  try {
+    const a = await finished(f, 'a'); const b = await finished(f, 'b');
+    const d = dispatcher(f);
+    await screened(f, d, a);
+    assert.equal(sha(f, a), d.prescreenPass.get(a.id));
+    const d2 = dispatcher(f); // the restarted process
+    assert.equal(await d2.passedPrescreen(a), true, 'a kept its pass');
+    assert.equal(await d2.passedPrescreen(b), false, 'b never had one');
+    assert.equal(d2.prescreened.get(a.id), sha(f, a), 'a is not pre-screened a second time');
+  } finally { f.cleanup(); }
+});
+
+test('a saved pass is dropped when the branch has moved, and the drop is saved too', async () => {
+  const f = setup({ train_prescreened_max: 6, prescreen_argv: ['node', 'gate.mjs'] });
+  try {
+    const a = await finished(f, 'a');
+    const d = dispatcher(f);
+    await screened(f, d, a);
+    const w = (await ensureWorktree(f.ctx, a.id)).path; // a worker adds a commit after the restart
+    fs.writeFileSync(path.join(w, 'more.txt'), 'x\n'); commitAll(w, 'more');
+    const d2 = dispatcher(f);
+    assert.equal(await d2.passedPrescreen(a), false);
+    assert.equal(await dispatcher(f).passedPrescreen(a), false, 'a third process does not get it back');
+    assert.equal(dispatcher(f).prescreenPass.has(a.id), false);
+  } finally { f.cleanup(); }
+});
+
+test('an unreadable or malformed saved file is an empty set, and a pass for a ticket that is no longer finished is dropped', async () => {
+  const f = setup({ train_prescreened_max: 6, prescreen_argv: ['node', 'gate.mjs'] });
+  try {
+    const a = await finished(f, 'a');
+    const file = path.join(f.ctx.stateDir, 'prescreen-pass.json');
+    for (const junk of ['{not json', '[1,2]', 'null', '{"T-0001": 5}']) {
+      fs.writeFileSync(file, junk);
+      assert.equal(dispatcher(f).prescreenPass.size, 0, junk);
+    }
+    fs.writeFileSync(file, JSON.stringify({ [a.id]: sha(f, a), 'T-9999': sha(f, a) }));
+    const d = dispatcher(f);
+    assert.deepEqual([...d.prescreenPass.keys()], [a.id], 'T-9999 does not exist');
+  } finally { f.cleanup(); }
+});
