@@ -339,7 +339,7 @@ service.
      `tools/fitness/operation/o3-writers.json`, whose named `callers` are the only functions
      allowed to reference it. Existing violations are `convert` rows naming their conversion
      ticket (T-1228 to T-1232, T-1246), and O3 prints them as pending. O3 also fails a table with no
-     class.
+     class. The check runs in `make fitness-operation` (`tools/fitness/operation/o3.go`, T-0391).
 7. **Binary hygiene** (ADR-0003 rule 7). Planes are separated by the link graph, not only by the
    manifest (ADR-0002 rule 2). `go list -deps ./cmd/<role>`, for `GOOS=windows` and `GOOS=linux`,
    must contain none of the packages listed for it:
