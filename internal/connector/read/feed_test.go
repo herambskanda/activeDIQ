@@ -463,7 +463,7 @@ func TestFeedPrimePinnedToAnotherDCIsRefused(t *testing.T) {
 	f := newFsrc()
 	r := feedReq()
 	r.GetPrime().Dc = &connectorv1.DcSelection{PinnedDsaGuid: provider.GUIDToWire(g(dsaB))}
-	if _, err := feedAll(startFeed(t, f), r); code(err) != connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC || idx(f.log, "cycle") >= 0 {
+	if _, err := feedAll(startFeed(t, f), r); code(err) != connectorv1.ErrorCode_ERROR_CODE_DC_PIN_MISMATCH || idx(f.log, "cycle") >= 0 {
 		t.Fatalf("%v %v", err, f.log)
 	}
 }

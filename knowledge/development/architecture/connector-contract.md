@@ -940,7 +940,10 @@ credentials, filter text, attribute values, cookies or a raw LDAP response (CC-E
 
 | Code | Meaning (typical source) | Retry advice | gRPC status | Details |
 | --- | --- | --- | --- | --- |
-| `UNREACHABLE_DC` | No DC, or the pinned or issuing DC, could be reached or served | same DC after backoff, or other DC (not for a resume) | `UNAVAILABLE` | `unreachable` (each attempt and cause) |
+| `UNREACHABLE_DC` | No DC, or the pinned or issuing DC, could not be reached or served. `dc` carries the bound DC's identity (DSA GUID) when one was established. A pin mismatch, an unavailable identity and a cancellation are **not** this code | same DC after backoff, or other DC (not for a resume) | `UNAVAILABLE` | `unreachable` (each attempt and cause) |
+| `DC_PIN_MISMATCH` (v1.3) | The DC answered, but it is not the DC the call was bound to: the caller's `pinned_dsa_guid` names another DC, or the DC changed between the start and the end of one read. `dc` names the DC observed. Never a silent switch (ADR-0005 rule 5) | after re-plan | `FAILED_PRECONDITION` | none |
+| `DC_IDENTITY_UNAVAILABLE` (v1.3) | The connector could not establish which DC it is bound to (rootDSE identity unreadable), so no pin or DC-switch check was possible | same DC after backoff | `UNAVAILABLE` | none |
+| `CANCELLED` (v1.3) | The call was cancelled or its deadline passed (including a cancel seen by a session call). Says nothing about the DC; callers must not count it as a DC failure | never | `CANCELLED` | none |
 | `UNEXPECTED_REFERRAL` | A referral or continuation reference (LF-32) | never | `FAILED_PRECONDITION` | `referral` (count only) |
 | `STALE_COOKIE` | The feed cookie cannot continue (§6.3) | after resync | `FAILED_PRECONDITION` | `stale_cookie` (reason, issuer, observed) |
 | `INSUFFICIENT_RIGHTS` | `insufficientAccessRights`, Graph 403 | operator action | `PERMISSION_DENIED` | `insufficient_rights` (`Operation`, object) |
@@ -963,8 +966,13 @@ credentials, filter text, attribute values, cookies or a raw LDAP response (CC-E
 | `LOCAL_RECORD_FAILED` (v1.2) | `VerifyConnection`: the connector could not make the `tier0_set_shrink` record or the shrink baseline durable on its host (disk full, permission, Windows event-log error, §8.3a). Sent in place of `completed`; the run starts no epoch and the write gate closes with `LOCAL_RECORD_FAILED` | operator action | `INTERNAL` | none |
 | `TARGET_CHANGED` (v1.1) | `Apply`: the target no longer matches the `TargetPrecondition` from `Plan`. Nothing was written. The pipeline records the step `stale_state` (DM-42.I2) | after re-plan | `ABORTED` | `target_changed` (object) |
 
-Cancellation and deadline use the gRPC statuses `CANCELLED` and `DEADLINE_EXCEEDED` with no
-`ConnectorError`; the connector releases its DC resources in both cases (CC-TR-03, CC-TR-04).
+A cancellation or deadline seen by the transport uses the gRPC statuses `CANCELLED` and
+`DEADLINE_EXCEEDED` with no `ConnectorError`; one the connector itself observes in a session call
+(embedded transport included) is `CANCELLED` with a `ConnectorError`, so both transports classify
+alike (CC-ERR-01). v1.3 adds `DC_PIN_MISMATCH`, `DC_IDENTITY_UNAVAILABLE` and `CANCELLED`: additive
+enum values, so a caller that does not know them sees an unknown code and must treat it as a failure
+of the call. Read group only in v1.3; the write group still answers a pin mismatch with
+`UNREACHABLE_DC` (follow-up ticket). The connector releases its DC resources in both cases (CC-TR-03, CC-TR-04).
 `UNREACHABLE_DC`, `STALE_COOKIE`, `UNEXPECTED_REFERRAL` and `INSUFFICIENT_RIGHTS` are the four
 typed failures of the ticket's acceptance criterion; they are the ones every caller must handle.
 Write-group callers (`directory/client`) must also handle `TIER0_REFUSED`,
@@ -2391,11 +2399,11 @@ disabled, expired and locked accounts.
 | CC-SRCH-10 | Referral | an injected continuation reference ends the stream with `UNEXPECTED_REFERRAL`, a count and no URL; no `SearchCompleted`; no page returned as complete (LF-32) | FI |
 | CC-SRCH-11 | Global Catalog | a connection bound to port 3268 or 3269: `GLOBAL_CATALOG_NOT_ALLOWED` (LF-33) | S |
 | CC-SRCH-12 | Typed decoding | for the seeded accounts: `accountExpires` ZERO, `MAX` and a timestamp; `pwdLastSet` ZERO; `lastLogonTimestamp` and `whenCreated` timestamps; `groupType` negative for security groups; `userAccountControl` flags; `objectGUID` and `objectSid` equal the canonical text from `ldbsearch` (rule 9) | S |
-| CC-SRCH-13 | Pinned DC that does not exist | `UNREACHABLE_DC`, no silent switch to another DC | S |
+| CC-SRCH-13 | Pinned DC that answers with another DSA GUID (or a pin naming no DC of the forest) | `DC_PIN_MISMATCH` (`dc` names the DC observed), not `UNREACHABLE_DC`; no silent switch to another DC | S |
 | CC-SRCH-14 | Cancel after the first batch | the connector releases the LDAP search and its pinned connection within 2 s; a second search succeeds; the open-operations gauge returns to 0 | S |
 | CC-SRCH-18 | Page-size normalisation | `page_size` 0 pages at `Limits.max_page_size`; `page_size` 1,000,000 is clamped to it; neither returns an error and both return every seeded user exactly once | S |
 | CC-SRCH-15 | Memory bound | reading 5,000 and 50,000 users with `objectGUID` only, peak heap growth does not depend on the result size (streaming, no buffering) | S, scale |
-| CC-SRCH-16 | DC dies mid-stream | `UNREACHABLE_DC`, no `SearchCompleted` | S |
+| CC-SRCH-16 | DC dies mid-stream | `UNREACHABLE_DC` with `dc.dsa_guid` set to the bound DC's, no `SearchCompleted`; a cancelled call is `CANCELLED` instead | S |
 | CC-SRCH-17 | Unreadable root | a root under a deny ACE: `INSUFFICIENT_RIGHTS` or `OBJECT_NOT_FOUND`, and the harness's caller-side mapping treats both the same (LF-36) | S (needs seed addition); W for the exact DC behaviour |
 | CC-SRCH-18 | `nTSecurityDescriptor` in the attribute list | `CAPABILITY_UNSUPPORTED` until T-0118 | S |
 | CC-SRCH-19 | Failover to a second DC | with the pinned DC stopped and no pin, the search restarts on the other DC from the start of the unfinished root, with no duplicate entries in the final set | 2dc |

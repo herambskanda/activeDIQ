@@ -383,13 +383,13 @@ func (r *feedRun) sameDCAfter(ctx context.Context, resuming bool) error {
 		if resuming {
 			return unreachableIssuer()
 		}
-		return refuse(connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC, connectorv1.RetryAdvice_RETRY_ADVICE_AFTER_REPLAN, "domain controller identity unavailable")
+		return identityRefusal(ctx, err)
 	}
 	if sameDC(r.dc, after) {
 		return nil
 	}
 	if !resuming {
-		return pinRefusal()
+		return pinRefusal(after)
 	}
 	if !proto.Equal(r.dc.GetDsaGuid(), after.GetDsaGuid()) {
 		return stale(connectorv1.ResyncReason_RESYNC_REASON_ISSUER_MISMATCH, r.dc, after)
