@@ -18,7 +18,9 @@ import (
 // role holds plus the platform packages' own operation permissions. Module permissions arrive through
 // Registrar.Permission (EP-6), so the catalogue cannot drift from the code that checks them.
 func kernelPermissions() []string {
-	set := []string{syslog.ManagePermission, syslog.ReadPermission, auditread.Permission}
+	// uiprefs.self is named by the T-2081 contract before its module exists. T-2082 registers it from
+	// internal/modules/uiprefs and grants it to every built-in role; delete it here in that change.
+	set := []string{syslog.ManagePermission, syslog.ReadPermission, auditread.Permission, "uiprefs.self"}
 	for _, r := range rbac.BuiltInRoles() {
 		for _, p := range r.Permissions {
 			set = append(set, string(p))

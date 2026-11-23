@@ -281,6 +281,15 @@ lab/seed/load-synthetic.sh <tenant-uuid> <connection-uuid> <nc-uuid> 500000 a
   of the CI integration ticket.
 - Lab ages drift with real time (§2); `make lab-rebuild` refreshes.
 
+## 9. Account-state rows (T-1135)
+
+`make lab-test-account-state` (Samba lab up, ~6 min) creates deterministic fixtures in `OU=LabAccountState`,
+runs the LAB-LK / LAB-PS / LAB-PW / LAB-AX rows against the DC as oracle (`lab/tests/account_state_live.py`,
+`account-state.sh`), exports a snapshot to `lab/.account-state/`, runs the engine comparison
+(`internal/directory/inventory/account_state_lab_test.go`, tag `lab`) and then `make lab-reset`. A missing
+snapshot is a failure, not a skip. Results and the row-to-test map: `knowledge/development/domain/account-state-lab-rows.md` §8.
+Windows W rows: `lab/windows/bin/account-state-windows` (see windows-lab.md).
+
 ## O8 pipeline suite (T-0788)
 
 ADR-0005 fitness row O8 is pinned by `internal/platform/operation/o8_manifest_test.go`, which maps each

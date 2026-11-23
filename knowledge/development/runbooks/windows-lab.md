@@ -176,6 +176,8 @@ Security log. Two sessions at once corrupt each other's result. So every worker 
 lab/windows/bin/with-dc1-lock -- <your command>          # e.g. python3 my-winrm-session.py
 ```
 
+Account-state W rows (T-1135): `WIN_LAB_ENV=… lab/windows/bin/account-state-windows --log <file>` (takes the dc1 lock itself; results in `windows-lab-runs/T-1135-account-state-w-rows-20261104.md`).
+
 It takes an exclusive `flock` on `/tmp/claude-1000/activediq-dc1.lock`, waits up to 3600 s if another
 session holds it (printing who holds it: user, pid, branch, directory, start time, command), runs your
 command, and passes its exit status through (75 = gave up waiting). Hold it for the *whole* session,
@@ -204,6 +206,13 @@ before, although the forest is level 2025. A schema extension cannot be removed;
 against dc1 should call `Update-LapsADSchema` (idempotent) first. The `t1734-*` objects the run deleted stay in `CN=Deleted Objects` until they expire.
 `CN=Deleted Objects` is back to its default descriptor (owner SYSTEM): by default not even a Domain Admin can read it, see
 `knowledge/development/domain/deleted-object-read-access.md`.
+
+**Lync schema attribute `msRTCSIP-UserEnabled` (T-2053, 2026-11-14, for T-2020).** Samba cannot carry it, so dc1's schema has a lab-only
+Boolean, single-valued attribute of that name, in `user.mayContain` (no Lync/Skype/Exchange install; OID is lab-only, not Microsoft's [UNVERIFIED]).
+`lab/windows/bin/dc1-schema-lync apply|check` (script `lab/windows/guest/schema-lync.ps1`, idempotent, under `with-dc1-lock`) adds and proves it
+(sets TRUE then FALSE on a throwaway user, deletes it). Snapshots: `pre-lync-schema-20261114` (before) and **`clean-lync-schema-20261114`**
+(after; the rollback target for tests that need the attribute). A rollback to any older snapshot removes the attribute; run `apply` again.
+Offline proof: `make lab-test-windows-unit`.
 
 ### Proxmox lab pool (D-0022)
 
