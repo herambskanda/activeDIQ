@@ -451,14 +451,14 @@ Every other widening decision is an Action, so O3 requires the Step. A widening 
 - **The widening rows** (`o3-widening`). Each line is `<category> <package>.<Func|Type.Method> <- <caller>, …`. A category line without a row (`<category> -`) names a widening category that has no writer yet. O3 parses the one block in this file and compares it with `o3-writers.json`.
 
 ```o3-widening
-bootstrap internal/platform/authn.CreateIn <- internal/compose/server.firstOwners.CreateFirstOwner, internal/compose/server.createLocalAccount
+bootstrap internal/platform/authn.CreateIn <- internal/compose/server.firstOwners.CreateFirstOwner, internal/compose/server.createLocalAccount, internal/platform/authn.Accounts.Create
 bootstrap internal/platform/authn.Accounts.SetState <- internal/compose/server.confirmTOTP
 bootstrap internal/platform/authn.LocalCredentials.SetPassword <- internal/compose/server.createLocalAccount
-bootstrap internal/platform/authn.Service.Enroll <- internal/compose/server.createLocalAccount
-bootstrap internal/platform/authn.Service.Activate <- internal/compose/server.confirmTOTP
+bootstrap internal/platform/authn.Service.Enroll <- internal/compose/server.createLocalAccount, internal/platform/authn.SelfEnrolment.Start
+bootstrap internal/platform/authn.Service.Activate <- internal/compose/server.confirmTOTP, internal/platform/authn.SelfEnrolment.Confirm
 bootstrap internal/platform/rbac.SeedBuiltIns <- internal/compose/server.firstOwners.CreateFirstOwner, internal/compose/server.createLocalAccount
 bootstrap internal/platform/rbac.Grants.GrantBootstrap <- internal/compose/server.grantConsoleRole
-bootstrap internal/platform/rbac.OwnerAssignments.GrantIn <- internal/compose/server.firstOwners.CreateFirstOwner, internal/compose/server.createLocalAccount
+bootstrap internal/platform/rbac.OwnerAssignments.GrantIn <- internal/compose/server.firstOwners.CreateFirstOwner, internal/compose/server.createLocalAccount, internal/platform/rbac.OwnerAssignments.Grant
 attestation internal/directory/connection.Store.RecordAttestation <- internal/modules/connections.Attester.Callback
 enduser-enrolment -
 ```
