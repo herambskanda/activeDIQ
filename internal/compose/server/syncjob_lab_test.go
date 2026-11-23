@@ -23,6 +23,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/authz/authztest"
+	"github.com/skenzeriq/activediq/internal/platform/jobs/jobstest"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
@@ -109,8 +110,8 @@ func TestLabFirstSyncFillsInventoryAndReportsRunOnIt(t *testing.T) {
 		connID, _ := authz.ParseObjectID(string(cid))
 		ncID, _ := authz.ParseObjectID(strings.ToLower(string(all[0].DirectoryIdentity)))
 		r.scope = authztest.ReadScope(authz.ScopeGrant{Include: []authz.ScopeTerm{{Kind: authz.TermNamingContext, Connection: connID, Root: ncID}}})
-		queued, err := d.OwnerStrings(ctx, `SELECT count(*)::text FROM public.jobs WHERE kind = $1 AND state = 'available'`, dsync.JobFull)
-		if err != nil || len(queued) != 1 || queued[0] != "1" {
+		queued, err := jobstest.CountQueued(func(sql string, args ...any) ([]string, error) { return d.OwnerStrings(ctx, sql, args...) }, dsync.JobFull)
+		if err != nil || queued != "1" {
 			t.Fatalf("the activation must have queued exactly one sync.full: %v %v", queued, err)
 		}
 		if n := countRows(t, db, tid, ctx, `SELECT count(*) FROM public.directory_objects`); n != 0 {
