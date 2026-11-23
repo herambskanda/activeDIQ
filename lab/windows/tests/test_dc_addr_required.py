@@ -10,7 +10,11 @@ from pathlib import Path
 LAB = Path(__file__).resolve().parent.parent
 REPO = LAB.parent.parent
 OLD = "192.168.1." + "9"  # assembled so this file does not match its own scan
+<<<<<<< HEAD
 DRIVERS = ["agent-verify", "agent-unenrolled-verify", "agent-tunnel-events-verify", "identity-verify", "gssapi-lab", "dc1-clock", "dc1-policy", "dc1-evidence", "skeleton-proof-evidence", "capture-tsprops", "fs1-lab", "t1880-surrogate-write", "repl-rights-lab", "dc1-schema-lync"]
+=======
+DRIVERS = ["agent-verify", "agent-unenrolled-verify", "agent-tunnel-events-verify", "identity-verify", "gssapi-lab", "dc1-clock", "dc1-policy", "dc1-evidence", "skeleton-proof-evidence", "capture-tsprops", "fs1-lab", "t1880-surrogate-write", "repl-rights-lab", "account-state-windows"]
+>>>>>>> main
 HOOK = """import socket
 def _no(*a, **k):
     open(%r, "a").write("connect\\n"); raise OSError("network blocked by test")
