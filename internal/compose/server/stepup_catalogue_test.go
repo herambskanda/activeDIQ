@@ -23,7 +23,9 @@ import (
 // factor approval) are not listed, and each of those tickets adds its row and sets Descriptor.StepUp (or StepUpWhen when the row applies only to some inputs).
 var stepUpTable = map[operation.ActionID]string{
 	"connections.tier0_override.acknowledge": "The Tier-0 override acknowledgement (TM-D1)",
-	"connections.hybrid_link.confirm":        "HybridLink confirmation (connections.hybrid_link.confirm)",
+	// Lifting a reconcile mass-delete refusal (T-1298) lets one reconcile delete past the 20% safety net.
+	"connections.mass_delete.acknowledge": "Acknowledging a reconcile mass-delete refusal (T-1298)",
+	"connections.hybrid_link.confirm":     "HybridLink confirmation (connections.hybrid_link.confirm)",
 	// Declare writes a confirmed link directly, skipping proposed: the same cross-directory authority
 	// path as confirm, so it carries the same flag.
 	"connections.hybrid_link.declare": "HybridLink declaration confirms without a proposal; same path as confirm",
