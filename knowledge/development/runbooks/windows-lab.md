@@ -784,6 +784,16 @@ and `WIN_LAB_DC_ADDR`. The fixture users stay on dc1 for ADUC comparison (spec V
 over WinRM; the password goes on stdin, never argv or the environment) and logs the bytes LDAP returns; the mapper side (CodeBadText on those bytes, bounds at the measured rangeUpper) is pinned offline in `internal/directory/sync/bounds_windows_evidence_test.go`. Findings and the verdict for
 T-1713: `knowledge/development/domain/sync-refusal-bounds.md`.
 
+## 25. SSPI integrated bind (T-1020)
+
+Proves the Windows server profile binds with `ad.Kerberos{Integrated: true}` (SSPI, no keytab, no password,
+tls-server-end-point channel binding) against dc1 with LDAP signing required and CBT=Always (section 15 and 18
+preconditions). **Run 2026-11-12 on dc1** as a gMSA: PASS, signing=2, CBT=2, wrong-binding rejected (ldap 49, event 3039). Records: `windows-lab-runs/T-1665-sspi-gmsa-20261112.md` (lands with T-1665, merged after T-1020) and `factory/demos/evidence/T-1020/AC1-qa-rerun-20261112.md`; the harness is `lab/windows/bin/sspi-lab` (also T-1665). Not verified: non-gMSA accounts, other DCs. To repeat: build the
+test on Windows (`go test -c -tags 'lab windowslab' ./internal/connector/ad`), run it as the gMSA or a domain
+account (scheduled task or `psexec -u`), with `WIN_LAB_SSPI_WHO=<sAMAccountName>` set, and
+`-test.run TestWindowsLabSSPIIntegratedBind`. Expect PASS, and no events 3039/3074/3075 on dc1. Ticket
+T-1020's AC1 evidence is this run; follow-up test ticket T-1665.
+
 ## 24. Tunnel-failure events in the Application log (T-1277)
 
 `lab/windows/bin/agent-tunnel-events-verify --log knowledge/development/runbooks/windows-lab-runs/T-1277-tunnel-events-<date>.log [--window-wait]`
