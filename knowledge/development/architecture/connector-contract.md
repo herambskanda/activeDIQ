@@ -890,6 +890,22 @@ observation.
 - A removed member whose target was deleted may not appear as `VALUES_REMOVED` on Samba (the entry is
   skipped when the target no longer resolves). Membership removal is derived by the caller from the
   member's `DELETED` and by the reconcile; both are idempotent.
+- **As captured on a Windows DC (T-1320, dc1, Server 2025, Recycle Bin on, 2026-11-14; goldens in
+  `internal/directory/sync/testdata/windows/`, pinned by `windows_golden_test.go`).** These replace the
+  `[UNVERIFIED Windows]` marks on the points below.
+  - A `DELETED` change has the tombstone DN (`CN=x\0ADEL:<guid>,CN=Deleted Objects,…`), a `parent_guid` that is
+    the **Deleted Objects container** (not the old parent: the mapper must not move the object there), and only
+    `name` and `lastKnownParent`. **`objectClass` is not returned for a tombstone**, whatever the request names; the
+    mandatory set is therefore a request, not a promise. `cn` is never sent (the RDN is `name`).
+  - An object created and deleted between two polls arrives **once**, `DELETED`, with the full attribute set
+    (class, SID, account name, `whenCreated`): the inventory's first sight of it is its tombstone.
+  - A `RECYCLED` change keeps the tombstone DN and carries only what recycling leaves (`accountExpires`,
+    `primaryGroupID`, `pwdLastSet` on a user): no class, SID or account name. `isDeleted`/`isRecycled` arrive as
+    `state`, never as attributes. The state is reached by garbage collection after `msDS-DeletedObjectLifetime`.
+  - A `member` delta names its values **by DN only, with no GUID**, in one `VALUES_ADDED` or `VALUES_REMOVED`
+    attribute. 1600 values (above MaxValRange 1500) arrive in one attribute with no `;range=` suffix. With the
+    mapper's rule an add of DN-only members is not applied and a removal ends the group's edges and asks for a
+    read, so on Windows membership is in practice kept by the group read, not by deltas (bug T-2038).
 
 ### 6.5 What the feed cannot promise, and what the caller must do
 
