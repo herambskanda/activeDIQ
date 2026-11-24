@@ -44,9 +44,34 @@
     {
       "function": "public.audit_wipe_retired_key(text)",
       "reason": "Destroys a retired audit checkpoint key's sealed private key. The runtime role has no UPDATE on audit_checkpoint_key (append-only, DM-80.I2), so the one allowed change runs with the owner's rights; the function takes the tenant only from app.tenant_id (row-level security still applies), refuses the newest key and a key without a committed retirement event, and the table's update trigger refuses any other change (ADR-0005 rule 11, T-0305)."
+    },
+    {
+      "function": "public.sync_cycles_retain()",
+      "reason": "The one DELETE path of the append-only sync_cycles and dc_observations (DM-26.I4, X5): the runtime role has no DELETE, so the 30-day retention runs with the owner's rights. It takes the tenant only from app.tenant_id (row-level security still applies, and it refuses a call with none), has no argument that could shorten the fixed window, and always keeps the newest complete row of each partition (T-1200)."
     }
   ],
   "platformPaths": [
+    {
+      "package": "internal/directory/inventory/invtest",
+      "function": "Setup",
+      "reason": "Exported inventory test kit: it seeds two fixture tenants into a throwaway storetest database through tenanttest.Seed so a module's tests can read what they seed. Tests only: no product package imports it (the policy analyzer lists it as test support), so the IDs it returns are fixtures, never a request value or an identity input (ADR-0013 section 4, ADR-0002 rule 5; T-1433, which made T5 judge uses of a function returning a tenant.ID).",
+      "withPlatform": false,
+      "mintsTenantID": true
+    },
+    {
+      "package": "internal/platform/operation/operationtest",
+      "function": "harness.run",
+      "reason": "The Contract kit runs an Action against a fake, always-rolled-back store under a freshly generated tenant.ID from tenanttest.NewID, because the Contract needs some tenant and the fake store has none. Tests only: no product package imports it (the policy analyzer lists it as test support); the ID is a random fixture, never a request value or an identity input (ADR-0002 rule 5; T-1433, which made T5 judge uses of a function returning a tenant.ID).",
+      "withPlatform": false,
+      "mintsTenantID": true
+    },
+    {
+      "package": "internal/platform/fleet",
+      "function": "IdentityFrom",
+      "reason": "Reads the authenticated component Identity (which carries the tenant.ID parsed from the verified leaf certificate) back out of the request context, where WithIdentity stored it as an interface value. The assertion is a read, not a mint: ctxKey is unexported, the only writers are the fleet gateway and Mux after the certificate chain verified, no message field is ever decoded into it, and the tenant it returns is the one the per-tenant CA check already bound (T-1433; T5 judges type assertions to a tenant-carrying type as minting; TM-Q8).",
+      "withPlatform": false,
+      "mintsTenantID": true
+    },
     {
       "package": "internal/platform/fleet/fleetsql",
       "function": "TrustAnchors.Load",
@@ -72,6 +97,27 @@
       "function": "NewTenant",
       "reason": "SaaS tenant provisioning (capability tenant-provisioning, T-1490) creates a tenant before it exists, so it runs outside a tenant context under WithPlatform and mints the tenant ID (ADR-0002 rules 4 and 5). It refuses unless the process has the capability and is idempotent on its provisioning key.",
       "withPlatform": true,
+      "mintsTenantID": true
+    },
+    {
+      "package": "internal/compose/server",
+      "function": "bootstrapTenant",
+      "reason": "Start-up resolves the install's single tenant by calling the registered provision.FirstRun, which creates it on first run and finds it afterwards. The result is the tenant of this self-hosted install, taken from the database the operator configured, never from a request; the composition root hands it to the server and grants no access with it (ADR-0002 rule 5; T-1430, which widened T5 to values that carry a tenant.ID).",
+      "withPlatform": false,
+      "mintsTenantID": true
+    },
+    {
+      "package": "internal/compose/server",
+      "function": "LabAddPasskey",
+      "reason": "Lab-build-tag only (labpasskey_lab.go, absent from the production binary): the lab CLI finds the install's tenant by calling the registered provision.FirstRun with no initialisers, to enrol a WebAuthn credential for a seeded account in the e2e lab. The tenant is that of the database the lab operator configured, never a request value (ADR-0002 rule 5; T-1431 made T5 judge lab-tagged files; T-1433).",
+      "withPlatform": false,
+      "mintsTenantID": true
+    },
+    {
+      "package": "internal/compose/server",
+      "function": "createLocalAccount",
+      "reason": "The operator CLI (local-account init) finds the install's tenant by calling the registered provision.FirstRun with no initialisers: it returns the existing tenant, or creates it with a random UUID if the server has never booted (the next server start runs the initialisers). The tenant is that of the database the operator configured, never a request value, and the CLI runs on the server host under the operator's own credentials (ADR-0002 rule 5; T-1430, which widened T5 to values that carry a tenant.ID).",
+      "withPlatform": false,
       "mintsTenantID": true
     },
     {
@@ -245,6 +291,26 @@
   ],
   "platformJobs": [],
   "probeValues": [
+    {
+      "column": "public.health_findings.severity",
+      "value": "info",
+      "reason": "CHECK: severity is one of info, warning, critical; the probe row is an info finding."
+    },
+    {
+      "column": "public.sync_cycles.cause",
+      "value": "H2",
+      "reason": "CHECK: sync_cycles_cause_iff_not_complete and sync_cycles_cause_shape: a cause is a registered code H1 to H14 and only a partial or failed cycle has one; the probe row is a failed cycle (T-1200)."
+    },
+    {
+      "column": "public.sync_cycles.kind",
+      "value": "full",
+      "reason": "CHECK: sync_cycles_kind_check restricts the kind to initial, incremental or full (T-1200)."
+    },
+    {
+      "column": "public.sync_cycles.result",
+      "value": "failed",
+      "reason": "CHECK: sync_cycles_result_check restricts the result, and a complete cycle needs data_as_of while a failed one needs a cause; the probe row is a failed cycle (T-1200)."
+    },
     {
       "column": "public.nc_sync_refusals.entries",
       "value": "[]",

@@ -40,6 +40,9 @@
 #                    SYS-03 (T-1720) adds reports.replication.read (thresholds read; also checked inside createReportRun for the SYS-03 definition, not a second
 #                    x-permission) and reports.replication.configure (thresholds update, preview and undo pair): ordinary permissioned operations, no step-up row.
 #                    TM 7.4 has no reports row. Step-up is conditional and in-operation (TM-D30, kernel predicate): no stepUp row.
+#   uiprefs.self     getUiPreference, putUiPreference, deleteUiPreference (T-2081) are ordinary permissioned operations on the caller's own
+#                    rows: one x-permission, session cookie + CSRF only (no bearer scheme), no account or tenant parameter, no step-up,
+#                    not audited (bookkeeping, home-report-widgets.md W5). No row is stale or missing.
 #   helpdesk.*       issueCallerVerification and verifyCallerVerification (T-2145, modules/helpdesk.yaml) are ordinary permissioned operations:
 #                    x-permission helpdesk.caller.verify (not objects.user.reset_password: routing that permission would make it a step-up row, TM-D16), no step-up (the caller's proof stands in for the technician's MFA, TM-D16),
 #                    no anonymous or authenticated row. POST only with CSRF and Idempotency-Key; a token principal is refused in the handler.
@@ -125,6 +128,15 @@ authenticated:
     ref: TM-F-SESSION
   - operation: getCsrfToken
     reason: Gives the caller's own session its CSRF value; touches no other principal.
+    ref: TM-F-SESSION
+  - operation: getAccountProfile
+    reason: Reads the caller's own profile (display name and language); touches no other principal.
+    ref: TM-F-SESSION
+  - operation: setAccountLanguage
+    reason: Writes the caller's own language preference; the account is taken from the session, never from the request.
+    ref: TM-F-SESSION
+  - operation: clearAccountLanguage
+    reason: Clears the caller's own language preference; the account is taken from the session, never from the request.
     ref: TM-F-SESSION
   - operation: getSession
     reason: Names the permissions the caller's own session holds, for display only; touches no other principal and every operation still authorises itself.
