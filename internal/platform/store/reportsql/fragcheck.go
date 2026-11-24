@@ -168,6 +168,7 @@ type fragEnv struct {
 	rowAnchors map[report.AnchorID]bool // joined RowAnchors: their slot is a bare alias
 	ids        map[string]bool          // lower-cased anchor and relation IDs, and "t": the aliases a fragment writes as text
 	isColumn   func(name string) bool   // is name a column of a table the dataset uses
+	isJSON     func(name string) bool   // is name a JSON (KindJSON) column of a table the dataset uses; nil: none
 	secretKey  func(key string) bool    // is a JSON attribute key a secret; nil refuses every JSON key operator
 }
 
@@ -596,6 +597,11 @@ func checkFragment(parts []report.Part, env *fragEnv) error {
 				}
 			}
 		case tokWord:
+			if env.isJSON != nil && env.isJSON(t.text) && (!d.ok[i] || isPunct(toks, i-1, ".")) {
+				if err := checkJSONColumn(toks, i); err != nil {
+					return err
+				}
+			}
 			if d.ok[i] {
 				continue
 			}
@@ -791,6 +797,27 @@ func checkJSONOp(toks []token, i int, env *fragEnv) error {
 		}
 	}
 	return nil
+}
+
+// checkJSONColumn judges a read of a JSON column (its schema kind, whatever its name) at toks[i]. The
+// whole value holds every key, secrets included, and the SecretKey check sees only a literal key, so
+// the column may appear only as the left operand of ->, ->>, #> or #>>, as the base of a subscript
+// (checkSubscript vets the key), or as the sole argument of jsonb_typeof or jsonb_array_length.
+// A bare value, a cast (::text, CAST), coalesce, a comparison or || would each print or copy it.
+func checkJSONColumn(toks []token, i int) error {
+	name := toks[i].raw
+	switch {
+	case isPunct(toks, i+1, "."):
+		return nil // a dotted name after a column: the "." case refuses it
+	case isPunct(toks, i+1, "[") && !isWord(toks, i+2, "array"):
+		return nil
+	case (isPunct(toks, i+1, "-") || isPunct(toks, i+1, "#")) && isPunct(toks, i+2, ">"):
+		return nil
+	case isPunct(toks, i-1, "(") && isPunct(toks, i+1, ")") &&
+		(isWord(toks, i-2, "jsonb_typeof") || isWord(toks, i-2, "jsonb_array_length")):
+		return nil
+	}
+	return fmt.Errorf("the JSON column %q may be read only through ->, ->>, #>, #>> or a subscript with a literal key, or as the argument of jsonb_typeof or jsonb_array_length: its whole value holds every key, secrets included", name)
 }
 
 func nearWord(p, n *token) string {
