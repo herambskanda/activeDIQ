@@ -148,6 +148,7 @@ func (g Ingester) ApplyPatches(ctx context.Context, tx store.Tx, c PatchCycle) (
 type patchRow struct {
 	kind     Kind
 	state    ObjectState
+	nc       GUID
 	observed time.Time
 }
 
@@ -232,6 +233,11 @@ func (p Populator) applyPatches(ctx context.Context, tx store.Tx, c PatchCycle) 
 		case !ok:
 			out.NeedsRead = append(out.NeedsRead, pt.Object)
 		case row.observed.After(c.Observed):
+			out.Stale++
+		case row.nc != "" && row.nc != pt.NC && !(pt.State.Set && pt.State.Value == ObjLive):
+			// The row belongs to another naming context (it was moved across domains) and this change, from
+			// the old domain's feed, is not a live one: a late tombstone or phantom must neither delete the
+			// object nor flip nc_guid, which the primary-group derivation keys on. Only the owning NC deletes.
 			out.Stale++
 		default:
 			kind := row.kind
@@ -400,7 +406,7 @@ func (p Populator) applyPatches(ctx context.Context, tx store.Tx, c PatchCycle) 
 }
 
 func patchRows(ctx context.Context, tx store.Tx, connection ConnectionID, ids []string) (map[GUID]patchRow, error) {
-	rows, err := tx.Query(ctx, `SELECT object_guid::text, kind, state, observed_at FROM public.directory_objects
+	rows, err := tx.Query(ctx, `SELECT object_guid::text, kind, state, COALESCE(nc_guid::text, ''), observed_at FROM public.directory_objects
 		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND object_guid = ANY($2::uuid[])`,
 		string(connection), ids)
 	if err != nil {
@@ -409,12 +415,12 @@ func patchRows(ctx context.Context, tx store.Tx, connection ConnectionID, ids []
 	defer rows.Close()
 	out := make(map[GUID]patchRow, len(ids))
 	for rows.Next() {
-		var g, k, s string
+		var g, k, s, nc string
 		var r patchRow
-		if err := rows.Scan(&g, &k, &s, &r.observed); err != nil {
+		if err := rows.Scan(&g, &k, &s, &nc, &r.observed); err != nil {
 			return nil, writeErr("read patched objects", err)
 		}
-		r.kind, r.state = Kind(k), ObjectState(s)
+		r.kind, r.state, r.nc = Kind(k), ObjectState(s), GUID(nc)
 		out[GUID(g)] = r
 	}
 	if err := rows.Err(); err != nil {
@@ -602,6 +608,9 @@ func (pt *Patch) write(ctx context.Context, tx store.Tx, connection ConnectionID
 	return tag.RowsAffected(), nil
 }
 
+// nc_guid moves only on a live change (see applyPatches): a cross-domain move leaves a tombstone in the old
+// domain whose feed can be read after the new domain's, and observation time is no evidence of ownership.
+//
 // patchSQL: every column is written only under its own flag, so a patch that names displayName leaves the
 // rest of the row as it is. A recycled object never goes back to deleted or live (past the deleted-object
 // lifetime it is not restorable), whichever order two reports of it arrive in. The unqualified NC head and the

@@ -2,12 +2,6 @@
 .sr-filter {
   margin: var(--diq-space-4) 0 0;
 }
-/* The match: heavier as well as coloured. A DS Highlight component replaces this (T-1255). */
-.sr-mark {
-  color: var(--diq-signal-text);
-  background: transparent;
-  font-weight: var(--diq-weight-semibold);
-}
 .sr-chips {
   display: flex;
   flex-wrap: wrap;
