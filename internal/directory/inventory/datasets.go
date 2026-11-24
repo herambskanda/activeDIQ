@@ -56,6 +56,7 @@ var (
 )
 
 var enumLabels = map[string]string{
+	"observed": "Value observed", "not_observed": "No value observed (absent or unreadable)", "unknown_denied": "Unreadable (denied)",
 	"locked": "Locked out", "not_locked": "Not locked out", "not_applicable": "Not applicable",
 	"unknown_input_missing": "Unknown (input missing)",
 	"never_account_flag":    "Never expires (account flag)", "not_applicable_smartcard": "Not applicable (smartcard required)",
@@ -66,10 +67,11 @@ var enumLabels = map[string]string{
 	"uac_not_read": "userAccountControl not read", "lockout_time_not_read": "lockoutTime not read", "pwd_last_set_not_read": "pwdLastSet not read",
 	"account_expires_not_read": "accountExpires not read", "last_logon_not_read": "lastLogonTimestamp not read",
 	"activity_inputs_not_read": "pwdLastSet and lastLogonTimestamp not read", "domain_policy_not_read": "Domain password policy not read",
-	"pso_set_not_read": "Password settings objects not read for this domain", "pso_not_read": "A password settings object that applies was not read",
+	"domain_level_not_read": "Domain functional level not read", "pso_set_not_read": "Password settings objects not read for this domain", "pso_not_read": "A password settings object that applies was not read",
 	"pso_precedence_not_read": "A password settings object has no precedence", "pso_interval_not_read": "The password settings object's interval was not read",
 	"account_inputs_not_read":  "Account attributes that select the policy (userAccountControl, SID, logon name) not read",
 	"group_closure_incomplete": "Group membership closure not current or over budget, so a group-linked policy could not be ruled out",
+	"pso_applies_over_budget":  "A password settings object names more targets than activeDIQ stores",
 	"workstation":              "Workstation", "server": "Server", "domain_controller": "Domain controller", "read_only_dc": "Read-only domain controller",
 	"managed_account": "Group managed service account", "unconstrained": "Unconstrained", "constrained": "Constrained",
 	"protocol_transition": "Constrained with protocol transition",
@@ -120,6 +122,7 @@ func baseColumns() []report.Column {
 		attr("primary_group_id", "Primary group ID", report.TypeInt, "primary_group_id", opsInt, false),
 		attr("user_account_control", "userAccountControl", report.TypeInt, "user_account_control", opsInt, false),
 		attr("observed_at", "Observed at", report.TypeTime, "observed_at", opsTime, false),
+		derived("ou_path", "OU path (names joined with /; an OU name containing / is ambiguous, use dn for the exact chain)", report.TypeText, report.SQL(ouPathSQL), opsText),
 		derived("primary_group", "Primary group", report.TypeText, report.SQL(primaryGroupSQL), opsText),
 		derived("in_other_groups", "Member of a group other than its primary group", report.TypeBool, report.SQL(inOtherGroupsSQL), opsBool),
 		uacFlag("password_never_expires", "Password never expires (flag)", report.SQL("("+uac+" & 65536) <> 0")),
@@ -151,6 +154,9 @@ func usersDataset() report.Dataset {
 		withUnknown(derived("days_since_logon", "Days since last logon (replicated)", report.TypeInt, report.SQL(daysSinceLogonSQL), opsInt), "logon_recorded"),
 		withUnknown(derived("days_to_account_expiry", "Days to account expiry (negative: since)", report.TypeInt, report.SQL(daysToExpirySQL), opsInt), "account_expired"),
 		derived("logon_sync_interval_days", "Domain logon time sync interval (days)", report.TypeInt, report.SQL(logonSyncSQL), opsInt),
+		derived("manager_guid", "Manager (object GUID)", report.TypeGUID, report.SQL(managerGUIDSQL), opsGUID),
+		derived("manager_name", "Manager (display name)", report.TypeText, report.SQL(managerNameSQL), opsText),
+		derived("has_manager", "Manager is set", report.TypeBool, report.SQL(hasManagerUserSQL), opsBool),
 		derived("policy_source", "Policy source", report.TypeText, report.SQL(policySourceSQL), opsText),
 		derived("probable_service_account", "Probable service account", report.TypeBool, report.SQL(probableSvcSQL), opsBool),
 		state("password_change_right", "Password change right", report.SQL(pwChangeSQL), "blocked", "blocked_one_ace", "no_deny_ace", "not_confirmed"),
@@ -158,6 +164,7 @@ func usersDataset() report.Dataset {
 		state("probable_service_account_reason", "Service account reason", report.SQL(probableReasonSQL), "spn_set", "none"),
 	)
 	cols = append(cols, userAttributeColumns()...)
+	cols = append(cols, readStateColumns()...)
 	cols = append(cols, userPerDCColumns()...)
 	return report.Dataset{
 		ID:     DatasetUsers,
@@ -165,7 +172,11 @@ func usersDataset() report.Dataset {
 		RowKey: report.SQL("{t}.object_guid"),
 		Anchors: []report.Anchor{rowAnchorT(), {ID: "pso", Table: "directory_objects", Mode: report.MaskAnchor,
 			Project: idents("object_guid", "connection_id"), Identity: idents("rdn"),
-			Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"}, pgroupAnchor()},
+			Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"}, pgroupAnchor(), ancAnchor(),
+			// The manager: the GUID is read whatever the scope, the name is masked outside it (T-1477).
+			{ID: "mgr", Table: "directory_objects", Mode: report.MaskAnchor, Project: idents("connection_id", "object_guid", "dn_key", "state"),
+				Identity:   idents("display_name", "rdn"),
+				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"}},
 		Rels: []report.Rel{
 			{ID: "memb", Kind: report.RelEdge, Table: "links", Project: idents("connection_id", "source_guid", "target_guid", "link_attr"),
 				Where: report.SQL("state = 'active'")},
@@ -174,9 +185,9 @@ func usersDataset() report.Dataset {
 			{ID: "applies", Kind: report.RelEdge, Table: "inventory_pso_applies", Project: idents("connection_id", "pso_guid", "target_guid"),
 				Where: report.SQL("state = 'active'")},
 			{ID: "psoval", Kind: report.RelInput, Table: "inventory_psos",
-				Project: idents("connection_id", "nc_guid", "pso_guid", "precedence", "max_pwd_age_secs", "lockout_duration_secs")},
+				Project: idents("connection_id", "nc_guid", "pso_guid", "precedence", "max_pwd_age_secs", "lockout_duration_secs", "applies_over_budget")},
 			{ID: "dom", Kind: report.RelInput, Table: "inventory_domain_policies",
-				Project: idents("connection_id", "nc_guid", "max_pwd_age_secs", "lockout_duration_secs", "logon_sync_interval_days", "psos_read_at")},
+				Project: idents("connection_id", "nc_guid", "max_pwd_age_secs", "lockout_duration_secs", "logon_sync_interval_days", "psos_read_at", "functional_level")},
 		},
 		Columns:   cols,
 		Freshness: report.FreshNCWatermark,
@@ -206,8 +217,8 @@ func userPerDCColumns() []report.Column {
 
 // reasonValues are the causes of an unknown policy-dependent state, led by the account's own input.
 func reasonValues(own string) []string {
-	return []string{"none", "uac_not_read", own, "domain_policy_not_read", "pso_set_not_read", "pso_not_read",
-		"pso_precedence_not_read", "pso_interval_not_read", "account_inputs_not_read", "group_closure_incomplete"}
+	return []string{"none", "uac_not_read", own, "domain_policy_not_read", "domain_level_not_read", "pso_set_not_read", "pso_not_read",
+		"pso_precedence_not_read", "pso_interval_not_read", "account_inputs_not_read", "group_closure_incomplete", "pso_applies_over_budget"}
 }
 
 func withUnknown(c report.Column, state report.ColumnID) report.Column {
@@ -222,6 +233,7 @@ func computersDataset() report.Dataset {
 		state("computer_type", "Type", report.SQL(computerType), "workstation", "server", "domain_controller", "read_only_dc", "managed_account", report.UnknownInputMissing),
 		state("delegation", "Delegation", report.SQL(delegationSQL), "none", "unconstrained", "constrained", "protocol_transition", report.UnknownInputMissing),
 		withUnknown(derived("days_since_activity", "Days since last activity", report.TypeInt, report.SQL(daysSinceActivitySQL), opsInt), "activity_source"),
+		attr("cluster_object", "Failover cluster object (by servicePrincipalName)", report.TypeBool, "cluster_spn", opsBool, false),
 		jsonText("dns_host_name", "DNS host name", "dNSHostName"),
 		jsonText("managed_by", "Managed by", "managedBy"),
 		jsonText("description", "Description", "description"),
@@ -240,13 +252,19 @@ func computersDataset() report.Dataset {
 		ID:      DatasetComputers,
 		Base:    report.Relation{Table: "directory_objects", Where: report.SQL("{t}.kind IN ('computer', 'gmsa') AND {t}.state = 'live'")},
 		RowKey:  report.SQL("{t}.object_guid"),
-		Anchors: []report.Anchor{rowAnchorT(), pgroupAnchor()},
+		Anchors: []report.Anchor{rowAnchorT(), pgroupAnchor(), ancAnchor()},
 		Rels: []report.Rel{{ID: "memb", Kind: report.RelEdge, Table: "links", Project: idents("connection_id", "source_guid", "target_guid", "link_attr"),
 			Where: report.SQL("state = 'active'")}},
 		Columns:   cols,
 		Freshness: report.FreshNCWatermark,
 		Tables:    []string{"directory_objects", "links"},
 	}
+}
+
+// ancAnchor reads the names of the OUs and containers above a row for ou_path, masked outside the scope.
+func ancAnchor() report.Anchor {
+	return report.Anchor{ID: "anc", Table: "directory_objects", Mode: report.MaskAnchor, Project: idents("connection_id", "object_guid", "parent_guid", "kind"), Identity: idents("rdn"),
+		Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"}
 }
 
 // pgroupAnchor reads the primary group's name, masked when the group is outside the scope.
@@ -268,7 +286,7 @@ func principalsDataset() report.Dataset {
 		ID:      DatasetPrincipals,
 		Base:    report.Relation{Table: "directory_objects", Where: report.SQL("{t}.kind IN ('user', 'inetorgperson', 'computer', 'gmsa') AND {t}.state = 'live'")},
 		RowKey:  report.SQL("{t}.object_guid"),
-		Anchors: []report.Anchor{rowAnchorT(), pgroupAnchor()},
+		Anchors: []report.Anchor{rowAnchorT(), pgroupAnchor(), ancAnchor()},
 		Rels: []report.Rel{{ID: "memb", Kind: report.RelEdge, Table: "links", Project: idents("connection_id", "source_guid", "target_guid", "link_attr"),
 			Where: report.SQL("state = 'active'")}},
 		Columns:   cols,
@@ -299,6 +317,44 @@ func userAttributeColumns() []report.Column {
 			report.SQL("CASE WHEN {t}.attributes ->> 'logonHours' IS NULL THEN NULL ELSE position('0' in {t}.attributes ->> 'logonHours') > 0 END"), opsBool),
 		derived("has_thumbnail_photo", "Has thumbnail photo", report.TypeBool, report.SQL("COALESCE(({t}.attributes ->> 'hasThumbnailPhoto')::boolean, false)"), opsBool),
 		derived("has_jpeg_photo", "Has JPEG photo", report.TypeBool, report.SQL("COALESCE(({t}.attributes ->> 'hasJpegPhoto')::boolean, false)"), opsBool),
+		derived("has_photo", "Has photo", report.TypeBool,
+			report.SQL("(COALESCE(({t}.attributes ->> 'hasThumbnailPhoto')::boolean, false) OR COALESCE(({t}.attributes ->> 'hasJpegPhoto')::boolean, false))"), opsBool),
+	}
+}
+
+// The per-attribute read marker the user sync writes under attributes.attrRead (T-2216, T-1112 AC2).
+// observed: the sync saw a value. not_observed: it saw none, which is absent OR unreadable (AD omits a
+// denied attribute exactly as it omits an empty one). unknown_denied is reserved for a DACL verdict
+// (T-2220) and is never written. A row with no marker (not yet resynced, or not a user) reads NULL.
+const (
+	ReadMarkerKey     = "attrRead"
+	ReadObserved      = "observed"
+	ReadNotObserved   = "not_observed"
+	ReadUnknownDenied = "unknown_denied"
+)
+
+// readStateColumns exposes one read-state column per marked attribute. Additive: no existing column moves.
+// Each fragment is a literal constant (RP1/FF-SP2): the key is spelled out, never joined in.
+func readStateColumns() []report.Column {
+	rs := func(id, label string, sql report.Fragment) report.Column {
+		return state(report.ColumnID(id+"_read_state"), label+": read state", sql, ReadObserved, ReadNotObserved, ReadUnknownDenied)
+	}
+	return []report.Column{
+		rs("mail", "Email", report.SQL("{t}.attributes -> 'attrRead' ->> 'mail'")),
+		rs("employee_id", "Employee ID", report.SQL("{t}.attributes -> 'attrRead' ->> 'employeeID'")),
+		rs("department", "Department", report.SQL("{t}.attributes -> 'attrRead' ->> 'department'")),
+		rs("title", "Title", report.SQL("{t}.attributes -> 'attrRead' ->> 'title'")),
+		rs("company", "Company", report.SQL("{t}.attributes -> 'attrRead' ->> 'company'")),
+		rs("telephone_number", "Telephone number", report.SQL("{t}.attributes -> 'attrRead' ->> 'telephoneNumber'")),
+		rs("mobile", "Mobile", report.SQL("{t}.attributes -> 'attrRead' ->> 'mobile'")),
+		rs("description", "Description", report.SQL("{t}.attributes -> 'attrRead' ->> 'description'")),
+		rs("manager", "Manager", report.SQL("{t}.attributes -> 'attrRead' ->> 'manager'")),
+		rs("logon_script", "Logon script", report.SQL("{t}.attributes -> 'attrRead' ->> 'scriptPath'")),
+		rs("dialin_allowed", "Dial-in: allow access", report.SQL("{t}.attributes -> 'attrRead' ->> 'msNPAllowDialin'")),
+		rs("skype_enabled", "Skype/Lync enabled", report.SQL("{t}.attributes -> 'attrRead' ->> 'msRTCSIP-UserEnabled'")),
+		rs("logon_hours", "Logon hours", report.SQL("{t}.attributes -> 'attrRead' ->> 'logonHours'")),
+		rs("thumbnail_photo", "Thumbnail photo", report.SQL("{t}.attributes -> 'attrRead' ->> 'thumbnailPhoto'")),
+		rs("jpeg_photo", "JPEG photo", report.SQL("{t}.attributes -> 'attrRead' ->> 'jpegPhoto'")),
 	}
 }
 
