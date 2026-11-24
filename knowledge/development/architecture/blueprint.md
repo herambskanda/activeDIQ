@@ -739,7 +739,14 @@ type Descriptor struct {
   the version check and the transition checks; the kernel also refuses a later forward operation
   on the same target. `operation/opapi.Family{Prefix, Base, Runner, Caller}` is the one HTTP
   helper a module mounts for its undo pair, and `opapi.PreviewOf` maps any preview to the shared
-  `OperationPreview`. Approving and running a persisted held Store operation is not built yet.
+  `OperationPreview`. `Runner.ApproveStore` (and `ApproveStoreRequest`, the gate's callback)
+  releases a held Store operation (T-1506): the Directory approver rules (interactive human outside
+  the initiator chain, step-up, sock-puppet, `operation.approve` over every item), then a re-plan
+  that must reproduce the approved plan hash (`ErrStalePlanHash` otherwise), re-authorisation of
+  the initiator chain on live facts, and the apply, steps and success events in one transaction
+  (`awaiting_approval` to `succeeded`). A refusal leaves it awaiting. `undo_of`'s superseded check
+  counts from `approved_at` when set. A target that became tier0 refuses its undo with
+  `tier0_blocked`, named only to a caller who could otherwise see the object.
 - **Registration.** Modules call `Registrar.Action(a)` (§4.1). Kernel Actions live in
   `internal/platform/<pkg>/actions` and directory Actions in their package's export, handed to the
   operation host by `compose/server` (§2.3). `operation.Catalogue()` is the read-only list of
