@@ -117,7 +117,7 @@ func TestDescribeRefusals(t *testing.T) {
 		"identity mismatch":       {good, &connectorv1.DescribeRequest{Connection: &connectorv1.ConnectionRef{ConnectionId: "c1", DirectoryIdentity: other}}, connectorv1.ErrorCode_ERROR_CODE_DIRECTORY_IDENTITY_MISMATCH},
 		"source without topology": {&src{dsa: dsaA}, describeReq(), connectorv1.ErrorCode_ERROR_CODE_CAPABILITY_UNSUPPORTED},
 		"directory unreachable":   {&describing{src: &src{dsa: dsaA}, err: ad.NewError(ad.CodeUnreachable)}, describeReq(), connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC},
-		"other DC after":          {&describing{src: &src{dsa: dsaA, dcAfter: dsaB}, top: &ad.Topology{}}, describeReq(), connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC},
+		"other DC after":          {&describing{src: &src{dsa: dsaA, dcAfter: dsaB}, top: &ad.Topology{}}, describeReq(), connectorv1.ErrorCode_ERROR_CODE_DC_PIN_MISMATCH},
 	} {
 		t.Run(name, func(t *testing.T) {
 			resp, err := start(t, c.src).Describe(context.Background(), c.req)

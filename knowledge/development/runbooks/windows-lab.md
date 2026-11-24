@@ -176,6 +176,8 @@ Security log. Two sessions at once corrupt each other's result. So every worker 
 lab/windows/bin/with-dc1-lock -- <your command>          # e.g. python3 my-winrm-session.py
 ```
 
+Account-state W rows (T-1135): `WIN_LAB_ENV=… lab/windows/bin/account-state-windows --log <file>` (takes the dc1 lock itself; results in `windows-lab-runs/T-1135-account-state-w-rows-20261104.md`).
+
 It takes an exclusive `flock` on `/tmp/claude-1000/activediq-dc1.lock`, waits up to 3600 s if another
 session holds it (printing who holds it: user, pid, branch, directory, start time, command), runs your
 command, and passes its exit status through (75 = gave up waiting). Hold it for the *whole* session,
@@ -204,6 +206,13 @@ before, although the forest is level 2025. A schema extension cannot be removed;
 against dc1 should call `Update-LapsADSchema` (idempotent) first. The `t1734-*` objects the run deleted stay in `CN=Deleted Objects` until they expire.
 `CN=Deleted Objects` is back to its default descriptor (owner SYSTEM): by default not even a Domain Admin can read it, see
 `knowledge/development/domain/deleted-object-read-access.md`.
+
+**Lync schema attribute `msRTCSIP-UserEnabled` (T-2053, 2026-11-14, for T-2020).** Samba cannot carry it, so dc1's schema has a lab-only
+Boolean, single-valued attribute of that name, in `user.mayContain` (no Lync/Skype/Exchange install; OID is lab-only, not Microsoft's [UNVERIFIED]).
+`lab/windows/bin/dc1-schema-lync apply|check` (script `lab/windows/guest/schema-lync.ps1`, idempotent, under `with-dc1-lock`) adds and proves it
+(sets TRUE then FALSE on a throwaway user, deletes it). Snapshots: `pre-lync-schema-20261114` (before) and **`clean-lync-schema-20261114`**
+(after; the rollback target for tests that need the attribute). A rollback to any older snapshot removes the attribute; run `apply` again.
+Offline proof: `make lab-test-windows-unit`.
 
 ### Proxmox lab pool (D-0022)
 
@@ -617,7 +626,7 @@ instead of 8. Nothing in the proofs noticed.
 | `lab/windows/bin/dc1-policy restore` | Writes both values to 2 when they are not (the table is `lib/dc1policy.py` `REQUIRED`; nothing else can be written), reboots dc1 (CBT is read at boot) and waits for NTDS, then runs `check`. Does nothing, and does not reboot, when dc1 is already 2/2. |
 | `lab/windows/bin/gssapi-lab run` | Runs `check`-equivalent first and stops **before** any change on dc1 or any `go test`, naming the value read. After the run (in the `finally`) it reads again and fails the run if the policy moved. |
 | `lab/windows/bin/gssapi-lab prepare` | Same check after the reboot; `guest/gssapi-ready.ps1` writes 2/2 first and asserts 2/2 in a `finally`, so a failure half-way (ktpass, gMSA) cannot leave a lower value. |
-| any new proof that needs the policy | Call `with-dc1-lock lab/windows/bin/dc1-policy check` as its first step and stop on non-zero (`lab/e2e/run-skeleton-proof.sh windows`: T-0671 adds the call; see the T-1265 advance note). |
+| any new proof that needs the policy | Call `with-dc1-lock lab/windows/bin/dc1-policy check` as its first step and stop on non-zero (`lab/e2e/run-skeleton-proof.sh windows` does, T-1273: first command after taking the lock, no `|| true`; dc1 not at 2/2 exits 3 before the server boots or Playwright starts). |
 
 Always under the lock: `lab/windows/bin/with-dc1-lock lab/windows/bin/dc1-policy restore` (or `flock -w 3600 /tmp/claude-1000/activediq-dc1.lock …`).
 Needs `pip install pywinrm requests-ntlm` and `WIN_LAB_ENV`; WinRM on dc1 is lab-only (A-0025).
@@ -629,6 +638,7 @@ after any rollback or restore of VM 119 run `dc1-policy restore` before the next
 
 **Offline tests.** `python3 -m unittest lab/windows/tests/test_dc1_policy.py`: a fake DC at 1/2, 2/1, absent and a drifting DC prove `gssapi-lab run`
 refuses or fails; a bad-fixture scan proves a script writing 1 or 0 is caught; a fake LDAP port proves the bind probe tells 8 from 49.
+`bash lab/windows/tests/test_skeleton_proof_guard.sh` (T-1273) runs the skeleton proof against stub `dc1-policy`/server/`npx`: dc1 at 1/2 or 2/1 stops it with the value named and nothing booted, 2/2 goes through, and a copy without the call (`SCRIPT=<copy>`) fails the suite.
 
 **Why registry-only restores do not last (T-1265 root cause).** The Default Domain Controllers Policy template (`GptTmpl.inf` in
 SYSVOL, GUID `{6AC1786C-016F-11D2-945F-00C04fB984F9}`) defined `LDAPServerIntegrity=4,1`; the Security Settings engine re-applies it at boot and
@@ -783,6 +793,16 @@ and `WIN_LAB_DC_ADDR`. The fixture users stay on dc1 for ADUC comparison (spec V
 (both deleted at the end and before the run), writes lone surrogates over raw LDAPS, ADSI and SAMR (`lab/windows/bin/t1880-surrogate-write`
 over WinRM; the password goes on stdin, never argv or the environment) and logs the bytes LDAP returns; the mapper side (CodeBadText on those bytes, bounds at the measured rangeUpper) is pinned offline in `internal/directory/sync/bounds_windows_evidence_test.go`. Findings and the verdict for
 T-1713: `knowledge/development/domain/sync-refusal-bounds.md`.
+
+## 25. SSPI integrated bind (T-1020)
+
+Proves the Windows server profile binds with `ad.Kerberos{Integrated: true}` (SSPI, no keytab, no password,
+tls-server-end-point channel binding) against dc1 with LDAP signing required and CBT=Always (section 15 and 18
+preconditions). **Run 2026-11-12 on dc1** as a gMSA: PASS, signing=2, CBT=2, wrong-binding rejected (ldap 49, event 3039). Records: `windows-lab-runs/T-1665-sspi-gmsa-20261112.md` (lands with T-1665, merged after T-1020) and `factory/demos/evidence/T-1020/AC1-qa-rerun-20261112.md`; the harness is `lab/windows/bin/sspi-lab` (also T-1665). Not verified: non-gMSA accounts, other DCs. To repeat: build the
+test on Windows (`go test -c -tags 'lab windowslab' ./internal/connector/ad`), run it as the gMSA or a domain
+account (scheduled task or `psexec -u`), with `WIN_LAB_SSPI_WHO=<sAMAccountName>` set, and
+`-test.run TestWindowsLabSSPIIntegratedBind`. Expect PASS, and no events 3039/3074/3075 on dc1. Ticket
+T-1020's AC1 evidence is this run; follow-up test ticket T-1665.
 
 ## 24. Tunnel-failure events in the Application log (T-1277)
 

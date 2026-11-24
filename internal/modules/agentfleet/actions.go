@@ -195,7 +195,7 @@ func PolicyEdit(sg PolicySigner) (operation.Action, error) {
 	}
 	return operation.Define(operation.Typed[PolicyEditInput, policyPayload, PolicyEditOutcome]{
 		Descriptor: operation.Descriptor{
-			ID: PolicyEditActionID, Version: 1, Permission: PolicyEditPermission,
+			ID: PolicyEditActionID, Version: 1, Permission: PolicyEditPermission, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/AgentfleetPolicyEdit",
 			Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: AuditPolicyEdit, StepUp: true, ControlPlane: true,
 		},
@@ -296,7 +296,7 @@ func KeyRotate(sg PolicySigner) (operation.Action, error) {
 	}
 	return operation.Define(operation.Typed[KeyRotateInput, rotatePayload, KeyRotateOutcome]{
 		Descriptor: operation.Descriptor{
-			ID: KeyRotateActionID, Version: 1, Permission: KeyRotatePermission,
+			ID: KeyRotateActionID, Version: 1, Permission: KeyRotatePermission, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/AgentfleetKeyRotate",
 			Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: AuditKeyRotate, StepUp: true, ControlPlane: true,
 		},

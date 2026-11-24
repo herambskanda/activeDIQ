@@ -8,6 +8,20 @@ import { listEntities, readMergeDrain } from './store.mjs';
 export const EMBARGO_TAG = 'embargoed';
 
 /**
+ * Merge plan 5.8: with `dispatcher.park_new_work` on, a ticket the dispatcher started under `hold_ready` carries this tag
+ * and, once finished, waits outside the merge queue. Turning `park_new_work` off releases every parked ticket at once.
+ */
+export const PARKED_TAG = 'parked';
+
+/** Why a finished ticket is kept out of the merge queue: `embargoed`, `parked`, or null (it may merge). */
+export function mergeHold(ticket, config) {
+  const tags = ticket.tags ?? [];
+  if (tags.includes(EMBARGO_TAG)) return EMBARGO_TAG;
+  if (tags.includes(PARKED_TAG) && config?.dispatcher?.park_new_work === true) return PARKED_TAG;
+  return null;
+}
+
+/**
  * A ticket with this tag goes to the very front of the merge line, ahead of waiting dependents and
  * priority. For a fix to the gate itself (a test that makes every run slow, a conflict hot spot) that
  * would otherwise sit behind every ticket other work waits on. A director sets it with
@@ -84,7 +98,7 @@ export function buildMergeQueue(ctx, dispatcherState, dispatcherAlive) {
   const claimed = new Set(inGates.flatMap((g) => g.ids));
   const waiting = orderDoneQueue(
     all.filter((t) => t.status === 'done' && isCodeType(ctx.config, t.type) && t.links?.worktree
-      && !(t.tags ?? []).includes(EMBARGO_TAG) && !claimed.has(t.id)),
+      && !mergeHold(t, ctx.config) && !claimed.has(t.id)),
     all,
   ).map((t) => t.id);
   const merged = all.map((t) => t.links?.merged).filter(Boolean).sort();

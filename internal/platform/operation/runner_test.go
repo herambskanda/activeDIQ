@@ -119,7 +119,7 @@ func (b behaviour) action(t *testing.T, db *fakeDB) Action {
 		b.applied = new(int)
 	}
 	a, err := Define(Typed[in, payload, out]{
-		Descriptor: Descriptor{ID: "settings.thing.set", Version: 1, Permission: "settings.thing.set",
+		Descriptor: Descriptor{ID: "settings.thing.set", Version: 1, Permission: "settings.thing.set", ScopeClass: authz.ScopeTenant,
 			Input: "#/components/schemas/Thing", Target: TargetStore, Reversibility: Irreversible, AuditKind: "settings.thing.changed"},
 		Plan: func(ctx context.Context, pc PlanContext, i in) ([]TypedStep[payload], error) {
 			if b.onPlan != nil {
@@ -369,7 +369,7 @@ func TestPlanContractViolations(t *testing.T) {
 		}
 	}
 	// a Descriptor that says Reversible must not get an Irreversible step
-	d := Descriptor{ID: "settings.thing.set", Version: 1, Permission: "p", Input: "i", Target: TargetStore, Reversibility: Reversible, AuditKind: "k"}
+	d := Descriptor{ID: "settings.thing.set", Version: 1, Permission: "p", ScopeClass: authz.ScopeTenant, Input: "i", Target: TargetStore, Reversibility: Reversible, AuditKind: "k"}
 	a, _ := Define(Typed[in, payload, out]{Descriptor: d,
 		Plan: func(context.Context, PlanContext, in) ([]TypedStep[payload], error) {
 			return []TypedStep[payload]{{Plan: StepPlan{Kind: "set", Reversibility: Irreversible}}}, nil
@@ -555,7 +555,7 @@ func TestRequestAndTargetValidation(t *testing.T) {
 	if db.txs != 0 {
 		t.Fatal("a rejected request opened a transaction")
 	}
-	dir := Descriptor{ID: "objects.user.create", Version: 1, Permission: "p", Input: "i", Target: TargetAD, Reversibility: Reversible, AuditKind: "k"}
+	dir := Descriptor{ID: "objects.user.create", Version: 1, Permission: "p", ScopeClass: authz.ScopeTenant, Input: "i", Target: TargetAD, Reversibility: Reversible, AuditKind: "k"}
 	a, _ := Define(Typed[in, payload, out]{Descriptor: dir,
 		Plan:  func(context.Context, PlanContext, in) ([]TypedStep[payload], error) { return nil, nil },
 		Apply: func(context.Context, step.Step, TypedStep[payload]) (out, error) { return out{}, nil },
@@ -728,7 +728,7 @@ type dirStub struct {
 }
 
 func (d dirStub) Describe() Descriptor {
-	return Descriptor{ID: "dir.thing.set", Version: 1, Permission: "dir.thing.set", Input: "#/components/schemas/Thing",
+	return Descriptor{ID: "dir.thing.set", Version: 1, Permission: "dir.thing.set", ScopeClass: authz.ScopeTenant, Input: "#/components/schemas/Thing",
 		Target: d.target, Reversibility: Reversible, AuditKind: "dir.thing.changed"}
 }
 func (d dirStub) Plan(context.Context, PlanContext, Input) ([]StepPlan, error) {

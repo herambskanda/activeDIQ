@@ -15,6 +15,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/skenzeriq/activediq/internal/connector/ad/gssapi"
+	"github.com/skenzeriq/activediq/internal/connector/ad/sspi"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 )
 
@@ -29,6 +30,10 @@ type Kerberos struct {
 	Keytab    secret.Secret // keytab file contents; exposed only while the Kerberos client is built
 	// KDCs are host or host:port (default 88). Empty means DNS SRV discovery for the realm.
 	KDCs []string
+	// Integrated (Windows server profile only, T-1020) binds with SSPI as the identity the process runs
+	// as, normally a gMSA: no keytab and no password exist in the product. Principal, Realm, Keytab and
+	// KDCs must then be empty. The channel binding is built exactly as for a keytab bind.
+	Integrated bool
 }
 
 func (Kerberos) String() string   { return "ad.Kerberos{redacted}" }
@@ -41,6 +46,15 @@ var (
 )
 
 func (k Kerberos) validate() error {
+	if k.Integrated {
+		if k.Principal != "" || k.Realm != "" || !k.Keytab.IsEmpty() || len(k.KDCs) > 0 {
+			return fail(CodeInvalidArgument, "an integrated kerberos identity takes no principal, realm, keytab or KDC", nil)
+		}
+		if !integratedSupported {
+			return fail(CodeInvalidArgument, "an integrated kerberos identity needs the Windows server profile", nil)
+		}
+		return nil
+	}
 	if !principalRe.MatchString(k.Principal) || !realmRe.MatchString(k.Realm) || k.Keytab.IsEmpty() {
 		return fail(CodeInvalidArgument, "kerberos identity needs principal, realm and keytab", nil)
 	}
@@ -122,7 +136,33 @@ func bindGSSAPI(conn *ldap.Conn, k Kerberos, spnHost string) error {
 	if err != nil {
 		return fail(CodeBindFailed, "no channel binding", nil)
 	}
+	if k.Integrated {
+		return bindSSPI(conn, cb, spnHost)
+	}
 	return bindWithKeytab(conn, k, cb, spnHost)
+}
+
+// bindSSPI runs the SASL GSSAPI handshake through the Windows SSPI Kerberos package as the process
+// identity. It is the only other GSSAPIBind call site, in the same function as the keytab path, so the
+// channel binding is always built first.
+func bindSSPI(conn *ldap.Conn, cb *krb5gssapi.ChannelBinding, spnHost string) error {
+	cbs, err := sspi.SecChannelBindings(cb)
+	if err != nil {
+		return fail(CodeBindFailed, "no channel binding", nil)
+	}
+	c, err := sspi.New(cbs)
+	if err != nil {
+		return fail(CodeBindFailed, "sspi unavailable", nil)
+	}
+	defer c.Close()
+	spn := "ldap/" + strings.ToLower(strings.TrimSuffix(spnHost, "."))
+	if err := conn.GSSAPIBind(c, spn, ""); err != nil {
+		if le, ok := err.(*ldap.Error); ok {
+			return fail(CodeBindFailed, "ldap result "+fmt.Sprint(int(le.ResultCode)), nil)
+		}
+		return fail(CodeBindFailed, "gssapi handshake failed", nil)
+	}
+	return nil
 }
 
 // bindWithKeytab parses the keytab, runs the handshake and wipes the parsed keys on every path.
