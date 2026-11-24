@@ -225,36 +225,15 @@ export function disambiguatorOf(hit: SearchHit): string {
   return [d.title, d.office, d.department].filter((v) => v !== undefined && v !== "").join(" · ");
 }
 
-export interface Segment {
-  readonly text: string;
-  readonly match: boolean;
-}
-
 /**
- * Splits `text` by the API's highlight ranges for `field`. Ranges count Unicode code points from
- * the start of the value, so the text is split by code point, not by UTF-16 unit. Ranges that
- * overlap or run past the end are clipped; a range with no length is ignored.
+ * The API's highlight ranges for one field as `[start, end)` code-point ranges, the shape the DS
+ * Highlight takes. Ranges count Unicode code points from the start of the value.
  */
-export function segmentsOf(
-  text: string,
+export function rangesOf(
   field: SearchHit["highlights"][number]["field"],
   highlights: readonly SearchHit["highlights"][number][],
-): Segment[] {
-  const chars = Array.from(text);
-  const marked = new Array<boolean>(chars.length).fill(false);
-  for (const h of highlights) {
-    if (h.field !== field) continue;
-    const end = Math.min(chars.length, h.start + h.length);
-    for (let i = Math.max(0, h.start); i < end; i++) marked[i] = true;
-  }
-  const out: Segment[] = [];
-  chars.forEach((c, i) => {
-    const last = out[out.length - 1];
-    const match = marked[i] === true;
-    if (last && last.match === match) out[out.length - 1] = { text: last.text + c, match };
-    else out.push({ text: c, match });
-  });
-  return out;
+): Array<readonly [number, number]> {
+  return highlights.filter((h) => h.field === field).map((h) => [h.start, h.start + h.length]);
 }
 
 // ---- Where a row may link ----------------------------------------------------------------------
