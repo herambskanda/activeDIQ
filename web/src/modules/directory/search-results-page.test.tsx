@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApiClient } from "../../api/client";
 import { collectContributions } from "../../app/modules";
 import { directoryModule } from ".";
-import { RECOVERY_PASSWORD_MESSAGE, type SearchHit } from "./search-results-model";
+import { recoveryPasswordMessage, type SearchHit } from "./search-results-model";
 import { DEBOUNCE_MS, SearchResultsPage } from "./search-results-page";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -571,7 +571,7 @@ describe("a recovery-password-looking query", () => {
     await type(rp);
     await settle(2 * DEBOUNCE_MS);
     expect(calls).toHaveLength(0);
-    expect(text()).toContain(RECOVERY_PASSWORD_MESSAGE);
+    expect(text()).toContain(recoveryPasswordMessage());
     expect(window.location.href).not.toContain("123456");
     // Submitting does not send it either.
     await act(async () => {
@@ -586,7 +586,7 @@ describe("a recovery-password-looking query", () => {
   it("arriving in the address is refused, sent nowhere, and removed from the address", async () => {
     await mount(`/search?q=${rp}&type=users`);
     expect(calls).toHaveLength(0);
-    expect(text()).toContain(RECOVERY_PASSWORD_MESSAGE);
+    expect(text()).toContain(recoveryPasswordMessage());
     expect(window.location.href).not.toContain("123456");
     expect(window.location.search).toBe("?type=users");
     expect((container.querySelector("input[type=search]") as HTMLInputElement).value).toBe("");
@@ -608,14 +608,14 @@ describe("a recovery-password-looking query", () => {
         ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     expect(calls).toHaveLength(0);
-    expect(text()).toContain(RECOVERY_PASSWORD_MESSAGE);
+    expect(text()).toContain(recoveryPasswordMessage());
     expect(window.location.pathname + window.location.search).toBe("/search");
   });
 
   it("full-width digits arriving in the address are refused and removed from it", async () => {
     await mount(`/search?q=${encodeURIComponent("１２３４５６-".repeat(7) + "１２３４５６")}`);
     expect(calls).toHaveLength(0);
-    expect(text()).toContain(RECOVERY_PASSWORD_MESSAGE);
+    expect(text()).toContain(recoveryPasswordMessage());
     expect(window.location.search).toBe("");
   });
 
@@ -625,7 +625,7 @@ describe("a recovery-password-looking query", () => {
         errors: [{ code: "query_refused", detail: "", in: "body", pointer: "/q" }],
       });
     await mount("/search?q=abc");
-    expect(text()).toContain(RECOVERY_PASSWORD_MESSAGE);
+    expect(text()).toContain(recoveryPasswordMessage());
     expect(text()).toContain("trace-1");
   });
 });
