@@ -786,6 +786,16 @@ user with a per-run random password (never printed) to test the ordinary-user re
 and `WIN_LAB_DC_ADDR`. The fixture users stay on dc1 for ADUC comparison (spec V4); `Remove-ADOrganizationalUnit tspfix -Recursive` clears them. Findings:
 `knowledge/development/domain/userparameters-windows-findings.md`. No new tool; pywinrm/requests-ntlm are already in the licence register.
 
+## 26. DirSync primitive proof on dc1 (T-1257)
+
+`go test -tags 'lab windowslab' ./internal/connector/ad -run TestWindowsLabDirSync -v` (the ChangeFeed tests in `dirsync_windows_lab_test.go` share the prefix) (file `dirsync_windows_lab_proof_test.go`; the T-1257 tests are `TestWindowsLabDirSync{Tombstone,MemberRemoval,MidCycleCookieResumes,ACL}*`), run as
+`lab/windows/bin/with-dc1-lock -- env WIN_LAB_ENV=… WIN_LAB_CA=… WIN_LAB_DC_ADDR=… go test …`. The connector identity is `svc-activediq`; setup
+(users, groups, member changes) is done as Administrator over LDAPS; ACEs are applied with `dsacls` over WinRM (A-0025) through
+`dc1winrm.py`, and each test asserts the ACE text came back, so a silent `dsacls` failure fails the test. Each test builds its own
+`OU=t1257…,OU=Managed` and removes it with one tree-delete (a search-then-delete loop stops at the 1,000-entry limit and strands objects).
+The mid-cycle test creates 2,500 users (~40 s). Not run: CC-FEED-19 (restore from backup) needs a snapshot rollback of the shared dc1.
+Findings are in `connector-contract.md` §6.5 and the CC-FEED rows; log: `windows-lab-runs/T-1257-dirsync-20261114.log.txt`.
+
 ## 22. Schema rangeUpper and unpaired-surrogate evidence (T-1880)
 
 `lab/windows/bin/with-dc1-lock -- make lab-test-sync-windows` (needs `WIN_LAB_DC_ADDR`, `WIN_LAB_ENV`, `WIN_LAB_CA`; pywinrm). Reads
