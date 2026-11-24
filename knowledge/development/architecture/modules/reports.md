@@ -486,7 +486,7 @@ equals a pure-Go reference function `inventory.DeriveUserState(inputs, now)`. Th
   `account_expired_reason`, `activity_source_reason`); `probable_service_account_reason` was already there.
   Each is `none` when the state is known, else the cause: `uac_not_read`, `lockout_time_not_read`,
   `pwd_last_set_not_read`, `last_logon_not_read`, `activity_inputs_not_read`, `account_expires_not_read`,
-  `pso_set_not_read` (PSO set never read), `pso_not_read` (an applying PSO has no stored row),
+  `domain_level_not_read` (functional level unread), `pso_set_not_read` (PSO set never read), `pso_not_read` (an applying PSO has no stored row),
   `pso_precedence_not_read`, `pso_interval_not_read`, `domain_policy_not_read` (domain row or interval
   missing), `account_inputs_not_read` (uac, SID or logon name missing: the policy cannot be chosen, so it
   fails closed). They are evaluated in the same query from the same CTE row as the state. (3) The codec refuses a stored max age of 0 (`UnverifiedValue`), so
@@ -656,7 +656,7 @@ Each is in review under §3.3's own rule ("a dataset that needs another function
   (ticket filed). Option rejected: a per-SPN edge dataset (one row per computer and SPN), which gives the
   value but costs a new table with scope columns; revisit if ADMP shows it matters.
 - **Cost.** A correlated count is O(n) per row against an indexed column; RP12 measures the 200,000-user
-  case and fails above the calibrated bound (`[PROPOSED]` 5 s for the first page, row B13).
+  case and fails above the calibrated bound (5 s for the first page, row B13). **Calibrated (T-0972):** the first 50 rows and the count of a 100,000-object run return in 0.09 s on PG16 and PG18; the 5 s bound stays (it is a ceiling for the synthetic harness dataset, not a prediction for the correlated count, which RP12 still has to measure on the lab).
 
 **(b) Direct-report count and manager filter: USR-12.**
 
@@ -991,10 +991,13 @@ duplicate and names the kind), and `modules/delegation/scope.go`, which register
 fitness-reports RP2 (`tools/fitness/reports`, type-aware) enforces that only `authz`, `rbac` and `authztest` call
 `NewReadScope`. `ou_one_level` is evaluated here but not yet assignable: that is T-0881.
 
-A read scope has **two layers**: the union of the account's grants, and an optional token layer
-that is **AND-ed** with that union. This mirrors per-target `Authorize`, which checks
-`tok.Scope.covers` separately from the assignments (`authz.go`). A token's narrowing can't be
-merged into the grants: "(A ∪ B) ∩ T" is not a union of grants.
+A read scope has **three layers**: the union of the account's grants, an optional token layer,
+and an optional policy layer (T-0917), each **AND-ed** with the first. This mirrors per-target
+`Authorize`, which checks `tok.Scope.covers` separately from the assignments and, for an automation
+hop, evaluates the policy as a second principal that must also be allowed (`authorizer.go`,
+DM-60.I2). A token's narrowing can't be merged into the grants: "(A ∪ B) ∩ T" is not a union of
+grants. The policy is a second union, not an intersection per grant: that would need
+|requester| × |policy| grants and the 512-term cap.
 
 ```go
 // package authz
@@ -1002,12 +1005,14 @@ type ReadScope struct{ /* unexported: grants []ScopeGrant, token *TokenLayer, re
 func (s ReadScope) Empty() bool                 // no grants, or a token layer with no include: grants nothing
 func (s ReadScope) Terms() []ScopeGrant         // callers: reportsql and authz only (RP2)
 func (s ReadScope) Token() (TokenLayer, bool)   // false = no token narrowing (a session, or a token with nil Scope)
+func (s ReadScope) Policy() (PolicyLayer, bool) // false = no automation hop in the chain (callers: reportsql and authz only, RP2)
 func (s ReadScope) Reasons() []ScopeReason      // e.g. "scope_kind_unsupported:group_members"
 func (s ReadScope) Summary() string             // human text for scope_applied
 func (s ReadScope) Fingerprint() [32]byte       // SHA-256 of the canonical form of grants AND token layer (§6.1, §6.6)
 
 type ScopeGrant struct{ Include, Exclude []ScopeTerm }  // one per assignment
 type TokenLayer struct{ Include, Exclude []ScopeTerm }  // the token's DM-32 scope_narrowing; required when present
+type PolicyLayer struct{ Grants []ScopeGrant }           // the automation policy's own grants, one per assignment; present with no grants = grants nothing
 type ScopeTerm  struct{ Kind TermKind; Connection, Root ObjectID }
 type TermKind uint8 // TermNamingContext, TermSubtree, TermOneLevel (2a); any other value is unknown
 
@@ -1017,7 +1022,10 @@ func (r ReadScopes) For(ctx context.Context, tx store.Tx, t tenant.ID, chain aut
 ```
 
 - **Canonical form** for `Fingerprint`: grants sorted, terms sorted within each list by
-  (kind, connection, root), the token layer encoded after the grants with a presence byte. Two
+  (kind, connection, root), the token layer encoded after the grants with a presence byte, and
+  the policy layer, only when there is one, after that as the marker byte `0x02` and its grants
+  in the same form. A scope without a policy therefore keeps the fingerprint it had before
+  T-0917, so runs stored before the upgrade are still readable (§6.6 check 4). Two
   scopes that grant the same rows by different routes may have different fingerprints. That only
   costs a re-run, never a leak.
 - **Token layer.** A token's `Scope` roots carry no kind. `authz.Scope.covers` treats a root as
@@ -1028,6 +1036,22 @@ func (r ReadScopes) For(ctx context.Context, tx store.Tx, t tenant.ID, chain aut
   - A token with a non-nil empty `Scope` adds a layer with no include, so the scope is `Empty`.
   - A token that is expired, or does not list `perm`, gives `ErrTokenRefused` (the same reasons
     as `tokenOK`).
+- **Policy layer (T-0917).** A chain `requester → Automation(policy)` (optionally also one API
+  token, in either order; any other hop or a second of the same kind is `ErrUnsupportedChain`)
+  yields the requester's grants plus a policy layer. The layer is built from the policy's own
+  assignments only (`Authorizer.automation`: no groups, no tenant-owner or control-plane
+  permissions, DM-60.I2), by the same `grantOf` rules as the requester's.
+  - The layer is always present for an automation hop. A policy that holds `perm` through no
+    renderable assignment gives a layer with no grants, so the scope is `Empty`; reason
+    `scope_policy_grants_nothing`.
+  - An unusable exclude drops only its own policy grant (the layer is a union of whole
+    assignments), unlike the token layer, where it empties the scope.
+  - `Connections()` returns only connections some policy grant also reaches, and
+    `SearchRoots(conn)` returns nothing for a connection no policy grant reaches, so the
+    freshness label (§6.4) never names a naming context the intersection cannot read.
+  - A scheduled run executes as the requester via the policy, so its `scope_fingerprint` carries
+    the policy layer: editing the policy's grants changes it (stored runs read as
+    `scope_changed_rerun`).
 
 The producer's rules are in T-0882:
 - grants from the account and its groups;
@@ -1045,11 +1069,12 @@ Every part is parenthesised, and every place where SQL could yield `NULL` is clo
 For an anchor `a`:
 
 ```
-scope(a)   = COALESCE( ( a.complete ) AND ( G(a) ) [AND ( K(a) )] , false )
+scope(a)   = COALESCE( ( a.complete ) AND ( G(a) ) [AND ( P(a) )] [AND ( K(a) )] , false )
 
 G(a)       = ( grant(a, g1) ) OR ( grant(a, g2) ) OR …               -- no grants: FALSE
 grant(a,g) = ( inc(a, g.Include) ) [AND NOT ( exc(a, g.Exclude) )]   -- clause omitted when Exclude is empty
 K(a)       = ( inc(a, k.Include) ) [AND NOT ( exc(a, k.Exclude) )]   -- token layer k, only when present
+P(a)       = ( grant(a, p1) ) OR ( grant(a, p2) ) OR …               -- policy layer, only when present; no usable grant: FALSE
 inc(a, L)  = ( COALESCE(term(a, l1), false) ) OR ( COALESCE(term(a, l2), false) ) OR …   -- empty L: FALSE
 exc(a, L)  = ( COALESCE(term(a, l1), true) )  OR ( COALESCE(term(a, l2), true) )  OR …   -- unknown counts as excluded
 
@@ -1062,6 +1087,8 @@ term(a, OneLevel{c, r})      = ( a.connection = $c AND a.parent = $r )      -- d
 - **Fail closed, at every level.**
   - The zero or empty `ReadScope` compiles to `FALSE`. There is no "empty means everything"
     path in the scope renderer.
+  - In the policy layer a grant that cannot be bound drops alone, as in `G(a)`; a layer left with
+    no grant renders the whole scope `FALSE`. The 512-term cap counts all three layers.
   - A term with a zero `Connection` or a zero `Root` is invalid. The compiler renders its whole
     grant `FALSE` (an exclude we cannot bind must never widen), or, in the token layer, the whole
     scope `FALSE`. Reason: `scope_term_invalid`.
@@ -1283,7 +1310,7 @@ func Count(ctx context.Context, tx store.Tx, q Query) (int64, error)
   per-DC path uses it for its estimate. Totals shown to users are never `COUNT(*)` (ADR-0010
   rule 3).
 - `Exec` sets nothing: `WithTenant` already set `app.tenant_id` and `statement_timeout` (P5 rule 11).
-  The run job's `statement_timeout` is the `[PROPOSED]` 15 minutes; on expiry the run fails with
+  The run job's `statement_timeout` is the `[PROPOSED]` 15 minutes (T-0972: the longest measured run, 1M stored rows, copies in 7 to 18 s per 100k objects on PG16/PG18; 15 minutes keeps ample headroom; still `[PROPOSED]` until the lab run with real data); on expiry the run fails with
   `query_timeout` (SQL-22).
 - **Errors** are typed and carry no SQL or values: `ErrUnknownColumn`, `ErrBadOperator`,
   `ErrBadSortDirection`, `ErrTooManyValues`, `ErrScopeTooLarge`, `ErrNulInText`,
@@ -1521,7 +1548,8 @@ is `report_runs.row_count` (ADR-0010 rule 3, FR-12). An expired run gives `ErrRu
   `[]NCWatermark{Connection, NC, LastPassAt, State (ok | resync_required | paused | never_synced)}`.
   `LastPassAt` is the **last successful sync pass**, not `last_change_at`, so a quiet domain is not
   "Stale" (AC-09).
-- **Covered NCs** are those of the connections the scope's terms and the narrowing reach.
+- **Covered NCs** are those of the connections the scope's terms and the narrowing reach
+  (`ReadScope.Connections()`, which with a policy layer is the intersection, §4.2).
 - **The label** is computed by the pure function `report.Label(ws []NCWatermark, threshold, now) Freshness`:
   - `synced` when every covered NC is `ok` and within the threshold;
   - `stale` (naming the age and the connection) when any covered NC is older than the threshold,
@@ -1568,7 +1596,7 @@ implementation could replace it later without touching the module.
 
 **Stages:**
 1. **Candidates.** T2 as in §6.3, with the run still `running`.
-2. **Read cap.** `candidates × DCs in scope > 250,000` (`[PROPOSED]`) fails the run with
+2. **Read cap.** `candidates × DCs in scope > 250,000` (**confirmed by T-0972**: a run exactly at the cap, 50,000 candidates × 5 DCs, completes in 93 s on PG16 and PG18 with a zero-latency reader, in 250 reader calls of 200 objects; real DC latency adds to that and is not yet measured) fails the run with
    `per_dc_read_cap_exceeded {candidates, dcs, cap}` **before any read** (AC-41).
 3. **Reads.** These happen outside any transaction (ModeManagedTx, ADR-0005 rule 6), in batches
    of 200 objects. After each batch, a short transaction locks the run row, checks it is still
@@ -2108,6 +2136,8 @@ threshold, the 10 MB limit) are confirmed by row B13, and the defaults apply unt
 
 ## Changelog
 
+- 2026-11-04 · T-0917 · `ReadScope` gains the policy layer for a chain with an automation hop
+  (§4.2, §4.3, §6.4); the fingerprint of a scope without one is unchanged.
 - 2026-11-14 · T-2083 · §6.6 latest-run read (`getLatestReportRun`) and the definition widget profile (home-report-widgets §3).
 - 2026-11-04 · T-1124 · §3.3a second-slice fragments (duplicates, direct reports, logon hours in a zone, noise-filtered change aggregation, policy rows), slot `{arg}`, `HourMask`, RP12 to RP16, decisions 12 and 13. No AST change.
 - 2026-11-04 · T-0981 · §8 aligned with TM-D30 and spec reports-2a §8.4–§8.6: owner-only update, delete and resume with `not_owner` (was `owner_only`), run now 404 to every non-owner, resume `confirmedExternal` (R5), SX-1/SX-2 step-up, SX-5 and SX-6 in the fire checks, SX-8 audit fields. Proof: spec AC-51–AC-57 (B11).

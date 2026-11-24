@@ -10,6 +10,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/modules/connections"
 	"github.com/skenzeriq/activediq/internal/modules/delegation"
 	moddirectory "github.com/skenzeriq/activediq/internal/modules/directory"
+	"github.com/skenzeriq/activediq/internal/modules/helpdesk"
 	"github.com/skenzeriq/activediq/internal/modules/inventory"
 	"github.com/skenzeriq/activediq/internal/modules/migration"
 	"github.com/skenzeriq/activediq/internal/modules/notify"
@@ -28,6 +29,7 @@ func generatedModules(deps platform.Deps, dir directory.Services) []module.Entry
 		{ID: connections.ModuleID, Module: connections.New(deps, dir)},
 		{ID: delegation.ModuleID, Module: delegation.New(deps, dir)},
 		{ID: moddirectory.ModuleID, Module: moddirectory.New(deps, dir)},
+		{ID: helpdesk.ModuleID, Module: helpdesk.New(deps, dir)},
 		{ID: inventory.ModuleID, Module: inventory.New(deps, dir)},
 		{ID: migration.ModuleID, Module: migration.New(deps, dir)},
 		{ID: notify.ModuleID, Module: notify.New(deps, dir)},
