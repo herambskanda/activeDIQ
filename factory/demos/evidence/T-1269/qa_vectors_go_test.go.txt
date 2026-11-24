@@ -1,0 +1,22 @@
+package searchkey
+
+import ("strings";"testing";"errors")
+
+func TestQA(t *testing.T) {
+	groups := []string{"111111","222222","333333","444444","555555","666666","777777","888888"}
+	seps := []string{".","_","/",":",";","|","\\","~","*","#","@","!","$","%","^","&","+","=","?","<",">","'","\"","`","(",")","[","]","{","}","\u3002","\uff0e","\uff3f","\u2022","\u00b7","\u200b","\u00a0","\t","\n","\u2014","-","\u2212"," ",". ","._","/:"}
+	for _, s := range seps {
+		for _, mk := range []func(string)string{func(x string)string{return x}, func(x string)string{return strings.Map(func(r rune)rune{ if r>='0'&&r<='9'{return r-'0'+0xFF10}; return r},x)}, func(x string)string{return strings.Map(func(r rune)rune{ if r>='0'&&r<='9'{return r-'0'+0x0966}; return r},x)}} {
+			in := mk(strings.Join(groups, s))
+			out, err := Prepare(in)
+			if !errors.Is(err, ErrRecoveryPassword) { t.Errorf("sep %q not refused: %q", s, in) }
+			if out != "" || (err != nil && strings.Contains(err.Error(), "1111")) { t.Errorf("echo %q", s) }
+		}
+	}
+	// mixed
+	if _, err := Prepare("111111.222222_333333/444444:555555-666666 777777\u200b888888"); !errors.Is(err, ErrRecoveryPassword) { t.Error("mixed") }
+	// negatives
+	for _, n := range []string{"192.168.1.10", "jsmith.doe_42", strings.Join(groups[:7], "."), "111111.222222.333333.444444.555555.666666.777777.88888x"} {
+		if _, err := Prepare(n); errors.Is(err, ErrRecoveryPassword) { t.Errorf("false positive %q", n) }
+	}
+}

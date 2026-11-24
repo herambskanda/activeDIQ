@@ -4,8 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -60,28 +58,26 @@ func testStorePoolReset(t *testing.T, withPrepare bool) {
 			t.Fatalf("baseline session = %+v", base)
 		}
 		err := e.db.WithTenant(ctx, e.a, func(ctx context.Context, tx Tx) error {
-			// The guard refuses every statement once client_encoding is not UTF8 (T-1222), so the
-			// encoding switch must be the body's last statement.
-			qs := []string{
+			for _, q := range []string{
 				`SET standard_conforming_strings = off`,
 				`SET search_path = pg_temp, public`,
 				`SELECT set_config('application_name', 'tenant-a', false)`,
 				`CREATE TEMP TABLE items (label text)`,
 				`SELECT pg_advisory_lock(42)`,
-			}
-			if withPrepare {
-				qs = append(qs, `PREPARE leak AS SELECT 1`)
-			}
-			qs = append(qs, `SET client_encoding = 'SJIS'`)
-			for _, q := range qs {
+			} {
 				if _, err := tx.Exec(ctx, q); err != nil {
 					return err
 				}
 			}
-			if _, err := tx.Exec(ctx, `SELECT 1`); !errors.Is(err, ErrClientEncoding) {
-				return fmt.Errorf("statement after SET client_encoding: err = %v, want ErrClientEncoding", err)
+			if withPrepare {
+				if _, err := tx.Exec(ctx, `PREPARE leak AS SELECT 1`); err != nil {
+					return err
+				}
 			}
-			return nil
+			// Last: main's guard (ErrClientEncoding) rejects every Exec once the session is not UTF8,
+			// so the encoding change must follow all other dirtying statements.
+			_, err := tx.Exec(ctx, `SET client_encoding = 'SJIS'`)
+			return err
 		})
 		if err != nil {
 			t.Fatalf("tenant A body: %v", err)

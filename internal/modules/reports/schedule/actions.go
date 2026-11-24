@@ -273,7 +273,7 @@ func restoreOf(p operation.TypedStep[payload], o Outcome) (RestoreInput, error) 
 }
 
 func (e *Env) typed(id operation.ActionID, in string, audit audit.Kind, perm authz.Permission, class operation.Reversibility, stepUp func(operation.Input) (bool, error)) operation.Descriptor {
-	return operation.Descriptor{ID: id, Version: 1, Permission: perm, Input: operation.SchemaRef("#/components/schemas/" + in), Target: operation.TargetStore,
+	return operation.Descriptor{ID: id, Version: 1, Permission: perm, ScopeClass: authz.ScopeTenant, Input: operation.SchemaRef("#/components/schemas/" + in), Target: operation.TargetStore,
 		Reversibility: class, AuditKind: audit, StepUpWhen: stepUp}
 }
 
