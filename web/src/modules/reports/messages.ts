@@ -3,6 +3,8 @@ import { defineCatalogue, translator } from "../../app/i18n";
 // The reports module's message catalogue (ADM-007). English is the source; screens name messages by
 // key, so a typo is a compile error. Placeholders, plurals and numbers are ICU (src/app/i18n/icu.ts).
 export const catalogue = defineCatalogue("reports", {
+  navReports: "Reports",
+
   // categories (ReportCategory)
   categoryUsers: "Users",
   categoryPasswords: "Passwords",
