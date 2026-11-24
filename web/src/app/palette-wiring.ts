@@ -25,7 +25,7 @@ export const SEARCH_DEBOUNCE_MS = 250;
  */
 const SEP = String.raw`[\s\p{P}\p{S}\p{Cf}\p{Cc}]`;
 const SEPS_GLOBAL = new RegExp(SEP, "gu");
-const ONLY_DIGITS_AND_SEPS = new RegExp(String.raw`^(?:\p{Nd}|${SEP})+$`, "u");
+const DIGIT_OR_SEP = new RegExp(String.raw`^(?:\p{Nd}|${SEP})$`, "u");
 const BLOCK_THEN_SEP = new RegExp(String.raw`(?<!\p{Nd})\p{Nd}{6}(?=${SEP})`, "u");
 const DIGIT_SEP_DIGIT = new RegExp(String.raw`\p{Nd}${SEP}+\p{Nd}`, "u");
 
@@ -42,20 +42,48 @@ export function isRecoveryPassword(raw: string): boolean {
 /**
  * Browser-only guard for a recovery password still being typed. {@link isRecoveryPassword} is the
  * exact mirror of the server rule and only fires once all 48 digits are present; with a debounced
- * search every earlier prefix would already have been sent (42 of 48 digits, block by block). So
- * the browser also refuses the *shape* of a prefix: the text is only decimal digits and separators
- * (after NFKC) and it has a complete 6-digit block followed by a separator, or a separator between
- * digits once there are seven digits, or nine or more digits in total. Nothing with more than the
- * first six digits is sent. An 8-character, all-digit BitLocker key ID (IA §5.1) stays searchable:
- * it has eight contiguous digits and no separator after a 6-digit run.
+ * search every earlier prefix would already have been sent (47 of 48 digits). So the browser also
+ * refuses the *shape* of a prefix, judged on the trailing run of decimal digits and separators: the
+ * text after the last letter, mark or other character (T-1284). A label in front ('pw: ', 'x ') is
+ * therefore no way past it. The run is refused when it has a complete 6-digit block followed by a
+ * separator, a separator between digits once there are seven digits, or nine or more digits in
+ * total. Nothing with more than the first six digits is sent. An 8-character, all-digit BitLocker
+ * key ID (IA §5.1) stays searchable, with or without a label: it has eight contiguous digits and no
+ * separator after a 6-digit run. Same counting as `recoveryShape` in internal/platform/searchkey.
  */
 export function looksLikeRecoveryPasswordPrefix(raw: string): boolean {
-  const norm = raw.normalize("NFKC");
-  if (!ONLY_DIGITS_AND_SEPS.test(norm)) return false;
-  if (BLOCK_THEN_SEP.test(norm)) return true;
-  const digits = (norm.match(/\p{Nd}/gu) ?? []).length;
-  if (digits >= 7 && DIGIT_SEP_DIGIT.test(norm)) return true;
+  const run = trailingDigitSepRun(raw.normalize("NFKC"));
+  if (BLOCK_THEN_SEP.test(run)) return true;
+  const digits = (run.match(/\p{Nd}/gu) ?? []).length;
+  if (digits >= 7 && DIGIT_SEP_DIGIT.test(run)) return true;
   return digits >= 9;
+}
+
+/**
+ * The text after the last word that is neither a decimal digit nor a separator, with one
+ * exception: a lone letter, mark or other character (between run characters, or at either end of
+ * the text) is a typo inside the number, not a word, so it is skipped and the run goes on through it (T-1288). '111111-222222-33x'
+ * is judged as '111111-222222-33'. A real word ('ada', 'host') is two or more characters and still
+ * ends the run. The lone character is dropped, not turned into a separator, so an 8-character key
+ * ID such as '12345B78' keeps its digits unseparated and stays searchable. Only one stray
+ * character per gap is covered; two in a row ('11xy11') are a word to this guard.
+ */
+function trailingDigitSepRun(norm: string): string {
+  const chars = Array.from(norm);
+  const isRun = (c: string | undefined) => c !== undefined && DIGIT_OR_SEP.test(c);
+  const kept: string[] = [];
+  for (let i = 0; i < chars.length; i++) {
+    const c = chars[i] as string;
+    const prev = chars[i - 1];
+    const next = chars[i + 1];
+    const lone =
+      !isRun(c) && (prev === undefined || isRun(prev)) && (next === undefined || isRun(next));
+    if (lone) continue;
+    kept.push(c);
+  }
+  let start = kept.length;
+  while (start > 0 && isRun(kept[start - 1])) start--;
+  return kept.slice(start).join("");
 }
 
 /** True when the browser must refuse the query: a full recovery password or the start of one. */
