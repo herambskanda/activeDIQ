@@ -3,6 +3,7 @@ package read_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"testing"
@@ -508,5 +509,33 @@ func TestFeedTombstoneIsDeliveredAsRecycled(t *testing.T) {
 	bs, err := feedAll(startFeed(t, f), resumeReq(validCookie()))
 	if err != nil || len(bs) != 1 || bs[0].GetChanges()[0].GetState() != connectorv1.ObjectState_OBJECT_STATE_RECYCLED {
 		t.Fatalf("%v %v", err, bs)
+	}
+}
+
+// A newly visible 50,000-member group arrives as one AttributeChange; the batch would exceed the
+// client's receive limit, so the call is refused with LIMIT_EXCEEDED("batch_bytes"), not cut off
+// by the transport (T-1283).
+func TestFeedOversizedBatchIsRefusedNotTransportError(t *testing.T) {
+	f := newFsrc()
+	vals := make([][]byte, 50_000)
+	for i := range vals {
+		vals[i] = []byte(fmt.Sprintf("CN=member-%05d,OU=Employees,OU=Headquarters,DC=lab,DC=example,DC=test", i))
+	}
+	f.pages = []ad.DirSyncPage{{Cookie: []byte("p1"), Changes: []ad.ObjectChange{{GUID: g(objGUID), State: ad.StateLive, DN: "CN=big,DC=lab",
+		Attributes: []ad.AttributeChange{{Name: "member", Op: ad.OpSet, Values: vals}}}}}}
+	bs, err := feedAll(startFeed(t, f), resumeReq(validCookie()))
+	if code(err) != connectorv1.ErrorCode_ERROR_CODE_LIMIT_EXCEEDED || len(bs) != 0 {
+		t.Fatalf("want LIMIT_EXCEEDED and no batch, got %v, %d batches", err, len(bs))
+	}
+	var re *client.RemoteError
+	if !errors.As(client.FromStatus(err), &re) {
+		t.Fatalf("not a remote error: %v", err)
+	}
+	d := re.Err.GetLimit()
+	if re.Err.GetRetry() != connectorv1.RetryAdvice_RETRY_ADVICE_NEVER {
+		t.Fatalf("retry %v", re.Err.GetRetry())
+	}
+	if d == nil || (d.GetLimit() != "batch_bytes" || d.GetValue() <= 3<<20) {
+		t.Fatalf("limit details %v", d)
 	}
 }

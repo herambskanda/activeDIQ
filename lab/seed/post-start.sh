@@ -31,6 +31,16 @@ printf 'dn: %s\nchangetype: modify\nreplace: nTSecurityDescriptor\nnTSecurityDes
   | ldbmodify -H /var/lib/samba/private/sam.ldb --show-deleted >/dev/null
 echo "[lab] granted svc-activediq read on Deleted Objects"
 
+# Read of the Password Settings Container, as a customer delegates it (reports-2 spec §13): the AD default
+# ACL hides the container from everyone but Domain Admins, and an unreadable container looks like "no PSOs".
+# Without this the sync cannot prove the PSO set was read and every lockout state stays Unknown (T-1936).
+# List, read property, list object, plus READ_CONTROL: the container is Tier-0 (C8), and the V7
+# over-privilege check must read its DACL or it cannot verify and refuses activation. The container only,
+# no inheritance: reading PSOs inside it is T-1957. Static SDDL.
+samba-tool dsacl set --objectdn="CN=Password Settings Container,CN=System,$BASEDN" \
+  --sddl="(A;;LCRPLORC;;;$svc_sid)" >/dev/null
+echo "[lab] delegated read of the Password Settings Container to svc-activediq"
+
 # Lockouts: 6 wrong passwords against a threshold of 5.
 python3 - "$MANIFEST" <<'PY' | while read -r sam; do
 import json, sys

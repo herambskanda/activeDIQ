@@ -890,6 +890,22 @@ observation.
 - A removed member whose target was deleted may not appear as `VALUES_REMOVED` on Samba (the entry is
   skipped when the target no longer resolves). Membership removal is derived by the caller from the
   member's `DELETED` and by the reconcile; both are idempotent.
+- **As captured on a Windows DC (T-1320, dc1, Server 2025, Recycle Bin on, 2026-11-14; goldens in
+  `internal/directory/sync/testdata/windows/`, pinned by `windows_golden_test.go`).** These replace the
+  `[UNVERIFIED Windows]` marks on the points below.
+  - A `DELETED` change has the tombstone DN (`CN=x\0ADEL:<guid>,CN=Deleted Objects,…`), a `parent_guid` that is
+    the **Deleted Objects container** (not the old parent: the mapper must not move the object there), and only
+    `name` and `lastKnownParent`. **`objectClass` is not returned for a tombstone**, whatever the request names; the
+    mandatory set is therefore a request, not a promise. `cn` is never sent (the RDN is `name`).
+  - An object created and deleted between two polls arrives **once**, `DELETED`, with the full attribute set
+    (class, SID, account name, `whenCreated`): the inventory's first sight of it is its tombstone.
+  - A `RECYCLED` change keeps the tombstone DN and carries only what recycling leaves (`accountExpires`,
+    `primaryGroupID`, `pwdLastSet` on a user): no class, SID or account name. `isDeleted`/`isRecycled` arrive as
+    `state`, never as attributes. The state is reached by garbage collection after `msDS-DeletedObjectLifetime`.
+  - A `member` delta names its values **by DN only, with no GUID**, in one `VALUES_ADDED` or `VALUES_REMOVED`
+    attribute. 1600 values (above MaxValRange 1500) arrive in one attribute with no `;range=` suffix. With the
+    mapper's rule an add of DN-only members is not applied and a removal ends the group's edges and asks for a
+    read, so on Windows membership is in practice kept by the group read, not by deltas (bug T-2038).
 
 ### 6.5 What the feed cannot promise, and what the caller must do
 
@@ -902,6 +918,12 @@ therefore states, the following; every `[UNVERIFIED]` needs a Windows lab case (
    `CN=Deleted Objects` ([KB 892806](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/non-administrators-view-deleted-object-container)),
    and the deleted object's own security descriptor, not the container's, may be the one evaluated
    `[UNVERIFIED Windows]`. `FEED_DELETIONS` is therefore `UNVERIFIED` in `Describe`.
+   **Windows lab, T-1257 (dc1, WS2025, Recycle Bin on, 2026-11-14):** the delegated connector identity
+   (`svc-activediq`, rights on `OU=Managed` only, not an administrator) *did* receive the tombstone of a user
+   deleted after a prime, as `DELETED` with an empty entry DN (use the GUID; `ObjectChange.DN` is display only).
+   That is one identity on one default-ACL DC, not a guarantee: customer ACLs on the deleted object and on
+   `CN=Deleted Objects` vary, so `FEED_DELETIONS` **stays `UNVERIFIED`** (this keeps CC-DESC-06 true) and the
+   reconcile pass stays mandatory. Run: `windows-lab-runs/T-1257-dirsync-20261114.log.txt`.
 2. **Gaining or losing visibility is silent.** An ACL change that makes an object unreadable gives
    no "lost access" entry and no delete-like entry; the object just stops appearing, or returns
    with fewer attributes. Gaining access is not replayed: the object appears only at its next
@@ -920,6 +942,15 @@ therefore states, the following; every `[UNVERIFIED]` needs a Windows lab case (
    maximum of one `MaxPageSize` of objects, so small batches cannot be forced there either.
    `cookie_after` at every response boundary is nevertheless defined, and mid-cycle cookies are
    tested on Windows (CC-FEED-21).
+6. **A batch is bounded at 3 MiB on the wire (T-1283).** The client's gRPC receive limit is the
+   4 MiB default. A batch cannot be split: `cookie_after` is valid only after every change in it,
+   and a `SET` value list has no range form, so a newly visible 50,000-member group arrives whole.
+   The connector measures each `ChangeBatch` before sending it and, over the bound, refuses the
+   call with `LIMIT_EXCEEDED`, `LimitDetails{limit: "batch_bytes", value: <size>}` and
+   `RETRY_ADVICE_NEVER` (a retry rebuilds the same batch). Batches already sent stand and their
+   cookie is committed. The caller treats it as a resync for that partition: a `ScopedSearch` with
+   `ValueChunk` ranges reads the group, which the feed cannot. Splitting a batch or range-chunking
+   `AttributeChange` is a contract amendment, not made here.
 
 ### 6.6 Entra
 
@@ -2481,7 +2512,7 @@ properties. AC-TS07 runs end to end as TS8 (T-1733). These are the contract-leve
 | CC-FEED-01 | `prime` | exactly one batch, `cycle_complete`, zero changes; the cookie's issuer equals the DC from `Describe` (`dsa_guid`, `invocation_id`); `highest_committed_usn_before` and `issued_at` set; no object data on the wire | S |
 | CC-FEED-02 | Create, modify, rename, move, delete a user after a prime, then `resume` | the changes arrive with the right `state` (`LIVE`, then `DELETED` for the delete); the delete carries the tombstone DN and the GUID; applying them to a reference inventory gives the directory's state | S |
 | CC-FEED-03 | `resume` with nothing changed; the same cookie resumed twice | an empty batch with `cycle_complete` and a newer `issued_at`; the same cookie yields the same changes (replay-safe) | S |
-| CC-FEED-04 | One member added to and removed from `GG-Big` | one `VALUES_ADDED` of that single value and later one `VALUES_REMOVED`, never a 3,000-value `SET`; the decoder is not the range loop | S (the Samba `0-0` removal form); W |
+| CC-FEED-04 | One member added to and removed from `GG-Big` | one `VALUES_ADDED` of that single value and later one `VALUES_REMOVED`, never a 3,000-value `SET`; the decoder is not the range loop | S (the Samba `0-0` removal form); W (T-1257: Windows sends the same `member;range=0-0` removal and `;range=1-1` addition; `decodeIncrementalName` accepts both unchanged; removing two members in one cycle gives one `VALUES_REMOVED` of two values) |
 | CC-FEED-05 | Password reset after a prime | `pwdLastSet` changes; no `unicodePwd`, `ntPwdHistory`, `lmPwdHistory`, `supplementalCredentials` or `dBCSPwd` appears in any batch under any name; `secret_attributes_dropped` is reported | S |
 | CC-FEED-06 | The bind account lacks Get-Changes | the feed works (object-security mode); the harness proves the account holds no replication right | S |
 | CC-FEED-07 | Edited `issuer.invocation_id` | `STALE_COOKIE` `INVOCATION_ID_CHANGED` before any batch | S (synthetic cookie edit on a real DC) |
@@ -2496,10 +2527,10 @@ properties. AC-TS07 runs end to end as TS8 (T-1733). These are the contract-leve
 | CC-FEED-16 | Apply order | shuffling the apply order of the changes in a cycle gives the same final inventory | S |
 | CC-FEED-17 | `start = full` on AD | `CAPABILITY_UNSUPPORTED` | S |
 | CC-FEED-18 | `attributes = ["*"]` | `INVALID_ARGUMENT`; the mandatory set is present on every change | S |
-| CC-FEED-19 | Restore the DC from a backup | `INVOCATION_ID_CHANGED` on the next call | W |
+| CC-FEED-19 | Restore the DC from a backup | `INVOCATION_ID_CHANGED` on the next call | W (**not yet run**: needs a snapshot rollback of the shared dc1; the primitive does not read `invocationId` yet, T-1257 follow-up) |
 | CC-FEED-20 | A non-administrator identity: does the feed show tombstones? | the observed answer is recorded (Samba, T-2056: invisible without read on `CN=Deleted Objects`, visible with `LCRPRC` there; that read right is the one the account is documented to need, alongside Replicating Directory Changes on Windows `[UNVERIFIED]`, T-2185), and `Describe`'s `FEED_DELETIONS` state is made consistent with it; a missing delete is caught by the reconcile in the harness's reference loop | W |
-| CC-FEED-21 | A cycle with `MoreResults` and the byte limit | a mid-cycle `cookie_after` resumes correctly; batch boundaries hold | W |
-| CC-FEED-22 | ACL change that hides, then re-exposes, an object; an inheritable-ACE change on a parent | the feed's behaviour is recorded; the reconcile finds the difference (§6.5) | W |
+| CC-FEED-21 | A cycle with `MoreResults` and the byte limit | a mid-cycle `cookie_after` resumes correctly; batch boundaries hold | W (T-1257: 2,500 changes with 900-byte descriptions arrived in 6 pages, `More` set on page 1; resuming from the page-1 cookie returns the same set) |
+| CC-FEED-22 | ACL change that hides, then re-exposes, an object; an inheritable-ACE change on a parent | the feed's behaviour is recorded; the reconcile finds the difference (§6.5) | W (T-1257: a deny ACE for the connector identity, on the object or inherited from the parent, stops all changes to it reaching the feed, with no delete-like entry; removing the ACE does **not** replay the changes made while hidden or announce the object, so only the reconcile recovers them, as §6.5 item 2 says; a control modify before each deny was seen) |
 | CC-FEED-23 | DirSync request on the wire | the DirSync control is sent critical with flags exactly `0x1 \| 0x80000000`, base is the NC root, show-deleted is attached, and the extended-DN control (flag 0, so link-value DNs carry `<GUID=…>`; **non-critical**, T-2056) is the only other control (captured by the proxy). The decoder takes the plain DN from the extended form (`plainDN`) and the member target GUID from it, so an add/remove patch can name its edge without a resync | FI |
 | CC-FEED-24 | Entra delta | `prime` and `full` work; `@removed` gives `DELETED`; `members@delta` gives added and removed; an expired token and `410` give `DELTA_TOKEN_EXPIRED`; a 429 gives `THROTTLED` with `retry_after` | E |
 | CC-FEED-25 | Secret named in a feed request | `unicodePwd`, the seeded `0x200`-only attribute and a LAPS attribute each fail the call with `SECRET_ATTRIBUTE` before any DirSync call (the harness's DC-side operation counter shows none); the same request without them succeeds | S (needs seed addition, §10) |

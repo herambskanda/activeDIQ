@@ -45,6 +45,7 @@
 - [sync cycles lessons](sync-cycles-lessons.md) — T-1200: probeValues/securityDefiner registry, xmin proof, cause mapping
 - [pwchange sync lessons](pwchange-sync-lessons.md) — T-1551: Read verdict field, memory-test fake trap, lab ACE-write GUID order
 - [object changes lessons](object-changes-lessons.md) — T-1109: chg CTE in upsert, baseline rule, RowAnchor on current object, pre-existing red
+- [feed engine lessons](feed-engine-lessons.md) — T-1319: cookie = serialized FeedCookie, NeedsRead read lives in IncrementalCycle, guidReader rig
 - [member kinds lessons](member-kinds-lessons.md) — T-1586: kinds 11-13 layout, test-helper clashes, spec items not built
 - [member kinds lessons 2](member-kinds-lessons-2.md) — T-1586 part 2: lab-tag helper clash, NestingCycle, runner test recipe
 - [user attrs lessons](user-attrs-lessons.md) — T-1111: FORCE RLS lift in migration, change-history flood hazard, photo flags only
@@ -56,3 +57,4 @@
 - [printers lessons](printers-lessons.md) — T-1719: new kind = two CHECKs + resync, OU path is dn (RP11), lab seed without rng draws
 - [EP-11 provider lessons](ep11-provider-lessons.md) — T-1005: facets, loaded-host lab run traps, refusal pkg
 - [DC-log join lessons](dcjoin-lessons.md) — T-1636: smbcontrol all, runner ctx gaps, enable/disable skipped, lab rig recipe
+- [PSC visibility lessons](psc-visibility-lessons.md) — T-1936: container hidden from svc, lab ACE needs READ_CONTROL for V7

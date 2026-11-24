@@ -167,6 +167,11 @@ func DefaultSchema() *ldapfilter.Schema {
 			ldapfilter.AttrInfo{Name: "isDeleted", Syntax: ldapfilter.SynBool},
 			ldapfilter.AttrInfo{Name: "isRecycled", Syntax: ldapfilter.SynBool},
 			ldapfilter.AttrInfo{Name: "lastKnownParent", Syntax: ldapfilter.SynDN},
+			// Domain policy intervals (T-1936): Integer8 durations, not instants (filetime.FieldFor refuses
+			// them, so they arrive as Int64Value and are decoded by filetime.DecodeInterval).
+			ldapfilter.AttrInfo{Name: "lockoutDuration", Syntax: ldapfilter.SynInt64},
+			ldapfilter.AttrInfo{Name: "maxPwdAge", Syntax: ldapfilter.SynInt64},
+			ldapfilter.AttrInfo{Name: "msDS-LogonTimeSyncInterval", Syntax: ldapfilter.SynInt32},
 		)
 	})
 	return defaultSchema
