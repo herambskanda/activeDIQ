@@ -393,6 +393,7 @@ export function buildRunBody(
   definition: Pick<Definition, "id" | "columns">,
   preset: Preset | undefined,
   view: View,
+  timeZone: string | null = viewerTimeZone(),
 ) {
   const parameters: RunParameters = {};
   if (view.days !== null) parameters.period = { kind: "last_days", days: view.days };
@@ -414,7 +415,18 @@ export function buildRunBody(
     definitionId: definition.id,
     ...(view.preset ? { presetId: view.preset } : {}),
     ...(Object.keys(parameters).length > 0 ? { parameters } : {}),
+    ...(timeZone ? { timeZone } : {}),
   };
+}
+
+/** The viewer's IANA zone (such as Europe/Berlin) from the browser, so PDF and HTML exports show their local time. */
+export function viewerTimeZone(): string | null {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return zone && zone.length <= 64 ? zone : null;
+  } catch {
+    return null;
+  }
 }
 
 // ---- header facts ------------------------------------------------------------------------
