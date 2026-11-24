@@ -183,8 +183,8 @@ async function serve(page: Page, over: Partial<Server> = {}): Promise<Server> {
           rows: Array.from({ length: n }, (_, i) => ({
             rowKey: `r${start + i}`,
             cells: [
-              { kind: "ReportCellText", value: `User ${start + i}` },
-              { kind: "ReportCellInteger", value: String(start + i) },
+              { kind: "text", value: `User ${start + i}` },
+              { kind: "integer", value: String(start + i) },
             ],
           })),
         },
