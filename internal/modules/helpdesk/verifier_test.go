@@ -258,7 +258,7 @@ func Test_verified_caller_satisfies_stepup(t *testing.T) {
 
 // Acceptance 3: after 3 wrong entries the 4th is refused, even with the right code, with the same error as a
 // wrong code: the caller cannot tell the cap from the code.
-func Test_attempt_cap_is_indistinguishable(t *testing.T) {
+func Test_otp_attempt_cap(t *testing.T) {
 	each(t, nil, func(t *testing.T, e *env) {
 		c, _ := e.issue(t, tech, user, false)
 		code := e.send.last()
@@ -286,6 +286,35 @@ func Test_attempt_cap_is_indistinguishable(t *testing.T) {
 	})
 }
 
+// Acceptance 1 (T-0204, 4.4): a correct entry consumes the code; the same code never verifies again, whether
+// the challenge is merely verified or already spent on an operation, and a re-issue does not revive it.
+func Test_otp_single_use(t *testing.T) {
+	each(t, nil, func(t *testing.T, e *env) {
+		c, _ := e.issue(t, tech, user, false)
+		code := e.send.last()
+		if err := e.verify(c.ID, tech, code); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.verify(c.ID, tech, code); err != ErrRefused {
+			t.Fatalf("second use while verified: %v, want ErrRefused", err)
+		}
+		a := AuthoriseInput{Tenant: e.ten, Technician: tech, ChallengeID: c.ID, Target: Target{conn, user}, Action: "ad.user.unlock", Operation: "o"}
+		if _, err := e.v.Authorise(context.Background(), a); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.verify(c.ID, tech, code); err != ErrRefused {
+			t.Fatalf("use after the operation consumed it: %v, want ErrRefused", err)
+		}
+		// the same code string offered to a different challenge for another target verifies nothing
+		c2, _ := e.issue(t, tech, user2, false)
+		if code != e.send.last() {
+			if err := e.verify(c2.ID, tech, code); err != ErrRefused {
+				t.Fatalf("code replayed on another challenge: %v", err)
+			}
+		}
+	})
+}
+
 // 4.9: parallel guesses never spend more than the cap.
 func Test_parallel_guesses_are_bounded(t *testing.T) {
 	each(t, nil, func(t *testing.T, e *env) {
@@ -305,7 +334,7 @@ func Test_parallel_guesses_are_bounded(t *testing.T) {
 }
 
 // 4.2: accepted at 299 s, refused at 301 s.
-func Test_lifetime(t *testing.T) {
+func Test_otp_expires(t *testing.T) {
 	each(t, nil, func(t *testing.T, e *env) {
 		c, _ := e.issue(t, tech, user, false)
 		e.advance(299 * time.Second)
@@ -438,3 +467,129 @@ func Test_code_never_stored_or_audited(t *testing.T) {
 }
 
 var _ = step.OperationID("")
+
+// fakeTOTP stands in for authn.CallerTOTP: the real gate is tested in internal/platform/authn. It records
+// whether a code was ever evaluated.
+type fakeTOTP struct {
+	mu        sync.Mutex
+	usable    bool
+	code      string
+	evaluated int
+}
+
+func (f *fakeTOTP) Usable(context.Context, store.Tx, tenant.ID, string, string) (time.Time, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return time.Now().Add(-48 * time.Hour), f.usable, nil
+}
+func (f *fakeTOTP) Check(_ context.Context, _ store.Tx, _ tenant.ID, _, _ string, code string) (bool, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.usable {
+		return false, false, nil
+	}
+	f.evaluated++
+	return code == f.code, true, nil
+}
+
+func (e *env) issueTOTP(t *testing.T) (Challenge, error) {
+	t.Helper()
+	return e.v.Issue(context.Background(), IssueInput{Tenant: e.ten, Technician: tech, Target: Target{conn, user}, Factor: FactorTOTP})
+}
+
+// AC-1: a usable TOTP verifies the caller, nothing is sent, and the audit trail names the factor.
+func Test_totp_usable_verifies(t *testing.T) {
+	each(t, nil, func(t *testing.T, e *env) {
+		f := &fakeTOTP{usable: true, code: "123456"}
+		e.v.TOTP = f
+		c, err := e.issueTOTP(t)
+		if err != nil || c.Factor != FactorTOTP || e.send.count() != 0 {
+			t.Fatalf("issue: %+v %v sent=%d", c, err, e.send.count())
+		}
+		if err := e.verify(c.ID, tech, "654321"); !errors.Is(err, ErrRefused) {
+			t.Fatalf("wrong code: %v", err)
+		}
+		if err := e.verify(c.ID, tech, "123456"); err != nil {
+			t.Fatalf("correct code refused: %v", err)
+		}
+		g, err := e.v.Authorise(context.Background(), AuthoriseInput{Tenant: e.ten, Technician: tech, ChallengeID: c.ID,
+			Target: Target{conn, user}, Action: "ad.user.unlock", Operation: "op-1"})
+		if err != nil || g.Factor() != FactorTOTP {
+			t.Fatalf("authorise: %+v %v", g, err)
+		}
+	})
+}
+
+// AC-2 and AC-3: a factor the gate refuses (notice not sent, or cooling-off) is refused at Issue, and a challenge
+// opened before the gate closed is refused at Verify with the code never evaluated and no attempt charged.
+func Test_totp_not_usable_is_refused_without_evaluation(t *testing.T) {
+	each(t, nil, func(t *testing.T, e *env) {
+		f := &fakeTOTP{usable: false, code: "123456"}
+		e.v.TOTP = f
+		if _, err := e.issueTOTP(t); !errors.Is(err, ErrNoDestination) {
+			t.Fatalf("issue on an unusable factor: %v", err)
+		}
+		f.usable = true
+		c, err := e.issueTOTP(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.usable = false
+		for i := 0; i < 5; i++ { // more than MaxAttempts: none is charged, so none can exhaust the challenge
+			if err := e.verify(c.ID, tech, "123456"); !errors.Is(err, ErrRefused) {
+				t.Fatalf("attempt %d: %v", i, err)
+			}
+		}
+		if f.evaluated != 0 {
+			t.Fatalf("code evaluated %d times on an unusable factor", f.evaluated)
+		}
+		var attempts int
+		if err := e.db.WithTenant(context.Background(), e.ten, func(ctx context.Context, tx store.Tx) error {
+			return tx.QueryRow(ctx, `SELECT attempts FROM public.helpdesk_caller_verifications WHERE id = $1::uuid`, c.ID).Scan(&attempts)
+		}); err != nil || attempts != 0 {
+			t.Fatalf("attempts = %d (%v), want 0", attempts, err)
+		}
+		if len(e.sink.kind(KindRefused)) != 5 {
+			t.Fatalf("refusals audited = %d, want 5", len(e.sink.kind(KindRefused)))
+		}
+	})
+}
+
+// A verifier-less install refuses the factor, and a TOTP has nothing to resend.
+func Test_totp_needs_port_and_cannot_resend(t *testing.T) {
+	each(t, nil, func(t *testing.T, e *env) {
+		if _, err := e.issueTOTP(t); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("no port: %v", err)
+		}
+		e.v.TOTP = &fakeTOTP{usable: true}
+		if _, err := e.v.Issue(context.Background(), IssueInput{Tenant: e.ten, Technician: tech, Target: Target{conn, user}, Factor: FactorTOTP, Resend: true}); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("resend: %v", err)
+		}
+	})
+}
+
+// AC-ENR-7: the TOTP being reset cannot authorise its own reset, and the refusal does not spend the challenge.
+func Test_totp_cannot_authorise_its_own_reset(t *testing.T) {
+	if factorMayAuthorise(FactorTOTP, "authn.enrolment.reset") || !factorMayAuthorise(FactorEmailOTP, "authn.enrolment.reset") ||
+		!factorMayAuthorise(FactorTOTP, "ad.user.unlock") {
+		t.Fatal("factorMayAuthorise: totp must be refused for the enrolment reset only")
+	}
+	each(t, nil, func(t *testing.T, e *env) {
+		e.v.TOTP = &fakeTOTP{usable: true, code: "123456"}
+		c, err := e.issueTOTP(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.verify(c.ID, tech, "123456"); err != nil {
+			t.Fatal(err)
+		}
+		in := AuthoriseInput{Tenant: e.ten, Technician: tech, ChallengeID: c.ID, Target: Target{conn, user}, Action: "authn.enrolment.reset", Operation: "op-2"}
+		if _, err := e.v.Authorise(context.Background(), in); !errors.Is(err, ErrRefused) {
+			t.Fatalf("reset by its own TOTP: %v", err)
+		}
+		in.Action = "ad.user.resetPassword"
+		if _, err := e.v.Authorise(context.Background(), in); err != nil {
+			t.Fatalf("challenge was spent by the refused reset: %v", err)
+		}
+	})
+}

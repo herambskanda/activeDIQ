@@ -26,12 +26,25 @@
         "x-activediq-tag": "helpdesk"
       },
       "ConnectionId": {
-        "description": "The Entra connection.",
+        "description": "The connection.",
         "in": "path",
         "name": "connectionId",
         "required": true,
         "schema": {
           "format": "uuid",
+          "type": "string"
+        },
+        "x-activediq-tag": "connections"
+      },
+      "ConnectionIdempotencyKey": {
+        "description": "The request ID. It names the audit events of the change and makes a retry safe.",
+        "in": "header",
+        "name": "Idempotency-Key",
+        "required": true,
+        "schema": {
+          "maxLength": 128,
+          "minLength": 8,
+          "pattern": "^[A-Za-z0-9._~-]+$",
           "type": "string"
         },
         "x-activediq-tag": "connections"
@@ -150,6 +163,16 @@
           "minLength": 1,
           "type": "string"
         }
+      },
+      "Key": {
+        "description": "The preference key. A closed registry; a key outside it is 400.",
+        "in": "path",
+        "name": "key",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/UiPreferenceKey"
+        },
+        "x-activediq-tag": "uiprefs"
       },
       "MembershipSide": {
         "description": "Which side of a membership change the names are paged from. Absent is added. Ignored for a row that is not a membership change.",
@@ -731,6 +754,44 @@
         },
         "description": "A precondition header is required"
       },
+      "PreferenceRevisionConflict": {
+        "content": {
+          "application/problem+json": {
+            "example": {
+              "current": {
+                "key": "home.widgets",
+                "revision": 3,
+                "schemaVersion": 1,
+                "value": {
+                  "widgets": [
+                    {
+                      "definitionId": "Stale-users",
+                      "id": "6f1d2c4a-8b3e-4f57-9a10-2d5c7e8b9a01",
+                      "presetId": "default",
+                      "view": "count"
+                    }
+                  ]
+                }
+              },
+              "errors": [
+                {
+                  "code": "preference_revision_conflict",
+                  "detail": "ifRevision 2 does not match the stored revision 3.",
+                  "in": "body",
+                  "pointer": "/ifRevision"
+                }
+              ],
+              "status": 409,
+              "title": "The preference changed since it was read",
+              "type": "/problems/preference-revision-conflict"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "description": "ifRevision does not match the stored revision of the preference. errors[].code is preference_revision_conflict and current is the stored preference (absent when none is stored)."
+      },
       "RateLimited": {
         "content": {
           "application/problem+json": {
@@ -956,6 +1017,44 @@
       }
     },
     "schemas": {
+      "AccountLanguage": {
+        "additionalProperties": false,
+        "description": "A language preference as a BCP 47 tag.",
+        "properties": {
+          "language": {
+            "$ref": "#/components/schemas/LanguageTag"
+          }
+        },
+        "required": [
+          "language"
+        ],
+        "type": "object",
+        "x-activediq-tag": "platform.authn"
+      },
+      "AccountProfile": {
+        "description": "The signed-in account's own profile.",
+        "properties": {
+          "displayName": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "id": {
+            "description": "The account's ID, a lower-case UUID.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "language": {
+            "$ref": "#/components/schemas/LanguageTag",
+            "description": "The account's saved language. Absent when the account has not chosen one."
+          }
+        },
+        "required": [
+          "id",
+          "displayName"
+        ],
+        "type": "object",
+        "x-activediq-tag": "platform.authn"
+      },
       "AssignmentGrant": {
         "additionalProperties": false,
         "description": "Input of delegation.assignment.grant. The caller chooses assignmentId, so a retry is the same grant. A role holding a control_plane permission is granted to an account only.",
@@ -1037,7 +1136,7 @@
         "x-activediq-tag": "delegation"
       },
       "AssignmentRootKind": {
-        "description": "What the root's guid names. The server refuses a kind it does not know.",
+        "description": "What the root's guid names. The server refuses a kind it does not know.\nnaming_context: a whole naming context. ou_subtree: an OU and everything beneath it.\nou_one_level: only the direct children of an OU, not the OU itself or deeper levels; include mode only,\nso a root with exclude true is refused with 422, and its guid is an OU, never a connection or tenant ID.\nentra_tenant: an Entra tenant. tier0_scope: the Tier-0 scope. tenant: the whole activeDIQ tenant.\n",
         "enum": [
           "naming_context",
           "ou_subtree",
@@ -1072,6 +1171,149 @@
           }
         ],
         "x-activediq-tag": "delegation"
+      },
+      "AuditEvent": {
+        "description": "One chained event, without any attribute value. Members that do not apply to the event are absent.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "component": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "connection": {
+            "description": "The connection the target belongs to, when it has one.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "credentialId": {
+            "description": "The DM-11 credential the step was transported by. Never the bind account name or SID.",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "dc": {
+            "description": "The domain controller a directory-write step was applied on.",
+            "maxLength": 253,
+            "type": "string"
+          },
+          "eventId": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "item": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "operation": {
+            "description": "The operation of a step event.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "outcome": {
+            "description": "success, failure or denied. The set is open and clients ignore values they do not know.",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "planHash": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "requester": {
+            "$ref": "#/components/schemas/AuditPrincipal"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/Int64String",
+            "description": "The position in the tenant's chain."
+          },
+          "step": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "target": {
+            "description": "The objectGUID of the target, when the event has one.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "targetClass": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "via": {
+            "description": "The principals the request passed through, nearest the requester first.",
+            "items": {
+              "$ref": "#/components/schemas/AuditPrincipal"
+            },
+            "maxItems": 16,
+            "type": "array"
+          }
+        },
+        "required": [
+          "seq",
+          "eventId",
+          "kind",
+          "at",
+          "requester",
+          "via",
+          "component",
+          "outcome"
+        ],
+        "type": "object",
+        "x-activediq-tag": "platform.audit"
+      },
+      "AuditEventList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEvent"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          "nextCursor": {
+            "maxLength": 1024,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object",
+        "x-activediq-tag": "platform.audit"
+      },
+      "AuditPrincipal": {
+        "description": "A principal of the chain. The kind is open and clients ignore values they do not know.",
+        "properties": {
+          "id": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "kind": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "type": "object",
+        "x-activediq-tag": "platform.audit"
       },
       "BreakGlassPasswordRequest": {
         "additionalProperties": false,
@@ -1200,6 +1442,107 @@
         "type": "object",
         "x-activediq-tag": "objects"
       },
+      "Connection": {
+        "additionalProperties": false,
+        "description": "One directory connection (DM-10). Nothing here is a credential or a bind identity. transport is absent for an Entra tenant.",
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "credentialId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "directoryIdentity": {
+            "description": "The forest root NC objectGUID or the Entra tenant id, in lower-case UUID text. Null until a verification has read it.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "displayName": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ConnectionKind"
+          },
+          "lastVerificationId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/ConnectionLifecycleState"
+          },
+          "transport": {
+            "$ref": "#/components/schemas/ConnectionTransport"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "verifiedAt": {
+            "description": "When the last recorded verification completed, UTC. Null when none has.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "displayName",
+          "state",
+          "directoryIdentity",
+          "credentialId",
+          "lastVerificationId",
+          "verifiedAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object",
+        "x-activediq-tag": "connections"
+      },
+      "ConnectionCreate": {
+        "additionalProperties": false,
+        "description": "What createConnection needs. transport is required for ad_forest and must be absent for entra_tenant. There is no field for a secret.",
+        "properties": {
+          "credentialId": {
+            "description": "The directory credential to bind, by id. A reference, never material.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "displayName": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ConnectionKindInput"
+          },
+          "transport": {
+            "$ref": "#/components/schemas/ConnectionTransportInput"
+          }
+        },
+        "required": [
+          "kind",
+          "displayName",
+          "credentialId"
+        ],
+        "type": "object",
+        "x-activediq-tag": "connections"
+      },
       "ConnectionHealth": {
         "additionalProperties": false,
         "description": "The health of one connection. Nothing here is a credential or an identity the connection binds as.",
@@ -1287,6 +1630,40 @@
         "x-activediq-enum": "open",
         "x-activediq-tag": "connections"
       },
+      "ConnectionKind": {
+        "description": "ad_forest (a whole AD forest) or entra_tenant.",
+        "enum": [
+          "ad_forest",
+          "entra_tenant"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "connections"
+      },
+      "ConnectionKindInput": {
+        "description": "The kinds createConnection accepts.",
+        "enum": [
+          "ad_forest",
+          "entra_tenant"
+        ],
+        "type": "string",
+        "x-activediq-tag": "connections"
+      },
+      "ConnectionLifecycleState": {
+        "description": "The DM-10 lifecycle state. Health is a separate reading (ConnectionHealthState).",
+        "enum": [
+          "draft",
+          "verifying",
+          "active",
+          "suspended",
+          "decommissioning",
+          "removed",
+          "discarded"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "connections"
+      },
       "ConnectionSummary": {
         "additionalProperties": false,
         "description": "How many connections the tenant has. A count only; no connection is identified.",
@@ -1299,6 +1676,90 @@
         },
         "required": [
           "connectionCount"
+        ],
+        "type": "object",
+        "x-activediq-tag": "connections"
+      },
+      "ConnectionTransport": {
+        "description": "How an AD connection secures LDAP. There is no third value and no way to skip certificate validation.",
+        "enum": [
+          "ldaps",
+          "starttls"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "connections"
+      },
+      "ConnectionTransportInput": {
+        "description": "The transports createConnection accepts.",
+        "enum": [
+          "ldaps",
+          "starttls"
+        ],
+        "type": "string",
+        "x-activediq-tag": "connections"
+      },
+      "ConnectionVerification": {
+        "additionalProperties": false,
+        "description": "One recorded onboarding run (DM-24), without its findings.",
+        "properties": {
+          "checkListVersion": {
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/VerificationCheck"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
+          "completedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VerificationKind"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/VerificationVerdict"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "verdict",
+          "startedAt",
+          "completedAt",
+          "checkListVersion",
+          "checks"
+        ],
+        "type": "object",
+        "x-activediq-tag": "connections"
+      },
+      "ConnectionVerificationResult": {
+        "additionalProperties": false,
+        "description": "The completed run and the connection after it.",
+        "properties": {
+          "connection": {
+            "$ref": "#/components/schemas/Connection"
+          },
+          "verification": {
+            "$ref": "#/components/schemas/ConnectionVerification"
+          }
+        },
+        "required": [
+          "connection",
+          "verification"
         ],
         "type": "object",
         "x-activediq-tag": "connections"
@@ -2106,6 +2567,118 @@
         "type": "object",
         "x-activediq-tag": "platform.health"
       },
+      "HomeWidget": {
+        "description": "One pinned report as stored. id is the server-minted identity of the widget.",
+        "properties": {
+          "definitionId": {
+            "maxLength": 64,
+            "minLength": 2,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "presetId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/HomeWidgetViewOut"
+          }
+        },
+        "required": [
+          "id",
+          "definitionId",
+          "presetId",
+          "view"
+        ],
+        "type": "object"
+      },
+      "HomeWidgetIn": {
+        "additionalProperties": false,
+        "description": "One pinned report in a write. definitionId and presetId are references checked for shape only on write; whether the report still exists and is visible is decided on read. id is minted by the server: omit it for a new widget, send it back to keep an existing one.",
+        "properties": {
+          "definitionId": {
+            "maxLength": 64,
+            "minLength": 2,
+            "pattern": "^[A-Za-z][A-Za-z0-9-]{1,63}$",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "presetId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/HomeWidgetView"
+          }
+        },
+        "required": [
+          "definitionId",
+          "presetId",
+          "view"
+        ],
+        "type": "object"
+      },
+      "HomeWidgetView": {
+        "description": "How a pinned report is drawn (spec 3.1), as a request accepts it.",
+        "enum": [
+          "count",
+          "table",
+          "trend"
+        ],
+        "type": "string"
+      },
+      "HomeWidgetViewOut": {
+        "description": "How a pinned report is drawn. Clients accept views they do not know.",
+        "enum": [
+          "count",
+          "table",
+          "trend"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open"
+      },
+      "HomeWidgetsValue": {
+        "description": "Value of home.widgets (schemaVersion 1) as stored. Array order is the order on screen.",
+        "properties": {
+          "widgets": {
+            "items": {
+              "$ref": "#/components/schemas/HomeWidget"
+            },
+            "maxItems": 12,
+            "type": "array"
+          }
+        },
+        "required": [
+          "widgets"
+        ],
+        "type": "object"
+      },
+      "HomeWidgetsValueIn": {
+        "additionalProperties": false,
+        "description": "Value of home.widgets (schemaVersion 1) in a write. Array order is the order on screen; at most 12; a duplicate (definitionId, presetId, view) triple is 400. No layout coordinates and no run parameters.",
+        "properties": {
+          "widgets": {
+            "items": {
+              "$ref": "#/components/schemas/HomeWidgetIn"
+            },
+            "maxItems": 12,
+            "type": "array"
+          }
+        },
+        "required": [
+          "widgets"
+        ],
+        "type": "object"
+      },
       "HybridClassification": {
         "description": "How the user stands in the cross-directory correlation (DM-20) under TM-D17, computed from the stored correlation and the Entra connection's takeover protection. not_hybrid: no correlation is recorded. candidate, matched, broken: the strongest recorded state (matched over candidate over broken). unknown: the facts could not be read; treat as no authority. Only a matched correlation can carry authority, and only while takeover protection is attested and neither side is Tier 0.",
         "properties": {
@@ -2316,6 +2889,17 @@
         ],
         "type": "string",
         "x-activediq-enum": "open"
+      },
+      "LanguageTag": {
+        "description": "A BCP 47 language tag in canonical case, such as `de` or `pt-BR`. Never private-use or `und`.",
+        "examples": [
+          "pt-BR"
+        ],
+        "maxLength": 35,
+        "minLength": 2,
+        "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,6}$",
+        "type": "string",
+        "x-activediq-tag": "platform.authn"
       },
       "OUCreate": {
         "additionalProperties": false,
@@ -3180,6 +3764,10 @@
           "code": {
             "maxLength": 100,
             "type": "string"
+          },
+          "current": {
+            "$ref": "#/components/schemas/UiPreference",
+            "description": "On a 409 preference-revision-conflict only: the stored preference (the UiPreference shape of getUiPreference), so the client can merge without a second call. Absent when the preference was reset in between."
           },
           "detail": {
             "maxLength": 2048,
@@ -5197,6 +5785,15 @@
           "period": {
             "$ref": "#/components/schemas/ReportPeriod"
           },
+          "showHidden": {
+            "description": "Keys of the hidden groups the run included in its rows.",
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
           "subjects": {
             "items": {
               "$ref": "#/components/schemas/ReportSubjectRef"
@@ -5212,7 +5809,8 @@
           "filters",
           "columns",
           "subjects",
-          "includeReadOnlyDcs"
+          "includeReadOnlyDcs",
+          "showHidden"
         ],
         "type": "object",
         "x-activediq-tag": "reports"
@@ -6909,6 +7507,16 @@
           "period": {
             "$ref": "#/components/schemas/ReportPeriod"
           },
+          "showHidden": {
+            "description": "Keys of the definition's hidden groups to include in the rows instead of only counting them in the header (for example probable service accounts). A key the definition does not declare is refused; a locked group cannot be shown. Absent keeps every hidden group hidden. Stored with the run parameters.",
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
           "subjects": {
             "items": {
               "$ref": "#/components/schemas/ReportSubjectRef"
@@ -8046,6 +8654,71 @@
         "type": "object",
         "x-activediq-tag": "platform.authn"
       },
+      "UiPreference": {
+        "description": "One stored preference of the caller's own account. value is shaped by key (today only home.widgets); a later key adds its own value schema.",
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/UiPreferenceKeyOut"
+          },
+          "revision": {
+            "description": "Increments on every write. Send it back as ifRevision.",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "schemaVersion": {
+            "description": "The version of the key's value schema the stored value was written with.",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "value": {
+            "$ref": "#/components/schemas/HomeWidgetsValue"
+          }
+        },
+        "required": [
+          "key",
+          "schemaVersion",
+          "revision",
+          "value"
+        ],
+        "type": "object"
+      },
+      "UiPreferenceKey": {
+        "description": "The registered preference keys, as a request accepts them. Closed; a key outside it is 400. Later keys are additive.",
+        "enum": [
+          "home.widgets"
+        ],
+        "type": "string"
+      },
+      "UiPreferenceKeyOut": {
+        "description": "The key of a stored preference. Clients accept keys they do not know.",
+        "enum": [
+          "home.widgets"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open"
+      },
+      "UiPreferencePut": {
+        "additionalProperties": false,
+        "description": "A write of the caller's own preference. The value is validated against the key in the path.",
+        "properties": {
+          "ifRevision": {
+            "description": "The revision read, or 0 to create. Anything else must equal the stored revision.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "value": {
+            "$ref": "#/components/schemas/HomeWidgetsValueIn"
+          }
+        },
+        "required": [
+          "ifRevision",
+          "value"
+        ],
+        "type": "object"
+      },
       "UserCreate": {
         "additionalProperties": false,
         "description": "A template, when given, derives sAMAccountName, userPrincipalName, cn and displayName from the attributes. initialPassword is write-only (rule 9).",
@@ -8117,6 +8790,87 @@
         ],
         "type": "object",
         "x-activediq-tag": "objects"
+      },
+      "VerificationCheck": {
+        "additionalProperties": false,
+        "description": "One check of the run (V1 to V9 for an AD forest, EV1 to EV5 for an Entra tenant). reason is a stable code, null on a pass; message is a fixed text for that code. Neither carries a DN, an object or account name, a directory result text or a secret.",
+        "properties": {
+          "check": {
+            "pattern": "^(V[1-9]|EV[1-5])$",
+            "type": "string"
+          },
+          "findingCount": {
+            "description": "Findings the run recorded under this check. The findings themselves are not in this answer.",
+            "maximum": 50000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "message": {
+            "maxLength": 512,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/VerificationOutcome"
+          },
+          "reason": {
+            "pattern": "^[a-z0-9_.]{1,64}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "maxLength": 128,
+            "type": "string"
+          }
+        },
+        "required": [
+          "check",
+          "title",
+          "outcome",
+          "reason",
+          "message",
+          "findingCount"
+        ],
+        "type": "object",
+        "x-activediq-tag": "connections"
+      },
+      "VerificationKind": {
+        "description": "Why the run happened. verifyConnection records onboarding runs.",
+        "enum": [
+          "onboarding"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "connections"
+      },
+      "VerificationOutcome": {
+        "description": "The result of one check. warn is shown and does not block; could_not_verify blocks where the answer decides a security verdict.",
+        "enum": [
+          "pass",
+          "warn",
+          "fail",
+          "could_not_verify",
+          "not_run"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "connections"
+      },
+      "VerificationVerdict": {
+        "description": "pass, refused (over-privilege only, overridable), could_not_verify or failed.",
+        "enum": [
+          "pass",
+          "refused",
+          "could_not_verify",
+          "failed"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "connections"
       },
       "VerifyCallerVerificationRequest": {
         "additionalProperties": false,
@@ -8275,6 +9029,252 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/account/profile": {
+      "get": {
+        "description": "Returns the caller's own account profile: who they are and the language they chose for the console. The console reads it at start-up and passes `language` to its locale resolution, which falls back to Accept-Language when it is absent. Only a console session has an account behind it; a bearer token answers 401. Never reads another principal.",
+        "operationId": "getAccountProfile",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountProfile"
+                }
+              }
+            },
+            "description": "The caller's profile."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "The signed-in account's profile",
+        "tags": [
+          "platform.authn"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      }
+    },
+    "/account/profile/language": {
+      "delete": {
+        "description": "Removes the caller's language preference, so the console resolves its language from the browser again. Idempotent: clearing an unset language is a 204 with no new audit event.",
+        "operationId": "clearAccountLanguage",
+        "responses": {
+          "204": {
+            "description": "The language is cleared."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Clear the signed-in account's language",
+        "tags": [
+          "platform.authn"
+        ],
+        "x-activediq-limits": {
+          "class": "write"
+        },
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      },
+      "put": {
+        "description": "Sets the caller's own language preference. The tag must be a well-formed BCP 47 language tag; it is stored in canonical case (`pt-br` becomes `pt-BR`). A tag that is malformed, private-use or `und` is 400 and nothing changes. The change is audited with the account as actor. Idempotent: setting the stored value again is a 204 with no new audit event.",
+        "operationId": "setAccountLanguage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountLanguage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The language is set."
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Set the signed-in account's language",
+        "tags": [
+          "platform.authn"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 256
+        },
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      }
+    },
+    "/audit/events": {
+      "get": {
+        "description": "Answers the tenant's audit events, oldest first by chain position (seq), filtered by any combination of dc, credentialId, target and the time range from (inclusive) to (exclusive). dc and credentialId match the public details the runner stamps on every step event that wrote to a directory (T-1629); they are matched exactly, case-insensitively for dc. The answer carries the event's Requester and Via, the chain principals behind it, and never an attribute value (values are personal data kept outside the chain).\nPaging. The page is bounded by the work the server does, not only by limit: a page may carry fewer than limit items, or none, and still carry a nextCursor when more of the chain remains to be searched. Keep following nextCursor until it is null. A cursor is opaque and is only valid with the same filters.\nThe read is itself audited (kind audit.queried, with the filters used and the count returned), and a caller without audit.read is refused with 403 and the refusal is recorded (authz.permission.denied).",
+        "operationId": "listAuditEvents",
+        "parameters": [
+          {
+            "description": "The domain controller the step was written on, as stamped on the event (a host name).",
+            "in": "query",
+            "name": "dc",
+            "required": false,
+            "schema": {
+              "maxLength": 253,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "The DM-11 credential ID the step was transported by.",
+            "in": "query",
+            "name": "credentialId",
+            "required": false,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "The objectGUID of the event's target.",
+            "in": "query",
+            "name": "target",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only events at or after this time.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only events before this time.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/PageCursor"
+          },
+          {
+            "description": "The page size. The default is 100.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditEventList"
+                }
+              }
+            },
+            "description": "A page of events"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "Search audit events",
+        "tags": [
+          "platform.audit"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-stability": "preview",
+        "x-permission": "audit.read"
+      }
+    },
     "/auth/break-glass/password": {
       "post": {
         "description": "The first factor of a local break-glass account (ADM-142). Success answers 204 and sets exactly one cookie, the pending-sign-in cookie (__Host-adiq_pending: HttpOnly, Secure, SameSite=Strict, Path=/, at most 5 minutes). The response carries no session, no token and no body. The cookie authorises nothing except the second-factor operations. Every failure has one shape, 401 /problems/sign-in-failed: unknown account, wrong password, non-local account, disabled account and throttled account are indistinguishable by status, body, headers and timing class (an unknown account still costs one password verification). A throttled account is delayed on the server, never locked (rule 3). The source-IP limiter may answer 429 with Retry-After, which does not depend on the account named. Refused on any hostname bound to AN-5 or AN-7, and outside the console source-CIDR allow-list, with the same 401.",
@@ -8770,6 +9770,95 @@
         "x-permission": "authenticated"
       }
     },
+    "/connections": {
+      "post": {
+        "description": "Creates a connection in the draft state (DM-10, spec L1) and answers it with its id. Nothing is read from the directory and nothing is activated: the connection has no directoryIdentity until a verification (verifyConnection) reads it. The connection binds an existing directory credential by credentialId (a gMSA, a keytab reference or an Entra certificate registered through the credential flow); this operation never accepts a password, keytab or key, so a secret cannot travel in this body. An AD forest needs transport ldaps or starttls, and an Entra tenant takes none. There is no option to skip certificate validation. Needs a fresh step-up (TM section 7.4, directory credential or connection changes). The Idempotency-Key is the request ID of the audit event: a retry with the same key and body answers the connection already created and changes nothing, and the same key with a different body is refused. A credential that does not exist, or that another connection already binds, answers 400 with a per-field error.",
+        "operationId": "createConnection",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConnectionIdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "credentialId": "7b1d4e90-3c52-4f0a-8a61-0e2f9d6c4b13",
+                "displayName": "corp.example.com",
+                "kind": "ad_forest",
+                "transport": "ldaps"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "createdAt": "2026-11-15T13:40:00Z",
+                  "credentialId": "7b1d4e90-3c52-4f0a-8a61-0e2f9d6c4b13",
+                  "directoryIdentity": null,
+                  "displayName": "corp.example.com",
+                  "id": "3f0c8a52-6a1e-4c1b-9d57-2a7b1e5c9a10",
+                  "kind": "ad_forest",
+                  "lastVerificationId": null,
+                  "state": "draft",
+                  "transport": "ldaps",
+                  "updatedAt": "2026-11-15T13:40:00Z",
+                  "verifiedAt": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            },
+            "description": "The connection is created, in draft"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/StepUpRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReuse"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "Create a directory connection (a draft)",
+        "tags": [
+          "connections"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 2048
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "connections.manage"
+      }
+    },
     "/connections/health": {
       "get": {
         "description": "Answers one row per directory connection in the caller's tenant that the caller may read, for the Home \"Directory health\" and \"Needs you\" panels. The row set is trimmed to the connections the caller's connections.read grant covers before anything is counted or ordered; a connection outside it is not in the answer and not in any total. Rows are ordered by displayName, then id, so the order is stable. state is synced (last sync inside its expected interval, every DC reachable), lagging (the last successful sync is older than the interval, or some but not all DCs are unreachable), dc_unreachable (no DC is reachable) or suspended (an administrator paused the connection). lastSyncAt is null and lagSeconds is null when the connection has never synced. The rows carry no credential, keytab, bind identity or service-account DN. A tenant with no connection answers 200 with an empty items list. A caller without connections.read gets 403 (never an empty list) and learns nothing about which connections exist; getConnectionSummary is the count any signed-in administrator may read.",
@@ -8949,6 +10038,69 @@
         "x-permission": "anonymous"
       }
     },
+    "/connections/{connectionId}": {
+      "get": {
+        "description": "Answers one connection the caller's connections.read grant covers: its kind, name, DM-10 lifecycle state, transport, verified directory identity (null until a verification has read it), the id of the credential it binds (a reference, never material) and the time of its last verification. A connection outside the grant, or in another tenant, answers 404, the same as one that does not exist. The answer carries no secret, bind identity or findings; the per-check result of a run is the answer of verifyConnection, which needs connections.verify (FR-16).",
+        "operationId": "getConnection",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConnectionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "createdAt": "2026-11-15T13:40:00Z",
+                  "credentialId": "7b1d4e90-3c52-4f0a-8a61-0e2f9d6c4b13",
+                  "directoryIdentity": "0b4f1c3e-52d7-4a68-9e0b-6c1d7a3f8e25",
+                  "displayName": "corp.example.com",
+                  "id": "3f0c8a52-6a1e-4c1b-9d57-2a7b1e5c9a10",
+                  "kind": "ad_forest",
+                  "lastVerificationId": "5d2a9c71-8e34-4b06-a1f7-3c9e0d5b6a42",
+                  "state": "draft",
+                  "transport": "ldaps",
+                  "updatedAt": "2026-11-15T13:41:12Z",
+                  "verifiedAt": "2026-11-15T13:41:12Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            },
+            "description": "The connection"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "Read a directory connection",
+        "tags": [
+          "connections"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "connections.read"
+      }
+    },
     "/connections/{connectionId}/takeover-attestation": {
       "post": {
         "description": "Starts the TM-D17 attestation of an Entra connection. The answer is the IdP sign-in URL (authorization code with PKCE, one delegated read-only scope, no offline access) at which a Global Administrator of that tenant signs in. The server then makes the one read of the tenant's sync features itself and discards the token. Needs a fresh step-up.",
@@ -9055,6 +10207,121 @@
         },
         "x-activediq-stability": "preview",
         "x-permission": "connections.takeover.attest"
+      }
+    },
+    "/connections/{connectionId}/verify": {
+      "post": {
+        "description": "Runs the onboarding verification (spec section 7, TM section 6.5 for AD and 6.6 for Entra) against a connection in draft and answers the recorded run: one row per check, each pass, warn, fail, could_not_verify or not_run with a stable reason code and a fixed, safe message. The run ends back in draft whatever the verdict (DM-10.I10); it never activates. A verdict of pass needs every required check answered, and an over-privilege or read-sufficiency question that could not be answered is could_not_verify, never a pass. The run is synchronous: the answer is the completed run, and a run that did not complete (the connector stream ended without its completion message) is answered 503, records no result and can be repeated. A connection that is not a draft answers 409 wrong_state. Reasons and messages never carry a DN, object name, account name, directory result text or secret; the objects behind a finding are read through the findings view, which needs connections.verify and is not part of this answer. The Idempotency-Key is the request ID of the audit events: a retry with the same key answers the run already recorded and does not start another.",
+        "operationId": "verifyConnection",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConnectionId"
+          },
+          {
+            "$ref": "#/components/parameters/ConnectionIdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "connection": {
+                    "createdAt": "2026-11-15T13:40:00Z",
+                    "credentialId": "7b1d4e90-3c52-4f0a-8a61-0e2f9d6c4b13",
+                    "directoryIdentity": "0b4f1c3e-52d7-4a68-9e0b-6c1d7a3f8e25",
+                    "displayName": "corp.example.com",
+                    "id": "3f0c8a52-6a1e-4c1b-9d57-2a7b1e5c9a10",
+                    "kind": "ad_forest",
+                    "lastVerificationId": "5d2a9c71-8e34-4b06-a1f7-3c9e0d5b6a42",
+                    "state": "draft",
+                    "transport": "ldaps",
+                    "updatedAt": "2026-11-15T13:41:12Z",
+                    "verifiedAt": "2026-11-15T13:41:12Z"
+                  },
+                  "verification": {
+                    "checkListVersion": 1,
+                    "checks": [
+                      {
+                        "check": "V5",
+                        "findingCount": 0,
+                        "message": null,
+                        "outcome": "pass",
+                        "reason": null,
+                        "title": "Identity"
+                      },
+                      {
+                        "check": "V7",
+                        "findingCount": 1,
+                        "message": "The identity is a member of a Tier-0 group.",
+                        "outcome": "fail",
+                        "reason": "tier0_group_member",
+                        "title": "Over-privilege"
+                      },
+                      {
+                        "check": "V8",
+                        "findingCount": 0,
+                        "message": null,
+                        "outcome": "pass",
+                        "reason": null,
+                        "title": "Read sufficiency"
+                      }
+                    ],
+                    "completedAt": "2026-11-15T13:41:12Z",
+                    "id": "5d2a9c71-8e34-4b06-a1f7-3c9e0d5b6a42",
+                    "kind": "onboarding",
+                    "startedAt": "2026-11-15T13:41:03Z",
+                    "verdict": "refused"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionVerificationResult"
+                }
+              }
+            },
+            "description": "The completed run and the connection as it stands after it"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReuse"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/DirectoryUnavailable"
+          }
+        },
+        "summary": "Verify a draft connection (the onboarding rights check)",
+        "tags": [
+          "connections"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 1024
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "connections.verify"
       }
     },
     "/directory/explorer/nodes/{objectGuid}": {
@@ -9897,6 +11164,223 @@
         ],
         "x-activediq-stability": "preview",
         "x-permission": "helpdesk.caller.verify"
+      }
+    },
+    "/me/preferences/{key}": {
+      "delete": {
+        "description": "Deletes the caller's own preference, so the client uses its default again. Idempotent: 204 whether or not a value was stored, and a later read is 404. It takes no ifRevision (a reset is a deliberate overwrite of whatever is stored). A later first write starts again at ifRevision 0. Session principals only: an API token is refused with 403. Needs uiprefs.self. Bookkeeping class: not audited.",
+        "operationId": "deleteUiPreference",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Key"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The preference is not stored"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Reset one of my preferences to its default",
+        "tags": [
+          "uiprefs"
+        ],
+        "x-activediq-limits": {
+          "class": "write"
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "uiprefs.self"
+      },
+      "get": {
+        "description": "Answers the caller's own preference for the key, with the revision to send as ifRevision when changing it. 404 when the preference was never set (or was reset): the client then uses its default (for home.widgets, no widgets). The server never invents a value. Session principals only: an API token is refused with 403. Needs uiprefs.self.",
+        "operationId": "getUiPreference",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Key"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "homeWidgets": {
+                    "summary": "A Home layout with one count widget",
+                    "value": {
+                      "key": "home.widgets",
+                      "revision": 3,
+                      "schemaVersion": 1,
+                      "value": {
+                        "widgets": [
+                          {
+                            "definitionId": "Stale-users",
+                            "id": "6f1d2c4a-8b3e-4f57-9a10-2d5c7e8b9a01",
+                            "presetId": "default",
+                            "view": "count"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/UiPreference"
+                }
+              }
+            },
+            "description": "The preference"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Read one of my preferences",
+        "tags": [
+          "uiprefs"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "uiprefs.self"
+      },
+      "put": {
+        "description": "Creates or replaces the caller's own preference for the key. The body carries ifRevision, the revision the client read: 0 creates, and any other value must equal the stored revision. A mismatch is 409 /problems/preference-revision-conflict with errors[].code preference_revision_conflict, and the body carries current, the stored preference, so two tabs never silently overwrite each other and the loser can merge. The value is validated against the key's schema: 400 with a per-field errors[] entry for a value that does not fit, and a key outside the closed registry is 400. Every write increments revision. No Idempotency-Key: ifRevision already makes a retry of the same write safe (a retry after success is a 409 that carries the value just written). Session principals only: an API token is refused with 403. Needs uiprefs.self. Bookkeeping class: not audited, no step-up.",
+        "operationId": "putUiPreference",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Key"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "create": {
+                  "summary": "First write (ifRevision 0); the server mints the widget id",
+                  "value": {
+                    "ifRevision": 0,
+                    "value": {
+                      "widgets": [
+                        {
+                          "definitionId": "Stale-users",
+                          "presetId": "default",
+                          "view": "count"
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/UiPreferencePut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiPreference"
+                }
+              }
+            },
+            "description": "The stored preference, with its new revision"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/PreferenceRevisionConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Set one of my preferences",
+        "tags": [
+          "uiprefs"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 16384
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "uiprefs.self"
       }
     },
     "/notify/siem-destinations": {
@@ -21239,6 +22723,10 @@
       "name": "objects"
     },
     {
+      "description": "Admin read of the audit trail. Search step events by DC, credential, target GUID and time; returns Requester and Via. Permission audit.read.",
+      "name": "platform.audit"
+    },
+    {
       "description": "Sign-in, second factor and sign-out for the console. A first factor yields a pending sign-in; only the second factor creates a session.",
       "name": "platform.authn"
     },
@@ -21257,6 +22745,10 @@
     {
       "description": "Canned reports. The library, runs over a frozen result, paging and export of a stored run, and schedules with delivery. Permissions reports.run, reports.export, reports.schedule and reports.schedule.manage_all.",
       "name": "reports"
+    },
+    {
+      "description": "The caller's own console preferences (the Home layout). Session principals only; one row per account per key, with a revision for optimistic concurrency. Permission uiprefs.self.",
+      "name": "uiprefs"
     }
   ]
 }

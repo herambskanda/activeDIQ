@@ -55,7 +55,9 @@ const (
 	ErrorCode_ERROR_CODE_CAPABILITY_UNSUPPORTED ErrorCode = 5
 	// The connection's directory identity differs from the directory the connector is bound to.
 	ErrorCode_ERROR_CODE_DIRECTORY_IDENTITY_MISMATCH ErrorCode = 6
-	// No DC (or the pinned/issuing DC) could be reached or served. Details list each attempt.
+	// No DC (or the pinned/issuing DC) could be reached or served. Details list each attempt; `dc`
+	// carries the bound DC's identity (DSA GUID) when one was known. A pin mismatch, an unavailable
+	// identity and a cancellation are NOT this code (17, 18, 19).
 	ErrorCode_ERROR_CODE_UNREACHABLE_DC ErrorCode = 10
 	// TLS or channel setup failed (certificate, hostname, signing, channel binding). Never
 	// downgraded, never retried with validation off.
@@ -71,6 +73,17 @@ const (
 	ErrorCode_ERROR_CODE_THROTTLED ErrorCode = 15
 	// A connector limit was hit (value range cap, message size, filter size, outstanding operations).
 	ErrorCode_ERROR_CODE_LIMIT_EXCEEDED ErrorCode = 16
+	// The DC that answered is not the DC the call was bound to: the caller's pinned DSA GUID names
+	// another DC, or the DC changed between the start and the end of one read (ADR-0005 rule 5,
+	// DM-15.I3). The DC did answer, so this is not UNREACHABLE_DC. `dc` names the DC observed. Never a
+	// silent switch; the caller re-plans on the DC it wants (v1.3).
+	ErrorCode_ERROR_CODE_DC_PIN_MISMATCH ErrorCode = 17
+	// The connector could not establish which DC it is bound to (rootDSE identity unreadable), so a
+	// pin or a DC switch cannot be checked. Not a statement that the DC is down (v1.3).
+	ErrorCode_ERROR_CODE_DC_IDENTITY_UNAVAILABLE ErrorCode = 18
+	// The call was cancelled by the caller or its deadline passed. Nothing is wrong with the DC and
+	// the caller must not count it as a DC failure (v1.3).
+	ErrorCode_ERROR_CODE_CANCELLED ErrorCode = 19
 	// The bound identity lacks the right (insufficientAccessRights, Graph 403). For a read of one
 	// object AD often answers noSuchObject instead, so callers must not tell the two apart for a
 	// user (LF-36 oracle).
@@ -123,6 +136,9 @@ var (
 		14: "ERROR_CODE_GLOBAL_CATALOG_NOT_ALLOWED",
 		15: "ERROR_CODE_THROTTLED",
 		16: "ERROR_CODE_LIMIT_EXCEEDED",
+		17: "ERROR_CODE_DC_PIN_MISMATCH",
+		18: "ERROR_CODE_DC_IDENTITY_UNAVAILABLE",
+		19: "ERROR_CODE_CANCELLED",
 		20: "ERROR_CODE_INSUFFICIENT_RIGHTS",
 		21: "ERROR_CODE_OBJECT_NOT_FOUND",
 		22: "ERROR_CODE_DELEGATION_ROOT_GONE",
@@ -148,6 +164,9 @@ var (
 		"ERROR_CODE_GLOBAL_CATALOG_NOT_ALLOWED":        14,
 		"ERROR_CODE_THROTTLED":                         15,
 		"ERROR_CODE_LIMIT_EXCEEDED":                    16,
+		"ERROR_CODE_DC_PIN_MISMATCH":                   17,
+		"ERROR_CODE_DC_IDENTITY_UNAVAILABLE":           18,
+		"ERROR_CODE_CANCELLED":                         19,
 		"ERROR_CODE_INSUFFICIENT_RIGHTS":               20,
 		"ERROR_CODE_OBJECT_NOT_FOUND":                  21,
 		"ERROR_CODE_DELEGATION_ROOT_GONE":              22,
@@ -1486,7 +1505,7 @@ const file_activediq_connector_v1_errors_proto_rawDesc = "" +
 	"\x12activation_refused\x18\x13 \x01(\v20.activediq.connector.v1.ActivationRefusedDetailsH\x00R\x11activationRefused\x12U\n" +
 	"\x0etarget_changed\x18\x14 \x01(\v2,.activediq.connector.v1.TargetChangedDetailsH\x00R\rtargetChangedB\t\n" +
 	"\adetailsB\x17\n" +
-	"\x15_provider_result_code*\xa3\x06\n" +
+	"\x15_provider_result_code*\x85\a\n" +
 	"\tErrorCode\x12\x1a\n" +
 	"\x16ERROR_CODE_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bERROR_CODE_INVALID_ARGUMENT\x10\x01\x12\x1e\n" +
@@ -1502,7 +1521,10 @@ const file_activediq_connector_v1_errors_proto_rawDesc = "" +
 	"\x1eERROR_CODE_UNEXPECTED_REFERRAL\x10\r\x12)\n" +
 	"%ERROR_CODE_GLOBAL_CATALOG_NOT_ALLOWED\x10\x0e\x12\x18\n" +
 	"\x14ERROR_CODE_THROTTLED\x10\x0f\x12\x1d\n" +
-	"\x19ERROR_CODE_LIMIT_EXCEEDED\x10\x10\x12\"\n" +
+	"\x19ERROR_CODE_LIMIT_EXCEEDED\x10\x10\x12\x1e\n" +
+	"\x1aERROR_CODE_DC_PIN_MISMATCH\x10\x11\x12&\n" +
+	"\"ERROR_CODE_DC_IDENTITY_UNAVAILABLE\x10\x12\x12\x18\n" +
+	"\x14ERROR_CODE_CANCELLED\x10\x13\x12\"\n" +
 	"\x1eERROR_CODE_INSUFFICIENT_RIGHTS\x10\x14\x12\x1f\n" +
 	"\x1bERROR_CODE_OBJECT_NOT_FOUND\x10\x15\x12#\n" +
 	"\x1fERROR_CODE_DELEGATION_ROOT_GONE\x10\x16\x12\x1d\n" +
