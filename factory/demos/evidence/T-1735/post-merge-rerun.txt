@@ -1,0 +1,1 @@
+post-merge a43c46862 re-run: build/vet clean; go test -race connector/*, hardening, sd all ok; AC1 TestR15bMissingWhenRestoreEnabledAndUnreadable PASS, AC2 TestRestoreGrantIsExactlyOneLCRCACEAndSystemOwner + PD + refusal PASS; no SDDL/dsacls strings in product code; no UI files. Evidence: factory/demos/evidence/T-1735/

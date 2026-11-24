@@ -33,7 +33,7 @@ func newDeletedWorld(t *testing.T, descriptor []byte) *deletedWorld {
 	w.tokens = append(w.tokens, restoreGrpSID)
 	d := &deletedWorld{world: w, head: guidN(7)}
 	// The R9 family also reads the head's own DACL (V9 missing-rights); give it one that grants everything.
-	w.putRaw(w.f.byGUID[d.head.String()], "nTSecurityDescriptor", [][]byte{sdBytes(daSID, tace{mask: dsFullControl, trustee: idSIDt})})
+	w.putRaw(w.f.byGUID[d.head.String()], "nTSecurityDescriptor", [][]byte{sdBytes(daSID, append(readReportsACEs(), tace{mask: dsFullControl, trustee: idSIDt})...)})
 	if descriptor != nil {
 		w.f.deleted[d.head.String()] = descriptor
 	}
