@@ -253,3 +253,9 @@ func fullConfig(t *testing.T) Config {
 	t.Helper()
 	return Config{DB: new(store.DB), Audit: &recSink{}, Destinations: fakeDirs{}, Authorizer: fakeAuth{}, Sender: &fakeSender{}, Keys: fakeKey{}}
 }
+
+func TestNewTenantMACKeyNeedsItsSources(t *testing.T) {
+	if _, err := NewTenantMACKey(nil, nil); err == nil {
+		t.Fatal("built without sources")
+	}
+}

@@ -40,13 +40,13 @@ func (s *sender) Send(ctx context.Context, t tenant.ID, f Factor, to Destination
 		tr = s.sms
 	}
 	if tr == nil || to.Address == "" {
-		s.log.WarnContext(ctx, "helpdesk: code not sent", "factor", string(f), "reason", "no_transport")
+		s.log.WarnContext(ctx, "helpdesk: code not sent", "factor", string(f), "tenant_id", t.String(), "reason", "no_transport")
 		return ErrDelivery
 	}
 	if err := tr.Deliver(ctx, t, to.Address, m.Subject, m.Body); err != nil {
-		s.log.WarnContext(ctx, "helpdesk: code not sent", "factor", string(f), "reason", "transport_rejected")
+		s.log.WarnContext(ctx, "helpdesk: code not sent", "factor", string(f), "tenant_id", t.String(), "reason", "transport_rejected")
 		return ErrDelivery
 	}
-	s.log.InfoContext(ctx, "helpdesk: code sent", "factor", string(f), "tenant", t.String())
+	s.log.InfoContext(ctx, "helpdesk: code sent", "factor", string(f), "tenant_id", t.String())
 	return nil
 }
