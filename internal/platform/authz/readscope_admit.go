@@ -20,7 +20,7 @@ type ObjectView struct {
 
 // Admits reports whether the scope lets its holder read the object: some grant includes it and none
 // of that grant's excludes does, and the token layer, when there is one, includes it and does not
-// exclude it. It is the same decision Evaluator.AuthorizeRead makes per target and the SQL renderer
+// exclude it, and the policy layer, when there is one, admits it as a union of grants the same way. It is the same decision Evaluator.AuthorizeRead makes per target and the SQL renderer
 // makes per row (reports contract §4.3); the rbac property test holds all three together.
 //
 // It fails closed at every step. The zero scope admits nothing. An incomplete chain, a zero ID or a
@@ -32,23 +32,43 @@ func (s ReadScope) Admits(v ObjectView) bool {
 	if s.Empty() || v.ID.IsZero() || v.Connection.IsZero() || !v.Complete || slices.Contains(v.Ancestors, ObjectID{}) {
 		return false
 	}
-	ok := false
-	for _, g := range s.grants {
-		if layerAdmits(g.Include, g.Exclude, v) {
-			ok = true
-			break
+	if !anyGrantAdmits(s.grants, v) {
+		return false
+	}
+	if s.token != nil {
+		if layerInvalid(s.token.Include, s.token.Exclude) || !layerAdmits(s.token.Include, s.token.Exclude, v) {
+			return false
 		}
 	}
-	if !ok {
+	if s.policy != nil {
+		return anyGrantAdmits(s.policy.Grants, v)
+	}
+	return true
+}
+
+// anyGrantAdmits is the union of grants: some grant includes the object and none of its excludes does.
+func anyGrantAdmits(grants []ScopeGrant, v ObjectView) bool {
+	for _, g := range grants {
+		if layerAdmits(g.Include, g.Exclude, v) {
+			return true
+		}
+	}
+	return false
+}
+
+// grantReaches reports whether a grant can admit anything in connection conn: its excludes are all
+// usable and one of its includes is usable, in conn, and not a one-level root that is the connection.
+func grantReaches(g ScopeGrant, conn ObjectID) bool {
+	if slices.ContainsFunc(g.Exclude, func(t ScopeTerm) bool { return !termUsable(t) }) {
 		return false
 	}
-	if s.token == nil {
-		return true
-	}
-	if layerInvalid(s.token.Include, s.token.Exclude) {
-		return false
-	}
-	return layerAdmits(s.token.Include, s.token.Exclude, v)
+	return slices.ContainsFunc(g.Include, func(i ScopeTerm) bool {
+		return termUsable(i) && i.Connection == conn && !(i.Kind == TermOneLevel && i.Root == conn)
+	})
+}
+
+func policyReaches(grants []ScopeGrant, conn ObjectID) bool {
+	return slices.ContainsFunc(grants, func(g ScopeGrant) bool { return grantReaches(g, conn) })
 }
 
 // layerAdmits is "some include matches and no exclude matches", with an unusable exclude excluding
@@ -118,12 +138,16 @@ type SearchRoot struct {
 // an unusable term. An empty list means the scope reaches nothing in conn and no query may be made.
 //
 // Grants that cannot admit anything (an unusable exclude) contribute no roots, and neither does a
-// scope whose token layer is invalid or whose zero value grants nothing.
+// scope whose token layer is invalid or whose zero value grants nothing. With a policy layer, no
+// root is returned for a connection no policy grant reaches.
 func (s ReadScope) SearchRoots(conn ObjectID) []SearchRoot {
 	if s.Empty() || conn.IsZero() {
 		return nil
 	}
 	if s.token != nil && layerInvalid(s.token.Include, s.token.Exclude) {
+		return nil
+	}
+	if s.policy != nil && !policyReaches(s.policy.Grants, conn) {
 		return nil
 	}
 	var out []SearchRoot

@@ -18,6 +18,16 @@ samba-tool dsacl set --objectdn="OU=Managed,$BASEDN" \
   --sddl="(A;CI;CCDCLCLORPWPDTRC;;;$svc_sid)(OA;CI;CR;00299570-246d-11d0-a768-00aa006e0529;bf967aba-0de6-11d0-a285-00aa003049e2;$svc_sid)" >/dev/null
 echo "[lab] delegated OU=Managed to svc-activediq"
 
+# Read of the Password Settings Container, as a customer delegates it (reports-2 spec §13): the AD default
+# ACL hides the container from everyone but Domain Admins, and an unreadable container looks like "no PSOs".
+# Without this the sync cannot prove the PSO set was read and every lockout state stays Unknown (T-1936).
+# List, read property, list object, plus READ_CONTROL: the container is Tier-0 (C8), and the V7
+# over-privilege check must read its DACL or it cannot verify and refuses activation. The container only,
+# no inheritance: reading PSOs inside it is T-1957. Static SDDL.
+samba-tool dsacl set --objectdn="CN=Password Settings Container,CN=System,$BASEDN" \
+  --sddl="(A;;LCRPLORC;;;$svc_sid)" >/dev/null
+echo "[lab] delegated read of the Password Settings Container to svc-activediq"
+
 # Lockouts: 6 wrong passwords against a threshold of 5.
 python3 - "$MANIFEST" <<'PY' | while read -r sam; do
 import json, sys

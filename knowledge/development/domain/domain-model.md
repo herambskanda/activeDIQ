@@ -553,6 +553,17 @@ and groups only, I9) · `state`.
   ([cross-NC move](https://learn.microsoft.com/en-us/openspecs/windows_protocols/MS-ADTS/8bcbd10f-f98b-4881-84b0-290db509cc18)).
   So sync treats an add of a known GUID in another NC as a **move**, never a delete plus a create,
   and a resync diffs the whole forest by GUID, never one NC at a time `[LAB: Windows]`.
+  **Late old-domain feed (ad-expert consult, 2026-11-14, T-1486).** Yes: the old NC's feed can deliver a
+  change for the GUID after the new NC's. DirSync cookies are per DC and per NC and the feeds are independent,
+  so observation time is no evidence of ownership; a late tombstone from the old NC even has the later
+  `observed_at`. A true cross-domain move keeps `objectGUID` and gives a new `objectSid` (old one to
+  `sIDHistory`) ([MS-ADTS](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/)); ADMT
+  clones with a new GUID, so it never shares one. The exact form of the old NC's change (deleted instance with
+  the same GUID) is `[UNVERIFIED]` `[LAB: Windows]`; Samba may differ. Rule in force: `nc_guid` moves only on a
+  LIVE change; a deleted or recycled change from an NC that does not own the row is ignored (counted stale), so
+  it cannot delete the object, flip `nc_guid` or change primary-group edges (`patch.go`, test
+  `TestPatchStaleOldDomainChangeAfterCrossDomainMove`). Residual `[UNVERIFIED]`: a late LIVE old-NC change
+  (an un-replicated old DC) would still move `nc_guid`; the SID-domain-prefix check is a follow-up ticket.
 - I2 `dn` is display-only and is refreshed on every observation.
 - I3 Secret attributes are never stored (X4, safe-primitives LF-38).
 - I4 There is one current row per identity. Its past values live in ChangeRecord (DM-18).
@@ -1339,7 +1350,7 @@ workflow requester. **Replaces (ME):** the technician (ADM-126) and workflow req
 (ADM-117).
 **Key attributes:** `kind` (`local`, `sso` with issuer+subject, `directory` with
 connection+GUID) · `directory_ref` (connection+GUID: required for `directory`, optional for `sso`,
-null for `local`) · `display_name` · `email` · `mfa_required` · `state` · `created_by`.
+null for `local`) · `display_name` · `email` · `language` (optional BCP 47 tag the account chose for the console, canonical case; null = fall back to Accept-Language; own-account API `GET /account/profile`, `PUT`/`DELETE /account/profile/language`) · `mfa_required` · `state` · `created_by`.
 **Invariants.** I1 Local accounts always require MFA (ADM-142). I2 A `directory` account is
 disabled, and its sessions revoked, when sync observes the AD user disabled or deleted, or out of
 every scope the account was admitted through. Sign-in also refuses it when `accountExpires` is in
@@ -2096,6 +2107,17 @@ applies it (spec §6.3).
 **Key attributes:** `job_id` · `item_seq` · `class` · `config` · `grants`.
 **Invariants.** I1 at most one per item; its `class` is part of the foreign key to the fidelity row, so an item that
 is `manual` or `not_supported` cannot have one. I2 insert-only for the runtime role.
+
+### DM-94 HealthFinding · T · owner `platform/health`
+**Definition.** A condition a producer asks the tenant owner to look at (for example an abandoned TOTP
+enrolment notice, ENH-09 AC-ENR-10), raised under a stable key and cleared by the producer when the
+condition ends. The console lists the open ones. A cleared finding stays as history.
+**Key attributes:** `finding_id` · `key` · `severity` (`info`, `warning`, `critical`) · `message` ·
+`raised_at` · `cleared_at`.
+**Invariants.** I1 at most one open finding per (tenant, key) (partial unique index), so raising again is
+idempotent and a re-raise after a clear opens a new row. I2 raise and clear each append an audit event in
+the same transaction, and only when they change something. I3 `message` is fixed producer text: no secret,
+no personal or directory value. I4 the runtime role cannot delete.
 
 ---
 
