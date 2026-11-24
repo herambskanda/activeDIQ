@@ -117,6 +117,21 @@
       "ref": "TM-F-SESSION"
     },
     {
+      "operation": "getAccountProfile",
+      "reason": "Reads the caller's own profile (display name and language); touches no other principal.",
+      "ref": "TM-F-SESSION"
+    },
+    {
+      "operation": "setAccountLanguage",
+      "reason": "Writes the caller's own language preference; the account is taken from the session, never from the request.",
+      "ref": "TM-F-SESSION"
+    },
+    {
+      "operation": "clearAccountLanguage",
+      "reason": "Clears the caller's own language preference; the account is taken from the session, never from the request.",
+      "ref": "TM-F-SESSION"
+    },
+    {
       "operation": "getSession",
       "reason": "Names the permissions the caller's own session holds, for display only; touches no other principal and every operation still authorises itself.",
       "ref": "TM-F-SESSION"
@@ -189,6 +204,11 @@
       "permission": "connections.takeover.attest",
       "reason": "Starting an attestation, and changing how long it stays valid, decide whether hard and soft match blocking count as attested (TM §7.4).",
       "ref": "TM-D17"
+    },
+    {
+      "permission": "connections.manage",
+      "reason": "Creating a connection binds a directory credential, which re-points the identity activeDIQ acts as (TM §7.4, directory credential or connection changes). Reads and verification do not.",
+      "ref": "TM-D16"
     },
     {
       "permission": "siem.destination.manage",

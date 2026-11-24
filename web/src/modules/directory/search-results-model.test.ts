@@ -10,7 +10,7 @@ import {
   identifiersOf,
   looksLikeRecoveryPassword,
   OBJECT_DESTINATIONS,
-  RECOVERY_PASSWORD_MESSAGE,
+  recoveryPasswordMessage,
   searchFailureOf,
   searchHref,
   segmentsOf,
@@ -46,7 +46,7 @@ describe("recovery passwords and search text", () => {
     expect(looksLikeRecoveryPassword(dashed)).toBe(true);
     expect(looksLikeRecoveryPassword(dashed.replaceAll("-", ""))).toBe(true);
     expect(looksLikeRecoveryPassword(dashed.replaceAll("-", " "))).toBe(true);
-    expect(validateSearchText(dashed)).toBe(RECOVERY_PASSWORD_MESSAGE);
+    expect(validateSearchText(dashed)).toBe(recoveryPasswordMessage());
   });
   it("refuses it in the forms ADR-0011 names: full-width and other scripts' digits", () => {
     const groups = dashed.split("-");
@@ -57,7 +57,7 @@ describe("recovery passwords and search text", () => {
     expect(looksLikeRecoveryPassword(shift(groups.join(""), 0xff10))).toBe(true);
     expect(looksLikeRecoveryPassword(groups.join("\u2013"))).toBe(true); // en dash
     expect(looksLikeRecoveryPassword(groups.join("\u3000"))).toBe(true); // ideographic space
-    expect(validateSearchText(shift(dashed, 0xff10))).toBe(RECOVERY_PASSWORD_MESSAGE);
+    expect(validateSearchText(shift(dashed, 0xff10))).toBe(recoveryPasswordMessage());
   });
   it("refuses it with dots, underscores or other separators, or beside other text", () => {
     const groups = dashed.split("-");
@@ -225,7 +225,7 @@ describe("searchFailureOf", () => {
     const refused = searchFailureOf(
       problem(400, { errors: [{ code: "query_refused", detail: "x", in: "body", pointer: "/q" }] }),
     );
-    expect(refused.detail).toBe(RECOVERY_PASSWORD_MESSAGE);
+    expect(refused.detail).toBe(recoveryPasswordMessage());
     expect(
       searchFailureOf(
         problem(400, {

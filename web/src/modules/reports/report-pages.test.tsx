@@ -198,7 +198,11 @@ describe("a report opens and runs without a Generate step", () => {
     await mount("/reports/usr-03?preset=recent", "report");
     const posts = calls.filter((c) => c.method === "POST");
     expect(posts).toHaveLength(1);
-    expect(JSON.parse(posts[0]!.body)).toEqual({ definitionId: "usr-03", presetId: "recent" });
+    expect(JSON.parse(posts[0]!.body)).toEqual({
+      definitionId: "usr-03",
+      presetId: "recent",
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
     expect(text()).toContain("Also known as: Recently Logged on Users");
     expect(text()).toContain("Synced 09:41");
     expect(text()).toContain("1,200 of 2,500 checked");

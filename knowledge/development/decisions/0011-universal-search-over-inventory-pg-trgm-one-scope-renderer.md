@@ -551,14 +551,19 @@ RLS and a non-owner role; warm cache; t = 0.5; SQL in `factory/demos/evidence/T-
      3. **On the NFKC form:**
         - more than 256 runes is refused (400);
         - **the recovery-password shape is refused**, never echoed and never logged (T-1096). The
-          shape is: after removing whitespace and every dash (`unicode.Pd`), the text holds a run of
-          48 or more decimal digits (`unicode.Nd`). NFKC turns full-width digits into ASCII, and
-          `unicode.Nd` also catches other scripts' digits, which NFKC leaves as they are.
-          A **lone** letter, mark or other character between digits and separators, or at either
-          end of the text, is transparent: it neither counts nor ends the run, so one typo inside a
-          48-digit password does not get it past the check (T-1540). Two such characters in a row
-          end the run; that limit is declared and the browser (`trailingDigitSepRun` in
-          `web/src/app/palette-wiring.ts`, T-1288) has the same rule.
+          shape is: after removing every separator, the text holds a run of 48 or more decimal
+          digits (`unicode.Nd`). A **separator** is white space, any punctuation (`unicode.P*`:
+          `.` `_` `/` `:` `-` and the rest), any symbol (`unicode.S*`), and the invisible format and
+          control characters (`unicode.Cf`, `unicode.Cc`) a paste can carry. Anything else (a letter,
+          a combining mark, a non-decimal number) ends the run, unless it is **lone**: a single
+          such character between digits and separators, or at either end of the text, is
+          transparent, so one typo inside a 48-digit password does not get it past the check
+          (T-1540). Two in a row end the run; that limit is declared and the browser has it too. NFKC turns full-width digits and
+          full-width punctuation into ASCII, and `unicode.Nd` also catches other scripts' digits,
+          which NFKC leaves as they are. BitLocker shows dashes, but a recovery password retyped or
+          pasted with `.`, `_` or `/` is the same secret (T-1269). The console's palette applies
+          the same separator class (`web/src/app/palette-wiring.ts`) and the two are kept in
+          lockstep: a change to this definition changes both and their vector tests.
      4. Only then are the query's shape (rule 9) and its normalised forms computed.
    - **Name keys and name queries** (`NormName`) go through these steps in order. Case folding comes
      **before** the table, so the table needs lowercase entries only, and an upper-case and a
@@ -1131,7 +1136,8 @@ in the nightly job. Each static check has a failing self-test fixture (T-1126).
   - **Refusals.** NUL, invalid UTF-8, more than 4 KiB of raw bytes and 257 NFKC runes are refused
     (400).
   - **Recovery passwords.** A 48-digit recovery password, in ASCII, in full-width digits and in
-    another script's digits, with and without dashes, is refused. It does not appear in the logs, in
+    another script's digits, with and without dashes, and with `.`, `_`, `/`, `:`, other punctuation or symbols, white
+    space or invisible format characters between the digits, is refused. It does not appear in the logs, in
     the traces or in the access log.
   - **Search text.** `q` on the console's `/search` route appears in no access-log or trace line;
     only its length does (rule 15). The same holds for a cursor in that URL, and the console
