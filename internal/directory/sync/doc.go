@@ -24,8 +24,9 @@
 // NC in full, reconciles on a resync and stores the prime cookie with the SyncCursor in one transaction; later
 // cycles resume from the stored cookie, one transaction per batch (lease claim, Applier.Apply, cursor advance), and
 // record the pass when the feed reports cycle_complete. A stale cookie (client.ResyncRequired), a cookie the
-// connector rejects or cannot decode, or a batch with ApplyReport.NeedsRead sets resync_required and re-establishes
-// from a full read. An unreachable or throttled DC or an incomplete feed is a *RetryableError that leaves the cursor
+// connector rejects or cannot decode it sets resync_required and re-establishes from a full read. A batch with
+// ApplyReport.NeedsRead is committed without its cookie, its objects are read by objectGUID and ingested, and the
+// cookie advances only after that. An unreachable or throttled DC or an incomplete feed is a *RetryableError that leaves the cursor
 // and cookie alone; a suspended connection pauses the NC and resumes as a resync.
 //
 // The rules the mapping holds to:
