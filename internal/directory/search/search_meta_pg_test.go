@@ -15,6 +15,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/directory/search"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/authz/authztest"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/reportsql"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
@@ -40,7 +41,8 @@ func uacObs(o inventory.Observation, uac int64, dis bool) inventory.Observation 
 func (w *world) policy(t *testing.T, maxAge, lock *filetime.Interval, psosRead bool) {
 	t.Helper()
 	err := w.db.WithTenant(context.Background(), w.tid, func(ctx context.Context, tx store.Tx) error {
-		dp := inventory.DomainPolicy{MaxPwdAge: maxAge, LockoutDuration: lock}
+		lvl := 7
+		dp := inventory.DomainPolicy{MaxPwdAge: maxAge, LockoutDuration: lock, FunctionalLevel: &lvl}
 		if psosRead {
 			dp.PSOsReadAt = now1097
 		}
@@ -314,6 +316,47 @@ func Test_cloud_only_chip(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatal(err)
+		}
+	})
+}
+
+// T-1244: the same objectGUID held by two in-scope connections. The status read is keyed by (connection,
+// GUID); a copy on another connection must not take the admitted hit's row slot and drop its chip.
+func Test_duplicate_guid_on_another_connection_keeps_the_chip(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		for round := 0; round < 3; round++ { // row order is unspecified: repeat so a slot-stealing copy shows up
+			w := newWorld(t, s)
+			w.policy(t, dayIvl(42), minIvl(30), true)
+			c2, err := connection.NewRegistry(w.db).Create(context.Background(), w.tid,
+				connection.New{Kind: connection.KindADForest, DisplayName: "c2", CredentialID: "11111111-1111-4111-8111-111111111111", Transport: connection.TransportLDAPS})
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn1 := w.conn
+			w.conn = string(c2.ID)
+			w.populate(t, inventory.Observation{Object: gDom, NC: gDom, Kind: inventory.KindOther, Class: "domainDNS", State: inventory.ObjLive},
+				w.ou(gOUA), w.ou(gOUB))
+			w.policy(t, dayIvl(42), minIvl(30), true)
+			// The copy on the second connection has another name, so only the first connection's hit is admitted.
+			other := uacObs(obj(inventory.KindUser, "user", guid(1, 1), gOUA, "Other Copy", "othercopy"), uacNormal, false)
+			w.populate(t, other)
+			w.conn = conn1
+			locked := uacObs(obj(inventory.KindUser, "user", guid(1, 1), gOUA, "Dup Locked", "duplocked"), uacNormal, false)
+			locked.LockoutTime = time.Date(2026, 11, 1, 9, 12, 0, 0, time.UTC)
+			w.populate(t, locked)
+
+			ca, _ := authz.ParseObjectID(conn1)
+			cb, _ := authz.ParseObjectID(string(c2.ID))
+			r, _ := authz.ParseObjectID(gDom)
+			sc := authztest.ReadScope(authz.ScopeGrant{Include: []authz.ScopeTerm{
+				{Kind: authz.TermNamingContext, Connection: ca, Root: r}, {Kind: authz.TermNamingContext, Connection: cb, Root: r}}})
+			g := group(w.askAt(t, sc, "Dup Locked"), reportsql.TypeUser)
+			if len(g.Items) != 1 {
+				t.Fatalf("hits = %v", names(g))
+			}
+			if k := kinds(g.Items[0]); !slices.Equal(k, []search.ChipKind{search.ChipLocked}) {
+				t.Fatalf("round %d: chips = %v, want locked", round, k)
+			}
 		}
 	})
 }

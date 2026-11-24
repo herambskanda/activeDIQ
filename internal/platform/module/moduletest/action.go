@@ -3,6 +3,7 @@ package moduletest
 import (
 	"context"
 
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 )
@@ -14,7 +15,7 @@ func Action(id operation.ActionID) operation.Action { return action{id: id} }
 type action struct{ id operation.ActionID }
 
 func (a action) Describe() operation.Descriptor {
-	return operation.Descriptor{ID: a.id, Version: 1, Permission: "test.permission",
+	return operation.Descriptor{ID: a.id, Version: 1, Permission: "test.permission", ScopeClass: authz.ScopeTenant,
 		Input: "#/components/schemas/Test", Target: operation.TargetStore,
 		Reversibility: operation.Reversible, AuditKind: "test.changed"}
 }

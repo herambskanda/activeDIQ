@@ -377,6 +377,101 @@ paths:
           $ref: shared/problems.yaml#/components/responses/Internal
         "501":
           $ref: shared/problems.yaml#/components/responses/NotImplemented
+  /account/profile:
+    get:
+      tags: [platform.authn]
+      operationId: getAccountProfile
+      summary: The signed-in account's profile
+      description: >-
+        Returns the caller's own account profile: who they are and the language they chose for the console.
+        The console reads it at start-up and passes `language` to its locale resolution, which falls back to
+        Accept-Language when it is absent. Only a console session has an account behind it; a bearer token
+        answers 401. Never reads another principal.
+      x-permission: authenticated
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The caller's profile.
+          content:
+            application/json:
+              schema:
+                $ref: platform/authn.yaml#/components/schemas/AccountProfile
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+        "501":
+          $ref: shared/problems.yaml#/components/responses/NotImplemented
+  /account/profile/language:
+    put:
+      tags: [platform.authn]
+      operationId: setAccountLanguage
+      summary: Set the signed-in account's language
+      description: >-
+        Sets the caller's own language preference. The tag must be a well-formed BCP 47 language tag; it is
+        stored in canonical case (`pt-br` becomes `pt-BR`). A tag that is malformed, private-use or `und` is
+        400 and nothing changes. The change is audited with the account as actor. Idempotent: setting the
+        stored value again is a 204 with no new audit event.
+      x-permission: authenticated
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 256
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: platform/authn.yaml#/components/schemas/AccountLanguage
+      responses:
+        "204":
+          description: The language is set.
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "415":
+          $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+        "501":
+          $ref: shared/problems.yaml#/components/responses/NotImplemented
+    delete:
+      tags: [platform.authn]
+      operationId: clearAccountLanguage
+      summary: Clear the signed-in account's language
+      description: >-
+        Removes the caller's language preference, so the console resolves its language from the browser again.
+        Idempotent: clearing an unset language is a 204 with no new audit event.
+      x-permission: authenticated
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+      security:
+        - sessionCookie: []
+      responses:
+        "204":
+          description: The language is cleared.
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+        "501":
+          $ref: shared/problems.yaml#/components/responses/NotImplemented
 components:
   schemas:
     BreakGlassPasswordRequest:
@@ -490,3 +585,34 @@ components:
           items:
             type: string
             maxLength: 128
+    AccountLanguage:
+      description: A language preference as a BCP 47 tag.
+      type: object
+      additionalProperties: false
+      required: [language]
+      properties:
+        language:
+          $ref: platform/authn.yaml#/components/schemas/LanguageTag
+    LanguageTag:
+      description: A BCP 47 language tag in canonical case, such as `de` or `pt-BR`. Never private-use or `und`.
+      type: string
+      minLength: 2
+      maxLength: 35
+      pattern: ^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,6}$
+      examples: [pt-BR]
+    AccountProfile:
+      description: The signed-in account's own profile.
+      type: object
+      required: [id, displayName]
+      properties:
+        id:
+          description: The account's ID, a lower-case UUID.
+          type: string
+          format: uuid
+        displayName:
+          type: string
+          maxLength: 200
+        language:
+          description: The account's saved language. Absent when the account has not chosen one.
+          $ref: platform/authn.yaml#/components/schemas/LanguageTag
+

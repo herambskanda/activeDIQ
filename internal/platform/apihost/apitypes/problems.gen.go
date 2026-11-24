@@ -30,6 +30,7 @@ const (
 	ProblemTypePayloadTooLarge                  = "/problems/payload-too-large"
 	ProblemTypePreconditionFailed               = "/problems/precondition-failed"
 	ProblemTypePreconditionRequired             = "/problems/precondition-required"
+	ProblemTypePreferenceRevisionConflict       = "/problems/preference-revision-conflict"
 	ProblemTypeRateLimited                      = "/problems/rate-limited"
 	ProblemTypeReportResultExpired              = "/problems/report-result-expired"
 	ProblemTypeReportRowCapExceeded             = "/problems/report-row-cap-exceeded"
@@ -164,6 +165,11 @@ func PreconditionFailed(detail string) *Problem {
 // PreconditionRequired builds a 428 /problems/precondition-required problem.
 func PreconditionRequired(detail string) *Problem {
 	return newProblem(ProblemTypePreconditionRequired, "A precondition header is required", 428, detail)
+}
+
+// PreferenceRevisionConflict builds a 409 /problems/preference-revision-conflict problem.
+func PreferenceRevisionConflict(detail string) *Problem {
+	return newProblem(ProblemTypePreferenceRevisionConflict, "The preference changed since it was read", 409, detail)
 }
 
 // RateLimited builds a 429 /problems/rate-limited problem.
