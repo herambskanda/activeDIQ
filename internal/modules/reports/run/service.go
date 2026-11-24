@@ -237,11 +237,17 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (run Run, reused b
 			return err
 		}
 		var existing string
+		var source *string // a retry never reuses the run it retries
+		var rerun *string
+		if in.RerunOf != nil {
+			x := in.RerunOf.String()
+			source, rerun = &x, &x
+		}
 		reuseWindow := ReuseWindow.Seconds()
 		if in.ScheduleID != nil {
 			reuseWindow = 0
 		}
-		switch err := tx.QueryRow(ctx, findReusable, string(in.Chain.Requester.ID), qh[:], fp[:], reuseWindow, zone).Scan(&existing); {
+		switch err := tx.QueryRow(ctx, findReusable, string(in.Chain.Requester.ID), qh[:], fp[:], reuseWindow, zone, source).Scan(&existing); {
 		case err == nil:
 			id, err := ParseID(existing)
 			if err != nil {
@@ -259,11 +265,6 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (run Run, reused b
 			return err
 		}
 		id := NewID()
-		var rerun *string
-		if in.RerunOf != nil {
-			x := in.RerunOf.String()
-			rerun = &x
-		}
 		if _, err := tx.Exec(ctx, insertRun, id.String(), in.DefinitionID, def.Def.Version, def.SHA256[:], preset, string(raw),
 			qh[:], fp[:], string(in.Chain.Requester.ID), string(chainJSON), rerun, string(cols), zone, in.ScheduleID); err != nil {
 			return err

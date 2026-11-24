@@ -76,7 +76,7 @@ type SubjectInput struct {
 
 // RootInput is one scope root of an assignment (DM-35).
 type RootInput struct {
-	Kind         string `json:"kind"` // naming_context | ou_subtree | ou_one_level | entra_tenant | tier0_scope | tenant
+	Kind         string `json:"kind"` // naming_context | ou_subtree | ou_one_level (include only) | entra_tenant | tier0_scope | tenant
 	ConnectionID string `json:"connectionId"`
 	GUID         string `json:"guid"`
 	Exclude      bool   `json:"exclude,omitempty"`
@@ -176,7 +176,7 @@ func guard(g *rbac.Grants, s step.Step) (*rbac.Grants, error) {
 func roleCreate(g *rbac.Grants) (operation.Action, error) {
 	return operation.Define(operation.Typed[RoleCreateInput, RoleCreateInput, Outcome]{
 		Descriptor: operation.Descriptor{
-			ID: RoleCreateID, Version: 1, Permission: PermRoleCreate,
+			ID: RoleCreateID, Version: 1, Permission: PermRoleCreate, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/RoleCreate",
 			Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: AuditRoleCreated, StepUp: true, ControlPlane: true,
 		},
@@ -239,7 +239,7 @@ type roleUpdatePayload struct {
 func roleUpdate(g *rbac.Grants) (operation.Action, error) {
 	return operation.Define(operation.Typed[RoleUpdateInput, roleUpdatePayload, Outcome]{
 		Descriptor: operation.Descriptor{
-			ID: RoleUpdateID, Version: 1, Permission: PermRoleUpdate,
+			ID: RoleUpdateID, Version: 1, Permission: PermRoleUpdate, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/RoleUpdate",
 			Target: operation.TargetStore, Reversibility: operation.Reversible, AuditKind: AuditRoleUpdated, StepUp: true, ControlPlane: true,
 		},
@@ -327,7 +327,7 @@ func (in GrantInput) roots() []rbac.Root {
 func grant(g *rbac.Grants) (operation.Action, error) {
 	return operation.Define(operation.Typed[GrantInput, GrantInput, Outcome]{
 		Descriptor: operation.Descriptor{
-			ID: GrantID, Version: 1, Permission: PermGrant,
+			ID: GrantID, Version: 1, Permission: PermGrant, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/AssignmentGrant",
 			Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: AuditGranted, StepUp: true, ControlPlane: true,
 		},
@@ -397,7 +397,7 @@ func grant(g *rbac.Grants) (operation.Action, error) {
 func revoke(g *rbac.Grants) (operation.Action, error) {
 	return operation.Define(operation.Typed[RevokeInput, RevokeInput, Outcome]{
 		Descriptor: operation.Descriptor{
-			ID: RevokeID, Version: 1, Permission: PermRevoke,
+			ID: RevokeID, Version: 1, Permission: PermRevoke, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/AssignmentRevoke",
 			Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: AuditRevoked, StepUp: true, ControlPlane: true,
 		},

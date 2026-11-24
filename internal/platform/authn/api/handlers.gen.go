@@ -11,6 +11,37 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
 )
 
+// ClearAccountLanguageInput is the decoded input of clearAccountLanguage: path, query and header parameters, then the body.
+type ClearAccountLanguageInput struct {
+}
+
+func (in *ClearAccountLanguageInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+}
+
+func (in *ClearAccountLanguageInput) BodyTarget() any { return nil }
+
+func (in *ClearAccountLanguageInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+}
+
+func (in *ClearAccountLanguageInput) DestroySecrets() {}
+
+// ClearAccountLanguageOutput is one of the responses clearAccountLanguage declares. Errors are returned as the error value.
+type ClearAccountLanguageOutput interface {
+	apihost.Response
+	isClearAccountLanguageOutput()
+}
+
+// ClearAccountLanguage204 is the 204 response.
+type ClearAccountLanguage204 struct {
+}
+
+func (ClearAccountLanguage204) StatusCode() int                    { return 204 }
+func (ClearAccountLanguage204) ResponseBody() any                  { return nil }
+func (ClearAccountLanguage204) ResponseHeaders() map[string]string { return nil }
+func (ClearAccountLanguage204) isClearAccountLanguageOutput()      {}
+
 // CreateWebAuthnSignInChallengeInput is the decoded input of createWebAuthnSignInChallenge: path, query and header parameters, then the body.
 type CreateWebAuthnSignInChallengeInput struct {
 	HostAdiqPending apitypes.CookieValue // cookie "__Host-adiq_pending"
@@ -51,6 +82,38 @@ func (CreateWebAuthnSignInChallenge200) StatusCode() int                        
 func (o CreateWebAuthnSignInChallenge200) ResponseBody() any                    { return o.Body }
 func (CreateWebAuthnSignInChallenge200) ResponseHeaders() map[string]string     { return nil }
 func (CreateWebAuthnSignInChallenge200) isCreateWebAuthnSignInChallengeOutput() {}
+
+// GetAccountProfileInput is the decoded input of getAccountProfile: path, query and header parameters, then the body.
+type GetAccountProfileInput struct {
+}
+
+func (in *GetAccountProfileInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+}
+
+func (in *GetAccountProfileInput) BodyTarget() any { return nil }
+
+func (in *GetAccountProfileInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+}
+
+func (in *GetAccountProfileInput) DestroySecrets() {}
+
+// GetAccountProfileOutput is one of the responses getAccountProfile declares. Errors are returned as the error value.
+type GetAccountProfileOutput interface {
+	apihost.Response
+	isGetAccountProfileOutput()
+}
+
+// GetAccountProfile200 is the 200 response.
+type GetAccountProfile200 struct {
+	Body AccountProfile
+}
+
+func (GetAccountProfile200) StatusCode() int                    { return 200 }
+func (o GetAccountProfile200) ResponseBody() any                { return o.Body }
+func (GetAccountProfile200) ResponseHeaders() map[string]string { return nil }
+func (GetAccountProfile200) isGetAccountProfileOutput()         {}
 
 // GetCSRFTokenInput is the decoded input of getCsrfToken: path, query and header parameters, then the body.
 type GetCSRFTokenInput struct {
@@ -150,6 +213,39 @@ func (ReverifyStepUp204) StatusCode() int                    { return 204 }
 func (ReverifyStepUp204) ResponseBody() any                  { return nil }
 func (ReverifyStepUp204) ResponseHeaders() map[string]string { return nil }
 func (ReverifyStepUp204) isReverifyStepUpOutput()            {}
+
+// SetAccountLanguageInput is the decoded input of setAccountLanguage: path, query and header parameters, then the body.
+type SetAccountLanguageInput struct {
+	Body AccountLanguage
+}
+
+func (in *SetAccountLanguageInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+}
+
+func (in *SetAccountLanguageInput) BodyTarget() any { return &in.Body }
+
+func (in *SetAccountLanguageInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+	in.Body.Validate(jsontext.Pointer(""), errs)
+}
+
+func (in *SetAccountLanguageInput) DestroySecrets() {}
+
+// SetAccountLanguageOutput is one of the responses setAccountLanguage declares. Errors are returned as the error value.
+type SetAccountLanguageOutput interface {
+	apihost.Response
+	isSetAccountLanguageOutput()
+}
+
+// SetAccountLanguage204 is the 204 response.
+type SetAccountLanguage204 struct {
+}
+
+func (SetAccountLanguage204) StatusCode() int                    { return 204 }
+func (SetAccountLanguage204) ResponseBody() any                  { return nil }
+func (SetAccountLanguage204) ResponseHeaders() map[string]string { return nil }
+func (SetAccountLanguage204) isSetAccountLanguageOutput()        {}
 
 // SignInBreakGlassPasswordInput is the decoded input of signInBreakGlassPassword: path, query and header parameters, then the body.
 type SignInBreakGlassPasswordInput struct {
@@ -340,10 +436,13 @@ func (VerifyWebAuthnSignIn204) isVerifyWebAuthnSignInOutput() {}
 // Handlers is the tag's handler interface: one method per operation. A handler never sees
 // *http.Request, http.ResponseWriter or the raw body (ADR-0004 rule 5).
 type Handlers interface {
+	ClearAccountLanguage(ctx context.Context, in ClearAccountLanguageInput) (ClearAccountLanguageOutput, error)
 	CreateWebAuthnSignInChallenge(ctx context.Context, in CreateWebAuthnSignInChallengeInput) (CreateWebAuthnSignInChallengeOutput, error)
+	GetAccountProfile(ctx context.Context, in GetAccountProfileInput) (GetAccountProfileOutput, error)
 	GetCSRFToken(ctx context.Context, in GetCSRFTokenInput) (GetCSRFTokenOutput, error)
 	GetSession(ctx context.Context, in GetSessionInput) (GetSessionOutput, error)
 	ReverifyStepUp(ctx context.Context, in ReverifyStepUpInput) (ReverifyStepUpOutput, error)
+	SetAccountLanguage(ctx context.Context, in SetAccountLanguageInput) (SetAccountLanguageOutput, error)
 	SignInBreakGlassPassword(ctx context.Context, in SignInBreakGlassPasswordInput) (SignInBreakGlassPasswordOutput, error)
 	SignOut(ctx context.Context, in SignOutInput) (SignOutOutput, error)
 	VerifyTOTPSignIn(ctx context.Context, in VerifyTOTPSignInInput) (VerifyTOTPSignInOutput, error)
@@ -354,6 +453,22 @@ type Handlers interface {
 // route constructors.
 func Bind(h Handlers) apihost.TagHandlers {
 	return apihost.NewTagHandlers("platform.authn",
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "clearAccountLanguage", Tag: "platform.authn", Method: "DELETE", Path: "/account/profile/language",
+			Permission: "authenticated", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "write", MaxBody: 0, Body: apihost.BodyNone, MediaType: "", Secret: false,
+		},
+			func() apihost.Input { return new(ClearAccountLanguageInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.ClearAccountLanguage(ctx, *in.(*ClearAccountLanguageInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("ClearAccountLanguage returned no output and no error")
+				}
+				return out, nil
+			}),
 		apihost.NewRoute(apihost.RouteMeta{
 			OperationID: "createWebAuthnSignInChallenge", Tag: "platform.authn", Method: "POST", Path: "/auth/second-factor/webauthn/challenge",
 			Permission: "anonymous", Anonymous: "AN-10", Scope: "platform", Stability: "preview", Deprecated: false, Sunset: "",
@@ -368,6 +483,22 @@ func Bind(h Handlers) apihost.TagHandlers {
 				}
 				if out == nil {
 					return nil, fmt.Errorf("CreateWebAuthnSignInChallenge returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "getAccountProfile", Tag: "platform.authn", Method: "GET", Path: "/account/profile",
+			Permission: "authenticated", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "read", MaxBody: 0, Body: apihost.BodyNone, MediaType: "", Secret: false,
+		},
+			func() apihost.Input { return new(GetAccountProfileInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.GetAccountProfile(ctx, *in.(*GetAccountProfileInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("GetAccountProfile returned no output and no error")
 				}
 				return out, nil
 			}),
@@ -416,6 +547,22 @@ func Bind(h Handlers) apihost.TagHandlers {
 				}
 				if out == nil {
 					return nil, fmt.Errorf("ReverifyStepUp returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "setAccountLanguage", Tag: "platform.authn", Method: "PUT", Path: "/account/profile/language",
+			Permission: "authenticated", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "write", MaxBody: 256, Body: apihost.BodyJSON, MediaType: "application/json", Secret: false,
+		},
+			func() apihost.Input { return new(SetAccountLanguageInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.SetAccountLanguage(ctx, *in.(*SetAccountLanguageInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("SetAccountLanguage returned no output and no error")
 				}
 				return out, nil
 			}),
