@@ -149,12 +149,12 @@ func TestCompile_scopeClassRule(t *testing.T) {
 
 func TestReadScope_tokenNarrowingDropsTenantWide(t *testing.T) {
 	inc := []authz.ScopeTerm{term(authz.TermSubtree, 1, 2)}
-	s := authz.NewReadScope([]authz.ScopeGrant{{Include: inc}}, &authz.TokenLayer{Include: inc}, nil, "").Granting(auditRead, true)
+	s := authz.NewReadScope([]authz.ScopeGrant{{Include: inc}}, &authz.TokenLayer{Include: inc}, nil, nil, "").Granting(auditRead, true)
 	if s.TenantWide() {
 		t.Fatal("a narrowed token must not be tenant-wide")
 	}
-	a := authz.NewReadScope(nil, nil, nil, "").Granting(auditRead, true)
-	b := authz.NewReadScope(nil, nil, nil, "").Granting(auditRead, false)
+	a := authz.NewReadScope(nil, nil, nil, nil, "").Granting(auditRead, true)
+	b := authz.NewReadScope(nil, nil, nil, nil, "").Granting(auditRead, false)
 	if a.Fingerprint() == b.Fingerprint() {
 		t.Fatal("tenant-wide must change the fingerprint")
 	}

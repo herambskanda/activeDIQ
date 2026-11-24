@@ -28,7 +28,7 @@ func TestHoldsTenantRoot(t *testing.T) {
 // A token layer drops tenant-wide authority whatever the assignment holds.
 func TestGrantingTokenLayerDropsTenantWide(t *testing.T) {
 	layer := authz.TokenLayer{}
-	s := authz.NewReadScope(nil, &layer, nil, "").Granting("reports.run", true)
+	s := authz.NewReadScope(nil, &layer, nil, nil, "").Granting("reports.run", true)
 	if s.TenantWide() {
 		t.Fatal("a scope under a token layer must not be tenant-wide")
 	}

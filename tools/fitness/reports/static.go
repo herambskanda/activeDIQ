@@ -31,7 +31,7 @@ var (
 	scopeRenderers = []string{authzDir, reportsqlDir}          // may call ReadScope.Terms and .Token
 	scopeProducers = []string{authzDir, rbacDir, authztestDir} // may call authz.NewReadScope and ReadScope.Granting
 	compileNames   = map[string]bool{"Compile": true, "CompileCount": true, "Exec": true}
-	scopeMethods   = map[string]bool{"Terms": true, "Token": true}
+	scopeMethods   = map[string]bool{"Terms": true, "Token": true, "Policy": true}
 )
 
 type staticResult struct {

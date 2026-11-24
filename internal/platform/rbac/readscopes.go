@@ -16,9 +16,8 @@ import (
 )
 
 // ErrUnsupportedChain is returned by ReadScopes.For for a chain it cannot turn into one read scope:
-// a requester who is not a human, an automation policy in the chain (its grants would have to be
-// intersected with the requester's, and a ReadScope has one token layer, not two), or more than one
-// token. The caller refuses the read; nothing is widened.
+// a requester who is not a human, or a hop that is neither an API token nor an automation policy,
+// or more than one of either. The caller refuses the read; nothing is widened.
 var ErrUnsupportedChain = errors.New("rbac: initiator chain cannot be turned into a read scope")
 
 // Reasons recorded on a ReadScope (authz.ScopeReason). They are stable and log-safe.
@@ -34,6 +33,9 @@ const (
 	// ReasonScopeTokenUnresolved marks a token whose scope narrowing has a root that is zero or not
 	// found in inventory: the token layer then grants nothing.
 	ReasonScopeTokenUnresolved authz.ScopeReason = "scope_token_root_unresolved"
+	// ReasonScopePolicyNoGrant marks an automation policy in the chain that holds the permission through
+	// no assignment that renders: the policy layer then grants nothing, as Authorize denies it.
+	ReasonScopePolicyNoGrant authz.ScopeReason = "scope_policy_grants_nothing"
 )
 
 // ScopeEvaluators finds the EP-6 evaluator that owns an assignment root kind. module.Contributions
@@ -93,6 +95,10 @@ func NewReadScopes(a *Authorizer, evals ScopeEvaluators, owner OwnerStatus, conn
 //     Tier-0 does not narrow reads (DM-35.I5), so nothing here looks at it.
 //   - An API token in the chain adds a separate layer that is AND-ed with the grants. An expired
 //     token, or one that does not list perm, is authz.ErrTokenRefused.
+//   - An automation policy in the chain adds a second layer, the union of the policy's own grants
+//     (no groups, no tenant-owner or control-plane permissions, DM-60.I2), AND-ed with the requester's.
+//     It is evaluated by the same rules as the requester's grants. A policy with no usable grant
+//     for perm makes the scope Empty.
 //   - A disabled owner, or one with no assignments left, is authz.ErrOwnerDead.
 //
 // A ReadScope that grants nothing is returned as such (Empty), with the reasons, not as an error.
@@ -103,12 +109,16 @@ func (r *ReadScopes) For(ctx context.Context, tx store.Tx, t tenant.ID, chain au
 	if chain.Validate() != nil || chain.Requester.Kind != authority.Human {
 		return authz.ReadScope{}, ErrUnsupportedChain
 	}
-	var tokenID string
+	var tokenID, policyID string
 	for _, v := range chain.Via {
-		if v.Kind != authority.APIToken || tokenID != "" {
+		switch {
+		case v.Kind == authority.APIToken && tokenID == "":
+			tokenID = string(v.ID)
+		case v.Kind == authority.Automation && policyID == "":
+			policyID = string(v.ID)
+		default:
 			return authz.ReadScope{}, ErrUnsupportedChain
 		}
-		tokenID = string(v.ID)
 	}
 	account := string(chain.Requester.ID)
 
@@ -159,7 +169,41 @@ func (r *ReadScopes) For(ctx context.Context, tx store.Tx, t tenant.ID, chain au
 			return authz.ReadScope{}, err
 		}
 	}
-	return authz.NewReadScope(grants, layer, reasons.sorted(), summary(len(grants), layer != nil)).Granting(perm, tenantWide), nil
+	var policy *authz.PolicyLayer
+	if policyID != "" {
+		if policy, err = r.policyLayer(ctx, t, policyID, perm, reasons); err != nil {
+			return authz.ReadScope{}, err
+		}
+	}
+	return authz.NewReadScope(grants, layer, policy, reasons.sorted(), summary(len(grants), layer != nil, policy != nil)).Granting(perm, tenantWide), nil
+}
+
+// policyLayer turns the automation policy's assignments into the layer AND-ed with the requester's
+// grants. It always returns a layer: a policy that holds perm through no usable grant is a layer with
+// no grants, which makes the scope Empty, as Authorize denies a policy that is not granted perm. Like
+// Authorize it takes the policy's own assignments only (Authorizer.automation), without groups.
+func (r *ReadScopes) policyLayer(ctx context.Context, t tenant.ID, policyID string, perm authz.Permission, reasons reasonSet) (*authz.PolicyLayer, error) {
+	pas, err := r.a.automation(ctx, t, policyID)
+	if err != nil {
+		return nil, err
+	}
+	layer := &authz.PolicyLayer{}
+	for _, a := range pas {
+		if !(authz.Role{Permissions: a.Permissions, TenantOwner: a.TenantOwner}).Holds(perm) {
+			continue
+		}
+		if a.Via != nil {
+			reasons.add(ReasonScopeViaNotApplied)
+			continue
+		}
+		if g, ok := r.grantOf(a, reasons); ok {
+			layer.Grants = append(layer.Grants, g)
+		}
+	}
+	if len(layer.Grants) == 0 {
+		reasons.add(ReasonScopePolicyNoGrant)
+	}
+	return layer, nil
 }
 
 // holdsTenantRoot reports whether an assignment carries an include tenant root and no exclude of it.
@@ -339,7 +383,7 @@ func (s reasonSet) sorted() []authz.ScopeReason {
 }
 
 // summary is the human text of a report run's scope_applied. It names counts, never GUIDs or names.
-func summary(grants int, narrowed bool) string {
+func summary(grants int, narrowed, policy bool) string {
 	var b strings.Builder
 	switch grants {
 	case 0:
@@ -351,6 +395,9 @@ func summary(grants int, narrowed bool) string {
 	}
 	if narrowed {
 		b.WriteString(", narrowed by the API token's scope")
+	}
+	if policy {
+		b.WriteString(", limited to what the automation policy is granted")
 	}
 	return b.String()
 }
