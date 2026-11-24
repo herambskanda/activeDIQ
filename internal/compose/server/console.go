@@ -43,6 +43,8 @@ type consoleStack struct {
 	Denials *deniedAudit
 	log     *slog.Logger
 	tenant  atomic.Pointer[tenant.ID]
+	// Accounts backs the signed-in account's profile (language).
+	Accounts *authn.Accounts
 	// held is set by ports: the unaudited tenant-scope check GET /auth/session lists permissions with.
 	held atomic.Pointer[consoleAuthz]
 }
@@ -66,6 +68,7 @@ func (c *consoleStack) Tags() apihost.TagHandlers {
 		Password:     authnhttp.PasswordCookies{Factor: c.Local},
 		SecondFactor: authnhttp.TOTPCookies{Factor: c.Second},
 		StepUp:       c.StepUp,
+		Profiles:     c.Accounts,
 		Permissions:  heldPermissions{c},
 		Log:          c.log,
 	}
@@ -122,7 +125,11 @@ func buildConsole(db *store.DB, sink audit.Sink, ks authn.KeySource, log *slog.L
 	if err != nil {
 		return nil, fmt.Errorf("server: pending sign-ins: %w", err)
 	}
-	c := &consoleStack{Sessions: sessions, StepUp: &authn.StepUp{Sessions: sessions, TOTP: totp}, Authn: au, log: log,
+	accounts, err := authn.NewAccounts(db, sessions, rbac.Owners{})
+	if err != nil {
+		return nil, fmt.Errorf("server: account store: %w", err)
+	}
+	c := &consoleStack{Accounts: accounts, Sessions: sessions, StepUp: &authn.StepUp{Sessions: sessions, TOTP: totp}, Authn: au, log: log,
 		Denials: &deniedAudit{DB: db, Sink: sink}}
 	c.Local = &authn.LocalCredentials{DB: db, Sessions: sessions, Pending: pending, Keys: ks, Audit: sink, Tenant: c.installTenant}
 	c.Second = &authn.SecondFactor{DB: db, Pending: pending, Sessions: sessions, TOTP: totp, Audit: sink}

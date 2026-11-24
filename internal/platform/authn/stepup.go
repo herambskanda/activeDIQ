@@ -260,7 +260,7 @@ func (u *StepUp) matchTOTP(ctx context.Context, tx store.Tx, sess Session, code 
 	if err != nil {
 		return false, err
 	}
-	// One guess is tested against every enrolment tried, so the number tried is capped: migration 0104
+	// One guess is tested against every enrolment tried, so the number tried is capped: migration 0105
 	// keeps an account at MaxActiveTOTPPerAccount, and an account that predates it (three active) is
 	// still limited to the oldest MaxActiveTOTPPerAccount here (T-0199 requirement 4).
 	if len(ids) > MaxActiveTOTPPerAccount {

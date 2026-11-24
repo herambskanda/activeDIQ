@@ -319,6 +319,18 @@
     },
     {
       "package": "internal/platform/authn",
+      "function": "Accounts.SetLanguage",
+      "tables": [
+        "authn_accounts"
+      ],
+      "disposition": "system",
+      "category": "signin",
+      "ticket": "T-2051",
+      "callers": [],
+      "reason": "Sets or clears the signed-in console account's own display language (a BCP 47 tag, canonicalised and bounded by a check constraint). The account and tenant come from the session, never the request, and the change is audited in the same transaction (authn.account.language_changed). It is a preference with no authority effect: it cannot widen access, grant a role or touch a credential. It is reached only through the ProfileStore interface of the profile handlers (Handlers.writeLanguage), so it has no static caller to list (ADR-0005 rule 10, Residuals)."
+    },
+    {
+      "package": "internal/platform/authn",
       "function": "Accounts.SetState",
       "tables": [
         "authn_accounts"

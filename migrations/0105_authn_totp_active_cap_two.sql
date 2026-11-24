@@ -1,4 +1,4 @@
--- 0104_authn_totp_active_cap_two: lower the active console TOTP enrolment cap from three to two
+-- 0105_authn_totp_active_cap_two: lower the active console TOTP enrolment cap from three to two
 -- (T-1489; T-0199 security review requirement 4). Step-up re-verification, like sign-in, tests every
 -- active enrolment of the account per attempt, so one guessed code is checked against N seeds. Two is
 -- the ceiling the review accepted (a current device and a spare). Forward-only: the trigger from 0036
