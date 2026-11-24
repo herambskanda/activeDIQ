@@ -11,6 +11,7 @@ import {
   gapText,
   restoreReasonText,
 } from "./model";
+import { t } from "./messages";
 import { type Side, useRowDetail } from "./use-row-detail";
 
 type Detail<K extends RowDetail["kind"]> = Extract<RowDetail, { kind: K }>;
@@ -39,12 +40,12 @@ const Pair = ({
 
 function When({ detail }: { readonly detail: RowDetail }) {
   const w = detail.when;
-  const label = detail.kind === "removed" ? "Deleted at" : "Changed at";
+  const label = detail.kind === "removed" ? t("deletedAt") : t("changedAt");
   return (
-    <Section title="When">
+    <Section title={t("secWhen")}>
       <dl className="rp-detail__kv">
         <Pair label={label}>
-          {detail.kind === "removed" && detail.onOrBefore && "on or before "}
+          {detail.kind === "removed" && detail.onOrBefore && t("onOrBefore")}
           <span className="diq-mono">
             {detail.kind === "removed"
               ? detailTimeText(detail.deletedAt)
@@ -52,16 +53,12 @@ function When({ detail }: { readonly detail: RowDetail }) {
           </span>{" "}
           <Chip tone="muted">{basisText(w.basis)}</Chip>
         </Pair>
-        <Pair label="Observed at" mono>
+        <Pair label={t("observedAt")} mono>
           {detailTimeText(w.observedAt)}
         </Pair>
-        <Pair label="Gap">{gapText(w.gapMinutes)}</Pair>
+        <Pair label={t("gap")}>{gapText(w.gapMinutes)}</Pair>
       </dl>
-      {w.observationBased && (
-        <p className="diq-hint">
-          If more than one change happened between two observations, they appear here as one.
-        </p>
-      )}
+      {w.observationBased && <p className="diq-hint">{t("mergedChanges")}</p>}
     </Section>
   );
 }
@@ -69,18 +66,23 @@ function When({ detail }: { readonly detail: RowDetail }) {
 function Who({ detail }: { readonly detail: RowDetail }) {
   const a = detail.actor;
   return (
-    <Section title="Who">
+    <Section title={t("secWho")}>
       {a.kind === "activediq" ? (
         <p>
-          Changed by <strong>{a.principal}</strong> through activeDIQ{" "}
+          {t("changedByBefore")}
+          <strong>{a.principal}</strong>
+          {t("changedByAfter")}
           <span className="diq-hint">
-            (operation <span className="diq-mono">{a.operation}</span>)
+            {t("operationPrefix")}
+            <span className="diq-mono">{a.operation}</span>
+            {t("operationSuffix")}
           </span>
         </p>
       ) : (
         <p>
-          Changed by: <strong>not recorded by AD</strong>. The directory does not hold who made this
-          change.
+          {t("changedByUnrecordedBefore")}
+          <strong>{t("changedByUnrecordedStrong")}</strong>
+          {t("changedByUnrecordedAfter")}
         </p>
       )}
     </Section>
@@ -89,21 +91,21 @@ function Who({ detail }: { readonly detail: RowDetail }) {
 
 function ObjectSection({ detail }: { readonly detail: RowDetail }) {
   const o = detail.object;
-  const logon = detailTextValue(o.logonName, "", "Not read");
+  const logon = detailTextValue(o.logonName, "");
   return (
-    <Section title={detail.kind === "removed" ? "Object (last seen by activeDIQ)" : "Object"}>
+    <Section title={detail.kind === "removed" ? t("secObjectRemoved") : t("secObject")}>
       <dl className="rp-detail__kv">
-        <Pair label="Name">{o.name}</Pair>
+        <Pair label={t("fieldName")}>{o.name}</Pair>
         {logon !== "" && (
-          <Pair label="Logon name" mono>
+          <Pair label={t("fieldLogonName")} mono>
             {logon}
           </Pair>
         )}
-        <Pair label="Domain">{o.domain}</Pair>
-        <Pair label="OU path" mono>
+        <Pair label={t("fieldDomain")}>{o.domain}</Pair>
+        <Pair label={t("fieldOuPath")} mono>
           {detailTextValue(o.ouPath)}
         </Pair>
-        <Pair label="DN" mono>
+        <Pair label={t("fieldDn")} mono>
           {detailTextValue(o.dn)}
         </Pair>
       </dl>
@@ -113,32 +115,38 @@ function ObjectSection({ detail }: { readonly detail: RowDetail }) {
 
 function Edited({ detail }: { readonly detail: Detail<"edited"> }) {
   return (
-    <Section title={`Attributes changed (${formatCount(detail.attributes.length)})`}>
+    <Section title={t("secAttributes", { count: detail.attributes.length })}>
       {detail.attributes.length === 0 ? (
-        <p>The history holds no attribute names for this change.</p>
+        <p>{t("noAttributeNames")}</p>
       ) : (
         <Table
-          caption="Attributes this change touched"
+          caption={t("attributesCaption")}
           columns={[
-            { key: "name", header: "Attribute", rowHeader: true, mono: true, cell: (a) => a.name },
+            {
+              key: "name",
+              header: t("colAttribute"),
+              rowHeader: true,
+              mono: true,
+              cell: (a) => a.name,
+            },
             {
               key: "at",
-              header: "Changed at",
+              header: t("changedAt"),
               mono: true,
               cell: (a) => detailTimeText(a.originAt),
             },
-            { key: "v", header: "Version", mono: true, cell: (a) => detailIntegerText(a.version) },
+            {
+              key: "v",
+              header: t("colVersion"),
+              mono: true,
+              cell: (a) => detailIntegerText(a.version),
+            },
           ]}
           rows={detail.attributes}
           rowKey={(a) => a.name}
         />
       )}
-      {!detail.valuesRecorded && (
-        <p className="diq-hint">
-          Names only. Old and new values are not recorded (personal values are erasable; secrets are
-          never kept).
-        </p>
-      )}
+      {!detail.valuesRecorded && <p className="diq-hint">{t("namesOnly")}</p>}
     </Section>
   );
 }
@@ -165,50 +173,47 @@ function Membership({
   const out = side === "added" ? detail.addedOutOfScope : detail.removedOutOfScope;
   const total = side === "added" ? detail.addedCount : detail.removedCount;
   return (
-    <Section title="Members">
+    <Section title={t("secMembers")}>
       <p className="rp-detail__counts">
-        <span className="diq-mono">+{formatCount(detail.addedCount)}</span> added ·{" "}
-        <span className="diq-mono">−{formatCount(detail.removedCount)}</span> removed
+        <span className="diq-mono">+{formatCount(detail.addedCount)}</span> {t("sideAddedLower")} ·{" "}
+        <span className="diq-mono">−{formatCount(detail.removedCount)}</span>{" "}
+        {t("sideRemovedLower")}
       </p>
-      <div className="rp-detail__sides" role="group" aria-label="Which members to list">
+      <div className="rp-detail__sides" role="group" aria-label={t("whichMembers")}>
         <Button
           aria-pressed={side === "added"}
           variant={side === "added" ? "primary" : "secondary"}
           onClick={() => onSide("added")}
         >
-          Added
+          {t("sideAdded")}
         </Button>
         <Button
           aria-pressed={side === "removed"}
           variant={side === "removed" ? "primary" : "secondary"}
           onClick={() => onSide("removed")}
         >
-          Removed
+          {t("sideRemoved")}
         </Button>
       </div>
       {names.length === 0 ? (
         <p>
-          {total - out === 0
-            ? `No members were ${side} that you can see.`
-            : `No ${side} members to list.`}
+          {total - out === 0 ? t("noMembersVisible", { side }) : t("noMembersToList", { side })}
         </p>
       ) : (
-        <ul className="rp-detail__names" aria-label={`Members ${side}`}>
+        <ul className="rp-detail__names" aria-label={t("membersListLabel", { side })}>
           {names.map((n) => (
             <li key={n.objectGuid}>{n.name}</li>
           ))}
         </ul>
       )}
       <p className="diq-hint" role="status">
-        Showing {formatCount(names.length)} of {formatCount(total - out)} {side} members in your
-        scope.
-        {out > 0 &&
-          ` ${formatCount(out)} ${out === 1 ? "member is" : "members are"} outside your scope: counted, not named.`}
+        {t("membersShowing", { side, shown: names.length, total: total - out })}
+        {out > 0 && ` ${t("membersOutOfScope", { count: out })}`}
       </p>
-      {moreFailed && <p role="alert">The next names could not be read. Try again.</p>}
+      {moreFailed && <p role="alert">{t("membersMoreFailed")}</p>}
       {more && (
         <Button loading={loadingMore} onClick={onMore}>
-          Show {formatCount(Math.min(60, total - out - names.length))} more
+          {t("showMore", { count: Math.min(60, total - out - names.length) })}
         </Button>
       )}
     </Section>
@@ -245,23 +250,20 @@ function Body({
         />
       )}
       {detail.kind === "credential" && (
-        <Section title="What happened">
-          <p>A password was changed or reset. No value is ever shown or kept.</p>
+        <Section title={t("secWhatHappened")}>
+          <p>{t("credentialHappened")}</p>
         </Section>
       )}
       {detail.kind === "permissions" && (
-        <Section title="What happened">
-          <p>
-            The permissions on this object changed. Metadata cannot tell an admin edit from
-            inheritance or SDProp propagation, and no security descriptor was read.
-          </p>
+        <Section title={t("secWhatHappened")}>
+          <p>{t("permissionsHappened")}</p>
         </Section>
       )}
       {detail.kind === "removed" && (
-        <Section title="Restore status">
+        <Section title={t("secRestore")}>
           <dl className="rp-detail__kv">
-            <Pair label="State">Removed (restore status unknown)</Pair>
-            <Pair label="Restorable until">Unknown</Pair>
+            <Pair label={t("restoreState")}>{t("restoreStateValue")}</Pair>
+            <Pair label={t("restorableUntil")}>{t("unknown")}</Pair>
           </dl>
           <p className="diq-hint">{restoreReasonText(detail.restoreUnknownReason)}</p>
         </Section>
@@ -285,11 +287,11 @@ function CopyLink({ path }: { readonly path: string }) {
           );
         }}
       >
-        Copy link to this change
+        {t("copyLink")}
       </Button>
       <span role="status">
-        {done === "copied" && "Copied."}
-        {done === "failed" && "Could not copy. Select the link and copy it yourself."}
+        {done === "copied" && t("copied")}
+        {done === "failed" && t("copyLinkFailed")}
       </span>
     </div>
   );
@@ -320,23 +322,20 @@ function Problem({
   return (
     <StatePanel
       tone={gone ? "neutral" : "error"}
-      title={gone ? "This change is not available" : failure.title}
+      title={gone ? t("changeGone") : failure.title}
       actions={
         gone || failure.kind === "forbidden" ? undefined : (
           <Button variant="primary" onClick={onRetry}>
-            Retry
+            {t("retry")}
           </Button>
         )
       }
     >
-      <p>
-        {gone
-          ? "The object is outside your scope or is not a row of this result. Nothing is shown rather than a partial guess."
-          : failure.detail}
-      </p>
+      <p>{gone ? t("changeGoneBody") : failure.detail}</p>
       {failure.traceId !== undefined && (
         <p>
-          Trace ID <span className="diq-mono">{failure.traceId}</span>
+          {t("traceIdLabel")}
+          <span className="diq-mono">{failure.traceId}</span>
         </p>
       )}
     </StatePanel>
@@ -357,7 +356,7 @@ export function RowDetailPane(props: RowDetailPaneProps) {
   const side = chosen.rowKey === rowKey ? chosen.side : "added";
   const { state, loadMore, retry } = useRowDetail(client, runId, rowKey, side);
   const title =
-    state.status === "ready" ? state.detail.object.name : (rowName ?? "Loading the change");
+    state.status === "ready" ? state.detail.object.name : (rowName ?? t("loadingChange"));
   return (
     <DetailDock
       title={title}
@@ -366,10 +365,10 @@ export function RowDetailPane(props: RowDetailPaneProps) {
       onPrev={onPrev}
       onNext={onNext}
       position={position}
-      positionLabel={(i, n) => `row ${formatCount(i)} of ${formatCount(n)}`}
+      positionLabel={(i, n) => t("rowPosition", { index: i, total: n })}
       footer={<CopyLink path={linkPath} />}
     >
-      {state.status === "loading" && <Skeleton label="Loading the change" rows={6} />}
+      {state.status === "loading" && <Skeleton label={t("loadingChange")} rows={6} />}
       {state.status === "failed" && <Problem failure={state.failure} onRetry={retry} />}
       {state.status === "ready" && (
         <Body

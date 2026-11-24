@@ -104,6 +104,14 @@ describe("view in the address bar", () => {
 });
 
 describe("buildRunBody", () => {
+  it("sends the viewer's IANA time zone", () => {
+    const body = buildRunBody({ id: "usr-03", columns }, undefined, EMPTY_VIEW, "Europe/Berlin");
+    expect(body.timeZone).toBe("Europe/Berlin");
+    expect(buildRunBody({ id: "usr-03", columns }, undefined, EMPTY_VIEW, null)).not.toHaveProperty(
+      "timeZone",
+    );
+  });
+
   const columns = [col("name", "text"), col("days_since", "integer")];
   const preset = {
     id: "inactive",
@@ -115,7 +123,7 @@ describe("buildRunBody", () => {
   } as Preset;
   it("sends only the preset for an unchanged view", () => {
     expect(
-      buildRunBody({ id: "usr-03", columns }, preset, { ...EMPTY_VIEW, preset: "inactive" }),
+      buildRunBody({ id: "usr-03", columns }, preset, { ...EMPTY_VIEW, preset: "inactive" }, null),
     ).toEqual({
       definitionId: "usr-03",
       presetId: "inactive",

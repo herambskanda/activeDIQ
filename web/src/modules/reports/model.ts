@@ -15,23 +15,38 @@ import type {
   RunParameters,
   Value,
 } from "./api";
+import { formatDateTime, formatNumber } from "../../app/i18n";
+import { t } from "./messages";
 
 // ---- categories --------------------------------------------------------------------------
 
 /** The library categories of the contract (ReportCategory), in the order the library lists them. */
-export const CATEGORIES: readonly { readonly id: string; readonly label: string }[] = [
-  { id: "users", label: "Users" },
-  { id: "passwords", label: "Passwords" },
-  { id: "groups", label: "Groups" },
-  { id: "computers", label: "Computers" },
-  { id: "contacts", label: "Contacts" },
-  { id: "organizational_units", label: "Organizational units" },
+export const CATEGORY_IDS: readonly string[] = [
+  "users",
+  "passwords",
+  "groups",
+  "computers",
+  "contacts",
+  "organizational_units",
 ];
+
+const CATEGORY_LABEL = {
+  users: () => t("categoryUsers"),
+  passwords: () => t("categoryPasswords"),
+  groups: () => t("categoryGroups"),
+  computers: () => t("categoryComputers"),
+  contacts: () => t("categoryContacts"),
+  organizational_units: () => t("categoryOrganizationalUnits"),
+} as const satisfies Record<string, () => string>;
+
+/** The categories with their labels in the current locale. */
+export const categories = (): readonly { readonly id: string; readonly label: string }[] =>
+  CATEGORY_IDS.map((id) => ({ id, label: categoryLabel(id) }));
 
 /** A category's label; a value this console does not know is shown readably rather than hidden. */
 export function categoryLabel(id: string): string {
-  const known = CATEGORIES.find((c) => c.id === id);
-  if (known) return known.label;
+  const known = (CATEGORY_LABEL as Record<string, (() => string) | undefined>)[id];
+  if (known) return known();
   const text = id.replace(/_/g, " ");
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
@@ -67,7 +82,7 @@ export function searchHits(
   if (ts.length === 0) return { hits: [], total: 0 };
   const all: Hit[] = [];
   for (const d of entries) {
-    const sub = `${categoryLabel(d.category)} · ${d.name}`;
+    const sub = t("hitSub", { category: categoryLabel(d.category), name: d.name });
     let aliased = false;
     for (const me of d.alsoKnownAs) {
       if (!hasAll(me.meName, ts)) continue;
@@ -119,21 +134,26 @@ export interface UserFilter {
   readonly value: string;
 }
 
-export const OPERATOR_LABEL: Readonly<Record<string, string>> = {
-  equals: "is",
-  not_equals: "is not",
-  contains: "contains",
-  starts_with: "starts with",
-  less_than: "is less than",
-  less_or_equal: "is at most",
-  greater_than: "is more than",
-  greater_or_equal: "is at least",
-  has_value: "has a value",
-  empty: "is empty",
-  within_last: "is within the last (days)",
-  within_next: "is within the next (days)",
-  older_than: "is older than (days)",
-};
+const OPERATOR_LABEL = {
+  equals: () => t("opEquals"),
+  not_equals: () => t("opNotEquals"),
+  contains: () => t("opContains"),
+  starts_with: () => t("opStartsWith"),
+  less_than: () => t("opLessThan"),
+  less_or_equal: () => t("opLessOrEqual"),
+  greater_than: () => t("opGreaterThan"),
+  greater_or_equal: () => t("opGreaterOrEqual"),
+  has_value: () => t("opHasValue"),
+  empty: () => t("opEmpty"),
+  within_last: () => t("opWithinLast"),
+  within_next: () => t("opWithinNext"),
+  older_than: () => t("opOlderThan"),
+} as const satisfies Record<string, () => string>;
+
+/** The words for a filter operator; an operator this console does not know is shown as sent. */
+export function operatorLabel(operator: string): string {
+  return (OPERATOR_LABEL as Record<string, (() => string) | undefined>)[operator]?.() ?? operator;
+}
 
 const OPERATORS_BY_TYPE: Readonly<Record<string, readonly string[]>> = {
   text: ["equals", "not_equals", "contains", "starts_with", "has_value", "empty"],
@@ -171,12 +191,12 @@ export function filterProblem(
 ): string | undefined {
   if (!needsValue(operator)) return undefined;
   const v = value.trim();
-  if (v === "") return "Enter a value.";
+  if (v === "") return t("enterValue");
   if (DAYS.has(operator) || column.type === "integer") {
-    if (!/^-?\d{1,15}$/.test(v)) return "Enter a whole number.";
-    if (DAYS.has(operator) && Number(v) < 0) return "Enter a number of days, zero or more.";
+    if (!/^-?\d{1,15}$/.test(v)) return t("enterWholeNumber");
+    if (DAYS.has(operator) && Number(v) < 0) return t("enterDays");
   }
-  if (column.type === "text" && v.length > 256) return "Use at most 256 characters.";
+  if (column.type === "text" && v.length > 256) return t("textTooLong", { max: 256 });
   return undefined;
 }
 
@@ -381,6 +401,7 @@ export function buildRunBody(
   definition: Pick<Definition, "id" | "columns">,
   preset: Preset | undefined,
   view: View,
+  timeZone: string | null = viewerTimeZone(),
 ) {
   const parameters: RunParameters = {};
   if (view.days !== null) parameters.period = { kind: "last_days", days: view.days };
@@ -402,6 +423,7 @@ export function buildRunBody(
     definitionId: definition.id,
     ...(view.preset ? { presetId: view.preset } : {}),
     ...(Object.keys(parameters).length > 0 ? { parameters } : {}),
+    ...(timeZone ? { timeZone } : {}),
   };
 }
 
@@ -414,28 +436,28 @@ export const isChangeHistory = (d: Pick<Definition, "dataset">) =>
   d.dataset === CHANGE_HISTORY_DATASET;
 
 /** A time the history holds, or the words for one it does not (FR-09: never blank, never a guess). */
-export function detailTimeText(t: DetailTime, unknown = "Not recorded"): string {
-  return t.kind === "time" ? formatTime(t.value) : unknown;
+export function detailTimeText(d: DetailTime): string {
+  return d.kind === "time" ? formatTime(d.value) : t("detailNotRecorded");
 }
 
-export function detailTextValue(t: DetailText, absent = "—", unknown = "Not read"): string {
-  if (t.kind === "text") return t.value;
-  return t.kind === "absent" ? absent : unknown;
+export function detailTextValue(d: DetailText, absent = t("detailAbsent")): string {
+  if (d.kind === "text") return d.value;
+  return d.kind === "absent" ? absent : t("detailNotRead");
 }
 
-export function detailIntegerText(n: DetailInteger, unknown = "Not recorded"): string {
-  return n.kind === "integer" ? n.value : unknown;
+export function detailIntegerText(n: DetailInteger): string {
+  return n.kind === "integer" ? n.value : t("detailNotRecorded");
 }
 
 /** The chip beside the changed-at time: where that time comes from. */
 export function basisText(basis: string): string {
   switch (basis) {
     case "origin":
-      return "DC time, originating";
+      return t("basisOrigin");
     case "observed":
-      return "Observed by activeDIQ";
+      return t("basisObserved");
     case "last_seen":
-      return "Last seen by activeDIQ";
+      return t("basisLastSeen");
     default:
       return basis.replace(/_/g, " ");
   }
@@ -443,16 +465,24 @@ export function basisText(basis: string): string {
 
 /** The gap line: minutes between the previous observation and this change, with the rule it comes from. */
 export function gapText(minutes: DetailInteger): string {
-  if (minutes.kind !== "integer") return "No earlier observation to compare with";
-  const n = Number(minutes.value);
-  return `${formatCount(n)} min between change and observation`;
+  if (minutes.kind !== "integer") return t("gapNone");
+  return t("gapMinutes", { minutes: Number(minutes.value) });
 }
 
 /** Why a removed object's restore status is not known (never inferred from elapsed time, spec rule 7). */
 export function restoreReasonText(reason: string): string {
-  if (reason === "deleted_objects_not_readable")
-    return "The connection account cannot read Deleted Objects, and “no such object” there is not proof the tombstone expired.";
+  if (reason === "deleted_objects_not_readable") return t("restoreDeletedObjects");
   return reason.replace(/_/g, " ");
+}
+
+/** The viewer's IANA zone (such as Europe/Berlin) from the browser, so PDF and HTML exports show their local time. */
+export function viewerTimeZone(): string | null {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return zone && zone.length <= 64 ? zone : null;
+  } catch {
+    return null;
+  }
 }
 
 // ---- header facts ------------------------------------------------------------------------
@@ -469,20 +499,31 @@ export function freshnessTone(run: Pick<Run, "freshness" | "coverage">): Freshne
 
 const MINUTE = 60_000;
 
+/** "3 h 5 min": a span of whole minutes, without "ago". */
+function spanText(minutes: number): string {
+  if (minutes < 60) return t("spanMinutes", { n: minutes });
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h < 48) return m === 0 ? t("spanHours", { h }) : t("spanHoursMinutes", { h, m });
+  return t("spanDays", { days: Math.floor(h / 24) });
+}
+
 /** "3 h 5 min ago": the age of the data, for the stale banner. */
 export function ageText(from: Date, now: Date): string {
   const minutes = Math.max(0, Math.round((now.getTime() - from.getTime()) / MINUTE));
-  if (minutes < 1) return "less than a minute ago";
-  if (minutes < 60) return `${minutes} min ago`;
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  if (h < 48) return m === 0 ? `${h} h ago` : `${h} h ${m} min ago`;
-  return `${Math.floor(h / 24)} days ago`;
+  if (minutes < 1) return t("agoLessThanMinute");
+  return t("ago", { span: spanText(minutes) });
 }
 
 /** "3 h 5 min ago" from an age in seconds, as the API states it (no clock of ours involved). */
 export function ageFromSeconds(seconds: number): string {
   return ageText(new Date(0), new Date(Math.max(0, seconds) * 1000));
+}
+
+/** The same age without "ago" ("3 h 5 min"), for a limit rather than an age. */
+function spanFromSeconds(seconds: number): string {
+  const minutes = Math.max(0, Math.round(seconds / 60));
+  return minutes < 1 ? t("spanMinutes", { n: 0 }) : spanText(minutes);
 }
 
 type StaleSource = Run["freshness"]["stale"][number];
@@ -492,12 +533,12 @@ export function staleCauseText(cause: string, thresholdSeconds: number | null): 
   switch (cause) {
     case "older_than_threshold":
       return thresholdSeconds === null
-        ? "its last sync is older than the staleness limit"
-        : `its last sync is older than the ${ageFromSeconds(thresholdSeconds).replace(" ago", "")} staleness limit`;
+        ? t("staleOlderThanLimit")
+        : t("staleOlderThanSpan", { span: spanFromSeconds(thresholdSeconds) });
     case "resync_required":
-      return "it is waiting for a full resync";
+      return t("staleResync");
     case "paused":
-      return "its sync is paused";
+      return t("stalePaused");
     default:
       return cause.replaceAll("_", " ");
   }
@@ -513,43 +554,41 @@ export function staleChipDetail(run: Pick<Run, "freshness">): string {
   const first = staleSources(run)[0];
   if (first === undefined) return "";
   const more = staleSources(run).length - 1;
-  return `last sync ${ageFromSeconds(first.ageSeconds)} (${first.connectionName}${more > 0 ? ` and ${more} more` : ""})`;
+  return t("staleChipDetail", {
+    age: ageFromSeconds(first.ageSeconds),
+    name: first.connectionName,
+    more,
+  });
 }
 
-export const formatCount = (n: number) => n.toLocaleString("en");
-
-export function formatTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-}
+export const formatCount = formatNumber;
+export const formatTime = formatDateTime;
 
 /** The words for a typed failure reason of a run (ReportFailureReason). The API's own message is the fallback. */
 export function failureText(reason: string, message: string): string {
   switch (reason) {
     case "query_timeout":
-      return "the query timed out";
+      return t("failQueryTimeout");
     case "row_cap_exceeded":
-      return "the result is over the row limit";
+      return t("failRowCap");
     case "per_dc_read_cap_exceeded":
-      return "it would read too many domain controllers";
+      return t("failPerDcCap");
     case "scope_too_large":
-      return "the scope is too large to evaluate";
+      return t("failScopeTooLarge");
     case "connection_unavailable":
-      return "a connection could not be read";
+      return t("failConnection");
     case "runner_inactive":
-      return "the account that started it is disabled or gone";
+      return t("failRunnerInactive");
     case "token_refused":
-      return "the token behind it was revoked or expired";
+      return t("failTokenRefused");
     case "definition_retired":
-      return "the report was retired before it started";
+      return t("failDefinitionRetired");
     case "interrupted":
-      return "the run was interrupted";
+      return t("failInterrupted");
     default:
       return message !== ""
         ? message.charAt(0).toLowerCase() + message.slice(1)
-        : "an internal error";
+        : t("failInternal");
   }
 }
 
@@ -568,7 +607,7 @@ export function cellText(cell: Cell, column: ColumnInfo | undefined): string {
     case "textList":
       return cell.value.join("; ");
     case "boolean":
-      return cell.value ? "Yes" : "No";
+      return cell.value ? t("yes") : t("no");
     case "time":
       return formatTime(cell.value);
     case "enum":
@@ -576,8 +615,8 @@ export function cellText(cell: Cell, column: ColumnInfo | undefined): string {
     case "absent":
       return "—";
     case "never":
-      return "Never";
+      return t("never");
     case "unknown":
-      return "Unknown (input missing)";
+      return t("unknownCell");
   }
 }

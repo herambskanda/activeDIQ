@@ -55,3 +55,4 @@
 - [printers lessons](printers-lessons.md) — T-1719: new kind = two CHECKs + resync, OU path is dn (RP11), lab seed without rng draws
 - [EP-11 provider lessons](ep11-provider-lessons.md) — T-1005: facets, loaded-host lab run traps, refusal pkg
 - [DC-log join lessons](dcjoin-lessons.md) — T-1636: smbcontrol all, runner ctx gaps, enable/disable skipped, lab rig recipe
+- [PSC visibility lessons](psc-visibility-lessons.md) — T-1936: container hidden from svc, lab ACE needs READ_CONTROL for V7

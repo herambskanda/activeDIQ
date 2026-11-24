@@ -24,6 +24,7 @@ import {
   type Run,
 } from "./api";
 import { Controls } from "./controls";
+import { t } from "./messages";
 import { ReportsFrame } from "./frame";
 import { RowDetailPane } from "./row-detail";
 import { SubjectPicker } from "./subjects";
@@ -36,7 +37,7 @@ import {
   isChangeHistory,
   formatTime,
   freshnessTone,
-  OPERATOR_LABEL,
+  operatorLabel,
   parseView,
   runKey,
   SERVICE_ACCOUNT_COLUMN,
@@ -78,7 +79,7 @@ const subjectKindOf = (d: Definition): "group" | "user" =>
 function FailurePanel({
   failure,
   onRetry,
-  retryLabel = "Retry",
+  retryLabel,
 }: {
   readonly failure: Failure;
   readonly onRetry?: () => void;
@@ -88,7 +89,7 @@ function FailurePanel({
   const actions =
     onRetry && !calm ? (
       <Button variant="primary" onClick={onRetry}>
-        {retryLabel}
+        {retryLabel ?? t("retry")}
       </Button>
     ) : undefined;
   return (
@@ -96,7 +97,7 @@ function FailurePanel({
       <p>{failure.detail}</p>
       {failure.traceId !== undefined && (
         <p>
-          Trace ID <span className="diq-mono">{failure.traceId}</span>
+          {t("traceId")} <span className="diq-mono">{failure.traceId}</span>
         </p>
       )}
     </StatePanel>
@@ -115,11 +116,11 @@ function CopyRequest({ text }: { readonly text: string }) {
           );
         }}
       >
-        Copy a request for your administrator
+        {t("copyRequestButton")}
       </Button>
       <span role="status" className="diq-hint">
-        {done === "copied" && "Copied."}
-        {done === "failed" && "Could not copy. Select the text and copy it yourself."}
+        {done === "copied" && t("copied")}
+        {done === "failed" && t("copyFailed")}
       </span>
     </>
   );
@@ -130,36 +131,39 @@ function RunStrip({ run }: { readonly run: Run }) {
   return (
     <dl className="rp-strip">
       <div>
-        <dt>Data</dt>
+        <dt>{t("stripData")}</dt>
         <dd>
           <Chip tone={tone}>
-            {staleChipDetail(run) !== "" ? `Stale: ${staleChipDetail(run)}` : run.freshness.label}
+            {staleChipDetail(run) !== ""
+              ? t("stripStale", { detail: staleChipDetail(run) })
+              : run.freshness.label}
           </Chip>
         </dd>
       </div>
       {run.scopeApplied !== null && (
         <div>
-          <dt>Scope</dt>
+          <dt>{t("stripScope")}</dt>
           <dd>{run.scopeApplied}</dd>
         </div>
       )}
       {run.rowCount !== null && (
         <div>
-          <dt>Rows</dt>
+          <dt>{t("stripRows")}</dt>
           <dd className="diq-mono">
-            {formatCount(run.rowCount)}
-            {run.objectsChecked !== null && ` of ${formatCount(run.objectsChecked)} checked`}
+            {run.objectsChecked !== null
+              ? t("stripRowsChecked", { rows: run.rowCount, checked: run.objectsChecked })
+              : formatCount(run.rowCount)}
           </dd>
         </div>
       )}
       {run.asOf !== null && (
         <div>
-          <dt>As of</dt>
+          <dt>{t("stripAsOf")}</dt>
           <dd className="diq-mono">{formatTime(run.asOf)}</dd>
         </div>
       )}
       <div>
-        <dt>Run</dt>
+        <dt>{t("stripRun")}</dt>
         <dd className="diq-mono" title={run.id}>
           {run.id.slice(0, 8)}
         </dd>
@@ -183,41 +187,36 @@ function Banners({
   if (run.freshness.state === "stale") {
     const sources = staleSources(run);
     out.push(
-      <Banner key="stale" tone="warn" title="Stale data">
+      <Banner key="stale" tone="warn" title={t("bannerStaleTitle")}>
         {sources.length === 0 ? <p>{run.freshness.label}.</p> : null}
         {sources.map((src) => (
           <p key={`${src.connectionId}/${src.namingContextId}`}>
-            The last successful sync of <strong>{src.connectionName}</strong> was{" "}
-            {ageFromSeconds(src.ageSeconds)} ({formatTime(src.lastPassAt)}) because{" "}
-            {staleCauseText(src.cause, run.freshness.thresholdSeconds)}.
+            {t("staleSourceBefore")}
+            <strong>{src.connectionName}</strong>
+            {t("staleSourceAfter", {
+              age: ageFromSeconds(src.ageSeconds),
+              at: formatTime(src.lastPassAt),
+              cause: staleCauseText(src.cause, run.freshness.thresholdSeconds),
+            })}
           </p>
         ))}
-        <p>
-          This report ran on what activeDIQ last saw. Exports and scheduled deliveries carry this
-          warning.
-        </p>
+        <p>{t("staleExportNote")}</p>
       </Banner>,
     );
   }
   if (run.skippedConnections.length > 0) {
     const n = run.skippedConnections.length;
     out.push(
-      <Banner key="skipped" tone="info" title="Not synced yet">
-        <p>
-          {n === 1 ? "1 connection has" : `${n} connections have`} not finished a first sync, so{" "}
-          {n === 1 ? "it is" : "they are"} skipped. The rows below cover the others.
-        </p>
+      <Banner key="skipped" tone="info" title={t("bannerNotSyncedTitle")}>
+        <p>{t("notSyncedBody", { count: n })}</p>
       </Banner>,
     );
   }
   if (run.coverage && !run.coverage.complete) {
     const { dcsAnswered: a, dcsInScope: m } = run.coverage;
     out.push(
-      <Banner key="dc" tone="warn" title={`Read from ${a} of ${m} domain controllers`}>
-        <p>
-          {m - a} did not answer. Dates are the latest logon found, “at least”: no value from the{" "}
-          {a} that answered does not mean the account never logged on.
-        </p>
+      <Banner key="dc" tone="warn" title={t("dcCoverageTitle", { answered: a, inScope: m })}>
+        <p>{t("dcCoverageBody", { missing: m - a, answered: a })}</p>
       </Banner>,
     );
   }
@@ -231,18 +230,14 @@ function Banners({
       <Banner
         key={`hidden-${group.id}`}
         tone="info"
-        title={`${formatCount(group.count)} ${group.label} hidden`}
+        title={t("hiddenGroupTitle", { count: group.count, label: group.label })}
         actions={
           canShow ? (
-            <Button onClick={() => change({ showServiceAccounts: true })}>Show</Button>
+            <Button onClick={() => change({ showServiceAccounts: true })}>{t("show")}</Button>
           ) : undefined
         }
       >
-        <p>
-          {group.locked
-            ? "This report does not show them. They are counted, not deleted."
-            : "They are left out of the rows and counted in “checked”. They are not deleted from the data."}
-        </p>
+        <p>{group.locked ? t("hiddenLockedBody") : t("hiddenBody")}</p>
       </Banner>,
     );
   }
@@ -251,8 +246,10 @@ function Banners({
       <Banner
         key="svc"
         tone="info"
-        title="Probable service accounts are included"
-        actions={<Button onClick={() => change({ showServiceAccounts: false })}>Hide them</Button>}
+        title={t("serviceAccountsIncluded")}
+        actions={
+          <Button onClick={() => change({ showServiceAccounts: false })}>{t("hideThem")}</Button>
+        }
       />,
     );
   }
@@ -284,30 +281,31 @@ function HistoryEmpty({
   const wider = days !== null && days < 30;
   return (
     <StatePanel
-      title={days !== null ? `No changes in the last ${days} days` : "No changes in this period"}
+      title={days !== null ? t("emptyDays", { days }) : t("emptyPeriod")}
       actions={
         <>
-          {wider && <Button onClick={() => change({ days: 30 })}>Widen to 30 days</Button>}
+          {wider && <Button onClick={() => change({ days: 30 })}>{t("widenTo30")}</Button>}
           {hidden && (
             <Button onClick={() => change({ showServiceAccounts: true })}>
-              Show {hidden.label}
+              {t("showHidden", { label: hidden.label })}
             </Button>
           )}
           {view.filters.length > 0 && (
             <Button onClick={() => change({ filters: [] })}>
-              Remove {view.filters.length === 1 ? "the filter" : "all filters"}
+              {view.filters.length === 1 ? t("removeFilter") : t("removeAllFilters")}
             </Button>
           )}
         </>
       }
     >
       <p>
-        {run.objectsChecked !== null
-          ? `${formatCount(run.objectsChecked)} objects were checked`
-          : "The objects in scope were checked"}
-        {run.asOf !== null ? ` as of ${formatTime(run.asOf)}` : ""}. None had a recorded change that
-        matches.
-        {hidden ? ` ${formatCount(hidden.count)} ${hidden.label} are hidden, not missing.` : ""}
+        {t("emptyChecked", {
+          known: String(run.objectsChecked !== null),
+          count: run.objectsChecked ?? 0,
+          hasAsOf: String(run.asOf !== null),
+          at: run.asOf !== null ? formatTime(run.asOf) : "",
+        })}
+        {hidden ? t("emptyHidden", { count: hidden.count, label: hidden.label }) : ""}
       </p>
     </StatePanel>
   );
@@ -360,7 +358,7 @@ function Grid({
     [s, hasDetail, pathBase, view],
   );
   if (s.status === "loading" || s.status === "idle")
-    return <Skeleton label="Loading rows" rows={8} />;
+    return <Skeleton label={t("loadingRows")} rows={8} />;
   if (s.status === "failed") {
     const f = s.failure;
     if (f.kind === "expired" || f.kind === "scope-changed") return null; // the run panel above says it
@@ -395,7 +393,7 @@ function Grid({
     ) : undefined;
   const grid = (
     <DataGrid
-      caption={`${definition.name}: ${formatCount(run.rowCount ?? s.rows.length)} rows`}
+      caption={t("gridCaption", { name: definition.name, count: run.rowCount ?? s.rows.length })}
       columns={columns}
       rows={s.rows}
       rowKey={(r) => r.rowKey}
@@ -418,12 +416,12 @@ function Grid({
     <>
       {hasDetail ? <DockLayout dock={dock}>{grid}</DockLayout> : grid}
       <p className="rp-pager" role="status">
-        Showing {formatCount(s.rows.length)} of {formatCount(run.rowCount ?? s.rows.length)} rows
+        {t("pager", { shown: s.rows.length, total: run.rowCount ?? s.rows.length })}
         {s.more && (
           <>
             {" "}
             <Button loading={s.loadingMore} onClick={rows.loadMore}>
-              Load more rows
+              {t("loadMoreRows")}
             </Button>
           </>
         )}
@@ -470,47 +468,41 @@ function RunBody({
   const onRow = (rowKey: string | null, mode: "open" | "step") =>
     change({ row: rowKey }, { replace: mode === "step" });
 
-  if (rs.status === "starting") return <Skeleton label="Starting the report" rows={8} />;
+  if (rs.status === "starting") return <Skeleton label={t("startingReport")} rows={8} />;
   if (rs.status === "failed")
-    return <FailurePanel failure={rs.failure} onRetry={rerun} retryLabel="Retry (new run)" />;
+    return <FailurePanel failure={rs.failure} onRetry={rerun} retryLabel={t("retryNewRun")} />;
   const r = rs.run;
 
   if (r.state === "queued" || r.state === "running") {
     return (
       <div aria-busy="true">
-        <p role="status">
-          {definition.perDc ? "Reading domain controllers…" : "Running…"} The first page appears as
-          soon as it is ready.
-        </p>
+        <p role="status">{t("running", { perDc: String(definition.perDc) })}</p>
         <Progress
-          label={`Run progress: ${r.progress.stage.replace(/_/g, " ")}`}
+          label={t("runProgress", { stage: r.progress.stage.replace(/_/g, " ") })}
           value={r.progress.percent}
         />
-        {definition.perDc && (
-          <p className="diq-hint">
-            This runs in the background; you can leave the page and it keeps going.
-          </p>
-        )}
-        <Skeleton label="Waiting for the first page" rows={6} />
-        <Button onClick={() => cancel(r.id)}>Cancel run</Button>
+        {definition.perDc && <p className="diq-hint">{t("runsInBackground")}</p>}
+        <Skeleton label={t("waitingFirstPage")} rows={6} />
+        <Button onClick={() => cancel(r.id)}>{t("cancelRun")}</Button>
       </div>
     );
   }
   if (r.state === "failed") {
-    const why = r.failure ? failureText(r.failure.reason, r.failure.message) : "an internal error";
+    const why = r.failure ? failureText(r.failure.reason, r.failure.message) : t("failInternal");
     return (
       <StatePanel
         tone="error"
-        title={`This run failed: ${why}`}
+        title={t("runFailedTitle", { why })}
         actions={
           <Button variant="primary" onClick={() => retry(r.id)}>
-            Retry (new run)
+            {t("retryNewRun")}
           </Button>
         }
       >
         <p>
-          Nothing was changed and no file or e-mail was sent. Run{" "}
-          <span className="diq-mono">{r.id.slice(0, 8)}</span> is kept with this reason.
+          {t("runFailedBefore")}
+          <span className="diq-mono">{r.id.slice(0, 8)}</span>
+          {t("runFailedAfter")}
         </p>
       </StatePanel>
     );
@@ -518,14 +510,14 @@ function RunBody({
   if (r.state === "cancelled") {
     return (
       <StatePanel
-        title="Run cancelled"
+        title={t("runCancelledTitle")}
         actions={
           <Button variant="primary" onClick={rerun}>
-            Run again
+            {t("runAgain")}
           </Button>
         }
       >
-        <p>Nothing was changed. No partial result is kept as current.</p>
+        <p>{t("runCancelledBody")}</p>
       </StatePanel>
     );
   }
@@ -535,16 +527,18 @@ function RunBody({
   ) {
     return (
       <StatePanel
-        title="This result has expired"
+        title={t("expiredTitle")}
         actions={
           <Button variant="primary" onClick={rerun}>
-            Run again with the same settings
+            {t("runAgainSame")}
           </Button>
         }
       >
         <p>
-          {r.startedAt !== null ? `This run started on ${formatTime(r.startedAt)}. ` : ""}It is no
-          longer kept and is not shown as current. Run it again to see today’s data.
+          {t("expiredBody", {
+            started: String(r.startedAt !== null),
+            at: r.startedAt !== null ? formatTime(r.startedAt) : "",
+          })}
         </p>
       </StatePanel>
     );
@@ -555,7 +549,7 @@ function RunBody({
         title={rows.state.failure.title}
         actions={
           <Button variant="primary" onClick={rerun}>
-            Run again
+            {t("runAgain")}
           </Button>
         }
       >
@@ -564,31 +558,18 @@ function RunBody({
     );
   }
 
-  const request = `Please give my role a scope that reports can use (a domain or an OU). The scope I run reports with now: ${r.scopeApplied ?? "none"}.`;
+  const request = t("scopeRequest", { scope: r.scopeApplied ?? t("scopeNone") });
   let body: ReactNode;
   if (r.emptyReason === "scope_grants_nothing") {
     body = (
-      <StatePanel
-        title="Your role covers no directory objects"
-        actions={<CopyRequest text={request} />}
-      >
-        <p>
-          Ask an administrator to grant a scope. There are zero rows because nothing is in your
-          scope; this is not an error and nothing is broken.
-        </p>
+      <StatePanel title={t("noScopeTitle")} actions={<CopyRequest text={request} />}>
+        <p>{t("noScopeBody")}</p>
       </StatePanel>
     );
   } else if (r.emptyReason) {
     body = (
-      <StatePanel
-        title="Reports can’t use your role’s scope yet"
-        actions={<CopyRequest text={request} />}
-      >
-        <p>
-          Your role is scoped in a way reports don’t support at this stage. Reports return nothing
-          rather than guess, so there are zero rows. Ask an administrator to scope your role by
-          domain or OU.
-        </p>
+      <StatePanel title={t("unsupportedScopeTitle")} actions={<CopyRequest text={request} />}>
+        <p>{t("unsupportedScopeBody")}</p>
       </StatePanel>
     );
   } else if ((r.rowCount ?? 0) === 0 && hasHistoryEmpty(definition)) {
@@ -596,21 +577,22 @@ function RunBody({
   } else if ((r.rowCount ?? 0) === 0) {
     body = (
       <StatePanel
-        title="No rows match"
+        title={t("noRowsTitle")}
         actions={
           view.filters.length > 0 ? (
             <Button onClick={() => change({ filters: [] })}>
-              Remove {view.filters.length === 1 ? "the filter" : "all filters"}
+              {view.filters.length === 1 ? t("removeFilter") : t("removeAllFilters")}
             </Button>
           ) : undefined
         }
       >
         <p>
-          {r.objectsChecked !== null
-            ? `${formatCount(r.objectsChecked)} objects were checked`
-            : "The objects in scope were checked"}
-          {r.asOf !== null ? ` as of ${formatTime(r.asOf)}` : ""}. The filters on this report
-          matched none of them.
+          {t("noRowsBody", {
+            known: String(r.objectsChecked !== null),
+            count: r.objectsChecked ?? 0,
+            hasAsOf: String(r.asOf !== null),
+            at: r.asOf !== null ? formatTime(r.asOf) : "",
+          })}
         </p>
       </StatePanel>
     );
@@ -662,7 +644,7 @@ export function ReportPage({ client = api }: { readonly client?: ApiClient }) {
   };
 
   let content: ReactNode;
-  if (def.status === "loading") content = <Skeleton label="Loading the report" rows={8} />;
+  if (def.status === "loading") content = <Skeleton label={t("loadingReport")} rows={8} />;
   else if (def.status === "failed")
     content = <FailurePanel failure={def.failure} onRetry={retryDefinition} />;
   else {
@@ -674,7 +656,7 @@ export function ReportPage({ client = api }: { readonly client?: ApiClient }) {
     content = (
       <>
         <h2 className="rp-title">{d.name}</h2>
-        {alias !== undefined && <p className="diq-hint">Also known as: {alias}</p>}
+        {alias !== undefined && <p className="diq-hint">{t("alsoKnownAs", { name: alias })}</p>}
         {run !== null && <RunStrip run={run} />}
         {needsSubjects(d) && (
           <SubjectPicker
@@ -685,23 +667,30 @@ export function ReportPage({ client = api }: { readonly client?: ApiClient }) {
           />
         )}
         {needsSubjects(d) && view.subjects.length === 0 ? (
-          <StatePanel title={`Choose the ${subjectKindOf(d)} this report covers`}>
-            <p>Search above, pick one or more, then run the report. Nothing has been run.</p>
+          <StatePanel
+            title={subjectKindOf(d) === "user" ? t("chooseUserTitle") : t("chooseGroupTitle")}
+          >
+            <p>{t("chooseBody")}</p>
           </StatePanel>
         ) : (
           <>
             <Controls definition={d} run={run} view={view} change={change} />
             {view.filters.length > 0 && (
-              <ul className="rp-applied" aria-label="Filters applied">
+              <ul className="rp-applied" aria-label={t("filtersApplied")}>
                 {view.filters.map((f, i) => {
                   const col = d.columns.find((c) => c.id === f.column)?.label ?? f.column;
-                  const text = `${col} ${OPERATOR_LABEL[f.operator] ?? f.operator}${f.value ? ` ${f.value}` : ""}`;
+                  const text = t("appliedFilter", {
+                    column: col,
+                    operator: operatorLabel(f.operator),
+                    hasValue: String(f.value !== ""),
+                    value: f.value,
+                  });
                   return (
                     <li key={`${f.column}${f.operator}${f.value}${i}`}>
                       <Button
                         onClick={() => change({ filters: view.filters.filter((_, j) => j !== i) })}
                       >
-                        <span className="diq-sr-only">Remove filter: </span>
+                        <span className="diq-sr-only">{t("removeFilterLabel")}</span>
                         {text} ✕
                       </Button>
                     </li>
