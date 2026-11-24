@@ -64,6 +64,7 @@ var m14Pending = map[string]string{
 	"reports":     "T-1866",
 	"helpdesk":    "T-2336",
 	"objects":     "T-2337",
+	"uiprefs":     "T-2082",
 }
 
 func Test_M14_registrar_contributions_cover_the_contract(t *testing.T) {
