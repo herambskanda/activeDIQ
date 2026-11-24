@@ -9,7 +9,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/tablekind"
 )
 
-var _ = tablekind.Declare(tablekind.Table{Name: "public.tier0_verdicts", Entity: "DM-24", Kind: tablekind.Directory})
+var _ = tablekind.Declare(tablekind.Table{Name: "public.tier0_verdicts", Entity: "DM-16", Kind: tablekind.Directory})
 
 // MaxTier0Verdicts bounds one replaced set. A domain whose tier0 set is larger is refused whole: a truncated
 // set would leave real tier0 objects with no chip, which reads as "not tier0".

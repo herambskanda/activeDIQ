@@ -1,4 +1,4 @@
--- 0094_tier0_verdicts: the connector's per-object tier0 verdict of a connection, with its as-of (T-1239).
+-- 0105_tier0_verdicts: the connector's per-object tier0 verdict of a connection, with its as-of (T-1239).
 -- Owner: internal/directory/inventory (the only SQL that references it).
 --
 --  * A verification run streams the classifier's whole tier0 set (threat-model §6.4 C1-C19: protected
