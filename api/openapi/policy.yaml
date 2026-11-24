@@ -26,6 +26,8 @@
 #                    rate class read. No row is stale or missing.
 #   connections.read listConnectionHealth (T-1834, modules/connections.yaml) is an ordinary permissioned read: x-permission connections.read, no step-up,
 #                    no anonymous or authenticated row, rate class read. Its rows carry no secret, so no secretResponses row. No row is stale or missing.
+#   audit.read       listAuditEvents (T-2300, platform/audit.yaml) is an ordinary permissioned read: x-permission audit.read, no step-up, no anonymous
+#                    or authenticated row, rate class read. Events carry no attribute value or secret, so no secretResponses row. No row is stale or missing.
 #   reports.*        the 2a report operations (T-0866, modules/reports.yaml) are ordinary permissioned operations: one x-permission each,
 #                    no step-up row, no anonymous or authenticated row. reports.run: library, runs, run header, result paging.
 #                    reports.export: export, export record, download, delete a file; createReportExport also checks reports.run inside the
@@ -38,6 +40,9 @@
 #                    SYS-03 (T-1720) adds reports.replication.read (thresholds read; also checked inside createReportRun for the SYS-03 definition, not a second
 #                    x-permission) and reports.replication.configure (thresholds update, preview and undo pair): ordinary permissioned operations, no step-up row.
 #                    TM 7.4 has no reports row. Step-up is conditional and in-operation (TM-D30, kernel predicate): no stepUp row.
+#   uiprefs.self     getUiPreference, putUiPreference, deleteUiPreference (T-2081) are ordinary permissioned operations on the caller's own
+#                    rows: one x-permission, session cookie + CSRF only (no bearer scheme), no account or tenant parameter, no step-up,
+#                    not audited (bookkeeping, home-report-widgets.md W5). No row is stale or missing.
 #   helpdesk.*       issueCallerVerification and verifyCallerVerification (T-2145, modules/helpdesk.yaml) are ordinary permissioned operations:
 #                    x-permission helpdesk.caller.verify (not objects.user.reset_password: routing that permission would make it a step-up row, TM-D16), no step-up (the caller's proof stands in for the technician's MFA, TM-D16),
 #                    no anonymous or authenticated row. POST only with CSRF and Idempotency-Key; a token principal is refused in the handler.
@@ -124,6 +129,15 @@ authenticated:
   - operation: getCsrfToken
     reason: Gives the caller's own session its CSRF value; touches no other principal.
     ref: TM-F-SESSION
+  - operation: getAccountProfile
+    reason: Reads the caller's own profile (display name and language); touches no other principal.
+    ref: TM-F-SESSION
+  - operation: setAccountLanguage
+    reason: Writes the caller's own language preference; the account is taken from the session, never from the request.
+    ref: TM-F-SESSION
+  - operation: clearAccountLanguage
+    reason: Clears the caller's own language preference; the account is taken from the session, never from the request.
+    ref: TM-F-SESSION
   - operation: getSession
     reason: Names the permissions the caller's own session holds, for display only; touches no other principal and every operation still authorises itself.
     ref: TM-F-SESSION
@@ -171,6 +185,9 @@ stepUp:
   - permission: connections.takeover.attest
     reason: Starting an attestation, and changing how long it stays valid, decide whether hard and soft match blocking count as attested (TM §7.4).
     ref: TM-D17
+  - permission: connections.manage
+    reason: Creating a connection binds a directory credential, which re-points the identity activeDIQ acts as (TM §7.4, directory credential or connection changes). Reads and verification do not.
+    ref: TM-D16
   - permission: siem.destination.manage
     reason: Creating or changing a SIEM destination can redirect or blind the tenant's audit stream, so it needs a fresh MFA (TM §7.4, AG-8). Reads do not.
     ref: TM-D16
