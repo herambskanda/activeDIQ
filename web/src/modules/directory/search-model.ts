@@ -1,3 +1,5 @@
+import { t } from "./messages";
+
 /** The longest `q` a link to the user search may carry. */
 export const MAX_QUERY_LENGTH = 256;
 
@@ -9,10 +11,10 @@ const REFUSED_CHARACTERS = /[()*\\&|=!<>~\x00-\x1f\x7f]/;
 /** Answers why `q` is not a plain identifier a link may carry, or undefined when it is. */
 export function validateQuery(q: string): string | undefined {
   if (q.length > MAX_QUERY_LENGTH) {
-    return `Search text can be at most ${MAX_QUERY_LENGTH} characters.`;
+    return t("queryTooLong", { max: MAX_QUERY_LENGTH });
   }
   if (REFUSED_CHARACTERS.test(q)) {
-    return "Search text can't contain ( ) * \\ & | = ! < > ~ or control characters.";
+    return t("queryRefused");
   }
   return undefined;
 }

@@ -98,6 +98,28 @@ check "T-1162: a planted key inside the allowlisted evidence file is still flagg
 fake_aws > planted-new-file.txt
 check "T-1162: a planted key in a new file is flagged" nonzero tools/secrets/scan.sh --tree-only
 
+# T-1605: the T-1002 canary-password and T-0537 evidence-log allowlists (.gitleaks.toml, T-2239) hide ONLY those exact lines in
+# those exact files, in both tree and history mode.
+new_repo "$work/r6"
+mkdir -p internal/platform/notify/mail internal/modules/notify factory/demos/evidence/T-0537
+ap() { printf '\t%s = "%s%s"\n' 'authPass' 'p4ss-w0rd-' 'unique-7f3a'; }
+rp() { printf 'const %s = "%s%s"\n' 'relayPassword' 'Sup3r-Secret-' 'relay-pw-91c4'; }
+ap > internal/platform/notify/mail/auth_test.go
+rp > internal/modules/notify/credentials_test.go
+logline > factory/demos/evidence/T-0537/linux-tests-main-376c7eebc.txt
+check "T-1605: the three known fixture lines in their exact files are allowlisted (tree)" 0 tools/secrets/scan.sh --tree-only
+git add -A && git -c core.hooksPath=/dev/null commit -q -m fixtures
+check "T-1605: the three known fixture lines in their exact files are allowlisted (history)" 0 tools/secrets/scan.sh --history-only
+rp > internal/modules/notify/other_test.go
+check "T-1605: the canary line in any other file is still flagged" nonzero tools/secrets/scan.sh --tree-only
+rm internal/modules/notify/other_test.go
+printf 'const %s = "%s%s"\n' 'relayPassword' 'Q7vX-relay-' 'pw-k2Lm9Zr4T8wB' > internal/modules/notify/credentials_test.go
+check "T-1605: a different password value in the allowlisted file is still flagged" nonzero tools/secrets/scan.sh --tree-only
+rp > internal/modules/notify/credentials_test.go
+logline > factory/demos/evidence/T-0537/linux-tests-other.txt
+check "T-1605: the evidence log line in a different T-0537 file is still flagged" nonzero tools/secrets/scan.sh --tree-only
+rm factory/demos/evidence/T-0537/linux-tests-other.txt
+
 # gitignored secrets stay out of scope
 new_repo "$work/r2"
 fake_aws > .env; printf '.env\n' >> .gitignore

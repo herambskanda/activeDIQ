@@ -14,7 +14,10 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
 	"github.com/skenzeriq/activediq/internal/platform/authn/api"
+	"github.com/skenzeriq/activediq/internal/platform/authn/tenantref"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 // TOTPCookieVerifier is the HTTP-facing shape of the AN-10 TOTP step: it takes the pending cookie's value
@@ -31,6 +34,8 @@ type Handlers struct {
 	Password     PasswordCookieBeginner
 	SecondFactor TOTPCookieVerifier
 	WebAuthn     WebAuthnCookieVerifier
+	// Profiles backs the caller's own profile (language). While nil those operations answer 501.
+	Profiles ProfileStore
 	// Permissions answers GET /auth/session. While nil the operation answers 501.
 	Permissions PermissionLister
 	Log         *slog.Logger
@@ -207,4 +212,89 @@ func (h Handlers) GetSession(ctx context.Context, _ api.GetSessionInput) (api.Ge
 // so no behaviour is faked. Request.FreshStepUp comes only from StepUp.Fresh, never from the request.
 func (Handlers) ReverifyStepUp(context.Context, api.ReverifyStepUpInput) (api.ReverifyStepUpOutput, error) {
 	return nil, apitypes.NotImplemented("")
+}
+
+// ProfileStore is what the profile operations need of the account store; *Accounts satisfies it.
+type ProfileStore interface {
+	Get(ctx context.Context, t tenant.ID, id string) (Account, error)
+	SetLanguage(ctx context.Context, t tenant.ID, id, lang string, by authority.Chain) error
+}
+
+// session resolves the caller to its own account: only a console session has one, and the account and
+// tenant come from the session, never from the request. Anything else is the same 401 as no session.
+func (h Handlers) session(ctx context.Context) (tenant.ID, string, error) {
+	p, ok := apihost.PrincipalFrom(ctx)
+	if !ok || p.Kind != apihost.KindSession || p.ID == "" {
+		return tenant.ID{}, "", apitypes.Unauthenticated("")
+	}
+	t, err := tenantref.TenantFromText(p.Tenant)
+	if err != nil {
+		return tenant.ID{}, "", apitypes.Unauthenticated("")
+	}
+	return t, p.ID, nil
+}
+
+// GetAccountProfile answers the caller's own profile; language is absent when none is saved.
+func (h Handlers) GetAccountProfile(ctx context.Context, _ api.GetAccountProfileInput) (api.GetAccountProfileOutput, error) {
+	if h.Profiles == nil {
+		return nil, apitypes.NotImplemented("")
+	}
+	t, id, err := h.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	a, err := h.Profiles.Get(ctx, t, id)
+	if errors.Is(err, ErrAccountNotFound) {
+		return nil, apitypes.Unauthenticated("")
+	}
+	if err != nil {
+		return nil, err
+	}
+	uid, err := apitypes.ParseUUID(a.ID)
+	if err != nil {
+		return nil, err
+	}
+	body := api.AccountProfile{ID: uid, DisplayName: a.DisplayName}
+	if a.Language != "" {
+		l := api.LanguageTag(a.Language)
+		body.Language = &l
+	}
+	return api.GetAccountProfile200{Body: body}, nil
+}
+
+// SetAccountLanguage sets the caller's own language. A tag that is not a usable BCP 47 tag is a 400.
+func (h Handlers) SetAccountLanguage(ctx context.Context, in api.SetAccountLanguageInput) (api.SetAccountLanguageOutput, error) {
+	if err := h.writeLanguage(ctx, string(in.Body.Language)); err != nil {
+		return nil, err
+	}
+	return api.SetAccountLanguage204{}, nil
+}
+
+// ClearAccountLanguage removes the caller's own language preference.
+func (h Handlers) ClearAccountLanguage(ctx context.Context, _ api.ClearAccountLanguageInput) (api.ClearAccountLanguageOutput, error) {
+	if err := h.writeLanguage(ctx, ""); err != nil {
+		return nil, err
+	}
+	return api.ClearAccountLanguage204{}, nil
+}
+
+func (h Handlers) writeLanguage(ctx context.Context, lang string) error {
+	if h.Profiles == nil {
+		return apitypes.NotImplemented("")
+	}
+	t, id, err := h.session(ctx)
+	if err != nil {
+		return err
+	}
+	chain := authority.Chain{Requester: authority.Principal{ID: authority.PrincipalID(id), Kind: authority.Human}}
+	switch err := h.Profiles.SetLanguage(ctx, t, id, lang, chain); {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrInvalidLanguage):
+		return apitypes.Validation("language is not a usable BCP 47 language tag")
+	case errors.Is(err, ErrAccountNotFound):
+		return apitypes.Unauthenticated("")
+	default:
+		return err
+	}
 }
