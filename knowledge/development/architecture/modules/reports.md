@@ -2028,7 +2028,7 @@ landed prints `pending`; the owning build ticket flips `Landed` in `tools/fitnes
   - deletes their rows in batches of 10,000;
   - marks their exports `expired`.
 - `blob.Sweep` removes the expired artefact blobs.
-- **The setting (T-0969, row B15).** `report_settings` (migration 0094, one row per tenant, `retention_days`
+- **The setting (T-0969, row B15).** `report_settings` (migration 0105, one row per tenant, `retention_days`
   CHECK 1–30, `version`; no row = 7) is written only by the configuration Action `reports.retention.set`
   (`modules/reports/retention_action.go`, reversible, permission `reports.retention.set`, held by no built-in
   role). Plan is the preview and refuses a value outside 1–30; Apply is version-checked; the audit event

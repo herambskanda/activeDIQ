@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skenzeriq/activediq/internal/directory/attr/secretattr"
 	"github.com/skenzeriq/activediq/internal/modules/reports"
 	"github.com/skenzeriq/activediq/internal/modules/reports/run"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
@@ -102,7 +103,7 @@ func retSetup(t *testing.T, s *storetest.Server) *retEnv {
 		t.Fatal(err)
 	}
 	rec := &retRecorder{}
-	runner, err := operation.NewRunner(operation.Config{DB: db, Audit: rec, Facts: retFacts{}, Registry: reg, Now: time.Now,
+	runner, err := operation.NewRunner(operation.Config{SecretAttr: secretattr.IsStatic, DB: db, Audit: rec, Facts: retFacts{}, Registry: reg, Now: time.Now,
 		Authz: retRoles{"olga": "owner", "helen": "helpdesk-operator"}})
 	if err != nil {
 		t.Fatal(err)

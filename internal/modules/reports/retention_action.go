@@ -50,7 +50,7 @@ func SetRetention() (operation.Action, error) {
 	var st run.SettingsStore
 	return operation.Define(operation.Typed[RetentionInput, retentionPayload, RetentionOutcome]{
 		Descriptor: operation.Descriptor{
-			ID: SetRetentionActionID, Version: 1, Permission: PermSetRetention,
+			ID: SetRetentionActionID, Version: 1, Permission: PermSetRetention, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/ReportRetentionSet",
 			Target: operation.TargetStore, Reversibility: operation.Reversible, AuditKind: AuditRetentionSet,
 		},
