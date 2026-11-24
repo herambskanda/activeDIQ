@@ -30,6 +30,7 @@ import { applyMigrationRenumber, blockedNote, preMergeSettings, runPreMergeTrain
 import { postMergeVerifySettings, readKnownFindings, runPostMergeVerify } from './postmerge.mjs';
 import { git } from './git.mjs';
 import { loadPrescreenPass, savePrescreenPass } from './prescreenpass.mjs';
+import { diskCleanupSettings, lastCleanupMs, runDiskCleanup } from './diskcleanup.mjs';
 import { planDrop } from './culprit.mjs';
 import { effectiveTrainSize, mustGoAlone } from './trainsize.mjs';
 import { recordShadowSkip, runShadowGate, shadowGateSettings } from './shadowgate.mjs';
@@ -150,6 +151,10 @@ export class Dispatcher {
     this.verifyRun = null; // post-merge ci-full check in flight (never blocks a merge)
     this.verifyAbort = null;
     this.nextVerifyAt = 0; // ms; the cooldown between verify runs
+    this.cleanupRun = null; // merge plan 5.9: the disk cleanup in flight
+    this.nextLowDiskCleanup = 0; // ms; at most one extra cleanup an hour when free space is low
+    this.diskFree = diskFreeBytes; // (dir) → free bytes; replaceable in tests
+    this.execCleanup = undefined; // replaceable in tests
   }
 
   // ---- bookkeeping ------------------------------------------------------------------------
@@ -235,6 +240,7 @@ export class Dispatcher {
       await this.guard('security advisory poll', () => this.advisoryPoll());
       if (!this.stopping) await this.guard('merge', () => this.mergePass());
       if (!this.stopping) await this.guard('post-merge verify', () => this.maybeVerifyMain());
+      if (!this.stopping) await this.guard('disk cleanup', () => this.maybeCleanDisk());
       if (!this.stopping) await this.guard('launch', () => this.fill());
       if (this.daemon) this.heartbeat();
     } finally {
@@ -661,6 +667,33 @@ export class Dispatcher {
         this.verifyRun = null; this.verifyAbort = null;
         this.nextVerifyAt = this.#nowMs() + settings.cooldown_minutes * 60_000;
       });
+  }
+
+  /**
+   * Merge plan 5.9: remove old build caches once a day (`dispatcher.disk_cleanup.every_hours`), and again, at most hourly, whenever
+   * free space is below `trigger_free_gb`. It runs in the background like the verify, never blocks a tick, and only ever removes caches.
+   */
+  async maybeCleanDisk() {
+    const { ctx } = this;
+    const settings = diskCleanupSettings(ctx.config);
+    if (!settings.enabled || this.cleanupRun || this.stopping) return;
+    const now = this.#nowMs();
+    const free = this.diskFree(ctx.stateDir);
+    const low = free !== null && free < settings.trigger_free_gb * 1024 ** 3 && now >= this.nextLowDiskCleanup;
+    const due = now - lastCleanupMs(ctx) >= settings.every_hours * 3_600_000;
+    if (!due && !low) return;
+    this.nextLowDiskCleanup = now + 3_600_000;
+    this.cleanupRun = this.guard('disk cleanup', async () => {
+      const r = await runDiskCleanup(ctx, settings, { now, freeBytes: this.diskFree, exec: this.execCleanup });
+      const gb = (b) => (b / 1024 ** 3).toFixed(1);
+      const freed = r.freedBytes === null ? 'freed an unknown amount' : `free space changed by ${r.freedBytes >= 0 ? '+' : '-'}${gb(Math.abs(r.freedBytes))} GB`;
+      appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `disk cleanup (${low && !due ? `free space was ${gb(free)} GB` : 'daily'}): ${freed}${r.failures.length ? `; ${r.failures.length} step(s) failed: ${r.failures.join(' | ')}` : ''}` });
+    }).finally(() => { this.cleanupRun = null; });
+  }
+
+  /** Wait for a disk cleanup in flight (tests). */
+  async cleanupIdle() {
+    while (this.cleanupRun) await this.cleanupRun;
   }
 
   /** Wait for a post-merge verify in flight (tests, shutdown). */
