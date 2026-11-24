@@ -21,6 +21,7 @@ const importSuffix = "internal/platform/authn/tenantref"
 var permitted = map[string]string{
 	"internal/compose/server/authzaudit.go":          "p.Tenant (authenticated principal handed to Authorizer.Allow by the apihost chain)",
 	"internal/compose/server/console.go":             "p.Tenant (authenticated session)",
+	"internal/platform/authn/authn.go":               "p.Tenant (authenticated session principal from apihost.PrincipalFrom; token principals refused)",
 	"internal/compose/server/tier0.go":               "authority.TenantFrom (set by the runner)",
 	"internal/directory/client/reads_tunnel.go":      "authority context set by the runner",
 	"internal/modules/connections/attest_http.go":    "p.Tenant (session principal)",
@@ -32,6 +33,7 @@ var permitted = map[string]string{
 	"internal/modules/helpdesk/handlers.go":          "p.Tenant (authenticated console session principal from apihost.PrincipalFrom; tokens refused)",
 	"internal/modules/reports/handlers.go":           "p.Tenant (authenticated principal from apihost.PrincipalFrom; token principals refused)",
 	"internal/modules/reports/schedule/render.go":    "app.tenant_id of the delivery renderer transaction (tenant-scoped tx setting)",
+	"internal/platform/audit/read/handlers.go":       "p.Tenant (authenticated principal from apihost.PrincipalFrom; audit-read permission enforced before search)",
 	"internal/platform/fleet/fleetsql/enrollment.go": "p.Tenant (authenticated principal) compared to the tid argument",
 	"internal/platform/fleet/fleetsql/reenrol.go":    "p.Tenant (authenticated principal) compared to the tid argument",
 	"internal/platform/fleet/fleetsql/revoke.go":     "p.Tenant (authenticated principal) compared to the tid argument",
