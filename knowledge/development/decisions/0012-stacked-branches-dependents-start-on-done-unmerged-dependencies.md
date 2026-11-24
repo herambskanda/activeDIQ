@@ -71,3 +71,9 @@ CI job `fitness-merge-order` in `make ci` (node tests under `factory/test/` plus
 - **Same-train case is forbidden.** A dependency that lands in the same train as its dependent does not count as "merged to main" (rule 3). M1 asserts this explicitly at `train_size` > 1: the dependent is excluded from the train until the dependency's merge commit exists, and M5 (a) requires the dependency's merge to be an *earlier* ancestor, never the same one.
 
 The ADR is `accepted` only when M1–M5 are green in `make ci` on `main`.
+
+## Recorded waivers
+
+Waivers live in `KNOWN_EXCEPTIONS` in `factory/lib/fitness-merge-order.mjs`, exact per (merge commit, dependency), each with a ticket.
+
+- **2026-11-13 — T-1946:** `Merge T-1101` (`1514a36ef`) landed 2026-11-12 while its dependency T-1100 was still blocked and unmerged. Merge history cannot be rewritten, so M5 would stay red forever. Waives that one pair only; any other pair, or another merge of T-1101, still fails. Approved by principal-engineer; the CEO is informed by notice because it relaxes a gate.
