@@ -108,7 +108,7 @@ func hybridLinkAction(m linkMode) (operation.Action, error) {
 	var st connection.Store
 	return operation.Define(operation.Typed[HybridLinkInput, linkPayload, HybridLinkOutcome]{
 		Descriptor: operation.Descriptor{
-			ID: m.id, Version: 1, Permission: HybridLinkPermission, Input: operation.SchemaRef(m.input),
+			ID: m.id, Version: 1, Permission: HybridLinkPermission, ScopeClass: authz.ScopeTenant, Input: operation.SchemaRef(m.input),
 			Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: audit.Kind(m.audit), StepUp: m.stepUp, ControlPlane: true,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in HybridLinkInput) ([]operation.TypedStep[linkPayload], error) {

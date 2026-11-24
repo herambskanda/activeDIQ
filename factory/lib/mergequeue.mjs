@@ -8,6 +8,20 @@ import { listEntities, readMergeDrain } from './store.mjs';
 export const EMBARGO_TAG = 'embargoed';
 
 /**
+ * Merge plan 5.8: with `dispatcher.park_new_work` on, a ticket the dispatcher started under `hold_ready` carries this tag
+ * and, once finished, waits outside the merge queue. Turning `park_new_work` off releases every parked ticket at once.
+ */
+export const PARKED_TAG = 'parked';
+
+/** Why a finished ticket is kept out of the merge queue: `embargoed`, `parked`, or null (it may merge). */
+export function mergeHold(ticket, config) {
+  const tags = ticket.tags ?? [];
+  if (tags.includes(EMBARGO_TAG)) return EMBARGO_TAG;
+  if (tags.includes(PARKED_TAG) && config?.dispatcher?.park_new_work === true) return PARKED_TAG;
+  return null;
+}
+
+/**
  * A ticket with this tag goes to the very front of the merge line, ahead of waiting dependents and
  * priority. For a fix to the gate itself (a test that makes every run slow, a conflict hot spot) that
  * would otherwise sit behind every ticket other work waits on. A director sets it with
@@ -28,6 +42,14 @@ export function doneAtMs(ticket) {
   return Number.isFinite(t) ? t : 0;
 }
 
+/** Ticket IDs named in the note of the transition that blocked `ticket` (not itself). */
+export function blockNoteRefs(ticket) {
+  const entry = [...(ticket.history ?? [])].reverse().find((h) => h.to === 'blocked');
+  const ids = new Set(String(entry?.note ?? '').match(/\bT-\d{4}\b/g) ?? []);
+  ids.delete(ticket.id);
+  return ids;
+}
+
 /**
  * Order done tickets for the gate: (0) tickets tagged `gate-first`, then (1) tickets that a blocked or
  * ready ticket lists in `depends_on`, then (2) priority, P0 first, then (3) the earliest done time,
@@ -38,8 +60,12 @@ export function doneAtMs(ticket) {
  */
 export function orderDoneQueue(done, all) {
   const awaited = new Set();
+  const doneIds = new Set(done.map((t) => t.id));
   for (const t of all) {
     if (t.status === 'blocked' || t.status === 'ready') for (const id of t.depends_on ?? []) awaited.add(id);
+    // T-1817: a worker that blocks on "T-nnnn is done but not on main" rarely sets depends_on, so the
+    // block note is the only link. Without this, four such tickets sat 70-250 places back for 10 days.
+    if (t.status === 'blocked') for (const id of blockNoteRefs(t)) if (doneIds.has(id)) awaited.add(id);
   }
   const key = (t) => [(t.tags ?? []).includes(GATE_FIRST_TAG) ? 0 : 1, awaited.has(t.id) ? 0 : 1, priorityRank(t.priority), doneAtMs(t)];
   return [...done].sort((a, b) => {
@@ -72,7 +98,7 @@ export function buildMergeQueue(ctx, dispatcherState, dispatcherAlive) {
   const claimed = new Set(inGates.flatMap((g) => g.ids));
   const waiting = orderDoneQueue(
     all.filter((t) => t.status === 'done' && isCodeType(ctx.config, t.type) && t.links?.worktree
-      && !(t.tags ?? []).includes(EMBARGO_TAG) && !claimed.has(t.id)),
+      && !mergeHold(t, ctx.config) && !claimed.has(t.id)),
     all,
   ).map((t) => t.id);
   const merged = all.map((t) => t.links?.merged).filter(Boolean).sort();

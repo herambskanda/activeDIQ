@@ -29,12 +29,16 @@ tags:
     description: Directory connections. Attestation of an Entra connection's takeover protection (TM-D17), its maximum age, and the IdP callback. Connection health for the Home panels (connections.read).
   - name: platform.notify
     description: Notification sinks. SIEM syslog destinations; TLS by default, plaintext only by an audited opt-in. No destination can be deleted.
+  - name: platform.audit
+    description: Admin read of the audit trail. Search step events by DC, credential, target GUID and time; returns Requester and Via. Permission audit.read.
   - name: delegation
     description: Roles and assignments. The input contracts of the delegation.* control-plane Actions; personal to an account, step-up required.
   - name: directory
     description: Read-only directory queries. Universal search (grouped, ranked, trimmed to the caller's scope) and user search by plain text; permission directory.read.
   - name: reports
     description: Canned reports. The library, runs over a frozen result, paging and export of a stored run, and schedules with delivery. Permissions reports.run, reports.export, reports.schedule and reports.schedule.manage_all.
+  - name: uiprefs
+    description: The caller's own console preferences (the Home layout). Session principals only; one row per account per key, with a revision for optimistic concurrency. Permission uiprefs.self.
   - name: helpdesk
     description: Help-desk caller verification. A technician issues a one-time code to the caller's held contact factor and checks what the caller reads back; POST only, CSRF-protected, idempotent. Permission helpdesk.caller.verify.
   - name: objects
