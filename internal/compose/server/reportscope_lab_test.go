@@ -25,7 +25,6 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/directory/ldapfilter"
 	dsync "github.com/skenzeriq/activediq/internal/directory/sync"
-	"github.com/skenzeriq/activediq/internal/modules/reports/library"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/authz/authztest"
@@ -38,6 +37,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/store/owners"
 	"github.com/skenzeriq/activediq/internal/platform/store/reportsql"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	"github.com/skenzeriq/activediq/internal/testlab"
 )
 
@@ -120,13 +120,9 @@ func TestLabScopedReportEqualsDirectLDAPCountOfTheOU(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		lib, err := reportLibrary(ctx, db, host)
+		rdef, rds, sqlDS, err := usersReport(ctx, db, tid, host)
 		if err != nil {
 			t.Fatal(err)
-		}
-		def, ok := lib.Definition("usr-01", 0)
-		if !ok {
-			t.Fatal("usr-01 is not in the shipped library")
 		}
 
 		// The first sync fills the inventory from the lab; nothing is inserted by test code.
@@ -211,16 +207,16 @@ func TestLabScopedReportEqualsDirectLDAPCountOfTheOU(t *testing.T) {
 		runScoped := func(conn, root authz.ObjectID) (rows []report.Row, count int64) {
 			t.Helper()
 			scope := authztest.ReadScope(authz.ScopeGrant{Include: []authz.ScopeTerm{{Kind: authz.TermSubtree, Connection: conn, Root: root}}})
-			q, err := report.Resolve(def.Def, "all", report.RunParams{}, def.Dataset)
+			q, err := report.Resolve(rdef, "all", report.RunParams{}, rds)
 			if err != nil {
 				t.Fatal(err)
 			}
 			in := reportsql.Inputs{Now: time.Now().UTC()}
-			rq, err := reportsql.Compile(q, def.SQL, scope, in)
+			rq, err := reportsql.Compile(q, sqlDS, scope, in)
 			if err != nil {
 				t.Fatal(err)
 			}
-			cq, err := reportsql.CompileCount(q, def.SQL, scope, in)
+			cq, err := reportsql.CompileCount(q, sqlDS, scope, in)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -279,25 +275,44 @@ func TestLabScopedReportEqualsDirectLDAPCountOfTheOU(t *testing.T) {
 	})
 }
 
-// reportLibrary loads the shipped report library over the sealed host's datasets and the live schema,
-// the same steps the reports module runs in its ready hook (the module keeps its library private).
-func reportLibrary(ctx context.Context, db *store.DB, host *report.Host) (*library.Library, error) {
+// usersReport resolves the users report over the sealed host's inventory.users dataset and the live schema:
+// the same columns and the all-rows preset as the shipped usr-01 (the compose layer may not import a module,
+// so the definition is declared here; the scope under test is applied by reportsql, not by the definition).
+func usersReport(ctx context.Context, db *store.DB, tid tenant.ID, host *report.Host) (report.Definition, report.Dataset, reportsql.Dataset, error) {
 	var ds []report.Dataset
 	for _, id := range host.Datasets() {
 		d, _ := host.Dataset(id)
 		ds = append(ds, d)
 	}
 	var sc reportsql.Schema
-	if err := db.WithPlatform(ctx, "test: read the schema catalogue to compile the shipped report library", func(ctx context.Context, tx store.Tx) error {
+	if err := db.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
 		var err error
 		sc, err = reportsql.CatalogSchema(ctx, tx)
 		return err
 	}); err != nil {
-		return nil, err
+		return report.Definition{}, report.Dataset{}, reportsql.Dataset{}, err
 	}
 	reg, err := reportsql.NewRegistry(reportsql.Options{Schema: sc, SecretKey: inventory.SecretKey}, ds...)
 	if err != nil {
-		return nil, fmt.Errorf("report datasets: %w", err)
+		return report.Definition{}, report.Dataset{}, reportsql.Dataset{}, fmt.Errorf("report datasets: %w", err)
 	}
-	return library.Load(library.Shipped(), library.Options{Datasets: ds, Registry: reg})
+	const dsID report.DatasetID = "inventory.users"
+	rd, ok := host.Dataset(dsID)
+	if !ok {
+		return report.Definition{}, report.Dataset{}, reportsql.Dataset{}, fmt.Errorf("dataset %s is not registered", dsID)
+	}
+	sd, ok := reg.Dataset(dsID)
+	if !ok {
+		return report.Definition{}, report.Dataset{}, reportsql.Dataset{}, fmt.Errorf("dataset %s is not in the SQL registry", dsID)
+	}
+	def := report.Definition{
+		ID: "usr-01", Version: 1, Category: report.CategoryUsers, Title: "Users", Dataset: dsID,
+		Columns: []report.ColumnID{"display_name", "sam_account_name", "dn"},
+		Sort:    []report.SortKey{{Column: "display_name", Dir: report.Asc}},
+		Presets: []report.Preset{{ID: "all", Names: []string{"All Users"}}},
+	}
+	if err := def.ValidateAgainst(rd); err != nil {
+		return report.Definition{}, report.Dataset{}, reportsql.Dataset{}, err
+	}
+	return def, rd, sd, nil
 }
