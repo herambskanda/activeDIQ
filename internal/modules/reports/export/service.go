@@ -271,7 +271,17 @@ func (s *Service) Create(ctx context.Context, tid tenant.ID, c authority.Chain, 
 // createRerun runs the expired source again as the caller (under their scope now) and binds the export to
 // the new run. The new run may still be running: the job waits for it.
 func (s *Service) createRerun(ctx context.Context, tid tenant.ID, c authority.Chain, src run.Run, f Format) (Export, error) {
-	nr, _, err := s.Runs.Retry(ctx, tid, c, src.ID)
+	// The rerun and the export each take a slot of the shared job limit: refuse before Retry, so a refused
+	// export never leaves a rerun nobody asked to keep.
+	if err := s.DB.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
+		if err := s.Runs.LockJobs(ctx, tx); err != nil {
+			return err
+		}
+		return s.Runs.CheckJobRoom(ctx, tx, 2)
+	}); err != nil {
+		return Export{}, err
+	}
+	nr, reused, err := s.Runs.Retry(ctx, tid, c, src.ID)
 	if err != nil {
 		return Export{}, err
 	}
@@ -280,6 +290,10 @@ func (s *Service) createRerun(ctx context.Context, tid tenant.ID, c authority.Ch
 		out, err = s.insert(ctx, tx, tid, c, nr, f, &src.ID)
 		return err
 	})
+	if err != nil && !reused {
+		// Lost a race for the last slot (or any later failure): do not leave the new run behind.
+		_, _ = s.Runs.Cancel(context.WithoutCancel(ctx), tid, c, nr.ID)
+	}
 	return out, err
 }
 
