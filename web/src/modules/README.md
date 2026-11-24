@@ -19,3 +19,17 @@ the longest prefix). Screens move between routes with `navigate()` and read the 
 `useLocation()` from `src/app/location.ts` (pushState plus a synthetic `popstate`, so back and
 forward work); every report view (preset, period, columns, filters, sort, hidden-account choice) is in
 the URL: `/reports/<id>?preset=&days=&cols=&f=col:op:value&svc=1&sort=&order=`.
+
+## Text and localisation (ADM-007)
+
+A module carries no user-visible literal. Its text lives in `messages.ts`
+(`defineCatalogue("<id>", { key: "English text with {placeholders}" })`; `export const t = translator(catalogue)`),
+and screens call `t("key", { values })`. Plurals, numbers and dates are ICU in the message
+(`{n, plural, one {# user} other {# users}}`, `{n, number}`, `{d, date}`) or come from
+`formatNumber` / `formatDateTime` in `src/app/i18n`; never `toLocaleString("en")`. Messages that
+wrap a React element are split around it (see `staleSourceBefore` / `staleSourceAfter`). Lists and
+tables that need labels build them in a function called at render, not in a module constant, so they
+follow the locale. `npm run lint` fails (`i18n/no-literal-text`) on a JSX string, a string in a
+child expression, a user-visible attribute (`label`, `title`, `placeholder`, `aria-label`, `*Label`,
+`*Title`, …) or a `title`/`detail`/`label`/`header`/`placeholder`/`caption`/`message` property.
+Only `en` ships. See `src/app/i18n/README.md`.
