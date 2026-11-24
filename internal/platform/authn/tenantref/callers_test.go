@@ -21,6 +21,7 @@ const importSuffix = "internal/platform/authn/tenantref"
 var permitted = map[string]string{
 	"internal/compose/server/authzaudit.go":          "p.Tenant (authenticated principal handed to Authorizer.Allow by the apihost chain)",
 	"internal/compose/server/console.go":             "p.Tenant (authenticated session)",
+	"internal/platform/authn/authn.go":               "p.Tenant (authenticated session principal from apihost.PrincipalFrom; token principals refused)",
 	"internal/compose/server/tier0.go":               "authority.TenantFrom (set by the runner)",
 	"internal/directory/client/reads_tunnel.go":      "authority context set by the runner",
 	"internal/modules/connections/attest_http.go":    "p.Tenant (session principal)",

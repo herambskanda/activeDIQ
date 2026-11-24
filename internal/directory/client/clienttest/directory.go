@@ -216,3 +216,21 @@ func (s *stream) Recv() (*connectorv1.ScopedSearchResponse, error) {
 	s.msgs = s.msgs[1:]
 	return m, nil
 }
+
+// Gated is a connector source that first asks Gate for its connector, so Gate's refusals (for example the
+// production client.TunnelSource refusing a context without a tenant) reach the caller, and then serves
+// from the in-memory Dir. Gate's own connector is discarded: no real tunnel is dialled.
+type Gated struct {
+	Gate interface {
+		Connector(ctx context.Context, connectionID string) (connectorv1.ConnectorClient, error)
+	}
+	Dir *Directory
+}
+
+// Connector implements client.ConnectorSource.
+func (g Gated) Connector(ctx context.Context, id string) (connectorv1.ConnectorClient, error) {
+	if _, err := g.Gate.Connector(ctx, id); err != nil {
+		return nil, err
+	}
+	return g.Dir.Connector(ctx, id)
+}

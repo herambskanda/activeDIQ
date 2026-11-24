@@ -42,6 +42,7 @@
 - [patch-apply lessons](patch-apply-lessons.md) — T-1197: link edge direction, permutation test cost/shape, mutation recipe
 - [replxml lessons](replxml-lessons.md) — T-1721: xml alloc per element vs 8x bound, RX2 assignment trap, one value per call, unverified names
 - [replstatus lessons](replstatus-lessons.md) — T-1723: protoc-less pb.go recipe, no-control read, RX6 comment trap, DC enumeration seam
+- [sync cycles lessons](sync-cycles-lessons.md) — T-1200: probeValues/securityDefiner registry, xmin proof, cause mapping
 - [pwchange sync lessons](pwchange-sync-lessons.md) — T-1551: Read verdict field, memory-test fake trap, lab ACE-write GUID order
 - [object changes lessons](object-changes-lessons.md) — T-1109: chg CTE in upsert, baseline rule, RowAnchor on current object, pre-existing red
 - [member kinds lessons](member-kinds-lessons.md) — T-1586: kinds 11-13 layout, test-helper clashes, spec items not built

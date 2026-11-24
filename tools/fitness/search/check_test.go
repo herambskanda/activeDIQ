@@ -836,3 +836,29 @@ func TestPassedListsBoundTestsOneByOne(t *testing.T) {
 		t.Fatalf("passed = %q, want only SE3 Test_a", got)
 	}
 }
+
+// T-1568: the console redaction test is SE4's 'Search text' check (ADR-0011 amendment E2). Renaming
+// or deleting it in internal/platform/apihost fails the check, naming SE4.
+func TestConsoleRedactionTestIsBoundUnderSE4(t *testing.T) {
+	const name = "Test_console_search_query_never_reaches_a_log_line"
+	const pkg = "./internal/platform/apihost"
+	var bs []binding
+	for _, b := range defaultBindings {
+		if b.Name == name {
+			if b.Check != "SE4" || b.Pkg != pkg || !b.Landed {
+				t.Fatalf("binding must be a landed SE4 binding in %s: %+v", pkg, b)
+			}
+			bs = append(bs, b)
+		}
+	}
+	if len(bs) != 1 {
+		t.Fatalf("want exactly one binding for %s, got %d", name, len(bs))
+	}
+	root := bindingTree(t, "internal/platform/apihost:"+name)
+	none(t, run(t, root, Options{Bindings: bs, Runner: recorded(map[string]map[string]string{pkg: {name: "pass"}})}))
+	// deleted
+	expect(t, run(t, root, Options{Bindings: bs, Runner: recorded(map[string]map[string]string{pkg: {}})}), "SE4", "test-missing", name, "")
+	// renamed: the declaration is gone and nothing ran under the bound name
+	renamed := bindingTree(t, "internal/platform/apihost:Test_renamed")
+	expect(t, run(t, renamed, Options{Bindings: bs, Runner: recorded(map[string]map[string]string{pkg: {"Test_renamed": "pass"}})}), "SE4", "test-missing", name, "")
+}
