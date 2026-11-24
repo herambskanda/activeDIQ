@@ -22,7 +22,10 @@ const EVIDENCE = process.env["ADIQ_E2E_EVIDENCE_DIR"] ?? "../factory/demos/evide
 // TLS stays verified: trust is pinned to the server certificate's public key (ADIQ_E2E_CA), as in the sign-in suite.
 test.use({ launchOptions: { args: pinnedSpkiArgs(process.env["ADIQ_E2E_CA"]) } });
 
-test.skip(!base || !bin, "set ADIQ_BASE_URL and ADIQ_E2E_SERVER_BIN (source the boot-lab-server.sh env)");
+test.skip(
+  !base || !bin,
+  "set ADIQ_BASE_URL and ADIQ_E2E_SERVER_BIN (source the boot-lab-server.sh env)",
+);
 
 test("an ME name opens a library report with real rows in 3 interactions (AC-04, live)", async ({
   page,
@@ -31,10 +34,12 @@ test("an ME name opens a library report with real rows in 3 interactions (AC-04,
   const runPosts: unknown[] = [];
   const rowPages: { columns: unknown[]; rows: { cells: unknown[] }[]; rowCount: number }[] = [];
   page.on("response", async (r) => {
-    if (/\/api\/v1\/reports\/runs\/[^/]+\/rows/.test(r.url()) && r.ok()) rowPages.push(await r.json());
+    if (/\/api\/v1\/reports\/runs\/[^/]+\/rows/.test(r.url()) && r.ok())
+      rowPages.push(await r.json());
   });
   page.on("request", (r) => {
-    if (r.method() === "POST" && r.url().endsWith("/api/v1/reports/runs")) runPosts.push(r.postData());
+    if (r.method() === "POST" && r.url().endsWith("/api/v1/reports/runs"))
+      runPosts.push(r.postData());
   });
 
   await page.goto("/reports");
