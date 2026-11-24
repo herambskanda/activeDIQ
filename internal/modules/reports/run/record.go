@@ -254,11 +254,13 @@ VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2, 
    $9::uuid, $10::jsonb, $11::uuid, 'queued', $12::jsonb, $13, $14::uuid)`
 
 // findReusable returns a run of the same runner, query and scope created in the last window and still
-// queued, running or succeeded (ADR-0010 reuse window, §6.1 step 3).
+// queued, running or succeeded (ADR-0010 reuse window, §6.1 step 3). $6 is the source of a retry, which
+// is never its own reuse hit: a retry is always a new run (T-0983).
 const findReusable = `SELECT id::text FROM public.report_runs
 WHERE runner_account = $1::uuid AND query_hash = $2 AND scope_fingerprint = $3 AND runner_zone IS NOT DISTINCT FROM $5::text
   AND created_at > now() - make_interval(secs => $4::double precision) AND state IN ('queued', 'running', 'succeeded')
   AND (state <> 'succeeded' OR expires_at > now())
+  AND ($6::uuid IS NULL OR id <> $6::uuid)
 ORDER BY created_at DESC, id DESC LIMIT 1`
 
 // countOpen counts runs and exports not yet finished: they share the tenant's job limit (spec §8.3).
