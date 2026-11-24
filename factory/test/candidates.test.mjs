@@ -297,6 +297,24 @@ test('hold_ready still runs a ready ticket that was started before (refused or u
   assert.deepEqual(ids(pick(state({ tickets: [old, fresh] }), NOW, held)).filter((x) => x.startsWith('T-')), ['T-0040']);
 });
 
+test('hold_ready lets fix tickets (main-red, gate-first) and their dependents through, nothing else', () => {
+  const fix = ticket({ id: 'T-0050', tags: ['main-red'] });
+  const gf = ticket({ id: 'T-0051', tags: ['gate-first'] });
+  const dep = ticket({ id: 'T-0052', depends_on: ['T-0050'] });
+  const dep2 = ticket({ id: 'T-0053', depends_on: ['T-0052'] });
+  const plain = ticket({ id: 'T-0054' });
+  const doneFix = ticket({ id: 'T-0055', status: 'done', tags: ['main-red'] });
+  const afterDone = ticket({ id: 'T-0056', depends_on: ['T-0055'] });
+  const held = { ...config, dispatcher: { ...config.dispatcher, max_parallel: 9, hold_ready: true } };
+  const t = [fix, gf, dep, dep2, plain, doneFix, afterDone];
+  assert.deepEqual(ids(pick(state({ tickets: t }), NOW, held)).filter((x) => x.startsWith('T-')), ['T-0050', 'T-0051', 'T-0056'], 'dependents of a not-yet-done fix wait for it; dependents of a done fix run');
+  fix.status = 'done';
+  const next = ids(pick(state({ tickets: t }), NOW, held)).filter((x) => x.startsWith('T-'));
+  assert.ok(next.includes('T-0052') && !next.includes('T-0054') && next.includes('T-0056'), 'a done fix still frees its dependents; a plain ticket stays held');
+  const off = { ...held, dispatcher: { ...held.dispatcher, hold_ready_exempt_tags: [] } };
+  assert.deepEqual(ids(pick(state({ tickets: [plain, ticket({ id: 'T-0057', tags: ['main-red'] })] }), NOW, off)).filter((x) => x.startsWith('T-')), []);
+});
+
 test('T-1617: a gate run in flight holds reserved_slots back from max_parallel', () => {
   const c = { ...config, dispatcher: { ...config.dispatcher, max_parallel: 4, pre_merge: { ...config.dispatcher.pre_merge, reserved_slots: 2 } } };
   const t = ['T-7001', 'T-7002', 'T-7003', 'T-7004'].map((id) => ticket({ id }));
@@ -314,4 +332,29 @@ test('T-1617: a gate run in flight holds reserved_slots back from max_parallel',
   assert.ok(pick(state({ tickets: many, runs: Array.from({ length: 10 }, (_, i) => run(`T-82${i}`)), dispatcher: dispatcher(null) }), NOW, c).length > 0, 'without the gate the same state launches');
   c.dispatcher.pre_merge.reserved_slots = 99;
   assert.equal(pick(state({ tickets: t, dispatcher: dispatcher(gate) }), NOW, { ...c, dispatcher: { ...c.dispatcher, max_parallel: 4 } }).length, 1, 'always leaves one slot');
+});
+
+test('park_new_work (with hold_ready) starts never-started tickets as parked work, at most park_max_parallel at once', () => {
+  const a = ticket({ id: 'T-0060' }); const b = ticket({ id: 'T-0061' }); const c = ticket({ id: 'T-0062' });
+  const held = { ...config, dispatcher: { ...config.dispatcher, max_parallel: 9, hold_ready: true } };
+  const parkOn = { ...held, dispatcher: { ...held.dispatcher, park_new_work: true, park_max_parallel: 2 } };
+  const ts = () => state({ tickets: [a, b, c, ...filler()] });
+  assert.deepEqual(ids(pick(ts(), NOW, held)).filter((x) => x.startsWith('T-006')), [], 'park off: held as before');
+  const picks = pick(ts(), NOW, parkOn);
+  assert.deepEqual(ids(picks).filter((x) => x.startsWith('T-006')), ['T-0060', 'T-0061'], 'two parked starts, not three');
+  assert.ok(picks.filter((p) => p.ticket?.id.startsWith('T-006')).every((p) => p.park === true));
+  const running = [run('T-0099')]; // one parked worker already running leaves room for one more
+  const t99 = ticket({ id: 'T-0099', status: 'in_progress', tags: ['parked'] });
+  assert.deepEqual(ids(pick(state({ tickets: [a, b, t99, ...filler()], runs: running }), NOW, parkOn)).filter((x) => x.startsWith('T-006')), ['T-0060']);
+  const review = ticket({ id: 'T-0098', status: 'review', tags: ['parked'] });
+  const both = [run('T-0099'), run('T-0097')]; const t97 = ticket({ id: 'T-0097', status: 'in_progress', tags: ['parked'] });
+  assert.deepEqual(ids(pick(state({ tickets: [a, review, t99, t97, ...filler()], runs: both }), NOW, parkOn)), [], 'review of a parked ticket also waits for a free parked slot');
+});
+
+test('park_new_work leaves grooming held and does not start tickets that wait on an unmerged parked dependency', () => {
+  const a = ticket({ id: 'T-0070', status: 'done', tags: ['parked'] });
+  const b = ticket({ id: 'T-0071', depends_on: ['T-0070'] });
+  const parkOn = { ...config, dispatcher: { ...config.dispatcher, max_parallel: 9, hold_ready: true, park_new_work: true } };
+  const picks = pick(state({ tickets: [a, b], unmerged: new Set(['T-0070']) }), NOW, parkOn);
+  assert.deepEqual(ids(picks), [], 'b waits for the merge of a, and no grooming ticket is made');
 });
