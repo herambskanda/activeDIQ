@@ -348,4 +348,3 @@ func TestGroup_exec_none_group_cutoff_and_drill_through(t *testing.T) {
 func resolveGroupUngrouped(t testing.TB, f report.Expr) (report.Query, error) {
 	return report.Resolve(groupDef(), "all", report.RunParams{Filters: []report.Expr{f}}, groupable())
 }
-
