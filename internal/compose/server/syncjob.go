@@ -40,7 +40,7 @@ func buildSync(db *store.DB, conns *connection.Registry, csrc client.ConnectorSo
 	doms := connectionDomains{conns: conns}
 	eng := &dsync.Engine{Tenants: db, Conns: conns, Domains: doms, Source: rsrc,
 		Ingester: dsync.NewIngester(), Cursors: dsync.Store{}, Reconciler: dsync.NewIngester(), FeedCursors: dsync.Store{},
-		Passes: inventory.Writer{}, Cycles: dsync.Cycles{}, Log: slog.Default()}
+		Passes: inventory.Writer{}, Cycles: dsync.Cycles{}, Policies: inventory.PolicyWriter{}, Log: slog.Default()}
 	feed, err := client.NewChangeFeedReader(conns, csrc, doms)
 	if err != nil {
 		return nil, fmt.Errorf("server: sync job: %w", err)
@@ -48,7 +48,7 @@ func buildSync(db *store.DB, conns *connection.Registry, csrc client.ConnectorSo
 	eng.Feed = feed
 	j, err := dsync.RegisterJobs(jreg, dsync.JobConfig{DB: db, Cycle: eng, Passes: inventory.Writer{}, Incremental: feedCycler{eng: eng},
 		Domains: doms, Holder: holder, LeaseTTL: leaseTTL, Log: slog.Default()})
-	if err != nil {
+if err != nil {
 		return nil, fmt.Errorf("server: sync job: %w", err)
 	}
 	sup, err := newSyncSupervisor(db, conns, j, interval)

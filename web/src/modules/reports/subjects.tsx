@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api } from "../../api/client";
 import { Button, ObjectPicker, type PickerObject } from "../../ds/components";
 import { type ApiClient, searchSubjects } from "./api";
+import { t } from "./messages";
 import { MAX_SUBJECTS } from "./model";
 
 type Kind = "group" | "user";
@@ -36,7 +37,7 @@ export function SubjectPicker({
       }}
     >
       <ObjectPicker
-        label={kind === "group" ? "Groups" : "Users"}
+        label={kind === "group" ? t("subjectGroups") : t("subjectUsers")}
         kind={kind}
         value={chosen}
         onChange={setChosen}
@@ -61,8 +62,8 @@ export function SubjectPicker({
       />
       <Button type="submit" variant="primary" disabled={chosen.length === 0 || same}>
         {chosen.length === 0
-          ? "Run report"
-          : `Run for ${chosen.length} ${kind}${chosen.length === 1 ? "" : "s"}`}
+          ? t("runReport")
+          : t(kind === "group" ? "runForGroups" : "runForUsers", { count: chosen.length })}
       </Button>
     </form>
   );
