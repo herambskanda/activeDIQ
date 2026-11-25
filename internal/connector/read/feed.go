@@ -89,6 +89,19 @@ func stale(reason connectorv1.ResyncReason, issuer, observed *connectorv1.DcIden
 	return r
 }
 
+// maxFeedBatchBytes bounds one ChangeBatch on the wire. The client's gRPC receive limit is the 4 MiB
+// default; the margin covers the response envelope and framing.
+const maxFeedBatchBytes = 3 << 20
+
+// batchTooLarge refuses a batch no client could receive. A batch cannot be split: its cookie_after
+// is valid only after every change in it, and a SET value list has no range form (contract §6.5).
+// A retry would rebuild the same batch, so the advice is NEVER.
+func batchTooLarge(size int) error {
+	r := refusal.New(connectorv1.ErrorCode_ERROR_CODE_LIMIT_EXCEEDED, connectorv1.RetryAdvice_RETRY_ADVICE_NEVER, "", "feed batch too large")
+	r.Err.Details = &connectorv1.ConnectorError_Limit{Limit: &connectorv1.LimitDetails{Limit: "batch_bytes", Value: uint64(size)}}
+	return r
+}
+
 func feedLimit(limit string, value uint64) error {
 	r := refusal.New(connectorv1.ErrorCode_ERROR_CODE_LIMIT_EXCEEDED, connectorv1.RetryAdvice_RETRY_ADVICE_SAME_DC_AFTER_BACKOFF, "", "feed cycle limit reached")
 	r.Err.Details = &connectorv1.ConnectorError_Limit{Limit: &connectorv1.LimitDetails{Limit: limit, Value: value}}
@@ -467,7 +480,11 @@ func (r *feedRun) send(b *connectorv1.ChangeBatch) error {
 	r.seq++
 	b.Sequence = r.seq
 	b.Observed = &connectorv1.Observation{Dc: r.dc, ReceivedAt: timestamppb.New(r.h.now())}
-	if err := r.out.Send(&connectorv1.ChangeFeedResponse{Event: &connectorv1.ChangeFeedResponse_Batch{Batch: b}}); err != nil {
+	resp := &connectorv1.ChangeFeedResponse{Event: &connectorv1.ChangeFeedResponse_Batch{Batch: b}}
+	if n := proto.Size(resp); n > maxFeedBatchBytes {
+		return sendError{batchTooLarge(n)}
+	}
+	if err := r.out.Send(resp); err != nil {
 		return sendError{err}
 	}
 	return nil

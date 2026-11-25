@@ -1017,6 +1017,44 @@
       }
     },
     "schemas": {
+      "AccountLanguage": {
+        "additionalProperties": false,
+        "description": "A language preference as a BCP 47 tag.",
+        "properties": {
+          "language": {
+            "$ref": "#/components/schemas/LanguageTag"
+          }
+        },
+        "required": [
+          "language"
+        ],
+        "type": "object",
+        "x-activediq-tag": "platform.authn"
+      },
+      "AccountProfile": {
+        "description": "The signed-in account's own profile.",
+        "properties": {
+          "displayName": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "id": {
+            "description": "The account's ID, a lower-case UUID.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "language": {
+            "$ref": "#/components/schemas/LanguageTag",
+            "description": "The account's saved language. Absent when the account has not chosen one."
+          }
+        },
+        "required": [
+          "id",
+          "displayName"
+        ],
+        "type": "object",
+        "x-activediq-tag": "platform.authn"
+      },
       "AssignmentGrant": {
         "additionalProperties": false,
         "description": "Input of delegation.assignment.grant. The caller chooses assignmentId, so a retry is the same grant. A role holding a control_plane permission is granted to an account only.",
@@ -1098,7 +1136,7 @@
         "x-activediq-tag": "delegation"
       },
       "AssignmentRootKind": {
-        "description": "What the root's guid names. The server refuses a kind it does not know.",
+        "description": "What the root's guid names. The server refuses a kind it does not know.\nnaming_context: a whole naming context. ou_subtree: an OU and everything beneath it.\nou_one_level: only the direct children of an OU, not the OU itself or deeper levels; include mode only,\nso a root with exclude true is refused with 422, and its guid is an OU, never a connection or tenant ID.\nentra_tenant: an Entra tenant. tier0_scope: the Tier-0 scope. tenant: the whole activeDIQ tenant.\n",
         "enum": [
           "naming_context",
           "ou_subtree",
@@ -2851,6 +2889,17 @@
         ],
         "type": "string",
         "x-activediq-enum": "open"
+      },
+      "LanguageTag": {
+        "description": "A BCP 47 language tag in canonical case, such as `de` or `pt-BR`. Never private-use or `und`.",
+        "examples": [
+          "pt-BR"
+        ],
+        "maxLength": 35,
+        "minLength": 2,
+        "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,6}$",
+        "type": "string",
+        "x-activediq-tag": "platform.authn"
       },
       "OUCreate": {
         "additionalProperties": false,
@@ -8980,6 +9029,142 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/account/profile": {
+      "get": {
+        "description": "Returns the caller's own account profile: who they are and the language they chose for the console. The console reads it at start-up and passes `language` to its locale resolution, which falls back to Accept-Language when it is absent. Only a console session has an account behind it; a bearer token answers 401. Never reads another principal.",
+        "operationId": "getAccountProfile",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountProfile"
+                }
+              }
+            },
+            "description": "The caller's profile."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "The signed-in account's profile",
+        "tags": [
+          "platform.authn"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      }
+    },
+    "/account/profile/language": {
+      "delete": {
+        "description": "Removes the caller's language preference, so the console resolves its language from the browser again. Idempotent: clearing an unset language is a 204 with no new audit event.",
+        "operationId": "clearAccountLanguage",
+        "responses": {
+          "204": {
+            "description": "The language is cleared."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Clear the signed-in account's language",
+        "tags": [
+          "platform.authn"
+        ],
+        "x-activediq-limits": {
+          "class": "write"
+        },
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      },
+      "put": {
+        "description": "Sets the caller's own language preference. The tag must be a well-formed BCP 47 language tag; it is stored in canonical case (`pt-br` becomes `pt-BR`). A tag that is malformed, private-use or `und` is 400 and nothing changes. The change is audited with the account as actor. Idempotent: setting the stored value again is a 204 with no new audit event.",
+        "operationId": "setAccountLanguage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountLanguage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The language is set."
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Set the signed-in account's language",
+        "tags": [
+          "platform.authn"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 256
+        },
+        "x-activediq-stability": "preview",
+        "x-permission": "authenticated"
+      }
+    },
     "/audit/events": {
       "get": {
         "description": "Answers the tenant's audit events, oldest first by chain position (seq), filtered by any combination of dc, credentialId, target and the time range from (inclusive) to (exclusive). dc and credentialId match the public details the runner stamps on every step event that wrote to a directory (T-1629); they are matched exactly, case-insensitively for dc. The answer carries the event's Requester and Via, the chain principals behind it, and never an attribute value (values are personal data kept outside the chain).\nPaging. The page is bounded by the work the server does, not only by limit: a page may carry fewer than limit items, or none, and still carry a nextCursor when more of the chain remains to be searched. Keep following nextCursor until it is null. A cursor is opaque and is only valid with the same filters.\nThe read is itself audited (kind audit.queried, with the filters used and the count returned), and a caller without audit.read is refused with 403 and the refusal is recorded (authz.permission.denied).",

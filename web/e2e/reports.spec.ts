@@ -235,10 +235,26 @@ test("an ME name finds the report: / , type, Enter is three interactions, no Gen
   await expect(page.getByText("Synced just now").first()).toBeVisible();
   expect(interactions).toBeLessThanOrEqual(3);
   expect(s.runPosts).toBe(1);
-  expect(s.runBodies[0]).toEqual({ definitionId: "usr-03", presetId: "recent" });
+  expect(s.runBodies[0]).toMatchObject({ definitionId: "usr-03", presetId: "recent" });
   await expect(page.getByRole("button", { name: /generate/i })).toHaveCount(0);
   await page.screenshot({ path: `${EVIDENCE}/default-results.png` });
   await noCriticalViolations(page);
+});
+
+test("a viewer in Europe/Berlin runs a report and the run body carries their IANA zone (T-1535 AC-1)", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ timezoneId: "Europe/Berlin" });
+  const page = await context.newPage();
+  await page.route("**/api/v1/auth/csrf", (route) =>
+    route.fulfill({ json: { header: "X-CSRF-Token", value: "csrf-e2e" } }),
+  );
+  const s = await serve(page);
+  await page.goto("/reports/usr-03?preset=recent");
+  await expect(page.getByText("User 5", { exact: true })).toBeVisible();
+  expect(s.runPosts).toBe(1);
+  expect(s.runBodies[0]).toMatchObject({ definitionId: "usr-03", timeZone: "Europe/Berlin" });
+  await context.close();
 });
 
 test("a role without reports.run sees no report entry and search finds none (AC-42)", async ({

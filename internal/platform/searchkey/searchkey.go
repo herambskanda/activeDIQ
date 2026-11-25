@@ -59,14 +59,16 @@ func Prepare(raw string) (string, error) {
 	return s, nil
 }
 
-// recoveryShape: after removing whitespace and every dash (unicode.Pd), the text holds a run of 48 or
-// more decimal digits (unicode.Nd, so other scripts' digits count; NFKC has already made full-width
-// digits ASCII).
+// recoveryShape: after removing every separator, the text holds a run of 48 or more decimal digits
+// (unicode.Nd, so other scripts' digits count; NFKC has already made full-width digits ASCII). A
+// separator is anything that is not a letter, a digit or a mark: white space, every punctuation (P) and
+// symbol (S) category, and the invisible format and control characters (Cf, Cc) that a paste can carry
+// between digits. A letter, a mark or a non-decimal number ends the run.
 func recoveryShape(s string) bool {
 	run := 0
 	for _, r := range s {
 		switch {
-		case unicode.IsSpace(r) || unicode.Is(unicode.Pd, r):
+		case isRecoverySeparator(r):
 			continue
 		case unicode.Is(unicode.Nd, r):
 			run++
@@ -78,6 +80,11 @@ func recoveryShape(s string) bool {
 		}
 	}
 	return false
+}
+
+func isRecoverySeparator(r rune) bool {
+	return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r) ||
+		unicode.Is(unicode.Cf, r) || unicode.IsControl(r)
 }
 
 var foldPool = sync.Pool{New: func() any { c := cases.Fold(); return &c }}
