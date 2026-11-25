@@ -356,7 +356,10 @@ claude -p "<rendered templates/worker-prompt.md>" \
   **held** — left `done`, not reopened, no `gate_failures` strike — and not gated again until `main` moves,
   with one pending `notice` decision while `main` stays broken; `main` green → the branch broke the
   numbering itself (a deleted or renamed migration), so it is reopened and counts as a strike. `factory premerge ID [-- CMD…]` is the dry run. Details:
-  `knowledge/development/standards/ci-gates.md`.
+  `knowledge/development/standards/ci-gates.md`. When the gate had to renumber, the dispatcher merges first and commits the
+  renumber second, so in between `main` holds one number twice. It holds one merge lock over a group's merges and that commit,
+  and the post-merge check, the gate, the pre-screen and the creation of a ticket worktree wait for the lock before they
+  read `main` (merge plan 5.10). A dispatcher stopped between the two commits would still leave the duplicate on `main`.
 - When a code-bearing ticket reaches `done` (and passes the gate), the dispatcher merges with
   `git merge --no-ff factory/<id>` in the main checkout. On conflict: `git merge --abort`, the
   ticket returns to `in_progress` with a note, owner unchanged. On success: remove the worktree,
@@ -537,6 +540,7 @@ Git behaviour (worktrees, merge, conflict) is tested against real repositories i
 | `hold_ready_exempt_tags` | `["main-red","gate-first"]` | with `hold_ready`, tickets carrying one of these tags, and tickets that depend on one (not yet done), are not held, so a red `main` can still be fixed |
 | `park_new_work` | false | with `hold_ready`, never-started ready tickets may still start; each is tagged `parked` when it starts and, once finished, waits outside the merge queue (the board shows "merge held"). Switching this off releases every parked ticket into the queue at once. Tickets that depend on a parked one wait for its merge, as for any unmerged dependency; grooming stays held |
 | `park_max_parallel` | 2 | with `park_new_work`, the most workers on parked tickets at once (starts, review, qa and rework together) |
+| `disk_cleanup` | `{"enabled": false}` | a daily disk cleanup (merge plan 5.9). With `enabled: true` the dispatcher removes Go build cache files not used for `go_cache_days` (2) days from the gate's `state/gocache` and the default Go cache (or the absolute paths in `go_cache_dirs`), and, when `docker` is true, Docker build cache older than `docker_cache_hours` (24). It runs every `every_hours` (24) and again, at most hourly, when free space is below `trigger_free_gb` (30); `timeout_minutes` (20) bounds each command. Only these caches are touched: never a volume, image, container or worktree. Each run leaves one event with the change in free space |
 | `auto_reload` | true | `false` switches off the automatic reload when factory code lands on `main` (`factory restart` still works) |
 
 ### Fields and files beyond the reference above
