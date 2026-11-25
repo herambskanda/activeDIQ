@@ -130,7 +130,7 @@ tier (50k users) and a second DC (`2dc`) are not built yet — see §8.
   (security groups; distribution groups are never in a token, so they use (2)), (2) an independent walk over
   the LDAP `member` values plus `primaryGroupID`, (3) `ldapsearch` run inside the DC container with explicit
   `member;range=` pages. The Windows twin is `TestLabGroupDatasetsMatchLDAPAndTokenGroupsWindows` (tags
-  `lab,windowslab`; needs the same OU seeded on dc1 plus an FSP in `GG-Oracle-Top`). Measured times are logged
+  `lab,windowslab`; seeded on dc1 by `lab/windows/bin/group-oracle-seed`, windows-lab.md §27; run 2026-11-25 passes). Measured times are logged
   as `TIMING` lines. Samba reference run: populate of 6,761 objects incl. closure 1m46s (pg16) / 2m16s (pg18);
   `inventory.groups` 2.5-3.2 s; `inventory.group_members` (40,219 rows) 3.0-3.4 s; reference ranged
   ldapsearch 0.3-0.7 s; tokenGroups of 6,562 accounts 24 s.
