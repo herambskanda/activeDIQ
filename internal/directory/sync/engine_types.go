@@ -48,6 +48,10 @@ type (
 	// PolicyStore stores a domain's password and lockout policy (inventory.PolicyWriter).
 	PolicyStore interface {
 		SetDomainPolicy(ctx context.Context, tx store.Tx, connection inventory.ConnectionID, nc inventory.GUID, p inventory.DomainPolicy, observed time.Time) error
+		SetPSO(ctx context.Context, tx store.Tx, connection inventory.ConnectionID, pso, nc inventory.GUID, p inventory.PSO, observed time.Time) error
+		SetPSOApplies(ctx context.Context, tx store.Tx, connection inventory.ConnectionID, pso, target inventory.GUID, observed time.Time) error
+		RemovePSOApplies(ctx context.Context, tx store.Tx, connection inventory.ConnectionID, pso, target inventory.GUID, observed time.Time) error
+		SetPSOAppliesRead(ctx context.Context, tx store.Tx, connection inventory.ConnectionID, pso inventory.GUID, values int) error
 	}
 	// CycleWriter records a cycle (DM-26) in the caller's transaction (Cycles).
 	CycleWriter interface {
@@ -226,6 +230,9 @@ type DomainReport struct {
 	// state name (sd.PasswordChange.String()) or "not_confirmed.<cause>" with a fixed cause. Every user
 	// of the domain is in exactly one bucket (T-1551).
 	PasswordChange map[string]int
+	// AncestryOverBudget counts moved containers whose descendants the store left fail-closed because rewriting
+	// them would pass the ancestry budget (TM-D32). The cycle committed; the engine raises the health event.
+	AncestryOverBudget int
 }
 
 // Report is the outcome of FullCycle: one entry per managed domain, in the order they were offered.

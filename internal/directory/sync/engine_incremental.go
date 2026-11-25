@@ -93,6 +93,9 @@ type IncrementalReport struct {
 	NeedsRead, Read, ReadMissing, ReadRefused int
 	// MembersUnresolved counts member values the mapper could not resolve to a GUID in the objects read.
 	MembersUnresolved int
+	// AncestryOverBudget counts moved containers left fail-closed by the ancestry budget (TM-D32), over the
+	// applied batches; the full read of a prime or resync reports its own in Full.
+	AncestryOverBudget int
 	// Completed says a feed cycle ran to its cycle_complete batch, so the pass watermark moved.
 	Completed bool
 }
@@ -135,6 +138,11 @@ func (e *Engine) IncrementalCycle(ctx context.Context, tid tenant.ID, id connect
 		}
 	}
 	e.logIncremental(rep, err)
+	n := rep.AncestryOverBudget
+	if rep.Full != nil {
+		n += rep.Full.AncestryOverBudget
+	}
+	e.healthAncestryOverBudget(id, nc, n)
 	return rep, err
 }
 
@@ -544,6 +552,7 @@ func (c *incCycle) batch(ctx context.Context, b *connectorv1.ChangeBatch) error 
 	c.rep.Stale += ar.Stale
 	c.rep.Refused += ar.Refused
 	c.rep.EdgesRemoved += ar.EdgesRemoved
+	c.rep.AncestryOverBudget += ar.AncestryOverBudget
 	if len(needs) == 0 {
 		return nil
 	}

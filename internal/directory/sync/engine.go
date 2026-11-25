@@ -124,6 +124,7 @@ func (e *Engine) FullCycle(ctx context.Context, tid tenant.ID, id connection.ID,
 			kind: t.kind, started: e.utc()}
 		err := r.run(ctx)
 		e.logDomain(rep.Domains[i], err)
+		e.healthAncestryOverBudget(id, rep.Domains[i].NC, rep.Domains[i].AncestryOverBudget)
 		if err == nil {
 			continue
 		}
