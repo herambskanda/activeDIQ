@@ -33,6 +33,9 @@ func Exec(ctx context.Context, tx store.Tx, q Query, batch int, fn func(ctx cont
 	if batch <= 0 || batch > MaxBatch {
 		batch = MaxBatch
 	}
+	if err := noJIT(ctx, tx); err != nil {
+		return 0, err
+	}
 	declare := CompiledSQL("DECLARE " + cursorName + " NO SCROLL CURSOR FOR " + string(q.sql))
 	if _, err := tx.Exec(ctx, string(declare), q.args...); err != nil {
 		return 0, wrapErr(ctx, err)
@@ -66,6 +69,9 @@ func Count(ctx context.Context, tx store.Tx, q Query) (int64, error) {
 	if q.sql == "" || q.out != nil {
 		return 0, ErrInvalidQuery
 	}
+	if err := noJIT(ctx, tx); err != nil {
+		return 0, err
+	}
 	var n int64
 	if err := tx.QueryRow(ctx, string(q.sql), q.args...).Scan(&n); err != nil {
 		return 0, wrapErr(ctx, err)
@@ -75,6 +81,17 @@ func Count(ctx context.Context, tx store.Tx, q Query) (int64, error) {
 
 // wrapErr maps the statement timeout (57014) to ErrQueryTimeout when the caller's context is still
 // live; a cancelled context stays the context's error. Other errors pass through unchanged.
+// noJIT turns PostgreSQL's JIT off for the rest of tx. A report query is a wide generated expression (a
+// subselect per duplicate column, one CASE per derived column) over a plan whose cost estimate crosses
+// the JIT threshold, and compiling it cost 2.5 to 3 s on a 200,000-row first page that executes in 1.2 s
+// (T-1882, RP12): the compile is paid per run and never recovered, so a report run does without it.
+func noJIT(ctx context.Context, tx store.Tx) error {
+	if _, err := tx.Exec(ctx, `SELECT set_config('jit', 'off', true)`); err != nil {
+		return wrapErr(ctx, err)
+	}
+	return nil
+}
+
 func wrapErr(ctx context.Context, err error) error {
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "57014" && ctx.Err() == nil {
@@ -227,6 +244,9 @@ func scanRow(rs pgx.Rows, q Query) (report.Row, error) {
 func ExecAll(ctx context.Context, tx store.Tx, q Query, max int) ([]report.Row, error) {
 	if q.sql == "" || len(q.out) == 0 || q.search != nil || max < 1 {
 		return nil, ErrInvalidQuery
+	}
+	if err := noJIT(ctx, tx); err != nil {
+		return nil, err
 	}
 	rs, err := tx.Query(ctx, string(q.sql), append([]any{pgx.QueryExecModeExec}, q.args...)...)
 	if err != nil {
