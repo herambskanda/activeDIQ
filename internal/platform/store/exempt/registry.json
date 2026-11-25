@@ -101,6 +101,13 @@
     },
     {
       "package": "internal/compose/server",
+      "function": "TenantProvision",
+      "reason": "The operator CLI (activediq-server tenant provision, T-1490) provisions a tenant by calling the registered provision.NewTenant, which refuses unless the process has the tenant-provisioning capability. It runs on the server host under the operator's own credentials, takes the tenant from the call's result and never from a request (ADR-0002 rule 5).",
+      "withPlatform": false,
+      "mintsTenantID": true
+    },
+    {
+      "package": "internal/compose/server",
       "function": "bootstrapTenant",
       "reason": "Start-up resolves the install's single tenant by calling the registered provision.FirstRun, which creates it on first run and finds it afterwards. The result is the tenant of this self-hosted install, taken from the database the operator configured, never from a request; the composition root hands it to the server and grants no access with it (ADR-0002 rule 5; T-1430, which widened T5 to values that carry a tenant.ID).",
       "withPlatform": false,
@@ -291,6 +298,11 @@
   ],
   "platformJobs": [],
   "probeValues": [
+    {
+      "column": "public.tenants.provision_key",
+      "null": true,
+      "reason": "provision_key is a unique idempotency key (T-1490) that only tenant provisioning sets; the probe tenants are seeded without one, as FirstRun does, so the two probe tenants do not collide on it."
+    },
     {
       "column": "public.health_findings.severity",
       "value": "info",
