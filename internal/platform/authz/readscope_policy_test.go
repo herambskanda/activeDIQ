@@ -14,38 +14,6 @@ func withPolicy(tok *authz.TokenLayer, pol *authz.PolicyLayer) authz.ReadScope {
 
 func pgrant(inc ...authz.ScopeTerm) authz.ScopeGrant { return authz.ScopeGrant{Include: inc} }
 
-func TestPolicyLayer_admits_only_what_both_requester_and_policy_admit(t *testing.T) {
-	sub := func(r byte) authz.ScopeTerm { return term(authz.TermSubtree, 1, r) }
-	in := viewIn(12, 10, 9) // under OU 12 under OU 10 under head 9
-	cases := []struct {
-		name string
-		s    authz.ReadScope
-		want bool
-	}{
-		{"no policy layer", withPolicy(nil, nil), true},
-		{"policy covers the object", withPolicy(nil, &authz.PolicyLayer{Grants: []authz.ScopeGrant{pgrant(sub(10))}}), true},
-		{"policy covers another OU only", withPolicy(nil, &authz.PolicyLayer{Grants: []authz.ScopeGrant{pgrant(sub(11))}}), false},
-		{"union of policy grants", withPolicy(nil, &authz.PolicyLayer{Grants: []authz.ScopeGrant{pgrant(sub(11)), pgrant(sub(12))}}), true},
-		{"policy exclude removes it", withPolicy(nil, &authz.PolicyLayer{Grants: []authz.ScopeGrant{{Include: []authz.ScopeTerm{sub(10)}, Exclude: []authz.ScopeTerm{sub(12)}}}}), false},
-		{"an exclude of one policy grant does not touch another", withPolicy(nil, &authz.PolicyLayer{Grants: []authz.ScopeGrant{
-			{Include: []authz.ScopeTerm{sub(10)}, Exclude: []authz.ScopeTerm{sub(12)}}, pgrant(sub(9))}}), true},
-		{"unusable policy exclude drops only its grant", withPolicy(nil, &authz.PolicyLayer{Grants: []authz.ScopeGrant{
-			{Include: []authz.ScopeTerm{sub(10)}, Exclude: []authz.ScopeTerm{{Kind: 0, Connection: oid(1), Root: oid(5)}}}}}), false},
-		{"policy wider than the requester cannot widen", authz.NewReadScope(
-			[]authz.ScopeGrant{pgrant(sub(11))}, nil, &authz.PolicyLayer{Grants: []authz.ScopeGrant{pgrant(sub(9))}}, nil, ""), false},
-		{"policy include of an unknown kind matches nothing", withPolicy(nil, &authz.PolicyLayer{Grants: []authz.ScopeGrant{pgrant(authz.ScopeTerm{Kind: 99, Connection: oid(1), Root: oid(10)})}}), false},
-		{"policy and token both narrow", withPolicy(&authz.TokenLayer{Include: []authz.ScopeTerm{sub(10)}}, &authz.PolicyLayer{Grants: []authz.ScopeGrant{pgrant(sub(12))}}), true},
-		{"token admits but policy does not", withPolicy(&authz.TokenLayer{Include: []authz.ScopeTerm{sub(10)}}, &authz.PolicyLayer{Grants: []authz.ScopeGrant{pgrant(sub(11))}}), false},
-		{"policy admits but token does not", withPolicy(&authz.TokenLayer{Include: []authz.ScopeTerm{sub(11)}}, &authz.PolicyLayer{Grants: []authz.ScopeGrant{pgrant(sub(10))}}), false},
-		{"policy layer with no grants", withPolicy(nil, &authz.PolicyLayer{}), false},
-	}
-	for _, c := range cases {
-		if got := c.s.Admits(in); got != c.want {
-			t.Errorf("%s: Admits = %v, want %v", c.name, got, c.want)
-		}
-	}
-}
-
 func TestPolicyLayer_empty_and_accessor(t *testing.T) {
 	if !withPolicy(nil, &authz.PolicyLayer{}).Empty() {
 		t.Error("a policy layer with no grants must make the scope Empty")
@@ -126,7 +94,7 @@ func TestFingerprint_policy_layer(t *testing.T) {
 	}
 }
 
-func TestPolicyLayer_connections_and_search_roots_intersect(t *testing.T) {
+func TestPolicyLayer_connections_intersect(t *testing.T) {
 	sub := func(c, r byte) authz.ScopeTerm { return term(authz.TermSubtree, c, r) }
 	s := authz.NewReadScope(
 		[]authz.ScopeGrant{{Include: []authz.ScopeTerm{sub(1, 10), sub(2, 20)}}},
@@ -134,20 +102,8 @@ func TestPolicyLayer_connections_and_search_roots_intersect(t *testing.T) {
 	if got := s.Connections(); len(got) != 1 || got[0] != oid(2) {
 		t.Errorf("Connections = %v, want only connection 2 (the requester's and the policy's)", got)
 	}
-	if got := s.SearchRoots(oid(1)); got != nil {
-		t.Errorf("SearchRoots(1) = %v, want none: the policy does not reach connection 1", got)
-	}
-	if got := s.SearchRoots(oid(3)); got != nil {
-		t.Errorf("SearchRoots(3) = %v, want none: the requester does not reach connection 3", got)
-	}
-	if got := s.SearchRoots(oid(2)); len(got) != 1 || got[0].Root != oid(20) {
-		t.Errorf("SearchRoots(2) = %v, want the requester's root", got)
-	}
 	unusable := authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{sub(1, 10)}}}, nil,
 		&authz.PolicyLayer{Grants: []authz.ScopeGrant{{Include: []authz.ScopeTerm{sub(1, 10)}, Exclude: []authz.ScopeTerm{{Connection: oid(1), Root: oid(5)}}}}}, nil, "")
-	if got := unusable.SearchRoots(oid(1)); got != nil {
-		t.Errorf("a policy grant with an unusable exclude reaches nothing, got %v", got)
-	}
 	if got := unusable.Connections(); len(got) != 0 {
 		t.Errorf("Connections = %v, want none", got)
 	}

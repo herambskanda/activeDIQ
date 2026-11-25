@@ -109,7 +109,7 @@ func TestPrincipalWithoutATenantIsRefusedButNotChained(t *testing.T) {
 	}
 }
 
-// End to end through the API host: GET /directory/users by a caller without directory.read answers 403 and
+// End to end through the API host: GET /directory/explorer/roots by a caller without directory.read answers 403 and
 // leaves one audit event; the handler never runs.
 func TestSearchWithoutDirectoryReadIs403AndAudited(t *testing.T) {
 	doc, err := apihost.LoadDocument()
@@ -129,7 +129,7 @@ func TestSearchWithoutDirectoryReadIs403AndAudited(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := httptest.NewRequest("GET", "/api/v1/directory/users?q=ann", nil)
+	r := httptest.NewRequest("GET", "/api/v1/directory/explorer/roots", nil)
 	r.RemoteAddr = "203.0.113.7:4444"
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)

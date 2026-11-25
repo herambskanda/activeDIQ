@@ -922,14 +922,7 @@ import "sr.test/internal/platform/store/reportsql"
 
 func Compile(s reportsql.Search) string { return s.CompileSearch() }
 GO
-  # the four listed exceptions (the real files exist on main); a stale one fails the job
-  sr_put internal/directory/client/usersearch.go <<'GO'
-package client
-
-import "sr.test/internal/platform/authz"
-
-func Live(s authz.ReadScope) bool { return s.Admits(1) }
-GO
+  # the three listed exceptions (the real files exist on main); a stale one fails the job
   sr_put internal/compose/server/localaccount.go <<'GO'
 package server
 
@@ -987,8 +980,8 @@ package x
 const q = "SELECT set_config('pg_trgm.word_similarity_threshold', $1, false)"
 GO
 must_fail_with "fitness-search SE2 on a persistent set_config" 'internal/modules/x/x.go:3 SE2 \[set-config-persistent\]' "$srbin" -root "$sr" -static-only
-fresh_sr; rm "$sr/internal/directory/client/usersearch.go"
-must_fail_with "fitness-search on a listed exception that no longer matches anything (the list cannot rot)" 'usersearch.go:1 SE1 \[stale-exception\]' "$srbin" -root "$sr" -static-only
+fresh_sr; rm "$sr/internal/compose/server/localaccount.go"
+must_fail_with "fitness-search on a listed exception that no longer matches anything (the list cannot rot)" 'localaccount.go:1 SE1 \[stale-exception\]' "$srbin" -root "$sr" -static-only
 
 fresh_sp_tree; sp_put internal/modules/users/u.go <<'GO'
 package users

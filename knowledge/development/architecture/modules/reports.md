@@ -1188,36 +1188,10 @@ and `Via` grants contribute nothing. A target is built from the inventory row wi
 
 ### 4.7 Search consumes the same scope (T-0875, m2-plan decision 4)
 
-> **2026-10-31, ADR-0011 (`proposed`, T-1093):** universal search moves to the inventory. It is one statement
-> compiled by `reportsql.CompileSearch`, trimmed by the `scopeSQL` of §4.3 in that statement, and it uses no
-> `Admits`. The live path below stays only until T-1127 deletes it, together with `SearchRoots` and `Admits`.
-
-`GET /directory/users` (`modules/directory`) trims to the caller's `ReadScope` for `directory.read`. The
-design choice (directory-engineer): **push the include roots to the directory, then decide each result
-in memory** rather than filter through inventory.
-
-- **Producer.** `directory.ReadScopes` is a one-method port (`ReadScope(ctx, tenant, chain, perm)`); the
-  composition root implements it over `rbac.ReadScopes.For` and a transaction (T-0916). The handler
-  names the chain from the console session only: a token principal does not carry its token, so it is
-  refused (403) rather than read with its owner's wider scope. No producer, `ErrOwnerDead`,
-  `ErrTokenRefused`, `ErrUnsupportedChain` and `ErrDenied` are 403 and search nothing.
-- **Roots.** `ReadScope.SearchRoots(connection)` gives the include roots of the grants that can admit
-  anything (naming context and subtree become `SUBTREE`, one-level `ONE_LEVEL`). `client.UserSearch`
-  sends them as the `ScopedSearch` roots, so the directory returns nothing outside every include. A
-  scope with no roots in the connection answers empty without a directory call.
-- **Decision.** Excludes, the token layer and chain completeness are not roots. `ReadScope.Admits(ObjectView)`
-  decides each result from its live parent chain (the entry's `parent_guid`, then one container read per
-  distinct parent per search, memoised, budget 2000 reads). Chains come from the directory, never from
-  inventory ancestry, which is stale until P2. An incomplete chain, a loop, a vanished parent or a spent
-  budget is not admitted. `Admits` is a second renderer of the terms (beside the SQL one) and lives in
-  `authz`, the only package besides `reportsql` that may read `Terms`/`Token` (RP2); the rbac property test
-  `Test_ReadScope_matches_read_oracle` holds it to `AuthorizeRead` for every object.
-- **Counts after trimming (LF-39).** The 1,000-match cap and the limit count admitted users only; the
-  response has no count and no truncation mark.
-- **Known limits.** An OU root is sent with the forest root as `nc_guid` (a scope term carries no NC), so
-  a child-domain OU root relies on the connector resolving the GUID on the bound DC. The token layer is
-  applied after the query, not pushed into the roots, so a narrow token on a broad grant reads more
-  candidates than it returns.
+> **ADR-0011, T-1474:** universal search is one statement compiled by `reportsql.CompileSearch` and trimmed by
+> the `scopeSQL` of §4.3 in that statement. The live-LDAP user search (`GET /directory/users`, `client.UserSearch`)
+> and its in-memory scope decision (`ReadScope.SearchRoots` and `ReadScope.Admits`, with `ObjectView`) were
+> deleted by T-1474; `reportsql` is the only package that renders a scope (RP2, SE1).
 
 ### 4.7a As built (T-1095): the search index, the statement and the port
 
@@ -1995,7 +1969,7 @@ Every check has a failing fixture.
 | ID | Kind | Fails when | Enforces |
 | --- | --- | --- | --- |
 | RP1 | static (FF-SP2 `sqlconst`) | a conversion to `reportsql.CompiledSQL`, or a composite literal of `reportsql.Query`, appears outside `store/reportsql`; or `report.SQL` is called with a non-constant argument | P5 rule 3; §3.3 |
-| RP2 | static | `(authz.ReadScope).Terms` or `.Token` is called outside `authz` and `store/reportsql`, or `authz.NewReadScope` outside `rbac` and `authz` (non-test files) | one producer, one renderer (§4) |
+| RP2 | static | `(authz.ReadScope).Terms` or `.Token` is called outside `store/reportsql` (T-1474), or `authz.NewReadScope` outside `rbac` and `authz` (non-test files) | one producer, one renderer (§4) |
 | RP3 | static | under `internal/modules/reports/**`, a package other than `…/reports/run` calls `reportsql.Compile`, `CompileCount` or `Exec` | ADR-0010 rule 4 |
 | RP4 | test (B4) | `Test_expired_run_is_not_served`; also: the row trigger refuses an insert or update once the run is `succeeded`, and the state trigger refuses every edge not in §6.2 | ADR-0010 rules 2 and 5; §6.2 |
 | RP5 | test (B9) | `Test_export_digest_equals_run_digest` | ADR-0010 rule 4, AC-50 |

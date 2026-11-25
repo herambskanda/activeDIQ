@@ -28,7 +28,7 @@ const (
 )
 
 var (
-	scopeRenderers = []string{authzDir, reportsqlDir}          // may call ReadScope.Terms and .Token
+	scopeRenderers = []string{reportsqlDir}                    // may call ReadScope.Terms and .Token
 	scopeProducers = []string{authzDir, rbacDir, authztestDir} // may call authz.NewReadScope
 	compileNames   = map[string]bool{"Compile": true, "CompileCount": true, "Exec": true}
 	scopeMethods   = map[string]bool{"Terms": true, "Token": true, "Policy": true}

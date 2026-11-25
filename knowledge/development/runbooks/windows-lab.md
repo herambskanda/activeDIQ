@@ -510,15 +510,11 @@ lab/windows/bin/agent-verify --log knowledge/development/runbooks/windows-lab-ru
 - Not covered (needs an enrolled agent talking to a server; T-0814): killing the server connection,
   filling the data disk, and the U+0001 `Data` value reaching the server.
 
-## 14. Searching VM 119 through the server (T-0669)
+## 14. Searching VM 119 through the server (retired)
 
-A server built with `-tags lab` and started with the `WIN_LAB_*` variables of section 10 seeds an active
-connection to VM 119 (lab bootstrap, T-0684) and answers `GET /api/v1/directory/users?q=lab-user-01`
-through `client.UserSearch` -> in-process connector -> LDAPS as `svc-activediq`. The service account must
-pass the rights check (no Tier-0 group); otherwise the answer is 503 `directory_unavailable` with a fixed
-reason. The ScopedSearch lab test is `internal/connector/read/search_lab_test.go` (`-tags lab`). The
-Windows run with signing and channel binding enforced on dc1 is T-0671; it was not run from the T-0669
-session (VM 119 unreachable).
+The live-LDAP user search (`GET /api/v1/directory/users`, T-0669) was retired by T-1474: search answers from
+the inventory (ADR-0011). The connector's ScopedSearch lab test stays: `internal/connector/read/search_lab_test.go`
+(`-tags lab`).
 
 ## 15. SASL GSSAPI + channel binding proof (T-0566)
 
