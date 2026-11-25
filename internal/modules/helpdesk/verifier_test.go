@@ -112,6 +112,7 @@ type env struct {
 	send   *fakeSender
 	sink   *recSink
 	db     *store.DB
+	owner  func(context.Context, string, ...any) error
 	ten    tenant.ID
 	now    time.Time
 	clockM sync.Mutex
@@ -127,6 +128,7 @@ func each(t *testing.T, self *Target, fn func(t *testing.T, e *env)) {
 		}
 		t.Cleanup(db.Close)
 		e := &env{db: db, send: &fakeSender{}, sink: &recSink{}, now: time.Now().UTC()}
+		e.owner = d.ExecOwner
 		e.ten = tenanttest.Seed(t, d.ExecOwner, "A")
 		e.v = &Verifier{DB: db, Audit: e.sink, Destinations: fakeDirs{}, Authorizer: fakeAuth{self: self}, Sender: e.send, Keys: fakeKey{},
 			Clock: func() time.Time { e.clockM.Lock(); defer e.clockM.Unlock(); return e.now }}
@@ -198,7 +200,7 @@ func Test_verified_caller_satisfies_stepup(t *testing.T) {
 		in, _ := json.Marshal(map[string]any{"connectionId": conn, "objectGuid": user, "mustChangeAtNextLogon": true})
 		req := operation.Request{Tenant: e.ten, Action: "ad.user.resetPassword", Input: in, Operation: "op-1",
 			Actor: authority.Chain{Requester: authority.Principal{ID: authority.PrincipalID(tech), Kind: authority.Human}}}
-		a := AuthoriseInput{Tenant: e.ten, Technician: tech, ChallengeID: c.ID, Target: Target{conn, user}, Action: "ad.user.resetPassword", Operation: "op-1"}
+		a := AuthoriseInput{Tenant: e.ten, Technician: tech, ChallengeID: c.ID, Target: Target{conn, user}, Actions: []string{"ad.user.resetPassword"}, Operation: "op-1"}
 
 		bad := a
 		bad.Technician = tech2
@@ -211,7 +213,7 @@ func Test_verified_caller_satisfies_stepup(t *testing.T) {
 			t.Fatalf("another target: %v", err)
 		}
 		bad = a
-		bad.Action = "ad.user.disable"
+		bad.Actions = []string{"ad.user.disable"}
 		if _, err := e.v.Authorise(context.Background(), bad); !errors.Is(err, ErrRefused) {
 			t.Fatalf("an Action the caller cannot stand in for: %v", err)
 		}
@@ -298,7 +300,7 @@ func Test_otp_single_use(t *testing.T) {
 		if err := e.verify(c.ID, tech, code); err != ErrRefused {
 			t.Fatalf("second use while verified: %v, want ErrRefused", err)
 		}
-		a := AuthoriseInput{Tenant: e.ten, Technician: tech, ChallengeID: c.ID, Target: Target{conn, user}, Action: "ad.user.unlock", Operation: "o"}
+		a := AuthoriseInput{Tenant: e.ten, Technician: tech, ChallengeID: c.ID, Target: Target{conn, user}, Actions: []string{"ad.user.unlock"}, Operation: "o"}
 		if _, err := e.v.Authorise(context.Background(), a); err != nil {
 			t.Fatal(err)
 		}
@@ -357,7 +359,7 @@ func Test_verified_window(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.advance(VerifiedWindow + time.Second)
-		_, err := e.v.Authorise(context.Background(), AuthoriseInput{Tenant: e.ten, Technician: tech, ChallengeID: c.ID, Target: Target{conn, user}, Action: "ad.user.unlock", Operation: "o"})
+		_, err := e.v.Authorise(context.Background(), AuthoriseInput{Tenant: e.ten, Technician: tech, ChallengeID: c.ID, Target: Target{conn, user}, Actions: []string{"ad.user.unlock"}, Operation: "o"})
 		if !errors.Is(err, ErrRefused) {
 			t.Fatalf("after the window: %v", err)
 		}
@@ -513,7 +515,7 @@ func Test_totp_usable_verifies(t *testing.T) {
 			t.Fatalf("correct code refused: %v", err)
 		}
 		g, err := e.v.Authorise(context.Background(), AuthoriseInput{Tenant: e.ten, Technician: tech, ChallengeID: c.ID,
-			Target: Target{conn, user}, Action: "ad.user.unlock", Operation: "op-1"})
+			Target: Target{conn, user}, Actions: []string{"ad.user.unlock"}, Operation: "op-1"})
 		if err != nil || g.Factor() != FactorTOTP {
 			t.Fatalf("authorise: %+v %v", g, err)
 		}
@@ -583,11 +585,11 @@ func Test_totp_cannot_authorise_its_own_reset(t *testing.T) {
 		if err := e.verify(c.ID, tech, "123456"); err != nil {
 			t.Fatal(err)
 		}
-		in := AuthoriseInput{Tenant: e.ten, Technician: tech, ChallengeID: c.ID, Target: Target{conn, user}, Action: "authn.enrolment.reset", Operation: "op-2"}
+		in := AuthoriseInput{Tenant: e.ten, Technician: tech, ChallengeID: c.ID, Target: Target{conn, user}, Actions: []string{"authn.enrolment.reset"}, Operation: "op-2"}
 		if _, err := e.v.Authorise(context.Background(), in); !errors.Is(err, ErrRefused) {
 			t.Fatalf("reset by its own TOTP: %v", err)
 		}
-		in.Action = "ad.user.resetPassword"
+		in.Actions = []string{"ad.user.resetPassword"}
 		if _, err := e.v.Authorise(context.Background(), in); err != nil {
 			t.Fatalf("challenge was spent by the refused reset: %v", err)
 		}

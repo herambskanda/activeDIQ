@@ -47,7 +47,7 @@ func TestBuildRefusesOperationWithPermissionMissingFromCatalogue(t *testing.T) {
 			cat = append(cat, s)
 		}
 	}
-	_, err = buildAPIPortsWith(cfg, p, cat, failClosedPorts(testLimiter(t)))
+	_, err = buildAPIPortsWith(cfg, p, cat, failClosedPorts(testLimiter(t)), nil)
 	if err == nil || !strings.Contains(err.Error(), "directory.read") {
 		t.Fatalf("want a build error naming directory.read, got %v", err)
 	}

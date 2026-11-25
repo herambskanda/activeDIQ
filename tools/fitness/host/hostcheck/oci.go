@@ -109,6 +109,16 @@ func docker(ctx context.Context, stdin io.Reader, args ...string) (string, error
 	return out.String(), nil
 }
 
+// uniqueVolume names a scratch Docker volume so that no other run on the same Docker host (a concurrent
+// verify, or a volume a crashed run left behind) can share it. A volume named after the port was shared when two
+// runs drew the same ephemeral port, and the second server then met a sealed TLS key from a different KEK
+// (keys: UnwrapFailed).
+func uniqueVolume(prefix string) string {
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	return prefix + "-" + strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + hex.EncodeToString(b[:])
+}
+
 func freePort() (int, error) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -312,7 +322,7 @@ func CollectOCI(ctx context.Context, repo string, pg *pgharness.Server, log func
 	if err != nil {
 		return o, err
 	}
-	vol := "host-proof-tls-" + strconv.Itoa(port)
+	vol := uniqueVolume("host-proof-tls")
 	defer func() { _, _ = docker(context.Background(), nil, "volume", "rm", "-f", vol) }()
 	c, err := runServer(ctx, tag, append([]string{
 		"ACTIVEDIQ_DATABASE_DSN=" + db.AppDSN(),
@@ -443,7 +453,7 @@ func expiredSetupProbe(ctx context.Context, tag, dsn string, kek kekKit, log fun
 	if err != nil {
 		return false, err
 	}
-	vol := "host-proof-tls-exp-" + strconv.Itoa(port)
+	vol := uniqueVolume("host-proof-tls-exp")
 	defer func() { _, _ = docker(context.Background(), nil, "volume", "rm", "-f", vol) }()
 	c, err := runServer(ctx, tag, append([]string{
 		"ACTIVEDIQ_DATABASE_DSN=" + dsn,
