@@ -208,18 +208,24 @@ async function noCriticalViolations(page: Page) {
     .analyze();
   expect(violations.filter((v) => v.impact === "critical" || v.impact === "serious")).toEqual([]);
 }
-const cols = [
-  column("name", "Name"),
-  column("days_since", "Last logon (at least)", "integer"),
-];
-const cov = (answered: number, unreachable: {dc:string;error:string}[]) => ({
-  dcsInScope: 3, dcsAnswered: answered, complete: answered === 3,
-  label: "x", unreachable,
+const cols = [column("name", "Name"), column("days_since", "Last logon (at least)", "integer")];
+const cov = (answered: number, unreachable: { dc: string; error: string }[]) => ({
+  dcsInScope: 3,
+  dcsAnswered: answered,
+  complete: answered === 3,
+  label: "x",
+  unreachable,
 });
 const perdc = { state: "per_dc_read", label: "Read from DCs", stale: [], thresholdSeconds: 3600 };
 
 test("AC1: one DC down", async ({ page }) => {
-  await serve(page, { runOver: { __cols: cols, freshness: perdc, coverage: cov(2, [{ dc: "dc2.lab.test", error: "timeout" }]) } });
+  await serve(page, {
+    runOver: {
+      __cols: cols,
+      freshness: perdc,
+      coverage: cov(2, [{ dc: "dc2.lab.test", error: "timeout" }]),
+    },
+  });
   await page.goto("/reports/usr-03?preset=recent");
   await expect(page.getByText("Read from 2 of 3 DCs")).toBeVisible();
   await expect(page.getByRole("list", { name: "Unreachable DCs" })).toContainText("dc2.lab.test");
@@ -229,14 +235,29 @@ test("AC1: one DC down", async ({ page }) => {
   await noCriticalViolations(page);
 });
 test("two DCs down + unicode/html name", async ({ page }) => {
-  await serve(page, { runOver: { __cols: cols, freshness: perdc, coverage: cov(1, [{ dc: "dc2.lab.test", error: "timeout" },{ dc: "<script>alert(1)</script>-dç.例え.test", error: "connection_refused" }]) } });
+  await serve(page, {
+    runOver: {
+      __cols: cols,
+      freshness: perdc,
+      coverage: cov(1, [
+        { dc: "dc2.lab.test", error: "timeout" },
+        { dc: "<script>alert(1)</script>-dç.例え.test", error: "connection_refused" },
+      ]),
+    },
+  });
   await page.goto("/reports/usr-03?preset=recent");
   await expect(page.getByText("Read from 1 of 3 DCs")).toBeVisible();
   await expect(page.getByRole("list", { name: "Unreachable DCs" }).locator("li")).toHaveCount(2);
   await page.screenshot({ path: `${EVIDENCE}/ac1-two-dcs-down-html.png` });
 });
 test("all answered: no banner, no list", async ({ page }) => {
-  await serve(page, { runOver: { __cols: [column("name","Name"), column("days_since","Last logon","integer")], freshness: perdc, coverage: cov(3, []) } });
+  await serve(page, {
+    runOver: {
+      __cols: [column("name", "Name"), column("days_since", "Last logon", "integer")],
+      freshness: perdc,
+      coverage: cov(3, []),
+    },
+  });
   await page.goto("/reports/usr-03?preset=recent");
   await expect(page.getByText("User 0").first()).toBeVisible();
   await expect(page.getByText(/Read from \d of/)).toHaveCount(0);
@@ -244,14 +265,26 @@ test("all answered: no banner, no list", async ({ page }) => {
 });
 test("narrow window", async ({ page }) => {
   await page.setViewportSize({ width: 600, height: 800 });
-  await serve(page, { runOver: { __cols: cols, freshness: perdc, coverage: cov(2, [{ dc: "dc2.lab.test", error: "timeout" }]) } });
+  await serve(page, {
+    runOver: {
+      __cols: cols,
+      freshness: perdc,
+      coverage: cov(2, [{ dc: "dc2.lab.test", error: "timeout" }]),
+    },
+  });
   await page.goto("/reports/usr-03?preset=recent");
   await expect(page.getByText("Read from 2 of 3 DCs")).toBeVisible();
   await page.screenshot({ path: `${EVIDENCE}/narrow.png` });
 });
 test("the (at least) header is fully visible, not truncated", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1000 });
-  await serve(page, { runOver: { __cols: cols, freshness: perdc, coverage: cov(2, [{ dc: "dc2.lab.test", error: "timeout" }]) } });
+  await serve(page, {
+    runOver: {
+      __cols: cols,
+      freshness: perdc,
+      coverage: cov(2, [{ dc: "dc2.lab.test", error: "timeout" }]),
+    },
+  });
   await page.goto("/reports/usr-03?preset=recent");
   const h = page.locator(".diq-grid__label", { hasText: "Last logon (at least)" }).first();
   await expect(h).toBeAttached();
@@ -263,7 +296,9 @@ test("the (at least) header is fully visible, not truncated", async ({ page }) =
     const text = r.getBoundingClientRect();
     const box = (th ?? e).getBoundingClientRect();
     // The label's text must end inside its header cell (the cell clips with an ellipsis otherwise).
-    return text.width > 0 && text.right <= box.right - parseFloat(getComputedStyle(th ?? e).paddingRight);
+    return (
+      text.width > 0 && text.right <= box.right - parseFloat(getComputedStyle(th ?? e).paddingRight)
+    );
   });
   expect(fits).toBe(true);
   await page.screenshot({ path: `${EVIDENCE}/header-1920.png` });
