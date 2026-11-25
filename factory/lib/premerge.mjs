@@ -183,6 +183,10 @@ export function findingKey(raw, roots = []) {
   const pos = /^([\w@.+~/<>-]+\.[A-Za-z][\w]*):\d+(?::\d+)?:\s*(.*)$/.exec(line);
   if (pos) return `${pos[1]}: ${stripTimes(pos[2])}`;
 
+  // The web type check (`tsc --noEmit` run inside web/): `src/x.tsx(12,3): error TS2322: message`.
+  const tsc = /^((?:src|e2e|tests?)\/[^()\s]+\.[cm]?tsx?)\(\d+,\d+\): error (TS\d+): (.*)$/.exec(line);
+  if (tsc) return stripTemp(`web/${tsc[1]}: ${tsc[2]}: ${stripTimes(tsc[3])}`);
+
   const failTest = /^--- FAIL: (\S+)/.exec(line);
   if (failTest) return `FAIL ${failTest[1]}`;
   const failPkg = /^FAIL\s+(\S+)/.exec(line);
@@ -247,8 +251,24 @@ export function extractFindings(text, roots = []) {
   const found = new Map();
   const add = (key) => { if (key !== null) found.set(key, (found.get(key) ?? 0) + 1); };
   let block = null; // the id of a `<id> … : FAIL` header whose indented lines are its violations
+  let linted = null; // the file whose ESLint messages follow (its path alone on a line, then indented `line:col  error  …`)
   for (const raw of text.split('\n')) {
     const line = raw.replace(ANSI, '').replace(/\r$/, '');
+    if (linted !== null) {
+      const m = ESLINT_MESSAGE.exec(line);
+      if (m) {
+        if (m[1] === 'error') {
+          const ruled = /^(.*?)\s{2,}((?:@?[\w-]+\/)*[\w-]+)$/.exec(m[2].trim());
+          add(stripTemp(ruled ? `${linted}: eslint ${ruled[2]}: ${stripTimes(ruled[1])}` : `${linted}: eslint: ${stripTimes(m[2])}`));
+        }
+        continue;
+      }
+      linted = null;
+    }
+    let rooted = line;
+    for (const root of roots) rooted = rooted.split(root).join('<root>');
+    const file = ESLINT_FILE.exec(rooted);
+    if (file) { linted = file[1]; continue; }
     if (block !== null) {
       if (/^\s{2,}\S/.test(line)) {
         let body = line.trim().replace(/^[-*]\s+/, '');
@@ -264,6 +284,17 @@ export function extractFindings(text, roots = []) {
   }
   return found;
 }
+
+// ESLint's default output: the file's absolute path alone on an unindented line, then one indented line per message.
+// Without this the gate saw only `FAILED lint-web`: it could not say which ticket was at fault, and while `main` failed
+// that target for one reason, a branch's new lint error was invisible to the ratchet.
+const ESLINT_FILE = /^<root>\/(\S+\.[cm]?[jt]sx?)$/;
+const ESLINT_MESSAGE = /^\s+\d+:\d+\s+(error|warning)\s+(\S.*)$/;
+
+// Bumped when `extractFindings` starts reading more from a failing target, so a saved result of `main` that was read
+// the older way is not compared with a result read the new way (see `readableRun`).
+const FINDINGS_PARSER = 2;
+const readableRun = (hit) => hit.parser === FINDINGS_PARSER || !(hit.findings ?? []).some(([key]) => key === 'FAILED lint-web');
 
 // A result that lists its violations indented under a heading: agent-host prints
 // `A4  <what>: FAIL` and host prints `FAIL   <case>`, each then one indented line per violation.
@@ -521,7 +552,7 @@ async function recordBaseline(ctx, settings, tree, result, name) {
   const file = path.join(cacheDir(ctx), `baseline-tree-${tree.slice(0, 12)}-${argvTag(settings)}.json`);
   if (fs.existsSync(file)) return;
   fs.mkdirSync(cacheDir(ctx), { recursive: true });
-  writeWhole(file, { code: result.code, findings: [...result.findings], log: result.log, tree, from: name }, runTag());
+  writeWhole(file, { code: result.code, findings: [...result.findings], log: result.log, tree, from: name, parser: FINDINGS_PARSER }, runTag());
 }
 
 /** Cached runs of the gate command (this argv), newest first, each with its tree. */
@@ -537,6 +568,7 @@ async function cachedRuns(ctx, settings) {
       const file = path.join(dir, n);
       if (settings.baseline_daily_refresh && new Date(fs.statSync(file).mtimeMs).toISOString().slice(0, 10) !== today) continue; // made on an earlier UTC day
       const hit = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!readableRun(hit)) continue;
       const tree = hit.tree ?? await treeOf(ctx, n.split('-')[1]);
       if (tree) entries.push({ hit, tree, mtime: fs.statSync(file).mtimeMs, name: n.replace(/^baseline-|\.json$/g, '') });
     } catch { /* unreadable cache entry */ }
@@ -638,7 +670,7 @@ async function baseline(ctx, settings, mainSha, mainTree, { signal }) {
     }
     assertTreeIntact(dir, identity, log);
     const findings = extractFindings(readLog(log), [fs.realpathSync(dir), dir]);
-    writeWhole(cache, { code: ran.code, findings: [...findings], log, tree: mainTree }, run);
+    writeWhole(cache, { code: ran.code, findings: [...findings], log, tree: mainTree, parser: FINDINGS_PARSER }, run);
     return { code: ran.code, findings, log, cached: false, note: `ran a fresh baseline on ${mainSha.slice(0, 12)}` };
   } finally {
     await dropWorktree(ctx, dir);
@@ -930,16 +962,17 @@ export async function runPreMergeGate(ctx, ticket, opts = {}) {
  *
  * @param {object} ctx
  * @param {{id: string, title: string}[]} tickets in merge order
- * @param {{signal?: AbortSignal, argv?: string[]}} [opts]
+ * @param {{signal?: AbortSignal, argv?: string[], mainSha?: string}} [opts] `mainSha`: the commit of `main` to judge against,
+ *   read by a caller that knows no landing is in progress (default: `main` as it is now)
  * @returns {Promise<{status: 'pass'|'blocked'|'conflict', mode?: string, findings: string[], summary: string, log?: string, baseLog?: string,
  *   members: string[], conflicts: {id: string, detail: string, withMain: boolean}[], mainSha?: string, renumber?: {from: string, to: string}[]}>}
  */
-export async function runPreMergeTrain(ctx, tickets, { signal, argv } = {}) {
+export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pinned } = {}) {
   if (!tickets.length) throw new FactoryError('pre-merge: a train needs at least one ticket');
   const settings = preMergeSettings(ctx.config);
   if (argv) settings.argv = argv;
   const main = ctx.config.dispatcher.main_branch;
-  const mainSha = (await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${main}`])).stdout.trim();
+  const mainSha = pinned || (await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${main}`])).stdout.trim();
   if (!mainSha) throw new FactoryError(`pre-merge: branch "${main}" not found`);
   for (const ticket of tickets) {
     if ((await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${branchName(ticket.id)}`])).code !== 0) {

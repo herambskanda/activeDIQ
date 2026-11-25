@@ -1136,7 +1136,7 @@
         "x-activediq-tag": "delegation"
       },
       "AssignmentRootKind": {
-        "description": "What the root's guid names. The server refuses a kind it does not know.",
+        "description": "What the root's guid names. The server refuses a kind it does not know.\nnaming_context: a whole naming context. ou_subtree: an OU and everything beneath it.\nou_one_level: only the direct children of an OU, not the OU itself or deeper levels; include mode only,\nso a root with exclude true is refused with 422, and its guid is an OU, never a connection or tenant ID.\nentra_tenant: an Entra tenant. tier0_scope: the Tier-0 scope. tenant: the whole activeDIQ tenant.\n",
         "enum": [
           "naming_context",
           "ou_subtree",

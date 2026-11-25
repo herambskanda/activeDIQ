@@ -138,7 +138,7 @@ func (f *pForest) anyMatch(ts []authz.ScopeTerm, i int) bool {
 }
 
 // admits is the ReadScope read as a predicate over node i: the union of grants (include minus
-// exclude), AND-ed with the token layer.
+// exclude), AND-ed with the token layer and with the policy layer (also a union of grants).
 func (f *pForest) admits(s authz.ReadScope, i int) bool {
 	if s.Empty() {
 		return false
@@ -153,8 +153,16 @@ func (f *pForest) admits(s authz.ReadScope, i int) bool {
 	if !ok {
 		return false
 	}
-	if l, has := s.Token(); has {
-		return f.anyMatch(l.Include, i) && !f.anyMatch(l.Exclude, i)
+	if l, has := s.Token(); has && !(f.anyMatch(l.Include, i) && !f.anyMatch(l.Exclude, i)) {
+		return false
+	}
+	if pl, has := s.Policy(); has {
+		for _, g := range pl.Grants {
+			if f.anyMatch(g.Include, i) && !f.anyMatch(g.Exclude, i) {
+				return true
+			}
+		}
+		return false
 	}
 	return true
 }
@@ -253,6 +261,31 @@ func oracle(t *testing.T, as []Assignment, tok *authz.Token, f *pForest, i int) 
 	return (authz.Evaluator{Now: func() time.Time { return rsNow }}).AuthorizeRead(p, tok, runReports, tgt).Allowed
 }
 
+// policyOracle is the read oracle for the automation policy as its own principal, with the
+// assignments Authorizer.automation gives it (personalOnly) and no token. A policy with none is denied
+// (owner has no authority), as Authorize denies it.
+func policyOracle(t *testing.T, pas []Assignment, f *pForest, i int) bool {
+	t.Helper()
+	var kept []Assignment
+	for _, a := range pas {
+		if y, ok := personalOnly(a); ok {
+			kept = append(kept, y)
+		}
+	}
+	n := f.nodes[i]
+	var anc []string
+	for _, j := range f.chain(i)[1:] {
+		anc = append(anc, f.nodes[j].id)
+	}
+	tgt, ev, err := objectView(kept, authority.TargetRef{Connection: n.conn, GUID: n.id, Class: "user"},
+		authority.Facts{Exists: true, Tier0: n.tier0, Ancestors: anc, AncestorsComplete: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &authz.Principal{ID: policy, Assignments: ev}
+	return (authz.Evaluator{Now: func() time.Time { return rsNow }}).AuthorizeRead(p, nil, runReports, tgt).Allowed
+}
+
 func forestConns(f *pForest) fakeConns {
 	m := fakeConns{}
 	for _, n := range f.nodes {
@@ -273,12 +306,29 @@ func propRun(t *testing.T, supportedOnly bool, seeds int) {
 			tok = &tk
 			opts = append(opts, withToken(tk))
 		}
+		// Half the runs act through an automation policy with its own random assignments (T-0917).
+		var pas []Assignment
+		viaPolicy := r.Intn(2) == 0
+		if viaPolicy {
+			pas = genAssignments(r, f, supportedOnly)
+			if r.Intn(6) == 0 {
+				pas = nil
+			}
+			opts = append(opts, withPolicy(slices.Clone(pas)...))
+		}
 		s, err := produce(t, as, opts...)
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
+		if _, has := s.Policy(); has != viaPolicy {
+			t.Fatalf("seed %d: policy layer present=%v, automation hop=%v", seed, has, viaPolicy)
+		}
 		for i := range f.nodes {
 			got, want := f.admits(s, i), oracle(t, as, tok, f, i)
+			if viaPolicy {
+				// Authorize needs the requester AND the policy to allow (DM-60.I2).
+				want = want && policyOracle(t, pas, f, i)
+			}
 			// The in-memory matcher search uses (T-0875) must agree with the term reading above, and so
 			// with the oracle, for every object.
 			if view := f.view(i); s.Admits(view) != got {

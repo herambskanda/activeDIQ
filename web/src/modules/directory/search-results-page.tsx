@@ -7,6 +7,7 @@ import {
   Button,
   Chip,
   type Column,
+  Highlight,
   SegmentedControl,
   Skeleton,
   StatePanel,
@@ -23,7 +24,7 @@ import {
   identifiersOf,
   PAGE_SIZE,
   searchHref,
-  segmentsOf,
+  rangesOf,
   type SearchGroup,
   type SearchHit,
   type SearchResult,
@@ -326,22 +327,10 @@ function Marked({
   hit,
 }: {
   readonly text: string;
-  readonly field: Parameters<typeof segmentsOf>[1];
+  readonly field: SearchHit["highlights"][number]["field"];
   readonly hit: SearchHit;
 }) {
-  return (
-    <>
-      {segmentsOf(text, field, hit.highlights).map((s, i) =>
-        s.match ? (
-          <mark key={i} className="sr-mark">
-            {s.text}
-          </mark>
-        ) : (
-          <span key={i}>{s.text}</span>
-        ),
-      )}
-    </>
-  );
+  return <Highlight text={text} ranges={rangesOf(field, hit.highlights)} />;
 }
 
 function columnsOf(showDomain: boolean): readonly Column<SearchHit>[] {
