@@ -31,6 +31,12 @@ type readJob struct {
 
 	// observed is the as-of of the read: the start of the main pass.
 	observed time.Time
+	// policy is the head's policy, set when the main pass delivered the head entry.
+	policy *inventory.DomainPolicy
+	// psoContainer and psos record what the main pass saw of the PSO set: whether the Password Settings
+	// Container was visible to the bind and how many PSOs it delivered.
+	psoContainer bool
+	psos         int
 
 	// kind and started are what the cycle's DM-26 row records; dsa is the DC the read was pinned to (empty
 	// until the pre-scan has been served) and obs the observation of that DC made by the main pass.
@@ -78,6 +84,16 @@ func (r *readJob) run(ctx context.Context) error {
 	err = func() error {
 		done, err := r.stream(ctx, searchSpec{attrs: mp.Attributes(), pageSize: r.pageSize, pin: pre.pin}, func(en *connectorv1.DirectoryEntry) error {
 			r.rep.Entries++
+			if g := en.GetObjectGuid().GetValue(); len(g) == 16 && textOf(g) == string(r.nc) {
+				p := domainPolicyOf(en)
+				r.policy = &p
+			}
+			switch psoKindOf(en) {
+			case psoContainerEntry:
+				r.psoContainer = true
+			case psoEntry:
+				r.psos++
+			}
 			o, ok, err := r.mapEntry(ctx, mp, pre, en, dsa)
 			if err != nil {
 				return err
@@ -332,6 +348,12 @@ func (r *readJob) flush(ctx context.Context, obs []inventory.Observation, last b
 		}
 		if res, err = r.e.Ingester.Ingest(ctx, tx, c); err != nil {
 			return err
+		}
+		if last && r.policy != nil && r.e.Policies != nil {
+			r.policy.PSOsReadAt = psoReadAt(r.psoContainer, r.psos, r.observed)
+			if err := r.e.Policies.SetDomainPolicy(ctx, tx, inventory.ConnectionID(r.conn), r.nc, *r.policy, r.observed); err != nil {
+				return err
+			}
 		}
 		if last {
 			if _, err := r.e.Cursors.CompleteScan(ctx, tx, r.key, r.lease, r.observed); err != nil {

@@ -53,6 +53,15 @@ type ScopeGrant struct{ Include, Exclude []ScopeTerm }
 // Evaluator.Authorize, which checks Token.Scope separately from the assignments.
 type TokenLayer struct{ Include, Exclude []ScopeTerm }
 
+// PolicyLayer is the read reach of the automation policy in an initiator chain (DM-60.I2): the union
+// of the policy's own grants, one per assignment. Per-target Authorize evaluates the requester and
+// then the policy as two independent principals and needs both to allow, so the policy is a second
+// union AND-ed with the requester's, not merged into it and not intersected grant by grant (that
+// would need |requester| x |policy| grants). A non-nil PolicyLayer with no usable grant admits
+// nothing. Unlike the token layer, an unusable exclude drops only its own grant, because a grant is
+// a complete assignment here.
+type PolicyLayer struct{ Grants []ScopeGrant }
+
 // ScopeReason is a stable, machine-readable, log-safe note on why a scope is narrower than the
 // account's assignments suggest, for example "scope_kind_unsupported:group_members".
 type ScopeReason string
@@ -66,14 +75,16 @@ type ScopeReason string
 type ReadScope struct {
 	grants  []ScopeGrant
 	token   *TokenLayer
+	policy  *PolicyLayer
 	reasons []ScopeReason
 	summary string
 }
 
 // NewReadScope builds a ReadScope. It is for the rbac producer (and authztest) only; no other
 // package may call it (RP2, enforced by fitness-reports RP2). A nil token adds no
-// narrowing layer; a non-nil token with an empty Include narrows to nothing.
-func NewReadScope(grants []ScopeGrant, token *TokenLayer, reasons []ScopeReason, summary string) ReadScope {
+// narrowing layer; a non-nil token with an empty Include narrows to nothing. A nil policy adds no
+// automation layer; a non-nil policy with no grants narrows to nothing.
+func NewReadScope(grants []ScopeGrant, token *TokenLayer, policy *PolicyLayer, reasons []ScopeReason, summary string) ReadScope {
 	s := ReadScope{
 		grants:  cloneGrants(grants),
 		reasons: slices.Clone(reasons),
@@ -83,13 +94,18 @@ func NewReadScope(grants []ScopeGrant, token *TokenLayer, reasons []ScopeReason,
 		t := cloneLayer(*token)
 		s.token = &t
 	}
+	if policy != nil {
+		s.policy = &PolicyLayer{Grants: cloneGrants(policy.Grants)}
+	}
 	return s
 }
 
-// Empty reports whether the scope grants nothing: it has no grants, or its token layer has no
-// include. A consumer renders an empty scope as FALSE; there is no "empty means everything" path.
+// Empty reports whether the scope grants nothing: it has no grants, its token layer has no include,
+// or it has a policy layer with no grants. A consumer renders an empty scope as FALSE; there is no "empty means everything" path.
 func (s ReadScope) Empty() bool {
-	return len(s.grants) == 0 || (s.token != nil && len(s.token.Include) == 0)
+	return len(s.grants) == 0 ||
+		(s.token != nil && len(s.token.Include) == 0) ||
+		(s.policy != nil && len(s.policy.Grants) == 0)
 }
 
 // Terms returns the account's grants, one per assignment. Callers: reportsql and authz only (RP2).
@@ -97,13 +113,18 @@ func (s ReadScope) Terms() []ScopeGrant { return cloneGrants(s.grants) }
 
 // Connections returns the distinct connections the account's grants include, in no particular order.
 // It names where a scope reaches, never what it reaches, so it is not RP2-restricted: the report run
-// path uses it to pick the naming contexts a freshness label covers.
+// path uses it to pick the naming contexts a freshness label covers. With a policy layer it returns
+// only connections some policy grant also reaches: rows can only come from the intersection, and the
+// label must not name more.
 func (s ReadScope) Connections() []ObjectID {
 	seen := map[ObjectID]struct{}{}
 	var out []ObjectID
 	for _, g := range s.grants {
 		for _, t := range g.Include {
 			if _, ok := seen[t.Connection]; ok || t.Connection == (ObjectID{}) {
+				continue
+			}
+			if s.policy != nil && !policyReaches(s.policy.Grants, t.Connection) {
 				continue
 			}
 			seen[t.Connection] = struct{}{}
@@ -122,6 +143,15 @@ func (s ReadScope) Token() (TokenLayer, bool) {
 	return cloneLayer(*s.token), true
 }
 
+// Policy returns the automation policy layer and true, or false when the chain has no automation
+// hop. Callers: reportsql and authz only (RP2).
+func (s ReadScope) Policy() (PolicyLayer, bool) {
+	if s.policy == nil {
+		return PolicyLayer{}, false
+	}
+	return PolicyLayer{Grants: cloneGrants(s.policy.Grants)}, true
+}
+
 // Reasons returns why the scope is narrower than the assignments suggest.
 func (s ReadScope) Reasons() []ScopeReason { return slices.Clone(s.reasons) }
 
@@ -130,8 +160,11 @@ func (s ReadScope) Summary() string { return s.summary }
 
 // Fingerprint is the SHA-256 of the canonical form of the grants and the token layer, the key for
 // run reuse and run reads. Grants are sorted, terms are sorted by (kind, connection, root) within
-// each list, and the token layer follows the grants after a presence byte. Reasons and the summary
-// are not part of it. Two scopes that grant the same rows by different routes may differ; that
+// each list, and the token layer follows the grants after a presence byte. A policy layer, when
+// there is one, follows that as the marker byte 0x02 and its grants in the same form; a scope
+// without one writes nothing there, so its fingerprint is the one it had before the policy layer
+// existed (stored runs stay readable) and no scope with a policy can equal one without. Reasons and
+// the summary are not part of it. Two scopes that grant the same rows by different routes may differ; that
 // costs a re-run, never a leak.
 func (s ReadScope) Fingerprint() [32]byte {
 	h := sha256.New()
@@ -150,6 +183,18 @@ func (s ReadScope) Fingerprint() [32]byte {
 	} else {
 		h.Write([]byte{1})
 		h.Write(canonLayer(s.token.Include, s.token.Exclude))
+	}
+	if s.policy != nil {
+		h.Write([]byte{2})
+		penc := make([][]byte, 0, len(s.policy.Grants))
+		for _, g := range s.policy.Grants {
+			penc = append(penc, canonLayer(g.Include, g.Exclude))
+		}
+		slices.SortFunc(penc, bytes.Compare)
+		putUint32(h, uint32(len(penc)))
+		for _, e := range penc {
+			h.Write(e)
+		}
 	}
 	var out [32]byte
 	h.Sum(out[:0])

@@ -237,11 +237,17 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (run Run, reused b
 			return err
 		}
 		var existing string
+		var source *string // a retry never reuses the run it retries
+		var rerun *string
+		if in.RerunOf != nil {
+			x := in.RerunOf.String()
+			source, rerun = &x, &x
+		}
 		reuseWindow := ReuseWindow.Seconds()
 		if in.ScheduleID != nil {
 			reuseWindow = 0
 		}
-		switch err := tx.QueryRow(ctx, findReusable, string(in.Chain.Requester.ID), qh[:], fp[:], reuseWindow, zone).Scan(&existing); {
+		switch err := tx.QueryRow(ctx, findReusable, string(in.Chain.Requester.ID), qh[:], fp[:], reuseWindow, zone, source).Scan(&existing); {
 		case err == nil:
 			id, err := ParseID(existing)
 			if err != nil {
@@ -259,11 +265,6 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (run Run, reused b
 			return err
 		}
 		id := NewID()
-		var rerun *string
-		if in.RerunOf != nil {
-			x := in.RerunOf.String()
-			rerun = &x
-		}
 		if _, err := tx.Exec(ctx, insertRun, id.String(), in.DefinitionID, def.Def.Version, def.SHA256[:], preset, string(raw),
 			qh[:], fp[:], string(in.Chain.Requester.ID), string(chainJSON), rerun, string(cols), zone, in.ScheduleID); err != nil {
 			return err
@@ -287,11 +288,16 @@ func (s *Service) LockJobs(ctx context.Context, tx store.Tx) error {
 // CheckJobLimit returns ErrTooManyJobs when the tenant already has OpenRunLimit runs and exports not yet
 // finished. Call it under LockJobs.
 func (s *Service) CheckJobLimit(ctx context.Context, tx store.Tx) error {
+	return s.CheckJobRoom(ctx, tx, 1)
+}
+
+// CheckJobRoom returns ErrTooManyJobs unless n more jobs fit under OpenRunLimit. Call it under LockJobs.
+func (s *Service) CheckJobRoom(ctx context.Context, tx store.Tx, n int) error {
 	var open int
 	if err := tx.QueryRow(ctx, countOpen).Scan(&open); err != nil {
 		return err
 	}
-	if open >= OpenRunLimit {
+	if open+n > OpenRunLimit {
 		return ErrTooManyJobs
 	}
 	return nil

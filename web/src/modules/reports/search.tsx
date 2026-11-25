@@ -3,6 +3,7 @@ import { type KeyboardEvent, useEffect, useId, useState } from "react";
 import { navigate } from "../../app/location";
 import { Button, Kbd, Popover, Skeleton, TextInput } from "../../ds/components";
 import type { ApiClient } from "./api";
+import { t } from "./messages";
 import { type Hit, hitHref, searchHits } from "./model";
 import { useDefinitions } from "./use-definitions";
 
@@ -88,32 +89,28 @@ export function ReportSearch({ client }: { readonly client: ApiClient }) {
 
   let body;
   if (trimmed === "") {
-    body = (
-      <p className="diq-hint">Type a report name, a ManageEngine report name or a category.</p>
-    );
+    body = <p className="diq-hint">{t("searchPrompt")}</p>;
   } else if (state.status === "failed" && sent !== "") {
     const forbidden = state.failure.kind === "forbidden";
     body = (
       <div role={forbidden ? undefined : "alert"} className="rp-search__note">
         <p className="rp-search__title">{state.failure.title}</p>
-        <p>{forbidden ? "No reports are available to your role." : state.failure.detail}</p>
-        {!forbidden && <Button onClick={retry}>Retry</Button>}
+        <p>{forbidden ? t("noReportsForRole") : state.failure.detail}</p>
+        {!forbidden && <Button onClick={retry}>{t("retry")}</Button>}
       </div>
     );
   } else if (!answered) {
-    body = <Skeleton rows={3} label="Searching reports" />;
+    body = <Skeleton rows={3} label={t("searchingReports")} />;
   } else if (hits.length === 0) {
     body = (
       <div className="rp-search__note" role="status">
-        <p className="rp-search__title">Nothing matches “{sent}”</p>
-        <p>
-          Search checks report names, ManageEngine report names and categories; try fewer letters.
-        </p>
+        <p className="rp-search__title">{t("nothingMatches", { query: sent })}</p>
+        <p>{t("searchChecks")}</p>
       </div>
     );
   } else {
     body = (
-      <ul id={listId} role="listbox" aria-label="Reports" className="rp-search__list">
+      <ul id={listId} role="listbox" aria-label={t("reportsSection")} className="rp-search__list">
         {hits.map((h, i) => (
           <li
             key={h.key}
@@ -134,7 +131,7 @@ export function ReportSearch({ client }: { readonly client: ApiClient }) {
 
   return (
     <Popover
-      label="Search reports"
+      label={t("searchReports")}
       align="end"
       open={open}
       onOpenChange={(o) => {
@@ -143,13 +140,13 @@ export function ReportSearch({ client }: { readonly client: ApiClient }) {
       }}
       trigger={(p) => (
         <Button {...p}>
-          Search reports <Kbd>/</Kbd>
+          {t("searchReports")} <Kbd>/</Kbd>
         </Button>
       )}
     >
       <div className="rp-search">
         <TextInput
-          label="Search reports"
+          label={t("searchReports")}
           role="combobox"
           aria-expanded={hits.length > 0}
           aria-controls={listId}
@@ -158,7 +155,7 @@ export function ReportSearch({ client }: { readonly client: ApiClient }) {
           autoComplete="off"
           spellCheck={false}
           data-autofocus=""
-          placeholder="Report name, ManageEngine name or category"
+          placeholder={t("searchReportsPlaceholder")}
           value={text}
           onChange={(e) => {
             setText(e.target.value);
