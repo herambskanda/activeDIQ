@@ -1350,7 +1350,7 @@ workflow requester. **Replaces (ME):** the technician (ADM-126) and workflow req
 (ADM-117).
 **Key attributes:** `kind` (`local`, `sso` with issuer+subject, `directory` with
 connection+GUID) · `directory_ref` (connection+GUID: required for `directory`, optional for `sso`,
-null for `local`) · `display_name` · `email` · `mfa_required` · `state` · `created_by`.
+null for `local`) · `display_name` · `email` · `language` (optional BCP 47 tag the account chose for the console, canonical case; null = fall back to Accept-Language; own-account API `GET /account/profile`, `PUT`/`DELETE /account/profile/language`) · `mfa_required` · `state` · `created_by`.
 **Invariants.** I1 Local accounts always require MFA (ADM-142). I2 A `directory` account is
 disabled, and its sessions revoked, when sync observes the AD user disabled or deleted, or out of
 every scope the account was admitted through. Sign-in also refuses it when `accountExpires` is in

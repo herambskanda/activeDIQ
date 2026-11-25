@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
@@ -380,18 +382,28 @@ type AuthoriseInput struct {
 	Technician  string
 	ChallengeID string
 	Target      Target
-	Action      string // an ActionID in StepUpActions
-	Operation   step.OperationID
+	// Actions are the Actions this one operation runs: reset alone, unlock alone, or both for the combined
+	// "Reset & unlock". Any Action outside the known set refuses the whole grant.
+	Actions   []string
+	Operation step.OperationID
 }
 
 // Authorise spends a verified challenge, once, for the technician and target it was issued for, inside its
-// window (4.16, DM-38.I3). It writes the audit event that records which factor verified the caller, apart
+// window (4.16, DM-38.I3). The single spend covers every Action of the one operation named, so unlock plus
+// reset needs one verification, and a second Authorise of the same challenge, for any operation, is refused.
+// It writes the audit event that records which factor verified the caller, apart
 // from the technician's own identity (DM-38.I4), and returns the Grant that Bind turns into a satisfied step-up.
 func (v *Verifier) Authorise(ctx context.Context, in AuthoriseInput) (Grant, error) {
 	if err := v.ready(); err != nil {
 		return Grant{}, err
 	}
-	if in.Tenant.IsZero() || in.Technician == "" || !validUUID(in.ChallengeID) || in.Operation == "" || !(stepUpActions[in.Action] || enrolmentResetActions[in.Action]) {
+	if in.Tenant.IsZero() || in.Technician == "" || !validUUID(in.ChallengeID) || in.Operation == "" {
+		return Grant{}, ErrRefused
+	}
+	actions := slices.Clone(in.Actions)
+	slices.Sort(actions)
+	actions = slices.Compact(actions)
+	if len(actions) == 0 || slices.ContainsFunc(actions, func(a string) bool { return !(stepUpActions[a] || enrolmentResetActions[a]) }) {
 		return Grant{}, ErrRefused
 	}
 	var (
@@ -416,7 +428,7 @@ FROM public.helpdesk_caller_verifications WHERE tenant_id = $1::uuid AND id = $2
 		if tech != in.Technician || state != "verified" || until == nil || conn != lower(in.Target.ConnectionID) || guid != lower(in.Target.ObjectGUID) {
 			return nil
 		}
-		if !factorMayAuthorise(Factor(factor), in.Action) {
+		if slices.ContainsFunc(actions, func(a string) bool { return !factorMayAuthorise(Factor(factor), a) }) {
 			return nil // AC-ENR-7: refused, and the challenge is not spent
 		}
 		if !now.Before(*until) {
@@ -429,10 +441,10 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid`, in.Tenant.String(), in.ChallengeI
 			return err
 		}
 		g = Grant{tenant: in.Tenant, technician: tech, target: Target{ConnectionID: conn, ObjectGUID: guid},
-			action: in.Action, operation: in.Operation, factor: Factor(factor), challenge: in.ChallengeID}
+			actions: actions, operation: in.Operation, factor: Factor(factor), challenge: in.ChallengeID}
 		outcome = nil
 		return v.emit(ctx, tx, now, KindConsumed, audit.Success, "", in.Tenant, tech, g.target, in.ChallengeID, in.Operation,
-			audit.Detail{Key: "action", Value: in.Action}, audit.Detail{Key: "challenge", Value: in.ChallengeID},
+			audit.Detail{Key: "action", Value: strings.Join(actions, "+")}, audit.Detail{Key: "challenge", Value: in.ChallengeID},
 			audit.Detail{Key: "operation", Value: string(in.Operation)}, audit.Detail{Key: "verified_by_factor", Value: factor})
 	})
 	if err != nil {
