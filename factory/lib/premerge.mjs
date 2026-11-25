@@ -72,6 +72,10 @@ export const PRE_MERGE_DEFAULTS = Object.freeze({
   // this many at 0.85 or better, 2 at 0.6 or better, 1 below. Rollback: 0.
   train_size_max: 0,
   train_prescreened_max: 0,
+  // Merge plan 5.12: before a train's full gate run, run this much cheaper command on the same combined tree (for example
+  // `bash factory/bin/light-filter.sh group`). A new finding there refuses or splits the train after minutes instead of
+  // after a full run. It can only refuse: a pass changes nothing, the full gate still runs. `null` = off.
+  train_check_argv: null,
   // Merge plan 4.4: while a gate run is in flight, run `prescreen_argv` (the cheap checks, about 5 minutes) on the tickets
   // at the front of the line, side by side with it. A ticket that fails is reopened to its owner at once, with no strike,
   // so the failure costs no gate run. A pass changes nothing: the ticket still gets the full gate. Off by default.
@@ -116,6 +120,9 @@ export function preMergeSettings(config) {
   }
   if (!Number.isInteger(s.train_prescreened_max) || s.train_prescreened_max === 1 || s.train_prescreened_max < 0) {
     throw new FactoryError('dispatcher.pre_merge.train_prescreened_max must be 0 (off) or a whole number of 2 or more');
+  }
+  if (s.train_check_argv !== null && (!Array.isArray(s.train_check_argv) || !s.train_check_argv.length || s.train_check_argv.some((a) => typeof a !== 'string'))) {
+    throw new FactoryError('dispatcher.pre_merge.train_check_argv must be null (off) or a non-empty array of strings');
   }
   if (!Number.isInteger(s.train_size_max) || s.train_size_max < 0) {
     throw new FactoryError('dispatcher.pre_merge.train_size_max must be a whole number, 0 (off) or more');

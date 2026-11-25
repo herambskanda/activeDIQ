@@ -947,6 +947,30 @@ export class Dispatcher {
     }
   }
 
+  /**
+   * Merge plan 5.12: the cheap check of a train before its full gate run, and of every part a refused train is cut into.
+   * Returns its verdict only when it refuses; null means "run the full gate", also when the check itself could not
+   * judge: it saves time, the full gate is what protects `main`.
+   */
+  async checkTrain(group, split, settings, mainSha, signal) {
+    if (!settings.train_check_argv || (group.length < 2 && !split)) return null;
+    const label = group.map((t) => t.id).join(', ');
+    const say = (text) => appendEvent(this.ctx, { actor: 'dispatcher', kind: 'dispatcher', text });
+    try {
+      const verdict = await this.runGate(this.ctx, group, { signal, mainSha, argv: settings.train_check_argv });
+      if (verdict.status !== 'blocked') {
+        say(`train check on ${label} found nothing new; running the full gate`);
+        return null;
+      }
+      say(`train check refused ${label} before the full gate run`);
+      return { ...verdict, summary: `${verdict.summary} (found by the train check, before the full gate)` };
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      say(`train check on ${label} could not judge (${String(err.message).slice(0, 300)}); running the full gate`);
+      return null;
+    }
+  }
+
   async gateGroup(group, signal, split = false) {
     const { ctx } = this;
     const main = ctx.config.dispatcher.main_branch;
@@ -955,15 +979,19 @@ export class Dispatcher {
     let verdict;
     // What the real gate is about to judge, so the shadow gate can replay exactly that merge later.
     const shadowBase = group.length === 1 && shadowGateSettings(ctx.config).enabled ? await this.shadowBase(group[0]) : null;
+    let early = false; // the verdict is the train check's refusal: no full run was spent
     try {
-      verdict = await this.runGate(ctx, group, { signal, mainSha: await this.settledMainSha() });
+      const mainSha = await this.settledMainSha();
+      verdict = await this.checkTrain(group, split, settings, mainSha, signal);
+      early = verdict !== null;
+      verdict ??= await this.runGate(ctx, group, { signal, mainSha });
     } catch (err) {
       // The gate could not judge (timeout, stop, worktree failure): never merge on that. Retry later.
       for (const id of ids) this.gateRetryAt.set(id, this.#nowMs() + 10 * 60_000);
       throw err;
     }
     for (const id of ids) this.gateRetryAt.delete(id);
-    if (shadowBase) this.startShadow(group[0], shadowBase, verdict);
+    if (shadowBase && !early) this.startShadow(group[0], shadowBase, verdict);
     if (verdict.fastLane) {
       const fl = verdict.fastLane;
       const result = fl.ok ? (fl.code === 0 ? 'passed' : `failed (exit ${fl.code})`) : 'could not complete';
@@ -973,7 +1001,7 @@ export class Dispatcher {
         text: `fast lane (${fl.argv.join(' ')}) on ${ids.join(', ')} ${result} in ${fl.seconds}s — ${agreement}. Logging only; does not affect this merge. Log: ${fl.log}`,
       });
     }
-    if (!split && group.length > 1 && settings.train_prescreened_max >= 2 && group.every((t) => this.prescreenPass.has(t.id)) && !verdict.mainBroken) {
+    if (!early && !split && group.length > 1 && settings.train_prescreened_max >= 2 && group.every((t) => this.prescreenPass.has(t.id)) && !verdict.mainBroken) {
       const before = this.screenedTrainSize(settings);
       if (verdict.status === 'pass') this.screenedSize = Math.min(settings.train_prescreened_max, before + 1);
       else if (verdict.status === 'blocked') this.screenedSize = Math.max(2, Math.floor(before / 2));
