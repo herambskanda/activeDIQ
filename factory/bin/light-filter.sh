@@ -8,7 +8,29 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 LIGHT_FITNESS="${LIGHT_FITNESS:-fitness-modules fitness-tenancy fitness-domain-keys fitness-profiles fitness-api fitness-operation fitness-audit fitness-reports fitness-keys}"
 rc=0
-make prescreen || rc=1   # main itself may fail some checks (known findings); the gate's ratchet judges, so keep going
+# main itself may fail some checks (known findings); the gate's ratchet judges, so keep going. The one exception is a quick
+# check that fails on the merge result in a way main does not: the verdict is then already "refused", so stop here instead
+# of spending the other checks and the Go tests (up to hours) first. The marker line is a finding `main` can never have,
+# so a run stopped early can never be read as a pass, and tells the gate that this run was not complete.
+quick=$(mktemp)
+make prescreen 2>&1 | tee "$quick"
+if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+  rc=1
+  if git rev-parse -q --verify HEAD^2 >/dev/null; then
+    qt=$(mktemp -d)
+    if git worktree add -q --detach "$qt" HEAD^1; then
+      qm=$(mktemp)   # main's output goes to a file only: the gate must not read it as the merge result's
+      (cd "$qt" && make prescreen) > "$qm" 2>&1
+      if added=$(node "$HERE/light-new-findings.mjs" "$quick" "$PWD" "$qm" "$qt") && [ -n "$added" ]; then
+        git worktree remove --force "$qt"; rm -f "$quick" "$qm"
+        echo "light-filter/early-stop: the quick checks fail in a way main does not; the other checks and the Go tests were not run"
+        exit 1
+      fi
+      git worktree remove --force "$qt"; rm -f "$qm"
+    fi
+  fi
+fi
+rm -f "$quick"
 make -k -j2 -O $LIGHT_FITNESS || rc=1
 if git rev-parse -q --verify HEAD^2 >/dev/null; then
   base=$(git rev-parse HEAD^1)
