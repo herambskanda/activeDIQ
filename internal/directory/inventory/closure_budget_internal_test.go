@@ -309,6 +309,15 @@ func Test_default_budget_holds_domain_users_and_builtin_users(t *testing.T) {
 	}
 }
 
+func Test_affectedGroups_walks_up_and_through_cycles(t *testing.T) {
+	edges := map[string][]string{"b": {"a"}, "c": {"b"}, "a": {"c"}, "x": {"y"}}
+	got := affectedGroups([]string{"a"}, []string{"gone-parent"}, edges)
+	want := []string{"a", "b", "c", "gone-parent"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
 // The review of T-0961 priced the attack at about 16,000 writes: k = w = 8,000 member values (the hub holds
 // 8,000 groups, 8,000 groups hold the hub). The ceiling of TM-D32 is the same as at 4,000: 1 s and 64 MB for
 // the decision step alone, before a row is written.

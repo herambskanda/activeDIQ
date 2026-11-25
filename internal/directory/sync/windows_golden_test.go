@@ -94,7 +94,7 @@ func Test_windows_dc_time_entries_map_to_what_the_dc_said(t *testing.T) {
 			if o.InputsRead&inventory.ReadAccountExpires == 0 {
 				t.Errorf("accountExpires was returned by the DC but its read bit is clear")
 			}
-			// lastLogonTimestamp: present is carried exactly; absent is "not read", never a fabricated zero-and-read.
+			// lastLogonTimestamp: present is carried exactly; absent is "read, no value" (zero time, bit set): the DC omits a valueless attribute.
 			ll := timeAttr(t, e, "lastLogonTimestamp")
 			if (ll != nil) != c.wantLogon {
 				t.Fatalf("fixture lastLogonTimestamp present=%v, case expects %v", ll != nil, c.wantLogon)
@@ -103,8 +103,8 @@ func Test_windows_dc_time_entries_map_to_what_the_dc_said(t *testing.T) {
 				if !o.LastLogonTimestamp.Equal(ll.GetAt().AsTime()) || o.InputsRead&inventory.ReadLastLogonTimestamp == 0 {
 					t.Errorf("LastLogonTimestamp = %v (read=%v), want %v", o.LastLogonTimestamp, o.InputsRead&inventory.ReadLastLogonTimestamp != 0, ll.GetAt().AsTime())
 				}
-			} else if !o.LastLogonTimestamp.IsZero() || o.InputsRead&inventory.ReadLastLogonTimestamp != 0 {
-				t.Errorf("DC sent no lastLogonTimestamp but the mapper reports %v read=%v", o.LastLogonTimestamp, o.InputsRead&inventory.ReadLastLogonTimestamp != 0)
+			} else if !o.LastLogonTimestamp.IsZero() || o.InputsRead&inventory.ReadLastLogonTimestamp == 0 {
+				t.Errorf("DC sent no lastLogonTimestamp: want zero time and read bit set, mapper reports %v read=%v", o.LastLogonTimestamp, o.InputsRead&inventory.ReadLastLogonTimestamp != 0)
 			}
 		})
 	}
