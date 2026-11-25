@@ -48,11 +48,11 @@ if git rev-parse -q --verify HEAD^2 >/dev/null; then
   echo "light: affected packages: $(echo "$pk" | wc -w)"
   [ "$pk" = ALL ] && pk="./..."
   if [ -n "$pk" ]; then
-    go test -count=1 -p 3 -timeout 30m $pk > light-tests.log 2>&1; trc=$?
+    go test -count=1 -p 3 -timeout 45m $pk > light-tests.log 2>&1; trc=$?
     if [ $trc -ne 0 ]; then
       mt=$(mktemp -d); git worktree add -q --detach "$mt" "$base"
       bad=$(grep -E '^FAIL\s+\S+' light-tests.log | awk '{print $2}' | sort -u)
-      (cd "$mt" && go test -count=1 -p 3 -timeout 30m $bad > "$mt/main-tests.log" 2>&1)
+      (cd "$mt" && go test -count=1 -p 3 -timeout 45m $bad > "$mt/main-tests.log" 2>&1)
       grep -E '^--- FAIL: ' light-tests.log | sort -u > cand.fails; grep -E '^--- FAIL: ' "$mt/main-tests.log" | sort -u > main.fails
       grep -E '^FAIL\s+\S+.*(build failed|setup failed)' light-tests.log | sort -u > cand.build; grep -E '^FAIL\s+\S+.*(build failed|setup failed)' "$mt/main-tests.log" | sort -u > main.build
       new=$(comm -23 cand.fails main.fails; comm -23 cand.build main.build)

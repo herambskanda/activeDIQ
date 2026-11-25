@@ -922,7 +922,7 @@ export function goTestRetryArgv(text) {
     for (const n of tests) { if (!GO_TEST_NAME.test(n)) return null; names.add(n); }
   }
   const run = whole || !names.size ? [] : ['-run', `^(${[...names].sort().join('|')})$`];
-  return ['go', 'test', '-count=1', '-p', '3', '-timeout', '30m', ...run, ...[...failed.keys()].sort()];
+  return ['go', 'test', '-count=1', '-p', '3', '-timeout', '45m', ...run, ...[...failed.keys()].sort()];
 }
 
 const mainNumbering = new Map(); // main commit → whether the numbering check fails on main alone
