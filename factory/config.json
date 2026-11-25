@@ -12,7 +12,7 @@
     "max_parallel": 8,
     "hold_ready": true,
     "park_new_work": true,
-    "park_max_parallel": 2,
+    "park_max_parallel": 0,
     "disk_cleanup": { "enabled": true },
     "min_free_disk_gb": 10,
     "daily_run_cap": 800,
