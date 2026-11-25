@@ -3120,6 +3120,10 @@ export interface components {
         };
         /**
          * @description What the root's guid names. The server refuses a kind it does not know.
+         *     naming_context: a whole naming context. ou_subtree: an OU and everything beneath it.
+         *     ou_one_level: only the direct children of an OU, not the OU itself or deeper levels; include mode only,
+         *     so a root with exclude true is refused with 422, and its guid is an OU, never a connection or tenant ID.
+         *     entra_tenant: an Entra tenant. tier0_scope: the Tier-0 scope. tenant: the whole activeDIQ tenant.
          * @enum {string}
          */
         AssignmentRootKind: "naming_context" | "ou_subtree" | "ou_one_level" | "entra_tenant" | "tier0_scope" | "tenant" | (string & {});

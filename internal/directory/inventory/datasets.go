@@ -152,6 +152,7 @@ func usersDataset() report.Dataset {
 		state("account_expired_reason", "Account expired: reason", report.SQL(accountReasonSQL), "none", "account_expires_not_read"),
 		state("logon_recorded", "Replicated logon recorded", report.SQL(logonRecordedSQL), "recorded", "none_recorded", report.UnknownInputMissing),
 		withUnknown(derived("days_since_logon", "Days since last logon (replicated)", report.TypeInt, report.SQL(daysSinceLogonSQL), opsInt), "logon_recorded"),
+		counted("direct_reports", "Direct reports", report.SQL(directReportsSQL)),
 		withUnknown(derived("days_to_account_expiry", "Days to account expiry (negative: since)", report.TypeInt, report.SQL(daysToExpirySQL), opsInt), "account_expired"),
 		derived("logon_sync_interval_days", "Domain logon time sync interval (days)", report.TypeInt, report.SQL(logonSyncSQL), opsInt),
 		derived("logon_floor_days", "Logon-activity threshold floor (days): max(30, domain sync interval)", report.TypeInt, report.SQL(logonFloorSQL), opsInt),
@@ -177,6 +178,8 @@ func usersDataset() report.Dataset {
 			// The manager: the GUID is read whatever the scope, the name is masked outside it (T-1477).
 			{ID: "mgr", Table: "directory_objects", Mode: report.MaskAnchor, Project: idents("connection_id", "object_guid", "dn_key", "state"),
 				Identity:   idents("display_name", "rdn"),
+				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"},
+			{ID: "rep", Table: "directory_objects", Mode: report.FilterAnchor, Project: idents("connection_id", "attributes", "state"),
 				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"}},
 		Rels: []report.Rel{
 			{ID: "memb", Kind: report.RelEdge, Table: "links", Project: idents("connection_id", "source_guid", "target_guid", "link_attr"),

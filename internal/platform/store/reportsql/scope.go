@@ -24,6 +24,7 @@ type layer struct{ include, exclude []term }
 type scopePlan struct {
 	empty  bool
 	grants []layer
+	policy []layer // the automation policy's grants, AND-ed; nil when the chain has no automation hop
 	token  *layer
 }
 
@@ -53,14 +54,59 @@ func (b *builder) planScope(s authz.ReadScope) (*scopePlan, error) {
 	}
 	grants := s.Terms()
 	tok, hasTok := s.Token()
+	pol, hasPol := s.Policy()
 	n := 0
-	for _, g := range grants {
+	for _, g := range append(append([]authz.ScopeGrant{}, grants...), pol.Grants...) {
 		n += len(g.Include) + len(g.Exclude)
 	}
 	n += len(tok.Include) + len(tok.Exclude)
 	if n > MaxScopeTerms {
 		return nil, ErrScopeTooLarge
 	}
+	p.grants = b.planGrants(grants)
+	if len(p.grants) == 0 {
+		p.empty = true
+		return p, nil
+	}
+	if hasPol {
+		// The policy layer is a union of grants AND-ed with the requester's: a grant that cannot
+		// admit anything drops alone, and a layer left with none admits nothing.
+		p.policy = b.planGrants(pol.Grants)
+		if len(p.policy) == 0 {
+			p.empty = true
+			return p, nil
+		}
+	}
+	if hasTok {
+		var l layer
+		for _, t := range append(append([]authz.ScopeTerm{}, tok.Include...), tok.Exclude...) {
+			if t.Connection.IsZero() || t.Root.IsZero() {
+				b.reason("scope_term_invalid")
+				p.empty = true
+			} else if !knownKind(t.Kind) {
+				b.reason(fmt.Sprintf("scope_term_unsupported:%d", t.Kind))
+				p.empty = true
+			}
+		}
+		if p.empty {
+			return p, nil
+		}
+		for _, t := range tok.Include {
+			l.include = append(l.include, toTerm(t))
+		}
+		for _, t := range tok.Exclude {
+			l.exclude = append(l.exclude, toTerm(t))
+		}
+		p.token = &l
+	}
+	return p, nil
+}
+
+// planGrants keeps the grants that can admit something. A grant with a zero term, or an exclude of
+// an unknown kind, is dropped whole (an exclude that cannot be bound never widens); an include of an
+// unknown kind matches nothing; a grant left with no include admits nothing.
+func (b *builder) planGrants(grants []authz.ScopeGrant) []layer {
+	var out []layer
 	for _, g := range grants {
 		var l layer
 		dropped := false
@@ -88,36 +134,10 @@ func (b *builder) planScope(s authz.ReadScope) (*scopePlan, error) {
 			}
 		}
 		if !dropped && len(l.include) > 0 {
-			p.grants = append(p.grants, l)
+			out = append(out, l)
 		}
 	}
-	if len(p.grants) == 0 {
-		p.empty = true
-		return p, nil
-	}
-	if hasTok {
-		var l layer
-		for _, t := range append(append([]authz.ScopeTerm{}, tok.Include...), tok.Exclude...) {
-			if t.Connection.IsZero() || t.Root.IsZero() {
-				b.reason("scope_term_invalid")
-				p.empty = true
-			} else if !knownKind(t.Kind) {
-				b.reason(fmt.Sprintf("scope_term_unsupported:%d", t.Kind))
-				p.empty = true
-			}
-		}
-		if p.empty {
-			return p, nil
-		}
-		for _, t := range tok.Include {
-			l.include = append(l.include, toTerm(t))
-		}
-		for _, t := range tok.Exclude {
-			l.exclude = append(l.exclude, toTerm(t))
-		}
-		p.token = &l
-	}
-	return p, nil
+	return out
 }
 
 // scopeSQL is scope(a) of §4.3 over the alias.
@@ -125,15 +145,23 @@ func (b *builder) scopeSQL(a *anchor, alias string) string {
 	if b.plan.empty {
 		return "FALSE"
 	}
-	var g []string
-	for _, l := range b.plan.grants {
-		g = append(g, "("+b.layerSQL(a, alias, l)+")")
+	s := "(" + alias + "." + a.done + ") AND (" + b.grantsSQL(a, alias, b.plan.grants) + ")"
+	if len(b.plan.policy) > 0 {
+		s += " AND (" + b.grantsSQL(a, alias, b.plan.policy) + ")"
 	}
-	s := "(" + alias + "." + a.done + ") AND (" + strings.Join(g, " OR ") + ")"
 	if b.plan.token != nil {
 		s += " AND (" + b.layerSQL(a, alias, *b.plan.token) + ")"
 	}
 	return "COALESCE(" + s + ", false)"
+}
+
+// grantsSQL ORs the grants, each parenthesised.
+func (b *builder) grantsSQL(a *anchor, alias string, grants []layer) string {
+	g := make([]string, 0, len(grants))
+	for _, l := range grants {
+		g = append(g, "("+b.layerSQL(a, alias, l)+")")
+	}
+	return strings.Join(g, " OR ")
 }
 
 // layerSQL is inc(...) [AND NOT exc(...)] for a grant or the token layer.
