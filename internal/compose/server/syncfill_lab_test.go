@@ -26,7 +26,7 @@ func TestLabSyncFillsOUPathManagerAndClusterSPN(t *testing.T) {
 		l := newIncLab(t, s)
 		tag := fmt.Sprintf("t1555-%d", time.Now().UnixNano()%1_000_000)
 		o1 := l.admin.CreateOU(tag+"-a", labDom)
-		o2 := l.admin.CreateOU(tag+"-b, c", o1) // a comma in the name: RDN escaping
+		o2 := l.admin.CreateOU(tag+`-b\, c`, o1) // a comma in the name: RDN escaping
 		o3 := l.admin.CreateOU(tag+"-c", o2)
 		boss := l.admin.CreateUser(tag+"-boss", labDom)
 		deep := l.admin.CreateUser(tag+"-deep", o3)
@@ -120,7 +120,7 @@ func TestLabSyncFillsOUPathManagerAndClusterSPN(t *testing.T) {
 	})
 }
 
-// splitDN returns the unescaped value of the first RDN of dn and the parent DN.
+// splitDN returns the value, escapes kept, of the first RDN of dn and the parent DN.
 func splitDN(dn string) (val, parent string) {
 	for i := 0; i < len(dn); i++ {
 		switch dn[i] {
@@ -135,5 +135,5 @@ func splitDN(dn string) (val, parent string) {
 
 func unescapeRDNValue(rdn string) string {
 	_, v, _ := strings.Cut(rdn, "=")
-	return strings.ReplaceAll(v, `\,`, ",")
+	return v // the RDN value as the DN text spells it (RFC 4514 escapes kept), which is what ou_path joins
 }
