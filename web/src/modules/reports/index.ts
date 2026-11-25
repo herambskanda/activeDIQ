@@ -1,4 +1,5 @@
 import type { WebModule } from "../../app/modules";
+import { t } from "./messages";
 import { LibraryPage } from "./library-page";
 import { ReportPage } from "./report-page";
 
@@ -12,7 +13,7 @@ export const reportsModule: WebModule = {
     r.route({ path: "/reports/*", component: ReportPage });
     r.palette({
       id: "reports.library",
-      label: "Reports",
+      label: t("paletteReports"),
       keywords: ["report", "library", "run", "export", "audit"],
       route: REPORTS_PATH,
     });
