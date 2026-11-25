@@ -58,9 +58,11 @@ const (
 		" ELSE '(manager outside your scope)' END"
 	// Direct reports of a user: the live, in-scope objects of the same connection whose manager is this
 	// user's DN (what directReports is the backlink of). A report outside the scope is not counted (RP11).
-	// The lower() pair is served by directory_objects_by_manager (migration 0082).
+	// The keys are the generated md5 uuids of the lower-cased DNs (migration 0094), so the match is an equality on a
+	// leakproof type and the index directory_objects_by_manager_key (0107) serves it under row-level security; a
+	// lower() pair is not leakproof and was a sequential scan per user.
 	directReportsSQL = "(SELECT count(*) FROM {rel.rep} WHERE rep.connection_id = {t}.connection_id AND rep.state = 'live'" +
-		" AND lower(rep.attributes ->> 'manager') = lower({t}.dn))"
+		" AND rep.manager_key = {t}.dn_key)"
 	// USR-13 (T-1113). The groups a user is a member of, counted as distinct live in-scope groups so an
 	// out-of-scope group is neither counted nor named (RP11). The primary group is an edge of its own
 	// (link_attr 'primary_group'), so it is counted once even when the user is also an explicit member.
@@ -89,11 +91,11 @@ const (
 
 	// CMP-04 (T-1113). Computers in the runner's scope with the same DNS host name (a DNS name is case-insensitive),
 	// this computer included, so a duplicate has a count of two or more. A computer with no name counts none.
-	// Served by directory_objects_by_dns_host_name (migration 0107). The twin is matched across connections: a
-	// name two domains both claim is still a duplicate.
-	dnsTwinsSQL = "CASE WHEN jsonb_typeof({t}.attributes -> 'dNSHostName') IS DISTINCT FROM 'string' THEN NULL ELSE" +
-		" (SELECT count(*) FROM {rel.twin} WHERE twin.state = 'live' AND twin.kind IN ('computer', 'gmsa')" +
-		" AND lower(twin.attributes ->> 'dNSHostName') = lower({t}.attributes ->> 'dNSHostName')) END"
+	// Matched on dns_key (the generated md5 uuid of the lower-cased name, migration 0107) and served by
+	// directory_objects_by_dns_key. The twin is matched across connections: a name two domains both claim is still
+	// a duplicate.
+	dnsTwinsSQL = "CASE WHEN {t}.dns_key IS NULL THEN NULL ELSE" +
+		" (SELECT count(*) FROM {rel.twin} WHERE twin.state = 'live' AND twin.kind IN ('computer', 'gmsa') AND twin.dns_key = {t}.dns_key) END"
 	hasManagerSQL = "COALESCE(jsonb_typeof({t}.attributes -> 'managedBy') = 'string', false)" // a missing key is false, not NULL
 
 	// T-1477. A user's manager: manager holds the manager's DN. The GUID is the manager's identity key and is

@@ -127,6 +127,7 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 			}
 		}
 		runs = append(runs,
+			run{"usr-12", "manager_based", report.RunParams{Subjects: []authz.ObjectID{rpID(hGUID(1, 1)), rpID(hGUID(1, 2))}}},
 			run{"grp-02", "members", report.RunParams{Subjects: grpIDs(1)}},
 			run{"grp-02", "detailed", report.RunParams{Subjects: grpIDs(1)}},
 			run{"grp-02", "detailed", report.RunParams{Subjects: grpIDs(20)}},
@@ -153,7 +154,7 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 		}
 		all := os.Getenv("ADIQ_SCALE_PLANS") != "" // every plan line, not only the scans of the objects table
 		if testing.Verbose() {                     // the plans behind the slowest timings
-			for _, k := range [][2]string{{"ou-01", "all"}, {"pwd-01", "never"}} {
+			for _, k := range [][2]string{{"ou-01", "all"}, {"pwd-01", "never"}, {"usr-12", "all_managers"}} {
 				d, _ := l.Definition(k[0], 0)
 				q, err := report.Resolve(d.Def, k[1], report.RunParams{}, d.Dataset)
 				if err != nil {

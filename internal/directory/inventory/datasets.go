@@ -184,7 +184,7 @@ func usersDataset() report.Dataset {
 				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"},
 			{ID: "mgrp", Table: "directory_objects", Mode: report.FilterAnchor, Project: idents("connection_id", "object_guid", "state"),
 				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"},
-			{ID: "rep", Table: "directory_objects", Mode: report.FilterAnchor, Project: idents("connection_id", "attributes", "state"),
+			{ID: "rep", Table: "directory_objects", Mode: report.FilterAnchor, Project: idents("connection_id", "manager_key", "state"),
 				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"}},
 		Rels: []report.Rel{
 			{ID: "memb", Kind: report.RelEdge, Table: "links", Project: idents("connection_id", "source_guid", "target_guid", "link_attr"),
@@ -264,7 +264,7 @@ func computersDataset() report.Dataset {
 		RowKey: report.SQL("{t}.object_guid"),
 		Anchors: []report.Anchor{rowAnchorT(), pgroupAnchor(), ancAnchor(),
 			// The computers that may share a name with this one: only those in the runner's scope exist for the count (T-1113).
-			{ID: "twin", Table: "directory_objects", Mode: report.FilterAnchor, Project: idents("connection_id", "object_guid", "attributes", "state", "kind"),
+			{ID: "twin", Table: "directory_objects", Mode: report.FilterAnchor, Project: idents("connection_id", "object_guid", "dns_key", "state", "kind"),
 				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"}},
 		Rels: []report.Rel{{ID: "memb", Kind: report.RelEdge, Table: "links", Project: idents("connection_id", "source_guid", "target_guid", "link_attr"),
 			Where: report.SQL("state = 'active'")}},
