@@ -4,7 +4,16 @@
 # everything that imports them. It prints only problems `main` does not already have: a Go test that fails here is re-run on
 # main's commit, and counts only if it passes there. Run in a merge-result tree (HEAD^1 = main). On plain main (no second
 # parent) it runs only the prescreen and the fitness checks, which is what the gate's baseline for this command is.
+# The quick checks are `make prescreen` and the website checks `make lint-web` (types, ESLint, Prettier). Both always run,
+# so a result of `main` and of a merge result are comparable.
+#
+# `light-filter.sh group` is the check of a whole train before its full gate run (merge plan 5.12): the quick checks and the
+# cheap fitness checks, no Go tests, and no early stop, so every failing ticket can be named at once. (In a train HEAD^1 is
+# not `main`, so the early stop's comparison would be wrong there.)
 set -u
+mode="${1:-full}"
+case "$mode" in full|group) ;; *) echo "usage: light-filter.sh [group]" >&2; exit 2;; esac
+quick_checks() { local r=0; make prescreen || r=1; make lint-web || r=1; return $r; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 LIGHT_FITNESS="${LIGHT_FITNESS:-fitness-modules fitness-tenancy fitness-domain-keys fitness-profiles fitness-api fitness-operation fitness-audit fitness-reports fitness-keys}"
 rc=0
@@ -13,14 +22,14 @@ rc=0
 # of spending the other checks and the Go tests (up to hours) first. The marker line is a finding `main` can never have,
 # so a run stopped early can never be read as a pass, and tells the gate that this run was not complete.
 quick=$(mktemp)
-make prescreen 2>&1 | tee "$quick"
+quick_checks 2>&1 | tee "$quick"
 if [ "${PIPESTATUS[0]}" -ne 0 ]; then
   rc=1
-  if git rev-parse -q --verify HEAD^2 >/dev/null; then
+  if [ "$mode" = full ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
     qt=$(mktemp -d)
     if git worktree add -q --detach "$qt" HEAD^1; then
       qm=$(mktemp)   # main's output goes to a file only: the gate must not read it as the merge result's
-      (cd "$qt" && make prescreen) > "$qm" 2>&1
+      (cd "$qt" && quick_checks) > "$qm" 2>&1
       if added=$(node "$HERE/light-new-findings.mjs" "$quick" "$PWD" "$qm" "$qt") && [ -n "$added" ]; then
         git worktree remove --force "$qt"; rm -f "$quick" "$qm"
         echo "light-filter/early-stop: the quick checks fail in a way main does not; the other checks and the Go tests were not run"
@@ -32,6 +41,7 @@ if [ "${PIPESTATUS[0]}" -ne 0 ]; then
 fi
 rm -f "$quick"
 make -k -j2 -O $LIGHT_FITNESS || rc=1
+[ "$mode" = group ] && exit $rc
 if git rev-parse -q --verify HEAD^2 >/dev/null; then
   base=$(git rev-parse HEAD^1)
   pk=$(python3 "$HERE/affected-packages.py" "$base")

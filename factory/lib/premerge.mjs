@@ -252,6 +252,7 @@ export function extractFindings(text, roots = []) {
   const add = (key) => { if (key !== null) found.set(key, (found.get(key) ?? 0) + 1); };
   let block = null; // the id of a `<id> … : FAIL` header whose indented lines are its violations
   let linted = null; // the file whose ESLint messages follow (its path alone on a line, then indented `line:col  error  …`)
+  let formatting = false; // inside Prettier's check output: `[warn] <file under web/>` lines until its closing sentence
   for (const raw of text.split('\n')) {
     const line = raw.replace(ANSI, '').replace(/\r$/, '');
     if (linted !== null) {
@@ -264,6 +265,12 @@ export function extractFindings(text, roots = []) {
         continue;
       }
       linted = null;
+    }
+    if (line.trim() === 'Checking formatting...') { formatting = true; continue; }
+    if (formatting) {
+      const unformatted = PRETTIER_FILE.exec(line);
+      if (unformatted) { add(`web/${unformatted[1]}: prettier: not formatted`); continue; }
+      formatting = false;
     }
     let rooted = line;
     for (const root of roots) rooted = rooted.split(root).join('<root>');
@@ -290,10 +297,13 @@ export function extractFindings(text, roots = []) {
 // that target for one reason, a branch's new lint error was invisible to the ratchet.
 const ESLINT_FILE = /^<root>\/(\S+\.[cm]?[jt]sx?)$/;
 const ESLINT_MESSAGE = /^\s+\d+:\d+\s+(error|warning)\s+(\S.*)$/;
+// `prettier --check` (run in web/) names each unformatted file as `[warn] <path>`. The closing `[warn] Code style issues …`
+// sentence has spaces and no extension, so it ends the block.
+const PRETTIER_FILE = /^\[warn\] (\S+\.\w+)$/;
 
 // Bumped when `extractFindings` starts reading more from a failing target, so a saved result of `main` that was read
 // the older way is not compared with a result read the new way (see `readableRun`).
-const FINDINGS_PARSER = 2;
+const FINDINGS_PARSER = 3;
 const readableRun = (hit) => hit.parser === FINDINGS_PARSER || !(hit.findings ?? []).some(([key]) => key === 'FAILED lint-web');
 
 // A result that lists its violations indented under a heading: agent-host prints
