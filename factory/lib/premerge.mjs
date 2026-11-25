@@ -833,15 +833,22 @@ async function retryFailedJobs(ctx, settings, dir, head, log, members, { signal 
     runs.push({ argv, log: log2 });
   }
   const head2 = new Map();
+  let failed = false;
   for (const r of runs) {
     const ran = await runLogged(r.argv, dir, r.log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: false });
     if (ran.aborted) throw new FactoryError(`pre-merge: the re-run of the failed jobs was stopped (${r.log})`);
     if (ran.timedOut) return null;
+    if (ran.code !== 0) failed = true;
     const { kept } = excuseRefFindings(extractFindings(readLog(r.log), [fs.realpathSync(dir), dir]), members.map(branchName));
     for (const [k, c] of kept) head2.set(k, (head2.get(k) ?? 0) + c);
     // A direct `go test` prints no `make: *** [... test-go]` line, so a red re-run stands in for it.
     if (r.scopedGo && ran.code !== 0) head2.set(`FAILED ${GO_TEST_TARGET}`, Math.max(1, head2.get(`FAILED ${GO_TEST_TARGET}`) ?? 0));
   }
+  // A first run that stopped early (merge plan 5.11) did not run every check, so "seen in both runs" cannot be asked of it:
+  // when the re-run got further (no early stop), it is the first complete run, and all its findings count.
+  const early = (m) => [...m.keys()].some((k) => k.startsWith(EARLY_STOP));
+  if (early(head) && !early(head2) && failed && !head2.size) return null; // a red full run nobody can read clears nothing
+  if (early(head) && !early(head2)) return { argv, log: runs[runs.length - 1].log, confirmed: new Map(head2), dropped: [...head.keys()].filter((k) => !head2.has(k)) };
   const confirmed = new Map();
   const dropped = [];
   for (const [key, count] of head) {
@@ -853,6 +860,7 @@ async function retryFailedJobs(ctx, settings, dir, head, log, members, { signal 
 }
 
 const GO_TEST_TARGET = 'test-go';
+const EARLY_STOP = 'light-filter/early-stop: ';
 const GO_PKG = /^[\w./@~-]+$/;
 const GO_TEST_NAME = /^Test[\w]*$/;
 
