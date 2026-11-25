@@ -35,7 +35,7 @@ factory/
   config.json            runtime configuration (tracked)
   bin/factory            executable entrypoint (#!/usr/bin/env node)
   lib/                   runtime modules (store, ids, locks, flows, dispatcher, launcher, notify…)
-  board/                 Factory Board: server.mjs + public/ (index.html, app.js, agents.js, styles.css)
+  board/                 Factory Board: server.mjs + public/ (index.html, app.js, agents.js, milestones.js, styles.css)
   templates/             handoff.md, worker-prompt.md, digest.md, demo-script.md, decision.md
   reports/               daily digests and weekly reviews (tracked)
   demos/                 milestone demo packages (tracked; large media gitignored)
@@ -425,6 +425,7 @@ header `X-Factory-Board: 1` (blocks cross-site form posts).
 | GET | `/` `/app.js` `/styles.css` `/tokens.css` | the app |
 | GET | `/api/state` | everything the UI needs in one payload (below) |
 | GET | `/api/ticket/:id` | full ticket incl. notes, history, runs, handoffs list |
+| GET | `/api/milestone-scope` | per milestone: roadmap feature groups, parity features with their linked tickets, modules changed on main, demo criteria (`lib/scope.mjs`) |
 | GET | `/api/graph?window=live\|1h\|6h\|today` | the Agents graph: `{generated, window, nodes[], edges[], totals}` (default `1h`; any other window → 400) |
 | GET | `/api/run/:id/tail?lines=80` | readable tail of a run log (assistant text + tool calls) |
 | GET | `/api/doc?path=…` | raw markdown of a file under `knowledge/`, `factory/reports/`, `factory/demos/`, `docs/` (no traversal) |
@@ -439,7 +440,7 @@ header `X-Factory-Board: 1` (blocks cross-site form posts).
 
 The UI is a single page, vanilla JS, no build step, using `tokens.css` (the skenzeriq design
 system). Tabs: **Overview** (needs you · running now · milestone progress · today's digest ·
-activity), **Board** (kanban by status, filter by epic/owner), **Decisions** (pending, answered,
+activity), **Milestones** (below), **Board** (kanban by status, filter by epic/owner), **Decisions** (pending, answered,
 factory notices), **Library** (knowledge base reader), **Demos**, and **Agents** (below). The header
 shows the merge queue: "Merge queue: N waiting · in gate T-… · last merge Xh ago". It polls `/api/state` every
 `board.poll_ms` and never clobbers a form the CEO is typing in.
@@ -448,6 +449,17 @@ A done ticket whose branch is already an ancestor of main (merged by hand) never
 pass the dispatcher records it as merged (`links.merged`, `links.merge_commit` = the merge commit that brought it in, or the tip if
 fast-forwarded), removes its worktree and branch, logs `… already on main … without a gate run`, and drops it from the queue
 (T-1353). Test: `factory/test/mergetrain.test.mjs`.
+
+### Milestones tab (`/api/milestone-scope`, `lib/scope.mjs`, `public/milestones.js`)
+
+What each milestone covers, by feature and by module (`#milestones/<id>`). The factory authors none
+of the text: feature groups, checkpoints and demo criteria come from
+`knowledge/business/scoping/roadmap-skeleton.md` (`M2a` is the "2a" checkpoint row of M2), feature
+names from the parity matrix CSV, ticket links from `parity_refs`, and modules from the files each
+merged ticket changed (`internal/modules/<name>/`, `web/src/modules/<name>/`). "Merged" is a fact
+about tickets, not proof that a feature is complete. Renaming the roadmap's `Epic` / `Checkpoint`
+table headers or the `## M<n> — …` headings breaks the tab. Read-only; fetched only while the tab is
+open, at most every 30 s. Test: `factory/test/scope.test.mjs`.
 
 ### Agents tab (`/api/graph`, `lib/graph.mjs`, `public/agents.js`)
 
