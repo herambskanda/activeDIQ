@@ -7,8 +7,11 @@ set -uo pipefail
 if [ $# -ne 3 ]; then echo "usage: fuzz-target.sh <package-dir> <FuzzTarget> <fuzztime>" >&2; exit 2; fi
 pkg=$1 target=$2 fuzztime=$3
 out=$(mktemp)
-trap 'rm -f "$out"' EXIT
-(cd "$pkg" && go test -run '^$' -fuzz "^${target}\$" -fuzztime "$fuzztime" .) >"$out" 2>&1
+# Private fuzz corpus cache per run (T-2446): go keeps it under $GOCACHE/fuzz, and the gate's GOCACHE is shared
+# by concurrent verifications, so another run could remove an entry mid-fuzz ("open .../fuzz/...: no such file").
+fuzzcache=$(mktemp -d)
+trap 'rm -rf "$out" "$fuzzcache"' EXIT
+(cd "$pkg" && go test -run '^$' -fuzz "^${target}\$" -fuzztime "$fuzztime" . -args -test.fuzzcachedir="$fuzzcache") >"$out" 2>&1
 rc=$?
 cat "$out"
 if [ $rc -ne 0 ]; then echo "fuzz-target: $target FAILED in $pkg (exit $rc)" >&2; exit $rc; fi
