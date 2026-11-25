@@ -3,6 +3,7 @@ package ad
 import (
 	"context"
 
+	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
 	"github.com/skenzeriq/activediq/internal/directory/sd"
 )
@@ -33,6 +34,7 @@ const (
 	PSOWhyIdentityUnknown  = "identity_not_read"
 	PSOWhyNotGranted       = "list_not_granted"
 	PSOWhyUncertain        = "dacl_not_decided"
+	PSOWhyListFailed       = "list_failed"
 )
 
 // ReadPSOSet counts what the identity sees under CN=Password Settings Container,CN=System,<domain> and
@@ -40,8 +42,20 @@ const (
 // self is the connection identity (its objectSid and tokenGroups are read from the DC; the token is the
 // full one, so a deny on a nested group is seen). Errors that mean "the DC could not be asked"
 // (unreachable, canceled) are returned; a container or token that cannot be read is not an error: it
-// yields ListProven=false with a Why, never a guess.
+// yields ListProven=false with a Why, never a guess; so does a listing that failed part-way (no partial
+// Returned is kept).
 func (s *Session) ReadPSOSet(ctx context.Context, domain dn.DN, self dn.ObjectRef) (PSOSetEvidence, error) {
+	return readPSOSet(ctx, psoDeps{readDACL: s.ReadDACL, count: s.CountChildren, read: s.Read}, domain, self)
+}
+
+// psoDeps is the seam that lets the fail-closed branches be unit-tested without a live DC.
+type psoDeps struct {
+	readDACL func(context.Context, dn.ObjectRef) (guid.GUID, sd.SD, error)
+	count    func(context.Context, dn.ObjectRef, uint32) (uint32, bool, error)
+	read     func(context.Context, dn.ObjectRef, []string, ReadOptions) (*Entry, error)
+}
+
+func readPSOSet(ctx context.Context, d psoDeps, domain dn.DN, self dn.ObjectRef) (PSOSetEvidence, error) {
 	if domain.Len() == 0 {
 		return PSOSetEvidence{}, fail(CodeInvalidArgument, "domain head required", nil)
 	}
@@ -56,7 +70,7 @@ func (s *Session) ReadPSOSet(ctx context.Context, domain dn.DN, self dn.ObjectRe
 	ref := dn.DNRef(cont)
 
 	var ev PSOSetEvidence
-	_, desc, derr := s.ReadDACL(ctx, ref)
+	_, desc, derr := d.readDACL(ctx, ref)
 	if derr != nil && transportCode(derr) {
 		return PSOSetEvidence{}, derr
 	}
@@ -66,18 +80,21 @@ func (s *Session) ReadPSOSet(ctx context.Context, domain dn.DN, self dn.ObjectRe
 
 	// The listing is read whatever the DACL says: PSOs that come back are real. Only the proof of
 	// "nothing more to see" depends on the DACL.
-	n, capped, cerr := s.CountChildren(ctx, ref, PSOReadLimit)
+	n, capped, cerr := d.count(ctx, ref, PSOReadLimit)
 	switch {
 	case cerr == nil:
 		ev.Returned, ev.Capped = n, capped
 	case transportCode(cerr):
 		return PSOSetEvidence{}, cerr
+	default:
+		// Size/time limit, referral, insufficient access, partial page: the listing proves nothing.
+		return PSOSetEvidence{Why: PSOWhyListFailed}, nil
 	}
 
 	if derr != nil {
 		return ev, nil
 	}
-	tok, err := s.Read(ctx, self, []string{"objectSid", "tokenGroups"}, ReadOptions{})
+	tok, err := d.read(ctx, self, []string{"objectSid", "tokenGroups"}, ReadOptions{})
 	if err != nil {
 		if transportCode(err) {
 			return PSOSetEvidence{}, err
