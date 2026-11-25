@@ -74,3 +74,19 @@ test('a result of main saved the old way is not reused when main failed lint-web
     assert.deepEqual(v.findings, ['web/src/bad-from-branch.ts: eslint some/rule: broken text'], 'only the branch\'s own error is new');
   } finally { f.cleanup(); }
 });
+
+test('Prettier warnings inside the check become findings that name the file; other [warn] lines do not', () => {
+  const log = [
+    '[warn] tools/some/other.txt',
+    'Checking formatting...',
+    '[\x1b[33mwarn\x1b[39m] e2e/live-reports.spec.ts',
+    '[warn] src/app/shell.tsx',
+    '[warn] Code style issues found in 2 files. Run Prettier with --write to fix.',
+    '[warn] src/after/the-block.ts',
+    'make: *** [tools/ci/ci.mk:65: lint-web] Error 1',
+  ].join('\n');
+  const keys = [...extractFindings(log, []).keys()];
+  assert.deepEqual(keys.filter((k) => k.includes('prettier')), ['web/e2e/live-reports.spec.ts: prettier: not formatted', 'web/src/app/shell.tsx: prettier: not formatted']);
+  assert.ok(!keys.some((k) => /other\.txt|the-block/.test(k) && k.includes('prettier')));
+  assert.deepEqual([...planDrop(keys, [{ id: 'T-1', files: ['web/src/app/shell.tsx', 'web/e2e/live-reports.spec.ts'] }, { id: 'T-2', files: ['internal/a.go'] }]).drop.keys()], ['T-1']);
+});

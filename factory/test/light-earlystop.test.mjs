@@ -14,6 +14,9 @@ const MAKEFILE = `prescreen:
 \t@echo prescreen >> $$TRACE
 \t@if [ -e quick-bad.txt ]; then cat quick-bad.txt; exit 1; fi
 \t@if [ -e quick-flaky.txt ] && [ ! -e $$TRACE.flaked ]; then touch $$TRACE.flaked; cat quick-flaky.txt; exit 1; fi
+lint-web:
+\t@echo lintweb >> $$TRACE
+\t@if [ -e web-bad.txt ]; then cat web-bad.txt; exit 1; fi
 fit:
 \t@echo fitness >> $$TRACE
 `;
@@ -26,13 +29,13 @@ echo "ok  example.com/m/pkg 0.1s"
 `;
 const QUICK = 'internal/x/callers_test.go:5: files import tenantref without being permitted\n';
 
-async function run({ onMain = {}, branch, retry = true }) {
+async function run({ onMain = {}, branch, retry = true, mode = [] }) {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'lightbin-'));
   fs.writeFileSync(path.join(bin, 'go'), GO, { mode: 0o755 });
   const trace = path.join(bin, 'trace');
   const saved = { PATH: process.env.PATH, TRACE: process.env.TRACE, LIGHT_FITNESS: process.env.LIGHT_FITNESS };
   Object.assign(process.env, { PATH: `${bin}:${saved.PATH}`, TRACE: trace, LIGHT_FITNESS: 'fit' });
-  const argv = ['bash', path.join(REAL_FACTORY, 'bin', 'light-filter.sh')];
+  const argv = ['bash', path.join(REAL_FACTORY, 'bin', 'light-filter.sh'), ...mode];
   const f = makeFactory({ config: (c) => { c.dispatcher.pre_merge = { enabled: true, argv, timeout_minutes: 5, retry_failed_jobs: retry }; } });
   try {
     initRepo(f.root);
@@ -92,4 +95,34 @@ test('a quick check that failed once by chance, with everything else clean, pass
 test('with the re-check off, a stopped-early run is still a refusal, never a pass', async () => {
   const r = await run({ branch: { 'quick-flaky.txt': QUICK }, retry: false });
   assert.equal(r.verdict.status, 'blocked', r.verdict.summary);
+});
+
+const FORMAT = 'Checking formatting...\n[warn] src/app/shell.tsx\n[warn] Code style issues found in the above file. Run Prettier with --write to fix.\n';
+
+test('the website checks run, and a new formatting error refuses the ticket, naming the file, before any Go test', async () => {
+  const r = await run({ branch: { 'web-bad.txt': FORMAT } });
+  assert.equal(r.verdict.status, 'blocked', r.verdict.summary);
+  assert.ok(r.verdict.findings.includes('web/src/app/shell.tsx: prettier: not formatted'), r.verdict.findings.join('|'));
+  assert.equal(r.count('gotest'), 0);
+});
+
+test('a website error main also has does not refuse a clean ticket', async () => {
+  const r = await run({ onMain: { 'web-bad.txt': FORMAT }, branch: {} });
+  assert.equal(r.verdict.status, 'pass', r.verdict.summary);
+  assert.ok(r.count('gotest') >= 1);
+});
+
+test('group mode runs the quick and fitness checks, never the Go tests', async () => {
+  const r = await run({ mode: ['group'], branch: { 'go-bad.txt': 'x\n' } });
+  assert.equal(r.verdict.status, 'pass', r.verdict.summary);
+  assert.equal(r.count('gotest'), 0);
+  assert.ok(r.count('lintweb') >= 1 && r.count('fitness') >= 1);
+});
+
+test('group mode does not stop early: the fitness checks still run, so every failing ticket can be named at once', async () => {
+  const r = await run({ mode: ['group'], branch: { 'web-bad.txt': FORMAT, 'quick-bad.txt': QUICK } });
+  assert.equal(r.verdict.status, 'blocked', r.verdict.summary);
+  assert.ok(r.count('fitness') >= 1);
+  assert.doesNotMatch(r.text, /early-stop/);
+  assert.equal(r.verdict.findings.filter((l) => /prettier|tenantref/.test(l)).length, 2, r.verdict.findings.join('|'));
 });

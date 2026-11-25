@@ -72,6 +72,10 @@ export const PRE_MERGE_DEFAULTS = Object.freeze({
   // this many at 0.85 or better, 2 at 0.6 or better, 1 below. Rollback: 0.
   train_size_max: 0,
   train_prescreened_max: 0,
+  // Merge plan 5.12: before a train's full gate run, run this much cheaper command on the same combined tree (for example
+  // `bash factory/bin/light-filter.sh group`). A new finding there refuses or splits the train after minutes instead of
+  // after a full run. It can only refuse: a pass changes nothing, the full gate still runs. `null` = off.
+  train_check_argv: null,
   // Merge plan 4.4: while a gate run is in flight, run `prescreen_argv` (the cheap checks, about 5 minutes) on the tickets
   // at the front of the line, side by side with it. A ticket that fails is reopened to its owner at once, with no strike,
   // so the failure costs no gate run. A pass changes nothing: the ticket still gets the full gate. Off by default.
@@ -116,6 +120,9 @@ export function preMergeSettings(config) {
   }
   if (!Number.isInteger(s.train_prescreened_max) || s.train_prescreened_max === 1 || s.train_prescreened_max < 0) {
     throw new FactoryError('dispatcher.pre_merge.train_prescreened_max must be 0 (off) or a whole number of 2 or more');
+  }
+  if (s.train_check_argv !== null && (!Array.isArray(s.train_check_argv) || !s.train_check_argv.length || s.train_check_argv.some((a) => typeof a !== 'string'))) {
+    throw new FactoryError('dispatcher.pre_merge.train_check_argv must be null (off) or a non-empty array of strings');
   }
   if (!Number.isInteger(s.train_size_max) || s.train_size_max < 0) {
     throw new FactoryError('dispatcher.pre_merge.train_size_max must be a whole number, 0 (off) or more');
@@ -252,6 +259,7 @@ export function extractFindings(text, roots = []) {
   const add = (key) => { if (key !== null) found.set(key, (found.get(key) ?? 0) + 1); };
   let block = null; // the id of a `<id> … : FAIL` header whose indented lines are its violations
   let linted = null; // the file whose ESLint messages follow (its path alone on a line, then indented `line:col  error  …`)
+  let formatting = false; // inside Prettier's check output: `[warn] <file under web/>` lines until its closing sentence
   for (const raw of text.split('\n')) {
     const line = raw.replace(ANSI, '').replace(/\r$/, '');
     if (linted !== null) {
@@ -264,6 +272,12 @@ export function extractFindings(text, roots = []) {
         continue;
       }
       linted = null;
+    }
+    if (line.trim() === 'Checking formatting...') { formatting = true; continue; }
+    if (formatting) {
+      const unformatted = PRETTIER_FILE.exec(line);
+      if (unformatted) { add(`web/${unformatted[1]}: prettier: not formatted`); continue; }
+      formatting = false;
     }
     let rooted = line;
     for (const root of roots) rooted = rooted.split(root).join('<root>');
@@ -290,10 +304,13 @@ export function extractFindings(text, roots = []) {
 // that target for one reason, a branch's new lint error was invisible to the ratchet.
 const ESLINT_FILE = /^<root>\/(\S+\.[cm]?[jt]sx?)$/;
 const ESLINT_MESSAGE = /^\s+\d+:\d+\s+(error|warning)\s+(\S.*)$/;
+// `prettier --check` (run in web/) names each unformatted file as `[warn] <path>`. The closing `[warn] Code style issues …`
+// sentence has spaces and no extension, so it ends the block.
+const PRETTIER_FILE = /^\[warn\] (\S+\.\w+)$/;
 
 // Bumped when `extractFindings` starts reading more from a failing target, so a saved result of `main` that was read
 // the older way is not compared with a result read the new way (see `readableRun`).
-const FINDINGS_PARSER = 2;
+const FINDINGS_PARSER = 3;
 const readableRun = (hit) => hit.parser === FINDINGS_PARSER || !(hit.findings ?? []).some(([key]) => key === 'FAILED lint-web');
 
 // A result that lists its violations indented under a heading: agent-host prints
@@ -905,7 +922,7 @@ export function goTestRetryArgv(text) {
     for (const n of tests) { if (!GO_TEST_NAME.test(n)) return null; names.add(n); }
   }
   const run = whole || !names.size ? [] : ['-run', `^(${[...names].sort().join('|')})$`];
-  return ['go', 'test', '-count=1', '-p', '3', '-timeout', '30m', ...run, ...[...failed.keys()].sort()];
+  return ['go', 'test', '-count=1', '-p', '3', '-timeout', '45m', ...run, ...[...failed.keys()].sort()];
 }
 
 const mainNumbering = new Map(); // main commit → whether the numbering check fails on main alone

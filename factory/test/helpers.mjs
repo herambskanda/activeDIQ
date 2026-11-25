@@ -66,7 +66,9 @@ export function makeFactory({ config, agents = AGENTS } = {}) {
   cfg.dispatcher.post_merge_verify.raise_ticket = false; // the live config raises a P0 ticket when main goes red; fixture tests count tickets, and the raise's own tests switch it on
   cfg.dispatcher.hold_ready = false; // the live config holds ready tickets while the merge queue drains; fixtures launch them
   cfg.dispatcher.park_new_work = false; // and it parks the work it does start; tests that want either switch it on
+  delete cfg.dispatcher.park_max_parallel; // the live setting may hold parked work at 0; tests use the default
   delete cfg.dispatcher.disk_cleanup; // no fixture dispatcher may clean the real build caches
+  delete cfg.dispatcher.pre_merge?.train_check_argv; // tests that want the train check set it themselves
   cfg.dispatcher.shadow_gate = { ...cfg.dispatcher.shadow_gate, enabled: false }; // fixture repos have no `make fitness`; the shadow gate's own tests switch it on
   cfg.dispatcher.only_milestone = null; // the live milestone lock must not gate fixture tickets, which carry no milestone
   cfg.dispatcher.min_free_disk_gb = 0; // the host's free disk must not gate fixture launches
