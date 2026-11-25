@@ -82,6 +82,14 @@ func (a *Admin) CreateGroup(cn, parent string) string {
 	return a.add("CN="+cn+","+parent, map[string][]string{"objectClass": {"top", "group"}, "sAMAccountName": {cn}, "groupType": {"-2147483646"}})
 }
 
+// CreateComputer adds the computer account CN=cn,parent (sAMAccountName cn$, workstation trust) and deletes it when
+// the test ends. It returns the DN.
+func (a *Admin) CreateComputer(cn, parent string) string {
+	a.tb.Helper()
+	return a.add("CN="+cn+","+parent, map[string][]string{"objectClass": {"top", "person", "organizationalPerson", "user", "computer"},
+		"sAMAccountName": {cn + "$"}, "userAccountControl": {"4096"}})
+}
+
 // AddMemberDN adds memberDN to the member attribute of groupDN, with no undo: for a group the test created itself,
 // whose deletion at the end of the test drops the membership (a per-member undo by DN fails once a member is
 // renamed or deleted). Failure fails the test.

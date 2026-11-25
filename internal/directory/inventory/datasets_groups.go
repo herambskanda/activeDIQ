@@ -61,6 +61,39 @@ const (
 	// The lower() pair is served by directory_objects_by_manager (migration 0082).
 	directReportsSQL = "(SELECT count(*) FROM {rel.rep} WHERE rep.connection_id = {t}.connection_id AND rep.state = 'live'" +
 		" AND lower(rep.attributes ->> 'manager') = lower({t}.dn))"
+	// USR-13 (T-1113). The groups a user is a member of, counted as distinct live in-scope groups so an
+	// out-of-scope group is neither counted nor named (RP11). The primary group is an edge of its own
+	// (link_attr 'primary_group'), so it is counted once even when the user is also an explicit member.
+	// groupsWithPrimarySQL counts the explicit groups and the primary group; the explicit count is that
+	// minus the primary group when it is in scope. The effective count walks the closure (nested groups and
+	// the primary group's own nesting included) and is unknown while the connection's closure is stale or cut.
+	groupsWithPrimarySQL = "(SELECT count(DISTINCT memb.source_guid) FROM {rel.memb} JOIN {rel.mgrp} ON mgrp.connection_id = memb.connection_id" +
+		" AND mgrp.object_guid = memb.source_guid WHERE memb.connection_id = {t}.connection_id AND memb.target_guid = {t}.object_guid" +
+		" AND memb.link_attr IN ('member', 'primary_group') AND mgrp.state = 'live')"
+	groupsExplicitSQL = "(" + groupsWithPrimarySQL + " - (SELECT count(*) FROM {rel.memb} JOIN {rel.mgrp} ON mgrp.connection_id = memb.connection_id" +
+		" AND mgrp.object_guid = memb.source_guid WHERE memb.connection_id = {t}.connection_id AND memb.target_guid = {t}.object_guid" +
+		" AND memb.link_attr = 'primary_group' AND mgrp.state = 'live'))"
+	groupsEffectiveSQL = "CASE WHEN {t}.connection_id IN (SELECT dirty.connection_id FROM {rel.dirty} UNION ALL SELECT clo.connection_id FROM {rel.clo} WHERE clo.cut" +
+		" UNION ALL SELECT clo.connection_id FROM {rel.clo} WHERE clo.edge_kind = 'over_budget') THEN NULL ELSE" +
+		" (SELECT count(DISTINCT clo.group_guid) FROM {rel.clo} JOIN {rel.mgrp} ON mgrp.connection_id = clo.connection_id AND mgrp.object_guid = clo.group_guid" +
+		" WHERE clo.connection_id = {t}.connection_id AND clo.member_guid = {t}.object_guid AND clo.edge_kind IN ('direct', 'primary_group', 'nested')" +
+		" AND mgrp.state = 'live') END"
+
+	// GRP-06 (T-1113). True when the user is in exactly one group in all and that group is the primary group:
+	// the user's one link to a group is the primary_group edge, whether or not an explicit membership of the same
+	// group repeats it. Callers read it with primary_group_id = 513 (the primary group is Domain Users, RID 513,
+	// of the user's own domain). One bit about the user's own memberOf, in or out of scope, as in_other_groups:
+	// a group outside the scope still takes the user out of the report.
+	onlyPrimaryGroupSQL = "COALESCE((SELECT count(DISTINCT memb.source_guid) = 1 AND max(CASE WHEN memb.link_attr = 'primary_group' THEN 1 ELSE 0 END) = 1 FROM {rel.memb}" +
+		" WHERE memb.connection_id = {t}.connection_id AND memb.target_guid = {t}.object_guid AND memb.link_attr IN ('member', 'primary_group')), false)"
+
+	// CMP-04 (T-1113). Computers in the runner's scope with the same DNS host name (a DNS name is case-insensitive),
+	// this computer included, so a duplicate has a count of two or more. A computer with no name counts none.
+	// Served by directory_objects_by_dns_host_name (migration 0107). The twin is matched across connections: a
+	// name two domains both claim is still a duplicate.
+	dnsTwinsSQL = "CASE WHEN jsonb_typeof({t}.attributes -> 'dNSHostName') IS DISTINCT FROM 'string' THEN NULL ELSE" +
+		" (SELECT count(*) FROM {rel.twin} WHERE twin.state = 'live' AND twin.kind IN ('computer', 'gmsa')" +
+		" AND lower(twin.attributes ->> 'dNSHostName') = lower({t}.attributes ->> 'dNSHostName')) END"
 	hasManagerSQL = "COALESCE(jsonb_typeof({t}.attributes -> 'managedBy') = 'string', false)" // a missing key is false, not NULL
 
 	// T-1477. A user's manager: manager holds the manager's DN. The GUID is the manager's identity key and is

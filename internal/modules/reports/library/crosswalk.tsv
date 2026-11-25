@@ -77,3 +77,8 @@ Skype for Business/Lync Enabled Users	usr-09	Skype for Business / Lync	enabled
 Skype for Business/Lync Disabled Users	usr-09	Skype for Business / Lync	disabled	
 Users With Empty Attributes	usr-11	Attribute completeness	empty_mail	
 Users With Duplicate Attributes	usr-11	Attribute completeness	-	needs a duplicate-count column in the engine (T-2205)
+All Managers	usr-12	Managers	all_managers	
+Manager Based Users	usr-12	Managers	manager_based	
+Users in More than One Group	usr-13	Users in more than one group	more_than_one	
+Users Only Members of Domain Users Group	grp-06	Users only in Domain Users	only_domain_users	
+Computers with Duplicate Attributes	cmp-04	Computers with duplicate attributes	dns_host_name	
