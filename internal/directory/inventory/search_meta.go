@@ -99,7 +99,7 @@ func (s *Searcher) SearchMetadata(ctx context.Context, tx store.Tx, tid tenant.I
 		return nil, ErrTooMany
 	}
 	conns, objs := make([]string, 0, len(hits)), make([]string, 0, len(hits))
-	var userGUIDs []authz.ObjectID
+	var userGUIDs, userConns []authz.ObjectID
 	for _, h := range hits {
 		c, okc := canon(h.Connection)
 		o, oko := canon(h.Object)
@@ -112,7 +112,11 @@ func (s *Searcher) SearchMetadata(ctx context.Context, tx store.Tx, tid tenant.I
 			if err != nil {
 				return nil, ErrInvalid
 			}
-			userGUIDs = append(userGUIDs, id)
+			cid, err := authz.ParseObjectID(c)
+			if err != nil {
+				return nil, ErrInvalid
+			}
+			userGUIDs, userConns = append(userGUIDs, id), append(userConns, cid)
 		}
 	}
 	rows, err := tx.Query(ctx, `SELECT o.connection_id::text, o.object_guid::text, o.dn, o.sam_account_name, o.upn,
@@ -155,28 +159,42 @@ func (s *Searcher) SearchMetadata(ctx context.Context, tx store.Tx, tid tenant.I
 	if len(userGUIDs) == 0 {
 		return out, nil
 	}
-	return out, s.userStates(ctx, tx, scope, now, userGUIDs, out)
+	return out, s.userStates(ctx, tx, scope, now, userConns, userGUIDs, out)
 }
 
 // userStates reads the locked-out, password and account-expiry states of the user hits through the
 // inventory.users report dataset: the same compiled derivation the user and password reports run, with the
 // caller's scope and the same now. An input the sync did not read comes back Unknown and leaves the status empty.
-func (s *Searcher) userStates(ctx context.Context, tx store.Tx, scope authz.ReadScope, now time.Time, guids []authz.ObjectID, out map[SearchRef]SearchMeta) error {
-	vals := make([]report.Value, len(guids))
+func (s *Searcher) userStates(ctx context.Context, tx store.Tx, scope authz.ReadScope, now time.Time, conns, guids []authz.ObjectID, out map[SearchRef]SearchMeta) error {
+	// Filter on both columns: a GUID alone can match the same object on another in-scope connection, which
+	// would take a row slot and push the admitted hit's row out. The result is the cross product of the two
+	// distinct sets, so the row cap is its size; extra rows are discarded by the (connection, GUID) lookup below.
+	gset, cset := map[authz.ObjectID]bool{}, map[authz.ObjectID]bool{}
+	var vals, cvals []report.Value
 	for i, g := range guids {
-		vals[i] = report.GUIDV(g)
+		if !gset[g] {
+			gset[g] = true
+			vals = append(vals, report.GUIDV(g))
+		}
+		if c := conns[i]; !cset[c] {
+			cset[c] = true
+			cvals = append(cvals, report.GUIDV(c))
+		}
 	}
+	maxRows := len(vals) * len(cvals)
 	def := report.Definition{ID: "search-status", Version: 1, Category: report.CategoryUsers, Title: "Search status", Dataset: DatasetUsers,
-		Columns: statusCols, Presets: []report.Preset{{ID: "all", Where: report.Cmp{Column: colGUID, Op: report.OpIn, Values: vals}}}}
+		Columns: statusCols, Presets: []report.Preset{{ID: "all", Where: report.And{Terms: []report.Expr{
+			report.Cmp{Column: colGUID, Op: report.OpIn, Values: vals},
+			report.Cmp{Column: colConn, Op: report.OpIn, Values: cvals}}}}}}
 	rq, err := report.Resolve(def, "all", report.RunParams{}, s.usersSrc)
 	if err != nil {
 		return fmt.Errorf("inventory: search status: %w", err)
 	}
-	cq, err := reportsql.Compile(rq, s.users, scope, reportsql.Inputs{Now: now, Limit: len(guids)})
+	cq, err := reportsql.Compile(rq, s.users, scope, reportsql.Inputs{Now: now, Limit: maxRows})
 	if err != nil {
 		return fmt.Errorf("inventory: search status: %w", err)
 	}
-	rows, err := reportsql.ExecAll(ctx, tx, cq, len(guids))
+	rows, err := reportsql.ExecAll(ctx, tx, cq, maxRows)
 	if err != nil {
 		return fmt.Errorf("inventory: search status: %w", err)
 	}

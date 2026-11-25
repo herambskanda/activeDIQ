@@ -216,8 +216,9 @@ func newSRig(t *testing.T, s *storetest.Server) *srig {
 		az.grants[who+"/thing.write"], az.grants[who+"/thing.restore"], az.grants[who+"/thing.base"] = true, true, true
 	}
 	az.grants["carol/thing.write"], az.grants["carol/thing.base"] = true, true // no thing.restore
+	az.grants["dave/operation.approve"] = true
 	gate := &swapGate{g: PermissionOnly{}}
-	rn, err := NewRunner(Config{SecretAttr: testSecretAttr, DB: db, Audit: ch, Authz: az, Registry: reg, Gate: gate, Component: "test"})
+	rn, err := NewRunner(Config{SecretAttr: testSecretAttr, DB: db, Audit: ch, Authz: az, Registry: reg, Gate: gate, Component: "test", Provenance: provFake{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -637,3 +638,102 @@ func TestConcurrentUndoOnlyOneWins(t *testing.T) {
 func decodeJSON(b []byte, v any) error { return jsonUnmarshal(b, v) }
 
 func jsonUnmarshal(b []byte, v any) error { return jsonv2.Unmarshal(b, v) }
+
+func approver(id string) Approval {
+	return Approval{Principal: authority.Principal{ID: authority.PrincipalID(id), Kind: authority.Human}, Interactive: true, FreshStepUp: true}
+}
+
+// T-1506: a held Store operation is released by an eligible approver: re-planned, re-authorised and
+// applied in one transaction, ending succeeded; the refusals leave it awaiting approval.
+func TestApproveStoreAppliesHeldOperation(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		s := newSRig(t, srv)
+		ctx := context.Background()
+		s.gate.set(holdGate{route: Route{Kind: RouteHold}})
+		h, err := s.set("alice", "thing.item.set", "k", "v1", false)
+		if err != nil || !h.Held {
+			t.Fatalf("held: %+v %v", h, err)
+		}
+		s.gate.set(PermissionOnly{})
+		op := string(h.Operation)
+		if _, err := s.r.ApproveStore(ctx, s.tn, op, "deadbeef", approver("dave")); !errors.Is(err, ErrStalePlanHash) {
+			t.Fatalf("wrong hash: %v", err)
+		}
+		if _, err := s.r.ApproveStore(ctx, s.tn, op, h.PlanHash, approver("alice")); !errors.Is(err, ErrSelfApproval) {
+			t.Fatalf("self approval: %v", err)
+		}
+		if _, err := s.r.ApproveStore(ctx, s.tn, op, h.PlanHash, approver("bob")); !errors.Is(err, ErrNotApprover) {
+			t.Fatalf("no operation.approve: %v", err)
+		}
+		// the state moved after the hold: the approval is for another plan, and nothing ran.
+		if _, err := s.set("bob", "thing.item.set", "k", "other", false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.r.ApproveStore(ctx, s.tn, op, h.PlanHash, approver("dave")); !errors.Is(err, ErrStalePlanHash) {
+			t.Fatalf("re-plan changed: %v", err)
+		}
+		if got := s.str(`SELECT state FROM public.operations WHERE id = $1::uuid`, op); got != "awaiting_approval" {
+			t.Fatalf("state after refusals = %q", got)
+		}
+		s.kv.mu.Lock()
+		delete(s.kv.rows, "k")
+		s.kv.mu.Unlock()
+		// the requester lost the permission: re-authorised at apply, denied, audited, still awaiting.
+		s.az.grants["alice/thing.write"] = false
+		if _, err := s.r.ApproveStore(ctx, s.tn, op, h.PlanHash, approver("dave")); !errors.Is(err, ErrDenied) {
+			t.Fatalf("lost permission: %v", err)
+		}
+		if s.kv.get("k").val != "" {
+			t.Fatal("a denied approval applied")
+		}
+		s.az.grants["alice/thing.write"] = true
+		res, err := s.r.ApproveStore(ctx, s.tn, op, h.PlanHash, approver("dave"))
+		if err != nil || res.State != OpSucceeded || len(res.Steps) != 1 {
+			t.Fatalf("approve: %+v %v", res, err)
+		}
+		if s.kv.get("k").val != "v1" {
+			t.Fatalf("not applied: %+v", s.kv.get("k"))
+		}
+		if got := s.str(`SELECT state || '/' || approved_by FROM public.operations WHERE id = $1::uuid`, op); got != "succeeded/dave" {
+			t.Fatalf("row = %q", got)
+		}
+		if got := s.str(`SELECT string_agg(i.state || ':' || st.state, ',') FROM public.operation_items i JOIN public.operation_steps st
+  ON st.tenant_id = i.tenant_id AND st.operation_id = i.operation_id AND st.item_no = i.item_no WHERE i.operation_id = $1::uuid`, op); got != "succeeded:verified" {
+			t.Fatalf("item/step = %q", got)
+		}
+		if n := s.count(`SELECT count(*) FROM public.audit_event WHERE kind = $1`, string(KindOperationApproved)); n != 1 {
+			t.Fatalf("approved events = %d", n)
+		}
+		if _, err := s.r.ApproveStore(ctx, s.tn, op, h.PlanHash, approver("dave")); !errors.Is(err, ErrNotAwaiting) {
+			t.Fatalf("second approval: %v", err)
+		}
+		// the applied operation can be undone like any other.
+		if _, err := s.undo("bob", h.Operation); err != nil {
+			t.Fatalf("undo of approved: %v", err)
+		}
+	})
+}
+
+type tier0Facts struct{ tier0 bool }
+
+func (f tier0Facts) Facts(context.Context, authority.Pins, authority.FactsQuery) (authority.Facts, error) {
+	return authority.Facts{Tier0: f.tier0}, nil
+}
+
+// tier0_blocked: a target that became tier0 refuses its undo by name, to a caller who could see it.
+func TestUndoTier0Blocked(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		s := newSRig(t, srv)
+		r, err := s.set("alice", "thing.item.set", "t", "v", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.r.cfg.Facts = tier0Facts{tier0: true}
+		_, err = s.undo("bob", r.Operation)
+		notUndoable(t, err, UndoTier0Blocked)
+		s.az.grants["bob/thing.base"] = false // cannot see the object: no oracle
+		if _, err = s.undo("bob", r.Operation); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("invisible tier0: %v", err)
+		}
+	})
+}
