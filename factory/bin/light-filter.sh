@@ -48,14 +48,24 @@ if git rev-parse -q --verify HEAD^2 >/dev/null; then
   echo "light: affected packages: $(echo "$pk" | wc -w)"
   [ "$pk" = ALL ] && pk="./..."
   if [ -n "$pk" ]; then
-    go test -count=1 -p 3 -timeout 45m $pk > light-tests.log 2>&1; trc=$?
+    python3 "$HERE/split-go-test.py" $pk > light-tests.log 2>&1; trc=$?   # the slow packages in side-by-side parts
     if [ $trc -ne 0 ]; then
       mt=$(mktemp -d); git worktree add -q --detach "$mt" "$base"
-      bad=$(grep -E '^FAIL\s+\S+' light-tests.log | awk '{print $2}' | sort -u)
-      (cd "$mt" && go test -count=1 -p 3 -timeout 45m $bad > "$mt/main-tests.log" 2>&1)
-      grep -E '^--- FAIL: ' light-tests.log | sort -u > cand.fails; grep -E '^--- FAIL: ' "$mt/main-tests.log" | sort -u > main.fails
+      # Only the failed tests run again on main, not their whole packages (some take 25 minutes).
+      if words=$(node "$HERE/light-main-argv.mjs" light-tests.log); then
+        mapfile -t again <<< "$words"
+      else
+        read -r -a again <<< "go test -count=1 -p 3 -timeout 45m $(grep -E '^FAIL\s+\S+' light-tests.log | awk '{print $2}' | sort -u | tr '\n' ' ')"
+      fi
+      echo "light: re-running on main: ${#again[@]}-word command for the failed tests"
+      (cd "$mt" && "${again[@]}" > "$mt/main-tests.log" 2>&1)
+      # Compared by test name: the running time after it differs on every run.
+      fails() { grep -E '^--- FAIL: ' "$1" | sed 's/ (.*//' | sort -u; }
+      fails light-tests.log > cand.fails; fails "$mt/main-tests.log" > main.fails
       grep -E '^FAIL\s+\S+.*(build failed|setup failed)' light-tests.log | sort -u > cand.build; grep -E '^FAIL\s+\S+.*(build failed|setup failed)' "$mt/main-tests.log" | sort -u > main.build
-      new=$(comm -23 cand.fails main.fails; comm -23 cand.build main.build)
+      # A package that failed without naming a test (a crash or a timeout) is new when main's run of it did not fail.
+      nameless=$(node "$HERE/light-main-argv.mjs" --nameless light-tests.log "$mt/main-tests.log") || nameless="FAIL light-filter could not compare the failed packages"
+      new=$(comm -23 cand.fails main.fails; comm -23 cand.build main.build; [ -z "$nameless" ] || echo "$nameless")
       git worktree remove --force "$mt"
       if [ -n "$new" ]; then echo "$new" | sed 's/ (.*//'; rc=1; else echo "light: Go test failures all exist on main too"; fi
     fi
