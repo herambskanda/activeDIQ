@@ -28,26 +28,29 @@ type specRow struct {
 	filters map[string][]string
 	// subject is "<kind>:<column>" for the reports that require objects (GRP-02, GRP-03).
 	subject string
+	// version is the newest shipped version (0: 1).
+	version int
 }
 
 var specRows = []specRow{
 	{id: "usr-01", title: "Users", category: report.CategoryUsers, dataset: "inventory.users",
-		presets: map[string][]string{"all": {"All Users"}, "enabled": {"Enabled Users"}, "disabled": {"Disabled Users"}, "recently_created": {"Recently Created Users"}},
+		presets: map[string][]string{"all": {"All Users"}, "enabled": {"Enabled Users"}, "disabled": {"Disabled Users"}, "without_manager": {"Users Without Managers"}, "recently_created": {"Recently Created Users"}},
 		// Name, Logon name, UPN, Status, Domain, OU path, Manager, Created
-		columns:    []string{"display_name", "sam_account_name", "user_principal_name", "enabled", "domain", "dn", "when_created"},
-		deviations: []string{"OU path is shown by the dn column (T-1041 adds the masked OU path)", "Manager column and the Users Without Managers preset wait for T-1041"}},
+		columns: []string{"display_name", "sam_account_name", "user_principal_name", "enabled", "domain", "ou_path", "manager_name", "when_created"},
+		version: 2},
 	{id: "usr-02", title: "Account expiry", category: report.CategoryUsers, dataset: "inventory.users",
 		presets: map[string][]string{"expired": {"Account Expired Users"}, "recently_expired": {"Recently Account Expired Users"},
 			"soon": {"Soon-to-expire User Accounts"}, "never": {"Account Never Expires Users"}},
 		// Name, Logon name, Domain, OU path, Account expires, Days to / since expiry, Status
-		columns:    []string{"display_name", "sam_account_name", "domain", "dn", "account_expires", "days_to_account_expiry", "enabled"},
-		deviations: []string{"OU path is shown by the dn column (T-1041)"}},
+		columns: []string{"display_name", "sam_account_name", "domain", "ou_path", "account_expires", "days_to_account_expiry", "enabled"},
+		version: 2},
 	{id: "usr-03", title: "Logon activity", category: report.CategoryUsers, dataset: "inventory.users",
 		presets: map[string][]string{"inactive": {"Inactive Users"}, "recent": {"Recently Logged on Users"}, "never": {"Users Never Logged On"}},
 		// Name, Logon name, Domain, OU path, Last logon (replicated), Days since, Created, Status, Probable service account
-		columns: []string{"display_name", "sam_account_name", "domain", "dn", "last_logon_timestamp", "days_since_logon", "when_created", "enabled",
+		columns: []string{"display_name", "sam_account_name", "domain", "ou_path", "last_logon_timestamp", "days_since_logon", "when_created", "enabled",
 			"probable_service_account", "probable_service_account_reason"},
-		deviations: []string{"OU path is shown by the dn column (T-1041)", "adds the service-account reason column (spec 6.7: every flagged row shows its reason)"}},
+		version:    2,
+		deviations: []string{"adds the service-account reason column (spec 6.7: every flagged row shows its reason)"}},
 	{id: "usr-04", title: "Real last logon", category: report.CategoryUsers, dataset: "inventory.users",
 		presets: map[string][]string{"real": {"Real Last Logon"}},
 		// Name, Logon name, Domain, OU path, Real last logon, From DC, DC coverage, Days since, Status
@@ -63,8 +66,8 @@ var specRows = []specRow{
 	{id: "usr-05", title: "Locked-out users", category: report.CategoryUsers, dataset: "inventory.users",
 		presets: map[string][]string{"locked_out": {"Locked-out Users"}},
 		// Name, Logon name, Domain, OU path, Locked out since, Lockout ends, Policy source, Data as of
-		columns:    []string{"display_name", "sam_account_name", "domain", "dn", "lockout_time", "lockout_ends_at", "policy_source", "observed_at"},
-		deviations: []string{"OU path is shown by the dn column (T-1041)"}},
+		columns: []string{"display_name", "sam_account_name", "domain", "ou_path", "lockout_time", "lockout_ends_at", "policy_source", "observed_at"},
+		version: 2},
 
 	// ---- batch 2 (T-0962)
 	{id: "pwd-01", title: "Password status", category: report.CategoryPasswords, dataset: "inventory.users",
@@ -229,7 +232,7 @@ func Test_reports_library_matches_spec(t *testing.T) {
 			t.Errorf("%s is not in the library", row.id)
 			continue
 		}
-		if d.Title != row.title || d.Category != row.category || d.Dataset != row.dataset || d.Version != 1 {
+		if d.Title != row.title || d.Category != row.category || d.Dataset != row.dataset || d.Version != max(row.version, 1) {
 			t.Errorf("%s: got %s %q %s %s v%d", row.id, d.ID, d.Title, d.Category, d.Dataset, d.Version)
 		}
 		if got := d.Columns; !slices.Equal(got, toCols(row.columns)) {
@@ -261,9 +264,6 @@ func Test_reports_library_matches_spec(t *testing.T) {
 			case row.subject != "" && (p.Requires == nil || p.Requires.Kind+":"+string(p.Requires.Column) != row.subject):
 				t.Errorf("%s/%s: subjects %+v, want %s", row.id, pid, p.Requires, row.subject)
 			}
-		}
-		if len(row.deviations) == 0 {
-			t.Errorf("%s: no deviations listed; delete this check if there are none", row.id)
 		}
 	}
 	// The crosswalk answers every ME name of 6.2: 54.
@@ -380,7 +380,7 @@ func Test_reports_search_by_me_name(t *testing.T) {
 		t.Errorf("per-DC report: %+v", m)
 	}
 	// A shipped report whose preset waits for data says why.
-	if m, ok := l.Resolve("Users Without Managers"); !ok || m.Report != "usr-01" || m.Available || !strings.Contains(m.Pending, "T-1041") {
+	if m, ok := l.Resolve("Users Without Managers"); !ok || m.Report != "usr-01" || !m.Available || m.Preset != "without_manager" || m.Pending != "" {
 		t.Errorf("pending: %+v", m)
 	}
 	if _, ok := l.Resolve("nonsense"); ok {
@@ -426,7 +426,7 @@ func Test_reports_library_is_immutable(t *testing.T) {
 		t.Errorf("edited file: %v", err)
 	}
 	unlisted := fresh()
-	unlisted["usr-01.v2.json"] = &fstest.MapFile{Data: unlisted["usr-01.v1.json"].Data}
+	unlisted["usr-04.v2.json"] = &fstest.MapFile{Data: unlisted["usr-04.v1.json"].Data}
 	if _, err := library.Load(unlisted, opt); err == nil || !strings.Contains(err.Error(), "not listed in LOCK") {
 		t.Errorf("unlisted file: %v", err)
 	}
@@ -443,13 +443,16 @@ func Test_reports_library_is_immutable(t *testing.T) {
 	l := shipped(t)
 	d, ok := l.Definition("usr-02", 1)
 	d0, _ := l.Definition("usr-02", 0)
-	if !ok || d.Def.Version != 1 || d.SHA256 != d0.SHA256 || d.SHA256 == ([32]byte{}) {
+	d2, _ := l.Definition("usr-02", 2)
+	// v1 stays as shipped (the dn column); the newest is v2 (T-1478).
+	if !ok || d.Def.Version != 1 || d2.Def.Version != 2 || d2.SHA256 != d0.SHA256 || d.SHA256 == d0.SHA256 || d.SHA256 == ([32]byte{}) ||
+		!slices.Contains(d.Def.Columns, "dn") || slices.Contains(d.Def.Columns, "ou_path") {
 		t.Errorf("definition: %+v", d)
 	}
 	for _, c := range []struct {
 		id string
 		v  int
-	}{{"usr-02", 2}, {"usr-02", -1}, {"nope", 0}, {"USR-02", 0}} {
+	}{{"usr-02", 3}, {"usr-04", 2}, {"usr-02", -1}, {"nope", 0}, {"USR-02", 0}} {
 		if _, ok := l.Definition(c.id, c.v); ok {
 			t.Errorf("Definition(%q, %d) found", c.id, c.v)
 		}

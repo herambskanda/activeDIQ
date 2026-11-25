@@ -5,7 +5,7 @@
 All Users	usr-01	Users	all	
 Enabled Users	usr-01	Users	enabled	
 Disabled Users	usr-01	Users	disabled	
-Users Without Managers	usr-01	Users	-	needs the manager attribute (T-1041)
+Users Without Managers	usr-01	Users	without_manager	
 Recently Created Users	usr-01	Users	recently_created	
 Account Expired Users	usr-02	Account expiry	expired	
 Recently Account Expired Users	usr-02	Account expiry	recently_expired	
