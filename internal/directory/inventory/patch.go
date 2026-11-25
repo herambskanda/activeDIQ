@@ -207,8 +207,9 @@ func (p Populator) applyPatches(ctx context.Context, tx store.Tx, c PatchCycle) 
 
 	var creates []Observation
 	var updates []*Patch
-	var touched []GUID  // objects whose row this call wrote
-	var distrust []GUID // stored groups whose member edges are ended: their membership cannot be trusted
+	var touched []GUID   // objects whose row this call wrote
+	var distrust []GUID  // stored groups whose member edges are ended: their membership cannot be trusted
+	var unprimary []GUID // stored objects whose primary_group edge is ended: a change that may move primaryGroupID was not applied
 	for i := range c.Patches {
 		pt := &c.Patches[i]
 		row, ok := held[pt.Object]
@@ -223,6 +224,9 @@ func (p Populator) applyPatches(ctx context.Context, tx store.Tx, c PatchCycle) 
 				out.NeedsRead = append(out.NeedsRead, pt.Object)
 				if ok && row.kind == KindGroup {
 					distrust = append(distrust, pt.Object)
+				}
+				if ok {
+					unprimary = append(unprimary, pt.Object)
 				}
 			}
 			continue
@@ -252,6 +256,7 @@ func (p Populator) applyPatches(ctx context.Context, tx store.Tx, c PatchCycle) 
 				if row.kind == KindGroup {
 					distrust = append(distrust, pt.Object)
 				}
+				unprimary = append(unprimary, pt.Object)
 				continue
 			}
 			if pt.Reread {
@@ -334,6 +339,13 @@ func (p Populator) applyPatches(ctx context.Context, tx store.Tx, c PatchCycle) 
 	// edges go last, so the adds of the same patch are ended too and come back with the read.
 	for _, g := range distrust {
 		if err := p.endActiveEdges(ctx, tx, "member", c.Connection, g, c.Observed, true); err != nil {
+			return out, err
+		}
+	}
+	// A stored principal whose change was refused may have moved primaryGroupID: its primary_group edge grants
+	// through Membership.parents, so it is ended until the read re-derives it (followPrimaryGroups, on Populate).
+	if len(unprimary) > 0 {
+		if err := endPrimaryGroupEdges(ctx, tx, c.Connection, unprimary, c.Observed); err != nil {
 			return out, err
 		}
 	}
@@ -823,6 +835,34 @@ func (Writer) followPrimaryGroups(ctx context.Context, tx store.Tx, connection C
 	}
 	if _, err := tx.Exec(ctx, patchPrimaryGroupSQL, string(connection), ids, observed.UTC()); err != nil {
 		return writeErr("follow primary groups", err)
+	}
+	return nil
+}
+
+// endPrimaryGroupEdges ends the active primary_group edges that name one of objects as their member, and marks
+// the groups they came from dirty. Fail closed: the object's primaryGroupID is not known until it is read.
+func endPrimaryGroupEdges(ctx context.Context, tx store.Tx, connection ConnectionID, objects []GUID, observed time.Time) error {
+	ids := make([]string, len(objects))
+	for i, o := range objects {
+		ids[i] = string(o)
+	}
+	// The stored primaryGroupID is cleared too: followPrimaryGroups re-derives edges from it, so a later patch of the
+	// principal or of its group would otherwise bring the old grant back before the read. A full write restores it.
+	if _, err := tx.Exec(ctx, `UPDATE public.directory_objects SET primary_group_id = NULL
+		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid
+		AND object_guid = ANY($2::uuid[]) AND primary_group_id IS NOT NULL`, string(connection), ids); err != nil {
+		return writeErr("clear primary group id of refused patch", err)
+	}
+	_, err := tx.Exec(ctx, `WITH edge AS (
+			UPDATE public.links SET state = 'removed', observed_at = GREATEST(observed_at, $3)
+			WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid
+			AND link_attr = 'primary_group' AND state = 'active' AND target_guid = ANY($2::uuid[])
+			RETURNING tenant_id, connection_id, source_guid)
+		INSERT INTO public.inventory_group_closure_dirty (tenant_id, connection_id, group_guid)
+		SELECT DISTINCT tenant_id, connection_id, source_guid FROM edge ON CONFLICT DO NOTHING`,
+		string(connection), ids, observed.UTC())
+	if err != nil {
+		return writeErr("end primary group of refused patch", err)
 	}
 	return nil
 }

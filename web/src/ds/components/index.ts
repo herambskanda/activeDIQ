@@ -5,6 +5,7 @@ export { Chip, type ChipTone } from "./chip";
 export { DeltaCell, type DeltaCellProps, type DeltaDirection } from "./delta-cell";
 export { DetailDock, DockLayout, type DetailDockProps } from "./detail-dock";
 export { DataGrid, type DataGridColumn, type DataGridProps, type DataGridSort } from "./data-grid";
+export { Highlight, normalizeRanges, type HighlightRange } from "./highlight";
 export { Kbd } from "./kbd";
 export { Link, type LinkProps } from "./link";
 export {

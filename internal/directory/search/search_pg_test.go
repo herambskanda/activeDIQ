@@ -429,3 +429,33 @@ func hasChip(h search.Hit, k search.ChipKind) bool {
 	}
 	return false
 }
+
+// T-1075: a search for a group name answers group hits (object GUID, name, DN) that the console's / search
+// can set beside a report hit; the same text carries no hit in the other groups, and a type-narrowed search
+// answers the same group.
+func Test_group_name_search_answers_object_hits(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		w := newWorld(t, s)
+		da := obj(inventory.KindGroup, "group", guid(2, 1), gOUA, "Domain Admins", "Domain Admins")
+		other := obj(inventory.KindGroup, "group", guid(2, 2), gOUA, "Domain Users", "Domain Users")
+		w.populate(t, da, other)
+		svc, _ := w.service(t, w.admin())
+
+		g := group(w.ask(t, svc, "domain admins"), reportsql.TypeGroup)
+		if len(g.Items) == 0 || g.Items[0].Object != guid(2, 1) || g.Items[0].DisplayName != "Domain Admins" || g.Items[0].DN != da.DN {
+			t.Fatalf("group hits = %+v", g.Items)
+		}
+		for _, other := range []reportsql.SearchType{reportsql.TypeUser, reportsql.TypeComputer, reportsql.TypeContact} {
+			if n := len(group(w.ask(t, svc, "domain admins"), other).Items); n != 0 {
+				t.Errorf("%v hits for a group name: %d", other, n)
+			}
+		}
+		res, err := svc.Search(context.Background(), search.Call{Tenant: w.tid, Text: "domain admins", Type: reportsql.TypeGroup})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := group(res, reportsql.TypeGroup); len(got.Items) == 0 || got.Items[0].Object != guid(2, 1) {
+			t.Errorf("narrowed: %+v", got.Items)
+		}
+	})
+}
