@@ -118,9 +118,9 @@ func TestLabGroupingReportsMatchLDAPGroundTruth(t *testing.T) {
 
 		// Computers sharing a DNS host name (case differs: a DNS name is case-insensitive) and one alone.
 		cA, cB, cSolo := admin.CreateComputer(tag+"-pca", ou), admin.CreateComputer(tag+"-pcb", ou), admin.CreateComputer(tag+"-pcs", ou)
-		admin.ReplaceValues(cA, "dNSHostName", tag+"-dup.lab.activediq.test")
-		admin.ReplaceValues(cB, "dNSHostName", strings.ToUpper(tag)+"-DUP.lab.activediq.test")
-		admin.ReplaceValues(cSolo, "dNSHostName", tag+"-solo.lab.activediq.test")
+		admin.ReplaceValuesOwned(cA, "dNSHostName", tag+"-dup.lab.activediq.test")
+		admin.ReplaceValuesOwned(cB, "dNSHostName", strings.ToUpper(tag)+"-DUP.lab.activediq.test")
+		admin.ReplaceValuesOwned(cSolo, "dNSHostName", tag+"-solo.lab.activediq.test")
 
 		cid := r.activateAndSync()
 
@@ -221,7 +221,7 @@ func TestLabGroupingReportsMatchLDAPGroundTruth(t *testing.T) {
 				def, preset, _ := strings.Cut(key, "/")
 				var run map[string]any
 				if key == "usr-12/manager_based" {
-					run = r.reportBody(fmt.Sprintf(`{"definitionId":"usr-12","presetId":"manager_based","subjects":[{"connectionId":%q,"guid":%q}]}`, string(cid), bossGUID))
+					run = r.reportBody(fmt.Sprintf(`{"definitionId":"usr-12","presetId":"manager_based","parameters":{"subjects":[{"connectionId":%q,"guid":%q}]}}`, string(cid), bossGUID))
 				} else {
 					run = r.report(def, preset)
 				}

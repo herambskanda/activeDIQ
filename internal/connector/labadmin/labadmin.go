@@ -357,6 +357,19 @@ func (a *Admin) LogonAttrs(sam string) (lastLogon, lastLogonTimestamp []string) 
 // attribute if it was absent), so the shared lab is left as it was found. Failure fails the test.
 func (a *Admin) ReplaceValues(dn, attr string, vals ...string) {
 	a.tb.Helper()
+	a.replaceValues(dn, attr, true, vals)
+}
+
+// ReplaceValuesOwned is ReplaceValues for an object the test created and deletes itself: no undo is
+// registered, because the deletion removes the change (and Samba refuses to unset some attributes,
+// such as dNSHostName, on a computer).
+func (a *Admin) ReplaceValuesOwned(dn, attr string, vals ...string) {
+	a.tb.Helper()
+	a.replaceValues(dn, attr, false, vals)
+}
+
+func (a *Admin) replaceValues(dn, attr string, undoOnCleanup bool, vals []string) {
+	a.tb.Helper()
 	r, err := a.conn.Search(ldap.NewSearchRequest(dn, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false,
 		"(objectClass=*)", []string{attr}, nil))
 	if err != nil || len(r.Entries) != 1 {
@@ -370,6 +383,9 @@ func (a *Admin) ReplaceValues(dn, attr string, vals ...string) {
 	mod.Replace(attr, vals)
 	if err := a.conn.Modify(mod); err != nil {
 		a.tb.Fatalf("replace %s on %s: %v", attr, dn, err)
+	}
+	if !undoOnCleanup {
+		return
 	}
 	a.tb.Cleanup(func() {
 		undo := ldap.NewModifyRequest(dn, nil)
