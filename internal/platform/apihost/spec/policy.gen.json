@@ -117,6 +117,21 @@
       "ref": "TM-F-SESSION"
     },
     {
+      "operation": "getAccountProfile",
+      "reason": "Reads the caller's own profile (display name and language); touches no other principal.",
+      "ref": "TM-F-SESSION"
+    },
+    {
+      "operation": "setAccountLanguage",
+      "reason": "Writes the caller's own language preference; the account is taken from the session, never from the request.",
+      "ref": "TM-F-SESSION"
+    },
+    {
+      "operation": "clearAccountLanguage",
+      "reason": "Clears the caller's own language preference; the account is taken from the session, never from the request.",
+      "ref": "TM-F-SESSION"
+    },
+    {
       "operation": "getSession",
       "reason": "Names the permissions the caller's own session holds, for display only; touches no other principal and every operation still authorises itself.",
       "ref": "TM-F-SESSION"
