@@ -22,6 +22,7 @@ import {
   type Run,
 } from "./api";
 import { Controls } from "./controls";
+import { ReportActions } from "./report-actions";
 import { t } from "./messages";
 import { ReportsFrame } from "./frame";
 import { SubjectPicker } from "./subjects";
@@ -526,6 +527,7 @@ export function ReportPage({ client = api }: { readonly client?: ApiClient }) {
         <h2 className="rp-title">{d.name}</h2>
         {alias !== undefined && <p className="diq-hint">{t("alsoKnownAs", { name: alias })}</p>}
         {run !== null && <RunStrip run={run} />}
+        {run !== null && <ReportActions client={client} definition={d} run={run} view={view} />}
         {needsSubjects(d) && (
           <SubjectPicker
             client={client}
