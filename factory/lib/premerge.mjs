@@ -930,16 +930,17 @@ export async function runPreMergeGate(ctx, ticket, opts = {}) {
  *
  * @param {object} ctx
  * @param {{id: string, title: string}[]} tickets in merge order
- * @param {{signal?: AbortSignal, argv?: string[]}} [opts]
+ * @param {{signal?: AbortSignal, argv?: string[], mainSha?: string}} [opts] `mainSha`: the commit of `main` to judge against,
+ *   read by a caller that knows no landing is in progress (default: `main` as it is now)
  * @returns {Promise<{status: 'pass'|'blocked'|'conflict', mode?: string, findings: string[], summary: string, log?: string, baseLog?: string,
  *   members: string[], conflicts: {id: string, detail: string, withMain: boolean}[], mainSha?: string, renumber?: {from: string, to: string}[]}>}
  */
-export async function runPreMergeTrain(ctx, tickets, { signal, argv } = {}) {
+export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pinned } = {}) {
   if (!tickets.length) throw new FactoryError('pre-merge: a train needs at least one ticket');
   const settings = preMergeSettings(ctx.config);
   if (argv) settings.argv = argv;
   const main = ctx.config.dispatcher.main_branch;
-  const mainSha = (await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${main}`])).stdout.trim();
+  const mainSha = pinned || (await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${main}`])).stdout.trim();
   if (!mainSha) throw new FactoryError(`pre-merge: branch "${main}" not found`);
   for (const ticket of tickets) {
     if ((await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${branchName(ticket.id)}`])).code !== 0) {

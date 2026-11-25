@@ -577,6 +577,11 @@ export class Dispatcher {
     }
   }
 
+  /** `main`'s commit with no landing in progress: never the state between a merge and its renumber commit. */
+  settledMainSha() {
+    return this.withMergeLock(() => mainSha(this.ctx));
+  }
+
   /** True when the ticket's branch is at the commit that passed the pre-screen (a worker adding commits voids it). */
   async passedPrescreen(ticket) {
     const sha = this.prescreenPass.get(ticket.id);
@@ -603,7 +608,7 @@ export class Dispatcher {
   async prescreenOne(ticket, settings, signal) {
     const { ctx } = this;
     const sha = this.prescreened.get(ticket.id);
-    const verdict = await this.runGate(ctx, [ticket], { signal, argv: settings.prescreen_argv });
+    const verdict = await this.runGate(ctx, [ticket], { signal, argv: settings.prescreen_argv, mainSha: await this.settledMainSha() });
     if (verdict.status === 'pass' && sha) { this.prescreenPass.set(ticket.id, sha); savePrescreenPass(ctx, this.prescreenPass); }
     if (verdict.status !== 'blocked' || verdict.mainBroken) return;
     const now = listEntities(ctx, 'tickets').find((t) => t.id === ticket.id);
@@ -646,7 +651,7 @@ export class Dispatcher {
     const settings = postMergeVerifySettings(ctx.config);
     if (!settings.enabled || this.verifyRun || this.stopping) return;
     if (this.#nowMs() < this.nextVerifyAt) return;
-    const sha = await mainSha(ctx);
+    const sha = await this.settledMainSha();
     if (!sha) return;
     const known = readKnownFindings(ctx);
     if (known?.sha === sha) return; // nothing has landed since the last check
@@ -918,7 +923,7 @@ export class Dispatcher {
     // What the real gate is about to judge, so the shadow gate can replay exactly that merge later.
     const shadowBase = group.length === 1 && shadowGateSettings(ctx.config).enabled ? await this.shadowBase(group[0]) : null;
     try {
-      verdict = await this.runGate(ctx, group, { signal });
+      verdict = await this.runGate(ctx, group, { signal, mainSha: await this.settledMainSha() });
     } catch (err) {
       // The gate could not judge (timeout, stop, worktree failure): never merge on that. Retry later.
       for (const id of ids) this.gateRetryAt.set(id, this.#nowMs() + 10 * 60_000);
@@ -987,16 +992,24 @@ export class Dispatcher {
     }
     // With more than one gate lane in flight (pre_merge.concurrency), a sibling lane can land on
     // `main` while this one was still running its own dry run: this verdict was judged against
-    // `verdict.mainSha`, not whatever `main` is now. The check and the merge happen inside one
-    // `withMergeLock` call per ticket — not checked, then separately merged — so a sibling cannot
-    // land in the gap between this lane's check and its own merge; whichever lane gets the lock
-    // first for a given main commit wins it, and the other correctly finds it stale on its turn.
-    // On a mismatch the remaining members are left `done` for a fresh gate run — never merged
-    // unvalidated. (With concurrency 1 this can never fire: nothing else can move main meanwhile.)
+    // `verdict.mainSha`, not whatever `main` is now. All the merges of the group and the re-applied
+    // renumber happen inside ONE `withMergeLock` call, so a sibling cannot land between this lane's
+    // staleness check and its merge, and nothing that reads `main` through `settledMainSha` can see
+    // the half-landed state: between a merge and the renumber commit `main` holds two migrations with
+    // one number (merge plan 5.10). On a mismatch the remaining members are left `done` for a fresh
+    // gate run — never merged unvalidated. (With concurrency 1 this can never fire: nothing else can
+    // move main meanwhile.)
+    await this.withMergeLock(() => this.landGroup(members, memberIds, verdict, settings, train));
+  }
+
+  /** Merge a passed group into `main` and re-apply its renumber. The caller holds the merge lock. */
+  async landGroup(members, memberIds, verdict, settings, train) {
+    const { ctx } = this;
+    const main = ctx.config.dispatcher.main_branch;
     let expectedHead = verdict.mainSha;
     let landedAll = true;
     for (const ticket of members) {
-      const merged = await this.withMergeLock(async () => {
+      const merged = await (async () => {
         if (!expectedHead) { await this.mergeOne(ticket); return true; } // no mainSha on the verdict: cannot check, merge as before
         const head = (await git(ctx.root, ['rev-parse', 'HEAD'])).stdout.trim();
         if (head !== expectedHead) {
@@ -1022,7 +1035,7 @@ export class Dispatcher {
         await this.mergeOne(ticket);
         expectedHead = (await git(ctx.root, ['rev-parse', 'HEAD'])).stdout.trim();
         return true;
-      });
+      })();
       if (!merged) { landedAll = false; break; }
     }
     // Captured before any real merge of this group: `applyRenumberToMain` needs the same base the
@@ -1030,13 +1043,11 @@ export class Dispatcher {
     // every member actually landed (a staleness break above means the renumbered tree never fully
     // formed on real main).
     if (landedAll && verdict.renumber?.length) {
-      await this.withMergeLock(async () => {
-        const head = (await git(ctx.root, ['rev-parse', 'HEAD'])).stdout.trim();
-        if (head === expectedHead) { await this.applyRenumberToMain(verdict.renumber, memberIds, verdict.mainSha); return; }
-        appendEvent(ctx, {
-          actor: 'dispatcher', kind: 'dispatcher',
-          text: `${memberIds.join(', ')}: a sibling gate lane landed right after this group merged, before the gate's auto-renumber could be re-applied to ${main}; the next gate run on migrations fixes it again (T-1067)`,
-        });
+      const head = (await git(ctx.root, ['rev-parse', 'HEAD'])).stdout.trim();
+      if (head === expectedHead) { await this.applyRenumberToMain(verdict.renumber, memberIds, verdict.mainSha); return; }
+      appendEvent(ctx, {
+        actor: 'dispatcher', kind: 'dispatcher',
+        text: `${memberIds.join(', ')}: main moved right after this group merged, before the gate's auto-renumber could be re-applied to ${main}; the next gate run on migrations fixes it again (T-1067)`,
       });
     }
   }
@@ -1178,7 +1189,7 @@ export class Dispatcher {
     let cwd = ctx.root;
     if (isolated) {
       try {
-        const worktree = await ensureWorktree(ctx, ticket.id);
+        const worktree = await this.withMergeLock(() => ensureWorktree(ctx, ticket.id)); // a new branch starts from a fully landed main
         cwd = worktree.path;
         ticket = setTicketLinks(ctx, ticket.id, { branch: worktree.branch, worktree: worktree.path });
       } catch (err) {

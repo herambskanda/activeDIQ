@@ -356,7 +356,10 @@ claude -p "<rendered templates/worker-prompt.md>" \
   **held** — left `done`, not reopened, no `gate_failures` strike — and not gated again until `main` moves,
   with one pending `notice` decision while `main` stays broken; `main` green → the branch broke the
   numbering itself (a deleted or renamed migration), so it is reopened and counts as a strike. `factory premerge ID [-- CMD…]` is the dry run. Details:
-  `knowledge/development/standards/ci-gates.md`.
+  `knowledge/development/standards/ci-gates.md`. When the gate had to renumber, the dispatcher merges first and commits the
+  renumber second, so in between `main` holds one number twice. It holds one merge lock over a group's merges and that commit,
+  and the post-merge check, the gate, the pre-screen and the creation of a ticket worktree wait for the lock before they
+  read `main` (merge plan 5.10). A dispatcher stopped between the two commits would still leave the duplicate on `main`.
 - When a code-bearing ticket reaches `done` (and passes the gate), the dispatcher merges with
   `git merge --no-ff factory/<id>` in the main checkout. On conflict: `git merge --abort`, the
   ticket returns to `in_progress` with a note, owner unchanged. On success: remove the worktree,
