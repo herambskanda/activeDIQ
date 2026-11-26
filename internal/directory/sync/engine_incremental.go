@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -65,7 +66,6 @@ const (
 	ResyncResumed   ResyncReason = "resumed_from_pause"     // the connection was suspended and is active again
 	ResyncStale     ResyncReason = "stale_cookie"           // the connector refused the cookie (see StaleReason)
 	ResyncBadCookie ResyncReason = "unusable_cookie"        // the stored cookie could not be decoded or was refused as malformed
-	ResyncNeedsRead ResyncReason = "needs_read"             // a change could not be applied in full (see ApplyReport.NeedsRead)
 )
 
 // IncrementalReport is what IncrementalCycle did for one naming context.
@@ -88,6 +88,11 @@ type IncrementalReport struct {
 	Batches, Changes int
 	// Applied sums what the batches did.
 	Created, Updated, Stale, Refused, EdgesRemoved int
+	// NeedsRead is how many objects the applies asked to have read by GUID; Read how many were ingested;
+	// ReadMissing how many the search did not return (deleted since); ReadRefused how many arrived malformed.
+	NeedsRead, Read, ReadMissing, ReadRefused int
+	// MembersUnresolved counts member values the mapper could not resolve to a GUID in the objects read.
+	MembersUnresolved int
 	// Completed says a feed cycle ran to its cycle_complete batch, so the pass watermark moved.
 	Completed bool
 }
@@ -107,9 +112,13 @@ func feedAttrs() []string { return Attributes() }
 //     cookie, so what changed during the read is replayed. A resync (anything but initial_sync) also reconciles,
 //     so a deletion missed while the position was lost is found, and only then does the cursor become
 //     incremental with the new cookie.
-//   - STALE_COOKIE of any reason, a stored cookie that cannot be decoded or is refused as malformed, and a
-//     change the apply could not complete (it names objects to read) set resync_required in the transaction that
-//     holds the batch and continue as a resync in the same call.
+//   - A batch whose apply names objects it could not complete (ApplyReport.NeedsRead: a change for an unseen
+//     object without a creation set, a refused change) is committed WITHOUT its cookie (inventory failed closed:
+//     a stored group grants nothing), the objects are read by objectGUID (ScopedSearch, pinned to the batch's
+//     DC) and ingested, and only then does the cookie advance, in that last transaction. The cursor never leads
+//     the data; a failed read leaves the cookie and the batch is delivered again.
+//   - STALE_COOKIE of any reason and a stored cookie that cannot be decoded or is refused as malformed set
+//     resync_required and continue as a resync in the same call.
 //   - UNREACHABLE_DC and THROTTLED are an ErrRetryable (*RetryableError): the cursor, the cookie and the state
 //     are untouched and nothing is re-primed, because the cookie is valid on its DC only (DM-19.I4).
 //   - A suspended connection pauses the partition's cursors and the naming context's pass, reads nothing and
@@ -205,10 +214,6 @@ type incCycle struct {
 	mapper   *ChangeMapper
 }
 
-// errStopForResync ends a feed read whose batch was committed with RequireResync: the feed is not resumed
-// again from the position it left.
-var errStopForResync = errors.New("sync: the feed stopped for a resync")
-
 func (c *incCycle) run(ctx context.Context) error {
 	m, err := NewChangeMapper(Config{NC: c.nc})
 	if err != nil {
@@ -285,8 +290,6 @@ func (c *incCycle) run(ctx context.Context) error {
 		case err == nil:
 			c.rep.Completed = true
 			return nil
-		case errors.Is(err, errStopForResync):
-			cookie = nil // RequireResync was committed with the batch that named the unread objects
 		case client.ResyncRequired(err):
 			var se *client.StaleCookieError
 			if errors.As(err, &se) {
@@ -472,9 +475,6 @@ func (c *incCycle) resume(ctx context.Context, from *connectorv1.FeedCookie) err
 	c.observed = c.e.utc() // the pass as-of is the start of this read, and never behind the full read's
 	_, err := c.e.Feed.Read(ctx, c.tid, client.FeedRequest{Connection: c.conn, NC: string(c.nc), Resume: from, Attributes: feedAttrs()},
 		c.batch)
-	if errors.Is(err, errStopForResync) {
-		return errStopForResync
-	}
 	return err
 }
 
@@ -509,7 +509,7 @@ func (c *incCycle) batch(ctx context.Context, b *connectorv1.ChangeBatch) error 
 		o.PassNCs = []inventory.GUID{c.nc}
 	}
 	var ar ApplyReport
-	stop := false
+	var needs []inventory.GUID
 	err = c.e.Tenants.WithTenant(ctx, c.tid, func(ctx context.Context, tx store.Tx) error {
 		cur, err := c.e.FeedCursors.Claim(ctx, tx, c.key, c.lease)
 		if err != nil {
@@ -518,21 +518,20 @@ func (c *incCycle) batch(ctx context.Context, b *connectorv1.ChangeBatch) error 
 		if cur.State == StatePaused {
 			return ErrPaused
 		}
-		if ar, err = c.e.Applier.Apply(ctx, tx, b, o); err != nil {
+		first := o
+		first.MoreBatches, first.PassNCs = true, nil // the pass and the gate run once the batch is whole
+		if ar, err = c.e.Applier.Apply(ctx, tx, b, first); err != nil {
 			return err
 		}
 		if len(ar.NeedsRead) > 0 {
-			// The batch could not be applied in full (a refused change, a membership removal that named no GUID):
-			// inventory has failed closed (the group's edges are ended). Rather than lose what the change carried
-			// with the cookie, the position is dropped in this transaction and the domain is read again.
-			stop = true
-			return c.requireResync(ctx, tx)
+			// Committed as it is (a stored group grants nothing now); the cookie waits for the read.
+			needs = ar.NeedsRead
+			return nil
 		}
-		mv := Move{Cookie: stored, IssuingDSA: issuer}
-		if len(b.GetChanges()) > 0 {
-			mv.LastChange = c.e.utc()
+		if _, err = c.e.Applier.Apply(ctx, tx, &connectorv1.ChangeBatch{}, o); err != nil {
+			return err
 		}
-		_, err = c.e.FeedCursors.Advance(ctx, tx, c.key, c.lease, mv)
+		_, err = c.e.FeedCursors.Advance(ctx, tx, c.key, c.lease, c.moveOf(b, stored, issuer))
 		return err
 	})
 	if err != nil {
@@ -545,11 +544,50 @@ func (c *incCycle) batch(ctx context.Context, b *connectorv1.ChangeBatch) error 
 	c.rep.Stale += ar.Stale
 	c.rep.Refused += ar.Refused
 	c.rep.EdgesRemoved += ar.EdgesRemoved
-	if stop {
-		c.noteResync(ResyncNeedsRead)
-		return errStopForResync
+	if len(needs) == 0 {
+		return nil
 	}
-	return nil
+	c.rep.NeedsRead += len(needs)
+	// The read can take a while: stop if the connection was suspended since.
+	conn, err = c.e.Conns.Get(ctx, c.tid, c.conn)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("%w: connection: %w", ErrSource, err)
+	}
+	if _, err := c.e.refuse(conn, c.conn); err != nil {
+		return err
+	}
+	readAt := c.e.utc()
+	obs, err := c.readNeeded(ctx, needs, cmp.Or(b.GetObserved().GetDc().GetDsaGuid(), b.GetCookieAfter().GetIssuer().GetDsaGuid()), issuer)
+	if err != nil {
+		return err
+	}
+	return c.e.Tenants.WithTenant(ctx, c.tid, func(ctx context.Context, tx store.Tx) error {
+		cur, err := c.e.FeedCursors.Claim(ctx, tx, c.key, c.lease)
+		if err != nil {
+			return err
+		}
+		if cur.State == StatePaused {
+			return ErrPaused
+		}
+		if _, err := c.e.Ingester.Ingest(ctx, tx, inventory.Cycle{Connection: c.key.Connection, Observed: readAt, Observations: obs,
+			Now: c.e.utc(), MoreBatches: o.MoreBatches, PassNCs: o.PassNCs}); err != nil {
+			return err
+		}
+		_, err = c.e.FeedCursors.Advance(ctx, tx, c.key, c.lease, c.moveOf(b, stored, issuer))
+		return err
+	})
+}
+
+// moveOf is the cursor step a batch ends at: its cookie, the DC that issued it, and when it last carried a change.
+func (c *incCycle) moveOf(b *connectorv1.ChangeBatch, stored Cookie, issuer string) Move {
+	mv := Move{Cookie: stored, IssuingDSA: issuer}
+	if len(b.GetChanges()) > 0 {
+		mv.LastChange = c.e.utc()
+	}
+	return mv
 }
 
 // pauseIfSuspended is the suspension marking (DM-10 I10, DM-19): when a connection is found suspended, every
@@ -583,7 +621,8 @@ func (e *Engine) logIncremental(r IncrementalReport, err error) {
 	}
 	attrs := []any{"nc", string(r.NC), "completed", r.Completed, "primed", r.Primed, "paused", r.Paused, "resyncs", resyncs,
 		"stale_reason", r.StaleReason.String(), "reconciled", r.Reconciled, "batches", r.Batches, "changes", r.Changes,
-		"created", r.Created, "updated", r.Updated, "stale", r.Stale, "refused", r.Refused}
+		"created", r.Created, "updated", r.Updated, "stale", r.Stale, "refused", r.Refused, "needs_read", r.NeedsRead,
+		"read", r.Read, "read_missing", r.ReadMissing, "read_refused", r.ReadRefused, "members_unresolved", r.MembersUnresolved}
 	if err != nil {
 		phase, class := errClass(err)
 		switch {

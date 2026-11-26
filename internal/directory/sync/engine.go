@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -338,6 +339,8 @@ type searchSpec struct {
 	attrs    []string
 	pageSize uint32
 	pin      *connectorv1.Guid
+	// filter narrows the search; nil asks for every object of the domain (objectClass present).
+	filter *connectorv1.Filter
 }
 
 // stream runs one ScopedSearch of the whole domain (a subtree search rooted at the NC head) and calls onEntry
@@ -360,7 +363,7 @@ func (r *readJob) stream(ctx context.Context, spec searchSpec, onEntry func(*con
 		Connection: r.ref,
 		Roots:      roots,
 		Depth:      connectorv1.SearchDepth_SEARCH_DEPTH_SUBTREE,
-		Filter:     &connectorv1.Filter{Node: &connectorv1.Filter_Present{Present: "objectClass"}},
+		Filter:     cmp.Or(spec.filter, &connectorv1.Filter{Node: &connectorv1.Filter_Present{Present: "objectClass"}}),
 		Attributes: spec.attrs,
 		PageSize:   min(spec.pageSize, maxPageSize),
 	}

@@ -45,6 +45,7 @@
 - [sync cycles lessons](sync-cycles-lessons.md) — T-1200: probeValues/securityDefiner registry, xmin proof, cause mapping
 - [pwchange sync lessons](pwchange-sync-lessons.md) — T-1551: Read verdict field, memory-test fake trap, lab ACE-write GUID order
 - [object changes lessons](object-changes-lessons.md) — T-1109: chg CTE in upsert, baseline rule, RowAnchor on current object, pre-existing red
+- [feed engine lessons](feed-engine-lessons.md) — T-1319: cookie = serialized FeedCookie, NeedsRead read lives in IncrementalCycle, guidReader rig
 - [member kinds lessons](member-kinds-lessons.md) — T-1586: kinds 11-13 layout, test-helper clashes, spec items not built
 - [member kinds lessons 2](member-kinds-lessons-2.md) — T-1586 part 2: lab-tag helper clash, NestingCycle, runner test recipe
 - [user attrs lessons](user-attrs-lessons.md) — T-1111: FORCE RLS lift in migration, change-history flood hazard, photo flags only
