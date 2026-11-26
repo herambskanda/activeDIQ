@@ -19,37 +19,7 @@ type waiver struct {
 }
 
 // waivers is the closed list (ADR-0017). Do not add to it: fix the import, or amend the rule by ADR.
-var waivers = []waiver{
-	// compose/server names three modules that were never put behind the generated list (T-2186).
-	{"2.5", "internal/compose/server/attestation.go", "internal/modules/connections", "T-2186"},
-	{"2.5", "internal/compose/server/attestation_http_test.go", "internal/modules/connections", "T-2186"},
-	{"2.5", "internal/compose/server/authzaudit_test.go", "internal/modules/directory", "T-2186"},
-	{"2.5", "internal/compose/server/directory.go", "internal/modules/directory", "T-2186"},
-	{"2.5", "internal/compose/server/directory.go", "internal/modules/search", "T-2186"},
-	{"2.5", "internal/compose/server/entra/entra.go", "internal/modules/connections", "T-2186"},
-	{"2.5", "internal/compose/server/entra/entra_test.go", "internal/modules/connections", "T-2186"},
-	{"2.5", "internal/compose/server/readscopes.go", "internal/modules/directory", "T-2186"},
-	{"2.5", "internal/compose/server/search_scope_pg_test.go", "internal/modules/search", "T-2186"},
-	{"2.5", "internal/compose/server/signin_hardening_pg_test.go", "internal/modules/directory", "T-2186"},
-	{"2.5", "internal/compose/server/signin_pg_test.go", "internal/modules/directory", "T-2186"},
-	{"2.5", "internal/compose/server/signin_webauthn_pg_test.go", "internal/modules/directory", "T-2186"},
-	// modules/directory <-> modules/search and modules/ad -> modules/objects share types directly (T-2187).
-	{"2.4", "internal/modules/ad/lifecycle.go", "internal/modules/objects", "T-2187"},
-	{"2.4", "internal/modules/ad/lifecycle_test.go", "internal/modules/objects", "T-2187"},
-	{"2.4", "internal/modules/directory/search.go", "internal/modules/search", "T-2187"},
-	{"2.4", "internal/modules/directory/search_handler_test.go", "internal/modules/search", "T-2187"},
-	{"2.4", "internal/modules/search/latency/world_test.go", "internal/modules/directory", "T-2187"},
-	// Report-library tests live beside the inventory harness they need (T-2188).
-	{"2.2", "internal/directory/inventory/reports_library_batch2_scale_test.go", "internal/modules/reports/library", "T-2188"},
-	{"2.5", "internal/directory/inventory/reports_library_batch2_scale_test.go", "internal/modules/reports/library", "T-2188"},
-	{"2.2", "internal/directory/inventory/reports_library_batch2_test.go", "internal/modules/reports/library", "T-2188"},
-	{"2.5", "internal/directory/inventory/reports_library_batch2_test.go", "internal/modules/reports/library", "T-2188"},
-	{"2.2", "internal/directory/inventory/reports_library_batch4_test.go", "internal/modules/reports/library", "T-2188"},
-	{"2.5", "internal/directory/inventory/reports_library_batch4_test.go", "internal/modules/reports/library", "T-2188"},
-	{"2.2", "internal/directory/inventory/reports_library_batch5_test.go", "internal/modules/reports/library", "T-2188"},
-	{"2.5", "internal/directory/inventory/reports_library_batch5_test.go", "internal/modules/reports/library", "T-2188"},
-	{"2.2", "internal/directory/inventory/reports_library_test.go", "internal/modules/reports/library", "T-2188"},
-	{"2.5", "internal/directory/inventory/reports_library_test.go", "internal/modules/reports/library", "T-2188"},
+var waivers = []waiver{ // empty: main retired every row (T-2186, T-2187, T-2188); the ratchet stays for ADR-0017
 }
 
 // applyWaivers drops the violations a waiver covers and adds a W1 violation for every waiver that

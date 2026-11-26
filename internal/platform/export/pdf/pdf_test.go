@@ -157,10 +157,10 @@ func TestMetadataIsHex(t *testing.T) {
 	}
 }
 
-// TestFallbackGlyphs is PDF-13: characters with no glyph in the standard font are drawn with a visible
-// fallback glyph, and the text map keeps the real code point.
+// TestFallbackGlyphs is PDF-13: characters with no glyph in the standard font or the embedded faces are
+// drawn with a visible fallback glyph, and the text map keeps the real code point.
 func TestFallbackGlyphs(t *testing.T) {
-	cols, rows := oneCol("漢字 😀 ñ")
+	cols, rows := oneCol("😀 ñ")
 	raw, _ := render(t, Options{}, cols, rows...)
 	d := pdftest.Parse(t, raw)
 	var sawFallback bool
@@ -175,7 +175,7 @@ func TestFallbackGlyphs(t *testing.T) {
 	if !sawFallback {
 		t.Error("no fallback font was written")
 	}
-	if got := extract(t, raw); got[len(got)-1] != "漢字 😀 ñ" {
+	if got := extract(t, raw); got[len(got)-1] != "😀 ñ" {
 		t.Errorf("extracted %q", got)
 	}
 	// Without such characters there is no fallback font at all.
@@ -190,7 +190,7 @@ func TestFallbackGlyphs(t *testing.T) {
 // counted, and the file stays valid.
 func TestFallbackBound(t *testing.T) {
 	var sb strings.Builder
-	for r := rune(0x4E00); r < 0x4E00+MaxFallbackRunes+50; r++ {
+	for r := rune(0x20000); r < 0x20000+MaxFallbackRunes+50; r++ { // CJK Extension B: in no embedded face
 		sb.WriteRune(r)
 	}
 	cols, rows := oneCol(sb.String())
@@ -413,9 +413,16 @@ func TestNoActiveContentAnywhere(t *testing.T) {
 		"Contents": true, "Filter": true, "FlateDecode": true, "Length": true, "Count": true, "Kids": true, "Title": true, "Producer": true,
 		"Font": true, "Subtype": true, "Type1": true, "BaseFont": true, "Helvetica": true, "Helvetica-Bold": true, "Encoding": true,
 		"WinAnsiEncoding": true, "FirstChar": true, "LastChar": true, "Widths": true, "BaseEncoding": true, "Differences": true, "ToUnicode": true,
-		"ProcSet": true, "PDF": true, "Text": true, "question": true, "guilsinglleft": true, "guilsinglright": true}
+		"ProcSet": true, "PDF": true, "Text": true, "question": true, "guilsinglleft": true, "guilsinglright": true,
+		"Length1": true, "FontDescriptor": true, "FontName": true, "Flags": true, "FontBBox": true, "ItalicAngle": true, "Ascent": true,
+		"Descent": true, "CapHeight": true, "StemV": true, "FontFile2": true, "Type0": true, "Identity-H": true, "DescendantFonts": true,
+		"CIDFontType2": true, "CIDSystemInfo": true, "Registry": true, "Ordering": true, "Supplement": true, "CIDToGIDMap": true,
+		"Identity": true, "DW": true, "W": true}
 	for id, o := range d.Objs {
 		for _, n := range pdftest.NamesIn(o.Dict) {
+			if i := strings.IndexByte(n, '+'); i == 6 && (n[7:] == "NotoSansSC" || n[7:] == "NotoSansKR") {
+				continue // a subset font name: six capitals, "+", the face
+			}
 			if !allowed[n] && !(len(n) > 1 && n[0] == 'F' && strings.Trim(n[1:], "0123456789") == "") {
 				t.Errorf("object %d has an unexpected name /%s", id, n)
 			}

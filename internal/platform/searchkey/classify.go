@@ -21,24 +21,31 @@ const (
 	KindGUID            Kind = 8  // objectGUID canonical text
 	KindConsistencyGUID Kind = 9  // ms-DS-ConsistencyGuid as a GUID, and as base64
 	KindDN              Kind = 10 // dn snapshot
-	// Added by T-1129 (migration 0074). The BitLocker key ID is not here: it is gated by a permission the
-	// catalogue does not define yet (ADR-0011 rule 9), so it has no kind until that ticket adds both.
+	// Added by T-1129 (migration 0077).
 	KindMailNickname Kind = 11 // mailNickname
 	KindEmployeeID   Kind = 12 // employeeID and employeeNumber, NormIdent form (leading zeros kept)
 	KindSIDHistory   Kind = 13 // sIDHistory values, canonical S-1-5-… text
 	KindSPN          Kind = 14 // a whole servicePrincipalName, NormIdent form (the host part is also a dns_host key)
 	KindOrgText      Kind = 15 // title and department: NormName of the whole value, and its words
+	// Added by T-1931 (migration 0104). The only gated kind: read under BitLockerKeyRead, never directory.read.
+	KindBitLockerKeyID Kind = 16 // the 8 hex characters of an msFVE-RecoveryInformation child's GUID, lower case
 )
 
-// DirectoryRead is the permission every 2a kind is read under. A gated kind (the BitLocker key ID,
-// T-1129) names another permission here and is only searched with a scope for that permission.
+// DirectoryRead is the permission every ungated kind is read under. A gated kind (the BitLocker key ID)
+// names another permission and is only searched with a scope for that permission.
 const DirectoryRead = "directory.read"
 
+// BitLockerKeyRead is the permission the BitLocker key-ID kind is read under (ADR-0011 rule 9, threat
+// model §6.3 R11). A key ID tells the searcher that a recovery key exists for a computer, so
+// directory.read alone never admits one. It does not reveal a recovery password: that is a separate,
+// stepped-up reveal operation.
+const BitLockerKeyRead = "bitlocker.key.read"
+
 // AllKinds lists the kinds in key order.
-var AllKinds = []Kind{KindName, KindNameWord, KindSAM, KindUPN, KindMail, KindDNSHost, KindSID, KindGUID, KindConsistencyGUID, KindDN, KindMailNickname, KindEmployeeID, KindSIDHistory, KindSPN, KindOrgText}
+var AllKinds = []Kind{KindName, KindNameWord, KindSAM, KindUPN, KindMail, KindDNSHost, KindSID, KindGUID, KindConsistencyGUID, KindDN, KindMailNickname, KindEmployeeID, KindSIDHistory, KindSPN, KindOrgText, KindBitLockerKeyID}
 
 // Valid reports whether k is a known kind.
-func (k Kind) Valid() bool { return k >= KindName && k <= KindOrgText }
+func (k Kind) Valid() bool { return k >= KindName && k <= KindBitLockerKeyID }
 
 // FuzzyEligible kinds have trigram postings (ADR-0011 rule 5a): name and sam. A name_word is redundant
 // for word_similarity against the whole name; upn and mail carry a domain suffix that multiplies the
@@ -56,7 +63,12 @@ func (k Kind) FuzzyEligible() bool {
 const MaxFuzzyRunes = 32
 
 // Permission is the permission the kind is read under.
-func (k Kind) Permission() string { return DirectoryRead }
+func (k Kind) Permission() string {
+	if k == KindBitLockerKeyID {
+		return BitLockerKeyRead
+	}
+	return DirectoryRead
+}
 
 // Shape is what a query looks like (rule 9). A query can have several: "jsmith" is both a sam and a host name.
 type Shape uint8
@@ -73,6 +85,7 @@ const (
 	ShapeDN
 	ShapeDigits // digits only: an employeeID or employeeNumber (also tried as text)
 	ShapeSPN    // service/host[:port][/name]
+	ShapeKeyID  // 8 hex characters: a BitLocker key ID (also a host name or a number)
 )
 
 // Probe is one exact lookup: the key of Kind equals Key.
@@ -112,6 +125,7 @@ var (
 	sidRE    = regexp.MustCompile(`^s-1-[0-9]+(-[0-9]+){1,15}$`)
 	b64GUID  = regexp.MustCompile(`^[a-z0-9+/]{22}==$`)
 	hostRE   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*(\.[a-z0-9_-]+)*\$?$`)
+	keyIDRE  = regexp.MustCompile(`^[0-9a-f]{8}$`)
 	dnStartR = regexp.MustCompile(`^(cn|ou|dc|uid|o)=`)
 )
 
@@ -183,6 +197,12 @@ func Classify(raw string) (Parsed, error) {
 		p.Shapes = append(p.Shapes, ShapeSAM, ShapeHost)
 		if allDigits(ident) {
 			p.Shapes = append(p.Shapes, ShapeDigits)
+		}
+		// 8 hex characters may also be a BitLocker key ID. The probe is harmless to a caller without the
+		// key-read permission: the kind compiles to nothing for them.
+		if keyIDRE.MatchString(ident) {
+			p.Shapes = append(p.Shapes, ShapeKeyID)
+			addExact(KindBitLockerKeyID, ident)
 		}
 		// A token with no dot may also be an employeeID or a mail alias.
 		if !strings.ContainsAny(ident, ".$") {

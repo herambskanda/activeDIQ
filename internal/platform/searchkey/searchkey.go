@@ -59,25 +59,46 @@ func Prepare(raw string) (string, error) {
 	return s, nil
 }
 
-// recoveryShape: after removing whitespace and every dash (unicode.Pd), the text holds a run of 48 or
-// more decimal digits (unicode.Nd, so other scripts' digits count; NFKC has already made full-width
-// digits ASCII).
+// recoveryShape: after removing every separator, the text holds a run of 48 or more decimal digits
+// (unicode.Nd, so other scripts' digits count; NFKC has already made full-width digits ASCII). A
+// separator is anything that is not a letter, a digit or a mark: white space, every punctuation (P) and
+// symbol (S) category, and the invisible format and control characters (Cf, Cc) that a paste can carry
+// between digits. A letter, a mark or a non-decimal number ends the run, except a lone one: a single
+// such character between run characters (digits and separators), or at either end of the text, is a
+// typo inside the number and is transparent (T-1540), like trailingDigitSepRun in
+// web/src/app/palette-wiring.ts. Two in a row are a word and end the run (a declared limit, same as
+// the web side). An 8-character key ID such as 12345B78 has too few digits to matter.
 func recoveryShape(s string) bool {
+	rs := []rune(s)
+	isRun := func(i int) bool {
+		if i < 0 || i >= len(rs) {
+			return true // the edge of the text counts as run, so a stray at either end is lone
+		}
+		r := rs[i]
+		return isRecoverySeparator(r) || unicode.Is(unicode.Nd, r)
+	}
 	run := 0
-	for _, r := range s {
+	for i, r := range rs {
 		switch {
-		case unicode.IsSpace(r) || unicode.Is(unicode.Pd, r):
+		case isRecoverySeparator(r):
 			continue
 		case unicode.Is(unicode.Nd, r):
 			run++
 			if run >= recoveryDigits {
 				return true
 			}
+		case isRun(i-1) && isRun(i+1):
+			continue // lone stray character
 		default:
 			run = 0
 		}
 	}
 	return false
+}
+
+func isRecoverySeparator(r rune) bool {
+	return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r) ||
+		unicode.Is(unicode.Cf, r) || unicode.IsControl(r)
 }
 
 var foldPool = sync.Pool{New: func() any { c := cases.Fold(); return &c }}
