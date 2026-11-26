@@ -1,4 +1,4 @@
--- 0105_sync_cursors_full_read_dsa: the DC a full read was served by (T-1482, under T-1196).
+-- 0108_sync_cursors_full_read_dsa: the DC a full read was served by (T-1482, under T-1196).
 --
 -- Reconcile lists each naming context pinned to the DSA the full read used, so a DC that has not yet
 -- replicated an object created and read since cannot make that live row look gone. The GUID is written by
