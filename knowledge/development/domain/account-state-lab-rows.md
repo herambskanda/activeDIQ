@@ -1,7 +1,7 @@
 ---
 title: "Account-state lab rows: lockout, fine-grained password policy (PSO) and expiry"
 date: 2026-10-31
-updated: 2026-10-31
+updated: 2026-11-04
 status: review
 owner: heramb
 author: ad-expert
@@ -16,12 +16,14 @@ equal what a domain controller says. Each row has a setup, the inputs the engine
 "Report-engine inputs"), the expected report state, the **oracle** (the DC's own constructed attribute,
 which an admin can also read in ADUC or `Get-ADUser`), and where it can run.
 
-**Verification status of the whole file: documentation and Samba source only.** Nothing below was
-run on Samba or Windows by this ticket. The Samba lab was not up in the authoring environment. The
-"Samba" column is what Samba's source says it does
-([`operational.c`](https://github.com/samba-team/samba/blob/master/source4/dsdb/samdb/ldb_modules/operational.c), read 2026-10-31), not a measurement. A row becomes
-`[LAB: Samba]` or `[LAB: Windows]` only when a run log records it (convention:
-`knowledge/development/runbooks/windows-lab-runs/`).
+**Verification status (T-1135, 2026-11-04).** The `S` and `S*` rows were run on the Samba lab
+(`make lab-test-account-state`; §8 maps every row to its test and result). The Windows rows named in T-1135
+(PS-07, PS-08, PW-08, PW-09, PW-11 for the cmdlets, AX-03, AX-04 for the cmdlets) were run on `dc1`; raw values are in
+[`windows-lab-runs/T-1135-account-state-w-rows-20261104`](../runbooks/windows-lab-runs/T-1135-account-state-w-rows-20261104.md).
+Measured results are marked **[LAB: Samba]** / **[LAB: Windows]** in §8 and in the notes below; text left
+`[UNVERIFIED]` was not measured (GUI-only: ADUC, ADAC, the GPO editor; or not built: 2-DC, RODC, level below 2008). The authoring
+claims about Samba source
+([`operational.c`](https://github.com/samba-team/samba/blob/master/source4/dsdb/samdb/ldb_modules/operational.c), read 2026-10-31) were checked by the runs; two were wrong (PS-07 and LK-06, §8).
 
 **Run column.** `S` runs on the Samba lab and the result carries over. `S*` runs on Samba but
 **Samba would give a false pass or a different answer** (stated in the row). `W` needs the Windows lab
@@ -47,7 +49,7 @@ Primary sources: [msDS-User-Account-Control-Computed](https://learn.microsoft.co
 | R6 | **Never expires** for an account: `accountExpires` 0 or `0x7FFFFFFFFFFFFFFF`. | Expired comparison itself (`<` or `≤` `now`) is `[UNVERIFIED]`; the boundary is a `W` row. |
 | R7 | `lockoutTime` is **not** reset when a lockout lapses. | A lapsed lock keeps a non-zero `lockoutTime` and a clear UF_LOCKOUT bit. |
 
-**Open points the sources do not settle** (each has a row): (a) whether a stored domain `maxPwdAge` of
+**Open points the sources do not settle** (each has a row; T-1135 closed (a), (c), (d), (e) and part of (b), see §8): (a) whether a stored domain `maxPwdAge` of
 **0** means "never" (MS-ADTS names only `MinInt64`; Samba treats `≥ −1`, which includes 0, as never);
 (b) which values ADAC, `Set-ADDefaultDomainPasswordPolicy`, `New-ADFineGrainedPasswordPolicy` and GPO
 write for "never"; (c) the group scope and type a PSO link honours (Microsoft's guide says global
@@ -108,10 +110,10 @@ PSO objects live in `CN=Password Settings Container,CN=System,<domain>`; links a
 | LAB-PS-07 | P_a and P_b with **equal** precedence on two groups of U; create PSOs until the wire-byte order of their `objectGUID`s differs from the order of the GUID text form | Record which one wins on Windows; engine must match (currently: 16 raw wire bytes) | same | **W**; Samba `S*` | Samba's tie-break (`ndr_guid_compare`) may order GUID fields numerically; pass on Samba proves nothing about Windows. `[UNVERIFIED]` which order Windows uses |
 | LAB-PS-08 | P1 linked to (a) a domain-local security group, (b) a universal security group, (c) a global **distribution** group, each containing U, one at a time | Windows decides per case; record. Current engine applies any group | same | **W**; Samba `S*` | Samba filters on "security-enabled, not built-in-local", so it will apply (a) and (b); Windows' guidance is "global security groups" `[UNVERIFIED]`. Resolves T-0958 deviation 4 |
 | LAB-PS-09 | P1 on Domain Users; look at **krbtgt**, a computer, and a computer in a group P1 is linked to | No PSO on krbtgt (WS2019+ `[UNVERIFIED]`: "2016 and earlier do not enforce", per MS-ADTS note), none on computers; policy source "Domain policy" or "Not applicable" | `msDS-ResultantPSO` absent | S, W | A PSO name leaking onto a machine row |
-| LAB-PS-10 | RODC `krbtgt_NNNNN` (`msDS-SecondaryKrbTgtNumber` set) with P1 on Domain Users | No PSO | absent | W (needs an RODC; not in the Samba lab) | Engine does not read `msDS-SecondaryKrbTgtNumber` today (follow-up, T-1016 note) |
+| LAB-PS-10 | RODC `krbtgt_NNNNN` (`msDS-SecondaryKrbTgtNumber` set) with P1 on Domain Users | No PSO | absent | W (needs an RODC; not in the Samba lab) | Engine reads the marker since T-1134 (`rodc_krbtgt`); RP8 case `rodc-marker`; Windows run still owed |
 | LAB-PS-11 | Edit P1's max age, then add U to another PSO group, then delete the link: re-run the report each time, **no write to U** | Each change reflected on the next run after the policy sync | `msDS-ResultantPSO` and `msDS-UserPasswordExpiryTimeComputed` | S | Any per-user cached PSO fails (D4) |
 | LAB-PS-12 | Service account **without** read on the Password Settings Container, PSO exists and applies to U | **Unknown (input missing)**, reason `pso_set_not_read` or `pso_not_read`; never the domain policy and never "no PSOs" | `msDS-ResultantPSO` read as Domain Admin shows the PSO | S (deny ACE on the container), W | **LDAP returns an empty result, not an error, when read is denied**. An unreadable container looks identical to an empty one, so the D4 reader must prove readability (it cannot infer it from zero rows). The default read ACL is `[UNVERIFIED]`: Microsoft documents write rights and delegation, and vendors report service accounts failing to read the container |
-| LAB-PS-13 | Domain functional level below 2008 (only if the lab can host it; else documentation) | PSOs have no effect: resultant PSO absent | n/a | W | The engine would otherwise apply a PSO the DC ignores |
+| LAB-PS-13 | Domain functional level below 2008 (only if the lab can host it; else documentation) | PSOs have no effect: resultant PSO absent | n/a | W | The engine reads `msDS-Behavior-Version` since T-1134 and applies no PSO below 3 (RP8 `dfl-2003`); unread level is Unknown |
 
 ## 5. Expiry rows (password and account)
 
@@ -165,6 +167,54 @@ Domain `maxPwdAge` 90 d unless the row says otherwise; `T` is the run's `now`.
   (3) the PSO group scope filter is open until PS-08 runs; (4) the domain functional level is not an
   input (PS-13).
 
+## 8. Results and the row-to-test map (T-1135)
+
+Samba: `lab/tests/account_state_live.py` (run by `lab/tests/account-state.sh`, inside the DC container, reads as the delegated
+service account over LDAPS, oracle = the DC's constructed attributes) then
+`internal/directory/inventory/account_state_lab_test.go` (tag `lab`, the report engine fed from the same lab through
+the real codecs and compared with the oracle). Both run with `make lab-test-account-state`, which ends with `make lab-reset`.
+Fixtures are created at run time in `OU=LabAccountState,OU=Managed` with deterministic names (`lab-lk-*`, `lab-ps-*`, `lab-pw-*`,
+`lab-ax-*`, PSOs `LAB-PSO-*`) and removed afterwards; the seed and its version are untouched (ad-lab §4). Run output:
+[`windows-lab-runs/T-1135-account-state-samba-20261104.log.txt`](../runbooks/windows-lab-runs/T-1135-account-state-samba-20261104.log.txt).
+
+| Row | Test | Result |
+| --- | --- | --- |
+| LK-01 | harness `phase_bulk`: 25 seeded locked users all UF_LOCKOUT, report set = manifest | S pass |
+| LK-02, LK-03 | `phase_lockout`: 1-minute PSO, locked at +0 and +30 s, lapsed at 60-80 s after `lockoutTime`, `lockoutTime` unchanged and non-zero, PSO named as source | S pass (a poll, not a sleep, ends the wait; the 60 s is real time) |
+| LK-04, LK-05, LK-08 (engine), LK-09 | RP8 `Test_derived_columns_match_reference` (`lock-edge`, `pso-forever`, `trust`, `lock-unread`) | Syn, existing |
+| LK-06 | `phase_lockout` | **S\***: on Samba disabling a locked account **clears `lockoutTime`** (tool and direct write), so "locked and disabled" cannot be made that way; made by disabling first and writing `lockoutTime` as admin: UF_LOCKOUT set, so R1's "no ACCOUNTDISABLE test" holds **[LAB: Samba]**. Windows: not run |
+| LK-07 | `phase_lockout`: unlock writes 0 | S pass |
+| LK-08 (oracle) | `phase_lockout`: computer with `lockoutTime` non-zero | S pass: UF_LOCKOUT clear |
+| LK-10 | not built (needs the `2dc` tier) | W (2-DC), open |
+| PS-01, 02, 03, 05, 06 | `phase_pso` | S pass |
+| PS-04 | `phase_domain_users_pso`: Domain Users PSO reaches a normal user and a seeded user | S pass |
+| PS-07 | `phase_pso` | **S\***: Samba breaks the tie by the **raw 16 wire bytes** (3 to 4 PSOs were enough to separate text from wire order), not by the text/field order the authoring note feared. **Windows does the same** [LAB: Windows], three runs. The engine's rule is right |
+| PS-08 | `phase_pso`; engine pin | **S\***: Samba applies domain-local and universal **security** groups and ignores a global **distribution** group. **Windows ignores all three** and honours only a **global security** group [LAB: Windows]. Engine applies every group: **bug T-1537**, pinned in the Go test |
+| PS-09 | `phase_domain_users_pso`: krbtgt and a computer in a PSO group | S pass: no resultant PSO |
+| PS-10, PS-13 | need an RODC / a level below 2008 | W, not run |
+| PS-11 | `phase_pso`: edit policy, add group, drop link, no user write | S pass |
+| PS-12 | `phase_domain` + `phase_pso_container_acl` | S pass. **The default container ACL gives a delegated, non-Domain-Admin account NO read** of the PSOs (Samba's default SD: DA/SY full, Domain Users list only): the service account sees an empty container until it is granted read. With a grant and then a deny ACE the search returns **empty with LDAP success**, while `msDS-ResultantPSO` is still computed. Open point (f): the lab default denies; the Windows default ACL was not read |
+| PW-01, 02, 03, 05 | `phase_bulk`: all 5,017 seeded users against the R2/R3 reference, and named users | S pass; reconciliation PE bit (523) = must-change (25) + expired (498) |
+| PW-04 | `phase_expiry` | S pass |
+| PW-06 | `phase_expiry` | S\*: Samba (ldb add without a password) stores `pwdLastSet` **0**, not absent; PE set, expiry 0 |
+| PW-07 | `phase_expiry` | S pass (fresh password, so only the `0x7FFF…` value distinguishes) |
+| PW-08 | `phase_expiry`; Windows run | **S\***: Samba at functional level 4 (2008 R2, the level it provisions) keeps smartcard users exempt even with the attribute TRUE; the 2016 level is not reachable. **Windows at level 2025 with the attribute TRUE: PE clear, expiry = `pwdLastSet + maxPwdAge` (a real date)**; FALSE: `0x7FFF…` [LAB: Windows]. The engine always says "Not applicable (smartcard required)": follow-up ticket |
+| PW-09 | `phase_domain_changes`; Windows run | **S\***: Samba accepts stored 0 and says "never". **Windows refuses to store 0** ("The parameter is incorrect") [LAB: Windows], so the Unknown reading for stored 0 is only defensive. Engine side stays Syn |
+| PW-10 | `phase_domain_changes` | S pass |
+| PW-11 | `phase_domain_changes`; Windows run | Cmdlets and `samba-tool` store **MinInt64** for "0" [LAB: Windows, Samba]. GPO "0 days" and ADAC **not measured** (`secedit` did not change the domain value; GUI tools not drivable). "Stored 0 means never" in reports-2a §6.4 is now unsupported by every measured tool |
+| PW-12, PW-16 | RP8 (`age-edge`, `age-edge-plus`, `pwd-unread`) | Syn, existing |
+| PW-13 | `phase_domain_changes`: 90 d to a value below the user's age, no user write | S pass |
+| PW-14 | `phase_pso` | S pass |
+| PW-15 | `phase_bulk`: all 1,540 seeded computers | S pass |
+| AX-01, AX-02 | `phase_account_expires` | S pass. **S\***: Samba refuses to delete `accountExpires`, so "absent" cannot occur; only 0 and `0x7FFF…` |
+| AX-03 | `phase_account_expires`; Windows run | S and W pass: LDAP 49, sub-code **701** on both [LAB: Samba, Windows]; the "+1 s" side is +10 s (a bind takes longer than 1 s) |
+| AX-04 | Windows run | Cmdlet and ADSI store the given instant (local midnight), no "+1 day" [LAB: Windows]. ADUC dialog not driven: `[UNVERIFIED]` |
+| AX-05 | RP8 | Syn (not in RP8 today: gap, see T-1134) |
+
+Engine versus oracle (Go test, 36 lab accounts, both Postgres versions): lockout state, password state, expiry instant and policy source
+equal the DC's answers for every user, except the one pinned deviation (PS-08 c).
+
 ## Changelog
 
 - 2026-10-31 · created (T-1016)
+- 2026-11-04 · Samba and Windows runs, results and row-to-test map (§8) (T-1135)

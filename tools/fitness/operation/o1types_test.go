@@ -23,7 +23,7 @@ func TestO1TypesLineDirectiveDoesNotMakeATestFile(t *testing.T) {
 		"internal/platform/operation/step/step.go": stepSrc,
 		"internal/modules/a/a.go":                  lined,
 	})
-	vs, err := CheckO1Types(root)
+	vs, err := CheckTyped(root)
 	if err != nil {
 		t.Fatal(err)
 	}

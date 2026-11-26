@@ -271,6 +271,7 @@ var freshnessKinds = map[report.FreshnessSource]string{
 	report.FreshNCWatermark: "nc_watermark",
 	report.FreshPolicyRead:  "policy_read",
 	report.FreshPerDC:       "per_dc",
+	report.FreshProjection:  "projection",
 }
 
 // exportFormats are the formats this installation can produce for d: none without an export service, and
@@ -303,6 +304,17 @@ func definitionView(rd run.Definition, exports bool) (api.ReportDefinition, erro
 		MinScheduleIntervalHours: minIntervalOther}
 	if d.PerDC != nil {
 		out.MinScheduleIntervalHours = minIntervalPerDC
+	}
+	if w := d.Widget; w != nil {
+		out.Widget = &api.ReportWidgetProfile{Views: []api.ReportWidgetView{api.ReportWidgetViewCount}, TableColumns: []string{}}
+		for _, v := range w.Views {
+			if v != report.WidgetCount {
+				out.Widget.Views = append(out.Widget.Views, api.ReportWidgetView(v))
+			}
+		}
+		for _, c := range w.TableColumns {
+			out.Widget.TableColumns = append(out.Widget.TableColumns, string(c))
+		}
 	}
 	for _, p := range d.Presets {
 		if p.Requires != nil {
