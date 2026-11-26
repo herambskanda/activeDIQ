@@ -1,0 +1,41 @@
+package keys
+
+import (
+	"crypto/hkdf"
+	"crypto/sha256"
+	"strconv"
+
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
+)
+
+// MaxDerived is the longest key Derive returns.
+const MaxDerived = 64
+
+// Derive returns n bytes (32 to MaxDerived) of subkey material from the DEK by HKDF-SHA256 (RFC 5869). The
+// tenant and the DEK version are bound into the info, with a purpose label, so a subkey of one tenant,
+// version or purpose is unrelated to every other. The DEK's wrapped form is in the database and its
+// KEK is not, so a subkey is recoverable only with the KEK provider (TM-D7). The caller zeroes the result
+// when it is done and never persists it.
+func (d DEK) Derive(t tenant.ID, purpose string, n int) ([]byte, error) {
+	if t.IsZero() || d.Version == 0 || purpose == "" || len(purpose) > maxComponent || n < DEKSize || n > MaxDerived {
+		return nil, newErr(InvalidContext)
+	}
+	var out []byte
+	var err error
+	d.key.Expose(func(b []byte) {
+		if len(b) != DEKSize {
+			err = newErr(InvalidKey)
+			return
+		}
+		out, err = hkdf.Key(sha256.New, b, nil, deriveInfo(t, purpose, d.Version), n)
+	})
+	if err != nil {
+		clear(out)
+		return nil, newErr(InvalidKey)
+	}
+	return out, nil
+}
+
+func deriveInfo(t tenant.ID, purpose string, version uint32) string {
+	return "activediq/derive/v1|" + t.String() + "|" + purpose + "|v" + strconv.FormatUint(uint64(version), 10)
+}

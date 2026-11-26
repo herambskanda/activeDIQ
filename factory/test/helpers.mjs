@@ -67,6 +67,7 @@ export function makeFactory({ config, agents = AGENTS } = {}) {
   cfg.dispatcher.hold_ready = false; // the live config holds ready tickets while the merge queue drains; fixtures launch them
   cfg.dispatcher.park_new_work = false; // and it parks the work it does start; tests that want either switch it on
   delete cfg.dispatcher.park_max_parallel; // the live setting may hold parked work at 0; tests use the default
+  cfg.dispatcher.digest_hour_local = 24; // never due: otherwise every run after the live hour adds a digest run to the fixture
   delete cfg.dispatcher.disk_cleanup; // no fixture dispatcher may clean the real build caches
   delete cfg.dispatcher.pre_merge?.train_check_argv; // tests that want the train check set it themselves
   cfg.dispatcher.shadow_gate = { ...cfg.dispatcher.shadow_gate, enabled: false }; // fixture repos have no `make fitness`; the shadow gate's own tests switch it on

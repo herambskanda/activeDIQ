@@ -304,6 +304,11 @@
       "reason": "provision_key is a unique idempotency key (T-1490) that only tenant provisioning sets; the probe tenants are seeded without one, as FirstRun does, so the two probe tenants do not collide on it."
     },
     {
+      "column": "public.tier0_verdicts.bases",
+      "value": "{C1}",
+      "reason": "CHECK: bases is a non-empty array of basis codes; the probe row carries one basis, C1."
+    },
+    {
       "column": "public.health_findings.severity",
       "value": "info",
       "reason": "CHECK: severity is one of info, warning, critical; the probe row is an info finding."
