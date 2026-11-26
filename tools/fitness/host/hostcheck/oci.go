@@ -109,6 +109,16 @@ func docker(ctx context.Context, stdin io.Reader, args ...string) (string, error
 	return out.String(), nil
 }
 
+// uniqueVolume names a scratch Docker volume so that no other run on the same Docker host (a concurrent
+// verify, or a volume a crashed run left behind) can share it. A volume named after the port was shared when two
+// runs drew the same ephemeral port, and the second server then met a sealed TLS key from a different KEK
+// (keys: UnwrapFailed).
+func uniqueVolume(prefix string) string {
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	return prefix + "-" + strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + hex.EncodeToString(b[:])
+}
+
 func freePort() (int, error) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -245,8 +255,9 @@ func CollectOCI(ctx context.Context, repo string, pg *pgharness.Server, log func
 	defer func() { _, _ = docker(context.Background(), nil, "rmi", "-f", tag) }()
 
 	// --- remote DSN cases: each is a real boot of the real server, offered a DSN to a non-loopback host.
-	// 192.0.2.1 is TEST-NET-1 (RFC 5737): nothing answers, so "Contacted" is judged by how long the boot
-	// took to refuse, and by the refusal text, which the store emits before any dial.
+	// 192.0.2.1 is TEST-NET-1 (RFC 5737): nothing answers, so a dial would end in a network error in the
+	// logs, never in the store's refusal text, which it emits before any dial. "Contacted" is judged by
+	// that evidence, not by wall-clock time (container start under CI load takes seconds either way).
 	bad := []struct{ mode, extra string }{
 		{"disable", "sslmode=disable"},
 		{"allow", "sslmode=allow"},
@@ -277,7 +288,7 @@ func CollectOCI(ctx context.Context, repo string, pg *pgharness.Server, log func
 		took := time.Since(start)
 		c.rm()
 		refused := exited && code != 0 && strings.Contains(logs, "refusing the database connection")
-		o.DSN = append(o.DSN, DSNProbe{Mode: b.mode, Remote: true, Accepted: !refused, Contacted: !refused || took > 5*time.Second})
+		o.DSN = append(o.DSN, DSNProbe{Mode: b.mode, Remote: true, Accepted: !refused, Contacted: !refused || dialled(logs)})
 		log("dsn %-28s refused=%v exit=%d in %s", b.mode, refused, code, took.Round(time.Millisecond))
 	}
 
@@ -298,7 +309,7 @@ func CollectOCI(ctx context.Context, repo string, pg *pgharness.Server, log func
 	if err != nil {
 		return o, err
 	}
-	vol := "host-proof-tls-" + strconv.Itoa(port)
+	vol := uniqueVolume("host-proof-tls")
 	defer func() { _, _ = docker(context.Background(), nil, "volume", "rm", "-f", vol) }()
 	c, err := runServer(ctx, tag, append([]string{
 		"ACTIVEDIQ_DATABASE_DSN=" + db.AppDSN(),
@@ -429,7 +440,7 @@ func expiredSetupProbe(ctx context.Context, tag, dsn string, kek kekKit, log fun
 	if err != nil {
 		return false, err
 	}
-	vol := "host-proof-tls-exp-" + strconv.Itoa(port)
+	vol := uniqueVolume("host-proof-tls-exp")
 	defer func() { _, _ = docker(context.Background(), nil, "volume", "rm", "-f", vol) }()
 	c, err := runServer(ctx, tag, append([]string{
 		"ACTIVEDIQ_DATABASE_DSN=" + dsn,
@@ -625,4 +636,14 @@ func dumpPosture(ctx context.Context, c *container, pid string) *Dumps {
 	}
 	// pprof: the default mux route must not answer.
 	return d
+}
+
+// dialled reports whether server logs show a network connection attempt to the remote host.
+func dialled(logs string) bool {
+	for _, m := range []string{"dial tcp", "i/o timeout", "connection refused", "no route to host", "network is unreachable", "192.0.2.1:5432"} {
+		if strings.Contains(logs, m) {
+			return true
+		}
+	}
+	return false
 }

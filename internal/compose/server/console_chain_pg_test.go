@@ -12,13 +12,20 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
+	"github.com/skenzeriq/activediq/internal/directory"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
+	"github.com/skenzeriq/activediq/internal/platform"
 	"github.com/skenzeriq/activediq/internal/platform/authn"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/httpx/authnhttp"
+	"github.com/skenzeriq/activediq/internal/platform/jobs"
+	"github.com/skenzeriq/activediq/internal/platform/keys"
+	"github.com/skenzeriq/activediq/internal/platform/keys/keystest"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/store"
+	"github.com/skenzeriq/activediq/internal/platform/store/owners"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	"github.com/skenzeriq/activediq/internal/platform/tenant/tenanttest"
@@ -37,12 +44,13 @@ type chainEnv struct {
 	conn    connection.Connection
 	sess    *authn.Store
 	console *consoleStack
+	keys    *keys.Store // the console's own tenant-DEK source; enrollTOTP provisions through it, not a separate one
 	acct    string
 	build   func(t *testing.T, as ...rbac.Assignment) http.Handler
 }
 
 // chainSetup is a real database, a real session store and account, and an active Entra connection. The
-// handler under test is composed exactly as Run composes it: buildConsole, buildAttestation (the real
+// handler under test is composed exactly as Run composes it: buildConsole, the booted connections module (the real
 // Entra adapters, which Start never calls) and buildAPIPorts over console.ports.
 func chainSetup(t *testing.T, s *storetest.Server) *chainEnv {
 	t.Helper()
@@ -55,7 +63,8 @@ func chainSetup(t *testing.T, s *storetest.Server) *chainEnv {
 	}
 	t.Cleanup(db.Close)
 	e := &chainEnv{db: db, ten: tenanttest.Seed(t, d.ExecOwner, "A")}
-	console, err := buildConsole(db, nopSink{}, testKeys(), nil)
+	e.keys = keys.NewStore(keystest.New("kek-1"))
+	console, err := buildConsole(db, nopSink{}, e.keys.KeySource(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,10 +124,16 @@ func chainSetup(t *testing.T, s *storetest.Server) *chainEnv {
 			t.Fatal(err)
 		}
 		cfg := config.Config{APIBodyBudget: config.DefaultAPIBodyBudget, AttestClientID: "app-client", PublicURL: chainOrigin}
-		tags, err := buildAttestation(cfg, db, nopSink{}, az, sessionStepUp{console.StepUp})
-		if err != nil || len(tags) != 1 {
-			t.Fatalf("attestation: %d tags, %v", len(tags), err)
+		att, err := attestationConfig(cfg)
+		if err != nil {
+			t.Fatal(err)
 		}
+		contrib, _, err := bootModules(context.Background(), platform.Deps{DB: db, Audit: nopSink{}, Authz: az, Jobs: jobs.NewRegistry(), ReadScopes: &rbac.LateReadScopes{}, StepUp: console.StepUp, Attestation: att},
+			capability.NewSet(), directory.Services{}, owners.Lookup)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tags := contrib.API()
 		h, err := buildAPIPorts(cfg, bootedCatalogue(), console.ports(testLimiter(t), az, bootedCatalogue()), append(tags, console.Tags())...)
 		if err != nil {
 			t.Fatal(err)
