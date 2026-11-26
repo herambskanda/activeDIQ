@@ -337,6 +337,7 @@ must_fail_with "gen-check on a missing generated file" "missing" go run ./tools/
 # table with no write class are each refused; the regenerated map passes. -root points at the tree.
 gm="$tmp/genmodules"
 mkdir -p "$gm/migrations" "$gm/internal/platform/store/owners"
+printf 'module gm.test\n\ngo 1.27.0\n' >"$gm/go.mod"
 printf -- '-- write-class: tenants system\nCREATE TABLE public.tenants (id uuid PRIMARY KEY);\n' >"$gm/migrations/0001_tenant_tenants.sql"
 must_fail_with "gen-modules -check on a missing owners.gen.tsv" "is missing" go run ./tools/gen/modules -root "$gm" -check
 go run ./tools/gen/modules -root "$gm" || fails=$((fails + 1))

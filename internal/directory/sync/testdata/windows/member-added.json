@@ -1,0 +1,27 @@
+{
+  "objectGuid": {
+    "value": "h8t7n96XTL2ou7jGhArbbw=="
+  },
+  "state": "OBJECT_STATE_LIVE",
+  "dn": {
+    "displayDn": "CN=grp843502,OU=t1320-843502,DC=win,DC=activediq,DC=test"
+  },
+  "attributes": [
+    {
+      "name": "member",
+      "op": "CHANGE_OP_VALUES_ADDED",
+      "values": [
+        {
+          "dn": {
+            "displayDn": "CN=del843502,OU=t1320-843502,DC=win,DC=activediq,DC=test"
+          }
+        },
+        {
+          "dn": {
+            "displayDn": "CN=mod843502,OU=t1320-843502,DC=win,DC=activediq,DC=test"
+          }
+        }
+      ]
+    }
+  ]
+}

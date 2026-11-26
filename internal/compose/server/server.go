@@ -24,6 +24,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apitls"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
+	healthapi "github.com/skenzeriq/activediq/internal/platform/health/api"
 	"github.com/skenzeriq/activediq/internal/webui"
 
 	"github.com/skenzeriq/activediq/internal/platform/fleet/gateway"
@@ -197,7 +198,8 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	// The admin audit read (audit.read, T-2300): a typed search of the chain that records itself.
 	tags = append(tags, auditread.Handlers{DB: db, Sink: ok.Chainer}.Bind())
 	// The anonymous liveness and readiness probes (AN-1). Readiness is the store answering.
-	tags = append(tags, buildHealth(db, slog.Default()))
+	healthH := newHealth(db, slog.Default())
+	tags = append(tags, healthapi.Bind(healthH))
 	// First-run setup (TM-TB16-T7, AN-4): an unclaimed install holds a one-time secret the installing
 	// administrator reads from the setup directory; the claim route consumes it. Needs the TLS directory.
 	setupTags, err := buildSetup(cfg, time.Now, firstOwner)
@@ -239,7 +241,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err := registerScopeClasses(contrib, cat); err != nil {
 		return err
 	}
-	api, err := buildAPIPorts(cfg, cat, console.ports(lim, authzr, cat), tags...)
+	api, err := buildAPIPortsExtra(cfg, cat, console.ports(lim, authzr, cat), healthProbes(healthH, slog.Default()), tags...)
 	if err != nil {
 		return err
 	}
@@ -401,19 +403,25 @@ func apiIdentityProvider(cfg config.Config, kc KEKConfig, now time.Time) (apitls
 
 // buildAPIPorts makes the API handler over the given ports: Run mounts the console stack's.
 func buildAPIPorts(cfg config.Config, cat apihost.Permissions, ports apihost.Ports, tags ...apihost.TagHandlers) (http.Handler, error) {
+	return buildAPIPortsExtra(cfg, cat, ports, nil, tags...)
+}
+
+// buildAPIPortsExtra is buildAPIPorts plus router options, the routes outside the document (nonApiRoutes).
+func buildAPIPortsExtra(cfg config.Config, cat apihost.Permissions, ports apihost.Ports, extra []apihost.Option, tags ...apihost.TagHandlers) (http.Handler, error) {
 	policy, err := apihost.LoadPolicy()
 	if err != nil {
 		return nil, fmt.Errorf("server: api policy: %w", err)
 	}
-	return buildAPIPortsWith(cfg, policy, cat, ports, tags...)
+	return buildAPIPortsWith(cfg, policy, cat, ports, extra, tags...)
 }
 
-func buildAPIPortsWith(cfg config.Config, policy apihost.Policy, cat apihost.Permissions, ports apihost.Ports, tags ...apihost.TagHandlers) (http.Handler, error) {
+func buildAPIPortsWith(cfg config.Config, policy apihost.Policy, cat apihost.Permissions, ports apihost.Ports, extra []apihost.Option, tags ...apihost.TagHandlers) (http.Handler, error) {
 	doc, err := apihost.LoadDocument()
 	if err != nil {
 		return nil, fmt.Errorf("server: api contract: %w", err)
 	}
-	s, err := apihost.Build(doc, tags, policy, cat, ports, apihost.WithBodyBudget(cfg.APIBodyBudget), apihost.WithTrustedProxies(cfg.TrustedProxies), apihost.WithConsole(webui.Console()))
+	opts := append([]apihost.Option{apihost.WithBodyBudget(cfg.APIBodyBudget), apihost.WithTrustedProxies(cfg.TrustedProxies), apihost.WithConsole(webui.Console())}, extra...)
+	s, err := apihost.Build(doc, tags, policy, cat, ports, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("server: build api: %w", err)
 	}
