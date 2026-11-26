@@ -89,18 +89,6 @@ func (Writer) RefreshClosure(ctx context.Context, tx store.Tx, connection Connec
 	if len(dirty) == 0 {
 		return 0, nil
 	}
-	// The dirty groups and every live group above them: their rows are stale.
-	affected, err := scanGUIDs(tx.Query(ctx, `WITH RECURSIVE up(g) AS (
-			SELECT x FROM unnest($2::uuid[]) AS x
-		UNION
-			SELECT l.source_guid FROM public.links l JOIN up ON l.target_guid = up.g
-			JOIN public.directory_objects s ON s.tenant_id = l.tenant_id AND s.connection_id = l.connection_id AND s.object_guid = l.source_guid
-			WHERE l.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND l.connection_id = $1::uuid
-			AND l.link_attr = 'member' AND l.state = 'active' AND s.kind = 'group' AND s.state = 'live')
-		SELECT g::text FROM up`, string(connection), dirty))
-	if err != nil {
-		return 0, fmt.Errorf("inventory: closure: affected groups: %w", err)
-	}
 	// The decision about which groups are expanded is made over every live group of the connection, from the
 	// current links alone, so it never depends on what an earlier refresh held (see defaultRootRows).
 	universe, err := liveGroups(ctx, tx, connection)
@@ -115,6 +103,16 @@ func (Writer) RefreshClosure(ctx context.Context, tx store.Tx, connection Connec
 	if err != nil {
 		return 0, err
 	}
+	// The dirty groups and every live group above them: their rows are stale.
+	parents, err := scanGUIDs(tx.Query(ctx, `SELECT DISTINCT l.source_guid::text FROM public.links l
+		JOIN public.directory_objects s ON s.tenant_id = l.tenant_id AND s.connection_id = l.connection_id AND s.object_guid = l.source_guid
+		WHERE l.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND l.connection_id = $1::uuid
+		AND l.target_guid = ANY($2::uuid[]) AND l.link_attr = 'member' AND l.state = 'active' AND s.kind = 'group' AND s.state = 'live'`,
+		string(connection), dirty))
+	if err != nil {
+		return 0, fmt.Errorf("inventory: closure: affected groups: %w", err)
+	}
+	affected := affectedGroups(dirty, parents, edges)
 	marked, err := scanGUIDs(tx.Query(ctx, `SELECT group_guid::text FROM public.inventory_group_members
 		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND edge_kind = 'over_budget'`, string(connection)))
 	if err != nil {
@@ -151,10 +149,39 @@ func (Writer) RefreshClosure(ctx context.Context, tx store.Tx, connection Connec
 		rewrite = append(rewrite, g)
 	}
 	sort.Strings(rewrite)
-	if _, err := tx.Exec(ctx, `DELETE FROM public.inventory_group_members
+	// The rows these groups hold now. The new rows are upserted over them and only what the rewrite does not
+	// produce is deleted afterwards: a row that stays is updated in place, which skips the foreign-key checks an
+	// insert pays (T-1175: those were most of the 20-38 s a one-member change under a 127-deep chain took).
+	stale := map[[2]string]struct{}{}
+	existing, err := tx.Query(ctx, `SELECT group_guid::text, member_guid::text FROM public.inventory_group_members
 		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND group_guid = ANY($2::uuid[])`,
-		string(connection), rewrite); err != nil {
-		return 0, fmt.Errorf("inventory: closure: clear: %w", err)
+		string(connection), rewrite)
+	if err != nil {
+		return 0, fmt.Errorf("inventory: closure: current rows: %w", err)
+	}
+	for existing.Next() {
+		var k [2]string
+		if err := existing.Scan(&k[0], &k[1]); err != nil {
+			existing.Close()
+			return 0, fmt.Errorf("inventory: closure: current rows: %w", err)
+		}
+		stale[k] = struct{}{}
+	}
+	if err := existing.Err(); err != nil {
+		return 0, fmt.Errorf("inventory: closure: current rows: %w", err)
+	}
+	keep := func(rows guidRows) (int, error) {
+		defer rows.Close()
+		n := 0
+		for rows.Next() {
+			var k [2]string
+			if err := rows.Scan(&k[0], &k[1]); err != nil {
+				return n, err
+			}
+			delete(stale, k)
+			n++
+		}
+		return n, rows.Err()
 	}
 	var chunk []reachRow
 	var cuts []reachRow
@@ -167,11 +194,15 @@ func (Writer) RefreshClosure(ctx context.Context, tx store.Tx, connection Connec
 		if err != nil {
 			return fmt.Errorf("inventory: closure: %w", err)
 		}
-		tag, err := tx.Exec(ctx, insertClosureSQL, string(connection), string(b))
+		rs, err := tx.Query(ctx, insertClosureSQL, string(connection), string(b))
 		if err != nil {
 			return writeErr("closure insert", err)
 		}
-		rows += int(tag.RowsAffected())
+		n, err := keep(rs)
+		if err != nil {
+			return writeErr("closure insert", err)
+		}
+		rows += n
 		if len(cuts) > 0 {
 			cb, err := json.Marshal(cuts)
 			if err != nil {
@@ -203,11 +234,28 @@ func (Writer) RefreshClosure(ctx context.Context, tx store.Tx, connection Connec
 		return 0, err
 	}
 	if len(mark) > 0 {
-		tag, err := tx.Exec(ctx, markOverBudgetSQL, string(connection), mark)
+		rs, err := tx.Query(ctx, markOverBudgetSQL, string(connection), mark)
 		if err != nil {
 			return 0, writeErr("closure over budget", err)
 		}
-		rows += int(tag.RowsAffected())
+		n, err := keep(rs)
+		if err != nil {
+			return 0, writeErr("closure over budget", err)
+		}
+		rows += n
+	}
+	var gone [2][]string
+	for k := range stale {
+		gone[0], gone[1] = append(gone[0], k[0]), append(gone[1], k[1])
+	}
+	for lo := 0; lo < len(gone[0]); lo += 20000 {
+		hi := min(lo+20000, len(gone[0]))
+		if _, err := tx.Exec(ctx, `DELETE FROM public.inventory_group_members m
+			USING unnest($2::uuid[], $3::uuid[]) AS d(g, mem)
+			WHERE m.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND m.connection_id = $1::uuid
+			AND m.group_guid = d.g AND m.member_guid = d.mem`, string(connection), gone[0][lo:hi], gone[1][lo:hi]); err != nil {
+			return 0, fmt.Errorf("inventory: closure: clear: %w", err)
+		}
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM public.inventory_group_closure_dirty
 		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND group_guid = ANY($2::uuid[])`,
@@ -217,28 +265,78 @@ func (Writer) RefreshClosure(ctx context.Context, tx store.Tx, connection Connec
 	return rows, nil
 }
 
+// affectedGroups returns the dirty groups and every live group above them. The upward walk runs in Go over
+// the nesting edges already read, not as a recursive SQL join: that join's plan on a connection nobody has
+// ANALYZEd visited every link per level and every object per link (T-1175: 150 s for 127 levels over a
+// 2,000-member group), so the plan, not the data, decided whether the batch failed. parents are the direct
+// live parents of the dirty groups (a dirty group that is no longer a live group has no edge into it).
+// Linear in groups + edges.
+func affectedGroups(dirty, parents []string, edges map[string][]string) []string {
+	up := map[string][]string{}
+	for p, cs := range edges {
+		for _, c := range cs {
+			up[c] = append(up[c], p)
+		}
+	}
+	seen := make(map[string]bool, len(dirty)+len(parents))
+	var out, queue []string
+	visit := func(g string) {
+		if !seen[g] {
+			seen[g] = true
+			out = append(out, g)
+			queue = append(queue, g)
+		}
+	}
+	for _, g := range dirty {
+		visit(g)
+	}
+	for _, g := range parents {
+		visit(g)
+	}
+	for len(queue) > 0 {
+		g := queue[0]
+		queue = queue[1:]
+		for _, p := range up[g] {
+			visit(p)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // insertClosureSQL turns the groups each root reaches (root itself at depth 0) into member rows: every
 // active member or primary-group link of a reached group is a member of the root. A member reachable
 // several ways keeps its shortest path (then the lowest group GUID, then a member value over a
 // primary-group edge). A link back to the root is the cycle finding.
-const insertClosureSQL = `INSERT INTO public.inventory_group_members (tenant_id, connection_id, group_guid, member_guid, edge_kind, depth, via)
+const insertClosureSQL = `WITH fresh AS (
 	SELECT DISTINCT ON (r.root, l.target_guid)
-		NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, r.root, l.target_guid,
+		r.root AS group_guid, l.target_guid AS member_guid,
 		CASE WHEN l.target_guid = r.root THEN 'cycle'
 		     WHEN r.depth > 0 THEN 'nested'
 		     WHEN l.link_attr = 'primary_group' THEN 'primary_group'
-		     ELSE 'direct' END,
-		r.depth + 1,
-		CASE WHEN r.depth > 0 THEN r.via || r.grp ELSE '{}'::uuid[] END
+		     ELSE 'direct' END AS edge_kind,
+		r.depth + 1 AS depth,
+		CASE WHEN r.depth > 0 THEN r.via || r.grp ELSE '{}'::uuid[] END AS via
 	FROM jsonb_to_recordset($2::jsonb) AS r(root uuid, grp uuid, depth int, via uuid[])
 	JOIN public.links l ON l.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND l.connection_id = $1::uuid
 		AND l.source_guid = r.grp AND l.link_attr IN ('member', 'primary_group') AND l.state = 'active'
-	ORDER BY r.root, l.target_guid, r.depth, r.grp, (l.link_attr = 'primary_group')`
+	ORDER BY r.root, l.target_guid, r.depth, r.grp, (l.link_attr = 'primary_group')
+), written AS (
+	INSERT INTO public.inventory_group_members AS m (tenant_id, connection_id, group_guid, member_guid, edge_kind, depth, via)
+	SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, group_guid, member_guid, edge_kind, depth, via FROM fresh
+	ON CONFLICT (tenant_id, connection_id, group_guid, member_guid) DO UPDATE
+		SET edge_kind = EXCLUDED.edge_kind, depth = EXCLUDED.depth, via = EXCLUDED.via, cut = false
+		WHERE (m.edge_kind, m.depth, m.via, m.cut) IS DISTINCT FROM (EXCLUDED.edge_kind, EXCLUDED.depth, EXCLUDED.via, false)
+)
+SELECT group_guid::text, member_guid::text FROM fresh`
 
 // markOverBudgetSQL gives each group left unexpanded its one marker row (group = member).
 const markOverBudgetSQL = `INSERT INTO public.inventory_group_members (tenant_id, connection_id, group_guid, member_guid, edge_kind, depth, via)
 	SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, g, g, 'over_budget', 1, '{}'::uuid[]
-	FROM unnest($2::uuid[]) AS g`
+	FROM unnest($2::uuid[]) AS g
+	ON CONFLICT (tenant_id, connection_id, group_guid, member_guid) DO UPDATE
+		SET edge_kind = EXCLUDED.edge_kind, depth = EXCLUDED.depth, via = EXCLUDED.via, cut = false
+	RETURNING group_guid::text, member_guid::text`
 
 type liveSet struct {
 	guids      []string

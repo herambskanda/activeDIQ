@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"github.com/skenzeriq/activediq/internal/connector/provider"
 	"math/big"
 	"net"
 	"strings"
@@ -27,7 +28,6 @@ import (
 	"github.com/skenzeriq/activediq/internal/compose/connector"
 	"github.com/skenzeriq/activediq/internal/compose/tunnelbind"
 	"github.com/skenzeriq/activediq/internal/connector/labadmin"
-	"github.com/skenzeriq/activediq/internal/connector/write"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
@@ -229,12 +229,10 @@ func TestLabDirectoryReadsOverTheSharedFleetHub(t *testing.T) {
 		go func() { _ = gs.Serve(l) }()
 		t.Cleanup(gs.Stop)
 
-		// The connector component of tenant A dials in and serves the production connector.TunnelBinding (the
-		// one composite ConnectorServer connector.Run mounts) over its own handlers on its tunnel.
-		h := lab.handlers
-		prod, err := connector.TunnelBinding(h.verify, h.read, h.write)
+		// The connector component of tenant A dials in and serves the Connector contract on its tunnel.
+		prod, err := connector.TunnelBinding(lab)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("production tunnel binding: %v", err)
 		}
 		binding := conn.binding(prod)
 		dialComponent(ctx, t, l.Addr().String(), pki, tidA, labConnector, binding)
@@ -269,7 +267,7 @@ func TestLabDirectoryReadsOverTheSharedFleetHub(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		userGUID := uuidText(write.GUIDToWire(ug).GetValue())
+		userGUID := uuidText(provider.GUIDToWire(ug).GetValue())
 		ctxA := authority.WithTenant(ctx, tidA.String())
 
 		t.Run("AC1 facts come from the connector, not ErrNoReads", func(t *testing.T) {
@@ -386,7 +384,8 @@ func dialComponent(ctx context.Context, t *testing.T, addr string, pki tunnelPKI
 func waitAttached(ctx context.Context, t *testing.T, hub *gateway.Hub, tid tenant.ID, comp string) {
 	t.Helper()
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		// Describe is not served by the lab connector (UNIMPLEMENTED), and it is not a Read.
+		// Describe with no connection is refused INVALID_ARGUMENT by the connector (T-1258): any answer but UNAVAILABLE
+		// means the tunnel is attached, and it is not a Read.
 		_, err := connectorv1.NewConnectorClient(hub.Conn(tid, comp)).Describe(ctx, &connectorv1.DescribeRequest{})
 		if status.Code(err) != codes.Unavailable {
 			return
