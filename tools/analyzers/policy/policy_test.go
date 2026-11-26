@@ -43,6 +43,8 @@ func TestTestSupport(t *testing.T) {
 		"internal/platform/jobs/jobstest":           true,
 		"internal/platform/operation/operationtest": true,
 		"internal/platform/tenant/tenanttest":       true,
+		"internal/connector/graph/graphtest":        true,
+		"internal/connector/graph":                  false,
 		"internal/platform/tenant":                  false,
 		"internal/platform/operation":               false,
 		"internal/platform/jobs":                    false,

@@ -1,10 +1,10 @@
 ---
 title: "Runbook: the AD lab (Samba 4 AD DC in Docker)"
 date: 2026-10-02
-updated: 2026-10-23
+updated: 2026-11-04
 status: draft
 owner: devops-engineer
-ticket: T-0012, T-0183
+ticket: T-0012, T-0183, T-1070
 ---
 
 # Runbook: the AD lab (Samba 4 AD DC in Docker)
@@ -80,9 +80,12 @@ counts that `make lab-test-live` asserts against the live directory.
 | Groups | ≈ 150: per department `GG-<Dept>-All`, `-Managers`, project groups, a domain-local share group (global→domain-local nesting) and a distribution group; `GG-All-Staff` and `GG-Leadership` (nested); a 6-deep nesting chain; **circular** `GG-Cycle-A→B→C→A`; `GG-Empty`; **`GG-Big` with 3,000 members** (ranged retrieval); groups with specials and Unicode in the CN |
 | Schema (CC-SCH-02 custom case) | custom `attributeSchema` **`activediqLabConfidential`** with `searchFlags` = 512 (0x200) only, added offline by `lab/seed/schema-seed.sh` with `ldbadd --option="dsdb:schema update allowed=true"` because Samba refuses LDAP schema adds. Idempotent; the override is confined to that script (`lab/tests/test_schema_seed.sh` fails if it appears elsewhere). `TestLabSchemaDrivenSecretAttrs` asserts it is secret |
 | Edge-case users (`OU=EdgeCases`) | comma, leading `#`, `+`, double quotes, backslash, `<>;=`, `()*`, accents NFC and NFD, CJK, non-BMP (emoji, math letters), 64-character CN, 20-character sAMAccountName, dot/hyphen, leading and trailing space in the CN |
+| Group-dataset oracle (T-1070, `OU=GroupOracle`) | `GG-Oracle-Top` → `Mid` → `Low` → back to `Top` (three levels and a cycle; two disabled users, a computer, a user reachable by two branches); `GG-Oracle-1501` and `GG-Oracle-6000` (users then computers, `manifest.oracle.n1501/n6000`); `GG-Oracle-Primary` (two users whose `primaryGroupID` points at it) and `GG-Oracle-PrimaryOnly` (one such user, **no `member` value at all**). The primary-group switch is a protocol step in `lab/seed/post-start.sh` (it needs the user to be a member first; the directory then removes the explicit `member` value and refuses to add it back). Foreign security principals cannot be created on Samba: Windows lab only. |
 | Password policy | complexity on, max age **90 days**, lockout after **5** bad passwords (until an admin unlocks) |
 
 The lockout, PSO and expiry cases the report engine must match, with expected results and which run on Samba, are the LAB-LK, LAB-PS, LAB-PW and LAB-AX rows of [`domain/account-state-lab-rows.md`](../domain/account-state-lab-rows.md) (T-1016). They are specified, not yet seeded or run.
+
+**Reports ground truth (T-1480, spec reports-2a AC-23):** `go test -tags lab ./internal/compose/server -run TestLabReportsMatchLDAPGroundTruth` syncs the lab through the real `sync.full` job, runs every USR-01/02/03/05 preset through the reports router, and compares each run's object GUIDs with a direct LDAP query of the lab (filters over `lastLogonTimestamp`, `accountExpires`, `userAccountControl`, `servicePrincipalName`, `whenCreated`; lockout from the DC's own `msDS-User-Account-Control-Computed`). It adds SPNs to three seeded users for the run (the seed has none) and removes them after. A mismatch prints GUIDs only. Samba logon behaviour it pins: the first successful bind writes `lastLogonTimestamp` at once and leaves `lastLogon` 0; a second bind seconds later changes neither. Presets blocked by a filed product bug (`knownBugs` in the test) are expected to differ and fail the run the moment they start matching.
 
 Ages ("stale", "expiring") are relative to the day the lab was **built** (`manifest.json` → `now`).
 A snapshot ages like a real directory: after about a month the "expiring" users have expired. Run
@@ -120,6 +123,18 @@ tier (50k users) and a second DC (`2dc`) are not built yet — see §8.
 
 ## 4. Using the lab in tests
 
+- **Group datasets vs the directory (T-1070):** `make lab-test-groups` (standard-tier lab; tag `lab`).
+  `internal/compose/server/lab_groups_test.go` reads every principal and every ranged `member` list over
+  LDAPS with the production connector, loads them into PostgreSQL 16 and 18 through `Populate`, then compares
+  `inventory.group_members`, `inventory.groups` and `inventory.users` with (1) `tokenGroups` of every account
+  (security groups; distribution groups are never in a token, so they use (2)), (2) an independent walk over
+  the LDAP `member` values plus `primaryGroupID`, (3) `ldapsearch` run inside the DC container with explicit
+  `member;range=` pages. The Windows twin is `TestLabGroupDatasetsMatchLDAPAndTokenGroupsWindows` (tags
+  `lab,windowslab`; needs the same OU seeded on dc1 plus an FSP in `GG-Oracle-Top`). Measured times are logged
+  as `TIMING` lines. Samba reference run: populate of 6,761 objects incl. closure 1m46s (pg16) / 2m16s (pg18);
+  `inventory.groups` 2.5-3.2 s; `inventory.group_members` (40,219 rows) 3.0-3.4 s; reference ranged
+  ldapsearch 0.3-0.7 s; tokenGroups of 6,562 accounts 24 s.
+
 - Integration tests connect with the lab CA and the **service account**, not Administrator, so
   permission errors appear as they will at customers.
 - A test that writes creates its own OU under `OU=Managed` (`OU=t-<test>-<rand>`) and deletes it;
@@ -132,6 +147,13 @@ tier (50k users) and a second DC (`2dc`) are not built yet — see §8.
   1600-member group, a deleted root), compares the bufconn RPC with an admin LDAP query and deletes its OUs.
   The 1600-user test takes ~5 min on a loaded host (`-short` skips it). Samba does not range `member`; the
   first-range `complete=false` it asserts is the handler's 1500 cap. DC-side ranging needs the Windows lab.
+
+- ChangeFeed RPC over a real session (T-1194): `go test -tags lab ./internal/connector/read -run TestLabFeed -v -timeout 10m`
+  (`internal/connector/read/feed_lab_test.go`). Covers prime, resume, the cookie pre-checks (CC-FEED-01/03/07-12), the
+  refusals and the tombstone mandatory set (CC-FEED-17/18), issuer-down is UNREACHABLE never STALE (CC-FEED-13, through a
+  TCP relay) and the stuck-DC bound (a relay that rewrites DirSync results to MoreData). Windows-only (not provable on
+  Samba): result code `0000203D` for a rejected cookie, MoreResults and mid-cycle cookies, non-admin tombstone reads,
+  Recycle Bin DELETED vs RECYCLED.
 
 ## 5. Entra lab (Microsoft 365 Developer sandbox) — T-0183
 
@@ -199,6 +221,7 @@ proven in a Windows lab.
 | **Name comparison rules** — AD ignores case, width, kana and accents (MS-ADTS sort keys); Samba may not. A uniqueness test can **false-pass** on Samba (José vs Jose) — see `knowledge/memory/lessons.md` | Uniqueness checks in the safe primitives and create/rename flows | any uniqueness or rename test |
 | **Unranged multi-valued reads (Measured):** a plain read of `member` on `GG-Big` returns all 3,000 values on Samba; Windows ranges a large attribute by itself (MaxValRange, default value `[UNVERIFIED]`). Explicit `member;range=0-1499` / `1500-*` paging works on Samba | A connector that forgets to page **passes on Samba and fails on Windows**. Test paging with explicit ranges, and review that code never reads multi-valued attributes unranged | the group-membership connector ticket |
 | Recycle Bin undelete parity, multi-domain forests and trusts, functional levels above 2008 R2 (opt-in), Windows LAPS, AD FS, AD CS | Lifecycle, cross-forest and CA features | respective tickets |
+| **DirSync (Measured, T-1193):** (1) the plain connector identity (`svc-activediq`) sees every live change but **no tombstone** unless it can read `CN=Deleted Objects` (List Contents, Read Property, Read Control: `(A;;LCRPRC;;;<svc>)`, granted by `lab/seed/post-start.sh`, T-2056); with that single ACE the delete and the removed member arrive through `IncrementalCycle` with no resync, and Replicating Directory Changes was not needed on Samba (CC-FEED-20; the Windows right is `[UNVERIFIED]`, T-2185); (2) Samba includes deleted objects even without the show-deleted control, so a Samba pass does not prove the control is attached (CC-FEED-23 does, on the wire); (3) one cycle is one response (`MoreData` never set); (4) a removed member arrives as `member;range=0-0`, an added one as `member;range=1-1`, and with the extended-DN control (T-2056) each member value carries `<GUID=…>` so the edge is patched without a resync; (5) `parentGUID` is returned on create, rename and move when `name` is requested, not on a plain modify; (6) a cleared attribute and a tombstone's stripped attributes arrive as the attribute with no values. Windows forms of (1), (3), (4) remain `[UNVERIFIED]` | DirSync / ChangeFeed | CC-FEED-04, 19 to 22 on Windows |
 | Domain Controller **replication** — the lab has one DC, so `uSNChanged`/DirSync tests see one USN space and no per-DC attributes | Sync correctness across DCs | the `2dc` tier (§8), then Windows |
 | **Scale** — 5k users is not 50k+ | Performance budgets | `scale` tier (§8) |
 
@@ -215,10 +238,37 @@ The Windows lab is built from local evaluation VMs on KVM (D-0003, free): see `w
 | LDAPS handshake fails with certificate errors | Use `lab/.lab-ca.pem` and connect as `localhost`, `127.0.0.1` or `dc1.lab.activediq.test` (add `127.0.0.1 dc1.lab.activediq.test` to `/etc/hosts` for the last) |
 | `Strong(er) authentication required` on port 389 | Intended: simple bind over plain LDAP is refused like on a hardened DC. Use LDAPS or StartTLS |
 | Container unhealthy | `make lab-logs`; if the state is damaged `make lab-reset`; as a last resort `make lab-rebuild` |
+| `lab-up` stalls at `loading seed offline into sam.ldb`, or `lab-destroy` cannot remove the network (T-1858) | A one-off `…-dc-run-…` container from an interrupted `make lab-up` is still holding the project network. `lab-up` and `lab-destroy` now remove such containers (compose label `oneoff=True`) automatically; re-run `make lab-destroy && make lab-up LAB_TIER=small`. Measured on a quiet 12-core host: `LAB_TIER=small` reaches healthy in ~62 s. With host load >10 (several worktree labs running) the seed load is CPU-bound and is much slower — stop idle labs (`make lab-down` in other worktrees) first |
 | Kerberos from the host | Samba's DNS is not exposed. Add the DC name to `/etc/hosts` and point `krb5.conf` `kdc = 127.0.0.1` (port `LAB_KRB_PORT`) |
 
 CI: the same commands work on a Linux runner with Docker; wiring `make lab-test` into the pipeline
 belongs to the CI ticket (T-0015).
+
+## 7a. Large tier: 500k synthetic candidates for per-DC read calibration (T-2195)
+
+The `standard` tier (5,000 users) cannot reach the 250k per-DC read cap. For USR-04 / PWD-03 calibration (T-1500)
+the candidates are loaded **DB-side**: the run's stage 1 reads `public.directory_objects`, so 500k synthetic `user`
+rows go straight into Postgres. Lab/CI only; never a migration, never shipped.
+
+```bash
+# the tenant, the connection (ad_forest) and the naming-context GUID must exist; DSN = table-owner login of the LAB database
+export ACTIVEDIQ_LAB_DSN='postgres://<owner>@localhost:5432/<db>'     # never commit it
+lab/seed/load-synthetic.sh <tenant-uuid> <connection-uuid> <nc-uuid> 500000 a
+# -> synthetic users inserted: 500000 (requested 500000, seed a) in <n>s
+```
+
+* Guards: the seed must match `^[a-z0-9]{1,16}$`; the DSN host must be exactly `localhost`, `127.0.0.1`, `::1`, `lab`, `postgres` or `db` (else `LAB_SYNTH_ALLOW_HOST=1`); all values reach psql as quoted variables. Proof: `sh lab/seed/load-synthetic_test.sh`.
+
+* Rows: `sam synth<seed>-<i>`, `@lab.activediq.test`, `OU=Synthetic,<nc dn>`, 4% disabled, `observed_dsa='lab-synthetic'`
+  (use that to find or sweep them; the runtime role cannot delete, the owner can). GUIDs derive from (seed, i), so a
+  rerun inserts nothing; a different seed adds a disjoint set. The lab DC does **not** hold these objects.
+* **Measured** (`ACTIVEDIQ_LAB_SYNTH_ROWS=500000 go test ./internal/directory/inventory -run TestLabSyntheticLoaderTiming -v`,
+  Docker Postgres, all migrations applied, 2026-11-15): 500,000 rows in **28.7 s (PG 18)** and **70.4 s (PG 16,
+  cold image/volume)**. Expect tens of seconds, not minutes.
+* Proof it works: `go test ./internal/directory/inventory -run TestLabSyntheticLoader` (idempotent, disjoint seeds,
+  refuses bad n/seed); removing `ON CONFLICT` from the SQL makes it fail.
+* **Not done here:** the bufconn connector with a measured per-read latency from the lab DC. It needs the `ReadPerDC`
+  handler (T-1143, unmerged), so it is a follow-up ticket; T-1500 times stage 1/3/4 with this load plus that reader.
 
 ## 8. Known limits and follow-ups
 
@@ -230,6 +280,15 @@ belongs to the CI ticket (T-0015).
 - Snapshots live in a Docker volume. CI caching of snapshots by seed version (playbook §4) is part
   of the CI integration ticket.
 - Lab ages drift with real time (§2); `make lab-rebuild` refreshes.
+
+## 9. Account-state rows (T-1135)
+
+`make lab-test-account-state` (Samba lab up, ~6 min) creates deterministic fixtures in `OU=LabAccountState`,
+runs the LAB-LK / LAB-PS / LAB-PW / LAB-AX rows against the DC as oracle (`lab/tests/account_state_live.py`,
+`account-state.sh`), exports a snapshot to `lab/.account-state/`, runs the engine comparison
+(`internal/directory/inventory/account_state_lab_test.go`, tag `lab`) and then `make lab-reset`. A missing
+snapshot is a failure, not a skip. Results and the row-to-test map: `knowledge/development/domain/account-state-lab-rows.md` §8.
+Windows W rows: `lab/windows/bin/account-state-windows` (see windows-lab.md).
 
 ## O8 pipeline suite (T-0788)
 
