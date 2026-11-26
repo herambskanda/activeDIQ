@@ -86,7 +86,7 @@ func Test_live_groups_privileged_classification(t *testing.T) {
 // privilege detection off, smallest-first alone would leave Domain Admins out.
 func Test_group_closure_privileged_first_under_exhaustion(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		defer inventory.SetClosureBudget(800, 80)()
+		defer inventory.SetClosureBudget(100, 10)()
 		e := setup(t, s)
 		c := e.adA
 		e.hStructure(t, c)

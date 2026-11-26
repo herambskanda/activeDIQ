@@ -10,19 +10,16 @@ import (
 )
 
 func Test_splitByBudget(t *testing.T) {
-	// big (600) is contained by a1..a4; a_i holds one link of its own (to big), so est(a_i) = 1 + 600 rows +
-	// 600 for the one Via element each of big's rows carries below a_i = 1,201 units
+	// big (600) is contained by a1..a4; a_i holds one link of its own (to big), so est(a_i) = 601
 	edges := map[string][]string{"a1": {"big"}, "a2": {"big"}, "a3": {"big"}, "a4": {"big"}}
 	counts := map[string]int{"big": 600, "a1": 1, "a2": 1, "a3": 1, "a4": 1}
 	groups := []string{"a3", "a1", "big", "a4", "a2"}
-	// a group's cost is rowUnit x rows + Via elements: big 4,800, a_i 8 x 601 + 600 = 5,408 each
-	u := rowUnit
-	b := budget{root: 6000, conn: 16000}
+	b := budget{root: 1000, conn: 2000}
 	adm, over := splitByBudget(groups, nil, edges, counts, b)
 	slices.Sort(adm)
 	slices.Sort(over)
 	if !slices.Equal(adm, []string{"a1", "a2", "big"}) || !slices.Equal(over, []string{"a3", "a4"}) {
-		t.Fatalf("admitted %v, over %v; want big, a1, a2 admitted and a3, a4 over (costs 4,800, 5,408, 5,408 fit 15,616 of 16,000)", adm, over)
+		t.Fatalf("admitted %v, over %v; want big, a1, a2 admitted and a3, a4 over (est 600, 601, 601 fit 1,802 of 2,000)", adm, over)
 	}
 	for i := 0; i < 5; i++ {
 		slices.Reverse(groups)
@@ -35,18 +32,18 @@ func Test_splitByBudget(t *testing.T) {
 		}
 	}
 	// no room at all
-	adm, over = splitByBudget(groups, nil, edges, counts, budget{root: 1000 * u, conn: 0})
+	adm, over = splitByBudget(groups, nil, edges, counts, budget{root: 1000, conn: 0})
 	if len(adm) != 0 || len(over) != 5 {
 		t.Errorf("with no budget: admitted %v, over %v", adm, over)
 	}
 	// the per-group limit
-	adm, _ = splitByBudget(groups, nil, edges, counts, budget{root: 600 * u, conn: 100000 * u})
+	adm, _ = splitByBudget(groups, nil, edges, counts, budget{root: 600, conn: 100000})
 	if !slices.Equal(adm, []string{"big"}) {
 		t.Errorf("with a per-group limit of 600 admitted %v, want only big", adm)
 	}
 	// a group that reaches itself is counted once
 	loop := map[string][]string{"x": {"y"}, "y": {"x"}}
-	adm, over = splitByBudget([]string{"x", "y"}, nil, loop, map[string]int{"x": 1, "y": 1}, budget{root: 4 * u, conn: 20 * u})
+	adm, over = splitByBudget([]string{"x", "y"}, nil, loop, map[string]int{"x": 1, "y": 1}, budget{root: 2, conn: 10})
 	if len(adm) != 2 || len(over) != 0 {
 		t.Errorf("cycle: admitted %v, over %v", adm, over)
 	}
@@ -58,18 +55,18 @@ func Test_splitByBudget_privileged_and_small_first(t *testing.T) {
 	counts := map[string]int{"da": 3, "f1": 1, "f2": 1, "f3": 1, "big": 50}
 	groups := []string{"f1", "f2", "f3", "big", "da"}
 	// connection budget 4: without priority da (3) comes after the three fillers and is left out
-	adm, over := splitByBudget(groups, nil, nil, counts, budget{root: 100 * rowUnit, conn: 4 * rowUnit})
+	adm, over := splitByBudget(groups, nil, nil, counts, budget{root: 100, conn: 4})
 	if slices.Contains(adm, "da") {
 		t.Fatalf("test setup: expected da to lose to the fillers without priority, admitted %v", adm)
 	}
 	// privileged: da is decided first whatever else exists
-	adm, over = splitByBudget(groups, map[string]bool{"da": true}, nil, counts, budget{root: 100 * rowUnit, conn: 4 * rowUnit})
+	adm, over = splitByBudget(groups, map[string]bool{"da": true}, nil, counts, budget{root: 100, conn: 4})
 	slices.Sort(adm)
 	if !slices.Contains(adm, "da") || len(adm) != 2 || !slices.Contains(over, "big") {
 		t.Errorf("privileged da: admitted %v, over %v; want da and one filler", adm, over)
 	}
 	// the decision is a function of the graph: the same groups in any order, same result
-	adm2, _ := splitByBudget([]string{"da", "big", "f3", "f2", "f1"}, map[string]bool{"da": true}, nil, counts, budget{root: 100 * rowUnit, conn: 4 * rowUnit})
+	adm2, _ := splitByBudget([]string{"da", "big", "f3", "f2", "f1"}, map[string]bool{"da": true}, nil, counts, budget{root: 100, conn: 4})
 	slices.Sort(adm2)
 	if !slices.Equal(adm, adm2) {
 		t.Errorf("order changed the decision: %v vs %v", adm, adm2)
@@ -118,7 +115,7 @@ func Test_splitByBudget_work_is_linear_in_the_graph(t *testing.T) {
 	if alloc > 64<<20 {
 		t.Errorf("decision allocated %d MB at k = w = %d, want under 64 MB (it was 9.3 GB)", alloc>>20, k)
 	}
-	// Each top group is hub + itself = 4,001 rows, 8,001 units (the hub's rows sit one Via element deeper): 123 fit the 500,000-row connection budget after the
+	// Each top group is hub + itself = 4,001 rows: 123 fit the 500,000-row connection budget after the
 	// 4,000 leaves (0 rows each) and the hub (4,000). Nothing is left to chance: the rest read Unknown.
 	if len(adm)+len(over) != len(groups) {
 		t.Fatalf("admitted %d + over %d != %d groups", len(adm), len(over), len(groups))
@@ -132,7 +129,7 @@ func Test_splitByBudget_work_is_linear_in_the_graph(t *testing.T) {
 			tops++
 		}
 	}
-	if want := (defaultConnRows - rowUnit*w) / (rowUnit*(w+1) + w); tops != want {
+	if want := (defaultConnRows - w) / (w + 1); tops != want {
 		t.Errorf("%d top groups admitted, want %d (the connection budget bounds what is written)", tops, want)
 	}
 }
@@ -182,9 +179,9 @@ func Test_estimates_are_an_upper_bound_of_the_reach_set(t *testing.T) {
 		got := estimates(groups, edges, counts, 1<<40)
 		for _, g := range groups {
 			reach, _ := reachFrom(g, edges)
-			exact := 0 // cost units: a row is rowUnit + its Via length
+			exact := 0
 			for _, r := range reach {
-				exact += counts[r.Grp] * (rowUnit + r.Depth)
+				exact += counts[r.Grp]
 			}
 			if got[g] < exact {
 				t.Fatalf("round %d: %s bound %d below the exact %d", round, g, got[g], exact)
@@ -203,22 +200,22 @@ func Test_estimates_are_an_upper_bound_of_the_reach_set(t *testing.T) {
 }
 
 // A diamond turns a group Unknown rather than giving it a wrong count: the exact reach of top is
-// 2+1+1+100 = 104 rows, the bound counts the shared group once per path.
+// 1+1+1+100 = 103 rows, the bound counts the shared group once per path (203).
 func Test_splitByBudget_diamond_turns_a_group_unknown(t *testing.T) {
 	edges := map[string][]string{"top": {"l", "r"}, "l": {"shared"}, "r": {"shared"}}
 	counts := map[string]int{"top": 2, "l": 1, "r": 1, "shared": 100}
 	groups := []string{"top", "l", "r", "shared"}
 	got := estimates(groups, edges, counts, 1<<40)
-	if want := 2034; got["top"] != want { // 8 x 2 own + 2 x (W_l 908 + R_l 101), W_l = 8 + W_shared 800 + R_shared 100
-		t.Errorf("bound of top = %d, want %d (shared counted once per path)", got["top"], want)
+	if got["top"] != 2+101+101 {
+		t.Errorf("bound of top = %d, want 204 (shared counted once per path)", got["top"])
 	}
-	adm, over := splitByBudget(groups, nil, edges, counts, budget{root: 250 * rowUnit, conn: 1000 * rowUnit})
+	adm, over := splitByBudget(groups, nil, edges, counts, budget{root: 150, conn: 1000})
 	slices.Sort(adm)
 	if !slices.Equal(adm, []string{"l", "r", "shared"}) || !slices.Equal(over, []string{"top"}) {
 		t.Errorf("admitted %v, over %v; want top left out (Unknown) and the rest listed", adm, over)
 	}
 	// and with room, the same group is listed with its exact rows (the bound only gates admission)
-	adm, over = splitByBudget(groups, nil, edges, counts, budget{root: 700 * rowUnit, conn: 2000 * rowUnit})
+	adm, over = splitByBudget(groups, nil, edges, counts, budget{root: 250, conn: 1000})
 	if len(over) != 0 || len(adm) != 4 {
 		t.Errorf("with room: admitted %v, over %v", adm, over)
 	}
@@ -238,74 +235,11 @@ func Test_estimates_deep_chain(t *testing.T) {
 	}
 	start := time.Now()
 	got := estimates(groups, edges, counts, 1<<40)
-	want := rowUnit*n + n*(n-1)/2 // the row at depth i costs rowUnit + i
-	if got[groups[0]] != want || got[groups[n-1]] != rowUnit {
-		t.Errorf("chain bounds %d and %d, want %d and %d", got[groups[0]], got[groups[n-1]], want, rowUnit)
+	if got[groups[0]] != n || got[groups[n-1]] != 1 {
+		t.Errorf("chain bounds %d and %d, want %d and 1", got[groups[0]], got[groups[n-1]], n)
 	}
 	if took := time.Since(start); took > 2*time.Second {
 		t.Errorf("chain of %d took %v", n, took)
-	}
-}
-
-// T-1176: the budget counts cost units (1 + Via length per row), so a deep chain over a big group cannot
-// store more Via elements than the budget. 127 groups nested over one 2,000-member group hold ~254k rows,
-// like a flat fan of 127 groups over it, but 16.6M Via elements (312 MB vs 59 MB measured).
-func Test_budget_counts_via_elements_not_just_rows(t *testing.T) {
-	const depth, members = 127, 2000
-	deepEdges, flatEdges := map[string][]string{}, map[string][]string{}
-	counts := map[string]int{"big": members}
-	groups := []string{"big"}
-	prev := "big"
-	for i := 0; i < depth; i++ {
-		g := fmt.Sprintf("g%03d", depth-i) // g127 holds big, g126 holds g127, ...
-		groups = append(groups, g)
-		counts[g] = 1
-		deepEdges[g] = []string{prev}
-		flatEdges[g] = []string{"big"}
-		prev = g
-	}
-	b := budget{root: defaultRootRows, conn: defaultConnRows}
-	stored := func(edges map[string][]string) (rows, viaElems int, over int) {
-		adm, ov := splitByBudget(groups, nil, edges, counts, b)
-		for _, root := range adm {
-			reach, _ := reachFrom(root, edges)
-			for _, r := range reach {
-				rows += counts[r.Grp]
-				viaElems += counts[r.Grp] * r.Depth // the stored path is the Via groups plus the group itself
-			}
-		}
-		return rows, viaElems, len(ov)
-	}
-	fr, fv, fo := stored(flatEdges)
-	dr, dv, do := stored(deepEdges)
-	t.Logf("flat: %d rows, %d via elements, %d unknown; deep: %d rows, %d via elements, %d unknown", fr, fv, fo, dr, dv, do)
-	const rowBytes, viaBytes = 210, 16 // secreview4 of T-0961: 59 MB / 260k flat rows; a uuid string element
-	bytes := func(rows, via int) int { return rows*rowBytes + via*viaBytes }
-	if rowUnit*fr+fv > b.conn {
-		t.Errorf("flat case stores %d units, over the %d connection budget", rowUnit*fr+fv, b.conn)
-	}
-	if do == 0 {
-		t.Errorf("the deep chain stores %d via elements; some groups must read Unknown", dv)
-	}
-	if units := rowUnit*dr + dv; units > b.conn {
-		t.Errorf("deep case stores %d units, over the %d connection budget", units, b.conn)
-	}
-	if bytes(dr, dv) > 2*bytes(fr, fv) { // stored bytes, not rows: 5.3x on main
-		t.Errorf("deep case %d bytes is over twice the flat case %d", bytes(dr, dv), bytes(fr, fv))
-	}
-}
-
-// T-1176 security review F1: at the DEFAULT budget the declared pair still fits. A 200,000-user Domain
-// Users nested in BUILTIN\Users (3 links of its own) leaves both expanded, as it did when the budget
-// counted rows; BUILTIN\Users' members sit one Via element deeper, which the row weight must absorb.
-func Test_default_budget_holds_domain_users_and_builtin_users(t *testing.T) {
-	groups := []string{"builtin_users", "domain_users"}
-	edges := map[string][]string{"builtin_users": {"domain_users"}}
-	counts := map[string]int{"builtin_users": 3, "domain_users": 200_000}
-	adm, over := splitByBudget(groups, nil, edges, counts, budget{root: defaultRootRows, conn: defaultConnRows})
-	slices.Sort(adm)
-	if !slices.Equal(adm, []string{"builtin_users", "domain_users"}) || len(over) != 0 {
-		t.Fatalf("admitted %v, over %v; want both groups admitted at the default budget", adm, over)
 	}
 }
 

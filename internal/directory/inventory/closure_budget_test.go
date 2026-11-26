@@ -16,20 +16,20 @@ import (
 
 // The declared budget is what reports.md §3.3 "As built (T-0961)" documents: change both together.
 func Test_closure_budget_is_the_declared_one(t *testing.T) {
-	if root, conn := inventory.ClosureBudget(); root != 2_400_000 || conn != 4_800_000 {
-		t.Fatalf("closure budget = %d per group, %d per connection; reports.md §3.3 declares 2,400,000 and 4,800,000 cost units (300k and 600k rows x 8)", root, conn)
+	if root, conn := inventory.ClosureBudget(); root != 250_000 || conn != 500_000 {
+		t.Fatalf("closure budget = %d per group, %d per connection; reports.md §3.3 declares 250,000 and 500,000", root, conn)
 	}
 }
 
 // Fan-out (security review of T-0961): one big group written into K groups must not grow the closure to
-// K x N rows. With the budget lowered to 6,000 units per group and 21,500 per connection (a container is 601 rows, 8 x 601 + 600 = 5,408 units; the 600-member group 4,800), the 600-member
+// K x N rows. With the budget lowered to 1,000 rows per group and 2,500 per connection, the 600-member
 // group and three of the ten groups that contain it are expanded; the other seven get one marker row
 // each, their counts read Unknown and group_members says so. A change to the big group stays fast, the
 // outcome is the same when the groups are decided again, and room that frees up is used on the next refresh.
 func Test_group_closure_fanout_is_bounded(t *testing.T) {
 	requireScaleFull(t)
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		const users, k, rootBudget, connBudget = 600, 10, 6000, 21500
+		const users, k, rootBudget, connBudget = 600, 10, 1000, 2500
 		defer inventory.SetClosureBudget(rootBudget, connBudget)()
 		e := setup(t, s)
 		reg := e.registry(t)
@@ -192,7 +192,7 @@ func (e *env) expandedAttackers(t *testing.T, k int) []int {
 // only itself, even though the members it would have listed are out of scope.
 func rpOverBudget(t *testing.T, e *env, reg *reportsql.Registry, c inventory.ConnectionID, dataset report.DatasetID, cols []report.ColumnID, now, at time.Time) {
 	t.Helper()
-	defer inventory.SetClosureBudget(8, 800)()
+	defer inventory.SetClosureBudget(1, 100)()
 	baseG, baseU := hGUID(2, 1), hGUID(1, 1)
 	sentG, sentU := sentinelGUID(1), sentinelGUID(2)
 	obs := []inventory.Observation{named(hUser{guid: baseU, sam: "base-user", rid: 1101, uac: i64(uacNormal), read: 15}.obs(), "base-user"),

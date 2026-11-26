@@ -37,8 +37,6 @@ const (
 	// group then rewrites all of them inside the sync transaction, under the connection's lock (security
 	// review of T-0961: 50 one-value writes made 306,050 rows and 13-15 s per batch).
 	//
-	// The budget counts cost units, not rows: a row costs rowUnit plus the length of its stored Via path (T-1176;
-	// a 127-deep chain over a big group stored 5x the bytes of a flat fan of the same rows, up to ~20x).
 	// A group's cost is estimated before anything is written: an upper bound of the rows it would hold, its
 	// own member and primary-group links plus the bound of each group it holds, computed once per group over
 	// the strongly connected components (estimates). A diamond (a group reachable by several paths) is
@@ -61,14 +59,8 @@ const (
 	//
 	// defaultRootRows holds a 200,000-user Domain Users (the largest group a customer domain has);
 	// defaultConnRows holds it and BUILTIN\Users, which contains it, with room for the rest.
-	defaultRootRows = 300_000 * rowUnit
-	defaultConnRows = 600_000 * rowUnit
-
-	// rowUnit is the weight of a stored row against one Via element: a row is about 210 bytes and a Via
-	// element 16 (secreview4 of T-0961: 59 MB for 260k flat rows, 312 MB for the same rows 127 deep), so a
-	// row costs rowUnit + its Via length. The default budgets are 300k and 600k flat rows, enough for a
-	// 200,000-user Domain Users and the BUILTIN\Users that contains it (one level deeper, 2 Via elements).
-	rowUnit = 8
+	defaultRootRows = 250_000
+	defaultConnRows = 500_000
 )
 
 // closureBudget is the row budget in force; tests lower it through SetClosureBudget (export_test.go).
@@ -229,7 +221,7 @@ func (Writer) RefreshClosure(ctx context.Context, tx store.Tx, connection Connec
 		chunk = append(chunk, reach...)
 		cuts = append(cuts, cut...)
 		for _, g := range reach {
-			pending += counts[g.Grp] * (rowUnit + g.Depth)
+			pending += counts[g.Grp]
 		}
 		if (i+1)%closureChunk == 0 || len(chunk) >= 20000 || pending >= closureChunkRows {
 			pending = 0
@@ -324,26 +316,26 @@ const insertClosureSQL = `WITH fresh AS (
 		     WHEN l.link_attr = 'primary_group' THEN 'primary_group'
 		     ELSE 'direct' END AS edge_kind,
 		r.depth + 1 AS depth,
-		CASE WHEN r.depth > 0 THEN r.via || r.grp ELSE '{}'::uuid[] END AS via
-	FROM jsonb_to_recordset($2::jsonb) AS r(root uuid, grp uuid, depth int, via uuid[])
+		CASE WHEN r.depth > 0 THEN r.grp END AS parent_guid
+	FROM jsonb_to_recordset($2::jsonb) AS r(root uuid, grp uuid, depth int)
 	JOIN public.links l ON l.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND l.connection_id = $1::uuid
 		AND l.source_guid = r.grp AND l.link_attr IN ('member', 'primary_group') AND l.state = 'active'
 	ORDER BY r.root, l.target_guid, r.depth, r.grp, (l.link_attr = 'primary_group')
 ), written AS (
-	INSERT INTO public.inventory_group_members AS m (tenant_id, connection_id, group_guid, member_guid, edge_kind, depth, via)
-	SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, group_guid, member_guid, edge_kind, depth, via FROM fresh
+	INSERT INTO public.inventory_group_members AS m (tenant_id, connection_id, group_guid, member_guid, edge_kind, depth, parent_guid)
+	SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, group_guid, member_guid, edge_kind, depth, parent_guid FROM fresh
 	ON CONFLICT (tenant_id, connection_id, group_guid, member_guid) DO UPDATE
-		SET edge_kind = EXCLUDED.edge_kind, depth = EXCLUDED.depth, via = EXCLUDED.via, cut = false
-		WHERE (m.edge_kind, m.depth, m.via, m.cut) IS DISTINCT FROM (EXCLUDED.edge_kind, EXCLUDED.depth, EXCLUDED.via, false)
+		SET edge_kind = EXCLUDED.edge_kind, depth = EXCLUDED.depth, parent_guid = EXCLUDED.parent_guid, cut = false
+		WHERE (m.edge_kind, m.depth, m.parent_guid, m.cut) IS DISTINCT FROM (EXCLUDED.edge_kind, EXCLUDED.depth, EXCLUDED.parent_guid, false)
 )
 SELECT group_guid::text, member_guid::text FROM fresh`
 
 // markOverBudgetSQL gives each group left unexpanded its one marker row (group = member).
-const markOverBudgetSQL = `INSERT INTO public.inventory_group_members (tenant_id, connection_id, group_guid, member_guid, edge_kind, depth, via)
-	SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, g, g, 'over_budget', 1, '{}'::uuid[]
+const markOverBudgetSQL = `INSERT INTO public.inventory_group_members (tenant_id, connection_id, group_guid, member_guid, edge_kind, depth, parent_guid)
+	SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, g, g, 'over_budget', 1, NULL
 	FROM unnest($2::uuid[]) AS g
 	ON CONFLICT (tenant_id, connection_id, group_guid, member_guid) DO UPDATE
-		SET edge_kind = EXCLUDED.edge_kind, depth = EXCLUDED.depth, via = EXCLUDED.via, cut = false
+		SET edge_kind = EXCLUDED.edge_kind, depth = EXCLUDED.depth, parent_guid = EXCLUDED.parent_guid, cut = false
 	RETURNING group_guid::text, member_guid::text`
 
 type liveSet struct {
@@ -446,8 +438,7 @@ func splitByBudget(groups []string, privileged map[string]bool, edges map[string
 	return admitted, over
 }
 
-// estimates returns, per group, an upper bound of the cost units its closure would hold (a row is rowUnit units
-// plus one per element of its stored Via path, so a deep chain costs more than a flat fan; T-1176): the member and
+// estimates returns, per group, an upper bound of the member rows its closure would hold: the member and
 // primary-group links of its own plus the bound of each group it holds directly, computed once per group
 // over the strongly connected components of the nesting graph (a cycle is one component, counted once).
 // Every group reached is counted at least once, so the bound is never below the exact sum of counts over
@@ -539,42 +530,25 @@ func estimates(groups []string, edges map[string][]string, counts map[string]int
 			}
 		}
 	}
-	// Two bounds per component: rows (R) and cost units (W), a row costing rowUnit + the length of its
-	// stored Via path (a member row at depth k costs rowUnit + k). A component of m groups puts what
-	// it holds up to s = min(m, maxClosureDepth) levels below the root, so its own links cost at most s
-	// each and each child component's rows are shifted by at most s levels: W = (rowUnit+s-1)*own + sum(W_d + s*R_d).
-	rows := make([]int, len(members))
 	bound := make([]int, len(members))
-	mul := func(a, k int) int {
-		if a == 0 || k == 0 {
-			return 0
-		}
-		if a >= limit/k+1 {
-			return limit
-		}
-		return min(a*k, limit)
-	}
 	lastSeen := make([]int, len(members)) // component c was already added to the one being summed
 	for i := range lastSeen {
 		lastSeen[i] = -1
 	}
 	for c, ms := range members {
-		own := 0
+		total := 0
 		for _, v := range ms {
-			own = sat(own, counts[groups[v]])
+			total = sat(total, counts[groups[v]])
 		}
-		s := min(len(ms), maxClosureDepth)
-		r, w := own, mul(own, rowUnit+s-1)
 		for _, v := range ms {
-			for _, x := range adj[v] {
-				if d := comp[x]; d != c && lastSeen[d] != c {
+			for _, w := range adj[v] {
+				if d := comp[w]; d != c && lastSeen[d] != c {
 					lastSeen[d] = c
-					r = sat(r, rows[d])
-					w = sat(w, sat(bound[d], mul(rows[d], s)))
+					total = sat(total, bound[d])
 				}
 			}
 		}
-		rows[c], bound[c] = r, w
+		bound[c] = total
 	}
 	out := make(map[string]int, n)
 	for i, g := range groups {
@@ -593,10 +567,9 @@ const markCutSQL = `UPDATE public.inventory_group_members m SET cut = true
 		AND l.source_guid = c.grp AND l.link_attr IN ('member', 'primary_group') AND l.state = 'active')`
 
 type reachRow struct {
-	Root  string   `json:"root"`
-	Grp   string   `json:"grp"`
-	Depth int      `json:"depth"`
-	Via   []string `json:"via"`
+	Root  string `json:"root"`
+	Grp   string `json:"grp"`
+	Depth int    `json:"depth"`
 }
 
 // nestingEdges returns, for every live group of the connection, its live group members:
@@ -630,24 +603,21 @@ func nestingEdges(ctx context.Context, tx store.Tx, connection ConnectionID) (ma
 }
 
 // reachFrom walks the nesting edges breadth first from root and returns every group it reaches,
-// root first at depth 0, each with its shortest chain of intermediate groups (nearest the root first).
+// root first at depth 0. The path to a group is not stored per row: a member row keeps its holder (parent_guid) and the
+// holder's own row keeps its own, so the path is rebuilt at read time (T-1176).
 // A group at the depth cap is not descended into; it is returned in the second result (Root, Grp) so its
 // member row is flagged. A group is visited once, so cycles end. Level by level and in GUID order, the parent of a group is the
 // lowest-GUID group of the previous level that holds it, which makes the chain deterministic.
 func reachFrom(root string, edges map[string][]string) (reached, cut []reachRow) {
-	type node struct {
-		depth int
-		via   []string
-	}
-	seen := map[string]node{root: {}}
-	out := []reachRow{{Root: root, Grp: root, Depth: 0, Via: []string{}}}
+	seen := map[string]bool{root: true}
+	out := []reachRow{{Root: root, Grp: root, Depth: 0}}
 	cutSeen := map[string]bool{}
 	frontier := []string{root}
 	for depth := 1; len(frontier) > 0; depth++ {
 		var next []string
 		for _, g := range frontier {
 			for _, c := range edges[g] {
-				if _, ok := seen[c]; ok {
+				if seen[c] {
 					continue
 				}
 				if depth >= maxClosureDepth {
@@ -657,15 +627,9 @@ func reachFrom(root string, edges map[string][]string) (reached, cut []reachRow)
 					}
 					continue
 				}
-				n := node{depth: depth}
-				if depth > 1 {
-					n.via = append(append(make([]string, 0, depth), seen[g].via...), g)
-				} else {
-					n.via = []string{}
-				}
-				seen[c] = n
+				seen[c] = true
 				next = append(next, c)
-				out = append(out, reachRow{Root: root, Grp: c, Depth: depth, Via: n.via})
+				out = append(out, reachRow{Root: root, Grp: c, Depth: depth})
 			}
 		}
 		sort.Strings(next)

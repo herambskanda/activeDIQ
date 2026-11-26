@@ -518,12 +518,12 @@ equals a pure-Go reference function `inventory.DeriveUserState(inputs, now)`. Th
 `datasets_groups.go`, migration 0068; tests `closure_test.go`, `datasets_groups_test.go`, `rp11_inventory_test.go`).
 
 - **Fragment allowlist (T-1033).** A report fragment may not call `unnest`, `string_agg`, `get_byte` or `generate_series`. `Via` is built
-  by a recursive CTE that walks `{t}.via[i]` and names each hop through the `via` `MaskAnchor`; `member_sid` reads the generated column
+  by a recursive CTE that walks `parent_guid` up through the group's own rows (the `clo` relation) and names each hop through the `via` `MaskAnchor`; `member_sid` reads the generated column
   `directory_objects.sid_text` (`directory_sid_text(sid)`, migration 0068; stored, so adding it rewrites the table once).
-- **Closure table.** `inventory_group_members (tenant_id, connection_id, group_guid, member_guid, edge_kind, depth, via uuid[])`,
-  one row per (group, effective member). `edge_kind` is `direct`, `primary_group`, `nested`, `cycle` or `over_budget` (plus the flag `cut`); `via` holds the
-  groups between the group and the member (`cardinality(via) = depth - 1`), the shortest path with the lowest GUID as tie-break. A cycle is a
-  row with `group_guid = member_guid`, `edge_kind = 'cycle'` and `via` = the loop. `inventory_group_closure_dirty` holds the
+- **Closure table.** `inventory_group_members (tenant_id, connection_id, group_guid, member_guid, edge_kind, depth, parent_guid uuid)`,
+  one row per (group, effective member). `edge_kind` is `direct`, `primary_group`, `nested`, `cycle` or `over_budget` (plus the flag `cut`); `parent_guid` is the
+  group that holds the member on the shortest path (lowest GUID as tie-break; NULL at depth 1), one hop, never the whole path (T-1176, migration 0110): the path is rebuilt at read time by walking `parent_guid` through the same group's rows, so a 127-deep chain costs what a flat fan of the same rows costs. A cycle is a
+  row with `group_guid = member_guid`, `edge_kind = 'cycle'` and `parent_guid` = the last group of the loop. `inventory_group_closure_dirty` holds the
   groups whose own edges or state changed. It is derived data: the runtime role keeps DELETE (the links table does not).
 - **Refresh seam.** `Writer.RefreshClosure` runs at the end of `Populate`, in the same transaction and under the connection
   advisory lock. It recomputes the dirty groups and every live group above them by a Go breadth-first walk, replaces their
@@ -539,7 +539,8 @@ equals a pure-Go reference function `inventory.DeriveUserState(inputs, now)`. Th
   group) adds one big group to each, and the closure grows to K x N rows; every later change to the big group rewrites all of them
   inside the sync transaction (measured by the reviewer: 50 one-value writes, N = 6,000, 306,050 rows, 13-15 s per batch; with
   BUILTIN\Users containing Domain Users it also happens without an attacker). The refresh therefore has a declared budget
-  (`closure.go`): **2,400,000 cost units per group and 4,800,000 per connection** (a row costs 8 units plus its Via length: 300,000 and 600,000 flat rows; a 200,000-user Domain Users, and BUILTIN\Users which contains it, fit; `Test_default_budget_holds_domain_users_and_builtin_users`). Before writing anything, `splitByBudget` estimates each live group as an upper bound of its rows: its own member and
+  (`closure.go`): **250,000 rows per group and 500,000 per connection** (a 200,000-user Domain Users, and BUILTIN\Users which contains it,
+  fit). Before writing anything, `splitByBudget` estimates each live group as an upper bound of its rows: its own member and
   primary-group links plus the bound of each group it holds, computed **once per group over the strongly connected components** of
   the nesting graph (iterative Tarjan; a cycle is one component, counted once; saturating arithmetic). **The decision's work is
   O(groups + nesting edges)**: no group's reach set is built to estimate (third security review: building each reach set cost
@@ -566,13 +567,13 @@ equals a pure-Go reference function `inventory.DeriveUserState(inputs, now)`. Th
   containers took 12-38 s once. **Residual risk:** (1) the decision reads every live group, its
   nesting edges and its own link count on every refresh with a dirty group: that work is linear in the groups and nesting links, not
   in the budget (measured: a hub of 4,000 groups held by 4,000 groups, 8,001 groups and 12,000 edges, decides in about 10 ms and
-  2 MB; the same graph was 18.6 s and 9.3 GB with per-group reach sets), filed with the threat model row (T-1142); (1a) the budget is in cost units, not rows (T-1176): a stored row costs 8 units (`rowUnit`, ~210 B against ~16 B per Via element) plus the length of its Via path (8 + depth), and the estimate bounds that, so a 127-deep chain over a 2,000-member group (254k rows, 16.6M Via elements, 312 MB measured against 59 MB flat) reads Unknown for most of its groups instead of being stored; 8 x rows plus Via elements never exceed the 4,800,000-unit connection budget (about 110 MB of closure rows at most, flat or deep), so the worst case is no longer ~1 GB of rewritten closure rows. Weighting a row at 8 keeps depth-1 groups (BUILTIN\Users over Domain Users) at their pre-T-1176 cost within ~12%, where a 1-unit row halved the flat capacity; a chain deeper than the 128 cap is over-counted (quadratic bound), only ever turning a group Unknown; (1b) diamonds over-count
+  2 MB; the same graph was 18.6 s and 9.3 GB with per-group reach sets), filed with the threat model row (T-1142); (1a) path amplification (T-1176) is closed: the rows were budgeted by count but each stored its full Via path (254k Via elements flat, 16.6M deep at the same ~260k rows: 59 MB against 312 MB, about 1 GB worst case rewritten on every refresh); a row now stores one hop, so the row budget is again the byte budget (`Test_group_closure_deep_chain_costs_what_a_flat_fan_costs`: deep within 2x of flat, nothing Unknown); (1b) diamonds over-count
   as above, so a legitimately diamond-shaped big group can read Unknown while its exact count would have fitted; (2) an attacker can still
   push an ordinary *legitimate* big group out of the budget by creating enough smaller groups to fill it (500,000 rows of them);
   privileged groups cannot be pushed out, and a group out of the budget shows Unknown, never a wrong number; (3) over-budget groups
   show Unknown until the budget has room, and there is no setting to raise it per tenant yet. `nesting_cut` and `membership_listing`
   are named one-bit exceptions (see above). Tests: `Test_group_closure_fanout_is_bounded`, `Test_group_closure_no_displacement` (the displacement probe as a regression, with the
-  stored decision compared to a from-scratch one after every refresh), `Test_splitByBudget`, `Test_splitByBudget_privileged_and_small_first`, `Test_splitByBudget_work_is_linear_in_the_graph` (4,000 + 4,000 hub fan under 1 s and 64 MB), `Test_estimates_are_an_upper_bound_of_the_reach_set` (units), `Test_budget_counts_via_elements_not_just_rows` (T-1176 deep vs flat), `Test_splitByBudget_diamond_turns_a_group_unknown`, `Test_group_closure_hub_fan_is_bounded` (database level, from-scratch invariant, Domain Admins listed), `Test_live_groups_privileged_classification`, `Test_closure_budget_is_the_declared_one`,
+  stored decision compared to a from-scratch one after every refresh), `Test_splitByBudget`, `Test_splitByBudget_privileged_and_small_first`, `Test_splitByBudget_work_is_linear_in_the_graph` (4,000 + 4,000 hub fan under 1 s and 64 MB), `Test_estimates_are_an_upper_bound_of_the_reach_set`, `Test_splitByBudget_diamond_turns_a_group_unknown`, `Test_group_closure_hub_fan_is_bounded` (database level, from-scratch invariant, Domain Admins listed), `Test_live_groups_privileged_classification`, `Test_closure_budget_is_the_declared_one`, `Test_group_closure_deep_chain_costs_what_a_flat_fan_costs`,
   RP11 `rpOverBudget`.
 - **Datasets.** `inventory.groups` counts `direct_members` (depth 1: member values and primary group), `effective_members`
   (every non-cycle closure row), `primary_group_members`; `has_members` is the Groups Without Members test; `managed_by` shows the
@@ -2226,7 +2227,7 @@ threshold, the 10 MB limit) are confirmed by row B13, and the defaults apply unt
   SQL, RP8 and RP11 landed in `tools/fitness/reports`, `reportsql.Query.Statement`. See §3.3 "As built".
 - 2026-11-01 · T-0961 · closure decision made linear (O(groups + nesting edges): memoised bound over SCCs, no per-group reach sets); privileged set adds RIDs 521, 526, 527 (third security review). See §3.3.
 - 2026-11-01 · T-0961 · closure expansion decided from the current links alone (privileged first, eviction), no history dependence (second security review). See §3.3.
-- 2026-10-31 · T-0961 · closure row budget (originally 250,000 per group, 500,000 per connection rows; cost units since T-1176), `over_budget` marker, `membership_listing`; `nesting_cut` named as a one-bit exception (security review). See §3.3.
+- 2026-10-31 · T-0961 · closure row budget (250,000 per group, 500,000 per connection), `over_budget` marker, `membership_listing`; `nesting_cut` named as a one-bit exception (security review). See §3.3.
 - 2026-10-31 · T-0961 · row B6 built: `inventory.groups`, `.group_members`, `.ous`, `.contacts`, migration 0068 (group closure and dirty set, refreshed by `Populate`), `primary_group` and `in_other_groups` on users and computers, RP11 for the four datasets. See §3.3 "As built (T-0961)".
 - 2026-10-31 · T-0960 · row B5 built: `internal/modules/reports/library` (loader, `LOCK`, crosswalk search, USR-01, USR-02,
   USR-03, USR-05), `HiddenGroup.Locked`, four derived columns on `inventory.users`. See §3.6 "As built".
