@@ -18,10 +18,11 @@ var listedKinds = map[string]bool{
 	"ad.object.move": true, "ad.object.rename": true, "ad.object.restore": true,
 	"ad.user.resetPassword": true, "ad.user.unlock": true,
 	"ad.account.enable": true, "ad.account.disable": true,
+	"ad.group.addMember": true, "ad.group.removeMember": true, "ad.computer.resetAccount": true,
 }
 
-var validClasses = map[KindClass]bool{
-	KindClassNone: true, KindClassMove: true, KindClassResetPassword: true, KindClassUnlock: true, KindClassEnable: true,
+var validClasses = map[string]bool{
+	"none": true, "attributes": true, ClassMove: true, "reset_password": true, "unlock": true, "enable": true, "reset_computer": true,
 }
 
 // closedKindTableViolations returns one message per breach of §8.10.2 rules 1 and 2.
@@ -30,7 +31,7 @@ func closedKindTableViolations(table map[string]kindRow) []string {
 	owner := map[connectorv1.WriteKind]string{}
 	for key, row := range table {
 		if !listedKinds[key] {
-			out = append(out, "key "+key+" is not one of the ten keys of §8.10.1")
+			out = append(out, "key "+key+" is not one of the thirteen keys of §8.10.1")
 		}
 		if row.Kind == connectorv1.WriteKind_WRITE_KIND_UNSPECIFIED {
 			out = append(out, "key "+key+" maps to WRITE_KIND_UNSPECIFIED")
@@ -44,7 +45,7 @@ func closedKindTableViolations(table map[string]kindRow) []string {
 		}
 		owner[row.Kind] = key
 		if !validClasses[row.Class] {
-			out = append(out, "key "+key+" has no valid TM-D28 class (got \""+string(row.Class)+"\"); use an explicit class or none")
+			out = append(out, "key "+key+" has no valid TM-D28 class (got \""+row.Class+"\"); use an explicit class or none")
 		}
 	}
 	return out
@@ -61,19 +62,19 @@ func TestKindTableClosed(t *testing.T) {
 // TestKindTableClosedCatchesViolations proves the check fails on each breach (T-1622 criterion 2).
 func TestKindTableClosedCatchesViolations(t *testing.T) {
 	good := map[string]kindRow{
-		"ad.object.create": {Kind: connectorv1.WriteKind(1), Class: KindClassNone},
-		"ad.object.move":   {Kind: connectorv1.WriteKind(4), Class: KindClassMove},
+		"ad.object.create": {Kind: connectorv1.WriteKind(1), Class: "none"},
+		"ad.object.move":   {Kind: connectorv1.WriteKind(4), Class: ClassMove},
 	}
 	if v := closedKindTableViolations(good); len(v) != 0 {
 		t.Fatalf("clean table flagged: %v", v)
 	}
 	cases := map[string]map[string]kindRow{
-		"unlisted key":      {"ad.object.createUser": {Kind: connectorv1.WriteKind(1), Class: KindClassNone}},
-		"wrong case key":    {"AD.object.create": {Kind: connectorv1.WriteKind(1), Class: KindClassNone}},
-		"shared value":      {"ad.object.create": {Kind: connectorv1.WriteKind(1), Class: KindClassNone}, "ad.object.update": {Kind: connectorv1.WriteKind(1), Class: KindClassNone}},
+		"unlisted key":      {"ad.object.createUser": {Kind: connectorv1.WriteKind(1), Class: "none"}},
+		"wrong case key":    {"AD.object.create": {Kind: connectorv1.WriteKind(1), Class: "none"}},
+		"shared value":      {"ad.object.create": {Kind: connectorv1.WriteKind(1), Class: "none"}, "ad.object.update": {Kind: connectorv1.WriteKind(1), Class: "none"}},
 		"unclassed row":     {"ad.object.create": {Kind: connectorv1.WriteKind(1)}},
 		"unknown class":     {"ad.object.create": {Kind: connectorv1.WriteKind(1), Class: "other"}},
-		"unspecified value": {"ad.object.create": {Class: KindClassNone}},
+		"unspecified value": {"ad.object.create": {Class: "none"}},
 	}
 	for name, table := range cases {
 		if len(closedKindTableViolations(table)) == 0 {

@@ -2,3 +2,6 @@
 internal/modules/reports/library/** -text
 # owners.gen.tsv is parsed at init (class field compared exactly): a CRLF checkout would read 'system\r' and panic.
 internal/platform/store/owners/owners.gen.tsv -text
+# Every worker appends one index line to its role's MEMORY.md, so parallel tickets conflict on the tail of
+# the file in a merge train (T-1783). The union driver keeps both sides' lines; the file is an index, not code.
+.claude/agent-memory/*/MEMORY.md merge=union
