@@ -63,10 +63,22 @@ func Prepare(raw string) (string, error) {
 // (unicode.Nd, so other scripts' digits count; NFKC has already made full-width digits ASCII). A
 // separator is anything that is not a letter, a digit or a mark: white space, every punctuation (P) and
 // symbol (S) category, and the invisible format and control characters (Cf, Cc) that a paste can carry
-// between digits. A letter, a mark or a non-decimal number ends the run.
+// between digits. A letter, a mark or a non-decimal number ends the run, except a lone one: a single
+// such character between run characters (digits and separators), or at either end of the text, is a
+// typo inside the number and is transparent (T-1540), like trailingDigitSepRun in
+// web/src/app/palette-wiring.ts. Two in a row are a word and end the run (a declared limit, same as
+// the web side). An 8-character key ID such as 12345B78 has too few digits to matter.
 func recoveryShape(s string) bool {
+	rs := []rune(s)
+	isRun := func(i int) bool {
+		if i < 0 || i >= len(rs) {
+			return true // the edge of the text counts as run, so a stray at either end is lone
+		}
+		r := rs[i]
+		return isRecoverySeparator(r) || unicode.Is(unicode.Nd, r)
+	}
 	run := 0
-	for _, r := range s {
+	for i, r := range rs {
 		switch {
 		case isRecoverySeparator(r):
 			continue
@@ -75,6 +87,8 @@ func recoveryShape(s string) bool {
 			if run >= recoveryDigits {
 				return true
 			}
+		case isRun(i-1) && isRun(i+1):
+			continue // lone stray character
 		default:
 			run = 0
 		}
