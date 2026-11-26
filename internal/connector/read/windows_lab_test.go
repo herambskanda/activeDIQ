@@ -21,17 +21,13 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/skenzeriq/activediq/internal/connector/ad"
-	"github.com/skenzeriq/activediq/internal/connector/read"
-	"github.com/skenzeriq/activediq/internal/connector/write"
+	"github.com/skenzeriq/activediq/internal/connector/provider"
+	adprov "github.com/skenzeriq/activediq/internal/connector/provider/ad"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
 
-// T-0446: the Read RPC (read.Handler over read.NewADSource, on a bufconn gRPC server) against the
-// real Windows Server 2025 DC dc1 (Proxmox VM 119): the pin, a ranged `member` read at the DC's
-// real MaxValRange, and the Tier-0 verdict. T-0433's Samba run cannot show these: Samba returns
-// every value unranged. Run (dc1 is shared, hold the lock):
 //
 //	WIN_LAB_ENV=<main>/lab/windows/.win-lab.env WIN_LAB_CA=<main>/lab/windows/.win-lab-ca.pem \
 //	WIN_LAB_DC_ADDR=<dc1 ip> lab/windows/bin/with-dc1-lock -- \
@@ -41,7 +37,6 @@ import (
 // Nothing is skipped when the lab is missing: the run fails loudly.
 
 const (
-	winDom      = "DC=win,DC=activediq,DC=test"
 	winBind     = "svc-activediq@win.activediq.test"
 	winAdmin    = "Administrator@win.activediq.test"
 	maxValRange = 1500 // Windows default; asserted against the DC's own query policy below
@@ -119,15 +114,11 @@ func newWinRead(t *testing.T) *winRead {
 	w := &winRead{adm: adm}
 	w.ident = &connectorv1.DirectoryIdentity{Identity: &connectorv1.DirectoryIdentity_AdForest{AdForest: &connectorv1.AdForestIdentity{
 		ForestRootNcGuid: w.guid(t, winDom)}}}
-	prov := write.NewADProvider(sess, nil, w.ident, &memPins{})
-	src, err := read.NewADSource(sess, prov)
-	if err != nil {
-		t.Fatal(err)
-	}
+	prov := adprov.NewADProvider(sess, nil, w.ident, &memPins{})
 	if w.dc, err = prov.BoundDC(ctx); err != nil {
 		t.Fatal(err)
 	}
-	w.cli = start(t, src)
+	w.cli = start(t, prov)
 	return w
 }
 
@@ -141,7 +132,7 @@ func (w *winRead) guid(t *testing.T, dn string) *connectorv1.Guid {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return write.GUIDToWire(g)
+	return provider.GUIDToWire(g)
 }
 
 func (w *winRead) add(t *testing.T, dn string, attrs map[string][]string) {
@@ -371,13 +362,13 @@ func TestWindowsLabReadPinRangedMemberAndTier0(t *testing.T) {
 		t.Fatalf("ordinary user verdict %v", hd.GetTier0())
 	}
 	t.Logf("EVIDENCE pin: user read served by pinned dsa=%x, parent = planted OU, verdict tier0=false", hd.GetObserved().GetDc().GetDsaGuid().GetValue())
-	other := write.GUIDToWire(guid.GUID{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16})
+	other := provider.GUIDToWire(guid.GUID{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16})
 	hd2, chunks2, done2, err := w.read(w.guid(t, userDN), other, true, "cn")
 	if err == nil || hd2 != nil || len(chunks2) != 0 || done2 != nil {
 		t.Fatalf("foreign pin served: err=%v", err)
 	}
 	t.Logf("EVIDENCE pin: a pin to another DSA GUID fails with no stream (%v)", err)
-	if _, _, _, err := w.read(write.GUIDToWire(guid.GUID{9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9}), w.dc.GetDsaGuid(), true, "cn"); err == nil {
+	if _, _, _, err := w.read(provider.GUIDToWire(guid.GUID{9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9}), w.dc.GetDsaGuid(), true, "cn"); err == nil {
 		t.Fatal("missing object read")
 	}
 
