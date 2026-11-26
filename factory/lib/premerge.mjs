@@ -898,7 +898,12 @@ export function failedGoTests(text) {
     if (t) { tests.add(t[1].split('/')[0]); continue; }
     const pkg = /^(ok|FAIL|\?)\s+(\S+)/.exec(line);
     if (!pkg) continue;
-    if (pkg[1] === 'FAIL' && GO_PKG.test(pkg[2])) out.set(pkg[2], tests);
+    if (pkg[1] === 'FAIL' && GO_PKG.test(pkg[2])) {
+      // A package run in parts (merge plan 5.13) has several result lines: add them up, and one part that failed
+      // without naming a test (a crash, a timeout) means the whole package has to run again.
+      const before = out.get(pkg[2]);
+      out.set(pkg[2], !before ? tests : before.size && tests.size ? new Set([...before, ...tests]) : new Set());
+    }
     tests = new Set();
   }
   return out;

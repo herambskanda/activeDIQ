@@ -24,17 +24,24 @@ fit:
 const GO = `#!/bin/sh
 if [ "$1" = list ]; then echo "example.com/m/pkg|$PWD/pkg|||"; exit 0; fi
 echo gotest >> $TRACE
+echo "$*" >> $TRACE.args
+if [ "$2" = -list ]; then printf 'TestA\\nTestB\\nTestC\\nTestD\\nBenchmarkX\\nok  example.com/m/pkg 0.1s\\n'; exit 0; fi
+# go-split.txt: the part that runs TestA fails it; the part that runs TestB crashes without naming a test.
+if [ -e go-split.txt ]; then case "$*" in *TestA*) printf -- '--- FAIL: TestA (1s)\\nFAIL\\texample.com/m/pkg\\t1s\\n'; exit 1;; esac; fi
+if [ -e go-crash.txt ]; then printf 'panic: test timed out after 45m0s\\nFAIL\\texample.com/m/pkg\\t2700s\\n'; exit 1; fi
+# go-onmain.txt: TestOld fails on every tree that has it, with a different running time each run.
+if [ -e go-onmain.txt ]; then n=$(wc -l < $TRACE.args); printf -- '--- FAIL: TestOld (%s.5s)\\n' "$n"; [ -e go-bad.txt ] || { printf 'FAIL\\texample.com/m/pkg\\t0.1s\\n'; exit 1; }; fi
 if [ -e go-bad.txt ]; then printf -- '--- FAIL: TestReal (0.1s)\\nFAIL\\texample.com/m/pkg\\t0.1s\\n'; exit 1; fi
 echo "ok  example.com/m/pkg 0.1s"
 `;
 const QUICK = 'internal/x/callers_test.go:5: files import tenantref without being permitted\n';
 
-async function run({ onMain = {}, branch, retry = true, mode = [] }) {
+async function run({ onMain = {}, branch, retry = true, mode = [], env = {} }) {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'lightbin-'));
   fs.writeFileSync(path.join(bin, 'go'), GO, { mode: 0o755 });
   const trace = path.join(bin, 'trace');
-  const saved = { PATH: process.env.PATH, TRACE: process.env.TRACE, LIGHT_FITNESS: process.env.LIGHT_FITNESS };
-  Object.assign(process.env, { PATH: `${bin}:${saved.PATH}`, TRACE: trace, LIGHT_FITNESS: 'fit' });
+  const saved = { PATH: process.env.PATH, TRACE: process.env.TRACE, LIGHT_FITNESS: process.env.LIGHT_FITNESS, LIGHT_SPLIT: process.env.LIGHT_SPLIT, LIGHT_SPLIT_PARTS: process.env.LIGHT_SPLIT_PARTS };
+  Object.assign(process.env, { PATH: `${bin}:${saved.PATH}`, TRACE: trace, LIGHT_FITNESS: 'fit', ...env });
   const argv = ['bash', path.join(REAL_FACTORY, 'bin', 'light-filter.sh'), ...mode];
   const f = makeFactory({ config: (c) => { c.dispatcher.pre_merge = { enabled: true, argv, timeout_minutes: 5, retry_failed_jobs: retry }; } });
   try {
@@ -50,7 +57,8 @@ async function run({ onMain = {}, branch, retry = true, mode = [] }) {
     commitAll(wt.path, 'work');
     const verdict = await runPreMergeGate(f.ctx, { id: 'T-9001', title: 'work' });
     const steps = fs.readFileSync(trace, 'utf8').split('\n').filter(Boolean);
-    return { verdict, count: (s) => steps.filter((x) => x === s).length, text: fs.readFileSync(verdict.log, 'utf8') };
+    const args = fs.existsSync(`${trace}.args`) ? fs.readFileSync(`${trace}.args`, 'utf8').split('\n').filter(Boolean) : [];
+    return { verdict, args, count: (s) => steps.filter((x) => x === s).length, text: fs.readFileSync(verdict.log, 'utf8') };
   } finally {
     for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     f.cleanup();
@@ -125,4 +133,44 @@ test('group mode does not stop early: the fitness checks still run, so every fai
   assert.ok(r.count('fitness') >= 1);
   assert.doesNotMatch(r.text, /early-stop/);
   assert.equal(r.verdict.findings.filter((l) => /prettier|tenantref/.test(l)).length, 2, r.verdict.findings.join('|'));
+});
+
+test('a Go test that fails on main too is not new, even though its running time differs, and only that test is re-run there', async () => {
+  const r = await run({ onMain: { 'go-onmain.txt': 'x\n' }, branch: {}, retry: false });
+  assert.match(r.text, /Go test failures all exist on main too/);
+  assert.equal(r.verdict.status, 'pass', r.verdict.summary);
+  assert.ok(r.args.some((a) => a.includes('-run ^(TestOld)$ example.com/m/pkg')), r.args.join('\n'));
+});
+
+test('a new Go failure beside an old one is still refused, naming only the new test', async () => {
+  const r = await run({ onMain: { 'go-onmain.txt': 'x\n' }, branch: { 'go-bad.txt': 'x\n' }, retry: false });
+  assert.equal(r.verdict.status, 'blocked', r.verdict.summary);
+  assert.match(r.text, /^--- FAIL: TestReal$/m);
+});
+
+const testRuns = (r) => r.args.filter((a) => a.startsWith('test ') && !a.startsWith('test -list'));
+
+test('a slow package runs in parts that together hold every listed test exactly once', async () => {
+  const r = await run({ branch: {}, retry: false, env: { LIGHT_SPLIT: 'm/pkg', LIGHT_SPLIT_PARTS: '3' } });
+  assert.equal(r.verdict.status, 'pass', r.verdict.summary);
+  const names = testRuns(r).flatMap((a) => /-run \^\(([\w|]+)\)\$ example\.com\/m\/pkg$/.exec(a)[1].split('|'));
+  assert.equal(testRuns(r).length, 3);
+  assert.deepEqual(names.sort(), ['TestA', 'TestB', 'TestC', 'TestD']);
+});
+
+test('a failure in one part refuses the ticket', async () => {
+  const r = await run({ branch: { 'go-split.txt': 'x\n' }, retry: false, env: { LIGHT_SPLIT: 'm/pkg' } });
+  assert.equal(r.verdict.status, 'blocked', r.verdict.summary);
+  assert.match(r.text, /^--- FAIL: TestA$/m);
+});
+
+test('a package that crashes or times out without naming a test no longer passes the filter', async () => {
+  const r = await run({ branch: { 'go-crash.txt': 'x\n' }, retry: false });
+  assert.equal(r.verdict.status, 'blocked', r.verdict.summary);
+  assert.match(r.text, /^FAIL example\.com\/m\/pkg$/m);
+});
+
+test('the same crash on main is not counted against the ticket', async () => {
+  const r = await run({ onMain: { 'go-crash.txt': 'x\n' }, branch: {}, retry: false });
+  assert.equal(r.verdict.status, 'pass', r.verdict.summary);
 });
