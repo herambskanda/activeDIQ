@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"debug/elf"
 	"encoding/hex"
 	"encoding/pem"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -70,7 +72,12 @@ func provisionKEK(ctx context.Context, tag string) (kekKit, func(), error) {
 	if _, err := docker(ctx, nil, "volume", "create", k.vol); err != nil {
 		return k, cleanup, err
 	}
-	id, err := docker(ctx, nil, "create", "-v", k.vol+":"+kekState, tag)
+	plat, err := docker(ctx, nil, "image", "inspect", "-f", "{{.Os}}/{{.Architecture}}", tag)
+	if err != nil {
+		return k, cleanup, err
+	}
+	plat = strings.TrimSpace(plat) // the image's own platform, so a foreign-architecture image is not refused
+	id, err := docker(ctx, nil, "create", "--platform", plat, "-v", k.vol+":"+kekState, tag)
 	if err != nil {
 		return k, cleanup, err
 	}
@@ -79,7 +86,7 @@ func provisionKEK(ctx context.Context, tag string) (kekKit, func(), error) {
 	if _, err := docker(ctx, &buf, "cp", "-", id+":"+kekState); err != nil {
 		return k, cleanup, err
 	}
-	args := []string{"run", "--rm", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--user", fmt.Sprintf("%d:%d", serviceUID, serviceUID), "-v", k.vol + ":" + kekState}
+	args := []string{"run", "--rm", "--platform", plat, "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--user", fmt.Sprintf("%d:%d", serviceUID, serviceUID), "-v", k.vol + ":" + kekState}
 	for _, e := range k.env {
 		args = append(args, "-e", e)
 	}
@@ -102,6 +109,16 @@ func docker(ctx context.Context, stdin io.Reader, args ...string) (string, error
 	return out.String(), nil
 }
 
+// uniqueVolume names a scratch Docker volume so that no other run on the same Docker host (a concurrent
+// verify, or a volume a crashed run left behind) can share it. A volume named after the port was shared when two
+// runs drew the same ephemeral port, and the second server then met a sealed TLS key from a different KEK
+// (keys: UnwrapFailed).
+func uniqueVolume(prefix string) string {
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	return prefix + "-" + strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + hex.EncodeToString(b[:])
+}
+
 func freePort() (int, error) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -111,18 +128,30 @@ func freePort() (int, error) {
 	return l.Addr().(*net.TCPAddr).Port, nil
 }
 
-// BuildImage builds cmd/server for linux (static, no cgo) and the scratch image from packaging/linux-oci.
+// BuildImage builds cmd/server for linux/amd64 (static, no cgo) and the scratch image from packaging/linux-oci.
 func BuildImage(ctx context.Context, repo, tag string) error {
+	return BuildImageFor(ctx, repo, tag, "amd64", nil)
+}
+
+// BuildImageFor builds cmd/server for linux/<arch> (static, no cgo, -trimpath) and the scratch image from
+// packaging/linux-oci for that platform. The Dockerfile has no RUN step, so an image for a foreign
+// architecture builds on any host without emulation. labels are added to the image. The binary's ELF
+// machine is checked against arch, so an image labelled arm64 cannot hold an amd64 binary.
+func BuildImageFor(ctx context.Context, repo, tag, arch string, labels map[string]string) error {
 	dir, err := os.MkdirTemp("", "host-image-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	build := exec.CommandContext(ctx, "go", "build", "-trimpath", "-o", filepath.Join(dir, "server"), "./cmd/server")
+	bin := filepath.Join(dir, "server")
+	build := exec.CommandContext(ctx, "go", "build", "-trimpath", "-o", bin, "./cmd/server")
 	build.Dir = repo
-	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
 	if b, err := build.CombinedOutput(); err != nil {
-		return fmt.Errorf("go build ./cmd/server: %v: %s", err, b)
+		return fmt.Errorf("go build ./cmd/server (linux/%s): %v: %s", arch, err, b)
+	}
+	if err := checkELFArch(bin, arch); err != nil {
+		return err
 	}
 	df, err := os.ReadFile(filepath.Join(repo, imageDockerfile))
 	if err != nil {
@@ -134,8 +163,43 @@ func BuildImage(ctx context.Context, repo, tag string) error {
 	if err := os.Mkdir(filepath.Join(dir, "tls"), 0o700); err != nil {
 		return err
 	}
-	_, err = docker(ctx, nil, "build", "-q", "-t", tag, dir)
-	return err
+	args := []string{"build", "-q", "--platform", "linux/" + arch, "-t", tag}
+	keys := make([]string, 0, len(labels))
+	for k := range labels {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		args = append(args, "--label", k+"="+labels[k])
+	}
+	if _, err = docker(ctx, nil, append(args, dir)...); err != nil {
+		return err
+	}
+	got, err := docker(ctx, nil, "image", "inspect", "-f", "{{.Os}}/{{.Architecture}}", tag)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(got) != "linux/"+arch {
+		return fmt.Errorf("the image %s is %s, want linux/%s", tag, strings.TrimSpace(got), arch)
+	}
+	return nil
+}
+
+// checkELFArch opens the built binary and fails when its machine is not the one arch names.
+func checkELFArch(path, arch string) error {
+	f, err := elf.Open(path)
+	if err != nil {
+		return fmt.Errorf("the built server is not an ELF binary: %v", err)
+	}
+	defer f.Close()
+	want := map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}[arch]
+	if want == 0 {
+		return fmt.Errorf("unsupported architecture %q (want amd64 or arm64)", arch)
+	}
+	if f.Machine != want {
+		return fmt.Errorf("the built server is %s, want %s", f.Machine, want)
+	}
+	return nil
 }
 
 type container struct{ id string }
@@ -258,7 +322,7 @@ func CollectOCI(ctx context.Context, repo string, pg *pgharness.Server, log func
 	if err != nil {
 		return o, err
 	}
-	vol := "host-proof-tls-" + strconv.Itoa(port)
+	vol := uniqueVolume("host-proof-tls")
 	defer func() { _, _ = docker(context.Background(), nil, "volume", "rm", "-f", vol) }()
 	c, err := runServer(ctx, tag, append([]string{
 		"ACTIVEDIQ_DATABASE_DSN=" + db.AppDSN(),
@@ -389,7 +453,7 @@ func expiredSetupProbe(ctx context.Context, tag, dsn string, kek kekKit, log fun
 	if err != nil {
 		return false, err
 	}
-	vol := "host-proof-tls-exp-" + strconv.Itoa(port)
+	vol := uniqueVolume("host-proof-tls-exp")
 	defer func() { _, _ = docker(context.Background(), nil, "volume", "rm", "-f", vol) }()
 	c, err := runServer(ctx, tag, append([]string{
 		"ACTIVEDIQ_DATABASE_DSN=" + dsn,
