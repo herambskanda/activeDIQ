@@ -38,6 +38,13 @@ func (m *Module) Register(r *module.Registrar) error {
 			return err
 		}
 	}
+	ret, err := SetRetention()
+	if err != nil {
+		return err
+	}
+	if err := r.Action(ret); err != nil {
+		return err
+	}
 	w, err := m.build()
 	if err != nil || w == nil {
 		return err
