@@ -459,3 +459,21 @@ test("a library filter with no match offers to clear it; the filter is in the UR
   await expect(page).toHaveURL(/\/reports$/);
   await expect(page.getByText("Logon activity").first()).toBeVisible();
 });
+
+test("Ctrl+K, type 'reports', the Pages entry opens the library (T-1271 AC1)", async ({ page }) => {
+  await serve(page);
+  await page.route("**/api/v1/directory/search", (route) =>
+    route.fulfill({ json: { asOf: "2026-11-01T15:00:00Z", refine: false, groups: [] } }),
+  );
+  await page.goto("/");
+  await expect(page.getByTestId("top-bar-search")).toBeVisible();
+  await page.keyboard.press("Control+KeyK");
+  const combobox = page.getByRole("combobox", { name: "Search" });
+  await expect(combobox).toBeVisible();
+  await combobox.fill("reports");
+  const entry = page.getByRole("option", { name: /Page Reports/ });
+  await expect(entry).toBeVisible();
+  await page.screenshot({ path: "../factory/demos/evidence/T-1271/palette-reports.png" });
+  await entry.click();
+  await expect(page).toHaveURL(/\/reports$/);
+});

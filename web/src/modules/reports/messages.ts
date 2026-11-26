@@ -168,6 +168,7 @@ export const catalogue = defineCatalogue("reports", {
     "{missing, number} did not answer. Dates are the latest logon found, “at least”: no value from the {answered, number} that answered does not mean the account never logged on.",
   hiddenGroupTitle: "{count, number} {label} hidden",
   show: "Show",
+  paletteReports: "Reports",
   hiddenLockedBody: "This report does not show them. They are counted, not deleted.",
   hiddenBody:
     "They are left out of the rows and counted in “checked”. They are not deleted from the data.",

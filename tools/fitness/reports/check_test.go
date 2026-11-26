@@ -39,6 +39,7 @@ type ReadScope struct{ n int }
 
 func NewReadScope(n int) ReadScope    { return ReadScope{n} }
 func (s ReadScope) Terms() []int      { return nil }
+func (s ReadScope) Granting(p int, tw bool) ReadScope { return s }
 func (s ReadScope) Token() (int, bool) { return 0, false }
 func (s ReadScope) Empty() bool       { return s.n == 0 }
 `,
@@ -275,6 +276,16 @@ import "` + mod + `/internal/platform/authz"
 func Mint() authz.ReadScope { return authz.NewReadScope(99) }
 `}), Options{})
 	expect(t, r, "RP2", "scope-producer", "run/mint.go:", "NewReadScope")
+}
+
+func TestRP2GrantingOutsideProducerFails(t *testing.T) {
+	r := run(t, tree(t, map[string]string{"internal/modules/reports/run/mint.go": `package run
+
+import "` + mod + `/internal/platform/authz"
+
+func Mint(s authz.ReadScope) authz.ReadScope { return s.Granting(1, true) }
+`}), Options{})
+	expect(t, r, "RP2", "scope-producer", "run/mint.go:", "Granting")
 }
 
 func TestRP2ProductImportOfAuthztestFails(t *testing.T) {

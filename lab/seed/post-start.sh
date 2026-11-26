@@ -18,6 +18,19 @@ samba-tool dsacl set --objectdn="OU=Managed,$BASEDN" \
   --sddl="(A;CI;CCDCLCLORPWPDTRC;;;$svc_sid)(OA;CI;CR;00299570-246d-11d0-a768-00aa006e0529;bf967aba-0de6-11d0-a285-00aa003049e2;$svc_sid)" >/dev/null
 echo "[lab] delegated OU=Managed to svc-activediq"
 
+# Tombstone visibility (T-2056): DirSync hands a tombstone to a non-administrator only when the account
+# can read the Deleted Objects container (List Contents + Read Property + Read Control; Samba needs no
+# Replicating Directory Changes for this). samba-tool dsacl cannot address that container (no show-deleted
+# control), so the ACE is spliced into its DACL and written with ldbmodify. Static ACE, lab SID only.
+del_dn="CN=Deleted Objects,$BASEDN"
+del_sd=$(ldbsearch -H /var/lib/samba/private/sam.ldb --show-deleted -b "$del_dn" -s base nTSecurityDescriptor 2>/dev/null \
+  | sed -n '/^nTSecurityDescriptor: /,/^$/p' | sed 's/^nTSecurityDescriptor: //;s/^ //' | tr -d '\n')
+case "$del_sd" in *"S:"*) ;; *) echo "[lab] cannot read the Deleted Objects descriptor" >&2; exit 1;; esac
+new_sd="${del_sd%%S:*}(A;;LCRPRC;;;$svc_sid)S:${del_sd#*S:}"
+printf 'dn: %s\nchangetype: modify\nreplace: nTSecurityDescriptor\nnTSecurityDescriptor: %s\n' "$del_dn" "$new_sd" \
+  | ldbmodify -H /var/lib/samba/private/sam.ldb --show-deleted >/dev/null
+echo "[lab] granted svc-activediq read on Deleted Objects"
+
 # Read of the Password Settings Container, as a customer delegates it (reports-2 spec §13): the AD default
 # ACL hides the container from everyone but Domain Admins, and an unreadable container looks like "no PSOs".
 # Without this the sync cannot prove the PSO set was read and every lockout state stays Unknown (T-1936).

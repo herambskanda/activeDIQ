@@ -107,6 +107,12 @@ type Dataset struct {
     Rels      []Rel          // every other relation a fragment may read, each through {rel.<id>} (§3.3)
     Columns   []Column
     Freshness FreshnessSource
+    // T-2129 (R3, audit-dataset-history §5.3, §6): RequiresPermission gates the dataset (Registry.Visible hides
+    // it from a runner without it; Compile refuses a ReadScope not produced for it). ScopeClass names the
+    // base-table column trimming rows: directory rows follow the delegation scope, store and tenant rows need
+    // ReadScope.TenantWide (the permission held through a tenant root, no token layer).
+    RequiresPermission authz.Permission
+    ScopeClass         Ident
     Tables    []string       // every table any anchor or rel names; Boot checks owners.gen.tsv (ADR-0003 rule 6)
 }
 
@@ -172,7 +178,7 @@ type JSONAttr struct{ Col Ident; Key string; As ValueType }      // t."attribute
 type Derived  struct{ SQL Fragment }                             // §3.3: constant SQL with slots
 type PerDC    struct{ Attr PerDCAttr; Agg PerDCAgg }             // §6.5: filled after the query, never SQL
 
-type FreshnessSource uint8 // FreshNCWatermark | FreshPolicyRead | FreshPerDC
+type FreshnessSource uint8 // FreshNCWatermark | FreshPolicyRead | FreshPerDC | FreshProjection (T-2129)
 ```
 
 **Identifiers (P5 rule 3).** `Ident` is a string that `report` validates against

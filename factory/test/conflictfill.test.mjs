@@ -137,8 +137,12 @@ test('size 1 (batching off): the pre-check is not used and a conflicting ticket 
     let checks = 0;
     const orig = d.reopenIfConflicting.bind(d);
     d.reopenIfConflicting = async (t) => { checks++; return orig(t); };
+    const gated = [];
+    const run = d.runGate;
+    d.runGate = (ctx, tickets, opts) => { gated.push(...tickets.map((t) => t.id)); return run(ctx, tickets, opts); };
     await pass(d); await pass(d);
-    assert.equal(checks, 0, 'not consulted at size 1');
+    assert.ok(gated.includes(a.id), 'the pre-check is not used at size 1: the ticket reaches the trial merge');
+    assert.equal(checks, 1, 'and the conflict it finds is confirmed once, without merging, before the reopen');
     assert.equal(byId(f)[a.id].status, 'in_progress');
     assert.deepEqual(mergedOrder(f), [b.id]);
   } finally { f.cleanup(); }

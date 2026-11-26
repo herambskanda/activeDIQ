@@ -16,6 +16,7 @@ import {
 } from "../ds/components";
 import { collectContributions, matchRoute, type WebModule } from "./modules";
 import {
+  applyAccountLocale,
   loadPermissions,
   loadSession,
   SIGN_IN_PATH,
@@ -104,6 +105,11 @@ export function Shell({
     return () => {
       live = false;
     };
+  }, [session, client]);
+
+  // The saved account language drives locale resolution once there is an account to ask.
+  useEffect(() => {
+    if (session === "active") void applyAccountLocale(client);
   }, [session, client]);
 
   useEffect(() => {
