@@ -1,0 +1,75 @@
+{
+  "objectGuid": {
+    "value": "h8t7n96XTL2ou7jGhArbbw=="
+  },
+  "state": "OBJECT_STATE_LIVE",
+  "dn": {
+    "displayDn": "CN=grp843502,OU=t1320-843502,DC=win,DC=activediq,DC=test"
+  },
+  "parentGuid": {
+    "value": "eecWKA7VSLis7DlyyKVnDA=="
+  },
+  "attributes": [
+    {
+      "name": "grouptype",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "int32Value": -2147483646
+        }
+      ]
+    },
+    {
+      "name": "name",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "text": "grp843502"
+        }
+      ]
+    },
+    {
+      "name": "objectclass",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "text": "top"
+        },
+        {
+          "text": "group"
+        }
+      ]
+    },
+    {
+      "name": "objectsid",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "sid": {
+            "value": "AQUAAAAAAAUVAAAA+Dq3tTpOfba5tfeLbywAAA=="
+          }
+        }
+      ]
+    },
+    {
+      "name": "samaccountname",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "text": "t1320g843502"
+        }
+      ]
+    },
+    {
+      "name": "whencreated",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "time": {
+            "at": "2026-11-14T06:57:52Z"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -98,8 +98,42 @@ check "T-1162: a planted key inside the allowlisted evidence file is still flagg
 fake_aws > planted-new-file.txt
 check "T-1162: a planted key in a new file is flagged" nonzero tools/secrets/scan.sh --tree-only
 
-# T-1610: the history scan covers the merge result's ancestry (HEAD), not every local ref
+# T-1605: the T-1002 canary-password and T-0537 evidence-log allowlists (.gitleaks.toml, T-2239) hide ONLY those exact lines in
+# those exact files, in both tree and history mode.
 new_repo "$work/r6"
+mkdir -p internal/platform/notify/mail internal/modules/notify factory/demos/evidence/T-0537
+ap() { printf '\t%s = "%s%s"\n' 'authPass' 'p4ss-w0rd-' 'unique-7f3a'; }
+rp() { printf 'const %s = "%s%s"\n' 'relayPassword' 'Sup3r-Secret-' 'relay-pw-91c4'; }
+ap > internal/platform/notify/mail/auth_test.go
+rp > internal/modules/notify/credentials_test.go
+logline > factory/demos/evidence/T-0537/linux-tests-main-376c7eebc.txt
+check "T-1605: the three known fixture lines in their exact files are allowlisted (tree)" 0 tools/secrets/scan.sh --tree-only
+git add -A && git -c core.hooksPath=/dev/null commit -q -m fixtures
+check "T-1605: the three known fixture lines in their exact files are allowlisted (history)" 0 tools/secrets/scan.sh --history-only
+rp > internal/modules/notify/other_test.go
+check "T-1605: the canary line in any other file is still flagged" nonzero tools/secrets/scan.sh --tree-only
+rm internal/modules/notify/other_test.go
+printf 'const %s = "%s%s"\n' 'relayPassword' 'Q7vX-relay-' 'pw-k2Lm9Zr4T8wB' > internal/modules/notify/credentials_test.go
+check "T-1605: a different password value in the allowlisted file is still flagged" nonzero tools/secrets/scan.sh --tree-only
+rp > internal/modules/notify/credentials_test.go
+logline > factory/demos/evidence/T-0537/linux-tests-other.txt
+check "T-1605: the evidence log line in a different T-0537 file is still flagged" nonzero tools/secrets/scan.sh --tree-only
+rm factory/demos/evidence/T-0537/linux-tests-other.txt
+
+# T-1912: the four scoped allowlists hide ONLY their exact line in their exact file
+new_repo "$work/r6b"
+mf=internal/platform/notify/mail/auth_test.go; mkdir -p "$(dirname "$mf")"
+fix() { printf 'const %s = "%s"\n' "$1" "$2"; }   # fixture assembled from fragments, this file stays clean
+fix authPass "p4ss-w0rd-""unique-7f3a" > "$mf"
+check "T-1912: the known fixture password line in its exact file is allowlisted" 0 tools/secrets/scan.sh --tree-only
+cp "$mf" elsewhere_test.go
+check "T-1912: the same fixture line in another path is still flagged" nonzero tools/secrets/scan.sh --tree-only
+rm elsewhere_test.go
+fix authPass "Xk9vR2mQ7zLw""4Tn8Bf3Yc6" >> "$mf"
+check "T-1912: a different password planted in the allowlisted file is still flagged" nonzero tools/secrets/scan.sh --tree-only
+
+# T-1610: the history scan covers the merge result's ancestry (HEAD), not every local ref
+new_repo "$work/r8"
 git checkout -q -b factory/T-9001
 fake_aws > other-branch-leak.txt; git add other-branch-leak.txt; git commit -q --no-verify -m "unmerged leak"
 git checkout -q main
@@ -115,7 +149,7 @@ git checkout -q factory/T-9002; git merge -q --no-edit main
 check "T-1610: a key that ever landed on main fails the gate for the merged candidate" nonzero tools/secrets/scan.sh --history-only
 
 # T-1610: the all-refs sweep files a P0 security-sensitive bug for the owning ticket and never blocks
-new_repo "$work/r7"
+new_repo "$work/r9"
 git checkout -q -b factory/T-9001
 fake_aws > leak.txt; git add leak.txt; git commit -q --no-verify -m "unmerged leak"
 git checkout -q main
