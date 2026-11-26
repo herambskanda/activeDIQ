@@ -79,8 +79,6 @@ func Count(ctx context.Context, tx store.Tx, q Query) (int64, error) {
 	return n, nil
 }
 
-// wrapErr maps the statement timeout (57014) to ErrQueryTimeout when the caller's context is still
-// live; a cancelled context stays the context's error. Other errors pass through unchanged.
 // noJIT turns PostgreSQL's JIT off for the rest of tx. A report query is a wide generated expression (a
 // subselect per duplicate column, one CASE per derived column) over a plan whose cost estimate crosses
 // the JIT threshold, and compiling it cost 2.5 to 3 s on a 200,000-row first page that executes in 1.2 s
@@ -92,6 +90,8 @@ func noJIT(ctx context.Context, tx store.Tx) error {
 	return nil
 }
 
+// wrapErr maps the statement timeout (57014) to ErrQueryTimeout when the caller's context is still
+// live; a cancelled context stays the context's error. Other errors pass through unchanged.
 func wrapErr(ctx context.Context, err error) error {
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "57014" && ctx.Err() == nil {
