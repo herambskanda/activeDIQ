@@ -5,15 +5,15 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 
+	"github.com/skenzeriq/activediq/internal/directory/search"
 	"github.com/skenzeriq/activediq/internal/modules/directory/api"
-	"github.com/skenzeriq/activediq/internal/modules/search"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
 	"github.com/skenzeriq/activediq/internal/platform/authn/tenantref"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 )
 
-// UniversalSearch is the search service (modules/search). *search.Service implements it.
+// UniversalSearch is the search service (directory/search). *search.Service implements it.
 type UniversalSearch interface {
 	Search(ctx context.Context, c search.Call) (search.Result, error)
 }
@@ -153,11 +153,26 @@ func searchHit(h search.Hit) (api.DirectorySearchHit, error) {
 			*f.dst = &v
 		}
 	}
-	if h.Deleted {
-		out.Status = append(out.Status, api.DirectorySearchChip{Kind: api.DirectorySearchChipKindDeleted})
+	for _, c := range h.Status {
+		chip := api.DirectorySearchChip{Kind: api.DirectorySearchChipKind(c.Kind), Days: c.Days}
+		if !c.At.IsZero() {
+			ts := apitypes.NewTimestamp(c.At)
+			chip.At = &ts
+		}
+		out.Status = append(out.Status, chip)
 	}
-	if h.Disabled {
-		out.Status = append(out.Status, api.DirectorySearchChip{Kind: api.DirectorySearchChipKindDisabled})
+	if h.Title != "" || h.Office != "" || h.Department != "" {
+		d := api.DirectorySearchDisambiguator{}
+		for _, f := range []struct {
+			dst **string
+			v   string
+		}{{&d.Title, h.Title}, {&d.Office, h.Office}, {&d.Department, h.Department}} {
+			if f.v != "" {
+				v := f.v
+				*f.dst = &v
+			}
+		}
+		out.Disambiguator = &d
 	}
 	return out, nil
 }

@@ -60,6 +60,7 @@ type Server struct {
 	budget     *bodyBudget // authenticated routes: total minus the anonymous slice
 	anonBudget *bodyBudget // anonymous routes only
 	console    fs.FS       // the built console, or nil (WithConsole)
+	nonAPI     []nonAPIRoute
 
 	trustedProxies []netip.Prefix
 
@@ -191,6 +192,15 @@ func Build(doc Document, tags []TagHandlers, policy Policy, catalogue Permission
 				Permission: m.Permission, Anonymous: m.Permission == "anonymous", Host: host})
 		}
 	}
+	for _, n := range s.nonAPI {
+		if n.path == "/api" || strings.HasPrefix(n.path, "/api/") || n.h == nil || n.method == "" {
+			fail("non-API route %s %s: needs a method and a handler and must not be under /api/", n.method, n.path)
+			continue
+		}
+		if err := s.mountNonAPI(n); err != nil {
+			fail("non-API route %s %s: %v", n.method, n.path, err)
+		}
+	}
 	missing := map[string]bool{}
 	for _, op := range doc.ops {
 		if !contributed[op.Tag] {
@@ -232,6 +242,16 @@ func (s *Server) mount(rt Route, host string) (err error) {
 		}
 	}()
 	s.mux.Handle(m.Method+" "+apiPrefix+m.Path, s.routeHandler(rt, host))
+	return nil
+}
+
+func (s *Server) mountNonAPI(n nonAPIRoute) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("pattern conflicts: %v", r)
+		}
+	}()
+	s.mux.Handle(n.method+" "+n.path, n.h)
 	return nil
 }
 
