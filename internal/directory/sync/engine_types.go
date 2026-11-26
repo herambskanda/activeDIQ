@@ -45,6 +45,10 @@ type (
 		Claim(ctx context.Context, tx store.Tx, k Key, l jobs.Lease) (Cursor, error)
 		CompleteScan(ctx context.Context, tx store.Tx, k Key, l jobs.Lease, at time.Time) (Cursor, error)
 	}
+	// PolicyStore stores a domain's password and lockout policy (inventory.PolicyWriter).
+	PolicyStore interface {
+		SetDomainPolicy(ctx context.Context, tx store.Tx, connection inventory.ConnectionID, nc inventory.GUID, p inventory.DomainPolicy, observed time.Time) error
+	}
 	// CycleWriter records a cycle (DM-26) in the caller's transaction (Cycles).
 	CycleWriter interface {
 		Record(ctx context.Context, tx store.Tx, rec CycleRecord) (Recorded, error)
@@ -238,6 +242,9 @@ type Engine struct {
 	Source   ConnectorSource
 	Ingester Ingest
 	Cursors  Cursors
+	// Policies receives the policy read off each domain head in the domain's last batch, in the same
+	// transaction as the pass. Nil stores none (every account's lockout state then reads Unknown).
+	Policies PolicyStore
 	// Cycles records the DM-26 row of every cycle: the complete row in the transaction of the last batch,
 	// a failed row in a transaction of its own.
 	Cycles CycleWriter
