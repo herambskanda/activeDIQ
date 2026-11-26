@@ -2064,13 +2064,21 @@ landed prints `pending`; the owning build ticket flips `Landed` in `tools/fitnes
 
 ## 11. Retention
 
-- Runs, rows and exports expire 7 days after `finished_at`. This is fixed at 2a (`[PROPOSED]`).
+- Runs, rows and exports expire after the tenant's retention setting from `finished_at`: 1 to 30 days,
+  default 7 (`[PROPOSED]`). The value is read when a run or export finishes, so a change governs later
+  results only; stored results keep the expiry they were given. Run and export records are still deleted
+  30 days after `expires_at` (fixed, not a setting).
 - `reports.retention`:
   - flips runs past `expires_at` to `expired`;
   - deletes their rows in batches of 10,000;
   - marks their exports `expired`.
 - `blob.Sweep` removes the expired artefact blobs.
-- The tenant setting of 1 to 30 days (spec §8.1) is row B15, after 2a.
+- **The setting (T-0969, row B15).** `report_settings` (migration 0105, one row per tenant, `retention_days`
+  CHECK 1–30, `version`; no row = 7) is written only by the configuration Action `reports.retention.set`
+  (`modules/reports/retention_action.go`, reversible, permission `reports.retention.set`, held by no built-in
+  role). Plan is the preview and refuses a value outside 1–30; Apply is version-checked; the audit event
+  `reports.retention.set` carries `retention_days` before and after; the kernel's undo runs the inverse (the
+  before-image). `run.SettingsStore` reads it in the finishing transaction (`run.RetentionIn`).
 
 ## 12. Build-ticket breakdown (for the project-manager, T-0869)
 
@@ -2103,7 +2111,7 @@ with the same owners. Existing tickets are named by ID. "AC" means reports-2a §
 | **B12** | Screens: library and `/` search, run and results grid (sort, column filters, column chooser, row count, freshness, coverage, hidden-group banner), export dialog, schedule sheet; empty, error, stale and loading states | frontend-engineer | T-0866, T-0867, B4 (then B9, B11 per screen) | FR-01, FR-02, FR-04, FR-13, FR-32; AC-44 |
 | **B13** | Scale-tier calibration: row caps, sort p95 on 1M rows (ADR-0010 budget), per-DC read cap, report accuracy | test-engineer | B7, B8, B9 | FR-12, FR-18; AC-21, AC-22, AC-23, AC-39 |
 | **B14** (done, T-0968; accepted 2026-11-01) | ADR-0010 to `accepted`: confirm RP3–RP5 are green in CI and update the ADR status | solution-architect | T-0873, B4, B9 | none (ADR ladder) |
-| **B15** | (after 2a) Report retention tenant setting, 1–30 days, as a configuration Action | reporting-engineer | B4 | spec §8.1 retention |
+| **B15** | (built, T-0969) Report retention tenant setting, 1–30 days, as a configuration Action | reporting-engineer | B4 | spec §8.1 retention |
 
 **Coverage check:** every FR-01 to FR-32 appears in at least one row above.
 
