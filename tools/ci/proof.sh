@@ -1462,8 +1462,9 @@ cp "$root/.github/workflows/release.yml" "$wf/"
 # --- fitness-agent-host (T-0554) ----------------------------------------------------------------
 # The Go-test half (P1-P8, F1) is judged from `go test -json`; judgeTests' cases fail on a failed,
 # skipped or deleted test (tools/fitness/agenthost/check_test.go). The CLI cases below use -skip-tests.
-ah="$tmp/agenthost"; mkdir -p "$ah/proto/skenzeriq/agent/v1" "$ah/proto/activediq/addc/v1" "$ah/proto/activediq/fleet/v1"
+ah="$tmp/agenthost"; mkdir -p "$ah/proto/skenzeriq/agent/v1" "$ah/proto/activediq/addc/v1" "$ah/proto/activediq/fleet/v1" "$ah/proto/activediq/connector/v1"
 cp "$root/proto/activediq/fleet/v1/fleet.proto" "$ah/proto/activediq/fleet/v1/"
+cp "$root"/proto/activediq/connector/v1/*.proto "$ah/proto/activediq/connector/v1/"
 cat >"$ah/proto/skenzeriq/agent/v1/agent.proto" <<'PROTO'
 syntax = "proto3";
 package skenzeriq.agent.v1;
