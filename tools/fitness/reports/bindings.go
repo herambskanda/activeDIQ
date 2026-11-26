@@ -2,15 +2,6 @@ package main
 
 import (
 	"context"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
-	"os"
-	"path/filepath"
-	"slices"
-	"sort"
-	"strings"
 
 	"github.com/skenzeriq/activediq/tools/fitness/internal/boundtest"
 )
@@ -45,7 +36,7 @@ var defaultBindings = []binding{
 		What: "every derived column matches its reference implementation (FR-09, AC-49)"},
 	{Check: "RP9", Name: "Test_run_read_bound_to_runner_and_scope", Pkg: "./internal/modules/reports/run", Landed: true, Owner: "B4",
 		What: "a run read is bound to the runner and the scope that produced it (reports contract §6.6; FR-07, FR-30)"},
-	{Check: "RP10", Name: "Test_delivery_link_authorised_by_delivery_row", Pkg: "./internal/modules/reports/schedule", Owner: "B11",
+	{Check: "RP10", Name: "Test_delivery_link_authorised_by_delivery_row", Pkg: "./internal/modules/reports/export", Landed: true, Owner: "B11",
 		What: "a delivery link is authorised by its Delivery row (reports contract §7.2; FR-24, AC-47)"},
 	{Check: "RP11", Name: "Test_dataset_reveals_nothing_outside_scope", PerDataset: true, Landed: true, Owner: "B3, B6",
 		What: "a dataset reveals no name, GUID or aggregate from outside the read scope, once per registered dataset (reports contract §3.3; LF-39, FR-07)"},
@@ -53,7 +44,7 @@ var defaultBindings = []binding{
 
 // runBindings runs the landed bindings and lists the others as pending.
 func runBindings(ctx context.Context, root string, bs []binding, datasets []string, run boundtest.Runner) ([]Violation, []string, error) {
-	declared, err := declaredTests(root)
+	declared, err := boundtest.Declared(root)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -98,48 +89,4 @@ func runBindings(ctx context.Context, root string, bs []binding, datasets []stri
 		vs = append(vs, Violation{f.Check, f.Kind, f.Where, f.Msg})
 	}
 	return vs, pending, nil
-}
-
-// declaredTests maps each top-level Test function name to the "./dir" packages declaring it.
-func declaredTests(root string) (map[string][]string, error) {
-	out := map[string][]string{}
-	fset := token.NewFileSet()
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			switch d.Name() {
-			case ".git", "node_modules", "testdata", "vendor", "web", "factory", "knowledge", ".activeDIQ-worktrees":
-				if p != root {
-					return filepath.SkipDir
-				}
-			}
-			return nil
-		}
-		if !strings.HasSuffix(p, "_test.go") {
-			return nil
-		}
-		src, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		f, err := parser.ParseFile(fset, p, src, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		dir := "./" + relSlash(root, filepath.Dir(p))
-		for _, d := range f.Decls {
-			if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil && strings.HasPrefix(fd.Name.Name, "Test") {
-				if !slices.Contains(out[fd.Name.Name], dir) {
-					out[fd.Name.Name] = append(out[fd.Name.Name], dir)
-				}
-			}
-		}
-		return nil
-	})
-	for _, v := range out {
-		sort.Strings(v)
-	}
-	return out, err
 }
