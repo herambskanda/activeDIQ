@@ -22,7 +22,6 @@ the URL: `/reports/<id>?preset=&days=&cols=&f=col:op:value&svc=1&sort=&order=&ro
 row of a change-history report (dataset `inventory.object_changes`: USR-06, GRP-05, CMP-03, CTC-02,
 OU-02): it opens the docked `RowDetailPane` (`row-detail.tsx`) and is not part of the run key.
 
-
 ## Text and localisation (ADM-007)
 
 A module carries no user-visible literal. Its text lives in `messages.ts`
