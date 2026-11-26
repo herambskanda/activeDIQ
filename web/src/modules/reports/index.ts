@@ -9,6 +9,11 @@ export const reportsModule: WebModule = {
   register(r) {
     r.route({ path: "/reports", component: LibraryPage });
     r.route({ path: "/reports/*", component: ReportPage });
-    r.nav({ id: "reports.library", label: t("navReports"), route: "/reports", requires: "reports.run" });
+    r.nav({
+      id: "reports.library",
+      label: t("navReports"),
+      route: "/reports",
+      requires: "reports.run",
+    });
   },
 };
