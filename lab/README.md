@@ -23,7 +23,7 @@ Full runbook (accounts, ports, what is seeded, **what Samba cannot test**, troub
 | `docker-compose.yml`, `lab.mk` | the stack and the `make lab-*` targets (root `Makefile` includes `lab.mk`) |
 | `samba/` | image recipe (`Dockerfile`) and `entrypoint.sh` (init / serve / restore / healthcheck) |
 | `seed/generate.py` | deterministic seed generator (LDIF + manifest); `seed/post-start.sh` does protocol-level steps; `seed/schema-seed.sh` adds the 0x200-only custom schema attribute (lab-only override) |
-| `tests/` | `test_generate.py` (unit, no Docker), `verify.sh` (live, with `inner-*.sh` run in the container) |
+| `tests/` | `test_generate.py` (unit, no Docker), `verify.sh` (live, with `inner-*.sh` run in the container), `account_state_live.py` + `account-state.sh` (`make lab-test-account-state`, T-1135) |
 | `bin/` | `lab-env` (random credentials), `lab-info` |
 
 Generated and gitignored: `.lab.env` (credentials), `.lab-ca.pem` (trust anchor). Credentials are random per
@@ -37,3 +37,4 @@ SearchResultReference in scoped searches. `referral_fault_test.go` runs it over 
 (no lab needed); `ldapfault_lab_test.go` (tag `lab`, `make lab-test-connector`) runs it in front of the
 Samba lab. The real-Windows-DC case is `TestReferralWindowsRealDCPending`: it shows as SKIP/PENDING in
 `go test -v` output until the Windows lab can host a referral.
+- Proxmox lab pool (T-1326): `make proxmox-lab-bootstrap|revoke|test`, driver `lab/proxmox/bin/proxmox-lab`; runbook windows-lab.md §10.
