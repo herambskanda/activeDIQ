@@ -263,10 +263,14 @@ func TestDirSyncNamedSecretFailsBeforeAnyRequest(t *testing.T) {
 
 func TestDirSyncControlsAreClosed(t *testing.T) {
 	ctrls := dirSyncControls([]byte{1})
-	if len(ctrls) != 2 || ctrls[0].GetControlType() != ldap.ControlTypeDirSync || ctrls[1].GetControlType() != "1.2.840.113556.1.4.417" {
+	if len(ctrls) != 3 || ctrls[0].GetControlType() != ldap.ControlTypeDirSync || ctrls[1].GetControlType() != "1.2.840.113556.1.4.417" ||
+		ctrls[2].GetControlType() != oidExtendedDN {
 		t.Fatalf("controls %v", ctrls)
 	}
-	for _, c := range ctrls {
+	if bytes.Contains(ctrls[2].Encode().Bytes(), []byte{0x01, 0x01, 0xff}) {
+		t.Error("extended-DN control must be non-critical: a DC that ignores it sends plain DNs")
+	}
+	for _, c := range ctrls[:2] {
 		if !bytes.Contains(c.Encode().Bytes(), []byte{0x01, 0x01, 0xff}) { // BOOLEAN TRUE
 			t.Errorf("%s not critical", c.GetControlType())
 		}
@@ -318,6 +322,28 @@ func TestDirSyncRequestHasNoFlagsOrControls(t *testing.T) {
 	}
 	if want := []string{"NC", "Cookie", "Attributes"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("DirSyncRequest fields %v, want %v", got, want)
+	}
+}
+
+// T-2056: with the extended-DN control a link value arrives as <GUID=…>;<SID=…>;dn (Samba also
+// extends the entry's own name). The value bytes stay as sent so the consumer can read the GUID;
+// the change's DN is plain.
+func TestDecodeChangeExtendedDN(t *testing.T) {
+	s := &Session{schema: DefaultSchema()}
+	g := "<GUID=0123456789abcdef0123456789abcdef>;<SID=S-1-5-21-1-2-3-1105>;CN=a\\,b,DC=lab,DC=test"
+	e := &ldap.Entry{DN: "<GUID=fedcba9876543210fedcba9876543210>;CN=grp,DC=lab,DC=test", Attributes: []*ldap.EntryAttribute{
+		{Name: "objectGUID", ByteValues: [][]byte{[]byte("0123456789abcdef")}},
+		{Name: "member;range=1-1", ByteValues: [][]byte{[]byte(g)}},
+	}}
+	c, _, err := s.decodeChange(e, map[string]struct{}{"member": {}}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DN != "CN=grp,DC=lab,DC=test" {
+		t.Errorf("DN %q", c.DN)
+	}
+	if len(c.Attributes) != 1 || c.Attributes[0].Op != OpValuesAdded || string(c.Attributes[0].Values[0]) != g {
+		t.Errorf("attributes %+v", c.Attributes)
 	}
 }
 

@@ -67,6 +67,7 @@ func (c *consoleStack) Tags() apihost.TagHandlers {
 	h := authn.Handlers{
 		Password:     authnhttp.PasswordCookies{Factor: c.Local},
 		SecondFactor: authnhttp.TOTPCookies{Factor: c.Second},
+		StepUp:       c.StepUp,
 		Profiles:     c.Accounts,
 		Permissions:  heldPermissions{c},
 		Log:          c.log,
