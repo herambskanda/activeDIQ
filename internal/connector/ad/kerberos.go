@@ -15,6 +15,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/skenzeriq/activediq/internal/connector/ad/gssapi"
+	"github.com/skenzeriq/activediq/internal/connector/ad/sspi"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 )
 
@@ -29,6 +30,10 @@ type Kerberos struct {
 	Keytab    secret.Secret // keytab file contents; exposed only while the Kerberos client is built
 	// KDCs are host or host:port (default 88). Empty means DNS SRV discovery for the realm.
 	KDCs []string
+	// Integrated (Windows server profile only, T-1020) binds with SSPI as the identity the process runs
+	// as, normally a gMSA: no keytab and no password exist in the product. Principal, Realm, Keytab and
+	// KDCs must then be empty. The channel binding is built exactly as for a keytab bind.
+	Integrated bool
 }
 
 func (Kerberos) String() string   { return "ad.Kerberos{redacted}" }
@@ -41,6 +46,15 @@ var (
 )
 
 func (k Kerberos) validate() error {
+	if k.Integrated {
+		if k.Principal != "" || k.Realm != "" || !k.Keytab.IsEmpty() || len(k.KDCs) > 0 {
+			return fail(CodeInvalidArgument, "an integrated kerberos identity takes no principal, realm, keytab or KDC", nil)
+		}
+		if !integratedSupported {
+			return fail(CodeInvalidArgument, "an integrated kerberos identity needs the Windows server profile", nil)
+		}
+		return nil
+	}
 	if !principalRe.MatchString(k.Principal) || !realmRe.MatchString(k.Realm) || k.Keytab.IsEmpty() {
 		return fail(CodeInvalidArgument, "kerberos identity needs principal, realm and keytab", nil)
 	}
@@ -122,7 +136,33 @@ func bindGSSAPI(conn *ldap.Conn, k Kerberos, spnHost string) error {
 	if err != nil {
 		return fail(CodeBindFailed, "no channel binding", nil)
 	}
+	if k.Integrated {
+		return bindSSPI(conn, cb, spnHost)
+	}
 	return bindWithKeytab(conn, k, cb, spnHost)
+}
+
+// bindSSPI runs the SASL GSSAPI handshake through the Windows SSPI Kerberos package as the process
+// identity. It is the only other GSSAPIBind call site, in the same function as the keytab path, so the
+// channel binding is always built first.
+func bindSSPI(conn *ldap.Conn, cb *krb5gssapi.ChannelBinding, spnHost string) error {
+	cbs, err := sspi.SecChannelBindings(cb)
+	if err != nil {
+		return fail(CodeBindFailed, "no channel binding", nil)
+	}
+	c, err := sspi.New(cbs)
+	if err != nil {
+		return fail(CodeBindFailed, "sspi unavailable", nil)
+	}
+	defer c.Close()
+	spn := "ldap/" + strings.ToLower(strings.TrimSuffix(spnHost, "."))
+	if err := conn.GSSAPIBind(c, spn, ""); err != nil {
+		if le, ok := err.(*ldap.Error); ok {
+			return fail(CodeBindFailed, "ldap result "+fmt.Sprint(int(le.ResultCode)), nil)
+		}
+		return fail(CodeBindFailed, "gssapi handshake failed", nil)
+	}
+	return nil
 }
 
 // bindWithKeytab parses the keytab, runs the handshake and wipes the parsed keys on every path.
@@ -138,10 +178,53 @@ func bindWithKeytab(conn *ldap.Conn, k Kerberos, cb *krb5gssapi.ChannelBinding, 
 	if ktErr != nil {
 		return fail(CodeInvalidArgument, "keytab unreadable", nil)
 	}
+	if err := dropNonAESKeys(kt); err != nil {
+		return err
+	}
 	if keytabParsed != nil {
 		keytabParsed(kt)
 	}
 	return gssapiHandshake(conn, k, kt, conf, cb, spnHost)
+}
+
+// dropNonAESKeys removes every keytab entry whose key is not AES (etype 17 or 18, the only ones
+// krb5Config requests) and wipes the removed keys. The pinned go-krb5 does not enforce
+// PermittedEnctypes: it takes the pre-authentication etype from the ETYPE-INFO2 of an
+// unauthenticated KRB-ERROR and the reply key from the AS-REP's etype, so a rogue or on-path KDC
+// could otherwise make the client encrypt its timestamp with the account's RC4 key (the NT hash)
+// and hand an offline-crackable blob to an attacker (T-0856, TM-TB3-T14). With no RC4 key in the
+// keytab the client cannot answer such a request at all. A keytab left with no AES key is refused.
+func dropNonAESKeys(kt *keytab.Keytab) error {
+	kept := kt.Entries[:0]
+	for _, e := range kt.Entries {
+		if e.Key.KeyType == etypeID.AES256_CTS_HMAC_SHA1_96 || e.Key.KeyType == etypeID.AES128_CTS_HMAC_SHA1_96 {
+			kept = append(kept, e)
+			continue
+		}
+		clear(e.Key.KeyValue)
+	}
+	clear(kt.Entries[len(kept):]) // drop the stale struct copies left behind by the compaction
+	kt.Entries = kept
+	if len(kept) == 0 {
+		return fail(CodeInvalidArgument, "keytab has no AES keys", nil)
+	}
+	return nil
+}
+
+// checkKeytab parses the keytab only to refuse an unusable one before any network traffic; the
+// parsed copy is wiped before it returns.
+func (k Kerberos) checkKeytab() error {
+	var kt *keytab.Keytab
+	var ktErr error
+	k.Keytab.Expose(func(b []byte) {
+		kt = keytab.New()
+		ktErr = kt.Unmarshal(b)
+	})
+	defer zeroKeytab(kt)
+	if ktErr != nil {
+		return fail(CodeInvalidArgument, "keytab unreadable", nil)
+	}
+	return dropNonAESKeys(kt)
 }
 
 // keytabParsed is a test seam: it receives the parsed keytab so a test can inspect it after the
@@ -159,8 +242,17 @@ func zeroKeytab(kt *keytab.Keytab) {
 	}
 }
 
+// newKerberosClient builds the Kerberos client with PA-REQ-ENC-PA-REP (RFC 6806 FAST negotiation) switched
+// off. A Windows Server 2025 KDC answers that request by setting the EncPARep flag in the AS-REP without
+// PA-FX-FAST in the encrypted pa-data, and go-krb5's AS-REP check (messages/kdc_rep.go) then fails the login
+// with "KDC did not respond appropriately to FAST negotiation" (T-0846). We use no FAST armor, so nothing
+// else depends on the negotiation; Samba never sets the flag, so only a Windows lab proves this path.
+func newKerberosClient(k Kerberos, kt *keytab.Keytab, conf *config.Config) *client.Client {
+	return client.NewWithKeytab(k.Principal, k.Realm, kt, conf, client.DisablePAFXFAST(true))
+}
+
 func gssapiHandshake(conn *ldap.Conn, k Kerberos, kt *keytab.Keytab, conf *config.Config, cb *krb5gssapi.ChannelBinding, spnHost string) error {
-	krb := client.NewWithKeytab(k.Principal, k.Realm, kt, conf)
+	krb := newKerberosClient(k, kt, conf)
 	defer krb.Destroy()
 	g := gssapi.New(krb, cb)
 	spn := "ldap/" + strings.ToLower(strings.TrimSuffix(spnHost, "."))

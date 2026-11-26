@@ -3,13 +3,10 @@ package server
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"testing"
 
-	"github.com/skenzeriq/activediq/internal/compose/config"
 	"github.com/skenzeriq/activediq/internal/platform/agentpolicy"
 	"github.com/skenzeriq/activediq/internal/platform/agentpolicy/rotation"
-	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/jobs/jobstest"
@@ -20,13 +17,6 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	"github.com/skenzeriq/activediq/internal/platform/tenant/tenanttest"
 )
-
-type denyAll struct{}
-
-func (denyAll) Allow(context.Context, apihost.Principal, string, string) (bool, error) {
-	return false, nil
-}
-func (denyAll) Fresh(context.Context, apihost.Principal) (bool, error) { return false, nil }
 
 type countingSink struct{ kinds []audit.Kind }
 
@@ -70,12 +60,9 @@ func TestAgentFleetFirstKeysetCreatesKeyUnderTenantDEKAndQueuesJob(t *testing.T)
 		}
 		sink := &countingSink{}
 		jreg := jobs.NewRegistry()
-		af, err := buildAgentFleet(config.Config{Nodes: 1}, db, sink, ks.KeySource(), jreg, denyAll{}, denyAll{}, slog.Default())
+		af, err := buildAgentFleet(db, sink, ks.KeySource(), jreg)
 		if err != nil {
 			t.Fatal(err)
-		}
-		if af.Enroller == nil {
-			t.Fatal("single node: the enroller must be composed")
 		}
 		if _, ok := jreg.Lookup(rotation.JobKeysetMaintenance); !ok {
 			t.Fatal("the keyset maintenance kind is not registered on the worker's registry")
@@ -119,7 +106,7 @@ func TestAgentFleetKeysetWithoutTenantKeyCreatesNothing(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		ctx := context.Background()
 		db, d, tid, ks := fleetRig(t, s)
-		af, err := buildAgentFleet(config.Config{Nodes: 1}, db, &countingSink{}, ks.KeySource(), jobs.NewRegistry(), denyAll{}, denyAll{}, nil)
+		af, err := buildAgentFleet(db, &countingSink{}, ks.KeySource(), jobs.NewRegistry())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -134,34 +121,24 @@ func TestAgentFleetKeysetWithoutTenantKeyCreatesNothing(t *testing.T) {
 	})
 }
 
-func TestAgentFleetMultiNodeHasNoEnroller(t *testing.T) {
-	af, err := buildAgentFleet(config.Config{Nodes: 2}, &store.DB{}, &countingSink{}, keys.NewStore(keystest.New("k")).KeySource(), jobs.NewRegistry(), denyAll{}, denyAll{}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if af.Enroller != nil || af.Signer == nil || af.Rotation == nil {
-		t.Fatalf("enroller %v signer %v rotation %v", af.Enroller, af.Signer, af.Rotation)
-	}
-}
-
 func TestBuildAgentFleetRefusesMissingParts(t *testing.T) {
 	ks := keys.NewStore(keystest.New("k")).KeySource()
 	cases := map[string]func() error{
 		"db": func() error {
-			_, e := buildAgentFleet(config.Config{Nodes: 1}, nil, &countingSink{}, ks, jobs.NewRegistry(), denyAll{}, denyAll{}, nil)
+			_, e := buildAgentFleet(nil, &countingSink{}, ks, jobs.NewRegistry())
 			return e
 		},
 		"sink": func() error {
-			_, e := buildAgentFleet(config.Config{Nodes: 1}, &store.DB{}, nil, ks, jobs.NewRegistry(), denyAll{}, denyAll{}, nil)
+			_, e := buildAgentFleet(&store.DB{}, nil, ks, jobs.NewRegistry())
 			return e
 		},
 		"reg": func() error {
-			_, e := buildAgentFleet(config.Config{Nodes: 1}, &store.DB{}, &countingSink{}, ks, nil, denyAll{}, denyAll{}, nil)
+			_, e := buildAgentFleet(&store.DB{}, &countingSink{}, ks, nil)
 			return e
 		},
 	}
 	for name, f := range cases {
-		if err := f(); !errors.Is(err, ErrNoFleetKeys) {
+		if err := f(); !errors.Is(err, ErrNoAgentFleet) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
