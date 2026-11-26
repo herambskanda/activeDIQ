@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/jackc/pgx/v5"
@@ -29,6 +30,10 @@ var (
 	// ErrTxControl is returned for COMMIT, ROLLBACK, SAVEPOINT and friends inside a transaction body,
 	// which could commit around the hook.
 	ErrTxControl = errors.New("store: transaction-control SQL is not allowed inside a store transaction")
+	// ErrClientEncoding is returned (wrapping ErrTxControl) for any statement sent while the session's
+	// client_encoding is not UTF8: the guard's scanner reads UTF-8 text and cannot tell where a quote
+	// ends once a multibyte client encoding (SJIS, BIG5, GBK, ...) is in force.
+	ErrClientEncoding = fmt.Errorf("%w: the session client_encoding is not UTF8", ErrTxControl)
 )
 
 // BeforeCommitFunc runs after the body of a transaction and before COMMIT, in the same transaction,
@@ -130,25 +135,6 @@ func (s *Slot[T]) Take(tx Tx) (v *T, ok bool) {
 func HasHook(tx Tx) bool {
 	st, err := stateOf(tx)
 	return err == nil && st.hooked
-}
-
-// isTxControl reports whether sql contains a statement that starts or ends a transaction or a
-// savepoint. It looks at the first word of every statement, read with PostgreSQL's lexing rules
-// (statementWords), both with and without backslash escapes in plain strings.
-func isTxControl(sql string) bool {
-	for _, backslash := range []bool{false, true} {
-		for _, w := range statementWords(sql, backslash) {
-			switch w[0] {
-			case "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "BEGIN", "START", "END", "ABORT":
-				return true
-			case "PREPARE":
-				if len(w) > 1 && w[1] == "TRANSACTION" {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 type errRow struct{ err error }

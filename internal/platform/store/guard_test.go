@@ -50,7 +50,7 @@ func TestIsTxControlLexing(t *testing.T) {
 		"SELECT $$; COMMIT$$":                false,
 		"SELECT 1 $1 ON CONFLICT DO NOTHING": false,
 	} {
-		if got := isTxControl(sql); got != want {
+		if got := IsTxControl(sql); got != want {
 			t.Errorf("isTxControl(%q) = %v; want %v", sql, got, want)
 		}
 	}

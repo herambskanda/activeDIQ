@@ -11,8 +11,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { Dispatcher } from '../lib/dispatcher.mjs';
 import { preMergeSettings, splitTrain } from '../lib/premerge.mjs';
-import { advanceTicket, claimTicket, createTicket, setTicketLinks } from '../lib/tickets.mjs';
-import { ensureWorktree } from '../lib/worktree.mjs';
+import { advanceTicket, claimTicket, createTicket, setTicketLinks, unblockTicket } from '../lib/tickets.mjs';
+import { ensureWorktree, landedCommit } from '../lib/worktree.mjs';
+import { buildMergeQueue } from '../lib/mergequeue.mjs';
 import { listEntities, readRecentEvents } from '../lib/store.mjs';
 import { commitAll, git, initRepo, makeFactory, ticketInput } from './helpers.mjs';
 
@@ -38,7 +39,8 @@ function setup({ trainSize, main = {} } = {}) {
   for (const [file, text] of Object.entries(main)) fs.writeFileSync(path.join(f.root, file), text);
   commitAll(f.root, 'ci fixture');
   const lines = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean) : []);
-  const runs = () => lines().map((l) => l.split('|')[0]);
+  // A scratch tree's name ends in a per-invocation tag (`-<pid>-<hex>`, T-0696); the tests name runs without it.
+  const runs = () => lines().map((l) => l.split('|')[0].replace(/-\d+-[0-9a-f]{8}$/, ''));
   /** What each run's tree held: the work-<ticket>.txt files of the tickets merged into it. */
   const trees = () => lines().map((l) => l.split('|')[1].split(',').filter(Boolean).map((n) => /^work-(T-\d+)\.txt$/.exec(n)[1]));
   return { ...f, runs, trees, cleanup: () => { f.cleanup(); fs.rmSync(path.dirname(log), { recursive: true, force: true }); } };
@@ -59,6 +61,7 @@ async function finished(f, title, files = {}, extra = {}) {
   return t;
 }
 
+const buildMergeQueueIds = (f) => buildMergeQueue(f.ctx, {}, false).waiting;
 const byId = (f) => Object.fromEntries(listEntities(f.ctx, 'tickets').map((t) => [t.id, t]));
 const dispatcher = (f) => { const d = new Dispatcher(f.ctx); d.shared = false; return d; };
 const pass = async (d) => { await d.mergePass(); await d.gateIdle(); };
@@ -122,6 +125,41 @@ for (const [name, main] of [['main green', {}], ['main red for an older finding'
   }
 }
 
+test('a ticket that fails the gate twice in a row is held for a CEO decision instead of reopened a third time (max_gate_failures)', async () => {
+  const f = setup({ trainSize: 1 });
+  try {
+    const t = await finished(f, 'flaky', { 'violation-flaky.txt': 'CloudWidget names a deployment profile\n' });
+    const d = dispatcher(f);
+    await pass(d);
+    let out = byId(f);
+    assert.deepEqual([out[t.id].status, out[t.id].gate_failures], ['in_progress', 1], 'first refusal: reopened, with a gate-failure count of 1');
+
+    // Re-submit the still-broken branch through the owner/review/qa stages again.
+    for (let i = 0; i < 3; i++) advanceTicket(f.ctx, t.id, 'w', 'ok');
+    out = byId(f);
+    assert.equal(out[t.id].status, 'done');
+
+    await pass(d);
+    out = byId(f);
+    assert.deepEqual([out[t.id].status, out[t.id].gate_failures], ['blocked', 2], 'second refusal: held for a decision, not reopened a third time');
+    assert.equal(out[t.id].links.merged, undefined);
+    assert.match(out[t.id].notes.at(-1).text, /holding for a CEO decision/);
+
+    const decisions = listEntities(f.ctx, 'decisions');
+    assert.equal(decisions.length, 1);
+    assert.equal(decisions[0].kind, 'directional');
+    assert.deepEqual(decisions[0].blocks, [t.id]);
+    assert.deepEqual(decisions[0].options.map((o) => o.id), ['retry', 'escalate', 'cancel']);
+    assert.match(readRecentEvents(f.ctx, 80).map((e) => e.text).join('\n'), /keeps failing the merge gate/);
+
+    // Unblocking (as the CEO deciding "one more try" would trigger) gives it a fresh budget.
+    unblockTicket(f.ctx, t.id, 'ceo', 'retry', { toReady: true });
+    assert.equal(byId(f)[t.id].gate_failures, 0);
+  } finally { f.cleanup(); }
+});
+
+// Since merge plan 4.3 the clash is found while the train forms (a ticket that does not fit on top of the ones already chosen is skipped),
+// so the gate run never sees it; the older path, where the run itself leaves the later member out, is covered in conflictfill.test.mjs.
 test('a text conflict between two train members: the later one stays done and waits for the next train, the others are gated and merge', async () => {
   const f = setup();
   try {
@@ -132,13 +170,12 @@ test('a text conflict between two train members: the later one stays done and wa
     const notesBefore = byId(f)[b.id].notes.length;
     await pass(d);
 
-    assert.deepEqual(f.runs(), [`cand-train-${a.id}+${b.id}+${c.id}`]);
-    assert.deepEqual(f.trees(), [[a.id, c.id]], 'the gate saw a and c only: b was left out of the combined result');
+    assert.deepEqual(f.runs(), [`cand-train-${a.id}+${c.id}`], 'b did not fit on top of a, so the train was a and c');
+    assert.deepEqual(f.trees(), [[a.id, c.id]], 'the gate saw a and c only');
     let out = byId(f);
     assert.ok(out[a.id].links.merged && out[c.id].links.merged);
     assert.deepEqual([out[b.id].status, out[b.id].links.merged, Boolean(out[b.id].links.worktree)], ['done', undefined, true], 'b is not reopened');
     assert.equal(out[b.id].notes.length, notesBefore, 'b was not annotated');
-    assert.match(readRecentEvents(f.ctx, 50).map((e) => e.text).join('\n'), new RegExp(`${b.id} conflicts with an earlier ticket in its merge train .*waits for the next train`));
     assert.deepEqual(mergedOrder(f), [a.id, c.id]);
 
     // next train: b alone now conflicts with main itself, so it is reopened for its owner as before
@@ -204,7 +241,7 @@ test('a gate that cannot judge merges nothing, and every member waits ten minute
   } finally { f.cleanup(); }
 });
 
-test('two members that add the same migration number: the numbering refusal bisects, the first merges, the second is told the free number', async () => {
+test('two members that add the same migration number: the train auto-renumbers the collision itself and merges whole, with no bisection needed (T-1067)', async () => {
   const f = setup();
   try {
     fs.writeFileSync(path.join(f.root, 'numbering.mjs'), `import fs from 'node:fs';
@@ -221,10 +258,15 @@ process.exit(bad ? 1 : 0);
     const second = await finished(f, 'second', { 'migrations/0002_second.sql': '-- second\n' });
     await pass(dispatcher(f));
     const out = byId(f);
-    assert.ok(out[first.id].links.merged);
-    assert.equal(out[second.id].status, 'in_progress');
-    assert.match(out[second.id].notes.at(-1).text, /Renumber to 0003: git mv migrations\/0002_second\.sql migrations\/0003_second\.sql/);
-    assert.deepEqual(f.runs(), [`cand-${first.id}`], 'the full command ran only for the half that passed the numbering check');
+    assert.ok(out[first.id].links.merged, 'the first half merged');
+    assert.ok(out[second.id].links.merged, 'the second half merged too: the gate renumbered it itself instead of bouncing it back');
+    assert.equal(out[second.id].status, 'done');
+    assert.deepEqual(
+      fs.readdirSync(path.join(f.root, 'migrations')).sort(),
+      ['0001_init.sql', '0002_first.sql', '0003_second.sql'],
+      'both migrations landed, contiguous, with no human renumber step',
+    );
+    assert.deepEqual(f.runs(), [`cand-train-${first.id}+${second.id}`], 'the fix is applied before the full command runs, in the same gate call: the train never needed to bisect at all');
   } finally { f.cleanup(); }
 });
 
@@ -237,3 +279,174 @@ test('train_size is validated and splitTrain halves in order', () => {
   assert.deepEqual(splitTrain([1, 2, 3]), [[1, 2], [3]]);
   assert.deepEqual(splitTrain([1, 2]), [[1], [2]]);
 });
+
+test('T-1353: a done ticket whose branch is already on main is recorded as merged without a gate run, and the rest still go', async () => {
+  const f = setup();
+  try {
+    const hand = await finished(f, 'hand merged');
+    const ff = await finished(f, 'fast forwarded');
+    const normal = await finished(f, 'normal');
+    // `hand` merged by hand with --no-ff, then `ff` fast-forwarded onto the new main.
+    git(f.root, 'merge', '--no-ff', '--no-edit', '-m', `Merge ${hand.id}: by hand`, `factory/${hand.id}`);
+    const wtPath = Object.fromEntries([hand, ff].map((t) => [t.id, byId(f)[t.id].links.worktree]));
+    const handMerge = git(f.root, 'rev-parse', 'HEAD');
+    git(byId(f)[ff.id].links.worktree, 'rebase', 'main');
+    git(f.root, 'merge', '--ff-only', `factory/${ff.id}`);
+    const ffTip = git(f.root, 'rev-parse', 'HEAD');
+    // a later commit on main so the ff ticket's landing commit is not main's tip
+    fs.writeFileSync(path.join(f.root, 'later.txt'), 'x\n');
+    commitAll(f.root, 'later work');
+
+    const d = dispatcher(f);
+    await pass(d);
+
+    const out = byId(f);
+    assert.equal(out[hand.id].links.merge_commit, handMerge, 'the merge commit that brought the branch in');
+    assert.equal(out[ff.id].links.merge_commit, ffTip, 'a fast-forwarded branch lands at its own tip');
+    for (const t of [hand, ff]) {
+      assert.equal(fs.existsSync(wtPath[t.id]), false, 'worktree directory removed');
+      assert.ok(out[t.id].links.merged, `${t.id} has links.merged`);
+      assert.equal(out[t.id].links.worktree, null, 'worktree link cleared');
+      assert.equal(git(f.root, 'branch', '--list', `factory/${t.id}`), '', 'branch deleted');
+    }
+    assert.deepEqual(f.runs(), [`cand-${normal.id}`], 'only the ticket not on main goes through the gate');
+    assert.deepEqual(mergedOrder(f), [hand.id, normal.id], 'the normal ticket merges with --no-ff as before; the hand-merged ones are not merged again');
+    const events = readRecentEvents(f.ctx, 100).map((e) => e.text);
+    assert.ok(events.some((t) => t.startsWith(`${hand.id} already on`) && t.includes('without a gate run')));
+    assert.ok(buildMergeQueueIds(f).every((id) => id !== hand.id && id !== ff.id));
+  } finally { f.cleanup(); }
+});
+
+test('T-1353: landedCommit is null for a branch with work main lacks and for a missing branch', async () => {
+  const f = setup();
+  try {
+    const t = await finished(f, 'ahead');
+    assert.equal(await landedCommit(f.ctx, t.id), null);
+    assert.equal(await landedCommit(f.ctx, 'T-9999'), null);
+  } finally { f.cleanup(); }
+});
+
+test('T-2210: pre_merge.concurrency 2 runs two disjoint trains as separate gate lanes; both validate concurrently, and both eventually land', async () => {
+  const f = setup({ trainSize: 1 });
+  try {
+    f.ctx.config.dispatcher.pre_merge.concurrency = 2;
+    const a = await finished(f, 'a');
+    const b = await finished(f, 'b');
+    const d = dispatcher(f);
+    await d.mergePass(); // one call fills both lanes: the second's selection excludes the first's ticket
+    assert.equal(d.gateLanes.length, 2, 'both lanes launched concurrently from a single mergePass call');
+    await d.gateIdle();
+
+    // Both lanes judged the same starting main (launched together, before either could move it), so
+    // whichever finishes second finds main has already moved and is correctly left unmerged rather
+    // than landed unvalidated (the staleness guard) — this is the one case concurrency cannot avoid
+    // wasting a run on, since both lanes necessarily raced from an identical base.
+    const out = byId(f);
+    const landed = [a, b].filter((t) => out[t.id].links.merged);
+    assert.equal(landed.length, 1, 'exactly one of the two lands from the simultaneous launch; the other is left done, not reopened to a human');
+    assert.deepEqual(f.runs().sort(), [`cand-${a.id}`, `cand-${b.id}`].sort(), 'two separate gate invocations ran concurrently, not one combined train');
+    assert.deepEqual(d.gateLanes, [], 'both lanes cleared themselves when done');
+
+    // The one left behind is not stuck: a later gate run (now unopposed) judges it against the new
+    // main and lands it normally — concurrency's real win is pipelining a deep queue over time, not
+    // guaranteeing every simultaneous pair lands in the very first round.
+    await d.mergePass();
+    await d.gateIdle();
+    assert.ok(out[a.id] && byId(f)[a.id].links.merged, 'a merged (either in round 1 or the retry)');
+    assert.ok(byId(f)[b.id].links.merged, 'b merged too, by the retry if not round 1');
+  } finally { f.cleanup(); }
+});
+
+test('T-2210: concurrency 1 (the default) never launches a second lane even when more than one ticket is ready', async () => {
+  const f = setup({ trainSize: 1 });
+  try {
+    const a = await finished(f, 'a');
+    await finished(f, 'b');
+    const d = dispatcher(f);
+    await d.mergePass();
+    assert.equal(d.gateLanes.length, 1, 'default concurrency is 1');
+    assert.deepEqual(d.gateLanes[0].ids, [a.id]);
+    await d.gateIdle();
+  } finally { f.cleanup(); }
+});
+
+test('T-2210: a verdict judged against a main that a sibling lane has since moved is not merged blind', async () => {
+  const f = setup();
+  try {
+    const t = await finished(f, 'solo');
+    const d = dispatcher(f);
+    const staleMainSha = git(f.root, 'rev-parse', 'main');
+    // Simulate a sibling lane landing something else while this verdict was being judged: main moves,
+    // but this verdict (stubbed, as if the gate had already judged it green) still names the old sha.
+    fs.writeFileSync(path.join(f.root, 'sibling.txt'), 'from another lane\n');
+    commitAll(f.root, 'a sibling lane merged first');
+    assert.notEqual(git(f.root, 'rev-parse', 'main'), staleMainSha);
+
+    d.runGate = async () => ({ status: 'pass', mode: 'green', findings: [], summary: 'stubbed', mainSha: staleMainSha });
+    await d.gateGroup([t], undefined);
+    const out = byId(f);
+    assert.equal(out[t.id].links.merged, undefined, 'not merged: the verdict was for a main that has since moved');
+    assert.equal(out[t.id].status, 'done', 'left done for a fresh gate run, not reopened to a human');
+    assert.match(
+      readRecentEvents(f.ctx, 20).map((e) => e.text).join('\n'),
+      new RegExp(`${t.id}.*not merged.*moved under this gate run`),
+    );
+
+    // A fresh gate run (no staleness, since nothing moves again) merges it normally.
+    const d2 = dispatcher(f);
+    await d2.mergePass();
+    await d2.gateIdle();
+    assert.ok(byId(f)[t.id].links.merged, 'a later, non-stale gate run merges it fine');
+  } finally { f.cleanup(); }
+});
+
+test('a trial merge that fails without a conflict is no verdict: nothing is merged or reopened, and the other tickets still go', async () => {
+  const f = setup({ trainSize: 2 });
+  try {
+    const slow = await finished(f, 'slow disk');
+    const other = await finished(f, 'other');
+    // Fails the gate's trial merge of the first ticket only; a real merge into main would go through.
+    fs.writeFileSync(path.join(f.root, '.git', 'hooks', 'pre-merge-commit'), `#!/bin/sh\ncase "$PWD" in */cand-*) [ -e work-${slow.id}.txt ] && { echo "disk too slow" >&2; exit 1; };; esac\nexit 0\n`, { mode: 0o755 });
+    const d = dispatcher(f);
+    await pass(d);
+
+    assert.deepEqual(mergedOrder(f), [], 'no untested merge');
+    assert.deepEqual(f.runs(), [], 'no gate run');
+    assert.equal(byId(f)[slow.id].status, 'done', 'not reopened as a conflict');
+    assert.match(readRecentEvents(f.ctx, 20).map((e) => e.text).join('\n'), /trial merge of T-\d+ failed without a conflict/);
+
+    await pass(d); // only the failed ticket waits
+    assert.deepEqual(mergedOrder(f), [other.id]);
+    assert.equal(byId(f)[slow.id].status, 'done');
+  } finally { f.cleanup(); }
+});
+
+test('a "conflict with main" verdict that main does not show never merges the ticket without a gate run', async () => {
+  const f = setup();
+  try {
+    const t = await finished(f, 'not really in conflict');
+    const d = dispatcher(f);
+    d.runGate = async () => ({ status: 'conflict', findings: [], summary: 'spurious', members: [], conflicts: [{ id: t.id, detail: 'spurious', withMain: true }] });
+    await pass(d);
+    await pass(d);
+
+    assert.deepEqual(mergedOrder(f), []);
+    assert.equal(byId(f)[t.id].status, 'done');
+    assert.equal(readRecentEvents(f.ctx, 20).filter((e) => /second check does not find/.test(e.text)).length, 1, 'and it waits before the next try');
+  } finally { f.cleanup(); }
+});
+
+test('a real conflict with main still reopens the ticket, merging nothing', async () => {
+  const f = setup();
+  try {
+    const t = await finished(f, 'clash', { 'shared.txt': 'branch\n' });
+    fs.writeFileSync(path.join(f.root, 'shared.txt'), 'main\n');
+    commitAll(f.root, 'main moves');
+    await pass(dispatcher(f));
+
+    assert.deepEqual(mergedOrder(f), []);
+    assert.deepEqual(f.runs(), []);
+    assert.equal(byId(f)[t.id].status, 'in_progress');
+  } finally { f.cleanup(); }
+});
+
