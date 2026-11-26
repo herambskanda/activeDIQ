@@ -155,6 +155,24 @@ func (b *builder) scopeSQL(a *anchor, alias string) string {
 	return "COALESCE(" + s + ", false)"
 }
 
+// rowScopeSQL is scopeSQL for the base RowAnchor, plus the scope_class rule (spec §5.3) when the dataset
+// has one: a directory row needs the delegation scope; a store or tenant row needs the permission held
+// tenant-wide; any other value, or NULL, is never visible. The class is read from the row, never from the
+// runner's input, and every comparison is bound.
+func (b *builder) rowScopeSQL(id report.AnchorID, a *anchor, alias string) string {
+	sc := b.d.src.ScopeClass
+	if sc == "" || id != "t" {
+		return b.scopeSQL(a, alias)
+	}
+	col := alias + "." + quote(sc) + "::text" // a PostgreSQL enum column compares as text
+	dir := "(" + col + " = " + b.bind("text", report.ScopeDirectory) + " AND " + b.scopeSQL(a, alias) + ")"
+	if !b.tenantWide {
+		return "COALESCE(" + dir + ", false)"
+	}
+	wide := "(" + col + " = ANY(" + b.bindList("text[]", []string{report.ScopeStore, report.ScopeTenant}) + "))"
+	return "COALESCE(" + dir + " OR " + wide + ", false)"
+}
+
 // grantsSQL ORs the grants, each parenthesised.
 func (b *builder) grantsSQL(a *anchor, alias string, grants []layer) string {
 	g := make([]string, 0, len(grants))
