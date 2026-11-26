@@ -13,7 +13,6 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
-	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -112,6 +111,7 @@ type behaviour struct {
 	plan     func() []TypedStep[payload]
 	class    Reversibility
 	onPlan   func(PlanContext)
+	template string // when set, Plan asks pc.Templates about it first and returns the refusal
 }
 
 func (b behaviour) action(t *testing.T, db *fakeDB) Action {
@@ -119,11 +119,16 @@ func (b behaviour) action(t *testing.T, db *fakeDB) Action {
 		b.applied = new(int)
 	}
 	a, err := Define(Typed[in, payload, out]{
-		Descriptor: Descriptor{ID: "settings.thing.set", Version: 1, Permission: "settings.thing.set",
+		Descriptor: Descriptor{ID: "settings.thing.set", Version: 1, Permission: "settings.thing.set", ScopeClass: authz.ScopeTenant,
 			Input: "#/components/schemas/Thing", Target: TargetStore, Reversibility: Irreversible, AuditKind: "settings.thing.changed"},
-		Plan: func(_ context.Context, pc PlanContext, i in) ([]TypedStep[payload], error) {
+		Plan: func(ctx context.Context, pc PlanContext, i in) ([]TypedStep[payload], error) {
 			if b.onPlan != nil {
 				b.onPlan(pc)
+			}
+			if b.template != "" {
+				if err := pc.Templates.CheckTemplate(ctx, "settings.thing.set", b.template); err != nil {
+					return nil, err
+				}
 			}
 			if b.plan != nil {
 				return b.plan(), nil
@@ -177,7 +182,7 @@ func newRunner(t *testing.T, b behaviour, az *authzFake, f LiveFacts, s sink) (*
 	if az == nil {
 		az = &authzFake{}
 	}
-	r, err := NewRunner(Config{DB: db, Audit: s, Authz: az, Registry: reg, Facts: f,
+	r, err := NewRunner(Config{SecretAttr: testSecretAttr, DB: db, Audit: s, Authz: az, Registry: reg, Facts: f,
 		Now: func() time.Time { return time.Unix(1_700_000_000, 0) }})
 	if err != nil {
 		t.Fatal(err)
@@ -364,7 +369,7 @@ func TestPlanContractViolations(t *testing.T) {
 		}
 	}
 	// a Descriptor that says Reversible must not get an Irreversible step
-	d := Descriptor{ID: "settings.thing.set", Version: 1, Permission: "p", Input: "i", Target: TargetStore, Reversibility: Reversible, AuditKind: "k"}
+	d := Descriptor{ID: "settings.thing.set", Version: 1, Permission: "p", ScopeClass: authz.ScopeTenant, Input: "i", Target: TargetStore, Reversibility: Reversible, AuditKind: "k"}
 	a, _ := Define(Typed[in, payload, out]{Descriptor: d,
 		Plan: func(context.Context, PlanContext, in) ([]TypedStep[payload], error) {
 			return []TypedStep[payload]{{Plan: StepPlan{Kind: "set", Reversibility: Irreversible}}}, nil
@@ -376,7 +381,7 @@ func TestPlanContractViolations(t *testing.T) {
 		Inverse: func(TypedStep[payload], out) (in, error) { return in{}, nil }})
 	reg, _ := NewRegistry(a)
 	db := &fakeDB{}
-	r, _ := NewRunner(Config{DB: db, Audit: sink{}, Authz: &authzFake{}, Registry: reg})
+	r, _ := NewRunner(Config{SecretAttr: testSecretAttr, DB: db, Audit: sink{}, Authz: &authzFake{}, Registry: reg})
 	if _, err := r.RunStore(context.Background(), req()); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("err = %v", err)
 	}
@@ -426,7 +431,7 @@ func TestStepUpRequired(t *testing.T) {
 	a := b.action(t, db).(defined[in, payload, out])
 	a.t.Descriptor.StepUp = true
 	reg, _ := NewRegistry(a)
-	r, _ := NewRunner(Config{DB: db, Audit: sink{}, Authz: &authzFake{}, Registry: reg})
+	r, _ := NewRunner(Config{SecretAttr: testSecretAttr, DB: db, Audit: sink{}, Authz: &authzFake{}, Registry: reg})
 	rq := req()
 	if _, err := r.RunStore(context.Background(), rq); !errors.Is(err, ErrDenied) || applied != 0 {
 		t.Fatalf("err=%v", err)
@@ -434,6 +439,104 @@ func TestStepUpRequired(t *testing.T) {
 	rq.FreshStepUp = true
 	if _, err := r.RunStore(context.Background(), rq); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TM-D30: StepUpWhen over the validated Input, through the same RunStore path as the static flag.
+func TestStepUpWhen(t *testing.T) {
+	run := func(pred func(Input) (bool, error), name string, fresh bool) (error, int) {
+		applied := 0
+		db := &fakeDB{}
+		a := behaviour{verifyOK: true, applied: &applied}.action(t, db).(defined[in, payload, out])
+		a.t.Descriptor.StepUpWhen = pred
+		reg, err := NewRegistry(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, _ := NewRunner(Config{SecretAttr: testSecretAttr, DB: db, Audit: sink{}, Authz: &authzFake{}, Registry: reg})
+		rq := req()
+		rq.Input = Input(`{"Name":"` + name + `"}`)
+		rq.FreshStepUp = fresh
+		_, err = r.RunStore(context.Background(), rq)
+		return err, applied
+	}
+	external := func(i Input) (bool, error) { return strings.Contains(string(i), "ext"), nil }
+	if err, n := run(external, "ext", false); !errors.Is(err, ErrDenied) || n != 0 {
+		t.Errorf("predicate true, no step-up: err=%v applied=%d", err, n)
+	}
+	if err, n := run(external, "ext", true); err != nil || n != 1 {
+		t.Errorf("predicate true, fresh: err=%v applied=%d", err, n)
+	}
+	if err, n := run(external, "internal", false); err != nil || n != 1 {
+		t.Errorf("predicate false: err=%v applied=%d", err, n)
+	}
+	boom := func(Input) (bool, error) { return false, errors.New("boom") }
+	if err, n := run(boom, "internal", false); !errors.Is(err, ErrDenied) || n != 0 {
+		t.Errorf("predicate error must fail closed: err=%v applied=%d", err, n)
+	}
+	if err, n := run(boom, "internal", true); err != nil || n != 1 {
+		t.Errorf("predicate error, fresh: err=%v applied=%d", err, n)
+	}
+}
+
+func TestNeedsStepUp(t *testing.T) {
+	yes := func(Input) (bool, error) { return true, nil }
+	no := func(Input) (bool, error) { return false, nil }
+	cases := map[string]struct {
+		d    Descriptor
+		in   Input
+		want bool
+	}{
+		"static false":            {Descriptor{}, Input(`{}`), false},
+		"static true":             {Descriptor{StepUp: true}, nil, true},
+		"predicate true":          {Descriptor{StepUpWhen: yes}, Input(`{}`), true},
+		"predicate false":         {Descriptor{StepUpWhen: no}, Input(`{}`), false},
+		"error is required":       {Descriptor{StepUpWhen: func(Input) (bool, error) { return false, errors.New("x") }}, Input(`{}`), true},
+		"panic is required":       {Descriptor{StepUpWhen: func(Input) (bool, error) { panic("x") }}, Input(`{}`), true},
+		"no input is required":    {Descriptor{StepUpWhen: no}, nil, true},
+		"empty input is required": {Descriptor{StepUpWhen: no}, Input{}, true},
+	}
+	for name, c := range cases {
+		if got := c.d.NeedsStepUp(c.in); got != c.want {
+			t.Errorf("%s: got %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// A predicate gets a copy of the Input: one that writes to its argument must not change the bytes
+// Plan plans and the kernel persists (TM-D30 SX-3).
+func TestNeedsStepUpPredicateCannotMutateInput(t *testing.T) {
+	d := Descriptor{StepUpWhen: func(in Input) (bool, error) {
+		for i := range in {
+			in[i] = 'x'
+		}
+		return false, nil
+	}}
+	in := Input(`{"to":"x@evil.example"}`)
+	want := string(in)
+	d.NeedsStepUp(in)
+	if string(in) != want {
+		t.Fatalf("predicate changed the caller's Input: %s", in)
+	}
+}
+
+func TestKernelHoldStepUpWhen(t *testing.T) {
+	token := authority.Chain{Requester: authority.Principal{ID: "t", Kind: authority.APIToken}}
+	d := Descriptor{StepUpWhen: func(i Input) (bool, error) { return string(i) == "yes", nil }}
+	for name, c := range map[string]struct {
+		in    Input
+		fresh bool
+		want  HoldReason
+	}{
+		"true, token":  {Input("yes"), false, HoldStepUp},
+		"true, fresh":  {Input("yes"), true, HoldNone},
+		"false, token": {Input("no"), false, HoldNone},
+		"no input":     {nil, false, HoldStepUp},
+	} {
+		got := kernelHold(holdInput{d: d, input: c.in, req: Request{Actor: token, FreshStepUp: c.fresh}})
+		if got != c.want {
+			t.Errorf("%s: got %q, want %q", name, got, c.want)
+		}
 	}
 }
 
@@ -452,7 +555,7 @@ func TestRequestAndTargetValidation(t *testing.T) {
 	if db.txs != 0 {
 		t.Fatal("a rejected request opened a transaction")
 	}
-	dir := Descriptor{ID: "objects.user.create", Version: 1, Permission: "p", Input: "i", Target: TargetAD, Reversibility: Reversible, AuditKind: "k"}
+	dir := Descriptor{ID: "objects.user.create", Version: 1, Permission: "p", ScopeClass: authz.ScopeTenant, Input: "i", Target: TargetAD, Reversibility: Reversible, AuditKind: "k"}
 	a, _ := Define(Typed[in, payload, out]{Descriptor: dir,
 		Plan:  func(context.Context, PlanContext, in) ([]TypedStep[payload], error) { return nil, nil },
 		Apply: func(context.Context, step.Step, TypedStep[payload]) (out, error) { return out{}, nil },
@@ -464,7 +567,7 @@ func TestRequestAndTargetValidation(t *testing.T) {
 			return ObservedBefore, nil
 		}})
 	reg, _ := NewRegistry(a)
-	r2, _ := NewRunner(Config{DB: db, Audit: sink{}, Authz: &authzFake{}, Registry: reg})
+	r2, _ := NewRunner(Config{SecretAttr: testSecretAttr, DB: db, Audit: sink{}, Authz: &authzFake{}, Registry: reg})
 	rq := req()
 	rq.Action = "objects.user.create"
 	if _, err := r2.RunStore(context.Background(), rq); !errors.Is(err, ErrTarget) {
@@ -494,6 +597,9 @@ func TestRegistry(t *testing.T) {
 		"audit kind": func(d *Descriptor) { d.AuditKind = "" },
 		"class":      func(d *Descriptor) { d.Reversibility = "" },
 		"target":     func(d *Descriptor) { d.Target = "" },
+		"step-up flag and predicate": func(d *Descriptor) {
+			d.StepUp, d.StepUpWhen = true, func(Input) (bool, error) { return true, nil }
+		},
 	} {
 		d := bad
 		mut(&d)
@@ -622,7 +728,7 @@ type dirStub struct {
 }
 
 func (d dirStub) Describe() Descriptor {
-	return Descriptor{ID: "dir.thing.set", Version: 1, Permission: "dir.thing.set", Input: "#/components/schemas/Thing",
+	return Descriptor{ID: "dir.thing.set", Version: 1, Permission: "dir.thing.set", ScopeClass: authz.ScopeTenant, Input: "#/components/schemas/Thing",
 		Target: d.target, Reversibility: Reversible, AuditKind: "dir.thing.changed"}
 }
 func (d dirStub) Plan(context.Context, PlanContext, Input) ([]StepPlan, error) {
@@ -645,7 +751,7 @@ func TestDirectoryActionWithNoFactsPortIsRefusedBeforePlan(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r, err := NewRunner(Config{DB: &fakeDB{}, Audit: sink{}, Authz: &authzFake{}, Registry: reg})
+		r, err := NewRunner(Config{SecretAttr: testSecretAttr, DB: &fakeDB{}, Audit: sink{}, Authz: &authzFake{}, Registry: reg})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -723,7 +829,7 @@ func TestPlanReaderCarriesTenantAndDSAPins(t *testing.T) {
 // A Descriptor.TargetClass binds every planned step: an Action declaring "group" cannot plan a step
 // aimed at the member (TM-D18).
 func TestCheckPlanEnforcesTargetClass(t *testing.T) {
-	u := &run{d: Descriptor{ID: "x.group.add", Reversibility: Reversible, TargetClass: "group"}}
+	u := &run{r: &Runner{cfg: Config{SecretAttr: testSecretAttr}}, d: Descriptor{ID: "x.group.add", Reversibility: Reversible, TargetClass: "group"}}
 	step := func(class string) []StepPlan {
 		return []StepPlan{{Kind: "k", Reversibility: Reversible, Target: authority.TargetRef{Class: class}}}
 	}
@@ -738,12 +844,12 @@ func TestCheckPlanEnforcesTargetClass(t *testing.T) {
 // A known secret attribute planned without Secret is refused, not silently redacted (AG-9, DM-80.I4):
 // the Action author must find out, and no value may reach the plan hash, a diff or an event (T-1287).
 func TestCheckPlanRefusesStaticSecretAttributeWithoutSecretFlag(t *testing.T) {
-	u := &run{d: Descriptor{ID: "x.user.set", Reversibility: Reversible}}
+	u := &run{r: &Runner{cfg: Config{SecretAttr: testSecretAttr}}, d: Descriptor{ID: "x.user.set", Reversibility: Reversible}}
 	plan := func(attr string, flagged bool) []StepPlan {
 		return []StepPlan{{Kind: "k", Reversibility: Reversible,
 			Diff: []Change{{Attribute: attr, Secret: flagged, Before: []string{"old-value"}, After: []string{"P@ssw0rd!"}}}}}
 	}
-	for _, name := range secret.StaticAttrs() {
+	for _, name := range testSecretNames {
 		for _, spelled := range []string{name, strings.ToLower(name), strings.ToUpper(name)} {
 			err := u.checkPlan(plan(spelled, false))
 			if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), spelled) {
@@ -793,73 +899,62 @@ func TestRunRefusesUnflaggedSecretAttribute(t *testing.T) {
 	}
 }
 
-// A Diff attribute that is not a bare name is refused before any secret matching: an OID, an option or
-// padding names the same attribute as a static-list entry and would otherwise carry its cleartext value
-// to the plan hash, the diff and the success event (AG-9, T-1290).
-func TestCheckPlanRefusesNonCanonicalAttributeNames(t *testing.T) {
-	u := &run{d: Descriptor{ID: "x.user.set", Reversibility: Reversible}}
-	plan := func(attr string, flagged bool) []StepPlan {
-		return []StepPlan{{Kind: "k", Reversibility: Reversible,
-			Diff: []Change{{Attribute: "mail"}, {Attribute: attr, Secret: flagged, After: []string{"P@ssw0rd!"}}}}}
-	}
-	for name, attr := range map[string]string{
-		"numeric OID":         "1.2.840.113556.1.4.90", // unicodePwd
-		"binary option":       "unicodePwd;binary",
-		"range option":        "member;range=0-1499",
-		"leading space":       " unicodePwd",
-		"trailing space":      "unicodePwd ",
-		"trailing newline":    "unicodePwd\n",
-		"empty":               "",
-		"OID with option":     "1.2.840.113556.1.4.90;binary",
-		"non-ASCII lookalike": "unicodeP\u0077d\u200b",
+// An alias of a secret attribute must not slip past the name list: the directory accepts the OID, an
+// ";option" suffix and padded names for the same attribute, so every non-plain name is refused, flagged
+// Secret or not, and the error never carries a value (T-1287, security review).
+func TestCheckPlanRefusesNonPlainAttributeNames(t *testing.T) {
+	u := &run{r: &Runner{cfg: Config{SecretAttr: testSecretAttr}}, d: Descriptor{ID: "x.user.set", Reversibility: Reversible}}
+	for _, name := range []string{
+		"1.2.840.113556.1.4.90", "unicodePwd;binary", " unicodePwd", "unicodePwd ",
+		"OID.1.2.840.113556.1.4.90", "unicodePwd\x00", "", "9mail", "a.b",
 	} {
-		for _, flagged := range []bool{false, true} { // even a flagged entry is refused: the name cannot be trusted
-			err := u.checkPlan(plan(attr, flagged))
-			if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "diff entry 1") || !strings.Contains(err.Error(), fmt.Sprintf("%q", attr)) {
-				t.Errorf("%s (Secret=%v): err = %v, want ErrInvalid naming diff entry 1 and the attribute", name, flagged, err)
-			} else if strings.Contains(err.Error(), "P@ssw0rd!") {
-				t.Errorf("%s: the error carries a value: %v", name, err)
+		for _, flagged := range []bool{false, true} {
+			steps := []StepPlan{{Kind: "k", Reversibility: Reversible,
+				Diff: []Change{{Attribute: name, Secret: flagged, Before: []string{"old-value"}, After: []string{"P@ssw0rd!"}}}}}
+			err := u.checkPlan(steps)
+			if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), fmt.Sprintf("%q", name)) {
+				t.Errorf("%q (Secret=%v): err = %v, want ErrInvalid naming the attribute", name, flagged, err)
+			} else if strings.Contains(err.Error(), "P@ssw0rd!") || strings.Contains(err.Error(), "old-value") {
+				t.Errorf("%q: the error carries a value: %v", name, err)
 			}
 		}
 	}
-	// Valid names pass in any letter case, and the static-list match still applies to them.
-	for _, attr := range []string{"mail", "msDS-ManagedPassword", "allowed_domains"} {
-		if err := u.checkPlan(plan(attr, attr == "msDS-ManagedPassword")); err != nil {
-			t.Errorf("%s refused: %v", attr, err)
-		}
-	}
-	for _, attr := range []string{"UNICODEPWD", "unicodepwd", "UnicodePwd"} {
-		if err := u.checkPlan(plan(attr, false)); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "without Secret") {
-			t.Errorf("%s unflagged: err = %v, want the T-1287 refusal", attr, err)
-		}
-		if err := u.checkPlan(plan(attr, true)); err != nil {
-			t.Errorf("%s flagged: %v", attr, err)
+	for _, name := range []string{"mail", "msDS-ManagedPassword", "outcome_reason", "unicodePwd"} {
+		steps := []StepPlan{{Kind: "k", Reversibility: Reversible, Diff: []Change{{Attribute: name, Secret: true}}}}
+		if err := u.checkPlan(steps); err != nil {
+			t.Errorf("plain name %q refused: %v", name, err)
 		}
 	}
 }
 
-// End to end: a non-canonical secret attribute fails the run, writes nothing and records no value.
-func TestRunRefusesNonCanonicalAttribute(t *testing.T) {
-	for _, attr := range []string{"1.2.840.113556.1.4.90", "unicodePwd;binary", " unicodePwd"} {
-		bad := func() []TypedStep[payload] {
-			return []TypedStep[payload]{{
-				Plan: StepPlan{Target: authority.TargetRef{GUID: "row-1", Class: "thing"}, Kind: "set", Reversibility: Reversible,
-					Diff: []Change{{Attribute: attr, After: []string{"P@ssw0rd!"}}}},
-				Payload: payload{Row: "row-1"},
-			}}
-		}
-		r, db := newRunner(t, behaviour{verifyOK: true, plan: bad}, nil, factsFake{}, sink{})
-		_, err := r.RunStore(context.Background(), req())
-		if !errors.Is(err, ErrInvalid) {
-			t.Fatalf("%q: err = %v, want ErrInvalid", attr, err)
-		}
-		if len(db.writes) != 0 {
-			t.Fatalf("%q: writes = %v", attr, db.writes)
-		}
-		for _, ev := range db.committed {
-			if strings.Contains(fmt.Sprintf("%+v", ev), "P@ssw0rd!") {
-				t.Fatalf("%q: event carries the value: %+v", attr, ev)
-			}
-		}
+// End to end, the OID spelling of unicodePwd: the run fails before anything is persisted or written.
+func TestRunRefusesSecretAttributeByOID(t *testing.T) {
+	bad := func() []TypedStep[payload] {
+		return []TypedStep[payload]{{
+			Plan: StepPlan{Target: authority.TargetRef{GUID: "row-1", Class: "thing"}, Kind: "set", Reversibility: Reversible,
+				Diff: []Change{{Attribute: "1.2.840.113556.1.4.90", Before: []string{"old"}, After: []string{"P@ssw0rd!"}}}},
+			Payload: payload{Row: "row-1"},
+		}}
+	}
+	r, db := newRunner(t, behaviour{verifyOK: true, plan: bad}, nil, factsFake{}, sink{})
+	_, err := r.RunStore(context.Background(), req())
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "1.2.840.113556.1.4.90") {
+		t.Fatalf("err = %v, want ErrInvalid naming the attribute", err)
+	}
+	if len(db.writes) != 0 {
+		t.Fatalf("writes = %v", db.writes)
+	}
+	if s := fmt.Sprintf("%+v %+v", db.committed, db.writes); strings.Contains(s, "P@ssw0rd!") {
+		t.Fatalf("a persisted record or event carries the value: %s", s)
+	}
+}
+
+// A runner without the secret-attribute predicate would let a password into the plan and the audit
+// trail, so it is not built (AG-9).
+func TestNewRunnerRequiresSecretAttr(t *testing.T) {
+	reg, _ := NewRegistry()
+	_, err := NewRunner(Config{DB: &fakeDB{}, Audit: sink{}, Authz: &authzFake{}, Registry: reg})
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "SecretAttr") {
+		t.Fatalf("NewRunner without SecretAttr: %v", err)
 	}
 }

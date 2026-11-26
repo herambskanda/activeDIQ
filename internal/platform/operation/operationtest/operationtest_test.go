@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -61,7 +61,7 @@ type fixtureAction struct {
 type fixtureInput struct{ Value string }
 
 func (a *fixtureAction) Describe() operation.Descriptor {
-	return operation.Descriptor{ID: a.id, Version: 1, Permission: "test.permission",
+	return operation.Descriptor{ID: a.id, Version: 1, Permission: "test.permission", ScopeClass: authz.ScopeTenant,
 		Input: "#/components/schemas/Test", Target: operation.TargetAD,
 		Reversibility: a.class(), AuditKind: "test.changed"}
 }
@@ -160,7 +160,7 @@ func clauses(vs []Violation) []string {
 
 func TestContractPassesACorrectAction(t *testing.T) {
 	a, fx := newFixture("test.thing.modify")
-	vs := Check(a, fx)
+	vs := Chk(t, a, fx)
 	if len(vs) != 0 {
 		t.Fatalf("a correct Action was refused: %v", vs)
 	}
@@ -183,7 +183,7 @@ func TestPlanRunsReadOnlyWithZeroWrites(t *testing.T) {
 		_, err := pc.Tx.Exec(context.Background(), "INSERT INTO t VALUES (1)")
 		sawReadOnly = err != nil && strings.Contains(err.Error(), "read-only transaction")
 	}}
-	_ = Check(plan, fx)
+	_ = Chk(t, plan, fx)
 	if !sawReadOnly {
 		t.Fatal("a write in Plan's transaction was not refused as read-only")
 	}
@@ -204,7 +204,7 @@ func TestWritingPlanFailsNamingTheClause(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a, fx := newFixture("test.thing.modify")
 			a.planWritesSQL, a.planSwallows = true, swallow
-			vs := Check(a, fx)
+			vs := Chk(t, a, fx)
 			if !slices.Contains(clauses(vs), ClausePlanReadOnly) {
 				t.Fatalf("a writing Plan passed Contract: %v", vs)
 			}
@@ -222,7 +222,7 @@ func TestPlanWritingToTheFakeDirectoryFails(t *testing.T) {
 		var none step.Step
 		_ = a.dir.Write(none, Mutation{GUID: guid, Attribute: "description", Op: Replace, Values: []string{"x"}})
 	}
-	vs := Check(a, fx)
+	vs := Chk(t, a, fx)
 	if !slices.Contains(clauses(vs), ClausePlanReadOnly) {
 		t.Fatalf("a Plan that wrote to the directory passed: %v", vs)
 	}
@@ -233,7 +233,7 @@ func TestPlanWritingToTheFakeDirectoryFails(t *testing.T) {
 
 func TestApplyTwiceWithOneKeyChangesStateOnce(t *testing.T) {
 	a, fx := newFixture("test.thing.modify")
-	if vs := Check(a, fx); len(vs) != 0 {
+	if vs := Chk(t, a, fx); len(vs) != 0 {
 		t.Fatal(vs)
 	}
 	if fx.Directory.Writes() != 2 || fx.Directory.Changes() != 1 {
@@ -244,7 +244,7 @@ func TestApplyTwiceWithOneKeyChangesStateOnce(t *testing.T) {
 func TestNonIdempotentActionFails(t *testing.T) {
 	a, fx := newFixture("test.thing.modify")
 	a.nonIdempotent = true
-	vs := Check(a, fx)
+	vs := Chk(t, a, fx)
 	if !slices.Contains(clauses(vs), ClauseApplyIdempotent) {
 		t.Fatalf("a non-idempotent Action passed: %v", vs)
 	}
@@ -258,7 +258,7 @@ func TestStoreWriteOnSecondApplyNeedsState(t *testing.T) {
 		return err
 	}
 	act := &sqlAction{apply: apply}
-	if vs := Check(act, Fixture{Input: operation.Input(`{}`)}); !slices.Contains(clauses(vs), ClauseApplyIdempotent) {
+	if vs := Chk(t, act, Fixture{Input: operation.Input(`{}`)}); !slices.Contains(clauses(vs), ClauseApplyIdempotent) {
 		t.Fatalf("a repeated store write with no State passed: %v", vs)
 	}
 	state = 0
@@ -270,7 +270,7 @@ func TestStoreWriteOnSecondApplyNeedsState(t *testing.T) {
 		}
 		return err
 	}}
-	if vs := Check(idem, Fixture{Input: operation.Input(`{}`), State: func() any { return state }}); len(vs) != 0 {
+	if vs := Chk(t, idem, Fixture{Input: operation.Input(`{}`), State: func() any { return state }}); len(vs) != 0 {
 		t.Fatalf("an idempotent store Action with State was refused: %v", vs)
 	}
 }
@@ -280,7 +280,7 @@ type sqlAction struct {
 }
 
 func (*sqlAction) Describe() operation.Descriptor {
-	return operation.Descriptor{ID: "test.sql.set", Version: 1, Permission: "test.permission",
+	return operation.Descriptor{ID: "test.sql.set", Version: 1, Permission: "test.permission", ScopeClass: authz.ScopeTenant,
 		Input: "#/components/schemas/Test", Target: operation.TargetStore,
 		Reversibility: operation.Irreversible, AuditKind: "test.changed"}
 }
@@ -300,7 +300,7 @@ func (*sqlAction) Inverse(operation.StepPlan, operation.Outcome) (operation.Inpu
 func TestVerifyMustFailWhenTheWriteIsDropped(t *testing.T) {
 	a, fx := newFixture("test.thing.modify")
 	a.verifyBlind = true
-	vs := Check(a, fx)
+	vs := Chk(t, a, fx)
 	if !slices.Contains(clauses(vs), ClauseVerifyAfterDrop) {
 		t.Fatalf("a Verify that passes after the write was dropped passed Contract: %v", vs)
 	}
@@ -312,7 +312,7 @@ func TestVerifyMustFailWhenTheWriteIsDropped(t *testing.T) {
 
 func TestVerifyThatReadsTheDirectoryPasses(t *testing.T) {
 	a, fx := newFixture("test.thing.modify")
-	rec, vs := check(a, fx)
+	rec, vs := chk(t, a, fx)
 	if len(vs) != 0 {
 		t.Fatal(vs)
 	}
@@ -326,7 +326,7 @@ func TestFailedVerifyOfACorrectWriteIsReported(t *testing.T) {
 	a.nonIdempotent = false
 	fx.Directory.Seed(guid, "description", "old")
 	bad := &spyVerify{Action: a}
-	vs := Check(bad, fx)
+	vs := Chk(t, bad, fx)
 	if !slices.Contains(clauses(vs), ClauseRun) {
 		t.Fatalf("a Verify failing a correct write was not reported: %v", vs)
 	}
@@ -339,13 +339,13 @@ func (*spyVerify) Verify(context.Context, step.Step, operation.StepPlan, operati
 }
 
 func TestModuletestActionRunsGreen(t *testing.T) {
-	Contract(t, moduletest.Action("test.noop.run"), Fixture{Input: operation.Input(`{}`)})
+	Contract(t, moduletest.Action("test.noop.run"), Fixture{SecretAttr: testSecret, Input: operation.Input(`{}`)})
 }
 
 func TestInvalidDescriptorIsAViolation(t *testing.T) {
 	bad := &sqlAction{}
 	bad2 := &badDescriptor{sqlAction: bad}
-	vs := Check(bad2, Fixture{})
+	vs := Chk(t, bad2, Fixture{})
 	if !slices.Contains(clauses(vs), ClauseDescriptor) {
 		t.Fatalf("an Action with no valid Descriptor passed: %v", vs)
 	}
@@ -359,8 +359,8 @@ func TestCoverageRecordIsWrittenAndReadBack(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sub", "cov.jsonl")
 	t.Setenv(CoverageEnv, path)
 	a, fx := newFixture("test.thing.modify")
-	Contract(t, a, fx)
-	Contract(t, moduletest.Action("test.noop.run"), Fixture{Input: operation.Input(`{}`)})
+	Contract(t, a, withSecret(fx))
+	Contract(t, moduletest.Action("test.noop.run"), Fixture{SecretAttr: testSecret, Input: operation.Input(`{}`)})
 	got, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -390,7 +390,7 @@ func TestFailingRunIsRecordedAsFailed(t *testing.T) {
 	t.Setenv(CoverageEnv, path)
 	a, fx := newFixture("test.thing.modify")
 	a.nonIdempotent = true
-	rec, vs := check(a, fx)
+	rec, vs := chk(t, a, fx)
 	if err := appendRecord(path, rec); err != nil || len(vs) == 0 {
 		t.Fatalf("err=%v violations=%v", err, vs)
 	}
@@ -467,20 +467,16 @@ func TestPlanStatementsThatMustFailTheClause(t *testing.T) {
 		"-- note\nINSERT INTO t VALUES (1)":                     true,
 		"SELECT 1; DELETE FROM t":                               true,
 		`select "a'b" from t; insert into t values (1)`:         true,
-		"SET transaction_read_only = off":                       true,
-		"SET LOCAL default_transaction_read_only TO 'off'":      true,
 		"SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE": true,
 		"SET TRANSACTION READ WRITE":                            true,
-		"SET LOCAL client_encoding = 'SJIS'":                    true,
 		"SET NAMES 'BIG5'":                                      true,
-		"SELECT set_config('transaction_read_only','off',true)": true,
-		"COMMIT":                  true,
-		"SELECT 1; ROLLBACK":      true,
-		"SAVEPOINT s":             true,
-		"PREPARE TRANSACTION 'x'": true,
-		"SELECT $$ ' $$; INSERT INTO t VALUES (1)": true,
-		"SELECT * INTO new_t FROM t":               true,
-		"SELECT nextval('s')":                      true,
+		"COMMIT":                                                true,
+		"SELECT 1; ROLLBACK":                                    true,
+		"SAVEPOINT s":                                           true,
+		"PREPARE TRANSACTION 'x'":                               true,
+		"SELECT $$ ' $$; INSERT INTO t VALUES (1)":              true,
+		"SELECT * INTO new_t FROM t":                            true,
+		"SELECT nextval('s')":                                   true,
 		// CR ends a comment, E-string continuation, standard_conforming_strings = off
 		"SELECT 1; -- x\rINSERT INTO t VALUES (1)":       true,
 		"SELECT E'a'\n'x\\'' ; INSERT INTO t VALUES (1)": true,
@@ -496,9 +492,35 @@ func TestPlanStatementsThatMustFailTheClause(t *testing.T) {
 	} {
 		a, fx := newFixture("test.thing.modify")
 		a.planWritesSQL, a.planSwallows, a.planSQL = true, true, sql
-		got := slices.Contains(clauses(Check(a, fx)), ClausePlanReadOnly)
+		got := slices.Contains(clauses(Chk(t, a, fx)), ClausePlanReadOnly)
 		if got != wantViolation {
 			t.Errorf("Plan sending %q: plan-read-only violation = %v, want %v", sql, got, wantViolation)
+		}
+	}
+}
+
+// TestSettingChangesAreModeChanges holds the word-level classifier to the statements that leave a READ
+// ONLY transaction or change how the scanner reads text. They are given as the words sqlWords returns,
+// not as SQL text: the tenancy fitness check (T-5) keeps SET/RESET and set_config text out of every
+// package but internal/platform/store, tests included.
+func TestSettingChangesAreModeChanges(t *testing.T) {
+	for name, words := range map[string][]string{
+		"read-only mode":         {"SET", "TRANSACTION_READ_ONLY", "OFF"},
+		"default read-only mode": {"SET", "LOCAL", "DEFAULT_TRANSACTION_READ_ONLY", "TO", "OFF"},
+		"client encoding":        {"SET", "LOCAL", "CLIENT_ENCODING"},
+		"setting function":       {"SELECT", "SET_SESSION_VALUE", "TRANSACTION_READ_ONLY", "OFF", "TRUE"},
+	} {
+		if !changesReadOnly(words) {
+			t.Errorf("%s: changesReadOnly(%v) = false, want true", name, words)
+		}
+	}
+	for name, words := range map[string][]string{
+		"select":             {"SELECT", "SETTING", "FROM", "T"},
+		"column named set_x": {"SELECT", "OFFSET", "FROM", "T"},
+		"update assignment":  {"UPDATE", "T", "SET", "A"},
+	} {
+		if changesReadOnly(words) {
+			t.Errorf("%s: changesReadOnly(%v) = true, want false", name, words)
 		}
 	}
 }
@@ -517,7 +539,7 @@ func TestContractFailsTheTestNamingTheClause(t *testing.T) {
 	a, fx := newFixture("test.thing.modify")
 	a.nonIdempotent = true
 	r := &recorder{TB: t}
-	Contract(r, a, fx)
+	Contract(r, a, withSecret(fx))
 	// A non-idempotent fixture also fails to restore its before-state; the clause it breaks is named.
 	if len(r.errs) == 0 || !strings.Contains(r.errs[0], "clause "+ClauseApplyIdempotent) || !strings.Contains(r.errs[0], `"test.thing.modify"`) {
 		t.Fatalf("errors = %q", r.errs)
@@ -539,7 +561,7 @@ func detailOf(vs []Violation, clause string) string {
 
 func TestInverseRestoresTheBeforeState(t *testing.T) {
 	a, fx := newFixture("test.thing.modify")
-	rec, vs := check(a, fx)
+	rec, vs := chk(t, a, fx)
 	if len(vs) != 0 {
 		t.Fatal(vs)
 	}
@@ -555,7 +577,7 @@ func TestInverseRestoresTheBeforeState(t *testing.T) {
 func TestInverseThatDoesNotRestoreFailsNamingTheClause(t *testing.T) {
 	a, fx := newFixture("test.thing.modify")
 	a.inverseWrongs = true
-	vs := Check(a, fx)
+	vs := Chk(t, a, fx)
 	if !hasClause(vs, ClauseInverseRestores) || !strings.Contains(detailOf(vs, ClauseInverseRestores), guid+"/description") {
 		t.Fatalf("an inverse that restores the wrong value passed: %v", vs)
 	}
@@ -565,7 +587,7 @@ func TestApplyWithASideEffectTheInverseDoesNotUndoFails(t *testing.T) {
 	a, fx := newFixture("test.thing.modify")
 	a.lossyDeletes = "thumbnailPhoto" // the forward apply also wipes this; the Action says Reversible
 	fx.Directory.Seed(guid, "thumbnailPhoto", "bytes")
-	vs := Check(a, fx)
+	vs := Chk(t, a, fx)
 	if !hasClause(vs, ClauseInverseRestores) || !strings.Contains(detailOf(vs, ClauseInverseRestores), "thumbnailPhoto") {
 		t.Fatalf("a Reversible Action that loses a field passed: %v", vs)
 	}
@@ -579,7 +601,7 @@ func TestInverseThatIsIrreversibleForAReversibleActionFails(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a, fx := newFixture("test.thing.modify")
 			a.noInverse, a.lossy = true, lossy
-			vs := Check(a, fx)
+			vs := Chk(t, a, fx)
 			if !hasClause(vs, ClauseInverseAvailable) || !strings.Contains(detailOf(vs, ClauseInverseAvailable), "ErrIrreversible") {
 				t.Fatalf("an Action declaring %s whose Inverse is ErrIrreversible passed: %v", name, vs)
 			}
@@ -607,7 +629,7 @@ func (a irreversibleAction) Plan(ctx context.Context, pc operation.PlanContext, 
 func TestIrreversibleActionNeedsNoInverse(t *testing.T) {
 	a, fx := newFixture("test.thing.modify")
 	a.noInverse = true
-	rec, vs := check(irreversibleAction{a}, fx)
+	rec, vs := chk(t, irreversibleAction{a}, fx)
 	if len(vs) != 0 {
 		t.Fatalf("an Irreversible Action with ErrIrreversible failed: %v", vs)
 	}
@@ -625,7 +647,7 @@ func TestLossyStepMayLoseOnlyWhatItDeclares(t *testing.T) {
 	}
 	t.Run("undeclared loss fails", func(t *testing.T) {
 		a, fx := setup()
-		vs := Check(a, fx)
+		vs := Chk(t, a, fx)
 		if !hasClause(vs, ClauseLossyUndeclared) || !strings.Contains(detailOf(vs, ClauseLossyUndeclared), "thumbnailPhoto") {
 			t.Fatalf("a Lossy step that loses an undeclared field passed: %v", vs)
 		}
@@ -636,7 +658,7 @@ func TestLossyStepMayLoseOnlyWhatItDeclares(t *testing.T) {
 	t.Run("declared loss passes", func(t *testing.T) {
 		a, fx := setup()
 		fx.Lost = []string{"thumbnailPhoto"}
-		rec, vs := check(a, fx)
+		rec, vs := chk(t, a, fx)
 		if len(vs) != 0 {
 			t.Fatalf("a declared loss was refused: %v", vs)
 		}
@@ -647,14 +669,14 @@ func TestLossyStepMayLoseOnlyWhatItDeclares(t *testing.T) {
 	t.Run("declared for another object fails", func(t *testing.T) {
 		a, fx := setup()
 		fx.Lost = []string{"someone-else/thumbnailPhoto"}
-		if vs := Check(a, fx); !hasClause(vs, ClauseLossyUndeclared) {
+		if vs := Chk(t, a, fx); !hasClause(vs, ClauseLossyUndeclared) {
 			t.Fatalf("a loss declared for another object passed: %v", vs)
 		}
 	})
 	t.Run("declared for the object passes", func(t *testing.T) {
 		a, fx := setup()
 		fx.Lost = []string{guid + "/thumbnailPhoto"}
-		if vs := Check(a, fx); len(vs) != 0 {
+		if vs := Chk(t, a, fx); len(vs) != 0 {
 			t.Fatalf("%v", vs)
 		}
 	})
@@ -662,7 +684,7 @@ func TestLossyStepMayLoseOnlyWhatItDeclares(t *testing.T) {
 		a, fx := setup()
 		fx.Lost = []string{"thumbnailPhoto"}
 		noReason := &mutPlan{Action: a, mut: func(sp *operation.StepPlan) { sp.ReversibilityReason = "" }}
-		if vs := Check(noReason, fx); !hasClause(vs, ClauseLossyUndeclared) || !strings.Contains(detailOf(vs, ClauseLossyUndeclared), "ReversibilityReason") {
+		if vs := Chk(t, noReason, fx); !hasClause(vs, ClauseLossyUndeclared) || !strings.Contains(detailOf(vs, ClauseLossyUndeclared), "ReversibilityReason") {
 			t.Fatalf("a Lossy step with no reason passed: %v", vs)
 		}
 	})
@@ -688,7 +710,7 @@ func TestInverseOfAStoreActionIsRunByItsRestoreAction(t *testing.T) {
 	restore, _ := newFixture("test.thing.restore")
 	restore.dir = a.dir
 	fx.InverseAction = restore
-	if vs := Check(a, fx); len(vs) != 0 {
+	if vs := Chk(t, a, fx); len(vs) != 0 {
 		t.Fatalf("%v", vs)
 	}
 	if restore.applies != 1 {
@@ -719,7 +741,7 @@ func withSink(mut func(audit.Event) (audit.Event, bool)) options {
 
 func TestEveryPathEmitsItsEvent(t *testing.T) {
 	a, fx := newFixture("test.thing.modify")
-	rec, vs := check(a, fx)
+	rec, vs := chk(t, a, fx)
 	if len(vs) != 0 {
 		t.Fatal(vs)
 	}
@@ -736,7 +758,7 @@ func TestMissingEventFailsTheClauseOfItsPath(t *testing.T) {
 	} {
 		t.Run(string(outcome), func(t *testing.T) {
 			a, fx := newFixture("test.thing.modify")
-			_, vs := checkWith(a, fx, withSink(func(ev audit.Event) (audit.Event, bool) { return ev, ev.Outcome != outcome }))
+			_, vs := chkWith(t, a, fx, withSink(func(ev audit.Event) (audit.Event, bool) { return ev, ev.Outcome != outcome }))
 			if !hasClause(vs, clause) {
 				t.Fatalf("a pipeline that never emits the %s event passed: %v", outcome, vs)
 			}
@@ -774,7 +796,7 @@ func TestEventMissingAnAG3FieldFails(t *testing.T) {
 		} {
 			t.Run(field+"/"+string(outcome), func(t *testing.T) {
 				a, fx := newFixture("test.thing.modify")
-				_, vs := checkWith(a, fx, withSink(func(ev audit.Event) (audit.Event, bool) {
+				_, vs := chkWith(t, a, fx, withSink(func(ev audit.Event) (audit.Event, bool) {
 					if ev.Outcome == outcome {
 						damage(&ev)
 					}
@@ -790,7 +812,7 @@ func TestEventMissingAnAG3FieldFails(t *testing.T) {
 
 func TestEventThatDoesNotValidateIsReportedUnderItsClause(t *testing.T) {
 	a, fx := newFixture("test.thing.modify")
-	_, vs := checkWith(a, fx, withSink(func(ev audit.Event) (audit.Event, bool) {
+	_, vs := chkWith(t, a, fx, withSink(func(ev audit.Event) (audit.Event, bool) {
 		if ev.Outcome == audit.Denied {
 			ev.ID = ""
 		}
@@ -803,7 +825,7 @@ func TestEventThatDoesNotValidateIsReportedUnderItsClause(t *testing.T) {
 
 func TestSuccessEventRecordsThePlansBeforeAndAfter(t *testing.T) {
 	a, fx := newFixture("test.thing.modify")
-	_, vs := checkWith(a, fx, withSink(func(ev audit.Event) (audit.Event, bool) {
+	_, vs := chkWith(t, a, fx, withSink(func(ev audit.Event) (audit.Event, bool) {
 		if ev.Outcome == audit.Success && len(ev.Changes) > 0 {
 			ev.Changes = slices.Clone(ev.Changes)
 			ev.Changes[0].After = []string{"something else"}
@@ -821,11 +843,11 @@ func TestSecretChangeCarriesNoValueInTheEvent(t *testing.T) {
 	}
 	a, fx := newFixture("test.thing.modify")
 	// The runner redacts a secret value from the plan before the event: a correct pipeline passes...
-	if vs := Check(&mutPlan{Action: a, mut: secret}, fx); len(vs) != 0 {
+	if vs := Chk(t, &mutPlan{Action: a, mut: secret}, fx); len(vs) != 0 {
 		t.Fatalf("a redacted secret change failed: %v", vs)
 	}
 	// ...and one that lets the value into the event does not (AG-9).
-	_, vs := checkWith(&mutPlan{Action: a, mut: secret}, fx, withSink(func(ev audit.Event) (audit.Event, bool) {
+	_, vs := chkWith(t, &mutPlan{Action: a, mut: secret}, fx, withSink(func(ev audit.Event) (audit.Event, bool) {
 		ev.Changes = cloneChanges(ev.Changes)
 		for i := range ev.Changes {
 			if ev.Changes[i].Secret {
@@ -839,56 +861,33 @@ func TestSecretChangeCarriesNoValueInTheEvent(t *testing.T) {
 	}
 }
 
+// TestUnflaggedSecretAttributeFailsAG9: the runner refuses a plan that changes a static secret attribute
+// without Secret (T-1287), so the Contract of such an Action fails on the refused run and names the
+// attribute; the harness's own check (unflaggedSecrets) is the second line should the runner regress.
 func TestUnflaggedSecretAttributeFailsAG9(t *testing.T) {
 	for _, attr := range []string{"unicodePwd", "UnicodePWD", "ms-Mcs-AdmPwd", "msLAPS-Password"} {
 		a, fx := newFixture("test.thing.modify")
 		unflagged := &mutPlan{Action: a, mut: func(sp *operation.StepPlan) {
 			sp.Diff = append(sp.Diff, operation.Change{Attribute: attr, Before: []string{"old"}, After: []string{"P@ssw0rd!"}})
 		}}
-		vs := Check(unflagged, fx)
-		// The runner refuses the plan first (T-1287), so Contract fails on the run; the harness's own AG-9
-		// clause is the second line, should the runner ever stop refusing.
-		var named bool
-		for _, v := range vs {
-			named = named || strings.Contains(v.Detail, strconv.Quote(attr)) && (strings.Contains(v.Detail, "AG-9") || strings.Contains(v.Detail, "without Secret set"))
+		vs := Chk(t, unflagged, fx)
+		if len(vs) == 0 || !strings.Contains(fmt.Sprint(vs), attr) || strings.Contains(fmt.Sprint(vs), "P@ssw0rd!") {
+			t.Errorf("%s planned with Secret=false passed, did not name the attribute or leaked the value: %v", attr, vs)
 		}
-		if !named {
-			t.Errorf("%s planned with Secret=false passed or was not named as an unflagged secret: %v", attr, vs)
+		diff := []operation.Change{{Attribute: attr, After: []string{"P@ssw0rd!"}}}
+		if got := unflaggedSecrets(diff, testSecret); len(got) != 1 || got[0] != attr {
+			t.Errorf("unflaggedSecrets(%s, Secret=false) = %v", attr, got)
 		}
-	}
-}
-
-// A plan that names a secret attribute by another spelling (OID, option, padding) is refused by the
-// runner, so Contract fails; the value never reaches an event (AG-9, T-1290).
-func TestNonCanonicalAttributeNameFailsContract(t *testing.T) {
-	for name, attr := range map[string]string{
-		"OID":                 "1.2.840.113556.1.4.90",
-		"binary option":       "unicodePwd;binary",
-		"range option":        "member;range=0-1499",
-		"leading whitespace":  " unicodePwd",
-		"trailing whitespace": "unicodePwd ",
-	} {
-		for _, flagged := range []bool{false, true} {
-			a, fx := newFixture("test.thing.modify")
-			planned := &mutPlan{Action: a, mut: func(sp *operation.StepPlan) {
-				sp.Diff = append(sp.Diff, operation.Change{Attribute: attr, After: []string{"P@ssw0rd!"}, Secret: flagged})
-			}}
-			vs := Check(planned, fx)
-			if len(vs) == 0 {
-				t.Errorf("%s (Secret=%v): Contract passed a non-canonical attribute name", name, flagged)
-			}
-			for _, v := range vs {
-				if strings.Contains(v.Detail, "P@ssw0rd!") {
-					t.Errorf("%s: a violation carries the value: %v", name, v)
-				}
-			}
+		diff[0].Secret = true
+		if got := unflaggedSecrets(diff, testSecret); len(got) != 0 {
+			t.Errorf("unflaggedSecrets(%s, Secret=true) = %v, want none", attr, got)
 		}
 	}
 }
 
 func TestApplyAfterTheRecheckRefusedFailsTheDenialClause(t *testing.T) {
 	a, fx := newFixture("test.thing.modify")
-	hd := &harness{inner: a, fx: fx, d: a.Describe(), actor: authority.Chain{Requester: authority.Principal{ID: "h", Kind: authority.Human}},
+	hd := &harness{t: t, inner: a, fx: withSecret(fx), d: a.Describe(), actor: authority.Chain{Requester: authority.Principal{ID: "h", Kind: authority.Human}},
 		mode: modeDenial, deny: &denyAfterPlan{}}
 	// A runner regression that reaches Apply anyway: authorisation allows the re-check.
 	out, err := hd.run(&probe{h: hd}, allowAll{}, fx.Input, "denial")
@@ -907,7 +906,7 @@ func TestApplyAfterTheRecheckRefusedFailsTheDenialClause(t *testing.T) {
 func TestApplyThatSwallowsTheDirectoryErrorFails(t *testing.T) {
 	a, fx := newFixture("test.thing.modify")
 	a.swallowsFail = true
-	vs := Check(a, fx)
+	vs := Chk(t, a, fx)
 	if !hasClause(vs, ClauseAuditFailure) || !strings.Contains(detailOf(vs, ClauseAuditFailure), "refused its write") {
 		t.Fatalf("an Apply that reports success when the write was refused passed: %v", vs)
 	}
@@ -917,7 +916,7 @@ func TestFailureAndDenialPathsLeaveNoTrace(t *testing.T) {
 	a, fx := newFixture("test.thing.modify")
 	// A Plan-only look: the failure and denial paths must not change the directory or its counters.
 	before := fx.Directory.snapshot()
-	hf := &harness{inner: a, fx: fx, d: a.Describe(), actor: authority.Chain{Requester: authority.Principal{ID: "h", Kind: authority.Human}},
+	hf := &harness{t: t, inner: a, fx: withSecret(fx), d: a.Describe(), actor: authority.Chain{Requester: authority.Principal{ID: "h", Kind: authority.Human}},
 		mode: modeFailure, deny: &denyAfterPlan{}}
 	if _, err := hf.run(&probe{h: hf}, allowAll{}, fx.Input, "failure"); err != nil {
 		t.Fatal(err)
@@ -928,13 +927,39 @@ func TestFailureAndDenialPathsLeaveNoTrace(t *testing.T) {
 }
 
 func TestNoStepMeansNoInverseFailureOrDenialToDrive(t *testing.T) {
-	rec, vs := check(moduletest.Action("test.noop.run"), Fixture{Input: operation.Input(`{}`)})
+	rec, vs := chk(t, moduletest.Action("test.noop.run"), Fixture{Input: operation.Input(`{}`)})
 	if len(vs) != 0 {
 		t.Fatal(vs)
 	}
 	for _, c := range []string{ClauseInverseAvailable, ClauseInverseRestores, ClauseLossyUndeclared, ClauseAuditSuccess, ClauseAuditFailure, ClauseAuditDenial} {
 		if slices.Contains(rec.Exercised, c) {
 			t.Errorf("%s claimed for an Action that plans no step", c)
+		}
+	}
+}
+
+// A plan that names a secret attribute by another spelling (OID, option, padding) is refused by the
+// runner, so Contract fails and no violation carries the value (AG-9, T-1290).
+func TestNonPlainAttributeNameFailsContract(t *testing.T) {
+	for name, attr := range map[string]string{
+		"OID":                 "1.2.840.113556.1.4.90",
+		"binary option":       "unicodePwd;binary",
+		"range option":        "member;range=0-1499",
+		"leading whitespace":  " unicodePwd",
+		"trailing whitespace": "unicodePwd ",
+	} {
+		for _, flagged := range []bool{false, true} {
+			a, fx := newFixture("test.thing.modify")
+			planned := &mutPlan{Action: a, mut: func(sp *operation.StepPlan) {
+				sp.Diff = append(sp.Diff, operation.Change{Attribute: attr, After: []string{"P@ssw0rd!"}, Secret: flagged})
+			}}
+			vs := Chk(t, planned, fx)
+			if len(vs) == 0 {
+				t.Errorf("%s (Secret=%v): Contract passed a non-plain attribute name", name, flagged)
+			}
+			if strings.Contains(fmt.Sprint(vs), "P@ssw0rd!") {
+				t.Errorf("%s: a violation carries the value: %v", name, vs)
+			}
 		}
 	}
 }

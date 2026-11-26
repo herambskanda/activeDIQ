@@ -29,8 +29,9 @@
 // declares, an event ID and time, the initiator chain (requester and on-behalf-of principals), the
 // planned step's target, the operation/step key (the operation ID), the source component, the
 // outcome and a machine reason, the plan hash, and for a success the plan's before/after with every
-// secret change redacted (AG-9); a plan change to a statically secret attribute (secretattr) that is not flagged Secret fails audit-success. The verification factor, client IP and the target's DN at the time
-// are not fields of audit.Event yet, so Contract cannot hold an Action to them (T-1280 adds them and
+// secret change redacted (AG-9); a plan change to a statically secret attribute (internal/platform/secret)
+// that is not flagged Secret fails audit-success. The verification factor, client IP and the target's DN
+// at the time are not fields of audit.Event yet, so Contract cannot hold an Action to them (T-1280 adds them and
 // extends this check). A failure or denial before any step is chosen (a Plan that fails, a
 // denial at Plan) carries no operation key today (T-1281), so those paths are not driven.
 //
@@ -74,7 +75,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
-	"github.com/skenzeriq/activediq/internal/platform/tenant"
+	"github.com/skenzeriq/activediq/internal/platform/tenant/tenanttest"
 )
 
 // Clause names, as they appear in a Violation and in the coverage record.
@@ -95,6 +96,10 @@ const (
 
 // Fixture is what an Action needs to be exercised.
 type Fixture struct {
+	// SecretAttr says whether an attribute name is a known secret attribute (AG-9). Required: the
+	// runner is built with it, and the harness flags a plan that changes such an attribute without
+	// Secret. Pass secretattr.IsStatic (the kernel cannot import it, so the caller does).
+	SecretAttr func(name string) bool
 	// Input is a valid input for the Action. It must plan at least one step for the Apply and Verify
 	// clauses to be exercised; an Action that plans none is recorded as such.
 	Input operation.Input
@@ -122,6 +127,9 @@ type Fixture struct {
 	// A Lossy step may leave exactly these different after apply and inverse; anything else it
 	// loses fails the lossy-undeclared clause. A Reversible step may lose nothing.
 	Lost []string
+	// FreshStepUp marks the submission as made after a fresh MFA, which an Action with
+	// Descriptor.StepUp requires before it plans.
+	FreshStepUp bool
 }
 
 // Violation is one clause an Action broke.
@@ -136,7 +144,7 @@ func (v Violation) String() string { return v.Clause + ": " + v.Detail }
 // It then appends the run to the coverage file; failing to do so also fails t.
 func Contract(t testing.TB, action operation.Action, fx Fixture) {
 	t.Helper()
-	rec, vs := check(action, fx)
+	rec, vs := check(t, action, fx)
 	rec.Test = t.Name()
 	for _, v := range vs {
 		t.Errorf("operationtest.Contract %q: clause %s (ADR-0005 O7)", rec.Action, v)
@@ -152,8 +160,9 @@ func Contract(t testing.TB, action operation.Action, fx Fixture) {
 
 // Check runs the clauses and returns the violations without failing a test, so a test of the
 // harness itself can assert that a broken Action is caught.
-func Check(action operation.Action, fx Fixture) []Violation {
-	_, vs := check(action, fx)
+func Check(t testing.TB, action operation.Action, fx Fixture) []Violation {
+	t.Helper()
+	_, vs := check(t, action, fx)
 	return vs
 }
 
@@ -167,24 +176,27 @@ type options struct {
 // component is the source component the runner is configured with, and the event must carry.
 const component = "operationtest"
 
-func check(action operation.Action, fx Fixture) (Record, []Violation) {
-	return checkWith(action, fx, options{})
+func check(t testing.TB, action operation.Action, fx Fixture) (Record, []Violation) {
+	return checkWith(t, action, fx, options{})
 }
 
-func checkWith(action operation.Action, fx Fixture, o options) (Record, []Violation) {
+func checkWith(t testing.TB, action operation.Action, fx Fixture, o options) (Record, []Violation) {
 	rec := Record{At: time.Now().UTC()}
 	if action == nil {
 		return rec, []Violation{{ClauseDescriptor, "nil action"}}
 	}
 	d := action.Describe()
 	rec.Action, rec.Version, rec.Target = d.ID, d.Version, string(d.Target)
+	if fx.SecretAttr == nil {
+		return rec, []Violation{{ClauseDescriptor, "Fixture.SecretAttr is required (AG-9): pass secretattr.IsStatic"}}
+	}
 
 	actor := fx.Actor
 	if actor.Validate() != nil {
 		actor = authority.Chain{Requester: authority.Principal{ID: "contract-human", Kind: authority.Human}}
 	}
 	newH := func(m mode) *harness {
-		return &harness{inner: action, fx: fx, d: d, actor: actor, o: o, mode: m, deny: &denyAfterPlan{}}
+		return &harness{t: t, inner: action, fx: fx, d: d, actor: actor, o: o, mode: m, deny: &denyAfterPlan{}}
 	}
 
 	// The failure and denial paths first, from the Action's pristine state: neither reaches the
@@ -280,6 +292,7 @@ const (
 
 // harness is the state of one Contract run, shared by the probe's hooks.
 type harness struct {
+	t     testing.TB
 	inner operation.Action
 	fx    Fixture
 	d     operation.Descriptor
@@ -355,7 +368,7 @@ func (h *harness) run(act operation.Action, az operation.Authorizer, in operatio
 	if h.o.sink != nil {
 		sink = h.o.sink(sink)
 	}
-	r, err := operation.NewRunner(operation.Config{DB: db, Audit: sink, Authz: az, Registry: reg,
+	r, err := operation.NewRunner(operation.Config{SecretAttr: h.fx.SecretAttr, DB: db, Audit: sink, Authz: az, Registry: reg,
 		Facts: h.fx.Facts, Component: component})
 	if err != nil {
 		return runOut{}, err
@@ -370,7 +383,7 @@ func (h *harness) run(act operation.Action, az operation.Authorizer, in operatio
 	}
 	h.mu.Unlock()
 	res, runErr := r.RunStore(context.Background(), operation.Request{
-		Tenant: tenant.New(), Actor: h.actor, Action: act.Describe().ID, Input: in, Pins: h.fx.Pins,
+		Tenant: tenanttest.NewID(h.t), Actor: h.actor, Action: act.Describe().ID, Input: in, Pins: h.fx.Pins, FreshStepUp: h.fx.FreshStepUp,
 		Operation: step.OperationID(id),
 	})
 	return runOut{res: res, err: runErr, db: db, sink: rs}, nil
