@@ -564,7 +564,10 @@ func TestRoleHolds(t *testing.T) {
 	if !(Role{TenantOwner: true}).Holds(pDelete) {
 		t.Fatal("tenant-owner holds every permission")
 	}
-	po := platformOnly[0]
+	po := Permission("test.platform.only")
+	if err := RegisterScopeClass(po, ScopePlatform); err != nil {
+		t.Fatal(err)
+	}
 	if (Role{TenantOwner: true, Permissions: []Permission{po}}).Holds(po) {
 		t.Fatal("no role holds a platform-only permission")
 	}
