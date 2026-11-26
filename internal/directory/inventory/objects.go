@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -452,6 +453,24 @@ func (p Populator) Populate(ctx context.Context, tx store.Tx, connection Connect
 		}
 	}
 
+	// Keys introduced by a sync set newer than the one the connection last completed a pass with: their
+	// first appearance in an object's bag is the sync set growing, not an edit (T-2018).
+	newKeys := []string{}
+	if record {
+		var prev int
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(min(sync_set_version), $2::integer) FROM public.nc_sync_passes
+			WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND last_pass_at IS NOT NULL`,
+			string(connection), syncSetVersion).Scan(&prev); err != nil {
+			return out, writeErr("sync set version", err)
+		}
+		for k, v := range keysIntroduced {
+			if v > prev {
+				newKeys = append(newKeys, k)
+			}
+		}
+		sort.Strings(newKeys)
+	}
+
 	// The search keys of the objects this call wrote, replaced in this transaction after the loop.
 	keyed := map[GUID][]searchKeyRow{}
 	var keyOrder []GUID
@@ -494,7 +513,7 @@ func (p Populator) Populate(ctx context.Context, tx store.Tx, connection Connect
 			cg, string(attrs[i]), nullTime(o.WhenCreated), nullTime(o.WhenChanged), observed.UTC(), o.ObservedDSA, cloud, string(o.State),
 			syncEnabledVal, cloudManagedVal, nilIfEmpty(o.OnPremisesSecurityIdentifier), o.OnPremisesDomainName, nilIfEmpty(o.OnPremisesImmutableID),
 			o.UserAccountControl, o.PrimaryGroupID, nullTime(o.LastLogonTimestamp), o.HasSPN, int16(o.InputsRead),
-			pwState, nullTime(o.PasswordChangeAt), record, noiseAttributes, o.RODCKrbtgt, o.ClusterSPN).
+			pwState, nullTime(o.PasswordChangeAt), record, noiseAttributes, o.RODCKrbtgt, o.ClusterSPN, newKeys).
 			Scan(&w.inserted, &w.moved, &w.completeChanged)
 		if store.IsNoRows(err) {
 			out.Stale++
@@ -593,6 +612,15 @@ var noiseAttributes = []string{"lastLogonTimestamp", "lastLogon", "logonCount", 
 	"operatingSystemServicePack", "operatingSystemHotfix", "dNSHostName", "servicePrincipalName",
 	"msDS-SupportedEncryptionTypes", "msDS-KeyVersionNumber"}
 
+// syncSetVersion is the version of the sync set this build requests. Raise it, and list in keysIntroduced
+// every bag key the new attributes add, whenever the sync set grows: the change history then does not
+// record those keys' first appearance as an edit.
+var syncSetVersion = 1
+
+// keysIntroduced maps a bag key to the sync set version that first requested it. A key not listed
+// belongs to version 1.
+var keysIntroduced = map[string]int{}
+
 // written is what one upsert reports about the row it wrote.
 type written struct {
 	inserted bool
@@ -667,7 +695,8 @@ const upsertObjectSQL = `WITH old AS (
 			COALESCE(old.state, '') IN ('deleted', 'recycled', 'purged') AS was_gone) st
 		CROSS JOIN LATERAL (SELECT ARRAY(SELECT DISTINCT k FROM unnest(
 				ARRAY(SELECT k FROM (SELECT jsonb_object_keys(old.attributes) AS k UNION SELECT jsonb_object_keys($19::jsonb)) s
-					WHERE (old.attributes -> k) IS DISTINCT FROM ($19::jsonb -> k))
+					WHERE (old.attributes -> k) IS DISTINCT FROM ($19::jsonb -> k)
+						AND NOT (old.present AND (old.attributes -> k) IS NULL AND k = ANY($42::text[])))
 				|| array_remove(ARRAY[
 					CASE WHEN old.sam_account_name IS DISTINCT FROM $11::text THEN 'sAMAccountName' END,
 					CASE WHEN old.upn IS DISTINCT FROM $12::text THEN 'userPrincipalName' END,

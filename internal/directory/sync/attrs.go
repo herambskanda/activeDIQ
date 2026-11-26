@@ -52,6 +52,12 @@ var attributes = []string{
 	"isDeleted",
 	"isRecycled",
 	"lastKnownParent",
+	// The domain head's policy inputs (T-1936): read from the naming-context head only, absent on every
+	// other object, and stored through inventory.PolicyWriter.SetDomainPolicy.
+	"lockoutDuration",
+	"maxPwdAge",
+	"msDS-LogonTimeSyncInterval",
+	"msDS-Behavior-Version",
 	// The search identifiers (T-1129, ADR-0011 rule 9). None is a secret. The BitLocker recovery key ID is
 	// not read here: it lives on child objects and is gated by a permission the catalogue lacks.
 	"givenName",
