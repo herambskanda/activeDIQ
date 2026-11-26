@@ -2382,7 +2382,7 @@ export interface paths {
          * List the Actions the caller may start
          * @description The registered Actions (operation.Catalogue(), ADR-0003 F4) the caller holds the permission of, in Action ID order, for the command palette and for scripts that discover what they can submit. Read-only: it shows an Action's ID, version, permission, target kind, worst-case reversibility and whether it needs step-up; it never shows an input value, a secret or an Action the caller cannot start. Not paged: the registry is finite and small.
          */
-        get: operations["listOperationCatalogue"];
+        get: operations["listActionCatalogue"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3094,6 +3094,18 @@ export interface components {
             /** @description The account's saved language. Absent when the account has not chosen one. */
             language?: components["schemas"]["LanguageTag"];
         };
+        ActionCatalogue: {
+            actions: components["schemas"]["ActionCatalogueEntry"][];
+        };
+        ActionCatalogueEntry: {
+            action: string;
+            permission: string;
+            reversibility: components["schemas"]["OperationReversibilityValue"];
+            stepUp: boolean;
+            /** @description Where the Action writes (directory or store). Clients accept values they do not know. */
+            target: string;
+            version: number;
+        };
         /** @description Input of delegation.assignment.grant. The caller chooses assignmentId, so a retry is the same grant. A role holding a control_plane permission is granted to an account only. */
         AssignmentGrant: {
             assignmentId: components["schemas"]["DelegationId"];
@@ -3759,18 +3771,6 @@ export interface components {
         OperationBlocked: {
             code: string;
             target: components["schemas"]["OperationTarget"];
-        };
-        OperationCatalogue: {
-            actions: components["schemas"]["OperationCatalogueEntry"][];
-        };
-        OperationCatalogueEntry: {
-            action: string;
-            permission: string;
-            reversibility: components["schemas"]["OperationReversibilityValue"];
-            stepUp: boolean;
-            /** @description Where the Action writes (directory or store). Clients accept values they do not know. */
-            target: string;
-            version: number;
         };
         /** @description One changed field. field is the camelCase member path in the target's resource schema. before is absent when the field is set for the first time or the target is created; after is absent when it is removed or the target deleted. (The dialect allows only primitive nullables, so absence is a variant of OperationValue, not null.) */
         OperationChange: {
@@ -11503,7 +11503,7 @@ export interface operations {
             500: components["responses"]["Internal"];
         };
     };
-    listOperationCatalogue: {
+    listActionCatalogue: {
         parameters: {
             query?: never;
             header?: never;
@@ -11518,7 +11518,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OperationCatalogue"];
+                    "application/json": components["schemas"]["ActionCatalogue"];
                 };
             };
             401: components["responses"]["Unauthenticated"];

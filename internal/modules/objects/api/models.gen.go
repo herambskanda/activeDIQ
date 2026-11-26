@@ -11,6 +11,250 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 )
 
+// ActionCatalogue is the ActionCatalogue schema.
+type ActionCatalogue struct {
+	Actions []ActionCatalogueEntry `json:"actions"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *ActionCatalogue) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = ActionCatalogue{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "actions":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.Actions); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *ActionCatalogue) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// actions
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "actions")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "actions")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("actions"), len(v.Actions), 0, 1000, apitypes.CodeMaxItems)
+		for i := range v.Actions {
+			v.Actions[i].Validate(apitypes.Index(at.AppendToken("actions"), i), errs)
+		}
+	}
+}
+
+// ActionCatalogueEntry is the ActionCatalogueEntry schema.
+type ActionCatalogueEntry struct {
+	Action        string                               `json:"action"`
+	Permission    string                               `json:"permission"`
+	Reversibility apitypes.OperationReversibilityValue `json:"reversibility"`
+	StepUp        bool                                 `json:"stepUp"`
+	// Where the Action writes (directory or store). Clients accept values they do not know.
+	Target  string `json:"target"`
+	Version int64  `json:"version"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *ActionCatalogueEntry) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = ActionCatalogueEntry{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "action":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Action); err != nil {
+				return err
+			}
+		case "permission":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Permission); err != nil {
+				return err
+			}
+		case "reversibility":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Reversibility); err != nil {
+				return err
+			}
+		case "stepUp":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.StepUp); err != nil {
+				return err
+			}
+		case "target":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(4, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Target); err != nil {
+				return err
+			}
+		case "version":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(5, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Version); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *ActionCatalogueEntry) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// action
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "action")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "action")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("action"), string(v.Action), 0, 128)
+		if !pattern1.MatchString(string(v.Action)) {
+			errs.Add(apitypes.InBody, at.AppendToken("action"), apitypes.CodePattern, "value does not match the required pattern")
+		}
+	}
+	// permission
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "permission")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "permission")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("permission"), string(v.Permission), 0, 128)
+	}
+	// reversibility
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "reversibility")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "reversibility")
+		}
+	}
+	// stepUp
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "stepUp")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "stepUp")
+		}
+	}
+	// target
+	if v.p.Decoded() {
+		if !v.p.Has(4) {
+			errs.Required(at, "target")
+		}
+		if v.p.IsNull(4) {
+			errs.NullNotAllowed(at, "target")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(4) && !v.p.IsNull(4)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("target"), string(v.Target), 0, 32)
+	}
+	// version
+	if v.p.Decoded() {
+		if !v.p.Has(5) {
+			errs.Required(at, "version")
+		}
+		if v.p.IsNull(5) {
+			errs.NullNotAllowed(at, "version")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(5) && !v.p.IsNull(5)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("version"), int64(v.Version), 1, 1000000)
+	}
+}
+
 // ComputerCreate is the ComputerCreate schema.
 type ComputerCreate struct {
 	Attributes    ObjectAttributeSet `json:"attributes,omitzero"`
@@ -1559,7 +1803,7 @@ func (v *ObjectUpdateBody) Validate(at jsontext.Pointer, errs *apitypes.Errors) 
 		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("clear"), len(v.Clear), 0, 64, apitypes.CodeMaxItems)
 		for i := range v.Clear {
 			apitypes.CheckLen(errs, apitypes.InBody, apitypes.Index(at.AppendToken("clear"), i), string(v.Clear[i]), 1, 64)
-			if !pattern1.MatchString(string(v.Clear[i])) {
+			if !pattern2.MatchString(string(v.Clear[i])) {
 				errs.Add(apitypes.InBody, apitypes.Index(at.AppendToken("clear"), i), apitypes.CodePattern, "value does not match the required pattern")
 			}
 		}
@@ -1588,250 +1832,6 @@ func (v *ObjectUpdateBody) Validate(at jsontext.Pointer, errs *apitypes.Errors) 
 	}
 	if v.Set != nil {
 		v.Set.Validate(at.AppendToken("set"), errs)
-	}
-}
-
-// OperationCatalogue is the OperationCatalogue schema.
-type OperationCatalogue struct {
-	Actions []OperationCatalogueEntry `json:"actions"`
-
-	p apitypes.Presence
-}
-
-// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
-// member is an error. Nested values decode through the caller's options.
-func (v *OperationCatalogue) UnmarshalJSONFrom(d *jsontext.Decoder) error {
-	*v = OperationCatalogue{}
-	v.p.Begin()
-	if err := apitypes.ObjectStart(d); err != nil {
-		return err
-	}
-	for {
-		name, ok, err := apitypes.NextMember(d)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return nil
-		}
-		switch name {
-		case "actions":
-			null, err := apitypes.TakeNull(d)
-			if err != nil {
-				return err
-			}
-			v.p.Mark(0, null)
-			if null {
-				continue
-			}
-			if err := apitypes.DecodeArray(d, &v.Actions); err != nil {
-				return err
-			}
-		default:
-			return apitypes.UnknownMember(d)
-		}
-	}
-}
-
-// Validate records every violation of the object's schema under at: missing required members,
-// null on a non-nullable member, bounds, patterns and closed enums.
-func (v *OperationCatalogue) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
-	// actions
-	if v.p.Decoded() {
-		if !v.p.Has(0) {
-			errs.Required(at, "actions")
-		}
-		if v.p.IsNull(0) {
-			errs.NullNotAllowed(at, "actions")
-		}
-	}
-	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
-		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("actions"), len(v.Actions), 0, 1000, apitypes.CodeMaxItems)
-		for i := range v.Actions {
-			v.Actions[i].Validate(apitypes.Index(at.AppendToken("actions"), i), errs)
-		}
-	}
-}
-
-// OperationCatalogueEntry is the OperationCatalogueEntry schema.
-type OperationCatalogueEntry struct {
-	Action        string                               `json:"action"`
-	Permission    string                               `json:"permission"`
-	Reversibility apitypes.OperationReversibilityValue `json:"reversibility"`
-	StepUp        bool                                 `json:"stepUp"`
-	// Where the Action writes (directory or store). Clients accept values they do not know.
-	Target  string `json:"target"`
-	Version int64  `json:"version"`
-
-	p apitypes.Presence
-}
-
-// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
-// member is an error. Nested values decode through the caller's options.
-func (v *OperationCatalogueEntry) UnmarshalJSONFrom(d *jsontext.Decoder) error {
-	*v = OperationCatalogueEntry{}
-	v.p.Begin()
-	if err := apitypes.ObjectStart(d); err != nil {
-		return err
-	}
-	for {
-		name, ok, err := apitypes.NextMember(d)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return nil
-		}
-		switch name {
-		case "action":
-			null, err := apitypes.TakeNull(d)
-			if err != nil {
-				return err
-			}
-			v.p.Mark(0, null)
-			if null {
-				continue
-			}
-			if err := json.UnmarshalDecode(d, &v.Action); err != nil {
-				return err
-			}
-		case "permission":
-			null, err := apitypes.TakeNull(d)
-			if err != nil {
-				return err
-			}
-			v.p.Mark(1, null)
-			if null {
-				continue
-			}
-			if err := json.UnmarshalDecode(d, &v.Permission); err != nil {
-				return err
-			}
-		case "reversibility":
-			null, err := apitypes.TakeNull(d)
-			if err != nil {
-				return err
-			}
-			v.p.Mark(2, null)
-			if null {
-				continue
-			}
-			if err := json.UnmarshalDecode(d, &v.Reversibility); err != nil {
-				return err
-			}
-		case "stepUp":
-			null, err := apitypes.TakeNull(d)
-			if err != nil {
-				return err
-			}
-			v.p.Mark(3, null)
-			if null {
-				continue
-			}
-			if err := json.UnmarshalDecode(d, &v.StepUp); err != nil {
-				return err
-			}
-		case "target":
-			null, err := apitypes.TakeNull(d)
-			if err != nil {
-				return err
-			}
-			v.p.Mark(4, null)
-			if null {
-				continue
-			}
-			if err := json.UnmarshalDecode(d, &v.Target); err != nil {
-				return err
-			}
-		case "version":
-			null, err := apitypes.TakeNull(d)
-			if err != nil {
-				return err
-			}
-			v.p.Mark(5, null)
-			if null {
-				continue
-			}
-			if err := json.UnmarshalDecode(d, &v.Version); err != nil {
-				return err
-			}
-		default:
-			return apitypes.UnknownMember(d)
-		}
-	}
-}
-
-// Validate records every violation of the object's schema under at: missing required members,
-// null on a non-nullable member, bounds, patterns and closed enums.
-func (v *OperationCatalogueEntry) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
-	// action
-	if v.p.Decoded() {
-		if !v.p.Has(0) {
-			errs.Required(at, "action")
-		}
-		if v.p.IsNull(0) {
-			errs.NullNotAllowed(at, "action")
-		}
-	}
-	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
-		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("action"), string(v.Action), 0, 128)
-		if !pattern2.MatchString(string(v.Action)) {
-			errs.Add(apitypes.InBody, at.AppendToken("action"), apitypes.CodePattern, "value does not match the required pattern")
-		}
-	}
-	// permission
-	if v.p.Decoded() {
-		if !v.p.Has(1) {
-			errs.Required(at, "permission")
-		}
-		if v.p.IsNull(1) {
-			errs.NullNotAllowed(at, "permission")
-		}
-	}
-	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
-		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("permission"), string(v.Permission), 0, 128)
-	}
-	// reversibility
-	if v.p.Decoded() {
-		if !v.p.Has(2) {
-			errs.Required(at, "reversibility")
-		}
-		if v.p.IsNull(2) {
-			errs.NullNotAllowed(at, "reversibility")
-		}
-	}
-	// stepUp
-	if v.p.Decoded() {
-		if !v.p.Has(3) {
-			errs.Required(at, "stepUp")
-		}
-		if v.p.IsNull(3) {
-			errs.NullNotAllowed(at, "stepUp")
-		}
-	}
-	// target
-	if v.p.Decoded() {
-		if !v.p.Has(4) {
-			errs.Required(at, "target")
-		}
-		if v.p.IsNull(4) {
-			errs.NullNotAllowed(at, "target")
-		}
-	}
-	if !v.p.Decoded() || (v.p.Has(4) && !v.p.IsNull(4)) {
-		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("target"), string(v.Target), 0, 32)
-	}
-	// version
-	if v.p.Decoded() {
-		if !v.p.Has(5) {
-			errs.Required(at, "version")
-		}
-		if v.p.IsNull(5) {
-			errs.NullNotAllowed(at, "version")
-		}
-	}
-	if !v.p.Decoded() || (v.p.Has(5) && !v.p.IsNull(5)) {
-		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("version"), int64(v.Version), 1, 1000000)
 	}
 }
 
@@ -2251,6 +2251,6 @@ func (v *UserResetPasswordBody) DestroySecrets() {
 }
 
 var (
-	pattern1 = regexp.MustCompile("^[A-Za-z][A-Za-z0-9-]*$")
-	pattern2 = regexp.MustCompile("^[a-z][a-z0-9]*(\\.[a-z][A-Za-z0-9_]*){2,4}$")
+	pattern1 = regexp.MustCompile("^[a-z][a-z0-9]*(\\.[a-z][A-Za-z0-9_]*){2,4}$")
+	pattern2 = regexp.MustCompile("^[A-Za-z][A-Za-z0-9-]*$")
 )

@@ -1055,6 +1055,61 @@
         "type": "object",
         "x-activediq-tag": "platform.authn"
       },
+      "ActionCatalogue": {
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/ActionCatalogueEntry"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          }
+        },
+        "required": [
+          "actions"
+        ],
+        "type": "object",
+        "x-activediq-tag": "objects"
+      },
+      "ActionCatalogueEntry": {
+        "properties": {
+          "action": {
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9]*(\\.[a-z][A-Za-z0-9_]*){2,4}$",
+            "type": "string"
+          },
+          "permission": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "reversibility": {
+            "$ref": "#/components/schemas/OperationReversibilityValue"
+          },
+          "stepUp": {
+            "type": "boolean"
+          },
+          "target": {
+            "description": "Where the Action writes (directory or store). Clients accept values they do not know.",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "version": {
+            "maximum": 1000000,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action",
+          "version",
+          "permission",
+          "target",
+          "reversibility",
+          "stepUp"
+        ],
+        "type": "object",
+        "x-activediq-tag": "objects"
+      },
       "AssignmentGrant": {
         "additionalProperties": false,
         "description": "Input of delegation.assignment.grant. The caller chooses assignmentId, so a retry is the same grant. A role holding a control_plane permission is granted to an account only.",
@@ -3161,61 +3216,6 @@
           "code"
         ],
         "type": "object"
-      },
-      "OperationCatalogue": {
-        "properties": {
-          "actions": {
-            "items": {
-              "$ref": "#/components/schemas/OperationCatalogueEntry"
-            },
-            "maxItems": 1000,
-            "type": "array"
-          }
-        },
-        "required": [
-          "actions"
-        ],
-        "type": "object",
-        "x-activediq-tag": "objects"
-      },
-      "OperationCatalogueEntry": {
-        "properties": {
-          "action": {
-            "maxLength": 128,
-            "pattern": "^[a-z][a-z0-9]*(\\.[a-z][A-Za-z0-9_]*){2,4}$",
-            "type": "string"
-          },
-          "permission": {
-            "maxLength": 128,
-            "type": "string"
-          },
-          "reversibility": {
-            "$ref": "#/components/schemas/OperationReversibilityValue"
-          },
-          "stepUp": {
-            "type": "boolean"
-          },
-          "target": {
-            "description": "Where the Action writes (directory or store). Clients accept values they do not know.",
-            "maxLength": 32,
-            "type": "string"
-          },
-          "version": {
-            "maximum": 1000000,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "action",
-          "version",
-          "permission",
-          "target",
-          "reversibility",
-          "stepUp"
-        ],
-        "type": "object",
-        "x-activediq-tag": "objects"
       },
       "OperationChange": {
         "description": "One changed field. field is the camelCase member path in the target's resource schema. before is absent when the field is set for the first time or the target is created; after is absent when it is removed or the target deleted. (The dialect allows only primitive nullables, so absence is a variant of OperationValue, not null.)",
@@ -19829,13 +19829,13 @@
     "/operations/catalogue": {
       "get": {
         "description": "The registered Actions (operation.Catalogue(), ADR-0003 F4) the caller holds the permission of, in Action ID order, for the command palette and for scripts that discover what they can submit. Read-only: it shows an Action's ID, version, permission, target kind, worst-case reversibility and whether it needs step-up; it never shows an input value, a secret or an Action the caller cannot start. Not paged: the registry is finite and small.",
-        "operationId": "listOperationCatalogue",
+        "operationId": "listActionCatalogue",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OperationCatalogue"
+                  "$ref": "#/components/schemas/ActionCatalogue"
                 }
               }
             },
