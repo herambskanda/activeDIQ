@@ -120,6 +120,18 @@ logline > factory/demos/evidence/T-0537/linux-tests-other.txt
 check "T-1605: the evidence log line in a different T-0537 file is still flagged" nonzero tools/secrets/scan.sh --tree-only
 rm factory/demos/evidence/T-0537/linux-tests-other.txt
 
+# T-1912: the four scoped allowlists hide ONLY their exact line in their exact file
+new_repo "$work/r6b"
+mf=internal/platform/notify/mail/auth_test.go; mkdir -p "$(dirname "$mf")"
+fix() { printf 'const %s = "%s"\n' "$1" "$2"; }   # fixture assembled from fragments, this file stays clean
+fix authPass "p4ss-w0rd-""unique-7f3a" > "$mf"
+check "T-1912: the known fixture password line in its exact file is allowlisted" 0 tools/secrets/scan.sh --tree-only
+cp "$mf" elsewhere_test.go
+check "T-1912: the same fixture line in another path is still flagged" nonzero tools/secrets/scan.sh --tree-only
+rm elsewhere_test.go
+fix authPass "Xk9vR2mQ7zLw""4Tn8Bf3Yc6" >> "$mf"
+check "T-1912: a different password planted in the allowlisted file is still flagged" nonzero tools/secrets/scan.sh --tree-only
+
 # gitignored secrets stay out of scope
 new_repo "$work/r2"
 fake_aws > .env; printf '.env\n' >> .gitignore
