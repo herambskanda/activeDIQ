@@ -1,20 +1,20 @@
 ---
 title: "Module: migration (intake)"
 date: 2026-11-14
-updated: 2026-11-14
+updated: 2026-11-16
 status: review
 owner: heramb
 author: backend-engineer
-ticket: T-2060, T-2105
+ticket: T-2060, T-2062, T-2105
 tier: server
 ---
 
 # Module `migration` — intake
 
-**Purpose.** The base every ManageEngine importer sits on (spec [e2-11](../../../product/specs/e2-11-migration-importer.md) §6.1, §7, §9): the migration project, the import job that starts `quarantined`, the size gate that decides before any byte is read, and the quotas. No format parser, proposal or UI yet.
+**Purpose.** The base every ManageEngine importer sits on (spec [e2-11](../../../product/specs/e2-11-migration-importer.md) §6.1, §7, §9): the migration project, the import job that starts `quarantined`, the size gate that decides before any byte is read, and the quotas. No format parser or UI yet.
 **Capabilities required:** none (importers need no directory access, spec §9). **Permission:** `migration.import` (not control-plane; the tenant may delegate it).
 
-## Owned tables (migration 0079, both tenant tables with forced RLS, `config` write class)
+## Owned tables (migration 0082, both tenant tables with forced RLS, `config` write class)
 
 - `migration_projects` (DM-90): name, creator (the real human requester), `closed_at`. No DELETE for the runtime role.
 - `migration_jobs` (DM-91): actor, source kind (`csv`, `xlsx`, `html`, `db_dump`), SHA-256, ADMP build, declared size, state, limit hit. A guard trigger fixes identity at insert and makes a finished state final. A `rejected` job has a `limit_hit` and no SHA-256 (CHECKs), because it was never read.
@@ -43,6 +43,13 @@ tier: server
 - **Admission before the first read.** `Upload` calls `admit` before `sink.Begin`: the actor holds `migration.import` (via `Service.Authz`, nil denies), the project is open in the tenant, and the active-job quotas have headroom, then the rejected bound. Unauthorised or over-quota callers are refused having read zero bytes, with no quarantine object, row or audit event. `SubmitJob` re-checks under the lock for the race. The check is advisory; Plan/Apply stay authoritative.
 - **Rejected jobs are bounded per tenant:** at most `MaxRejectedPerWindow` (20) per `RejectedWindow` (1 h). Over it, `ErrRejectedBudget` is returned before any byte is read and no row or audit event is written; the count is re-checked in Apply under the tenant advisory lock. Rows are never deleted, so this is a rate bound; a retention/pruning policy is a follow-up.
 - `QuarantineSink` is the port to the quarantine store (no implementation yet; the HTTP handler wires one).
+## Fidelity report and proposal store (T-2062, migration 0091)
+
+- `migration_fidelity` (DM-92): one row per parsed item (`exact`, `changed` + diff, `manual`, `not_supported` + reason code). `migration_proposals` (DM-93): one inert proposal per `exact`/`changed` item. Both tenant tables, forced RLS, insert-only for the runtime role. The proposal's class is part of its foreign key to the fidelity row, so the database itself refuses a proposal for a `manual` or `not_supported` item.
+- **Action `migration.fidelity.record`** (audit `migration.fidelity.recorded`, permission `migration.import`): takes every item of a *running* job once (`ErrJobNotRunning`, `ErrAlreadyRecorded`, `ErrNoSuchJob`). The importer *describes* items (`Item`); `Classify` decides server-side, in Plan. Precedence: never-imported (§6.4: tenant-owner, `authz.NeverCrosses`/platform-only permissions, tier0 or unresolvable scope, credential, raw SQL, open request → `not_supported`) > script body (`manual`, HTML-escaped bounded text, never audited) > the importer's declared class. An importer cannot declare `manual`.
+- **Tier0 fails closed.** `Tier0Resolver` decides whether a scope GUID is or sits under tier0; an error, a malformed GUID or no resolver at all makes the item `not_supported`. `Register` currently passes **no resolver**, so every directory-scoped grant is `not_supported` until the real resolver (tier0 designations, `ad-expert` on the set) is wired: follow-up ticket.
+- **Inert:** no authorisation path reads the two tables; test `proposal_is_inert` checks the evaluator's decision and `authz_assignments` are unchanged.
+- **CSV export:** `Service.ExportFidelityCSV` (requires `migration.import` via `Service.Authz`, deny by default) writes through the shared `export/csv` encoder, so formula leads are neutralised.
 
 ## Not here (follow-ups)
 
