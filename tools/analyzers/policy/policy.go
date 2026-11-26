@@ -177,6 +177,7 @@ var TestSupport = []string{
 	"internal/testlab/harnessdocker",            // docker run/rm/reap of harness Postgres containers, fixed argv (T-0377, T-0800)
 	"internal/directory/inventory/invtest",      // exported inventory test kit: starts storetest databases and seeds tenants; tests only (ADR-0013 §4, T-2233)
 	"internal/connector/labadmin",               // lab-only LDAP admin that builds hostile DNs by hand in lab tests (T-0800)
+	"internal/connector/graph/graphtest",        // fake Graph server with its own trust root and test credentials; a product import would ship them (T-1676)
 	"internal/connector/ad/adtest",              // keytab preparation for lab tests outside the connector, which may not import the Kerberos library (T-1464)
 }
 
