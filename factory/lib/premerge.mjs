@@ -953,6 +953,9 @@ async function mainFailsNumbering(ctx, settings, mainSha, { signal, run }) {
   }
 }
 
+/** A slow disk can hold a merge for minutes; git's usual 60 s limit would fail a good one. */
+const TRIAL_MERGE_TIMEOUT_MS = 5 * 60_000;
+
 /**
  * Run the gate for a finished ticket. A train of one (see `runPreMergeTrain`).
  *
@@ -1021,8 +1024,14 @@ export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pi
     const members = [];
     const conflicts = [];
     for (const ticket of tickets) {
-      const merged = await git(dir, ['merge', '--no-ff', '--no-edit', '-m', `Merge ${ticket.id}: ${ticket.title}`, branchName(ticket.id)]);
+      const merged = await git(dir, ['merge', '--no-ff', '--no-edit', '-m', `Merge ${ticket.id}: ${ticket.title}`, branchName(ticket.id)], { timeoutMs: TRIAL_MERGE_TIMEOUT_MS });
       if (merged.code === 0) { members.push(ticket.id); continue; }
+      // Only what git itself calls a conflict is one. A merge that timed out or failed for another reason says nothing
+      // about the ticket, and may have left the tree half merged (or merged): no verdict, and the tree is thrown away.
+      if (!/^CONFLICT/m.test(merged.stdout)) {
+        const why = (merged.stderr || merged.stdout).trim().split('\n').slice(0, 3).join(' | ');
+        throw Object.assign(new FactoryError(`pre-merge: the trial merge of ${ticket.id} failed without a conflict (exit ${merged.code}: ${why}), so there is no verdict`), { ticketIds: [ticket.id] });
+      }
       const detail = (merged.stdout + merged.stderr).trim().split('\n').slice(0, 6).join(' | ');
       await git(dir, ['merge', '--abort']);
       conflicts.push({ id: ticket.id, detail, withMain: members.length === 0 });

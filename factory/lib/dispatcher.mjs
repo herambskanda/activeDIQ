@@ -987,7 +987,8 @@ export class Dispatcher {
       verdict ??= await this.runGate(ctx, group, { signal, mainSha });
     } catch (err) {
       // The gate could not judge (timeout, stop, worktree failure): never merge on that. Retry later.
-      for (const id of ids) this.gateRetryAt.set(id, this.#nowMs() + 10 * 60_000);
+      // An error that names its ticket (a failed trial merge) holds only that one back, so the others can go.
+      for (const id of err.ticketIds ?? ids) this.gateRetryAt.set(id, this.#nowMs() + 10 * 60_000);
       throw err;
     }
     for (const id of ids) this.gateRetryAt.delete(id);
@@ -1011,7 +1012,13 @@ export class Dispatcher {
     const memberIds = verdict.members ?? ids;
     for (const c of conflicts) {
       const ticket = group.find((t) => t.id === c.id);
-      if (c.withMain) { await this.withMergeLock(() => this.mergeOne(ticket)); continue; } // reports the conflict and reopens it
+      if (c.withMain) { // never mergeOne here: no gate has judged this ticket, so nothing may land it
+        if (!(await this.reopenIfConflicting(ticket))) {
+          this.gateRetryAt.set(c.id, this.#nowMs() + 10 * 60_000);
+          appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: c.id, text: `${c.id}: the trial merge reported a conflict that a second check does not find on ${main} (${c.detail}); not merged, it is tried again later` });
+        }
+        continue;
+      }
       appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: c.id, text: `${c.id} conflicts with an earlier ticket in its merge train (${c.detail}); it stays done and waits for the next train` });
     }
     const members = group.filter((t) => memberIds.includes(t.id));
