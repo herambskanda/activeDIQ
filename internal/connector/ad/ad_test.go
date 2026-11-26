@@ -128,7 +128,7 @@ func TestAbsorbDropsUnrequestedAttributes(t *testing.T) {
 }
 
 // T-1264: a peer-supplied attribute name with invalid UTF-8 (or a range option with no base) refuses
-// the entry with PROTOCOL_ERROR instead of panicking in splitRange.
+// the entry with PROTOCOL_ERROR instead of panicking in SplitRange.
 func TestAbsorbRefusesMalformedAttributeNames(t *testing.T) {
 	for _, name := range []string{"\x86;rAnge=", "\xff\xff;range=1-1", "member\xc3;range=0-1", ";range=0-1", "\xff"} {
 		ent := newEntry("CN=x")
@@ -146,7 +146,7 @@ func FuzzSplitRange(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, name string) {
-		base, lo, hi, star, ok := splitRange(name) // must not panic
+		base, lo, hi, star, ok := SplitRange(name) // must not panic
 		if ok && (lo < 0 || (!star && hi < lo) || !strings.HasPrefix(name, base)) {
 			t.Fatalf("%q -> %q %d %d %v", name, base, lo, hi, star)
 		}
@@ -188,9 +188,9 @@ func TestSplitRange(t *testing.T) {
 		{"MEMBER;RANGE=0-9", "MEMBER", 0, 9, false, true},
 	}
 	for _, c := range cases {
-		b, lo, hi, star, ok := splitRange(c.in)
+		b, lo, hi, star, ok := SplitRange(c.in)
 		if b != c.base || lo != c.lo || hi != c.hi || star != c.star || ok != c.isOK {
-			t.Errorf("splitRange(%q) = %q %d %d %v %v", c.in, b, lo, hi, star, ok)
+			t.Errorf("SplitRange(%q) = %q %d %d %v %v", c.in, b, lo, hi, star, ok)
 		}
 	}
 }
