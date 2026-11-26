@@ -4,8 +4,8 @@ import (
 	"errors"
 
 	"github.com/skenzeriq/activediq/internal/connector/ad"
+	"github.com/skenzeriq/activediq/internal/connector/provider"
 	"github.com/skenzeriq/activediq/internal/connector/tier0"
-	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/attr/sid"
 )
 
@@ -16,25 +16,12 @@ import (
 // nothing comes from the request or the server's context. Resolution is never consulted: a SID that
 // names no live object matches exactly like one that does.
 
-// RefHit is one matched reference, shown to the technician in Plan: the basis of the list that hit,
-// the object the reference sits on, the ACE's access mask and object type (zero and nil for an
-// owner, a C13 group SID or an RBCD trustee's own mask) and whether the match was the owner.
-// Never an SDDL string.
-type RefHit struct {
-	Basis      Basis
-	Object     guid.GUID
-	Mask       uint32
-	ObjectType *guid.GUID
-	Owner      bool
-	History    bool // the match was a sIDHistory value, not the objectSid
-}
-
 // errNoDCList is a snapshot that found no domain controller: it cannot say (fail closed).
 var errNoDCList = errors.New("write: the snapshot holds no domain controller")
 
 // sidReferenceHits returns every reference to the target's SIDs. An error means the snapshot or the
 // target's SID attributes cannot say, which the caller treats as tier0 with basis UNKNOWN.
-func sidReferenceHits(set *tier0.ADSet, e *ad.Entry) ([]RefHit, error) {
+func sidReferenceHits(set *tier0.ADSet, e *ad.Entry) ([]provider.RefHit, error) {
 	if set == nil || set.DCCount() == 0 {
 		return nil, errNoDCList
 	}
@@ -46,7 +33,7 @@ func sidReferenceHits(set *tier0.ADSet, e *ad.Entry) ([]RefHit, error) {
 	if err != nil {
 		return nil, err
 	}
-	var hits []RefHit
+	var hits []provider.RefHit
 	for _, r := range set.SIDRefs() {
 		if hit, ok := matchRef(r, own, false); ok {
 			hits = append(hits, hit)
@@ -57,17 +44,17 @@ func sidReferenceHits(set *tier0.ADSet, e *ad.Entry) ([]RefHit, error) {
 	return hits, nil
 }
 
-func matchRef(r tier0.SIDRef, sids []sid.SID, history bool) (RefHit, bool) {
+func matchRef(r tier0.SIDRef, sids []sid.SID, history bool) (provider.RefHit, bool) {
 	for _, s := range sids {
 		if s == r.Trustee {
-			return RefHit{Basis: r.Basis, Object: r.Object, Mask: r.Mask, ObjectType: r.ObjectType, Owner: r.Owner, History: history}, true
+			return provider.RefHit{Basis: r.Basis, Object: r.Object, Mask: r.Mask, ObjectType: r.ObjectType, Owner: r.Owner, History: history}, true
 		}
 	}
-	return RefHit{}, false
+	return provider.RefHit{}, false
 }
 
 // hitBases is the distinct bases of the hits, in the order of first appearance.
-func hitBases(hits []RefHit) []Basis {
+func hitBases(hits []provider.RefHit) []Basis {
 	var out []Basis
 	for _, h := range hits {
 		if !anyBasis(out, h.Basis) {

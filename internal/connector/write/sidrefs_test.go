@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/skenzeriq/activediq/internal/connector/ad"
+	"github.com/skenzeriq/activediq/internal/connector/provider"
 	"github.com/skenzeriq/activediq/internal/connector/tier0"
 	"github.com/skenzeriq/activediq/internal/directory/attr/sid"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
@@ -32,7 +32,7 @@ func addRef(t *testing.T, r *delRig, b tier0.Basis, s string, mask uint32, owner
 	r.set.AddSIDRef(tier0.SIDRef{Basis: b, Object: mk(60), Trustee: x, Mask: mask, Owner: owner})
 }
 
-func wantRefused(t *testing.T, name string, v Verdict, err error, want ...Basis) {
+func wantRefused(t *testing.T, name string, v provider.Verdict, err error, want ...Basis) {
 	t.Helper()
 	if err != nil || !v.Tier0 || len(v.Bases) != len(want) {
 		t.Errorf("%s: %+v %v", name, v, err)
@@ -142,5 +142,4 @@ func TestClassifyDeletedSIDReferenceFailsClosed(t *testing.T) {
 	bad := func(a map[string][][]byte) { a["sIDHistory"] = [][]byte{{1, 2, 3}} }
 	v, err = r.restore(t, bad)
 	wantRefused(t, "malformed sIDHistory", v, err)
-	_ = ad.CodeProtocol
 }
