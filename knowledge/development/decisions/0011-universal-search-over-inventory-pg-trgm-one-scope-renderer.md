@@ -555,7 +555,10 @@ RLS and a non-owner role; warm cache; t = 0.5; SQL in `factory/demos/evidence/T-
           digits (`unicode.Nd`). A **separator** is white space, any punctuation (`unicode.P*`:
           `.` `_` `/` `:` `-` and the rest), any symbol (`unicode.S*`), and the invisible format and
           control characters (`unicode.Cf`, `unicode.Cc`) a paste can carry. Anything else (a letter,
-          a combining mark, a non-decimal number) ends the run. NFKC turns full-width digits and
+          a combining mark, a non-decimal number) ends the run, unless it is **lone**: a single
+          such character between digits and separators, or at either end of the text, is
+          transparent, so one typo inside a 48-digit password does not get it past the check
+          (T-1540). Two in a row end the run; that limit is declared and the browser has it too. NFKC turns full-width digits and
           full-width punctuation into ASCII, and `unicode.Nd` also catches other scripts' digits,
           which NFKC leaves as they are. BitLocker shows dashes, but a recovery password retyped or
           pasted with `.`, `_` or `/` is the same secret (T-1269). The console's palette applies

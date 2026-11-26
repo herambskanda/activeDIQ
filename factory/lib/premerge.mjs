@@ -72,6 +72,10 @@ export const PRE_MERGE_DEFAULTS = Object.freeze({
   // this many at 0.85 or better, 2 at 0.6 or better, 1 below. Rollback: 0.
   train_size_max: 0,
   train_prescreened_max: 0,
+  // Merge plan 5.12: before a train's full gate run, run this much cheaper command on the same combined tree (for example
+  // `bash factory/bin/light-filter.sh group`). A new finding there refuses or splits the train after minutes instead of
+  // after a full run. It can only refuse: a pass changes nothing, the full gate still runs. `null` = off.
+  train_check_argv: null,
   // Merge plan 4.4: while a gate run is in flight, run `prescreen_argv` (the cheap checks, about 5 minutes) on the tickets
   // at the front of the line, side by side with it. A ticket that fails is reopened to its owner at once, with no strike,
   // so the failure costs no gate run. A pass changes nothing: the ticket still gets the full gate. Off by default.
@@ -116,6 +120,9 @@ export function preMergeSettings(config) {
   }
   if (!Number.isInteger(s.train_prescreened_max) || s.train_prescreened_max === 1 || s.train_prescreened_max < 0) {
     throw new FactoryError('dispatcher.pre_merge.train_prescreened_max must be 0 (off) or a whole number of 2 or more');
+  }
+  if (s.train_check_argv !== null && (!Array.isArray(s.train_check_argv) || !s.train_check_argv.length || s.train_check_argv.some((a) => typeof a !== 'string'))) {
+    throw new FactoryError('dispatcher.pre_merge.train_check_argv must be null (off) or a non-empty array of strings');
   }
   if (!Number.isInteger(s.train_size_max) || s.train_size_max < 0) {
     throw new FactoryError('dispatcher.pre_merge.train_size_max must be a whole number, 0 (off) or more');
@@ -183,6 +190,10 @@ export function findingKey(raw, roots = []) {
   const pos = /^([\w@.+~/<>-]+\.[A-Za-z][\w]*):\d+(?::\d+)?:\s*(.*)$/.exec(line);
   if (pos) return `${pos[1]}: ${stripTimes(pos[2])}`;
 
+  // The web type check (`tsc --noEmit` run inside web/): `src/x.tsx(12,3): error TS2322: message`.
+  const tsc = /^((?:src|e2e|tests?)\/[^()\s]+\.[cm]?tsx?)\(\d+,\d+\): error (TS\d+): (.*)$/.exec(line);
+  if (tsc) return stripTemp(`web/${tsc[1]}: ${tsc[2]}: ${stripTimes(tsc[3])}`);
+
   const failTest = /^--- FAIL: (\S+)/.exec(line);
   if (failTest) return `FAIL ${failTest[1]}`;
   const failPkg = /^FAIL\s+(\S+)/.exec(line);
@@ -247,8 +258,31 @@ export function extractFindings(text, roots = []) {
   const found = new Map();
   const add = (key) => { if (key !== null) found.set(key, (found.get(key) ?? 0) + 1); };
   let block = null; // the id of a `<id> … : FAIL` header whose indented lines are its violations
+  let linted = null; // the file whose ESLint messages follow (its path alone on a line, then indented `line:col  error  …`)
+  let formatting = false; // inside Prettier's check output: `[warn] <file under web/>` lines until its closing sentence
   for (const raw of text.split('\n')) {
     const line = raw.replace(ANSI, '').replace(/\r$/, '');
+    if (linted !== null) {
+      const m = ESLINT_MESSAGE.exec(line);
+      if (m) {
+        if (m[1] === 'error') {
+          const ruled = /^(.*?)\s{2,}((?:@?[\w-]+\/)*[\w-]+)$/.exec(m[2].trim());
+          add(stripTemp(ruled ? `${linted}: eslint ${ruled[2]}: ${stripTimes(ruled[1])}` : `${linted}: eslint: ${stripTimes(m[2])}`));
+        }
+        continue;
+      }
+      linted = null;
+    }
+    if (line.trim() === 'Checking formatting...') { formatting = true; continue; }
+    if (formatting) {
+      const unformatted = PRETTIER_FILE.exec(line);
+      if (unformatted) { add(`web/${unformatted[1]}: prettier: not formatted`); continue; }
+      formatting = false;
+    }
+    let rooted = line;
+    for (const root of roots) rooted = rooted.split(root).join('<root>');
+    const file = ESLINT_FILE.exec(rooted);
+    if (file) { linted = file[1]; continue; }
     if (block !== null) {
       if (/^\s{2,}\S/.test(line)) {
         let body = line.trim().replace(/^[-*]\s+/, '');
@@ -264,6 +298,20 @@ export function extractFindings(text, roots = []) {
   }
   return found;
 }
+
+// ESLint's default output: the file's absolute path alone on an unindented line, then one indented line per message.
+// Without this the gate saw only `FAILED lint-web`: it could not say which ticket was at fault, and while `main` failed
+// that target for one reason, a branch's new lint error was invisible to the ratchet.
+const ESLINT_FILE = /^<root>\/(\S+\.[cm]?[jt]sx?)$/;
+const ESLINT_MESSAGE = /^\s+\d+:\d+\s+(error|warning)\s+(\S.*)$/;
+// `prettier --check` (run in web/) names each unformatted file as `[warn] <path>`. The closing `[warn] Code style issues …`
+// sentence has spaces and no extension, so it ends the block.
+const PRETTIER_FILE = /^\[warn\] (\S+\.\w+)$/;
+
+// Bumped when `extractFindings` starts reading more from a failing target, so a saved result of `main` that was read
+// the older way is not compared with a result read the new way (see `readableRun`).
+const FINDINGS_PARSER = 3;
+const readableRun = (hit) => hit.parser === FINDINGS_PARSER || !(hit.findings ?? []).some(([key]) => key === 'FAILED lint-web');
 
 // A result that lists its violations indented under a heading: agent-host prints
 // `A4  <what>: FAIL` and host prints `FAIL   <case>`, each then one indented line per violation.
@@ -521,7 +569,7 @@ async function recordBaseline(ctx, settings, tree, result, name) {
   const file = path.join(cacheDir(ctx), `baseline-tree-${tree.slice(0, 12)}-${argvTag(settings)}.json`);
   if (fs.existsSync(file)) return;
   fs.mkdirSync(cacheDir(ctx), { recursive: true });
-  writeWhole(file, { code: result.code, findings: [...result.findings], log: result.log, tree, from: name }, runTag());
+  writeWhole(file, { code: result.code, findings: [...result.findings], log: result.log, tree, from: name, parser: FINDINGS_PARSER }, runTag());
 }
 
 /** Cached runs of the gate command (this argv), newest first, each with its tree. */
@@ -537,6 +585,7 @@ async function cachedRuns(ctx, settings) {
       const file = path.join(dir, n);
       if (settings.baseline_daily_refresh && new Date(fs.statSync(file).mtimeMs).toISOString().slice(0, 10) !== today) continue; // made on an earlier UTC day
       const hit = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!readableRun(hit)) continue;
       const tree = hit.tree ?? await treeOf(ctx, n.split('-')[1]);
       if (tree) entries.push({ hit, tree, mtime: fs.statSync(file).mtimeMs, name: n.replace(/^baseline-|\.json$/g, '') });
     } catch { /* unreadable cache entry */ }
@@ -638,7 +687,7 @@ async function baseline(ctx, settings, mainSha, mainTree, { signal }) {
     }
     assertTreeIntact(dir, identity, log);
     const findings = extractFindings(readLog(log), [fs.realpathSync(dir), dir]);
-    writeWhole(cache, { code: ran.code, findings: [...findings], log, tree: mainTree }, run);
+    writeWhole(cache, { code: ran.code, findings: [...findings], log, tree: mainTree, parser: FINDINGS_PARSER }, run);
     return { code: ran.code, findings, log, cached: false, note: `ran a fresh baseline on ${mainSha.slice(0, 12)}` };
   } finally {
     await dropWorktree(ctx, dir);
@@ -801,15 +850,22 @@ async function retryFailedJobs(ctx, settings, dir, head, log, members, { signal 
     runs.push({ argv, log: log2 });
   }
   const head2 = new Map();
+  let failed = false;
   for (const r of runs) {
     const ran = await runLogged(r.argv, dir, r.log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: false });
     if (ran.aborted) throw new FactoryError(`pre-merge: the re-run of the failed jobs was stopped (${r.log})`);
     if (ran.timedOut) return null;
+    if (ran.code !== 0) failed = true;
     const { kept } = excuseRefFindings(extractFindings(readLog(r.log), [fs.realpathSync(dir), dir]), members.map(branchName));
     for (const [k, c] of kept) head2.set(k, (head2.get(k) ?? 0) + c);
     // A direct `go test` prints no `make: *** [... test-go]` line, so a red re-run stands in for it.
     if (r.scopedGo && ran.code !== 0) head2.set(`FAILED ${GO_TEST_TARGET}`, Math.max(1, head2.get(`FAILED ${GO_TEST_TARGET}`) ?? 0));
   }
+  // A first run that stopped early (merge plan 5.11) did not run every check, so "seen in both runs" cannot be asked of it:
+  // when the re-run got further (no early stop), it is the first complete run, and all its findings count.
+  const early = (m) => [...m.keys()].some((k) => k.startsWith(EARLY_STOP));
+  if (early(head) && !early(head2) && failed && !head2.size) return null; // a red full run nobody can read clears nothing
+  if (early(head) && !early(head2)) return { argv, log: runs[runs.length - 1].log, confirmed: new Map(head2), dropped: [...head.keys()].filter((k) => !head2.has(k)) };
   const confirmed = new Map();
   const dropped = [];
   for (const [key, count] of head) {
@@ -821,6 +877,7 @@ async function retryFailedJobs(ctx, settings, dir, head, log, members, { signal 
 }
 
 const GO_TEST_TARGET = 'test-go';
+const EARLY_STOP = 'light-filter/early-stop: ';
 const GO_PKG = /^[\w./@~-]+$/;
 const GO_TEST_NAME = /^Test[\w]*$/;
 
@@ -841,7 +898,12 @@ export function failedGoTests(text) {
     if (t) { tests.add(t[1].split('/')[0]); continue; }
     const pkg = /^(ok|FAIL|\?)\s+(\S+)/.exec(line);
     if (!pkg) continue;
-    if (pkg[1] === 'FAIL' && GO_PKG.test(pkg[2])) out.set(pkg[2], tests);
+    if (pkg[1] === 'FAIL' && GO_PKG.test(pkg[2])) {
+      // A package run in parts (merge plan 5.13) has several result lines: add them up, and one part that failed
+      // without naming a test (a crash, a timeout) means the whole package has to run again.
+      const before = out.get(pkg[2]);
+      out.set(pkg[2], !before ? tests : before.size && tests.size ? new Set([...before, ...tests]) : new Set());
+    }
     tests = new Set();
   }
   return out;
@@ -865,7 +927,7 @@ export function goTestRetryArgv(text) {
     for (const n of tests) { if (!GO_TEST_NAME.test(n)) return null; names.add(n); }
   }
   const run = whole || !names.size ? [] : ['-run', `^(${[...names].sort().join('|')})$`];
-  return ['go', 'test', '-count=1', '-p', '3', '-timeout', '30m', ...run, ...[...failed.keys()].sort()];
+  return ['go', 'test', '-count=1', '-p', '3', '-timeout', '45m', ...run, ...[...failed.keys()].sort()];
 }
 
 const mainNumbering = new Map(); // main commit → whether the numbering check fails on main alone
@@ -930,16 +992,17 @@ export async function runPreMergeGate(ctx, ticket, opts = {}) {
  *
  * @param {object} ctx
  * @param {{id: string, title: string}[]} tickets in merge order
- * @param {{signal?: AbortSignal, argv?: string[]}} [opts]
+ * @param {{signal?: AbortSignal, argv?: string[], mainSha?: string}} [opts] `mainSha`: the commit of `main` to judge against,
+ *   read by a caller that knows no landing is in progress (default: `main` as it is now)
  * @returns {Promise<{status: 'pass'|'blocked'|'conflict', mode?: string, findings: string[], summary: string, log?: string, baseLog?: string,
  *   members: string[], conflicts: {id: string, detail: string, withMain: boolean}[], mainSha?: string, renumber?: {from: string, to: string}[]}>}
  */
-export async function runPreMergeTrain(ctx, tickets, { signal, argv } = {}) {
+export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pinned } = {}) {
   if (!tickets.length) throw new FactoryError('pre-merge: a train needs at least one ticket');
   const settings = preMergeSettings(ctx.config);
   if (argv) settings.argv = argv;
   const main = ctx.config.dispatcher.main_branch;
-  const mainSha = (await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${main}`])).stdout.trim();
+  const mainSha = pinned || (await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${main}`])).stdout.trim();
   if (!mainSha) throw new FactoryError(`pre-merge: branch "${main}" not found`);
   for (const ticket of tickets) {
     if ((await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${branchName(ticket.id)}`])).code !== 0) {
