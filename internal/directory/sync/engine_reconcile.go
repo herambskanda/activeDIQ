@@ -59,7 +59,7 @@ type ReconcileReport struct {
 //   - A listing that ends without its completion marker, or fails, stops the whole reconcile before any
 //     write: an incomplete listing never deletes, and the pass is not complete (*DomainError, phase "list").
 //   - Each listing is pinned to the DC the last full read of its naming context used (the DSA GUID
-//     CompleteScan recorded on the cursor, migration 0105), so a DC that has not replicated an object created
+//     CompleteScan recorded on the cursor, migration 0108), so a DC that has not replicated an object created
 //     and read since cannot make that live row look gone. A partition with no recorded DC, a pinned DC that
 //     cannot be reached (*ConnectorError) and an answer from any other DC (ErrPinUnverified) all stop the
 //     reconcile before any write; none is read as an empty listing.
