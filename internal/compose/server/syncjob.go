@@ -43,7 +43,7 @@ func buildSync(db *store.DB, conns *connection.Registry, csrc client.ConnectorSo
 	}
 	ing := dsync.NewIngester()
 	eng := &dsync.Engine{Tenants: db, Conns: conns, Domains: doms, Source: rsrc,
-		Ingester: ing, Cursors: dsync.Store{}, Reconciler: ing, Feed: feed, Patches: ing,
+		Ingester: ing, Cursors: dsync.Store{}, Cycles: dsync.Cycles{}, Policies: inventory.PolicyWriter{}, Reconciler: ing, Feed: feed, Patches: ing,
 		FeedCursors: dsync.Store{}, Passes: inventory.Writer{}, Log: slog.Default()}
 	j, err := dsync.RegisterJobs(jreg, dsync.JobConfig{DB: db, Cycle: eng, Incremental: eng, Domains: doms,
 		Passes: inventory.Writer{}, Holder: holder, LeaseTTL: leaseTTL, Log: slog.Default()})
@@ -141,9 +141,9 @@ func (s *syncSupervisor) run(ctx context.Context, tid tenant.ID) {
 		n, err := s.enqueueActive(ctx, tid)
 		switch {
 		case err != nil && ctx.Err() == nil:
-			slog.Warn("server: queueing the directory sync failed; will retry", "err", err)
+			slog.Warn("server: queueing the directory sync failed; will retry", "tenant_id", tid.String(), "err", err)
 		case err == nil && n > 0:
-			slog.Info("server: directory sync queued", "connections", n)
+			slog.Info("server: directory sync queued", "tenant_id", tid.String(), "connections", n)
 		}
 	}
 	pass()

@@ -116,7 +116,7 @@ func TestSyncFullJobFillsInventory(t *testing.T) {
 		if len(after.Watermarks) != 2 {
 			t.Fatalf("watermarks = %d, want one per domain NC", len(after.Watermarks))
 		}
-		live, err := jobstest.ActiveLeaseNames(e.query, "sync.cursor.%")
+		live, err := jobstest.ActiveLeaseNames(e.query, cursorLeases(t))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -177,7 +177,7 @@ func TestSyncFullTwoNodesOneReader(t *testing.T) {
 		if !bytes.Contains(b.logs.Bytes(), []byte("lease held by another node")) {
 			t.Fatalf("B did not log the held lease:\n%s", b.logs)
 		}
-		holders, err := jobstest.ActiveLeaseHolders(e.query, "sync.cursor.%")
+		holders, err := jobstest.ActiveLeaseHolders(e.query, cursorLeases(t))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -278,7 +278,7 @@ func TestSyncFullRenewsAndAbortsOnLoss(t *testing.T) {
 		var once gosync.Once
 		f.onBatch = func() {
 			once.Do(func() {
-				if err := jobstest.ExpireLeases(e.d.ExecOwner, "sync.cursor.%"); err != nil {
+				if err := jobstest.ExpireLeases(e.d.ExecOwner, cursorLeases(t)); err != nil {
 					t.Error(err)
 				}
 				time.Sleep(900 * time.Millisecond)
@@ -538,7 +538,7 @@ func TestSyncIncrementalJobCyclesPerNCAndRetriesAfter(t *testing.T) {
 		if len(waits) != 1 || waits[0] != 7*time.Second {
 			t.Fatalf("waits = %v, want [7s]", waits)
 		}
-		live, err := jobstest.ActiveLeaseNames(e.query, "sync.cursor.%")
+		live, err := jobstest.ActiveLeaseNames(e.query, cursorLeases(t))
 		if err != nil || len(live) != 0 {
 			t.Fatalf("leases after the job: %v %v", live, err)
 		}
@@ -565,4 +565,14 @@ func TestSyncIncrementalJobGivesUpAsUnreachable(t *testing.T) {
 			t.Fatalf("jobs with unreachable code = %d", n)
 		}
 	})
+}
+
+// cursorLeases is the LIKE pattern matching every sync cursor lease name.
+func cursorLeases(t testing.TB) store.LikePattern {
+	t.Helper()
+	p, err := store.LikePattern{}.Prefix("sync.cursor.")
+	if err != nil {
+		t.Fatalf("cursor lease pattern: %v", err)
+	}
+	return p
 }

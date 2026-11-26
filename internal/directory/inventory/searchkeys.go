@@ -53,11 +53,18 @@ type keySource struct {
 	// The multi-valued ones: proxyAddresses, servicePrincipalName and sIDHistory (canonical text). Values
 	// that are not strings are dropped.
 	proxyAddresses, spns, sidHistory []string
+	// bitlockerKeyIDs are the 8-hex key IDs of a computer's recovery-information children (T-1931), as the
+	// connector's child read produced them. Only the ID: no password or key package is ever in the bag.
+	bitlockerKeyIDs []string
 }
+
+// BagBitLockerKeyIDs is the bag attribute that carries a computer's BitLocker key IDs from the sync to the
+// index. It is not a directory attribute and is never requested from a DC.
+const BagBitLockerKeyIDs = "bitlockerKeyIDs"
 
 // searchBagKeys are the attributes of the bag a key is built from. The backfill selects exactly these.
 var searchBagKeys = []string{"mail", "dNSHostName", "givenName", "sn", "title", "department", "mailNickname",
-	"employeeID", "employeeNumber", "proxyAddresses", "servicePrincipalName", "sIDHistory"}
+	"employeeID", "employeeNumber", "proxyAddresses", "servicePrincipalName", "sIDHistory", BagBitLockerKeyIDs}
 
 // readBag fills the bag-derived fields of the source from a stored or observed attribute bag.
 func (s *keySource) readBag(a map[string]any) {
@@ -81,6 +88,7 @@ func (s *keySource) readBag(a map[string]any) {
 	s.title, s.department, s.mailNickname = str("title"), str("department"), str("mailNickname")
 	s.employeeID, s.employeeNumber = str("employeeID"), str("employeeNumber")
 	s.proxyAddresses, s.spns, s.sidHistory = list("proxyAddresses"), list("servicePrincipalName"), list("sIDHistory")
+	s.bitlockerKeyIDs = list(BagBitLockerKeyIDs)
 }
 
 // spnHost is the host part of service/host[:port][/name]: "" when the value has no service part.
@@ -267,6 +275,12 @@ func searchKeys(s keySource) []searchKeyRow {
 	}
 	if isComputer {
 		ident(searchkey.KindDNSHost, s.dnsHost)
+		// Only a whole 8-hex key ID is a key: anything else (a password, a GUID, a CN) is dropped.
+		for _, v := range s.bitlockerKeyIDs {
+			if len(v) == 8 && !strings.ContainsFunc(v, func(r rune) bool { return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F') }) {
+				add(searchkey.KindBitLockerKeyID, strings.ToLower(v))
+			}
+		}
 	}
 	if len(s.sid) > 0 {
 		if v, err := sid.FromBytes(s.sid); err == nil {
