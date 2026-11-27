@@ -471,7 +471,7 @@ I6 depend on it.
 (`not_after` within the reminder window) `→ rotated` (replaced, I5) `| revoked`. `rotated` and
 `revoked` are terminal.
 
-### DM-12 Component · T · owner `platform/fleet`
+### DM-12 Component · T (components, client CAs) and P (server CA) · owner `platform/fleet`
 **Definition.** An enrolled remote process with its own mTLS identity. In v1 that is a remote
 **connector**; from M3 also agent modules (**addc**, **fileserver**). The embedded connector has no identity and is not a
 Component (ADR-0002). One shape covers both kinds ("parameterise, don't clone").
@@ -484,6 +484,10 @@ from a message. I2 An enrollment token is single-use, expiring, stored hashed, a
 account holding the enrollment permission. I3 Certificate rotation keeps the Component identity.
 **Lifecycle.** `pending` (token issued) `→ enrolled → active → revoked → removed`. Reachability is
 health.
+**Server CA (T-0735, ADR-0008).** One installation-scope row (`fleet_server_ca`, no `tenant_id`) signs the gateway's
+ServerAuth leaves and nothing else; its pin is the one pin every tenant's enrolment material carries. Its key is
+sealed under the installation DEK and destroyed when the row leaves `active` (`active → retired → withdrawn`).
+Component identities stay under the per-tenant client CAs (`fleet_ca`).
 
 ### DM-13 ConnectorBinding · T · owner `directory/connection` (ADR-0003 F1)
 **Definition.** It routes a connection to the connector(s) that serve it. The binding is data, not
@@ -549,6 +553,17 @@ and groups only, I9) · `state`.
   ([cross-NC move](https://learn.microsoft.com/en-us/openspecs/windows_protocols/MS-ADTS/8bcbd10f-f98b-4881-84b0-290db509cc18)).
   So sync treats an add of a known GUID in another NC as a **move**, never a delete plus a create,
   and a resync diffs the whole forest by GUID, never one NC at a time `[LAB: Windows]`.
+  **Late old-domain feed (ad-expert consult, 2026-11-14, T-1486).** Yes: the old NC's feed can deliver a
+  change for the GUID after the new NC's. DirSync cookies are per DC and per NC and the feeds are independent,
+  so observation time is no evidence of ownership; a late tombstone from the old NC even has the later
+  `observed_at`. A true cross-domain move keeps `objectGUID` and gives a new `objectSid` (old one to
+  `sIDHistory`) ([MS-ADTS](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/)); ADMT
+  clones with a new GUID, so it never shares one. The exact form of the old NC's change (deleted instance with
+  the same GUID) is `[UNVERIFIED]` `[LAB: Windows]`; Samba may differ. Rule in force: `nc_guid` moves only on a
+  LIVE change; a deleted or recycled change from an NC that does not own the row is ignored (counted stale), so
+  it cannot delete the object, flip `nc_guid` or change primary-group edges (`patch.go`, test
+  `TestPatchStaleOldDomainChangeAfterCrossDomainMove`). Residual `[UNVERIFIED]`: a late LIVE old-NC change
+  (an un-replicated old DC) would still move `nc_guid`; the SID-domain-prefix check is a follow-up ticket.
 - I2 `dn` is display-only and is refreshed on every observation.
 - I3 Secret attributes are never stored (X4, safe-primitives LF-38).
 - I4 There is one current row per identity. Its past values live in ChangeRecord (DM-18).
@@ -611,9 +626,10 @@ attributes read from the domain's writable DC, so the row carries `observed_at` 
 | `inputs_read` | bitmask, see I5b | Unknown vs absent | |
 | Group edges | `member` links (DM-17, transitive) and the primary-group edge; `groupType` (scope and security bit) | PSO group resolution | Scope filter open: LAB-PS-08 |
 | PSO links | `msDS-PSOAppliesTo` on each PSO (a user or a group) | direct link wins over every group link | |
-| Domain policy (per domain) | `maxPwdAge`, `lockoutDuration`, `msDS-LogonTimeSyncInterval`, `msDS-Behavior-Version` | the policy when no PSO resolves; the lag floor; PSOs have no effect below functional level 2008 | Stored as negative 100 ns deltas: magnitude is used. Only `MinInt64` is documented as "never" for a max age; a stored 0 is Unknown until LAB-PW-11 |
+| Domain policy (per domain) | `maxPwdAge`, `lockoutDuration`, `msDS-LogonTimeSyncInterval`, `msDS-Behavior-Version` | the policy when no PSO resolves; the lag floor; PSOs have no effect below functional level 2008 (`functional_level` < 3 gives the domain policy; unread gives Unknown, reason `domain_level_not_read`; T-1134) | Stored as negative 100 ns deltas: magnitude is used. Only `MinInt64` is documented as "never" for a max age; a stored 0 is Unknown until LAB-PW-11 |
 | PSO values | `msDS-PasswordSettingsPrecedence`, `msDS-MaximumPasswordAge`, `msDS-LockoutDuration`, `objectGUID`, name | the winning PSO's values and name | Equal-precedence tie-break by GUID: LAB-PS-07 |
-| RODC krbtgt marker | `msDS-SecondaryKrbTgtNumber` present | no PSO for the RODC `krbtgt_nnnnn` | **Not yet an input** (LAB-PS-10) |
+| RODC krbtgt marker | `msDS-SecondaryKrbTgtNumber` present (`rodc_krbtgt`; nil = not read, not a marker) | no PSO for the RODC `krbtgt_nnnnn` | Input since T-1134 (LAB-PS-10; lab-proof on Windows only) |
+| PSO set readability | the Password Settings Container read result | `psos_read_at` is set only when a PSO came back or list rights were proven; **zero rows from an unreadable container is not a read** (LAB-PS-12) | `inventory.PSOSetRead.ReadAt`; the DACL evaluation that sets `ListProven` is not built (T-1134 follow-up) |
 
 Not inputs, by design: `lastLogon`, `logonCount`, `badPwdCount` and `badPasswordTime` (per-DC, never stored,
 reports-2a D5); `msDS-ResultantPSO`, `msDS-User-Account-Control-Computed` and
@@ -1051,7 +1067,7 @@ derived **per kind**, and the connector computes it (contract §8.4):
 | `TIER0_GROUP_MEMBERSHIP` | V7 | `over.tier0_group` | the first group hop's GUID; the SID for a foreign security principal |
 | `EXCESSIVE_RIGHT` (AD) | V7, V9 | V7: `over.tier0_write`, `over.tier0_child`, `over.tier0_write_dacl`, `over.tier0_write_owner`, `over.tier0_write_sacl`, `over.tier0_control_access`, `over.tier0_validated_write`, `over.tier0_confidential_read`, `over.tier0_generic_all`, `over.tier0_generic_write`, `over.tier0_delete_tree`, `over.tier0_c19_control` (TM-D27 rule 8: a rule-2 right on, or ownership of, a C19 object). V9: `over.managed_ou_<kind slug>` | `right.ad.object_type`, else the ACE's `trustee_group`, else its `trustee` |
 | `DELEGATION_CONFIGURED` | V7 | `over.delegation_unconstrained`, `over.delegation_constrained`, `over.delegation_protocol_transition`, `over.delegation_rbcd` | empty |
-| `MISSING_RIGHT` | V8, V9, EV4 | `missing.read_domain`, `missing.family_right`; Entra `missing.entra_permission` | AD: as AD `EXCESSIVE_RIGHT`; Entra: `app_role_id` |
+| `MISSING_RIGHT` | V8, V9, EV4 | `missing.read_domain`, `missing.read_reports`, `missing.family_right`; Entra `missing.entra_permission` | AD: as AD `EXCESSIVE_RIGHT`; Entra: `app_role_id` |
 | `ENTRA_DENY_LIST_PERMISSION` | EV3 | `over.entra_deny_list_permission` | `app_role_id` |
 | `ENTRA_DIRECTORY_ROLE` | EV3 | `over.entra_directory_role` | `role_definition_id`, with `@<group id>` appended when held through a role-assignable group |
 | `EXCESSIVE_RIGHT` (Entra) | EV5 | `over.entra_extra_permission` | `app_role_id` |
@@ -1292,6 +1308,25 @@ DcObservation.
   rules 3–5) are computed when read, from DM-26, DM-24 and DM-19, and are never stored.
   Rights rows come from DM-24. DM-26 holds only the per-cycle checks (connectivity, clock, DCs).
 
+- I6 **Written by** `directory/sync` (T-1200, migration 0101). The complete row and the cycle's
+  `PassNCs` pass, cursor move and inventory rows of the last batch share one transaction, so their
+  `xmin` is the same and `data_as_of` is that transaction's time. `last_change_at` is that time when
+  the cycle changed an object, else the previous complete row's value. A failed row is written only when
+  the typed failure maps to a registered cause (`sync.CauseOf`, by the connector's `ErrorCode`:
+  `BIND_FAILED` H7, `TRANSPORT_SECURITY` H8, `INSUFFICIENT_RIGHTS` H11); `UNREACHABLE_DC` maps to
+  nothing, because one code covers a dead DC, a cancelled call, a DSA pin mismatch (the DC answered) and
+  an unnamed bound DC, and H2 is a fact about the whole DC set that a reader bound to one DC cannot
+  observe (T-1307 splits the code, T-1308 maps it); a failure
+  no cause fits (a stream cut off, a store error, an unreachable DC) writes no row and the cycle report says so, because
+  a nearest-looking cause would put a cause on the timeline nobody observed `[OPEN → product: a
+  registered "read failed, cause unknown" code]`. A DcObservation is written for the DC that served a
+  complete read, with `clock_skew_ms` from the connector's observation; `invocation_id_changed` is NULL
+  ("not checked") until the change-feed brick compares invocation ids (H3/H4). Only complete rows exist
+  today: `partial` is in the schema for the multi-resource Entra cycle.
+- I7 **Deletion** is the database function `sync_cycles_retain()` (SECURITY DEFINER, tenant from
+  `app.tenant_id`, window fixed at 30 days, newest complete row per partition kept); the runtime role
+  has no DELETE and no UPDATE, and a trigger refuses UPDATE from every role.
+
 **Lifecycle.** None is stored (X5).
 
 ### DM-27 InventoryServer · T · owner `directory/invhost` (safe-primitives §6.3)
@@ -1315,7 +1350,7 @@ workflow requester. **Replaces (ME):** the technician (ADM-126) and workflow req
 (ADM-117).
 **Key attributes:** `kind` (`local`, `sso` with issuer+subject, `directory` with
 connection+GUID) · `directory_ref` (connection+GUID: required for `directory`, optional for `sso`,
-null for `local`) · `display_name` · `email` · `mfa_required` · `state` · `created_by`.
+null for `local`) · `display_name` · `email` · `language` (optional BCP 47 tag the account chose for the console, canonical case; null = fall back to Accept-Language; own-account API `GET /account/profile`, `PUT`/`DELETE /account/profile/language`) · `mfa_required` · `state` · `created_by`.
 **Invariants.** I1 Local accounts always require MFA (ADM-142). I2 A `directory` account is
 disabled, and its sessions revoked, when sync observes the AD user disabled or deleted, or out of
 every scope the account was admitted through. Sign-in also refuses it when `accountExpires` is in
@@ -1569,7 +1604,7 @@ the step (a trigger allows it nowhere else), which removes it from the count. `p
 I6 **Pending expiry.** A `pending` enrollment expires 10 minutes after creation, or at the 5th wrong
 confirm (`confirm_attempts`), whichever is first; `expired` is terminal. A row is created `pending`,
 unused and unpaused, with `expires_at` set; the database refuses any other INSERT.
-I7 **Active cap.** An account has at most 3 `active` console TOTP enrolments (T-0422). Sign-in tests
+I7 **Active cap.** An account has at most 2 `active` console TOTP enrolments (T-0422). Sign-in tests
 every active enrolment per attempt, so without a cap the online guess rate would scale with N × the I5
 budget. A trigger refuses the transition into `active` (SQLSTATE `AD409`, `ErrActiveCap`) under a
 per-account advisory lock, and only under READ COMMITTED (the count is re-read after the lock). Under
@@ -2036,6 +2071,54 @@ collection.
 payload names them (S1). I2 `(tenant_id, component_id, agent_seq)` is unique, so redelivery of an identical record is
 idempotent; the same seq with a different `content_sha256` is a divergence (alert, stored row kept). I3 `reported_dc_guid` is data to cross-check, never identity.
 
+### DM-90 MigrationProject · T · owner `modules/migration`
+**Definition.** One ManageEngine-to-activeDIQ migration effort of a tenant: the container its import jobs
+sit in. Created by an admin holding `migration.import` through the Action `migration.project.create`.
+**Key attributes:** `project_id` · `name` · `created_by` · `created_at` · `closed_at`.
+**Invariants.** I1 only the Action creates one; the runtime role cannot delete. I2 `created_by` is the
+real human requester of the chain, never the token that carried it.
+
+### DM-91 MigrationJob · T · owner `modules/migration`
+**Definition.** One intake of one source (a file upload; spec e2-11 §6.1) in a project. It records who
+submitted it, the source kind, the SHA-256 of the source, the ADMP build and the size, and starts in
+`quarantined`: nothing is parsed until a later stage releases it. A source over its size limit (spec §7)
+is recorded as `rejected` with the limit hit, having never been read.
+**Key attributes:** `job_id` · `project_id` · `actor` · `source_kind` · `source_sha256` · `admp_build` ·
+`size_bytes` · `state` · `limit_hit` · `created_at` · `finished_at`.
+**Invariants.** I1 `actor`, `source_kind`, `source_sha256`, `admp_build` and `size_bytes` never change
+after insert (trigger). I2 at most 3 active jobs (`quarantined`, `running`) per tenant and 1 per actor,
+checked under a per-tenant advisory lock. I3 `limit_hit` is set exactly when `state = rejected`, and a
+rejected job has no SHA-256 (nothing was read).
+
+### DM-92 MigrationFidelityRow · T · owner `modules/migration`
+**Definition.** The fidelity report (MIG-03) of one import job: exactly one row per parsed item, classed `exact`,
+`changed` (with its diff), `manual` or `not_supported`, with a reason code for the last two. A script body is kept
+only as bounded, escaped text on a `manual` row.
+**Key attributes:** `job_id` · `item_seq` · `item_ref` · `item_kind` · `item_name` · `class` · `reason` · `diff` · `detail`.
+**Invariants.** I1 insert-only for the runtime role; a job is recorded once. I2 `class` is decided server-side by
+`Classify`, never by the importer: what §6.4 never imports (tenant-owner, RBAC/delegation/connections permissions,
+tier0 or unresolvable scopes, credentials, raw SQL, open requests) is `not_supported`, a script is `manual`.
+I3 text is data and is re-encoded on every output (the CSV export goes through the shared encoder).
+
+### DM-93 MigrationProposal · T · owner `modules/migration`
+**Definition.** A stored, inert description of intended configuration and the grants it carries, for one `exact` or
+`changed` item. It grants nothing and no authorisation, job, schedule or notification path reads it; a later Action
+applies it (spec §6.3).
+**Key attributes:** `job_id` · `item_seq` · `class` · `config` · `grants`.
+**Invariants.** I1 at most one per item; its `class` is part of the foreign key to the fidelity row, so an item that
+is `manual` or `not_supported` cannot have one. I2 insert-only for the runtime role.
+
+### DM-94 HealthFinding · T · owner `platform/health`
+**Definition.** A condition a producer asks the tenant owner to look at (for example an abandoned TOTP
+enrolment notice, ENH-09 AC-ENR-10), raised under a stable key and cleared by the producer when the
+condition ends. The console lists the open ones. A cleared finding stays as history.
+**Key attributes:** `finding_id` · `key` · `severity` (`info`, `warning`, `critical`) · `message` ·
+`raised_at` · `cleared_at`.
+**Invariants.** I1 at most one open finding per (tenant, key) (partial unique index), so raising again is
+idempotent and a re-raise after a clear opens a new row. I2 raise and clear each append an audit event in
+the same transaction, and only when they change something. I3 `message` is fixed producer text: no secret,
+no personal or directory value. I4 the runtime role cannot delete.
+
 ---
 
 ## 9. ManageEngine concepts → activeDIQ entities
@@ -2348,4 +2431,4 @@ rules are what they leave open.
   ([msDS-User-Account-Control-Computed](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/b80798ae-1f8c-4d30-9d80-a1f3281e96e2)),
   so a disabled user with a live `lockoutTime` is locked out as the DC computes it. The lock holds while
   `now <= lockoutTime + duration` (inclusive).
-- 2026-11-01 · T-1245: V7 or EV3 `warn` is not a `fail`. DM-10.I9 (a) and I11 read the over-privilege outcome `pass` or `warn` as clear, DM-25 clearance accepts `warn`, and the activation guard trigger (migration 0071) agrees. `warn` is never acknowledged; the override still covers `fail` alone. Before this, a stock AD CS forest (Certificate-Enrollment for a broad principal, T-0237) could not activate.
+- 2026-11-01 · T-1245: V7 or EV3 `warn` is not a `fail`. DM-10.I9 (a) and I11 read the over-privilege outcome `pass` or `warn` as clear, DM-25 clearance accepts `warn`, and the activation guard trigger (migration 0074) agrees. `warn` is never acknowledged; the override still covers `fail` alone. Before this, a stock AD CS forest (Certificate-Enrollment for a broad principal, T-0237) could not activate.
