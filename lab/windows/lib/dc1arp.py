@@ -1,6 +1,6 @@
 """Preflight for every dc1 session: is the machine answering at DC_HOST really dc1? (T-1275)
 
-On 2026-11-02 T-1265 blocked with "dc1 unreachable" when 192.168.1.9 was answering ARP from another device
+On 2026-11-02 T-1265 blocked with "dc1 unreachable" when the old dc1 address was answering ARP from another device
 (70:08:94:95:cc:ed), not dc1 (A-0032). An IP clash and a dc1 outage look the same to WinRM (a timeout) but need
 different fixes, so before any WinRM call we compare the neighbour-table MAC of the DC address with the MAC dc1 should
 have, DC_MAC in the lab env file. The shell commands used are fixed argument lists (no shell, no string building).
@@ -12,12 +12,13 @@ have, DC_MAC in the lab env file. The shell commands used are fixed argument lis
   DC_MAC malformed         -> stop, exit 2
 
 "Once": the first caller exports DIQ_DC1_PREFLIGHT_DONE=1 (with-dc1-lock does), so nested tools do not repeat or re-warn.
-Runbook: knowledge/development/runbooks/windows-lab.md section 19.
+Runbook: knowledge/development/runbooks/windows-lab.md section 27.
 """
 import ipaddress, os, re, socket, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dc1winrm
+from labaddr import require_dc_addr
 
 EXIT_CONFLICT, EXIT_SILENT, EXIT_CONFIG = 4, 5, 2
 DONE_VAR = "DIQ_DC1_PREFLIGHT_DONE"
@@ -91,7 +92,7 @@ def preflight(tool, environ=os.environ, neigh=None, say=None):
     if not mac:
         say(f"{tool}: warning: DC_MAC is not set in {path}; skipping the dc1 ARP check (set it to dc1's MAC to tell an IP clash from an outage)")
         return 0
-    code, msg = check(dc1winrm.dc_addr(env), mac, neigh)
+    code, msg = check(require_dc_addr(tool, dc1winrm.REPO, environ), mac, neigh)
     if code:
         say(f"{tool}: {msg}")
     return code

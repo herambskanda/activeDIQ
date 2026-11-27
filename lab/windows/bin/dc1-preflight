@@ -4,7 +4,7 @@
   dc1-preflight     exit 0 = MAC matches, or DC_MAC unset (warns); 4 = IP conflict (prints both MACs and the recovery steps);
                     5 = nobody answers ARP (outage); 2 = DC_MAC malformed. Makes no WinRM call, writes nothing.
 
-with-dc1-lock and dc1-policy run it for you before any WinRM call. Runbook: knowledge/development/runbooks/windows-lab.md section 19.
+with-dc1-lock and dc1-policy run it for you before any WinRM call. Runbook: knowledge/development/runbooks/windows-lab.md section 27.
 """
 import os, sys
 

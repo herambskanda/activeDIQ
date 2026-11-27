@@ -64,6 +64,9 @@ var _ connection.ConnectorClient = (*Client)(nil)
 // maxVerifyFindings bounds what the fold keeps; the registry enforces the same bound on record.
 const maxVerifyFindings = 50000
 
+// maxVerifyTier0 bounds the tier0 members the fold keeps; the same bound as inventory.MaxTier0Verdicts.
+const maxVerifyTier0 = 500_000
+
 // VerifyConnection implements connection.ConnectorClient: it sends the run request with the
 // connection's enabled families and managed domains, and folds the stream into a VerifyResult. A
 // stream that does not end in exactly one `completed` is an error and no result (contract §2 rule 11).
@@ -197,6 +200,20 @@ func foldVerify(st VerifyStream, req connection.VerifyRequest) (connection.Verif
 			// The server compares the set with its inventory elsewhere; here it is only counted.
 			tier0Seen += uint32(len(ev.Tier0Set.GetMembers()))
 			for _, m := range ev.Tier0Set.GetMembers() {
+				if len(m.GetBasis()) > 0 {
+					if len(res.Tier0Set) >= maxVerifyTier0 {
+						return connection.VerifyResult{}, protocolErr("too many tier0 members")
+					}
+					g, err := guidText(m.GetObject().GetValue())
+					if err != nil {
+						return connection.VerifyResult{}, protocolErr("tier0 member is not a GUID")
+					}
+					tm := connection.Tier0Member{Object: g}
+					for _, b := range m.GetBasis() {
+						tm.Bases = append(tm.Bases, basisName(b))
+					}
+					res.Tier0Set = append(res.Tier0Set, tm)
+				}
 				for _, b := range m.GetBasis() {
 					if b != connectorv1.Tier0Basis_TIER0_BASIS_C13_DEFAULT_PRIVILEGED_GROUP {
 						continue

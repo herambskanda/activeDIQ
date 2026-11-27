@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { FactoryError, UsageError } from './errors.mjs';
 import {
-  EVENT_KINDS, appendEvent, ensureStateDirs, listEntities, listRecentRuns, openStore, requireEntity, resolveHome, setControl,
+  EVENT_KINDS, appendEvent, ensureStateDirs, getEntity, listEntities, listRecentRuns, openStore, readMergeDrain, requireEntity, resolveHome, setControl, setMergeDrain,
 } from './store.mjs';
 import {
   addNote, advanceTicket, blockTicket, cancelTicket, createTicket, markReady, rejectTicket, setTicketFields, unblockTicket,
@@ -16,6 +16,7 @@ import {
 import {
   completeAction, createAction, createEpic, createFeedback, createMilestone, listItems, setEpic, setMilestone, sortById, triageFeedback,
 } from './items.mjs';
+import { unmergedBranches } from './worktree.mjs';
 import { createHandoff, latestHandoff } from './handoffs.mjs';
 import { Dispatcher, planDryRun } from './dispatcher.mjs';
 import { blockedNote, runPreMergeGate } from './premerge.mjs';
@@ -34,6 +35,7 @@ const BIN_PATH = path.join(FALLBACK_HOME, 'bin', 'factory');
 const USAGE = `usage: factory <command>
 
   up | down | status [--json] | pause [--reason R] | resume | doctor
+  drain [--minutes N] [--reason R] | undrain   hold all merging so a hand merge to main wastes no gate run (ends by itself, default 30 min, max 120)
   restart                           reload the dispatcher and board on the code now on disk; running workers are kept and adopted
   board [--port N]                  run the board in the foreground
   run [--once] [--dry-run]          run the dispatcher in the foreground
@@ -44,6 +46,7 @@ const USAGE = `usage: factory <command>
              [--body-file F] [--ac "…"]... [--status backlog|ready]
   ticket list [--status S] [--owner R] [--epic E] | show ID | ready ID | note ID --by ROLE "text"
   ticket advance|reject|block|unblock|cancel ID --by ROLE --note "…"
+  ticket unblock ID --to-ready …   park in ready; the claim gate holds it until its dependencies are on main
   ticket set ID field=value …       priority owner epic milestone effort_override tags depends_on decisions
 
   decision new --kind K --title T --question Q --option "a|Label|summary"... [--recommend a]
@@ -124,6 +127,17 @@ const COMMANDS = {
     setControl(c.ctx, { paused: false, by: c.values.by ?? 'cli' });
     c.out('resumed');
   } },
+  drain: { options: { minutes: str, reason: str, by: str }, run: (c) => {
+    const minutes = c.values.minutes === undefined ? undefined : Number(c.values.minutes);
+    const d = setMergeDrain(c.ctx, { on: true, ...(minutes === undefined ? {} : { minutes }), reason: c.values.reason ?? null, by: c.values.by ?? 'cli' });
+    c.out(`merge drain on until ${d.until}: no new gate run or automatic merge starts`);
+    c.out('a gate run already in flight finishes and lands; hand-merge to main only once `factory status` shows no gate in flight, then run `factory undrain`');
+  } },
+  undrain: { options: { by: str }, run: (c) => {
+    const was = readMergeDrain(c.ctx);
+    setMergeDrain(c.ctx, { on: false, by: c.values.by ?? 'cli' });
+    c.out(was.on ? 'merge drain off: merging resumes' : 'no merge drain was on');
+  } },
   doctor: { options: {}, standalone: true, run: async (c) => {
     const { checks, failed } = await runDoctor(c.home);
     c.print(checks, () => formatDoctor(checks));
@@ -188,7 +202,17 @@ const COMMANDS = {
   'ticket advance': { options: { by: str, note: str }, run: (c) => transitionCommand(c, advanceTicket, 'advanced') },
   'ticket reject': { options: { by: str, note: str }, run: (c) => transitionCommand(c, rejectTicket, 'rejected') },
   'ticket block': { options: { by: str, note: str }, run: (c) => transitionCommand(c, blockTicket, 'blocked') },
-  'ticket unblock': { options: { by: str, note: str }, run: (c) => transitionCommand(c, unblockTicket, 'unblocked') },
+  'ticket unblock': { options: { by: str, note: str, 'to-ready': bool }, run: async (c) => {
+    if (!c.values['to-ready']) return transitionCommand(c, unblockTicket, 'unblocked');
+    need(c.values, 'note');
+    // T-1400: park it in ready; the dispatcher's claim check holds it until every dependency is on main.
+    const deps = requireEntity(c.ctx, 'tickets', c.pos[0], 'ticket').depends_on ?? [];
+    const done = deps.filter((id) => getEntity(c.ctx, 'tickets', id)?.status === 'done');
+    const unmerged = await unmergedBranches(c.ctx, done);
+    const waitingOn = deps.filter((id) => !done.includes(id) || unmerged.has(id));
+    const t = unblockTicket(c.ctx, c.pos[0], who(c.values, c.env), c.values.note, { toReady: true, waitingOn });
+    c.print(t, () => `${t.id} unblocked to ready${waitingOn.length ? `, waiting on ${waitingOn.join(', ')}` : ''}`);
+  } },
   'ticket cancel': { options: { by: str, note: str }, run: (c) => transitionCommand(c, cancelTicket, 'cancelled') },
   'ticket set': { options: { by: str }, run: (c) => {
     const t = setTicketFields(c.ctx, c.pos[0], assignments(c.pos.slice(1)), c.values.by ?? c.env.FACTORY_ROLE ?? 'cli');
