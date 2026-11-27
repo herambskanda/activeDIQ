@@ -751,3 +751,48 @@ func diffLines(a, b string) string {
 }
 
 func newRand(seed int64) *rand.Rand { return rand.New(rand.NewSource(seed)) }
+
+// T-1486: after a cross-domain move the old domain's feed can still deliver a change for the GUID, later than
+// the new domain's (observation time is no evidence of ownership). A non-live change from a naming context
+// that does not own the row must neither delete the object nor flip nc_guid back, nor touch the primary-group
+// edges derived from it.
+func TestPatchStaleOldDomainChangeAfterCrossDomainMove(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		apA := applier(t) // domain A: the NC of the seed
+		cmB, err := dsync.NewChangeMapper(dsync.Config{NC: inventory.GUID(gtext(777))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		apB := &dsync.Applier{Mapper: cmB, Writer: dsync.NewIngester()}
+		e.seed(t, apA)
+		if r := e.row(t, priya); r["nc_guid"] != gtext(hGUID) {
+			t.Fatalf("seed nc_guid = %v", r["nc_guid"])
+		}
+
+		// Domain B's feed delivers the moved object (live), then A's feed delivers a later tombstone.
+		e.apply(t, apB, t1, live(priya, "", 0, cset("displayName", txt("Priya moved"))))
+		moved := e.row(t, priya)
+		if moved["nc_guid"] != gtext(777) || moved["state"] != "live" {
+			t.Fatalf("after the move: nc_guid=%v state=%v", moved["nc_guid"], moved["state"])
+		}
+		edges := e.edges(t, grpAll, "primary_group")
+
+		for _, st := range []connectorv1.ObjectState{connectorv1.ObjectState_OBJECT_STATE_DELETED, connectorv1.ObjectState_OBJECT_STATE_RECYCLED} {
+			rep := e.apply(t, apA, t2, tombstone(priya, st))
+			if rep.Updated != 0 || rep.Stale != 1 {
+				t.Errorf("%v: report %+v: the old domain's tombstone must be ignored", st, rep)
+			}
+			r := e.row(t, priya)
+			if r["nc_guid"] != gtext(777) || r["state"] != "live" || r["dn"] != moved["dn"] {
+				t.Errorf("%v: nc_guid=%v state=%v dn=%v", st, r["nc_guid"], r["state"], r["dn"])
+			}
+			if got := e.edges(t, grpAll, "primary_group"); !slices.Equal(got, edges) {
+				t.Errorf("%v: primary group edges %v, were %v", st, got, edges)
+			}
+		}
+		// The owning NC still deletes.
+		if rep := e.apply(t, apB, t2.Add(time.Hour), tombstone(priya, connectorv1.ObjectState_OBJECT_STATE_DELETED)); rep.Updated != 1 {
+			t.Errorf("owner's delete: %+v", rep)
+		}
+	})
+}

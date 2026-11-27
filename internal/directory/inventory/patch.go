@@ -148,6 +148,7 @@ func (g Ingester) ApplyPatches(ctx context.Context, tx store.Tx, c PatchCycle) (
 type patchRow struct {
 	kind     Kind
 	state    ObjectState
+	nc       GUID
 	observed time.Time
 }
 
@@ -206,8 +207,9 @@ func (p Populator) applyPatches(ctx context.Context, tx store.Tx, c PatchCycle) 
 
 	var creates []Observation
 	var updates []*Patch
-	var touched []GUID  // objects whose row this call wrote
-	var distrust []GUID // stored groups whose member edges are ended: their membership cannot be trusted
+	var touched []GUID   // objects whose row this call wrote
+	var distrust []GUID  // stored groups whose member edges are ended: their membership cannot be trusted
+	var unprimary []GUID // stored objects whose primary_group edge is ended: a change that may move primaryGroupID was not applied
 	for i := range c.Patches {
 		pt := &c.Patches[i]
 		row, ok := held[pt.Object]
@@ -223,6 +225,9 @@ func (p Populator) applyPatches(ctx context.Context, tx store.Tx, c PatchCycle) 
 				if ok && row.kind == KindGroup {
 					distrust = append(distrust, pt.Object)
 				}
+				if ok {
+					unprimary = append(unprimary, pt.Object)
+				}
 			}
 			continue
 		case !ok && pt.Create != nil:
@@ -232,6 +237,11 @@ func (p Populator) applyPatches(ctx context.Context, tx store.Tx, c PatchCycle) 
 		case !ok:
 			out.NeedsRead = append(out.NeedsRead, pt.Object)
 		case row.observed.After(c.Observed):
+			out.Stale++
+		case row.nc != "" && row.nc != pt.NC && !(pt.State.Set && pt.State.Value == ObjLive):
+			// The row belongs to another naming context (it was moved across domains) and this change, from
+			// the old domain's feed, is not a live one: a late tombstone or phantom must neither delete the
+			// object nor flip nc_guid, which the primary-group derivation keys on. Only the owning NC deletes.
 			out.Stale++
 		default:
 			kind := row.kind
@@ -246,6 +256,7 @@ func (p Populator) applyPatches(ctx context.Context, tx store.Tx, c PatchCycle) 
 				if row.kind == KindGroup {
 					distrust = append(distrust, pt.Object)
 				}
+				unprimary = append(unprimary, pt.Object)
 				continue
 			}
 			if pt.Reread {
@@ -331,6 +342,13 @@ func (p Populator) applyPatches(ctx context.Context, tx store.Tx, c PatchCycle) 
 			return out, err
 		}
 	}
+	// A stored principal whose change was refused may have moved primaryGroupID: its primary_group edge grants
+	// through Membership.parents, so it is ended until the read re-derives it (followPrimaryGroups, on Populate).
+	if len(unprimary) > 0 {
+		if err := endPrimaryGroupEdges(ctx, tx, c.Connection, unprimary, c.Observed); err != nil {
+			return out, err
+		}
+	}
 	for _, o := range creates {
 		for _, m := range o.Members {
 			counterparts = append(counterparts, string(m))
@@ -373,7 +391,7 @@ func (p Populator) applyPatches(ctx context.Context, tx store.Tx, c PatchCycle) 
 }
 
 func patchRows(ctx context.Context, tx store.Tx, connection ConnectionID, ids []string) (map[GUID]patchRow, error) {
-	rows, err := tx.Query(ctx, `SELECT object_guid::text, kind, state, observed_at FROM public.directory_objects
+	rows, err := tx.Query(ctx, `SELECT object_guid::text, kind, state, COALESCE(nc_guid::text, ''), observed_at FROM public.directory_objects
 		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND object_guid = ANY($2::uuid[])`,
 		string(connection), ids)
 	if err != nil {
@@ -382,12 +400,12 @@ func patchRows(ctx context.Context, tx store.Tx, connection ConnectionID, ids []
 	defer rows.Close()
 	out := make(map[GUID]patchRow, len(ids))
 	for rows.Next() {
-		var g, k, s string
+		var g, k, s, nc string
 		var r patchRow
-		if err := rows.Scan(&g, &k, &s, &r.observed); err != nil {
+		if err := rows.Scan(&g, &k, &s, &nc, &r.observed); err != nil {
 			return nil, writeErr("read patched objects", err)
 		}
-		r.kind, r.state = Kind(k), ObjectState(s)
+		r.kind, r.state, r.nc = Kind(k), ObjectState(s), GUID(nc)
 		out[GUID(g)] = r
 	}
 	if err := rows.Err(); err != nil {
@@ -575,6 +593,9 @@ func (pt *Patch) write(ctx context.Context, tx store.Tx, connection ConnectionID
 	return tag.RowsAffected(), nil
 }
 
+// nc_guid moves only on a live change (see applyPatches): a cross-domain move leaves a tombstone in the old
+// domain whose feed can be read after the new domain's, and observation time is no evidence of ownership.
+//
 // patchSQL: every column is written only under its own flag, so a patch that names displayName leaves the
 // rest of the row as it is. A recycled object never goes back to deleted or live (past the deleted-object
 // lifetime it is not restorable), whichever order two reports of it arrive in. The unqualified NC head and the
@@ -814,6 +835,34 @@ func (Writer) followPrimaryGroups(ctx context.Context, tx store.Tx, connection C
 	}
 	if _, err := tx.Exec(ctx, patchPrimaryGroupSQL, string(connection), ids, observed.UTC()); err != nil {
 		return writeErr("follow primary groups", err)
+	}
+	return nil
+}
+
+// endPrimaryGroupEdges ends the active primary_group edges that name one of objects as their member, and marks
+// the groups they came from dirty. Fail closed: the object's primaryGroupID is not known until it is read.
+func endPrimaryGroupEdges(ctx context.Context, tx store.Tx, connection ConnectionID, objects []GUID, observed time.Time) error {
+	ids := make([]string, len(objects))
+	for i, o := range objects {
+		ids[i] = string(o)
+	}
+	// The stored primaryGroupID is cleared too: followPrimaryGroups re-derives edges from it, so a later patch of the
+	// principal or of its group would otherwise bring the old grant back before the read. A full write restores it.
+	if _, err := tx.Exec(ctx, `UPDATE public.directory_objects SET primary_group_id = NULL
+		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid
+		AND object_guid = ANY($2::uuid[]) AND primary_group_id IS NOT NULL`, string(connection), ids); err != nil {
+		return writeErr("clear primary group id of refused patch", err)
+	}
+	_, err := tx.Exec(ctx, `WITH edge AS (
+			UPDATE public.links SET state = 'removed', observed_at = GREATEST(observed_at, $3)
+			WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid
+			AND link_attr = 'primary_group' AND state = 'active' AND target_guid = ANY($2::uuid[])
+			RETURNING tenant_id, connection_id, source_guid)
+		INSERT INTO public.inventory_group_closure_dirty (tenant_id, connection_id, group_guid)
+		SELECT DISTINCT tenant_id, connection_id, source_guid FROM edge ON CONFLICT DO NOTHING`,
+		string(connection), ids, observed.UTC())
+	if err != nil {
+		return writeErr("end primary group of refused patch", err)
 	}
 	return nil
 }

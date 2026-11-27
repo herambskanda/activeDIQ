@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/binary"
 	"fmt"
+	adprov "github.com/skenzeriq/activediq/internal/connector/provider/ad"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,7 +132,7 @@ func newWKWinRig(t *testing.T) *wkRig {
 	run.CompletedAt = now
 	book, _ := NewGateBook(&memBaseline{}, time.Now)
 	book.Complete(connID, run)
-	prov := NewADProvider(sess, nil, adIdentity(), &memPins{})
+	prov := adprov.NewADProvider(sess, nil, adIdentity(), &memPins{})
 	prov.Dynamic = set
 	dc, err := prov.BoundDC(ctx)
 	if err != nil {
