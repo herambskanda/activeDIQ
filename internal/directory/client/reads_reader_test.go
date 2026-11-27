@@ -16,7 +16,7 @@ func TestReaderIsReadOnly(t *testing.T) {
 		got = append(got, typ.Method(i).Name)
 	}
 	sort.Strings(got)
-	want := []string{"Describe", "DescribeSchema", "ScopedSearch"}
+	want := []string{"Describe", "DescribeSchema", "Read", "ScopedSearch"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("client.Reader methods = %v, want exactly %v", got, want)
 	}
