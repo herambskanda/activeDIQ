@@ -73,6 +73,10 @@ func (m *Module) handlers() (Handlers, error) {
 	if m.dir.Connection == nil || m.deps.DB == nil || m.deps.ReadScopes == nil {
 		return Handlers{}, fmt.Errorf("directory: module needs the connection registry, the store and the read-scope producer")
 	}
+	// A nil *keys.KeySource must not reach buildSearch as a typed-nil interface (its nil guard would never fire).
+	if m.deps.Keys == nil {
+		return Handlers{}, fmt.Errorf("directory: universal search needs key custody for the cursor key")
+	}
 	us, err := client.NewUserSearch(m.dir.Connection, m.dir.Source, m.dir.Reads)
 	if err != nil {
 		return Handlers{}, fmt.Errorf("directory: user search: %w", err)

@@ -2,6 +2,7 @@ package directory
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/skenzeriq/activediq/internal/directory"
@@ -10,6 +11,8 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/module"
+	"github.com/skenzeriq/activediq/internal/platform/rbac"
+	"github.com/skenzeriq/activediq/internal/platform/store"
 )
 
 func boot(t *testing.T, deps platform.Deps, dir directory.Services) (*module.Contributions, error) {
@@ -50,3 +53,15 @@ func TestConfiguredModuleWithoutProducerFailsBoot(t *testing.T) {
 
 // nopSource is a configured connector source that is never called: the boot fails before any use.
 type nopSource struct{ client.ConnectorSource }
+
+// A module built with a store and read scopes but no key custody refuses to build its handlers: the nil
+// *keys.KeySource must not become a typed-nil interface that slips past buildSearch's guard and panics at
+// the first cursor request.
+func TestHandlersRefuseWithoutKeyCustody(t *testing.T) {
+	m := New(platform.Deps{DB: &store.DB{}, ReadScopes: &rbac.LateReadScopes{}},
+		directory.Services{Connection: &connection.Registry{}, Source: nopSource{}})
+	_, err := m.handlers()
+	if err == nil || !strings.Contains(err.Error(), "key custody") {
+		t.Fatalf("handlers() = %v, want a key custody error", err)
+	}
+}
