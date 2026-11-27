@@ -1,4 +1,4 @@
-import { updateEntity } from '../lib/store.mjs';
+import { listEntities, updateEntity } from '../lib/store.mjs';
 // Merge plan 5.4: the pre-screen runs several tickets at once and looks a set distance down the line; the light filter
 // script sends back only what main does not already have, and finds the right Go packages to test.
 import test from 'node:test';
@@ -97,6 +97,41 @@ test('parked tickets and tickets out of pre-screen tries take no place in the wi
     await d.prescreenIdle();
   } finally { f.cleanup(); }
 });
+
+for (const verdict of ['blocked', 'pass']) {
+  test(`a ticket still in the pre-screen is not taken by the gate; after a ${verdict} verdict it is ${verdict === 'pass' ? 'free for the gate' : 'sent back'}`, async () => {
+    const f = setup({ prescreen_lookahead: 1 });
+    try {
+      const first = await finished(f, 'being screened');
+      const second = await finished(f, 'behind it');
+      const d = new Dispatcher(f.ctx); d.shared = false; busy(d);
+      let answer;
+      const gated = [];
+      d.runGate = (ctx, tickets, opts) => {
+        const members = tickets.map((t) => t.id);
+        const result = (status) => ({ status, findings: [], summary: status, members, conflicts: [] });
+        if (opts.argv?.[1] === 'pre.mjs') return new Promise((resolve) => { answer = (v) => resolve(result(v)); });
+        gated.push(...members);
+        return new Promise(() => {}); // the full run stays in flight
+      };
+      await d.prescreenAhead(preMergeSettings(f.ctx.config)); await tick();
+      d.gateLanes.length = 0; // the run that was in flight ends while the pre-screen has not answered
+      await d.mergePass(); await tick();
+      assert.deepEqual(gated, [second.id], 'the ticket behind it goes ahead');
+      d.gateLanes.length = 0;
+      gated.length = 0;
+      updateEntity(f.ctx, 'tickets', second.id, (t) => { t.status = 'in_progress'; });
+      await d.mergePass(); await tick();
+      assert.deepEqual(gated, [], 'with nothing else in line the gate waits');
+      assert.equal(d.gateLanes.length, 0);
+      answer(verdict); await d.prescreenIdle();
+      await d.mergePass(); await tick();
+      const now = listEntities(f.ctx, 'tickets').find((t) => t.id === first.id);
+      assert.equal(now.status, verdict === 'pass' ? 'done' : 'in_progress');
+      assert.deepEqual(gated, verdict === 'pass' ? [first.id] : []);
+    } finally { f.cleanup(); }
+  });
+}
 
 test('the default is one pre-screen at a time, as before', async () => {
   const f = setup({ prescreen_lookahead: 3 });
