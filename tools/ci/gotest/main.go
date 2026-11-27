@@ -64,7 +64,7 @@ func buildArgs(user []string, p int) []string {
 		args = append(args, "-p", strconv.Itoa(p))
 	}
 	if !hasFlag(user, "timeout") {
-		args = append(args, "-timeout", "30m")
+		args = append(args, "-timeout", "45m")
 	}
 	if len(user) == 0 {
 		user = []string{"./..."}

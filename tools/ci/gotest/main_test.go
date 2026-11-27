@@ -28,11 +28,11 @@ func TestParallelism(t *testing.T) {
 }
 
 func TestBuildArgs(t *testing.T) {
-	if got, want := buildArgs(nil, 9), []string{"test", "-count=1", "-p", "9", "-timeout", "30m", "./..."}; !reflect.DeepEqual(got, want) {
+	if got, want := buildArgs(nil, 9), []string{"test", "-count=1", "-p", "9", "-timeout", "45m", "./..."}; !reflect.DeepEqual(got, want) {
 		t.Errorf("default: %v", got)
 	}
 	got := buildArgs([]string{"-p=2", "-run", "X", "./a"}, 9)
-	if want := []string{"test", "-count=1", "-timeout", "30m", "-p=2", "-run", "X", "./a"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"test", "-count=1", "-timeout", "45m", "-p=2", "-run", "X", "./a"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("explicit -p must win: %v", got)
 	}
 }
