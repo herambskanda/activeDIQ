@@ -97,12 +97,14 @@ func StartServer(ctx context.Context, version string, extraBootstrap []string) (
 		ownerRole: DefaultOwnerRole, appRole: DefaultRuntimeRole, extraBoot: extraBootstrap,
 	}
 	// fsync and friends off: the container is thrown away, and the probes write thousands of rows.
-	harnessdocker.Reap() // containers a killed earlier run left behind
+	harnessdocker.Reap()    // containers a killed earlier run left behind
+	harnessdocker.Acquire() // host-wide cap on processes running these containers; Stop gives it back
 	runArgs := append([]string{"run", "-d", "--rm"}, harnessdocker.RunArgs()...)
 	runArgs = append(runArgs, "-e", "POSTGRES_PASSWORD="+s.adminPass, "-p", "127.0.0.1::5432", image,
 		"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off")
 	out, err := exec.CommandContext(ctx, "docker", runArgs...).CombinedOutput()
 	if err != nil {
+		harnessdocker.Release()
 		return nil, fmt.Errorf("docker run %s: %s", image, strings.TrimSpace(string(out)))
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
@@ -131,6 +133,7 @@ func (s *Server) Stop() {
 	}
 	harnessdocker.Remove(s.id)
 	s.id = ""
+	harnessdocker.Release()
 }
 
 func (s *Server) dsn(user, pass, db string) string {

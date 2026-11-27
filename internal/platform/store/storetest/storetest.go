@@ -139,12 +139,14 @@ func start(t *testing.T, version string) *Server {
 		t.Fatalf("storetest: no PostgreSQL image known for major version %q (known: 16, 18)", version)
 	}
 	s := &Server{Version: version, Image: image, adminPass: randHex(12), ownerPass: randHex(12), appPass: randHex(12)}
-	harnessdocker.Reap() // containers a killed earlier run left behind
+	harnessdocker.Reap()    // containers a killed earlier run left behind
+	harnessdocker.Acquire() // host-wide cap on processes running these containers; stop gives it back
 	runArgs := append([]string{"run", "-d", "--rm"}, harnessdocker.RunArgs()...)
 	runArgs = append(runArgs, "-e", "POSTGRES_PASSWORD="+s.adminPass, "-p", "127.0.0.1::5432", image,
 		"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off")
 	out, err := exec.Command("docker", runArgs...).CombinedOutput()
 	if err != nil {
+		harnessdocker.Release()
 		t.Fatalf("storetest: docker run %s: %s", image, strings.TrimSpace(string(out)))
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
@@ -174,6 +176,7 @@ func (s *Server) stop() {
 	if s.id != "" {
 		harnessdocker.Remove(s.id) // rm -f -v: the image's anonymous data volume goes too
 		s.id = ""
+		harnessdocker.Release()
 	}
 }
 
