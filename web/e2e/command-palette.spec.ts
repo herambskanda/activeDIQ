@@ -72,22 +72,6 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/api/v1/directory/search", async (route) => {
     return route.fulfill({ json: searchResultsFixture() });
   });
-  // Default mock users response
-  await page.route("**/api/v1/directory/users?*", (route) =>
-    route.fulfill({
-      json: {
-        items: [
-          {
-            objectGuid: "00000000-0000-4000-8000-000000000001",
-            displayName: "Ada Lovelace",
-            samAccountName: "alovelace",
-            userPrincipalName: "alovelace@corp.example.test",
-            enabled: true,
-          },
-        ],
-      },
-    }),
-  );
 });
 
 async function noCriticalViolations(page: Page) {
@@ -197,6 +181,35 @@ test("Refuses 48-digit recovery passwords in the browser with IA message and nev
 
   await page.screenshot({ path: `${EVIDENCE}/palette-recovery-refused.png` });
   await noCriticalViolations(page);
+});
+
+test("Refuses a label-prefixed recovery password typed key by key; no request holds more than 6 digits", async ({
+  page,
+}) => {
+  const sentQueries: string[] = [];
+  await page.route("**/api/v1/directory/search", async (route) => {
+    sentQueries.push((route.request().postDataJSON() as { q: string }).q);
+    return route.fulfill({ json: searchResultsFixture() });
+  });
+
+  await page.goto("/");
+  await expect(page.getByTestId("top-bar-search")).toBeVisible();
+  await page.keyboard.press("Control+KeyK");
+  const combobox = page.getByRole("combobox", { name: "Search" });
+
+  // T-1284: a label in front ('pw: ') used to take the text out of the prefix guard, so 47 of the
+  // 48 digits were sent. Pauses are longer than the debounce so every prefix would have gone out.
+  await combobox.pressSequentially("pw: 123456-789012-345678-901234-567890-123456-789012-345678", {
+    delay: 300,
+  });
+
+  await expect(
+    page.getByText(
+      "That looks like a recovery password. Search by the 8-character key ID instead.",
+    ),
+  ).toBeVisible();
+  const digitsSent = (q: string) => (q.match(/\d/g) ?? []).length;
+  expect(sentQueries.filter((q) => digitsSent(q) > 6)).toEqual([]);
 });
 
 test("Shows actionable error state on 403 with Trace ID", async ({ page }) => {
