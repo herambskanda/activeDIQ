@@ -3,6 +3,8 @@
 // server accepts it, and keeps the session's CSRF value for mutations.
 import { ApiError, type createApiClient, problemOf, setCsrfToken } from "../api/client";
 
+import { initLocale } from "./i18n";
+
 export const SIGN_IN_PATH = "/sign-in";
 
 /** The API surface the session code needs; the real client satisfies it. */
@@ -142,4 +144,22 @@ export function safeNext(next: string | null, fallback: string): string {
   }
   if (next === SIGN_IN_PATH || next.startsWith(`${SIGN_IN_PATH}?`)) return fallback;
   return next;
+}
+
+/**
+ * Reads the signed-in account's profile and re-resolves the locale with its saved language (account
+ * preference, then Accept-Language). Returns the locale chosen, or undefined when the profile is
+ * unavailable: the locale chosen at boot from Accept-Language then stands, and the console works.
+ */
+export async function applyAccountLocale(
+  client: SessionClient,
+  accepted: readonly string[] = navigator.languages,
+): Promise<string | undefined> {
+  try {
+    const { data, response } = await client.GET("/account/profile");
+    if (!response.ok || data === undefined) return undefined;
+    return initLocale({ account: data.language, accepted });
+  } catch {
+    return undefined;
+  }
 }

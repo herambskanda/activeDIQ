@@ -2,7 +2,9 @@ package connection
 
 import (
 	"context"
+	"time"
 
+	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
@@ -44,6 +46,21 @@ type VerifyResult struct {
 	// C13Groups are the C13 groups (canonical GUID text) the run's tier0_set reported. The service
 	// pins them at onboarding (TM-D26 rule 10).
 	C13Groups []string
+	// Tier0Set is the whole tier0 set the run reported, one entry per object (canonical GUID text, basis
+	// codes "C1"...). Only a pass or a refusal carries a set to store.
+	Tier0Set []Tier0Member
+}
+
+// Tier0Member is one object of a run's tier0 set.
+type Tier0Member struct {
+	Object string
+	Bases  []string
+}
+
+// Tier0Recorder stores a completed run's tier0 set (T-1239), in the transaction that records the run, so
+// search can mark an object the correlation facts do not cover. Implemented by inventory.
+type Tier0Recorder interface {
+	RecordTier0Set(ctx context.Context, tx store.Tx, conn ID, vid VerificationID, asOf time.Time, set []Tier0Member) error
 }
 
 // HybridLinks is the read port over DM-21 that other packages depend on: the write gate decides
