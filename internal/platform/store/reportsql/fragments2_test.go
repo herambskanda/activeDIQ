@@ -217,7 +217,7 @@ func Test_fragcheck_no_new_AST_node(t *testing.T) {
 	if want := []string{"And", "Cmp", "Not", "Or"}; !slices.Equal(impl, want) {
 		t.Fatalf("Expr implementers = %v, want %v: the second slice adds no AST node (§3.3a)", impl, want)
 	}
-	// 2. Query: no exported field was added.
+	// 2. Query: this slice added no exported field (Group is the §3.2 node from T-2130, EB-5).
 	var fields []string
 	qt := reflect.TypeOf(report.Query{})
 	for i := 0; i < qt.NumField(); i++ {
@@ -225,7 +225,7 @@ func Test_fragcheck_no_new_AST_node(t *testing.T) {
 			fields = append(fields, qt.Field(i).Name)
 		}
 	}
-	if want := []string{"Dataset", "Columns", "Where", "PerDCWhere", "Hidden", "Sort", "Top", "Narrowing", "Subjects"}; !slices.Equal(fields, want) {
+	if want := []string{"Dataset", "Columns", "Where", "PerDCWhere", "Hidden", "Sort", "Top", "Narrowing", "Subjects", "Group"}; !slices.Equal(fields, want) {
 		t.Fatalf("Query exported fields = %v, want %v", fields, want)
 	}
 	// 3. The Op list of §3.2 is unchanged and closed.
