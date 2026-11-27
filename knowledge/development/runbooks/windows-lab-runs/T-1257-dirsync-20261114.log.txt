@@ -1,0 +1,23 @@
+# T-1257 DirSync primitive on dc1 (Windows Server 2025, Recycle Bin on), 2026-11-14T04:23Z. go test -tags 'lab windowslab' -run TestWindowsLabDirSync under with-dc1-lock. Connector identity svc-activediq; setup as Administrator over LDAPS; ACLs via dsacls over WinRM (A-0025). No secrets printed.
+with-dc1-lock: holding dc1 lock /tmp/claude-1000/activediq-dc1.lock (pid 3958024, waited 0s)
+=== RUN   TestWindowsLabDirSyncTombstoneVisibleToConnectorIdentity
+    dirsync_windows_lab_test.go:134: OBSERVED CC-FEED-20 (Windows): connector identity sees the tombstone = true (state=2 dn="")
+--- PASS: TestWindowsLabDirSyncTombstoneVisibleToConnectorIdentity (3.32s)
+=== RUN   TestWindowsLabDirSyncMemberRemovalEncoding
+    dirsync_windows_lab_test.go:172: OBSERVED CC-FEED-04 (Windows) removal: attribute "member" op=4 values=1
+    dirsync_windows_lab_test.go:191: OBSERVED CC-FEED-04 (Windows) addition: ok=true values=1
+--- PASS: TestWindowsLabDirSyncMemberRemovalEncoding (5.22s)
+=== RUN   TestWindowsLabDirSyncMidCycleCookieResumes
+    dirsync_windows_lab_test.go:233: OBSERVED CC-FEED-21 (Windows): 2500 objects arrived in 6 page(s); More on page 1 = true
+--- PASS: TestWindowsLabDirSyncMidCycleCookieResumes (38.21s)
+=== RUN   TestWindowsLabDirSyncACLHideReexposeAndInheritance
+    dirsync_windows_lab_test.go:331: OBSERVED CC-FEED-22 (Windows) hide: after the deny ACE the object is in the feed = false (state=0); the ACL write itself reached the connector identity as a change = false
+    dirsync_windows_lab_test.go:338: OBSERVED CC-FEED-22 (Windows) hidden modify: a change made while hidden is in the feed = false
+    dirsync_windows_lab_test.go:347: OBSERVED CC-FEED-22 (Windows) re-expose: the object reappears on the next cycle = false (state=0)
+    dirsync_windows_lab_test.go:349: OBSERVED CC-FEED-22 (Windows): re-exposure alone is NOT announced; the missed change ("while-hidden-042358") is found only by the reconcile (§6.5)
+    dirsync_windows_lab_test.go:365: OBSERVED CC-FEED-22 (Windows) inheritable deny on the parent: the child is in the feed = false (cycle carried 0 changes)
+    dirsync_windows_lab_test.go:369: OBSERVED CC-FEED-22 (Windows) child modified under the inherited deny: in the feed = false
+    dirsync_windows_lab_test.go:376: OBSERVED CC-FEED-22 (Windows) inheritable ACE removed: the child reappears = false
+--- PASS: TestWindowsLabDirSyncACLHideReexposeAndInheritance (14.67s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/connector/ad	61.446s
