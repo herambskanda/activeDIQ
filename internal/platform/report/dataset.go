@@ -3,6 +3,8 @@ package report
 import (
 	"fmt"
 	"slices"
+
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 )
 
 // Dataset is a registered, read-only source of report rows (EP-8). It names tables its owner owns
@@ -17,7 +19,20 @@ type Dataset struct {
 	Columns   []Column        //
 	Freshness FreshnessSource // which watermark says how current the rows are
 	Tables    []string        // every table any anchor or rel names; Boot checks the owner map
+	// RequiresPermission is a dataset-level gate in addition to reports.run: a runner that does not hold
+	// it does not see the dataset at all (hidden, not greyed) and cannot run it. Empty means none.
+	RequiresPermission authz.Permission
+	// ScopeClass names the base-table enum column (ScopeDirectory, ScopeStore, ScopeTenant) that trims
+	// rows by who may see them. Empty means every row is a directory row. It needs RequiresPermission.
+	ScopeClass Ident
 }
+
+// The values of a ScopeClass column (audit-dataset-history spec §5.3).
+const (
+	ScopeDirectory = "directory" // visible when the runner's delegation scope covers the object
+	ScopeStore     = "store"     // our own configuration: only a runner holding the permission tenant-wide
+	ScopeTenant    = "tenant"    // no target: only a runner holding the permission tenant-wide
+)
 
 // Relation is the dataset's FROM.
 type Relation struct {
@@ -117,10 +132,15 @@ type JSONAttr struct {
 // Derived is evaluated in the query from constant SQL with slots.
 type Derived struct{ SQL Fragment }
 
-// PerDC is filled after the query from a live per-DC read, never from SQL (contract §6.5).
+// PerDC is filled after the query from a live per-DC read, never from SQL (contract §6.5). Part says
+// which part of the read the column shows; the zero value is the aggregate itself.
 type PerDC struct {
 	Attr PerDCAttr
 	Agg  PerDCAgg
+	Part PerDCPart
+	// Of is the attribute whose aggregate picks the DC for PartAtWinner (the failure count on the DC of the
+	// latest failed logon); it is unused by every other part.
+	Of PerDCAttr
 }
 
 func (Attr) columnSource()     {}
@@ -136,6 +156,7 @@ const (
 	FreshNCWatermark                 // the last successful sync pass of the covered naming contexts
 	FreshPolicyRead                  // the last read of the policy inputs
 	FreshPerDC                       // a live per-DC read
+	FreshProjection                  // the watermark of a derived projection table (history.audit_events)
 	freshEnd
 )
 
@@ -174,6 +195,14 @@ func (d Dataset) Validate() error {
 	}
 	if d.Freshness <= freshInvalid || d.Freshness >= freshEnd {
 		return bad("freshness", "no freshness source")
+	}
+	if d.ScopeClass != "" {
+		if !d.ScopeClass.Valid() {
+			return bad("scopeClass", "invalid column %q", d.ScopeClass)
+		}
+		if d.RequiresPermission == "" {
+			return bad("scopeClass", "a scope_class dataset must name RequiresPermission")
+		}
 	}
 	if len(d.Tables) == 0 {
 		return bad("tables", "no tables listed")
@@ -378,8 +407,8 @@ func (d Dataset) validateColumns(checkFrag func(string, Fragment) error) error {
 				return err
 			}
 		case PerDC:
-			if !s.Attr.Valid() || !s.Agg.Valid() {
-				return bad(p, "column %q: invalid per-DC source", c.ID)
+			if err := s.check(c.Type); err != nil {
+				return bad(p, "column %q: %v", c.ID, err)
 			}
 		default:
 			return bad(p, "column %q has no source", c.ID)
