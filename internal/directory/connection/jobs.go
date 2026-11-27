@@ -134,6 +134,9 @@ type Scheduler interface {
 // Option configures NewService.
 type Option func(*Service)
 
+// WithTier0Recorder stores each completed run's tier0 set in the run's transaction.
+func WithTier0Recorder(r Tier0Recorder) Option { return func(sv *Service) { sv.t0 = r } }
+
 // WithScheduler makes activation start the tenant's scheduled check, in the activation transaction.
 func WithScheduler(s Scheduler) Option { return func(sv *Service) { sv.sched = s } }
 

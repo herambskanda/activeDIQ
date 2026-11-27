@@ -87,8 +87,7 @@ library choice, the concrete lint tools and which tiers implement what. Package 
 builder `internal/connector/wirevalue`, [connector-contract §5.9.1](connector-contract.md); §5.7),
 `internal/platform/secret`, `internal/connector/ad` (raw search, the closed general-search control set, scoped
 search and GC resolution: `search.go`, `scoped.go`, `gc.go`), `internal/directory/attr/unicodepwd` (`SecureConn`),
-`internal/connector/ad/scope` (**planned**: the escape-control named-operation table only, created by the first
-named operation that sets one, ADM-038 `RestoreDeleted`), `internal/connector/psx`, `internal/platform/pslit`, `internal/platform/proc`, and
+`internal/connector/ad/scope` (the escape-control named-operation table: it currently holds show-deleted and show-deactivated-link; further named operations, such as ADM-038 `RestoreDeleted`, are added there), `internal/connector/psx`, `internal/platform/pslit`, `internal/platform/proc`, and
 `internal/platform/store` (with `store/exempt` and `store/reportsql`). Short names below (`dn`, `store`) mean these packages; `scope` means the scoped-search layer of
 `internal/connector/ad` (`scoped.go`), not the planned escape-control table package. API sketches use neutral pseudo-signatures; Go, C#
 and TypeScript names illustrate the ratified stack. §10 lists what changes if ADR-0001 is amended.
@@ -2020,7 +2019,7 @@ corrupting data (§12.8).
 ### 12.7 `export/pdf` — PDF writer
 
 ```
-pdf.NewWriter(w: io.Writer, o: Options{Title, MaxRows, About, Location}) -> Writer   // as built, T-0964: A4 landscape, standard Helvetica (not embedded), no PDF library
+pdf.NewWriter(w: io.Writer, o: Options{Title, MaxRows, About, Location}) -> Writer   // as built, T-0964: A4 landscape, standard Helvetica (not embedded) plus embedded Noto Sans SC/KR subsets for CJK (T-1154), no PDF library
 Writer.Header(cols) / Writer.Row(cells) -> Error ; Writer.Close() -> RenderReport
 ```
 
@@ -2046,14 +2045,21 @@ There is no link, annotation, JavaScript, attachment, form, outline-action or pa
    we set; there is no XMP from data.
 5. **Visible controls.** Cc and Cf characters are drawn as `⟨U+XXXX⟩` (O3). A PDF has no bidi
    algorithm, so an RLO would otherwise be invisible and show as missing glyphs. A glyph missing
-   from the font is drawn as a fallback glyph, never dropped.
+   from every font is drawn as a fallback glyph, never dropped.
 6. **Library.** *As built (T-0964): none.* The writer is hand-built and streaming (like `export/xlsx`),
    so no library licence-register entry exists and the API cannot express a link, action, annotation,
    attachment, form or page import: PDF-11 holds by construction. It draws with the standard
-   Helvetica and Helvetica-Bold, which a reader supplies (no font is embedded, so no font licence or
-   size cost); widths come from the Adobe core-14 AFM metrics. A character outside WinAnsi is drawn
-   with a visible fallback glyph and a `/ToUnicode` map keeps the real code point, so PDF-13 holds for
-   extraction; CJK glyphs are not drawn until an embedded OFL font is added (follow-up).
+   Helvetica and Helvetica-Bold, which a reader supplies; widths come from the Adobe core-14 AFM metrics.
+   A character outside WinAnsi is drawn from an embedded face (*T-1154*): Noto Sans SC (SIL OFL 1.1;
+   GB2312, Big5 level 1 and JIS X 0208 Han, kana, CJK and fullwidth punctuation, Latin/Greek/Cyrillic)
+   and Noto Sans KR (KS X 1001 Hangul, Jamo), shipped as pre-subset Regular TTFs under
+   `export/pdf/fonts/` (3.6 MB + 0.4 MB in the binary). The writer subsets again per document with its
+   own glyf subsetter (glyph ids kept, unused outlines emptied; CIDFontType2, Identity-H,
+   `/CIDToGIDMap /Identity`), so a document carries only the glyphs it uses, with a `/ToUnicode` map.
+   Bold over an embedded face is the Regular glyph filled and stroked (text render mode 2). A character
+   in no face (emoji, rare Han) is drawn with a visible fallback glyph and a `/ToUnicode` map keeps the
+   real code point, as is a character whose glyph id another character already holds, so PDF-13 holds
+   for extraction either way. Han glyph shapes are the SC forms for Japanese and Traditional text.
    `signintech/gopdf` and `johnfercher/maroto` v2 stay the candidates if a library is ever adopted;
    `go-pdf/fpdf` is archived (checked through the GitHub API, 2026-10-02) and is out. Page import
    (`gofpdi`) is never called: we do not merge external PDFs. The independent parser FF-SP10 uses is
@@ -2073,7 +2079,7 @@ There is no link, annotation, JavaScript, attachment, form, outline-action or pa
 | PDF-10 | 1 000 000 rows | error `RowCapExceeded`, raised before writing | O7 |
 | PDF-11 | static: PDF library imported outside `export/pdf`; its link, annotation, JavaScript, attachment, form or page-import APIs called | build fails (FF-SP1/FF-SP2) | rule 3, 6 |
 | PDF-12 | static: `chromedp`, `go-rod`, `playwright-go` or a wkhtmltopdf wrapper in product `go.mod`; a browser in the `proc` allowlist | build fails (FF-SP1, §6.3) | rule 1 |
-| PDF-13 | `漢字 😀` with no glyph in the standard font | fallback glyphs drawn; extracted text equals input | control |
+| PDF-13 | `漢字 😀`: 漢字 has a glyph in an embedded face, 😀 in none | 漢字 drawn from an embedded subset, 😀 as a fallback glyph; extracted text equals input | control |
 | PDF-14 | `Smith & Sons` | extracted text equals input | control |
 
 ### 12.8 Residual risks
