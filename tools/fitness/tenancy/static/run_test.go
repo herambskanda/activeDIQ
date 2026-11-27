@@ -186,61 +186,568 @@ func fixture() tenant.ID { return tenant.ID{9} } // a test may mint
 	}
 }
 
-// T-1426: a sub-package of the tenant package may mint, so an exported function there that returns a
-// tenant.ID must not launder minting for its callers.
-func TestMintingThroughTenantSubpackageWrapper(t *testing.T) {
-	root := build(t, map[string]string{
-		"internal/platform/tenant/tenanttest/tenanttest.go": `package tenanttest
+// tenanttestFiles is test support under the tenant tree, as in the product: it mints by design, so
+// product packages must not reach its minting functions in any form.
+var tenanttestFiles = map[string]string{
+	"internal/platform/tenant/tenanttest/tenanttest.go": `package tenanttest
 
 import "fx.test/internal/platform/tenant"
 
+func NewID() tenant.ID { return tenant.ID{3} }
+
 type Fixture struct{}
 
-func NewID() tenant.ID { return tenant.FromBytes([16]byte{1}) }
+func (Fixture) ID() tenant.ID { return tenant.ID{4} }
 
-func NewIDPtr() *tenant.ID { id := NewID(); return &id }
-
-func (Fixture) ID() tenant.ID { return NewID() }
-
-func Pair() (string, tenant.ID) { return "n", NewID() }
-
-func Name() string { return "n" }
-
-func Echo(id tenant.ID) tenant.ID { return id }
+// Name returns no ID: using it is fine.
+func Name() string { return "t" }
 `,
-		"internal/platform/tenant/provision/provision.go": `package provision
+	"internal/platform/tenant/vars.go": `package tenant
+
+// Shared is the kind of variable that must not exist: every reader would get a ready-made ID.
+var Shared = ID{5}
+
+var SharedPtr = &ID{6}
+
+var Count = 3
+`,
+}
+
+func with(m map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range tenanttestFiles {
+		out[k] = v
+	}
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+// T-1428 acceptance 1: package-level initializers are judged like function bodies, including a
+// package that reaches tenant.ID only through tenanttest.
+func TestMintingInPackageLevelInitializers(t *testing.T) {
+	root := build(t, with(map[string]string{
+		"internal/modules/p/p.go": `package p
+
+import (
+	"fx.test/internal/platform/tenant"
+	"fx.test/internal/platform/tenant/tenanttest"
+)
+
+var A = tenanttest.NewID() // line 8
+
+var B = tenant.FromBytes([16]byte{}) // line 10
+
+var C = tenant.ID{1} // line 12
+
+var D = tenant.ID([16]byte{}) // line 14
+
+var (
+	E, F = 1, tenant.ID{2} // line 17
+)
+
+var G = func() tenant.ID { return tenant.ID{} }() // line 20
+
+var Name = tenanttest.Name()
+`,
+	}))
+	fs := runStatic(t, root, nil)
+	for _, line := range []int{8, 10, 12, 14, 17, 20} {
+		wantAt(t, fs, RuleMint, "internal/modules/p/p.go", line)
+	}
+	if len(fs) != 6 {
+		t.Errorf("want exactly 6 findings (Name is innocent), got:\n%s", dump(fs))
+	}
+}
+
+// T-1428 acceptance 2: a function or method value is a mint at the point it is taken.
+func TestMintingByFunctionAndMethodValues(t *testing.T) {
+	root := build(t, with(map[string]string{
+		"internal/modules/p/p.go": `package p
+
+import (
+	"fx.test/internal/platform/tenant"
+	"fx.test/internal/platform/tenant/tenanttest"
+)
+
+func FuncValue() tenant.ID {
+	f := tenanttest.NewID // line 9
+	return f()
+}
+
+func MethodValue() tenant.ID {
+	m := tenanttest.Fixture{}.ID // line 14
+	return m()
+}
+
+func MethodExpr() tenant.ID {
+	return tenanttest.Fixture.ID(tenanttest.Fixture{}) // line 19
+}
+
+func TenantFuncValue() tenant.ID {
+	g := tenant.FromBytes // line 23
+	return g([16]byte{})
+}
+
+var Pkg = tenanttest.NewID // line 27
+
+func Innocent() string { return tenanttest.Name() + tenant.ID{}.String() } // ID{} is line 29
+
+type Embed struct{ tenanttest.Fixture }
+
+func Promoted(e Embed) tenant.ID { return e.ID() } // line 33
+`,
+	}))
+	fs := runStatic(t, root, nil)
+	for _, line := range []int{9, 14, 19, 23, 27, 29, 33} {
+		wantAt(t, fs, RuleMint, "internal/modules/p/p.go", line)
+	}
+	if len(fs) != 7 {
+		t.Errorf("want exactly 7 findings, got:\n%s", dump(fs))
+	}
+}
+
+// T-1428 acceptance 3: reading an exported tenant.ID variable of the tenant tree is a mint.
+func TestMintingByExportedTenantIDVariable(t *testing.T) {
+	root := build(t, with(map[string]string{
+		"internal/modules/p/p.go": `package p
+
+import "fx.test/internal/platform/tenant"
+
+func Read() tenant.ID { return tenant.Shared } // line 5
+
+func ReadPtr() *tenant.ID { return tenant.SharedPtr } // line 7
+
+func Other() int { return tenant.Count }
+
+func Tenanted(id tenant.ID) string { return id.String() }
+`,
+		"internal/modules/p/p_test.go": `package p
+
+import "fx.test/internal/platform/tenant"
+
+var fixture = tenant.Shared // a test may mint
+`,
+	}))
+	fs := runStatic(t, root, nil)
+	wantAt(t, fs, RuleMint, "internal/modules/p/p.go", 5)
+	wantAt(t, fs, RuleMint, "internal/modules/p/p.go", 7)
+	if len(fs) != 2 {
+		t.Errorf("want exactly 2 findings (Count is not an ID, tests may mint), got:\n%s", dump(fs))
+	}
+}
+
+// carrierFiles are tenant-tree values whose type only carries a tenant.ID (T-1430): none is an ID
+// itself, each hands its holder one.
+var carrierFiles = map[string]string{
+	"internal/platform/tenant/tenanttest/carriers.go": `package tenanttest
+
+import "fx.test/internal/platform/tenant"
+
+var Mint = NewID
+var MintPtr = func() *tenant.ID { x := NewID(); return &x }
+
+func IDs() []tenant.ID { return []tenant.ID{{7}} }
+
+type Pair struct{ ID tenant.ID }
+
+func MkPair() Pair { return Pair{ID: tenant.ID{8}} }
+
+var Default = Pair{ID: tenant.ID{9}}
+
+func Maker() func() tenant.ID { return NewID }
+
+var All = []tenant.ID{{10}}
+
+type Named struct{ Pair }
+
+func MkNamed() Named { return Named{} }
+
+func ByName() map[string]tenant.ID { return nil }
+func Grid() [2]tenant.ID           { return [2]tenant.ID{} }
+func Feed() <-chan tenant.ID       { return nil }
+func Ptrs() []*tenant.ID           { return nil }
+
+type Minter interface{ Next() tenant.ID }
+
+var Source Minter
+
+// Carry no ID: reading these is fine.
+var Label = func() string { return "x" }
+var Names = []string{"a"}
+
+func Labels() map[string]string { return nil }
+
+type Plain struct{ Name string }
+
+func MkPlain() Plain { return Plain{} }
+
+// A func that only takes an ID mints nothing.
+var Accept = func(tenant.ID) {}
+
+// A recursive type that carries no ID must terminate.
+type List struct{ Next *List }
+
+func MkList() *List { return nil }
+`,
+}
+
+// T-1430 acceptance 1: a tenant-tree func whose result carries a tenant.ID is a mint.
+func TestMintingByFuncResultCarryingATenantID(t *testing.T) {
+	root := build(t, with(withCarriers(map[string]string{
+		"internal/modules/p/p.go": `package p
+
+import (
+	"fx.test/internal/platform/tenant"
+	"fx.test/internal/platform/tenant/tenanttest"
+)
+
+func B() tenant.ID { return tenanttest.IDs()[0] } // line 8: slice
+
+func C() tenant.ID { return tenanttest.MkPair().ID } // line 10: struct field
+
+func E() tenant.ID { return tenanttest.Maker()() } // line 12: func result
+
+func Embedded() tenant.ID { return tenanttest.MkNamed().ID } // line 14: embedded struct
+
+func Map() tenant.ID { return tenanttest.ByName()["a"] } // line 16: map element
+
+func Arr() tenant.ID { return tenanttest.Grid()[0] } // line 18: array
+
+func Chan() tenant.ID { return <-tenanttest.Feed() } // line 20: channel
+
+func PtrSlice() *tenant.ID { return tenanttest.Ptrs()[0] } // line 22: slice of pointers
+
+func Iface() tenant.ID { return tenanttest.Source.Next() } // line 24: interface var
+
+func Innocent() int { return len(tenanttest.Labels()) + len(tenanttest.MkPlain().Name) } // no ID
+
+func Recursive() *tenanttest.List { return tenanttest.MkList() } // terminates, no ID
+`,
+	})))
+	fs := runStatic(t, root, nil)
+	for _, line := range []int{8, 10, 12, 14, 16, 18, 20, 22, 24} {
+		wantAt(t, fs, RuleMint, "internal/modules/p/p.go", line)
+	}
+	for _, f := range fs {
+		if f.Line > 24 {
+			t.Errorf("a func whose result carries no ID is innocent, got %s", f)
+		}
+	}
+	if len(fs) != 10 { // line 24 is two: the variable and its Next method
+		t.Errorf("want exactly 10 findings, got:\n%s", dump(fs))
+	}
+}
+
+// T-1430 acceptance 2: an exported tenant-tree variable whose type carries a tenant.ID is a mint,
+// a func-typed variable included.
+func TestMintingByExportedVariableCarryingATenantID(t *testing.T) {
+	root := build(t, with(withCarriers(map[string]string{
+		"internal/modules/p/p.go": `package p
+
+import (
+	"fx.test/internal/platform/tenant"
+	"fx.test/internal/platform/tenant/tenanttest"
+)
+
+func A() tenant.ID { return tenanttest.Mint() } // line 8: func-typed var
+
+func D() tenant.ID { return tenanttest.Default.ID } // line 10: struct var
+
+func F() tenant.ID { return tenanttest.All[0] } // line 12: slice var
+
+func J() *tenant.ID { return tenanttest.MintPtr() } // line 14: func-typed var, *ID result
+
+func Innocent() int {
+	tenanttest.Accept(tenant.ID{}) // line 17: the literal is the only finding here
+	return len(tenanttest.Label()) + len(tenanttest.Names)
+}
+`,
+		"internal/modules/p/p_test.go": `package p
 
 import "fx.test/internal/platform/tenant/tenanttest"
 
-func Make() { _ = tenanttest.NewID() } // a package under the tenant dir may mint
+var fixture = tenanttest.Default // a test may mint
 `,
-		"internal/modules/m/m.go": `package m
+	})))
+	fs := runStatic(t, root, nil)
+	for _, line := range []int{8, 10, 12, 14, 17} {
+		wantAt(t, fs, RuleMint, "internal/modules/p/p.go", line)
+	}
+	if len(fs) != 5 {
+		t.Errorf("want exactly 5 findings (Label, Names and Accept carry no ID, tests may mint), got:\n%s", dump(fs))
+	}
+}
+
+// The tenant tree, authn and the job wrapper may use carriers.
+func TestCarrierFormsAllowedInOwnerPackages(t *testing.T) {
+	root := build(t, with(withCarriers(map[string]string{
+		"internal/platform/authn/more.go": `package authn
 
 import "fx.test/internal/platform/tenant/tenanttest"
 
-func A() { _ = tenanttest.NewID() } // line 5
-
-func B() { _ = tenanttest.NewIDPtr() } // line 7
-
-func C() { _ = tenanttest.Fixture{}.ID() } // line 9
-
-func D() { _, _ = tenanttest.Pair() } // line 11
-
-func E() string { return tenanttest.Name() }
+var A = tenanttest.Mint()
+var B = tenanttest.IDs()
+var C = tenanttest.Default.ID
 `,
-		"internal/modules/m/m_test.go": `package m
+	})))
+	wantNone(t, runStatic(t, root, nil))
+}
 
-import "fx.test/internal/platform/tenant/tenanttest"
+func withCarriers(m map[string]string) map[string]string {
+	for k, v := range carrierFiles {
+		m[k] = v
+	}
+	return m
+}
 
-func fixture() { _ = tenanttest.NewID() } // a test may mint
+// The tenant tree itself, authn and the job wrapper keep their power in every form.
+func TestMintingFormsAllowedInOwnerPackages(t *testing.T) {
+	root := build(t, with(map[string]string{
+		"internal/platform/authn/more.go": `package authn
+
+import (
+	"fx.test/internal/platform/tenant"
+	"fx.test/internal/platform/tenant/tenanttest"
+)
+
+var A = tenanttest.NewID()
+var f = tenanttest.NewID
+var m = tenanttest.Fixture{}.ID
+var S = tenant.Shared
+`,
+	}))
+	wantNone(t, runStatic(t, root, nil))
+}
+
+// T-1433: an interface (any) can box a tenant.ID that the static-type checks never see; asserting it
+// back out of the interface outside the mint allowlist is a mint.
+func TestMintingByTypeAssertion(t *testing.T) {
+	root := build(t, map[string]string{
+		"internal/platform/tenant/deep/deep.go": `package deep
+
+import "fx.test/internal/platform/tenant"
+
+type Carrier struct{ T tenant.ID }
+
+func Any() any { return tenant.ID{} } // the tenant tree may mint and box
+`,
+		"internal/modules/p/p.go": `package p
+
+import (
+	"fx.test/internal/platform/tenant"
+	"fx.test/internal/platform/tenant/deep"
+)
+
+func Value() tenant.ID { return deep.Any().(tenant.ID) } // line 8
+
+func Pointer(x any) *tenant.ID { return x.(*tenant.ID) } // line 10
+
+func CommaOk(x any) bool { _, ok := x.(tenant.ID); return ok } // line 12
+
+func Switch(x any) {
+	switch v := x.(type) {
+	case int:
+		_ = v
+	case tenant.ID: // line 18
+		_ = v
+	case *tenant.ID: // line 20
+		_ = v
+	}
+}
+
+func Carrying(x any) deep.Carrier { return x.(deep.Carrier) } // line 25
+
+var Pkg = deep.Any().(tenant.ID) // line 27
+
+func Slice(x any) []tenant.ID { return x.([]tenant.ID) } // line 29
+
+func Map(x any) map[string]tenant.ID { return x.(map[string]tenant.ID) } // line 31
+
+func Array(x any) [2]tenant.ID { return x.([2]tenant.ID) } // line 33
+
+func Chan(x any) chan tenant.ID { return x.(chan tenant.ID) } // line 35
+
+func DoublePtr(x any) **tenant.ID { return x.(**tenant.ID) } // line 37
+
+type Sl []tenant.ID
+
+func Named(x any) Sl { return x.(Sl) } // line 41
+
+type Inner struct{ T tenant.ID }
+type Outer struct{ In Inner }
+
+func Nested(x any) Outer { return x.(Outer) } // line 46
+
+func Unnamed(x any) struct{ T tenant.ID } { return x.(struct{ T tenant.ID }) } // line 48
+
+type Node struct {
+	Next *Node
+	T    tenant.ID
+}
+
+func Recursive(x any) *Node { return x.(*Node) } // line 55
+
+func Func(x any) func() tenant.ID { return x.(func() tenant.ID) } // line 57
+
+func Iface(x any) interface{ ID() tenant.ID } { return x.(interface{ ID() tenant.ID }) } // line 59
+
+type Loop struct{ Next *Loop }
+
+func FineRecursive(x any) *Loop { return x.(*Loop) }
+
+func FineFuncParam(x any) func(tenant.ID) { return x.(func(tenant.ID)) }
+
+func Fine(x any) string { s, _ := x.(string); return s }
+
+func FineSwitch(x any) {
+	switch x.(type) {
+	case error, int:
+	}
+}
+`,
+		"internal/modules/p/p_test.go": `package p
+
+import "fx.test/internal/platform/tenant"
+
+func fixture(x any) tenant.ID { return x.(tenant.ID) } // a test may assert
+`,
+		"internal/platform/authn/ctx.go": `package authn
+
+import "fx.test/internal/platform/tenant"
+
+func FromContext(x any) tenant.ID { return x.(tenant.ID) } // authn reads context values
 `,
 	})
 	fs := runStatic(t, root, nil)
-	for _, line := range []int{5, 7, 9, 11} {
-		wantAt(t, fs, RuleMint, "internal/modules/m/m.go", line)
+	for _, line := range []int{8, 10, 12, 18, 20, 25, 27, 29, 31, 33, 35, 37, 41, 46, 48, 55, 57, 59} {
+		wantAt(t, fs, RuleMint, "internal/modules/p/p.go", line)
 	}
-	if len(fs) != 4 {
-		t.Errorf("want exactly 4 findings (Name, Echo-free callers and tests are clean), got:\n%s", dump(fs))
+	if len(fs) != 18 {
+		t.Errorf("want exactly 18 findings, got:\n%s", dump(fs))
+	}
+}
+
+// T-1433: a type assertion to a type parameter is judged where a caller picks a type argument that
+// carries a tenant.ID, whichever package the generic lives in.
+// genericProduct is the product package of TestMintingByGenericTypeAssertion; every line marked
+// "// want" must be reported, and nothing else.
+const genericProduct = `package p
+
+import (
+	"context"
+
+	"fx.test/internal/modules/box"
+	"fx.test/internal/platform/authn"
+	"fx.test/internal/platform/tenant"
+	"fx.test/internal/platform/tenant/deep"
+)
+
+func cast[T any](x any) T { return x.(T) } // judged where instantiated, not here
+
+func Local() tenant.ID { return cast[tenant.ID](deep.Any()) } // want
+
+func TreeCast() tenant.ID { return deep.Cast[tenant.ID](deep.Any()) } // want
+
+func Ctx(ctx context.Context) tenant.ID { v, _ := authn.CtxVal[tenant.ID](ctx); return v } // want
+
+func Inferred(x any) []tenant.ID { var out []tenant.ID; return pick(x, out) } // want
+
+func pick[T any](x any, _ T) T { return cast[T](x) } // reaches the assertion through cast
+
+func Method() tenant.ID { return box.Box[tenant.ID]{}.Get(deep.Any()) } // want
+
+func Value() tenant.ID { b := box.Box[tenant.ID]{}; f := b.Get; return f(nil) } // want
+
+func Switch[T any](x any) {
+	switch x.(type) {
+	case T:
+	}
+}
+
+func UseSwitch(x any) { Switch[tenant.ID](x) } // want
+
+func Constrained[T interface{ tenant.ID | int }](x any) T { return x.(T) } // want
+
+type Holder[T any] struct{ V T }
+
+func Wrapped(x any) Holder[tenant.ID] { return cast[Holder[tenant.ID]](x) } // want
+
+func FineString(x any) string { return cast[string](x) }
+
+func FineCtx(ctx context.Context) int { v, _ := authn.CtxVal[int](ctx); return v }
+
+func FineBox() string { return box.Box[string]{}.Get(nil) }
+
+func Factory() tenant.ID { return box.New[tenant.ID]().Get(deep.Any()) } // want
+
+func Convert() tenant.ID { var g box.Getter[tenant.ID] = box.Box[tenant.ID]{}; return g.Get(deep.Any()) } // want
+
+func Behind[T any]() box.Getter[T] { return box.New[T]() } // reaches the assertion through New
+
+func ViaBehind() tenant.ID { return Behind[tenant.ID]().Get(deep.Any()) } // want
+
+func FineFactory() string { return box.New[string]().Get(nil) }
+
+func FineConvert() string { var g box.Getter[string] = box.Box[string]{}; return g.Get(nil) }
+
+func Plain[T any](v T) T { return v } // no assertion, so passing an ID through is not a mint
+
+func FinePlain(id tenant.ID) tenant.ID { return Plain(id) }
+`
+
+func TestMintingByGenericTypeAssertion(t *testing.T) {
+	root := build(t, map[string]string{
+		"internal/platform/tenant/deep/deep.go": `package deep
+
+import "fx.test/internal/platform/tenant"
+
+func Any() any { return tenant.ID{} }
+
+// Cast lives in the tenant tree, where asserting is allowed.
+func Cast[T any](x any) T { return x.(T) }
+`,
+		"internal/modules/box/box.go": `package box
+
+// Box is outside the mint allowlist: its assertion to T is judged where a caller picks T.
+type Box[T any] struct{}
+
+func (Box[T]) Get(x any) T { return x.(T) }
+
+// Getter behind an interface: the assertion is in impl, reached through New.
+type Getter[T any] interface{ Get(any) T }
+
+type impl[T any] struct{}
+
+func (impl[T]) Get(x any) T { return x.(T) }
+
+func New[T any]() Getter[T] { return impl[T]{} }
+`,
+		"internal/platform/authn/ctx.go": `package authn
+
+import "context"
+
+type key struct{}
+
+func CtxVal[T any](ctx context.Context) (T, bool) { v, ok := ctx.Value(key{}).(T); return v, ok }
+`,
+		"internal/modules/p/p.go": genericProduct,
+	})
+	fs := runStatic(t, root, nil)
+	// A line may carry two findings (the generic type and the method call on it), so the exact check is
+	// on the set of lines.
+	wantLines := map[int]bool{}
+	for i, l := range strings.Split(genericProduct, "\n") {
+		if strings.Contains(l, "// want") {
+			wantAt(t, fs, RuleMint, "internal/modules/p/p.go", i+1)
+			wantLines[i+1] = true
+		}
+	}
+	for _, f := range fs {
+		if f.File != "internal/modules/p/p.go" || f.Rule != RuleMint || !wantLines[f.Line] {
+			t.Errorf("unexpected finding %s", f)
+		}
 	}
 }
 
@@ -534,4 +1041,99 @@ func TestPoolFunctionSQL(t *testing.T) {
 	if len(fs) != 2 {
 		t.Errorf("fleetsql may name the function; want 2 findings, got:\n%s", dump(fs))
 	}
+}
+
+// T-1430 security review: carriesID has no depth bound, so neither an ID nested four named structs
+// deep nor a shallow field whose type was first reached deep through a sibling escapes.
+func TestMintingCarrierNestedDeepAndBesideADeepSibling(t *testing.T) {
+	root := build(t, with(map[string]string{
+		"internal/platform/tenant/deep/deep.go": `package deep
+
+import "fx.test/internal/platform/tenant"
+
+type Pair struct{ ID tenant.ID }
+type W1 struct{ P Pair }
+type W2 struct{ W W1 }
+type W3 struct{ W W2 }
+type L4 struct{ X W3 }
+
+func MkL4() L4 { return L4{} }
+
+// Deep reaches Pair first; Flat must still be judged.
+type Mixed struct {
+	Deep W2
+	Flat Pair
+}
+
+func MkMixed() Mixed { return Mixed{} }
+
+// Recursive types and an ID-free generic terminate.
+type List struct{ Next *List }
+
+func MkList() *List { return nil }
+
+type Holder[P any] struct{ V P }
+
+func MkHeld() Holder[tenant.ID] { return Holder[tenant.ID]{} }
+func MkInt() Holder[int]        { return Holder[int]{} }
+`,
+		"internal/modules/p/p.go": `package p
+
+import (
+	"fx.test/internal/platform/tenant"
+	"fx.test/internal/platform/tenant/deep"
+)
+
+func Four() tenant.ID { return deep.MkL4().X.W.W.P.ID } // line 8
+
+func Beside() tenant.ID { return deep.MkMixed().Flat.ID } // line 10
+
+func Held() tenant.ID { return deep.MkHeld().V } // line 12
+
+func Innocent() int {
+	_ = deep.MkList()
+	return deep.MkInt().V // no ID
+}
+`,
+	}))
+	fs := runStatic(t, root, nil)
+	for _, line := range []int{8, 10, 12} {
+		wantAt(t, fs, RuleMint, "internal/modules/p/p.go", line)
+	}
+	if len(fs) != 3 {
+		t.Errorf("want exactly 3 findings, got:\n%s", dump(fs))
+	}
+}
+
+// T-1431: a file behind the lab build tag is analysed by the second pass.
+func TestLabTaggedFilesAreAnalysed(t *testing.T) {
+	root := build(t, map[string]string{
+		"internal/modules/m/m.go": "package m\n",
+		"internal/modules/m/lab_lab.go": `//go:build lab
+
+package m
+
+import "fx.test/internal/platform/tenant"
+
+func Mint(b [16]byte) tenant.ID { return tenant.ID(b) } // line 7
+`,
+	})
+	fs := runStatic(t, root, nil)
+	wantAt(t, fs, RuleMint, "internal/modules/m/lab_lab.go", 7)
+	if len(fs) != 1 {
+		t.Errorf("want exactly 1 finding, got:\n%s", dump(fs))
+	}
+}
+
+// T-1701: a windows-only file is type-checked and analysed (it used to be invisible to the host-GOOS load).
+func TestWindowsOnlyFilesAreAnalysed(t *testing.T) {
+	root := build(t, map[string]string{
+		"internal/platform/agent/mint_windows.go": `package agent
+
+import "fx.test/internal/platform/tenant"
+
+func Mint() tenant.ID { return tenant.ID{3} } // line 5
+`,
+	})
+	wantAt(t, runStatic(t, root, nil), RuleMint, "internal/platform/agent/mint_windows.go", 5)
 }

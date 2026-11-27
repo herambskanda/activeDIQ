@@ -11,6 +11,174 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 )
 
+// AccountLanguage: A language preference as a BCP 47 tag.
+type AccountLanguage struct {
+	Language LanguageTag `json:"language"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *AccountLanguage) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = AccountLanguage{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "language":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Language); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *AccountLanguage) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// language
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "language")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "language")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("language"), string(v.Language), 2, 35)
+		if !pattern1.MatchString(string(v.Language)) {
+			errs.Add(apitypes.InBody, at.AppendToken("language"), apitypes.CodePattern, "value does not match the required pattern")
+		}
+	}
+}
+
+// AccountProfile: The signed-in account's own profile.
+type AccountProfile struct {
+	DisplayName string `json:"displayName"`
+	// The account's ID, a lower-case UUID.
+	ID apitypes.UUID `json:"id"`
+	// The account's saved language. Absent when the account has not chosen one.
+	Language *LanguageTag `json:"language,omitzero"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *AccountProfile) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = AccountProfile{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "displayName":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.DisplayName); err != nil {
+				return err
+			}
+		case "id":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ID); err != nil {
+				return err
+			}
+		case "language":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Language); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *AccountProfile) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// displayName
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "displayName")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "displayName")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("displayName"), string(v.DisplayName), 0, 200)
+	}
+	// id
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "id")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "id")
+		}
+	}
+	// language
+	if v.p.Decoded() && v.p.IsNull(2) {
+		errs.NullNotAllowed(at, "language")
+	}
+	if v.Language != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("language"), string((*v.Language)), 2, 35)
+		if !pattern1.MatchString(string((*v.Language))) {
+			errs.Add(apitypes.InBody, at.AppendToken("language"), apitypes.CodePattern, "value does not match the required pattern")
+		}
+	}
+}
+
 // BreakGlassPasswordRequest: The local break-glass account and its password.
 type BreakGlassPasswordRequest struct {
 	Password secret.Secret `json:"password"`
@@ -178,6 +346,72 @@ func (v *CsrfValue) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 	}
 	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
 		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("value"), string(v.Value), 0, 256)
+	}
+}
+
+// LanguageTag: A BCP 47 language tag in canonical case, such as `de` or `pt-BR`. Never private-use or `und`.
+type LanguageTag string
+
+// SessionInfo: What the calling session may do, as permission names only.
+type SessionInfo struct {
+	// The catalogue permission names the session holds at tenant scope, sorted. Display only.
+	Permissions []string `json:"permissions"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *SessionInfo) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = SessionInfo{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "permissions":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.Permissions); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *SessionInfo) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// permissions
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "permissions")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "permissions")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("permissions"), len(v.Permissions), 0, 1024, apitypes.CodeMaxItems)
+		for i := range v.Permissions {
+			apitypes.CheckLen(errs, apitypes.InBody, apitypes.Index(at.AppendToken("permissions"), i), string(v.Permissions[i]), 0, 128)
+		}
 	}
 }
 
@@ -350,7 +584,7 @@ func (v *WebAuthnAssertion) Validate(at jsontext.Pointer, errs *apitypes.Errors)
 	}
 	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
 		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("authenticatorData"), string(v.AuthenticatorData), 0, 4096)
-		if !pattern1.MatchString(string(v.AuthenticatorData)) {
+		if !pattern2.MatchString(string(v.AuthenticatorData)) {
 			errs.Add(apitypes.InBody, at.AppendToken("authenticatorData"), apitypes.CodePattern, "value does not match the required pattern")
 		}
 	}
@@ -365,7 +599,7 @@ func (v *WebAuthnAssertion) Validate(at jsontext.Pointer, errs *apitypes.Errors)
 	}
 	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
 		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("clientDataJson"), string(v.ClientDataJSON), 0, 4096)
-		if !pattern1.MatchString(string(v.ClientDataJSON)) {
+		if !pattern2.MatchString(string(v.ClientDataJSON)) {
 			errs.Add(apitypes.InBody, at.AppendToken("clientDataJson"), apitypes.CodePattern, "value does not match the required pattern")
 		}
 	}
@@ -380,7 +614,7 @@ func (v *WebAuthnAssertion) Validate(at jsontext.Pointer, errs *apitypes.Errors)
 	}
 	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
 		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("credentialId"), string(v.CredentialID), 0, 1024)
-		if !pattern1.MatchString(string(v.CredentialID)) {
+		if !pattern2.MatchString(string(v.CredentialID)) {
 			errs.Add(apitypes.InBody, at.AppendToken("credentialId"), apitypes.CodePattern, "value does not match the required pattern")
 		}
 	}
@@ -395,7 +629,7 @@ func (v *WebAuthnAssertion) Validate(at jsontext.Pointer, errs *apitypes.Errors)
 	}
 	if !v.p.Decoded() || (v.p.Has(3) && !v.p.IsNull(3)) {
 		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("signature"), string(v.Signature), 0, 4096)
-		if !pattern1.MatchString(string(v.Signature)) {
+		if !pattern2.MatchString(string(v.Signature)) {
 			errs.Add(apitypes.InBody, at.AppendToken("signature"), apitypes.CodePattern, "value does not match the required pattern")
 		}
 	}
@@ -405,7 +639,7 @@ func (v *WebAuthnAssertion) Validate(at jsontext.Pointer, errs *apitypes.Errors)
 	}
 	if v.UserHandle != nil {
 		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("userHandle"), string((*v.UserHandle)), 0, 256)
-		if !pattern1.MatchString(string((*v.UserHandle))) {
+		if !pattern2.MatchString(string((*v.UserHandle))) {
 			errs.Add(apitypes.InBody, at.AppendToken("userHandle"), apitypes.CodePattern, "value does not match the required pattern")
 		}
 	}
@@ -688,5 +922,6 @@ func (v WebAuthnUserVerification) Valid() bool {
 }
 
 var (
-	pattern1 = regexp.MustCompile("^[A-Za-z0-9_-]+$")
+	pattern1 = regexp.MustCompile("^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,6}$")
+	pattern2 = regexp.MustCompile("^[A-Za-z0-9_-]+$")
 )
