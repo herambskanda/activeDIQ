@@ -14,7 +14,9 @@ export default defineConfig({
     ? {}
     : {
         webServer: {
-          command: "npm run build && npx vite preview --host 127.0.0.1 --port 4173 --strictPort",
+          // VITE_DIQ_PSEUDO_LOCALE makes this build carry a pseudo-translation for "de" (i18n.spec.ts); the shipped console never does.
+          command:
+            "VITE_DIQ_PSEUDO_LOCALE=de npm run build && npx vite preview --host 127.0.0.1 --port 4173 --strictPort",
           url: "http://127.0.0.1:4173",
           reuseExistingServer: false,
         },

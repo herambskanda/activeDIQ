@@ -29,9 +29,9 @@ const (
 
 var (
 	scopeRenderers = []string{authzDir, reportsqlDir}          // may call ReadScope.Terms and .Token
-	scopeProducers = []string{authzDir, rbacDir, authztestDir} // may call authz.NewReadScope
+	scopeProducers = []string{authzDir, rbacDir, authztestDir} // may call authz.NewReadScope and ReadScope.Granting
 	compileNames   = map[string]bool{"Compile": true, "CompileCount": true, "Exec": true}
-	scopeMethods   = map[string]bool{"Terms": true, "Token": true}
+	scopeMethods   = map[string]bool{"Terms": true, "Token": true, "Policy": true}
 )
 
 type staticResult struct {
@@ -205,6 +205,10 @@ func (c *checker) use(p *packages.Package, id *ast.Ident, fn *types.Func, dir st
 	case fdir == authzDir && fn.Name() == "NewReadScope" && recvNamed(fn) == nil:
 		if !slices.Contains(scopeProducers, dir) {
 			c.add("RP2", "scope-producer", p, id.Pos(), "authz.NewReadScope is called outside "+join(scopeProducers)+": rbac.ReadScopes.For is the one producer of a ReadScope (reports contract §4)")
+		}
+	case fdir == authzDir && fn.Name() == "Granting" && recvNamed(fn) != nil && recvNamed(fn).Obj().Name() == "ReadScope":
+		if !slices.Contains(scopeProducers, dir) {
+			c.add("RP2", "scope-producer", p, id.Pos(), "ReadScope.Granting is called outside "+join(scopeProducers)+": it is the only way to mint tenant-wide authority, and rbac.ReadScopes.For is its one producer (reports contract §4)")
 		}
 	case fdir == reportsqlDir && compileNames[fn.Name()]:
 		if inReports {
