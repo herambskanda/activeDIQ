@@ -1,3 +1,4 @@
+import { updateEntity } from '../lib/store.mjs';
 // Merge plan 5.4: the pre-screen runs several tickets at once and looks a set distance down the line; the light filter
 // script sends back only what main does not already have, and finds the right Go packages to test.
 import test from 'node:test';
@@ -78,6 +79,25 @@ test('prescreen_lookahead limits how far down the line it looks', async () => {
   } finally { f.cleanup(); }
 });
 
+test('parked tickets and tickets out of pre-screen tries take no place in the window', async () => {
+  const f = setup({ prescreen_lookahead: 1 });
+  try {
+    f.ctx.config.dispatcher.park_new_work = true;
+    const ts = [];
+    for (const n of ['parked one', 'parked two', 'out of tries', 'next', 'beyond the window']) ts.push(await finished(f, n));
+    for (const t of ts.slice(0, 2)) updateEntity(f.ctx, 'tickets', t.id, (x) => { x.tags = [...(x.tags ?? []), 'parked']; });
+    updateEntity(f.ctx, 'tickets', ts[2].id, (x) => { x.prescreen_failures = 3; });
+    const d = new Dispatcher(f.ctx); d.shared = false; busy(d);
+    const g = heldGate(d);
+    await d.prescreenAhead(preMergeSettings(f.ctx.config)); await tick();
+    assert.deepEqual(g.started, [ts[3].id]);
+    g.release.shift()(); await tick();
+    await d.prescreenAhead(preMergeSettings(f.ctx.config)); await tick();
+    assert.deepEqual(g.started, [ts[3].id], 'the window is still one ticket: it does not reach further');
+    await d.prescreenIdle();
+  } finally { f.cleanup(); }
+});
+
 test('the default is one pre-screen at a time, as before', async () => {
   const f = setup({ prescreen_lookahead: 3 });
   try {
@@ -114,10 +134,10 @@ function goRepo() {
   git(dir, 'init', '-q', '-b', 'main'); git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'base');
   return { dir, w };
 }
-/** main + a branch merged with --no-ff, so HEAD has two parents like the gate's merge result. */
+/** A branch merged into a detached main with --no-ff, like the gate's merge result: two parents, and main does not have it. */
 function mergeResult(r, edit) {
   git(r.dir, 'checkout', '-q', '-b', 'topic'); edit(r.w); git(r.dir, 'add', '-A'); git(r.dir, 'commit', '-q', '-m', 'topic');
-  git(r.dir, 'checkout', '-q', 'main'); git(r.dir, 'merge', '-q', '--no-ff', '-m', 'merge', 'topic');
+  git(r.dir, 'checkout', '-q', '--detach', 'main'); git(r.dir, 'merge', '-q', '--no-ff', '-m', 'merge', 'topic');
 }
 
 test('affected-packages finds the changed package and the packages that import it, and not the rest', () => {
@@ -177,5 +197,19 @@ test('the light filter passes a ticket that changes only an unrelated package', 
     mergeResult(r, (w) => w('c/c.go', 'package c\n\nfunc C() int { return 3 } // fine\n'));
     const res = runLight(r, bin);
     assert.equal(res.code, 0, res.out);
+  } finally { fs.rmSync(r.dir, { recursive: true, force: true }); fs.rmSync(bin, { recursive: true, force: true }); }
+});
+
+test('on main itself, whose tip is a merge commit, the light filter runs no Go tests', () => {
+  const r = goRepo(); const bin = fakeMake();
+  try {
+    mergeResult(r, (w) => w('a/a.go', 'package a\n\nfunc A() int { return 2 }\n')); // b's test now fails
+    git(r.dir, 'branch', '-f', 'main', 'HEAD'); // landed: the baseline run checks out this commit, detached
+    const res = runLight(r, bin);
+    assert.equal(res.code, 0, res.out);
+    assert.doesNotMatch(res.out, /affected packages|TestB/);
+    // and still not once main has moved past it
+    git(r.dir, 'checkout', '-q', 'main'); git(r.dir, 'commit', '-q', '--allow-empty', '-m', 'later'); git(r.dir, 'checkout', '-q', '--detach', 'HEAD^');
+    assert.doesNotMatch(runLight(r, bin).out, /affected packages/);
   } finally { fs.rmSync(r.dir, { recursive: true, force: true }); fs.rmSync(bin, { recursive: true, force: true }); }
 });

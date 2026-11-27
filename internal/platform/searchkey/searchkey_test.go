@@ -376,10 +376,22 @@ func Test_Classify_digits_shape_and_spn_prefix(t *testing.T) {
 	if len(p.Prefix) == 0 || p.Prefix[0].Kind != searchkey.KindSPN || p.Prefix[0].Lo != "http/web" {
 		t.Errorf("spn prefix: %+v", p.Prefix)
 	}
-	// every kind is valid and none but directory.read is gated yet
+	// every kind is valid; only the BitLocker key ID is gated, and by its own permission
 	for _, k := range searchkey.AllKinds {
-		if !k.Valid() || k.Permission() != searchkey.DirectoryRead {
+		want := searchkey.DirectoryRead
+		if k == searchkey.KindBitLockerKeyID {
+			want = searchkey.BitLockerKeyRead
+		}
+		if !k.Valid() || k.Permission() != want {
 			t.Errorf("kind %d", k)
+		}
+	}
+	// 8 hex characters are also a key-ID probe, and 7 or 9 are not
+	for text, want := range map[string]bool{"a1b2c3d4": true, "A1B2C3D4": true, "a1b2c3d": false, "a1b2c3d4e": false, "g1b2c3d4": false} {
+		p, _ := searchkey.Classify(text)
+		got := slices.Contains(p.Exact, searchkey.Probe{Kind: searchkey.KindBitLockerKeyID, Key: "a1b2c3d4"})
+		if got != want || slices.Contains(p.Shapes, searchkey.ShapeKeyID) != want {
+			t.Errorf("%q key-ID probe = %v, want %v", text, got, want)
 		}
 	}
 }

@@ -340,6 +340,44 @@ describe("states", () => {
     expect(t).toContain("because its last sync is older than the 1 h staleness limit");
   });
 
+  it("shows 2 of 3 DCs, names the unreachable DC with its error and the (at least) header", async () => {
+    respond = ({ method, url }) => {
+      if (method === "POST" && url.pathname.endsWith("/runs"))
+        return json(
+          202,
+          run({
+            freshness: {
+              state: "per_dc_read",
+              label: "Read from DCs",
+              stale: [],
+              thresholdSeconds: 3600,
+            },
+            coverage: {
+              dcsInScope: 3,
+              dcsAnswered: 2,
+              complete: false,
+              label: "Read from 2 of 3 DCs · 1 unreachable: dc2.lab.test: timeout",
+              unreachable: [{ dc: "dc2.lab.test", error: "timeout" }],
+            },
+          }),
+        );
+      if (url.pathname.endsWith("/rows"))
+        return json(200, {
+          ...page(3),
+          columns: [
+            column("name", "Name"),
+            column("days_since", "Last logon (at least)", "integer"),
+          ],
+        });
+      return undefined;
+    };
+    await mount("/reports/usr-03?preset=recent", "report");
+    const t = text();
+    expect(t).toContain("Read from 2 of 3 DCs");
+    expect(t).toContain("dc2.lab.test: timeout");
+    expect(t).toContain("Last logon (at least)");
+  });
+
   it("falls back to the API label when a stale run names no source", async () => {
     respond = ({ method, url }) =>
       method === "POST" && url.pathname.endsWith("/runs")

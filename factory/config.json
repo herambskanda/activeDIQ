@@ -9,7 +9,7 @@
   },
   "dispatcher": {
     "tick_seconds": 20,
-    "max_parallel": 8,
+    "max_parallel": 2,
     "hold_ready": true,
     "park_new_work": true,
     "park_max_parallel": 0,
@@ -34,7 +34,7 @@
       "prescreen_lookahead": 3,
       "retry_failed_jobs": true,
       "baseline_daily_refresh": true,
-      "train_prescreened_max": 4,
+      "train_prescreened_max": 6,
       "train_check_argv": null,
       "train_size_max": 2,
       "train_size": 1,

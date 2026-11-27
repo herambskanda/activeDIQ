@@ -177,24 +177,51 @@ func (u *StepUp) Reverify(ctx context.Context, tok Token, code string) (Session,
 	if err != nil {
 		return Session{}, err
 	}
+	return u.reverify(ctx, sess, code)
+}
+
+// ReverifySession is Reverify for a caller that already holds an authenticated session's tenant,
+// handle and account (the HTTP step-up endpoint, via apihost.Principal: the session token itself never
+// reaches a handler, so Reverify's Token form cannot be used there). account must be the session's own
+// bound account; a mismatch fails closed as ErrSessionNotFound, the same as a session that does not
+// exist, so a caller cannot use it to probe another account's session by guessing a handle.
+func (u *StepUp) ReverifySession(ctx context.Context, t tenant.ID, sessionID, account, code string) (Session, error) {
+	if err := u.ready(); err != nil {
+		return Session{}, err
+	}
+	if t.IsZero() || !validAccount(sessionID) || account == "" {
+		return Session{}, ErrSessionNotFound
+	}
+	return u.reverify(ctx, Session{Tenant: t, ID: sessionID, Account: account}, code)
+}
+
+// reverify is the shared transaction of Reverify and ReverifySession. sess carries at least Tenant, ID
+// and Account; its other fields are re-read under the lock, never trusted from the caller.
+func (u *StepUp) reverify(ctx context.Context, sess Session, code string) (Session, error) {
 	var (
 		out     Session
 		refused bool
 	)
-	err = u.Sessions.db.WithTenant(ctx, sess.Tenant, func(ctx context.Context, tx store.Tx) error {
+	err := u.Sessions.db.WithTenant(ctx, sess.Tenant, func(ctx context.Context, tx store.Tx) error {
 		now, err := u.Sessions.now(ctx, tx)
 		if err != nil {
 			return err
 		}
-		// Serialise concurrent re-verifications of one session and re-check it is still active.
-		var state string
-		if err := tx.QueryRow(ctx, `SELECT state FROM public.authn_sessions WHERE tenant_id = $1 AND id = $2::uuid FOR UPDATE`,
-			sess.Tenant.String(), sess.ID).Scan(&state); err != nil {
+		// Serialise concurrent re-verifications of one session, re-check it is still active, and pin
+		// the account a session handle names: a caller-supplied account that does not match the row is
+		// refused the same as a session that does not exist, never a distinct error.
+		var state, acct string
+		if err := tx.QueryRow(ctx, `SELECT state, account_id::text FROM public.authn_sessions WHERE tenant_id = $1 AND id = $2::uuid FOR UPDATE`,
+			sess.Tenant.String(), sess.ID).Scan(&state, &acct); err != nil {
 			if store.IsNoRows(err) {
 				return ErrSessionNotFound
 			}
 			return err
 		}
+		if sess.Account != "" && acct != sess.Account {
+			return ErrSessionNotFound
+		}
+		sess.Account = acct
 		if state != string(SessionActive) {
 			return ErrRevoked
 		}
@@ -232,6 +259,12 @@ func (u *StepUp) matchTOTP(ctx context.Context, tx store.Tx, sess Session, code 
 	ids, err := activeTOTPIDs(ctx, tx, sess.Tenant, sess.Account)
 	if err != nil {
 		return false, err
+	}
+	// One guess is tested against every enrolment tried, so the number tried is capped: migration 0105
+	// keeps an account at MaxActiveTOTPPerAccount, and an account that predates it (three active) is
+	// still limited to the oldest MaxActiveTOTPPerAccount here (T-0199 requirement 4).
+	if len(ids) > MaxActiveTOTPPerAccount {
+		ids = ids[:MaxActiveTOTPPerAccount]
 	}
 	for _, id := range ids {
 		switch err := u.TOTP.Verify(ctx, tx, sess.Tenant, id, code); {

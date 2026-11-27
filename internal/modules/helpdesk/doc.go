@@ -12,10 +12,17 @@
 // nothing else; it reads the caller's destination and the technician's authority through ports
 // (ports.go) and never builds an LDAP filter, DN or message string from caller input.
 //
+// The ports have implementations over narrower seams (T-2143): NewDestinations over a live AccountSource
+// (one uniform ErrNoDestination), NewAuthorizer over a ScopeCheck and Identities, NewSender over a
+// Transport (NewMailTransport: TLS-only relay), NewMACKey over a DEKSource (HKDF of the tenant DEK, 32
+// bytes, never stored). NewVerifier refuses a Config with any port nil. The production AccountSource,
+// ScopeCheck and Identities adapters are follow-up tickets; until they exist compose does not start the
+// Verifier.
+//
 // Handlers (handlers.go, contract api/openapi/modules/helpdesk.yaml) are the HTTP edge: POST only, CSRF through apihost,
 // idempotent through IssueOnce and VerifyOnce (idempotency.go), one uniform refusal per route padded to RefusalFloor, and
 // per-session and per-IP limits on top of the engine's. The Module (module.go) is in modules.gen.go and contributes the
-// verify permission; the routes are bound, and the port adapters wired, in the composition root by a follow-up.
+// verify permission; the routes are bound in the composition root by a follow-up.
 //
 // The totp factor sends nothing: Issue opens a challenge with no code and Verify asks the TOTPVerifier port,
 // whose gate (authn.CallerTOTP) admits only an active factor with notice_state = 'sent' and cooling_off_until
