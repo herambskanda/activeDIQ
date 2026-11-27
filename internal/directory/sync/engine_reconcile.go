@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -57,6 +58,11 @@ type ReconcileReport struct {
 //
 //   - A listing that ends without its completion marker, or fails, stops the whole reconcile before any
 //     write: an incomplete listing never deletes, and the pass is not complete (*DomainError, phase "list").
+//   - Each listing is pinned to the DC the last full read of its naming context used (the DSA GUID
+//     CompleteScan recorded on the cursor, migration 0108), so a DC that has not replicated an object created
+//     and read since cannot make that live row look gone. A partition with no recorded DC, a pinned DC that
+//     cannot be reached (*ConnectorError) and an answer from any other DC (ErrPinUnverified) all stop the
+//     reconcile before any write; none is read as an empty listing.
 //   - A listing that does not hold its own naming context head is not authoritative (a subtree search of the
 //     head always returns it): an empty listing is refused the same way, as ErrIncomplete in phase "list".
 //   - A diff that would delete more than the mass-delete share (opts.MaxDeleteShare, default 20 %) of the live
@@ -69,6 +75,13 @@ type ReconcileReport struct {
 //
 // The listings take memory of 16 bytes per object of the forest, and are held until the write.
 func (e *Engine) Reconcile(ctx context.Context, tid tenant.ID, id connection.ID, lease LeaseFunc, opts ReconcileOptions) (ReconcileReport, error) {
+	return e.reconcile(ctx, tid, id, lease, opts, nil)
+}
+
+// reconcile is Reconcile with the DCs of reads whose cursor is not finished yet: the incremental cycle
+// reconciles between its full read and the transaction that records it, so the read's DC is handed in
+// (keyed by NC) instead of read from the cursor. An NC not in the map uses the cursor's recorded DC.
+func (e *Engine) reconcile(ctx context.Context, tid tenant.ID, id connection.ID, lease LeaseFunc, opts ReconcileOptions, readDSA map[inventory.GUID]string) (ReconcileReport, error) {
 	rep := ReconcileReport{Connection: inventory.ConnectionID(id)}
 	if err := e.ready(); err != nil {
 		return rep, err
@@ -101,6 +114,20 @@ func (e *Engine) Reconcile(ctx context.Context, tid tenant.ID, id connection.ID,
 		return rep, err
 	}
 
+	// Every listing is pinned to the DC the last full read of its naming context used: a DC that has not yet
+	// replicated an object created and read since would make that live row look gone.
+	pins := make([]*connectorv1.Guid, len(claims))
+	for i, c := range claims {
+		dsa := c.fullReadDSA
+		if v := readDSA[c.d.NC]; v != "" {
+			dsa = v
+		}
+		w, err := wireOf(dsa)
+		if dsa == "" || err != nil {
+			return e.reconcileDone(rep, &DomainError{NC: c.d.NC, Phase: "list", Err: fmt.Errorf("%w: no full read recorded its DC", ErrPinUnverified)})
+		}
+		pins[i] = w
+	}
 	asOf := e.utc()
 	rj := make([]*readJob, len(claims))
 	in := inventory.Reconciliation{Connection: rep.Connection, AsOf: asOf, MaxDeleteShare: opts.MaxDeleteShare, PurgeAfter: opts.PurgeAfter}
@@ -109,6 +136,7 @@ func (e *Engine) Reconcile(ctx context.Context, tid tenant.ID, id connection.ID,
 		if err := rj[i].stillAllowed(ctx); err != nil {
 			return e.reconcileDone(rep, err)
 		}
+		rj[i].listPin = pins[i]
 		set, err := rj[i].list(ctx)
 		if err != nil {
 			return e.reconcileDone(rep, rj[i].wrap(err, "list"))
@@ -168,7 +196,7 @@ func (e *Engine) reconcileDone(rep ReconcileReport, err error) (ReconcileReport,
 // head of its own naming context: a subtree search of the head always returns it.
 func (r *readJob) list(ctx context.Context) (inventory.GUIDSet, error) {
 	set := inventory.GUIDSet{}
-	_, err := r.stream(ctx, searchSpec{attrs: []string{"objectGUID"}, pageSize: r.pageSize}, func(en *connectorv1.DirectoryEntry) error {
+	done, err := r.stream(ctx, searchSpec{attrs: []string{"objectGUID"}, pageSize: r.pageSize, pin: r.listPin}, func(en *connectorv1.DirectoryEntry) error {
 		v := en.GetObjectGuid().GetValue()
 		if len(v) != 16 {
 			return ErrProtocol
@@ -183,6 +211,11 @@ func (r *readJob) list(ctx context.Context) (inventory.GUIDSet, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	// The connector says which DC served the listing: only the pinned one may (a listing from a lagging DC
+	// is not authoritative for what the full read saw).
+	if got := done.GetDc().GetDsaGuid().GetValue(); !bytes.Equal(got, r.listPin.GetValue()) {
+		return nil, fmt.Errorf("%w: another DC answered", ErrPinUnverified)
 	}
 	if !(inventory.Listing{NC: r.nc, Objects: set}).HoldsHead() {
 		return nil, fmt.Errorf("%w: the listing does not hold its naming context head", ErrIncomplete)
