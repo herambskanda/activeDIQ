@@ -184,3 +184,9 @@ test('the new settings are validated', () => {
   assert.equal(preMergeSettings(cfg({})).retry_failed_jobs, false);
   assert.equal(preMergeSettings(cfg({})).baseline_daily_refresh, false);
 });
+
+test('a package run in parts adds up its failed tests, and one nameless failure means the whole package', () => {
+  const part = (t) => `${t ? `--- FAIL: ${t} (1s)\n` : 'panic: boom\n'}FAIL\tgithub.com/x/p\t1s\n`;
+  assert.deepEqual([...failedGoTests(part('TestA') + part('TestB')).get('github.com/x/p')], ['TestA', 'TestB']);
+  for (const log of [part('TestA') + part(null), part(null) + part('TestA')]) assert.equal(failedGoTests(log).get('github.com/x/p').size, 0);
+});

@@ -101,4 +101,5 @@ sync_cycles	sync	system
 tenant_keys	keys	system
 tenants	tenant	system
 tier0_designations	inventory	config
+tier0_verdicts	tier0	system
 update_verifier_floor	updateverify	system

@@ -698,3 +698,137 @@ func TestReconcileRefusesBeforeReading(t *testing.T) {
 		noCalls("suspended")
 	})
 }
+
+// laggingY is a second DC of the forest that has not yet replicated the 5 objects of ncA the full read saw
+// (it is the directory with them removed), alongside the DC X the full read used, which holds all of them.
+func laggingY(fo *forest, xdoms map[string]*fdom) *fakeConnector {
+	y := newFake(variant(fo.doms[0], without(usersOf(fo, ncA, 0, 5)...)), variant(fo.doms[1], without(usersOf(fo, ncB, 0, 5)...)))
+	y.dsa = 0x7a9
+	y.peers = map[uint64]map[string]*fdom{0xd5a: xdoms}
+	return y
+}
+
+// TestReconcilePinsTheListing is acceptance 1: the full read from DC X records its DSA GUID on the cursor,
+// and every reconcile listing request names it as the pinned DSA.
+func TestReconcilePinsTheListing(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		fo := twoDomains()
+		x := newFake(fo.doms...)
+		r := e.reconciling(t, x, ncA, ncB)
+		if _, err := r.run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		for _, nc := range []uint64{ncA, ncB} {
+			if got := e.get(t, e.key(t, gtext(nc))).FullReadDSA; got != gtext(0xd5a) {
+				t.Fatalf("the cursor of %x records full-read DSA %q, want %q", nc, got, gtext(0xd5a))
+			}
+		}
+		if rep, err := r.reconcile(dsync.ReconcileOptions{}); err != nil || !rep.Completed || rep.Gone != 0 {
+			t.Fatalf("reconcile = %+v, %v", rep, err)
+		}
+		listings := 0
+		searches, _ := x.calls()
+		for _, s := range searches {
+			if s.listing {
+				listings++
+				if s.pin != gtext(0xd5a) {
+					t.Errorf("listing of %s pinned to %q, want %q", s.nc, s.pin, gtext(0xd5a))
+				}
+			}
+		}
+		if listings != 2 {
+			t.Fatalf("%d listings, want 2", listings)
+		}
+	})
+}
+
+// TestReconcileIgnoresLaggingDC is acceptance 2 (reconcile_ignores_lagging_dc): objects the full read saw on DC X
+// are absent on DC Y, which has not replicated them. The listing is served by X, so nothing is deleted.
+func TestReconcileIgnoresLaggingDC(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		fo := twoDomains()
+		x := newFake(fo.doms...)
+		r := e.reconciling(t, x, ncA, ncB)
+		if _, err := r.run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		y := laggingY(fo, x.doms)
+		r.serve(y) // the connector would otherwise have answered from Y
+		rep, err := r.reconcile(dsync.ReconcileOptions{})
+		if err != nil || !rep.Completed || rep.Gone != 0 {
+			t.Fatalf("reconcile = %+v, %v; want nothing deleted", rep, err)
+		}
+		if got := e.states(t); got["live"] != 1200 || len(got) != 1 {
+			t.Fatalf("rows changed: %v", got)
+		}
+		for _, d := range y.served {
+			if d != 0xd5a {
+				t.Fatalf("a listing was served by DC %x, not the pinned one", d)
+			}
+		}
+	})
+}
+
+// TestReconcileRefusesAnUnverifiedPin is acceptance 3: the pinned DC unreachable, or a connector that answers
+// from another DC whatever was pinned, deletes nothing and reports the failure; it is never an empty or a
+// lagging listing.
+func TestReconcileRefusesAnUnverifiedPin(t *testing.T) {
+	for _, mode := range []string{"unreachable", "other_dc"} {
+		t.Run(mode, func(t *testing.T) {
+			each(t, func(t *testing.T, e *env) {
+				fo := twoDomains()
+				x := newFake(fo.doms...)
+				r := e.reconciling(t, x, ncA, ncB)
+				if _, err := r.run(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				y := laggingY(fo, x.doms)
+				if mode == "unreachable" {
+					y.peers = nil
+				} else {
+					y.ignorePin = true
+				}
+				r.serve(y)
+				rep, err := r.reconcile(dsync.ReconcileOptions{})
+				if err == nil || rep.Completed || rep.Gone != 0 {
+					t.Fatalf("an unverified listing was accepted: %+v, %v", rep, err)
+				}
+				var de *dsync.DomainError
+				if !errors.As(err, &de) || de.Phase != "list" {
+					t.Fatalf("err = %v, want a list *DomainError", err)
+				}
+				if mode == "unreachable" && !errors.Is(err, dsync.ErrConnector) || mode == "other_dc" && !errors.Is(err, dsync.ErrPinUnverified) {
+					t.Fatalf("err = %v: wrong class", err)
+				}
+				if got := e.states(t); got["live"] != 1200 || len(got) != 1 {
+					t.Fatalf("rows changed: %v", got)
+				}
+			})
+		})
+	}
+}
+
+// TestReconcileNeedsARecordedDC: a partition whose full read recorded no DC (read before the DC was recorded)
+// is not listed at all, because there is nothing to pin to.
+func TestReconcileNeedsARecordedDC(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		fo := twoDomains()
+		x := newFake(fo.doms...)
+		r := e.reconciling(t, x, ncA, ncB)
+		if _, err := r.run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.tx(e.a, func(ctx context.Context, tx store.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE public.sync_cursors SET full_read_dsa_guid = NULL WHERE connection_id = $1::uuid`, string(e.conn))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		before, _ := x.calls()
+		rep, err := r.reconcile(dsync.ReconcileOptions{})
+		after, _ := x.calls()
+		if !errors.Is(err, dsync.ErrPinUnverified) || rep.Completed || len(after) != len(before) {
+			t.Fatalf("reconcile = %+v, %v; want ErrPinUnverified before any search", rep, err)
+		}
+	})
+}

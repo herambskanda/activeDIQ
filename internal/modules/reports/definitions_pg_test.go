@@ -383,7 +383,7 @@ func TestGetReportDefinition(t *testing.T) {
 			}
 		}
 
-		for _, bad := range []string{"/api/v1/reports/definitions/usr-99", "/api/v1/reports/definitions/usr-03?version=2", "/api/v1/reports/definitions/usr-03?version=1000000"} {
+		for _, bad := range []string{"/api/v1/reports/definitions/usr-99", "/api/v1/reports/definitions/usr-03?version=3", "/api/v1/reports/definitions/usr-03?version=1000000"} {
 			if code, p := e.get(bad); code != 404 || errCode(p) != "definition_not_found" {
 				t.Errorf("%s: %d %v, want 404 definition_not_found", bad, code, p)
 			}

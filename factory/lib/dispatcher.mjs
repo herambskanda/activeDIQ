@@ -511,6 +511,9 @@ export class Dispatcher {
         continue;
       }
       if ((this.gateRetryAt.get(ticket.id) ?? 0) > this.#nowMs()) continue;
+      // A ticket still in the pre-screen waits for its verdict: a failing one is reported only after the comparison with
+      // main, and a gate run that took it meanwhile dropped that verdict (T-1199 on 2026-11-27). Others go ahead of it.
+      if (this.prescreenRuns.has(ticket.id)) continue;
       if (screened.size && !screened.has(ticket.id)) continue; // not pre-screened yet: it waits its turn, the screened ones go first
       if (size > 1) { // a ticket that does not merge cleanly with main would take a slot and give nothing back
         if (reopened >= MAX_CONFLICT_REOPENS_PER_PASS) { if (await this.conflictsWithMain(ticket)) continue; }
@@ -565,10 +568,12 @@ export class Dispatcher {
     let reach = settings.prescreen_lookahead || Math.max(1, effectiveTrainSize(ctx, settings));
     if (settings.train_prescreened_max >= 2) reach = Math.max(reach, settings.train_prescreened_max * 2); // enough screened tickets to fill a train
     let reopened = 0;
-    for (const ticket of orderDoneQueue(done, all).slice(0, reach)) {
+    // Tickets the pre-screen may never take are left out before the window is cut: with enough of them at the front
+    // (13 parked tickets on 2026-11-26) they filled it, and nothing behind them was ever pre-screened.
+    const line = orderDoneQueue(done, all).filter((t) => !mergeHold(t, ctx.config) && (t.prescreen_failures ?? 0) < MAX_PRESCREEN_FAILURES);
+    for (const ticket of line.slice(0, reach)) {
       if (this.prescreenRuns.size >= settings.prescreen_parallel) return;
       if (this.prescreenRuns.has(ticket.id)) continue;
-      if (mergeHold(ticket, ctx.config) || (ticket.prescreen_failures ?? 0) >= MAX_PRESCREEN_FAILURES) continue;
       if (head && this.heldOnMain.get(ticket.id) === head) continue;
       const sha = (await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${branchName(ticket.id)}`])).stdout.trim();
       if (!sha || this.prescreened.get(ticket.id) === sha) continue;
@@ -987,7 +992,8 @@ export class Dispatcher {
       verdict ??= await this.runGate(ctx, group, { signal, mainSha });
     } catch (err) {
       // The gate could not judge (timeout, stop, worktree failure): never merge on that. Retry later.
-      for (const id of ids) this.gateRetryAt.set(id, this.#nowMs() + 10 * 60_000);
+      // An error that names its ticket (a failed trial merge) holds only that one back, so the others can go.
+      for (const id of err.ticketIds ?? ids) this.gateRetryAt.set(id, this.#nowMs() + 10 * 60_000);
       throw err;
     }
     for (const id of ids) this.gateRetryAt.delete(id);
@@ -1011,7 +1017,13 @@ export class Dispatcher {
     const memberIds = verdict.members ?? ids;
     for (const c of conflicts) {
       const ticket = group.find((t) => t.id === c.id);
-      if (c.withMain) { await this.withMergeLock(() => this.mergeOne(ticket)); continue; } // reports the conflict and reopens it
+      if (c.withMain) { // never mergeOne here: no gate has judged this ticket, so nothing may land it
+        if (!(await this.reopenIfConflicting(ticket))) {
+          this.gateRetryAt.set(c.id, this.#nowMs() + 10 * 60_000);
+          appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: c.id, text: `${c.id}: the trial merge reported a conflict that a second check does not find on ${main} (${c.detail}); not merged, it is tried again later` });
+        }
+        continue;
+      }
       appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: c.id, text: `${c.id} conflicts with an earlier ticket in its merge train (${c.detail}); it stays done and waits for the next train` });
     }
     const members = group.filter((t) => memberIds.includes(t.id));

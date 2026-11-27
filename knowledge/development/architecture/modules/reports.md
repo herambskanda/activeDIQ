@@ -107,6 +107,12 @@ type Dataset struct {
     Rels      []Rel          // every other relation a fragment may read, each through {rel.<id>} (§3.3)
     Columns   []Column
     Freshness FreshnessSource
+    // T-2129 (R3, audit-dataset-history §5.3, §6): RequiresPermission gates the dataset (Registry.Visible hides
+    // it from a runner without it; Compile refuses a ReadScope not produced for it). ScopeClass names the
+    // base-table column trimming rows: directory rows follow the delegation scope, store and tenant rows need
+    // ReadScope.TenantWide (the permission held through a tenant root, no token layer).
+    RequiresPermission authz.Permission
+    ScopeClass         Ident
     Tables    []string       // every table any anchor or rel names; Boot checks owners.gen.tsv (ADR-0003 rule 6)
 }
 
@@ -172,7 +178,7 @@ type JSONAttr struct{ Col Ident; Key string; As ValueType }      // t."attribute
 type Derived  struct{ SQL Fragment }                             // §3.3: constant SQL with slots
 type PerDC    struct{ Attr PerDCAttr; Agg PerDCAgg }             // §6.5: filled after the query, never SQL
 
-type FreshnessSource uint8 // FreshNCWatermark | FreshPolicyRead | FreshPerDC
+type FreshnessSource uint8 // FreshNCWatermark | FreshPolicyRead | FreshPerDC | FreshProjection (T-2129)
 ```
 
 **Identifiers (P5 rule 3).** `Ident` is a string that `report` validates against
@@ -423,6 +429,7 @@ state column has a companion `<column>_reason` enum, which the UI shows on hover
 | `account_expired` | enum | `expired`, `not_expired`, `never`, `unknown_input_missing` (`accountExpires` 0 or max means `never`, DM-16 codec) |
 | `policy_source` | text | "Domain policy", the PSO's name when the PSO is in scope, or "(policy outside your scope)" (PSO read through a `MaskAnchor`, §3.3) |
 | `probable_service_account`, `probable_service_account_reason` | bool, enum | spec §6.7 (SPN; or `DONT_EXPIRE_PASSWORD` plus the tenant pattern list) |
+| `logon_floor_days` (`inventory.users`) | int | `max(30, msDS-LogonTimeSyncInterval)` of the user's domain; 30 when the interval was not read (T-1485). A relative-time comparison names it as `floor_col` (`report.Cmp.FloorColumn`) and compiles to `GREATEST(<bound days>, COALESCE(<floor>, 0))`: the per-domain floor is a column reference, never text. Preset `HiddenGroup`s marked `listed` count rows for the header (floor raised, interval not read) and keep the rows in the result |
 | `last_activity`, `activity_source` (`inventory.computers`) | time, enum | later of `lastLogonTimestamp` and `pwdLastSet`, with a fallback to `whenCreated` (spec §6.4 CMP-02) |
 
 **Effective policy is resolved inside the query** from the D4 policy-input tables, which

@@ -153,6 +153,11 @@ type RightsDirectory interface {
 	SchemaByName(ctx context.Context, name string, class bool) (obj SchemaObject, found bool, err error)
 	// SchemaByID resolves an attribute or class by schemaIDGUID.
 	SchemaByID(ctx context.Context, id adguid.GUID) (obj SchemaObject, found bool, err error)
+	// ReadDeletedObjectsDescriptor is TM-F-RIGHTS function (b2), the one container-descriptor read of
+	// CN=Deleted Objects of the domain whose head is given: owner and DACL only, base scope. Only the R15
+	// (b) findings of the rights check call it (TM-D33 rule 5). A descriptor the identity may not read is
+	// ad.CodeInsufficientRights or ad.CodeObjectNotFound, never an empty descriptor.
+	ReadDeletedObjectsDescriptor(ctx context.Context, head dn.ObjectRef) (sd.Raw, error)
 }
 
 // RightsSource is the facet behind VerifyConnection: the directory the rights check reads through,

@@ -212,6 +212,14 @@ var specRows = []specRow{
 
 // reports_library_matches_spec (AC-01): each batch-1 report has the ID, category, dataset, presets and
 // default columns of the 6.2 row.
+// wantVersion is the latest shipped version of a report: usr-03 is at v2 (T-1485, the per-domain floor).
+func wantVersion(id string) int {
+	if id == "usr-03" {
+		return 2
+	}
+	return 1
+}
+
 func Test_reports_library_matches_spec(t *testing.T) {
 	l := shipped(t)
 	items := l.List()
@@ -229,7 +237,7 @@ func Test_reports_library_matches_spec(t *testing.T) {
 			t.Errorf("%s is not in the library", row.id)
 			continue
 		}
-		if d.Title != row.title || d.Category != row.category || d.Dataset != row.dataset || d.Version != 1 {
+		if d.Title != row.title || d.Category != row.category || d.Dataset != row.dataset || d.Version != wantVersion(row.id) {
 			t.Errorf("%s: got %s %q %s %s v%d", row.id, d.ID, d.Title, d.Category, d.Dataset, d.Version)
 		}
 		if got := d.Columns; !slices.Equal(got, toCols(row.columns)) {
@@ -349,7 +357,7 @@ func Test_reports_library_default_filters(t *testing.T) {
 		t.Error("sync_off was shown")
 	}
 	q, err := report.Resolve(d3.Def, "inactive", report.RunParams{ShowHidden: []string{"service_accounts"}}, d3.Dataset)
-	if err != nil || len(q.Hidden) != 1 || q.Hidden[0].ID != "sync_off" {
+	if err != nil || len(q.Hidden) != 3 || q.Hidden[0].ID != "sync_off" || !q.Hidden[1].Listed || !q.Hidden[2].Listed {
 		t.Errorf("show service accounts: %v %+v", err, q.Hidden)
 	}
 }

@@ -814,6 +814,7 @@ type ReadScope struct{ n int }
 
 func NewReadScope(n int) ReadScope { return ReadScope{n} }
 func (s ReadScope) Terms() []int   { return nil }
+func (s ReadScope) Granting(p int, tw bool) ReadScope { return s }
 GO
   rp_put internal/platform/store/reportsql/r.go <<'GO'
 package reportsql
@@ -862,6 +863,14 @@ import "rp.test/internal/platform/authz"
 var s = authz.NewReadScope(1)
 GO
 must_fail_with "fitness-reports RP2 on authz.NewReadScope outside rbac" 'internal/modules/reports/run/mint.go:5 RP2 \[scope-producer\]' "$rpbin" -root "$rp" -static-only
+fresh_rp; rp_put internal/modules/reports/run/grant.go <<'GO'
+package run
+
+import "rp.test/internal/platform/authz"
+
+func Grant(s authz.ReadScope) authz.ReadScope { return s.Granting(1, true) }
+GO
+must_fail_with "fitness-reports RP2 on ReadScope.Granting outside rbac" 'internal/modules/reports/run/grant.go:5 RP2 \[scope-producer\]' "$rpbin" -root "$rp" -static-only
 fresh_rp; printf '{"id":"USR-01","version":1,"edited":true}\n' >"$rp/internal/modules/reports/library/USR-01.v1.json"
 must_fail_with "fitness-reports RP7 on a changed byte in a locked definition" 'USR-01.v1.json RP7 \[locked-file-changed\]' "$rpbin" -root "$rp" -static-only
 fresh_rp; rp_put internal/modules/reports/library/USR-02.v1.json <<'GO'
@@ -1472,8 +1481,9 @@ cp "$root/.github/workflows/release.yml" "$wf/"
 # --- fitness-agent-host (T-0554) ----------------------------------------------------------------
 # The Go-test half (P1-P8, F1) is judged from `go test -json`; judgeTests' cases fail on a failed,
 # skipped or deleted test (tools/fitness/agenthost/check_test.go). The CLI cases below use -skip-tests.
-ah="$tmp/agenthost"; mkdir -p "$ah/proto/skenzeriq/agent/v1" "$ah/proto/activediq/addc/v1" "$ah/proto/activediq/fleet/v1"
+ah="$tmp/agenthost"; mkdir -p "$ah/proto/skenzeriq/agent/v1" "$ah/proto/activediq/addc/v1" "$ah/proto/activediq/fleet/v1" "$ah/proto/activediq/connector/v1"
 cp "$root/proto/activediq/fleet/v1/fleet.proto" "$ah/proto/activediq/fleet/v1/"
+cp "$root"/proto/activediq/connector/v1/*.proto "$ah/proto/activediq/connector/v1/"
 cat >"$ah/proto/skenzeriq/agent/v1/agent.proto" <<'PROTO'
 syntax = "proto3";
 package skenzeriq.agent.v1;
@@ -2011,6 +2021,65 @@ sed -i 's/"S-5"/"S-6"/' "$ss/b/internal/platform/authn/sso/saml/c_test.go"
 must_fail_with "fitness-sso on a corpus record with no subtest" 'subtest-missing.*S-5' sso -root "$ss/b"
 sed -i 's/"S-6"/"S-5"/; s/t.Run(id, func(t \*testing.T) {})/t.Run(id, func(t *testing.T) { if id == "S-3" { t.Skip("x") } })/' "$ss/b/internal/platform/authn/sso/saml/c_test.go"
 must_fail_with "fitness-sso on a skipped corpus subtest" 'TestCorpus/S-3 .*subtest-skip' sso -root "$ss/b"
+
+# --- fitness-connector-repl (connector-contract v1.3 RX1-RX6, T-1724), the real CLI on throw-away trees ----
+crbin="$tmp/connectorrepl"
+go build -o "$crbin" ./tools/fitness/connectorrepl || fails=$((fails + 1))
+mk_repl() { # mk_repl <dir>: a clean module with the decoder package, its tests, the allow-list and the contract page
+  local d=$1 r=$1/internal/connector/ad/replxml
+  mkdir -p "$r" "$d/internal/agent" "$d/internal/connector/ad" "$d/internal/proto/activediq/connector/v1" "$d/tools/fitness/connectorrepl" "$d/knowledge/development/architecture"
+  printf 'module cr.test\n\ngo 1.22\n' >"$d/go.mod"
+  printf 'package replxml\n\nimport (\n\t"bytes"\n\t"encoding/xml"\n)\n\nvar errDirective error\n\nfunc parse(b []byte) error {\n\td := xml.NewDecoder(bytes.NewReader(b))\n\td.Strict = true\n\tfor {\n\t\ttok, err := d.Token()\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t\tswitch tok.(type) {\n\t\tcase xml.Directive:\n\t\t\treturn errDirective\n\t\t}\n\t}\n}\n' >"$r/parse.go"
+  { printf 'package replxml\n\nimport "testing"\n\n'
+    for t in Neighbors PendingOps Failures AttrMetaData ValueMetaData; do printf 'func FuzzDecode%s(f *testing.F) { f.Add([]byte("a")); f.Fuzz(func(t *testing.T, b []byte) {}) }\n' "$t"; done
+    printf 'func Test_replxml_hostile_corpus(t *testing.T) {}\n'; } >"$r/fuzz_test.go"
+  printf 'package ad\n\nimport "testing"\n\nfunc TestReadReplicationStatus_no_repsFrom(t *testing.T) {}\n' >"$d/internal/connector/ad/r_test.go"
+  printf 'package connectorv1\n\nimport "testing"\n\nfunc TestServiceRPCs(t *testing.T) {}\nfunc TestOperationNumbersAreStable(t *testing.T) {}\n' >"$d/internal/proto/activediq/connector/v1/reserved_test.go"
+  printf 'package agent\n\nimport _ "encoding/xml"\n' >"$d/internal/agent/render.go"
+  printf 'internal/agent/render.go | event XML from the agent host\n' >"$d/tools/fitness/connectorrepl/xmlusers.txt"
+  printf 'RX1 allow-list: internal/agent/render.go\n' >"$d/knowledge/development/architecture/connector-contract.md"
+}
+cr() { "$crbin" -root "$cr_root" "$@"; }
+cr_root="$tmp/cr0"; mk_repl "$cr_root"
+must_pass "fitness-connector-repl on a clean tree (static, bound tests)" cr
+printf 'package replstatus\n\nimport "encoding/xml"\n\nvar _ xml.Name\n' >"$cr_root/internal/agent/other.go"
+must_fail_with "fitness-connector-repl RX1 on encoding/xml outside replxml" 'internal/agent/other.go: \[RX1\]' cr -static-only
+printf 'internal/agent/render.go | a\ninternal/agent/other.go | b\n' >"$cr_root/tools/fitness/connectorrepl/xmlusers.txt"
+must_fail_with "fitness-connector-repl RX1 on an allow-list entry the contract page does not name" '\[RX1\].*does not name it' cr -static-only
+rm "$cr_root/internal/agent/other.go"; printf 'internal/agent/render.go | event XML from the agent host\n' >"$cr_root/tools/fitness/connectorrepl/xmlusers.txt"
+sed -i 's/d.Strict = true/d.Strict = false/' "$cr_root/internal/connector/ad/replxml/parse.go"
+must_fail_with "fitness-connector-repl RX2 on a non-strict decoder" '\[RX2\].*Strict' cr -static-only
+sed -i 's/d.Strict = false/d.Strict = true/; s/return errDirective/_ = errDirective/' "$cr_root/internal/connector/ad/replxml/parse.go"
+must_fail_with "fitness-connector-repl RX2 on a Directive case that does not return" '\[RX2\].*xml.Directive' cr -static-only
+sed -i 's/_ = errDirective/return errDirective/; s#"encoding/xml"#"encoding/xml"\n\t_ "os"#' "$cr_root/internal/connector/ad/replxml/parse.go"
+must_fail_with "fitness-connector-repl RX2 on a forbidden import" '\[RX2\].*deny list' cr -static-only
+sed -i '/_ "os"/d' "$cr_root/internal/connector/ad/replxml/parse.go"
+sed -i 's/func Test_replxml_hostile_corpus(t \*testing.T) {}/func Test_replxml_hostile_corpus(t *testing.T) { t.Fatal("corpus file not refused") }/' "$cr_root/internal/connector/ad/replxml/fuzz_test.go"
+must_fail_with "fitness-connector-repl RX3 on a failing hostile corpus test" '\[RX3\]' cr
+sed -i 's/t.Fatal("corpus file not refused")//' "$cr_root/internal/connector/ad/replxml/fuzz_test.go"
+sed -i 's/^func FuzzDecodeFailures/func NotFuzzDecodeFailures/' "$cr_root/internal/connector/ad/replxml/fuzz_test.go"
+must_fail_with "fitness-connector-repl RX4 on a missing fuzz target" '\[RX4\].*FuzzDecodeFailures is missing' cr -static-only
+sed -i 's/^func NotFuzzDecodeFailures/func FuzzDecodeFailures/' "$cr_root/internal/connector/ad/replxml/fuzz_test.go"
+sed -i 's/f.Fuzz(func(t \*testing.T, b \[\]byte) {})/f.Fuzz(func(t *testing.T, b []byte) { if len(b) > 0 \&\& b[0] != 0x61 { t.Fatal("seeded crash") } })/' "$cr_root/internal/connector/ad/replxml/fuzz_test.go"
+must_fail_with "fitness-connector-repl RX4 nightly-style fuzz run names the crash input" '\[RX4\].*testdata/fuzz/FuzzDecodeNeighbors/.*commit it' cr -fuzz -fuzz-time 5s
+rm -rf "$cr_root/internal/connector/ad/replxml/testdata"
+sed -i 's/ if len(b) > 0 && b\[0\] != 0x61 { t.Fatal("seeded crash") }//' "$cr_root/internal/connector/ad/replxml/fuzz_test.go"
+printf 'package ad\n\nvar a = "msDS-ReplRepsFrom"\n' >"$cr_root/internal/connector/ad/a.go"
+must_fail_with "fitness-connector-repl RX6 on repsFrom in a non-test connector file" 'a.go:3: \[RX6\]' cr -static-only
+rm "$cr_root/internal/connector/ad/a.go"
+sed -i 's/func TestReadReplicationStatus_no_repsFrom(t \*testing.T) {}/func TestReadReplicationStatus_no_repsFrom(t *testing.T) { t.Skip("x") }/' "$cr_root/internal/connector/ad/r_test.go"
+must_fail_with "fitness-connector-repl RX6 on a skipped no_repsFrom test" '\[RX6\].*skip' cr
+sed -i 's/ t.Skip("x")//' "$cr_root/internal/connector/ad/r_test.go"
+rm "$cr_root/internal/proto/activediq/connector/v1/reserved_test.go"
+must_fail_with "fitness-connector-repl RX5 on a missing reserved_test.go count test" '\[RX5\]' cr
+# RX5, the proto half: the real contract with one edit, judged by fitness-proto
+rx5="$tmp/rx5"; mkdir -p "$rx5"; cp -r proto/. "$rx5/"
+must_pass "fitness-proto RX5 on the real contract" go run ./tools/fitness/proto "$rx5"
+sed -i 's/  uint32 max_concurrency = 5;/  uint32 max_concurrency = 5;\n  bytes raw_xml = 6;/' "$rx5/activediq/connector/v1/replication.proto"
+must_fail_with "fitness-proto RX5 on a bytes field in the ReadReplicationStatus request" '\[RX5\]' go run ./tools/fitness/proto "$rx5"
+cp proto/activediq/connector/v1/replication.proto "$rx5/activediq/connector/v1/replication.proto"
+sed -i 's/OPERATION_READ_REPLICATION_STATUS = 9;/OPERATION_READ_REPLICATION_STATUS = 19;/' "$rx5/activediq/connector/v1/common.proto"
+must_fail_with "fitness-proto RX5 on OPERATION_READ_REPLICATION_STATUS renumbered" '\[RX5\].*must exist and be 9' go run ./tools/fitness/proto "$rx5"
 
 # --- fitness-group-member (connector-contract §8.10.8 GM1-GM4, T-1916), the real CLI on throw-away trees ----
 gmbin="$tmp/fitness-group-member"; go build -o "$gmbin" ./tools/fitness/groupmember
