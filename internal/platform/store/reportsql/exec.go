@@ -84,7 +84,7 @@ func Count(ctx context.Context, tx store.Tx, q Query) (int64, error) {
 // the JIT threshold, and compiling it cost 2.5 to 3 s on a 200,000-row first page that executes in 1.2 s
 // (T-1882, RP12): the compile is paid per run and never recovered, so a report run does without it.
 func noJIT(ctx context.Context, tx store.Tx) error {
-	if _, err := tx.Exec(ctx, `SELECT set_config('jit', 'off', true)`); err != nil {
+	if err := store.DisableJIT(ctx, tx); err != nil {
 		return wrapErr(ctx, err)
 	}
 	return nil
