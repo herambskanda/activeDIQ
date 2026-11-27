@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"slices"
 	"testing"
 
@@ -33,7 +34,7 @@ func TestBootGeneratedList(t *testing.T) {
 func TestDirectoryServicesConnection(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
-		svc := directoryServices(e.db)
+		svc := directory.Services{Connection: connection.NewRegistry(e.db)}
 		if svc.Connection == nil {
 			t.Fatal("Services.Connection is nil")
 		}
@@ -48,7 +49,7 @@ func TestDirectoryServicesConnection(t *testing.T) {
 }
 
 // TestBootReportSealsHost checks the EP-8 host is built before the modules (so they receive it as
-// Deps.Report), holds the seven inventory datasets under the real ownership map (T-1104: report.CheckTables
+// Deps.Report), holds the inventory datasets under the real ownership map (T-1104: report.CheckTables
 // passes), and is sealed after Boot.
 func TestBootReportSealsHost(t *testing.T) {
 	c, h, err := bootReport(context.Background(), capability.NewSet(capability.DirectoryAD, capability.DirectoryEntra, capability.TenantProvisioning),
@@ -60,7 +61,7 @@ func TestBootReportSealsHost(t *testing.T) {
 		t.Fatalf("no module registers a dataset at 2a, got %v", c.Datasets())
 	}
 	want := []report.DatasetID{inventory.DatasetComputers, inventory.DatasetContacts, inventory.DatasetGroupMembers,
-		inventory.DatasetGroups, inventory.DatasetOUs, inventory.DatasetPrincipals, inventory.DatasetUsers}
+		inventory.DatasetGroups, inventory.DatasetObjectChanges, inventory.DatasetOUs, inventory.DatasetPrincipals, inventory.DatasetPrinters, inventory.DatasetUsers}
 	if got := h.Datasets(); !slices.Equal(got, want) {
 		t.Fatalf("host datasets = %v, want %v", got, want)
 	}
