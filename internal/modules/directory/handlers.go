@@ -60,12 +60,15 @@ type ReadScopes interface {
 // principal; the text of q reaches the directory only as a value inside a typed filter tree. Results
 // are trimmed to the principal's ReadScope for directory.read; without a producer nothing is answered.
 type Handlers struct {
+	explorerPending
 	Connections Connections
 	Search      UserSearcher
 	Scopes      ReadScopes
 	Hybrid      Classifier
-	Now         func() time.Time
-	Log         *slog.Logger
+	// Searcher answers searchDirectory (universal search over the inventory, T-1096). Nil refuses every search.
+	Searcher UniversalSearch
+	Now      func() time.Time
+	Log      *slog.Logger
 }
 
 var _ api.Handlers = Handlers{}
@@ -97,6 +100,10 @@ func (h Handlers) SearchDirectoryUsers(ctx context.Context, in api.SearchDirecto
 	if err != nil {
 		return nil, apitypes.Forbidden("")
 	}
+	// The production connector source (client.TunnelSource) resolves the connection under the tenant of
+	// ctx, as the operation runner sets it; an HTTP request context carries none. tid comes from the
+	// authenticated principal, never from the request.
+	ctx = authority.WithTenant(ctx, tid.String())
 	limit := DefaultLimit
 	if in.Limit != nil {
 		limit = int(*in.Limit)

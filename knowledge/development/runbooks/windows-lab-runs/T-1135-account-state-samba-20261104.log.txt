@@ -1,0 +1,88 @@
+OBS   domain {"lockOutObservationWindow": -600000000, "lockoutDuration": -9223372036854775808, "lockoutThreshold": 5, "maxPwdAge": -77760000000000}
+PASS  LAB-domain lab domain max password age is 90 days (stored negative)
+PASS  LAB-domain lockout threshold 5
+OBS   LAB-PS-12 {"psos_present_for_admin": 0, "svc_reads_psc_by_default": 0}
+PASS  LAB-PW-01..05 all 5017 seeded users: PE bit and expiry instant equal the R2/R3 reference
+PASS  LAB-PW-05 reconciliation: PE bit 523 = must-change 25 + expired 498
+OBS   LAB-PW-05 {"expired": 498, "must_change": 25, "pe": 523}
+OBS   bulk {"dontexpire": {"count": 99, "example": "alan.hansen"}}
+OBS   bulk {"expired": {"count": 498, "example": "ada.dubois"}}
+OBS   bulk {"must_change": {"count": 25, "example": "alan.mendes"}}
+OBS   bulk {"valid": {"count": 4395, "example": "abcdefghij1234567890"}}
+PASS  LAB-PW-01 valid password: expiry instant = pwdLastSet + 90 d, PE clear
+PASS  LAB-PW-02 expired password: PE 0x800000 set, expiry in the past
+PASS  LAB-PW-03 DONT_EXPIRE_PASSWORD: PE clear, expiry 0x7FFF...
+PASS  LAB-PW-05 pwdLastSet 0: the DC sets PE and expiry 0 (must change is inside the PE bit)
+PASS  LAB-LK-01 seeded locked users: oracle UF_LOCKOUT set for all 25
+PASS  LAB-LK-01 report set (lockoutTime non-zero) equals the seed's locked_samaccountnames
+OBS   LAB-LK-01 {"domain_lockout_duration_stored": -9223372036854775808, "example_lockoutTime": 134382723834676850}
+PASS  LAB-PW-15 all 1540 seeded computers: expiry 0x7FFF..., PE clear
+PASS  LAB-LK-03 +0 s: locked, resultant PSO is the 1-minute PSO
+PASS  LAB-LK-03 the domain duration is the lab's 'until unlocked' (the PSO is what lets it lapse)
+PASS  LAB-LK-03 +30 s: still locked
+PASS  LAB-LK-02 lock lapsed 61 s after lockoutTime (1-minute PSO), UF_LOCKOUT clear
+PASS  LAB-LK-02 lockoutTime unchanged and non-zero after the lock lapsed (R7)
+PASS  LAB-LK-03 +60 s and beyond: not locked (domain duration would still say locked)
+OBS   LAB-LK-02 {"lapsed_after_s": 61, "lockoutTime": 134382767572095720}
+PASS  LAB-LK-06 (S*) Samba clears lockoutTime when a locked account is disabled (Windows: record in the W run)
+OBS   LAB-LK-06 {"disable_clears_lockoutTime": true, "lock_after_disable_by_bad_binds": 134382768231273340}
+PASS  LAB-LK-06 disabled account with a live lockoutTime: UF_LOCKOUT set (R1 has no ACCOUNTDISABLE test)
+PASS  LAB-LK-07 locked before unlock
+PASS  LAB-LK-07 after writing lockoutTime 0: UF_LOCKOUT clear, attribute present and 0
+OBS   LAB-LK-08 {"computed": 0, "lockoutTime": 134382768278792770, "uac": 4098, "write_rc": 0}
+PASS  LAB-LK-08 computer with non-zero lockoutTime: UF_LOCKOUT clear (R1 first clause)
+PASS  LAB-PS-01 direct link: resultant PSO is P1
+PASS  LAB-PS-02 global security group link: P2
+PASS  LAB-PS-03 nested G1 in G2, PSO on G2: P3 (transitive)
+PASS  LAB-PS-05 direct (precedence 50) beats group (precedence 1)
+PASS  LAB-PS-06 precedence 10 beats 20 (smaller number wins)
+OBS   LAB-PS-07 {"min_by_text": "LAB-PSO-P7-01", "min_by_wire_bytes": "LAB-PSO-P7-02", "n_psos": 2, "orders_differ": true, "winner": "LAB-PSO-P7-02", "winner_guid": "b1685a89-b32d-4bd1-b200-723d7112d2ac"}
+PASS  LAB-PS-07 discriminating set built (2 equal-precedence PSOs): text order and wire-byte order disagree
+PASS  LAB-PS-07 (S*) Samba breaks the tie by the raw 16 wire bytes of objectGUID (what the engine does), NOT the text order; this proves nothing about Windows (W row)
+PASS  LAB-PS-08 (S*) Samba applies a PSO linked to a Domain Security group (Windows: record in the W run)
+OBS   LAB-PS-08 {"samba_applies": {"Domain-Security": true}}
+PASS  LAB-PS-08 (S*) Samba applies a PSO linked to a Universal Security group (Windows: record in the W run)
+OBS   LAB-PS-08 {"samba_applies": {"Domain-Security": true, "Universal-Security": true}}
+PASS  LAB-PS-08 (S*) Samba ignores a PSO linked to a Global Distribution group (Windows: record in the W run)
+OBS   LAB-PS-08 {"samba_applies": {"Domain-Security": true, "Global-Distribution": false, "Universal-Security": true}}
+PASS  LAB-PS-11 baseline: P11 (30 d), expiry = pwdLastSet + 30 d
+PASS  LAB-PS-11 edit P11 max age to 20 d: next read shows pwdLastSet + 20 d (no per-user cache)
+PASS  LAB-PS-11 added to another PSO group: direct link still wins
+PASS  LAB-PS-11 delete the direct link: group PSO P11G (10 d) now applies
+PASS  LAB-PW-14 password 20 d old, domain 90 d (not expired), PSO 19 d: expired, source = PSO
+PASS  LAB-PW-04 fixture created must-change (pwdLastSet 0)
+PASS  LAB-PW-04 DONT_EXPIRE + pwdLastSet 0: PE clear, expiry 0x7FFF... (flag first, then must-change)
+OBS   LAB-PW-06 {"created": true, "expiry": 0, "pe": true, "pwdLastSet": 0}
+PASS  LAB-PW-06 no password at creation: stored pwdLastSet 0; DC computes PE set, expiry 0 (must change)
+PASS  LAB-PW-07 SMARTCARD_REQUIRED: PE clear, expiry 0x7FFF...
+OBS   LAB-PW-08 {"attr_value": "TRUE", "attr_write_err": "", "attr_write_rc": 0, "domain_functional_level": 4, "expiry": 9223372036854775807, "pe": false}
+PASS  LAB-PW-08 (S*) Samba at DFL 4 (below 2016) with the attribute TRUE: smartcard still exempt (PE clear, 0x7FFF...). The 2016-level case is not reachable here; the Windows value decides (W row)
+PASS  LAB-AX-01 accountExpires = now + 20 d: bind succeeds (not expired)
+PASS  LAB-AX-01 accountExpires = now - 1 s: bind fails (the authentication result is the oracle)
+OBS   LAB-AX-02 {"zero": {"bind_ok": true, "stored": "0"}}
+PASS  LAB-AX-02 accountExpires zero: account never expires, bind succeeds
+OBS   LAB-AX-02 {"max": {"bind_ok": true, "stored": "9223372036854775807"}}
+PASS  LAB-AX-02 accountExpires max: account never expires, bind succeeds
+OBS   LAB-AX-02 {"absent_delete_err": "ERR: (Unwilling to perform) \"objectclass_attrs: delete protected attribute 'accountExpires' on entry 'CN=lab-ax-02-absent,OU=LabAccountState", "absent_delete_rc": 53}
+PASS  LAB-AX-02 (S*) Samba refuses to delete accountExpires ('absent' cannot be made; a user always stores 0 or 0x7FFF...). The engine's absent case is Syn
+PASS  LAB-AX-03 accountExpires = now + 10 s: bind succeeds
+OBS   LAB-AX-03 {"expired_bind_ok": false, "message": "ldap_bind: Invalid credentials (49)\n\tadditional info: 80090308: LdapErr: DSID-0C0903A9, comment: AcceptSecurityContext error, data 701, v1db1", "sub_code": "701"}
+PASS  LAB-AX-03 accountExpires = now - 1 s: bind fails with LDAP 49 sub-code 701 (account expired)
+PASS  LAB-PW-13 domain max age 90 -> 23 d, user 24 d old, no user write: PE clear before, set after
+OBS   LAB-PW-09 {"expiry": 9223372036854775807, "pe": false, "stored": "0"}
+PASS  LAB-PW-09 (S*) stored maxPwdAge 0: Samba says 'never' (expiry 0x7FFF...). A false pass for the engine's Unknown; Windows decides (W row)
+PASS  LAB-PW-10 stored maxPwdAge MinInt64: never expires (policy), expiry 0x7FFF...
+OBS   LAB-PW-11 {"samba_tool_domain_max_pwd_age_0_stored": "-9223372036854775808", "samba_tool_domain_rc": 0, "samba_tool_pso_max_pwd_age_0_stored": "-9223372036854775808", "windows_tools": "see windows-lab-runs/ (W)"}
+PASS  LAB-PW-11 samba-tool domain passwordsettings --max-pwd-age=0 stores -9223372036854775808
+OBS   LAB-PS-12 {"ldap_rc_after_deny": 0, "original_container_sddl": "O:DAG:DAD:AI(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;DA)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;SY)(OA;CIIOID;RP;4c164200-20c0-11d0-a768-00aa006e0529;4828cc14-1437-45bc-9b07-ad6f015e5f28;RU)(OA;CIIOID;RP;4c164200-20c0-11d0-a768-00aa006e0529;bf967aba-0de6-11d0-a285-00aa003049e2;RU)(OA;CIIOID;RP;5f202010-79a5-11d0-9", "psos_visible_after_deny": 0, "psos_visible_with_grant": 17, "resultant_pso_still_computed": true}
+PASS  LAB-PS-12 deny read on the container: the search returns an EMPTY result and success, not an error (unreadable looks like empty)
+PASS  LAB-PS-12 msDS-ResultantPSO is still computed for the user (the DC reads with its own rights)
+PASS  LAB-PS-12 default ACL: a delegated (non-admin) service account sees NO PSOs until granted read on the container (open point f)
+PASS  LAB-PS-12 container SD restored (service account back to the default: no PSOs visible)
+PASS  LAB-PS-04 PSO on Domain Users: P4 for a normally created user (primary group 513, not in member)
+PASS  LAB-PS-04 ... and for a seeded user
+PASS  LAB-PS-09 krbtgt: no resultant PSO
+PASS  LAB-PS-09 computer: no resultant PSO (NORMAL_ACCOUNT not set)
+NOTE  snapshot /tmp/account-state-snapshot.json: 36 users, 37 groups, 19 PSOs
+
+account-state rows: 61 passed, 0 failed
