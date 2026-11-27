@@ -155,6 +155,7 @@ func usersDataset() report.Dataset {
 		counted("direct_reports", "Direct reports", report.SQL(directReportsSQL)),
 		withUnknown(derived("days_to_account_expiry", "Days to account expiry (negative: since)", report.TypeInt, report.SQL(daysToExpirySQL), opsInt), "account_expired"),
 		derived("logon_sync_interval_days", "Domain logon time sync interval (days)", report.TypeInt, report.SQL(logonSyncSQL), opsInt),
+		derived("logon_floor_days", "Logon-activity threshold floor (days): max(30, domain sync interval)", report.TypeInt, report.SQL(logonFloorSQL), opsInt),
 		derived("manager_guid", "Manager (object GUID)", report.TypeGUID, report.SQL(managerGUIDSQL), opsGUID),
 		derived("manager_name", "Manager (display name)", report.TypeText, report.SQL(managerNameSQL), opsText),
 		derived("has_manager", "Manager is set", report.TypeBool, report.SQL(hasManagerUserSQL), opsBool),

@@ -814,6 +814,7 @@ type ReadScope struct{ n int }
 
 func NewReadScope(n int) ReadScope { return ReadScope{n} }
 func (s ReadScope) Terms() []int   { return nil }
+func (s ReadScope) Granting(p int, tw bool) ReadScope { return s }
 GO
   rp_put internal/platform/store/reportsql/r.go <<'GO'
 package reportsql
@@ -862,6 +863,14 @@ import "rp.test/internal/platform/authz"
 var s = authz.NewReadScope(1)
 GO
 must_fail_with "fitness-reports RP2 on authz.NewReadScope outside rbac" 'internal/modules/reports/run/mint.go:5 RP2 \[scope-producer\]' "$rpbin" -root "$rp" -static-only
+fresh_rp; rp_put internal/modules/reports/run/grant.go <<'GO'
+package run
+
+import "rp.test/internal/platform/authz"
+
+func Grant(s authz.ReadScope) authz.ReadScope { return s.Granting(1, true) }
+GO
+must_fail_with "fitness-reports RP2 on ReadScope.Granting outside rbac" 'internal/modules/reports/run/grant.go:5 RP2 \[scope-producer\]' "$rpbin" -root "$rp" -static-only
 fresh_rp; printf '{"id":"USR-01","version":1,"edited":true}\n' >"$rp/internal/modules/reports/library/USR-01.v1.json"
 must_fail_with "fitness-reports RP7 on a changed byte in a locked definition" 'USR-01.v1.json RP7 \[locked-file-changed\]' "$rpbin" -root "$rp" -static-only
 fresh_rp; rp_put internal/modules/reports/library/USR-02.v1.json <<'GO'

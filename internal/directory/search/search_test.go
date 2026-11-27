@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -181,11 +182,12 @@ func Test_scope_comes_from_the_producer_and_is_handed_to_the_index_unchanged(t *
 	if _, err := svc.Search(context.Background(), search.Call{Tenant: tid, Chain: chain, Text: "praman"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(sc.calls) != 1 || sc.calls[0] != "directory.read" || sc.tid != tid || !reflect.DeepEqual(sc.chain, chain) {
+	if !slices.Equal(sc.calls, []authz.Permission{"directory.read", "bitlocker.key.read"}) || sc.tid != tid || !reflect.DeepEqual(sc.chain, chain) {
 		t.Errorf("producer asked %v for %v / %v", sc.calls, sc.tid, sc.chain)
 	}
 	got, ok := ix.gotScope["directory.read"]
-	if !ok || got.Fingerprint() != want.Fingerprint() || len(ix.gotScope) != 1 {
+	gated, okg := ix.gotScope["bitlocker.key.read"]
+	if !ok || !okg || got.Fingerprint() != want.Fingerprint() || gated.Fingerprint() != want.Fingerprint() || len(ix.gotScope) != 2 {
 		t.Errorf("the index was given %v, not the producer's scope", ix.gotScope)
 	}
 }
