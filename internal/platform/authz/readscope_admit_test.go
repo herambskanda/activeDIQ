@@ -16,7 +16,7 @@ func viewIn(parents ...byte) authz.ObjectView {
 }
 
 func grantScope(inc, exc []authz.ScopeTerm, tok *authz.TokenLayer) authz.ReadScope {
-	return authz.NewReadScope([]authz.ScopeGrant{{Include: inc, Exclude: exc}}, tok, nil, "")
+	return authz.NewReadScope([]authz.ScopeGrant{{Include: inc, Exclude: exc}}, tok, nil, nil, "")
 }
 
 func TestAdmits_table(t *testing.T) {
@@ -65,7 +65,7 @@ func TestAdmits_union_of_grants_each_with_its_own_exclude(t *testing.T) {
 	s := authz.NewReadScope([]authz.ScopeGrant{
 		{Include: []authz.ScopeTerm{sub(10)}, Exclude: []authz.ScopeTerm{sub(12)}},
 		{Include: []authz.ScopeTerm{sub(12)}},
-	}, nil, nil, "")
+	}, nil, nil, nil, "")
 	if !s.Admits(viewIn(12, 10, 9)) {
 		t.Fatal("the second grant includes what the first excludes: an exclude applies per grant")
 	}
@@ -82,7 +82,7 @@ func TestSearchRoots(t *testing.T) {
 		s := authz.NewReadScope([]authz.ScopeGrant{
 			{Include: []authz.ScopeTerm{sub(1, 10), sub(2, 11), term(authz.TermOneLevel, 1, 12)}},
 			{Include: []authz.ScopeTerm{sub(1, 10), term(authz.TermNamingContext, 1, 9)}},
-		}, nil, nil, "")
+		}, nil, nil, nil, "")
 		got := s.SearchRoots(oid(1))
 		want := []authz.SearchRoot{{Kind: authz.TermSubtree, Root: oid(10)}, {Kind: authz.TermOneLevel, Root: oid(12)}, {Kind: authz.TermSubtree, Root: oid(9)}}
 		if len(got) != len(want) {
@@ -95,19 +95,19 @@ func TestSearchRoots(t *testing.T) {
 		}
 	})
 	t.Run("a grant with an unusable exclude contributes no root", func(t *testing.T) {
-		s := authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{sub(1, 10)}, Exclude: []authz.ScopeTerm{{Kind: 0, Connection: oid(1), Root: oid(5)}}}}, nil, nil, "")
+		s := authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{sub(1, 10)}, Exclude: []authz.ScopeTerm{{Kind: 0, Connection: oid(1), Root: oid(5)}}}}, nil, nil, nil, "")
 		if got := s.SearchRoots(oid(1)); got != nil {
 			t.Fatalf("got %v, want none", got)
 		}
 	})
 	t.Run("an empty token layer leaves no roots", func(t *testing.T) {
-		s := authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{sub(1, 10)}}}, &authz.TokenLayer{}, nil, "")
+		s := authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{sub(1, 10)}}}, &authz.TokenLayer{}, nil, nil, "")
 		if got := s.SearchRoots(oid(1)); got != nil {
 			t.Fatalf("got %v, want none", got)
 		}
 	})
 	t.Run("unusable include is not a root", func(t *testing.T) {
-		s := authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{{Kind: authz.TermSubtree, Connection: oid(1)}}}}, nil, nil, "")
+		s := authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{{Kind: authz.TermSubtree, Connection: oid(1)}}}}, nil, nil, nil, "")
 		if got := s.SearchRoots(oid(1)); len(got) != 0 {
 			t.Fatalf("got %v, want none", got)
 		}

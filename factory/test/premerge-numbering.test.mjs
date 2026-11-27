@@ -13,7 +13,7 @@ import { blockedNote, planRenumber, preMergeSettings, runPreMergeGate } from '..
 import { advanceTicket, claimTicket, createTicket, setTicketLinks } from '../lib/tickets.mjs';
 import { ensureWorktree } from '../lib/worktree.mjs';
 import { listEntities, readRecentEvents } from '../lib/store.mjs';
-import { commitAll, initRepo, makeFactory, ticketInput } from './helpers.mjs';
+import { commitAll, git, initRepo, makeFactory, ticketInput } from './helpers.mjs';
 
 const NUMBERING = `import fs from 'node:fs';
 const names = fs.readdirSync('migrations').filter((n) => n.endsWith('.sql')).sort();
@@ -145,13 +145,83 @@ test('when the auto-renumber cannot make the check pass again, the gate falls ba
     d.shared = false;
     await d.mergePass(); await d.gateIdle();
 
-    // a numbering check that stays red even after a clean renumber (e.g. some other gap) still refuses
-    f.ctx.config.dispatcher.pre_merge.numbering.argv = ['node', '-e', 'process.exit(1)'];
+    // a numbering check that stays red even after a clean renumber still refuses; red only because of
+    // the branch's own file, so main alone passes and the branch is at fault
+    f.ctx.config.dispatcher.pre_merge.numbering.argv = ['node', '-e', "process.exit(require('fs').readdirSync('migrations').some((n) => n.includes('_second')) ? 1 : 0)"];
     const second = await finishedWith(f, 'second adds 0004', ['0004_second.sql']);
     await d.mergePass(); await d.gateIdle();
     const cur = Object.fromEntries(listEntities(f.ctx, 'tickets').map((t) => [t.id, t]))[second.id];
     assert.deepEqual([cur.status, cur.links.merged], ['in_progress', undefined]);
     assert.match(cur.notes.at(-1).text, /pre-merge gate refused the merge/);
+  } finally { f.cleanup(); }
+});
+
+const byId = (f) => Object.fromEntries(listEntities(f.ctx, 'tickets').map((x) => [x.id, x]));
+const heldEvents = (f, id) => readRecentEvents(f.ctx, 200).filter((e) => e.text.startsWith(`${id} held at the pre-merge gate`)).length;
+/** Break main the way a gate-skipping merge does: a second migration with an existing number. */
+function breakMain(f) {
+  fs.writeFileSync(path.join(f.root, 'migrations', '0003_dup.sql'), '-- landed without the gate\n');
+  commitAll(f.root, 'hand merge: duplicate 0003');
+}
+
+test('main itself breaks the numbering: an innocent ticket is held, not reopened, no strike, one notice', async () => {
+  const f = setup();
+  try {
+    breakMain(f);
+    const t = await finishedWith(f, 'innocent', []);
+    const d = new Dispatcher(f.ctx);
+    d.shared = false;
+    await d.mergePass(); await d.gateIdle();
+    let cur = byId(f)[t.id];
+    assert.deepEqual([cur.status, cur.gate_failures ?? 0, cur.links.merged], ['done', 0, undefined]);
+    assert.match(readRecentEvents(f.ctx, 50).map((e) => e.text).join('\n'), /main itself fails the migration-numbering check/);
+    const notices = listEntities(f.ctx, 'decisions');
+    assert.deepEqual(notices.map((n) => [n.kind, n.status]), [['notice', 'pending']]);
+
+    await d.mergePass(); await d.gateIdle(); // main has not moved: not gated again, no second notice
+    cur = byId(f)[t.id];
+    assert.equal(cur.status, 'done');
+    assert.equal(heldEvents(f, t.id), 1);
+    assert.equal(listEntities(f.ctx, 'decisions').length, 1);
+  } finally { f.cleanup(); }
+});
+
+test('once main is fixed, the held ticket is gated again and merges', async () => {
+  const f = setup();
+  try {
+    breakMain(f);
+    const t = await finishedWith(f, 'innocent', []);
+    const d = new Dispatcher(f.ctx);
+    d.shared = false;
+    await d.mergePass(); await d.gateIdle();
+    assert.equal(byId(f)[t.id].status, 'done');
+
+    fs.renameSync(path.join(f.root, 'migrations', '0003_dup.sql'), path.join(f.root, 'migrations', '0004_dup.sql'));
+    commitAll(f.root, 'fix main: renumber the duplicate');
+    await d.mergePass(); await d.gateIdle();
+    const cur = byId(f)[t.id];
+    assert.ok(cur.links.merged, 'merged after main was fixed');
+    assert.equal(cur.gate_failures ?? 0, 0);
+  } finally { f.cleanup(); }
+});
+
+test('main passes alone but the branch breaks the numbering itself (a deleted migration): reopened with a strike', async () => {
+  const f = setup();
+  try {
+    const t = createTicket(f.ctx, ticketInput({ title: 'deletes a migration', status: 'ready' }), 'x');
+    const wt = await ensureWorktree(f.ctx, t.id);
+    fs.rmSync(path.join(wt.path, 'migrations', '0002_users.sql'));
+    commitAll(wt.path, `work ${t.id}`);
+    claimTicket(f.ctx, t.id);
+    for (let i = 0; i < 3; i++) advanceTicket(f.ctx, t.id, 'w', 'ok');
+    setTicketLinks(f.ctx, t.id, { branch: wt.branch, worktree: wt.path });
+    const d = new Dispatcher(f.ctx);
+    d.shared = false;
+    await d.mergePass(); await d.gateIdle();
+    const cur = byId(f)[t.id];
+    assert.deepEqual([cur.status, cur.gate_failures], ['in_progress', 1]);
+    assert.match(cur.notes.at(-1).text, /passes on main alone .* the branch breaks the numbering/);
+    assert.equal(listEntities(f.ctx, 'decisions').length, 0);
   } finally { f.cleanup(); }
 });
 
@@ -183,4 +253,32 @@ test('the reopen note for a numbering refusal carries the commands, not the CI w
   const note = blockedNote({ mode: 'migration-numbering', summary: 'clash', renumber: [{ from: '0061_x.sql', to: '0062_x.sql' }], log: '/l' }, 'main');
   assert.match(note, /Renumber to 0062: git mv migrations\/0061_x\.sql migrations\/0062_x\.sql/);
   assert.doesNotMatch(note, /never weaken, skip or edit the check/);
+});
+
+// Merge plan 5.10: between a merge and its renumber commit `main` holds two migrations with one number. The post-merge
+// check once read that state and raised a false "main is red". Readers of main must wait for the whole landing.
+test('a reader that asks for main in the middle of a landing gets the renumbered commit, never the duplicate', async () => {
+  const f = setup();
+  try {
+    await finishedWith(f, 'first adds 0004', ['0004_first.sql']);
+    await finishedWith(f, 'second adds 0004', ['0004_second.sql']);
+    const d = new Dispatcher(f.ctx);
+    d.shared = false;
+    const readers = [];
+    const merge = d.mergeOne.bind(d);
+    d.mergeOne = async (ticket) => {
+      const done = await merge(ticket);
+      // asked while `main` is merged but not yet renumbered
+      readers.push(d.settledMainSha());
+      return done;
+    };
+    await d.mergePass(); await d.gateIdle();
+    assert.equal(readers.length, 2, 'both members of the train merged');
+    for (const reader of readers) {
+      const sha = await reader;
+      const numbers = git(f.root, 'ls-tree', '--name-only', sha, 'migrations/').trim().split('\n').map((p) => p.slice('migrations/'.length, 'migrations/'.length + 4));
+      assert.deepEqual(numbers, ['0001', '0002', '0003', '0004', '0005'], 'no duplicate in what the reader saw');
+      assert.equal(sha, git(f.root, 'rev-parse', 'main').trim());
+    }
+  } finally { f.cleanup(); }
 });

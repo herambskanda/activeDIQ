@@ -150,6 +150,17 @@ func adminState(t *testing.T, adm *ldap.Conn, g guid.GUID) (dnStr string, displa
 
 func eqDN(a, b string) bool { return strings.EqualFold(a, b) }
 
+// isMember reports whether a feed member value names the user: the extended-DN form (CC-FEED-23) must
+// carry the user's GUID and the plain DN must match.
+func isMember(t *testing.T, v []byte, dnWant string, want guid.GUID) bool {
+	t.Helper()
+	lv, err := dn.ParseLinkValue(string(v))
+	if err != nil {
+		return false
+	}
+	return lv.HasGUID && lv.GUID == want && eqDN(lv.DN, dnWant)
+}
+
 func newOU(t *testing.T, adm *ldap.Conn, name string) string {
 	t.Helper()
 	d := "OU=" + name + "," + labBase
@@ -235,8 +246,9 @@ func TestLabDirSyncLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Samba (Recycle Bin off) writes isDeleted=TRUE and isRecycled=TRUE on every tombstone, so a delete
-	// arrives as RECYCLED: never restorable. The restorable DELETED branch is covered by unit fixtures.
-	c5, del := step("delete", c4, StateRecycled, nil)
+	// arrives as TOMBSTONE (T-1270): never restorable, and not mislabelled RECYCLED. The DELETED and
+	// RECYCLED branches (Recycle Bin on) are covered by unit fixtures; Windows is T-1257.
+	c5, del := step("delete", c4, StateTombstone, nil)
 	if !strings.Contains(del.DN, "CN=Deleted Objects") || !strings.Contains(strings.ToLower(del.DN), strings.ToLower(ug.String())) {
 		t.Errorf("tombstone DN %q lacks the Deleted Objects container or the GUID", del.DN)
 	}
@@ -254,7 +266,7 @@ func TestLabDirSyncLifecycle(t *testing.T) {
 	// All of it in one resume from the prime: the changes collapse to the final state.
 	all, _ := feedCycle(t, s, prime.Cookie, "displayName")
 	collapsed, ok := changeOf(all, ug)
-	if !ok || collapsed.State != StateRecycled || !strings.Contains(collapsed.DN, "CN=Deleted Objects") {
+	if !ok || collapsed.State != StateTombstone || !strings.Contains(collapsed.DN, "CN=Deleted Objects") {
 		t.Errorf("collapsed: %+v ok=%v", collapsed, ok)
 	}
 
@@ -308,6 +320,7 @@ func TestLabDirSyncIncrementalMember(t *testing.T) {
 	ou := newOU(t, adm, "t1193m"+time.Now().Format("150405.000"))
 	u := "CN=member1," + ou
 	adminAdd(t, adm, u, userAttrs("t1193m"+time.Now().Format("150405")))
+	ug := adminGUID(t, adm, u)
 
 	_, prime := feedCycle(t, s, nil, "member")
 	m := ldap.NewModifyRequest(bigDN, nil)
@@ -329,7 +342,7 @@ func TestLabDirSyncIncrementalMember(t *testing.T) {
 		}
 	}
 	add, ok := attrOf(c, "member", OpValuesAdded)
-	if !ok || len(add.Values) != 1 || !eqDN(string(add.Values[0]), u) {
+	if !ok || len(add.Values) != 1 || !isMember(t, add.Values[0], u, ug) {
 		t.Fatalf("VALUES_ADDED: %+v ok=%v", add, ok)
 	}
 
@@ -347,7 +360,7 @@ func TestLabDirSyncIncrementalMember(t *testing.T) {
 		t.Error("removal arrived as a SET")
 	}
 	rem, ok := attrOf(c, "member", OpValuesRemoved)
-	if !ok || len(rem.Values) != 1 || !eqDN(string(rem.Values[0]), u) {
+	if !ok || len(rem.Values) != 1 || !isMember(t, rem.Values[0], u, ug) {
 		t.Fatalf("VALUES_REMOVED: %+v ok=%v (attrs %+v)", rem, ok, c.Attributes)
 	}
 }
@@ -638,7 +651,7 @@ func parseSearch(pkt *ber.Packet) (wireSearch, bool) {
 }
 
 // CC-FEED-23: the DirSync request on the wire carries exactly the DirSync control (critical, flags
-// 0x1|0x80000000) and the show-deleted control (critical), is based at the NC root, and no other search
+// 0x1|0x80000000), the show-deleted control (critical) and the non-critical extended-DN control, is based at the NC root, and no other search
 // the session sends carries either control.
 func TestLabDirSyncOnTheWire(t *testing.T) {
 	_, cfg := labAdmin(t)
@@ -649,7 +662,7 @@ func TestLabDirSyncOnTheWire(t *testing.T) {
 	_, last := feedCycle(t, s, nil, "displayName")
 	feedCycle(t, s, last.Cookie, "displayName")
 
-	const dirSyncOID, showDeletedOID = "1.2.840.113556.1.4.841", "1.2.840.113556.1.4.417"
+	const dirSyncOID, showDeletedOID, extendedDNOID = "1.2.840.113556.1.4.841", "1.2.840.113556.1.4.417", "1.2.840.113556.1.4.529"
 	dirsyncs := 0
 	for _, w := range px.searches() {
 		has := map[string]wireControl{}
@@ -665,11 +678,15 @@ func TestLabDirSyncOnTheWire(t *testing.T) {
 			continue
 		}
 		dirsyncs++
-		if len(w.controls) != 2 || !hasSD {
-			t.Errorf("DirSync request controls = %d (%v), want exactly DirSync and show-deleted", len(w.controls), w.controls)
+		xd, hasXD := has[extendedDNOID]
+		if len(w.controls) != 3 || !hasSD || !hasXD {
+			t.Errorf("DirSync request controls = %d (%v), want exactly DirSync, show-deleted and extended DN", len(w.controls), w.controls)
+		}
+		if hasXD && xd.critical {
+			t.Error("extended DN control must be non-critical")
 		}
 		for _, c := range w.controls {
-			if !c.critical {
+			if c.oid != extendedDNOID && !c.critical {
 				t.Errorf("control %s is not critical", c.oid)
 			}
 		}

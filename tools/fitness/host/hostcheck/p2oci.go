@@ -286,7 +286,7 @@ func bootCase(ctx context.Context, p ociProfile, arch, pgv, tag string, pg *pgha
 	if err != nil {
 		return step(StepBoot, err)
 	}
-	vol := "p2oci-tls-" + strconv.Itoa(port)
+	vol := uniqueVolume("p2oci-tls")
 	defer func() { _, _ = docker(context.Background(), nil, "volume", "rm", "-f", vol) }()
 	c, err := runServer(ctx, tag, append([]string{
 		"ACTIVEDIQ_DATABASE_DSN=" + db.AppDSN(),

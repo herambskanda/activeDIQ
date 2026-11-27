@@ -1,5 +1,3 @@
 # Known M3a/TG2 debts on the day the rules landed (T-2164, ADR-0015 D3). One key per line; the build fails
 # when a key no longer matches a violation, so this file only shrinks. Never add a line for new work: fix it.
 #
-# ad.planCreate loads a Template without pc.Templates.CheckTemplate. Cleared by T-2142 (ADR-0015 D1/D2).
-tg2 internal/modules/ad/lifecycle.go:planCreate
