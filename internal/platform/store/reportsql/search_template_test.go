@@ -23,13 +23,14 @@ var searchSchema = func() reportsql.MapSchema {
 		m[t] = cols
 	}
 	m[keyTable] = map[string]reportsql.ColKind{"tenant_id": reportsql.KindGUID, "connection_id": reportsql.KindGUID, "object_guid": reportsql.KindGUID,
-		"key_kind": reportsql.KindInt, "key": reportsql.KindText, "norm_version": reportsql.KindInt}
+		"key_kind": reportsql.KindInt, "key": reportsql.KindText, "norm_version": reportsql.KindInt, "key_id": reportsql.KindInt}
+	m["inventory_search_trigrams"] = map[string]reportsql.ColKind{"tenant_id": reportsql.KindGUID, "trgm": reportsql.KindText, "key_id": reportsql.KindInt}
 	return m
 }()
 
 func searchSource(t *testing.T) reportsql.SearchSource {
 	t.Helper()
-	src, err := reportsql.NewSearchSource(searchSchema, keyTable, anchorT(), "kind", "state", "enabled", "display_name")
+	src, err := reportsql.NewSearchSource(searchSchema, keyTable, "inventory_search_trigrams", anchorT(), "kind", "state", "enabled", "display_name")
 	if err != nil {
 		t.Fatal(err)
 	}
