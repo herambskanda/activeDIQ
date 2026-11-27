@@ -9,9 +9,13 @@
   },
   "dispatcher": {
     "tick_seconds": 20,
-    "max_parallel": 6,
+    "max_parallel": 8,
+    "hold_ready": true,
+    "park_new_work": true,
+    "park_max_parallel": 0,
+    "disk_cleanup": { "enabled": true },
     "min_free_disk_gb": 10,
-    "daily_run_cap": 300,
+    "daily_run_cap": 800,
     "run_timeout_minutes": 90,
     "max_retries": 2,
     "isolation": "worktree",
@@ -19,14 +23,39 @@
     "main_branch": "main",
     "pre_merge": {
       "enabled": true,
-      "argv": ["make", "-k", "ci"],
-      "timeout_minutes": 120,
-      "train_size": 4,
+      "argv": ["make", "-k", "-j2", "-O", "ci"],
+      "timeout_minutes": 180,
+      "reserved_slots": 2,
+      "keep_unread_moves": true,
+      "culprit_split": true,
+      "prescreen_ahead": true,
+      "prescreen_argv": ["bash", "factory/bin/light-filter.sh"],
+      "prescreen_parallel": 1,
+      "prescreen_lookahead": 3,
+      "retry_failed_jobs": true,
+      "baseline_daily_refresh": true,
+      "train_prescreened_max": 6,
+      "train_check_argv": null,
+      "train_size_max": 2,
+      "train_size": 1,
+      "max_gate_failures": 2,
+      "concurrency": 1,
       "numbering": {
         "dir": "migrations",
         "argv": ["go", "test", "-count=1", "./migrations/", "-run", "^TestMigrationNumbersAreUniqueAndContiguous$"],
         "timeout_seconds": 120
       }
+    },
+    "shadow_gate": {
+      "enabled": false,
+      "step_timeout_minutes": 60
+    },
+    "post_merge_verify": {
+      "enabled": true,
+      "argv": ["make", "-k", "ci-full"],
+      "timeout_minutes": 150,
+      "cooldown_minutes": 15,
+      "raise_ticket": true
     },
     "permission_mode": "auto",
     "rate_limit_backoff_minutes": 15,
@@ -50,23 +79,21 @@
   },
   "models": {
     "allowed": {
-      "opus": [
+      "sonnet": [
         "medium",
         "high"
-      ],
+      ]
+    },
+    "escalation_only": {
       "sonnet": [
         "high"
       ]
     },
-    "escalation_only": {},
     "escalation_roles": [
       "principal-engineer"
     ],
     "effort_ladder": {
       "sonnet": [
-        "high"
-      ],
-      "opus": [
         "medium",
         "high"
       ]
@@ -148,7 +175,16 @@
         null
       ]
     ],
-    "docs": "design",
+    "docs": [
+      [
+        "in_progress",
+        "$owner"
+      ],
+      [
+        "done",
+        null
+      ]
+    ],
     "video": "design",
     "research": [
       [

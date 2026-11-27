@@ -39,6 +39,8 @@ type Query struct {
 	reasons []string
 	// search is set on a Query built by CompileSearch: it is run by ExecSearch, not Exec.
 	search *searchMeta
+	// tree is set on a Query built by CompileTree: it is run by ExecTree.
+	tree *treeMeta
 }
 
 // ScopeReasons says why the scope renders narrower than the assignments suggest: the reasons the
@@ -68,6 +70,8 @@ type builder struct {
 	relSQL  map[report.AnchorID]string
 	rolled  []report.AnchorID // rollups a fragment read, in first-use order: the FROM joins them
 	reasons []string
+	// tenantWide: the runner holds the dataset's permission tenant-wide (store and tenant rows).
+	tenantWide bool
 }
 
 func (b *builder) bind(cast string, v any) string {
@@ -101,6 +105,9 @@ func newBuilder(ds Dataset, scope authz.ReadScope, in Inputs) (*builder, error) 
 	if in.Now.IsZero() {
 		return nil, ErrNoNow
 	}
+	if need := ds.d.src.RequiresPermission; need != "" && scope.Permission() != need {
+		return nil, ErrPermissionRequired // fail closed: a scope for another permission says nothing about this one
+	}
 	b := &builder{d: ds.d, idx: map[argKey]int{}, now: in.Now.UTC(), relSQL: map[report.AnchorID]string{}}
 	var err error
 	if b.plan, err = b.planScope(scope); err != nil {
@@ -111,6 +118,7 @@ func newBuilder(ds Dataset, scope authz.ReadScope, in Inputs) (*builder, error) 
 		produced = append(produced, string(r))
 	}
 	b.reasons = append(produced, b.reasons...)
+	b.tenantWide = scope.TenantWide()
 	return b, nil
 }
 
@@ -211,7 +219,7 @@ func compile(q report.Query, ds Dataset, scope authz.ReadScope, in Inputs, count
 			continue
 		}
 		ca, alias := d.anchors[a.ID], `"`+string(a.ID)+`"`
-		where = append(where, "("+b.scopeSQL(ca, alias)+")")
+		where = append(where, "("+b.rowScopeSQL(a.ID, ca, alias)+")")
 		if n := b.narrowSQL(q.Narrowing, ca, alias); n != "" {
 			where = append(where, "("+n+")")
 		}
