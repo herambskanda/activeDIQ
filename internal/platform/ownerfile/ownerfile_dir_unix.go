@@ -3,6 +3,8 @@
 package ownerfile
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,83 +15,136 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The parent directory is the trust anchor for hard-link safety (T-1218).
-//
-// A link count read from a file handle is a point-in-time fact: a principal who can add and remove
-// entries in the parent can link another euid-owned file at the path, let us open it (Nlink 2), then
-// unlink the path name before our fstat (Nlink 1), and every append and fchmod would land in the
-// other file. Nothing checked on the file handle can close that. What closes it is that nobody but
-// the service identity (and root) can add or remove entries at all: the parent is opened once
-// (O_DIRECTORY|O_NOFOLLOW), fstat'ed on that handle (owned by the euid, no group or other bits;
-// on Linux a POSIX.1e ACL entry shows up in the group bits as the mask, but macOS extended ACLs and
-// FreeBSD/NFSv4 ACLs do not, see connector-contract §8.3a), and the file is then opened with
-// openat(2) relative to that handle, so the checked directory object is the one the entry is looked
-// up in even if the path to it is renamed or replaced after the check.
-//
-// Residual, not closable in this package: a principal running as the same euid or as root. Both can
-// rewrite the baseline directly, which is outside this threat model (connector-contract §8.3a).
-
-// geteuid is the effective uid the parent directory must be owned by. A variable only so a test can
-// prove the owner comparison is what refuses a foreign-owned 0700 directory without needing root.
-var geteuid = os.Geteuid
-
-// splitPath returns the directory and the final element of path. The final element must be a plain
-// name: openat on "." or ".." would name the directory itself or its parent.
-func splitPath(path string) (dir, base string, err error) {
-	clean := filepath.Clean(path)
-	// filepath.Dir drops the trailing separator: "link/" would resolve a final symlink, and the
-	// parent must be opened with O_NOFOLLOW on its last element.
-	dir, base = filepath.Dir(clean), filepath.Base(clean)
-	if base == "" || base == "." || base == ".." || base == string(filepath.Separator) {
-		return "", "", fmt.Errorf("ownerfile: %q does not name a file", filepath.Base(path))
-	}
-	return dir, base, nil
+type dirImpl struct {
+	f    *os.File // the state directory, opened O_DIRECTORY|O_NOFOLLOW
+	name string   // base name, for messages only
 }
 
-// openDirChecked opens dir without following a final symlink and checks it on the open handle: it
-// is a directory, owned by the effective uid, with no access for group or other. On a failed check
-// it returns an error wrapping ErrDirUnsafe and no descriptor. The caller closes the descriptor.
-func openDirChecked(dir string) (int, error) {
-	fd, err := retryEINTR(func() (int, error) {
-		return unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	})
+// openDir resolves the parent by path without following a link at its last element, verifies it on
+// the open descriptor, and then opens (or creates) the state directory relative to that descriptor.
+// Ancestors above the parent may be links: the checks are on the inodes actually reached, and an
+// attacker cannot make an inode owned by us (state directory) or by root/us and unwritable by others
+// (parent) out of a place they control.
+func openDir(path string, create bool, o dirOptions) (*dirImpl, error) {
+	if o.account != "" {
+		return nil, ErrAccountUnsupported
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	base := filepath.Base(abs)
+	if base == "." || base == ".." || base == string(filepath.Separator) {
+		return nil, fmt.Errorf("%w: %s", ErrDirUnsafe, base)
+	}
+	parent, err := os.OpenFile(filepath.Dir(abs), os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR) {
-			return -1, fmt.Errorf("%w: %s", ErrDirUnsafe, filepath.Base(dir))
+			return nil, fmt.Errorf("%w: %s", ErrParentUnsafe, filepath.Base(filepath.Dir(abs)))
 		}
-		return -1, &fs.PathError{Op: "open", Path: dir, Err: err}
+		return nil, err
 	}
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		_ = unix.Close(fd)
-		return -1, &fs.PathError{Op: "fstat", Path: dir, Err: err}
+	defer parent.Close()
+	if err := verifyParent(parent); err != nil {
+		return nil, err
 	}
-	if st.Mode&unix.S_IFMT != unix.S_IFDIR || int(st.Uid) != geteuid() || st.Mode&0o077 != 0 {
-		_ = unix.Close(fd)
-		return -1, fmt.Errorf("%w: %s", ErrDirUnsafe, filepath.Base(dir))
+	pfd := int(parent.Fd())
+	if create {
+		if err := unix.Mkdirat(pfd, base, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return nil, err
+		}
 	}
-	if afterDirCheckHook != nil {
-		afterDirCheckHook()
-	}
-	return fd, nil
-}
-
-// openAt opens base relative to the checked directory handle dirfd. path is only for error text.
-func openAt(dirfd int, base, path string, flags int, perm uint32) (*os.File, error) {
-	fd, err := retryEINTR(func() (int, error) {
-		return unix.Openat(dirfd, base, flags|unix.O_CLOEXEC, perm)
-	})
+	fd, err := unix.Openat(pfd, base, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, &fs.PathError{Op: "openat", Path: path, Err: err}
+		if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR) {
+			return nil, fmt.Errorf("%w: %s", ErrDirUnsafe, base)
+		}
+		return nil, err
 	}
-	return os.NewFile(uintptr(fd), path), nil
+	f := os.NewFile(uintptr(fd), base)
+	st, err := f.Stat() // fstat on the open descriptor
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if !st.IsDir() || !ownedBy(st, os.Geteuid()) || st.Mode().Perm()&0o077 != 0 {
+		f.Close()
+		return nil, fmt.Errorf("%w: %s", ErrDirUnsafe, base)
+	}
+	return &dirImpl{f: f, name: base}, nil
 }
 
-func retryEINTR(op func() (int, error)) (int, error) {
-	for {
-		fd, err := op()
-		if !errors.Is(err, syscall.EINTR) {
-			return fd, err
+// verifyParent: a directory owned by root or the service user that neither group nor others can
+// write. Group and other write bits are refused even with the sticky bit: the point is that nobody
+// but the owner can rename entries or create siblings.
+func verifyParent(p *os.File) error {
+	st, err := p.Stat()
+	if err != nil {
+		return err
+	}
+	s, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || !st.IsDir() || (s.Uid != 0 && int(s.Uid) != os.Geteuid()) || st.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%w: %s", ErrParentUnsafe, filepath.Base(p.Name()))
+	}
+	return nil
+}
+
+func (d *dirImpl) readFile(name string) ([]byte, error) {
+	// O_NOFOLLOW: a symlink is refused (ELOOP), never followed. O_NONBLOCK: a planted FIFO must not
+	// block open(2) before the regular-file check.
+	fd, err := unix.Openat(int(d.f.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, refuse(name, ErrNotRegular)
+		}
+		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
+	}
+	f := os.NewFile(uintptr(fd), name)
+	defer f.Close()
+	return readOpened(f, name)
+}
+
+func (d *dirImpl) writeFile(name string, data []byte) (err error) {
+	dfd := int(d.f.Fd())
+	var tmp string
+	var f *os.File
+	for try := 0; ; try++ {
+		var r [8]byte
+		if _, err := rand.Read(r[:]); err != nil {
+			return err
+		}
+		tmp = ".tmp-" + hex.EncodeToString(r[:])
+		// O_EXCL|O_NOFOLLOW|0600: created owner-only in one call; mode bits only narrow under umask.
+		fd, oerr := unix.Openat(dfd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+		if oerr == nil {
+			f = os.NewFile(uintptr(fd), tmp)
+			break
+		}
+		if !errors.Is(oerr, fs.ErrExist) || try >= 100 {
+			return oerr
 		}
 	}
+	defer func() {
+		if err != nil {
+			_ = unix.Unlinkat(dfd, tmp, 0)
+		}
+	}()
+	if _, err = f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	if err = unix.Renameat(dfd, tmp, dfd, name); err != nil {
+		return err
+	}
+	_ = d.f.Sync() // make the rename durable; not every filesystem supports fsync on a directory
+	return nil
 }
+
+func (d *dirImpl) close() error { return d.f.Close() }
