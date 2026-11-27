@@ -8,12 +8,13 @@ import (
 	"strings"
 
 	"github.com/skenzeriq/activediq/internal/connector/ad"
+	"github.com/skenzeriq/activediq/internal/connector/provider"
 	"github.com/skenzeriq/activediq/internal/connector/tier0"
 	"github.com/skenzeriq/activediq/internal/connector/write/ops"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
-	"github.com/skenzeriq/activediq/internal/platform/operation/step"
+	"github.com/skenzeriq/activediq/internal/platform/operation/digest"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
 
@@ -31,30 +32,8 @@ const (
 	AttrRDN         = "rdn"
 )
 
-// StructureDirectory is what the object kinds need from the directory. Every method acts on the one DC
-// the provider's session is bound to (rule 5); Move, Rename and Restore re-check under the session
-// lock and send exactly one write.
-type StructureDirectory interface {
-	// State reads one live object by GUID; a deleted object is not visible to it.
-	State(ctx context.Context, id guid.GUID) (ad.ObjectState, error)
-	// DeletedState is the deleted-state read of kind 6 Plan and Apply (fixed shape, TM-D33 rule 3):
-	// a deleted object comes back with Deleted true, a live one with Deleted false.
-	DeletedState(ctx context.Context, id guid.GUID) (ad.ObjectState, error)
-	// RecycleBin reports whether the AD Recycle Bin is enabled for the forest.
-	RecycleBin(ctx context.Context) (bool, error)
-	Move(ctx context.Context, r ad.MoveRequest) error
-	Rename(ctx context.Context, r ad.RenameRequest) error
-	Restore(ctx context.Context, r ad.RestoreRequest) error
-	// DeletedTarget is the deleted-target read of kind 6 step 7 (TM-F-RIGHTS (b1)); its only caller
-	// is ADProvider.ClassifyDeleted, after the container grant was proven.
-	DeletedTarget(ctx context.Context, id guid.GUID) (*ad.Entry, error)
-	// DeletedContainer is the container descriptor read (TM-F-RIGHTS (b2)): the DN and the raw
-	// owner+DACL descriptor of CN=Deleted Objects of domain.
-	DeletedContainer(ctx context.Context, domain dn.DN) (dn.DN, []byte, error)
-	// GroupMembers reads a live group's member values with the show-deactivated-link and extended-DN
-	// controls and no show-deleted (so a deleted member's value is visible), ranged to the end. truncated reports a cut.
-	GroupMembers(ctx context.Context, group guid.GUID) (members []string, truncated bool, err error)
-}
+// StructureDirectory is what the object kinds need from the directory (see package provider).
+type StructureDirectory = provider.StructureDirectory
 
 // ObjectProvider is a Provider that can reach the directory to write objects. The Entra provider
 // and a test double without one answer CAPABILITY_UNSUPPORTED.
@@ -97,57 +76,10 @@ func (o SessionObjects) Restore(ctx context.Context, r ad.RestoreRequest) error 
 	return o.S.RestoreObject(ctx, r, ops.Restore)
 }
 
-// RecycleBin reads msDS-EnabledFeature on CN=Partitions and looks for the Recycle Bin Feature. A
-// directory that cannot answer (an attribute the schema lacks, an unreadable object) is "no": the
-// restore is then CAPABILITY_UNSUPPORTED, never an attempt to reanimate a tombstone.
-func (o SessionObjects) RecycleBin(ctx context.Context) (bool, error) {
-	rd, err := o.S.RootDSE(ctx)
-	if err != nil {
-		return false, err
-	}
-	cfg, err := dn.Parse(rd.ConfigurationNamingContext, dn.Strict)
-	if err != nil {
-		return false, nil
-	}
-	parts, err := dn.Child(cfg, dn.CN, "Partitions")
-	if err != nil {
-		return false, nil
-	}
-	e, err := o.S.Read(ctx, dn.DNRef(parts), []string{"msDS-EnabledFeature"}, ad.ReadOptions{})
-	if err != nil {
-		if ad.CodeOf(err) == ad.CodeInvalidArgument || ad.CodeOf(err) == ad.CodeObjectNotFound {
-			return false, nil
-		}
-		return false, err
-	}
-	for _, v := range e.Strings("msDS-EnabledFeature") {
-		fd, err := dn.Parse(v, dn.Strict)
-		if err != nil || fd.Len() == 0 {
-			continue // a value that does not parse is not the feature
-		}
-		if r := fd.RDNs()[0]; r.Type() == dn.CN && strings.EqualFold(r.Value(), "Recycle Bin Feature") {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// Objects implements ObjectProvider when the directory and the bound DC are one session.
-func (p *ADProvider) Objects() StructureDirectory {
-	var s *ad.Session
-	switch d := p.Dir.(type) {
-	case tier0.SessionDirectory:
-		s = d.S
-	case *tier0.SessionDirectory:
-		if d != nil {
-			s = d.S
-		}
-	}
-	if s == nil || !p.OverSession(s) {
-		return nil
-	}
-	return SessionObjects{S: s}
-}
+// RecycleBin delegates to the session's cached forest Recycle Bin status (ad.Session.RecycleBin). A
+// directory that cannot answer for lack of the attribute or object is "no": the restore is then
+// CAPABILITY_UNSUPPORTED, never an attempt to reanimate a tombstone.
+func (o SessionObjects) RecycleBin(ctx context.Context) (bool, error) { return o.S.RecycleBin(ctx) }
 
 // objectClassOK reports whether the most specific objectClass is one of the kinds' classes
 // (contract §8.10.1 class matrix). inetOrgPerson counts as user; a managed service account and
@@ -272,7 +204,7 @@ func moveOp() WriteOp {
 			if err != nil {
 				return nil, err
 			}
-			return structureDigest(DigestObjectMove, req.GetConnection(), req.GetTarget(), []step.Attr{
+			return structureDigest(DigestObjectMove, req.GetConnection(), req.GetTarget(), []digest.Attr{
 				{Name: AttrNewParent, Values: []string{np.String()}}, {Name: AttrNewParentNC, Values: []string{nc.String()}}})
 		},
 		Plan:  planMove,
@@ -302,7 +234,7 @@ func renameOp() WriteOp {
 			if err != nil {
 				return nil, err
 			}
-			return structureDigest(DigestObjectRename, req.GetConnection(), req.GetTarget(), []step.Attr{{Name: AttrNewRDN, Values: []string{v}}})
+			return structureDigest(DigestObjectRename, req.GetConnection(), req.GetTarget(), []digest.Attr{{Name: AttrNewRDN, Values: []string{v}}})
 		},
 		Plan:  planRename,
 		Apply: applyRename,
@@ -340,7 +272,7 @@ func restoreOp() WriteOp {
 			if err != nil {
 				return nil, err
 			}
-			return structureDigest(DigestObjectRestore, req.GetConnection(), req.GetTarget(), []step.Attr{
+			return structureDigest(DigestObjectRestore, req.GetConnection(), req.GetTarget(), []digest.Attr{
 				{Name: AttrNewParent, Values: []string{np.String()}}, {Name: AttrNewParentNC, Values: []string{nc.String()}},
 				{Name: AttrRDN, Values: []string{v}}})
 		},
@@ -351,7 +283,7 @@ func restoreOp() WriteOp {
 
 // structureDigest is the digest the Action's step carries: the kinds put nothing in Class, Parent or
 // RDN of the target; everything the write adds is an attribute.
-func structureDigest(key string, conn *connectorv1.ConnectionRef, t *connectorv1.WriteTarget, attrs []step.Attr) ([]byte, error) {
+func structureDigest(key string, conn *connectorv1.ConnectionRef, t *connectorv1.WriteTarget, attrs []digest.Attr) ([]byte, error) {
 	obj, err := fromWire(t.GetObject())
 	if err != nil {
 		return nil, err
@@ -360,7 +292,7 @@ func structureDigest(key string, conn *connectorv1.ConnectionRef, t *connectorv1
 	if err != nil {
 		return nil, err
 	}
-	d := step.Compute(key, authority.TargetRef{Connection: conn.GetConnectionId(), GUID: obj.String(), NC: authority.NamingContextID(nc.String())}, attrs)
+	d := digest.Compute(key, authority.TargetRef{Connection: conn.GetConnectionId(), GUID: obj.String(), NC: authority.NamingContextID(nc.String())}, attrs)
 	return d[:], nil
 }
 
@@ -572,7 +504,7 @@ func planRestore(ctx context.Context, a Authorised, req *connectorv1.PlanRequest
 
 // regrantsEntry is PlanResponse.before of a restore: the memberOf the restore brings back, by group
 // (contract §8.10.9 R2), so the technician sees every membership before approving. Nil when none.
-func regrantsEntry(id guid.GUID, rg []Regrant) *connectorv1.DirectoryEntry {
+func regrantsEntry(id guid.GUID, rg []provider.Regrant) *connectorv1.DirectoryEntry {
 	if len(rg) == 0 {
 		return nil
 	}

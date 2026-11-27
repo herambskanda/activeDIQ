@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skenzeriq/activediq/internal/connector/provider"
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
@@ -37,7 +38,9 @@ type scLinks struct{}
 func (scLinks) Confirmed(context.Context, tenant.ID, connection.ID, connection.NCGUID, connection.ID) (bool, error) {
 	return false, nil
 }
-func (scLinks) HasHybridLink(context.Context, tenant.ID, connection.ID) (bool, error) { return false, nil }
+func (scLinks) HasHybridLink(context.Context, tenant.ID, connection.ID) (bool, error) {
+	return false, nil
+}
 
 type scOv struct{}
 
@@ -74,7 +77,8 @@ func TestServerBuiltContextReachesClassifyDeleted(t *testing.T) {
 	r := newObjRig(t)
 	r.dir.bin, r.dir.deleted[oT] = true, true
 	called := false
-	r.h.prov = objProv{fakeProv: r.prov, dir: r.dir, cd: func() (Verdict, error) { called = true; return Verdict{}, nil }}
+	p := objProv{fakeProv: r.prov, dir: r.dir, cd: func() (provider.Verdict, error) { called = true; return provider.Verdict{}, nil }}
+	r.h.prov, r.h.ext = p, p
 	ch := &connectorv1.WriteChange{Change: &connectorv1.WriteChange_ObjectRestore{ObjectRestore: &connectorv1.ObjectRestore{
 		NewParent: &connectorv1.WriteTarget{Object: toWire(oP2), NcGuid: toWire(oNC)}, RdnValue: "Back"}}}
 	q := planReq(oT, t0.Context)
