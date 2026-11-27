@@ -50,7 +50,7 @@ const (
 	// resFull is one row: status (0 domain policy, 1 PSO, 2 unresolved), the PSO, the effective max
 	// password age and lockout duration in seconds (NULL: not read; 0: forever), and why, the cause
 	// when the status is 2 (NULL otherwise).
-	resFull = "WITH g(guid) AS (" +
+	resWalk = "g(guid) AS (" +
 		"SELECT clo.group_guid FROM {rel.clo} WHERE clo.connection_id = {t}.connection_id AND clo.member_guid = {t}.object_guid" +
 		" AND clo.edge_kind IN ('direct', 'primary_group', 'nested')" +
 		"), cand AS (" +
@@ -59,7 +59,15 @@ const (
 		" UNION ALL " +
 		"SELECT applies.pso_guid, uuid_send(applies.pso_guid), 2 FROM {rel.applies}" +
 		" WHERE applies.connection_id = {t}.connection_id AND applies.target_guid IN (SELECT guid FROM g)" +
-		"), shaky AS (" +
+		"), "
+	// resNoWalk replaces the walk when no PSO applies in the connection: an empty candidate set. Every
+	// status and cause branch below stays the one resFull uses (NULL levels, unread PSO set, shaky
+	// closure), so the two plans cannot differ except by the walk itself.
+	resNoWalk = "cand AS (SELECT NULL::uuid AS pso_guid, uuid_send(NULL::uuid) AS b, 0 AS tier WHERE false" +
+		"), "
+	resFull = "WITH " + resWalk + resRest
+	resFast = "WITH " + resNoWalk + resRest
+	resRest = "shaky AS (" +
 		// Uncorrelated, so the planner evaluates the connection set once (a hashed subplan), not once per user.
 		"SELECT {t}.connection_id IN (SELECT dirty.connection_id FROM {rel.dirty}" +
 		" UNION ALL SELECT applies.connection_id FROM {rel.applies} JOIN {rel.clo} ON clo.connection_id = applies.connection_id" +
@@ -93,12 +101,6 @@ const (
 	// row resFull would (a PSO-less domain resolves to the domain policy, or to unresolved when an input is
 	// unread). One test per user replaces about a millisecond of recursive walk (T-1181).
 	hasPSOs = "EXISTS (SELECT 1 FROM {rel.applies} WHERE applies.connection_id = {t}.connection_id)"
-	resFast = "SELECT s.status, s.why, s.pso, CASE s.status WHEN 0 THEN s.dmax END AS maxage, CASE s.status WHEN 0 THEN s.dlock END AS lockdur FROM (" +
-		"SELECT CASE WHEN dom.psos_read_at IS NULL THEN 2 WHEN " + eligible + " IS NULL THEN 2 ELSE 0 END AS status," +
-		" CASE WHEN dom.nc_guid IS NULL THEN 'domain_policy_not_read' WHEN dom.psos_read_at IS NULL THEN 'pso_set_not_read'" +
-		" WHEN " + eligible + " IS NULL THEN 'account_inputs_not_read' END AS why," +
-		" NULL::uuid AS pso, dom.max_pwd_age_secs AS dmax, dom.lockout_duration_secs AS dlock" +
-		" FROM (SELECT 1 AS one) o LEFT JOIN {rel.dom} ON dom.connection_id = {t}.connection_id AND dom.nc_guid = {t}.nc_guid) s"
 	// A user is resolved by resFull when a PSO applies somewhere in its connection and by resFast when none does;
 	// the choice is a CASE around the whole subselect, so the unchosen branch is never rescanned per row (a
 	// UNION ALL of the two cost the same rescan of the walk for every user, 1 ms each).
