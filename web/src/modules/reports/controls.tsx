@@ -9,10 +9,11 @@ import {
   TextInput,
 } from "../../ds/components";
 import type { ColumnInfo, Definition, Run } from "./api";
+import { t } from "./messages";
 import {
   filterProblem,
   needsValue,
-  OPERATOR_LABEL,
+  operatorLabel,
   operatorsFor,
   PERIOD_DAYS,
   type UserFilter,
@@ -38,7 +39,7 @@ export function Controls({
   const presets = definition.presets.map((p) => ({ value: p.id, label: p.name }));
   const periodDays =
     view.days ??
-    (run?.parameters.period?.kind === "ReportPeriodLastDays" ? run.parameters.period.days : null) ??
+    (run?.parameters.period?.kind === "last_days" ? run.parameters.period.days : null) ??
     preset?.periodDays ??
     null;
   const hasPeriod = preset?.periodDays !== null && preset?.periodDays !== undefined;
@@ -49,7 +50,7 @@ export function Controls({
     <div className="rp-controls">
       {presets.length >= 2 && presets.length <= 5 && (
         <SegmentedControl
-          label="Preset"
+          label={t("preset")}
           options={presets}
           value={presetId}
           onChange={(v) => v && change({ preset: v, days: null })}
@@ -57,7 +58,7 @@ export function Controls({
       )}
       {presets.length > 5 && (
         <Select
-          label="Preset"
+          label={t("preset")}
           options={presets}
           value={presetId ?? ""}
           onChange={(v) => v && change({ preset: v, days: null })}
@@ -65,12 +66,12 @@ export function Controls({
       )}
       {hasPeriod && (
         <Select
-          label="Period"
+          label={t("period")}
           options={[
             ...(periodDays !== null && !PERIOD_DAYS.includes(periodDays)
-              ? [{ value: String(periodDays), label: `Last ${periodDays} days` }]
+              ? [{ value: String(periodDays), label: t("lastDays", { days: periodDays }) }]
               : []),
-            ...PERIOD_DAYS.map((d) => ({ value: String(d), label: `Last ${d} days` })),
+            ...PERIOD_DAYS.map((d) => ({ value: String(d), label: t("lastDays", { days: d }) })),
           ]}
           value={periodDays === null ? "" : String(periodDays)}
           onChange={(v) => change({ days: Number(v) })}
@@ -107,15 +108,13 @@ function ColumnChooser({
   };
   return (
     <Popover
-      label="Columns"
+      label={t("columns")}
       trigger={(p) => (
-        <Button {...p}>
-          Columns ({shown.length} of {columns.length})
-        </Button>
+        <Button {...p}>{t("columnsButton", { shown: shown.length, total: columns.length })}</Button>
       )}
     >
       <fieldset className="rp-cols">
-        <legend className="diq-field__label">Columns shown</legend>
+        <legend className="diq-field__label">{t("columnsShown")}</legend>
         {columns.map((c) => (
           <Checkbox
             key={c.id}
@@ -153,7 +152,7 @@ function FilterPopover({
   };
   const add = () => {
     if (!column || operator === "") {
-      setError("Choose a column and how to compare it.");
+      setError(t("chooseColumnAndOperator"));
       return;
     }
     const problem = filterProblem(column, operator, value);
@@ -168,13 +167,13 @@ function FilterPopover({
 
   return (
     <Popover
-      label="Add a filter"
+      label={t("addFilter")}
       open={open}
       onOpenChange={(o) => {
         setOpen(o);
         if (!o) reset();
       }}
-      trigger={(p) => <Button {...p}>Filter a column</Button>}
+      trigger={(p) => <Button {...p}>{t("filterColumn")}</Button>}
     >
       <form
         className="rp-filter"
@@ -184,8 +183,8 @@ function FilterPopover({
         }}
       >
         <Select
-          label="Column"
-          placeholder="Choose a column"
+          label={t("column")}
+          placeholder={t("chooseColumn")}
           options={columns.map((c) => ({ value: c.id, label: c.label }))}
           value={columnId}
           onChange={(v) => {
@@ -198,8 +197,8 @@ function FilterPopover({
         />
         {column && (
           <Select
-            label="Match"
-            options={operators.map((o) => ({ value: o, label: OPERATOR_LABEL[o] ?? o }))}
+            label={t("match")}
+            options={operators.map((o) => ({ value: o, label: operatorLabel(o) }))}
             value={operator}
             onChange={(v) => {
               setOperator(v);
@@ -209,8 +208,8 @@ function FilterPopover({
         )}
         {column && needsValue(operator) && column.type === "enum" && (
           <Select
-            label="Value"
-            placeholder="Choose a value"
+            label={t("value")}
+            placeholder={t("chooseValue")}
             options={column.choices.map((c) => ({ value: c.id, label: c.label }))}
             value={value}
             onChange={setValue}
@@ -219,11 +218,11 @@ function FilterPopover({
         )}
         {column && needsValue(operator) && column.type === "boolean" && (
           <Select
-            label="Value"
-            placeholder="Choose a value"
+            label={t("value")}
+            placeholder={t("chooseValue")}
             options={[
-              { value: "true", label: "Yes" },
-              { value: "false", label: "No" },
+              { value: "true", label: t("yes") },
+              { value: "false", label: t("no") },
             ]}
             value={value}
             onChange={setValue}
@@ -232,7 +231,7 @@ function FilterPopover({
         )}
         {column && needsValue(operator) && column.type !== "enum" && column.type !== "boolean" && (
           <TextInput
-            label="Value"
+            label={t("value")}
             autoComplete="off"
             spellCheck={false}
             value={value}
@@ -246,7 +245,7 @@ function FilterPopover({
           </p>
         )}
         <Button variant="primary" type="submit">
-          Apply filter (new run)
+          {t("applyFilter")}
         </Button>
       </form>
     </Popover>

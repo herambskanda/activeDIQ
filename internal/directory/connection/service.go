@@ -40,6 +40,7 @@ type Service struct {
 	sink   audit.Sink
 	now    func() time.Time
 	sched  Scheduler
+	t0     Tier0Recorder
 	onAct  ActivationHook
 }
 
@@ -399,6 +400,13 @@ func (s *Service) record(ctx context.Context, tx store.Tx, tid tenant.ID, conn C
 		return err
 	}
 	out.Connection, out.Verification = conn, v
+	// The connection row is locked by RecordVerification, so two runs never interleave here. A credential
+	// change verifies a candidate and a failed or unverified run may hold a partial set: neither replaces it.
+	if s.t0 != nil && kind != KindCredentialChange && (v.Verdict == VerdictPass || v.Verdict == VerdictRefused) {
+		if err := s.t0.RecordTier0Set(ctx, tx, conn.ID, vid, v.StartedAt, r.Tier0Set); err != nil {
+			return err
+		}
+	}
 	if err := s.sink.Append(ctx, tx, s.verificationEvent(actor, conn, v)); err != nil {
 		return err
 	}
