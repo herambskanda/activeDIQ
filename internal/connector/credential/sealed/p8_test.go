@@ -79,7 +79,8 @@ func scan(t *testing.T, root string) []string {
 			hits = append(hits, rel+": names the table")
 		}
 		if strings.Contains(s, importPath) &&
-			!strings.HasPrefix(rel, "internal/connector/") && !strings.HasPrefix(rel, "internal/compose/server/") {
+			!strings.HasPrefix(rel, "internal/connector/") && !strings.HasPrefix(rel, "internal/compose/server/") &&
+			!strings.HasPrefix(rel, "tools/analyzers/policy/") { // the analyzer policy names the path as data; it imports nothing
 			hits = append(hits, rel+": imports credential/sealed")
 		}
 		return nil
