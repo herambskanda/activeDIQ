@@ -1,0 +1,121 @@
+# The tenant's mail settings (T-1003; Action notify.settings.update, T-0950; modules/notify.md). One operation: replace the
+# allowed recipient domains and the SMTP relay. Widening the domains turns external addresses internal and a new relay
+# re-points every outbound mail, so the permission is control_plane (personal to an account, never carried by a group,
+# token or automation policy) and the operation needs a fresh step-up (policy.yaml stepUp, TM-D30 SX-7, TM-TB15-T10).
+# A request without a fresh multi-factor check is refused with 401 /problems/step-up-required before the Action runs.
+paths:
+  /notify/settings:
+    put:
+      tags: [notify]
+      operationId: updateNotifySettings
+      summary: Replace the mail settings
+      description: >-
+        Replaces the tenant's allowed recipient domains and SMTP relay, as the Action notify.settings.update. The body is the
+        whole new state: a domain not listed is removed, and an absent relay clears the relay. A domain is a plain DNS name,
+        matched exactly after IDNA; it never admits its subdomains. An empty list makes every address external. Plaintext SMTP
+        (security none) needs plaintextOptIn true, and TLS security needs it false or absent. The change is audited with the
+        previous and the new values; no credential is part of the settings. Needs a fresh multi-factor check: 401
+        StepUpRequired otherwise. The permission is held by the tenant owner and by no built-in role.
+        Each accepted call writes a new settings version, even when the body equals the stored settings. A concurrent change of the settings answers 409.
+      x-permission: notify.settings.update
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 16384
+      x-activediq-parity: [ADM-205]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: modules/notify.yaml#/components/schemas/NotifySettingsUpdate
+      responses:
+        "200":
+          description: The settings are applied
+          headers:
+            ActiveDIQ-Operation-Id:
+              required: true
+              description: The operation that made this change.
+              schema:
+                type: string
+                format: uuid
+                maxLength: 36
+          content:
+            application/json:
+              schema:
+                $ref: modules/notify.yaml#/components/schemas/NotifySettingsResult
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/StepUpRequired
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "415":
+          $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+components:
+  schemas:
+    NotifySettingsUpdate:
+      description: >-
+        The whole new mail settings (input of notify.settings.update). The field names are the JSON the Action decodes
+        (internal/modules/notify/settings.go).
+      type: object
+      required: [allowedDomains]
+      additionalProperties: false
+      properties:
+        allowedDomains:
+          description: Recipient domains that count as internal. At most 200; duplicates collapse.
+          type: array
+          maxItems: 200
+          items:
+            type: string
+            minLength: 1
+            maxLength: 253
+        relay:
+          $ref: modules/notify.yaml#/components/schemas/NotifyRelay
+    NotifyRelaySecurity:
+      description: starttls upgrades a plaintext connection and refuses to continue without it; tls is implicit TLS; none is plaintext and needs the opt-in.
+      type: string
+      enum: [starttls, tls, none]
+    NotifyRelay:
+      description: The SMTP relay.
+      type: object
+      required: [host, security, from]
+      additionalProperties: false
+      properties:
+        host:
+          type: string
+          minLength: 1
+          maxLength: 253
+          description: A plain host name or IP address. No scheme, port or path.
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          description: Absent takes 587 for starttls, 465 for tls and 25 for none.
+        security:
+          $ref: modules/notify.yaml#/components/schemas/NotifyRelaySecurity
+        from:
+          type: string
+          minLength: 3
+          maxLength: 254
+          description: The sender address, one plain addr-spec.
+        plaintextOptIn:
+          type: boolean
+          description: Must be true with security none and false or absent otherwise.
+    NotifySettingsResult:
+      description: The settings version written.
+      type: object
+      required: [version]
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
