@@ -12,5 +12,5 @@ stage=$(mktemp -d); trap 'rm -rf "$stage"' EXIT
 cp "${AGENT_WXS_SRC:-$here/../../packaging/windows/agent/Agent.wxs}" "$stage/Agent.wxs"   # AGENT_WXS_SRC: only for test-agent-msi-gates.sh
 cp "$agent" "$stage/activediq-agent.exe"; cp "$setup" "$stage/agentsetup.exe"
 SUPPRESSED=(-sw1149)
-"$here/build-msi.sh" "$stage/Agent.wxs" "$out" -ext Z:/opt/wix/wixext5/WixToolset.Util.wixext.dll \
+"$here/build-msi.sh" "$stage/Agent.wxs" "$out" \
   -d "Version=$ver" -d AgentExe=/src/activediq-agent.exe -d SetupExe=/src/agentsetup.exe "${SUPPRESSED[@]}"

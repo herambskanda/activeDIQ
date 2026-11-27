@@ -39,4 +39,9 @@ if [ $rc = 0 ] && [ -s "$w/f2/agent.msi" ] && grep -q "warning WIX1075" <<<"$out
 # 4. the one suppression is deliberate: with SUPPRESSED cleared the real file fails on WIX1149
 out=$(build "$w/nosw" "$real" "$w/f3/agent.msi"); rc=$?
 if [ $rc != 0 ] && [ ! -e "$w/f3/agent.msi" ] && grep -q "WIX1149" <<<"$out"; then ok "without -sw1149 the real file fails on WIX1149"; else bad "WIX1149 control (rc=$rc)"; echo "$out"; fi
+
+# 5. the shipped Windows-runner script (tools/release/build-agent-msi.sh) must keep -wx and carry exactly one -sw (1149)
+rel=$here/../release/build-agent-msi.sh
+sws=$(grep -o -E '(^|[[:space:]])-sw[0-9]*' "$rel" | tr -d '[:space:]' | sort | tr '\n' ' ')
+if grep -qE '^wix build .* -wx( |$)' "$rel" && [ "$sws" = "-sw1149 " ]; then ok "release script builds with -wx and only -sw1149"; else bad "tools/release/build-agent-msi.sh flags (-wx missing or suppressions: '$sws')"; fi
 exit $fail
