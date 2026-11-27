@@ -110,9 +110,7 @@ func TestIncrementalSupervisorSuspendAndResume(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Drain the queue so a job queued while suspended would show.
-		if err := d.ExecOwner(ctx, `DELETE FROM public.jobs WHERE kind = $1`, dsync.JobIncremental); err != nil {
-			t.Fatal(err)
-		}
+		jobstest.DeleteKind(t, d.ExecOwner, dsync.JobIncremental)
 
 		if _, err := conns.Transition(ctx, tid, c.ID, connection.StateActive, connection.StateSuspended); err != nil {
 			t.Fatal(err)

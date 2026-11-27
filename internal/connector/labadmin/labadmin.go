@@ -173,7 +173,7 @@ func (a *Admin) SetUserAccountControl(dn string, uac uint32) {
 	mod := ldap.NewModifyRequest(dn, nil)
 	mod.Replace("userAccountControl", []string{strconv.FormatUint(uint64(uac), 10)})
 	if err := a.conn.Modify(mod); err != nil {
-		a.tb.Fatalf("set userAccountControl on %s: %v", dn, err)
+		a.tb.Fatalf("writing userAccountControl on %s failed: %v", dn, err)
 	}
 }
 

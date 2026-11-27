@@ -1,4 +1,4 @@
--- 0108_sync_cadence_settings: the tenant's directory-sync cadence (T-1199; blueprint §14 flow 1). Owner:
+-- 0111_sync_cadence_settings: the tenant's directory-sync cadence (T-1199; blueprint §14 flow 1). Owner:
 -- internal/directory/sync.
 --
 --   sync_settings   one row per tenant. incremental_interval_seconds is how often the supervisor queues a

@@ -48,7 +48,7 @@ func buildSync(db *store.DB, conns *connection.Registry, csrc client.ConnectorSo
 	eng.Feed = feed
 	j, err := dsync.RegisterJobs(jreg, dsync.JobConfig{DB: db, Cycle: eng, Passes: inventory.Writer{}, Incremental: feedCycler{eng: eng},
 		Domains: doms, Holder: holder, LeaseTTL: leaseTTL, Log: slog.Default()})
-if err != nil {
+	if err != nil {
 		return nil, fmt.Errorf("server: sync job: %w", err)
 	}
 	sup, err := newSyncSupervisor(db, conns, j, interval)
@@ -240,14 +240,14 @@ func (s *syncSupervisor) runIncremental(ctx context.Context, tid tenant.ID) {
 		n, err := s.enqueueIncremental(ctx, tid)
 		switch {
 		case err != nil && ctx.Err() == nil:
-			slog.Warn("server: queueing the incremental sync failed; will retry", "err", err)
+			slog.Warn("server: queueing the incremental sync failed; will retry", "tenant_id", tid.String(), "err", err)
 		case err == nil && n > 0:
-			slog.Debug("server: incremental sync queued", "connections", n)
+			slog.Debug("server: incremental sync queued", "tenant_id", tid.String(), "connections", n)
 		}
 		every, err := s.tenantCadence(ctx, tid)
 		if err != nil {
 			if ctx.Err() == nil {
-				slog.Warn("server: reading the sync cadence failed; using the default", "err", err)
+				slog.Warn("server: reading the sync cadence failed; using the default", "tenant_id", tid.String(), "err", err)
 			}
 			every = dsync.DefaultCadence
 		}

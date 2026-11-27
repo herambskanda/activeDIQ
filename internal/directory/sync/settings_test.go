@@ -15,6 +15,7 @@ import (
 // TestCadenceBounds is acceptance 3: 30 s and 2 h are refused with the bounds in the error, before any
 // write, and the edges are accepted.
 func TestCadenceBounds(t *testing.T) {
+	var noStep step.Step // the zero token: Set refuses on the bounds before it reads the token
 	for _, bad := range []time.Duration{0, 30 * time.Second, time.Minute - time.Second, time.Hour + time.Second, 2 * time.Hour, -time.Minute, 90*time.Second + time.Millisecond} {
 		err := dsync.ValidCadence(bad)
 		if !errors.Is(err, dsync.ErrCadenceBounds) {
@@ -25,7 +26,7 @@ func TestCadenceBounds(t *testing.T) {
 			t.Errorf("the error does not name the bounds: %v", err)
 		}
 		// Set refuses before it looks at the step or the database, so nothing is written.
-		if _, err := (dsync.SettingsStore{}).Set(context.Background(), step.Step{}, bad, 0); !errors.Is(err, dsync.ErrCadenceBounds) {
+		if _, err := (dsync.SettingsStore{}).Set(context.Background(), noStep, bad, 0); !errors.Is(err, dsync.ErrCadenceBounds) {
 			t.Errorf("Set(%s) = %v, want ErrCadenceBounds", bad, err)
 		}
 	}

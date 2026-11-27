@@ -285,6 +285,11 @@
   "platformJobs": [],
   "probeValues": [
     {
+      "column": "public.sync_settings.incremental_interval_seconds",
+      "value": "300",
+      "reason": "CHECK: the cadence is 60 to 3600 seconds; the probe row carries the 5 minute default."
+    },
+    {
       "column": "public.tier0_verdicts.bases",
       "value": "{C1}",
       "reason": "CHECK: bases is a non-empty array of basis codes; the probe row carries one basis, C1."
