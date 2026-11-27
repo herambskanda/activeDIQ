@@ -153,3 +153,49 @@
 .rp-subjects > :first-child {
   inline-size: 100%;
 }
+
+/* The change-history row detail pane (inside DetailDock). */
+.rp-detail__sec {
+  display: flex;
+  flex-direction: column;
+  gap: var(--diq-space-2);
+}
+.rp-detail__h {
+  margin: 0;
+  font-size: var(--diq-text-micro);
+  font-weight: var(--diq-weight-semibold);
+  letter-spacing: var(--diq-tracking-label);
+  text-transform: uppercase;
+  color: var(--diq-text-2);
+}
+.rp-detail__kv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--diq-space-1) var(--diq-space-4);
+  margin: 0;
+}
+.rp-detail__kv dt {
+  color: var(--diq-text-2);
+}
+.rp-detail__kv dd {
+  margin: 0;
+}
+.rp-detail__counts,
+.rp-detail__sides {
+  margin: 0;
+}
+.rp-detail__sides {
+  display: flex;
+  gap: var(--diq-space-2);
+}
+.rp-detail__names {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rp-detail__foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-2);
+  align-items: center;
+}
