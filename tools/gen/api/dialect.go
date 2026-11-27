@@ -32,7 +32,7 @@ type Schema struct {
 	Items       *Schema
 	OneOf       []string          // variant component names
 	Discr       string            // discriminator property name
-	Mapping     map[string]string // discriminator mapping: kind value -> variant component name
+	Mapping     map[string]string // discriminator mapping: kind const -> variant component name
 	Min, Max    *int64
 	MinLen      *int
 	MaxLen      *int
@@ -394,21 +394,16 @@ func (p *parser) parseSchema(raw any, where string, top bool) *Schema {
 			p.fail(where, "oneOf needs a discriminator whose propertyName is \"kind\"")
 		} else {
 			s.Discr = "kind"
-			for k := range disc {
-				if k != "propertyName" && k != "mapping" {
-					p.fail(where, "discriminator key %q is outside the dialect", k)
-				}
-			}
 			if mp, ok := disc["mapping"].(Doc); ok {
 				s.Mapping = map[string]string{}
 				for k, v := range mp {
-					r, _ := v.(string)
-					name, found := strings.CutPrefix(r, "#/components/schemas/")
-					if !found {
-						p.fail(where, "discriminator mapping %q must point at #/components/schemas/<Name> (found %v)", k, v)
-						continue
-					}
-					s.Mapping[k] = name
+					ref, _ := v.(string)
+					s.Mapping[k] = ref[strings.LastIndex(ref, "/")+1:]
+				}
+			}
+			for k := range disc {
+				if k != "propertyName" && k != "mapping" {
+					p.fail(where, "discriminator key %q is outside the dialect", k)
 				}
 			}
 		}

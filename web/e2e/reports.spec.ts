@@ -108,6 +108,7 @@ interface Server {
   runOver: Record<string, unknown>;
   totalRows: number;
   forbidden: boolean;
+  subjectKind?: string;
   /** Answer rows with this instead of a page. */
   rowsFailure?: ReturnType<typeof problem>;
 }
@@ -139,7 +140,8 @@ async function serve(page: Page, over: Partial<Server> = {}): Promise<Server> {
         json: { items: hit ? [definition] : [], page: { nextCursor: null } },
       });
     }
-    if (path === "/definitions/usr-03") return route.fulfill({ json: definition });
+    if (path === "/definitions/usr-03")
+      return route.fulfill({ json: { ...definition, subjectKind: s.subjectKind ?? "none" } });
     if (path === "/runs" && req.method() === "POST") {
       s.runPosts++;
       const body = JSON.parse(req.postData() ?? "{}");
@@ -233,10 +235,26 @@ test("an ME name finds the report: / , type, Enter is three interactions, no Gen
   await expect(page.getByText("Synced just now").first()).toBeVisible();
   expect(interactions).toBeLessThanOrEqual(3);
   expect(s.runPosts).toBe(1);
-  expect(s.runBodies[0]).toEqual({ definitionId: "usr-03", presetId: "recent" });
+  expect(s.runBodies[0]).toMatchObject({ definitionId: "usr-03", presetId: "recent" });
   await expect(page.getByRole("button", { name: /generate/i })).toHaveCount(0);
   await page.screenshot({ path: `${EVIDENCE}/default-results.png` });
   await noCriticalViolations(page);
+});
+
+test("a viewer in Europe/Berlin runs a report and the run body carries their IANA zone (T-1535 AC-1)", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ timezoneId: "Europe/Berlin" });
+  const page = await context.newPage();
+  await page.route("**/api/v1/auth/csrf", (route) =>
+    route.fulfill({ json: { header: "X-CSRF-Token", value: "csrf-e2e" } }),
+  );
+  const s = await serve(page);
+  await page.goto("/reports/usr-03?preset=recent");
+  await expect(page.getByText("User 5", { exact: true })).toBeVisible();
+  expect(s.runPosts).toBe(1);
+  expect(s.runBodies[0]).toMatchObject({ definitionId: "usr-03", timeZone: "Europe/Berlin" });
+  await context.close();
 });
 
 test("a role without reports.run sees no report entry and search finds none (AC-42)", async ({
@@ -383,6 +401,53 @@ test("hidden probable service accounts can be shown, and the choice is in the UR
   await expect(page.getByText("13 probable service accounts hidden")).toBeVisible();
 });
 
+test("a subject report: search a group on the server, pick it, run for it (T-1076)", async ({
+  page,
+}) => {
+  const s = await serve(page, { subjectKind: "group" });
+  const guid = "22222222-2222-4222-8222-222222222222";
+  let searched = "";
+  await page.route(/\/api\/v1\/directory\/search/, async (route) => {
+    searched = route.request().postData() ?? "";
+    await route.fulfill({
+      json: {
+        asOf: null,
+        refine: false,
+        groups: [
+          {
+            type: "groups",
+            items: [
+              {
+                type: "groups",
+                objectId: guid,
+                displayName: "Finance",
+                distinguishedName: "CN=Finance,OU=Groups,DC=lab,DC=test",
+                domain: "",
+                matchClass: "prefix",
+                highlights: [],
+                status: [],
+              },
+            ],
+          },
+        ],
+      },
+    });
+  });
+  await page.goto("/reports/usr-03");
+  await expect(page.getByText("Choose the group this report covers")).toBeVisible();
+  expect(s.runPosts).toBe(0);
+  await page.getByRole("combobox", { name: "Groups" }).fill("fin");
+  await page.getByRole("option", { name: /Finance/ }).click();
+  await page.screenshot({ path: `../factory/demos/evidence/T-1076/subject-picker.png` });
+  expect(searched).toContain('"type":"groups"');
+  await page.getByRole("button", { name: "Run for 1 group" }).click();
+  await expect(page).toHaveURL(new RegExp(`s=${guid}`));
+  await expect.poll(() => s.runPosts).toBe(1);
+  expect(s.runBodies[0]).toMatchObject({ parameters: { subjects: [{ guid }] } });
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations).toEqual([]);
+});
+
 test("a library filter with no match offers to clear it; the filter is in the URL", async ({
   page,
 }) => {
@@ -393,4 +458,22 @@ test("a library filter with no match offers to clear it; the filter is in the UR
   await page.getByRole("button", { name: "Clear filter" }).click();
   await expect(page).toHaveURL(/\/reports$/);
   await expect(page.getByText("Logon activity").first()).toBeVisible();
+});
+
+test("Ctrl+K, type 'reports', the Pages entry opens the library (T-1271 AC1)", async ({ page }) => {
+  await serve(page);
+  await page.route("**/api/v1/directory/search", (route) =>
+    route.fulfill({ json: { asOf: "2026-11-01T15:00:00Z", refine: false, groups: [] } }),
+  );
+  await page.goto("/");
+  await expect(page.getByTestId("top-bar-search")).toBeVisible();
+  await page.keyboard.press("Control+KeyK");
+  const combobox = page.getByRole("combobox", { name: "Search" });
+  await expect(combobox).toBeVisible();
+  await combobox.fill("reports");
+  const entry = page.getByRole("option", { name: /Page Reports/ });
+  await expect(entry).toBeVisible();
+  await page.screenshot({ path: "../factory/demos/evidence/T-1271/palette-reports.png" });
+  await entry.click();
+  await expect(page).toHaveURL(/\/reports$/);
 });
