@@ -52,7 +52,7 @@ func TestDeletedReadFixedLists(t *testing.T) {
 	wantB1 := []string{"objectSid", "userAccountControl", "primaryGroupID", "isRecycled",
 		"objectGUID", "objectClass", "isDeleted", "lastKnownParent", "msDS-LastKnownRDN", "nTSecurityDescriptor",
 		"sIDHistory", "memberOf", "adminCount", "msDS-AllowedToDelegateTo",
-		"msDS-AllowedToActOnBehalfOfOtherIdentity", "msDS-SecondaryKrbTgtNumber", "isCriticalSystemObject"}
+		"msDS-AllowedToActOnBehalfOfOtherIdentity", "msDS-SecondaryKrbTgtNumber", "isCriticalSystemObject", "sAMAccountName"}
 	if got := deletedTargetAttrs; len(got) != len(wantB1) {
 		t.Fatalf("(b1) attribute list: %v", got)
 	} else {
