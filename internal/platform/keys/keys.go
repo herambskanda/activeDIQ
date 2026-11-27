@@ -22,9 +22,7 @@ package keys
 import (
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/hkdf"
 	"crypto/rand"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 
@@ -103,29 +101,6 @@ func DEKFromBytes(version uint32, b []byte) (DEK, error) {
 		return DEK{}, newErr(InvalidKey)
 	}
 	return DEK{Version: version, key: secret.FromBytes(b)}, nil
-}
-
-// Derive returns n bytes (16..64) of subkey material for purpose, HKDF-SHA256 over the DEK with purpose as
-// the info string. Different purposes give independent keys, so a subkey never reveals the DEK or a sibling.
-// It is for a value that must be the same on every node and survive a restart without being stored (a
-// signing key); the caller zeroes the result. The result changes when the DEK version changes.
-func (d DEK) Derive(purpose string, n int) ([]byte, error) {
-	if purpose == "" || len(purpose) > maxComponent || n < 16 || n > 64 {
-		return nil, newErr(InvalidContext)
-	}
-	var out []byte
-	var err error
-	d.key.Expose(func(b []byte) {
-		if len(b) != DEKSize || d.Version == 0 {
-			err = newErr(InvalidKey)
-			return
-		}
-		out, err = hkdf.Key(sha256.New, b, nil, "diq.derive.v1\x00"+purpose, n)
-	})
-	if err != nil {
-		return nil, newErr(InvalidKey)
-	}
-	return out, nil
 }
 
 // Destroy zeroes the key material of every copy of d.

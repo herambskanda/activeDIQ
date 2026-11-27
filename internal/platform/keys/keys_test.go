@@ -284,32 +284,3 @@ func TestPlatformAndTenantWrapsAreDomainSeparated(t *testing.T) {
 		}
 	}
 }
-
-func TestDEKDeriveIsStablePerPurposeAndIndependent(t *testing.T) {
-	d, err := keys.NewDEK(1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a1, _ := d.Derive("a", 32)
-	a2, _ := d.Derive("a", 32)
-	b, _ := d.Derive("b", 32)
-	if len(a1) != 32 || !bytes.Equal(a1, a2) || bytes.Equal(a1, b) {
-		t.Error("derive is not stable per purpose, or purposes collide")
-	}
-	d2, _ := keys.NewDEK(1)
-	if c, _ := d2.Derive("a", 32); bytes.Equal(a1, c) {
-		t.Error("two DEKs derived the same key")
-	}
-	for _, bad := range []struct {
-		p string
-		n int
-	}{{"", 32}, {"a", 8}, {"a", 65}} {
-		if _, err := d.Derive(bad.p, bad.n); keys.Code(err) != keys.InvalidContext {
-			t.Errorf("Derive(%q,%d) = %v", bad.p, bad.n, err)
-		}
-	}
-	d.Destroy()
-	if _, err := d.Derive("a", 32); err == nil {
-		t.Error("a destroyed DEK derived a key")
-	}
-}
