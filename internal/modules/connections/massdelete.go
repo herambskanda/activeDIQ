@@ -103,12 +103,8 @@ func MassDeleteAcknowledge() (operation.Action, error) {
 			if err := requireHuman(s.Actor()); err != nil {
 				return MassDeleteAckOutcome{}, err
 			}
-			tx := s.Tx()
-			if tx == nil {
-				return MassDeleteAckOutcome{}, errors.New("connections: acknowledgement needs the runner's transaction")
-			}
 			// The human behind the request, never the token or automation that carried it.
-			r, err := st.Acknowledge(ctx, tx, dirinv.ConnectionID(p.Payload.ConnectionID),
+			r, err := st.Acknowledge(ctx, s, dirinv.ConnectionID(p.Payload.ConnectionID),
 				dirsync.MassDeleteRefusal{ID: p.Payload.RefusalID, Gone: p.Payload.Gone, Considered: p.Payload.Considered, NC: dirinv.GUID(p.Payload.NC)}, p.Payload.Note, string(s.Actor().Requester.ID), time.Now().UTC())
 			if errors.Is(err, dirsync.ErrNoRefusal) {
 				return MassDeleteAckOutcome{}, fmt.Errorf("%w: the refusal is gone or already acknowledged", operation.ErrInvalid)

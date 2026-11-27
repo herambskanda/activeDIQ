@@ -50,11 +50,11 @@ func TestReconcileMassDeleteAcknowledgement(t *testing.T) {
 
 		// An empty or oversized note is refused; a real one grants the allowance.
 		if err := with(func(ctx context.Context, tx store.Tx) error {
-			_, err := st.Acknowledge(ctx, tx, conn, open, " ", "alice", time.Now())
+			_, err := dsync.AcknowledgeTx(st, ctx, tx, conn, open, " ", "alice", time.Now())
 			if !errors.Is(err, dsync.ErrInvalidNote) {
 				t.Fatalf("empty note: %v", err)
 			}
-			_, err = st.Acknowledge(ctx, tx, conn, open, "decommissioned the branch OU", "alice", time.Now())
+			_, err = dsync.AcknowledgeTx(st, ctx, tx, conn, open, "decommissioned the branch OU", "alice", time.Now())
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -108,7 +108,7 @@ func TestMassDeleteAcknowledgementBoundAndExpiring(t *testing.T) {
 		}
 		ack := func(reviewed dsync.MassDeleteRefusal, note string) (err error) {
 			_ = with(func(ctx context.Context, tx store.Tx) error {
-				_, err = st.Acknowledge(ctx, tx, conn, reviewed, note, "alice", now)
+				_, err = dsync.AcknowledgeTx(st, ctx, tx, conn, reviewed, note, "alice", now)
 				return nil
 			})
 			return

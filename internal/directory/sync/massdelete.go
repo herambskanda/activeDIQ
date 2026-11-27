@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
+	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tablekind"
 )
@@ -106,7 +107,16 @@ WHERE sync_mass_delete_refusals.state = 'open'`, string(conn), string(e.NC), e.G
 
 // Acknowledge records the operator's note against the connection's open refusal and grants the one-shot
 // allowance. by is the human behind the request. The allowance is the refused share plus a margin, at most 1.
-func (MassDeleteStore) Acknowledge(ctx context.Context, tx store.Tx, conn inventory.ConnectionID, reviewed MassDeleteRefusal, note, by string, at time.Time) (MassDeleteRefusal, error) {
+// It writes only in the Step's transaction (ADR-0005 rule 10).
+func (s MassDeleteStore) Acknowledge(ctx context.Context, st step.Step, conn inventory.ConnectionID, reviewed MassDeleteRefusal, note, by string, at time.Time) (MassDeleteRefusal, error) {
+	tx := st.Tx()
+	if tx == nil {
+		return MassDeleteRefusal{}, fmt.Errorf("sync: an acknowledgement needs the runner's transaction")
+	}
+	return s.acknowledge(ctx, tx, conn, reviewed, note, by, at)
+}
+
+func (MassDeleteStore) acknowledge(ctx context.Context, tx store.Tx, conn inventory.ConnectionID, reviewed MassDeleteRefusal, note, by string, at time.Time) (MassDeleteRefusal, error) {
 	note = strings.TrimSpace(note)
 	if n := utf8.RuneCountInString(note); n == 0 || n > MaxNoteRunes || !utf8.ValidString(note) || strings.ContainsRune(note, 0) {
 		return MassDeleteRefusal{}, ErrInvalidNote
