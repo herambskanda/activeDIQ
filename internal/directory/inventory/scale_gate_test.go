@@ -7,13 +7,12 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 )
 
-// requireScale skips a test that loads thousands of objects or groups unless ADIQ_SCALE_FULL is set. The
-// default package run is about 93 database-heavy tests on two PostgreSQL versions and sat at the 10-minute
-// go test timeout (T-1831); the scale tests run in their own opt-in CI job (T-2008).
-func requireScale(t *testing.T) {
+// scaleFull is the opt-in switch for the scale tests (T-2008). `make test-scale` sets ADIQ_SCALE_FULL=1 in
+// its own job with its own timeout.
+func requireScaleFull(t *testing.T) {
 	t.Helper()
-	if os.Getenv("ADIQ_SCALE_FULL") == "" {
-		t.Skip("scale test: set ADIQ_SCALE_FULL=1 (separate CI job, T-2008)")
+	if os.Getenv("ADIQ_SCALE_FULL") != "1" {
+		t.Skip("scale test: opt-in with ADIQ_SCALE_FULL=1 (make test-scale)")
 	}
 }
 

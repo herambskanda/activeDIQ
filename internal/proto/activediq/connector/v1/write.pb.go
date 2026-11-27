@@ -1249,7 +1249,7 @@ func (x *SecretValue) Reset() {
 }
 
 func (x *SecretValue) String() string {
-	return protoimpl.X.MessageStringOf(x)
+	return redactedString(x)
 }
 
 func (*SecretValue) ProtoMessage() {}
@@ -2171,7 +2171,7 @@ func (x *ApplyRequest) Reset() {
 }
 
 func (x *ApplyRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
+	return redactedString(x)
 }
 
 func (*ApplyRequest) ProtoMessage() {}
@@ -2453,9 +2453,9 @@ const file_activediq_connector_v1_write_proto_rawDesc = "" +
 	"\x11GroupMemberRemove\x124\n" +
 	"\x06member\x18\x01 \x01(\v2\x1c.activediq.connector.v1.GuidR\x06member\x12O\n" +
 	"\fmember_class\x18\x02 \x01(\x0e2,.activediq.connector.v1.DirectoryObjectClassR\vmemberClass\"\x16\n" +
-	"\x14ComputerAccountReset\")\n" +
-	"\vSecretValue\x12\x1a\n" +
-	"\bmaterial\x18\x01 \x01(\fR\bmaterial\"\xc0\b\n" +
+	"\x14ComputerAccountReset\".\n" +
+	"\vSecretValue\x12\x1f\n" +
+	"\bmaterial\x18\x01 \x01(\fB\x03\x80\x01\x01R\bmaterial\"\xc0\b\n" +
 	"\vWriteChange\x12K\n" +
 	"\robject_create\x18\x01 \x01(\v2$.activediq.connector.v1.ObjectCreateH\x00R\fobjectCreate\x12K\n" +
 	"\robject_update\x18\x02 \x01(\v2$.activediq.connector.v1.ObjectUpdateH\x00R\fobjectUpdate\x12K\n" +

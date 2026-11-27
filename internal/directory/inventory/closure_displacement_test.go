@@ -46,7 +46,7 @@ func (e *env) requireStoredDecisionIsFromScratch(t *testing.T, c inventory.Conne
 // after the attacker joins, the stored decision equals a from-scratch one after every refresh, and a
 // one-member change to the large group is still fast.
 func Test_group_closure_no_displacement(t *testing.T) {
-	requireScale(t)
+	requireScaleFull(t)
 	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		defer inventory.SetClosureBudget(1000, 2500)()
 		e := setup(t, s)

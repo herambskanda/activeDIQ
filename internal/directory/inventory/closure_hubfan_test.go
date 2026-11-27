@@ -15,7 +15,7 @@ import (
 // privileged group must be listed whatever the fan-out. The unit test (closure_budget_internal_test.go)
 // measures the decision's work at 4,000 + 4,000 groups.
 func Test_group_closure_hub_fan_is_bounded(t *testing.T) {
-	requireScale(t)
+	requireScaleFull(t)
 	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		const k, w, rootBudget, connBudget = 300, 300, 1000, 2500
 		defer inventory.SetClosureBudget(rootBudget, connBudget)()

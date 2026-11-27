@@ -380,3 +380,53 @@ func TestIngestRecordsPassOnLastBatchOnly(t *testing.T) {
 		}
 	})
 }
+
+// T-1879: a pass's refused entries are a finding next to Freshness; a clean newer pass clears it, an older
+// pass never replaces a newer one, and only the closed shape (GUID, attribute name, code) can be stored.
+func TestRefusalFindingLifecycleAndShape(t *testing.T) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		rec := func(c inventory.ConnectionID, p inventory.PassRefusals, at time.Time) error {
+			return e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error { return w.RecordRefusals(ctx, tx, c, p, at) })
+		}
+		read := func() []inventory.RefusalFinding {
+			fs, err := e.r.RefusalFindings(context.Background(), e.a, []inventory.ConnectionID{e.adA})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return fs
+		}
+		ent := []inventory.RefusedEntry{{Object: usr1, Attr: "userAccountControl", Code: "type"}, {Attr: "objectGUID", Code: "bad_guid"}}
+		if err := rec(e.adA, inventory.PassRefusals{NC: nc1, Count: 7, Omitted: 5, Entries: ent}, t1); err != nil {
+			t.Fatal(err)
+		}
+		fs := read()
+		if len(fs) != 1 || fs[0].Count != 7 || fs[0].Omitted != 5 || len(fs[0].Entries) != 2 || fs[0].Entries[0] != ent[0] || fs[0].Entries[1] != ent[1] {
+			t.Fatalf("finding = %+v", fs)
+		}
+		// An older pass changes nothing.
+		if err := rec(e.adA, inventory.PassRefusals{NC: nc1}, t1.Add(-time.Hour)); err != nil || len(read()) != 1 {
+			t.Fatalf("older pass: %v %+v", err, read())
+		}
+		// Another tenant sees none.
+		if fs, err := e.r.RefusalFindings(context.Background(), e.b, []inventory.ConnectionID{e.adB}); err != nil || len(fs) != 0 {
+			t.Fatalf("tenant B: %+v %v", fs, err)
+		}
+		// A clean newer pass clears it.
+		if err := rec(e.adA, inventory.PassRefusals{NC: nc1}, t1.Add(time.Hour)); err != nil || len(read()) != 0 {
+			t.Fatalf("clean pass: %v %+v", err, read())
+		}
+		// Only the closed shape is stored: a value-shaped attribute or code, an inconsistent count, a bad GUID.
+		for name, p := range map[string]inventory.PassRefusals{
+			"value as attr": {NC: nc1, Count: 1, Entries: []inventory.RefusedEntry{{Attr: "CN=Bob Smith,DC=x", Code: "type"}}},
+			"value as code": {NC: nc1, Count: 1, Entries: []inventory.RefusedEntry{{Attr: "dn", Code: "Secret Value 42"}}},
+			"bad guid":      {NC: nc1, Count: 1, Entries: []inventory.RefusedEntry{{Object: "nope", Attr: "dn", Code: "type"}}},
+			"count":         {NC: nc1, Count: 3, Entries: ent},
+			"too many":      {NC: nc1, Count: 1001, Entries: make([]inventory.RefusedEntry, 1001)},
+		} {
+			if err := rec(e.adA, p, t1.Add(2*time.Hour)); !errors.Is(err, inventory.ErrInvalid) {
+				t.Fatalf("%s: %v, want ErrInvalid", name, err)
+			}
+		}
+	})
+}
