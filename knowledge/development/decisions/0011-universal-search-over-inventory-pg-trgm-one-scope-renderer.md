@@ -56,7 +56,7 @@ weakens.
   copied into a column, no second renderer.
 - **SE1 now reads:** `reportsql.CompileSearch` **and** `reportsql.CompileTree` are called only from
   `internal/directory/inventory`. `modules/explorer` reaches the tree statement through the
-  `inventory.Explorer` port, exactly as `modules/search` reaches `CompileSearch` through
+  `inventory.Explorer` port, exactly as `directory/search` reaches `CompileSearch` through
   `inventory.Search`, and the port takes the scope and returns trimmed rows, never ancestry to trim
   with. The Go-level list is closed: a future statement entry (a third caller) needs its own
   amendment and is not admitted by this one.
@@ -110,7 +110,7 @@ weakens.
      finding; a fixture that passes fails the proof.
 - **`Connections()` allow-list, decided.** Spec §9 computes `asOf` as `inventory.Freshness` over
   `ReadScope.Connections()`, so `internal/directory/inventory` is **added** to the allow-list, which
-  becomes `authz`, `reportsql`, `reports`, `reports/run`, `modules/search` and
+  becomes `authz`, `reportsql`, `reports`, `reports/run`, `directory/search` and
   `internal/directory/inventory`. `modules/explorer` is not added: it receives `asOf` from the port.
   (The alternative, `CompileTree` returning the connection set in its `reportsql.Query`, was rejected:
   it widens the statement's result for one label, when inventory already owns `Freshness`.)
@@ -541,7 +541,7 @@ RLS and a non-owner role; warm cache; t = 0.5; SQL in `factory/demos/evidence/T-
 
 7. A leaf package `internal/platform/searchkey` holds the normalisation. It imports only the
    standard library and `golang.org/x/text`, which is already in the register. It is the **only**
-   code that normalises search text. The writer uses it to build keys and `modules/search` uses it
+   code that normalises search text. The writer uses it to build keys and `directory/search` uses it
    to classify and normalise the query, so the two can never drift apart.
    - **Refusals** (P5 rule 7), in this order. The order matters: a check that runs before NFKC can
      be passed with full-width or compatibility forms.
@@ -551,9 +551,19 @@ RLS and a non-owner role; warm cache; t = 0.5; SQL in `factory/demos/evidence/T-
      3. **On the NFKC form:**
         - more than 256 runes is refused (400);
         - **the recovery-password shape is refused**, never echoed and never logged (T-1096). The
-          shape is: after removing whitespace and every dash (`unicode.Pd`), the text holds a run of
-          48 or more decimal digits (`unicode.Nd`). NFKC turns full-width digits into ASCII, and
-          `unicode.Nd` also catches other scripts' digits, which NFKC leaves as they are.
+          shape is: after removing every separator, the text holds a run of 48 or more decimal
+          digits (`unicode.Nd`). A **separator** is white space, any punctuation (`unicode.P*`:
+          `.` `_` `/` `:` `-` and the rest), any symbol (`unicode.S*`), and the invisible format and
+          control characters (`unicode.Cf`, `unicode.Cc`) a paste can carry. Anything else (a letter,
+          a combining mark, a non-decimal number) ends the run, unless it is **lone**: a single
+          such character between digits and separators, or at either end of the text, is
+          transparent, so one typo inside a 48-digit password does not get it past the check
+          (T-1540). Two in a row end the run; that limit is declared and the browser has it too. NFKC turns full-width digits and
+          full-width punctuation into ASCII, and `unicode.Nd` also catches other scripts' digits,
+          which NFKC leaves as they are. BitLocker shows dashes, but a recovery password retyped or
+          pasted with `.`, `_` or `/` is the same secret (T-1269). The console's palette applies
+          the same separator class (`web/src/app/palette-wiring.ts`) and the two are kept in
+          lockstep: a change to this definition changes both and their vector tests.
      4. Only then are the query's shape (rule 9) and its normalised forms computed.
    - **Name keys and name queries** (`NormName`) go through these steps in order. Case folding comes
      **before** the table, so the table needs lowercase entries only, and an upper-case and a
@@ -625,9 +635,18 @@ RLS and a non-owner role; warm cache; t = 0.5; SQL in `factory/demos/evidence/T-
    5. then the normalised display name;
    6. then `object_guid`, so the order is total and stable.
 
-   The IA's "the user's recent objects" step is **not** in the 2a server ranking. It needs a
-   per-account recents store, which T-1130 (P3) adds. Until then the palette shows no recents
-   rather than invented ones (CLAUDE.md rule 6).
+   **Recents (T-1130).** The IA's "the user's recent objects" step is built. `inventory_recent_objects`
+   (migration 0087; tenant table, forced RLS) keeps the newest 20 objects an account opened, keyed by
+   `(connection_id, object_guid)`, written by `inventory.Searcher.RecordOpened` when an object page is
+   opened (human accounts only; a token has none). The template reads it in a CTE bound to the account and
+   adds two leading rank terms, so the order of a group is `band` (0 exact, 1 recent, 2 other), then the
+   recency position (latest first) within band 1, then the class and rules 1-6 above. A recent object never
+   outranks an exact match, and a recent fuzzy hit outranks a plain prefix hit. A recent row grants
+   nothing: it only joins hits that the caller's `ReadScope` already admitted in the same statement. The
+   empty palette is `inventory.Searcher.Recents` / `search.Service.Recent`: the same statement with the
+   recents as the only candidates (`SearchQuery.RecentsOnly`), so the same scope trim and the same
+   ordering apply, and an object moved out of scope is not listed. An account with no recents gets empty
+   groups, never invented ones. The rank tuple of a "show all" cursor gained `Band` and `Recent`.
 
 9. **Identifier shapes the inventory serves at 2a.** The source is the 2a sync set, reports-2a D1–D3
    ([reports-2a §7](../../product/specs/reports-2a.md)), plus the columns of `directory_objects`.
@@ -642,7 +661,7 @@ RLS and a non-owner role; warm cache; t = 0.5; SQL in `factory/demos/evidence/T-
    | GUID, with or without braces | `object_guid`; `consistency_guid` (as a GUID and as base64) | `guid`, `consistency_guid` (exact) | The Entra object ID is indexed, but Entra objects are **admitted by no 2a scope kind**: they carry no `nc_guid`, and the 2a kinds are AD-only. They become findable when an Entra read-scope root kind exists → **T-1131** |
    | `CN=…,DC=…` | `dn` snapshot | `dn` (exact) | Descendants of a moved OU have stale `dn` keys until T-0988 lands. Rule 5 requires T-0988 to rewrite their keys too |
    | Host name or FQDN | computer `rdn`/`sam` without `$`; `dNSHostName` | `name`, `dns_host` (exact, prefix) | T-1129: `servicePrincipalName` values (`spn`, exact, prefix; the host part is also a `dns_host` key). At most 64 values per object are kept |
-   | 8 hex characters (BitLocker key ID) | none | | `msFVE-RecoveryInformation` child CN only, **never** the recovery password; Entra-escrowed keys come from Graph → **T-1931** (split from T-1129: the catalogue has no BitLocker permission yet, so the kind is not indexed). **Gated by the BitLocker read permission, not `directory.read`** (below) |
+   | 8 hex characters (BitLocker key ID) | none | | `msFVE-RecoveryInformation` child CN only, **never** the recovery password; Entra-escrowed keys come from Graph (T-1931: `key_kind` 16, read from the child `cn` only by `ad.Session.BitLockerKeyIDs`; the permission is `bitlocker.key.read`, in the kernel catalogue and held by no built-in role; the sync-cycle call and the Entra/Graph source are follow-ups). **Gated by the BitLocker read permission, not `directory.read`** (below) |
    | 48-digit recovery password | **refused**: 400, never echoed or logged (T-1096 AC5). It is recognised on the NFKC form (rule 7), so full-width digits and other scripts' digits are refused too. The browser also refuses it (IA §5.2) and never puts it in a URL | | |
 
    The shape is recognised in `searchkey.Classify` and is never passed through to SQL as a string
@@ -690,7 +709,7 @@ RLS and a non-owner role; warm cache; t = 0.5; SQL in `factory/demos/evidence/T-
       existing `planScope` and `scopeSQL` over the `directory_objects` anchor, the same functions
       RP6 proves. So `ancestry_complete`, the fail-closed rules, the 512-term cap
       (`ErrScopeTooLarge`) and `ScopeReasons` all carry over unchanged.
-    - Only `internal/directory/inventory` calls `CompileSearch` (SE1). `modules/search` reaches it
+    - Only `internal/directory/inventory` calls `CompileSearch` (SE1). `directory/search` reaches it
       through the port `inventory.Search(ctx, tx, tenant, scopes, q)`, composed in
       `compose/server`. The port **takes the scope and returns trimmed hits**. It never returns
       ancestry for the caller to trim with: this amends T-1095 AC3.
@@ -757,12 +776,17 @@ RLS and a non-owner role; warm cache; t = 0.5; SQL in `factory/demos/evidence/T-
       facet, and the client's fix is to send the type back, not to search again.
     - **No frozen pages.** Search is not a frozen report run, so ADR-0010 does not apply. A page
       re-runs the statement, so pages may shift if the inventory changes in between.
-13. **The work per query is bounded, whatever the scope's shape (T-0995 class).** The values are
-    `[PROPOSED]`, and T-1102 measures and sets them:
+13. **The work per query is bounded, whatever the scope's shape (T-0995 class).** The work ceiling is
+    measured (T-1303); the other values are `[PROPOSED]`, and T-1102 measures and sets them:
     - **One statement.** At most one search statement per request, plus at most one batched metadata
       read keyed by the admitted GUIDs (T-1097). There are no per-hit queries.
-    - **The work ceiling W** (`MaxSearchMatches`). `[PROPOSED]` 10,000 matched key rows per class.
-      T-1102 sets it to the largest value at which a ceiling-sized class still meets rule 14's p95.
+    - **The work ceiling W** (`MaxSearchMatches`). 7,000 matched key rows per class.
+      It is the largest swept value at which a ceiling-sized class meets rule 14's p95 for both
+      callers on both versions in both T-1303 sweeps (50,000 objects, evidence
+      `factory/demos/evidence/T-1102/`). pg16 admin, the binding case: 188.1 ms and 193.1 ms at
+      7,000; 199.0 ms and 216.4 ms at 8,000; 196.2 ms and 225.1 ms at 9,000. pg18 passes up to
+      10,000. The margin at 7,000 on pg16 admin is 7 ms, so a re-measure after any
+      search-statement change must confirm it.
       W is a property of the tenant's data. It is not a cap on what a caller sees: below W every
       answer is complete, and above W every caller gets the refine state.
     - **Exact and prefix: rows examined ≤ W + 1 per class.** The B-tree is tenant-led and is read in
@@ -1022,7 +1046,7 @@ in the nightly job. Each static check has a failing self-test fixture (T-1126).
     in `internal/platform/store/reportsql`. Method values, method expressions and embedding count,
     as RP2 already checks.
   - **Who may use `Connections()`.** Outside `authz` and `reportsql`, `ReadScope.Connections()` is
-    allowed only in `internal/modules/reports/run`, `internal/modules/search` and
+    allowed only in `internal/modules/reports/run`, `internal/directory/search` and
     `internal/directory/inventory` (E3), where it labels freshness.
   - **`Admits` and `SearchRoots`** are called nowhere outside `authz`. Until T-1127 deletes them,
     `internal/directory/client/usersearch.go` is the one listed exception, reported as `pending`.
@@ -1063,7 +1087,7 @@ in the nightly job. Each static check has a failing self-test fixture (T-1126).
   - **When T-1127 lands,** RP2's allow-list in `fitness-reports` is narrowed to match.
 - **SE2, no string-built search SQL and no stray trigram use (static, repo-wide).**
   - **Patterns.** The search template in `reportsql`, and every SQL constant or sqlc query file under
-    `internal/directory/inventory` and `internal/modules/search`, contain no `LIKE`, `ILIKE`,
+    `internal/directory/inventory` and `internal/directory/search`, contain no `LIKE`, `ILIKE`,
     `SIMILAR TO`, `~`, `~*`, `!~` or `!~*`.
   - **Trigram operators and functions.** These appear in SQL text **only in the `reportsql` search
     template**, anywhere in the repository, migrations included:
@@ -1080,7 +1104,7 @@ in the nightly job. Each static check has a failing self-test fixture (T-1126).
     - `set_config(` appears only with a literal `true` as its third argument (transaction-local),
       repo-wide.
     - `set_config('pg_trgm.…', $n, true)` appears only in the search transaction, with a bound value.
-  - **No hand-built SQL.** `modules/search` and the inventory search code build no SQL text at all.
+  - **No hand-built SQL.** `directory/search` and the inventory search code build no SQL text at all.
     `sqlconst` (FF-SP2/RP1) already forbids non-constant SQL there, and SE2 asserts that the
     analyser covers those packages.
   - **Bound `LIKE` patterns.** Repo-wide, a `LIKE`/`ILIKE` with a bound pattern must take a
@@ -1112,7 +1136,8 @@ in the nightly job. Each static check has a failing self-test fixture (T-1126).
   - **Refusals.** NUL, invalid UTF-8, more than 4 KiB of raw bytes and 257 NFKC runes are refused
     (400).
   - **Recovery passwords.** A 48-digit recovery password, in ASCII, in full-width digits and in
-    another script's digits, with and without dashes, is refused. It does not appear in the logs, in
+    another script's digits, with and without dashes, and with `.`, `_`, `/`, `:`, other punctuation or symbols, white
+    space or invisible format characters between the digits, is refused. It does not appear in the logs, in
     the traces or in the access log.
   - **Search text.** `q` on the console's `/search` route appears in no access-log or trace line;
     only its length does (rule 15). The same holds for a cursor in that URL, and the console
