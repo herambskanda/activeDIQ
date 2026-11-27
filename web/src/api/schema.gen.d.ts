@@ -4449,6 +4449,8 @@ export interface components {
             count: number;
             id: string;
             label: string;
+            /** @description True when the group is a note, not a hiding: its rows are in the result and count says how many, such as the accounts whose logon threshold was raised to the domain's logon-sync interval. The console offers no Show control for it. */
+            listed?: boolean;
             locked: boolean;
         };
         /** @description The latest fire. */
