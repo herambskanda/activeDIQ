@@ -59,7 +59,7 @@ func Tier0OverrideAcknowledge() (operation.Action, error) {
 	var store connection.Store
 	return operation.Define(operation.Typed[Tier0OverrideInput, overridePayload, Tier0OverrideOutcome]{
 		Descriptor: operation.Descriptor{
-			ID: Tier0OverrideActionID, Version: 1, Permission: Tier0OverridePermission,
+			ID: Tier0OverrideActionID, Version: 1, Permission: Tier0OverridePermission, ScopeClass: authz.ScopePlatform,
 			Input: "#/components/schemas/Tier0OverrideAcknowledge", Target: operation.TargetStore,
 			Reversibility: operation.Irreversible, // an acknowledgement is evidence: no undo (DM-25.I5)
 			AuditKind:     AuditTier0OverrideAcknowledged, StepUp: true, ControlPlane: true,
