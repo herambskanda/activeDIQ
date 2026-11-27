@@ -511,6 +511,9 @@ export class Dispatcher {
         continue;
       }
       if ((this.gateRetryAt.get(ticket.id) ?? 0) > this.#nowMs()) continue;
+      // A ticket still in the pre-screen waits for its verdict: a failing one is reported only after the comparison with
+      // main, and a gate run that took it meanwhile dropped that verdict (T-1199 on 2026-11-27). Others go ahead of it.
+      if (this.prescreenRuns.has(ticket.id)) continue;
       if (screened.size && !screened.has(ticket.id)) continue; // not pre-screened yet: it waits its turn, the screened ones go first
       if (size > 1) { // a ticket that does not merge cleanly with main would take a slot and give nothing back
         if (reopened >= MAX_CONFLICT_REOPENS_PER_PASS) { if (await this.conflictsWithMain(ticket)) continue; }
@@ -565,10 +568,12 @@ export class Dispatcher {
     let reach = settings.prescreen_lookahead || Math.max(1, effectiveTrainSize(ctx, settings));
     if (settings.train_prescreened_max >= 2) reach = Math.max(reach, settings.train_prescreened_max * 2); // enough screened tickets to fill a train
     let reopened = 0;
-    for (const ticket of orderDoneQueue(done, all).slice(0, reach)) {
+    // Tickets the pre-screen may never take are left out before the window is cut: with enough of them at the front
+    // (13 parked tickets on 2026-11-26) they filled it, and nothing behind them was ever pre-screened.
+    const line = orderDoneQueue(done, all).filter((t) => !mergeHold(t, ctx.config) && (t.prescreen_failures ?? 0) < MAX_PRESCREEN_FAILURES);
+    for (const ticket of line.slice(0, reach)) {
       if (this.prescreenRuns.size >= settings.prescreen_parallel) return;
       if (this.prescreenRuns.has(ticket.id)) continue;
-      if (mergeHold(ticket, ctx.config) || (ticket.prescreen_failures ?? 0) >= MAX_PRESCREEN_FAILURES) continue;
       if (head && this.heldOnMain.get(ticket.id) === head) continue;
       const sha = (await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${branchName(ticket.id)}`])).stdout.trim();
       if (!sha || this.prescreened.get(ticket.id) === sha) continue;

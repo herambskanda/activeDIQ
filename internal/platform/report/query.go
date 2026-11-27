@@ -277,7 +277,7 @@ func (r *resolver) sortKeys(p RunParams, pr Preset) ([]SortKey, error) {
 func (r *resolver) hidden(p RunParams, pr Preset) ([]HiddenGroup, error) {
 	known := map[string]bool{}
 	for _, h := range pr.Hidden {
-		known[h.ID] = !h.Locked
+		known[h.ID] = !h.Locked && !h.Listed
 	}
 	for _, id := range p.ShowHidden {
 		if !known[id] {
@@ -286,7 +286,7 @@ func (r *resolver) hidden(p RunParams, pr Preset) ([]HiddenGroup, error) {
 	}
 	var out []HiddenGroup
 	for i, h := range pr.Hidden {
-		if !h.Locked && slices.Contains(p.ShowHidden, h.ID) {
+		if !h.Locked && !h.Listed && slices.Contains(p.ShowHidden, h.ID) {
 			continue
 		}
 		r.nodes = 0
@@ -297,7 +297,7 @@ func (r *resolver) hidden(p RunParams, pr Preset) ([]HiddenGroup, error) {
 		if cols := columns(e, nil); slices.ContainsFunc(cols, func(c ColumnID) bool { col, _ := r.ds.Column(c); return col.IsPerDC() }) {
 			return nil, verr(CodePerDCMisplaced, fmt.Sprintf("hidden[%d]", i))
 		}
-		out = append(out, HiddenGroup{ID: h.ID, Label: h.Label, Where: e, Locked: h.Locked})
+		out = append(out, HiddenGroup{ID: h.ID, Label: h.Label, Where: e, Locked: h.Locked, Listed: h.Listed})
 	}
 	return out, nil
 }
@@ -385,6 +385,16 @@ func (r *resolver) cmp(c Cmp, path string) (Expr, error) {
 		}
 	}
 	out := Cmp{Column: c.Column, Op: c.Op}
+	if c.FloorColumn != "" {
+		fc, ok := r.ds.Column(c.FloorColumn)
+		if !ok {
+			return nil, verr(CodeUnknownColumn, path+".floor_col")
+		}
+		if !c.Op.relative() || fc.Type != TypeInt || fc.IsPerDC() {
+			return nil, verr(CodeBadValue, path+".floor_col")
+		}
+		out.FloorColumn = c.FloorColumn
+	}
 	switch {
 	case c.Op.takesNoValue():
 		if given != 0 {
@@ -589,12 +599,13 @@ func (q Query) Hash() [32]byte {
 		sorts = append(sorts, sortKey{k.Column, k.Dir.String()})
 	}
 	type hidden struct {
-		ID    string `json:"id"`
-		Where Expr   `json:"where"`
+		ID     string `json:"id"`
+		Where  Expr   `json:"where"`
+		Listed bool   `json:"listed,omitempty"`
 	}
 	hs := make([]hidden, 0, len(q.Hidden))
 	for _, h := range q.Hidden {
-		hs = append(hs, hidden{h.ID, h.Where})
+		hs = append(hs, hidden{h.ID, h.Where, h.Listed})
 	}
 	doc := struct {
 		Dataset    DatasetID  `json:"dataset"`

@@ -53,6 +53,18 @@ If `make ci` fails on a fresh clone, that is a bug in the scaffold; file an `ops
 - **`fuzz-saml`** (T-0490; `tools/ci/fuzz-target.sh`): `FuzzSAMLComplete` found a forged or replayed login. Go writes the crasher to
   `internal/platform/authn/sso/saml/testdata/fuzz/FuzzSAMLComplete/`; reproduce with `go test ./internal/platform/authn/sso/saml -run FuzzSAMLComplete`,
   fix the verifier (never the oracle), and commit the crasher file as a regression seed. Runs 60s; `make fuzz-saml SAML_FUZZ_TIME=5s` for a quick local run.
+- **`fitness-connector-repl`** (T-1724, connector-contract v1.3 RX1-RX6; part of `make fitness`; every message starts with `path: [RXn]`):
+  *RX1* a file outside `internal/connector/ad/replxml` imports `encoding/xml`: move the parsing into `replxml`; only if it reads no DC value, add
+  `<path> | <reason>` to `tools/fitness/connectorrepl/xmlusers.txt` **and** name the path on the contract page (RX table paragraph). *RX2* `replxml`
+  imports `net`/`os`/`reflect`/..., builds a non-strict decoder, sets `CharsetReader`/`Entity`, or its `xml.Directive` case does not return: fix the decoder.
+  *RX3/RX6* a bound test (`Test_replxml_hostile_corpus`, `TestReadReplicationStatus_no_repsFrom`) failed, skipped or vanished, or `repsFrom`/`repsTo`
+  appeared in a non-test connector file. *RX4* a `FuzzDecode*` target is missing or skips, or a committed crash input fails its replay.
+  *RX5* is in `fitness-proto` (`[RX5]`): the ReadReplicationStatus request grew a string/bytes/Dn/Any/binary switch, the enum, `OPERATION_..._STATUS = 9`,
+  server streaming or the ten-RPC count changed; that needs a contract version bump, not a lint edit.
+- **`fitness-connector-repl-fuzz`** (in `make ci`, 60 s per target; `CONNECTOR_REPL_FUZZ_TIME=5s` locally) and **`fitness-connector-repl-nightly`**
+  (`.github/workflows/fitness-nightly.yml`, 02:23 UTC, 10 minutes per target): a crash prints `[RX4] ... crash input internal/connector/ad/replxml/testdata/fuzz/<Target>/<hash>`.
+  Go has written that file; **commit it before the fix merges** (it is the regression seed, replayed by every `make fitness-connector-repl`), reproduce with
+  `go test ./internal/connector/ad/replxml -run <Target>/<hash>`, then fix the decoder (never the invariants). On the nightly run the crash files are printed in the log's last step.
 - **`vuln-scan`** (T-0010; `go run ./tools/vulnscan`, govulncheck pinned in `tools/vulntools`): each line names an OSV
   id, the vulnerable symbol your code reaches, the module and the fixed version.
   - *Called vulnerability*: upgrade the module (`go get <module>@<fixed>`, `go mod tidy`) or, for a standard-library

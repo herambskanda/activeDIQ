@@ -64,6 +64,18 @@ func protoTree(t *testing.T, host, addc string) string {
 		t.Fatal(err)
 	}
 	write(t, root, "proto/activediq/fleet/v1/fleet.proto", string(fleet))
+	// RX5 requires the connector contract to exist too, so the fixtures carry the real one.
+	conn, err := filepath.Glob("../../../proto/activediq/connector/v1/*.proto")
+	if err != nil || len(conn) == 0 {
+		t.Fatalf("connector protos not found: %v", err)
+	}
+	for _, f := range conn {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, root, "proto/activediq/connector/v1/"+filepath.Base(f), string(b))
+	}
 	write(t, root, "proto/skenzeriq/agent/v1/agent.proto", host)
 	write(t, root, "proto/activediq/addc/v1/addc.proto", addc)
 	return root
