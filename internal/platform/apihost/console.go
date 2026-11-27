@@ -17,6 +17,18 @@ import (
 // is still a problem, never HTML. A nil root serves no console.
 func WithConsole(root fs.FS) Option { return func(s *Server) { s.console = root } }
 
+// WithNonAPI mounts a route outside the OpenAPI document (a nonApiRoutes row, such as AN-1 GET /healthz).
+// The route gets the router's trace ID, HSTS and panic recovery. method and path form a net/http
+// pattern; a path under /api/ is refused at Build, because that space belongs to the document.
+func WithNonAPI(method, path string, h http.Handler) Option {
+	return func(s *Server) { s.nonAPI = append(s.nonAPI, nonAPIRoute{method: method, path: path, h: h}) }
+}
+
+type nonAPIRoute struct {
+	method, path string
+	h            http.Handler
+}
+
 // consoleCSP lets the console load only its own scripts, styles, fonts and images and call only its
 // own origin. Inline style attributes are allowed (React style props); inline scripts never.
 const consoleCSP = "default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; " +
