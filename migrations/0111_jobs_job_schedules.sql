@@ -1,4 +1,4 @@
--- 0073_jobs_job_schedules: DM-44 Schedule, stored (T-1877). Owner: internal/platform/jobs.
+-- 0111_jobs_job_schedules: DM-44 Schedule, stored (T-1877). Owner: internal/platform/jobs.
 --
 -- One row is one recurrence owned by one entity (owner_kind + owner_id: a report schedule, an automation
 -- policy, a cleanup policy). The platform/jobs tick reads the rows that are due, enqueues the owner's job
