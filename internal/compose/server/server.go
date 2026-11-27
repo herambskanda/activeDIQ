@@ -53,6 +53,10 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if cfg.DatabaseDSN == "" {
 		return ErrNoDatabase
 	}
+	caps, err := capabilities(cfg)
+	if err != nil {
+		return err
+	}
 	// The identity is settled before anything is opened too: a non-loopback bind without a TLS
 	// directory, or an unwritable one, fails startup here.
 	kc, err := LoadKEKConfig(getenv)
@@ -147,7 +151,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	// Boot the modules. Capabilities come from the deployment profile once config selects one; no module
+	// Boot the modules. Capabilities come from the deployment profile config selects; no module
 	// requires one yet. Modules build their services from these kernel ports in Register (ADR-0013); the
 	// read-scope producer is made from what they contribute, so it is bound after Boot.
 	jreg := jobs.NewRegistry()
@@ -168,7 +172,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if dirSvc.PerDC, err = client.NewConnectorPerDC(conns, perDCTr, client.PerDCConfig{Describe: csrc}); err != nil {
 		return fmt.Errorf("server: per-DC reader: %w", err)
 	}
-	contrib, _, err := bootModules(ctx, deps, capability.NewSet(), dirSvc, owners.Lookup)
+	contrib, _, err := bootModules(ctx, deps, caps, dirSvc, owners.Lookup)
 	if err != nil {
 		return fmt.Errorf("server: boot modules: %w", err)
 	}
