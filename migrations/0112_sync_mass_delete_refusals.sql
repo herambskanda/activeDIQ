@@ -1,4 +1,4 @@
--- 0111_sync_mass_delete_refusals: the reconcile mass-delete refusal and the operator's acknowledgement of
+-- 0112_sync_mass_delete_refusals: the reconcile mass-delete refusal and the operator's acknowledgement of
 -- it (T-1298; T-1196's inventory.ErrMassDelete). Owner: internal/directory/sync.
 --
 --  * One row per refusal episode of one connection. A refusal that meets an open row of the same
