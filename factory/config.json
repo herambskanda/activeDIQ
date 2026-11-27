@@ -9,7 +9,7 @@
   },
   "dispatcher": {
     "tick_seconds": 20,
-    "max_parallel": 8,
+    "max_parallel": 2,
     "hold_ready": true,
     "park_new_work": true,
     "park_max_parallel": 0,
