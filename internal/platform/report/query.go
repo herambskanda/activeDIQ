@@ -78,6 +78,7 @@ type RunParams struct {
 	Sort        []SortKey
 	ShowHidden  []string // hidden-group IDs to include
 	Subjects    []authz.ObjectID
+	Group       *Group // when set, the run is grouped (reports.md §3.2); the list above applies to its rows
 }
 
 // Query is the fully resolved AST one run executes. Only Resolve builds it: a Query made any other
@@ -92,6 +93,8 @@ type Query struct {
 	Top        int
 	Narrowing  Narrowing
 	Subjects   []authz.ObjectID
+	// Group, when set, makes the run grouped: its rows are groups, not objects. It is validated by Resolve.
+	Group *Group
 
 	resolved bool
 }
@@ -160,6 +163,13 @@ func Resolve(def Definition, preset string, p RunParams, ds Dataset) (Query, err
 	}
 	if q.Hidden, err = r.hidden(p, pr); err != nil {
 		return Query{}, err
+	}
+	if p.Group != nil {
+		g := cloneGroup(*p.Group)
+		if err := g.Validate(ds, q.PerDCWhere != nil); err != nil {
+			return Query{}, err
+		}
+		q.Group = &g
 	}
 	q.Subjects = subs
 	q.Narrowing = Narrowing{
@@ -542,6 +552,11 @@ func (q Query) Validate(ds Dataset) error {
 			return verr(CodeUnknownColumn, "columns")
 		}
 	}
+	if q.Group != nil {
+		if err := q.Group.Validate(ds, q.PerDCWhere != nil); err != nil {
+			return err
+		}
+	}
 	r := &resolver{ds: ds, def: Definition{}}
 	for _, part := range []struct {
 		e    Expr
@@ -619,11 +634,21 @@ func (q Query) Hash() [32]byte {
 		Include    []root     `json:"include"`
 		Exclude    []root     `json:"exclude"`
 		Subjects   []string   `json:"subjects"`
-	}{q.Dataset, q.Columns, q.Where, q.PerDCWhere, hs, sorts, q.Top, guids(n.Connections), roots(n.Include), roots(n.Exclude), guids(q.Subjects)}
+		Group      *Group     `json:"group,omitempty"`
+	}{q.Dataset, q.Columns, q.Where, q.PerDCWhere, hs, sorts, q.Top, guids(n.Connections), roots(n.Include), roots(n.Exclude), guids(q.Subjects), q.Group}
 	b, err := json.Marshal(doc, wireOpts)
 	if err != nil {
 		// Every field is a plain type or an Expr built by Resolve; a failure here is a programming error.
 		panic("report: hashing a query: " + err.Error())
 	}
 	return sha256.Sum256(b)
+}
+
+func cloneGroup(g Group) Group {
+	g.Keys, g.Measures = slices.Clone(g.Keys), slices.Clone(g.Measures)
+	if g.Having != nil {
+		h := *g.Having
+		g.Having = &h
+	}
+	return g
 }

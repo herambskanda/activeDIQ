@@ -41,6 +41,8 @@ type Query struct {
 	nReq    int
 	nHidden int
 	reasons []string
+	// grouped is set on a Query built from a report.Query with a Group; Exec then reads group_total.
+	grouped *groupMeta
 	// search is set on a Query built by CompileSearch: it is run by ExecSearch, not Exec.
 	search *searchMeta
 	// tree is set on a Query built by CompileTree: it is run by ExecTree.
@@ -150,7 +152,7 @@ func compile(q report.Query, ds Dataset, scope authz.ReadScope, in Inputs, count
 	}
 	out := Query{}
 	var sel []string
-	if !count {
+	if !count && q.Group == nil {
 		rk, err := b.expand(d.rowKey)
 		if err != nil {
 			return Query{}, err
@@ -250,6 +252,9 @@ func compile(q report.Query, ds Dataset, scope authz.ReadScope, in Inputs, count
 		return Query{}, ErrPerDCInSQL
 	}
 
+	if q.Group != nil {
+		return b.compileGrouped(q, in, count, from.String(), where)
+	}
 	var sb strings.Builder
 	if count {
 		sb.WriteString("SELECT count(*)")
@@ -706,15 +711,7 @@ func (b *builder) orderBy(keys []report.SortKey) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if c.src.Type == report.TypeEnum {
-			var sb strings.Builder
-			sb.WriteString("CASE " + e)
-			for _, ev := range c.src.Enum {
-				sb.WriteString(" WHEN " + b.bind("text", ev.ID) + " THEN " + strconv.Itoa(ev.SortRank))
-			}
-			sb.WriteString(" END")
-			e = sb.String()
-		}
+		e = b.enumRank(c, e)
 		dir := "ASC"
 		if k.Dir == report.Desc {
 			dir = "DESC"
@@ -723,4 +720,18 @@ func (b *builder) orderBy(keys []report.SortKey) (string, error) {
 	}
 	parts = append(parts, "1")
 	return strings.Join(parts, ", "), nil
+}
+
+// enumRank orders an enum expression by its declared SortRank; any other column is unchanged.
+func (b *builder) enumRank(c *column, e string) string {
+	if c.src.Type != report.TypeEnum {
+		return e
+	}
+	var sb strings.Builder
+	sb.WriteString("CASE " + e)
+	for _, ev := range c.src.Enum {
+		sb.WriteString(" WHEN " + b.bind("text", ev.ID) + " THEN " + strconv.Itoa(ev.SortRank))
+	}
+	sb.WriteString(" END")
+	return sb.String()
 }
