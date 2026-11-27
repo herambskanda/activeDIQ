@@ -164,9 +164,12 @@ class Wired(unittest.TestCase):
         os.environ.pop(dc1arp.DONE_VAR, None)
         self.addCleanup(os.environ.pop, "WIN_LAB_ENV", None)
         winrm = []
-        for fn in ("make_ps", "load_env"):  # dc1winrm is a shared module: restore both afterwards
-            self.addCleanup(setattr, dc1arp.dc1winrm, fn, getattr(dc1arp.dc1winrm, fn))
-            setattr(dc1arp.dc1winrm, fn, lambda *a: winrm.append(a))
+        # load_env only reads config (no connection) and runs first since T-1279; make_ps is the first WinRM entry point.
+        # dc1winrm is a shared module: restore both afterwards.
+        self.addCleanup(setattr, dc1arp.dc1winrm, "make_ps", dc1arp.dc1winrm.make_ps)
+        self.addCleanup(setattr, dc1arp.dc1winrm, "load_env", dc1arp.dc1winrm.load_env)
+        dc1arp.dc1winrm.make_ps = lambda *a: winrm.append(a)
+        dc1arp.dc1winrm.load_env = lambda tool: ({}, str(self.envf), IP)
         self.addCleanup(setattr, dc1arp, "system_neigh", dc1arp.system_neigh)
         dc1arp.system_neigh = lambda ip: table(OTHER)
         for sub in ("check", "restore"):
