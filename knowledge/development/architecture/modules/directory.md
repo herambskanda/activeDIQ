@@ -12,7 +12,7 @@ tier: server
 # Module `directory`
 
 **Purpose.** Read-only directory queries for the console (`searchDirectoryUsers`, `searchDirectory`) with the TM-D17 hybrid classification, trimmed to the caller's `directory.read` read scope (T-0875).
-**Owner:** backend-engineer. **Capabilities required:** none declared: the package has no `Module` value yet, so it is not in `modules.gen.go` (see Contributions). **Platform matrix:** windows / linux-oci / saas: same. **Owns the OpenAPI tag** `directory`; the `searchDirectory` HTTP mapping lives here although the logic is in [`search`](search.md).
+**Owner:** backend-engineer. **Capabilities required:** none declared: the package has no `Module` value yet, so it is not in `modules.gen.go` (see Contributions). **Platform matrix:** windows / linux-oci / saas: same. **Owns the OpenAPI tag** `directory`; the `searchDirectory` HTTP mapping lives here although the logic is in [`search`](../platform/search.md).
 
 ## Owned tables
 

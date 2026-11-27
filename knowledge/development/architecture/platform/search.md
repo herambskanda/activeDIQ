@@ -20,7 +20,7 @@ None. It reads the inventory index.
 
 ## Contributions (what `Register` registers)
 
-No Registrar contributions. The HTTP mapping of `searchDirectory` is in [`directory`](directory.md), which owns the tag. Ports the composition root implements: `ReadScopes`, `Index`, `Tenants`, `Freshness`.
+No Registrar contributions. The HTTP mapping of `searchDirectory` is in [`directory`](../modules/directory.md), which owns the tag. Ports the composition root implements: `ReadScopes`, `Index`, `Tenants`, `Freshness`.
 
 ## Dependencies
 
