@@ -23,4 +23,3 @@ func TestAllowedAttr_not_constructible_outside_package(t *testing.T) {
 		t.Fatalf("testdata/ok does not compile:\n%s", out)
 	}
 }
-
