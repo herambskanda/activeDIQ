@@ -67,6 +67,10 @@ func TestCompile_scope_shapes(t *testing.T) {
 		{"token layer", authztest.ReadScopeWithToken(authz.TokenLayer{Include: []authz.ScopeTerm{term(authz.TermSubtree, 1, 7)}},
 			grant([]authz.ScopeTerm{term(authz.TermSubtree, 1, 2)})),
 			[]string{`) AND (`}, []string{guidText(2), guidText(7)}},
+		{"policy layer is a second union", authztest.ReadScopeWithPolicy(authz.PolicyLayer{Grants: []authz.ScopeGrant{
+			grant([]authz.ScopeTerm{term(authz.TermSubtree, 1, 8)}), grant([]authz.ScopeTerm{term(authz.TermOneLevel, 1, 9)})}},
+			grant([]authz.ScopeTerm{term(authz.TermSubtree, 1, 2)})),
+			[]string{`) AND (`, `) OR (`}, []string{guidText(2), guidText(8), guidText(9)}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -116,6 +120,11 @@ func TestReports_unsupported_scope_fails_closed(t *testing.T) {
 		{"token with no include narrows to nothing", authztest.ReadScopeWithToken(authz.TokenLayer{}, grant([]authz.ScopeTerm{valid})), "scope_empty"},
 		{"token with an unsupported term", authztest.ReadScopeWithToken(authz.TokenLayer{Include: []authz.ScopeTerm{{Kind: authz.TermKind(7), Connection: oid(1), Root: oid(2)}}}, grant([]authz.ScopeTerm{valid})), "scope_term_unsupported:7"},
 		{"token with a zero root", authztest.ReadScopeWithToken(authz.TokenLayer{Include: []authz.ScopeTerm{{Kind: authz.TermSubtree, Connection: oid(1)}}}, grant([]authz.ScopeTerm{valid})), "scope_term_invalid"},
+		{"policy layer with no grants", authztest.ReadScopeWithPolicy(authz.PolicyLayer{}, grant([]authz.ScopeTerm{valid})), "scope_empty"},
+		{"policy grant with an unsupported exclude is dropped, leaving none", authztest.ReadScopeWithPolicy(authz.PolicyLayer{Grants: []authz.ScopeGrant{
+			grant([]authz.ScopeTerm{valid}, authz.ScopeTerm{Kind: authz.TermKind(42), Connection: oid(1), Root: oid(9)})}}, grant([]authz.ScopeTerm{valid})), "scope_term_unsupported:42"},
+		{"policy grant with a zero root include is dropped, leaving none", authztest.ReadScopeWithPolicy(authz.PolicyLayer{Grants: []authz.ScopeGrant{
+			grant([]authz.ScopeTerm{{Kind: authz.TermSubtree, Connection: oid(1)}})}}, grant([]authz.ScopeTerm{valid})), "scope_term_invalid"},
 		{"token exclude unsupported", authztest.ReadScopeWithToken(authz.TokenLayer{Include: []authz.ScopeTerm{valid}, Exclude: []authz.ScopeTerm{{Kind: authz.TermKind(7), Connection: oid(1), Root: oid(3)}}}, grant([]authz.ScopeTerm{valid})), "scope_term_unsupported:7"},
 	}
 	for _, c := range cases {
@@ -454,4 +463,37 @@ func slicesContain(ss []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// A policy grant that cannot be bound drops alone; the policy's other grants still apply, and the
+// requester's grants are untouched.
+func TestCompile_an_invalid_policy_grant_is_dropped_not_widened(t *testing.T) {
+	bad := grant([]authz.ScopeTerm{term(authz.TermSubtree, 1, 8)}, authz.ScopeTerm{Kind: authz.TermKind(42), Connection: oid(1), Root: oid(9)})
+	ok := grant([]authz.ScopeTerm{term(authz.TermSubtree, 1, 7)})
+	q := compile(t, authztest.ReadScopeWithPolicy(authz.PolicyLayer{Grants: []authz.ScopeGrant{bad, ok}},
+		grant([]authz.ScopeTerm{term(authz.TermSubtree, 1, 2)})), report.RunParams{})
+	sql := reportsql.SQL(q)
+	if strings.Contains(sql, "(FALSE)") {
+		t.Fatalf("the surviving policy grant must keep the scope satisfiable:\n%s", sql)
+	}
+	args := reportsql.Args(q)
+	if argIndex(args, guidText(7)) < 0 || argIndex(args, guidText(2)) < 0 {
+		t.Errorf("surviving grants must be bound: %v", args)
+	}
+	if argIndex(args, guidText(8)) >= 0 || argIndex(args, guidText(9)) >= 0 {
+		t.Errorf("the dropped policy grant must not be rendered: %v", args)
+	}
+}
+
+// The term cap counts the policy layer too, or a policy could smuggle in an unbounded statement.
+func TestCompile_the_term_cap_counts_the_policy_layer(t *testing.T) {
+	var inc []authz.ScopeTerm
+	for i := 0; i < reportsql.MaxScopeTerms; i++ {
+		inc = append(inc, authz.ScopeTerm{Kind: authz.TermSubtree, Connection: oid(1), Root: authz.ObjectID{byte(i), byte(i >> 8), 1}})
+	}
+	q, ds := resolve(t, report.RunParams{})
+	s := authztest.ReadScopeWithPolicy(authz.PolicyLayer{Grants: []authz.ScopeGrant{grant([]authz.ScopeTerm{term(authz.TermSubtree, 1, 2)})}}, grant(inc))
+	if _, err := reportsql.Compile(q, ds, s, in()); !errors.Is(err, reportsql.ErrScopeTooLarge) {
+		t.Fatalf("err = %v", err)
+	}
 }
