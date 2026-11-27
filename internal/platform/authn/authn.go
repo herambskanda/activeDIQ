@@ -14,7 +14,10 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
 	"github.com/skenzeriq/activediq/internal/platform/authn/api"
+	"github.com/skenzeriq/activediq/internal/platform/authn/tenantref"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 // TOTPCookieVerifier is the HTTP-facing shape of the AN-10 TOTP step: it takes the pending cookie's value
@@ -24,6 +27,13 @@ type TOTPCookieVerifier interface {
 	VerifyTOTPCookie(ctx context.Context, pendingCookie, code string, from netip.Addr) (CreateResult, []string, error)
 }
 
+// StepUpReverifier is the HTTP-facing shape of step-up re-verification (TM-D16): a TOTP code of the
+// caller's own account, checked against the console session the account, tenant and session handle
+// name (never a raw token: the session token itself never reaches a handler).
+type StepUpReverifier interface {
+	ReverifySession(ctx context.Context, t tenant.ID, sessionID, account, code string) (Session, error)
+}
+
 // Handlers implements api.Handlers. AN-10 TOTP is real once a SecondFactor is supplied; the other
 // operations stay 501 stubs until their build tickets land.
 type Handlers struct {
@@ -31,6 +41,10 @@ type Handlers struct {
 	Password     PasswordCookieBeginner
 	SecondFactor TOTPCookieVerifier
 	WebAuthn     WebAuthnCookieVerifier
+	// StepUp is TM-D16. While nil ReverifyStepUp answers 501, so no behaviour is faked.
+	StepUp StepUpReverifier
+	// Profiles backs the caller's own profile (language). While nil those operations answer 501.
+	Profiles ProfileStore
 	// Permissions answers GET /auth/session. While nil the operation answers 501.
 	Permissions PermissionLister
 	Log         *slog.Logger
@@ -203,8 +217,124 @@ func (h Handlers) GetSession(ctx context.Context, _ api.GetSessionInput) (api.Ge
 	return api.GetSession200{Body: api.SessionInfo{Permissions: names}}, nil
 }
 
-// ReverifyStepUp is the step-up re-verification (TM-D16). Its handler is T-0437; until then it answers 501
-// so no behaviour is faked. Request.FreshStepUp comes only from StepUp.Fresh, never from the request.
-func (Handlers) ReverifyStepUp(context.Context, api.ReverifyStepUpInput) (api.ReverifyStepUpOutput, error) {
-	return nil, apitypes.NotImplemented("")
+// ReverifyStepUp is the step-up re-verification (TM-D16). Only a console session can call it: any other
+// principal, or none, is the same 401 as a missing session. Every refusal below answers the single
+// uniform 403 /problems/step-up-refused, so a wrong, replayed or paused code, no enrolled factor and an
+// exhausted failure budget are indistinguishable and none names which enrolment matched; a session that
+// is revoked or expired is the ordinary 401. Request.FreshStepUp always comes from StepUp.Fresh
+// afterwards, never from this response or the request body.
+func (h Handlers) ReverifyStepUp(ctx context.Context, in api.ReverifyStepUpInput) (api.ReverifyStepUpOutput, error) {
+	if h.StepUp == nil {
+		return nil, apitypes.NotImplemented("")
+	}
+	p, ok := apihost.PrincipalFrom(ctx)
+	if !ok || p.Kind != apihost.KindSession || p.SessionID == "" || p.ID == "" {
+		return nil, apitypes.Unauthenticated("")
+	}
+	t, err := tenant.Parse(p.Tenant)
+	if err != nil {
+		return nil, apitypes.Unauthenticated("")
+	}
+	var code string
+	in.Body.Code.Expose(func(b []byte) { code = string(b) })
+	_, err = h.StepUp.ReverifySession(ctx, t, p.SessionID, p.ID, code)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrStepUpRefused):
+			if h.Log != nil {
+				h.Log.Info("step-up refused", "trace_id", apihost.TraceID(ctx))
+			}
+			return nil, apitypes.StepUpRefused("")
+		case errors.Is(err, ErrSessionNotFound), errors.Is(err, ErrRevoked), errors.Is(err, ErrExpired):
+			return nil, apitypes.Unauthenticated("")
+		default:
+			return nil, err // an infrastructure fault: the chain answers 500 without detail
+		}
+	}
+	return api.ReverifyStepUp204{}, nil
+}
+
+// ProfileStore is what the profile operations need of the account store; *Accounts satisfies it.
+type ProfileStore interface {
+	Get(ctx context.Context, t tenant.ID, id string) (Account, error)
+	SetLanguage(ctx context.Context, t tenant.ID, id, lang string, by authority.Chain) error
+}
+
+// session resolves the caller to its own account: only a console session has one, and the account and
+// tenant come from the session, never from the request. Anything else is the same 401 as no session.
+func (h Handlers) session(ctx context.Context) (tenant.ID, string, error) {
+	p, ok := apihost.PrincipalFrom(ctx)
+	if !ok || p.Kind != apihost.KindSession || p.ID == "" {
+		return tenant.ID{}, "", apitypes.Unauthenticated("")
+	}
+	t, err := tenantref.TenantFromText(p.Tenant)
+	if err != nil {
+		return tenant.ID{}, "", apitypes.Unauthenticated("")
+	}
+	return t, p.ID, nil
+}
+
+// GetAccountProfile answers the caller's own profile; language is absent when none is saved.
+func (h Handlers) GetAccountProfile(ctx context.Context, _ api.GetAccountProfileInput) (api.GetAccountProfileOutput, error) {
+	if h.Profiles == nil {
+		return nil, apitypes.NotImplemented("")
+	}
+	t, id, err := h.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	a, err := h.Profiles.Get(ctx, t, id)
+	if errors.Is(err, ErrAccountNotFound) {
+		return nil, apitypes.Unauthenticated("")
+	}
+	if err != nil {
+		return nil, err
+	}
+	uid, err := apitypes.ParseUUID(a.ID)
+	if err != nil {
+		return nil, err
+	}
+	body := api.AccountProfile{ID: uid, DisplayName: a.DisplayName}
+	if a.Language != "" {
+		l := api.LanguageTag(a.Language)
+		body.Language = &l
+	}
+	return api.GetAccountProfile200{Body: body}, nil
+}
+
+// SetAccountLanguage sets the caller's own language. A tag that is not a usable BCP 47 tag is a 400.
+func (h Handlers) SetAccountLanguage(ctx context.Context, in api.SetAccountLanguageInput) (api.SetAccountLanguageOutput, error) {
+	if err := h.writeLanguage(ctx, string(in.Body.Language)); err != nil {
+		return nil, err
+	}
+	return api.SetAccountLanguage204{}, nil
+}
+
+// ClearAccountLanguage removes the caller's own language preference.
+func (h Handlers) ClearAccountLanguage(ctx context.Context, _ api.ClearAccountLanguageInput) (api.ClearAccountLanguageOutput, error) {
+	if err := h.writeLanguage(ctx, ""); err != nil {
+		return nil, err
+	}
+	return api.ClearAccountLanguage204{}, nil
+}
+
+func (h Handlers) writeLanguage(ctx context.Context, lang string) error {
+	if h.Profiles == nil {
+		return apitypes.NotImplemented("")
+	}
+	t, id, err := h.session(ctx)
+	if err != nil {
+		return err
+	}
+	chain := authority.Chain{Requester: authority.Principal{ID: authority.PrincipalID(id), Kind: authority.Human}}
+	switch err := h.Profiles.SetLanguage(ctx, t, id, lang, chain); {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrInvalidLanguage):
+		return apitypes.Validation("language is not a usable BCP 47 language tag")
+	case errors.Is(err, ErrAccountNotFound):
+		return apitypes.Unauthenticated("")
+	default:
+		return err
+	}
 }

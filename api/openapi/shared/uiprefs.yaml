@@ -1,0 +1,120 @@
+# Preference schemas live in shared/ because the problem catalogue's 409 carries the stored preference (Problem.current).
+# Request schemas (closed enums, ids optional) and response schemas (open enums, ids present) are separate (ADR-0004 rule 4).
+components:
+  schemas:
+    UiPreferenceKey:
+      description: The registered preference keys, as a request accepts them. Closed; a key outside it is 400. Later keys are additive.
+      type: string
+      enum: [home.widgets]
+    UiPreferenceKeyOut:
+      description: The key of a stored preference. Clients accept keys they do not know.
+      type: string
+      x-activediq-enum: open
+      enum: [home.widgets]
+    HomeWidgetView:
+      description: How a pinned report is drawn (spec 3.1), as a request accepts it.
+      type: string
+      enum: [count, table, trend]
+    HomeWidgetViewOut:
+      description: How a pinned report is drawn. Clients accept views they do not know.
+      type: string
+      x-activediq-enum: open
+      enum: [count, table, trend]
+    HomeWidgetIn:
+      description: >-
+        One pinned report in a write. definitionId and presetId are references checked for shape only on write; whether the report still
+        exists and is visible is decided on read. id is minted by the server: omit it for a new widget, send it back to keep an existing one.
+      type: object
+      required: [definitionId, presetId, view]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        definitionId:
+          type: string
+          minLength: 2
+          maxLength: 64
+          pattern: "^[A-Za-z][A-Za-z0-9-]{1,63}$"
+        presetId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[a-z][a-z0-9_]{0,63}$"
+        view:
+          $ref: shared/uiprefs.yaml#/components/schemas/HomeWidgetView
+    HomeWidgetsValueIn:
+      description: >-
+        Value of home.widgets (schemaVersion 1) in a write. Array order is the order on screen; at most 12; a duplicate
+        (definitionId, presetId, view) triple is 400. No layout coordinates and no run parameters.
+      type: object
+      required: [widgets]
+      additionalProperties: false
+      properties:
+        widgets:
+          type: array
+          maxItems: 12
+          items:
+            $ref: shared/uiprefs.yaml#/components/schemas/HomeWidgetIn
+    HomeWidget:
+      description: One pinned report as stored. id is the server-minted identity of the widget.
+      type: object
+      required: [id, definitionId, presetId, view]
+      properties:
+        id:
+          type: string
+          format: uuid
+        definitionId:
+          type: string
+          minLength: 2
+          maxLength: 64
+        presetId:
+          type: string
+          minLength: 1
+          maxLength: 64
+        view:
+          $ref: shared/uiprefs.yaml#/components/schemas/HomeWidgetViewOut
+    HomeWidgetsValue:
+      description: Value of home.widgets (schemaVersion 1) as stored. Array order is the order on screen.
+      type: object
+      required: [widgets]
+      properties:
+        widgets:
+          type: array
+          maxItems: 12
+          items:
+            $ref: shared/uiprefs.yaml#/components/schemas/HomeWidget
+    UiPreference:
+      description: >-
+        One stored preference of the caller's own account. value is shaped by key (today only home.widgets); a later key adds its own value
+        schema.
+      type: object
+      required: [key, schemaVersion, revision, value]
+      properties:
+        key:
+          $ref: shared/uiprefs.yaml#/components/schemas/UiPreferenceKeyOut
+        schemaVersion:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          description: The version of the key's value schema the stored value was written with.
+        revision:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+          description: Increments on every write. Send it back as ifRevision.
+        value:
+          $ref: shared/uiprefs.yaml#/components/schemas/HomeWidgetsValue
+    UiPreferencePut:
+      description: A write of the caller's own preference. The value is validated against the key in the path.
+      type: object
+      required: [ifRevision, value]
+      additionalProperties: false
+      properties:
+        ifRevision:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          description: The revision read, or 0 to create. Anything else must equal the stored revision.
+        value:
+          $ref: shared/uiprefs.yaml#/components/schemas/HomeWidgetsValueIn

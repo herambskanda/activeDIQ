@@ -284,27 +284,3 @@ func TestPlatformAndTenantWrapsAreDomainSeparated(t *testing.T) {
 		}
 	}
 }
-
-func TestDeriveIsStablePerPurposeAndSeparated(t *testing.T) {
-	dek, err := keys.NewDEK(1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a1, err := dek.Derive("helpdesk.mac")
-	if err != nil {
-		t.Fatal(err)
-	}
-	a2, _ := dek.Derive("helpdesk.mac")
-	b, _ := dek.Derive("other")
-	if len(a1) != 32 || string(a1) != string(a2) || string(a1) == string(b) {
-		t.Fatal("derive must be stable per purpose and differ across purposes")
-	}
-	other, _ := keys.NewDEK(1)
-	c, _ := other.Derive("helpdesk.mac")
-	if string(c) == string(a1) {
-		t.Fatal("two DEKs must not derive the same key")
-	}
-	if _, err := dek.Derive(""); err == nil {
-		t.Fatal("empty purpose must be refused")
-	}
-}

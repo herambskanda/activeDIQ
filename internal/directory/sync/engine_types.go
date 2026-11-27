@@ -9,12 +9,14 @@ import (
 	"time"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
+	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
 
 // Ports of the Engine. Each is satisfied structurally by the production type named with it, so the engine
@@ -42,6 +44,14 @@ type (
 	Cursors interface {
 		Claim(ctx context.Context, tx store.Tx, k Key, l jobs.Lease) (Cursor, error)
 		CompleteScan(ctx context.Context, tx store.Tx, k Key, l jobs.Lease, at time.Time) (Cursor, error)
+	}
+	// PolicyStore stores a domain's password and lockout policy (inventory.PolicyWriter).
+	PolicyStore interface {
+		SetDomainPolicy(ctx context.Context, tx store.Tx, connection inventory.ConnectionID, nc inventory.GUID, p inventory.DomainPolicy, observed time.Time) error
+	}
+	// CycleWriter records a cycle (DM-26) in the caller's transaction (Cycles).
+	CycleWriter interface {
+		Record(ctx context.Context, tx store.Tx, rec CycleRecord) (Recorded, error)
 	}
 	// Domains lists the domain naming contexts the admin manages on a connection (DM-14.I1, FR-24). The
 	// engine reads exactly these and nothing else; it re-checks that each is a domain NC.
@@ -116,9 +126,26 @@ func (r *Refusal) Error() string { return "sync: the connection may not be read:
 // Is makes errors.Is(err, ErrRefused) true.
 func (r *Refusal) Is(target error) bool { return target == ErrRefused }
 
-// ConnectorError is a failed connector call: only the gRPC status code, never its message (which may carry
-// a directory value).
-type ConnectorError struct{ Code codes.Code }
+// ConnectorError is a failed connector call: the gRPC status code and the contract's ErrorCode when the
+// status carries one (both closed enums), never the message (which may carry a directory value).
+type ConnectorError struct {
+	Code codes.Code
+	// Reason is the connector contract's ErrorCode from the status details; unspecified when it sent none.
+	Reason connectorv1.ErrorCode
+}
+
+// connectorFailure is the typed form of a failed connector call.
+func connectorFailure(err error) *ConnectorError {
+	st := status.Convert(err)
+	ce := &ConnectorError{Code: st.Code()}
+	for _, d := range st.Details() {
+		if d, ok := d.(*connectorv1.ConnectorError); ok {
+			ce.Reason = d.GetCode()
+			break
+		}
+	}
+	return ce
+}
 
 func (e *ConnectorError) Error() string {
 	return "sync: the connector failed the call: " + e.Code.String()
@@ -182,10 +209,17 @@ type DomainReport struct {
 	// objects (a parent the search did not deliver, a cycle, a chain past the store's bound): the store keeps
 	// them with ancestry_complete false, which is out of every delegated scope.
 	AncestryUnresolved int
-	// GroupsPartial counts groups whose member list was not complete (a ranged value: the search never
-	// follows ranges) and MembersUnresolved the member values that named no object GUID. Their edges are
+	// GroupsPartial counts groups whose member list was not complete (a ranged value the Read follow-up could
+	// not finish: truncated, out of order or no terminal range) and MembersUnresolved the member values that named no object GUID. Their edges are
 	// added but no edge is removed on their account.
 	GroupsPartial, MembersUnresolved int
+	// FailureCause is the registered cause of the failed DM-26 row recorded for this domain's failed cycle;
+	// FailureUnrecorded says a failed cycle has no such row (no registered cause fits, or the write failed).
+	FailureCause      Cause
+	FailureUnrecorded bool
+	// GroupsCompleted counts groups whose ranged member list the engine finished with Read after the search
+	// delivered only its first range; they are complete and not counted in GroupsPartial.
+	GroupsCompleted int
 	// PrimaryGroupUnresolved counts principals whose primaryGroupID named no group of the domain.
 	PrimaryGroupUnresolved int
 	// PasswordChange counts, per outcome, the users whose Cannot Change Password state was read: the
@@ -208,6 +242,12 @@ type Engine struct {
 	Source   ConnectorSource
 	Ingester Ingest
 	Cursors  Cursors
+	// Policies receives the policy read off each domain head in the domain's last batch, in the same
+	// transaction as the pass. Nil stores none (every account's lockout state then reads Unknown).
+	Policies PolicyStore
+	// Cycles records the DM-26 row of every cycle: the complete row in the transaction of the last batch,
+	// a failed row in a transaction of its own.
+	Cycles CycleWriter
 	// Reconciler is the write side of Reconcile; Reconcile needs it, FullCycle does not.
 	Reconciler Reconciler
 	// Feed, Applier, FeedCursors and Passes are what IncrementalCycle needs on top of the above; FullCycle
@@ -224,7 +264,7 @@ type Engine struct {
 }
 
 func (e *Engine) ready() error {
-	if e == nil || e.Tenants == nil || e.Conns == nil || e.Domains == nil || e.Source == nil || e.Ingester == nil || e.Cursors == nil {
+	if e == nil || e.Tenants == nil || e.Conns == nil || e.Domains == nil || e.Source == nil || e.Ingester == nil || e.Cursors == nil || e.Cycles == nil {
 		return ErrNotConfigured
 	}
 	return nil

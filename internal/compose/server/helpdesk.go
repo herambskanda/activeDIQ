@@ -39,7 +39,6 @@ const hygieneWindow = 24 * time.Hour
 
 const (
 	uacDisabled = 0x2 // ACCOUNTDISABLE
-	macPurpose  = "helpdesk.caller-verification.mac"
 )
 
 // attributeReader is the live connector read of named attributes (*client.ConnectorReads).
@@ -217,33 +216,6 @@ func (s helpdeskSender) Send(ctx context.Context, t tenant.ID, f helpdesk.Factor
 	return nil
 }
 
-// helpdeskKeys is helpdesk.MACKey: a key derived from the tenant's active data key (DM-38.I2), so no extra
-// secret is stored and a shredded tenant key takes the MACs with it.
-type helpdeskKeys struct {
-	db  *store.DB
-	src *keys.KeySource
-}
-
-var _ helpdesk.MACKey = helpdeskKeys{}
-
-// Key implements helpdesk.MACKey.
-func (k helpdeskKeys) Key(ctx context.Context, t tenant.ID) ([]byte, error) {
-	var out []byte
-	err := k.db.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
-		dek, err := k.src.DEK(ctx, tx, t, 0)
-		if err != nil {
-			return err
-		}
-		defer dek.Destroy()
-		out, err = dek.Derive(macPurpose)
-		return err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("server: helpdesk MAC key: %w", err)
-	}
-	return out, nil
-}
-
 // helpdeskStack is what the composition root keeps of the help desk: its routes and the engine that the
 // retention job purges through.
 type helpdeskStack struct {
@@ -267,12 +239,16 @@ func buildHelpdesk(db *store.DB, sink audit.Sink, az *rbac.Authorizer, facts rba
 	if cr, ok := reads.(*client.ConnectorReads); ok {
 		ar = cr
 	}
+	macKey, err := helpdesk.NewTenantMACKey(db, keySrc)
+	if err != nil {
+		return helpdeskStack{}, fmt.Errorf("server: helpdesk MAC key: %w", err)
+	}
 	v := &helpdesk.Verifier{
 		DB: db, Audit: sink,
 		Destinations: helpdeskDestinations{reads: ar, inv: inventory.NewReader(db, nil)},
 		Authorizer:   helpdeskAuthorizer{az: az, facts: facts, accounts: idx},
 		Sender:       helpdeskSender{db: db, settings: settings.Store{}, mail: &mail.Sender{Dialer: eg}},
-		Keys:         helpdeskKeys{db: db, src: keySrc},
+		Keys:         macKey,
 	}
 	if throttle == nil {
 		return helpdeskStack{}, errors.New("server: helpdesk needs the shared rate-limit store")

@@ -7,15 +7,27 @@
 //
 // Verifier (verifier.go) is the engine: Issue sends on a user act only, Verify charges every attempt
 // before it looks at the code, Authorise consumes a verified challenge once for one operation, and the
-// Grant it returns binds to an operation.Request (grant.go). Every limit lives in PostgreSQL (migration
+// Grant it returns binds to an operation.Request (grant.go): one operation, one target and the set of Actions that operation runs (reset, unlock, or both), spent once. Every limit lives in PostgreSQL (migration
 // 0079), never in memory, so all nodes share it. The module owns helpdesk_caller_verifications and
 // nothing else; it reads the caller's destination and the technician's authority through ports
 // (ports.go) and never builds an LDAP filter, DN or message string from caller input.
 //
+// The ports have implementations over narrower seams (T-2143): NewDestinations over a live AccountSource
+// (one uniform ErrNoDestination), NewAuthorizer over a ScopeCheck and Identities, NewSender over a
+// Transport (NewMailTransport: TLS-only relay), NewMACKey over a DEKSource (HKDF of the tenant DEK, 32
+// bytes, never stored). NewVerifier refuses a Config with any port nil. The production AccountSource,
+// ScopeCheck and Identities adapters are follow-up tickets; until they exist compose does not start the
+// Verifier.
+//
 // Handlers (handlers.go, contract api/openapi/modules/helpdesk.yaml) are the HTTP edge: POST only, CSRF through apihost,
 // idempotent through IssueOnce and VerifyOnce (idempotency.go), one uniform refusal per route padded to RefusalFloor, and
-// per-session and per-IP limits on top of the engine's. Like the directory module it has no Action and no Module value yet,
-// so it is not in modules.gen.go. The four port adapters, the engine and the routes are built in the composition root
+// per-session and per-IP limits on top of the engine's. The Module (module.go) is in modules.gen.go and contributes the
+// verify permission. The four port adapters, the engine and the routes are built in the composition root
 // (internal/compose/server/helpdesk.go) because they need the connector read, the inventory, RBAC, the tenant key and the
 // mail relay; the same package runs the request-key retention job (helpdeskpurge.go). The sheet is a follow-up.
+//
+// The totp factor sends nothing: Issue opens a challenge with no code and Verify asks the TOTPVerifier port,
+// whose gate (authn.CallerTOTP) admits only an active factor with notice_state = 'sent' and cooling_off_until
+// passed. A factor that fails the gate is refused with no code evaluated and no attempt charged (AC-ENR-10,
+// AC-ENR-11), and a TOTP can never authorise the reset of that same TOTP (AC-ENR-7).
 package helpdesk

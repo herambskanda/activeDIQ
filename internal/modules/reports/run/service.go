@@ -80,7 +80,6 @@ const (
 	ReuseWindow     = 60 * time.Second
 	OpenRunLimit    = 4
 	DefaultRowCap   = 1_000_000
-	ResultRetention = 7 * 24 * time.Hour
 	RecordRetention = 30 * 24 * time.Hour
 	BatchSize       = 2000
 	JobTimeout      = 30 * time.Minute
@@ -184,6 +183,9 @@ type CreateInput struct {
 	Preset       string
 	Params       jsontext.Value // API-shape parameters; nil is "none"
 	RerunOf      *ID
+	// ScheduleID is the schedule a fire runs for (DM-73). A scheduled run is never a reuse of an earlier one:
+	// a fire reads the data as of now.
+	ScheduleID *string
 	// Zone is the runner's IANA time zone for PDF and HTML exports; empty is UTC.
 	Zone string
 }
@@ -234,7 +236,17 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (run Run, reused b
 			return err
 		}
 		var existing string
-		switch err := tx.QueryRow(ctx, findReusable, string(in.Chain.Requester.ID), qh[:], fp[:], ReuseWindow.Seconds(), zone).Scan(&existing); {
+		var source *string // a retry never reuses the run it retries
+		var rerun *string
+		if in.RerunOf != nil {
+			x := in.RerunOf.String()
+			source, rerun = &x, &x
+		}
+		reuseWindow := ReuseWindow.Seconds()
+		if in.ScheduleID != nil {
+			reuseWindow = 0
+		}
+		switch err := tx.QueryRow(ctx, findReusable, string(in.Chain.Requester.ID), qh[:], fp[:], reuseWindow, zone, source).Scan(&existing); {
 		case err == nil:
 			id, err := ParseID(existing)
 			if err != nil {
@@ -252,13 +264,8 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (run Run, reused b
 			return err
 		}
 		id := NewID()
-		var rerun *string
-		if in.RerunOf != nil {
-			x := in.RerunOf.String()
-			rerun = &x
-		}
 		if _, err := tx.Exec(ctx, insertRun, id.String(), in.DefinitionID, def.Def.Version, def.SHA256[:], preset, string(raw),
-			qh[:], fp[:], string(in.Chain.Requester.ID), string(chainJSON), rerun, string(cols), zone); err != nil {
+			qh[:], fp[:], string(in.Chain.Requester.ID), string(chainJSON), rerun, string(cols), zone, in.ScheduleID); err != nil {
 			return err
 		}
 		if _, err := s.Jobs.Enqueue(ctx, tx, jobs.Job{Kind: JobKind, Tenant: in.Tenant, Args: jobArgs{RunID: id.String()}, UniqueKey: id.String()}); err != nil {
@@ -280,11 +287,16 @@ func (s *Service) LockJobs(ctx context.Context, tx store.Tx) error {
 // CheckJobLimit returns ErrTooManyJobs when the tenant already has OpenRunLimit runs and exports not yet
 // finished. Call it under LockJobs.
 func (s *Service) CheckJobLimit(ctx context.Context, tx store.Tx) error {
+	return s.CheckJobRoom(ctx, tx, 1)
+}
+
+// CheckJobRoom returns ErrTooManyJobs unless n more jobs fit under OpenRunLimit. Call it under LockJobs.
+func (s *Service) CheckJobRoom(ctx context.Context, tx store.Tx, n int) error {
 	var open int
 	if err := tx.QueryRow(ctx, countOpen).Scan(&open); err != nil {
 		return err
 	}
-	if open >= OpenRunLimit {
+	if open+n > OpenRunLimit {
 		return ErrTooManyJobs
 	}
 	return nil
@@ -511,7 +523,11 @@ func (s *Service) finish(ctx context.Context, tx store.Tx, r Run, to State, reas
 		x := string(b)
 		doc = &x
 	}
-	tag, err := tx.Exec(ctx, finishRun, r.ID.String(), string(to), fr, now, now.Add(ResultRetention), doc, string(r.State))
+	keep, err := RetentionIn(ctx, tx)
+	if err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, finishRun, r.ID.String(), string(to), fr, now, now.Add(keep), doc, string(r.State))
 	if err != nil {
 		return err
 	}

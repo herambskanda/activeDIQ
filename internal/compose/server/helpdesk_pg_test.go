@@ -123,11 +123,15 @@ func TestHelpdeskCallerVerificationRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			macKey, err := helpdesk.NewTenantMACKey(e.db, ks.KeySource())
+			if err != nil {
+				t.Fatal(err)
+			}
 			v := &helpdesk.Verifier{DB: e.db, Audit: nopSink{},
 				Destinations: helpdeskDestinations{reads: attrs, inv: contacts},
 				Authorizer:   helpdeskAuthorizer{az: az, facts: facts, accounts: own},
 				Sender:       helpdeskSender{db: e.db, settings: fakeRelay{relay}, mail: &mail.Sender{Dialer: eg}},
-				Keys:         helpdeskKeys{db: e.db, src: ks.KeySource()},
+				Keys:         macKey,
 			}
 			tag := helpdesk.Handlers{Service: v, Throttle: limiter.NewMemoryStore(nil), Sleep: func(context.Context, time.Duration) {}}.Bind()
 			cfg := config.Config{APIBodyBudget: config.DefaultAPIBodyBudget, PublicURL: chainOrigin}

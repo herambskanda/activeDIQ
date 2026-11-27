@@ -15,6 +15,7 @@ var constructedReadOnly = map[string]struct{}{
 	"allowedchildclasseseffective":        {},
 	"sdrightseffective":                   {},
 	"msds-user-account-control-computed":  {},
+	"msds-replattributemetadata":          {},
 	"msds-userpasswordexpirytimecomputed": {},
 }
 
@@ -96,6 +97,15 @@ func DefaultSchema() *ldapfilter.Schema {
 			ldapfilter.AttrInfo{Name: "attributeSecurityGUID", OID: "1.2.840.113556.1.4.149", Syntax: ldapfilter.SynOctet},
 			ldapfilter.AttrInfo{Name: "rightsGuid", OID: "1.2.840.113556.1.4.340", Syntax: s},
 			ldapfilter.AttrInfo{Name: "searchFlags", OID: "1.2.840.113556.1.2.334", Syntax: ldapfilter.SynInt32},
+			// ReadPerDC (T-1143): the per-DC attribute set of the read group and the NTDS Settings attributes
+			// that say which DCs serve a domain.
+			ldapfilter.AttrInfo{Name: "lastLogon", OID: "1.2.840.113556.1.4.52", Syntax: ldapfilter.SynInt64},
+			ldapfilter.AttrInfo{Name: "logonCount", OID: "1.2.840.113556.1.4.169", Syntax: ldapfilter.SynInt32},
+			ldapfilter.AttrInfo{Name: "badPwdCount", OID: "1.2.840.113556.1.4.12", Syntax: ldapfilter.SynInt32},
+			ldapfilter.AttrInfo{Name: "badPasswordTime", OID: "1.2.840.113556.1.4.49", Syntax: ldapfilter.SynInt64},
+			ldapfilter.AttrInfo{Name: "lockoutTime", OID: "1.2.840.113556.1.4.662", Syntax: ldapfilter.SynInt64},
+			ldapfilter.AttrInfo{Name: "msDS-HasDomainNCs", OID: "1.2.840.113556.1.4.1820", Syntax: ldapfilter.SynDN},
+			ldapfilter.AttrInfo{Name: "msDS-isRODC", OID: "1.2.840.113556.1.4.1960", Syntax: ldapfilter.SynBool},
 			// directReports: the manager back-link, read by OBJECT_DELETE to learn whether removing the object
 			// clears other objects' manager (T-1632, contract §8.9 DELETE). Constructed: never filterable or writable.
 			ldapfilter.AttrInfo{Name: "directReports", OID: "1.2.840.113556.1.2.436", Syntax: ldapfilter.SynDN, Constructed: c},
@@ -128,6 +138,10 @@ func DefaultSchema() *ldapfilter.Schema {
 			ldapfilter.AttrInfo{Name: "jpegPhoto", Syntax: ldapfilter.SynOctet},
 			ldapfilter.AttrInfo{Name: "telephoneNumber", Syntax: s},
 			ldapfilter.AttrInfo{Name: "mobile", Syntax: s},
+			// otherMobile (multi-valued) and msDS-ReplAttributeMetaData (constructed, base-read only) serve
+			// the per-attribute change time of attrchange.go (T-2343). Name-only: no OID is verified in-repo.
+			ldapfilter.AttrInfo{Name: "otherMobile", Syntax: s},
+			ldapfilter.AttrInfo{Name: "msDS-ReplAttributeMetaData", Syntax: s, Constructed: c},
 			ldapfilter.AttrInfo{Name: "manager", Syntax: ldapfilter.SynDN},
 			// The published-printers report (T-1719, D13), read for printQueue objects. Name-only.
 			ldapfilter.AttrInfo{Name: "printerName", Syntax: s},
@@ -153,6 +167,11 @@ func DefaultSchema() *ldapfilter.Schema {
 			ldapfilter.AttrInfo{Name: "isDeleted", Syntax: ldapfilter.SynBool},
 			ldapfilter.AttrInfo{Name: "isRecycled", Syntax: ldapfilter.SynBool},
 			ldapfilter.AttrInfo{Name: "lastKnownParent", Syntax: ldapfilter.SynDN},
+			// Domain policy intervals (T-1936): Integer8 durations, not instants (filetime.FieldFor refuses
+			// them, so they arrive as Int64Value and are decoded by filetime.DecodeInterval).
+			ldapfilter.AttrInfo{Name: "lockoutDuration", Syntax: ldapfilter.SynInt64},
+			ldapfilter.AttrInfo{Name: "maxPwdAge", Syntax: ldapfilter.SynInt64},
+			ldapfilter.AttrInfo{Name: "msDS-LogonTimeSyncInterval", Syntax: ldapfilter.SynInt32},
 		)
 	})
 	return defaultSchema

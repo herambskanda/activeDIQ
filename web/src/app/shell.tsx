@@ -15,7 +15,13 @@ import {
   type PaletteStatus,
 } from "../ds/components";
 import { collectContributions, matchRoute, type WebModule } from "./modules";
-import { loadSession, SIGN_IN_PATH, type SessionClient, safeNext } from "./session";
+import {
+  applyAccountLocale,
+  loadSession,
+  SIGN_IN_PATH,
+  type SessionClient,
+  safeNext,
+} from "./session";
 import { SignInPage } from "./sign-in";
 import { navigate } from "./location";
 import {
@@ -85,6 +91,11 @@ export function Shell({
   }, [client]);
 
   useEffect(check, [check]);
+
+  // The saved account language drives locale resolution once there is an account to ask.
+  useEffect(() => {
+    if (session === "active") void applyAccountLocale(client);
+  }, [session, client]);
 
   useEffect(() => {
     const onPop = () => setPath(currentPath());

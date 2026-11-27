@@ -25,10 +25,12 @@ import {
 } from './worktree.mjs';
 import { candidateKey, launchGate, selectCandidates } from './candidates.mjs';
 import { setting } from './settings.mjs';
-import { EMBARGO_TAG, orderDoneQueue } from './mergequeue.mjs';
+import { EMBARGO_TAG, PARKED_TAG, mergeHold, orderDoneQueue } from './mergequeue.mjs';
 import { applyMigrationRenumber, blockedNote, preMergeSettings, runPreMergeTrain, splitTrain, unreadMove } from './premerge.mjs';
 import { postMergeVerifySettings, readKnownFindings, runPostMergeVerify } from './postmerge.mjs';
 import { git } from './git.mjs';
+import { loadPrescreenPass, savePrescreenPass } from './prescreenpass.mjs';
+import { diskCleanupSettings, lastCleanupMs, runDiskCleanup } from './diskcleanup.mjs';
 import { planDrop } from './culprit.mjs';
 import { effectiveTrainSize, mustGoAlone } from './trainsize.mjs';
 import { recordShadowSkip, runShadowGate, shadowGateSettings } from './shadowgate.mjs';
@@ -46,6 +48,10 @@ export { selectCandidates, launchGate } from './candidates.mjs';
  * @param {string} dir
  * @returns {number|null}
  */
+/** At most this many conflicting tickets are reopened in one merge pass, so a long run of them cannot start a burst of reworks. */
+const MAX_PRESCREEN_FAILURES = 3;
+const MAX_CONFLICT_REOPENS_PER_PASS = 5;
+
 export function diskFreeBytes(dir) {
   try {
     const st = fs.statfsSync(dir);
@@ -96,6 +102,7 @@ const kTokens = (n) => `${Math.round((n ?? 0) / 1000)}k`;
 
 /** The dispatcher. Create one per process; call {@link Dispatcher#run}. */
 const EMBARGO_REASON = 'tagged embargoed — held until fix day; remove the tag to merge (security-disclosure runbook §6)';
+const PARKED_REASON = 'parked — started while the merge queue clears; it merges when dispatcher.park_new_work is switched off';
 
 export class Dispatcher {
   /**
@@ -137,9 +144,17 @@ export class Dispatcher {
     this.runShadow = runShadowGate; // (ctx, ticket, {mainSha, branchSha, verdict, signal}) → record; replaceable in tests
     this.shadowRun = null; // shadow gate in flight (logs only, never blocks or decides anything)
     this.shadowAbort = null;
+    this.prescreenRuns = new Map(); // merge plan 4.4/5.4: ticket id -> {promise, abort} of each pre-screen in flight
+    this.prescreenPass = loadPrescreenPass(ctx); // merge plan 5.5/5.7: ticket id → the branch commit that passed the pre-screen (saved across restarts)
+    this.prescreened = new Map(this.prescreenPass); // ticket id → the branch commit already pre-screened (a saved pass is not screened again)
+    this.screenedSize = null; // merge plan 5.5: the size of the next train of pre-screened tickets (pre_merge.train_prescreened_max)
     this.verifyRun = null; // post-merge ci-full check in flight (never blocks a merge)
     this.verifyAbort = null;
     this.nextVerifyAt = 0; // ms; the cooldown between verify runs
+    this.cleanupRun = null; // merge plan 5.9: the disk cleanup in flight
+    this.nextLowDiskCleanup = 0; // ms; at most one extra cleanup an hour when free space is low
+    this.diskFree = diskFreeBytes; // (dir) → free bytes; replaceable in tests
+    this.execCleanup = undefined; // replaceable in tests
   }
 
   // ---- bookkeeping ------------------------------------------------------------------------
@@ -225,6 +240,7 @@ export class Dispatcher {
       await this.guard('security advisory poll', () => this.advisoryPoll());
       if (!this.stopping) await this.guard('merge', () => this.mergePass());
       if (!this.stopping) await this.guard('post-merge verify', () => this.maybeVerifyMain());
+      if (!this.stopping) await this.guard('disk cleanup', () => this.maybeCleanDisk());
       if (!this.stopping) await this.guard('launch', () => this.fill());
       if (this.daemon) this.heartbeat();
     } finally {
@@ -461,7 +477,7 @@ export class Dispatcher {
     const settings = preMergeSettings(this.ctx.config);
     const gated = settings.enabled;
     const concurrency = gated ? settings.concurrency : 1;
-    if (gated && this.gateLanes.length >= concurrency) return;
+    if (gated && this.gateLanes.length >= concurrency) { await this.guard('pre-screen', () => this.prescreenAhead(settings)); return; }
     const claimed = new Set(this.gateLanes.flatMap((lane) => lane.ids));
     const done = listEntities(this.ctx, 'tickets').filter((t) => t.status === 'done' && !claimed.has(t.id));
     const code = (t) => isCodeType(this.ctx.config, t.type);
@@ -469,12 +485,23 @@ export class Dispatcher {
     const pending = done.filter((t) => (code(t) ? t.links?.worktree : stranded.has(t.id)));
     const finished = orderDoneQueue(await this.settleLanded(pending), listEntities(this.ctx, 'tickets'));
     const head = this.heldOnMain.size ? await mainSha(this.ctx) : null;
-    const size = effectiveTrainSize(this.ctx, settings);
-    if (settings.train_size_max >= 2 && size !== this.lastTrainSize) {
-      appendEvent(this.ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `merge train size is now ${size} (largest allowed ${settings.train_size_max}; it follows the pass rate of the last gate verdicts)` });
+    let size = effectiveTrainSize(this.ctx, settings);
+    // Merge plan 5.5: with train_prescreened_max set, a train is built only from tickets that passed the pre-screen on their
+    // current branch commit, so it is big without being likely to fail. With none of them in line, the usual size applies.
+    const screened = new Set();
+    if (gated && settings.train_prescreened_max >= 2) {
+      for (const t of finished) if (code(t) && await this.passedPrescreen(t)) screened.add(t.id);
+      if (screened.size) size = this.screenedTrainSize(settings);
+    }
+    if ((settings.train_size_max >= 2 || screened.size) && size !== this.lastTrainSize) {
+      appendEvent(this.ctx, { actor: 'dispatcher', kind: 'dispatcher', text: screened.size
+        ? `merge train size is now ${size} (largest allowed ${settings.train_prescreened_max}; ${screened.size} pre-screened ticket(s) in line)`
+        : `merge train size is now ${size} (largest allowed ${settings.train_size_max}; it follows the pass rate of the last gate verdicts)` });
       this.lastTrainSize = size;
     }
     const train = [];
+    let stack = this.ctx.config.dispatcher.main_branch; // main plus the train so far (a commit once a ticket is in); null if it cannot be built
+    let reopened = 0;
     for (const ticket of finished) {
       if (head && this.heldOnMain.get(ticket.id) === head) continue;
       if (this.stopping) return;
@@ -484,13 +511,23 @@ export class Dispatcher {
         continue;
       }
       if ((this.gateRetryAt.get(ticket.id) ?? 0) > this.#nowMs()) continue;
+      if (screened.size && !screened.has(ticket.id)) continue; // not pre-screened yet: it waits its turn, the screened ones go first
+      if (size > 1) { // a ticket that does not merge cleanly with main would take a slot and give nothing back
+        if (reopened >= MAX_CONFLICT_REOPENS_PER_PASS) { if (await this.conflictsWithMain(ticket)) continue; }
+        else if (await this.reopenIfConflicting(ticket)) { reopened++; continue; }
+      }
       if (size > 1 && (await this.mustGateAlone(ticket))) { // go.mod, Makefile, *.mk, tools/ci: can break everyone else
         if (train.length) continue; // it goes first, alone, once it is at the front
         train.push(ticket);
         break;
       }
+      // Does it fit on top of the tickets already in this train? Two tickets that each merge cleanly with main can still
+      // clash with each other (the same generated API files, say): the second would be left out of the run, so the train
+      // would be one ticket. Such a ticket stays done and waits; the next clean one takes the slot.
+      if (size > 1 && train.length && stack && (await this.conflictDetail(ticket, stack)) !== null) continue;
       train.push(ticket);
       if (train.length >= size) break;
+      if (size > 1 && stack) stack = await this.stackOn(stack, ticket);
     }
     if (!train.length) return;
     const ids = train.map((t) => t.id);
@@ -509,6 +546,83 @@ export class Dispatcher {
     // Try to fill another lane in this same pass: the selection above already excludes this
     // lane's tickets (`claimed`), so a second call picks a disjoint train, up to `concurrency`.
     if (this.gateLanes.length < concurrency) await this.mergePass();
+  }
+
+  /**
+   * Merge plan 4.4: while every gate lane is busy, run the cheap pre-screen (`pre_merge.prescreen_argv`) on the first
+   * tickets of the line, one at a time and in the background. A ticket that fails it is reopened to its owner with no
+   * strike: the failure costs no gate run. A pass changes nothing, the ticket still gets the full gate. A ticket is
+   * pre-screened once per branch commit, and given up on after MAX_PRESCREEN_FAILURES so it cannot loop.
+   */
+  async prescreenAhead(settings) {
+    if (!settings.prescreen_ahead || this.stopping || !this.gateLanes.length) return;
+    if (this.prescreenRuns.size >= settings.prescreen_parallel) return;
+    const { ctx } = this;
+    const claimed = new Set(this.gateLanes.flatMap((lane) => lane.ids));
+    const all = listEntities(ctx, 'tickets');
+    const done = all.filter((t) => t.status === 'done' && !claimed.has(t.id) && isCodeType(ctx.config, t.type) && t.links?.worktree);
+    const head = this.heldOnMain.size ? await mainSha(ctx) : null;
+    let reach = settings.prescreen_lookahead || Math.max(1, effectiveTrainSize(ctx, settings));
+    if (settings.train_prescreened_max >= 2) reach = Math.max(reach, settings.train_prescreened_max * 2); // enough screened tickets to fill a train
+    let reopened = 0;
+    for (const ticket of orderDoneQueue(done, all).slice(0, reach)) {
+      if (this.prescreenRuns.size >= settings.prescreen_parallel) return;
+      if (this.prescreenRuns.has(ticket.id)) continue;
+      if (mergeHold(ticket, ctx.config) || (ticket.prescreen_failures ?? 0) >= MAX_PRESCREEN_FAILURES) continue;
+      if (head && this.heldOnMain.get(ticket.id) === head) continue;
+      const sha = (await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${branchName(ticket.id)}`])).stdout.trim();
+      if (!sha || this.prescreened.get(ticket.id) === sha) continue;
+      // Merge plan 5.5: a ticket that conflicts with main would take a place in the window and never pass, and with screened
+      // tickets in line the train builder skips it. Send it back now, as the train builder does, at most 5 per pass.
+      if (reopened < MAX_CONFLICT_REOPENS_PER_PASS) { if (await this.reopenIfConflicting(ticket)) { reopened++; continue; } }
+      this.prescreened.set(ticket.id, sha); // set first: a run that throws is not retried every tick
+      const abort = new AbortController();
+      const promise = this.guard(`pre-screen ${ticket.id}`, () => this.prescreenOne(ticket, settings, abort.signal))
+        .finally(() => { this.prescreenRuns.delete(ticket.id); this.requestTick = true; this.wake?.(); });
+      this.prescreenRuns.set(ticket.id, { promise, abort });
+    }
+  }
+
+  /** `main`'s commit with no landing in progress: never the state between a merge and its renumber commit. */
+  settledMainSha() {
+    return this.withMergeLock(() => mainSha(this.ctx));
+  }
+
+  /** True when the ticket's branch is at the commit that passed the pre-screen (a worker adding commits voids it). */
+  async passedPrescreen(ticket) {
+    const sha = this.prescreenPass.get(ticket.id);
+    if (!sha) return false;
+    const now = (await git(this.ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${branchName(ticket.id)}`])).stdout.trim();
+    if (now === sha) return true;
+    this.prescreenPass.delete(ticket.id);
+    savePrescreenPass(this.ctx, this.prescreenPass);
+    return false;
+  }
+
+  /** The size of the next train of pre-screened tickets: starts at 4, grows by one per clean train, halves per refused one. */
+  screenedTrainSize(settings) {
+    const max = settings.train_prescreened_max;
+    this.screenedSize = Math.min(max, Math.max(2, this.screenedSize ?? Math.min(4, max)));
+    return this.screenedSize;
+  }
+
+  /** Wait for every pre-screen in flight (tests, shutdown). */
+  async prescreenIdle() {
+    while (this.prescreenRuns.size) await Promise.all([...this.prescreenRuns.values()].map((r) => r.promise));
+  }
+
+  async prescreenOne(ticket, settings, signal) {
+    const { ctx } = this;
+    const sha = this.prescreened.get(ticket.id);
+    const verdict = await this.runGate(ctx, [ticket], { signal, argv: settings.prescreen_argv, mainSha: await this.settledMainSha() });
+    if (verdict.status === 'pass' && sha) { this.prescreenPass.set(ticket.id, sha); savePrescreenPass(ctx, this.prescreenPass); }
+    if (verdict.status !== 'blocked' || verdict.mainBroken) return;
+    const now = listEntities(ctx, 'tickets').find((t) => t.id === ticket.id);
+    if (!now || now.status !== 'done' || this.gateLanes.some((lane) => lane.ids.includes(ticket.id))) return; // it moved on meanwhile
+    const failures = (now.prescreen_failures ?? 0) + 1;
+    updateEntity(ctx, 'tickets', ticket.id, (t) => { t.prescreen_failures = failures; });
+    appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: `${ticket.id} failed the pre-screen (${settings.prescreen_argv.join(' ')}) while the gate was busy with another run, so it is reopened with no gate run spent and no strike: ${verdict.summary}` });
+    reopenTicket(ctx, ticket.id, 'dispatcher', blockedNote(verdict, ctx.config.dispatcher.main_branch));
   }
 
   /**
@@ -543,7 +657,7 @@ export class Dispatcher {
     const settings = postMergeVerifySettings(ctx.config);
     if (!settings.enabled || this.verifyRun || this.stopping) return;
     if (this.#nowMs() < this.nextVerifyAt) return;
-    const sha = await mainSha(ctx);
+    const sha = await this.settledMainSha();
     if (!sha) return;
     const known = readKnownFindings(ctx);
     if (known?.sha === sha) return; // nothing has landed since the last check
@@ -553,6 +667,33 @@ export class Dispatcher {
         this.verifyRun = null; this.verifyAbort = null;
         this.nextVerifyAt = this.#nowMs() + settings.cooldown_minutes * 60_000;
       });
+  }
+
+  /**
+   * Merge plan 5.9: remove old build caches once a day (`dispatcher.disk_cleanup.every_hours`), and again, at most hourly, whenever
+   * free space is below `trigger_free_gb`. It runs in the background like the verify, never blocks a tick, and only ever removes caches.
+   */
+  async maybeCleanDisk() {
+    const { ctx } = this;
+    const settings = diskCleanupSettings(ctx.config);
+    if (!settings.enabled || this.cleanupRun || this.stopping) return;
+    const now = this.#nowMs();
+    const free = this.diskFree(ctx.stateDir);
+    const low = free !== null && free < settings.trigger_free_gb * 1024 ** 3 && now >= this.nextLowDiskCleanup;
+    const due = now - lastCleanupMs(ctx) >= settings.every_hours * 3_600_000;
+    if (!due && !low) return;
+    this.nextLowDiskCleanup = now + 3_600_000;
+    this.cleanupRun = this.guard('disk cleanup', async () => {
+      const r = await runDiskCleanup(ctx, settings, { now, freeBytes: this.diskFree, exec: this.execCleanup });
+      const gb = (b) => (b / 1024 ** 3).toFixed(1);
+      const freed = r.freedBytes === null ? 'freed an unknown amount' : `free space changed by ${r.freedBytes >= 0 ? '+' : '-'}${gb(Math.abs(r.freedBytes))} GB`;
+      appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `disk cleanup (${low && !due ? `free space was ${gb(free)} GB` : 'daily'}): ${freed}${r.failures.length ? `; ${r.failures.length} step(s) failed: ${r.failures.join(' | ')}` : ''}` });
+    }).finally(() => { this.cleanupRun = null; });
+  }
+
+  /** Wait for a disk cleanup in flight (tests). */
+  async cleanupIdle() {
+    while (this.cleanupRun) await this.cleanupRun;
   }
 
   /** Wait for a post-merge verify in flight (tests, shutdown). */
@@ -615,13 +756,15 @@ export class Dispatcher {
    */
   holdEmbargoed(ticket) {
     const { ctx } = this;
-    if (!(ticket.tags ?? []).includes(EMBARGO_TAG)) {
+    const hold = mergeHold(ticket, ctx.config);
+    if (!hold) {
       if (ticket.links?.held) setTicketLinks(ctx, ticket.id, { held: null });
       return false;
     }
-    if (ticket.links?.held !== EMBARGO_REASON) {
-      setTicketLinks(ctx, ticket.id, { held: EMBARGO_REASON });
-      appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: `${ticket.id} merge held: ${EMBARGO_REASON}` });
+    const reason = hold === EMBARGO_TAG ? EMBARGO_REASON : PARKED_REASON;
+    if (ticket.links?.held !== reason) {
+      setTicketLinks(ctx, ticket.id, { held: reason });
+      appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: `${ticket.id} merge held: ${reason}` });
     }
     return true;
   }
@@ -685,6 +828,64 @@ export class Dispatcher {
    * the ticket that adds the findings is reopened. A member that conflicts with `main` is reopened
    * as before; one that conflicts with an earlier member stays `done` for the next train.
    */
+  /**
+   * The commit that is `base` with the ticket's branch merged in, built with git plumbing only (`merge-tree`, then
+   * `commit-tree`): nothing is checked out, no ref moves, the new commit is unreferenced. Null when the merge
+   * conflicts or git fails. Used to ask whether a ticket fits on top of the tickets already in a train.
+   */
+  async stackOn(base, ticket) {
+    const { ctx } = this;
+    try {
+      const r = await git(ctx.root, ['merge-tree', '--write-tree', base, `refs/heads/${branchName(ticket.id)}`]);
+      if (r.code !== 0) return null;
+      const tree = r.stdout.trim().split('\n')[0];
+      const c = await git(ctx.root, ['-c', 'user.name=factory', '-c', 'user.email=factory@localhost', 'commit-tree', tree,
+        '-p', base, '-p', `refs/heads/${branchName(ticket.id)}`, '-m', `train stack ${ticket.id}`]);
+      return c.code === 0 ? c.stdout.trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** True when merging the ticket's branch into main would conflict right now. Read-only: nothing is merged. */
+  async conflictsWithMain(ticket) {
+    return (await this.conflictDetail(ticket)) !== null;
+  }
+
+  /** The git conflict lines (at most 6) when the branch conflicts with main, else null. Read-only. */
+  async conflictDetail(ticket, against = this.ctx.config.dispatcher.main_branch) {
+    const { ctx } = this;
+    try {
+      const r = await git(ctx.root, ['merge-tree', '--write-tree', against, `refs/heads/${branchName(ticket.id)}`]);
+      if (r.code !== 1) return null; // 0 = clean; anything else is a git error, not a known conflict
+      // A missing branch also exits 1 (with an error on stderr and no conflict lines), so a conflict is only
+      // what git says it is: at least one CONFLICT line.
+      const lines = r.stdout.split('\n').filter((l) => /^CONFLICT/.test(l)).slice(0, 6);
+      return lines.length ? lines.join(' | ') : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Merge plan 4.3: a ticket that conflicts with main is reopened for its owner now, as the single-ticket path
+   * does, instead of being put in a train, where it takes a slot and is only reopened after the whole gate run.
+   * Never merges anything: the check is `git merge-tree`, and the reopen needs the conflict to be found again
+   * under the merge lock, so main moving in between cannot turn this into an untested merge.
+   * @returns {Promise<boolean>} true when the ticket was reopened
+   */
+  async reopenIfConflicting(ticket) {
+    if (!(await this.conflictsWithMain(ticket))) return false;
+    return this.withMergeLock(async () => {
+      const detail = await this.conflictDetail(ticket);
+      if (detail === null) return false;
+      const { ctx } = this;
+      const main = ctx.config.dispatcher.main_branch;
+      reopenTicket(ctx, ticket.id, 'dispatcher', `merging ${branchName(ticket.id)} into ${main} conflicted (${detail}). Merge ${main} into the branch, resolve the conflicts, re-run the tests and advance again.${ticket.links?.worktree ? '' : ` This ${ticket.type} ticket works in the main checkout, so do the merge in a temporary worktree: git worktree add <dir> ${branchName(ticket.id)}.`}`);
+      return true;
+    });
+  }
+
   /** True when the ticket changes go.mod, the Makefile, an .mk file or tools/ci, or its files cannot be read. */
   async mustGateAlone(ticket) {
     const { ctx } = this;
@@ -746,7 +947,31 @@ export class Dispatcher {
     }
   }
 
-  async gateGroup(group, signal) {
+  /**
+   * Merge plan 5.12: the cheap check of a train before its full gate run, and of every part a refused train is cut into.
+   * Returns its verdict only when it refuses; null means "run the full gate", also when the check itself could not
+   * judge: it saves time, the full gate is what protects `main`.
+   */
+  async checkTrain(group, split, settings, mainSha, signal) {
+    if (!settings.train_check_argv || (group.length < 2 && !split)) return null;
+    const label = group.map((t) => t.id).join(', ');
+    const say = (text) => appendEvent(this.ctx, { actor: 'dispatcher', kind: 'dispatcher', text });
+    try {
+      const verdict = await this.runGate(this.ctx, group, { signal, mainSha, argv: settings.train_check_argv });
+      if (verdict.status !== 'blocked') {
+        say(`train check on ${label} found nothing new; running the full gate`);
+        return null;
+      }
+      say(`train check refused ${label} before the full gate run`);
+      return { ...verdict, summary: `${verdict.summary} (found by the train check, before the full gate)` };
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      say(`train check on ${label} could not judge (${String(err.message).slice(0, 300)}); running the full gate`);
+      return null;
+    }
+  }
+
+  async gateGroup(group, signal, split = false) {
     const { ctx } = this;
     const main = ctx.config.dispatcher.main_branch;
     const settings = preMergeSettings(ctx.config);
@@ -754,15 +979,20 @@ export class Dispatcher {
     let verdict;
     // What the real gate is about to judge, so the shadow gate can replay exactly that merge later.
     const shadowBase = group.length === 1 && shadowGateSettings(ctx.config).enabled ? await this.shadowBase(group[0]) : null;
+    let early = false; // the verdict is the train check's refusal: no full run was spent
     try {
-      verdict = await this.runGate(ctx, group, { signal });
+      const mainSha = await this.settledMainSha();
+      verdict = await this.checkTrain(group, split, settings, mainSha, signal);
+      early = verdict !== null;
+      verdict ??= await this.runGate(ctx, group, { signal, mainSha });
     } catch (err) {
       // The gate could not judge (timeout, stop, worktree failure): never merge on that. Retry later.
-      for (const id of ids) this.gateRetryAt.set(id, this.#nowMs() + 10 * 60_000);
+      // An error that names its ticket (a failed trial merge) holds only that one back, so the others can go.
+      for (const id of err.ticketIds ?? ids) this.gateRetryAt.set(id, this.#nowMs() + 10 * 60_000);
       throw err;
     }
     for (const id of ids) this.gateRetryAt.delete(id);
-    if (shadowBase) this.startShadow(group[0], shadowBase, verdict);
+    if (shadowBase && !early) this.startShadow(group[0], shadowBase, verdict);
     if (verdict.fastLane) {
       const fl = verdict.fastLane;
       const result = fl.ok ? (fl.code === 0 ? 'passed' : `failed (exit ${fl.code})`) : 'could not complete';
@@ -772,11 +1002,23 @@ export class Dispatcher {
         text: `fast lane (${fl.argv.join(' ')}) on ${ids.join(', ')} ${result} in ${fl.seconds}s — ${agreement}. Logging only; does not affect this merge. Log: ${fl.log}`,
       });
     }
+    if (!early && !split && group.length > 1 && settings.train_prescreened_max >= 2 && group.every((t) => this.prescreenPass.has(t.id)) && !verdict.mainBroken) {
+      const before = this.screenedTrainSize(settings);
+      if (verdict.status === 'pass') this.screenedSize = Math.min(settings.train_prescreened_max, before + 1);
+      else if (verdict.status === 'blocked') this.screenedSize = Math.max(2, Math.floor(before / 2));
+      if (this.screenedSize !== before) appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `train of pre-screened tickets ${verdict.status === 'pass' ? 'passed' : 'was refused'}: the next one holds up to ${this.screenedSize}` });
+    }
     const conflicts = verdict.conflicts ?? [];
     const memberIds = verdict.members ?? ids;
     for (const c of conflicts) {
       const ticket = group.find((t) => t.id === c.id);
-      if (c.withMain) { await this.withMergeLock(() => this.mergeOne(ticket)); continue; } // reports the conflict and reopens it
+      if (c.withMain) { // never mergeOne here: no gate has judged this ticket, so nothing may land it
+        if (!(await this.reopenIfConflicting(ticket))) {
+          this.gateRetryAt.set(c.id, this.#nowMs() + 10 * 60_000);
+          appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: c.id, text: `${c.id}: the trial merge reported a conflict that a second check does not find on ${main} (${c.detail}); not merged, it is tried again later` });
+        }
+        continue;
+      }
       appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: c.id, text: `${c.id} conflicts with an earlier ticket in its merge train (${c.detail}); it stays done and waits for the next train` });
     }
     const members = group.filter((t) => memberIds.includes(t.id));
@@ -803,31 +1045,39 @@ export class Dispatcher {
           this.refuseTicket(ticket, { ...verdict, findings: own, summary: `${verdict.summary} (in a train with ${memberIds.filter((m) => m !== id).join(', ')}; these findings are in files only ${id} changed)` }, settings, main);
         }
         const rest = members.filter((t) => plan.keep.includes(t.id));
-        if (rest.length && !this.stopping) await this.gateGroup(rest, signal);
+        if (rest.length && !this.stopping) await this.gateGroup(rest, signal, true);
         for (const id of suspects) {
           if (this.stopping) break;
-          await this.gateGroup(members.filter((t) => t.id === id), signal); // its own verdict: a pass merges it, a refusal is its strike
+          await this.gateGroup(members.filter((t) => t.id === id), signal, true); // its own verdict: a pass merges it, a refusal is its strike
         }
         return;
       }
       appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `pre-merge gate refused the train ${memberIds.join(', ')}: ${verdict.summary}; splitting it in halves to find the ticket that adds the findings` });
       const [first, second] = splitTrain(members);
-      await this.gateGroup(first, signal);
-      if (!this.stopping) await this.gateGroup(second, signal);
+      await this.gateGroup(first, signal, true);
+      if (!this.stopping) await this.gateGroup(second, signal, true);
       return;
     }
     // With more than one gate lane in flight (pre_merge.concurrency), a sibling lane can land on
     // `main` while this one was still running its own dry run: this verdict was judged against
-    // `verdict.mainSha`, not whatever `main` is now. The check and the merge happen inside one
-    // `withMergeLock` call per ticket — not checked, then separately merged — so a sibling cannot
-    // land in the gap between this lane's check and its own merge; whichever lane gets the lock
-    // first for a given main commit wins it, and the other correctly finds it stale on its turn.
-    // On a mismatch the remaining members are left `done` for a fresh gate run — never merged
-    // unvalidated. (With concurrency 1 this can never fire: nothing else can move main meanwhile.)
+    // `verdict.mainSha`, not whatever `main` is now. All the merges of the group and the re-applied
+    // renumber happen inside ONE `withMergeLock` call, so a sibling cannot land between this lane's
+    // staleness check and its merge, and nothing that reads `main` through `settledMainSha` can see
+    // the half-landed state: between a merge and the renumber commit `main` holds two migrations with
+    // one number (merge plan 5.10). On a mismatch the remaining members are left `done` for a fresh
+    // gate run — never merged unvalidated. (With concurrency 1 this can never fire: nothing else can
+    // move main meanwhile.)
+    await this.withMergeLock(() => this.landGroup(members, memberIds, verdict, settings, train));
+  }
+
+  /** Merge a passed group into `main` and re-apply its renumber. The caller holds the merge lock. */
+  async landGroup(members, memberIds, verdict, settings, train) {
+    const { ctx } = this;
+    const main = ctx.config.dispatcher.main_branch;
     let expectedHead = verdict.mainSha;
     let landedAll = true;
     for (const ticket of members) {
-      const merged = await this.withMergeLock(async () => {
+      const merged = await (async () => {
         if (!expectedHead) { await this.mergeOne(ticket); return true; } // no mainSha on the verdict: cannot check, merge as before
         const head = (await git(ctx.root, ['rev-parse', 'HEAD'])).stdout.trim();
         if (head !== expectedHead) {
@@ -853,7 +1103,7 @@ export class Dispatcher {
         await this.mergeOne(ticket);
         expectedHead = (await git(ctx.root, ['rev-parse', 'HEAD'])).stdout.trim();
         return true;
-      });
+      })();
       if (!merged) { landedAll = false; break; }
     }
     // Captured before any real merge of this group: `applyRenumberToMain` needs the same base the
@@ -861,13 +1111,11 @@ export class Dispatcher {
     // every member actually landed (a staleness break above means the renumbered tree never fully
     // formed on real main).
     if (landedAll && verdict.renumber?.length) {
-      await this.withMergeLock(async () => {
-        const head = (await git(ctx.root, ['rev-parse', 'HEAD'])).stdout.trim();
-        if (head === expectedHead) { await this.applyRenumberToMain(verdict.renumber, memberIds, verdict.mainSha); return; }
-        appendEvent(ctx, {
-          actor: 'dispatcher', kind: 'dispatcher',
-          text: `${memberIds.join(', ')}: a sibling gate lane landed right after this group merged, before the gate's auto-renumber could be re-applied to ${main}; the next gate run on migrations fixes it again (T-1067)`,
-        });
+      const head = (await git(ctx.root, ['rev-parse', 'HEAD'])).stdout.trim();
+      if (head === expectedHead) { await this.applyRenumberToMain(verdict.renumber, memberIds, verdict.mainSha); return; }
+      appendEvent(ctx, {
+        actor: 'dispatcher', kind: 'dispatcher',
+        text: `${memberIds.join(', ')}: main moved right after this group merged, before the gate's auto-renumber could be re-applied to ${main}; the next gate run on migrations fixes it again (T-1067)`,
       });
     }
   }
@@ -999,12 +1247,17 @@ export class Dispatcher {
 
     let ticket = candidate.create ? this.materialize(candidate.create) : candidate.ticket;
     if (ticket.status === 'ready') ticket = claimTicket(ctx, ticket.id, 'dispatcher', await unmergedBranches(ctx, ticket.depends_on ?? []));
+    // Merge plan 5.8: work started under hold_ready by park_new_work is tagged, so its branch stays out of the merge queue.
+    if (candidate.park && !(ticket.tags ?? []).includes(PARKED_TAG)) {
+      ticket = updateEntity(ctx, 'tickets', ticket.id, (t) => { t.tags = [...(t.tags ?? []), PARKED_TAG]; });
+      appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: `${ticket.id} started as parked work (park_new_work): it will not enter the merge queue` });
+    }
 
     const isolated = isCodeType(config, ticket.type) && !this.shared;
     let cwd = ctx.root;
     if (isolated) {
       try {
-        const worktree = await ensureWorktree(ctx, ticket.id);
+        const worktree = await this.withMergeLock(() => ensureWorktree(ctx, ticket.id)); // a new branch starts from a fully landed main
         cwd = worktree.path;
         ticket = setTicketLinks(ctx, ticket.id, { branch: worktree.branch, worktree: worktree.path });
       } catch (err) {
@@ -1097,6 +1350,10 @@ export class Dispatcher {
       for (const lane of this.gateLanes) lane.abort.abort();
       await this.gateIdle();
     }
+    if (this.prescreenRuns.size) { // restart only; the pre-screens belong to this process
+      for (const r of this.prescreenRuns.values()) r.abort.abort();
+      await this.prescreenIdle();
+    }
     if (this.verifyRun) { // restart only; a verify belongs to this process the same way a gate does
       this.verifyAbort?.abort();
       await this.verifyIdle();
@@ -1143,6 +1400,7 @@ export class Dispatcher {
     for (const lane of this.gateLanes) lane.abort.abort();
     this.verifyAbort?.abort();
     this.shadowAbort?.abort();
+    for (const r of this.prescreenRuns.values()) r.abort.abort();
     this.wake?.();
   }
 
