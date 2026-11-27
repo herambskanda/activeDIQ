@@ -104,7 +104,7 @@ func TestConnectionSummaryOverHTTP(t *testing.T) {
 			t.Fatalf("anonymous summary: %d", w.Code)
 		}
 
-		// The count is the tenant's own, whole (not trimmed to a grant), and discarded ones are gone.
+		// The count is the tenant's own, whole (not trimmed to a grant).
 		reg := connection.NewRegistry(db)
 		for i := 0; i < 2; i++ {
 			if _, err := reg.Create(context.Background(), other, connection.New{Kind: connection.KindEntraTenant, DisplayName: "t", CredentialID: "11111111-1111-4111-8111-111111111111"}); err != nil {

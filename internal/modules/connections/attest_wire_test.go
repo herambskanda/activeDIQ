@@ -30,15 +30,15 @@ func (r *recAuthz) Authorize(_ context.Context, _ authority.Chain, _ authz.Permi
 	return nil
 }
 
-// Unconfigured, the module registers no API tag (the attestation routes stay unmounted) but still
-// registers the permission; configured, it registers exactly its own tag.
+// Unconfigured, the module still registers its API tag (the connection summary stays mounted; the
+// attestation routes fail closed) and the permission; configured, it registers exactly its own tag.
 func TestAttestationRoutesFollowConfig(t *testing.T) {
 	c, err := moduletest.Register(New(platform.Deps{}, directory.Services{}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(c.API()); n != 0 {
-		t.Fatalf("unconfigured: %d tags", n)
+	if n := len(c.API()); n != 1 {
+		t.Fatalf("unconfigured: %d tags, want 1", n)
 	}
 	var has bool
 	for _, p := range c.Permissions() {
