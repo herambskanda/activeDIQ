@@ -36,8 +36,9 @@ import (
 	"github.com/skenzeriq/activediq/internal/connector/ad"
 	"github.com/skenzeriq/activediq/internal/connector/graph"
 	"github.com/skenzeriq/activediq/internal/connector/graph/graphtest"
-	"github.com/skenzeriq/activediq/internal/connector/read"
+	"github.com/skenzeriq/activediq/internal/connector/provider"
 	"github.com/skenzeriq/activediq/internal/connector/rights"
+	"github.com/skenzeriq/activediq/internal/connector/service"
 	"github.com/skenzeriq/activediq/internal/connector/write"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/client"
@@ -93,7 +94,7 @@ var saasObj = guid.GUID{0xaa, 2}
 
 func (c *saasConnector) Identity() *connectorv1.DirectoryIdentity { return c.ident }
 func (c *saasConnector) BoundDC(context.Context) (*connectorv1.DcIdentity, error) {
-	return &connectorv1.DcIdentity{DsaGuid: write.GUIDToWire(guid.GUID{0x22, 3}), DnsHostname: "dc1"}, nil
+	return &connectorv1.DcIdentity{DsaGuid: provider.GUIDToWire(guid.GUID{0x22, 3}), DnsHostname: "dc1"}, nil
 }
 func (c *saasConnector) Read(context.Context, guid.GUID, []string, int) (*ad.Entry, error) {
 	c.reads.Add(1)
@@ -110,8 +111,8 @@ func (c *saasConnector) Syntax(n string) (ldapfilter.Syntax, bool) {
 	return ldapfilter.SynString, true
 }
 func (c *saasConnector) CanonicalAttr(n string) (string, error) { return n, nil }
-func (c *saasConnector) Classify(context.Context, guid.GUID) (write.Verdict, error) {
-	return write.Verdict{}, nil
+func (c *saasConnector) Classify(context.Context, guid.GUID) (provider.Verdict, error) {
+	return provider.Verdict{}, nil
 }
 func (c *saasConnector) ParseFilter(f *connectorv1.Filter) (ldapfilter.Filter, error) {
 	return ldapfilter.ParseFilterAST(f, ldapfilter.NewSchema(ldapfilter.AttrInfo{Name: "cn", Syntax: ldapfilter.SynString}), nil, ldapfilter.Limits{})
@@ -127,15 +128,15 @@ func (c *saasConnector) ScopedSearch(context.Context, ad.ScopedRequest, func(*ad
 type saasProv struct{ *saasConnector }
 
 func (saasProv) Kind() connectorv1.ProviderKind { return connectorv1.ProviderKind_PROVIDER_KIND_AD }
-func (p saasProv) Classify(context.Context, guid.GUID, []guid.GUID) (write.Verdict, error) {
+func (p saasProv) Classify(context.Context, guid.GUID, []guid.GUID) (provider.Verdict, error) {
 	p.plans.Add(1)
-	return write.Verdict{}, nil
+	return provider.Verdict{}, nil
 }
-func (p saasProv) Anchors(context.Context, guid.GUID) (write.Anchors, error) {
+func (p saasProv) Anchors(context.Context, guid.GUID) (provider.Anchors, error) {
 	p.plans.Add(1)
-	return write.Anchors{}, nil
+	return provider.Anchors{}, nil
 }
-func (p saasProv) PropertyGuard(context.Context) (write.PropertyGuard, error) {
+func (p saasProv) PropertyGuard(context.Context) (provider.PropertyGuard, error) {
 	p.plans.Add(1)
 	return nil, errors.New("none")
 }
@@ -144,28 +145,17 @@ type saasNopBase struct{}
 
 func (saasNopBase) Append(string, []write.Mark) error { return nil }
 
-type saasStubDir struct{ rights.ADDirectory }
-
 func (c *saasConnector) binding(t *testing.T) fleet.Binding {
 	t.Helper()
 	gate, err := write.NewGateBook(saasNopBase{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := rights.NewVerifyHandler(rights.VerifyConfig{Dir: saasStubDir{}, Epoch: rights.NewEpochState(nil, nil, nil),
-		Directory: c.ident, Gate: gate, OnLocalRecordFailed: gate.CloseLocalRecordFailed, ConnectionID: c.conn})
+	svc, err := service.New(saasProv{c}, service.Deps{Gate: gate, Epoch: rights.NewEpochState(nil, nil, nil), ConnectionID: c.conn})
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := read.New(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w, err := write.New(saasProv{c}, gate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := connector.TunnelBinding(v, r, w)
+	b, err := connector.TunnelBinding(svc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +347,7 @@ func ref(conn string, ident *connectorv1.DirectoryIdentity) *connectorv1.Connect
 }
 
 func readReq(r *connectorv1.ConnectionRef) *connectorv1.ReadRequest {
-	return &connectorv1.ReadRequest{Connection: r, Guid: write.GUIDToWire(saasObj), Attributes: []string{"cn"}}
+	return &connectorv1.ReadRequest{Connection: r, Guid: provider.GUIDToWire(saasObj), Attributes: []string{"cn"}}
 }
 
 // readOnce calls Read and returns the header text and the error that ended the stream.
@@ -382,7 +372,7 @@ func readOnce(ctx context.Context, cc grpc.ClientConnInterface, req *connectorv1
 }
 
 func writeTarget() *connectorv1.WriteTarget {
-	return &connectorv1.WriteTarget{Object: write.GUIDToWire(saasObj)}
+	return &connectorv1.WriteTarget{Object: provider.GUIDToWire(saasObj)}
 }
 
 // refusedAsInvalid fails unless err is the connector's own refusal of the request (InvalidArgument, which
