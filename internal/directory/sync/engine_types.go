@@ -43,7 +43,7 @@ type (
 	// Cursors is the lease-fenced cursor store (Store).
 	Cursors interface {
 		Claim(ctx context.Context, tx store.Tx, k Key, l jobs.Lease) (Cursor, error)
-		CompleteScan(ctx context.Context, tx store.Tx, k Key, l jobs.Lease, at time.Time) (Cursor, error)
+		CompleteScan(ctx context.Context, tx store.Tx, k Key, l jobs.Lease, at time.Time, dsa string) (Cursor, error)
 	}
 	// PolicyStore stores a domain's password and lockout policy (inventory.PolicyWriter).
 	PolicyStore interface {
@@ -103,6 +103,9 @@ var (
 	ErrIncomplete = errors.New("sync: the search ended without a completion marker")
 	// ErrProtocol: the connector's stream broke the ScopedSearch contract.
 	ErrProtocol = errors.New("sync: the search stream violates the contract")
+	// ErrPinUnverified: the reconcile listing cannot be tied to the DC the full read used, because no full
+	// read recorded one or the connector answered from another DC. Nothing is deleted.
+	ErrPinUnverified = errors.New("sync: the listing is not from the DC the full read used")
 	// ErrConnector: the connector refused or failed the call. The detail is *ConnectorError.
 	ErrConnector = errors.New("sync: the connector failed the call")
 )

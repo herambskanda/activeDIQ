@@ -412,7 +412,7 @@ func ops(t *testing.T) []op {
 			return err
 		}, dsync.StateIncremental},
 		{"CompleteScan", func(e *env, tx store.Tx, ctx context.Context, k dsync.Key, l jobs.Lease) error {
-			_, err := e.store.CompleteScan(ctx, tx, k, l, time.Now().Add(-time.Second))
+			_, err := e.store.CompleteScan(ctx, tx, k, l, time.Now().Add(-time.Second), "")
 			return err
 		}, dsync.StateIncremental},
 		{"RequireResync", func(e *env, tx store.Tx, ctx context.Context, k dsync.Key, l jobs.Lease) error {
@@ -869,7 +869,7 @@ func TestCompleteScan(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		scan := func(l jobs.Lease, k dsync.Key, at time.Time) error {
 			return e.tx(e.a, func(ctx context.Context, tx store.Tx) error {
-				_, err := e.store.CompleteScan(ctx, tx, k, l, at)
+				_, err := e.store.CompleteScan(ctx, tx, k, l, at, "")
 				return err
 			})
 		}
@@ -881,6 +881,9 @@ func TestCompleteScan(t *testing.T) {
 			t.Fatalf("CompleteScan: %v", err)
 		}
 		c := e.get(t, k)
+		if c.FullReadDSA != "" {
+			t.Fatalf("full-read DSA %q recorded from an empty one", c.FullReadDSA)
+		}
 		if c.State != dsync.StateIncremental || c.HasCookie || !c.LastFullSync.Equal(t1) {
 			t.Fatalf("after the scan: %v, last full sync %v; want incremental, no cookie, %v", c, c.LastFullSync, t1)
 		}
