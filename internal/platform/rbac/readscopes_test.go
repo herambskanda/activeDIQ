@@ -115,7 +115,19 @@ func withToken(tok authz.Token) rsOpt {
 	return func(x *rsEnv) {
 		x.tokens = &tok
 		x.opts = append(x.opts, WithTokens(fakeTokens{tok: tok}))
-		x.chain.Via = []authority.Principal{{ID: "tok-1", Kind: authority.APIToken}}
+		x.chain.Via = append(x.chain.Via, authority.Principal{ID: "tok-1", Kind: authority.APIToken})
+	}
+}
+
+// withPolicy puts an automation hop in the chain and gives the policy these assignments, as the
+// automation subject, as Authorizer.automation reads them.
+func withPolicy(pas ...Assignment) rsOpt {
+	return func(x *rsEnv) {
+		for i := range pas {
+			pas[i].Subject = SubjectAutomation
+		}
+		x.src.sub = pas
+		x.chain.Via = append(x.chain.Via, authority.Principal{ID: policy, Kind: authority.Automation})
 	}
 }
 
@@ -383,7 +395,9 @@ func TestReadScopesFor_UnsupportedChains(t *testing.T) {
 	for name, c := range map[string]authority.Chain{
 		"no requester": {},
 		"not human":    {Requester: authority.Principal{ID: "svc", Kind: authority.System}},
-		"automation":   {Requester: authority.Principal{ID: acct, Kind: authority.Human}, Via: []authority.Principal{{ID: policy, Kind: authority.Automation}}},
+		"two policies": {Requester: authority.Principal{ID: acct, Kind: authority.Human}, Via: []authority.Principal{
+			{ID: policy, Kind: authority.Automation}, {ID: "p2", Kind: authority.Automation}}},
+		"a system hop": {Requester: authority.Principal{ID: acct, Kind: authority.Human}, Via: []authority.Principal{{ID: "svc", Kind: authority.System}}},
 		"two tokens": {Requester: authority.Principal{ID: acct, Kind: authority.Human}, Via: []authority.Principal{
 			{ID: "t1", Kind: authority.APIToken}, {ID: "t2", Kind: authority.APIToken}}},
 	} {
@@ -500,4 +514,84 @@ func TestReadScopesFor_ReasonsAreSortedAndUnique(t *testing.T) {
 	if s.Summary() == "" {
 		t.Fatal("summary must say something for scope_applied")
 	}
+}
+
+func TestReadScopesFor_AutomationPolicyLayer(t *testing.T) {
+	ncA := Root{Kind: NamingContext, Connection: conn, GUID: ncHead}
+	as := []Assignment{runAs("a1", reportsP, ncA)}
+	pol := func(roots ...Root) Assignment { return runAs("p1", reportsP, roots...) }
+
+	t.Run("the policy's grants become a separate layer, the requester's stay the grants", func(t *testing.T) {
+		s, err := produce(t, as, withPolicy(pol(subtreeA, excludeB)))
+		if err != nil || s.Empty() {
+			t.Fatalf("empty=%v err=%v", s.Empty(), err)
+		}
+		l, ok := s.Policy()
+		want := authz.ScopeGrant{
+			Include: []authz.ScopeTerm{termOf3(t, authz.TermSubtree, conn, ouA)},
+			Exclude: []authz.ScopeTerm{termOf3(t, authz.TermSubtree, conn, ouB)},
+		}
+		if !ok || len(l.Grants) != 1 || !slices.Equal(l.Grants[0].Include, want.Include) || !slices.Equal(l.Grants[0].Exclude, want.Exclude) {
+			t.Fatalf("policy layer %v %+v", ok, l)
+		}
+		if g := s.Terms(); len(g) != 1 || g[0].Include[0].Kind != authz.TermNamingContext {
+			t.Fatalf("grants = %+v", g)
+		}
+		if _, tok := s.Token(); tok {
+			t.Fatal("no token in the chain")
+		}
+	})
+	t.Run("no automation hop has no policy layer", func(t *testing.T) {
+		s, _ := produce(t, as)
+		if _, ok := s.Policy(); ok {
+			t.Fatal("policy layer without an automation hop")
+		}
+	})
+	t.Run("a policy that is not granted the permission grants nothing", func(t *testing.T) {
+		for name, pa := range map[string][]Assignment{
+			"no assignments": nil,
+			"other perm":     {runAs("p1", []authz.Permission{"x.y"}, subtreeA)},
+			"only tenant":    {runAs("p1", reportsP, Root{Kind: TenantStore, Connection: tenantID, GUID: tenantID})},
+			"tenant owner":   {{ID: "p1", Permissions: reportsP, TenantOwner: true, Roots: []Root{subtreeA}}},
+			"only a via":     {{ID: "p1", Permissions: reportsP, Roots: []Root{subtreeA}, Via: &authz.Derivation{}}},
+		} {
+			s, err := produce(t, as, withPolicy(pa...))
+			if err != nil || !s.Empty() || !hasReason(s, ReasonScopePolicyNoGrant) {
+				t.Errorf("%s: empty=%v reasons=%v err=%v", name, s.Empty(), s.Reasons(), err)
+			}
+			if _, ok := s.Policy(); !ok {
+				t.Errorf("%s: the layer must be present (and empty), not absent", name)
+			}
+		}
+	})
+	t.Run("a policy assignment with an unrenderable exclude is dropped whole", func(t *testing.T) {
+		bad := Root{Kind: EntraTenant, Connection: conn, GUID: conn, Exclude: true}
+		s, _ := produce(t, as, withPolicy(pol(subtreeA, bad)))
+		if !s.Empty() || !hasReason(s, unsupported(EntraTenant)) {
+			t.Fatalf("empty=%v reasons=%v", s.Empty(), s.Reasons())
+		}
+	})
+	t.Run("policy and token layers combine", func(t *testing.T) {
+		ouAid := rsID(t, ouA)
+		tk := authz.Token{Permissions: reportsP, ExpiresAt: rsNow.Add(time.Hour), Scope: &authz.Scope{Include: []authz.ScopeRoot{{ID: ouAid}}}}
+		s, err := produce(t, as, withToken(tk), withPolicy(pol(subtreeA)), withConns(fakeConns{ouAid: rsID(t, conn)}))
+		if err != nil || s.Empty() {
+			t.Fatalf("empty=%v err=%v", s.Empty(), err)
+		}
+		_, hasTok := s.Token()
+		_, hasPol := s.Policy()
+		if !hasTok || !hasPol {
+			t.Fatalf("token=%v policy=%v", hasTok, hasPol)
+		}
+		// Either order of the hops gives the same scope.
+		rev, _ := produce(t, as, withPolicy(pol(subtreeA)), withToken(tk), withConns(fakeConns{ouAid: rsID(t, conn)}))
+		if rev.Fingerprint() != s.Fingerprint() {
+			t.Fatal("hop order must not change the scope")
+		}
+	})
+	t.Run("a dead requester stays dead whatever the policy holds", func(t *testing.T) {
+		if _, err := produce(t, as, withPolicy(pol(subtreeA)), withOwner(fakeOwner{})); !errors.Is(err, authz.ErrOwnerDead) {
+			t.Fatalf("got %v", err)
+		}
+	})
 }
