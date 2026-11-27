@@ -280,3 +280,43 @@ func TestPlanUnresolvedRemovalAndRefusalKeepTheObject(t *testing.T) {
 		t.Errorf("no guid: %+v %v", p.Patch.Object, err)
 	}
 }
+
+// T-1340: the primary_group edge is an authorization input too (Membership.parents walks it). A refused change
+// of a stored user may have moved primaryGroupID, so the edge ends until the read re-derives it.
+func TestPatchRefusedChangeOfPrincipalEndsPrimaryGroupEdge(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		ap := applier(t)
+		e.seedExtra(t, ap)
+		const u = 43
+		ouDN := "OU=Staff," + root
+		e.apply(t, ap, t0, newUser(u, "m43", ouDN, staff, 2043, rid+1))
+		if got := e.edges(t, grpExtr, "primary_group"); !slices.Equal(got, texts_(u)) || !e.grants(t, u, grpExtr) {
+			t.Fatalf("seed primary edge = %v", got)
+		}
+		rep := e.apply(t, ap, t1, live(u, "", 0, cset("primaryGroupID", i32(rid)), cset("userAccountControl", txt("512"))))
+		if rep.Refused != 1 || rep.Updated != 0 {
+			t.Fatalf("report: %+v", rep)
+		}
+		e.wantNeedsRead(t, rep, u)
+		if got := e.edges(t, grpExtr, "primary_group"); len(got) != 0 {
+			t.Fatalf("primary_group edge still active after a refused change: %v", got)
+		}
+		if e.grants(t, u, grpExtr) {
+			t.Errorf("the user still reaches its old primary group")
+		}
+		// Before the read, a later ordinary patch of the user and of its old primary group must not re-grant it.
+		e.apply(t, ap, t1.Add(time.Second), live(u, "", 0, cset("title", txt("x"))))
+		e.apply(t, ap, t1.Add(2*time.Second), live(grpExtr, "", 0, cset("description", txt("renamed"))))
+		if e.grants(t, u, grpExtr) || len(e.edges(t, grpExtr, "primary_group")) != 0 {
+			t.Fatalf("a later patch re-granted the old primary group before the read")
+		}
+		// The read (a full change) names the new primary group, and the edge follows it.
+		e.apply(t, ap, t2, newUser(u, "m43", ouDN, staff, 2043, rid))
+		if got := e.edges(t, grpAll, "primary_group"); !slices.Contains(got, texts_(u)[0]) || !e.grants(t, u, grpAll) {
+			t.Fatalf("after the read: %v", got)
+		}
+		if e.grants(t, u, grpExtr) {
+			t.Errorf("old primary group granted after the read")
+		}
+	})
+}

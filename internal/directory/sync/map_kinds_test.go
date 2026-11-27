@@ -142,8 +142,9 @@ func Test_map_one_entry_per_kind(t *testing.T) {
 	}
 }
 
-// AC1: the time inputs set an InputsRead bit only for inputs that were requested and present; an absent
-// attribute is not read (zero, bit clear), never a fabricated value; present-with-no-value is read and empty.
+// AC1: the time inputs set an InputsRead bit only for inputs that were requested; a requested attribute the
+// entry omits is read with no value (LDAP omits valueless attributes: zero, bit set, T-1935), never a
+// fabricated value; an attribute outside the request is not read (bit clear).
 func Test_time_inputs_are_tri_state(t *testing.T) {
 	user := func(a attrs) *connectorv1.DirectoryEntry {
 		return entry(20, "CN=U,OU=Staff,DC=lab,DC=test", gid(ouGUID),
@@ -159,12 +160,17 @@ func Test_time_inputs_are_tri_state(t *testing.T) {
 			t.Errorf("times = %v %v %v %v", o.LockoutTime, o.PwdLastSet, o.AccountExpires, o.LastLogonTimestamp)
 		}
 	})
-	t.Run("absent is not read", func(t *testing.T) {
+	t.Run("requested but absent is read with no value", func(t *testing.T) {
 		o := mustMap(t, mapper(dirsync.Config{}), user(nil)).Observation
-		eq(t, "inputs", o.InputsRead, inventory.InputsRead(0))
+		eq(t, "inputs", o.InputsRead, all)
 		if !o.LockoutTime.IsZero() || !o.PwdLastSet.IsZero() || !o.AccountExpires.IsZero() || !o.LastLogonTimestamp.IsZero() || o.HasSPN != nil {
 			t.Error("an absent attribute produced a value")
 		}
+	})
+	t.Run("outside the request is not read", func(t *testing.T) {
+		m := mapper(dirsync.Config{Requested: []string{"objectClass", "userAccountControl"}})
+		o := mustMap(t, m, user(nil)).Observation
+		eq(t, "inputs", o.InputsRead, inventory.InputsRead(0))
 	})
 	t.Run("not requested is not read even when the entry carries it", func(t *testing.T) {
 		m := mapper(dirsync.Config{Requested: []string{"objectClass", "userAccountControl", "lockoutTime"}})
@@ -177,16 +183,16 @@ func Test_time_inputs_are_tri_state(t *testing.T) {
 	t.Run("zero and never", func(t *testing.T) {
 		zero, max := sentinel(connectorv1.TimeSentinel_TIME_SENTINEL_ZERO), sentinel(connectorv1.TimeSentinel_TIME_SENTINEL_MAX)
 		o := mustMap(t, mapper(dirsync.Config{}), user(attrs(nil).with("lockoutTime", zero).with("pwdLastSet", zero).with("accountExpires", max))).Observation
-		eq(t, "inputs", o.InputsRead, inventory.ReadLockoutTime|inventory.ReadPwdLastSet|inventory.ReadAccountExpires)
+		eq(t, "inputs", o.InputsRead, all) // lastLogonTimestamp omitted: read, no value
 		if !o.LockoutTime.IsZero() || !o.PwdLastSet.IsZero() || !o.AccountExpires.IsZero() {
 			t.Error("0 and MAX are 'no time' with the bit set")
 		}
 		o = mustMap(t, mapper(dirsync.Config{}), user(attrs(nil).with("accountExpires", zero))).Observation
-		eq(t, "accountExpires 0 is never too", o.InputsRead, inventory.ReadAccountExpires)
+		eq(t, "accountExpires 0 is never too", o.InputsRead, all)
 	})
 	t.Run("present with no value is read and empty", func(t *testing.T) {
 		o := mustMap(t, mapper(dirsync.Config{}), user(attrs(nil).with("lockoutTime").with("servicePrincipalName"))).Observation
-		eq(t, "inputs", o.InputsRead, inventory.ReadLockoutTime)
+		eq(t, "inputs", o.InputsRead, all)
 		if o.HasSPN == nil || *o.HasSPN {
 			t.Errorf("HasSPN = %v, want false (read, none)", o.HasSPN)
 		}
@@ -194,6 +200,31 @@ func Test_time_inputs_are_tri_state(t *testing.T) {
 	t.Run("MAX is only a way of saying never for accountExpires", func(t *testing.T) {
 		_, err := mapper(dirsync.Config{}).Map(user(attrs(nil).with("pwdLastSet", sentinel(connectorv1.TimeSentinel_TIME_SENTINEL_MAX))))
 		wantMalformed(t, err, "pwdLastSet", dirsync.CodeBadTime)
+	})
+	t.Run("cluster spn", func(t *testing.T) {
+		for _, c := range []struct {
+			name string
+			spns []string
+			want bool
+		}{
+			{"virtual server", []string{"HTTP/a", "MSClusterVirtualServer/vs1"}, true},
+			{"cluster", []string{"msservercluster/c1"}, true},
+			{"node mgmt api is not a cluster object", []string{"MSServerClusterMgmtAPI/n1", "HOST/n1"}, false},
+			{"plain", []string{"HTTP/cluster-web"}, false},
+		} {
+			var vals []*connectorv1.AttributeValue
+			for _, v := range c.spns {
+				vals = append(vals, txt(v))
+			}
+			o := mustMap(t, mapper(dirsync.Config{}), user(attrs(nil).with("servicePrincipalName", vals...))).Observation
+			if o.ClusterSPN == nil || *o.ClusterSPN != c.want {
+				t.Errorf("%s: ClusterSPN = %v, want %v", c.name, o.ClusterSPN, c.want)
+			}
+		}
+		o := mustMap(t, mapper(dirsync.Config{}), user(attrs(nil))).Observation
+		if o.ClusterSPN != nil {
+			t.Errorf("unread SPN: ClusterSPN = %v, want nil", o.ClusterSPN)
+		}
 	})
 	t.Run("spn", func(t *testing.T) {
 		o := mustMap(t, mapper(dirsync.Config{}), user(attrs(nil).with("servicePrincipalName", txt("HTTP/a"), txt("HTTP/b")))).Observation
