@@ -1,3 +1,4 @@
+import { updateEntity } from '../lib/store.mjs';
 // Merge plan 5.4: the pre-screen runs several tickets at once and looks a set distance down the line; the light filter
 // script sends back only what main does not already have, and finds the right Go packages to test.
 import test from 'node:test';
@@ -74,6 +75,25 @@ test('prescreen_lookahead limits how far down the line it looks', async () => {
     await d.prescreenAhead(preMergeSettings(f.ctx.config)); await tick();
     assert.equal(g.started.length, 1, 'only the first ticket in line');
     for (const r of g.release) r();
+    await d.prescreenIdle();
+  } finally { f.cleanup(); }
+});
+
+test('parked tickets and tickets out of pre-screen tries take no place in the window', async () => {
+  const f = setup({ prescreen_lookahead: 1 });
+  try {
+    f.ctx.config.dispatcher.park_new_work = true;
+    const ts = [];
+    for (const n of ['parked one', 'parked two', 'out of tries', 'next', 'beyond the window']) ts.push(await finished(f, n));
+    for (const t of ts.slice(0, 2)) updateEntity(f.ctx, 'tickets', t.id, (x) => { x.tags = [...(x.tags ?? []), 'parked']; });
+    updateEntity(f.ctx, 'tickets', ts[2].id, (x) => { x.prescreen_failures = 3; });
+    const d = new Dispatcher(f.ctx); d.shared = false; busy(d);
+    const g = heldGate(d);
+    await d.prescreenAhead(preMergeSettings(f.ctx.config)); await tick();
+    assert.deepEqual(g.started, [ts[3].id]);
+    g.release.shift()(); await tick();
+    await d.prescreenAhead(preMergeSettings(f.ctx.config)); await tick();
+    assert.deepEqual(g.started, [ts[3].id], 'the window is still one ticket: it does not reach further');
     await d.prescreenIdle();
   } finally { f.cleanup(); }
 });
