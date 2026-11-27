@@ -127,6 +127,15 @@ func (c *saasConnector) ScopedSearch(context.Context, ad.ScopedRequest, func(*ad
 // three methods, and each counts.
 type saasProv struct{ *saasConnector }
 
+// saasRightsDir is the rights facet's directory. VerifyConnection refuses a request that names another
+// connection before it reads anything, so no method of it is ever reached; the embedded nil interface
+// panics loudly if one is.
+type saasRightsDir struct{ provider.RightsDirectory }
+
+// RightsDirectory makes saasProv a provider.RightsSource: without the facet VerifyConnection answers
+// CAPABILITY_UNSUPPORTED before it looks at the connection id, and the test would prove nothing.
+func (saasProv) RightsDirectory() provider.RightsDirectory { return saasRightsDir{} }
+
 func (saasProv) Kind() connectorv1.ProviderKind { return connectorv1.ProviderKind_PROVIDER_KIND_AD }
 func (p saasProv) Classify(context.Context, guid.GUID, []guid.GUID) (provider.Verdict, error) {
 	p.plans.Add(1)
