@@ -139,6 +139,14 @@ func (p *saasConnector) PropertyGuard(context.Context) (provider.PropertyGuard, 
 	return nil, errors.New("none")
 }
 
+// saasStubDir is the rights directory the Verify facet hands out. The cross-tenant refusal fires on
+// the connection's directory identity before any directory read, so no method is ever reached.
+type saasStubDir struct{ provider.RightsDirectory }
+
+// RightsDirectory makes the connector a provider.RightsSource, so VerifyConnection is served (and
+// reaches its identity check) instead of answering Unimplemented.
+func (*saasConnector) RightsDirectory() provider.RightsDirectory { return saasStubDir{} }
+
 type saasNopBase struct{}
 
 func (saasNopBase) Append(string, []write.Mark) error { return nil }
