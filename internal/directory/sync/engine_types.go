@@ -253,6 +253,9 @@ type Engine struct {
 	Cycles CycleWriter
 	// Reconciler is the write side of Reconcile; Reconcile needs it, FullCycle does not.
 	Reconciler Reconciler
+	// MassDelete records mass-delete refusals and applies an operator's acknowledgement of one; nil keeps
+	// the fixed limit.
+	MassDelete MassDeleteGate
 	// Feed, Applier, FeedCursors and Passes are what IncrementalCycle needs on top of the above; FullCycle
 	// and Reconcile do not.
 	Feed        Feed
