@@ -167,6 +167,7 @@ export const catalogue = defineCatalogue("reports", {
   hiddenGroupTitle: "{count, number} {label} hidden",
   show: "Show",
   paletteReports: "Reports",
+  navReports: "Reports",
   hiddenLockedBody: "This report does not show them. They are counted, not deleted.",
   hiddenBody:
     "They are left out of the rows and counted in “checked”. They are not deleted from the data.",
