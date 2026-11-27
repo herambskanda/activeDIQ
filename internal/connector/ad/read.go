@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/skenzeriq/activediq/internal/connector/ad/scope"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
 )
 
@@ -184,7 +185,7 @@ func sdHasSACL(sd []byte) bool {
 // (or proxy) that returns "foo;range=0-1" for something we never requested cannot make us loop.
 func absorbEntry(ent *Entry, pending map[string]int, asked map[string]struct{}, raw *ldap.Entry) {
 	for _, a := range raw.Attributes {
-		name, _, hi, star, isRange := splitRange(a.Name)
+		name, _, hi, star, isRange := SplitRange(a.Name)
 		key := strings.ToLower(name)
 		if _, ok := asked[key]; !ok {
 			continue
@@ -204,10 +205,10 @@ func absorbEntry(ent *Entry, pending map[string]int, asked map[string]struct{}, 
 func visibilityControls(opts ReadOptions) []ldap.Control {
 	var c []ldap.Control
 	if opts.showDeleted {
-		c = append(c, showDeleted{})
+		c = append(c, scope.ShowDeleted())
 	}
 	if opts.ShowDeactivatedLink {
-		c = append(c, showDeactivatedLink{})
+		c = append(c, scope.ShowDeactivatedLink())
 	}
 	if opts.ExtendedDN {
 		c = append(c, extendedDN{})

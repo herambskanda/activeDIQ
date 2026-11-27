@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 
 import { api } from "../../api/client";
 import { navigate, useLocation } from "../../app/location";
-import { Button, Select, Skeleton, StatePanel, TextInput } from "../../ds/components";
+import { Button, Link, Select, Skeleton, StatePanel, TextInput } from "../../ds/components";
 import type { ApiClient, DefinitionSummary } from "./api";
 import { ReportsFrame } from "./frame";
-import { Link } from "./link";
-import { CATEGORIES, categoryLabel } from "./model";
+import { t } from "./messages";
+import { categories, categoryLabel } from "./model";
 import { useDefinitions } from "./use-definitions";
 
 /** How long typing must pause before the library filter is sent. */
@@ -52,7 +52,7 @@ export function LibraryPage({ client = api }: { readonly client?: ApiClient }) {
 
   let body;
   if (state.status === "loading") {
-    body = <Skeleton label="Loading reports" />;
+    body = <Skeleton label={t("loadingReports")} />;
   } else if (state.status === "failed") {
     body =
       state.failure.kind === "forbidden" ? (
@@ -64,18 +64,18 @@ export function LibraryPage({ client = api }: { readonly client?: ApiClient }) {
           <p>{state.failure.detail}</p>
           {state.failure.traceId !== undefined && (
             <p>
-              Trace ID <span className="diq-mono">{state.failure.traceId}</span>
+              {t("traceId")} <span className="diq-mono">{state.failure.traceId}</span>
             </p>
           )}
           <Button variant="primary" onClick={retry}>
-            Retry
+            {t("retry")}
           </Button>
         </StatePanel>
       );
   } else if (state.items.length === 0) {
     body = filtered ? (
       <StatePanel
-        title={q !== "" ? `No report matches “${q}”` : "No report in this category"}
+        title={q !== "" ? t("noReportMatches", { query: q }) : t("noReportInCategory")}
         actions={
           <Button
             onClick={() => {
@@ -83,29 +83,24 @@ export function LibraryPage({ client = api }: { readonly client?: ApiClient }) {
               setParams({ q: "", category: "" });
             }}
           >
-            Clear filter
+            {t("clearFilter")}
           </Button>
         }
       >
-        <p>
-          Checked report names, descriptions and ManageEngine report names. Try fewer letters, or
-          clear the filter to see all reports.
-        </p>
+        <p>{t("noMatchHint")}</p>
       </StatePanel>
     ) : (
-      <StatePanel title="No reports are available">
-        <p>
-          The report library is empty for your role. Ask an administrator whether reports are set up
-          for your organisation.
-        </p>
+      <StatePanel title={t("libraryEmptyTitle")}>
+        <p>{t("libraryEmptyHint")}</p>
       </StatePanel>
     );
   } else {
     const groups = new Map<string, DefinitionSummary[]>();
     for (const d of state.items) groups.set(d.category, [...(groups.get(d.category) ?? []), d]);
+    const known = categories();
     const order = [
-      ...CATEGORIES.map((c) => c.id),
-      ...[...groups.keys()].filter((k) => !CATEGORIES.some((c) => c.id === k)),
+      ...known.map((c) => c.id),
+      ...[...groups.keys()].filter((k) => !known.some((c) => c.id === k)),
     ];
     body = (
       <>
@@ -128,12 +123,13 @@ export function LibraryPage({ client = api }: { readonly client?: ApiClient }) {
                         className="rp-lib__aka"
                         title={d.alsoKnownAs.map((m) => m.meName).join(", ")}
                       >
-                        Also known as:{" "}
-                        {d.alsoKnownAs
-                          .slice(0, 2)
-                          .map((m) => m.meName)
-                          .join(", ")}
-                        {d.alsoKnownAs.length > 2 ? ` +${d.alsoKnownAs.length - 2} more` : ""}
+                        {t("alsoKnownAsList", {
+                          names: d.alsoKnownAs
+                            .slice(0, 2)
+                            .map((m) => m.meName)
+                            .join(", "),
+                          more: d.alsoKnownAs.length - 2,
+                        })}
                       </span>
                     )}
                   </li>
@@ -143,7 +139,7 @@ export function LibraryPage({ client = api }: { readonly client?: ApiClient }) {
           ))}
         {state.more && (
           <Button loading={state.loadingMore} onClick={loadMore}>
-            Load more reports
+            {t("loadMoreReports")}
           </Button>
         )}
       </>
@@ -155,24 +151,24 @@ export function LibraryPage({ client = api }: { readonly client?: ApiClient }) {
       {!forbidden && (
         <form role="search" className="rp-lib__filter" onSubmit={(e) => e.preventDefault()}>
           <TextInput
-            label="Filter reports"
+            label={t("filterReports")}
             type="search"
             autoComplete="off"
             spellCheck={false}
-            placeholder="Report name, ManageEngine name or description"
+            placeholder={t("filterPlaceholder")}
             value={text}
             onChange={(e) => setText(e.target.value)}
           />
           <Select
-            label="Category"
-            placeholder="All categories"
-            options={CATEGORIES.map((c) => ({ value: c.id, label: c.label }))}
+            label={t("category")}
+            placeholder={t("allCategories")}
+            options={categories().map((c) => ({ value: c.id, label: c.label }))}
             value={category}
             onChange={(v) => setParams({ category: v })}
           />
         </form>
       )}
-      <section aria-busy={state.status === "loading"} aria-label="Reports">
+      <section aria-busy={state.status === "loading"} aria-label={t("reportsSection")}>
         {body}
       </section>
     </ReportsFrame>

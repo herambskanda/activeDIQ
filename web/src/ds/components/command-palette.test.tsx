@@ -544,7 +544,7 @@ describe("CommandPalette: styling contract", () => {
   });
 
   it("marks the highlighted row and the match with more than colour", () => {
-    expect(css).toMatch(/\.diq-pal__mark\s*\{[^}]*font-weight:\s*var\(--diq-weight-semibold\)/s);
+    expect(css).toMatch(/\.diq-highlight\s*\{[^}]*font-weight:\s*var\(--diq-weight-semibold\)/s);
     expect(css).toMatch(/\.diq-pal__opt\[data-active\]\s*\{[^}]*border-inline-start-color/s);
   });
 });
