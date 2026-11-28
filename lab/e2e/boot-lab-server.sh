@@ -41,6 +41,20 @@ CREATE ROLE activediq_catrust NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPA
 GRANT activediq_catrust TO activediq_owner;
 CREATE DATABASE activediq OWNER activediq_owner;
 SQL
+  # lo_create and the other large-object functions are executable by PUBLIC and only the superuser may revoke
+  # that; the runtime role must not reach them (T-1352, store.Open refuses it).
+  psql_ -d activediq <<'SQL'
+DO $lo$
+DECLARE f record;
+BEGIN
+  FOR f IN SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args FROM pg_proc p
+    WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE 'lo\_%' OR p.proname IN ('loread', 'lowrite'))
+  LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION pg_catalog.%I(%s) FROM PUBLIC', f.proname, f.args);
+  END LOOP;
+END
+$lo$;
+SQL
   for f in $(ls "$root"/migrations/*.sql | sort); do
     docker exec -i "$cid" psql -v ON_ERROR_STOP=1 -q -U activediq_owner -d activediq < "$f" >/dev/null || die "migration $(basename "$f") failed"
   done
