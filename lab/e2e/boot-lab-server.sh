@@ -23,7 +23,7 @@ up)
   mkdir -p "$dir"; chmod 700 "$dir"; dir="$(cd "$dir" && pwd)"
   # 1. The console is embedded in the server binary (ADR-0001 tier W): build it unless the caller already did.
   if [ -z "$(find "$root/internal/webui/dist" -mindepth 1 ! -name .gitkeep -print -quit)" ]; then
-    (cd "$root" && make web-embed)
+    (cd "$root" && make web-embed) >&2   # build noise to stderr: stdout is only the directory (DIR=$(… up))
   fi
   # 2. The lab build: the only build that has `account add-passkey` (labpasskey_lab.go).
   (cd "$root" && go build -tags lab -o "$dir/server" ./cmd/server)
@@ -81,7 +81,7 @@ ENV
   chmod 600 "$dir/env"
   # shellcheck disable=SC1090,SC1091
   . "$dir/env"
-  "$dir/server" kek init
+  "$dir/server" kek init >&2
   # 5. Start it; wait for the readiness probe (this is process start-up, not test synchronisation).
   "$dir/server" > "$dir/server.log" 2>&1 &
   echo $! > "$dir/server.pid"
