@@ -78,6 +78,7 @@ type RunParams struct {
 	Sort        []SortKey
 	ShowHidden  []string // hidden-group IDs to include
 	Subjects    []authz.ObjectID
+	Group       *Group // when set, the run is grouped (reports.md §3.2); the list above applies to its rows
 }
 
 // Query is the fully resolved AST one run executes. Only Resolve builds it: a Query made any other
@@ -92,6 +93,8 @@ type Query struct {
 	Top        int
 	Narrowing  Narrowing
 	Subjects   []authz.ObjectID
+	// Group, when set, makes the run grouped: its rows are groups, not objects. It is validated by Resolve.
+	Group *Group
 
 	resolved bool
 }
@@ -160,6 +163,13 @@ func Resolve(def Definition, preset string, p RunParams, ds Dataset) (Query, err
 	}
 	if q.Hidden, err = r.hidden(p, pr); err != nil {
 		return Query{}, err
+	}
+	if p.Group != nil {
+		g := cloneGroup(*p.Group)
+		if err := g.Validate(ds, q.PerDCWhere != nil); err != nil {
+			return Query{}, err
+		}
+		q.Group = &g
 	}
 	q.Subjects = subs
 	q.Narrowing = Narrowing{
@@ -263,7 +273,7 @@ func (r *resolver) sortKeys(p RunParams, pr Preset) ([]SortKey, error) {
 func (r *resolver) hidden(p RunParams, pr Preset) ([]HiddenGroup, error) {
 	known := map[string]bool{}
 	for _, h := range pr.Hidden {
-		known[h.ID] = !h.Locked
+		known[h.ID] = !h.Locked && !h.Listed
 	}
 	for _, id := range p.ShowHidden {
 		if !known[id] {
@@ -272,7 +282,7 @@ func (r *resolver) hidden(p RunParams, pr Preset) ([]HiddenGroup, error) {
 	}
 	var out []HiddenGroup
 	for i, h := range pr.Hidden {
-		if !h.Locked && slices.Contains(p.ShowHidden, h.ID) {
+		if !h.Locked && !h.Listed && slices.Contains(p.ShowHidden, h.ID) {
 			continue
 		}
 		r.nodes = 0
@@ -283,7 +293,7 @@ func (r *resolver) hidden(p RunParams, pr Preset) ([]HiddenGroup, error) {
 		if cols := columns(e, nil); slices.ContainsFunc(cols, func(c ColumnID) bool { col, _ := r.ds.Column(c); return col.IsPerDC() }) {
 			return nil, verr(CodePerDCMisplaced, fmt.Sprintf("hidden[%d]", i))
 		}
-		out = append(out, HiddenGroup{ID: h.ID, Label: h.Label, Where: e, Locked: h.Locked})
+		out = append(out, HiddenGroup{ID: h.ID, Label: h.Label, Where: e, Locked: h.Locked, Listed: h.Listed})
 	}
 	return out, nil
 }
@@ -371,6 +381,16 @@ func (r *resolver) cmp(c Cmp, path string) (Expr, error) {
 		}
 	}
 	out := Cmp{Column: c.Column, Op: c.Op}
+	if c.FloorColumn != "" {
+		fc, ok := r.ds.Column(c.FloorColumn)
+		if !ok {
+			return nil, verr(CodeUnknownColumn, path+".floor_col")
+		}
+		if !c.Op.relative() || fc.Type != TypeInt || fc.IsPerDC() {
+			return nil, verr(CodeBadValue, path+".floor_col")
+		}
+		out.FloorColumn = c.FloorColumn
+	}
 	switch {
 	case c.Op.takesNoValue():
 		if given != 0 {
@@ -518,6 +538,11 @@ func (q Query) Validate(ds Dataset) error {
 			return verr(CodeUnknownColumn, "columns")
 		}
 	}
+	if q.Group != nil {
+		if err := q.Group.Validate(ds, q.PerDCWhere != nil); err != nil {
+			return err
+		}
+	}
 	r := &resolver{ds: ds, def: Definition{}}
 	for _, part := range []struct {
 		e    Expr
@@ -575,12 +600,13 @@ func (q Query) Hash() [32]byte {
 		sorts = append(sorts, sortKey{k.Column, k.Dir.String()})
 	}
 	type hidden struct {
-		ID    string `json:"id"`
-		Where Expr   `json:"where"`
+		ID     string `json:"id"`
+		Where  Expr   `json:"where"`
+		Listed bool   `json:"listed,omitempty"`
 	}
 	hs := make([]hidden, 0, len(q.Hidden))
 	for _, h := range q.Hidden {
-		hs = append(hs, hidden{h.ID, h.Where})
+		hs = append(hs, hidden{h.ID, h.Where, h.Listed})
 	}
 	doc := struct {
 		Dataset    DatasetID  `json:"dataset"`
@@ -594,11 +620,21 @@ func (q Query) Hash() [32]byte {
 		Include    []root     `json:"include"`
 		Exclude    []root     `json:"exclude"`
 		Subjects   []string   `json:"subjects"`
-	}{q.Dataset, q.Columns, q.Where, q.PerDCWhere, hs, sorts, q.Top, guids(n.Connections), roots(n.Include), roots(n.Exclude), guids(q.Subjects)}
+		Group      *Group     `json:"group,omitempty"`
+	}{q.Dataset, q.Columns, q.Where, q.PerDCWhere, hs, sorts, q.Top, guids(n.Connections), roots(n.Include), roots(n.Exclude), guids(q.Subjects), q.Group}
 	b, err := json.Marshal(doc, wireOpts)
 	if err != nil {
 		// Every field is a plain type or an Expr built by Resolve; a failure here is a programming error.
 		panic("report: hashing a query: " + err.Error())
 	}
 	return sha256.Sum256(b)
+}
+
+func cloneGroup(g Group) Group {
+	g.Keys, g.Measures = slices.Clone(g.Keys), slices.Clone(g.Measures)
+	if g.Having != nil {
+		h := *g.Having
+		g.Having = &h
+	}
+	return g
 }

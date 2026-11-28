@@ -197,6 +197,10 @@ func scanRow(rs pgx.Rows, q Query) (report.Row, error) {
 	for i := range hidden {
 		ptrs = append(ptrs, &hidden[i])
 	}
+	var total int64
+	if q.grouped != nil {
+		ptrs = append(ptrs, &total)
+	}
 	if err := rs.Scan(ptrs...); err != nil {
 		return report.Row{}, err
 	}
@@ -216,6 +220,13 @@ func scanRow(rs pgx.Rows, q Query) (report.Row, error) {
 	row := report.Row{Key: key, Cells: cells[:q.nReq], Hidden: hidden}
 	if q.nHidden == 0 {
 		row.Hidden = nil
+	}
+	if q.grouped != nil {
+		row.GroupTotal = total
+		row.KeyNone = make([]bool, q.grouped.nKeys)
+		for i := range row.KeyNone {
+			row.KeyNone[i] = cells[i].Kind() == report.CellAbsent
+		}
 	}
 	return row, nil
 }

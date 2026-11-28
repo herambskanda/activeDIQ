@@ -461,6 +461,35 @@ func slicesContain(ss []string, s string) bool {
 	return false
 }
 
+// T-1485 AC-3: a per-row floor column raises the day count of a relative-time comparison. It travels as a column
+// reference inside GREATEST with the day count bound; the day count and the floor never appear as text.
+func TestCompile_floor_column_is_bound_and_validated(t *testing.T) {
+	s := authztest.ReadScope(grant([]authz.ScopeTerm{term(authz.TermSubtree, 1, 2)}))
+	q, ds := resolve(t, report.RunParams{Filters: []report.Expr{report.Cmp{Column: "pwd_last_set", Op: report.OpOlderThanDays, Value: report.IntV(37), FloorColumn: "logons"}}})
+	c, err := reportsql.Compile(q, ds, s, in())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := reportsql.SQL(c)
+	if !strings.Contains(sql, "GREATEST(") || !strings.Contains(sql, "logon_count") {
+		t.Fatalf("the floor column is not in the query: %s", sql)
+	}
+	if strings.Contains(sql, "37") || argIndex(reportsql.Args(c), int64(37)) < 0 {
+		t.Fatalf("the day count must be bound, not text: %s %v", sql, reportsql.Args(c))
+	}
+	// A floor on a non-day operator, a non-integer column and a per-DC column are refused.
+	for name, c := range map[string]report.Cmp{
+		"floor on eq":       {Column: "logons", Op: report.OpEq, Value: report.IntV(1), FloorColumn: "logons"},
+		"floor not integer": {Column: "pwd_last_set", Op: report.OpOlderThanDays, Value: report.IntV(5), FloorColumn: "pwd_last_set"},
+		"floor per DC":      {Column: "pwd_last_set", Op: report.OpOlderThanDays, Value: report.IntV(5), FloorColumn: "last_logon"},
+		"floor unknown":     {Column: "pwd_last_set", Op: report.OpOlderThanDays, Value: report.IntV(5), FloorColumn: "nope"},
+	} {
+		if _, _, err := reportsql.Cmp(ds, c, fixedNow); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
 // A policy grant that cannot be bound drops alone; the policy's other grants still apply, and the
 // requester's grants are untouched.
 func TestCompile_an_invalid_policy_grant_is_dropped_not_widened(t *testing.T) {

@@ -237,6 +237,8 @@ func TestBadFixtures(t *testing.T) {
 		{"policy_extra_permissive", []exp{{"T2", "policy-shape", "public.items"}}},
 		{"policy_catrust_open", []exp{{"T2", "policy-shape", "public.items"}}},
 		{"policy_catrust_wrong_qual", []exp{{"T2", "policy-shape", "public.fleet_ca"}}},
+		{"catrust_extra_grant", []exp{{"T3", "pool-select-scope", "public.items"}}},
+		{"catrust_extra_owned", []exp{{"T3", "pool-owned-objects", "activediq_catrust"}}},
 		{"partition_without_rls", []exp{{"T2", "rls-enable", "public.events_2026"}}},
 		{"truncate_granted", []exp{{"T3", "runtime-truncate", "public.items"}}},
 		{"create_on_schema", []exp{{"T3", "runtime-create-schema", "public"}}},

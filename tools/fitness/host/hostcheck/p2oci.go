@@ -77,6 +77,9 @@ type ociProfile struct {
 	Manifest profile.Manifest
 	// Tenants is the tenant count the booted install must hold.
 	Tenants int
+	// Provisioned is the count after the provisioning leg: Tenants plus the one tenant the tenant-provisioning
+	// entry point creates (called twice with one key). Zero for a profile that cannot provision.
+	Provisioned int
 	// Provisioning says whether the manifest must enable the tenant-provisioning capability.
 	Provisioning bool
 }
@@ -86,7 +89,7 @@ type ociProfile struct {
 func ociProfiles() []ociProfile {
 	return []ociProfile{
 		{Name: "linux-oci", Manifest: profile.LinuxOCI(), Tenants: 1},
-		{Name: "saas", Manifest: profile.SaaS(), Tenants: 1, Provisioning: true},
+		{Name: "saas", Manifest: profile.SaaS(), Tenants: 1, Provisioned: 2, Provisioning: true},
 	}
 }
 
@@ -290,6 +293,7 @@ func bootCase(ctx context.Context, p ociProfile, arch, pgv, tag string, pg *pgha
 	defer func() { _, _ = docker(context.Background(), nil, "volume", "rm", "-f", vol) }()
 	c, err := runServer(ctx, tag, append([]string{
 		"ACTIVEDIQ_DATABASE_DSN=" + db.AppDSN(),
+		"ACTIVEDIQ_PROFILE=" + p.Name,
 		fmt.Sprintf("ACTIVEDIQ_API_ADDR=127.0.0.1:%d", port),
 		"ACTIVEDIQ_API_TLS_DIR=" + tlsMount,
 	}, kek.env...), append([]string{"--platform", "linux/" + arch, "--user", fmt.Sprintf("%d:%d", serviceUID, serviceUID), "-v", vol + ":" + tlsMount}, kek.mounts()...)...)
@@ -319,11 +323,63 @@ func bootCase(ctx context.Context, p ociProfile, arch, pgv, tag string, pg *pgha
 	if n != p.Tenants {
 		return step(StepTenants, fmt.Errorf("the install holds %d tenants, want exactly %d", n, p.Tenants))
 	}
-	if p.Provisioning {
-		okf(StepTenants, "%d tenant, created by FirstRun: the image boots as linux-oci does, so this does not yet prove the %s path (T-1490)", n, capability.TenantProvisioning)
-	} else {
-		okf(StepTenants, "exactly %d tenant", n)
+	okf(StepTenants, "exactly %d tenant at boot", n)
+	return provisioningLeg(ctx, p, arch, pgv, tag, db, kek, okf)
+}
+
+// provisioningLeg proves the tenant-provisioning capability end to end on the booted install (T-1490):
+// a boot with the profile's capabilities provisions a second tenant through `tenant provision` (only when
+// the manifest enables the capability), a repeat of the key creates nothing, and a boot without the
+// capability refuses and leaves the count alone.
+func provisioningLeg(ctx context.Context, p ociProfile, arch, pgv, tag string, db *pgharness.Database, kek kekKit, okf func(string, string, ...any)) error {
+	step := func(err error) error {
+		return &StepError{Profile: p.Name, Arch: arch, PG: pgv, Step: StepTenants, Err: err}
 	}
+	provision := func(profileEnv string) (string, error) {
+		env := append([]string{"ACTIVEDIQ_DATABASE_DSN=" + db.AppDSN(), "ACTIVEDIQ_PROFILE=" + profileEnv}, kek.env...)
+		extra := append([]string{"--platform", "linux/" + arch, "--user", fmt.Sprintf("%d:%d", serviceUID, serviceUID)}, kek.mounts()...)
+		return runOnce(ctx, tag, env, extra, "tenant", "provision", "--name", "P2-oci second tenant", "--key", "p2oci-"+pgv)
+	}
+	count := func(want int, what string) error {
+		n, err := TenantCount(ctx, db)
+		if err != nil {
+			return step(err)
+		}
+		if n != want {
+			return step(fmt.Errorf("%s: the install holds %d tenants, want %d", what, n, want))
+		}
+		return nil
+	}
+	if p.Provisioning {
+		out, err := provision(p.Name)
+		if err != nil || !strings.Contains(out, " created") {
+			return step(fmt.Errorf("tenant provision under profile %s did not create a tenant: %v %q", p.Name, err, out))
+		}
+		if err := count(p.Provisioned, "after tenant provision"); err != nil {
+			return err
+		}
+		out, err = provision(p.Name)
+		if err != nil || !strings.Contains(out, " exists") {
+			return step(fmt.Errorf("a repeat of the provisioning key did not answer the existing tenant: %v %q", err, out))
+		}
+		if err := count(p.Provisioned, "after repeating the provisioning key"); err != nil {
+			return err
+		}
+		okf(StepTenants, "%s: tenant provision created a second tenant (%d in all) and a repeat of its key created none", capability.TenantProvisioning, p.Provisioned)
+	}
+	// The refusal: the profile without the capability (linux-oci, or no profile at all).
+	noCap := "linux-oci"
+	if out, err := provision(noCap); err == nil || !strings.Contains(out+err.Error(), "tenant-provisioning capability is not enabled") {
+		return step(fmt.Errorf("tenant provision without the capability must refuse; got %v %q", err, out))
+	}
+	want := p.Tenants
+	if p.Provisioning {
+		want = p.Provisioned
+	}
+	if err := count(want, "after a refused tenant provision"); err != nil {
+		return err
+	}
+	okf(StepTenants, "tenant provision without the %s capability refuses and creates nothing (%d tenants)", capability.TenantProvisioning, want)
 	return nil
 }
 
