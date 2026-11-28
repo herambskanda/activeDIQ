@@ -114,6 +114,11 @@ type Column struct {
 	Default     bool
 	Count       bool     // Derived only: counts other objects; RP11 compares it
 	UnknownWhen ColumnID // Derived non-enum only: the state column whose unknown_input_missing makes this cell unknown
+
+	// Grouping flags (reports.md §3.2, EB-5); all false by default. Dataset.Validate enforces their rules.
+	Groupable bool // may be a Group key or a count_distinct target
+	Numeric   bool // TypeInt: sum, avg, min and max may read it
+	Multi     bool // TypeTextList: one cell holds many values, so it is never Groupable
 }
 
 // ColumnSource is sealed: Attr, JSONAttr, Derived or PerDC.
@@ -412,6 +417,9 @@ func (d Dataset) validateColumns(checkFrag func(string, Fragment) error) error {
 			}
 		default:
 			return bad(p, "column %q has no source", c.ID)
+		}
+		if err := c.checkGrouping(p); err != nil {
+			return err
 		}
 		_, derived := c.Source.(Derived)
 		if c.Count && !derived {

@@ -229,6 +229,9 @@ func groupMembersDataset() report.Dataset {
 		Anchors: []report.Anchor{rowAnchor("grp"), rowAnchor("mbr"),
 			{ID: "via", Table: "directory_objects", Mode: report.MaskAnchor, Project: idents("connection_id", "object_guid"), Identity: idents("sam_account_name"),
 				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"}},
+		Rels: []report.Rel{
+			{ID: "clo", Kind: report.RelEdge, Table: "inventory_group_members", Project: idents("connection_id", "group_guid", "member_guid", "parent_guid")},
+		},
 		Columns:   cols,
 		Freshness: report.FreshNCWatermark,
 		Tables:    []string{"directory_objects", "inventory_group_members"},
@@ -281,21 +284,25 @@ func contactsDataset() report.Dataset {
 	}
 }
 
-// viaHop1SQL and viaHopNextSQL name the group at via-array position 1 and at the recursive walk's
-// current position, the only two positions this fragment ever names (RP1: report.SQL takes a
-// compile-time constant, so the two instances are spelled out rather than built by a shared
-// function — a function call is never a Go constant expression).
+// The path between group and member is not stored (T-1176): the member row keeps its holder (parent_guid)
+// and each holder's own row under the same group keeps its own, so the path is rebuilt by walking up one row
+// per hop, prepending each name, until the row at depth 1 (no parent). It has depth - 1 hops. A hop outside
+// the scope is named only as such. A fragment may not call unnest or string_agg, so the walk is recursive,
+// and report.SQL takes a compile-time constant, so the name lookup is spelled out around each of its two
+// positions rather than built by a function.
 const (
-	viaHop1SQL = "COALESCE((SELECT CASE WHEN {in_scope.via} THEN via.sam_account_name ELSE " + outsideGroup + " END FROM {rel.via}" +
-		" WHERE via.connection_id = {t}.connection_id AND via.object_guid = {t}.via[1]), " + outsideGroup + ")"
-	viaHopNextSQL = "COALESCE((SELECT CASE WHEN {in_scope.via} THEN via.sam_account_name ELSE " + outsideGroup + " END FROM {rel.via}" +
-		" WHERE via.connection_id = {t}.connection_id AND via.object_guid = {t}.via[hop.i + 1]), " + outsideGroup + ")"
+	viaNamePre = "COALESCE((SELECT CASE WHEN {in_scope.via} THEN via.sam_account_name ELSE " + outsideGroup + " END FROM {rel.via}" +
+		" WHERE via.connection_id = {t}.connection_id AND via.object_guid = "
+	viaNamePost = "), " + outsideGroup + ")"
 
-	// The hops between group and member, by name: a hop outside the scope is named only as such. A fragment
-	// may not call unnest or string_agg, so the path is built by a recursive walk down the via array.
-	viaPathSQL = "(WITH RECURSIVE hop(i, path) AS (SELECT 1, " + viaHop1SQL + " WHERE cardinality({t}.via) > 0" +
-		" UNION ALL SELECT hop.i + 1, hop.path || ' → ' || " + viaHopNextSQL + " FROM hop WHERE hop.i < cardinality({t}.via))" +
-		" SELECT hop.path FROM hop WHERE hop.i = cardinality({t}.via))"
+	// hop(g, i, below): g is the group at step i up from the holder, below the names of the groups between g and the
+	// member (NULL for the holder). The next group is read by a scalar subselect, since a fragment's FROM holds one item.
+	viaPathSQL = "(WITH RECURSIVE hop(g, i, below) AS (SELECT {t}.parent_guid, 0, CAST(NULL AS text) WHERE {t}.parent_guid IS NOT NULL" +
+		" UNION ALL SELECT (SELECT clo.parent_guid FROM {rel.clo} WHERE clo.connection_id = {t}.connection_id" +
+		" AND clo.group_guid = {t}.group_guid AND clo.member_guid = hop.g), hop.i + 1," +
+		" " + viaNamePre + "hop.g" + viaNamePost + " || COALESCE(' → ' || hop.below, '')" +
+		" FROM hop WHERE hop.i < {t}.depth - 2)" +
+		" SELECT " + viaNamePre + "hop.g" + viaNamePost + " || COALESCE(' → ' || hop.below, '') FROM hop WHERE hop.i = {t}.depth - 2)"
 	findingSQL = "CASE WHEN {t}.edge_kind = 'cycle' THEN 'Circular nesting: ' || {rel.grp}.sam_account_name || COALESCE(' → ' || (" + viaPathSQL + "), '') || ' → ' || {rel.grp}.sam_account_name" +
 		" WHEN {t}.edge_kind = 'over_budget' THEN 'Membership too large to list: the members of ' || {rel.grp}.sam_account_name || ' are not expanded'" +
 		" WHEN {t}.cut THEN 'Nesting deeper than 128 levels: members of ' || {rel.mbr}.sam_account_name || ' and below are not listed' END"

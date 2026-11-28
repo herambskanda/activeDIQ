@@ -124,3 +124,30 @@ func (showDeactivatedLink) Encode() *ber.Packet {
 	p.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, oidShowDeactivatedLink, "Control Type"))
 	return p
 }
+
+// DeletedObjectsDescriptorRead is the named operation behind TM-F-RIGHTS case (b2) (TM-D33,
+// threat-model §6.3 R15 (b)): one base-scope read of the CN=Deleted Objects container's
+// nTSecurityDescriptor, with the show-deleted control sent critical, no paged-results control and
+// no other attribute. The operation is fixed: the attribute list is not a parameter.
+var DeletedObjectsDescriptorRead = Operation{
+	name:       "DeletedObjectsDescriptorRead",
+	attributes: []string{"nTSecurityDescriptor"},
+	controls:   []ldap.Control{showDeleted{}},
+}
+
+// Operation is a named, fixed escape-control search shape. Its zero value carries nothing.
+type Operation struct {
+	name       string
+	attributes []string
+	controls   []ldap.Control
+}
+
+// Name is the operation's name for logs and the audit trail.
+func (o Operation) Name() string { return o.name }
+
+// Attributes returns a copy of the operation's fixed attribute list.
+func (o Operation) Attributes() []string { return append([]string(nil), o.attributes...) }
+
+// Controls returns the operation's escape controls, to be sent with the caller's own non-escape
+// controls (SD flags).
+func (o Operation) Controls() []ldap.Control { return append([]ldap.Control(nil), o.controls...) }
