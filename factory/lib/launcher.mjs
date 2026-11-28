@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { FactoryError } from './errors.mjs';
+import { signalGroup } from './procgroup.mjs';
 
 /**
  * The claude executable (override with FACTORY_CLAUDE_BIN, e.g. for tests).
@@ -72,6 +73,7 @@ export function launchWorker(ctx, { runId, ticketId, role, prompt, cwd, effortOv
     child = spawn(claudeBinary(), args, {
       cwd,
       stdio: ['ignore', out, err],
+      detached: true, // own process group, so signalPid() reaches everything the worker started (T-1286)
       env: {
         ...process.env,
         FACTORY_HOME: ctx.home,
@@ -104,11 +106,14 @@ export function launchWorker(ctx, { runId, ticketId, role, prompt, cwd, effortOv
 }
 
 /**
- * Send a signal to a worker process; false when it is already gone.
+ * Send a signal to a worker and everything it started: the whole process group (workers are launched
+ * detached, so pgid === pid). A run recorded by an older dispatcher is not a group leader; the signal
+ * then goes to the lone pid. False when it is already gone.
  * @param {number} pid
  * @param {NodeJS.Signals} signal
  */
 export function signalPid(pid, signal) {
+  if (signalGroup(pid, signal)) return true;
   try {
     process.kill(pid, signal);
     return true;

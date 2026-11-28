@@ -311,7 +311,9 @@ If `make ci` fails on a fresh clone, that is a bug in the scaffold; file an `ops
   of live sibling test processes are left alone.
 
 Proofs: `internal/testlab/harnessdocker` (remove + reap, fails if `-v` is dropped) and
-`storetest.TestStopRemovesContainerAndAnonymousVolume`. Manual sweep of old leaks:
+`storetest.TestStopRemovesContainerAndAnonymousVolume`. Factory workers: the dispatcher kills a worker's whole process group (so its `go test` dies with it) and removes
+harness containers whose labelled pid is dead after each run, at start and every 5 min (T-1286);
+`factory doctor` lists orphans and `factory doctor --fix` removes them. Manual sweep of old leaks:
 `docker ps -aq --filter label=activediq.harness=1 | xargs -r docker rm -f -v`.
 
 ## API TLS directory permissions (T-0104, TM-TB16-T3)

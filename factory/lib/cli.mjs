@@ -35,7 +35,7 @@ const BIN_PATH = path.join(FALLBACK_HOME, 'bin', 'factory');
 
 const USAGE = `usage: factory <command>
 
-  up | down | status [--json] | pause [--reason R] | resume | doctor
+  up | down | status [--json] | pause [--reason R] | resume | doctor [--fix]
   drain [--minutes N] [--reason R] | undrain   hold all merging so a hand merge to main wastes no gate run (ends by itself, default 30 min, max 120)
   restart                           reload the dispatcher and board on the code now on disk; running workers are kept and adopted
   board [--port N]                  run the board in the foreground
@@ -139,8 +139,8 @@ const COMMANDS = {
     setMergeDrain(c.ctx, { on: false, by: c.values.by ?? 'cli' });
     c.out(was.on ? 'merge drain off: merging resumes' : 'no merge drain was on');
   } },
-  doctor: { options: {}, standalone: true, run: async (c) => {
-    const { checks, failed } = await runDoctor(c.home);
+  doctor: { options: { fix: bool }, standalone: true, run: async (c) => {
+    const { checks, failed } = await runDoctor(c.home, { fix: c.values.fix });
     c.print(checks, () => formatDoctor(checks));
     return failed ? 1 : 0;
   } },
