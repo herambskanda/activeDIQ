@@ -21,6 +21,8 @@ factory/bin/factory status      # terminal summary
 factory/bin/factory pause       # stop launching new work (running workers finish)
 factory/bin/factory down        # stop dispatcher + board; running workers asked to hand off
 factory/bin/factory restart     # reload dispatcher + board on the code on disk; workers keep running and are adopted
+factory/bin/factory drain       # hold all merging for a hand merge to main (--minutes N, default 30, max 120; --reason R)
+factory/bin/factory undrain     # end the drain early
 factory/bin/factory doctor      # validate config, state, agents, model policy
 ```
 
@@ -33,7 +35,7 @@ factory/
   config.json            runtime configuration (tracked)
   bin/factory            executable entrypoint (#!/usr/bin/env node)
   lib/                   runtime modules (store, ids, locks, flows, dispatcher, launcher, notify…)
-  board/                 Factory Board: server.mjs + public/ (index.html, app.js, agents.js, styles.css)
+  board/                 Factory Board: server.mjs + public/ (index.html, app.js, agents.js, milestones.js, styles.css)
   templates/             handoff.md, worker-prompt.md, digest.md, demo-script.md, decision.md
   reports/               daily digests and weekly reviews (tracked)
   demos/                 milestone demo packages (tracked; large media gitignored)
@@ -313,7 +315,7 @@ claude -p "<rendered templates/worker-prompt.md>" \
   `main` on first claim and reused for every later stage of the same ticket.
 - A ticket tagged `embargoed` is never merged (security-disclosure runbook §6, public repo): the dispatcher records `links.held` + one event and the board shows "merge held"; removing the tag merges it on the next pass.
 - **Pre-merge gate** (`dispatcher.pre_merge`, T-0941): before it merges, the dispatcher builds
-  `main` + the branch in a scratch worktree and runs `pre_merge.argv` (`make -k ci`). Green merges.
+  `main` + the branch in a scratch worktree and runs `pre_merge.argv` (`make -k -j2 -O ci` since 2026-11-18: the quick and slow halves run side by side, output kept together per target, same 60 commands as `make -k ci`; set `["make","-k","ci"]` to go back). Green merges.
   Red while `main` is green is refused. Red while `main` is also red is refused only if the result
   has a finding `main` does not (multiset of check-and-message keys, line numbers removed; a newly
   red make target counts). **The baseline (T-1378)** is not run per `main` commit: the gate reuses a
@@ -323,7 +325,13 @@ claude -p "<rendered templates/worker-prompt.md>" \
   a gate that passes caches its merge-result run as the baseline of the next `main`; a fresh baseline that
   times out falls back to the nearest cached run, which may clear a merge result but never refuse one
   (otherwise the gate cannot judge and retries). A refused ticket is reopened for its
-  owner with the findings and log paths (`state/premerge/`). Every run gets its own scratch tree and
+  owner with the findings and log paths (`state/premerge/`), **up to `pre_merge.max_gate_failures`
+  times in a row (default 2, T-xxxx)**: the dispatcher counts consecutive refusals on `ticket.gate_failures`
+  (untouched by the normal per-stage `attempts`/`max_retries` reset, so it survives a reopen); on the
+  `max_gate_failures`th refusal it does not reopen the ticket again — it holds it `blocked` and opens a
+  `directional` CEO decision (`retry` / `escalate` / `cancel`) naming the ticket and the findings, so a
+  ticket can never bounce through the gate forever unseen. `ticket unblock [--to-ready]` on the decision's
+  resolution gives it a fresh `gate_failures` budget. P7 branch-name findings come from the repo's refs, not the candidate, so they never count as new unless the branch is the candidate's own (T-1422). Every run gets its own scratch tree and
   log, named with a per-run tag, so a dry run never touches the dispatcher's run. A run whose tree
   was removed or replaced while it ran is not a verdict and is not cached (T-0696). A gate that cannot judge (timeout,
   worktree error, vanished tree) merges nothing and retries after 10 minutes (every member of the train). Finished tickets go through the
@@ -342,8 +350,16 @@ claude -p "<rendered templates/worker-prompt.md>" \
   `main` itself it is reopened as before). Embargo hold and the could-not-judge retry apply per ticket.
   The gate judges exactly what it judged before; only how many tickets share a run changed. The dispatcher records the gate in flight in `state/dispatcher.json`
   (`merge_gate: {ticket, tickets, started_at}`, cleared on finish and on dispatcher start). Before the full run a cheap `pre_merge.numbering` check (the migration-number
-  test, T-1067) runs on the same merge result and refuses with the free number to renumber to. `factory premerge ID [-- CMD…]` is the dry run. Details:
-  `knowledge/development/standards/ci-gates.md`.
+  test, T-1067) runs on the same merge result and refuses with the free number to renumber to. When it fails
+  but the branch adds no clashing file, the gate runs the same check on `main` alone (once per main commit):
+  `main` red too → `main` is broken (a duplicate or gap that landed without the gate), so the ticket is
+  **held** — left `done`, not reopened, no `gate_failures` strike — and not gated again until `main` moves,
+  with one pending `notice` decision while `main` stays broken; `main` green → the branch broke the
+  numbering itself (a deleted or renamed migration), so it is reopened and counts as a strike. `factory premerge ID [-- CMD…]` is the dry run. Details:
+  `knowledge/development/standards/ci-gates.md`. When the gate had to renumber, the dispatcher merges first and commits the
+  renumber second, so in between `main` holds one number twice. It holds one merge lock over a group's merges and that commit,
+  and the post-merge check, the gate, the pre-screen and the creation of a ticket worktree wait for the lock before they
+  read `main` (merge plan 5.10). A dispatcher stopped between the two commits would still leave the duplicate on `main`.
 - When a code-bearing ticket reaches `done` (and passes the gate), the dispatcher merges with
   `git merge --no-ff factory/<id>` in the main checkout. On conflict: `git merge --abort`, the
   ticket returns to `in_progress` with a note, owner unchanged. On success: remove the worktree,
@@ -365,6 +381,41 @@ claude -p "<rendered templates/worker-prompt.md>" \
   pre-merge gate itself is untouched. Test: `factory/test/dep-merge.test.mjs`.
 - If the repository has no commits, or `isolation` is `none`, workers run in the main checkout and
   `max_parallel` is forced to 1 for code-bearing types.
+  **Gate headroom (T-1617):** while a gate run is in flight (`merge_gates` in dispatcher state, one per gate lane) the dispatcher
+  holds `pre_merge.reserved_slots` (default 2) of the `max_parallel` worker slots back (`workerSlots` in
+  `lib/candidates.mjs`; always at least one remains), so raising `max_parallel` never starves the gate's
+  `make ci`. Running workers are not stopped; only new launches wait. `0` turns the reservation off.
+
+### Shadow gate (`lib/shadowgate.mjs`, `dispatcher.shadow_gate`)
+
+A faster, tiered merge check that runs **beside** the real pre-merge gate and decides nothing. Off by
+default (`enabled: false`). When on, each time the real gate judges a single ticket the dispatcher
+replays that same merge (same `main` commit, same branch head) in its own scratch worktree and runs:
+
+- **Tier 1, every ticket:** `lint-go`, generated-code checks, `lint-api`, `fitness`, `secrets-scan`.
+- **Tier 2, only what the change touches:** Go tests for the changed packages and every package that
+  imports them (traced with `go list`; a change no package owns, or to `go.mod`, `Makefile`, `*.mk`,
+  `tools/ci/`, tests the whole module); `lint-web`, `test-web` and Playwright only when `web/`
+  changed; `vuln-scan` only when dependencies changed; `workflows-check` only when CI files changed.
+- **Tier 3** is the existing `post_merge_verify` (`make ci-full` on `main`).
+
+Steps are configurable (`dispatcher.shadow_gate.steps`: `name`, `tier`, `when` = `always|go|web|deps|workflows`,
+`argv`; `{go_packages}` in an argv expands to the affected packages). Every step is timed. One record
+per ticket goes to `state/shadow/results.jsonl` (logs under `state/shadow/logs/`); nothing reads a
+record to merge, refuse or reopen. One shadow run at a time: a ticket that arrives while one runs is
+recorded as `skipped`. A shadow that errors is recorded and never escapes.
+
+`factory/bin/shadow-report` summarises the records: agreement with the real gate, every **MISS** (the
+real gate refused and the shadow did not catch all of its findings), false alarms, time per ticket and
+per step. A pass on a red `main` that the shadow fails is `inconclusive` (findings already on `main`
+are not new). Exit code 1 when there is any miss. Switch the real gate only after a week with no miss.
+Test: `factory/test/shadowgate.test.mjs`.
+
+`dispatcher.post_merge_verify.raise_ticket` (default `false`, on in the live config): when the scheduled
+`make -k ci-full` on `main` finds something it did not have at the previous check, the dispatcher also
+opens one `ready` P0 bug tagged `main-red` (findings, what landed since, the log). At most one such
+ticket is open at a time; a further red run while it is open only adds an event. Without it the
+check only posts a board event, which nobody owns.
 
 ## Board (`factory/board/`)
 
@@ -377,6 +428,7 @@ header `X-Factory-Board: 1` (blocks cross-site form posts).
 | GET | `/` `/app.js` `/styles.css` `/tokens.css` | the app |
 | GET | `/api/state` | everything the UI needs in one payload (below) |
 | GET | `/api/ticket/:id` | full ticket incl. notes, history, runs, handoffs list |
+| GET | `/api/milestone-scope` | per milestone: roadmap feature groups, parity features with their linked tickets, modules changed on main, demo criteria (`lib/scope.mjs`) |
 | GET | `/api/graph?window=live\|1h\|6h\|today` | the Agents graph: `{generated, window, nodes[], edges[], totals}` (default `1h`; any other window → 400) |
 | GET | `/api/run/:id/tail?lines=80` | readable tail of a run log (assistant text + tool calls) |
 | GET | `/api/doc?path=…` | raw markdown of a file under `knowledge/`, `factory/reports/`, `factory/demos/`, `docs/` (no traversal) |
@@ -391,7 +443,7 @@ header `X-Factory-Board: 1` (blocks cross-site form posts).
 
 The UI is a single page, vanilla JS, no build step, using `tokens.css` (the skenzeriq design
 system). Tabs: **Overview** (needs you · running now · milestone progress · today's digest ·
-activity), **Board** (kanban by status, filter by epic/owner), **Decisions** (pending, answered,
+activity), **Milestones** (below), **Board** (kanban by status, filter by epic/owner), **Decisions** (pending, answered,
 factory notices), **Library** (knowledge base reader), **Demos**, and **Agents** (below). The header
 shows the merge queue: "Merge queue: N waiting · in gate T-… · last merge Xh ago". It polls `/api/state` every
 `board.poll_ms` and never clobbers a form the CEO is typing in.
@@ -400,6 +452,17 @@ A done ticket whose branch is already an ancestor of main (merged by hand) never
 pass the dispatcher records it as merged (`links.merged`, `links.merge_commit` = the merge commit that brought it in, or the tip if
 fast-forwarded), removes its worktree and branch, logs `… already on main … without a gate run`, and drops it from the queue
 (T-1353). Test: `factory/test/mergetrain.test.mjs`.
+
+### Milestones tab (`/api/milestone-scope`, `lib/scope.mjs`, `public/milestones.js`)
+
+What each milestone covers, by feature and by module (`#milestones/<id>`). The factory authors none
+of the text: feature groups, checkpoints and demo criteria come from
+`knowledge/business/scoping/roadmap-skeleton.md` (`M2a` is the "2a" checkpoint row of M2), feature
+names from the parity matrix CSV, ticket links from `parity_refs`, and modules from the files each
+merged ticket changed (`internal/modules/<name>/`, `web/src/modules/<name>/`). "Merged" is a fact
+about tickets, not proof that a feature is complete. Renaming the roadmap's `Epic` / `Checkpoint`
+table headers or the `## M<n> — …` headings breaks the tab. Read-only; fetched only while the tab is
+open, at most every 30 s. Test: `factory/test/scope.test.mjs`.
 
 ### Agents tab (`/api/graph`, `lib/graph.mjs`, `public/agents.js`)
 
@@ -485,6 +548,11 @@ Git behaviour (worktrees, merge, conflict) is tested against real repositories i
 | `api_unreachable_backoff_minutes` | 5 | dispatch pause once `api_unreachable_threshold` consecutive runs hit connectivity errors |
 | `api_unreachable_threshold` | 3 | consecutive connectivity failures (any tickets) that count as an outage |
 | `blocked_retriage_hours` | 6 | a blocked ticket is offered to triage again after this long |
+| `hold_ready` | false | `true` starts no new work: ready tickets that were never started and grooming are held (a ready ticket that already reached review, qa or done still runs), while review, qa, rework, continuations, triage and the digest still run (needs `factory restart`) |
+| `hold_ready_exempt_tags` | `["main-red","gate-first"]` | with `hold_ready`, tickets carrying one of these tags, and tickets that depend on one (not yet done), are not held, so a red `main` can still be fixed |
+| `park_new_work` | false | with `hold_ready`, never-started ready tickets may still start; each is tagged `parked` when it starts and, once finished, waits outside the merge queue (the board shows "merge held"). Switching this off releases every parked ticket into the queue at once. Tickets that depend on a parked one wait for its merge, as for any unmerged dependency; grooming stays held |
+| `park_max_parallel` | 2 | with `park_new_work`, the most workers on parked tickets at once (starts, review, qa and rework together) |
+| `disk_cleanup` | `{"enabled": false}` | a daily disk cleanup (merge plan 5.9). With `enabled: true` the dispatcher removes Go build cache files not used for `go_cache_days` (2) days from the gate's `state/gocache` and the default Go cache (or the absolute paths in `go_cache_dirs`), and, when `docker` is true, Docker build cache older than `docker_cache_hours` (24). It runs every `every_hours` (24) and again, at most hourly, when free space is below `trigger_free_gb` (30); `timeout_minutes` (20) bounds each command. Only these caches are touched: never a volume, image, container or worktree. Each run leaves one event with the change in free space |
 | `auto_reload` | true | `false` switches off the automatic reload when factory code lands on `main` (`factory restart` still works) |
 
 ### Fields and files beyond the reference above
@@ -493,7 +561,7 @@ Git behaviour (worktrees, merge, conflict) is tested against real repositories i
 - **Run:** `continuation`, `snapshot` (status, stage role and latest handoff at launch: how "no progress" is judged), `kill_reason` (`timeout` or `shutdown`), `error`; stderr is kept in `state/runs/<id>.err` next to `<id>.log`.
 - **State:** `state/board.json` and `state/dispatcher.json` hold pids; `state/board.log` and `state/dispatcher.log` capture the detached processes; `state/signals/rate-limit.json` is written by the `StopFailure` hook and read by the dispatcher.
 - **Environment:** `FACTORY_HOME`, `FACTORY_CLAUDE_BIN` (the executable to launch, default `claude`), `FACTORY_DEBUG=1` (stack traces).
-- **API:** `/api/state` also carries `company` and `dispatcher.pid`; ticket summaries include `waiting_on_merge` (ids of done dependencies not yet on main, ready tickets only), `summary`, `created`, `parity_refs`, `effort_override`, `held`, `stage_role` and `last_note`.
+- **API:** `/api/state` also carries `company` and `dispatcher.pid`; ticket summaries include `waiting_on_merge` (ids of done dependencies not yet on main, ready tickets only), `summary`, `created`, `parity_refs`, `effort_override`, `held`, `stage_role`, `last_note` and `gate_failures` (how many times in a row the pre-merge gate has refused this ticket; see `pre_merge.max_gate_failures` below).
 
 ### Where the runtime deliberately differs from, or extends, the reference
 
@@ -505,6 +573,21 @@ Git behaviour (worktrees, merge, conflict) is tested against real repositories i
 - **Rate limits** are detected from an error result or stderr (`rate limit`, `usage limit`, `overloaded`, `429`), or from a `StopFailure` signal for the run's session; the signal also backs the dispatcher off when it comes from the CEO's own session (the limit is account-wide). No attempt is counted.
 - **Connectivity errors** (`EAI_AGAIN`, `ENOTFOUND`, `ECONNRESET`, `ETIMEDOUT`, "Can't reach the API server") in an error result or stderr are an outage on our side: no attempt, no escalation, no stage reassignment; the dispatcher backs off `connectivity_backoff_minutes` and the ticket is retried. The third consecutive one (across tickets) pauses dispatching for `api_unreachable_backoff_minutes` and logs one `api unreachable` event. Any run that ends otherwise resets the streak. A usage limit takes precedence.
 - **Spawn failure** (`claude` missing) backs off `launch_failure_backoff_minutes` and counts no attempt.
+- **Gate-first tag.** A done ticket tagged `gate-first` sorts to the very front of the merge line, ahead of waiting dependents and priority (`orderDoneQueue`; two tagged tickets keep the usual order between themselves). For a fix to the gate itself (a test that makes every run slow, a conflict hot spot) that would otherwise sit behind every ticket other work waits on. `ticket set ID tags=a,b,gate-first` **replaces** the tag list, so repeat the ticket's existing tags. Remove the tag when the ticket has merged.
+- **A move of `main` under a gate run (`pre_merge.keep_unread_moves`, default off).** A verdict judged on one `main` is not merged after `main` moved (a lane that landed first, a worker's commit): the run is discarded and the ticket re-gated, up to an hour of the lane. When the move touched only files no gate job reads, the verdict still holds. With the setting on, the ticket then merges and the event says `…but only N file(s) that no gate job reads; the verdict still holds, merging`. "Unread" is the test baseline reuse uses (`classifyChanges` over `baseline_reuse_roots`, minus any path a gate file mentions), made stricter for `factory/`: only `factory/reports/`, `factory/handoffs/` and `factory/demos/` count, because the gate's own factory tests read `factory/lib`, `bin`, `test` and `config.json`. A commit that cannot be diffed, or an empty move, is never unread. Off, the discard happens as before and the event names the setting. Why: the daily digest commits to `main` at 18:00 and lands inside one gate run a day; one such run (T-2232) was lost after 150 minutes.
+- **The light filter stops early on a new quick-check failure.** When `make prescreen` fails on the merge result, `bin/light-filter.sh` runs it on `main` too and compares the two as the gate does (`bin/light-new-findings.mjs`). Only a failure `main` does not have stops the run there, without the other checks and the Go tests, which can take hours. It then prints a `light-filter/early-stop:` line, a finding `main` never has, so a stopped run cannot pass. Because it was not complete, a re-run that gets further is judged on all of its own findings, not only those seen twice; a red re-run with nothing readable leaves the first refusal. If the comparison cannot be made, the filter runs in full. The full merge gate is unchanged.
+- **Lint and type-check findings.** Besides `FAILED lint-web`, the gate reads each ESLint error (the file's path alone on a line, then `line:col  error  message  rule`) and each `tsc` error as a finding of its own that names the file, without line numbers; warnings are not findings. That lets the culprit finder refuse the one ticket that changed the file, and keeps a new lint error visible while `main` already fails the same target. A saved result of `main` that failed `lint-web` and was read before this (no `parser` mark) is not reused: `main` is run again.
+- **Culprit finder for a refused train (`pre_merge.culprit_split`, default off; only matters while `train_size` is above 1).** A refused train is normally halved until the ticket that adds the findings is alone: slow when several fail. With the setting on, `lib/culprit.mjs` maps each new finding to the one train member whose changed files it names. A finding at a file or directory only one member changed (a lint, architecture or static rule) is *certain*: that ticket is refused at once (reopened, one strike, with its own findings in the note) and the others are gated again once. A failing Go package or test is only *likely* (the other member may have broken an API it uses): that ticket is gated alone afterwards, so it gets its own verdict and an innocent ticket never takes a strike from a guess. Any finding that names no file, a file two members changed, a package nobody changed, or a test with no package line vetoes the whole plan and the train is halved as before. `FAILED <target>` roll-ups are ignored. The events say which path was taken. Replayed on the real Nov 13-14 train logs that still exist (3): one blame matched what halving later found (T-1947), two were correctly left to halving (a package both members touched; go-module-cache noise).
+- **A trial merge never lands a ticket.** The gate first merges each ticket in a scratch tree. Only a merge git itself reports as `CONFLICT` counts as a conflict, and a ticket is then reopened only after a second, read-only check under the merge lock; that path never merges. A trial merge that times out (limit 5 minutes) or fails for any other reason gives no verdict: nothing is merged or reopened, and that ticket is tried again after 10 minutes. Why: on 2026-11-26 a stalled disk made two trial merges fail, they were taken for conflicts, and the "report the conflict" step merged both tickets without a gate run.
+- **Self-tuning train size (`pre_merge.train_size_max`, default 0 = off).** With 0 the fixed `train_size` is used. With 2 or more, `lib/trainsize.mjs` picks the size of each train from the last 20 per-ticket gate verdicts, read from the events (`pre-merge gate passed` = pass, `merge refused by the pre-merge gate` = fail; a migration-numbering refusal is main's collision and is not counted): pass rate 0.85 or better gives `train_size_max`, 0.6 or better gives 2, below that 1; fewer than 10 verdicts on record gives 2. A ticket that changes `go.mod`, `go.sum`, the `Makefile`, an `*.mk` file or `tools/ci/` (or whose files cannot be read) is always gated alone: it goes first when it is at the front and is skipped by a train that is already forming. A `merge train size is now N` event is logged when the size changes. Rollback: `train_size_max: 0`. Turn on in steps (plan 4.3): 2 for a day, then 4, then 6 if the rate holds; combine with `culprit_split` so a failure costs one extra run, not a halving. **Conflicts are handled before the train forms:** while the train size is above 1, a done ticket that does not merge cleanly with `main` (`git merge-tree`, read-only; a conflict is only what git reports as `CONFLICT` lines, a missing branch is not one) is reopened for its owner at once, with the usual note and no gate strike, and the next clean ticket takes its place, so a train of 2 stays 2. Before, the conflicting ticket took a slot, the gate tested the rest, and it was reopened only after the whole run. At most 5 are reopened per merge pass. The reopen re-checks the conflict under the merge lock and never merges anything. **Pairs are checked too:** a ticket that merges cleanly with `main` can still clash with a ticket already chosen for the same train (the same generated API files, say), and the gate run would leave it out, so a train of 2 would be 1. While the train forms, the dispatcher keeps the commit of `main` plus the tickets chosen so far (built with `git merge-tree` and `commit-tree`: nothing is checked out, no ref moves, the commit is unreferenced) and skips a ticket that conflicts with it; it stays done, with no strike, and the next clean ticket takes the slot. If the stack cannot be built the check is skipped and the gate run handles the clash as before.
+- **Pre-screen ahead (`pre_merge.prescreen_ahead`, default off; `prescreen_argv` default `make prescreen`).** While a gate run is in flight, the first tickets of the line (as many as the next train) are run through the cheap pre-screen (about 5 minutes) in a scratch worktree, one at a time, side by side with the gate. A ticket that fails it (new findings against main) is reopened to its owner at once, with **no gate strike**, so the failure costs no gate run; its `prescreen_failures` count rises and after 3 the pre-screen leaves it to the gate. A pass changes nothing: the full gate still judges the ticket. While a ticket's pre-screen is still running, no new gate run takes it, because a failing verdict arrives only after the comparison with `main` and would be dropped; other tickets in line go ahead, and if none can, the gate lane waits (at most the gate timeout). Each branch commit is screened once. Rollback: `prescreen_ahead: false`.
+- **Trains of pre-screened tickets (`pre_merge.train_prescreened_max`, default 0 = off; 2 or more turns it on).** Merge plan 5.5. While a gate run is in flight the pre-screen records each ticket that passed on its current branch commit (a worker adding a commit voids the pass). When the gate is free and at least one such ticket is in line, the next train is built only from them, in queue order, up to a size that starts at 4, grows by one after each clean train (up to this setting) and halves after a refused one (never below 2). Unscreened tickets wait behind the screened ones and go as before once none is left, so the gate never idles. The usual checks still apply to each train: tickets that touch `go.mod`, `Makefile`, `*.mk` or `tools/ci/` go alone, tickets that clash with main or with an earlier member are left out, and a refused train is split to find the culprit. The pre-screen looks `2 x` this setting tickets down the line so there are enough to fill a train. This replaces `train_size` and `train_size_max` only while a screened ticket is in line. Turn off with 0 (needs `factory restart`, or lands on its own when this file changes). The passes are saved in `state/prescreen-pass.json`, so a restart or reload of the dispatcher does not lose them; a saved pass still counts only while the ticket's branch is at the commit that passed, and a missing or malformed file just means the passes are earned again.
+- **Light filter ahead of the gate (`pre_merge.prescreen_argv`, `prescreen_parallel`, `prescreen_lookahead`).** The pre-screen can run the light filter, `bash factory/bin/light-filter.sh`: the 5-minute prescreen, the cheap fitness checks and the Go tests of the packages the merge result changes and everything that imports them (`factory/bin/affected-packages.py`; `go.mod`, `go.sum`, Makefile, `*.mk` and `tools/ci/` mean all packages). It reports only problems main does not already have: a Go test that fails is re-run on main's commit and counts only if it passes there. `prescreen_parallel` pre-screens that many tickets at once and `prescreen_lookahead` is how many tickets down the line it looks (0 = as many as the next train); parked and embargoed tickets, and those out of pre-screen tries, are left out first and take no place. A ticket that fails is reopened with no strike and no gate run; the full gate still judges every ticket that passes. Defaults: `make prescreen`, 1, 0. Rollback: set `prescreen_argv` back and `prescreen_parallel` to 1. The quick checks are `make prescreen` and the website checks `make lint-web` (types, ESLint, Prettier); the gate reads each unformatted file Prettier names as a finding. The Go tests run only on a merge result that main does not have yet: the comparison run on main itself runs none, although main's tip is usually a merge commit (before, it ran the tests of the last merge's packages, the whole repository when that merge touched `tools/ci/`). **Faster Go phase (merge plan 5.13).** `factory/bin/split-go-test.py` runs the two slow packages (`internal/directory/inventory` and `internal/directory/sync`) in 3 parts each, 3 parts at a time, beside the other packages with `-p 2`: every test still runs once, with names listed from the tree under test. Settings: `LIGHT_SPLIT` (empty = off), `LIGHT_SPLIT_PARTS`, `LIGHT_SPLIT_WORKERS`, `LIGHT_REST_P`. The comparison run on main now re-runs only the tests that failed and compares them by name (the running time after a name used to make a failure main also had look new), and a package that fails without naming a test (crash, timeout) now counts unless main's run of it fails too.
+- **Train check before the full run (`pre_merge.train_check_argv`, default null = off; set to `bash factory/bin/light-filter.sh group`).** Merge plan 5.12. Before a train's full gate run, the combined tree gets the quick checks, the website checks and the cheap fitness checks (no Go tests), compared with main as any gate run is. A new finding refuses or splits the train there, so the culprit finder works after minutes, not after a full run; each part of a split train is checked again before its full run, a ticket left alone by a split included. It can only refuse: a pass merges nothing and the full gate still runs. If the check cannot judge (timeout, error) the full gate runs. A train it refuses does not change the train size, because no full run was spent. It costs its own run time on every train. Rollback: `train_check_argv: null`. Test: `factory/test/train-check.test.mjs`.
+- **Re-run before refusing (`pre_merge.retry_failed_jobs`, default off).** When a candidate would be refused for new findings, the failed jobs are run once more in the same tree and a finding counts only if it appears in both runs. With `make`, only the targets named by `FAILED <target>` findings are re-run (same flags); any other command is re-run whole. Findings that do not reproduce are listed in the verdict (`retry.dropped`) and the summary, and a run that needed this is not saved as a baseline. Cost: the re-run time, only when a refusal was about to happen. Rollback: `false`. For `make`, a failed `test-go` is re-run as `go test -count=1 -run <the failed tests> <their packages>` (a package with no named failing test, such as a build failure or panic, is re-run whole), a few minutes instead of the whole target; any other failed target is re-run as before, and a failed test name or package path that is not a plain Go identifier or import path falls back to the whole target.
+- **Baseline expires daily (`pre_merge.baseline_daily_refresh`, default off).** A saved baseline of `main` is reused only on the UTC day it was made. A check that depends on the date (an expiring deferral) can fail on an unchanged tree after midnight; without this, the old result kept being used and every ticket looked like it added the finding. Cost: one fresh baseline run (about 45 minutes) the first time a candidate needs one each UTC day. Rollback: `false`.
+- **Where a gate run's time goes (`factory/bin/gate-timing <log>`).** The gate log has no timestamps, so nobody could say which of the ~60 commands of `make ci` takes the 75 minutes. Every gate and post-merge run now leaves `<log>.timing` next to its log: every 2 s, if the log grew, one `<ms since start>\t<bytes>` line (about 30 KB per run; best effort, a failure to write it never fails the run). `gate-timing` lists the commands of `make -n -k ci` (`--repo DIR`, default this checkout), finds the first line of the log that is exactly each command, turns that byte position into a time and prints a per-step table with the top 5. A serial run gives each step's own time; with `make -O` (side by side) make holds a target's output until it is done, so the table gives when each step *finished* and the gap since the previous one, the best a log can say when steps overlap. Resolution is the 2 s sampling, so read steps of a few seconds loosely. Silent (`@`) make lines are never echoed and are counted as not found. Runs from before the note have none.
+- **Merge drain (`factory drain`).** A gate run that finishes after `main` moved is discarded ("main moved under this gate run"), and `pause` does not stop the gate, so a hand merge to `main` during a run wastes up to an hour of the lane. `factory drain` writes `state/merge-drain.json` (its own file: `pause` rewrites `control.json` whole) and `mergePass` then starts no gate run and makes no automatic merge, gated or not, because both move `main`. A run already in flight is untouched: it finishes and lands, since that path does not go through `mergePass`. The drain always ends by itself at `until` (default 30 min, at most 120), so a forgotten drain cannot stall merging; a missing end time, a corrupt file or an expired drain all read as "not draining". The dispatcher reports the start and the end (or expiry) of a drain once each; `factory status` and `.merge_queue.drain` in the board state show it. Routine: `factory drain`, wait until `factory status` says `no gate run in flight`, merge by hand, `factory undrain`. `factory restart` is the way to abort a run that is already doomed.
 - **Self-reload (T-1336).** A daemon dispatcher remembers the `main` commit whose code it loaded (`code_sha` in `dispatcher.json`). At the start of each tick, if `main` moved and the diff touches `factory/lib`, `factory/bin` or `factory/board`, it reloads — a merge it made itself and a hand merge look the same. Commits that touch only `knowledge/`, `factory/test`, product code etc. move the baseline and reload nothing. The safe point is between ticks with no merge gate in flight (a gate's `make` belongs to this process, so the reload waits for it; an automatic reload never aborts one). The reload: stop stale `make` processes under `worktree_root/.premerge`; start the successor detached (`FACTORY_REPLACES=<pid>`), which loads the new code, announces itself (`successor_ready` in `dispatcher.json`) and waits for the old pid to be gone; restart the board (SIGTERM, then a detached `factory board --port <same port>`), so new state fields such as `merge_queue` show; log one `reload: … main <old12> → <new12> …` event; exit **without signalling workers or running the shutdown** — the successor's first tick adopts every `running` run. A successor that does not come up within 20 s is killed, the old dispatcher keeps running and logs `reload to <sha> failed …` once (it does not retry that commit; fix `main`, then `factory restart`). `factory restart` signals the dispatcher with SIGUSR2 and takes the same path immediately, aborting a gate in flight (its tickets stay `done` and are re-gated). A dispatcher older than this feature has no SIGUSR2 handler and dies from the signal; `restart` then starts a fresh one (workers are unaffected and adopted). A dispatcher also sweeps stale `.premerge` processes at start (Linux, via `/proc`). A foreground `factory run` that reloads leaves the terminal and continues detached; `run --once` never reloads.
 - **`factory run --once`** performs one tick and returns; workers it started keep running and are adopted by the next dispatcher.
 - **`factory feedback triage --done`** closes feedback that needs no ticket.

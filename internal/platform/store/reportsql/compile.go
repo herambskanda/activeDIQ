@@ -36,8 +36,12 @@ type Query struct {
 	nReq    int
 	nHidden int
 	reasons []string
+	// grouped is set on a Query built from a report.Query with a Group; Exec then reads group_total.
+	grouped *groupMeta
 	// search is set on a Query built by CompileSearch: it is run by ExecSearch, not Exec.
 	search *searchMeta
+	// tree is set on a Query built by CompileTree: it is run by ExecTree.
+	tree *treeMeta
 }
 
 // ScopeReasons says why the scope renders narrower than the assignments suggest: the reasons the
@@ -66,6 +70,8 @@ type builder struct {
 	plan    *scopePlan
 	relSQL  map[report.AnchorID]string
 	reasons []string
+	// tenantWide: the runner holds the dataset's permission tenant-wide (store and tenant rows).
+	tenantWide bool
 }
 
 func (b *builder) bind(cast string, v any) string {
@@ -99,6 +105,9 @@ func newBuilder(ds Dataset, scope authz.ReadScope, in Inputs) (*builder, error) 
 	if in.Now.IsZero() {
 		return nil, ErrNoNow
 	}
+	if need := ds.d.src.RequiresPermission; need != "" && scope.Permission() != need {
+		return nil, ErrPermissionRequired // fail closed: a scope for another permission says nothing about this one
+	}
 	b := &builder{d: ds.d, idx: map[argKey]int{}, now: in.Now.UTC(), relSQL: map[report.AnchorID]string{}}
 	var err error
 	if b.plan, err = b.planScope(scope); err != nil {
@@ -109,6 +118,7 @@ func newBuilder(ds Dataset, scope authz.ReadScope, in Inputs) (*builder, error) 
 		produced = append(produced, string(r))
 	}
 	b.reasons = append(produced, b.reasons...)
+	b.tenantWide = scope.TenantWide()
 	return b, nil
 }
 
@@ -136,7 +146,7 @@ func compile(q report.Query, ds Dataset, scope authz.ReadScope, in Inputs, count
 	}
 	out := Query{}
 	var sel []string
-	if !count {
+	if !count && q.Group == nil {
 		rk, err := b.expand(d.rowKey)
 		if err != nil {
 			return Query{}, err
@@ -209,7 +219,7 @@ func compile(q report.Query, ds Dataset, scope authz.ReadScope, in Inputs, count
 			continue
 		}
 		ca, alias := d.anchors[a.ID], `"`+string(a.ID)+`"`
-		where = append(where, "("+b.scopeSQL(ca, alias)+")")
+		where = append(where, "("+b.rowScopeSQL(a.ID, ca, alias)+")")
 		if n := b.narrowSQL(q.Narrowing, ca, alias); n != "" {
 			where = append(where, "("+n+")")
 		}
@@ -236,6 +246,9 @@ func compile(q report.Query, ds Dataset, scope authz.ReadScope, in Inputs, count
 		return Query{}, ErrPerDCInSQL
 	}
 
+	if q.Group != nil {
+		return b.compileGrouped(q, in, count, from.String(), where)
+	}
 	var sb strings.Builder
 	if count {
 		sb.WriteString("SELECT count(*)")
@@ -470,6 +483,9 @@ func (b *builder) cmp(c report.Cmp) (string, error) {
 	if c.Param != "" {
 		return "", ErrInvalidQuery
 	}
+	if c.FloorColumn != "" && c.Op != report.OpWithinLastDays && c.Op != report.OpOlderThanDays && c.Op != report.OpWithinNextDays {
+		return "", ErrBadOperator
+	}
 	e, err := b.rawExpr(col)
 	if err != nil {
 		return "", err
@@ -517,7 +533,20 @@ func (b *builder) cmp(c report.Cmp) (string, error) {
 		if c.Value.Type() != report.TypeInt || c.Value.Int() < 0 || c.Value.Int() > 3660 {
 			return "", ErrBadValue
 		}
-		span := "(" + b.bind("bigint", c.Value.Int()) + " * interval '24 hours')"
+		days := b.bind("bigint", c.Value.Int())
+		if c.FloorColumn != "" {
+			fcol, ok := b.d.cols[c.FloorColumn]
+			if !ok || fcol.src.Type != report.TypeInt || fcol.src.IsPerDC() {
+				return "", ErrBadValue
+			}
+			fe, err := b.rawExpr(fcol)
+			if err != nil {
+				return "", err
+			}
+			// The per-row floor raises the bound day count; a NULL floor raises nothing.
+			days = "GREATEST(" + days + ", COALESCE(" + fe + ", 0))"
+		}
+		span := "(" + days + " * interval '24 hours')"
 		now := b.nowParam()
 		switch c.Op {
 		case report.OpWithinLastDays:
@@ -619,15 +648,7 @@ func (b *builder) orderBy(keys []report.SortKey) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if c.src.Type == report.TypeEnum {
-			var sb strings.Builder
-			sb.WriteString("CASE " + e)
-			for _, ev := range c.src.Enum {
-				sb.WriteString(" WHEN " + b.bind("text", ev.ID) + " THEN " + strconv.Itoa(ev.SortRank))
-			}
-			sb.WriteString(" END")
-			e = sb.String()
-		}
+		e = b.enumRank(c, e)
 		dir := "ASC"
 		if k.Dir == report.Desc {
 			dir = "DESC"
@@ -636,4 +657,18 @@ func (b *builder) orderBy(keys []report.SortKey) (string, error) {
 	}
 	parts = append(parts, "1")
 	return strings.Join(parts, ", "), nil
+}
+
+// enumRank orders an enum expression by its declared SortRank; any other column is unchanged.
+func (b *builder) enumRank(c *column, e string) string {
+	if c.src.Type != report.TypeEnum {
+		return e
+	}
+	var sb strings.Builder
+	sb.WriteString("CASE " + e)
+	for _, ev := range c.src.Enum {
+		sb.WriteString(" WHEN " + b.bind("text", ev.ID) + " THEN " + strconv.Itoa(ev.SortRank))
+	}
+	sb.WriteString(" END")
+	return sb.String()
 }

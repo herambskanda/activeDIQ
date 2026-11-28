@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"reflect"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -39,6 +41,8 @@ type env struct {
 	adB    inventory.ConnectionID
 	groups *inventory.Fake
 	r      *inventory.Reader
+	// firstScope is the scope of the first dataset run of the test, which RP11's grouped subtest reuses.
+	firstScope *authz.ReadScope
 }
 
 func (e *env) conn(t *testing.T, tid tenant.ID, kind connection.Kind, tr connection.Transport) inventory.ConnectionID {
@@ -59,10 +63,18 @@ func (e *env) exec(tid tenant.ID, sql string, args ...any) error {
 	})
 }
 
-func setup(t *testing.T, s *storetest.Server) *env {
+func setup(t *testing.T, s *storetest.Server) *env { return setupFS(t, s, nil) }
+
+// setupFS is setup over the migrations of fsys, or all of them when fsys is nil: a test that must see the
+// database before a migration (a backfill over existing rows) applies the earlier files only.
+func setupFS(t *testing.T, s *storetest.Server, fsys fs.FS) *env {
 	t.Helper()
 	d := s.NewDatabase(t)
-	d.Migrate(t)
+	if fsys == nil {
+		d.Migrate(t)
+	} else if err := d.Apply(context.Background(), fsys); err != nil {
+		t.Fatal(err)
+	}
 	e := &env{d: d, groups: inventory.NewFake()}
 	e.a = tenanttest.Seed(t, d.ExecOwner, "A")
 	e.b = tenanttest.Seed(t, d.ExecOwner, "B")

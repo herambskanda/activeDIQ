@@ -159,9 +159,32 @@ func runPlugin(tool string, req *pluginpb.CodeGeneratorRequest) (map[string][]by
 		if !isGenerated(f.GetName()) {
 			return nil, fmt.Errorf("go tool %s produced %s, which is not a generated-file name", tool, f.GetName())
 		}
-		files[f.GetName()] = []byte(f.GetContent())
+		files[f.GetName()] = redactStringers(f.GetName(), []byte(f.GetContent()))
 	}
 	return files, nil
+}
+
+// redactedMessages are the generated messages whose String() must not print a secret.
+// protobuf-go (any release to date) ignores the debug_redact field option, so the option on
+// SecretValue.material is documentation for other languages and the Go String() of the messages
+// that can hold the secret is routed through redactedString (internal/proto/.../redact.go).
+// fmt %v and %+v call String(); a direct prototext.Format does not, and is covered by the rule that
+// production code never formats an ApplyRequest that way (T-1645).
+var redactedMessages = []string{"SecretValue", "ApplyRequest"}
+
+func redactStringers(name string, content []byte) []byte {
+	if !strings.HasSuffix(name, "write.pb.go") {
+		return content
+	}
+	out := string(content)
+	for _, m := range redactedMessages {
+		old := "func (x *" + m + ") String() string {\n\treturn protoimpl.X.MessageStringOf(x)\n}"
+		if !strings.Contains(out, old) {
+			continue
+		}
+		out = strings.Replace(out, old, "func (x *"+m+") String() string {\n\treturn redactedString(x)\n}", 1)
+	}
+	return []byte(out)
 }
 
 func isGenerated(name string) bool {
