@@ -3,6 +3,8 @@ import { defineCatalogue, translator } from "../../app/i18n";
 // The reports module's message catalogue (ADM-007). English is the source; screens name messages by
 // key, so a typo is a compile error. Placeholders, plurals and numbers are ICU (src/app/i18n/icu.ts).
 export const catalogue = defineCatalogue("reports", {
+  navReports: "Reports",
+
   // categories (ReportCategory)
   categoryUsers: "Users",
   categoryPasswords: "Passwords",
@@ -219,6 +221,93 @@ export const catalogue = defineCatalogue("reports", {
   filtersApplied: "Filters applied",
   removeFilterLabel: "Remove filter: ",
   loadingReport: "Loading the report",
+
+  // change-history row detail (USR-06, GRP-05, CMP-03, CTC-02, OU-02)
+  detailNotRecorded: "Not recorded",
+  detailNotRead: "Not read",
+  detailAbsent: "—",
+  basisOrigin: "DC time, originating",
+  basisObserved: "Observed by activeDIQ",
+  basisLastSeen: "Last seen by activeDIQ",
+  gapNone: "No earlier observation to compare with",
+  gapMinutes: "{minutes, number} min between change and observation",
+  restoreDeletedObjects:
+    "The connection account cannot read Deleted Objects, and “no such object” there is not proof the tombstone expired.",
+  secWhen: "When",
+  deletedAt: "Deleted at",
+  changedAt: "Changed at",
+  onOrBefore: "on or before ",
+  observedAt: "Observed at",
+  gap: "Gap",
+  mergedChanges:
+    "If more than one change happened between two observations, they appear here as one.",
+  secWho: "Who",
+  operationPrefix: "(operation ",
+  operationSuffix: ")",
+  changedByBefore: "Changed by ",
+  changedByAfter: " through activeDIQ ",
+  sideAddedLower: "added",
+  sideRemovedLower: "removed",
+  changedByUnrecordedBefore: "Changed by: ",
+  changedByUnrecordedStrong: "not recorded by AD",
+  changedByUnrecordedAfter: ". The directory does not hold who made this change.",
+  secObject: "Object",
+  secObjectRemoved: "Object (last seen by activeDIQ)",
+  fieldName: "Name",
+  fieldLogonName: "Logon name",
+  fieldDomain: "Domain",
+  fieldOuPath: "OU path",
+  fieldDn: "DN",
+  secAttributes: "Attributes changed ({count, number})",
+  noAttributeNames: "The history holds no attribute names for this change.",
+  attributesCaption: "Attributes this change touched",
+  colAttribute: "Attribute",
+  colVersion: "Version",
+  namesOnly:
+    "Names only. Old and new values are not recorded (personal values are erasable; secrets are never kept).",
+  secMembers: "Members",
+  membersAdded: "{count, number} added",
+  membersRemoved: "{count, number} removed",
+  whichMembers: "Which members to list",
+  sideAdded: "Added",
+  sideRemoved: "Removed",
+  noMembersVisible:
+    "{side, select, added {No members were added that you can see.} other {No members were removed that you can see.}}",
+  noMembersToList:
+    "{side, select, added {No added members to list.} other {No removed members to list.}}",
+  membersListLabel: "{side, select, added {Members added} other {Members removed}}",
+  membersShowing:
+    "{side, select, added {Showing {shown, number} of {total, number} added members in your scope.} other {Showing {shown, number} of {total, number} removed members in your scope.}}",
+  membersOutOfScope:
+    "{count, plural, one {# member is outside your scope: counted, not named.} other {# members are outside your scope: counted, not named.}}",
+  membersMoreFailed: "The next names could not be read. Try again.",
+  showMore: "Show {count, number} more",
+  secWhatHappened: "What happened",
+  credentialHappened: "A password was changed or reset. No value is ever shown or kept.",
+  permissionsHappened:
+    "The permissions on this object changed. Metadata cannot tell an admin edit from inheritance or SDProp propagation, and no security descriptor was read.",
+  secRestore: "Restore status",
+  restoreState: "State",
+  restoreStateValue: "Removed (restore status unknown)",
+  restorableUntil: "Restorable until",
+  unknown: "Unknown",
+  copyLink: "Copy link to this change",
+  copyLinkFailed: "Could not copy. Select the link and copy it yourself.",
+  changeGone: "This change is not available",
+  changeGoneBody:
+    "The object is outside your scope or is not a row of this result. Nothing is shown rather than a partial guess.",
+  traceIdLabel: "Trace ID ",
+  loadingChange: "Loading the change",
+  rowPosition: "row {index, number} of {total, number}",
+
+  // change-history empty state
+  emptyDays: "No changes in the last {days, number} days",
+  emptyPeriod: "No changes in this period",
+  widenTo30: "Widen to 30 days",
+  showHidden: "Show {label}",
+  emptyChecked:
+    "{known, select, true {{count, number} objects were checked} other {The objects in scope were checked}}{hasAsOf, select, true { as of {at}} other {}}. None had a recorded change that matches.",
+  emptyHidden: " {count, number} {label} are hidden, not missing.",
 });
 
 export const t = translator(catalogue);

@@ -433,7 +433,10 @@ because `make fitness-profiles` already runs it). For each OCI manifest from `in
 4. for PostgreSQL **16 and 18** (the pinned images of `pgharness`): applies every `migrations/*.sql` under the owner role
    (**migrations**), provisions the KEK, boots the image with TLS on loopback (**boot**), requires
    `GET /api/v1/health/ready` to answer `200 {"status":"ok"}` (**health**) and counts `public.tenants` (**tenants**): exactly one for
-   `linux-oci`; exactly one for `saas`, created by the platform provisioning path (`provision.FirstRun`).
+   `linux-oci`, and one for `saas` at boot (`provision.FirstRun`); the boot runs with `ACTIVEDIQ_PROFILE=<profile>`;
+5. **tenants, provisioning leg** (T-1490): for `saas`, `activediq-server tenant provision --name N --key K` (the entry point of
+   `provision.NewTenant`) creates a second tenant (count 2) and a repeat of the key creates none; for every profile the same
+   command run under a profile without `tenant-provisioning` (`linux-oci`) refuses and the count is unchanged.
 
 A failure prints `P2-oci FAIL profile=<p> arch=<a> postgres=<v> step=<s>: ...` and the run exits 1 after trying every other leg.
 Flags for a fixture run: `-profile`, `-arch`, `-pg`, `-migrations <dir>`.

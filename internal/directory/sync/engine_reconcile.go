@@ -3,6 +3,7 @@ package sync
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -19,10 +20,21 @@ type Reconciler interface {
 	Reconcile(ctx context.Context, tx store.Tx, in inventory.Reconciliation) (inventory.Reconciled, error)
 }
 
+// MassDeleteGate is the engine's view of the operator acknowledgement (MassDeleteStore implements it).
+type MassDeleteGate interface {
+	// Allowance is the acknowledged share of the connection, not spent and not lapsed at now.
+	Allowance(ctx context.Context, tx store.Tx, conn inventory.ConnectionID, now time.Time) (share float64, id string, ok bool, err error)
+	// Spend consumes the allowance, in the reconcile's transaction on success.
+	Spend(ctx context.Context, tx store.Tx, id string, at time.Time) error
+	// Refused records the refusal for the console.
+	Refused(ctx context.Context, tx store.Tx, conn inventory.ConnectionID, e *inventory.MassDeleteError, at time.Time) error
+}
+
 // ReconcileOptions tune one Reconcile. The zero value is the safe default.
 type ReconcileOptions struct {
 	// MaxDeleteShare is the largest fraction of the live objects one reconcile may mark deleted; 0 is
 	// inventory.DefaultMassDeleteShare (20 %).
+	// An operator's acknowledgement (MassDeleteStore) raises it, once, to the acknowledged share.
 	MaxDeleteShare float64
 	// PurgeAfter promotes a deleted or recycled object that is still absent to purged once it has been
 	// unobserved this long; 0 never purges (see inventory.Reconciliation.PurgeAfter).
@@ -151,7 +163,9 @@ func (e *Engine) reconcile(ctx context.Context, tid tenant.ID, id connection.ID,
 		}
 	}
 	in.Now = e.utc()
+	var spend string // the acknowledged refusal this attempt used
 	err = e.Tenants.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
+		spend = ""
 		// The compare-and-set of every partition's cursor fences a deposed holder in the transaction that deletes.
 		for _, c := range claims {
 			cur, err := e.Cursors.Claim(ctx, tx, c.key, c.lease)
@@ -163,15 +177,49 @@ func (e *Engine) reconcile(ctx context.Context, tid tenant.ID, id connection.ID,
 			}
 		}
 		var err error
+		if e.MassDelete != nil {
+			share, id, ok, err := e.MassDelete.Allowance(ctx, tx, in.Connection, e.utc())
+			if err != nil {
+				return err
+			}
+			if ok && share > in.MaxDeleteShare {
+				in.MaxDeleteShare, spend = share, id
+			}
+		}
 		rep.Reconciled, err = e.Reconciler.Reconcile(ctx, tx, in)
+		if err == nil && spend != "" {
+			err = e.MassDelete.Spend(ctx, tx, spend, in.Now)
+		}
 		return err
 	})
 	if err != nil {
 		rep.Reconciled = inventory.Reconciled{}
+		e.noteRefusal(ctx, tid, rep.Connection, spend, err)
 		return e.reconcileDone(rep, err)
 	}
 	rep.Completed = true
 	return e.reconcileDone(rep, nil)
+}
+
+// noteRefusal records a mass-delete refusal (the reconcile's transaction rolled back, so in a transaction of
+// its own) and spends the allowance the refused attempt used: it is one-shot. A failure to record is logged
+// by class only; the reconcile's own error is what the caller sees.
+func (e *Engine) noteRefusal(ctx context.Context, tid tenant.ID, conn inventory.ConnectionID, spend string, err error) {
+	var md *inventory.MassDeleteError
+	if e.MassDelete == nil || !errors.As(err, &md) {
+		return
+	}
+	werr := e.Tenants.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
+		if spend != "" {
+			if err := e.MassDelete.Spend(ctx, tx, spend, e.utc()); err != nil {
+				return err
+			}
+		}
+		return e.MassDelete.Refused(ctx, tx, conn, md, e.utc())
+	})
+	if werr != nil {
+		e.log().Warn("sync: recording a mass-delete refusal failed", "error_class", "source")
+	}
 }
 
 // reconcileDone logs the outcome as counts and a fixed class, never an error text, and passes err through.
