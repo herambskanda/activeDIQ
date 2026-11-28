@@ -86,9 +86,18 @@ export function makeFactory({ config, agents = AGENTS } = {}) {
   return { root, home, ctx, clock, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 
-/** Same as makeFactory, with the real wall clock (for tests that spawn processes). */
-export function makeLiveFactory(opts) {
-  const f = makeFactory(opts);
+/**
+ * Same as makeFactory, with the real wall clock (for tests that spawn processes).
+ * The wall clock must not change what launches, so the daily digest meta is put out of reach
+ * (no local hour is >= 24); otherwise every run after `digest_hour_local` finds a 'Digest: <date>'
+ * ticket launching ahead of the ticket under test (T-1387). A test that wants the digest sets
+ * `dispatcher.digest_hour_local` itself in its `config` callback, which runs after this default.
+ */
+export function makeLiveFactory(opts = {}) {
+  const f = makeFactory({
+    ...opts,
+    config: (cfg) => { cfg.dispatcher.digest_hour_local = 24; opts.config?.(cfg); },
+  });
   f.ctx.now = () => new Date();
   return f;
 }
