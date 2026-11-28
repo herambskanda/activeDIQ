@@ -97,6 +97,20 @@ check "T-1162: a planted key inside the allowlisted evidence file is still flagg
 : > "$ev/qa3-linux-tests-0123abcd.txt"
 fake_aws > planted-new-file.txt
 check "T-1162: a planted key in a new file is flagged" nonzero tools/secrets/scan.sh --tree-only
+rm planted-new-file.txt
+
+# T-1374: the same entry also covers the T-0537 linux-tests-main evidence log — and nothing wider
+ev2=factory/demos/evidence/T-0537; mkdir -p "$ev2"
+logline > "$ev2/linux-tests-main-376c7eebc.txt"
+check "T-1374: the known empty-digest log line in the T-0537 linux-tests-main log is allowlisted" 0 tools/secrets/scan.sh --tree-only
+logline > "$ev2/dc1-other-evidence.txt"
+check "T-1374: the same line in another T-0537 evidence file is still flagged" nonzero tools/secrets/scan.sh --tree-only
+rm "$ev2/dc1-other-evidence.txt"
+fake_aws >> "$ev2/linux-tests-main-376c7eebc.txt"
+check "T-1374: a planted key inside the allowlisted T-0537 log is still flagged" nonzero tools/secrets/scan.sh --tree-only
+logline > "$ev2/linux-tests-main-376c7eebc.txt"
+printf 'WARN connector write api_token_id="" %s="Zk9fQ2xhdW5kZXI3NzEhQ2xh" tier0_revision=7\n' "$(pd)" >> "$ev2/linux-tests-main-376c7eebc.txt"
+check "T-1374: a non-empty digest value in the allowlisted T-0537 log is still flagged" nonzero tools/secrets/scan.sh --tree-only
 
 # T-1605: the T-1002 canary-password and T-0537 evidence-log allowlists (.gitleaks.toml, T-2239) hide ONLY those exact lines in
 # those exact files, in both tree and history mode.
