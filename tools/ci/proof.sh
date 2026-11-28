@@ -1337,9 +1337,9 @@ DROP_DEFERRALS='for r in m["activation"]: r.pop("deferral", None)'
 fresh_pf_tree; manifest_edit "$DROP_DEFERRALS"; mkdir -p "$pf/packaging/windows"; : >"$pf/packaging/windows/product.wxs"
 must_fail_with "fitness-profiles activation: an installer without its P2-msi check" 'ACT .*packaging/windows exists, which activates P2-msi.*not implemented' profiles -checks ACT
 fresh_pf_tree; manifest_edit "$DROP_DEFERRALS"; mkdir -p "$pf/packaging/linux-oci"; : >"$pf/packaging/linux-oci/Dockerfile"
-# P2-oci is implemented (tools/fitness/host), so on a tree without that tool it fails because the command cannot run; P6 is still unimplemented.
+# P2-oci and P6 are implemented (tools/fitness/host), so on a tree without that tool each fails because the command cannot run.
 must_fail_with "fitness-profiles activation: an image without its P2-oci check" 'ACT .*packaging/linux-oci activates P2-oci, but its command .*cannot run' profiles -checks ACT
-must_fail_with "fitness-profiles activation: an image without its P6 check" 'ACT .*packaging/linux-oci exists, which activates P6.*not implemented' profiles -checks ACT
+must_fail_with "fitness-profiles activation: an image without its P6 check" 'ACT .*packaging/linux-oci activates P6, but its command .*cannot run' profiles -checks ACT
 fresh_pf_tree; manifest_edit "$DROP_DEFERRALS"; mkdir -p "$pf/internal/connector/ldap"
 must_fail_with "fitness-profiles activation: a connector without its P3 check" 'ACT .*internal/connector/ldap exists, which activates P3.*not implemented' profiles -checks ACT
 # A deferral listed in ADR-0002's Activation deferrals table (check, ticket, expiry) turns the violation into ACTIVE, DEFERRED.
