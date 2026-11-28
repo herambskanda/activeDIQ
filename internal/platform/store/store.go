@@ -233,8 +233,13 @@ func pinSession(cc *pgx.ConnConfig) {
 // schema, can CREATE in one (which lets it plant objects that shadow ours), holds TEMPORARY on the
 // database (pg_temp is searched first, so a planted temp table captures another tenant's unqualified
 // writes on a reused connection), or is one of the predefined roles the PostgreSQL docs say can be
-// used to gain superuser-level access. migrations/0001 repeats
-// this logic in plpgsql for the role named activediq_app; keep the two in step.
+// used to gain superuser-level access. It also refuses a role that can EXECUTE a client-side large-object
+// function (largeObjectFunction): lo_create and its siblings need no privilege by default, the object a
+// body creates belongs to the runtime role (so the next start would find an owner of objects) and large
+// objects have no tenant_id and no row-level security, so they are a storage channel shared by every
+// tenant (T-1352). Only the installer, as superuser, can revoke them: the migration role does not own
+// pg_catalog functions. migrations/0001 repeats this logic in plpgsql for the role named activediq_app;
+// keep the two in step.
 const roleRisk = `SELECT x.rolname, CASE
 		WHEN x.rolname = 'activediq_catrust' THEN 'trust-anchor reader (column-limited reader of fleet_ca; the runtime role may only EXECUTE its function)'
 		WHEN x.rolsuper THEN 'superuser'
@@ -246,6 +251,8 @@ const roleRisk = `SELECT x.rolname, CASE
 		WHEN EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspowner = x.oid AND ` + productSchema + `) THEN 'owner of a schema'
 		WHEN EXISTS (SELECT 1 FROM pg_namespace n WHERE ` + productSchema + ` AND has_schema_privilege(x.oid, n.oid, 'CREATE')) THEN 'can create in a schema'
 		WHEN has_database_privilege(x.oid, current_database(), 'TEMPORARY') THEN 'has TEMPORARY on the database'
+		WHEN EXISTS (SELECT 1 FROM pg_proc p WHERE ` + largeObjectFunction + ` AND has_function_privilege(x.oid, p.oid, 'EXECUTE'))
+			THEN 'role that can EXECUTE a large-object function (the installer must REVOKE EXECUTE on the pg_catalog lo_* functions, loread and lowrite FROM PUBLIC)'
 	END AS risk
 	FROM pg_roles x
 	WHERE pg_has_role(session_user, x.oid, 'MEMBER')
@@ -254,6 +261,12 @@ const roleRisk = `SELECT x.rolname, CASE
 // roleSwitched is true when the session runs as another role than it logged in as: the DSN's options
 // parameter (-c role=...) or ALTER ROLE ... SET role. The runtime DSN must log in as the runtime role.
 const roleSwitched = `SELECT session_user::text, current_user::text, session_user <> current_user`
+
+// largeObjectFunction selects, as alias p over pg_proc, the server's client-side large-object API: lo_create,
+// lo_creat, lo_from_bytea, lo_put, lo_get, lo_open, lo_unlink, lo_import, lo_export, loread, lowrite and the
+// rest of the family. A pattern, not a list, so a function a later PostgreSQL adds is covered. The
+// pattern is a literal: nothing here is built from input.
+const largeObjectFunction = `p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE 'lo\_%' OR p.proname IN ('loread', 'lowrite'))`
 
 const productSchema = `n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%'`
 
