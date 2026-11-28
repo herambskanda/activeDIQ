@@ -18,6 +18,7 @@ import {
 } from './items.mjs';
 import { unmergedBranches } from './worktree.mjs';
 import { createHandoff, latestHandoff } from './handoffs.mjs';
+import { consolidateFragments } from './memoryfragments.mjs';
 import { Dispatcher, planDryRun } from './dispatcher.mjs';
 import { blockedNote, runPreMergeGate } from './premerge.mjs';
 import { pollAdvisories } from './advisories.mjs';
@@ -343,6 +344,12 @@ const COMMANDS = {
     const e = appendEvent(c.ctx, { actor: c.values.actor, kind: c.values.kind, ticket: c.values.ticket ?? null, text: c.pos.join(' ') });
     c.print(e, () => 'event recorded');
   } },
+  'memory consolidate': { options: { 'dry-run': bool }, run: (c) => {
+    const res = consolidateFragments(c.ctx.root, { dryRun: Boolean(c.values['dry-run']) });
+    c.print(res, () => (res.length
+      ? res.map((r) => `${r.role}: folded ${r.fragments.length} fragment(s) → ${r.lines} lines${r.overLimit ? ' — OVER 60, compress it' : ''}`).join('\n')
+      : 'no fragments to consolidate'));
+  } },
   digest: { options: {}, run: (c) => {
     const digest = buildDigest(c.ctx);
     c.print(digest, () => formatDigest(digest));
@@ -355,7 +362,7 @@ function transitionCommand(c, fn, past) {
   c.print(t, () => `${t.id} ${past}: now ${t.status}${t.stage_role ? ` (${t.stage_role})` : ''}`);
 }
 
-const SUBCOMMAND_GROUPS = new Set(['ticket', 'decision', 'action', 'feedback', 'epic', 'milestone', 'handoff']);
+const SUBCOMMAND_GROUPS = new Set(['ticket', 'decision', 'action', 'feedback', 'epic', 'milestone', 'handoff', 'memory']);
 /** Commands whose first positional argument is an entity id. */
 const NEEDS_ID = /^(ticket (show|ready|note|advance|reject|block|unblock|cancel|set)|decision (show|answer|applied|withdraw|ack|veto)|action done|feedback triage|epic (show|set)|milestone (show|set)|handoff (new|latest)|premerge)$/;
 
