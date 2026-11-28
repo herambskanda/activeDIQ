@@ -21,7 +21,10 @@
 -- refuses when any of them is a superuser, has BYPASSRLS, is the migration role, owns the database or
 -- any object, owns a schema, can CREATE in one, or is one of the predefined roles that hand over the
 -- server's OS (pg_execute_server_program, pg_read_server_files, pg_write_server_files: the PostgreSQL
--- docs say each "could be used to gain superuser-level access"). internal/platform/store.roleRisk repeats this for
+-- docs say each "could be used to gain superuser-level access"), or can EXECUTE a client-side large-object function
+-- (lo_create and the rest are open to PUBLIC; the object a tenant body creates is owned by the runtime role, is
+-- shared by every tenant with no row-level security and blocks the next start). The owner cannot revoke those: they
+-- belong to the bootstrap superuser, so the installer does, once per database. internal/platform/store.roleRisk repeats this for
 -- the runtime role at startup; keep the two in step.
 DO $guard$
 DECLARE
@@ -48,6 +51,8 @@ BEGIN
           AND d.dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))) THEN 'an owner of objects'
         WHEN EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspowner = x.oid AND n.nspname NOT IN ('pg_catalog', 'information_schema')
           AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%') THEN 'the owner of a schema'
+        WHEN EXISTS (SELECT 1 FROM pg_proc p WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE 'lo\_%' OR p.proname IN ('loread', 'lowrite'))
+          AND has_function_privilege(x.oid, p.oid, 'EXECUTE')) THEN 'able to EXECUTE a large-object function (T-1352): the installer, as superuser, must REVOKE EXECUTE on the pg_catalog lo_* functions, loread and lowrite FROM PUBLIC in this database'
       END AS risk
     FROM pg_roles x
     WHERE pg_has_role('activediq_app', x.oid, 'MEMBER')

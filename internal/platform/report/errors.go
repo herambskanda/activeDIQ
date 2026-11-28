@@ -31,6 +31,13 @@ const (
 	CodeInvalidDefinition  Code = "invalid_definition"
 	CodeInvalidDataset     Code = "invalid_dataset"
 	CodeInvalidQuery       Code = "invalid_query"
+	CodeTooManyGroupKeys   Code = "too_many_group_keys"
+	CodeTooManyMeasures    Code = "too_many_measures"
+	CodeBadGroupKey        Code = "bad_group_key"
+	CodeBadGroupBucket     Code = "bad_group_bucket"
+	CodeBadMeasure         Code = "bad_measure"
+	CodeBadGroupHaving     Code = "bad_group_having"
+	CodeGroupPerDC         Code = "group_per_dc"
 )
 
 // ValidationError is the one error type of this package (contract §3.4). Path says where, for
