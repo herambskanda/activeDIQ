@@ -304,6 +304,33 @@ func (p Populator) applyPatches(ctx context.Context, tx store.Tx, c PatchCycle) 
 		}
 	}
 
+	// A row written with a dn that disagrees with its own rdn plus its stored parent's dn carries a stale path
+	// (its report predates a move of the parent that was applied first). Rebasing from the parent corrects it
+	// and everything below it, so the result does not depend on whether the child or the parent came first.
+	// Rows that agree cost one indexed lookup and rewrite nothing.
+	for _, pt := range updates {
+		if !pt.DN.Set {
+			continue
+		}
+		var parent, parentDN string
+		err := tx.QueryRow(ctx, `SELECT p.object_guid::text, p.dn
+			FROM public.directory_objects r
+			JOIN public.directory_objects p ON p.tenant_id = r.tenant_id AND p.connection_id = r.connection_id
+				AND p.object_guid = r.parent_guid AND p.object_guid <> r.object_guid
+			WHERE r.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND r.connection_id = $1::uuid
+			AND r.object_guid = $2::uuid AND r.state = 'live' AND r.rdn <> '' AND p.dn <> ''
+			AND r.dn <> r.rdn || ',' || p.dn`, string(c.Connection), string(pt.Object)).Scan(&parent, &parentDN)
+		if store.IsNoRows(err) {
+			continue
+		}
+		if err != nil {
+			return out, writeErr("check dn against parent", err)
+		}
+		if err := rewriteDescendantDNs(ctx, tx, c.Connection, GUID(parent), parentDN); err != nil {
+			return out, err
+		}
+	}
+
 	// The chain of every row written, and of every row below one whose chain changed.
 	for _, o := range touched {
 		if err := settleChain(ctx, tx, c.Connection, o); err != nil {
