@@ -250,7 +250,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 		return err
 	}
 	// Modules and platform packages contribute job kinds to this registry (created above); the worker runs it.
-	// The directory sync (T-1192): sync.full and sync.incremental over the engine, and the supervisor that queues it. Its
+	// The directory sync (T-1192): sync.full over the engine, and the supervisor that queues it. Its
 	// activation hook goes to the connection service, so a newly active connection is read at once.
 	holder := cfg.InstanceID
 	if holder == "" {
