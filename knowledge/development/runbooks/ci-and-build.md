@@ -480,6 +480,13 @@ to `JOBS` in `factory/test/premerge.test.mjs` (the test fails for a `make fitnes
 and, for a new shape, extend `findingKey` in `factory/lib/premerge.mjs`. Check a log by hand:
 `node -e "import('./factory/lib/premerge.mjs').then(m=>console.log(m.extractFindings(require('fs').readFileSync('job.log','utf8'))))"`
 prints the findings it counts; fewer than the job's own violation count means a shape is missed.
+For a job outside `make fitness` (go test, lint, web, secrets-scan, vuln-scan, ci-proof, lab tests, fuzz)
+the sample goes in `CI_JOBS` (T-1470): record the real tool's failing output into
+`factory/test/fixtures/ci-output/`, never a hand-written copy when the tool runs here. Why fitness
+regressions merged while the T-0973 ratchet existed (T-1186, T-1470): the dispatcher is a long-lived
+process and kept the code it started with, so it ran no gate for about 29 hours after T-0941 merged
+(no gate log between 2026-10-31 09:43 and 2026-11-01 06:04, first refusal 14:46); T-1336 added self-reload.
+After changing `factory/lib/premerge.mjs`, check `factory/state/premerge/` gets a log for the next merge.
 
 **Merges fail with "the main checkout is mid-merge".** A previous merge left `MERGE_HEAD` in the main
 checkout (a failed `merge --abort`, for example "Unable to write index"). `mergeTicket` now reports
