@@ -575,7 +575,9 @@ func TestDSAPinMutatedAfterMintDoesNotRepointStep(t *testing.T) {
 	}
 }
 
-func TestKindTableClosedLive(t *testing.T) {
+// TestKindTableClosed pins connector-contract.md §8.10.2: the production table holds only the thirteen
+// listed keys, maps them one to one, classes every row, and has a row for every account kind.
+func TestKindTableClosed(t *testing.T) {
 	allowed := map[string]bool{"ad.object.create": true, "ad.object.update": true, "ad.object.delete": true, "ad.object.move": true,
 		"ad.object.rename": true, "ad.object.restore": true, "ad.user.resetPassword": true, "ad.user.unlock": true,
 		"ad.account.enable": true, "ad.account.disable": true, "ad.group.addMember": true, "ad.group.removeMember": true,
@@ -588,15 +590,8 @@ func TestKindTableClosedLive(t *testing.T) {
 			t.Errorf("%s has no kindClass", sp.Key)
 		}
 	}
-	seen := map[connectorv1.WriteKind]string{}
-	for k, row := range kindTable {
-		if !allowed[k] || row.Class == "" || row.Kind == connectorv1.WriteKind_WRITE_KIND_UNSPECIFIED {
-			t.Errorf("kindTable row %q is outside the list, has no class or is UNSPECIFIED", k)
-		}
-		if prev, dup := seen[row.Kind]; dup {
-			t.Errorf("kindTable keys %q and %q share a WriteKind", prev, k)
-		}
-		seen[row.Kind] = k
+	for _, v := range closedKindTableViolations(productionKindTable, allowed) {
+		t.Error(v)
 	}
 }
 

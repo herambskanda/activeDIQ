@@ -11,22 +11,12 @@ import (
 // runs before every init(), so write_test.go's fixture row ("user.set") is not in it.
 var productionKindTable = maps.Clone(kindTable)
 
-// listedKinds is the closed set of digest keys of connector-contract.md §8.10.1. Adding a kind is a
-// deliberate multi-file change (§8.10.2 rule 3); this list is one of the files.
-var listedKinds = map[string]bool{
-	"ad.object.create": true, "ad.object.update": true, "ad.object.delete": true,
-	"ad.object.move": true, "ad.object.rename": true, "ad.object.restore": true,
-	"ad.user.resetPassword": true, "ad.user.unlock": true,
-	"ad.account.enable": true, "ad.account.disable": true,
-	"ad.group.addMember": true, "ad.group.removeMember": true, "ad.computer.resetAccount": true,
-}
-
 var validClasses = map[string]bool{
 	"none": true, "attributes": true, ClassMove: true, "reset_password": true, "unlock": true, "enable": true, "reset_computer": true,
 }
 
 // closedKindTableViolations returns one message per breach of §8.10.2 rules 1 and 2.
-func closedKindTableViolations(table map[string]kindRow) []string {
+func closedKindTableViolations(table map[string]kindRow, listedKinds map[string]bool) []string {
 	var out []string
 	owner := map[connectorv1.WriteKind]string{}
 	for key, row := range table {
@@ -51,12 +41,13 @@ func closedKindTableViolations(table map[string]kindRow) []string {
 	return out
 }
 
-// TestKindTableClosed pins connector-contract.md §8.10.2: the real table holds only listed keys,
-// maps them one to one, and classes every row.
-func TestKindTableClosed(t *testing.T) {
-	for _, v := range closedKindTableViolations(productionKindTable) {
-		t.Error(v)
-	}
+// allKinds is the closed set of digest keys of connector-contract.md §8.10.1.
+var allKinds = map[string]bool{
+	"ad.object.create": true, "ad.object.update": true, "ad.object.delete": true,
+	"ad.object.move": true, "ad.object.rename": true, "ad.object.restore": true,
+	"ad.user.resetPassword": true, "ad.user.unlock": true,
+	"ad.account.enable": true, "ad.account.disable": true,
+	"ad.group.addMember": true, "ad.group.removeMember": true, "ad.computer.resetAccount": true,
 }
 
 // TestKindTableClosedCatchesViolations proves the check fails on each breach (T-1622 criterion 2).
@@ -65,7 +56,7 @@ func TestKindTableClosedCatchesViolations(t *testing.T) {
 		"ad.object.create": {Kind: connectorv1.WriteKind(1), Class: "none"},
 		"ad.object.move":   {Kind: connectorv1.WriteKind(4), Class: ClassMove},
 	}
-	if v := closedKindTableViolations(good); len(v) != 0 {
+	if v := closedKindTableViolations(good, allKinds); len(v) != 0 {
 		t.Fatalf("clean table flagged: %v", v)
 	}
 	cases := map[string]map[string]kindRow{
@@ -77,7 +68,7 @@ func TestKindTableClosedCatchesViolations(t *testing.T) {
 		"unspecified value": {"ad.object.create": {Class: "none"}},
 	}
 	for name, table := range cases {
-		if len(closedKindTableViolations(table)) == 0 {
+		if len(closedKindTableViolations(table, allKinds)) == 0 {
 			t.Errorf("%s: want a violation, got none", name)
 		}
 	}
