@@ -559,6 +559,37 @@ const JOBS = {
     moved: 'internal/modules/reports/run/x.go:25 RP2 [readscope]: ReadScope.Terms is called outside authz and reportsql',
     other: 'internal/platform/report/library/LOCK RP7 [append-only]: library/LOCK lost an entry against main',
   },
+  // tools/fitness/connectorrepl: Violation.String "<pos>: [<rule>] <message>".
+  'fitness-connector-repl': {
+    line: 'internal/directory/sync/pull.go:40: [RX1] imports encoding/xml outside the one replication XML parser',
+    moved: 'internal/directory/sync/pull.go:97: [RX1] imports encoding/xml outside the one replication XML parser',
+    other: 'internal/directory/sync/push.go:12: [RX1] imports encoding/xml outside the one replication XML parser',
+  },
+  // tools/fitness/groupmember: Violation.String "<where> <check>: <message>"; <where> is a file, a directory or file:line.
+  'fitness-group-member': {
+    line: 'internal/directory/client/write.go:88 GM2: kindTable row for add_member has no class (TM §6.9 rule 4)',
+    moved: 'internal/directory/client/write.go:131 GM2: kindTable row for add_member has no class (TM §6.9 rule 4)',
+    other: 'internal/directory/client/write.go:88 GM2: kindTable row for remove_member has no class (TM §6.9 rule 4)',
+  },
+  // factory/lib/fitness-merge-order.mjs, M5. The merge commit's hash is new on every candidate.
+  'fitness-merge-order': {
+    line: 'M5: FAIL T-0001 (abcdef123) merged before its dependency T-0002 reached main',
+    moved: 'M5: FAIL T-0001 (0123456fe) merged before its dependency T-0002 reached main',
+    other: 'M5: FAIL T-0003 (abcdef123) merged before its dependency T-0002 reached main',
+  },
+  // A `go test -run` over five platform tests in internal/compose/server: each violation is a t.Errorf line.
+  // (Its `--- FAIL: <test>` names are read as for `test-go`.)
+  'fitness-platform-scope': {
+    line: '    scopeclass_drift_test.go:95: platform permission platform.tenant.create is in a built-in role',
+    moved: '    scopeclass_drift_test.go:132: platform permission platform.tenant.create is in a built-in role',
+    other: '    scopeclass_drift_test.go:95: platform permission platform.tenant.delete is in a built-in role',
+  },
+  // tools/fitness/search: Violation.String "<where> <check> [<rule>]: <message>".
+  'fitness-search': {
+    line: 'internal/directory/search/query.go:40 SE1 [filter]: SQL built by concatenation',
+    moved: 'internal/directory/search/query.go:77 SE1 [filter]: SQL built by concatenation',
+    other: 'internal/directory/search/page.go:40 SE1 [filter]: SQL built by concatenation',
+  },
 };
 
 const fitnessTargets = () => {
@@ -645,7 +676,7 @@ const CI_JOBS = {
   'lint-web:tsc': {
     base: recorded('tsc.txt'),
     added: `${recorded('tsc.txt')}src/other.ts(3,1): error TS2304: Cannot find name 'x'.\n`,
-    names: /tsc src\/other\.ts: error TS2304/,
+    names: /web\/src\/other\.ts: TS2304/,
   },
   'lint-web:eslint': {
     base: recorded('eslint.txt'),
@@ -940,4 +971,25 @@ test('a failing lint-api keeps its rules, also next to a passing report, and a c
   assert.equal(extractFindings(failed).get('lint-api: operation-tags'), 2);
   const cut = `${failed.slice(0, failed.indexOf('| Quality Score'))}\nmake: *** [tools/ci/ci.mk:42: lint-api] Error 1\n`;
   assert.deepEqual([...extractFindings(cut).keys()], ['FAILED lint-api']);
+});
+
+test('fitness-group-member keys a file, a document and a directory; fitness-merge-order keys each failed subtest', () => {
+  assert.deepEqual([...extractFindings([
+    'knowledge/development/architecture/connector-contract.md GM4: WriteKind add_member has no WriteChange arm "add_member" numbered 11',
+    'internal/directory/guarded GM3: sample message',
+    '  pending   GM3 guarded-v1 (not yet checked, not a pass)',
+    'fitness-group-member: 2 violation(s); rules: connector-contract §8.10.8',
+  ].join('\n')).keys()], [
+    'knowledge/development/architecture/connector-contract.md: GM4: WriteKind add_member has no WriteChange arm "add_member" numbered 11',
+    'internal/directory/guarded: GM3: sample message',
+  ]);
+  const quiet = 'M1: pass - 3 subtest(s)\nM3: pending (pending, not a pass) - no M3 subtest in factory/test/x.test.mjs (T-1706 has not landed)\nM5: pass - 40 Merge commit(s) on first-parent main\nM5: inactive (no factory/state/tickets here: set FACTORY_STATE_DIR) - not a pass\n';
+  assert.deepEqual([...extractFindings(quiet)], []);
+  const one = extractFindings('M2: fail - failed or skipped: not ok 3 - M2a holds the dependent\n');
+  const two = extractFindings('M2: fail - failed or skipped: not ok 4 - M2a holds the dependent | not ok 5 - M2b skips a cycle\n');
+  assert.deepEqual([...one.keys()], ['merge-order M2: M2a holds the dependent']);
+  assert.deepEqual(newFindings(one, two).map((f) => f.key), ['merge-order M2: M2b skips a cycle'], 'a second broken subtest is new; a renumbered one is not');
+  assert.deepEqual(newFindings(two, one), [], 'one of two fixed is not a new finding');
+  assert.deepEqual([...extractFindings('M4: fail - no M4 subtest in factory/test/x.test.mjs (stacking has landed: it must exist)\n').keys()],
+    ['merge-order M4: no M4 subtest in factory/test/x.test.mjs (stacking has landed: it must exist)']);
 });
