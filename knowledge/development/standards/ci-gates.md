@@ -151,6 +151,7 @@ durations, scratch paths and the worktree path are not part of the key):
 | `fitness-x: FAIL: …` / `fitness-x: <message>` | sso, built-msi, update-offline |
 | a heading `<id> <what>: FAIL` or `FAIL <case>`, then one indented line per violation (key `FAIL <id>: <line>`; a `GAP` heading is a tolerated gap, not a finding) | agent-host, host |
 | a failed make target, `--- FAIL`, `FAIL pkg` | any |
+| the non-fitness jobs of `make ci` (T-1470), each in its tool's shape, recorded in `factory/test/fixtures/ci-output/`: go test (`--- FAIL: Test` keyed with its package, `FAIL pkg`, `panic:`, `file_test.go:12: message`); gofmt-check (the file list under `gofmt: these files are not formatted`); `go mod tidy -diff` change lines; tsc `file(12,5): error TSnnnn: …`; eslint stylish (a file line, then `12:5  error  message  rule`); prettier `[warn] file`; vitest `FAIL file > test`; vite `[vite]: …`; vacuum's rule table (one finding per violation of a rule, `lint-api: <rule>` × count); gitleaks `WRN leaks found: N` (`secrets-scan: leak found in the history|worktree scan` × N: the tool prints a count only); `PROOF FAILED: <case> — <why>`; `fuzz-target: <target> FAILED in <pkg>`; govulncheck `<OSV>: called through …`; `gen-*: <file> is stale…`; python unittest `FAIL: test (id)`; the lab shell tests `FAIL <case>`; workflows-check `<file>: <message>` | lint-go, lint-web, lint-api, test-go, test-web, build-web, gen-check, gen-modules-check, gen-api-check, secrets-scan, vuln-scan, fuzz-saml, lab-test-unit, lab-test-windows-unit, ci-proof, workflows-check |
 
 Progress and summary lines (`ok`, counts, `inactive`, `pending`, `PostgreSQL 16 (…)`) are not findings.
 A job that prints violations in none of these shapes is red on `main` but not ratcheted: new
@@ -159,6 +160,22 @@ findings in it pass while it is red. So every job of `make fitness` has a sample
 run through the gate per shape shows a violation added to a red job is refused naming it. A new
 fitness tool adds its line there, and prints one self-contained line per violation. A new shape goes
 into `findingKey` (or, for a heading with indented violations, `FAIL_BLOCK`) in `extractFindings`.
+
+The same holds for the other jobs of `make ci`: `CI_JOBS` in the same test file has, per job, the tool's
+recorded output (or, where the tool needs the network or a lab, the format string of its source, named in
+a comment), the same output re-timed (line numbers, durations, clock times, temp dirs and hashes changed:
+the key set must be identical), and the output with one more finding, which must be exactly the new
+finding. A test fails when a job in `ci:` of `tools/ci/ci.mk` (apart from `fitness`, with `lint`, `test`
+and `build` expanded) has no entry, and one run through the gate per job refuses the added finding naming
+it and passes the re-timed one. The keys carry `KEY_VERSION`: a change to how a line is keyed bumps it,
+which makes cached baselines of the old keys unusable (one fresh baseline run follows).
+
+The baseline only shrinks: the gate compares the merge result with `main` as a multiset, so a fixed
+finding is gone from the next `main` baseline, and putting it back is a new finding and is refused. There
+is no waiver: growth is only possible by landing a merge by hand, which leaves a `hand-landed` merge commit
+naming its ticket (the director's call, see the runbook). Known limits: gitleaks and vacuum print counts
+only, so a new leak or rule violation is named by its scan or rule and the log holds the rest; a red job
+whose output is in no shape above still compares only `FAILED <target>`.
 
 Dry run, changes nothing: `factory/bin/factory premerge T-NNNN` (or `… -- make fitness-profiles` to
 run one job). On a red `main` with no cached baseline it runs `make -k ci` twice and can outlast a
