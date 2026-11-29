@@ -135,7 +135,13 @@ export function DetailDock(props: DetailDockProps) {
           </span>
         </div>
       ) : null}
-      <div ref={body} className="diq-dock__body">
+      <div
+        ref={body}
+        className="diq-dock__body"
+        tabIndex={0}
+        role="region"
+        aria-labelledby={`${uid}-t`}
+      >
         {children}
       </div>
       {footer ? <footer className="diq-dock__foot">{footer}</footer> : null}

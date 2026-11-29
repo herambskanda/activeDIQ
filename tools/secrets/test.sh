@@ -97,6 +97,20 @@ check "T-1162: a planted key inside the allowlisted evidence file is still flagg
 : > "$ev/qa3-linux-tests-0123abcd.txt"
 fake_aws > planted-new-file.txt
 check "T-1162: a planted key in a new file is flagged" nonzero tools/secrets/scan.sh --tree-only
+rm planted-new-file.txt
+
+# T-1374: the same entry also covers the T-0537 linux-tests-main evidence log — and nothing wider
+ev2=factory/demos/evidence/T-0537; mkdir -p "$ev2"
+logline > "$ev2/linux-tests-main-376c7eebc.txt"
+check "T-1374: the known empty-digest log line in the T-0537 linux-tests-main log is allowlisted" 0 tools/secrets/scan.sh --tree-only
+logline > "$ev2/dc1-other-evidence.txt"
+check "T-1374: the same line in another T-0537 evidence file is still flagged" nonzero tools/secrets/scan.sh --tree-only
+rm "$ev2/dc1-other-evidence.txt"
+fake_aws >> "$ev2/linux-tests-main-376c7eebc.txt"
+check "T-1374: a planted key inside the allowlisted T-0537 log is still flagged" nonzero tools/secrets/scan.sh --tree-only
+logline > "$ev2/linux-tests-main-376c7eebc.txt"
+printf 'WARN connector write api_token_id="" %s="Zk9fQ2xhdW5kZXI3NzEhQ2xh" tier0_revision=7\n' "$(pd)" >> "$ev2/linux-tests-main-376c7eebc.txt"
+check "T-1374: a non-empty digest value in the allowlisted T-0537 log is still flagged" nonzero tools/secrets/scan.sh --tree-only
 
 # T-1605: the T-1002 canary-password and T-0537 evidence-log allowlists (.gitleaks.toml, T-2239) hide ONLY those exact lines in
 # those exact files, in both tree and history mode.
@@ -131,6 +145,19 @@ check "T-1912: the same fixture line in another path is still flagged" nonzero t
 rm elsewhere_test.go
 fix authPass "Xk9vR2mQ7zLw""4Tn8Bf3Yc6" >> "$mf"
 check "T-1912: a different password planted in the allowlisted file is still flagged" nonzero tools/secrets/scan.sh --tree-only
+
+# T-1388: a .gitleaksignore fingerprint hides ONE finding (commit:file:rule:line) and nothing else
+new_repo "$work/r7"
+ev=factory/demos/evidence/T-9999; mkdir -p "$ev"
+logline > "$ev/tests.txt"; git add -A; git commit -q --no-verify -m "evidence with the empty-digest log line"
+check "T-1388: the empty-digest log line in history is flagged before a fingerprint exists" nonzero tools/secrets/scan.sh --history-only
+fp=$("$src/tools/secrets/gitleaks.sh" git . --config .gitleaks.toml --redact --no-banner -v 2>&1 | sed -n 's/^Fingerprint: *//p' | head -n1)
+printf '%s\n' "$fp" > .gitleaksignore
+check "T-1388: the exact commit:file:rule:line fingerprint allowlists it" 0 tools/secrets/scan.sh --history-only
+fake_aws >> "$ev/tests.txt"; git add -A; git commit -q --no-verify -m "plant a key in the same file"
+check "T-1388: a key planted later in the same file is still flagged" nonzero tools/secrets/scan.sh --history-only
+check "T-1388: the real .gitleaksignore holds only exact fingerprints (no globs, no bare paths)" 0 \
+  sh -c "! grep -vE '^(#|[[:space:]]*$)' '$src/.gitleaksignore' | grep -qvE '^[0-9a-f]{40}:[^:*?]+:[a-z0-9-]+:[0-9]+$'"
 
 # gitignored secrets stay out of scope
 new_repo "$work/r2"

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { buildMergeQueue, mergeHold } from '../lib/mergequeue.mjs';
 import { Dispatcher, planDryRun } from '../lib/dispatcher.mjs';
 import { buildWorkerArgs, launchWorker, runFiles } from '../lib/launcher.mjs';
+import { groupAlive, signalGroup } from '../lib/procgroup.mjs';
 import { advanceTicket, claimTicket, createTicket, setTicketFields, setTicketLinks, summarizeTicket } from '../lib/tickets.mjs';
 import { ensureWorktree } from '../lib/worktree.mjs';
 import { createHandoff } from '../lib/handoffs.mjs';
@@ -37,7 +38,7 @@ async function withFactory(opts, env, body) {
     await body(f, log);
   } finally {
     restore();
-    for (const r of runs(f)) if (r.pid) try { process.kill(r.pid, 'SIGKILL'); } catch { /* already gone */ }
+    for (const r of runs(f)) if (r.pid) { signalGroup(r.pid, 'SIGKILL'); try { process.kill(r.pid, 'SIGKILL'); } catch { /* already gone */ } }
     f.cleanup();
   }
 }
@@ -323,6 +324,77 @@ test('a run past run_timeout_minutes gets SIGTERM, then SIGKILL if it ignores it
     assert.match(log, /timeout: sent SIGTERM/);
     assert.match(log, /ignored SIGTERM; sent SIGKILL/);
     assert.equal(tickets(f)[t.id].status, 'in_progress');
+  });
+});
+
+const pidAlive0 = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const grandchild = (f) => {
+  const file = path.join(f.root, 'grandchild.pid');
+  return { file, pid: () => (fs.existsSync(file) ? Number(fs.readFileSync(file, 'utf8')) : null) };
+};
+
+test('T-1286: a timed-out worker takes its grandchild with it, even one that ignores SIGTERM', async () => {
+  const cfg = (c) => { c.dispatcher.run_timeout_minutes = 0.02; c.dispatcher.kill_grace_seconds = 0.5; };
+  await withFactory({ config: cfg }, { FAKE_CLAUDE_MODE: 'hang', FAKE_IGNORE_TERM: '1' }, async (f) => {
+    const g = grandchild(f);
+    process.env.FAKE_GRANDCHILD_PIDFILE = g.file;
+    process.env.FAKE_GRANDCHILD_IGNORE_TERM = '1';
+    try {
+      createTicket(f.ctx, ticketInput({ type: 'docs', owner: 'docs-writer', status: 'ready' }), 'x');
+      const d = new Dispatcher(f.ctx);
+      await d.tick();
+      await waitFor(() => g.pid(), { what: 'the grandchild to start' });
+      const gcPid = g.pid();
+      assert.ok(pidAlive0(gcPid), 'the grandchild runs');
+      await drive(f, d, () => runs(f)[0]?.status === 'killed', 'the timeout kill');
+      await waitFor(() => !pidAlive0(gcPid), { what: 'the grandchild to die' });
+      assert.match(texts(f).join('\n'), /ignored SIGTERM; sent SIGKILL/);
+    } finally {
+      delete process.env.FAKE_GRANDCHILD_PIDFILE;
+      delete process.env.FAKE_GRANDCHILD_IGNORE_TERM;
+      try { process.kill(g.pid(), 'SIGKILL'); } catch { /* gone */ }
+    }
+  });
+});
+
+test('T-1286: shutdown leaves no descendant of a running worker', async () => {
+  const cfg = (c) => { c.dispatcher.shutdown_grace_seconds = 0.3; c.dispatcher.kill_grace_seconds = 0.3; };
+  await withFactory({ config: cfg }, { FAKE_CLAUDE_MODE: 'hang' }, async (f) => {
+    const g = grandchild(f);
+    process.env.FAKE_GRANDCHILD_PIDFILE = g.file;
+    try {
+      createTicket(f.ctx, ticketInput({ type: 'docs', owner: 'docs-writer', status: 'ready' }), 'x');
+      const d = new Dispatcher(f.ctx);
+      await d.tick();
+      await waitFor(() => g.pid(), { what: 'the grandchild to start' });
+      const gcPid = g.pid();
+      d.stopping = true;
+      await d.shutdown();
+      await waitFor(() => !pidAlive0(gcPid), { what: 'the grandchild to die' });
+      assert.equal(groupAlive(runs(f)[0].pid), false, 'the process group is empty');
+    } finally {
+      delete process.env.FAKE_GRANDCHILD_PIDFILE;
+      try { process.kill(g.pid(), 'SIGKILL'); } catch { /* gone */ }
+    }
+  });
+});
+
+test('T-1286: a worker that exits by itself cannot leave a running descendant behind', async () => {
+  await withFactory({}, { FAKE_CLAUDE_MODE: 'noop' }, async (f) => {
+    const g = grandchild(f);
+    process.env.FAKE_GRANDCHILD_PIDFILE = g.file;
+    try {
+      createTicket(f.ctx, ticketInput({ type: 'docs', owner: 'docs-writer', status: 'ready' }), 'x');
+      const d = new Dispatcher(f.ctx);
+      await drive(f, d, () => runs(f)[0] && runs(f)[0].status !== 'running', 'the run to be reaped');
+      const gcPid = g.pid();
+      assert.ok(gcPid, 'the grandchild was started');
+      await waitFor(() => !pidAlive0(gcPid), { what: 'the grandchild to die' });
+      assert.equal(groupAlive(runs(f)[0].pid), false, 'the process group is empty');
+    } finally {
+      delete process.env.FAKE_GRANDCHILD_PIDFILE;
+      try { process.kill(g.pid(), 'SIGKILL'); } catch { /* gone */ }
+    }
   });
 });
 
