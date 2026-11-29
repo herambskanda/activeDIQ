@@ -344,7 +344,8 @@ Evidence: test `audit_scope_group_1600`
   (a second `scope` row per move)? Default here: new location only, fail closed.
 - **Q2 (solution-architect):** do stored run rows (`report_run_rows`) keep the personal reference and
   resolve at read, as §5.4 requires? If ADR-0010's stored result holds resolved text, an amendment is
-  needed before this ships.
+  needed before this ships. **Answered (T-2128):** yes, by ADR-0010 amendment 1 and reports.md §6.2
+  (`"p"` `PersonalRef` cell). AC-AD-11 proof: `Test_personal_cells_hold_no_clear_text`.
 - **Q3 (solution-architect):** engine amendments needed: a `FreshnessSource` for the projection
   watermark, a dataset-level required permission (`audit.read`) and the `scope_class` rule. Filed as a
   hand-off; this spec does not decide the engine.
