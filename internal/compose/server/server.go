@@ -242,6 +242,13 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err := checkCatalogue(cat); err != nil {
 		return err
 	}
+	// The policy signer and the keyset maintenance kind, over the tenant DEK source the console uses.
+	// The Addc service (T-0600) is handed these.
+	fleet, err := buildAgentFleet(db, ok.Chainer, keys.NewStore(kekp).KeySource(), jreg)
+	if err != nil {
+		return err
+	}
+	_ = fleet // handed to the Addc service (T-0600)
 	if err := registerScopeClasses(contrib, cat); err != nil {
 		return err
 	}
