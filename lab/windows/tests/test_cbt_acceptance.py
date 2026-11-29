@@ -23,7 +23,9 @@ class FakeDC:
     """dc1: a clock that advances 1 s per call to UtcNow, a policy, and a Directory Service log of (id, utc time)."""
 
     def __init__(self, log=(), integrity=2, cbt=2, control_event=True):
-        self.now, self.log, self.integrity, self.cbt = T0, list(log), integrity, cbt
+        # read at construction, not at import: on a loaded host the suite reaches these tests over 60 s after import
+        self.now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+        self.log, self.integrity, self.cbt = list(log), integrity, cbt
         self.control_event = control_event
         self.wrong_binding_ran_at = None
         self.sent = []

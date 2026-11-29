@@ -22,6 +22,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { git } from './git.mjs';
 import { FactoryError } from './errors.mjs';
+import { signalGroup } from './procgroup.mjs';
 import { branchName } from './worktree.mjs';
 
 const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
@@ -166,7 +167,21 @@ export function preMergeSettings(config) {
 
 // ---- findings ----------------------------------------------------------------------------
 
-const stripTimes = (s) => s.replace(/\(\d+(?:\.\d+)?s\)/g, '').replace(/\b\d+(?:\.\d+)?(?:ms|s)\b/g, '').replace(/\s+/g, ' ').trim();
+// Bump when findingKey/extractFindings key a line differently: it invalidates cached baselines (see argvTag).
+const KEY_VERSION = 2;
+
+// What differs between two runs of an unchanged tree and is not part of a finding: durations,
+// timestamps (ISO, clock times, `5:45AM` log stamps), addresses and content hashes (a fuzz crasher's
+// file name, a commit id). T-1470.
+const stripTimes = (s) => s
+  .replace(/\(\d+(?:\.\d+)?s\)/g, '')
+  .replace(/\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?/g, '<time>')
+  .replace(/\b\d{1,2}:\d\d:\d\d(?:\.\d+)?\b/g, '<time>')
+  .replace(/\b\d{1,2}:\d\d(?:AM|PM)\b/g, '<time>')
+  .replace(/\b\d+(?:\.\d+)?(?:ms|s)\b/g, '')
+  .replace(/\b0x[0-9a-f]{6,}\b/g, '<addr>')
+  .replace(/\b[0-9a-f]{16,}\b/g, '<hash>')
+  .replace(/\s+/g, ' ').trim();
 
 /**
  * Turn one output line into a finding key, or null when the line is not a finding. A key never
@@ -185,6 +200,9 @@ export function findingKey(raw, roots = []) {
   const mk = /^make(?:\[\d+\])?: \*\*\* \[(?:[^\]]*?:\d+: )?([^\]\s]+)\]/.exec(line);
   if (mk) return `FAILED ${mk[1]}`;
   if (/^make(?:\[\d+\])?: /.test(line)) return null;
+
+  const tool = toolKey(line);
+  if (tool !== null) return tool;
 
   // A positioned finding: `path/file.go:12:3: message` (Go, vet, fitness checks, test log lines).
   const pos = /^([\w@.+~/<>-]+\.[A-Za-z][\w]*):\d+(?::\d+)?:\s*(.*)$/.exec(line);
@@ -218,6 +236,57 @@ export function findingKey(raw, roots = []) {
   // dotted name, so `go: downloading …` and `Error: …` are not findings.
   const bare = /^((?=[^\s:]*(?:\/|\.[A-Za-z]))[\w@.+~/<>-]+): (\S.*)$/.exec(line);
   if (bare) return stripTemp(`${bare[1]}: ${stripTimes(bare[2])}`);
+  return null;
+}
+
+// ---- the non-fitness jobs of `make ci` (T-1470) --------------------------------------------------
+// Each tool below prints its findings in its own shape. A key names the tool and the finding and drops
+// everything that changes between two runs of an unchanged tree (positions, times, hashes, temp dirs).
+// Shapes were recorded from the real tools (factory/test/fixtures/ci-output/).
+
+/**
+ * One line of tool output as a finding, or null. Block-shaped output (eslint, gofmt, vacuum, gitleaks,
+ * go test names) is read by `extractFindings`, which needs the lines around it.
+ * @param {string} line a trimmed line
+ * @returns {string|null}
+ */
+function toolKey(line) {
+  let m;
+  // go test: a panic; a vitest failure; a package that failed to build or run is `FAIL pkg` below.
+  if ((m = /^panic: (.*)$/.exec(line))) return `panic: ${stripTemp(stripTimes(m[1]))}`;
+  if ((m = /^FAIL\s+(\S+\.(?:test|spec)\.\w+)\s+>\s+(.+)$/.exec(line))) return `vitest FAIL ${m[1]} > ${stripTimes(m[2])}`;
+  if ((m = /^FAIL\s+(\S+\.(?:test|spec)\.\w+)(?:\s+\[.*)?$/.exec(line))) return `vitest FAIL ${m[1]}`;
+  // tsc: `src/x.ts(12,5): error TS2322: msg`, and the --pretty form `src/x.ts:12:5 - error TS2322: msg`.
+  if ((m = /^(\S+?)\(\d+,\d+\): (error|warning) (TS\d+): (.*)$/.exec(line)) || (m = /^(\S+?):\d+:\d+ - (error|warning) (TS\d+): (.*)$/.exec(line))) {
+    return `tsc ${m[1]}: ${m[2]} ${m[3]}: ${stripTimes(m[4])}`;
+  }
+  // prettier --check: `[warn] src/x.ts` for a file that is not formatted; `[error] src/x.ts: SyntaxError: …`.
+  if ((m = /^\[warn\] (\S+\.\w+)$/.exec(line))) return `prettier: ${m[1]} is not formatted`;
+  if ((m = /^\[error\] (\S+\.\w+): (.*?)(?: \(\d+:\d+\))?$/.exec(line))) return `prettier: ${m[1]}: ${stripTimes(m[2])}`;
+  // vite build.
+  if ((m = /^\[vite[^\]]*\]: (.*)$/.exec(line)) || (m = /^RollupError: (.*)$/.exec(line))) return `vite build: ${stripTemp(stripTimes(m[1]))}`;
+  // python unittest (lab tests): the failure headers, one per failing test.
+  if ((m = /^(FAIL|ERROR): (\S+) \(([\w.]+)\)(.*)$/.exec(line))) return `unittest ${m[1]}: ${m[3]}${m[4] ? ` ${stripTimes(m[4])}` : ''}`;
+  // tools/ci/proof.sh: `PROOF FAILED: <gate and case> — <why>`.
+  if ((m = /^PROOF FAILED: (.*)$/.exec(line))) return `ci-proof: ${stripTemp(stripTimes(m[1]))}`;
+  // tools/ci/fuzz-target.sh and go test -fuzz.
+  if ((m = /^fuzz-target: (\S+) FAILED in (\S+)(?: \(exit \d+\))?$/.exec(line))) return `fuzz-target: ${m[1]} FAILED in ${m[2]}`;
+  if ((m = /^fuzz-target: (\S+) did not fuzz/.exec(line))) return `fuzz-target: ${m[1]} did not fuzz`;
+  if ((m = /^Failing input written to (testdata\/fuzz\/\S+)$/.exec(line))) return `fuzz: failing input written to ${stripTimes(m[1])}`;
+  // tools/ci/workflows-check.sh prints `<file>: <message>` (a bare finding below); only its own error is here.
+  if ((m = /^workflows-check: (?!ok$)(.+)$/.exec(line))) return `workflows-check: ${stripTemp(m[1])}`;
+  // tools/vulnscan: `<OSV>: called through <symbol> in <module> <version> (fixed in …)`, an allow entry past its
+  // expiry or matching nothing, and a scan that did not finish. Its `N problem(s)` summary is not a finding.
+  if ((m = /^((?:GO-\d{4}-\d+|GHSA(?:-[\w]+){3}|CVE-\d{4}-\d+)): (.*)$/.exec(line))) return `vuln-scan: ${m[1]}: ${stripTemp(stripTimes(m[2]))}`;
+  if ((m = /^vuln-scan: (?!ok\b)(?!\d+ problem)(.+)$/.exec(line))) return `vuln-scan: ${stripTemp(stripTimes(m[1])).slice(0, 200)}`;
+  // tools/gen/{proto,modules,api} -check: `gen-modules: <file> is stale or hand-edited: …`; their `is current` / `wrote` lines are not findings.
+  if ((m = /^(gen-(?:proto|modules|api)): (.+)$/.exec(line)) && !/\bis current\b|^wrote\b/.test(m[2])) return `${m[1]}: ${stripTemp(stripTimes(m[2]))}`;
+  // The lab's shell tests: `FAIL: <what>`, `FAIL selftest: <what>`, `FAIL <case text>` (a Go package line has a tab).
+  if ((m = /^FAIL: (.+)$/.exec(line))) return `lab-test: FAIL: ${stripTemp(stripTimes(m[1]))}`;
+  if (!line.includes('\t') && (m = /^FAIL (\S+(?: \S+)+)$/.exec(line)) && !/\[(?:build|setup) failed\]$/.test(line)) return `lab-test: FAIL ${stripTemp(stripTimes(m[1]))}`;
+  if ((m = /^([\w-]+): \d+ case\(s\) FAILED$/.exec(line))) return `lab-test: ${m[1]} has failing cases`;
+  // go mod verify.
+  if ((m = /^(\S+ \S+): (dir|zip) has been modified/.exec(line))) return `go mod verify: ${m[1]}: ${m[2]} has been modified`;
   return null;
 }
 
@@ -256,10 +325,18 @@ const stripTemp = (s) => s.replace(/\/tmp\/[\w.-]+/g, '<tmp>');
  */
 export function extractFindings(text, roots = []) {
   const found = new Map();
-  const add = (key) => { if (key !== null) found.set(key, (found.get(key) ?? 0) + 1); };
+  const add = (key, n = 1) => { if (key !== null) found.set(key, (found.get(key) ?? 0) + n); };
+  const clean = (s) => { for (const root of roots) s = s.split(root).join('<root>'); return s; };
   let block = null; // the id of a `<id> … : FAIL` header whose indented lines are its violations
+  let mode = null; // the open block of a tool that lists its findings under a heading, see below
   let linted = null; // the file whose ESLint messages follow (its path alone on a line, then indented `line:col  error  …`)
   let formatting = false; // inside Prettier's check output: `[warn] <file under web/>` lines until its closing sentence
+  let scan = null; // gitleaks: which scan the next `leaks found` line belongs to
+  let tests = []; // `--- FAIL:` names since the last package result: go test prints the package line after them
+  const flushTests = (pkg) => {
+    for (const t of tests) add(pkg ? `FAIL ${pkg} ${t}` : `FAIL ${t}`);
+    tests = [];
+  };
   for (const raw of text.split('\n')) {
     const line = raw.replace(ANSI, '').replace(/\r$/, '');
     if (linted !== null) {
@@ -281,21 +358,58 @@ export function extractFindings(text, roots = []) {
     }
     let rooted = line;
     for (const root of roots) rooted = rooted.split(root).join('<root>');
-    const file = ESLINT_FILE.exec(rooted);
-    if (file) { linted = file[1]; continue; }
+    const esFile = ESLINT_FILE.exec(rooted);
+    if (esFile) { linted = esFile[1]; continue; }
+    const trimmed = line.trim();
     if (block !== null) {
       if (/^\s{2,}\S/.test(line)) {
-        let body = line.trim().replace(/^[-*]\s+/, '');
-        for (const root of roots) body = body.split(root).join('<root>');
+        let body = trimmed.replace(/^[-*]\s+/, '');
+        body = clean(body);
         add(stripTemp(`FAIL ${block}: ${stripTimes(body)}`));
         continue;
       }
       block = null;
     }
-    const header = FAIL_BLOCK.map((re) => re.exec(line.trim())).find(Boolean);
+    // Blocks of the tools that print a heading and then their findings.
+    if (mode === 'gofmt') {
+      const f = /^[\w@.+~/-]+\.go$/.exec(trimmed);
+      if (f) { add(`gofmt-check: ${clean(f[0])} is not formatted`); continue; }
+      mode = null;
+    } else if (mode === 'tidy') {
+      if (/^[-+]/.test(line) && !/^(?:---|\+\+\+)/.test(line)) { add(`go mod tidy: ${stripTimes(trimmed)}`); continue; }
+      if (/^(?:---|\+\+\+|@@|\s)/.test(line) && trimmed) continue;
+      mode = null;
+    } else if (mode === 'vacuum') {
+      // ` operation-tags                            2             ████`: a rule and how many times it fires.
+      if (/^[─\s]+$/.test(line) && trimmed) continue; // the rule under the heading
+      const r = /^\s*([a-z][\w-]*)\s+(\d+)\s+[█▓▒░\s]*$/.exec(line);
+      if (r && r[1] !== 'total') { add(`lint-api: ${r[1]}`, Number(r[2])); continue; }
+      if (r || !trimmed) { mode = null; continue; }
+      mode = null;
+    }
+    if (/^gofmt: these files are not formatted/.test(trimmed)) { mode = 'gofmt'; continue; }
+    if (/^--- go\.(?:mod|sum)(?:\s|$)/.test(trimmed)) { mode = 'tidy'; continue; }
+    if (/^rule\s+violations\s+quality impact/.test(trimmed)) { mode = 'vacuum'; continue; }
+    // gitleaks: `>> history scan` / `>> worktree scan …` (tools/secrets/scan.sh), then `WRN leaks found: N`.
+    const heading = /^>> (history|worktree) scan/.exec(trimmed);
+    if (heading) { scan = heading[1]; continue; }
+    const leaks = /\bWRN\s+leaks found: (\d+)/.exec(trimmed);
+    if (leaks) { add(scan ? `secrets-scan: leak found in the ${scan} scan` : 'secrets-scan: leak found', Number(leaks[1])); continue; }
+    // go test: failing test names wait for the package line that follows them.
+    const failed = /^--- FAIL: (\S+)/.exec(trimmed);
+    if (failed) { tests.push(failed[1]); continue; }
+    const pkg = /^(?:FAIL|ok)\s+(\S+)(?:\s|$)/.exec(trimmed);
+    if (pkg && (line.includes('\t') || /^(?:ok)\s/.test(trimmed))) {
+      const isFail = trimmed.startsWith('FAIL');
+      flushTests(pkg[1]);
+      if (isFail) add(findingKey(raw, roots));
+      continue;
+    }
+    const header = FAIL_BLOCK.map((re) => re.exec(trimmed)).find(Boolean);
     if (header && !/^\s/.test(line)) { block = header[1]; continue; }
     add(findingKey(raw, roots));
   }
+  flushTests(null);
   return found;
 }
 
@@ -417,7 +531,7 @@ export function runLogged(argv, cwd, logFile, { timeoutMs, signal, env = process
     }
     let timedOut = false;
     let aborted = false;
-    const killGroup = (sig) => { try { process.kill(-child.pid, sig); } catch { /* already gone */ } };
+    const killGroup = (sig) => signalGroup(child.pid, sig);
     const stop = () => { killGroup('SIGTERM'); setTimeout(() => killGroup('SIGKILL'), 15_000).unref(); };
     const timer = timeoutMs ? setTimeout(() => { timedOut = true; stop(); }, timeoutMs) : null;
     const onAbort = () => { aborted = true; stop(); };
@@ -491,7 +605,9 @@ export async function dropWorktree(ctx, dir) {
 
 // ---- the baseline: findings of the gate command on main ---------------------------------------------
 
-const argvTag = (settings) => crypto.createHash('sha256').update(JSON.stringify(settings.argv)).digest('hex').slice(0, 10);
+// KEY_VERSION is part of the tag: a cached baseline holds finding keys, so a change to how a line is
+// keyed must not be compared with keys made the old way (that would read every old finding as new).
+const argvTag = (settings) => crypto.createHash('sha256').update(JSON.stringify([KEY_VERSION, settings.argv])).digest('hex').slice(0, 10);
 const MAX_REUSE_CANDIDATES = 20;
 
 /**
