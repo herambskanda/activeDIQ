@@ -213,6 +213,20 @@ func (s *Server) createRoles(ctx context.Context) error {
 	return nil
 }
 
+// revokeLargeObjects is the installer's per-database step (T-1352): lo_create and the rest of the client-side
+// large-object API are executable by PUBLIC, and only the bootstrap superuser (their owner) can revoke
+// that, so the migration role cannot. Run as the superuser, connected to the product database.
+const revokeLargeObjects = `DO $lo$
+DECLARE f record;
+BEGIN
+  FOR f IN SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args FROM pg_proc p
+    WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE 'lo\_%' OR p.proname IN ('loread', 'lowrite'))
+  LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION pg_catalog.%I(%s) FROM PUBLIC', f.proname, f.args);
+  END LOOP;
+END
+$lo$`
+
 // Database is one fresh database on the server with the bootstrap applied.
 type Database struct {
 	Name string
@@ -253,6 +267,11 @@ func (s *Server) NewDatabase(ctx context.Context) (*Database, error) {
 	}
 	if _, err := c.Exec(ctx, revokeTemp); err != nil {
 		return nil, fmt.Errorf("revoke temporary: %w", err)
+	}
+	// lo_create and the client-side large-object API are executable by PUBLIC and only the superuser can
+	// revoke that (T-1352): the contract withholds them from the runtime role.
+	if _, err := c.Exec(ctx, revokeLargeObjects); err != nil {
+		return nil, fmt.Errorf("revoke large-object functions from PUBLIC: %w", err)
 	}
 	boot := []string{
 		`ALTER SCHEMA public OWNER TO %1$I`,

@@ -23,6 +23,10 @@ const EnvLogLevel = "ACTIVEDIQ_LOG_LEVEL"
 const (
 	// EnvDatabaseDSN is the pgx connection string of the runtime role (never the migration role).
 	EnvDatabaseDSN = "ACTIVEDIQ_DATABASE_DSN"
+	// EnvProfile names the deployment profile manifest (internal/compose/profile) whose capabilities this
+	// process enables. Empty means no capability beyond the self-hosted default: in particular no
+	// tenant-provisioning. An unknown name fails startup (server.capabilities).
+	EnvProfile = "ACTIVEDIQ_PROFILE"
 	// EnvInstanceID names this process in platform leases. It must be unique among running servers and is
 	// validated by the job worker (letters, digits and ._:@-, 1..200). Empty means a random per-process id.
 	EnvInstanceID = "ACTIVEDIQ_INSTANCE_ID"
@@ -111,6 +115,8 @@ type Config struct {
 	// DatabaseDSN is empty only in tests that never reach the database; the server role refuses it.
 	DatabaseDSN string
 	InstanceID  string
+	// Profile is the configured deployment profile name (EnvProfile); the server resolves it to capabilities.
+	Profile string
 	// ShutdownGrace is the job worker's drain period. The worker may wait it twice (graceful drain, then
 	// the drain after cancelling stragglers), so Load requires 2 x ShutdownGrace < StopTimeout.
 	ShutdownGrace time.Duration
@@ -157,6 +163,7 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	c.DatabaseDSN = getenv(EnvDatabaseDSN)
 	c.InstanceID = getenv(EnvInstanceID)
+	c.Profile = getenv(EnvProfile)
 	var err error
 	if c.ShutdownGrace, err = duration(getenv, EnvShutdownGrace, c.ShutdownGrace); err != nil {
 		return Config{}, err
