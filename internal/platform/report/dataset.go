@@ -19,12 +19,20 @@ type Dataset struct {
 	Columns   []Column        //
 	Freshness FreshnessSource // which watermark says how current the rows are
 	Tables    []string        // every table any anchor or rel names; Boot checks the owner map
+	Args      []Arg           // the run inputs a fragment reads through {arg.<name>}
 	// RequiresPermission is a dataset-level gate in addition to reports.run: a runner that does not hold
 	// it does not see the dataset at all (hidden, not greyed) and cannot run it. Empty means none.
 	RequiresPermission authz.Permission
 	// ScopeClass names the base-table enum column (ScopeDirectory, ScopeStore, ScopeTenant) that trims
 	// rows by who may see them. Empty means every row is a directory row. It needs RequiresPermission.
 	ScopeClass Ident
+}
+
+// Arg declares a run input a fragment of the dataset reads as {arg.<Name>} (F-1). It is the
+// definition's parameter of that name; the value is bound, never text. Kind is Days or HourMask.
+type Arg struct {
+	Name string
+	Kind ParamKind
 }
 
 // The values of a ScopeClass column (audit-dataset-history spec §5.3).
@@ -293,6 +301,13 @@ func (d Dataset) Validate() error {
 			}
 		}
 	}
+	argKinds := map[string]bool{}
+	for i, a := range d.Args {
+		if !paramNamePattern.MatchString(a.Name) || argKinds[a.Name] || a.Kind != ParamDays && a.Kind != ParamHourMask {
+			return bad(fmt.Sprintf("args[%d]", i), "arg %q is malformed, duplicated or not a Days or HourMask kind", a.Name)
+		}
+		argKinds[a.Name] = true
+	}
 	// Fragments: every slot must be declared, and only MaskAnchors have in_scope.
 	checkFrag := func(path string, f Fragment) error {
 		parts, err := f.Parts()
@@ -308,6 +323,10 @@ func (d Dataset) Validate() error {
 			case SlotRel:
 				if _, isAnchor := anchors[pt.ID]; !(rels[pt.ID] || isAnchor && pt.ID != "t") {
 					return bad(path, "{rel.%s} is not declared", pt.ID)
+				}
+			case SlotArg:
+				if !argKinds[pt.Arg] {
+					return bad(path, "{arg.%s} is not declared in Dataset.Args", pt.Arg)
 				}
 			case SlotInScope:
 				if a, ok := anchors[pt.ID]; !ok || a.Mode != MaskAnchor {

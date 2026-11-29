@@ -637,7 +637,8 @@ exist: derived columns whose fragments aggregate over a compiler-scoped anchor (
 are on the allowlist, and a correlated `SELECT … FROM {rel.x} WHERE …` is the GRP-01 and OU-01
 pattern), `Preset.Where` over a derived column, and `Preset.Hidden`. "No aggregate node" holds
 because the aggregates live inside constant fragments, never in the AST. Three small, named changes
-to the **fragment** layer (not the AST) are needed and are the only ones:
+to the **fragment** layer (not the AST) are needed and are the only ones. **F-1, F-2 and F-3 are built (T-1882):** args are declared on `Dataset.Args` (name = the definition's `ParamSpec` name, same kind), carried in `reportsql.Inputs.Args`, `HourMask` is `report.HourMask` (bit 0 = the high bit of byte 0, the PG bit-string order), and RP12 to RP16 are in `second_slice_pg_test.go` and `fragments2_test.go`. Preset IDs cannot contain a hyphen, so the duplicate presets are `dup_mail` and so on, not `dup-<attr>`. A correlated fragment over a scoped `Rel` wraps the scope in `COALESCE`, so an index on the compared column must lead with the norm column, not `connection_id` (follow-up for the inventory index ticket).
+
 
 | # | Change | Where | Why |
 | --- | --- | --- | --- |
@@ -1365,7 +1366,7 @@ func Count(ctx context.Context, tx store.Tx, q Query) (int64, error)
   projection (GUID, int, bool, time, enum; no text, no jsonb; T-0865 re-review). An anchor or rel ID
   that equals a schema table name is refused (a fragment names no table, not even by alias).
   `{rel.<id>}` on a **joined RowAnchor** expands to its quoted alias (no subselect); on a Rel or a
-  MaskAnchor it expands to the scoped subselect.
+  MaskAnchor it expands to the scoped subselect, but only directly after `FROM` or `JOIN`; anywhere else (`{rel.x}.col`) it is the bare alias, otherwise the whole subselect would be embedded in the expression.
 - **Cursor.** `FETCH FORWARD n` runs with `pgx.QueryExecModeExec`: pgx's statement cache is keyed by
   SQL text, and a cursor's `FETCH` text is the same for every cursor, so a cached description would
   misdescribe the columns of the next query. SQLSTATE 57014 maps to `ErrQueryTimeout`.
