@@ -17,6 +17,7 @@ import {
 import { collectContributions, matchRoute, type WebModule } from "./modules";
 import {
   applyAccountLocale,
+  loadPermissions,
   loadSession,
   SIGN_IN_PATH,
   type SessionClient,
@@ -61,12 +62,14 @@ export function Shell({
   readonly modules: readonly WebModule[];
   readonly client?: SessionClient;
 }) {
-  const { routes, palette: registeredPalette } = useMemo(
-    () => collectContributions(modules),
-    [modules],
-  );
+  const {
+    routes,
+    nav,
+    palette: registeredPalette,
+  } = useMemo(() => collectContributions(modules), [modules]);
   const [path, setPath] = useState(currentPath);
   const [session, setSession] = useState<Session>("checking");
+  const [permissions, setPermissions] = useState<ReadonlySet<string>>(new Set());
 
   // Command palette state
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -91,6 +94,18 @@ export function Shell({
   }, [client]);
 
   useEffect(check, [check]);
+
+  // Which permissions the session holds, to show only the navigation it can use.
+  useEffect(() => {
+    if (session !== "active") return;
+    let live = true;
+    loadPermissions(client).then((p) => {
+      if (live) setPermissions(p);
+    });
+    return () => {
+      live = false;
+    };
+  }, [session, client]);
 
   // The saved account language drives locale resolution once there is an account to ask.
   useEffect(() => {
@@ -375,18 +390,47 @@ export function Shell({
         </button>
       </header>
 
-      <main className="diq-shell__content">
-        {!route ? (
-          <div style={{ padding: "var(--diq-space-5)" }}>
-            <h1>Page not found</h1>
-            <p>
-              <a href="/directory/users">Go to Users</a>
-            </p>
-          </div>
-        ) : (
-          <route.component />
-        )}
-      </main>
+      <div className="diq-shell__body">
+        <nav className="diq-shell__nav" aria-label="Main">
+          <ul>
+            {nav
+              .filter((n) => n.requires === undefined || permissions.has(n.requires))
+              .map((n) => {
+                const current = path === n.route || path.startsWith(`${n.route}/`);
+                return (
+                  <li key={n.id}>
+                    <a
+                      // eslint-disable-next-line safe-primitives/safe-url-attributes -- a route a module registered (checked at start-up), not a user-editable URL
+                      href={n.route}
+                      className="diq-shell__nav-link"
+                      {...(current ? { "aria-current": "page" as const } : {})}
+                      onClick={(e) => {
+                        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+                          return;
+                        e.preventDefault();
+                        navigate(n.route);
+                      }}
+                    >
+                      {n.label}
+                    </a>
+                  </li>
+                );
+              })}
+          </ul>
+        </nav>
+        <main className="diq-shell__content">
+          {!route ? (
+            <div style={{ padding: "var(--diq-space-5)" }}>
+              <h1>Page not found</h1>
+              <p>
+                <a href="/directory/users">Go to Users</a>
+              </p>
+            </div>
+          ) : (
+            <route.component />
+          )}
+        </main>
+      </div>
 
       <CommandPalette
         open={paletteOpen}

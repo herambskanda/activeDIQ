@@ -61,6 +61,13 @@ caught: by its own gate when it is the candidate, and by the sweep in the meanti
   3. Never allowlist a rule, a directory, or a real config file. Never use `gitleaks:allow` inline
      comments on anything that is not already an allowlisted fake.
   4. Allowlist changes need `security-architect` review (security-sensitive ticket tag).
+- **Fingerprint allowlist — `.gitleaksignore` (T-1388).** A false positive that exists only in
+  *history* (a file since removed, so no value regex or path can be scoped to the tree) is allowlisted
+  by its exact gitleaks fingerprint `commit:file:rule:line`, copied from `gitleaks git -v` output. One
+  finding per line, a comment above it saying why it is not a credential, no globs, no bare paths, no
+  rule-wide entries. `make secrets-test` fails if a non-fingerprint line is added, and proves a key
+  planted later in the same file is still caught. Same `security-architect` review as any allowlist change.
+  Do not quote the offending line in the comment — it trips the rule in the worktree scan.
 - Gitignored files (`.env*`, `lab/.lab.env`, `*.pem`, `*.key`) are out of scope for the scan: they
   are where secrets may live, and git never sees them.
 

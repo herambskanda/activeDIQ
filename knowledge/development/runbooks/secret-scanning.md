@@ -54,3 +54,4 @@ arm64/x64. On other platforms install gitleaks at exactly the pinned version ont
 | `CHECKSUM MISMATCH` | download tampered or corrupted — do not proceed; retry on another network and tell security-architect if it persists |
 | Hook does not run | `git config core.hooksPath` is not `.githooks` (run `make secrets-install-hooks`), or the branch predates the hook |
 | Finding in a doc example | use the vendor's published example value (allowlisted) or build it at runtime; do not allowlist a path |
+| Finding only in history, file since gone (false positive) | add its `commit:file:rule:line` fingerprint to `.gitleaksignore` with a why-comment (T-1388); never a glob or path |

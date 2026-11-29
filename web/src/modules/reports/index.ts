@@ -11,6 +11,12 @@ export const reportsModule: WebModule = {
   register(r) {
     r.route({ path: REPORTS_PATH, component: LibraryPage });
     r.route({ path: "/reports/*", component: ReportPage });
+    r.nav({
+      id: "reports.library",
+      label: t("navReports"),
+      route: REPORTS_PATH,
+      requires: "reports.run",
+    });
     r.palette({
       id: "reports.library",
       label: t("paletteReports"),
