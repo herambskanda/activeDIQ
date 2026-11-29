@@ -73,6 +73,7 @@ export function makeFactory({ config, agents = AGENTS } = {}) {
   cfg.dispatcher.shadow_gate = { ...cfg.dispatcher.shadow_gate, enabled: false }; // fixture repos have no `make fitness`; the shadow gate's own tests switch it on
   cfg.dispatcher.only_milestone = null; // the live milestone lock must not gate fixture tickets, which carry no milestone
   cfg.dispatcher.min_free_disk_gb = 0; // the host's free disk must not gate fixture launches
+  cfg.dispatcher.max_parallel = 8; // the live limit follows the host's load; fixtures need room for their filler tickets and the one under test
   config?.(cfg);
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(cfg, null, 2));
   for (const [name, [model, effort]] of Object.entries(agents)) writeAgent(path.join(root, '.claude', 'agents'), name, model, effort);
