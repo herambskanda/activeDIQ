@@ -166,7 +166,7 @@ func (j *Jobs) cycleWithRetry(ctx context.Context, tid tenant.ID, id connection.
 		if err == nil || !errors.Is(err, ErrRetryable) || attempt >= retryAttempts {
 			return rep, err
 		}
-		j.cfg.Log.Info("sync: incremental: the feed is not reachable; retrying", "connection", string(id), "nc", string(nc), "attempt", attempt)
+		j.cfg.Log.Info("sync: incremental: the feed is not reachable; retrying", "tenant_id", tid.String(), "connection", string(id), "nc", string(nc), "attempt", attempt)
 		if werr := j.cfg.Wait(ctx, retryWait(err, attempt)); werr != nil {
 			return rep, errors.Join(err, werr)
 		}

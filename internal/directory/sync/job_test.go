@@ -561,8 +561,9 @@ func TestSyncIncrementalJobGivesUpAsUnreachable(t *testing.T) {
 		if len(inc.calls) != 3 || len(waits) != 2 {
 			t.Fatalf("calls %d waits %v", len(inc.calls), waits)
 		}
-		if n := e.count(t, `SELECT count(*) FROM public.jobs WHERE error_code = 'unreachable'`); n != 1 {
-			t.Fatalf("jobs with unreachable code = %d", n)
+		cs, _ := jobstest.QueuedErrorCodes(e.query, dsync.JobIncremental, 1)
+		if len(cs) != 1 || cs[0] != dsync.CodeUnreachable {
+			t.Fatalf("code = %v, want %s", cs, dsync.CodeUnreachable)
 		}
 	})
 }
