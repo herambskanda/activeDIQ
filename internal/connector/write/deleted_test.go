@@ -120,6 +120,7 @@ func newDelRig(t *testing.T) *delRig {
 	t.Helper()
 	d := &refDir{byGUID: map[guid.GUID]*ad.Entry{}, byDN: map[string]guid.GUID{}, errDN: map[string]error{}, schema: map[string]*ad.Entry{}, bySID: map[string]guid.GUID{}}
 	r := &delRig{d: d, grp: mk(80), parent: mk(81), set: tier0.NewADSet(), pg513: mk(83)}
+	r.set.SetDCCount(1)
 	d.byDN[grpDN], d.byDN[parentDN] = r.grp, r.parent
 	for i, rid := range []string{"513", "514", "515"} { // the default primary groups of the target's domain
 		id := mk(byte(83 + i))
