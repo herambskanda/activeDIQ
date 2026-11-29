@@ -88,6 +88,9 @@ func roleID(name string, t tenant.ID) string {
 // createLocalAccount makes the account, its password and TOTP enrolment and grants the roles. The account
 // stays inactive, so it cannot sign in and its roles are inert, until confirmTOTP succeeds.
 func createLocalAccount(ctx context.Context, d localAccountDeps, spec LocalAccountSpec) (LocalAccount, error) {
+	if err := registerConsoleRoleScopes(); err != nil {
+		return LocalAccount{}, err
+	}
 	res, err := provision.FirstRun(ctx, d.DB, firstRunTenantName) // no initialisers: finds the tenant the server created
 	if err != nil {
 		return LocalAccount{}, fmt.Errorf("server: find the install's tenant: %w", err)
