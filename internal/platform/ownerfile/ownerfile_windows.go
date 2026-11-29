@@ -18,9 +18,6 @@ import (
 // fileAllAccess is FILE_ALL_ACCESS (explicit, so no generic-right mapping is relied on).
 const fileAllAccess = 0x1F01FF
 
-// noFollow is a POSIX concept; on Windows reparse points are refused by attribute check in apply.
-const noFollow = 0
-
 // desiredSIDs returns the token user and SYSTEM.
 func desiredSIDs() (user, system *windows.SID, err error) {
 	tok := windows.GetCurrentProcessToken()
@@ -158,21 +155,6 @@ func trustedOwner(owner *windows.SID) (bool, error) {
 	return p.trustedOwner(owner)
 }
 
-func ensure(path string) (bool, error) {
-	acl, err := desiredACL()
-	if err != nil {
-		return false, err
-	}
-	created, err := createNewAt(path, acl)
-	if err != nil {
-		return false, err
-	}
-	if created {
-		return false, nil
-	}
-	return apply(path, acl)
-}
-
 func securityAttributes(acl *windows.ACL, owner *windows.SID) (*windows.SecurityAttributes, error) {
 	sd, err := windows.NewSecurityDescriptor()
 	if err != nil {
@@ -195,20 +177,13 @@ func securityAttributes(acl *windows.ACL, owner *windows.SID) (*windows.Security
 	return sa, nil
 }
 
-// createNewAt creates the file with the protected DACL atomically (no window where the inherited ACL
-// applies). It reports false when the file already exists.
-func createNewAt(path string, acl *windows.ACL) (bool, error) {
-	h, err := createHandle(path, acl, nil)
-	if err != nil {
-		if errors.Is(err, windows.ERROR_FILE_EXISTS) {
-			return false, nil
-		}
-		return false, err
-	}
-	return true, windows.CloseHandle(h)
+// createHandle creates path (CREATE_NEW) with the protected DACL atomically (no window where the
+// inherited ACL applies). Share mode 0: nobody else can hold the file open while we write it.
+func createHandle(path string, acl *windows.ACL, owner *windows.SID) (windows.Handle, error) {
+	return createWith(path, acl, owner, windows.GENERIC_WRITE, 0, windows.FILE_ATTRIBUTE_NORMAL)
 }
 
-func createHandle(path string, acl *windows.ACL, owner *windows.SID) (windows.Handle, error) {
+func createWith(path string, acl *windows.ACL, owner *windows.SID, access, share, flags uint32) (windows.Handle, error) {
 	sa, err := securityAttributes(acl, owner)
 	if err != nil {
 		return 0, err
@@ -217,8 +192,7 @@ func createHandle(path string, acl *windows.ACL, owner *windows.SID) (windows.Ha
 	if err != nil {
 		return 0, err
 	}
-	// Share mode 0: nobody else can hold the file open while we write it.
-	return windows.CreateFile(p, windows.GENERIC_WRITE, 0, sa, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	return windows.CreateFile(p, access, share, sa, windows.CREATE_NEW, flags, 0)
 }
 
 func createTemp(dir, pattern string) (*os.File, error) {
@@ -261,23 +235,79 @@ func createTempFor(dir, pattern string, p principals) (*os.File, error) {
 	return nil, errors.New("ownerfile: no free temp name")
 }
 
-// apply refuses a reparse point or a foreign owner, and otherwise replaces the DACL when it is not
-// exactly the desired one (or is not protected), reporting whether it did. Decision (T-0242 AC2): a
-// wider file with a trusted owner is corrected at open, and the caller records that; a file owned by
-// anyone else is refused, because its owner can undo any correction.
-func apply(path string, want *windows.ACL) (bool, error) {
+// Rights requested on the one handle OpenAppend returns. FILE_APPEND_DATA without FILE_WRITE_DATA is
+// what Go's O_APPEND requests, and it makes every write land at the end of the file. READ_CONTROL
+// reads owner and DACL; WRITE_DAC replaces the DACL on this handle (the owner holds it implicitly).
+const appendAccess = windows.FILE_APPEND_DATA | windows.READ_CONTROL | windows.WRITE_DAC
+
+// openAttempts bounds the open/create loop: each lap is lost only to a concurrent create or delete.
+const openAttempts = 8
+
+// openAppend opens (or creates) path once and verifies and corrects it on that handle (T-0331).
+// FILE_FLAG_OPEN_REPARSE_POINT opens a symlink/junction as itself instead of following it, and the
+// handle is opened without FILE_SHARE_DELETE, so while we hold it nobody can rename or delete the
+// file out from under the handle. Owner, kind, link count and DACL are read with
+// GetFileInformationByHandle / GetSecurityInfo and corrected with SetSecurityInfo on the handle:
+// no call after the open takes a path.
+// https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-createfilew
+// https://learn.microsoft.com/windows/win32/api/aclapi/nf-aclapi-setsecurityinfo
+func openAppend(path string) (*os.File, bool, error) {
+	want, err := desiredACL()
+	if err != nil {
+		return nil, false, err
+	}
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
+		return nil, false, err
+	}
+	const share = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE
+	const flags = windows.FILE_ATTRIBUTE_NORMAL | windows.FILE_FLAG_OPEN_REPARSE_POINT
+	for i := 0; i < openAttempts; i++ {
+		h, err := windows.CreateFile(p, appendAccess, share, nil, windows.OPEN_EXISTING, flags, 0)
+		if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+			// CREATE_NEW with OPEN_REPARSE_POINT: a dangling link at the path is ERROR_FILE_EXISTS
+			// (never followed to create its target). The DACL is set atomically at creation.
+			h, err = createWith(path, want, nil, appendAccess, share, flags)
+			if errors.Is(err, windows.ERROR_FILE_EXISTS) {
+				continue
+			}
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		f := os.NewFile(uintptr(h), path) // owns h from here
+		if afterOpenHook != nil {
+			afterOpenHook()
+		}
+		corrected, err := checkAndCorrect(h, want)
+		if err != nil {
+			_ = f.Close()
+			return nil, false, err
+		}
+		return f, corrected, nil
+	}
+	return nil, false, errors.New("ownerfile: file kept appearing and disappearing")
+}
+
+// checkAndCorrect refuses a reparse point, directory or multiply linked file, and a foreign owner,
+// and otherwise replaces the DACL of the open handle when it is not exactly the desired one (or is
+// not protected), reporting whether it did. Decision (T-0242 AC2): a wider file with a trusted owner
+// is corrected at open, and the caller records that; a file owned by anyone else is refused, because
+// its owner can undo any correction. Everything is by handle: SetSecurityInfo on the handle cannot be
+// pointed at another file by a swapped path.
+func checkAndCorrect(h windows.Handle, want *windows.ACL) (bool, error) {
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
 		return false, err
 	}
-	attrs, err := windows.GetFileAttributes(p)
-	if err != nil {
-		return false, err
-	}
-	if attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 || attrs&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
+	if info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DIRECTORY) != 0 {
 		return false, ErrNotRegular
 	}
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+	// A second hard link is a second name for the same content and security descriptor.
+	if info.NumberOfLinks > 1 {
+		return false, ErrNotRegular
+	}
+	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return false, err
@@ -304,7 +334,7 @@ func apply(path string, want *windows.ACL) (bool, error) {
 	if ctrl&windows.SE_DACL_PROTECTED != 0 && have != nil && sameACL(have, want) {
 		return false, nil
 	}
-	err = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+	err = windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT,
 		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, want, nil)
 	if err != nil {
 		return false, fmt.Errorf("ownerfile: set DACL: %w", err)
