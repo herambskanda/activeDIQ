@@ -1337,9 +1337,9 @@ DROP_DEFERRALS='for r in m["activation"]: r.pop("deferral", None)'
 fresh_pf_tree; manifest_edit "$DROP_DEFERRALS"; mkdir -p "$pf/packaging/windows"; : >"$pf/packaging/windows/product.wxs"
 must_fail_with "fitness-profiles activation: an installer without its P2-msi check" 'ACT .*packaging/windows exists, which activates P2-msi.*not implemented' profiles -checks ACT
 fresh_pf_tree; manifest_edit "$DROP_DEFERRALS"; mkdir -p "$pf/packaging/linux-oci"; : >"$pf/packaging/linux-oci/Dockerfile"
-# P2-oci is implemented (tools/fitness/host), so on a tree without that tool it fails because the command cannot run; P6 is still unimplemented.
+# P2-oci and P6 are implemented (tools/fitness/host), so on a tree without that tool each fails because the command cannot run.
 must_fail_with "fitness-profiles activation: an image without its P2-oci check" 'ACT .*packaging/linux-oci activates P2-oci, but its command .*cannot run' profiles -checks ACT
-must_fail_with "fitness-profiles activation: an image without its P6 check" 'ACT .*packaging/linux-oci exists, which activates P6.*not implemented' profiles -checks ACT
+must_fail_with "fitness-profiles activation: an image without its P6 check" 'ACT .*packaging/linux-oci activates P6, but its command .*cannot run' profiles -checks ACT
 fresh_pf_tree; manifest_edit "$DROP_DEFERRALS"; mkdir -p "$pf/internal/connector/ldap"
 must_fail_with "fitness-profiles activation: a connector without its P3 check" 'ACT .*internal/connector/ldap exists, which activates P3.*not implemented' profiles -checks ACT
 # A deferral listed in ADR-0002's Activation deferrals table (check, ticket, expiry) turns the violation into ACTIVE, DEFERRED.
@@ -1425,6 +1425,16 @@ if docker info >/dev/null 2>&1; then
     go run ./tools/fitness/host p2-oci -repo "$root" -migrations "$root/tools/fitness/host/testdata/p2oci-broken-migrations" -profile linux-oci -arch amd64 -pg 16
 else
   echo "SKIP: fitness-host p2-oci proof needs Docker (the gate itself, make fitness-profiles, fails without it)"
+fi
+
+# --- fitness-host p6 (T-1466, ADR-0002 P6) ---------------------------------------------------------
+# A server build that dials an outside address while it boots must fail the run at step=egress and print the
+# destination (TEST-NET-3, never routable). Needs Docker; the full boot/sign-in/read runs first (about 4 min).
+if docker info >/dev/null 2>&1; then
+  must_fail_with "fitness-host p6 on a fixture build that dials an outside address" 'P6 REFUSED outbound connection from the server: tcp 203\.0\.113\.9:443' \
+    go run ./tools/fitness/host p6 -repo "$root" -fixture-dial 203.0.113.9:443
+else
+  echo "SKIP: fitness-host p6 proof needs Docker (the gate itself, make fitness-profiles, fails without it)"
 fi
 
 # --- release tooling and workflows (T-0261) -----------------------------------------------------

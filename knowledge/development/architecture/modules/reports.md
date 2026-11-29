@@ -637,7 +637,8 @@ exist: derived columns whose fragments aggregate over a compiler-scoped anchor (
 are on the allowlist, and a correlated `SELECT … FROM {rel.x} WHERE …` is the GRP-01 and OU-01
 pattern), `Preset.Where` over a derived column, and `Preset.Hidden`. "No aggregate node" holds
 because the aggregates live inside constant fragments, never in the AST. Three small, named changes
-to the **fragment** layer (not the AST) are needed and are the only ones:
+to the **fragment** layer (not the AST) are needed and are the only ones. **F-1, F-2 and F-3 are built (T-1882):** args are declared on `Dataset.Args` (name = the definition's `ParamSpec` name, same kind), carried in `reportsql.Inputs.Args`, `HourMask` is `report.HourMask` (bit 0 = the high bit of byte 0, the PG bit-string order), and RP12 to RP16 are in `second_slice_pg_test.go` and `fragments2_test.go`. Preset IDs cannot contain a hyphen, so the duplicate presets are `dup_mail` and so on, not `dup-<attr>`. A correlated fragment over a scoped `Rel` wraps the scope in `COALESCE`, so an index on the compared column must lead with the norm column, not `connection_id` (follow-up for the inventory index ticket).
+
 
 | # | Change | Where | Why |
 | --- | --- | --- | --- |
@@ -1365,7 +1366,7 @@ func Count(ctx context.Context, tx store.Tx, q Query) (int64, error)
   projection (GUID, int, bool, time, enum; no text, no jsonb; T-0865 re-review). An anchor or rel ID
   that equals a schema table name is refused (a fragment names no table, not even by alias).
   `{rel.<id>}` on a **joined RowAnchor** expands to its quoted alias (no subselect); on a Rel or a
-  MaskAnchor it expands to the scoped subselect.
+  MaskAnchor it expands to the scoped subselect, but only directly after `FROM` or `JOIN`; anywhere else (`{rel.x}.col`) it is the bare alias, otherwise the whole subselect would be embedded in the expression.
 - **Cursor.** `FETCH FORWARD n` runs with `pgx.QueryExecModeExec`: pgx's statement cache is keyed by
   SQL text, and a cursor's `FETCH` text is the same for every cursor, so a cached description would
   misdescribe the columns of the next query. SQLSTATE 57014 maps to `ErrQueryTimeout`.
@@ -1500,6 +1501,7 @@ that the Go constants and the two `CHECK` lists are the same sets.
 | `"l"` | text list | array of strings | `textList` |
 | `"n"` | never | none | `never` |
 | `"u"` | unknown (input missing, FR-09; §3.3) | none | `unknown` |
+| `"p"` | personal reference (ADR-0010 amendment 1, T-2128) | the `personal.PersonalRef` as stored by `platform/personal`: subject reference, `value_id`, field, commitment. **Never the resolved text** | `personalRef` (the API resolves it to `text` on read) |
 
 The tags map one-to-one onto:
 - the **canonical digest tags** of spec §8.3. Row B9 fixes the byte values. `u` has its own digest
@@ -1510,6 +1512,50 @@ The tags map one-to-one onto:
   `Unknown (input missing)`, as `Never()` resolves to `Never`;
 - the **API `ReportCell` kinds** in the last column (`api/openapi/modules/reports.yaml`, T-0866).
   A test in B4 asserts the three sets are equal.
+
+**`PersonalRef` cell (`"p"`, ADR-0010 amendment 1).** Report cells are persisted in `report_run_rows`
+and survive an erasure, so a column that shows a personal value (a name, UPN, mail, client address;
+ADR-0005 rule 12) is stored as the reference and never as the resolved text. The first users are
+the audit dataset's `actor_name` and `target_name` (spec audit-dataset-history §5.4). Rules:
+1. **Write.** A column the dataset marks `Personal` (a closed column attribute, set only in the
+   dataset registration) yields a `"p"` cell. The run path never calls `personal.Resolve`, and
+   `report.NewTextCell` on a `Personal` column is refused by the run path and by the dataset
+   validator. The stored value holds no clear text. A dataset whose source holds only clear text
+   cannot mark a column `Personal`; it must come from a `PersonalRef`.
+2. **Read.** The page query and the export serialiser resolve a `"p"` cell through
+   `personal.Resolve(ctx, ref)` at that moment, per page and per export row, in batches, within the
+   reader's tenant transaction. The result is a `text` cell in the API and `export.Cell` text in
+   exports; it is held in memory for the response only. `Resolve` runs under the reader's authz;
+   the reader-scope fingerprint check (§6.6) still gates the page first, and `ErrTampered` fails
+   the read closed with no cached fallback. An erased value resolves to `[erased]`
+   (`Resolve`'s placeholder); a value the reader may not see resolves as `Resolve` decides, never
+   from a cache.
+3. **No sort, no filter.** A `"p"` cell has no sort key (like `a` and `u`), so the column is
+   not sortable or filterable. Filtering is on the GUID and ID columns beside it.
+4. **Digest.** The canonical digest takes a `"p"` cell as its own tag over the reference bytes
+   (`value_id` and commitment), never the resolved text. A run's digest therefore does not change
+   when a subject is erased, and the page, the API recompute and the export agree. The RP5 CSV
+   parse-back recompute excludes `Personal` columns and checks them from the run's digest instead
+   (follow-on in B9 / T-0963's fitness; recorded as a ticket, not done here).
+5. **Exports.** An export resolves at serialisation. The About block states `names resolved at
+   <generated-at>`. The export blob is stored for the run's retention (ADR-0010 rule 4), so it is
+   inside our reach: a file already downloaded is the only copy outside it.
+6. **Erasure and stored artefacts.** The run path records the run's distinct subject references in
+   `report_run_personal_subjects (tenant_id, run_id, subject_id)` (references only; RLS + `FORCE`;
+   expires with the run). Erasure calls a `reports` erasure sink in the same transaction. It
+   selects, tenant-scoped, the unexpired `report_exports` rows whose run references the subject,
+   sets them `deleted` and enqueues blob deletion (`blob.Sweep` is the backstop). A `deleted`
+   export answers 410 at once. Stored rows stay immutable (ADR-0010 rule 2); `PurgeValues` and the
+   retention job still need no knowledge of reports, because the sink is registered on
+   `personal/erasure` by `compose/server`, not called from `personal`.
+7. **Delivery.** Link delivery is covered by rule 6 (it points at the export). Email attachments
+   and webhook payloads never carry a `Personal` column; the renderer drops it and the message
+   says so.
+Fitness: `Test_personal_cells_hold_no_clear_text` (reconciles AC-AD-11): run an audit report, assert
+every `Personal` column of `report_run_rows.cells` decodes to `"p"` and contains no substring of the
+subject's name; erase the subject; page-read the stored run and export it, and assert `[erased]`;
+assert the earlier export refuses download (410) and its blob is gone, and that a mail or webhook
+render holds no `Personal` column.
 
 `u` has no sort key, like `a`, so unknown rows sort `NULLS LAST`. That is where
 `unknown_input_missing` sits in every state enum's `SortRank` anyway.
@@ -2167,6 +2213,8 @@ threshold, the 10 MB limit) are confirmed by row B13, and the defaults apply unt
    scoped, §3.3a d), and policy rows exist only for a runner who can read the domain head (§3.3a e).
 
 ## Changelog
+
+- 2026-11-15 · T-2128 · §6.2 gains the `"p"` `PersonalRef` cell kind, resolved at page read and export through `personal.Resolve`; amends ADR-0010 (amendment 1). Resolves audit-dataset-history Q2.  Rework after security review: export-erasure sink (`report_run_personal_subjects`), delivery rule, Resolve under reader authz.
 
 - 2026-11-04 · T-0917 · `ReadScope` gains the policy layer for a chain with an automation hop
   (§4.2, §4.3, §6.4); the fingerprint of a scope without one is unchanged.

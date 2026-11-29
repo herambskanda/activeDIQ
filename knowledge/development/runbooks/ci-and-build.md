@@ -342,7 +342,14 @@ What it enforces: a booted install is judged on eight named cases (threat-model 
   `packaging/linux-oci/Dockerfile.server` (`FROM scratch`, uid 10001, TLS dir 0700), boots it against PostgreSQL 16
   and observes the live process: kernel uid, `/proc/<pid>/limits`, the TLS directory's tar headers, a plaintext
   request and well-known logins against the TLS listener, and five remote-DSN boots (`disable`, `allow`, `prefer`,
-  `require`, `verify-ca` without a root) that must each be refused before any dial.
+  `require`, `verify-ca` without a root) that must each be refused before any dial. "Before any dial" is
+  proved directly (T-1415): each DSN names a TCP listener the harness owns on a non-loopback address of the host
+  (the container runs `--network host`), and the case fails if that listener accepted a connection or received a
+  byte. Elapsed time is never evidence, so load on the runner cannot flip the result. A self-test dials the listener
+  first, so a blind counter fails the run instead of passing it. The host needs one non-loopback IPv4 address
+  (docker0 or the NIC); without one the run errors rather than skipping. Failing proof: a server that dials
+  the DSN host before refusing makes the case fail (`TestDialBeforeRefusingFailsTheCase`, and an end-to-end run
+  with a dial patched in).
 - **windows (lab):** on a lab host run `packaging/windows/Get-HostObservation.ps1 -ServiceName … -InstallDir …
   -ConfigPaths … -InstallerResult refused|installed > obs.json`, then `go run ./tools/fitness/host evaluate obs.json`.
   For the DC refusal run the driver instead: `packaging/windows/Test-MsiRefusesDc.ps1 -MsiPath … -LogPath … > obs.json`
@@ -369,6 +376,53 @@ What it enforces: a booted install is judged on eight named cases (threat-model 
 - **Open gaps:** `HOST-NO-DUMPS` on linux-oci (T-0634); `HOST-DC-REFUSED` (T-0635) and the Windows half of
   `HOST-SETUP-SECRET-SINGLE-USE` are INACTIVE until their product subject exists. The positive verify-full DSN control needs a TLS
   PostgreSQL and is covered by `store.CheckTransport`'s own tests.
+
+## `fitness-host p6` (T-1466: ADR-0002 P6, erratum E-4)
+
+What it enforces: the `P6` row of the `fitness-profiles` activation table runs `go run ./tools/fitness/host p6`
+(`make fitness-p6` runs it alone; about 4 minutes; needs Docker, nothing else). It proves that the `linux-oci` server boots,
+signs in the install-time local administrator and reads the directory through its embedded connector while the only network it
+has reaches the lab DC and PostgreSQL. Steps, in order:
+
+1. **isolation**: creates a Docker network with `--internal` (no route out) and proves it: a control container on it cannot
+   reach `1.1.1.1` (the model is `fitness-update-offline`'s `--network none` probe).
+2. **lab**: builds `lab/samba/Dockerfile`, provisions the `small` seed tier with `--network none`, and serves the Samba DC on the
+   internal network at a fixed address. Credentials are generated per run and never written down; the CA is read from the DC.
+3. **postgres**: PostgreSQL 16 (`-pg 18` for 18) from `pgharness`, migrations applied from the host, attached to the internal
+   network, TLS switched on with a per-run CA. The server refuses a remote database it cannot verify, so it connects with
+   `sslmode=verify-full`.
+4. **build**: `cmd/server` with `-tags lab` into `packaging/linux-oci/Dockerfile.server`. The embedded connector exists only in
+   the lab composition (a production build reaches a directory through a fleet tunnel); the tag adds no other network peer.
+   `lab bootstrap` takes the DC from `LAB_LDAPS_HOST`, `LAB_LDAPS_PORT`, `LAB_TLS_NAME`, `LAB_SVC_PASSWORD`, `LAB_CA`.
+5. **holder**: a container on the internal network owns the server's network namespace. It points the namespace's default route
+   at a phantom gateway (a static `arp -s` entry nobody answers) and runs `tools/fitness/host/egresswitness`, an `AF_PACKET`
+   reader that prints `EGRESS <proto> <ip>:<port>` once per distinct destination other than the DC and PostgreSQL. A connection the
+   server *starts* (TCP SYN without ACK, or any UDP/ICMP packet) counts; its replies to the harness do not.
+6. **boot**: the server joins the holder's namespace (`--network container:<holder>`), read-only, uid 10001, all capabilities
+   dropped; `/api/v1/health/ready` must answer.
+7. **sign-in**: `account init-local` creates the local administrator (password on stdin, TOTP enrolled), then the two real
+   sign-in steps (`/auth/break-glass/password`, `/auth/second-factor/totp/verify`) issue a session cookie.
+8. **directory-read**: a user is created on the DC with `samba-tool`, and `GET /api/v1/directory/users?q=<sam>` must list it.
+9. **egress**: any recorded destination fails the run: `P6 REFUSED outbound connection from the server: tcp 203.0.113.9:443`
+   followed by `P6 FAIL step=egress: ...`.
+
+A failure prints `P6 FAIL step=<s>: ...` (a failed boot also prints reachability from the server's namespace and the witness log).
+
+- **Proof it fails:** `go run ./tools/fitness/host p6 -fixture-dial 203.0.113.9:443` wraps the real server image with
+  `tools/fitness/host/p6dialer`, a launcher that dials that address during boot and then execs the server. The run completes
+  boot, sign-in and the read, then fails at `step=egress` naming the address. `make ci-proof` runs it and requires that output.
+  The frame parser and the allow list are unit-tested (`tools/fitness/host/egress`); TOTP against the RFC 6238 vector
+  (`hostcheck/p6_test.go`).
+- **What it does not see:** IPv6 (the internal network is IPv4-only, so a v6 dial fails with "network is unreachable" and leaves
+  no frame) and a dial to the loopback of the namespace. Both are unreachable anyway; the witness records, the internal network
+  enforces.
+- **Operating notes:** containers carry the `activediq.harness` labels with the owner pid, because any other fitness run on the
+  host reaps unlabelled harness containers (this is what killed the first DC and holder). A killed run can leave an
+  `activediq-p6-*` network and volumes: `docker network rm`, `docker volume rm` (they hold no secrets of value; credentials are per
+  run). The server container's environment carries the per-run lab service password; it is visible to `docker inspect` on that
+  host for the length of the run only.
+- **Known limit:** the migration-numbering problems on `main` (duplicate 0072/0073 numbers) are logged and ignored here; the
+  migration gates own them.
 
 ## `fitness-host p2-oci` (T-1462: ADR-0002 P2, OCI half, erratum E-3)
 
@@ -480,6 +534,13 @@ to `JOBS` in `factory/test/premerge.test.mjs` (the test fails for a `make fitnes
 and, for a new shape, extend `findingKey` in `factory/lib/premerge.mjs`. Check a log by hand:
 `node -e "import('./factory/lib/premerge.mjs').then(m=>console.log(m.extractFindings(require('fs').readFileSync('job.log','utf8'))))"`
 prints the findings it counts; fewer than the job's own violation count means a shape is missed.
+For a job outside `make fitness` (go test, lint, web, secrets-scan, vuln-scan, ci-proof, lab tests, fuzz)
+the sample goes in `CI_JOBS` (T-1470): record the real tool's failing output into
+`factory/test/fixtures/ci-output/`, never a hand-written copy when the tool runs here. Why fitness
+regressions merged while the T-0973 ratchet existed (T-1186, T-1470): the dispatcher is a long-lived
+process and kept the code it started with, so it ran no gate for about 29 hours after T-0941 merged
+(no gate log between 2026-10-31 09:43 and 2026-11-01 06:04, first refusal 14:46); T-1336 added self-reload.
+After changing `factory/lib/premerge.mjs`, check `factory/state/premerge/` gets a log for the next merge.
 
 **Merges fail with "the main checkout is mid-merge".** A previous merge left `MERGE_HEAD` in the main
 checkout (a failed `merge --abort`, for example "Unable to write index"). `mergeTicket` now reports

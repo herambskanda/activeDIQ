@@ -44,7 +44,7 @@ import (
 // Environment (nothing configured = nothing seeded):
 //
 //	Windows lab (VM 119): WIN_LAB_DC_ADDR [WIN_LAB_TLS_NAME] WIN_LAB_SVC_KEYTAB (keytab path) WIN_LAB_CA (CA PEM path)
-//	Samba lab:            LAB_LDAPS_PORT LAB_SVC_PASSWORD LAB_CA (CA PEM path)
+//	Samba lab:            LAB_LDAPS_PORT LAB_SVC_PASSWORD LAB_CA (CA PEM path) [LAB_LDAPS_HOST (default localhost)] [LAB_TLS_NAME]
 //
 // The Windows lab binds like the shipping connector (T-1267): SASL GSSAPI from a keytab over verified
 // LDAPS with channel binding (internal/compose/connector adConfig). The Samba lab keeps a simple bind
@@ -109,7 +109,13 @@ func labSpecs(getenv func(string) string) ([]labSpec, error) {
 		if getenv("LAB_CA") == "" {
 			return nil, errLabConfig("samba", "LAB_CA")
 		}
-		out = append(out, labSpec{Name: "samba", Server: "localhost:" + port, BindName: sambaLabBind,
+		// LAB_LDAPS_HOST / LAB_TLS_NAME (T-1466, P6): the server runs in a container and the DC is another
+		// container on an internal network, so "localhost" is not the DC. Unset, nothing changes.
+		host := getenv("LAB_LDAPS_HOST")
+		if host == "" {
+			host = "localhost"
+		}
+		out = append(out, labSpec{Name: "samba", Server: host + ":" + port, ServerName: getenv("LAB_TLS_NAME"), BindName: sambaLabBind,
 			Password: secret.FromBytes([]byte(getenv("LAB_SVC_PASSWORD"))), CAPath: getenv("LAB_CA")})
 	}
 	return out, nil

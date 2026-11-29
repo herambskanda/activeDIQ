@@ -50,6 +50,8 @@ var _ DeletedClassifier = (*adSide)(nil)
 
 // ClassifyDeleted is step 7 for a deleted restore target. See the file comment for the order.
 //
+//   - 4a (sidrefs.go): the target's objectSid and sIDHistory against the C17/C19/C12/C13 SID
+//     references of the snapshot, first; a hit lists every reference (T-1751);
 //   - C1: a RID below 1000; Designated: the target itself; C18: any sIDHistory value;
 //   - C3: adminCount nonzero; C5/C12: DC/RODC or unconstrained delegation by userAccountControl,
 //     primaryGroupID 516/521 is C5, any other non-default primary group is C2;
@@ -116,12 +118,23 @@ func (p *adSide) classifyDeleted(ctx context.Context, objs StructureDirectory, i
 	if derr != nil || td.Len() == 0 || !dn.Equal(td.Parent(), container) {
 		return unknown, errors.New("write: deleted target is not in the proven Deleted Objects container")
 	}
+	// Step 4a, before any member or memberOf result is used: one snapshot of the connector's set,
+	// shared with the cross-check below. A snapshot that cannot be built is tier0, basis UNKNOWN.
+	set, err := p.tier0Set(ctx, designated)
+	if err != nil {
+		return unknown, err
+	}
+	if hits, herr := sidReferenceHits(set, e); herr != nil {
+		return unknown, nil
+	} else if len(hits) > 0 {
+		return provider.Verdict{Tier0: true, Bases: hitBases(hits), Hits: hits}, nil
+	}
 	v, err := p.classifyDeletedEntry(ctx, objs, id, e, designated, pr)
 	if err != nil || v.Tier0 {
 		return v, err
 	}
 	// Step 4's cross-check: the target is a value of no tier0 group's member attribute.
-	hit, err := p.memberCrossCheck(ctx, objs, id, designated)
+	hit, err := p.memberCrossCheck(ctx, objs, id, set)
 	if err != nil {
 		return unknown, err
 	}
@@ -559,11 +572,7 @@ func (p *adSide) tier0Set(ctx context.Context, designated []guid.GUID) (*tier0.A
 // ranged retrieval; a value whose extended-DN GUID is the target makes it tier0 (basis C2), whatever
 // memberOf said. A failed or partial read is an error (tier0). Deleted member values are the point
 // here, so the "drop values under CN=Deleted Objects" rule of ordinary member reads does not apply.
-func (p *adSide) memberCrossCheck(ctx context.Context, objs StructureDirectory, id guid.GUID, designated []guid.GUID) (bool, error) {
-	set, err := p.tier0Set(ctx, designated)
-	if err != nil {
-		return false, err
-	}
+func (p *adSide) memberCrossCheck(ctx context.Context, objs StructureDirectory, id guid.GUID, set *tier0.ADSet) (bool, error) {
 	for _, g := range set.Members() {
 		if !anyBasis(set.Bases(g), tier0.C1, tier0.C13, tier0.Designated) {
 			continue
