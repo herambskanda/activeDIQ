@@ -30,6 +30,7 @@ decision.
    `connector/replstatus`) got their §5 rows (M7).
 2. **Rule clarified (§2.8).** `web/src/app/modules.gen.ts` is the generated list and is the one web file
    that names web modules; the checker no longer flags it. Every other app or ds file still fails.
+> Update: main has since retired all waived imports; the waiver list is empty and the ratchet remains.
 3. **Waived with a ratchet (§2.2, §2.4, §2.5).** The 25 remaining violations are real structural debt:
    modules `directory`, `search`, `connections` are wired by hand in `compose/server`; `ad`, `directory`
    and `search` share types directly; report-library tests sit in `directory/inventory`. Fixing them is

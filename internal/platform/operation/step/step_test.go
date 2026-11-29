@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
-	"github.com/skenzeriq/activediq/internal/platform/store"
 )
 
 func chain() authority.Chain {
@@ -195,9 +194,3 @@ func TestMintCopiesDSAPins(t *testing.T) {
 		t.Fatal("zero Step exposes a DSA")
 	}
 }
-
-// step.Tx must stay the shape of store.Tx in both directions (it is declared locally, blueprint §2.7).
-var (
-	_ Tx       = store.Tx(nil)
-	_ store.Tx = Tx(nil)
-)
