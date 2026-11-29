@@ -166,6 +166,17 @@ func (a *Admin) Delete(dn string) {
 	}
 }
 
+// SetUserAccountControl replaces userAccountControl of the object at dn now (512 enabled, 514 disabled).
+// Failure fails the test.
+func (a *Admin) SetUserAccountControl(dn string, uac uint32) {
+	a.tb.Helper()
+	mod := ldap.NewModifyRequest(dn, nil)
+	mod.Replace("userAccountControl", []string{strconv.FormatUint(uint64(uac), 10)})
+	if err := a.conn.Modify(mod); err != nil {
+		a.tb.Fatalf("writing userAccountControl on %s failed: %v", dn, err)
+	}
+}
+
 // RemoveMember removes the member at memberDN from the group at groupDN now. Failure fails the test.
 func (a *Admin) RemoveMember(groupDN, memberDN string) {
 	a.tb.Helper()

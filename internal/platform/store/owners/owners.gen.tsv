@@ -99,6 +99,7 @@ report_settings	reports	config
 sync_cursors	sync	system
 sync_cycles	sync	system
 sync_mass_delete_refusals	sync	config
+sync_settings	sync	config
 tenant_keys	keys	system
 tenants	tenant	system
 tier0_designations	inventory	config

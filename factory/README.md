@@ -23,7 +23,8 @@ factory/bin/factory down        # stop dispatcher + board; running workers asked
 factory/bin/factory restart     # reload dispatcher + board on the code on disk; workers keep running and are adopted
 factory/bin/factory drain       # hold all merging for a hand merge to main (--minutes N, default 30, max 120; --reason R)
 factory/bin/factory undrain     # end the drain early
-factory/bin/factory doctor      # validate config, state, agents, model policy
+factory/bin/factory doctor      # validate config, state, agents, model policy; warns on orphaned harness containers
+factory/bin/factory doctor --fix  # …and removes them (only those whose labelled pid is dead)
 ```
 
 ## Layout
@@ -202,7 +203,7 @@ Every mutating command appends an event. `--json` prints machine-readable output
 with a one-line message; usage errors exit 2.
 
 ```
-up | down | status [--json] | pause [--reason …] | resume | doctor
+up | down | status [--json] | pause [--reason …] | resume | doctor [--fix]
 board [--port N]                     run the board in the foreground
 run [--once] [--dry-run]             run the dispatcher in the foreground
 premerge ID [-- CMD ARGS…]           dry-run the pre-merge gate on a ticket's branch (changes nothing; CMD overrides pre_merge.argv)
@@ -306,6 +307,13 @@ claude -p "<rendered templates/worker-prompt.md>" \
   and `last_activity` (the latest tool name + short input summary). The board shows these live.
 - Hard wall-clock limit per run: `dispatcher.run_timeout_minutes` (90). On timeout: SIGTERM,
   then SIGKILL after 30 s; status `killed`.
+- Workers are launched `detached`, each leading its own process group, and every signal (timeout,
+  no-progress, shutdown) goes to the **whole group** (`lib/procgroup.mjs`, shared with the pre-merge
+  gate), so a `go test`/`make` the worker started dies with it (T-1286). When a run is reaped the
+  group is SIGKILLed once more (a worker that exited alone cannot leave a descendant), and harness
+  containers whose `activediq.harness.pid` label names a dead pid are removed (`lib/harness.mjs`;
+  also at dispatcher start and every 5 minutes). Runs recorded before T-1286 are not group leaders
+  and are signalled by pid only.
 - Model and effort come from the agent definition; the dispatcher validates them against
   `models.allowed` before launching and refuses violations.
 
@@ -528,6 +536,7 @@ Git behaviour (worktrees, merge, conflict) is tested against real repositories i
 | `tickets` · `decisions` · `items` · `handoffs` | ticket lifecycle · CEO decisions · actions, feedback, epics, milestones · handoff files |
 | `candidates` · `escalation` | what to launch next, meta-ticket proposals · the no-progress ladder (both pure, plus one writer in `escalation`) |
 | `dispatcher` · `launcher` · `prompt` · `runlog` | the loop · spawning `claude` · worker prompt · incremental `stream-json` parsing |
+| `procgroup` · `harness` | process-group signalling (workers, pre-merge) · removal of orphaned `activediq.harness` docker containers |
 | `git` · `worktree` | git as argument arrays · worktrees, merge, cleanup |
 | `status` · `doctor` · `format` · `library` · `lifecycle` · `cli` | `status`/`digest` data · `doctor` · terminal output · library listing and path checks · `up`/`down` · the command table |
 
