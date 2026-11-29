@@ -347,6 +347,10 @@ Consequences the reports must honour:
   on". The Never Logged On preset carries that caveat, and USR-04 is the exact answer. RODC-served
   logons may not have reached a writable DC
   ([RODC behaviour](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-R2-and-2008/dd736126(v=ws.10)));
+- the Inactive threshold has a **per-domain floor**, `max(30, that domain's msDS-LogonTimeSyncInterval)`
+  (usr-03 v2, T-1485): a domain with a 45-day interval is never told an account is inactive at 30
+  days. A domain whose interval was not read uses 30. The header counts the rows in domains where
+  the threshold was raised and the rows in domains whose interval was not read;
 - smartcard-only and Kerberos-only logons are `[UNVERIFIED]` `[LAB: Windows]` (domain-model note).
 
 **Computer activity (CMP-02).** "Last activity" is the later of the replicated logon and

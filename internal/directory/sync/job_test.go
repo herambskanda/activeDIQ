@@ -524,7 +524,7 @@ func TestSyncIncrementalJobCyclesPerNCAndRetriesAfter(t *testing.T) {
 		inc := &fakeInc{script: []error{&dsync.RetryableError{After: 7 * time.Second, Err: errors.New("unreachable")}}}
 		var waits []time.Duration
 		jr := e.incJobRig(t, inc, []inventory.GUID{incNCA, incNCB}, &waits)
-		if first := jr.enqueue(t); first.Duplicate {
+		if first := jr.enqueueInc(t); first.Duplicate {
 			t.Fatal("duplicate")
 		}
 		res, err := jr.exec(t)
@@ -553,7 +553,7 @@ func TestSyncIncrementalJobGivesUpAsUnreachable(t *testing.T) {
 		inc := &fakeInc{script: []error{r, r, r, r, r}}
 		var waits []time.Duration
 		jr := e.incJobRig(t, inc, []inventory.GUID{incNCA}, &waits)
-		jr.enqueue(t)
+		jr.enqueueInc(t)
 		res, _ := jr.exec(t)
 		if res != jobs.Retried {
 			t.Fatalf("result = %v, want Retried\n%s", res, jr.logs)

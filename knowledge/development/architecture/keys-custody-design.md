@@ -101,6 +101,7 @@ plus the existing `tenant_id`). Copying a wrapped DEK to another tenant row or v
   can exist for a moment but can never be used**: no sealed operation succeeds (`NoActiveKey`), the
   tenant is not offered by the API as ready, and boot refuses to serve (§2 step 4).
 - Self-hosted: the installer's single tenant is created by `provision.FirstRun` with `keys.Store.Provision` as one of its initialisers.
+- SaaS (T-1490): `provision.NewTenant` (capability `tenant-provisioning`, enabled by `ACTIVEDIQ_PROFILE=saas`) creates a tenant per idempotency key (`tenants.provision_key`, migration 0111) with the same initialisers; the entry point is `activediq-server tenant provision --name N --key K`.
 - Existing tenants without a key (dev databases from before this design): the explicit, idempotent
   command `activediq-server keys provision --missing`: list tenants through the tenant package's port
   (`tenant.Live`; `tenants` is registered-global and owned by `tenant`; the call is one `WithPlatform(ctx, "keys.provision-missing", …)` site

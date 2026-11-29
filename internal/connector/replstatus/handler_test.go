@@ -572,3 +572,28 @@ func TestCapabilityRow(t *testing.T) {
 		}
 	}
 }
+
+// T-1903 AC1: an attribute-less read for each of the four attributes is NOT_RETURNED, never
+// PERMISSION_DENIED and never RETURNED-empty; only Denied yields PERMISSION_DENIED.
+func TestAttributeLessEntryIsNotReturnedNeverDenied(t *testing.T) {
+	src := &fakeSrc{dcs: []DC{{Identity: dcID(1)}}, readers: map[byte]reader{1: func(attrs []ad.ReplAttr) (ad.ReplRead, error) {
+		out := ad.ReplRead{}
+		for _, a := range attrs {
+			out[a] = ad.ReplValues{} // what ReadReplication yields for an entry without the attribute
+		}
+		return out, nil
+	}}}
+	c, err := run(t, src, newReq(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := outcomes(c.results[0].GetState())
+	if len(o) != 4 {
+		t.Fatalf("%d outcomes", len(o))
+	}
+	for a, k := range o {
+		if k.Kind != connectorv1.OutcomeKind_NOT_RETURNED {
+			t.Errorf("%v: %v", a, k.Kind)
+		}
+	}
+}

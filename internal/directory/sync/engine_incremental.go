@@ -142,7 +142,7 @@ func (e *Engine) incrementalReady() error {
 	if err := e.ready(); err != nil {
 		return err
 	}
-	if e.Feed == nil || (e.Applier == nil && e.Patches == nil) || e.FeedCursors == nil || e.Passes == nil {
+	if e.Feed == nil || e.Applier == nil || e.FeedCursors == nil || e.Passes == nil {
 		return fmt.Errorf("%w: feed, applier, feed cursors or pass marker", ErrNotConfigured)
 	}
 	return nil
@@ -212,7 +212,6 @@ type incCycle struct {
 	// observed is the cycle's as-of: the pass watermark and the row as-of of every batch.
 	observed time.Time
 	mapper   *ChangeMapper
-	applier  *Applier
 }
 
 func (c *incCycle) run(ctx context.Context) error {
@@ -221,9 +220,6 @@ func (c *incCycle) run(ctx context.Context) error {
 		return err
 	}
 	c.mapper = m
-	if c.applier = c.e.Applier; c.applier == nil {
-		c.applier = &Applier{Mapper: m, Writer: c.e.Patches}
-	}
 
 	// Decide the path from the stored position, in the transaction that claims (fences) the cursor.
 	var cookie *connectorv1.FeedCookie
@@ -407,7 +403,7 @@ func (c *incCycle) establish(ctx context.Context) (*connectorv1.FeedCookie, erro
 		return nil, err
 	}
 	if c.reconcileNeeded() {
-		rr, err := c.e.Reconcile(ctx, c.tid, c.conn, c.leaseFn, ReconcileOptions{})
+		rr, err := c.e.reconcile(ctx, c.tid, c.conn, c.leaseFn, ReconcileOptions{}, map[inventory.GUID]string{c.nc: r.fullReadDSA})
 		if err != nil {
 			return nil, err
 		}
@@ -444,7 +440,7 @@ func (c *incCycle) establish(ctx context.Context) (*connectorv1.FeedCookie, erro
 			PassNCs: []inventory.GUID{c.nc}}); err != nil {
 			return err
 		}
-		_, err = c.e.FeedCursors.CompleteFull(ctx, tx, c.key, c.lease, FullSync{At: r.observed, Cookie: stored, IssuingDSA: issuer})
+		_, err = c.e.FeedCursors.CompleteFull(ctx, tx, c.key, c.lease, FullSync{At: r.observed, Cookie: stored, IssuingDSA: issuer, ReadDSA: r.fullReadDSA})
 		return err
 	})
 	if err != nil {
@@ -524,7 +520,7 @@ func (c *incCycle) batch(ctx context.Context, b *connectorv1.ChangeBatch) error 
 		}
 		first := o
 		first.MoreBatches, first.PassNCs = true, nil // the pass and the gate run once the batch is whole
-		if ar, err = c.applier.Apply(ctx, tx, b, first); err != nil {
+		if ar, err = c.e.Applier.Apply(ctx, tx, b, first); err != nil {
 			return err
 		}
 		if len(ar.NeedsRead) > 0 {
@@ -532,7 +528,7 @@ func (c *incCycle) batch(ctx context.Context, b *connectorv1.ChangeBatch) error 
 			needs = ar.NeedsRead
 			return nil
 		}
-		if _, err = c.applier.Apply(ctx, tx, &connectorv1.ChangeBatch{}, o); err != nil {
+		if _, err = c.e.Applier.Apply(ctx, tx, &connectorv1.ChangeBatch{}, o); err != nil {
 			return err
 		}
 		_, err = c.e.FeedCursors.Advance(ctx, tx, c.key, c.lease, c.moveOf(b, stored, issuer))
