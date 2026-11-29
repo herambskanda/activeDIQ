@@ -1,0 +1,18 @@
+#!/usr/bin/env node
+// A stand-in for `docker` (FACTORY_DOCKER_BIN). State: JSON file FAKE_DOCKER_STATE = [{id, pid}].
+//   ps …        one "<id> <pid>" line per container (the filter is not interpreted)
+//   rm -f -v ID removes it, but only when -f and -v are both given (the harness rule)
+import fs from 'node:fs';
+
+const file = process.env.FAKE_DOCKER_STATE;
+const [cmd, ...rest] = process.argv.slice(2);
+const list = JSON.parse(fs.readFileSync(file, 'utf8'));
+if (cmd === 'ps') {
+  for (const c of list) console.log(`${c.id} ${c.pid ?? ''}`);
+} else if (cmd === 'rm') {
+  if (!rest.includes('-f') || !rest.includes('-v')) { console.error('rm needs -f -v'); process.exit(1); }
+  const id = rest.at(-1);
+  fs.writeFileSync(file, JSON.stringify(list.filter((c) => c.id !== id)));
+} else {
+  process.exit(1);
+}

@@ -3,12 +3,18 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 )
 
 // superuserEquivalentRoles are the predefined roles that give a member the server's file system or a
 // program execution as the database server user: superuser in all but name
 // (https://www.postgresql.org/docs/16/predefined-roles.html).
 var superuserEquivalentRoles = []string{"pg_execute_server_program", "pg_read_server_files", "pg_write_server_files"}
+
+// largeObjectFunction selects, as alias p over pg_proc, the client-side large-object API in pg_catalog
+// (lo_create, lo_from_bytea, lo_put, lo_get, lo_unlink, loread, lowrite ...). A pattern so that a function a
+// later PostgreSQL adds is covered. internal/platform/store.largeObjectFunction and migration 0001 repeat it.
+const largeObjectFunction = `p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE 'lo\_%' OR p.proname IN ('loread', 'lowrite'))`
 
 // ownedHere restricts a pg_shdepend row (alias s) to objects of the database being checked. Ownership of
 // the database itself is a shared dependency recorded with dbid = 0, classid = pg_database and objid = the
@@ -115,6 +121,35 @@ func checkT3(ctx context.Context, d *Database, m *catalogModel) ([]Violation, er
 			return nil, err
 		}
 		add("runtime-temporary", d.Name, "runtime role holds TEMPORARY on the product database "+through(app, via)+": it could shadow product tables, views and types with temporary objects")
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Client-side large-object functions (T-1352). lo_create, lo_from_bytea, lo_put and the rest are
+	// executable by PUBLIC on a stock cluster. A tenant body that calls one leaves a large object that the
+	// runtime role owns (so the next start finds an owner of objects), that outlives the transaction and a
+	// restart, and that has no tenant_id and no RLS: a storage channel every tenant can read, overwrite and
+	// delete. The migration role cannot revoke them (it does not own pg_catalog), so the installer does.
+	// Checked for the runtime role and every role it is a member of, INHERIT or not; has_function_privilege
+	// counts a grant to PUBLIC. Superusers are reported by role-superuser, not here.
+	rows, err = c.Query(ctx, `SELECT g.rolname, (array_agg(p.oid::regprocedure::text ORDER BY p.oid::regprocedure::text))[1:3], count(*)
+		FROM pg_roles g, pg_proc p
+		WHERE pg_has_role($1::name, g.oid, 'MEMBER') AND NOT g.rolsuper AND `+largeObjectFunction+`
+		AND has_function_privilege(g.oid, p.oid, 'EXECUTE') GROUP BY g.rolname ORDER BY 1`, app)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var via string
+		var sample []string
+		var n int
+		if err := rows.Scan(&via, &sample, &n); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		add("runtime-large-object", d.Name, fmt.Sprintf("runtime role can EXECUTE %d large-object functions %s (for example %s): a tenant body could create a large object, a storage channel without row-level security shared by every tenant that also blocks the next start; the installer must REVOKE EXECUTE on them FROM PUBLIC as superuser", n, through(app, via), strings.Join(sample, ", ")))
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {

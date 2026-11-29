@@ -103,6 +103,10 @@ type HiddenGroup struct {
 	Label  string
 	Where  Expr
 	Locked bool
+	// Listed marks a group that is counted in the header and whose rows stay in the result: the note "rows
+	// whose threshold was raised to the domain's logon-sync interval" (T-1485). A Listed group is never hidden,
+	// is not toggled by ShowHidden and is never Locked.
+	Listed bool
 }
 
 // Subjects says a preset needs objects named by GUID (GRP-02, GRP-03). With Column set, the GUIDs are
@@ -244,7 +248,7 @@ func (d Definition) Validate() error {
 		}
 		hid := map[string]bool{}
 		for _, h := range p.Hidden {
-			if !presetIDPattern.MatchString(h.ID) || hid[h.ID] || h.Label == "" || h.Where == nil {
+			if !presetIDPattern.MatchString(h.ID) || hid[h.ID] || h.Label == "" || h.Where == nil || (h.Listed && h.Locked) {
 				return bad(path, "hidden group %q is malformed or duplicated", h.ID)
 			}
 			hid[h.ID] = true

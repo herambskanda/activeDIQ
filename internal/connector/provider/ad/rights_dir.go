@@ -9,6 +9,7 @@ import (
 	adguid "github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
 	"github.com/skenzeriq/activediq/internal/directory/ldapfilter"
+	"github.com/skenzeriq/activediq/internal/directory/sd"
 )
 
 // SessionDirectory adapts an *adconn.Session.
@@ -25,6 +26,10 @@ var _ provider.RightsDirectory = SessionDirectory{}
 
 func (d SessionDirectory) Read(ctx context.Context, ref dn.ObjectRef, attrs []string, opts adconn.ReadOptions) (*adconn.Entry, error) {
 	return d.S.Read(ctx, ref, attrs, opts)
+}
+
+func (d SessionDirectory) ReadDeletedObjectsDescriptor(ctx context.Context, head dn.ObjectRef) (sd.Raw, error) {
+	return d.S.ReadDeletedObjectsDescriptor(ctx, head)
 }
 
 func (d SessionDirectory) SchemaByName(ctx context.Context, name string, class bool) (provider.SchemaObject, bool, error) {

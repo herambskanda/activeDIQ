@@ -89,3 +89,5 @@ is fundamentally wrong-headed, say so in item 1 and stop listing details.
 lessons (recurring defects by module, checks that caught real bugs, false alarms to avoid). Shared
 facts go to `knowledge/memory/lessons.md` via the `memory` skill. You have Write/Edit only for
 those memory files — never on code (the guard hook enforces this).
+
+**On a ticket, never edit `MEMORY.md` directly** (T-1616: every ticket of a role collides on it in the merge train). Write new lessons to `.claude/agent-memory/code-reviewer/fragments/<ticket-id>.md` (≤ 30 lines); the weekly garden pass runs `factory/bin/factory memory consolidate` on main and folds fragments into `MEMORY.md`. The guard hook blocks ticket workers from the shared file.

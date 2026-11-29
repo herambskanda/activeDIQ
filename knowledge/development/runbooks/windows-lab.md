@@ -834,3 +834,17 @@ lab/windows/bin/with-dc1-lock -- env SYNC_CAPTURE_DIR=$PWD/internal/directory/sy
 go test ./internal/directory/sync -run Test_windows_dc
 ```
 Recycled/tombstone and raw ranged-member captures stay with T-1205.
+
+## 27. Connector Read handler on dc1 (T-0446)
+
+`internal/connector/read/windows_lab_test.go` (`-tags 'lab windowslab'`) is the Windows twin of the Samba `lab_test.go` (T-0433): pin, ranged `member` at the
+DC's real MaxValRange (1500) with groups of 1500, 1501 and 3100 members, and the Tier-0 verdict. Fixtures are 3100 contacts in a throwaway OU, removed in
+`t.Cleanup` (the test fails if the OU is still there). From a worktree:
+
+```bash
+M=<main checkout>/lab/windows
+WIN_LAB_ENV=$M/.win-lab.env WIN_LAB_CA=$M/.win-lab-ca.pem WIN_LAB_DC_ADDR=<dc1 ip> lab/windows/bin/with-dc1-lock -- \
+  go test -count=1 -v -timeout 30m -tags 'lab windowslab' ./internal/connector/read -run TestWindowsLabRead
+```
+
+About 25 s once the lock is held. Result and evidence: `windows-lab-runs/T-0446-read-handler-20261101.md`.
