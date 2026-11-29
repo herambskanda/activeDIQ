@@ -354,3 +354,23 @@ Evidence: test `audit_scope_group_1600`
   and scope; the freshness source and dataset permission; purge integration; the load test (AC-AD-09,
   AC-AD-10). Tag `security-sensitive`. They block 2c AC-RB-05 only; the rest of the builder ships
   without them (2c §5.1 hides the source).
+
+## 11. Architecture review rulings (solution-architect, 2026-11-14, T-2103)
+
+Spec accepted as buildable. Rulings that bind the build tickets:
+
+- **R1 (projector read path).** ADR-0005 rule 11 gives `platform/audit` the only SQL on `audit_event`.
+  The `history` projector therefore must not select from it. `platform/audit` adds a read port
+  (`audit.Reader.ReadAfter(ctx, tx, tid, seq, limit) ([]chain.Envelope, head uint64)`), and the projector
+  uses that. §5.1's "reads `audit_event`" means through this port. A fitness function fails any SQL naming
+  `audit_event` outside `platform/audit`.
+- **R2 (Q2, stored runs).** ADR-0010 stores `cells` as typed `report.Cell` values, so a resolved name would
+  be persisted and survive erasure. Ruling: the `actor_name` and `target_name` columns use a new cell kind
+  `PersonalRef` (the reference, not the text), resolved at page read and export serialisation through
+  `personal.Resolve`. This is an amendment to ADR-0010 and reports.md §6.2, ticketed below. AC-AD-11 stays
+  unchanged and cannot pass until the amendment lands.
+- **R3 (Q3, engine amendments).** Accepted: `FreshProjection` as a fourth `FreshnessSource`, a dataset-level
+  `RequiresPermission` (hidden, not greyed, when absent), and `scope_class` as a dataset scope rule. One
+  ticket to `reporting-engineer`.
+- **R4.** `history_audit_events` is a derived table: no ADR needed; it is declared in `tablekind` and covered
+  by the tenancy fitness. Q1 and Q4 stay with their named owners and do not block the build tickets.
