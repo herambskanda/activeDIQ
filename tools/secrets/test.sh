@@ -146,6 +146,19 @@ rm elsewhere_test.go
 fix authPass "Xk9vR2mQ7zLw""4Tn8Bf3Yc6" >> "$mf"
 check "T-1912: a different password planted in the allowlisted file is still flagged" nonzero tools/secrets/scan.sh --tree-only
 
+# T-1388: a .gitleaksignore fingerprint hides ONE finding (commit:file:rule:line) and nothing else
+new_repo "$work/r7"
+ev=factory/demos/evidence/T-9999; mkdir -p "$ev"
+logline > "$ev/tests.txt"; git add -A; git commit -q --no-verify -m "evidence with the empty-digest log line"
+check "T-1388: the empty-digest log line in history is flagged before a fingerprint exists" nonzero tools/secrets/scan.sh --history-only
+fp=$("$src/tools/secrets/gitleaks.sh" git . --config .gitleaks.toml --redact --no-banner -v 2>&1 | sed -n 's/^Fingerprint: *//p' | head -n1)
+printf '%s\n' "$fp" > .gitleaksignore
+check "T-1388: the exact commit:file:rule:line fingerprint allowlists it" 0 tools/secrets/scan.sh --history-only
+fake_aws >> "$ev/tests.txt"; git add -A; git commit -q --no-verify -m "plant a key in the same file"
+check "T-1388: a key planted later in the same file is still flagged" nonzero tools/secrets/scan.sh --history-only
+check "T-1388: the real .gitleaksignore holds only exact fingerprints (no globs, no bare paths)" 0 \
+  sh -c "! grep -vE '^(#|[[:space:]]*$)' '$src/.gitleaksignore' | grep -qvE '^[0-9a-f]{40}:[^:*?]+:[a-z0-9-]+:[0-9]+$'"
+
 # gitignored secrets stay out of scope
 new_repo "$work/r2"
 fake_aws > .env; printf '.env\n' >> .gitignore

@@ -295,6 +295,7 @@ func TestRoleAttributes(t *testing.T) {
 		{"runtime_superuser", []string{`ALTER ROLE %2$I SUPERUSER`}, []string{`ALTER ROLE %2$I NOSUPERUSER`}, "role-superuser", "activediq_app"},
 		{"runtime_replication", []string{`ALTER ROLE %2$I REPLICATION`}, []string{`ALTER ROLE %2$I NOREPLICATION`}, "role-replication", "activediq_app"},
 		{"owner_replication", []string{`ALTER ROLE %1$I REPLICATION`}, []string{`ALTER ROLE %1$I NOREPLICATION`}, "role-replication", "activediq_owner"},
+		{"runtime_stored_setting", []string{`ALTER ROLE %2$I SET search_path = pg_catalog`}, []string{`ALTER ROLE %2$I RESET ALL`}, "role-stored-settings", "activediq_app"},
 		{"runtime_member_of_owner", []string{`GRANT %1$I TO %2$I`}, []string{`REVOKE %1$I FROM %2$I`}, "role-membership", "activediq_app"},
 		{"runtime_member_of_owner_noinherit", []string{`GRANT %1$I TO %2$I WITH INHERIT FALSE`}, []string{`REVOKE %1$I FROM %2$I`}, "role-membership", "activediq_owner"},
 		{"runtime_member_of_replication_role", []string{mkRepl, `GRANT diq_repl TO %2$I`}, []string{`DROP ROLE diq_repl`}, "role-membership", "diq_repl"},
