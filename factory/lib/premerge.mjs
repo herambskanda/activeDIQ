@@ -279,8 +279,8 @@ function toolKey(line) {
   // expiry or matching nothing, and a scan that did not finish. Its `N problem(s)` summary is not a finding.
   if ((m = /^((?:GO-\d{4}-\d+|GHSA(?:-[\w]+){3}|CVE-\d{4}-\d+)): (.*)$/.exec(line))) return `vuln-scan: ${m[1]}: ${stripTemp(stripTimes(m[2]))}`;
   if ((m = /^vuln-scan: (?!ok\b)(?!\d+ problem)(.+)$/.exec(line))) return `vuln-scan: ${stripTemp(stripTimes(m[1])).slice(0, 200)}`;
-  // tools/gen/{proto,modules,api} -check: `gen-modules: <file> is stale or hand-edited: …`; their `is current` / `wrote` lines are not findings.
-  if ((m = /^(gen-(?:proto|modules|api)): (.+)$/.exec(line)) && !/\bis current\b|^wrote\b/.test(m[2])) return `${m[1]}: ${stripTemp(stripTimes(m[2]))}`;
+  // tools/gen/{proto,modules,api} -check: `gen-modules: <file> is stale or hand-edited: …`; their `is current` / `lists current (…)` / `wrote` lines are not findings.
+  if ((m = /^(gen-(?:proto|modules|api)): (.+)$/.exec(line)) && !/\bis current\b|^module lists current \(|^wrote\b/.test(m[2])) return `${m[1]}: ${stripTemp(stripTimes(m[2]))}`;
   // The lab's shell tests: `FAIL: <what>`, `FAIL selftest: <what>`, `FAIL <case text>` (a Go package line has a tab).
   if ((m = /^FAIL: (.+)$/.exec(line))) return `lab-test: FAIL: ${stripTemp(stripTimes(m[1]))}`;
   if (!line.includes('\t') && (m = /^FAIL (\S+(?: \S+)+)$/.exec(line)) && !/\[(?:build|setup) failed\]$/.test(line)) return `lab-test: FAIL ${stripTemp(stripTimes(m[1]))}`;
@@ -329,6 +329,8 @@ export function extractFindings(text, roots = []) {
   const clean = (s) => { for (const root of roots) s = s.split(root).join('<root>'); return s; };
   let block = null; // the id of a `<id> … : FAIL` header whose indented lines are its violations
   let mode = null; // the open block of a tool that lists its findings under a heading, see below
+  // vacuum prints its rule table even when it passes (warnings only), so the rows wait for its verdict, printed after the table.
+  let rules = [];
   let linted = null; // the file whose ESLint messages follow (its path alone on a line, then indented `line:col  error  …`)
   let formatting = false; // inside Prettier's check output: `[warn] <file under web/>` lines until its closing sentence
   let scan = null; // gitleaks: which scan the next `leaks found` line belongs to
@@ -383,13 +385,16 @@ export function extractFindings(text, roots = []) {
       // ` operation-tags                            2             ████`: a rule and how many times it fires.
       if (/^[─\s]+$/.test(line) && trimmed) continue; // the rule under the heading
       const r = /^\s*([a-z][\w-]*)\s+(\d+)\s+[█▓▒░\s]*$/.exec(line);
-      if (r && r[1] !== 'total') { add(`lint-api: ${r[1]}`, Number(r[2])); continue; }
+      if (r && r[1] !== 'total') { rules.push([`lint-api: ${r[1]}`, Number(r[2])]); continue; }
       if (r || !trimmed) { mode = null; continue; }
       mode = null;
     }
     if (/^gofmt: these files are not formatted/.test(trimmed)) { mode = 'gofmt'; continue; }
     if (/^--- go\.(?:mod|sum)(?:\s|$)/.test(trimmed)) { mode = 'tidy'; continue; }
-    if (/^rule\s+violations\s+quality impact/.test(trimmed)) { mode = 'vacuum'; continue; }
+    if (/^rule\s+violations\s+quality impact/.test(trimmed)) { mode = 'vacuum'; rules = []; continue; }
+    // A passing report's rows are dropped. A report with no verdict at all still leaves its `FAILED lint-api` make line.
+    const verdict = /^\|\s*\S+\s+(Failed|Passed)\b/u.exec(trimmed);
+    if (verdict) { if (verdict[1] === 'Failed') for (const [key, n] of rules) add(key, n); rules = []; continue; }
     // gitleaks: `>> history scan` / `>> worktree scan …` (tools/secrets/scan.sh), then `WRN leaks found: N`.
     const heading = /^>> (history|worktree) scan/.exec(trimmed);
     if (heading) { scan = heading[1]; continue; }

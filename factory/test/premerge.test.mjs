@@ -920,3 +920,24 @@ test('the make target that runs P7 is the one the gate knows', () => {
   const mk = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'tools', 'ci', 'ci.mk'), 'utf8');
   assert.match(mk, /^fitness-profiles:.*\n\tgo run \.\/tools\/fitness\/profiles\s*$/m);
 });
+
+// 2026-11-29: with main green, one flaky test got a ticket refused, because the success output of two passing
+// jobs was read as findings (the re-run printed it again, so it "reproduced").
+test('the output of a passing gen-modules and lint-api job is not a finding', () => {
+  const passed = recorded('vacuum.txt').replace(/\| ✗ Failed with [^\n]*/, '| ▲ Passed, but with 422 warnings and 249 informs.');
+  assert.notEqual(passed, recorded('vacuum.txt'));
+  const modules = 'gen-modules: internal/platform/store/owners/owners.gen.tsv is current (105 tables)\n'
+    + 'gen-modules: module lists current (11 server modules, 1 agent modules)\n';
+  assert.deepEqual([...extractFindings(`${modules}== prescreen: lint-api\n${passed}\n== prescreen: lint-api ok (2s)\n`)], []);
+});
+
+test('a failing lint-api keeps its rules, also next to a passing report, and a cut-off report keeps its target', () => {
+  const failed = recorded('vacuum.txt');
+  const passed = failed.replace(/\| ✗ Failed with [^\n]*/, '| ✓ Passed with a perfect score.');
+  for (const text of [`${failed}\n${passed}`, `${passed}\n${failed}`]) {
+    assert.deepEqual(extractFindings(text), extractFindings(failed));
+  }
+  assert.equal(extractFindings(failed).get('lint-api: operation-tags'), 2);
+  const cut = `${failed.slice(0, failed.indexOf('| Quality Score'))}\nmake: *** [tools/ci/ci.mk:42: lint-api] Error 1\n`;
+  assert.deepEqual([...extractFindings(cut).keys()], ['FAILED lint-api']);
+});
