@@ -66,6 +66,15 @@ func TestLabSpecsReadBothLabs(t *testing.T) {
 	}
 }
 
+// T-1466 (P6): the server runs in a container, so the DC is dialled by address and verified by name.
+func TestLabSpecsSambaHostAndTLSName(t *testing.T) {
+	sp, err := labSpecs(envOf(map[string]string{"LAB_LDAPS_PORT": "636", "LAB_SVC_PASSWORD": "pw", "LAB_CA": "/ca",
+		"LAB_LDAPS_HOST": "192.0.2.7", "LAB_TLS_NAME": "dc1.lab.activediq.test"}))
+	if err != nil || len(sp) != 1 || sp[0].Server != "192.0.2.7:636" || sp[0].ServerName != "dc1.lab.activediq.test" {
+		t.Fatalf("labSpecs = %+v, %v", sp, err)
+	}
+}
+
 // A partly configured lab fails closed and the error names the variable, never a value.
 func TestLabSpecsPartialConfigFailsWithoutLeaking(t *testing.T) {
 	_, err := labSpecs(envOf(map[string]string{"WIN_LAB_DC_ADDR": "10.0.0.5", "WIN_LAB_CA": "/ca"}))

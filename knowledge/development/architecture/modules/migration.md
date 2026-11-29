@@ -5,7 +5,7 @@ updated: 2026-11-16
 status: review
 owner: heramb
 author: backend-engineer
-ticket: T-2060, T-2062
+ticket: T-2060, T-2062, T-2105
 tier: server
 ---
 
@@ -34,6 +34,15 @@ tier: server
 - **Quotas:** at most 3 active (`quarantined`, `running`) jobs per tenant and 1 per actor. Plan refuses early; Apply re-counts under a per-tenant `pg_advisory_xact_lock`, so concurrent submissions cannot exceed them (`migration_quota_concurrent`). Plan does not know the actor, so the user quota is an Apply refusal (audited as a failed step).
 - **Quarantine:** every accepted job is `quarantined`. Nothing releases it yet: scan, release and the parsers are later tickets.
 
+## Upload (T-2105)
+
+`Service.Upload` is the streaming intake: it never trusts a caller claim.
+
+- **Hard cap on the stream.** The body is read through `io.LimitReader(limit+1)` whatever Content-Length or `DeclaredSize` says; one byte over aborts, the quarantine object is discarded (`QuarantineWriter.Abort`), and the job is stored `rejected` (size recorded as limit+1; the true size is never read). A declared size over the limit is refused before the first read.
+- **Server-side SHA-256 and size.** Both are computed while the bytes stream into quarantine and are the values of record. A caller-declared digest is only compared (`UploadResult.SHA256Matched`), never stored. A job refused afterwards (quota) discards its quarantine object.
+- **Admission before the first read.** `Upload` calls `admit` before `sink.Begin`: the actor holds `migration.import` (via `Service.Authz`, nil denies), the project is open in the tenant, and the active-job quotas have headroom, then the rejected bound. Unauthorised or over-quota callers are refused having read zero bytes, with no quarantine object, row or audit event. `SubmitJob` re-checks under the lock for the race. The check is advisory; Plan/Apply stay authoritative.
+- **Rejected jobs are bounded per tenant:** at most `MaxRejectedPerWindow` (20) per `RejectedWindow` (1 h). Over it, `ErrRejectedBudget` is returned before any byte is read and no row or audit event is written; the count is re-checked in Apply under the tenant advisory lock. Rows are never deleted, so this is a rate bound; a retention/pruning policy is a follow-up.
+- `QuarantineSink` is the port to the quarantine store (no implementation yet; the HTTP handler wires one).
 ## Fidelity report and proposal store (T-2062, migration 0091)
 
 - `migration_fidelity` (DM-92): one row per parsed item (`exact`, `changed` + diff, `manual`, `not_supported` + reason code). `migration_proposals` (DM-93): one inert proposal per `exact`/`changed` item. Both tenant tables, forced RLS, insert-only for the runtime role. The proposal's class is part of its foreign key to the fidelity row, so the database itself refuses a proposal for a `manual` or `not_supported` item.
@@ -44,4 +53,4 @@ tier: server
 
 ## Not here (follow-ups)
 
-The `platform/jobs` kind that runs a released job (no body exists until a parser does), the OpenAPI operations and HTTP handlers (`api-engineer`), closing a project, cancelling a job, the upload endpoint that streams to quarantine and computes the SHA-256, and operator-lowerable limits.
+The `platform/jobs` kind that runs a released job (no body exists until a parser does), the OpenAPI operations and HTTP handlers (`api-engineer`), closing a project, cancelling a job, the HTTP upload endpoint and a quarantine store implementing `QuarantineSink`, retention of rejected rows, and operator-lowerable limits.

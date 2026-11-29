@@ -124,6 +124,9 @@ func StartServer(ctx context.Context, version string, extraBootstrap []string) (
 	return s, nil
 }
 
+// ID is the container id, so a harness can attach the server to a network of its own (T-1466).
+func (s *Server) ID() string { return s.id }
+
 // Stop removes the container and its anonymous volume (docker rm -f -v).
 func (s *Server) Stop() {
 	if s.id == "" {
@@ -458,3 +461,10 @@ func StartServers(ctx context.Context, versions []string, supplied map[string]*S
 
 // AppDSN is the runtime role's DSN for this database, as a URL a server container can take.
 func (d *Database) AppDSN() string { return d.s.dsn(d.s.appRole, d.s.appPass, d.Name) }
+
+// AppDSNAt is AppDSN for a client that reaches the server at hostPort (for example an address on a
+// Docker network) instead of the published loopback port.
+func (d *Database) AppDSNAt(hostPort string) string {
+	host, port, _ := strings.Cut(hostPort, ":")
+	return fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=disable", host, port, d.s.appRole, d.s.appPass, d.Name)
+}

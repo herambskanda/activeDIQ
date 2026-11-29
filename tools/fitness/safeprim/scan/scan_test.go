@@ -95,6 +95,9 @@ func TestFFSP1ImportBoundaries(t *testing.T) {
 	want(t, "product imports jobstest", map[string]string{"internal/compose/server/s.go": gofile("\t_ \"fx.test/internal/platform/jobs/jobstest\"\n", "")}, "FF-SP1", "test-support-import", "internal/compose/server/s.go")
 	want(t, "product imports tenanttest", map[string]string{"internal/modules/m/m.go": gofile("\t_ \"fx.test/internal/platform/tenant/tenanttest\"\n", "")}, "FF-SP1", "test-support-import", "internal/modules/m/m.go")
 	want(t, "platform product imports tenanttest", map[string]string{"internal/platform/zz/z.go": gofile("\t_ \"fx.test/internal/platform/tenant/tenanttest\"\n", "")}, "FF-SP1", "test-support-import", "internal/platform/zz/z.go")
+	for _, kit := range []string{"platform/authz/authztest", "platform/keys/keystest", "platform/authn/sso/saml/samltest", "platform/authn/sso/signin/signintest", "platform/notify/mailtest", "platform/apihost/apitest", "platform/apihost/apihosttest", "platform/corpus/corpustest", "platform/module/moduletest", "platform/export/pdf/pdftest", "directory/odata/odatatest", "directory/client/clienttest", "directory/connection/connectiontest", "connector/graph/graphtest"} {
+		want(t, "product imports "+kit, map[string]string{"internal/modules/m/m.go": gofile("\t_ \"fx.test/internal/"+kit+"\"\n", "")}, "FF-SP1", "test-support-import", "internal/modules/m/m.go")
+	}
 	want(t, "product imports the fake Graph", map[string]string{"internal/connector/sync/s.go": gofile("\t_ \"fx.test/internal/connector/graph/graphtest\"\n", "")}, "FF-SP1", "test-support-import", "internal/connector/sync/s.go")
 	want(t, "a test imports a test-support package", map[string]string{"internal/modules/m/m_test.go": gofile("\t_ \"fx.test/"+tsup+"\"\n", "")}, "", "", "")
 	want(t, "test-support package starts a process", map[string]string{tsup + "/s.go": gofile("\t\"os/exec\"\n", "var _ = exec.Command")}, "", "", "")
