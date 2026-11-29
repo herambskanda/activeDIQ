@@ -20,6 +20,8 @@ import { pollAdvisories } from './advisories.mjs';
 import { applyNoProgress } from './escalation.mjs';
 import { buildPrompt } from './prompt.mjs';
 import { buildWorkerArgs, launchWorker, runFiles, signalPid } from './launcher.mjs';
+import { groupAlive, signalGroup } from './procgroup.mjs';
+import { reapHarnessContainers } from './harness.mjs';
 import {
   branchName, branchesAheadOfMain, cleanupWorktree, ensureWorktree, landedCommit, mergeTicket, repoState, unmergedBranches, usesSharedCheckout,
 } from './worktree.mjs';
@@ -38,6 +40,9 @@ import {
   awaitPredecessor, awaitSuccessor, factoryChange, mainSha, shortSha, spawnSuccessor, stopStaleGateChildren,
 } from './reload.mjs';
 import { restartBoard } from './lifecycle.mjs';
+
+/** How often the daemon looks for orphaned harness containers. */
+const HARNESS_SWEEP_MS = 5 * 60_000;
 
 export { selectCandidates, launchGate } from './candidates.mjs';
 
@@ -133,6 +138,7 @@ export class Dispatcher {
     this.requestTick = false;
     this.lastTick = 0;
     this.lastHeartbeat = 0;
+    this.lastHarnessSweep = 0;
     this.wake = null;
     this.gateLanes = []; // pre-merge gates + merge(s) in flight, each { ids, abort, run } (T-1297, T-2210: up to pre_merge.concurrency at once)
     this.mergeLock = Promise.resolve(); // serializes real merges into ctx.root across lanes (T-2210): git allows only one merge in progress at a time
@@ -378,9 +384,36 @@ export class Dispatcher {
     appendEvent(this.ctx, { actor: 'dispatcher', kind: 'run', ticket: run.ticket, run: run.id, text: `${run.id} (${run.ticket}, ${run.role}) ${reason}: sent SIGTERM` });
   }
 
+  /**
+   * The worker is gone; whatever it started in its process group (go test, make, a hung build) must
+   * not outlive it (T-1286). SIGKILL the group, wait briefly for it to empty, then remove harness
+   * containers whose owner pid died with it.
+   */
+  async sweepDescendants(run) {
+    // For a run this dispatcher did not spawn (adopted), a live leader pid means the pid was recycled to an
+    // unrelated process after the worker died: leave that group alone. While the group has members the
+    // kernel cannot reuse its pgid, so a dead leader with a live group is genuinely ours.
+    const ours = this.children.has(run.id) || !pidAlive(run.pid);
+    if (run.pid && ours && groupAlive(run.pid)) {
+      signalGroup(run.pid, 'SIGKILL');
+      for (let i = 0; i < 40 && groupAlive(run.pid); i++) await new Promise((r) => setTimeout(r, 50));
+    }
+    await this.sweepHarness();
+  }
+
+  /** Remove harness containers whose owning test process is dead; never throws. */
+  async sweepHarness() {
+    this.lastHarnessSweep = this.#nowMs();
+    try {
+      const { removed } = await reapHarnessContainers();
+      if (removed.length) appendEvent(this.ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `removed ${removed.length} orphaned harness container(s): ${removed.join(' ')}` });
+    } catch { /* docker is optional */ }
+  }
+
   /** Finalise a finished run and apply its consequences to the ticket. */
   async reap(run, exit) {
     const { ctx } = this;
+    await this.sweepDescendants(run);
     const tail = this.readLog(run.id);
     tail.scanner.flush();
     const s = tail.scanner.state;
@@ -1439,6 +1472,7 @@ export class Dispatcher {
     if (pidAlive(existing.pid) && existing.pid !== process.pid) throw new FactoryError(`a dispatcher is already running (pid ${existing.pid})`);
     this.daemon = true;
     this.codeSha = await mainSha(ctx);
+    await this.sweepHarness(); // leftovers of runs killed while no dispatcher was watching
     await this.guard('stale gate sweep', () => stopStaleGateChildren(ctx)); // a gate's `make` a dead predecessor left behind
     updateDispatcherState(ctx, { pid: process.pid, started: nowIso(ctx), heartbeat: nowIso(ctx), stopped: null, successor_ready: null, code_sha: this.codeSha });
     appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `dispatcher started (pid ${process.pid}, factory code at ${shortSha(this.codeSha)})` });
@@ -1449,6 +1483,7 @@ export class Dispatcher {
     process.on('SIGUSR2', onRestart);
     try {
       while (!this.stopping) {
+        if (this.#nowMs() - this.lastHarnessSweep >= HARNESS_SWEEP_MS) await this.sweepHarness();
         const due = this.requestTick || this.#nowMs() - this.lastTick >= ctx.config.dispatcher.tick_seconds * 1000;
         if (due || this.restartRequested) {
           // The safe point: between ticks, before this tick can start another merge gate.

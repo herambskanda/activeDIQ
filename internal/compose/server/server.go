@@ -336,6 +336,9 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	// Queue the directory sync for every active AD connection now and on the interval.
 	supDone := make(chan struct{})
 	go func() { defer close(supDone); syncKernel.Supervisor.run(wctx, tid) }()
+	// And a feed pass every cadence interval (T-1199), the first chained after the full read.
+	incDone := make(chan struct{})
+	go func() { defer close(incDone); syncKernel.Supervisor.runIncremental(wctx, tid) }()
 
 	var firstErr error
 	select {
@@ -349,6 +352,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	}
 	cancel()
 	<-supDone
+	<-incDone
 	// The listener stops accepting and in-flight requests get the shutdown grace.
 	sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownGrace)
 	defer scancel()

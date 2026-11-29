@@ -248,3 +248,20 @@ test('on main itself, whose tip is a merge commit, the light filter runs no Go t
     assert.doesNotMatch(runLight(r, bin).out, /affected packages/);
   } finally { fs.rmSync(r.dir, { recursive: true, force: true }); fs.rmSync(bin, { recursive: true, force: true }); }
 });
+
+test('the light filter runs the offline Windows lab tests on a merge result and on main alike', () => {
+  const r = goRepo(); const bin = fakeMake();
+  const trace = path.join(bin, 'trace');
+  // A make that records its targets and fails the cheap-checks call that holds the Windows lab tests.
+  fs.writeFileSync(path.join(bin, 'make'), `#!/bin/sh\necho "$@" >> '${trace}'\ncase " $* " in *" lab-test-windows-unit "*) exit 2;; esac\nexit 0\n`, { mode: 0o755 });
+  const ran = () => { const t = fs.readFileSync(trace, 'utf8'); fs.rmSync(trace); return t; };
+  try {
+    const onMain = runLight(r, bin); // on main itself: what the gate compares a merge result with
+    assert.match(ran(), /lab-test-windows-unit/);
+    assert.equal(onMain.code, 1, onMain.out);
+    mergeResult(r, (w) => w('note.txt', 'a change outside the lab\n'));
+    const res = runLight(r, bin);
+    assert.match(ran(), /lab-test-windows-unit/);
+    assert.equal(res.code, 1, 'a failure there fails the quick check');
+  } finally { fs.rmSync(r.dir, { recursive: true, force: true }); fs.rmSync(bin, { recursive: true, force: true }); }
+});

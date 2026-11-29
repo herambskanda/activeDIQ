@@ -299,6 +299,11 @@
   "platformJobs": [],
   "probeValues": [
     {
+      "column": "public.sync_settings.incremental_interval_seconds",
+      "value": "300",
+      "reason": "CHECK: the cadence is 60 to 3600 seconds; the probe row carries the 5 minute default."
+    },
+    {
       "column": "public.tenants.provision_key",
       "null": true,
       "reason": "provision_key is a unique idempotency key (T-1490) that only tenant provisioning sets; the probe tenants are seeded without one, as FirstRun does, so the two probe tenants do not collide on it."
