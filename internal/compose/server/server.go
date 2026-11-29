@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	auditread "github.com/skenzeriq/activediq/internal/platform/audit/read"
+	"github.com/skenzeriq/activediq/internal/platform/egress"
 	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
+	"github.com/skenzeriq/activediq/internal/platform/notify/mail"
 	"github.com/skenzeriq/activediq/internal/platform/notify/syslog"
 	"log/slog"
 	"net"
@@ -159,9 +161,14 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
+	mailEgress, err := egress.New(egress.Config{})
+	if err != nil {
+		return fmt.Errorf("server: egress: %w", err)
+	}
 	lateScopes := &rbac.LateReadScopes{}
 	deps := platform.Deps{DB: db, Jobs: jreg, Audit: ok.Chainer, Authz: authzr, ReadScopes: lateScopes, BlobDir: cfg.BlobDir,
 		StepUp: console.StepUp, Attestation: attest,
+		Facts: dirClient, Keys: keys.NewStore(kekp).KeySource(), Throttle: ps, Mail: &mail.Sender{Dialer: mailEgress},
 		Runner: ok.Runner, OwnerStatus: accountOwnerStatus{}, Deliveries: deliveries, Accounts: accountMail{}}
 	dirSvc := directoryServices(db)
 	dirSvc.Source, dirSvc.Reads = csrc, reads // the connector transport the directory module's user search reads over
@@ -219,14 +226,6 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	// The help desk's caller verification (ENH-09): the four engine ports over the connector read, the
-	// inventory, RBAC, the tenant key and the mail relay, and the two routes. The limiter store is the
-	// one the API's limits use, so every node shares each technician's budget.
-	hd, err := buildHelpdesk(db, ok.Chainer, authzr, dirClient, reads, keys.NewStore(kekp).KeySource(), ps)
-	if err != nil {
-		return err
-	}
-	tags = append(tags, hd.Tag)
 	if err := lateScopes.Bind(readScopes); err != nil {
 		return err
 	}
@@ -312,10 +311,6 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	console.SetTenant(tid)    // and the sign-in plane knows whose accounts it checks
 	// Dead AN-8 throttle rows are purged on a cadence so one-off submitted names cannot grow the table (T-0868).
 	if err := startThrottlePurge(ctx, db, jreg, console.Local, tid); err != nil {
-		return err
-	}
-	// Idempotency keys older than 24 hours are purged hourly (T-2147).
-	if err := startHelpdeskPurge(ctx, db, jreg, hd.Verifier, tid); err != nil {
 		return err
 	}
 	// The AN-8 owner alert is drained to the tenant-owners on a cadence (T-1544, RULING AN8-A1).

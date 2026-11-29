@@ -1,4 +1,4 @@
-package server
+package helpdesk
 
 import (
 	"context"
@@ -9,8 +9,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/skenzeriq/activediq/internal/modules/helpdesk"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
+	"github.com/skenzeriq/activediq/internal/platform/module/jobcontrib"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
@@ -19,7 +19,7 @@ import (
 // ENH-09 / T-2147). Without it helpdesk_request_keys grows by a row per technician request, forever.
 const (
 	jobHelpdeskKeyPurge     = "helpdesk.request_keys.purge"
-	helpdeskPurgeInterval   = time.Hour
+	purgeInterval           = time.Hour
 	helpdeskKeyRetention    = 24 * time.Hour
 	codeHelpdeskPurgeFailed = "helpdesk_purge_failed"
 	codeHelpdeskBadArgs     = "bad_args"
@@ -27,38 +27,25 @@ const (
 
 type helpdeskPurge struct {
 	reg   *jobs.Registry
-	v     *helpdesk.Verifier
+	v     *Verifier
 	every time.Duration
 	now   func() time.Time
 }
 
-// startHelpdeskPurge registers the job and seeds the install tenant's cadence in its own transaction. Like
+// purgeJob is the job contribution: the kind, and a seed that queues the install tenant's first run. Like
 // the throttle purge it reschedules itself into interval buckets, so a boot on every node leaves one cadence.
-func startHelpdeskPurge(ctx context.Context, db *store.DB, jreg *jobs.Registry, v *helpdesk.Verifier, tid tenant.ID) error {
-	p, err := registerHelpdeskPurge(jreg, v, helpdeskPurgeInterval, time.Now)
-	if err != nil {
-		return err
-	}
-	sctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	if err := db.WithTenant(sctx, tid, func(ctx context.Context, tx store.Tx) error {
-		return p.enqueue(ctx, tx, tid, p.now(), true)
-	}); err != nil {
-		return fmt.Errorf("server: schedule helpdesk key purge: %w", err)
-	}
-	return nil
-}
-
-func registerHelpdeskPurge(reg *jobs.Registry, v *helpdesk.Verifier, every time.Duration, now func() time.Time) (*helpdeskPurge, error) {
+func purgeJob(reg *jobs.Registry, v *Verifier, every time.Duration, now func() time.Time) (jobcontrib.Job, *helpdeskPurge, error) {
 	if reg == nil || v == nil || every < time.Second || now == nil {
-		return nil, errors.New("server: helpdesk key purge needs a registry, the verifier and a cadence")
+		return jobcontrib.Job{}, nil, errors.New("helpdesk: key purge needs a registry, the verifier and a cadence")
 	}
 	p := &helpdeskPurge{reg: reg, v: v, every: every, now: now}
-	if err := reg.Register(jobs.Kind{Name: jobHelpdeskKeyPurge, Timeout: 2 * time.Minute, Mode: jobs.ModeManagedTx,
-		ValidateArgs: helpdeskPurgeArgs, RunManaged: p.run}); err != nil {
-		return nil, fmt.Errorf("server: helpdesk key purge job kind: %w", err)
-	}
-	return p, nil
+	return jobcontrib.Job{
+		Kind: jobs.Kind{Name: jobHelpdeskKeyPurge, Timeout: 2 * time.Minute, Mode: jobs.ModeManagedTx,
+			ValidateArgs: helpdeskPurgeArgs, RunManaged: p.run},
+		Seed: func(ctx context.Context, tx store.Tx, tid tenant.ID) error {
+			return p.enqueue(ctx, tx, tid, p.now(), true)
+		},
+	}, p, nil
 }
 
 func helpdeskPurgeArgs(raw jsontext.Value) error {
