@@ -791,7 +791,7 @@ Each is in review under §3.3's own rule ("a dataset that needs another function
   so an out-of-scope group is never counted (RP11). `only_primary_group` is a bit about the user's own edges: the one
   group it is linked to is its primary group, in or out of scope; GRP-06 reads it with `primary_group_id = 513`.
 - `inventory.computers` gains `dns_host_name_count` (computers in scope with the same DNS host name, case-insensitive,
-  the row itself included) over the `twin` `FilterAnchor`, served by `directory_objects_by_dns_key` (0107).
+  the row itself included) over the `twin` `FilterAnchor`, served by `directory_objects_by_dns_key` (0116).
 - The SPN choice of CMP-04 is not shipped: the sync stores only whether an SPN exists (T-2474). The `Member of` list
   of USR-13 is not shipped (T-2475). Manager Based Users is the one preset with `requires` (`manager_guid`, user).
 

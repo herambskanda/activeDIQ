@@ -59,7 +59,7 @@ const (
 	// Direct reports of a user: the live, in-scope objects of the same connection whose manager is this
 	// user's DN (what directReports is the backlink of). A report outside the scope is not counted (RP11).
 	// The keys are the generated md5 uuids of the lower-cased DNs (migration 0094), so the match is an equality on a
-	// leakproof type and the index directory_objects_by_manager_key (0107) serves it under row-level security; a
+	// leakproof type and the index directory_objects_by_manager_key (0116) serves it under row-level security; a
 	// lower() pair is not leakproof and was a sequential scan per user.
 	directReportsSQL = "(SELECT count(*) FROM {rel.rep} WHERE rep.connection_id = {t}.connection_id AND rep.state = 'live'" +
 		" AND rep.manager_key = {t}.dn_key)"
@@ -91,7 +91,7 @@ const (
 
 	// CMP-04 (T-1113). Computers in the runner's scope with the same DNS host name (a DNS name is case-insensitive),
 	// this computer included, so a duplicate has a count of two or more. A computer with no name counts none.
-	// Matched on dns_key (the generated md5 uuid of the lower-cased name, migration 0107) and served by
+	// Matched on dns_key (the generated md5 uuid of the lower-cased name, migration 0116) and served by
 	// directory_objects_by_dns_key. The twin is matched across connections: a name two domains both claim is still
 	// a duplicate.
 	dnsTwinsSQL = "CASE WHEN {t}.dns_key IS NULL THEN NULL ELSE" +

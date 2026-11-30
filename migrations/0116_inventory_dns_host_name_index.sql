@@ -1,4 +1,4 @@
--- 0107_inventory_dns_host_name_index (T-1113; reports-2-second-slice 6.2, 6.4): index keys for the two correlated
+-- 0116_inventory_dns_host_name_index (T-1113; reports-2-second-slice 6.2, 6.4): index keys for the two correlated
 -- counts of the grouping reports, found at scale (a lower() comparison is not leakproof, so under row-level
 -- security it is a sequential scan per row, and All Managers timed out at 4,000 users).
 --
