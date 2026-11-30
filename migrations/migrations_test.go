@@ -3,6 +3,7 @@ package migrations_test
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"regexp"
 	"strings"
@@ -171,7 +172,13 @@ func TestMigration0001RefusesABrokenRoleSplit(t *testing.T) {
 				ctx := context.Background()
 				d := s.NewDatabase(t)
 				d.Break(t, b)
-				err := d.Apply(ctx, migrations.FS)
+				// 0001 alone, without the install preflight: the preflight refuses some of these first (large objects),
+				// and this test is about the migration's own guard.
+				sql, err := fs.ReadFile(migrations.FS, "0001_tenant_tenants.sql")
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = d.ExecOwner(ctx, string(sql))
 				if err == nil || !strings.Contains(err.Error(), "ADR-0002 rule 4") || !strings.Contains(err.Error(), b.Want) {
 					t.Fatalf("migration under %q = %v; want the guard to fail it mentioning %q", b.Name, err, b.Want)
 				}
