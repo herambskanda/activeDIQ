@@ -243,12 +243,12 @@ func TestListReportDefinitionsSearchByMEName(t *testing.T) {
 			t.Errorf("description search: %v", g)
 		}
 
-		// A name whose preset is not shipped yet (needs the manager attribute, T-1041) finds nothing: it is not answered by a
-		// report that does not hold it.
-		code, none := e.get("/api/v1/reports/definitions?q=" + url.QueryEscape("Users Without Managers"))
-		if code != 200 || len(ids(none)) != 0 || cursorOf(none) != "" {
-			t.Errorf("a pending ME name: %d %v", code, none)
+		// "Users Without Managers" is the preset without_manager of usr-01 (T-1478).
+		code, wm := e.get("/api/v1/reports/definitions?q=" + url.QueryEscape("Users Without Managers"))
+		if code != 200 || len(ids(wm)) != 1 || ids(wm)[0] != "usr-01" || meNames(wm["items"].([]any)[0])[0] != [2]string{"Users Without Managers", "without_manager"} {
+			t.Errorf("Users Without Managers: %d %v", code, wm)
 		}
+		var none map[string]any
 		if code, none = e.get("/api/v1/reports/definitions?q=zzzzqq"); code != 200 || none["items"] == nil || len(ids(none)) != 0 {
 			t.Errorf("no match must be an empty page: %d %v", code, none)
 		}
@@ -383,7 +383,7 @@ func TestGetReportDefinition(t *testing.T) {
 			}
 		}
 
-		for _, bad := range []string{"/api/v1/reports/definitions/usr-99", "/api/v1/reports/definitions/usr-03?version=3", "/api/v1/reports/definitions/usr-03?version=1000000"} {
+		for _, bad := range []string{"/api/v1/reports/definitions/usr-99", "/api/v1/reports/definitions/usr-03?version=4", "/api/v1/reports/definitions/usr-03?version=1000000"} {
 			if code, p := e.get(bad); code != 404 || errCode(p) != "definition_not_found" {
 				t.Errorf("%s: %d %v, want 404 definition_not_found", bad, code, p)
 			}
