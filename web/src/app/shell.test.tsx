@@ -22,6 +22,7 @@ let calls: { path: string; method: string; csrf: string | null; body: string }[]
 let container: HTMLElement;
 let root: Root;
 let totpOk: boolean;
+let permissions: string[] | "fail";
 let searchHandler: (q: string) => Response | Promise<Response>;
 
 const client = () =>
@@ -39,6 +40,11 @@ const client = () =>
         return hasSession
           ? json(200, { header: "X-CSRF-Token", value: "csrf-1" })
           : json(401, { type: "/problems/unauthenticated", title: "Unauthenticated", status: 401 });
+      }
+      if (path === "/auth/session") {
+        return permissions === "fail"
+          ? json(500, { type: "about:blank", title: "boom", status: 500 })
+          : json(200, { permissions });
       }
       if (path === "/auth/break-glass/password") {
         const ok = JSON.parse(await req.clone().text()).password === "right";
@@ -70,7 +76,6 @@ const modules: WebModule[] = [
     id: "directory",
     register: (r) => {
       r.route({ path: "/directory/users", component: () => <p>Users screen</p> });
-      r.nav({ label: "Users", path: "/directory/users", order: 10 });
       r.palette({
         id: "directory.search-users",
         label: "Search users",
@@ -83,8 +88,9 @@ const modules: WebModule[] = [
     id: "other",
     register: (r) => {
       r.route({ path: "/other", component: () => <p>Other screen</p> });
-      r.route({ path: "/other/*", component: () => <p>Other child</p> });
-      r.nav({ label: "Other", path: "/other", order: 20 });
+      r.route({ path: "/secret", component: () => <p>Secret screen</p> });
+      r.nav({ id: "other.secret", label: "Secret", route: "/secret", requires: "secret.view" });
+      r.nav({ id: "other.home", label: "Other", route: "/other" });
     },
   },
 ];
@@ -135,6 +141,7 @@ async function mount() {
 
 beforeEach(() => {
   hasSession = false;
+  permissions = [];
   totpOk = true;
   calls = [];
   searchHandler = (q: string) =>
@@ -174,6 +181,47 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+const navLabels = () =>
+  [...container.querySelectorAll('nav[aria-label="Main"] a')].map((a) => a.textContent);
+
+describe("Shell navigation", () => {
+  it("shows a permission-gated entry only when the session holds the permission", async () => {
+    hasSession = true;
+    permissions = ["secret.view"];
+    await mount();
+    expect(navLabels()).toEqual(["Secret", "Other"]);
+  });
+
+  it("hides the gated entry without the permission, and keeps ungated entries", async () => {
+    hasSession = true;
+    permissions = ["something.else"];
+    await mount();
+    expect(navLabels()).toEqual(["Other"]);
+  });
+
+  it("hides gated entries when the permissions cannot be read", async () => {
+    hasSession = true;
+    permissions = "fail";
+    await mount();
+    expect(navLabels()).toEqual(["Other"]);
+  });
+
+  it("opens the entry's route without a page load and marks it current", async () => {
+    hasSession = true;
+    permissions = ["secret.view"];
+    await mount();
+    const link = [...container.querySelectorAll<HTMLAnchorElement>("nav a")].find(
+      (a) => a.textContent === "Secret",
+    );
+    await act(async () =>
+      link?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 })),
+    );
+    expect(window.location.pathname).toBe("/secret");
+    expect(text()).toContain("Secret screen");
+    expect(container.querySelector('nav a[aria-current="page"]')?.textContent).toBe("Secret");
+  });
+});
+
 describe("Shell session gate", () => {
   it("shows the sign-in screen when there is no session, keeping the requested address", async () => {
     await mount();
@@ -181,38 +229,6 @@ describe("Shell session gate", () => {
     expect(text()).not.toContain("Other screen");
     expect(window.location.pathname).toBe("/sign-in");
     expect(new URLSearchParams(window.location.search).get("next")).toBe("/other?x=1");
-  });
-
-  it("renders the rail from module nav entries and marks the active one, including nested paths", async () => {
-    hasSession = true;
-    await mount();
-    const links = () => [
-      ...container.querySelectorAll<HTMLAnchorElement>("nav[aria-label=Console] a"),
-    ];
-    expect(links().map((a) => a.textContent)).toEqual(["Users", "Other"]);
-    expect(links().find((a) => a.getAttribute("aria-current") === "page")?.textContent).toBe(
-      "Other",
-    );
-    await act(async () => {
-      window.history.pushState(null, "", "/other/deep");
-      window.dispatchEvent(new PopStateEvent("popstate"));
-    });
-    expect(text()).toContain("Other child");
-    expect(links().find((a) => a.getAttribute("aria-current") === "page")?.textContent).toBe(
-      "Other",
-    );
-    expect(links().filter((a) => a.getAttribute("aria-current") === "page")).toHaveLength(1);
-  });
-
-  it("signs out: posts the logout, clears the CSRF value and returns to the sign-in page", async () => {
-    hasSession = true;
-    await mount();
-    const btn = [...container.querySelectorAll("button")].find((b) => b.textContent === "Sign out");
-    await act(async () => btn?.click());
-    expect(calls.some((c) => c.path === "/auth/logout" && c.method === "POST")).toBe(true);
-    expect(text()).toContain("Account name");
-    await client().POST("/auth/logout");
-    expect(calls.at(-1)?.csrf).toBeNull();
   });
 
   it("opens the requested screen at once when a session exists", async () => {

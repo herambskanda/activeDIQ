@@ -31,27 +31,30 @@ export interface PaletteEntry {
 }
 
 /**
+ * A navigation entry in the console's left menu. It opens a screen, so it names the route it opens;
+ * start-up fails if no module registered that route. `requires` is a catalogue permission name: the
+ * shell shows the entry only when the session holds it (display only; the API stays the authority).
+ */
+export interface NavEntry {
+  /** Unique across all modules, for example "reports.library". */
+  readonly id: string;
+  readonly label: string;
+  /** The absolute path of a registered route; the entry is current while the address is under it. */
+  readonly route: string;
+  /** Permission the session must hold for the entry to show; absent means always shown. */
+  readonly requires?: string;
+}
+
+/**
  * Renders one search result of a registered type. The shape of `result` is the API's search result
  * for that type, which the module that registers the renderer owns.
  */
 export type SearchResultRenderer<T = unknown> = ComponentType<{ readonly result: T }>;
 
-/**
- * A left-rail entry. It opens a screen, so it names the exact route it opens; start-up fails if no
- * module registered that route. The first entry by `order` is also where the console opens.
- */
-export interface NavEntry {
-  readonly label: string;
-  /** The absolute path of a registered route; the entry is active on it and on its children. */
-  readonly path: string;
-  /** Ascending; ties keep registration order. */
-  readonly order: number;
-}
-
 export interface Registrar {
   route(spec: RouteSpec): void;
-  nav(entry: NavEntry): void;
   palette(entry: PaletteEntry): void;
+  nav(entry: NavEntry): void;
   searchResults(type: string, renderer: SearchResultRenderer): void;
 }
 
@@ -59,7 +62,7 @@ export interface Registrar {
 export interface Contributions {
   readonly routes: readonly RouteSpec[];
   readonly palette: readonly PaletteEntry[];
-  /** Left-rail entries, in display order. */
+  /** Navigation entries in registration order. */
   readonly nav: readonly NavEntry[];
   /** Search-result renderers by result type. */
   readonly searchResults: ReadonlyMap<string, SearchResultRenderer>;
@@ -81,8 +84,8 @@ export function collectContributions(modules: readonly WebModule[]): Contributio
   const ids = new Set<string>();
   const routes = new Map<string, RouteSpec>();
   const palette = new Map<string, { readonly entry: PaletteEntry; readonly module: string }>();
-  const searchResults = new Map<string, SearchResultRenderer>();
   const nav = new Map<string, { readonly entry: NavEntry; readonly module: string }>();
+  const searchResults = new Map<string, SearchResultRenderer>();
   for (const m of modules) {
     if (ids.has(m.id)) throw new Error(`duplicate web module id "${m.id}"`);
     ids.add(m.id);
@@ -96,15 +99,6 @@ export function collectContributions(modules: readonly WebModule[]): Contributio
         }
         routes.set(spec.path, spec);
       },
-      nav(entry) {
-        if (entry.label.trim() === "") {
-          throw new Error(`module "${m.id}": nav entry "${entry.path}" needs a label`);
-        }
-        if (nav.has(entry.path)) {
-          throw new Error(`module "${m.id}": nav entry "${entry.path}" is already registered`);
-        }
-        nav.set(entry.path, { entry, module: m.id });
-      },
       palette(entry) {
         if (entry.id === "" || entry.label.trim() === "") {
           throw new Error(`module "${m.id}": palette entry "${entry.id}" needs an id and a label`);
@@ -116,6 +110,18 @@ export function collectContributions(modules: readonly WebModule[]): Contributio
           );
         }
         palette.set(entry.id, { entry, module: m.id });
+      },
+      nav(entry) {
+        if (entry.id === "" || entry.label.trim() === "") {
+          throw new Error(`module "${m.id}": nav entry "${entry.id}" needs an id and a label`);
+        }
+        const prior = nav.get(entry.id);
+        if (prior) {
+          throw new Error(
+            `module "${m.id}": nav entry "${entry.id}" is already registered by module "${prior.module}"`,
+          );
+        }
+        nav.set(entry.id, { entry, module: m.id });
       },
       searchResults(type, renderer) {
         if (type === "") throw new Error(`module "${m.id}": search-result type must not be empty`);
@@ -135,15 +141,15 @@ export function collectContributions(modules: readonly WebModule[]): Contributio
     }
   }
   for (const { entry, module } of nav.values()) {
-    if (!routes.has(entry.path)) {
+    if (!routes.has(entry.route)) {
       throw new Error(
-        `module "${module}": nav entry "${entry.label}" names route "${entry.path}", which no module registered`,
+        `module "${module}": nav entry "${entry.id}" names route "${entry.route}", which no module registered`,
       );
     }
   }
   return {
     routes: [...routes.values()],
-    nav: [...nav.values()].map((n) => n.entry).sort((a, b) => a.order - b.order),
+    nav: [...nav.values()].map((n) => n.entry),
     palette: [...palette.values()].map((p) => p.entry),
     searchResults,
   };

@@ -4,8 +4,8 @@ import { defineCatalogue, translator } from "../../app/i18n";
 // screens use, so a typo is a compile error.
 export const catalogue = defineCatalogue("directory", {
   paletteSearchUsers: "Search users",
-  navUsers: "Users",
   pageTitle: "Users",
+  navUsers: "Users",
   searchLabel: "Search users",
   clear: "Clear",
   resultsHeading: "Results",

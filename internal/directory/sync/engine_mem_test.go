@@ -43,7 +43,7 @@ func (memCursors) Claim(_ context.Context, _ store.Tx, k dsync.Key, _ jobs.Lease
 	return dsync.Cursor{Key: k, State: dsync.StateInitialSync}, nil
 }
 
-func (memCursors) CompleteScan(_ context.Context, _ store.Tx, k dsync.Key, _ jobs.Lease, at time.Time) (dsync.Cursor, error) {
+func (memCursors) CompleteScan(_ context.Context, _ store.Tx, k dsync.Key, _ jobs.Lease, at time.Time, _ string) (dsync.Cursor, error) {
 	return dsync.Cursor{Key: k, State: dsync.StateIncremental, LastFullSync: at}, nil
 }
 

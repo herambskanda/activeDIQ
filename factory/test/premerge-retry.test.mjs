@@ -153,7 +153,7 @@ test('a Go test that fails again on the scoped re-run still refuses the ticket',
     const t = await branchWith(f, 'T-9001', { 'noop.txt': 'x\n' });
     const v = await runPreMergeGate(f.ctx, t);
     assert.equal(v.status, 'blocked', v.summary);
-    assert.ok(v.findings.some((l) => l.includes('FAIL TestFlaky')), v.findings.join('|'));
+    assert.ok(v.findings.some((l) => l.includes('FAIL github.com/x/pkg TestFlaky')), v.findings.join('|'));
     assert.ok(v.findings.some((l) => l.includes('FAILED test-go')), v.findings.join('|'));
   } finally { process.env.PATH = oldPath; f.cleanup(); fs.rmSync(bin, { recursive: true, force: true }); }
 });
