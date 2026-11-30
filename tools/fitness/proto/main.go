@@ -24,6 +24,9 @@
 //	    package's CorrelationStatement type (one statement per touched object). No write can be
 //	    expressed without the per-object Tier-0 context the connector evaluates fail-closed
 //	    (contract §8.3 F1).
+//	P9  SecretValue is referenced by exactly one field, ApplyRequest.secret_input; its only field is
+//	    `bytes material`; no other request (PlanRequest) and no response reaches it (secretvalue.go,
+//	    contract §8.10.5).
 //
 // The fleet gateway's contract (package activediq.fleet.v1, T-0152) is not an operation contract: it has
 // no Operation enum, one bidirectional stream and no write group, so P4, P5, P6 and P8 do not
@@ -136,12 +139,13 @@ func RequireFleet(files linker.Files) []Violation {
 	return []Violation{{"F11", "proto", "the proto tree has no package activediq.fleet.v1; the fleet contract must exist (its rules F1-F10 would otherwise pass vacuously)"}}
 }
 
-// Lint applies P2 to P8, F1 to F10, AG1 to AG8 and RX5 (replication.go) to compiled files.
+// Lint applies P2 to P9, F1 to F10, AG1 to AG8 and RX5 (replication.go) to compiled files.
 func Lint(files linker.Files) []Violation {
 	var vs []Violation
 	requests := map[protoreflect.FullName]protoreflect.MessageDescriptor{}
 	vs = append(vs, lintFleet(files)...)
 	vs = append(vs, lintAgent(files)...)
+	vs = append(vs, lintSecretValue(files)...)
 	vs = append(vs, lintReplication(files)...)
 	for _, f := range files {
 		svcs := f.Services()

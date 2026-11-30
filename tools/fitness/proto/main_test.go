@@ -111,6 +111,11 @@ func TestViolations(t *testing.T) {
 		{"P8 Apply without Tier0Context", "P8", strings.Replace(base, "service S {", "message ApplyRequest { Guid target = 1; }\nservice S { rpc Apply(ApplyRequest) returns (ReadPerDCResponse);", 1)},
 		{"P8 Plan with a repeated Tier0Context", "P8", strings.Replace(strings.Replace(base, "  OPERATION_APPLY = 100;", "  OPERATION_PLAN = 7;\n  OPERATION_APPLY = 100;", 1), "service S {", "message Tier0Context {}\nmessage PlanRequest { repeated Tier0Context t = 1; }\nservice S { rpc Plan(PlanRequest) returns (ReadPerDCResponse);", 1)},
 		{"P8 Tier0Context with a single CorrelationStatement", "P8", strings.Replace(strings.Replace(base, "  OPERATION_APPLY = 100;", "  OPERATION_PLAN = 7;\n  OPERATION_APPLY = 100;", 1), "service S {", "message CorrelationStatement {}\nmessage Tier0Context { CorrelationStatement correlation = 1; }\nmessage PlanRequest { Tier0Context t = 1; }\nservice S { rpc Plan(PlanRequest) returns (ReadPerDCResponse);", 1)},
+		{"P9 SecretValue in PlanRequest", "P9", p9Src("message PlanRequest { SecretValue s = 1; }\nmessage ApplyRequest { SecretValue secret_input = 1; }")},
+		{"P9 SecretValue only in a second message", "P9", p9Src("message PlanRequest { Guid g = 1; }\nmessage ApplyRequest { Guid g = 1; }\nmessage Other { SecretValue s = 1; }")},
+		{"P9 SecretValue on ApplyRequest and also nested in a response", "P9", p9Src("message PlanRequest { Guid g = 1; }\nmessage ApplyRequest { SecretValue secret_input = 1; }\nmessage Wrap { SecretValue s = 1; }\nmessage ReadResp2 { Wrap w = 1; }")},
+		{"P9 SecretValue with two fields", "P9", strings.Replace(p9Src("message PlanRequest { Guid g = 1; }\nmessage ApplyRequest { SecretValue secret_input = 1; }"), "bytes material = 1;", "bytes material = 1; string hint = 2;", 1)},
+		{"P9 SecretValue material is a string", "P9", strings.Replace(p9Src("message PlanRequest { Guid g = 1; }\nmessage ApplyRequest { SecretValue secret_input = 1; }"), "bytes material = 1;", "string material = 1;", 1)},
 		{"P7 secret as plain text", "P7", strings.Replace(base, "message ReadPerDCResponse { string note = 1; }", "message ReadPerDCResponse { bytes unicode_pwd = 1; }", 1)},
 	}
 	for _, c := range cases {
@@ -341,5 +346,28 @@ func TestFleetViolationMessages(t *testing.T) {
 	vs, err = lint(t, r(fleetBase, "service Fleet {", "message PingRequest {}\nservice Fleet { rpc Ping(PingRequest) returns (EnrollResponse);", 1))
 	if err != nil || !strings.Contains(vs[0].String(), "new ADR") {
 		t.Fatalf("want an ADR pointer, got %v %v", vs, err)
+	}
+}
+
+// p9Src is a clean contract plus SecretValue, Plan and Apply; extra replaces the message block.
+func p9Src(extra string) string {
+	src := strings.Replace(base, "  OPERATION_APPLY = 100;", "  OPERATION_PLAN = 7;\n  OPERATION_APPLY = 100;", 1)
+	return strings.Replace(src, "service S {",
+		"message SecretValue { bytes material = 1; }\nmessage CorrelationStatement {}\nmessage Tier0Context { repeated CorrelationStatement statements = 1; }\n"+
+			strings.NewReplacer("message PlanRequest { ", "message PlanRequest { Tier0Context tier0 = 90; ", "message ApplyRequest { ", "message ApplyRequest { Tier0Context tier0 = 90; ").Replace(extra)+"\n"+
+			"service S { rpc Plan(PlanRequest) returns (ReadPerDCResponse); rpc Apply(ApplyRequest) returns (ReadPerDCResponse);", 1)
+}
+
+func TestP9CleanPasses(t *testing.T) {
+	vs, err := lint(t, p9Src("message PlanRequest { Guid g = 1; }\nmessage ApplyRequest { Guid g = 1; SecretValue secret_input = 12; }"))
+	if err != nil || len(vs) != 0 {
+		t.Fatalf("want clean, got %v %v", vs, err)
+	}
+}
+
+func TestP9Message(t *testing.T) {
+	vs, err := lint(t, p9Src("message PlanRequest { SecretValue s = 1; }\nmessage ApplyRequest { SecretValue secret_input = 1; }"))
+	if err != nil || rules(vs) == "" || !strings.Contains(vs[0].String(), "SecretValue") {
+		t.Fatalf("got %v %v", vs, err)
 	}
 }

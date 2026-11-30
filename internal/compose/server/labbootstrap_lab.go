@@ -212,7 +212,7 @@ func openLab(ctx context.Context, sp labSpec) (client.LabConnector, func(), erro
 	if err != nil {
 		return client.LabConnector{}, nil, err
 	}
-	cl, stop, err := client.DialInProcess(srv)
+	cl, stop, err := client.DialInProcess(srv.Server())
 	if err != nil {
 		closeSrv()
 		return client.LabConnector{}, nil, err
@@ -222,7 +222,7 @@ func openLab(ctx context.Context, sp labSpec) (client.LabConnector, func(), erro
 
 // openLabServer opens the lab session and builds the connector's served side over it: the connector service
 // (verification, reads, plan and apply) over it. openLab dials it in process; the tunnel e2e serves it over a fleet tunnel.
-func openLabServer(ctx context.Context, sp labSpec) (connectorv1.ConnectorServer, func(), error) {
+func openLabServer(ctx context.Context, sp labSpec) (*service.Service, func(), error) {
 	pem, err := os.ReadFile(sp.CAPath)
 	if err != nil {
 		return nil, nil, errors.New("CA file unreadable")
@@ -291,7 +291,7 @@ func openLabServer(ctx context.Context, sp labSpec) (connectorv1.ConnectorServer
 		return nil, nil, errors.New("connector service")
 	}
 	ok = true
-	return svc.Server(), func() { sess.Close(); _ = os.RemoveAll(dir) }, nil
+	return svc, func() { sess.Close(); _ = os.RemoveAll(dir) }, nil
 }
 
 // labBaseline is the in-memory write.Baseline of a lab connector: the ratchet needs no durability

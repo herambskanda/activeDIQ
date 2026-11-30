@@ -5,7 +5,12 @@
 -- read time by walking parent_guid through the group's own rows (the dataset's closure relation). Derived data.
 
 ALTER TABLE public.inventory_group_members ADD COLUMN parent_guid uuid;
+-- The table's owner runs this with no app.tenant_id, and FORCE ROW LEVEL SECURITY binds the owner too: the
+-- backfill would see no row of any tenant, and the CHECK below, which sees every row, would then fail. NO FORCE
+-- for this one statement, inside the migration's single transaction (the 0021 and 0074 window), then FORCE again.
+ALTER TABLE public.inventory_group_members NO FORCE ROW LEVEL SECURITY;
 UPDATE public.inventory_group_members SET parent_guid = via[cardinality(via)] WHERE cardinality(via) > 0;
+ALTER TABLE public.inventory_group_members FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.inventory_group_members DROP COLUMN via;
 ALTER TABLE public.inventory_group_members ADD CONSTRAINT inventory_group_members_parent_depth_check
   CHECK ((parent_guid IS NULL) = (depth = 1));
