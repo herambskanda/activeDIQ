@@ -35,49 +35,49 @@ type wkCase struct {
 }
 
 const (
-	kCreate  = connectorv1.WriteKind_WRITE_KIND_OBJECT_CREATE
-	kUpdate  = connectorv1.WriteKind_WRITE_KIND_OBJECT_UPDATE
-	kDelete  = connectorv1.WriteKind_WRITE_KIND_OBJECT_DELETE
-	kMove    = connectorv1.WriteKind_WRITE_KIND_OBJECT_MOVE
-	kRename  = connectorv1.WriteKind_WRITE_KIND_OBJECT_RENAME
-	kRestore = connectorv1.WriteKind_WRITE_KIND_OBJECT_RESTORE
-	kReset   = connectorv1.WriteKind_WRITE_KIND_USER_PASSWORD_RESET
-	kUnlock  = connectorv1.WriteKind_WRITE_KIND_USER_UNLOCK
-	kEnable  = connectorv1.WriteKind_WRITE_KIND_ACCOUNT_ENABLE
-	kDisable = connectorv1.WriteKind_WRITE_KIND_ACCOUNT_DISABLE
+	wkCreate  = connectorv1.WriteKind_WRITE_KIND_OBJECT_CREATE
+	wkUpdate  = connectorv1.WriteKind_WRITE_KIND_OBJECT_UPDATE
+	wkDelete  = connectorv1.WriteKind_WRITE_KIND_OBJECT_DELETE
+	wkMove    = connectorv1.WriteKind_WRITE_KIND_OBJECT_MOVE
+	wkRename  = connectorv1.WriteKind_WRITE_KIND_OBJECT_RENAME
+	wkRestore = connectorv1.WriteKind_WRITE_KIND_OBJECT_RESTORE
+	wkReset   = connectorv1.WriteKind_WRITE_KIND_USER_PASSWORD_RESET
+	wkUnlock  = connectorv1.WriteKind_WRITE_KIND_USER_UNLOCK
+	wkEnable  = connectorv1.WriteKind_WRITE_KIND_ACCOUNT_ENABLE
+	wkDisable = connectorv1.WriteKind_WRITE_KIND_ACCOUNT_DISABLE
 )
 
-var allTenKinds = []connectorv1.WriteKind{kCreate, kUpdate, kDelete, kMove, kRename, kRestore, kReset, kUnlock, kEnable, kDisable}
+var allTenKinds = []connectorv1.WriteKind{wkCreate, wkUpdate, wkDelete, wkMove, wkRename, wkRestore, wkReset, wkUnlock, wkEnable, wkDisable}
 
 // wkCases is the registry. Lab letters follow the spec: S Samba, W Windows lab, FI fault-injection proxy.
 var wkCases = []wkCase{
-	{"CC-WK-01", []connectorv1.WriteKind{kCreate}, []string{"S", "W"}, nil},
-	{"CC-WK-02", []connectorv1.WriteKind{kCreate}, []string{"S"}, nil},
-	{"CC-WK-03", []connectorv1.WriteKind{kCreate}, []string{"S", "W"}, nil},
-	{"CC-WK-04", []connectorv1.WriteKind{kCreate}, []string{"S"}, nil},
-	{"CC-WK-05", []connectorv1.WriteKind{kUpdate}, []string{"S", "FI"}, nil},
-	{"CC-WK-06", []connectorv1.WriteKind{kUpdate}, []string{"S", "FI"}, nil},
-	{"CC-WK-07", []connectorv1.WriteKind{kUpdate}, []string{"S"}, nil},
-	{"CC-WK-08", []connectorv1.WriteKind{kUpdate}, []string{"S"}, nil},
-	{"CC-WK-09", []connectorv1.WriteKind{kDelete}, []string{"S", "W"}, nil},
-	{"CC-WK-10", []connectorv1.WriteKind{kDelete}, []string{"S", "W"}, nil},
-	{"CC-WK-11", []connectorv1.WriteKind{kDelete}, []string{"W"}, nil},
-	{"CC-WK-12", []connectorv1.WriteKind{kMove}, []string{"S", "W"}, nil},
-	{"CC-WK-13", []connectorv1.WriteKind{kMove}, []string{"S"}, nil},
-	{"CC-WK-14", []connectorv1.WriteKind{kRename}, []string{"S", "W"}, nil},
-	{"CC-WK-15", []connectorv1.WriteKind{kRename}, []string{"S"}, nil},
-	{"CC-WK-16", []connectorv1.WriteKind{kRestore}, []string{"W"}, nil},
-	{"CC-WK-17", []connectorv1.WriteKind{kRestore}, []string{"W", "S"}, nil},
-	{"CC-WK-18", []connectorv1.WriteKind{kRestore}, []string{"W", "S"}, nil},
-	{"CC-WK-19", []connectorv1.WriteKind{kReset}, []string{"W", "S"}, nil},
-	{"CC-WK-20", []connectorv1.WriteKind{kReset}, []string{"S"}, nil},
-	{"CC-WK-21", []connectorv1.WriteKind{kReset}, []string{"S", "FI"}, nil},
-	{"CC-WK-22", []connectorv1.WriteKind{kReset}, []string{"S"}, nil},
-	{"CC-WK-23", []connectorv1.WriteKind{kReset}, []string{"S"}, nil},
-	{"CC-WK-24", []connectorv1.WriteKind{kUnlock}, []string{"W", "S"}, nil},
-	{"CC-WK-25", []connectorv1.WriteKind{kUnlock}, []string{"S"}, nil},
-	{"CC-WK-26", []connectorv1.WriteKind{kEnable}, []string{"S", "W"}, nil},
-	{"CC-WK-27", []connectorv1.WriteKind{kDisable}, []string{"S"}, nil},
+	{"CC-WK-01", []connectorv1.WriteKind{wkCreate}, []string{"S", "W"}, nil},
+	{"CC-WK-02", []connectorv1.WriteKind{wkCreate}, []string{"S"}, nil},
+	{"CC-WK-03", []connectorv1.WriteKind{wkCreate}, []string{"S", "W"}, nil},
+	{"CC-WK-04", []connectorv1.WriteKind{wkCreate}, []string{"S"}, nil},
+	{"CC-WK-05", []connectorv1.WriteKind{wkUpdate}, []string{"S", "FI"}, nil},
+	{"CC-WK-06", []connectorv1.WriteKind{wkUpdate}, []string{"S", "FI"}, nil},
+	{"CC-WK-07", []connectorv1.WriteKind{wkUpdate}, []string{"S"}, nil},
+	{"CC-WK-08", []connectorv1.WriteKind{wkUpdate}, []string{"S"}, nil},
+	{"CC-WK-09", []connectorv1.WriteKind{wkDelete}, []string{"S", "W"}, nil},
+	{"CC-WK-10", []connectorv1.WriteKind{wkDelete}, []string{"S", "W"}, nil},
+	{"CC-WK-11", []connectorv1.WriteKind{wkDelete}, []string{"W"}, nil},
+	{"CC-WK-12", []connectorv1.WriteKind{wkMove}, []string{"S", "W"}, nil},
+	{"CC-WK-13", []connectorv1.WriteKind{wkMove}, []string{"S"}, nil},
+	{"CC-WK-14", []connectorv1.WriteKind{wkRename}, []string{"S", "W"}, nil},
+	{"CC-WK-15", []connectorv1.WriteKind{wkRename}, []string{"S"}, nil},
+	{"CC-WK-16", []connectorv1.WriteKind{wkRestore}, []string{"W"}, nil},
+	{"CC-WK-17", []connectorv1.WriteKind{wkRestore}, []string{"W", "S"}, nil},
+	{"CC-WK-18", []connectorv1.WriteKind{wkRestore}, []string{"W", "S"}, nil},
+	{"CC-WK-19", []connectorv1.WriteKind{wkReset}, []string{"W", "S"}, nil},
+	{"CC-WK-20", []connectorv1.WriteKind{wkReset}, []string{"S"}, nil},
+	{"CC-WK-21", []connectorv1.WriteKind{wkReset}, []string{"S", "FI"}, nil},
+	{"CC-WK-22", []connectorv1.WriteKind{wkReset}, []string{"S"}, nil},
+	{"CC-WK-23", []connectorv1.WriteKind{wkReset}, []string{"S"}, nil},
+	{"CC-WK-24", []connectorv1.WriteKind{wkUnlock}, []string{"W", "S"}, nil},
+	{"CC-WK-25", []connectorv1.WriteKind{wkUnlock}, []string{"S"}, nil},
+	{"CC-WK-26", []connectorv1.WriteKind{wkEnable}, []string{"S", "W"}, nil},
+	{"CC-WK-27", []connectorv1.WriteKind{wkDisable}, []string{"S"}, nil},
 	{"CC-WK-28", allTenKinds, []string{"FI"}, wk28},
 	{"CC-WK-29", allTenKinds, []string{"S"}, nil},
 	{"CC-WK-30", nil, []string{"S"}, wk30},
@@ -276,23 +276,23 @@ func wkOps(rec *wkRec) map[opKey]WriteOp {
 // every guard case sends the arm the kind owns.
 func armFor(k connectorv1.WriteKind) *connectorv1.WriteChange {
 	switch k {
-	case kCreate:
+	case wkCreate:
 		return &connectorv1.WriteChange{Change: &connectorv1.WriteChange_ObjectCreate{ObjectCreate: &connectorv1.ObjectCreate{}}}
-	case kUpdate:
+	case wkUpdate:
 		return &connectorv1.WriteChange{Change: &connectorv1.WriteChange_ObjectUpdate{ObjectUpdate: &connectorv1.ObjectUpdate{}}}
-	case kDelete:
+	case wkDelete:
 		return &connectorv1.WriteChange{Change: &connectorv1.WriteChange_ObjectDelete{ObjectDelete: &connectorv1.ObjectDelete{}}}
-	case kMove:
+	case wkMove:
 		return &connectorv1.WriteChange{Change: &connectorv1.WriteChange_ObjectMove{ObjectMove: &connectorv1.ObjectMove{}}}
-	case kRename:
+	case wkRename:
 		return &connectorv1.WriteChange{Change: &connectorv1.WriteChange_ObjectRename{ObjectRename: &connectorv1.ObjectRename{}}}
-	case kRestore:
+	case wkRestore:
 		return &connectorv1.WriteChange{Change: &connectorv1.WriteChange_ObjectRestore{ObjectRestore: &connectorv1.ObjectRestore{}}}
-	case kReset:
+	case wkReset:
 		return &connectorv1.WriteChange{Change: &connectorv1.WriteChange_UserPasswordReset{UserPasswordReset: &connectorv1.UserPasswordReset{}}}
-	case kUnlock:
+	case wkUnlock:
 		return &connectorv1.WriteChange{Change: &connectorv1.WriteChange_UserUnlock{UserUnlock: &connectorv1.UserUnlock{}}}
-	case kEnable:
+	case wkEnable:
 		return &connectorv1.WriteChange{Change: &connectorv1.WriteChange_AccountEnable{AccountEnable: &connectorv1.AccountEnable{}}}
 	}
 	return &connectorv1.WriteChange{Change: &connectorv1.WriteChange_AccountDisable{AccountDisable: &connectorv1.AccountDisable{}}}
@@ -329,7 +329,7 @@ func wk28(t *testing.T) {
 				}
 				aq := applyReq(id, ctxFor(id))
 				aq.Kind, aq.Change = k, armFor(k)
-				if k == kReset {
+				if k == wkReset {
 					aq.SecretInput = &connectorv1.SecretValue{Material: []byte("Passw0rd!")}
 				}
 				_, err = tr.Apply(context.Background(), aq)
@@ -365,7 +365,7 @@ func wk30(t *testing.T) {
 		}
 	}
 	rec := &wkRec{}
-	operations = map[opKey]WriteOp{adKey(kDisable): wkOps(rec)[adKey(kDisable)]}
+	operations = map[opKey]WriteOp{adKey(wkDisable): wkOps(rec)[adKey(wkDisable)]}
 	got := state()
 	if len(got) != 2 {
 		t.Fatalf("%v", got)
@@ -384,7 +384,7 @@ func wk30(t *testing.T) {
 		pq := planReq(id, ctxFor(id))
 		pq.Kind, pq.Change = k, armFor(k)
 		_, err := r.h.Plan(context.Background(), pq)
-		if k == kDisable {
+		if k == wkDisable {
 			if err != nil {
 				t.Errorf("wired kind %s: %v", k, err)
 			}
