@@ -1,0 +1,4 @@
+Checking formatting...
+[warn] src/__t1470/bad.test.ts
+[warn] src/__t1470/bad.ts
+[warn] Code style issues found in 2 files. Run Prettier with --write to fix.

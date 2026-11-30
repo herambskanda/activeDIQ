@@ -34,6 +34,7 @@
 - [amplification lessons](amplification-lessons.md) — T-1528: PSO applies cap, ancestry budget, enum label trap, suite timeout
 - [sync engine lessons](sync-engine-lessons.md) — T-1191: RLS owner-update trap, lease release in rigs, per-NC lease, CompleteScan no cookie
 - [sd tree lessons](sd-tree-lessons.md) — T-1731: Right.Tree fail-closed checks, revision-4 test DACLs, no Windows lab locally (T-1758)
+- [Deleted Objects lessons](deleted-objects-lessons.md) — T-1735: Samba hides the container SD from BA, lab seeding via ldbmodify, pre-existing red, gen-proto, scope table
 - [TokenSet lessons](tokenset-lessons.md) — T-1741: epoch-scoped export, putRaw whitelist trap, compose/server slow+red
 - [write kinds lessons](write-kinds-lessons.md) — T-1623/T-1632: class-dependent guard = recheck in body, writechange codec, h.ops test substitution needs testChange(), schema allow-list, sync tests hang
 - [object write lessons](object-write-lessons.md) — T-1624: Samba ModifyDN deleteoldrdn, no Recycle Bin, stubGuard in lab tests
@@ -51,6 +52,7 @@
 - [user attrs lessons](user-attrs-lessons.md) — T-1111: FORCE RLS lift in migration, change-history flood hazard, photo flags only
 - [descendant dn lessons](descendant-dn-lessons.md) — T-0988: dn pass before ancestry UPDATE, key delete/insert trap, dn.Rebase
 - [incremental cycle lessons](incremental-lessons.md) — T-1198: Reconcile moves fencing token, whole FeedCookie stored, deferFinish, patch-path dn gap
+- [DirSync tombstone lessons](dirsync-tombstone-lessons.md) — T-2056: extended-DN control, LCRPRC on Deleted Objects, ldbmodify splice, lab-up 16 min
 - [read marker lessons](read-marker-lessons.md) — T-2216: observed/not_observed only, enumLabels trap, inventory test timeout
 - [per-DC count lessons](perdc-count-lessons.md) — T-1499: Describe-based DCsInScope, Services.PerDC wiring, reports tests hang without Postgres
 - [printers lessons](printers-lessons.md) — T-1719: new kind = two CHECKs + resync, OU path is dn (RP11), lab seed without rng draws

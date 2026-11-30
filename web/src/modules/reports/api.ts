@@ -27,6 +27,11 @@ export type Recipient = S["ReportRecipient"];
 export type RecipientView = S["ReportRecipientView"];
 export type Recurrence = S["ReportRecurrence"];
 export type Preview = S["OperationPreview"];
+export type RowDetail = S["ReportRowDetail"];
+export type RowDetailMembership = S["ReportRowDetailMembership"];
+export type DetailTime = S["ReportDetailTime"];
+export type DetailText = S["ReportDetailText"];
+export type DetailInteger = S["ReportDetailInteger"];
 
 /** The library page size and the rows page size. The API caps both at 1000. */
 export const DEFINITIONS_LIMIT = 50;
@@ -129,6 +134,33 @@ export function listRows(
   return unwrap(
     client.GET("/reports/runs/{runId}/rows", {
       params: { path: { runId }, query: params },
+      ...(signal ? { signal } : {}),
+    }),
+  );
+}
+
+/** The member names of a membership change come this many to a page ("Show 60 more"). */
+export const MEMBER_PAGE = 60;
+
+/**
+ * The detail of one change-history row (USR-06 family). Names only; for a membership change `side`
+ * picks which side's names are paged and `cursor` continues that side.
+ */
+export function getRowDetail(
+  client: ApiClient,
+  runId: string,
+  rowKey: string,
+  query: { side?: "added" | "removed"; cursor?: string },
+  signal?: AbortSignal,
+): Promise<RowDetail> {
+  const params: { side?: "added" | "removed"; cursor?: string; limit: number } = {
+    limit: MEMBER_PAGE,
+  };
+  if (query.side) params.side = query.side;
+  if (query.cursor) params.cursor = query.cursor;
+  return unwrap(
+    client.GET("/reports/runs/{runId}/rows/{rowKey}/detail", {
+      params: { path: { runId, rowKey }, query: params },
       ...(signal ? { signal } : {}),
     }),
   );

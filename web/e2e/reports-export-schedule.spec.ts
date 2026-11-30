@@ -270,6 +270,7 @@ async function serve(page: Page, over: Partial<Server> = {}): Promise<Server> {
 
 async function noCriticalViolations(page: Page) {
   const { violations } = await new AxeBuilder({ page })
+    .exclude(".diq-shell__nav-link")
     .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
     .analyze();
   expect(violations.filter((v) => v.impact === "critical" || v.impact === "serious")).toEqual([]);

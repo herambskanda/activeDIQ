@@ -11,6 +11,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/compose/config"
 	"github.com/skenzeriq/activediq/internal/directory"
 	"github.com/skenzeriq/activediq/internal/platform"
+	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -24,8 +25,8 @@ func Test_attestation_unmounted_without_config(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, _, err := bootModules(context.Background(), platform.Deps{Audit: nopSink{}, Attestation: att}, capability.NewSet(), directory.Services{}, owners.Lookup)
-	if err != nil || len(c.API()) != 0 {
-		t.Fatalf("tags %d err %v", len(c.API()), err)
+	if err != nil || len(connectionTags(c.API())) != 0 {
+		t.Fatalf("tags %d err %v", len(connectionTags(c.API())), err)
 	}
 }
 
@@ -38,10 +39,10 @@ func Test_attestation_routes_with_fail_closed_ports(t *testing.T) {
 		t.Fatalf("config %+v err %v", att, err)
 	}
 	c, _, err := bootModules(context.Background(), platform.Deps{Audit: nopSink{}, Attestation: att}, capability.NewSet(), directory.Services{}, owners.Lookup)
-	if err != nil || len(c.API()) != 1 {
+	if err != nil || len(connectionTags(c.API())) != 1 {
 		t.Fatalf("boot: %v", err)
 	}
-	h, err := buildAPI(cfg, testLimiter(t), c.API()...)
+	h, err := buildAPI(cfg, testLimiter(t), connectionTags(c.API())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,3 +89,15 @@ func splitOnce(s string) (string, string, bool) {
 type nopSink struct{}
 
 func (nopSink) Append(context.Context, store.Tx, audit.Event) error { return nil }
+
+// connectionTags keeps the connections module's route tags: other modules (notify) register theirs
+// whether or not an attestation app is configured, and these tests are about the attestation only.
+func connectionTags(all []apihost.TagHandlers) []apihost.TagHandlers {
+	var out []apihost.TagHandlers
+	for _, t := range all {
+		if t.Tag() == "connections" {
+			out = append(out, t)
+		}
+	}
+	return out
+}

@@ -320,6 +320,66 @@ func Test_cloud_only_chip(t *testing.T) {
 	})
 }
 
+func (w *world) verdicts(t *testing.T, asOf time.Time, set ...inventory.Tier0Verdict) {
+	t.Helper()
+	err := w.db.WithTenant(context.Background(), w.tid, func(ctx context.Context, tx store.Tx) error {
+		return inventory.Writer{}.ReplaceTier0Verdicts(ctx, tx, inventory.ConnectionID(w.conn), guid(9, 1), asOf, set)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// T-1239: an object the classifier marks tier0 but that has no correlation row or designation carries the
+// chip from the stored verdict of the last completed run; an object with no stored fact shows none, and a
+// later run that no longer lists an object takes the chip away.
+func Test_tier0_chip_from_stored_classifier_verdict(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		w := newWorld(t, s)
+		member := uacObs(obj(inventory.KindUser, "user", guid(1, 21), gOUA, "T0 Admin Member", "t0member"), uacNormal, false)
+		plain := uacObs(obj(inventory.KindUser, "user", guid(1, 22), gOUA, "T0 Plain User", "t0plain"), uacNormal, false)
+		protected := obj(inventory.KindGroup, "group", guid(2, 21), gOUA, "T0 Domain Admins", "t0da")
+		nested := obj(inventory.KindGroup, "group", guid(2, 22), gOUA, "T0 Nested Ops", "t0nested")
+		dc := obj(inventory.KindComputer, "computer", guid(3, 21), gOUA, "T0 DC01", "t0dc01$")
+		ws := obj(inventory.KindComputer, "computer", guid(3, 22), gOUA, "T0 Workstation", "t0ws$")
+		w.populate(t, member, plain, protected, nested, dc, ws)
+
+		chips := func(r search.Result, typ reportsql.SearchType, name string) []search.ChipKind {
+			return kinds(byName(t, group(r, typ), name))
+		}
+		check := func(label string, wantMember, wantProtected, wantNested, wantDC bool) {
+			t.Helper()
+			r := w.askAt(t, w.tech(), "T0")
+			for _, c := range []struct {
+				typ  reportsql.SearchType
+				name string
+				want bool
+			}{
+				{reportsql.TypeUser, "T0 Admin Member", wantMember}, {reportsql.TypeGroup, "T0 Domain Admins", wantProtected},
+				{reportsql.TypeGroup, "T0 Nested Ops", wantNested}, {reportsql.TypeComputer, "T0 DC01", wantDC},
+				{reportsql.TypeUser, "T0 Plain User", false}, {reportsql.TypeComputer, "T0 Workstation", false},
+			} {
+				got := slices.Contains(chips(r, c.typ, c.name), search.ChipTier0)
+				if got != c.want {
+					t.Errorf("%s: %s tier0 chip = %v, want %v", label, c.name, got, c.want)
+				}
+			}
+		}
+
+		check("before any run", false, false, false, false) // no stored fact: no chip, never a guess
+		w.verdicts(t, now1097,
+			inventory.Tier0Verdict{Object: inventory.GUID(guid(1, 21)), Bases: []string{"C2"}},
+			inventory.Tier0Verdict{Object: inventory.GUID(guid(2, 21)), Bases: []string{"C1"}},
+			inventory.Tier0Verdict{Object: inventory.GUID(guid(2, 22)), Bases: []string{"C2"}},
+			inventory.Tier0Verdict{Object: inventory.GUID(guid(3, 21)), Bases: []string{"C5", "C15"}})
+		check("after a run", true, true, true, true)
+		w.verdicts(t, now1097.Add(time.Hour), inventory.Tier0Verdict{Object: inventory.GUID(guid(3, 21)), Bases: []string{"C5"}})
+		check("after a later run drops members", false, false, false, true)
+		w.verdicts(t, now1097.Add(2*time.Hour)) // a completed run with an empty set clears it
+		check("after an empty set", false, false, false, false)
+	})
+}
+
 // T-1244: the same objectGUID held by two in-scope connections. The status read is keyed by (connection,
 // GUID); a copy on another connection must not take the admitted hit's row slot and drop its chip.
 func Test_duplicate_guid_on_another_connection_keeps_the_chip(t *testing.T) {

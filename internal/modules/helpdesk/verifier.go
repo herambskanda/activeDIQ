@@ -128,7 +128,7 @@ func (v *Verifier) Issue(ctx context.Context, in IssueInput) (Challenge, error) 
 			return Challenge{}, ErrNoDestination
 		}
 		key, err = v.Keys.Key(ctx, in.Tenant)
-		if err != nil || len(key) < 16 {
+		if err != nil || len(key) < MinKeyBytes {
 			return Challenge{}, errors.New("helpdesk: no MAC key for the tenant")
 		}
 		code, err = newCode()
@@ -286,7 +286,7 @@ func (v *Verifier) Verify(ctx context.Context, in VerifyInput) (Verified, error)
 		return Verified{}, ErrRefused
 	}
 	key, err := v.Keys.Key(ctx, in.Tenant)
-	if err != nil || len(key) < 16 {
+	if err != nil || len(key) < MinKeyBytes {
 		return Verified{}, errors.New("helpdesk: no MAC key for the tenant")
 	}
 	var (

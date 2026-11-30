@@ -118,8 +118,8 @@ test('failedGoTests pairs each failed test with its own package', () => {
 
 test('goTestRetryArgv names the failed tests, re-runs a package with no named failure whole, and refuses odd names', () => {
   const one = 'x\n--- FAIL: TestB (0s)\n--- FAIL: TestA/s (0s)\nFAIL\tgithub.com/x/p\t1s\n';
-  assert.deepEqual(goTestRetryArgv(one), ['go', 'test', '-count=1', '-p', '3', '-timeout', '30m', '-run', '^(TestA|TestB)$', 'github.com/x/p']);
-  assert.deepEqual(goTestRetryArgv(GO_LOG), ['go', 'test', '-count=1', '-p', '3', '-timeout', '30m', 'github.com/x/one', 'github.com/x/three', 'github.com/x/two']);
+  assert.deepEqual(goTestRetryArgv(one), ['go', 'test', '-count=1', '-p', '3', '-timeout', '45m', '-run', '^(TestA|TestB)$', 'github.com/x/p']);
+  assert.deepEqual(goTestRetryArgv(GO_LOG), ['go', 'test', '-count=1', '-p', '3', '-timeout', '45m', 'github.com/x/one', 'github.com/x/three', 'github.com/x/two']);
   assert.equal(goTestRetryArgv('no go output here'), null);
   assert.equal(goTestRetryArgv('--- FAIL: Test$(rm) (0s)\nFAIL\tgithub.com/x/p\t1s\n'), null);
   assert.equal(goTestRetryArgv('--- FAIL: TestA (0s)\nFAIL\tgithub.com/x/p;rm\t1s\n'), null);
@@ -137,8 +137,8 @@ test('a failed test-go is re-run as just the failed tests, and a pass on the re-
     const t = await branchWith(f, 'T-9001', { 'noop.txt': 'x\n' });
     const v = await runPreMergeGate(f.ctx, t);
     assert.equal(v.status, 'pass', v.summary);
-    assert.deepEqual(v.retry.argv, ['go', 'test', '-count=1', '-p', '3', '-timeout', '30m', '-run', '^(TestFlaky)$', 'github.com/x/pkg']);
-    assert.equal(fs.readFileSync(argsFile, 'utf8').trim(), 'test -count=1 -p 3 -timeout 30m -run ^(TestFlaky)$ github.com/x/pkg');
+    assert.deepEqual(v.retry.argv, ['go', 'test', '-count=1', '-p', '3', '-timeout', '45m', '-run', '^(TestFlaky)$', 'github.com/x/pkg']);
+    assert.equal(fs.readFileSync(argsFile, 'utf8').trim(), 'test -count=1 -p 3 -timeout 45m -run ^(TestFlaky)$ github.com/x/pkg');
   } finally { process.env.PATH = oldPath; f.cleanup(); fs.rmSync(bin, { recursive: true, force: true }); }
 });
 
@@ -153,7 +153,7 @@ test('a Go test that fails again on the scoped re-run still refuses the ticket',
     const t = await branchWith(f, 'T-9001', { 'noop.txt': 'x\n' });
     const v = await runPreMergeGate(f.ctx, t);
     assert.equal(v.status, 'blocked', v.summary);
-    assert.ok(v.findings.some((l) => l.includes('FAIL TestFlaky')), v.findings.join('|'));
+    assert.ok(v.findings.some((l) => l.includes('FAIL github.com/x/pkg TestFlaky')), v.findings.join('|'));
     assert.ok(v.findings.some((l) => l.includes('FAILED test-go')), v.findings.join('|'));
   } finally { process.env.PATH = oldPath; f.cleanup(); fs.rmSync(bin, { recursive: true, force: true }); }
 });
@@ -183,4 +183,10 @@ test('the new settings are validated', () => {
   assert.throws(() => preMergeSettings(cfg({ baseline_daily_refresh: 1 })), /baseline_daily_refresh must be true or false/);
   assert.equal(preMergeSettings(cfg({})).retry_failed_jobs, false);
   assert.equal(preMergeSettings(cfg({})).baseline_daily_refresh, false);
+});
+
+test('a package run in parts adds up its failed tests, and one nameless failure means the whole package', () => {
+  const part = (t) => `${t ? `--- FAIL: ${t} (1s)\n` : 'panic: boom\n'}FAIL\tgithub.com/x/p\t1s\n`;
+  assert.deepEqual([...failedGoTests(part('TestA') + part('TestB')).get('github.com/x/p')], ['TestA', 'TestB']);
+  for (const log of [part('TestA') + part(null), part(null) + part('TestA')]) assert.equal(failedGoTests(log).get('github.com/x/p').size, 0);
 });

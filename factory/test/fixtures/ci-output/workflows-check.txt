@@ -1,0 +1,3 @@
+3:    continue-on-error: true
+/tmp/ws/wf/ci.yml: continue-on-error disables a gate
+/tmp/ws/wf/ci.yml: action not pinned to a commit SHA:       - uses: actions/checkout@v4
