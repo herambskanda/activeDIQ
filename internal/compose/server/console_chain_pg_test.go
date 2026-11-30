@@ -21,6 +21,8 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/httpx/authnhttp"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
+	"github.com/skenzeriq/activediq/internal/platform/keys"
+	"github.com/skenzeriq/activediq/internal/platform/keys/keystest"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/owners"
@@ -42,7 +44,9 @@ type chainEnv struct {
 	conn    connection.Connection
 	sess    *authn.Store
 	console *consoleStack
+	keys    *keys.Store // the console's own tenant-DEK source; enrollTOTP provisions through it, not a separate one
 	acct    string
+	dbs     *storetest.Database // the owner connection, for seeding what the app role cannot write
 	build   func(t *testing.T, as ...rbac.Assignment) http.Handler
 }
 
@@ -59,8 +63,9 @@ func chainSetup(t *testing.T, s *storetest.Server) *chainEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	e := &chainEnv{db: db, ten: tenanttest.Seed(t, d.ExecOwner, "A")}
-	console, err := buildConsole(db, nopSink{}, testKeys(), nil)
+	e := &chainEnv{db: db, dbs: d, ten: tenanttest.Seed(t, d.ExecOwner, "A")}
+	e.keys = keys.NewStore(keystest.New("kek-1"))
+	console, err := buildConsole(db, nopSink{}, e.keys.KeySource(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

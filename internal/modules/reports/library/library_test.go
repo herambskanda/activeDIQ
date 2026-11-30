@@ -28,6 +28,8 @@ type specRow struct {
 	filters map[string][]string
 	// subject is "<kind>:<column>" for the reports that require objects (GRP-02, GRP-03).
 	subject string
+	// subjectPreset limits subject to one preset of the report (the others take no subjects), when set.
+	subjectPreset string
 }
 
 var specRows = []specRow{
@@ -149,6 +151,34 @@ var specRows = []specRow{
 			"empty_telephone_number": {"telephone_number"}, "empty_mobile": {"mobile"}, "empty_description": {"description"}, "empty_manager": {"manager"}},
 		deviations: []string{"OU path is shown by the dn column (T-1041)", "one preset per attribute of the closed list instead of a picker, and no any/all of several (T-2209)",
 			"Users With Duplicate Attributes is a pending crosswalk name until the engine has a duplicate count (T-2205)", "display name is not in the list yet: it has no stored empty state"}},
+	// ---- batch 7 (T-1113)
+	{id: "usr-12", title: "Managers", category: report.CategoryUsers, dataset: "inventory.users",
+		presets: map[string][]string{"all_managers": {"All Managers"}, "manager_based": {"Manager Based Users"}},
+		// Name, Logon name, Domain, OU path, Direct reports (n), Status
+		columns: []string{"display_name", "sam_account_name", "domain", "dn", "direct_reports", "enabled"},
+		filters: map[string][]string{"all_managers": {"direct_reports"}, "manager_based": nil}, subject: "user:manager_guid", subjectPreset: "manager_based",
+		deviations: []string{"OU path is shown by the dn column (T-1041)", "Manager Based Users shows the manager's name in place of the direct-report count",
+			"direct reports only: indirect reports wait for a later enhancement (manager chains may cycle)"}},
+	{id: "usr-13", title: "Users in more than one group", category: report.CategoryUsers, dataset: "inventory.users",
+		presets: map[string][]string{"more_than_one": {"Users in More than One Group"}, "with_primary": nil, "effective": nil},
+		// Name, Logon name, Domain, OU path, Groups (n), Member of (list), Status
+		columns: []string{"display_name", "sam_account_name", "domain", "dn", "group_count", "enabled"},
+		filters: map[string][]string{"more_than_one": {"group_count"}, "with_primary": {"group_count_with_primary"}, "effective": {"group_count_effective"}},
+		deviations: []string{"OU path is shown by the dn column (T-1041)", "the two switches are presets: primary group counted, and nested groups plus the primary group counted (nested without the primary group is not offered)",
+			"the Member of list (first 5 with +n) is not a column yet: Groups for Users (GRP-03) lists the groups of the users named (follow-up ticket)"}},
+	{id: "grp-06", title: "Users only in Domain Users", category: report.CategoryGroups, dataset: "inventory.users",
+		presets: map[string][]string{"only_domain_users": {"Users Only Members of Domain Users Group"}},
+		// Name, Logon name, Domain, OU path, Primary group, Created, Last logon (replicated), Status
+		columns:    []string{"display_name", "sam_account_name", "domain", "dn", "primary_group", "when_created", "last_logon_timestamp", "enabled"},
+		filters:    map[string][]string{"only_domain_users": {"only_primary_group", "primary_group_id"}},
+		deviations: []string{"OU path is shown by the dn column (T-1041)", "the header listing the domains covered is the covered_domains caveat"}},
+	{id: "cmp-04", title: "Computers with duplicate attributes", category: report.CategoryComputers, dataset: "inventory.computers",
+		presets: map[string][]string{"dns_host_name": {"Computers with Duplicate Attributes"}},
+		// Name, DNS name, Domain, OU path, the chosen value, Duplicate count, Status, Created
+		columns: []string{"name", "dns_host_name", "domain", "dn", "dns_host_name_count", "enabled", "when_created"},
+		filters: map[string][]string{"dns_host_name": {"dns_host_name_count"}},
+		deviations: []string{"OU path is shown by the dn column (T-1041)", "the chosen value and the DNS name are the same column for the DNS host name choice",
+			"the service principal name choice waits for the stored SPN values (follow-up ticket): the sync keeps only whether an SPN exists"}},
 	{id: "grp-01", title: "Groups", category: report.CategoryGroups, dataset: "inventory.groups",
 		presets: map[string][]string{"all": {"All Groups"}, "security": {"Security Groups"}, "distribution": {"Distribution Groups"}, "type_scope": {"Group Type and Scope"},
 			"no_members": {"Groups Without Members"}, "managed": {"Managed Groups"}, "unmanaged": {"Unmanaged Groups"}, "top": {"Top N Big Groups"},
@@ -212,6 +242,14 @@ var specRows = []specRow{
 
 // reports_library_matches_spec (AC-01): each batch-1 report has the ID, category, dataset, presets and
 // default columns of the 6.2 row.
+// wantVersion is the latest shipped version of a report: usr-03 is at v2 (T-1485, the per-domain floor).
+func wantVersion(id string) int {
+	if id == "usr-03" {
+		return 2
+	}
+	return 1
+}
+
 func Test_reports_library_matches_spec(t *testing.T) {
 	l := shipped(t)
 	items := l.List()
@@ -229,7 +267,7 @@ func Test_reports_library_matches_spec(t *testing.T) {
 			t.Errorf("%s is not in the library", row.id)
 			continue
 		}
-		if d.Title != row.title || d.Category != row.category || d.Dataset != row.dataset || d.Version != 1 {
+		if d.Title != row.title || d.Category != row.category || d.Dataset != row.dataset || d.Version != wantVersion(row.id) {
 			t.Errorf("%s: got %s %q %s %s v%d", row.id, d.ID, d.Title, d.Category, d.Dataset, d.Version)
 		}
 		if got := d.Columns; !slices.Equal(got, toCols(row.columns)) {
@@ -255,11 +293,15 @@ func Test_reports_library_matches_spec(t *testing.T) {
 					t.Errorf("%s/%s: the filter reads %v, the spec row says %v", row.id, pid, got, want)
 				}
 			}
+			wantSubject := row.subject
+			if row.subjectPreset != "" && row.subjectPreset != pid {
+				wantSubject = ""
+			}
 			switch {
-			case row.subject == "" && p.Requires != nil:
+			case wantSubject == "" && p.Requires != nil:
 				t.Errorf("%s/%s requires subjects", row.id, pid)
-			case row.subject != "" && (p.Requires == nil || p.Requires.Kind+":"+string(p.Requires.Column) != row.subject):
-				t.Errorf("%s/%s: subjects %+v, want %s", row.id, pid, p.Requires, row.subject)
+			case wantSubject != "" && (p.Requires == nil || p.Requires.Kind+":"+string(p.Requires.Column) != wantSubject):
+				t.Errorf("%s/%s: subjects %+v, want %s", row.id, pid, p.Requires, wantSubject)
 			}
 		}
 		if len(row.deviations) == 0 {
@@ -267,8 +309,8 @@ func Test_reports_library_matches_spec(t *testing.T) {
 		}
 	}
 	// The crosswalk answers every ME name of 6.2: 54.
-	if n := len(l.Names()); n != 75 {
-		t.Errorf("crosswalk lists %d names, spec 6.2 says 54 plus the second slice (1 PWD-04, 9 batch 5, 11 batch 6)", n)
+	if n := len(l.Names()); n != 80 {
+		t.Errorf("crosswalk lists %d names, spec 6.2 says 54 plus the second slice (1 PWD-04, 9 batch 5, 11 batch 6, 5 batch 7)", n)
 	}
 }
 
@@ -349,7 +391,7 @@ func Test_reports_library_default_filters(t *testing.T) {
 		t.Error("sync_off was shown")
 	}
 	q, err := report.Resolve(d3.Def, "inactive", report.RunParams{ShowHidden: []string{"service_accounts"}}, d3.Dataset)
-	if err != nil || len(q.Hidden) != 1 || q.Hidden[0].ID != "sync_off" {
+	if err != nil || len(q.Hidden) != 3 || q.Hidden[0].ID != "sync_off" || !q.Hidden[1].Listed || !q.Hidden[2].Listed {
 		t.Errorf("show service accounts: %v %+v", err, q.Hidden)
 	}
 }

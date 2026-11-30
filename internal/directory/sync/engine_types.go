@@ -43,7 +43,7 @@ type (
 	// Cursors is the lease-fenced cursor store (Store).
 	Cursors interface {
 		Claim(ctx context.Context, tx store.Tx, k Key, l jobs.Lease) (Cursor, error)
-		CompleteScan(ctx context.Context, tx store.Tx, k Key, l jobs.Lease, at time.Time) (Cursor, error)
+		CompleteScan(ctx context.Context, tx store.Tx, k Key, l jobs.Lease, at time.Time, dsa string) (Cursor, error)
 	}
 	// PolicyStore stores a domain's password and lockout policy (inventory.PolicyWriter).
 	PolicyStore interface {
@@ -103,6 +103,9 @@ var (
 	ErrIncomplete = errors.New("sync: the search ended without a completion marker")
 	// ErrProtocol: the connector's stream broke the ScopedSearch contract.
 	ErrProtocol = errors.New("sync: the search stream violates the contract")
+	// ErrPinUnverified: the reconcile listing cannot be tied to the DC the full read used, because no full
+	// read recorded one or the connector answered from another DC. Nothing is deleted.
+	ErrPinUnverified = errors.New("sync: the listing is not from the DC the full read used")
 	// ErrConnector: the connector refused or failed the call. The detail is *ConnectorError.
 	ErrConnector = errors.New("sync: the connector failed the call")
 )
@@ -132,6 +135,9 @@ type ConnectorError struct {
 	Code codes.Code
 	// Reason is the connector contract's ErrorCode from the status details; unspecified when it sent none.
 	Reason connectorv1.ErrorCode
+	// DC is the DSA GUID (canonical text) of the DC the connector named in the failure, empty when it named
+	// none or a malformed one. It is what makes UNREACHABLE_DC attributable to one DC.
+	DC string
 }
 
 // connectorFailure is the typed form of a failed connector call.
@@ -141,6 +147,9 @@ func connectorFailure(err error) *ConnectorError {
 	for _, d := range st.Details() {
 		if d, ok := d.(*connectorv1.ConnectorError); ok {
 			ce.Reason = d.GetCode()
+			if g := d.GetDc().GetDsaGuid().GetValue(); len(g) == 16 {
+				ce.DC = textOf(g)
+			}
 			break
 		}
 	}
@@ -250,6 +259,9 @@ type Engine struct {
 	Cycles CycleWriter
 	// Reconciler is the write side of Reconcile; Reconcile needs it, FullCycle does not.
 	Reconciler Reconciler
+	// MassDelete records mass-delete refusals and applies an operator's acknowledgement of one; nil keeps
+	// the fixed limit.
+	MassDelete MassDeleteGate
 	// Feed, Applier, FeedCursors and Passes are what IncrementalCycle needs on top of the above; FullCycle
 	// and Reconcile do not.
 	Feed        Feed

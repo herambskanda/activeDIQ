@@ -62,6 +62,7 @@ type fileHidden struct {
 	Label  string         `json:"label"`
 	Where  jsontext.Value `json:"where"`
 	Locked bool           `json:"locked"`
+	Listed bool           `json:"listed"`
 }
 
 type fileSubjects struct {
@@ -180,7 +181,7 @@ func preset(p filePreset) (report.Preset, error) {
 		if err != nil {
 			return report.Preset{}, fmt.Errorf("library: preset %q hidden %q: %w", p.ID, h.ID, err)
 		}
-		out.Hidden = append(out.Hidden, report.HiddenGroup{ID: h.ID, Label: h.Label, Where: w, Locked: h.Locked})
+		out.Hidden = append(out.Hidden, report.HiddenGroup{ID: h.ID, Label: h.Label, Where: w, Locked: h.Locked, Listed: h.Listed})
 	}
 	for _, c := range p.Columns {
 		out.Columns = append(out.Columns, report.ColumnID(c))

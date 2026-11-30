@@ -8,7 +8,10 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authn"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
+	"github.com/skenzeriq/activediq/internal/platform/keys"
+	"github.com/skenzeriq/activediq/internal/platform/limiter"
 	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
+	"github.com/skenzeriq/activediq/internal/platform/notify/mail"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/report"
@@ -59,6 +62,15 @@ type Deps struct {
 	Deliveries *delivery.Deliveries
 	// Accounts resolves an account to the mail address a message to it goes to (DM-30 email).
 	Accounts delivery.Accounts
+	// Facts is the live directory read RBAC scopes an operation by (ancestry, existence). Nil until wired.
+	Facts rbac.FactsReader
+	// Keys serves the tenant data keys a module derives its own subkeys from. Nil until wired.
+	Keys *keys.KeySource
+	// Throttle is the shared store of rate-limit buckets, so every node holds one budget per principal.
+	// Nil until wired.
+	Throttle limiter.PrincipalStore
+	// Mail is the egress-guarded SMTP sender (the dialer enforces the egress allow-list). Nil until wired.
+	Mail *mail.Sender
 	// Attestation configures the TM-D17 takeover attestation. Zero when the install has not set an app
 	// registration: the module then mounts no attestation route.
 	Attestation Attestation
