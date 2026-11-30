@@ -1,4 +1,4 @@
--- 0107_authn_source_allow: the console source-CIDR allow-list (T-1545; threat model §7.6 rule 4, §8.1, ADM-145).
+-- 0116_authn_source_allow: the console source-CIDR allow-list (T-1545; threat model §7.6 rule 4, §8.1, ADM-145).
 -- Owner: internal/platform/authn.
 --
 -- One row per tenant holding the CIDRs a sign-in may come from. No row, or an empty array, means "no
