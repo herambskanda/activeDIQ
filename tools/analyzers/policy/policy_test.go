@@ -80,6 +80,7 @@ func TestIsMigrationApplier(t *testing.T) {
 		want    bool
 	}{
 		{"internal/platform/store/migrate", "apply", true},
+		{"internal/platform/store/migrate", "runAfter", true},
 		{"internal/platform/store/migrate", "load", false},
 		{"internal/platform/store", "apply", false},
 		{"internal/modules/m", "apply", false},
