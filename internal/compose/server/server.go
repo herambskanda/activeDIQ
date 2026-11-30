@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	auditread "github.com/skenzeriq/activediq/internal/platform/audit/read"
+	"github.com/skenzeriq/activediq/internal/platform/egress"
 	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
+	"github.com/skenzeriq/activediq/internal/platform/notify/mail"
 	"github.com/skenzeriq/activediq/internal/platform/notify/syslog"
 	"log/slog"
 	"net"
@@ -159,9 +161,14 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
+	mailEgress, err := egress.New(egress.Config{})
+	if err != nil {
+		return fmt.Errorf("server: egress: %w", err)
+	}
 	lateScopes := &rbac.LateReadScopes{}
 	deps := platform.Deps{DB: db, Jobs: jreg, Audit: ok.Chainer, Authz: authzr, ReadScopes: lateScopes, BlobDir: cfg.BlobDir,
 		StepUp: console.StepUp, Attestation: attest,
+		Facts: dirClient, Keys: keys.NewStore(kekp).KeySource(), Throttle: ps, Mail: &mail.Sender{Dialer: mailEgress},
 		Runner: ok.Runner, OwnerStatus: accountOwnerStatus{}, Deliveries: deliveries, Accounts: accountMail{}}
 	dirSvc := directoryServices(db)
 	dirSvc.Source, dirSvc.Reads = csrc, reads // the connector transport the directory module's user search reads over

@@ -213,29 +213,74 @@ func TestFailedCycleRowIsItsOwnAndMovesNothing(t *testing.T) {
 	})
 }
 
-// TestUnreachableDCWritesNoCauseRow: the connector's UNREACHABLE_DC also stands for a cancelled call, a DSA
-// pin mismatch and a bound DC with no identity, so no H1/H2 row and no unreachable DcObservation is written
-// for it; the report says the failure is unrecorded and nothing moved.
-func TestUnreachableDCWritesNoCauseRow(t *testing.T) {
+// TestUnreachableDCNamingTheBoundDCWritesH1 is acceptance 1: a genuinely unreachable bound DC (the code the
+// read package emits for a failed session, naming the DC) fails the cycle with a failed H1 row, never H2, and
+// a reachable=false observation of that DC, tagged H1.
+func TestUnreachableDCNamingTheBoundDCWritesH1(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		f := newFake(cyclesForest().doms...)
 		f.typedErr[gtext(ncB)] = connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC
+		f.typedDC = 0xd5a
 		f.typedAfter = 15
 		r := e.rig(t, f, ncB)
 		rep, err := r.run(context.Background())
 		if !errors.Is(err, dsync.ErrConnector) {
 			t.Fatalf("err = %v", err)
 		}
-		if !rep.Domains[0].FailureUnrecorded || rep.Domains[0].FailureCause != "" {
+		if rep.Domains[0].FailureCause != dsync.CauseOneDCUnreachable || rep.Domains[0].FailureUnrecorded {
 			t.Fatalf("report = %+v", rep.Domains[0])
 		}
-		if n := e.count(t, `SELECT count(*) FROM public.sync_cycles`); n != 0 {
-			t.Fatalf("%d cycle rows for an unreachable-DC failure", n)
+		b := e.cycles(t, ncB)
+		if len(b) != 1 || b[0].Result != "failed" || b[0].Cause == nil || *b[0].Cause != "H1" || b[0].DataAsOf != nil {
+			t.Fatalf("rows = %+v", b)
 		}
-		if n := e.count(t, `SELECT count(*) FROM public.dc_observations`); n != 0 {
-			t.Fatalf("%d DC observations for an unreachable-DC failure", n)
+		obs := e.text(t, `SELECT dsa_guid::text || '|' || reachable::text || '|' || error_code FROM public.dc_observations`)
+		if obs != gtext(0xd5a)+"|false|H1" {
+			t.Fatalf("observation = %q", obs)
+		}
+		if n := e.count(t, `SELECT count(*) FROM public.dc_observations`); n != 1 {
+			t.Fatalf("%d observations", n)
 		}
 	})
+}
+
+// TestNotAGenuineUnreachableDCWritesNoCauseRow is acceptance 2: a cancelled call, a DSA pin mismatch, a bound
+// DC with no identity, an UNREACHABLE_DC that names no DC and one that names a DC other than the bound one
+// write no H1/H2 row and no unreachable DcObservation; the report says the failure is unrecorded.
+func TestNotAGenuineUnreachableDCWritesNoCauseRow(t *testing.T) {
+	for name, c := range map[string]struct {
+		code connectorv1.ErrorCode
+		dc   uint64
+	}{
+		"cancelled":           {connectorv1.ErrorCode_ERROR_CODE_CANCELLED, 0xd5a},
+		"pin mismatch":        {connectorv1.ErrorCode_ERROR_CODE_DC_PIN_MISMATCH, 0xd5b},
+		"identity":            {connectorv1.ErrorCode_ERROR_CODE_DC_IDENTITY_UNAVAILABLE, 0},
+		"unnamed unreachable": {connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC, 0},
+		"other DC named":      {connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC, 0xd5b},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, e *env) {
+				f := newFake(cyclesForest().doms...)
+				f.typedErr[gtext(ncB)] = c.code
+				f.typedDC = c.dc
+				f.typedAfter = 15
+				r := e.rig(t, f, ncB)
+				rep, err := r.run(context.Background())
+				if !errors.Is(err, dsync.ErrConnector) {
+					t.Fatalf("err = %v", err)
+				}
+				if !rep.Domains[0].FailureUnrecorded || rep.Domains[0].FailureCause != "" {
+					t.Fatalf("report = %+v", rep.Domains[0])
+				}
+				if n := e.count(t, `SELECT count(*) FROM public.sync_cycles`); n != 0 {
+					t.Fatalf("%d cycle rows", n)
+				}
+				if n := e.count(t, `SELECT count(*) FROM public.dc_observations`); n != 0 {
+					t.Fatalf("%d DC observations", n)
+				}
+			})
+		})
+	}
 }
 
 // TestFailureWithoutRegisteredCauseWritesNoRow: a cut-off stream fits no registered cause, so no row claims
@@ -281,18 +326,22 @@ func TestCauseOf(t *testing.T) {
 		{connectorv1.ErrorCode_ERROR_CODE_BIND_FAILED, dsync.CauseAuthRejected},
 		{connectorv1.ErrorCode_ERROR_CODE_TRANSPORT_SECURITY, dsync.CauseTLSUntrusted},
 		{connectorv1.ErrorCode_ERROR_CODE_INSUFFICIENT_RIGHTS, dsync.CauseRightsReadLost},
+		{connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC, dsync.CauseOneDCUnreachable},
 	} {
-		got, ok := dsync.CauseOf(&dsync.DomainError{Err: &dsync.ConnectorError{Reason: c.reason}})
+		got, ok := dsync.CauseOf(&dsync.DomainError{Err: &dsync.ConnectorError{Reason: c.reason, DC: gtext(0xd5a)}})
 		if !ok || got != c.want || !got.Valid() {
 			t.Fatalf("%v -> %q %v, want %q", c.reason, got, ok, c.want)
 		}
 	}
 	for _, err := range []error{dsync.ErrIncomplete, dsync.ErrProtocol, dsync.ErrFenced, errors.New("dc unreachable"),
 		&dsync.ConnectorError{Reason: connectorv1.ErrorCode_ERROR_CODE_THROTTLED},
-		// Never H1/H2: the one code that covers a dead DC, a cancelled call, a pin mismatch and a DC with no
-		// identity says nothing the Health timeline may state.
+		// Never H1/H2 without a named DC, and the split codes never.
 		&dsync.ConnectorError{Reason: connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC},
-		&dsync.DomainError{Err: &dsync.ConnectorError{Reason: connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC}}, &dsync.ConnectorError{Code: 14}} {
+		&dsync.DomainError{Err: &dsync.ConnectorError{Reason: connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC}},
+		&dsync.ConnectorError{Reason: connectorv1.ErrorCode_ERROR_CODE_CANCELLED, DC: gtext(1)},
+		&dsync.ConnectorError{Reason: connectorv1.ErrorCode_ERROR_CODE_DC_PIN_MISMATCH, DC: gtext(1)},
+		&dsync.ConnectorError{Reason: connectorv1.ErrorCode_ERROR_CODE_DC_IDENTITY_UNAVAILABLE, DC: gtext(1)},
+		&dsync.ConnectorError{Code: 14}} {
 		if c, ok := dsync.CauseOf(err); ok {
 			t.Fatalf("%v mapped to %q", err, c)
 		}

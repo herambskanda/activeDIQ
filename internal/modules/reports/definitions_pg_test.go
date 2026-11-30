@@ -138,9 +138,9 @@ func TestListReportDefinitionsEveryShippedDefinitionOnceInStableOrder(t *testing
 		if code != 200 {
 			t.Fatalf("list: %d %v", code, all)
 		}
-		// The order is the category order, then the title: users (sorted by title, incl. the batch 6 user-attribute reports), passwords (Password changes, Password expiry), groups (Group members, Groups,
+		// The order is the category order, then the title: users (sorted by title, incl. the batch 6 and 7 reports), passwords (Password changes, Password expiry), groups (Group members, Groups,
 		// Groups for users, Not in any group), computers (Computer inactivity, Computers), contacts, OUs.
-		want := []string{"usr-02", "usr-11", "usr-05", "usr-03", "usr-08", "usr-04", "usr-07", "usr-09", "usr-06", "usr-01", "pwd-02", "pwd-04", "pwd-01", "pwd-03", "grp-05", "grp-02", "grp-01", "grp-03", "grp-04", "cmp-02", "cmp-03", "cmp-01", "ctc-02", "ctc-01", "ou-01", "ou-02"}
+		want := []string{"usr-02", "usr-11", "usr-05", "usr-03", "usr-12", "usr-08", "usr-04", "usr-07", "usr-09", "usr-06", "usr-01", "usr-13", "pwd-02", "pwd-04", "pwd-01", "pwd-03", "grp-05", "grp-02", "grp-01", "grp-03", "grp-04", "grp-06", "cmp-02", "cmp-03", "cmp-01", "cmp-04", "ctc-02", "ctc-01", "ou-01", "ou-02"}
 		if got := ids(all); !slices.Equal(got, want) {
 			t.Fatalf("ids = %v, want %v", got, want)
 		}
@@ -254,10 +254,10 @@ func TestListReportDefinitionsSearchByMEName(t *testing.T) {
 		}
 
 		code, users := e.get("/api/v1/reports/definitions?category=users")
-		if code != 200 || !slices.Equal(ids(users), []string{"usr-02", "usr-11", "usr-05", "usr-03", "usr-08", "usr-04", "usr-07", "usr-09", "usr-06", "usr-01"}) {
+		if code != 200 || !slices.Equal(ids(users), []string{"usr-02", "usr-11", "usr-05", "usr-03", "usr-12", "usr-08", "usr-04", "usr-07", "usr-09", "usr-06", "usr-01", "usr-13"}) {
 			t.Errorf("category users: %d %v", code, ids(users))
 		}
-		if code, other := e.get("/api/v1/reports/definitions?category=groups"); code != 200 || !slices.Equal(ids(other), []string{"grp-05", "grp-02", "grp-01", "grp-03", "grp-04"}) {
+		if code, other := e.get("/api/v1/reports/definitions?category=groups"); code != 200 || !slices.Equal(ids(other), []string{"grp-05", "grp-02", "grp-01", "grp-03", "grp-04", "grp-06"}) {
 			t.Errorf("category groups: %d %v", code, ids(other))
 		}
 		if code, _ := e.get("/api/v1/reports/definitions?category=organizational_units"); code != 200 {
