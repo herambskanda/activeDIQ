@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/skenzeriq/activediq/internal/directory/attr/secretattr"
 	"os"
 	"sync"
 	"testing"
@@ -140,7 +141,7 @@ VALUES ($1::uuid, $2::uuid, 0, false, 'tenant', $1::uuid, $1::uuid)`, tid.String
 		t.Fatal(err)
 	}
 	rec := &recorder{}
-	runner, err := operation.NewRunner(operation.Config{DB: db, Audit: rec, Authz: az, Facts: noFacts{}, Registry: reg, Now: time.Now})
+	runner, err := operation.NewRunner(operation.Config{SecretAttr: secretattr.IsStatic, DB: db, Audit: rec, Authz: az, Facts: noFacts{}, Registry: reg, Now: time.Now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,4 +337,68 @@ func TestGrantRefusesUnknownMemberInsteadOfDroppingValidUntil(t *testing.T) {
 	if _, err := grant.Plan(context.Background(), operation.PlanContext{}, ok); errors.Is(err, operation.ErrInvalid) {
 		t.Errorf("validUntil wrongly refused as invalid: %v", err)
 	}
+}
+
+// ou_one_level roots (T-1469): include mode creates the assignment with the T-0881 kind; exclude mode and an
+// unknown kind are refused as invalid input (the 422 problem) and store nothing.
+func TestOneLevelRootAssignment(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s, true)
+		if err := e.run(t, owner, nil, delegation.RoleCreateID, delegation.RoleCreateInput{
+			RoleID: id(1), Name: "viewer", Tier: 2, Permissions: []string{"reports.run"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ou, ou2 := id(20), id(21)
+		grant := func(aid string, r delegation.RootInput) error {
+			return e.run(t, owner, nil, delegation.GrantID, delegation.GrantInput{
+				AssignmentID: aid, RoleID: id(1), Subject: delegation.SubjectInput{Kind: "account", AccountID: admin}, Roots: []delegation.RootInput{r},
+			})
+		}
+		count := func(aid string) (n int, kind string) {
+			t.Helper()
+			if err := e.db.WithTenant(context.Background(), e.tid, func(ctx context.Context, tx store.Tx) error {
+				if err := tx.QueryRow(ctx, `SELECT count(*) FROM public.authz_assignment_roots r JOIN public.authz_assignments a ON a.id = r.assignment_id
+WHERE a.tenant_id = $1::uuid AND a.id = $2::uuid`, e.tid.String(), aid).Scan(&n); err != nil {
+					return err
+				}
+				if n == 0 {
+					return nil
+				}
+				return tx.QueryRow(ctx, `SELECT r.root_kind FROM public.authz_assignment_roots r WHERE r.tenant_id = $1::uuid AND r.assignment_id = $2::uuid`, e.tid.String(), aid).Scan(&kind)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return n, kind
+		}
+		t.Run("ou_one_level_include_creates", func(t *testing.T) {
+			if err := grant(id(30), delegation.RootInput{Kind: "ou_one_level", ConnectionID: conn, GUID: ou}); err != nil {
+				t.Fatalf("include: %v", err)
+			}
+			if n, k := count(id(30)); n != 1 || k != delegation.RootKindOUOneLevel {
+				t.Fatalf("stored %d roots of kind %q", n, k)
+			}
+		})
+		t.Run("ou_one_level_exclude_refused", func(t *testing.T) {
+			err := e.run(t, owner, nil, delegation.GrantID, delegation.GrantInput{
+				AssignmentID: id(31), RoleID: id(1), Subject: delegation.SubjectInput{Kind: "account", AccountID: admin},
+				Roots: []delegation.RootInput{{Kind: "ou_subtree", ConnectionID: conn, GUID: ou2}, {Kind: "ou_one_level", ConnectionID: conn, GUID: ou, Exclude: true}},
+			})
+			if !errors.Is(err, operation.ErrInvalid) {
+				t.Fatalf("exclude: %v", err)
+			}
+			if n, _ := count(id(31)); n != 0 {
+				t.Fatalf("%d roots stored for a refused grant", n)
+			}
+		})
+		t.Run("unknown_kind_refused", func(t *testing.T) {
+			err := grant(id(32), delegation.RootInput{Kind: "ou_two_levels", ConnectionID: conn, GUID: ou})
+			if !errors.Is(err, operation.ErrInvalid) {
+				t.Fatalf("unknown kind: %v", err)
+			}
+			if n, _ := count(id(32)); n != 0 {
+				t.Fatalf("%d roots stored", n)
+			}
+		})
+	})
 }

@@ -10,7 +10,7 @@ agent: factory-director
 
 Budgets now:
 
-!`wc -l knowledge/memory/*.md CLAUDE.md .claude/agent-memory/*/MEMORY.md 2>/dev/null`
+!`wc -l knowledge/memory/*.md CLAUDE.md .claude/agent-memory/*/MEMORY.md .claude/agent-memory/*/fragments/*.md 2>/dev/null`
 
 1. Load the `memory` skill and run its **Weekly gardening** procedure in full. This is an
    on-demand run, so log the event and skip advancing a ticket.

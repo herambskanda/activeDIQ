@@ -3,8 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { buildMergeQueue, mergeHold } from '../lib/mergequeue.mjs';
 import { Dispatcher, planDryRun } from '../lib/dispatcher.mjs';
 import { buildWorkerArgs, launchWorker, runFiles } from '../lib/launcher.mjs';
+import { groupAlive, signalGroup } from '../lib/procgroup.mjs';
 import { advanceTicket, claimTicket, createTicket, setTicketFields, setTicketLinks, summarizeTicket } from '../lib/tickets.mjs';
 import { ensureWorktree } from '../lib/worktree.mjs';
 import { createHandoff } from '../lib/handoffs.mjs';
@@ -36,7 +38,7 @@ async function withFactory(opts, env, body) {
     await body(f, log);
   } finally {
     restore();
-    for (const r of runs(f)) if (r.pid) try { process.kill(r.pid, 'SIGKILL'); } catch { /* already gone */ }
+    for (const r of runs(f)) if (r.pid) { signalGroup(r.pid, 'SIGKILL'); try { process.kill(r.pid, 'SIGKILL'); } catch { /* already gone */ } }
     f.cleanup();
   }
 }
@@ -117,9 +119,9 @@ test('a worker that advances its ticket: run recorded, ticket moves, daily count
 
 test('a ticket runs through every stage with the right role at each stage', async () => {
   await withFactory({}, {}, async (f, log) => {
-    const t = createTicket(f.ctx, ticketInput({ type: 'docs', owner: 'docs-writer', status: 'ready' }), 'x');
+    const t = createTicket(f.ctx, ticketInput({ type: 'design', owner: 'docs-writer', status: 'ready' }), 'x');
     const d = new Dispatcher(f.ctx);
-    await drive(f, d, () => tickets(f)[t.id].status === 'done', 'docs ticket to finish');
+    await drive(f, d, () => tickets(f)[t.id].status === 'done', 'design ticket to finish');
     assert.deepEqual(readArgsLog(log).map((c) => c.role), ['docs-writer', 'product-manager']);
     assert.equal(tickets(f)[t.id].result, 'advance by fake claude');
   });
@@ -127,7 +129,7 @@ test('a ticket runs through every stage with the right role at each stage', asyn
 
 test('a rejecting reviewer sends the ticket back to the owner', async () => {
   await withFactory({}, { FAKE_CLAUDE_MODE: 'reject' }, async (f) => {
-    const t = createTicket(f.ctx, ticketInput({ type: 'docs', owner: 'docs-writer', status: 'ready' }), 'x');
+    const t = createTicket(f.ctx, ticketInput({ type: 'design', owner: 'docs-writer', status: 'ready' }), 'x');
     claimTicket(f.ctx, t.id);
     advanceTicket(f.ctx, t.id, 'docs-writer', 'drafted');
     const d = new Dispatcher(f.ctx);
@@ -173,7 +175,10 @@ test('a usage-limit failure backs the whole dispatcher off and does not count ag
 });
 
 test('a connectivity error counts no attempt, escalates nothing, and the ticket is retried after a short back-off', async () => {
-  await withFactory({ config: (c) => { c.dispatcher.connectivity_backoff_minutes = 0.0005; } }, { FAKE_CLAUDE_MODE: 'offline' }, async (f) => {
+  // The back-off is the default (1 minute) and the clock is ours: the test never races a wall-clock timer.
+  await withFactory({}, { FAKE_CLAUDE_MODE: 'offline' }, async (f) => {
+    let skewMs = 0;
+    f.ctx.now = () => new Date(Date.now() + skewMs);
     const t = createTicket(f.ctx, ticketInput({ type: 'docs', owner: 'docs-writer', status: 'ready' }), 'x');
     const d = new Dispatcher(f.ctx);
     await drive(f, d, () => runs(f).length === 1 && runs(f)[0].status === 'failed', 'connectivity-failed run');
@@ -182,7 +187,11 @@ test('a connectivity error counts no attempt, escalates nothing, and the ticket 
     assert.equal(after.status, 'in_progress');
     assert.match(texts(f).join('\n'), /API unreachable \(1 in a row\), no attempt counted/);
     assert.doesNotMatch(texts(f).join('\n'), /api unreachable:/, 'one failure is not an outage');
-    assert.ok(readDispatcherState(f.ctx).backoff_until, 'a back-off is set');
+    const until = readDispatcherState(f.ctx).backoff_until;
+    assert.ok(until && Date.parse(until) > Date.now() + 30_000, `a short back-off is set: ${until}`);
+    await d.tick();
+    assert.equal(runs(f).length, 1, 'nothing launches while backing off');
+    skewMs = 61_000; // the back-off elapses
     await drive(f, d, () => runs(f).length >= 2, 'the retry after the back-off');
     assert.equal(tickets(f)[t.id].attempts, 0);
   });
@@ -325,6 +334,77 @@ test('a run past run_timeout_minutes gets SIGTERM, then SIGKILL if it ignores it
   });
 });
 
+const pidAlive0 = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const grandchild = (f) => {
+  const file = path.join(f.root, 'grandchild.pid');
+  return { file, pid: () => (fs.existsSync(file) ? Number(fs.readFileSync(file, 'utf8')) : null) };
+};
+
+test('T-1286: a timed-out worker takes its grandchild with it, even one that ignores SIGTERM', async () => {
+  const cfg = (c) => { c.dispatcher.run_timeout_minutes = 0.02; c.dispatcher.kill_grace_seconds = 0.5; };
+  await withFactory({ config: cfg }, { FAKE_CLAUDE_MODE: 'hang', FAKE_IGNORE_TERM: '1' }, async (f) => {
+    const g = grandchild(f);
+    process.env.FAKE_GRANDCHILD_PIDFILE = g.file;
+    process.env.FAKE_GRANDCHILD_IGNORE_TERM = '1';
+    try {
+      createTicket(f.ctx, ticketInput({ type: 'docs', owner: 'docs-writer', status: 'ready' }), 'x');
+      const d = new Dispatcher(f.ctx);
+      await d.tick();
+      await waitFor(() => g.pid(), { what: 'the grandchild to start' });
+      const gcPid = g.pid();
+      assert.ok(pidAlive0(gcPid), 'the grandchild runs');
+      await drive(f, d, () => runs(f)[0]?.status === 'killed', 'the timeout kill');
+      await waitFor(() => !pidAlive0(gcPid), { what: 'the grandchild to die' });
+      assert.match(texts(f).join('\n'), /ignored SIGTERM; sent SIGKILL/);
+    } finally {
+      delete process.env.FAKE_GRANDCHILD_PIDFILE;
+      delete process.env.FAKE_GRANDCHILD_IGNORE_TERM;
+      try { process.kill(g.pid(), 'SIGKILL'); } catch { /* gone */ }
+    }
+  });
+});
+
+test('T-1286: shutdown leaves no descendant of a running worker', async () => {
+  const cfg = (c) => { c.dispatcher.shutdown_grace_seconds = 0.3; c.dispatcher.kill_grace_seconds = 0.3; };
+  await withFactory({ config: cfg }, { FAKE_CLAUDE_MODE: 'hang' }, async (f) => {
+    const g = grandchild(f);
+    process.env.FAKE_GRANDCHILD_PIDFILE = g.file;
+    try {
+      createTicket(f.ctx, ticketInput({ type: 'docs', owner: 'docs-writer', status: 'ready' }), 'x');
+      const d = new Dispatcher(f.ctx);
+      await d.tick();
+      await waitFor(() => g.pid(), { what: 'the grandchild to start' });
+      const gcPid = g.pid();
+      d.stopping = true;
+      await d.shutdown();
+      await waitFor(() => !pidAlive0(gcPid), { what: 'the grandchild to die' });
+      assert.equal(groupAlive(runs(f)[0].pid), false, 'the process group is empty');
+    } finally {
+      delete process.env.FAKE_GRANDCHILD_PIDFILE;
+      try { process.kill(g.pid(), 'SIGKILL'); } catch { /* gone */ }
+    }
+  });
+});
+
+test('T-1286: a worker that exits by itself cannot leave a running descendant behind', async () => {
+  await withFactory({}, { FAKE_CLAUDE_MODE: 'noop' }, async (f) => {
+    const g = grandchild(f);
+    process.env.FAKE_GRANDCHILD_PIDFILE = g.file;
+    try {
+      createTicket(f.ctx, ticketInput({ type: 'docs', owner: 'docs-writer', status: 'ready' }), 'x');
+      const d = new Dispatcher(f.ctx);
+      await drive(f, d, () => runs(f)[0] && runs(f)[0].status !== 'running', 'the run to be reaped');
+      const gcPid = g.pid();
+      assert.ok(gcPid, 'the grandchild was started');
+      await waitFor(() => !pidAlive0(gcPid), { what: 'the grandchild to die' });
+      assert.equal(groupAlive(runs(f)[0].pid), false, 'the process group is empty');
+    } finally {
+      delete process.env.FAKE_GRANDCHILD_PIDFILE;
+      try { process.kill(g.pid(), 'SIGKILL'); } catch { /* gone */ }
+    }
+  });
+});
+
 test('shutdown gives workers their grace, then terminates them; tickets stay in their stage', async () => {
   const cfg = (c) => { c.dispatcher.shutdown_grace_seconds = 0.3; c.dispatcher.kill_grace_seconds = 0.3; };
   await withFactory({ config: cfg }, { FAKE_CLAUDE_MODE: 'hang' }, async (f) => {
@@ -449,7 +529,9 @@ test('a handoff continuation is launched first, with the handoff in the prompt',
     createTicket(f.ctx, ticketInput({ type: 'docs', owner: 'docs-writer', status: 'ready', priority: 'P0' }), 'x');
     const d = new Dispatcher(f.ctx);
     await d.tick();
-    await waitFor(() => readArgsLog(log).length >= 1, { what: 'worker start' });
+    // Both tickets launch and each worker writes its own args-log entry; wait for the
+    // continuation's entry specifically, not for "any entry" (the P0 worker may log first).
+    await waitFor(() => readArgsLog(log).some((c) => c.ticket === t.id), { what: `worker start for ${t.id}` });
     const first = readArgsLog(log).find((c) => c.ticket === t.id);
     assert.ok(first, 'the continuation ticket launched despite the P0 ready ticket');
     assert.match(first.args[1], /This is a continuation/);
@@ -636,4 +718,23 @@ test('dry run reports gate, candidates, models and commands without changing any
     assert.equal(JSON.stringify(getEntity(f.ctx, 'tickets', t.id)), before);
     assert.equal(runs(f).length, 0);
   } finally { f.cleanup(); }
+});
+
+test('park_new_work: a never-started ticket starts under hold_ready, is tagged parked, and stays out of the merge queue until parking is switched off', async () => {
+  await withFactory({ config: (c) => { c.dispatcher.hold_ready = true; c.dispatcher.park_new_work = true; c.dispatcher.pre_merge = { enabled: true, argv: ['true'], timeout_minutes: 5 }; } }, {}, async (f) => {
+    initRepo(f.root);
+    const t = createTicket(f.ctx, ticketInput({ type: 'meta', owner: 'project-manager', status: 'ready' }), 'x');
+    const d = new Dispatcher(f.ctx);
+    d.shared = false;
+    await drive(f, d, () => runs(f).length > 0, 'the held ticket to start as parked work');
+    const cur = tickets(f)[t.id];
+    assert.ok(cur.tags.includes('parked'), 'tagged parked');
+    assert.match(texts(f).join('\n'), /started as parked work/);
+    const q = buildMergeQueue(f.ctx);
+    assert.equal(q.waiting.includes(t.id), false, 'not in the merge queue while park_new_work is on');
+    f.ctx.config.dispatcher.park_new_work = false;
+    assert.equal(mergeHold(tickets(f)[t.id], f.ctx.config), null, 'switching it off releases the ticket');
+    f.ctx.config.dispatcher.park_new_work = true;
+    assert.equal(mergeHold(tickets(f)[t.id], f.ctx.config), 'parked');
+  });
 });

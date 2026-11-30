@@ -39,6 +39,7 @@ type ReadScope struct{ n int }
 
 func NewReadScope(n int) ReadScope    { return ReadScope{n} }
 func (s ReadScope) Terms() []int      { return nil }
+func (s ReadScope) Granting(p int, tw bool) ReadScope { return s }
 func (s ReadScope) Token() (int, bool) { return 0, false }
 func (s ReadScope) Empty() bool       { return s.n == 0 }
 `,
@@ -275,6 +276,16 @@ import "` + mod + `/internal/platform/authz"
 func Mint() authz.ReadScope { return authz.NewReadScope(99) }
 `}), Options{})
 	expect(t, r, "RP2", "scope-producer", "run/mint.go:", "NewReadScope")
+}
+
+func TestRP2GrantingOutsideProducerFails(t *testing.T) {
+	r := run(t, tree(t, map[string]string{"internal/modules/reports/run/mint.go": `package run
+
+import "` + mod + `/internal/platform/authz"
+
+func Mint(s authz.ReadScope) authz.ReadScope { return s.Granting(1, true) }
+`}), Options{})
+	expect(t, r, "RP2", "scope-producer", "run/mint.go:", "Granting")
 }
 
 func TestRP2ProductImportOfAuthztestFails(t *testing.T) {
@@ -535,14 +546,16 @@ func TestBoundTestSkippedOrFailedFails(t *testing.T) {
 }
 
 func TestDeclaredButNotLandedFails(t *testing.T) {
-	// RP10 is the binding still waiting on its row (B11); when it lands, move this to the next one.
-	r := run(t, tree(t, map[string]string{"internal/modules/reports/schedule/d_test.go": `package schedule
+	// Every shipped binding has landed, so the not-landed case uses a binding built here.
+	name := "Test_delivery_link_authorised_by_delivery_row"
+	bs := []binding{{Check: "RP10", Name: name, Pkg: "./internal/modules/reports/export", Owner: "B11", What: "x"}}
+	r := run(t, tree(t, map[string]string{"internal/modules/reports/export/d_test.go": `package export
 
 import "testing"
 
-func Test_delivery_link_authorised_by_delivery_row(t *testing.T) {}
-`}), Options{Bindings: defaultBindings})
-	expect(t, r, "RP10", "binding-not-landed", "Test_delivery_link_authorised_by_delivery_row", "flip it")
+func ` + name + `(t *testing.T) {}
+`}), Options{Bindings: bs})
+	expect(t, r, "RP10", "binding-not-landed", name, "flip it")
 }
 
 const rp11 = "Test_dataset_reveals_nothing_outside_scope"
@@ -558,7 +571,7 @@ func ` + rp11 + `(t *testing.T) {}
 
 // One subtest per registered dataset: a dataset the test does not cover fails and is named.
 func TestRP11DatasetWithoutSubtestFails(t *testing.T) {
-	r := run(t, rp11Tree(t), Options{Bindings: landed(rp11), Runner: fake(ev("pass", rp11+"/inventory.users"), ev("pass", rp11))})
+	r := run(t, rp11Tree(t), Options{Bindings: landed(rp11), Runner: fake(ev("pass", rp11+"/inventory.users"), ev("pass", rp11+"/inventory.users/grouped"), ev("pass", rp11))})
 	expect(t, r, "RP11", "subtest-missing", "inventory.groups", "no subtest named inventory.groups")
 	for _, v := range r.Violations {
 		if strings.Contains(v.Where, "inventory.users") {
@@ -568,15 +581,29 @@ func TestRP11DatasetWithoutSubtestFails(t *testing.T) {
 }
 
 func TestRP11SkippedDatasetSubtestFails(t *testing.T) {
-	r := run(t, rp11Tree(t), Options{Bindings: landed(rp11), Runner: fake(ev("pass", rp11+"/inventory.users"), ev("skip", rp11+"/inventory.groups"), ev("pass", rp11))})
+	r := run(t, rp11Tree(t), Options{Bindings: landed(rp11), Runner: fake(ev("pass", rp11+"/inventory.users"), ev("skip", rp11+"/inventory.groups"), ev("pass", rp11+"/inventory.users/grouped"), ev("pass", rp11+"/inventory.groups/grouped"), ev("pass", rp11))})
 	expect(t, r, "RP11", "subtest-skip", "inventory.groups", "did not pass")
 }
 
 func TestRP11AllDatasetsCoveredPasses(t *testing.T) {
-	r := run(t, rp11Tree(t), Options{Bindings: landed(rp11), Runner: fake(ev("pass", rp11+"/inventory.users"), ev("pass", rp11+"/inventory.groups"), ev("pass", rp11))})
+	r := run(t, rp11Tree(t), Options{Bindings: landed(rp11), Runner: fake(ev("pass", rp11+"/inventory.users"), ev("pass", rp11+"/inventory.groups"),
+		ev("pass", rp11+"/inventory.users/grouped"), ev("pass", rp11+"/inventory.groups/grouped"), ev("pass", rp11))})
 	if len(r.Violations) != 0 {
 		t.Fatalf("%v", r.Violations)
 	}
+}
+
+// T-2130: a dataset whose grouped subtest is missing or skipped fails, and is named.
+func TestRP11GroupedSubtestMissingFails(t *testing.T) {
+	r := run(t, rp11Tree(t), Options{Bindings: landed(rp11), Runner: fake(ev("pass", rp11+"/inventory.users"), ev("pass", rp11+"/inventory.groups"),
+		ev("pass", rp11+"/inventory.users/grouped"), ev("pass", rp11))})
+	expect(t, r, "RP11", "subtest-missing", "inventory.groups/grouped", "no subtest named inventory.groups/grouped")
+}
+
+func TestRP11GroupedSubtestSkippedFails(t *testing.T) {
+	r := run(t, rp11Tree(t), Options{Bindings: landed(rp11), Runner: fake(ev("pass", rp11+"/inventory.users"), ev("pass", rp11+"/inventory.groups"),
+		ev("pass", rp11+"/inventory.users/grouped"), ev("skip", rp11+"/inventory.groups/grouped"), ev("pass", rp11))})
+	expect(t, r, "RP11", "subtest-skip", "inventory.groups/grouped", "did not pass")
 }
 
 func TestRP11LandedWithoutDatasetsFails(t *testing.T) {

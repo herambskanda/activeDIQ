@@ -1,0 +1,13 @@
+ok  	github.com/skenzeriq/activediq/internal/connector/ad	2.150s
+ok  	github.com/skenzeriq/activediq/internal/connector/ad/gssapi	1.030s
+ok  	github.com/skenzeriq/activediq/internal/connector/ad/scope	1.038s
+ok  	github.com/skenzeriq/activediq/internal/connector/graph	14.074s
+ok  	github.com/skenzeriq/activediq/internal/connector/read	1.451s
+ok  	github.com/skenzeriq/activediq/internal/connector/rights	27.525s
+ok  	github.com/skenzeriq/activediq/internal/connector/tier0	65.568s
+ok  	github.com/skenzeriq/activediq/internal/connector/write	4.612s
+ok  	github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1	1.046s
+ok  	github.com/skenzeriq/activediq/internal/proto/activediq/fleet/v1	1.038s
+ok  	github.com/skenzeriq/activediq/internal/directory/hardening	1.032s
+ok  	github.com/skenzeriq/activediq/internal/directory/sd	1.790s
+ok  	github.com/skenzeriq/activediq/internal/directory/dn	1.101s
