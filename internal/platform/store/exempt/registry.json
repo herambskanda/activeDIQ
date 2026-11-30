@@ -108,8 +108,8 @@
     },
     {
       "package": "internal/compose/server",
-      "function": "TenantProvision",
-      "reason": "The operator CLI (activediq-server tenant provision, T-1490) provisions a tenant by calling the registered provision.NewTenant, which refuses unless the process has the tenant-provisioning capability. It runs on the server host under the operator's own credentials, takes the tenant from the call's result and never from a request (ADR-0002 rule 5).",
+      "function": "provisionTenant",
+      "reason": "The operator CLI (activediq-server tenant provision, T-1490; the call moved into this helper by T-2556) provisions a tenant by calling the registered provision.NewTenant, which refuses unless the process has the tenant-provisioning capability. It runs on the server host under the operator's own credentials, takes the tenant from the call's result and never from a request (ADR-0002 rule 5).",
       "withPlatform": false,
       "mintsTenantID": true
     },
