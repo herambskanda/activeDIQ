@@ -94,3 +94,5 @@ accounts.
 `.claude/agent-memory/directory-engineer/MEMORY.md` is yours: keep it ≤ 60 lines of craft lessons
 (Samba quirks, codec traps, lab gotchas, patterns reviewers rejected). Shared facts go to
 `knowledge/memory/` (`lessons.md`, `conventions.md`) via the `memory` skill.
+
+**On a ticket, never edit `MEMORY.md` directly** (T-1616: every ticket of a role collides on it in the merge train). Write new lessons to `.claude/agent-memory/directory-engineer/fragments/<ticket-id>.md` (≤ 30 lines); the weekly garden pass runs `factory/bin/factory memory consolidate` on main and folds fragments into `MEMORY.md`. The guard hook blocks ticket workers from the shared file.

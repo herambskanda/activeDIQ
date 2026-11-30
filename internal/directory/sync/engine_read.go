@@ -31,6 +31,10 @@ type readJob struct {
 
 	// observed is the as-of of the read: the start of the main pass.
 	observed time.Time
+	// fullReadDSA is the DC the read was served by, recorded on the cursor with the last batch.
+	fullReadDSA string
+	// listPin is the DC a reconcile listing must be served by (the cursor's full-read DSA).
+	listPin *connectorv1.Guid
 	// policy is the head's policy, set when the main pass delivered the head entry.
 	policy *inventory.DomainPolicy
 	// psoContainer and psos record what the main pass saw of the PSO set: whether the Password Settings
@@ -78,6 +82,7 @@ func (r *readJob) run(ctx context.Context) error {
 	if v := pre.pin.GetValue(); len(v) == 16 {
 		dsa = textOf(v)
 	}
+	r.fullReadDSA = dsa
 	r.dsa = dsa
 
 	buf := make([]inventory.Observation, 0, inventory.IngestBatchSize)
@@ -356,7 +361,7 @@ func (r *readJob) flush(ctx context.Context, obs []inventory.Observation, last b
 			}
 		}
 		if last {
-			if _, err := r.e.Cursors.CompleteScan(ctx, tx, r.key, r.lease, r.observed); err != nil {
+			if _, err := r.e.Cursors.CompleteScan(ctx, tx, r.key, r.lease, r.observed, r.fullReadDSA); err != nil {
 				return err
 			}
 			// DM-26.I1: the complete row commits with the batch that commits the pass and the cursor, so its

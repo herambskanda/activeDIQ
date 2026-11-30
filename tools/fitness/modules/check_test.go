@@ -306,6 +306,33 @@ func TestM7CatalogueRows(t *testing.T) {
 	})
 }
 
+func TestWaivers(t *testing.T) {
+	v := Violation{Rule: "2.5", Pos: "internal/a/x.go:3", Target: "internal/modules/m"}
+	w := waiver{"2.5", "internal/a/x.go", "internal/modules/m", "T-1"}
+	if got := applyWaivers([]Violation{v}, []waiver{w}); len(got) != 0 {
+		t.Fatalf("waived violation survived: %v", got)
+	}
+	// Another file, another target or another rule is not covered.
+	for _, o := range []Violation{
+		{Rule: "2.5", Pos: "internal/a/y.go:3", Target: "internal/modules/m"},
+		{Rule: "2.5", Pos: "internal/a/x.go:3", Target: "internal/modules/n"},
+		{Rule: "2.4", Pos: "internal/a/x.go:3", Target: "internal/modules/m"},
+	} {
+		if got := applyWaivers([]Violation{o}, []waiver{w}); len(got) != 2 || got[1].Rule != "W1" {
+			t.Fatalf("want the violation plus a stale waiver, got %v", got)
+		}
+	}
+	// A waiver with nothing to waive is stale.
+	if got := applyWaivers(nil, []waiver{w}); len(got) != 1 || got[0].Rule != "W1" {
+		t.Fatalf("stale waiver not reported: %v", got)
+	}
+}
+
+func TestMain(m *testing.M) {
+	activeWaivers = nil // fixtures are synthetic trees; the real list is exercised by `go run ./tools/fitness/modules`
+	os.Exit(m.Run())
+}
+
 // ---- M3a, TG2, TG3, OW1 (ADR-0015): each rule has a failing fixture and the clean tree passes. ----
 
 func without(m map[string]string, keys ...string) map[string]string {

@@ -19,7 +19,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # A merge result under test: a merge commit that main does not contain. If that cannot be told (no such branch), it counts
 # as a merge result, so the tests run.
 merge_result() { git rev-parse -q --verify HEAD^2 >/dev/null && ! git merge-base --is-ancestor HEAD "refs/heads/${LIGHT_MAIN:-main}" 2>/dev/null; }
-LIGHT_FITNESS="${LIGHT_FITNESS:-fitness-modules fitness-tenancy fitness-domain-keys fitness-profiles fitness-api fitness-operation fitness-audit fitness-reports fitness-keys}"
+# lab-test-windows-unit is the gate's offline check of the Windows lab tooling (about 30 s, no lab or Docker). Without it a
+# ticket that broke that tooling passed here and refused whole trains (T-0845, 2026-11-28). It is in this list, not only
+# run for lab changes, so that main and the merge result always run the same checks and compare.
+LIGHT_FITNESS="${LIGHT_FITNESS:-fitness-modules fitness-tenancy fitness-domain-keys fitness-profiles fitness-api fitness-operation fitness-audit fitness-reports fitness-keys lab-test-windows-unit}"
 rc=0
 # main itself may fail some checks (known findings); the gate's ratchet judges, so keep going. The one exception is a quick
 # check that fails on the merge result in a way main does not: the verdict is then already "refused", so stop here instead

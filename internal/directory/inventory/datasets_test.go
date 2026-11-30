@@ -237,6 +237,10 @@ func (e *env) run(t *testing.T, reg *reportsql.Registry, q hQuery) hResult {
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
+	if e.firstScope == nil {
+		sc := q.scope
+		e.firstScope = &sc
+	}
 	in := reportsql.Inputs{Now: q.now, Limit: q.limit}
 	rowsQ, err := reportsql.Compile(rq, ds, q.scope, in)
 	if err != nil {

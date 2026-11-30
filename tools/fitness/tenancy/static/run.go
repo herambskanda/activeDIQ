@@ -193,6 +193,11 @@ func scanSQLFiles(root string, cfg *Config) ([]Finding, error) {
 					out = append(out, Finding{RulePoolSQL, rel, line(off), "SQL file names " + PoolFunction + "() outside " + cfg.FleetSQLDir + " (F-POOL-1)"})
 				}
 			}
+			if !UnderDir(dir, cfg.AuditSQLDir) {
+				for _, m := range AuditEventRe.FindAllStringIndex(text, -1) {
+					out = append(out, Finding{RuleAuditSQL, rel, line(m[0]), "SQL file names audit_event outside " + cfg.AuditSQLDir + " (ADR-0005 rule 11)"})
+				}
+			}
 			for _, g := range cfg.Registry.GlobalTables {
 				if UnderDir(dir, g.Owner) {
 					continue

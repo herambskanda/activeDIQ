@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/skenzeriq/activediq/tools/analyzers/policy"
 )
 
 const hostProto = `syntax = "proto3";
@@ -64,6 +66,18 @@ func protoTree(t *testing.T, host, addc string) string {
 		t.Fatal(err)
 	}
 	write(t, root, "proto/activediq/fleet/v1/fleet.proto", string(fleet))
+	// RX5 requires the connector contract to exist too, so the fixtures carry the real one.
+	conn, err := filepath.Glob("../../../proto/activediq/connector/v1/*.proto")
+	if err != nil || len(conn) == 0 {
+		t.Fatalf("connector protos not found: %v", err)
+	}
+	for _, f := range conn {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, root, "proto/activediq/connector/v1/"+filepath.Base(f), string(b))
+	}
 	write(t, root, "proto/skenzeriq/agent/v1/agent.proto", host)
 	write(t, root, "proto/activediq/addc/v1/addc.proto", addc)
 	return root
@@ -998,5 +1012,23 @@ func TestRunOnRepositoryTreeIsConsistent(t *testing.T) {
 		if len(r.Violations) != 0 {
 			t.Errorf("%s: %v", r.ID, r.Violations)
 		}
+	}
+}
+
+// TestA4BannedCoversPolicy keeps A4 from drifting from the shared library list.
+func TestA4BannedCoversPolicy(t *testing.T) {
+	have := map[string]bool{}
+	for _, p := range a4Banned {
+		have[p] = true
+	}
+	for _, l := range [][]string{policy.LDAPLibraries, policy.KerberosLibraries, policy.GraphLibraries} {
+		for _, p := range l {
+			if !have[strings.ToLower(p)] {
+				t.Errorf("A4 a4Banned lacks policy library %q", p)
+			}
+		}
+	}
+	if len(judgeDeps([]pkgInfo{{Path: "github.com/AzureAD/microsoft-authentication-library-for-go/x"}}, nil)) == 0 {
+		t.Error("A4 does not ban MSAL")
 	}
 }

@@ -1,0 +1,69 @@
+{
+  "id": "usr-12",
+  "version": 1,
+  "category": "users",
+  "title": "Managers",
+  "description": "Managers and the users who report to them. A manager is a user at least one other user names in the manager attribute; the count is derived from those links (directReports is a back-link the sync does not deliver), so it counts direct reports only, never indirect ones, and only reports in the directories you may read. All Managers lists every manager with the number of direct reports. Manager Based Users lists the direct reports of the managers you choose.",
+  "dataset": "inventory.users",
+  "columns": [
+    "display_name",
+    "sam_account_name",
+    "domain",
+    "dn",
+    "direct_reports",
+    "enabled"
+  ],
+  "sort": [
+    {
+      "column": "display_name",
+      "dir": "asc"
+    }
+  ],
+  "caveats": [
+    "ou_path_is_dn",
+    "direct_reports_in_scope_only"
+  ],
+  "presets": [
+    {
+      "id": "all_managers",
+      "names": [
+        "All Managers"
+      ],
+      "where": {
+        "cmp": {
+          "col": "direct_reports",
+          "op": "gt",
+          "value": {
+            "int": 0
+          }
+        }
+      },
+      "sort": [
+        {
+          "column": "direct_reports",
+          "dir": "desc"
+        }
+      ]
+    },
+    {
+      "id": "manager_based",
+      "names": [
+        "Manager Based Users"
+      ],
+      "requires": {
+        "min": 1,
+        "max": 100,
+        "column": "manager_guid",
+        "kind": "user"
+      },
+      "columns": [
+        "display_name",
+        "sam_account_name",
+        "domain",
+        "dn",
+        "manager_name",
+        "enabled"
+      ]
+    }
+  ]
+}
