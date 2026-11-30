@@ -11,7 +11,7 @@ module (edited by hand until `tools/gen/modules` exists).
 
 | Module      | Routes                        | Palette                                   | Reads                                                                                                                                                                 |
 | ----------- | ----------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `directory` | `/directory/users`, `/search` | `directory.search-users` ("Search users") | `searchDirectory` (`POST /directory/search`) for both routes (T-1473 repointed `/directory/users` from `searchDirectoryUsers`; the old operation stays until T-1127b) |
+| `directory` | `/directory/users`, `/search` | `directory.search-users` ("Search users") | `searchDirectory` (`POST /directory/search`) for both routes (the old `searchDirectoryUsers` is deleted, T-1474) |
 | `reports`   | `/reports`, `/reports/*`      | none (its own `/` search)                 | `listReportDefinitions`, `getReportDefinition`, `createReportRun`, `getReportRun`, `cancelReportRun`, `retryReportRun`, `listReportRunRows`, `getReportRunRowDetail`  |
 
 Routes end in `/*` for a prefix match (`matchRoute` in `src/app/modules.ts`: an exact path wins, then
