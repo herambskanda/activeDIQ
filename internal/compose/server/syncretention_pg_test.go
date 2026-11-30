@@ -89,7 +89,7 @@ func TestSyncRetentionRunsOnTheServer(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 		}
 		// The successor is queued before the worker is stopped.
-		for count(`SELECT count(*)::text FROM public.jobs WHERE kind = 'sync.cycles.retention' AND state = 'available' AND run_at > now() + interval '23 hours'`) != "1" {
+		for v, err := jobstest.CountQueuedBeyond(r.adminStrings, dsync.RetentionJobKind, "23 hours"); err != nil || v != "1"; v, err = jobstest.CountQueuedBeyond(r.adminStrings, dsync.RetentionJobKind, "23 hours") {
 			if time.Now().After(deadline) {
 				t.Fatal("the job did not re-arm itself 24 h on")
 			}
