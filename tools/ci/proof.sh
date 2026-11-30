@@ -1873,6 +1873,10 @@ fresh_kc; mkdir -p "$kct/packaging/windows"; printf '$required = @("ACTIVEDIQ_KE
 must_pass "fitness-keys accepts a name list carrying a reviewed allow comment with a ticket id (T-1767)" "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging/windows"; printf '$a = @{Name='"'"'ACTIVEDIQ_KEK_PROVIDER'"'"';Value='"'"'x'"'"'}\nSet-ItemProperty @a\n' >"$kct/packaging/windows/Set-Env.ps1"
 must_fail_with "fitness-keys FF-KEY-3 on an unlisted setter, a PowerShell splat (T-1767)" 'packaging/windows/Set-Env.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf 'environment:\n  ACTIVEDIQ_KEK_PROVIDER:\n    passphrase\n' >"$kct/packaging/compose.yaml"
+must_fail_with "fitness-keys FF-KEY-3 on a YAML value continued on the next line (T-1767)" 'packaging/compose.yaml:2 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows"; printf '$env:ACTIVEDIQ_KEK_PROVIDER `\n  = "x"\n' >"$kct/packaging/windows/Set-Env.ps1"
+must_fail_with "fitness-keys FF-KEY-3 on a backtick-continued \$env: assignment (T-1767)" 'packaging/windows/Set-Env.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging/windows"; printf 'ni Env:ACTIVEDIQ_KEK_PROVIDER -Value v\n' >"$kct/packaging/windows/Set-Env.ps1"
 must_fail_with "fitness-keys FF-KEY-3 on the ni alias (T-1767)" 'packaging/windows/Set-Env.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '<Wix><Package><Property Id="KEKPROVIDER" Secure="yes" />\n<Launch Condition="Installed OR KEKPROVIDER" Message="Choose a provider." />\n<Environment Name="ACTIVEDIQ_KEK_PROVIDER" Value="[KEKPROVIDER]" Action="set" /></Package></Wix>\n' >"$kct/packaging/windows/msi/Server.wxs"

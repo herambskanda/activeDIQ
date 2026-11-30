@@ -130,8 +130,14 @@ func occurrenceAllowed(src, blank string, tags []xmlTag, i, j, ls, le int) bool 
 	if strings.HasSuffix(pre, "${") && shellRead.MatchString(post) {
 		return true
 	}
+	post = joinContinued(src, le, post)
 	if a := assignSep.FindString(post); a != "" {
 		v := post[len(a):]
+		// An unquoted empty value is only explicit for NAME= with no continuation. After ':' (YAML, JSON) the
+		// value can be a block scalar or nested value on the next line, so require a quoted empty ("" or '').
+		if strings.TrimSpace(v) == "" || strings.HasPrefix(strings.TrimSpace(v), "#") {
+			return strings.Contains(a, "=") && !strings.ContainsAny(a, ":") && !continues(post)
+		}
 		if emptyAssign.MatchString(v) || reqAssign.MatchString(v) {
 			return true
 		}
@@ -147,11 +153,50 @@ func occurrenceAllowed(src, blank string, tags []xmlTag, i, j, ls, le int) bool 
 	case testPath.MatchString(pre):
 		return true
 	case psEnvPre.MatchString(pre):
-		return !psAssign.MatchString(post)
+		return !psAssign.MatchString(psNext(src, le, post))
 	case psEnvBr.MatchString(pre) && strings.HasPrefix(post, "}"):
-		return !psAssign.MatchString(post[1:])
+		return !psAssign.MatchString(psNext(src, le, post[1:]))
 	}
 	return false
+}
+
+// continues is true when a line ends in a continuation (backtick or backslash): its value is on the next line.
+func continues(s string) bool {
+	t := strings.TrimRight(s, " \t\r")
+	return strings.HasSuffix(t, "`") || strings.HasSuffix(t, "\\")
+}
+
+func nextLine(src string, le int) (string, int) {
+	if le >= len(src) {
+		return "", len(src)
+	}
+	s := le + 1
+	e := len(src)
+	if k := strings.Index(src[s:], "\n"); k >= 0 {
+		e = s + k
+	}
+	return src[s:e], e
+}
+
+// joinContinued appends the following line(s) to a post-name remainder that ends in a backtick continuation, so
+// a call or assignment split across lines is judged whole.
+func joinContinued(src string, le int, post string) string {
+	for n := 0; n < 8 && strings.HasSuffix(strings.TrimRight(post, " \t\r"), "`"); n++ {
+		var next string
+		next, le = nextLine(src, le)
+		post = strings.TrimSuffix(strings.TrimRight(post, " \t\r"), "`") + " " + next
+	}
+	return post
+}
+
+// psNext additionally pulls in the next line when nothing follows $env:NAME, so '$env:NAME' newline '= "x"' is
+// judged as an assignment.
+func psNext(src string, le int, post string) string {
+	if strings.TrimSpace(post) == "" {
+		next, _ := nextLine(src, le)
+		return post + " " + next
+	}
+	return post
 }
 
 // tagAllowed judges an occurrence inside an XML start tag: it must be the whole value of a name-like attribute
