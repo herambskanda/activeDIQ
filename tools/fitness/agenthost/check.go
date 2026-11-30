@@ -24,6 +24,8 @@ import (
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/skenzeriq/activediq/tools/analyzers/policy"
 )
 
 const pTestsWhat = "P1-P8 (ADR-0007) and F1 (out-of-bounds policy) tests exist, run and pass"
@@ -1986,11 +1988,27 @@ func sameSet(a, b []string) bool {
 // a4Banned import-path prefixes: no LDAP, SMB, RPC, Kerberos or SSPI client (ADR-0006 rule 4). They
 // exist for the message; the allowlist (closure-allow.txt) is what makes the check complete, because a
 // denylist of third-party clients can never be.
-var a4Banned = []string{
-	"github.com/go-ldap/", "gopkg.in/ldap", "github.com/nmcclain/ldap", "github.com/mavricknz/ldap", "github.com/go-krb5/", "github.com/jcmturner/gokrb5",
-	"github.com/alexbrainman/sspi", "github.com/hirochachacha/go-smb2", "github.com/cloudsoda/go-smb2",
+var a4Banned = buildA4Banned()
+
+// buildA4Banned is the directory, Kerberos and Graph library list declared once in tools/analyzers/policy
+// (lowercased, because judgeDeps compares lowercased paths) plus the extras only this check names:
+// other LDAP clients, SMB, RPC, WinRM, SQL Server and the Windows service and registry APIs.
+func buildA4Banned() []string {
+	var out []string
+	for _, l := range [][]string{policy.LDAPLibraries, policy.KerberosLibraries, policy.GraphLibraries, a4Extras} {
+		for _, p := range l {
+			out = append(out, strings.ToLower(p))
+		}
+	}
+	return out
+}
+
+// a4Extras are the A4-specific bans that are not in the shared policy lists.
+var a4Extras = []string{
+	"gopkg.in/ldap", "github.com/nmcclain/ldap", "github.com/mavricknz/ldap",
+	"github.com/hirochachacha/go-smb2", "github.com/cloudsoda/go-smb2",
 	"github.com/oiweiwei/go-msrpc", "github.com/stacktitan/smb", "github.com/microsoft/go-mssqldb",
-	"github.com/azure/go-ntlmssp", "github.com/masterzen/winrm", "github.com/bodgit/",
+	"github.com/masterzen/winrm", "github.com/bodgit/",
 	"golang.org/x/sys/windows/svc/mgr", "golang.org/x/sys/windows/registry",
 }
 
