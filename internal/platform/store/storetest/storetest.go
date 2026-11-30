@@ -40,6 +40,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/skenzeriq/activediq/internal/platform/store/preflight"
 	"github.com/skenzeriq/activediq/internal/testlab/harnessdocker"
 	"github.com/skenzeriq/activediq/migrations"
 )
@@ -256,6 +257,17 @@ type Database struct {
 // NewDatabase creates a database for one test and drops it when the test ends.
 func (s *Server) NewDatabase(t testing.TB) *Database {
 	t.Helper()
+	return s.newDatabase(t, "")
+}
+
+// NewLatin1Database is NewDatabase with encoding LATIN1, which the install preflight must refuse.
+func (s *Server) NewLatin1Database(t testing.TB) *Database {
+	t.Helper()
+	return s.newDatabase(t, "LATIN1")
+}
+
+func (s *Server) newDatabase(t testing.TB, encoding string) *Database {
+	t.Helper()
 	ctx := context.Background()
 	name := "t_" + randHex(6)
 	a, err := s.connect(ctx, "postgres", s.adminPass, "postgres")
@@ -264,13 +276,24 @@ func (s *Server) NewDatabase(t testing.TB) *Database {
 	}
 	defer a.Close(ctx)
 	var stmt string
-	if err := a.QueryRow(ctx, `SELECT format('CREATE DATABASE %I OWNER %I', $1::text, $2::text)`, name, OwnerRole).Scan(&stmt); err != nil {
-		t.Fatal(err)
+	if encoding == "" {
+		if err := a.QueryRow(ctx, `SELECT format('CREATE DATABASE %I OWNER %I', $1::text, $2::text)`, name, OwnerRole).Scan(&stmt); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		// A non-default encoding needs template0 and a locale that suits it: C works for every encoding.
+		if err := a.QueryRow(ctx, `SELECT format('CREATE DATABASE %I OWNER %I TEMPLATE template0 ENCODING %L LOCALE_PROVIDER libc LC_COLLATE %L LC_CTYPE %L', $1::text, $2::text, $3::text, 'C', 'C')`,
+			name, OwnerRole, encoding).Scan(&stmt); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := a.Exec(ctx, stmt); err != nil {
 		t.Fatalf("storetest: create database: %v", err)
 	}
 	d := &Database{Name: name, s: s}
+	if err := d.revokeLargeObjects(ctx); err != nil {
+		t.Fatalf("storetest: %v", err)
+	}
 	t.Cleanup(func() {
 		c, err := s.connect(ctx, "postgres", s.adminPass, "postgres")
 		if err != nil {
@@ -285,6 +308,32 @@ func (s *Server) NewDatabase(t testing.TB) *Database {
 	return d
 }
 
+// revokeLargeObjects is the installer's per-database step (T-1352): lo_create and the rest of the client-side
+// large-object API are executable by PUBLIC, and only the bootstrap superuser (their owner) can revoke
+// that, so the migration role cannot. Run as the superuser, connected to the product database.
+const revokeLargeObjects = `DO $lo$
+DECLARE f record;
+BEGIN
+  FOR f IN SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args FROM pg_proc p
+    WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE 'lo\_%' OR p.proname IN ('loread', 'lowrite'))
+  LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION pg_catalog.%I(%s) FROM PUBLIC', f.proname, f.args);
+  END LOOP;
+END
+$lo$`
+
+func (d *Database) revokeLargeObjects(ctx context.Context) error {
+	c, err := d.Admin(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close(ctx)
+	if _, err := c.Exec(ctx, revokeLargeObjects); err != nil {
+		return fmt.Errorf("revoke large-object functions from PUBLIC: %w", err)
+	}
+	return nil
+}
+
 // AppDSN connects as the runtime role. OwnerDSN connects as the migration role. AdminDSN connects as the
 // superuser, for tests that must break the rules on purpose.
 func (d *Database) AppDSN() string   { return d.s.dsn(RuntimeRole, d.s.appPass, d.Name) }
@@ -297,6 +346,17 @@ func (d *Database) LoginDSN(user, pass string) string { return d.s.dsn(user, pas
 // Owner, App and Admin open a single connection as that role. The caller closes it.
 func (d *Database) Owner(ctx context.Context) (*pgx.Conn, error) {
 	return d.s.connect(ctx, OwnerRole, d.s.ownerPass, d.Name)
+}
+
+// OwnerForTenant opens an owner connection whose app.tenant_id is a start-up parameter, so that a bulk fixture
+// load can pass FORCE RLS for one tenant without a statement timeout. The caller closes it.
+func (d *Database) OwnerForTenant(ctx context.Context, tenantID string) (*pgx.Conn, error) {
+	cfg, err := pgx.ParseConfig(d.OwnerDSN())
+	if err != nil {
+		return nil, err
+	}
+	cfg.RuntimeParams["app.tenant_id"] = tenantID
+	return pgx.ConnectConfig(ctx, cfg)
 }
 
 func (d *Database) App(ctx context.Context) (*pgx.Conn, error) {
@@ -316,7 +376,8 @@ func (d *Database) Migrate(t testing.TB) {
 	}
 }
 
-// Apply runs every *.sql file of fsys, in name order, as the owner role.
+// Apply runs every *.sql file of fsys, in name order, as the owner role. Like the server, it first runs
+// the preflight (T-1128) and applies nothing when that refuses.
 func (d *Database) Apply(ctx context.Context, fsys fs.FS) error {
 	names, err := fs.Glob(fsys, "*.sql")
 	if err != nil {
@@ -328,6 +389,9 @@ func (d *Database) Apply(ctx context.Context, fsys fs.FS) error {
 		return err
 	}
 	defer c.Close(ctx)
+	if _, err := preflight.Check(ctx, c); err != nil {
+		return err
+	}
 	for _, n := range names {
 		b, err := fs.ReadFile(fsys, n)
 		if err != nil {
@@ -337,6 +401,11 @@ func (d *Database) Apply(ctx context.Context, fsys fs.FS) error {
 		// statements. The file is repository content, not input.
 		if _, err := c.Exec(ctx, string(b)); err != nil {
 			return fmt.Errorf("migration %s: %w", n, err)
+		}
+		for _, stmt := range migrations.After(string(b)) {
+			if _, err := c.Exec(ctx, stmt); err != nil {
+				return fmt.Errorf("migration %s (after): %w", n, err)
+			}
 		}
 	}
 	return nil
@@ -407,6 +476,12 @@ func Breaches() []Breach {
 			Teardown: []string{`REVOKE activediq_catrust FROM activediq_app`}, Want: "activediq_catrust"},
 		{Name: "owns the database", Setup: []string{`ALTER DATABASE {db} OWNER TO activediq_app`},
 			Teardown: []string{`ALTER DATABASE {db} OWNER TO activediq_owner`}, Want: "database"},
+		{Name: "can execute lo_create through PUBLIC", Setup: []string{`GRANT EXECUTE ON FUNCTION pg_catalog.lo_create(oid) TO PUBLIC`},
+			Teardown: []string{`REVOKE EXECUTE ON FUNCTION pg_catalog.lo_create(oid) FROM PUBLIC`}, Want: "large-object"},
+		{Name: "can execute lo_from_bytea directly", Setup: []string{`GRANT EXECUTE ON FUNCTION pg_catalog.lo_from_bytea(oid, bytea) TO activediq_app`},
+			Teardown: []string{`REVOKE EXECUTE ON FUNCTION pg_catalog.lo_from_bytea(oid, bytea) FROM activediq_app`}, Want: "large-object"},
+		{Name: "member of a role that can execute lowrite WITH INHERIT FALSE", Setup: []string{`CREATE ROLE adq_breach_lo NOLOGIN`, `GRANT EXECUTE ON FUNCTION pg_catalog.lowrite(integer, bytea) TO adq_breach_lo`, `GRANT adq_breach_lo TO activediq_app WITH INHERIT FALSE`},
+			Teardown: []string{`REVOKE EXECUTE ON FUNCTION pg_catalog.lowrite(integer, bytea) FROM adq_breach_lo`, `DROP ROLE adq_breach_lo`}, Want: "large-object"},
 		{Name: "has CREATE on public", Setup: []string{`GRANT CREATE ON SCHEMA public TO activediq_app`},
 			Teardown: []string{`REVOKE CREATE ON SCHEMA public FROM activediq_app`}, Want: "CREATE"},
 		{Name: "has TEMPORARY on the database", Setup: []string{`GRANT TEMPORARY ON DATABASE {db} TO activediq_app`},
@@ -491,4 +566,12 @@ func (d *Database) ProbeAsRole(ctx context.Context, role string, stmts ...string
 		}
 	}
 	return out, nil
+}
+
+// One returns a server of the newest configured PostgreSQL version, for a test that is not a per-version
+// matrix (a spec test that runs the real handler once). It skips, or fails under CI, like EachVersion.
+func One(t *testing.T) *Server {
+	t.Helper()
+	v := Versions()
+	return start(t, v[len(v)-1])
 }

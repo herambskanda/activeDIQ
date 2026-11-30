@@ -4,9 +4,11 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/skenzeriq/activediq/internal/connector/ad/scope"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
 )
 
@@ -34,6 +36,16 @@ type ReadOptions struct {
 	// MaxValues caps the values returned per attribute; 0 means DefaultMaxValues. A cut attribute is
 	// named in Entry.Truncated.
 	MaxValues int
+	// ShowDeactivatedLink sends the show-deactivated-link control (2065), so link values of deleted
+	// objects (a deleted member of a live group) are returned. It does not show deleted objects.
+	ShowDeactivatedLink bool
+	// showDeleted sends the critical show-deleted control (417). It is unexported on purpose: only
+	// the fixed-shape functions in deletedread.go may set it (TM-D33 rule 3, T-1737 allow-list).
+	showDeleted bool
+	// ExtendedDN asks for extended DNs (<GUID=…>;<SID=…>;dn) in DN-syntax values, on the first
+	// request and on every range follow-up, so member values beyond the first range carry identity
+	// too. Entry.DN stays plain.
+	ExtendedDN bool
 }
 
 // Read reads one object by DN or GUID (base-scope search) and follows ranged attributes to the
@@ -85,6 +97,8 @@ func (s *Session) Read(ctx context.Context, ref dn.ObjectRef, attrs []string, op
 		ctrls = append(ctrls, f.control())
 	}
 
+	ctrls = append(ctrls, visibilityControls(opts)...)
+
 	req := make([]string, len(names))
 	for i, n := range names {
 		req[i] = n
@@ -108,15 +122,20 @@ func (s *Session) Read(ctx context.Context, ref dn.ObjectRef, attrs []string, op
 	if len(res.Entries) != 1 {
 		return nil, fail(CodeObjectNotFound, "", nil)
 	}
-	ent := newEntry(res.Entries[0].DN)
+	ent := newEntry(plainDN(res.Entries[0].DN))
 	pending := map[string]int{} // base name -> next range start still to fetch
 	asked := make(map[string]struct{}, len(names))
 	for _, n := range names {
 		asked[strings.ToLower(n)] = struct{}{}
 	}
-	absorb := func(raw *ldap.Entry) { absorbEntry(ent, pending, asked, raw) }
-	absorb(res.Entries[0])
+	absorb := func(raw *ldap.Entry) error { return absorbEntry(ent, pending, asked, raw) }
+	if err := absorb(res.Entries[0]); err != nil {
+		return nil, err
+	}
 
+	// A range follow-up of a deleted object needs the same visibility controls as the first request,
+	// or the DC answers noSuchObject / an empty memberOf for the rest of the values.
+	followCtrls := visibilityControls(opts)
 	// Follow ranges to the terminal "*" range, bounded by the value ceiling and a round-trip cap.
 	for round := 0; len(pending) > 0 && round < maxRangeRequests; round++ {
 		var next []string
@@ -132,14 +151,16 @@ func (s *Session) Read(ctx context.Context, ref dn.ObjectRef, attrs []string, op
 			break
 		}
 		clear(pending)
-		r, err := s.searchOnceLocked(ctx, base, ldap.ScopeBaseObject, objectClassPresent, next, nil)
+		r, err := s.searchOnceLocked(ctx, base, ldap.ScopeBaseObject, objectClassPresent, next, followCtrls)
 		if err != nil {
 			return nil, err
 		}
 		if len(r.Entries) != 1 {
 			return nil, fail(CodeObjectNotFound, "", nil)
 		}
-		absorb(r.Entries[0])
+		if err := absorb(r.Entries[0]); err != nil {
+			return nil, err
+		}
 	}
 	for key := range pending { // round-trip cap reached
 		ent.Truncated = append(ent.Truncated, key)
@@ -167,9 +188,18 @@ func sdHasSACL(sd []byte) bool {
 
 // absorbEntry merges one response into ent. Only attributes we asked for are kept or followed: a DC
 // (or proxy) that returns "foo;range=0-1" for something we never requested cannot make us loop.
-func absorbEntry(ent *Entry, pending map[string]int, asked map[string]struct{}, raw *ldap.Entry) {
+// An attribute name that is not valid UTF-8, or a range option with no base name, is a protocol
+// violation by the peer and refuses the whole entry with PROTOCOL_ERROR (T-1264); the name is never
+// echoed into the error.
+func absorbEntry(ent *Entry, pending map[string]int, asked map[string]struct{}, raw *ldap.Entry) error {
 	for _, a := range raw.Attributes {
-		name, _, hi, star, isRange := splitRange(a.Name)
+		if !utf8.ValidString(a.Name) {
+			return fail(CodeProtocol, "attribute name is not valid UTF-8", nil)
+		}
+		name, _, hi, star, isRange := SplitRange(a.Name)
+		if isRange && name == "" {
+			return fail(CodeProtocol, "ranged attribute has no base name", nil)
+		}
 		key := strings.ToLower(name)
 		if _, ok := asked[key]; !ok {
 			continue
@@ -181,4 +211,22 @@ func absorbEntry(ent *Entry, pending map[string]int, asked map[string]struct{}, 
 			delete(pending, key)
 		}
 	}
+	return nil
+}
+
+// visibilityControls are the controls that decide which objects and link values a read can see:
+// show-deleted (critical, internal only), show-deactivated-link and extended-DN. A range follow-up
+// repeats exactly these.
+func visibilityControls(opts ReadOptions) []ldap.Control {
+	var c []ldap.Control
+	if opts.showDeleted {
+		c = append(c, scope.ShowDeleted())
+	}
+	if opts.ShowDeactivatedLink {
+		c = append(c, scope.ShowDeactivatedLink())
+	}
+	if opts.ExtendedDN {
+		c = append(c, extendedDN{})
+	}
+	return c
 }

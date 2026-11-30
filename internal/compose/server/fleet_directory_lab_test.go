@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"github.com/skenzeriq/activediq/internal/connector/provider"
 	"math/big"
 	"net"
 	"strings"
@@ -22,12 +23,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
+	"github.com/skenzeriq/activediq/internal/compose/connectorbind"
 	"github.com/skenzeriq/activediq/internal/compose/tunnelbind"
 	"github.com/skenzeriq/activediq/internal/connector/labadmin"
-	"github.com/skenzeriq/activediq/internal/connector/write"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
@@ -56,16 +56,33 @@ import (
 // real one with mutual TLS; the component is the Mux a connector runs, dialled with a tenant-signed
 // certificate. Nothing is stubbed between the facts reader and the DC.
 
-// countedConnector counts the Read RPCs that reach the connector, so a refusal can be proved to have
-// read nothing.
-type countedConnector struct {
-	*labServer
-	reads atomic.Int32
+// readCounter counts the Read RPCs that reach the connector, so a refusal can be proved to have read
+// nothing. It wraps the registrar the production connectorbind.TunnelBinding registers on; the served
+// ConnectorServer is the production one, unmodified.
+type readCounter struct{ reads atomic.Int32 }
+
+func (c *readCounter) binding(b fleet.Binding) fleet.Binding {
+	return fleet.Binding{Contract: b.Contract, Register: func(id fleet.Identity, reg grpc.ServiceRegistrar) {
+		b.Register(id, countingRegistrar{ServiceRegistrar: reg, c: c})
+	}}
 }
 
-func (c *countedConnector) Read(req *connectorv1.ReadRequest, st grpc.ServerStreamingServer[connectorv1.ReadResponse]) error {
-	c.reads.Add(1)
-	return c.labServer.Read(req, st)
+type countingRegistrar struct {
+	grpc.ServiceRegistrar
+	c *readCounter
+}
+
+func (r countingRegistrar) RegisterService(desc *grpc.ServiceDesc, impl any) {
+	d := *desc
+	d.Streams = append([]grpc.StreamDesc(nil), desc.Streams...)
+	for i := range d.Streams {
+		if d.Streams[i].StreamName != "Read" {
+			continue
+		}
+		h := d.Streams[i].Handler
+		d.Streams[i].Handler = func(srv any, st grpc.ServerStream) error { r.c.reads.Add(1); return h(srv, st) }
+	}
+	r.ServiceRegistrar.RegisterService(&d, impl)
 }
 
 // tunnelPKI is a minimal fleet PKI: a tenant client CA and an installation server CA.
@@ -156,7 +173,7 @@ func TestLabDirectoryReadsOverTheSharedFleetHub(t *testing.T) {
 			t.Fatalf("open lab connector: %v", err)
 		}
 		t.Cleanup(closeLab)
-		conn := &countedConnector{labServer: lab}
+		conn := &readCounter{}
 
 		// The tenant of the install (audit genesis and data key) and a second tenant.
 		kek, err := keys.NewLocalProvider("test-kek", secret.FromBytes(bytes.Repeat([]byte{7}, 32)))
@@ -213,7 +230,11 @@ func TestLabDirectoryReadsOverTheSharedFleetHub(t *testing.T) {
 		t.Cleanup(gs.Stop)
 
 		// The connector component of tenant A dials in and serves the Connector contract on its tunnel.
-		binding := connectorTunnelBinding(t, conn)
+		prod, err := connectorbind.TunnelBinding(lab.Server())
+		if err != nil {
+			t.Fatalf("production tunnel binding: %v", err)
+		}
+		binding := conn.binding(prod)
 		dialComponent(ctx, t, l.Addr().String(), pki, tidA, labConnector, binding)
 		waitAttached(ctx, t, hub, tidA, labConnector)
 
@@ -246,7 +267,7 @@ func TestLabDirectoryReadsOverTheSharedFleetHub(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		userGUID := uuidText(write.GUIDToWire(ug).GetValue())
+		userGUID := uuidText(provider.GUIDToWire(ug).GetValue())
 		ctxA := authority.WithTenant(ctx, tidA.String())
 
 		t.Run("AC1 facts come from the connector, not ErrNoReads", func(t *testing.T) {
@@ -330,21 +351,6 @@ func TestLabDirectoryReadsOverTheSharedFleetHub(t *testing.T) {
 	})
 }
 
-// connectorTunnelBinding is the connector's side of the "connector" contract, serving srv.
-func connectorTunnelBinding(t *testing.T, srv connectorv1.ConnectorServer) fleet.Binding {
-	t.Helper()
-	sd := connectorv1.File_activediq_connector_v1_connector_proto.Services().ByName("Connector")
-	c, err := fleet.NewContract("connector", []protoreflect.ServiceDescriptor{sd}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return fleet.Binding{Contract: c, Register: func(id fleet.Identity, reg grpc.ServiceRegistrar) {
-		if id.Kind == fleet.KindConnector && !id.Tenant.IsZero() && id.ComponentID != "" {
-			connectorv1.RegisterConnectorServer(reg, srv)
-		}
-	}}
-}
-
 // dialComponent connects as the connector component (tid, comp) with a certificate the tenant CA signed,
 // verifies the server by the installation CA, opens Fleet.Tunnel and runs the component's Mux on it.
 func dialComponent(ctx context.Context, t *testing.T, addr string, pki tunnelPKI, tid tenant.ID, comp string, b fleet.Binding) {
@@ -378,7 +384,8 @@ func dialComponent(ctx context.Context, t *testing.T, addr string, pki tunnelPKI
 func waitAttached(ctx context.Context, t *testing.T, hub *gateway.Hub, tid tenant.ID, comp string) {
 	t.Helper()
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		// Describe is not served by the lab connector (UNIMPLEMENTED), and it is not a Read.
+		// Describe with no connection is refused INVALID_ARGUMENT by the connector (T-1258): any answer but UNAVAILABLE
+		// means the tunnel is attached, and it is not a Read.
 		_, err := connectorv1.NewConnectorClient(hub.Conn(tid, comp)).Describe(ctx, &connectorv1.DescribeRequest{})
 		if status.Code(err) != codes.Unavailable {
 			return

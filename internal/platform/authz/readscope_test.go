@@ -61,11 +61,11 @@ func TestReadScope_Empty(t *testing.T) {
 		scope authz.ReadScope
 		want  bool
 	}{
-		{"no grants", authz.NewReadScope(nil, nil, nil, ""), true},
-		{"a grant", authz.NewReadScope([]authz.ScopeGrant{{Include: inc}}, nil, nil, ""), false},
-		{"token with include", authz.NewReadScope([]authz.ScopeGrant{{Include: inc}}, &authz.TokenLayer{Include: inc}, nil, ""), false},
-		{"token with no include", authz.NewReadScope([]authz.ScopeGrant{{Include: inc}}, &authz.TokenLayer{}, nil, ""), true},
-		{"token but no grants", authz.NewReadScope(nil, &authz.TokenLayer{Include: inc}, nil, ""), true},
+		{"no grants", authz.NewReadScope(nil, nil, nil, nil, ""), true},
+		{"a grant", authz.NewReadScope([]authz.ScopeGrant{{Include: inc}}, nil, nil, nil, ""), false},
+		{"token with include", authz.NewReadScope([]authz.ScopeGrant{{Include: inc}}, &authz.TokenLayer{Include: inc}, nil, nil, ""), false},
+		{"token with no include", authz.NewReadScope([]authz.ScopeGrant{{Include: inc}}, &authz.TokenLayer{}, nil, nil, ""), true},
+		{"token but no grants", authz.NewReadScope(nil, &authz.TokenLayer{Include: inc}, nil, nil, ""), true},
 	}
 	for _, c := range cases {
 		if got := c.scope.Empty(); got != c.want {
@@ -78,7 +78,7 @@ func TestReadScope_methods_return_copies(t *testing.T) {
 	in := []authz.ScopeGrant{{Include: []authz.ScopeTerm{term(authz.TermSubtree, 1, 2)}, Exclude: []authz.ScopeTerm{term(authz.TermOneLevel, 1, 3)}}}
 	tok := &authz.TokenLayer{Include: []authz.ScopeTerm{term(authz.TermNamingContext, 1, 4)}}
 	reasons := []authz.ScopeReason{"scope_kind_unsupported:group_members"}
-	s := authz.NewReadScope(in, tok, reasons, "summary")
+	s := authz.NewReadScope(in, tok, nil, reasons, "summary")
 	fp := s.Fingerprint()
 
 	in[0].Include[0].Root = oid(99)
@@ -104,21 +104,21 @@ func TestReadScope_methods_return_copies(t *testing.T) {
 func TestReadScope_Fingerprint(t *testing.T) {
 	a, b := term(authz.TermSubtree, 1, 2), term(authz.TermNamingContext, 1, 3)
 	x := term(authz.TermOneLevel, 1, 4)
-	base := authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{a, b}, Exclude: []authz.ScopeTerm{x}}, {Include: []authz.ScopeTerm{x}}}, nil, nil, "one")
+	base := authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{a, b}, Exclude: []authz.ScopeTerm{x}}, {Include: []authz.ScopeTerm{x}}}, nil, nil, nil, "one")
 
 	same := authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{x}}, {Include: []authz.ScopeTerm{b, a}, Exclude: []authz.ScopeTerm{x}}},
-		nil, []authz.ScopeReason{"r"}, "different text")
+		nil, nil, []authz.ScopeReason{"r"}, "different text")
 	if base.Fingerprint() != same.Fingerprint() {
 		t.Error("order, reasons and summary must not change the fingerprint")
 	}
 
 	differs := map[string]authz.ReadScope{
-		"include vs exclude": authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{a, b, x}}, {Include: []authz.ScopeTerm{x}}}, nil, nil, ""),
-		"other kind":         authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{term(authz.TermOneLevel, 1, 2), b}, Exclude: []authz.ScopeTerm{x}}, {Include: []authz.ScopeTerm{x}}}, nil, nil, ""),
-		"other connection":   authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{term(authz.TermSubtree, 9, 2), b}, Exclude: []authz.ScopeTerm{x}}, {Include: []authz.ScopeTerm{x}}}, nil, nil, ""),
-		"merged grants":      authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{a, b, x}, Exclude: []authz.ScopeTerm{x}}}, nil, nil, ""),
-		"empty token layer":  authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{a, b}, Exclude: []authz.ScopeTerm{x}}, {Include: []authz.ScopeTerm{x}}}, &authz.TokenLayer{}, nil, ""),
-		"no grants":          authz.NewReadScope(nil, nil, nil, ""),
+		"include vs exclude": authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{a, b, x}}, {Include: []authz.ScopeTerm{x}}}, nil, nil, nil, ""),
+		"other kind":         authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{term(authz.TermOneLevel, 1, 2), b}, Exclude: []authz.ScopeTerm{x}}, {Include: []authz.ScopeTerm{x}}}, nil, nil, nil, ""),
+		"other connection":   authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{term(authz.TermSubtree, 9, 2), b}, Exclude: []authz.ScopeTerm{x}}, {Include: []authz.ScopeTerm{x}}}, nil, nil, nil, ""),
+		"merged grants":      authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{a, b, x}, Exclude: []authz.ScopeTerm{x}}}, nil, nil, nil, ""),
+		"empty token layer":  authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{a, b}, Exclude: []authz.ScopeTerm{x}}, {Include: []authz.ScopeTerm{x}}}, &authz.TokenLayer{}, nil, nil, ""),
+		"no grants":          authz.NewReadScope(nil, nil, nil, nil, ""),
 	}
 	seen := map[[32]byte]string{base.Fingerprint(): "base"}
 	for name, s := range differs {
@@ -130,8 +130,8 @@ func TestReadScope_Fingerprint(t *testing.T) {
 	}
 
 	// The token layer is a layer of its own: the same terms as a grant are not the same scope.
-	tokA := authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{a}}}, &authz.TokenLayer{Include: []authz.ScopeTerm{b}}, nil, "")
-	tokB := authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{b}}}, &authz.TokenLayer{Include: []authz.ScopeTerm{a}}, nil, "")
+	tokA := authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{a}}}, &authz.TokenLayer{Include: []authz.ScopeTerm{b}}, nil, nil, "")
+	tokB := authz.NewReadScope([]authz.ScopeGrant{{Include: []authz.ScopeTerm{b}}}, &authz.TokenLayer{Include: []authz.ScopeTerm{a}}, nil, nil, "")
 	if tokA.Fingerprint() == tokB.Fingerprint() {
 		t.Error("swapping grant and token terms must change the fingerprint")
 	}

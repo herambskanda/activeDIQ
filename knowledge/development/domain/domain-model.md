@@ -297,7 +297,7 @@ DC choices of a `draft` clears both, because the earlier run no longer describes
 credential edit binds a new DM-11 row and replaces the old one, as a swap does (DM-11.I5).
 
 I9 **Activation gate.** `draft → active` needs a `last_verification_id` row completed no more than
-15 minutes earlier (spec FR-17), whose result **qualifies**: either (a) its verdict is `pass`, or
+15 minutes earlier (spec FR-17), whose result **qualifies**: either (a) its verdict is `pass` (its V7 outcome is `pass` or `warn`: a `warn` is not a fail, T-1245), or
 (b) its verdict is `refused`, V7 (over-privilege) is the only check with outcome `fail`, no check is
 `could_not_verify`, and every V7 finding fingerprint is in the acknowledged set of the Tier0Override
 in force for the current credential (DM-25). An override never covers a V8 failure, `could_not_verify`
@@ -328,10 +328,12 @@ A restart during a scheduled run therefore never demotes an `active` connection 
 
 I11 **Write gate** (TM-D1, spec FR-35, H10). For an Entra connection read EV3 for V7 and EV4 for
 V8 throughout (DM-24 "Checks"). The gate is **open** only when the
-`last_verification_id` row has V7 outcome `pass`, or V7 outcome `fail` with every V7 fingerprint
-acknowledged by the Tier0Override in force (I9 (b)). A V7 outcome of `could_not_verify` or
+`last_verification_id` row has V7 outcome `pass` or `warn`, or V7 outcome `fail` with every V7
+fingerprint acknowledged by the Tier0Override in force (I9 (b)). A V7 outcome of `could_not_verify` or
 `not_run` closes the gate, because an unanswered rights question fails closed, as it does at
-onboarding (spec §7 ◆). There is no grace period. The security-architect review of T-0168
+onboarding (spec §7 ◆). There is no grace period. A `warn` (broad-principal exposure on a `tier0`
+object, the customer's own ACL, T-0237) reads as `pass` here and at I9: it needs no acknowledgement,
+it is never put in an override's set, and Health shows it as needs-attention with the count (T-1245). The security-architect review of T-0168
 confirmed this (§11 Q13, closed).
 
   **The connector's gate is stricter, on purpose** (connector contract §8.2, TM-D1 inside the
@@ -371,7 +373,7 @@ uses only the edges of ADR-0005 rule 3:
   Evaluating the gate reads the connection row, the `last_verification_id` row with its V7
   outcome and V7 fingerprints, and the newest Tier0Override of the connection and current
   credential (DM-25.I3). It also makes one indexed lookup for a run of that credential with V7
-  `pass` completed after the override's `acknowledged_at`, the clearance of DM-25. All four are
+  `pass` or `warn` completed after the override's `acknowledged_at`, the clearance of DM-25. All four are
   indexed point or range reads, bounded by the per-run V7 finding count, and need no directory
   access.
 
@@ -469,7 +471,7 @@ I6 depend on it.
 (`not_after` within the reminder window) `→ rotated` (replaced, I5) `| revoked`. `rotated` and
 `revoked` are terminal.
 
-### DM-12 Component · T · owner `platform/fleet`
+### DM-12 Component · T (components, client CAs) and P (server CA) · owner `platform/fleet`
 **Definition.** An enrolled remote process with its own mTLS identity. In v1 that is a remote
 **connector**; from M3 also agent modules (**addc**, **fileserver**). The embedded connector has no identity and is not a
 Component (ADR-0002). One shape covers both kinds ("parameterise, don't clone").
@@ -482,6 +484,10 @@ from a message. I2 An enrollment token is single-use, expiring, stored hashed, a
 account holding the enrollment permission. I3 Certificate rotation keeps the Component identity.
 **Lifecycle.** `pending` (token issued) `→ enrolled → active → revoked → removed`. Reachability is
 health.
+**Server CA (T-0735, ADR-0008).** One installation-scope row (`fleet_server_ca`, no `tenant_id`) signs the gateway's
+ServerAuth leaves and nothing else; its pin is the one pin every tenant's enrolment material carries. Its key is
+sealed under the installation DEK and destroyed when the row leaves `active` (`active → retired → withdrawn`).
+Component identities stay under the per-tenant client CAs (`fleet_ca`).
 
 ### DM-13 ConnectorBinding · T · owner `directory/connection` (ADR-0003 F1)
 **Definition.** It routes a connection to the connector(s) that serve it. The binding is data, not
@@ -547,6 +553,17 @@ and groups only, I9) · `state`.
   ([cross-NC move](https://learn.microsoft.com/en-us/openspecs/windows_protocols/MS-ADTS/8bcbd10f-f98b-4881-84b0-290db509cc18)).
   So sync treats an add of a known GUID in another NC as a **move**, never a delete plus a create,
   and a resync diffs the whole forest by GUID, never one NC at a time `[LAB: Windows]`.
+  **Late old-domain feed (ad-expert consult, 2026-11-14, T-1486).** Yes: the old NC's feed can deliver a
+  change for the GUID after the new NC's. DirSync cookies are per DC and per NC and the feeds are independent,
+  so observation time is no evidence of ownership; a late tombstone from the old NC even has the later
+  `observed_at`. A true cross-domain move keeps `objectGUID` and gives a new `objectSid` (old one to
+  `sIDHistory`) ([MS-ADTS](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/)); ADMT
+  clones with a new GUID, so it never shares one. The exact form of the old NC's change (deleted instance with
+  the same GUID) is `[UNVERIFIED]` `[LAB: Windows]`; Samba may differ. Rule in force: `nc_guid` moves only on a
+  LIVE change; a deleted or recycled change from an NC that does not own the row is ignored (counted stale), so
+  it cannot delete the object, flip `nc_guid` or change primary-group edges (`patch.go`, test
+  `TestPatchStaleOldDomainChangeAfterCrossDomainMove`). Residual `[UNVERIFIED]`: a late LIVE old-NC change
+  (an un-replicated old DC) would still move `nc_guid`; the SID-domain-prefix check is a follow-up ticket.
 - I2 `dn` is display-only and is refreshed on every observation.
 - I3 Secret attributes are never stored (X4, safe-primitives LF-38).
 - I4 There is one current row per identity. Its past values live in ChangeRecord (DM-18).
@@ -609,9 +626,10 @@ attributes read from the domain's writable DC, so the row carries `observed_at` 
 | `inputs_read` | bitmask, see I5b | Unknown vs absent | |
 | Group edges | `member` links (DM-17, transitive) and the primary-group edge; `groupType` (scope and security bit) | PSO group resolution | Scope filter open: LAB-PS-08 |
 | PSO links | `msDS-PSOAppliesTo` on each PSO (a user or a group) | direct link wins over every group link | |
-| Domain policy (per domain) | `maxPwdAge`, `lockoutDuration`, `msDS-LogonTimeSyncInterval`, `msDS-Behavior-Version` | the policy when no PSO resolves; the lag floor; PSOs have no effect below functional level 2008 | Stored as negative 100 ns deltas: magnitude is used. Only `MinInt64` is documented as "never" for a max age; a stored 0 is Unknown until LAB-PW-11 |
+| Domain policy (per domain) | `maxPwdAge`, `lockoutDuration`, `msDS-LogonTimeSyncInterval`, `msDS-Behavior-Version` | the policy when no PSO resolves; the lag floor; PSOs have no effect below functional level 2008 (`functional_level` < 3 gives the domain policy; unread gives Unknown, reason `domain_level_not_read`; T-1134) | Stored as negative 100 ns deltas: magnitude is used. Only `MinInt64` is documented as "never" for a max age; a stored 0 is Unknown until LAB-PW-11 |
 | PSO values | `msDS-PasswordSettingsPrecedence`, `msDS-MaximumPasswordAge`, `msDS-LockoutDuration`, `objectGUID`, name | the winning PSO's values and name | Equal-precedence tie-break by GUID: LAB-PS-07 |
-| RODC krbtgt marker | `msDS-SecondaryKrbTgtNumber` present | no PSO for the RODC `krbtgt_nnnnn` | **Not yet an input** (LAB-PS-10) |
+| RODC krbtgt marker | `msDS-SecondaryKrbTgtNumber` present (`rodc_krbtgt`; nil = not read, not a marker) | no PSO for the RODC `krbtgt_nnnnn` | Input since T-1134 (LAB-PS-10; lab-proof on Windows only) |
+| PSO set readability | the Password Settings Container read result | `psos_read_at` is set only when a PSO came back or list rights were proven; **zero rows from an unreadable container is not a read** (LAB-PS-12) | `inventory.PSOSetRead.ReadAt`; the DACL evaluation that sets `ListProven` is not built (T-1134 follow-up) |
 
 Not inputs, by design: `lastLogon`, `logonCount`, `badPwdCount` and `badPasswordTime` (per-DC, never stored,
 reports-2a D5); `msDS-ResultantPSO`, `msDS-User-Account-Control-Computed` and
@@ -708,13 +726,27 @@ I4 A DirSync cookie is reused only on the DC that issued it. On another DC it ma
 return everything, or be rejected with `0000203D`. All three outcomes end in `resync_required`
 ([DirSync](https://learn.microsoft.com/en-us/windows/win32/ad/polling-for-changes-using-the-dirsync-control)).
 I5 DirSync does not report the children of a moved or renamed parent. Their `dn` and `ancestry`
-are re-derived from the parent's new position, not awaited from the feed. I6 A Graph delta token
+are re-derived from the parent's new position, not awaited from the feed. Realised (T-0948, T-0988): on a move the inventory writer rewrites `ancestry`, then each descendant's `dn` (typed `dn.Rebase`, by RDN position, not a text replace) and its dn search key in the same transaction; an unrebasable dn becomes empty (unknown), never stale. I6 A Graph delta token
 expires after 7 days (`syncStateNotFound`), and `410 Gone` also means a full sync
 ([delta query](https://learn.microsoft.com/en-us/graph/delta-query-overview)). The AD reader
 contract (show-deleted control `1.2.840.113556.1.4.417` with DirSync, an `objectClass` filter
 rather than `objectCategory`, and `isDeleted` requested) belongs to T-0018.
 **Lifecycle.** `initial_sync → incremental ⇄ resync_required`. It is `paused` while the connection
 is suspended.
+**Realised so far (T-1190).** `sync_cursors` (migration 0070, `-- write-class system`, forced RLS, no DELETE for the
+runtime role) is keyed `(tenant_id, connection_id, partition)`; `partition` is the NC's lower-case objectGUID or a Graph
+resource token such as `users`. `internal/directory/sync.Store` is its only writer and takes the caller's `store.Tx`, so
+the cursor commits with the inventory rows it covers (I1). The lease is `jobs.Lease` named `sync.cursor.<connection>.<partition>`
+(`sync.LeaseName`). `Claim` right after `jobs.AcquireLease` raises the stored `lease_fencing_token`; every other write
+(`Advance`, `CompleteFull`, `RequireResync`, `Position`) is a compare-and-set that refuses a lower token with `ErrFenced`
+(I2). The store cannot look at `platform_leases` (only `jobs` may name it), so a holder that has not yet been fenced
+by a `Claim` is stopped by its own `jobs.RenewLease` failing: renew before the commit that matters. The lifecycle is
+a Go matrix (`sync.CanTransition`) and the same matrix in a trigger; `paused` is entered by `PauseConnection`, and
+`ResumeConnection` always sets `resync_required` and drops the cookie. The cookie is `sync.Cookie`, which prints as a
+placeholder under every fmt verb, slog and JSON; the `Cursor` view returned by `Get`/`List` has no cookie field. The DirSync
+cookie itself is first used by the DirSync ticket; slice 2 of T-1188 uses `state` and `last_full_sync_at`.
+**Realised so far (T-1196, I3).** The reconcile (`sync.Engine.Reconcile`, `inventory.Ingester.Reconcile`) lists every managed domain NC by `objectGUID` and diffs the union against `directory_objects` by GUID, so a cross-domain move is never a delete (DM-16.I1). Live rows no listing holds become `deleted`, never `purged` (a live search cannot see tombstones); a tombstone still absent after the caller's `PurgeAfter` becomes `purged`. The edges that end at them are removed and the closure follows in the same transaction. An incomplete listing writes nothing; a listing that does not hold its own NC head (an empty one included) is not authoritative and is refused; and a diff over 20 % of the live objects, of the forest or of any one naming context, is refused whole (`ErrMassDelete`). An operator with `connections.mass_delete.acknowledge` (step-up, human only) may acknowledge a recorded refusal with a note; that allows the next reconcile of the connection to exceed the share once (`MassDeleteStore`, `sync_mass_delete_refusals`), and a second refusal needs a new note.
+**Realised so far (T-1197, patch apply).** A DirSync `ObjectChange` is applied by the inventory writer's patch mode (`Ingester.ApplyPatches`; `sync.ChangeMapper` + `sync.Applier`), never as a snapshot: only the attributes the change names are written (a CLEARED one is absent-and-read), `VALUES_ADDED`/`REMOVED` of `member` are incremental edges, `DELETED`/`RECYCLED` set the state and keep GUID, parent and ancestry. The result is the same for every order of the changes and every batch split, and a replay changes nothing (CC-FEED-16). I5 is realised for `ancestry` only (re-derived from the stored parent row, and for all descendants when a parent arrives or changes); the descendants' display `dn` is not yet re-derived on a rename or move (follow-up). **Fails closed on membership (security review):** member edges are an authorization input, so a change that cannot be applied in full never leaves an edge active that it may have removed: a `VALUES_REMOVED` (or a whole `SET`) naming a member without a GUID, a change the mapper refuses, and a member change for a non-group each put the object's GUID in `NeedsRead` and, for a stored group, end its active `member` edges until a full read names them again. An unresolved add only under-grants and stays as it is.
 
 ### DM-20 Correlation · D · owner `directory/inventory`
 **Definition.** It asserts that an AD object and an Entra object are the same identity. Only a
@@ -1017,7 +1049,7 @@ type (connector contract §8.4, `VerificationCheck`):
 | AD | Entra | Meaning | Role in the gates |
 | --- | --- | --- | --- |
 | V1–V6 | EV1, EV2 | V1 locate, V2 clock, V3 transport, V4 authenticate, V5 identity, V6 topology. EV1 token (the certificate obtains an app-only token), EV2 tenant identity (the token's tenant is the connection's `directory_identity`) | A fail makes the verdict `failed` |
-| V7 | EV3 | Over-privilege. V7: Tier-0 group membership, constructed rights and DACL on `tier0` objects, delegation. EV3: a deny-list permission, any directory role (active or eligible), an **unexpired** password credential | The check the gates read. `fail` is overridable by a DM-25 acknowledgement (DM-10.I9 (b), I11) |
+| V7 | EV3 | Over-privilege. V7: Tier-0 group membership, constructed rights and DACL on `tier0` objects, delegation. EV3: a deny-list permission, any directory role (active or eligible), an **unexpired** password credential | The check the gates read. `fail` is overridable by a DM-25 acknowledgement (DM-10.I9 (b), I11). `warn` (V7: a broad principal's right on a `tier0` object, the customer's own ACL, `exposure.tier0_broad_principal`) is not a fail: the gates read it as `pass`, nothing is acknowledged, and Health shows the count (T-1245) |
 | V8 | EV4 | Read sufficiency. V8: R1 and R2 on every managed domain NC. EV4: a permission an enabled row needs and the app lacks (block for the read rows, warn for write rows) | `fail` is never overridable (FR-12) |
 | V9 | EV5 | Excess in managed scope. V9: rights beyond the enabled families in a managed OU. EV5: a permission beyond the enabled rows, an extra key credential, an expired password credential, an owner | `warn` only; never changes the verdict |
 
@@ -1033,9 +1065,9 @@ derived **per kind**, and the connector computes it (contract §8.4):
 | Kind | Checks | Registered codes | `qualifier` |
 | --- | --- | --- | --- |
 | `TIER0_GROUP_MEMBERSHIP` | V7 | `over.tier0_group` | the first group hop's GUID; the SID for a foreign security principal |
-| `EXCESSIVE_RIGHT` (AD) | V7, V9 | V7: `over.tier0_write`, `over.tier0_child`, `over.tier0_write_dacl`, `over.tier0_write_owner`, `over.tier0_write_sacl`, `over.tier0_control_access`, `over.tier0_validated_write`, `over.tier0_confidential_read`, `over.tier0_generic_all`, `over.tier0_generic_write`, `over.tier0_delete_tree`, `over.tier0_c19_control` (TM-D27 rule 8: a rule-2 right on, or ownership of, a C19 object). V9: `over.managed_ou_<kind slug>` | `right.ad.object_type`, else the ACE's `trustee_group`, else its `trustee` |
+| `EXCESSIVE_RIGHT` (AD) | V7, V9 | V7: `over.tier0_write`, `over.tier0_child`, `over.tier0_write_dacl`, `over.tier0_write_owner`, `over.tier0_write_sacl`, `over.tier0_control_access`, `over.tier0_validated_write`, `over.tier0_confidential_read`, `over.tier0_generic_all`, `over.tier0_generic_write`, `over.tier0_delete_tree`, `over.tier0_c19_control` (TM-D27 rule 8: a rule-2 right on, or ownership of, a C19 object). V9: `over.managed_ou_<kind slug>`; R15 (b), TM-D33 (T-1735): `over.deleted_objects_grant_unused`, `over.deleted_objects_beyond_list_contents`, `over.deleted_objects_owner_not_system`, `exposure.deleted_objects_broad_principal` | `right.ad.object_type`, else the ACE's `trustee_group`, else its `trustee` |
 | `DELEGATION_CONFIGURED` | V7 | `over.delegation_unconstrained`, `over.delegation_constrained`, `over.delegation_protocol_transition`, `over.delegation_rbcd` | empty |
-| `MISSING_RIGHT` | V8, V9, EV4 | `missing.read_domain`, `missing.family_right`; Entra `missing.entra_permission` | AD: as AD `EXCESSIVE_RIGHT`; Entra: `app_role_id` |
+| `MISSING_RIGHT` | V8, V9, EV4 | `missing.read_domain`, `missing.read_reports`, `missing.family_right`; Entra `missing.entra_permission` | AD: as AD `EXCESSIVE_RIGHT`; Entra: `app_role_id` |
 | `ENTRA_DENY_LIST_PERMISSION` | EV3 | `over.entra_deny_list_permission` | `app_role_id` |
 | `ENTRA_DIRECTORY_ROLE` | EV3 | `over.entra_directory_role` | `role_definition_id`, with `@<group id>` appended when held through a role-assignable group |
 | `EXCESSIVE_RIGHT` (Entra) | EV5 | `over.entra_extra_permission` | `app_role_id` |
@@ -1222,7 +1254,7 @@ Each is reported only when it is the event that ended the override (I3).
     derivation's predicate: the insert emits `.cleared` for override O if, and only if, after the
     insert O's derived `cleared_by_verification_id` is this run (I3). That requires all of these:
     - the run's `connection_id` and `credential_id` equal O's;
-    - V7 is `pass`;
+    - V7 is `pass` or `warn`;
     - `completed_at` is after O's `acknowledged_at`;
     - no earlier run qualified;
     - neither `superseded_at` nor `ended_at` of O is earlier.
@@ -1254,7 +1286,7 @@ review (spec OQ-2) and recorded by T-0168. **Replaces (ME):** none documented.
 **Key attributes:** `connection_id` · `partition` (as DM-19) · `kind` (`initial`, `incremental`,
 `full`) · `started_at` · `completed_at` · `data_as_of` · `last_change_at` · `objects_read` ·
 `objects_changed` · `dc_dsa_guid` (AD: the DC used) · `result` (`complete`, `partial` with the
-domain that failed, or `failed`) · `cause` (a registered code, spec §8.3 H1–H14). Sub-entity
+domain that failed, or `failed`) · `cause` (a registered code, spec §8.3 H1–H15; H15 is the generic "read failed, cause not identified" code, and a store error has no code because the row cannot be written, T-1305). Sub-entity
 **DcObservation**, written once per cycle and keyed by `(connection_id, dsa_guid, observed_at)`:
 `reachable` · `clock_skew_ms` · `invocation_id_changed` · `error_code`. An Entra connection has no
 DcObservation.
@@ -1275,6 +1307,25 @@ DcObservation.
 - I5 The one-word status, the freshness label and the greyed "not checked since" rows (spec §8.1
   rules 3–5) are computed when read, from DM-26, DM-24 and DM-19, and are never stored.
   Rights rows come from DM-24. DM-26 holds only the per-cycle checks (connectivity, clock, DCs).
+
+- I6 **Written by** `directory/sync` (T-1200, migration 0101). The complete row and the cycle's
+  `PassNCs` pass, cursor move and inventory rows of the last batch share one transaction, so their
+  `xmin` is the same and `data_as_of` is that transaction's time. `last_change_at` is that time when
+  the cycle changed an object, else the previous complete row's value. A failed row is written only when
+  the typed failure maps to a registered cause (`sync.CauseOf`, by the connector's `ErrorCode`:
+  `BIND_FAILED` H7, `TRANSPORT_SECURITY` H8, `INSUFFICIENT_RIGHTS` H11); `UNREACHABLE_DC` maps to
+  nothing, because one code covers a dead DC, a cancelled call, a DSA pin mismatch (the DC answered) and
+  an unnamed bound DC, and H2 is a fact about the whole DC set that a reader bound to one DC cannot
+  observe (T-1307 splits the code, T-1308 maps it); a failure
+  no cause fits (a stream cut off, a store error, an unreachable DC) writes no row and the cycle report says so, because
+  a nearest-looking cause would put a cause on the timeline nobody observed `[OPEN → product: a
+  registered "read failed, cause unknown" code]`. A DcObservation is written for the DC that served a
+  complete read, with `clock_skew_ms` from the connector's observation; `invocation_id_changed` is NULL
+  ("not checked") until the change-feed brick compares invocation ids (H3/H4). Only complete rows exist
+  today: `partial` is in the schema for the multi-resource Entra cycle.
+- I7 **Deletion** is the database function `sync_cycles_retain()` (SECURITY DEFINER, tenant from
+  `app.tenant_id`, window fixed at 30 days, newest complete row per partition kept); the runtime role
+  has no DELETE and no UPDATE, and a trigger refuses UPDATE from every role.
 
 **Lifecycle.** None is stored (X5).
 
@@ -1299,7 +1350,7 @@ workflow requester. **Replaces (ME):** the technician (ADM-126) and workflow req
 (ADM-117).
 **Key attributes:** `kind` (`local`, `sso` with issuer+subject, `directory` with
 connection+GUID) · `directory_ref` (connection+GUID: required for `directory`, optional for `sso`,
-null for `local`) · `display_name` · `email` · `mfa_required` · `state` · `created_by`.
+null for `local`) · `display_name` · `email` · `language` (optional BCP 47 tag the account chose for the console, canonical case; null = fall back to Accept-Language; own-account API `GET /account/profile`, `PUT`/`DELETE /account/profile/language`) · `mfa_required` · `state` · `created_by`.
 **Invariants.** I1 Local accounts always require MFA (ADM-142). I2 A `directory` account is
 disabled, and its sessions revoked, when sync observes the AD user disabled or deleted, or out of
 every scope the account was admitted through. Sign-in also refuses it when `accountExpires` is in
@@ -1524,7 +1575,9 @@ revoked. Group delegation (ADM-128) is unaffected for every other role.
 **Key attributes:** `subject` (account, or directory user as connection+GUID) · `method` (totp,
 webauthn, email_otp, sms_otp) · `sealed_secret` or `public_credential` · `authority_anchor`
 (`ad_plane` or `owner_approval`, with the proof's audit reference; I3) · `label` · `last_used` ·
-`state` · `expires_at` (pending only) · `confirm_attempts` · `paused_until`. Attempts are rows of
+`state` · `expires_at` (pending only, 10 min) · `confirm_attempts` (pending only, max 5) · `paused_until` ·
+`cooling_off_until` · `notice_state` (`pending`, `sent`, `failed` while retrying, `abandoned`; ENH-09 §6.5) ·
+`last_used_step` · `failed_attempts` · `replaces` (previous enrollment ID, nullable). Attempts are rows of
 the companion table `authn_totp_failures` (enrollment, time, `succeeded`).
 **Invariants.** I1 Seeds are sealed and never returned after enrollment. I2 Zero-touch factors
 (email or mobile already in AD or HR) are read live and are not enrollments. I3 **Authority
@@ -1551,29 +1604,37 @@ the step (a trigger allows it nowhere else), which removes it from the count. `p
 I6 **Pending expiry.** A `pending` enrollment expires 10 minutes after creation, or at the 5th wrong
 confirm (`confirm_attempts`), whichever is first; `expired` is terminal. A row is created `pending`,
 unused and unpaused, with `expires_at` set; the database refuses any other INSERT.
-I7 **Active cap.** An account has at most 3 `active` console TOTP enrolments (T-0422). Sign-in tests
+I7 **Active cap.** An account has at most 2 `active` console TOTP enrolments (T-0422). Sign-in tests
 every active enrolment per attempt, so without a cap the online guess rate would scale with N × the I5
 budget. A trigger refuses the transition into `active` (SQLSTATE `AD409`, `ErrActiveCap`) under a
 per-account advisory lock, and only under READ COMMITTED (the count is re-read after the lock). Under
 REPEATABLE READ or SERIALIZABLE the activation is refused with `AD409`: a transaction-level snapshot
 would hide a concurrent commit, and SSI does not catch a race with a READ COMMITTED writer. Revoking one
 frees a slot. End-user (directory-keyed) enrolments are not counted.
+I8 **One active end-user TOTP** (ENH-09 §9). A directory-user subject (connection+GUID) has at most one `active` TOTP; confirming a new one revokes the old and sets `replaces`.
+I9 **End-user enrolment** (the end-user analogue of I3, so the two are not confused). An end-user TOTP is created only after the subject's own AD authentication in the same ceremony: `authority_anchor` = `ad_plane`, never `owner_approval`. Replacing it needs the existing factor (ENH-09 §6.3a); otherwise a technician-verified reset (an Action, `authenticator.reset`). I3 stays as written for `webauthn` console accounts.
+I10 **Cooling-off.** A TOTP enrollment cannot satisfy DM-38 before `cooling_off_until` (I7 above is the active cap; this is a separate rule).
+I11 **Notice.** Every enrol, replace and reset writes the audit events of the event catalogue under DM-80 and queues a notice. An `active` enrollment whose `notice_state` is not `sent` cannot satisfy DM-38; `abandoned` (all retries over 24 h failed) never becomes usable until a later notice is delivered.
 **Lifecycle.** `pending → active → revoked`; `pending → expired | revoked`. `expired` and `revoked` are
 terminal.
+**Principal kind (ENH-09 §6.1a).** The audit actor of end-user self-service enrolment is a **directory-user principal** (`connection_id` + objectGUID), not a console account. It exists only for the one ceremony, is minted after `VerifyUser`/SPNEGO succeeds, carries no role and no permission, and cannot call any Action. ADR-0005 rule 10 item 10 lists this write as bookkeeping.
 
 ### DM-38 CallerVerification · T · owner `modules/helpdesk` (ENH-09)
 **Definition.** One challenge a technician issues to prove a caller is the target user before a
 reset or unlock. **Replaces (ME):** none. It extends the reset console (ADM-136); caller
 verification is ENH-09 (scope lock §3.5).
 **Key attributes:** `technician_account_id` · `target` (connection+GUID) · `factor` ·
-`destination_masked` · `code_mac` · `expires_at` · `attempts` · `operation_id` · `state`.
+`destination_masked` · `code_mac` · `expires_at` · `attempts` · `operation_id` · `state` ·
+`delivered_at` · `verified_at` · `authorised_until` (`verified_at` + 5 min) · `factor_enrolled_at` (TOTP only, for the age badge).
+`factor` is `email_otp` | `sms_otp` | `totp` (names match DM-37 `method`); there is no `channel` attribute. Code length (6) and max attempts (3) are constants of the rule set (ENH-09 §4), not stored per row.
 **Invariants.** I1 The destination comes only from data held before the call (AD or HR), never
 from what the technician types. I2 The code is never stored in clear or logged. `code_mac` is a
 keyed MAC under a key derived from the tenant data key (DM-02), never a plain hash, because a
 plain hash of a six-digit code is enumerated in milliseconds. I3 A verified
 challenge authorises Actions only on its target, once, within its window. I4 The factor is
 recorded in the same audit event as the reset.
-**Lifecycle.** `issued → verified | failed | expired | cancelled`.
+I5 At most one open challenge per target; a new issue cancels the old. I6 Issue and attempt rate limits (ENH-09 §4.3, §4.6, §4.7) are enforced in the database, not in memory. I7 Technician ≠ target. I8 The destination was not changed in the last 24 h (or the tenant fallback applies when replication metadata is missing). I9 `factor = totp` is refused during the enrollment's cooling-off (DM-37.I10) or when its `notice_state` is not `sent` (DM-37.I11).
+**Lifecycle.** `issued → verified | failed | expired | cancelled`; `verified → consumed` when the Action runs, or `verified → expired` when `authorised_until` passes.
 
 ### DM-39 IdentityProvider · T · owner `platform/authn`
 **Definition.** A customer IdP the console trusts for sign-in (ADM-143), with the rules that turn
@@ -1901,6 +1962,13 @@ change emits an event. I4 Details never carry a `Secret`. Targets keep a display
 DN and name as they were at the time, because DNs change. That snapshot is personal data and is
 erasable under X11, subject to §11 Q9.
 **Lifecycle.** `appended → checkpointed → archived → purged`, all derived (X5), never a column.
+
+**Event catalogue: ENH-09 (full names, verbatim for builders and tests; spec §6.6).** Each records the actor, target GUID, connection, method and source address, never a code or seed.
+- `authenticator.enrol.started`, `authenticator.enrol.confirmed`, `authenticator.enrol.failed` (reason), `authenticator.enrol.refused` (reason), `authenticator.enrol.replaced`
+- `authenticator.reset.done` (technician, verification factor, the factor's age, challenge ID; DM-38.I4)
+- `authenticator.notice.sent`, `authenticator.notice.failed`, `authenticator.notice.abandoned`, `authenticator.notice.resent` (tenant-owner "resend notice")
+- `callerverification.issued`, `callerverification.verified`, `callerverification.failed`, `callerverification.expired`, `callerverification.cancelled`
+Console-side events (`authn.*`) are listed with their owning package in the blueprint.
 `checkpointed` means `seq` ≤ the `seq` of the tenant's latest ChainCheckpoint (DM-81).
 `archived` means the event's partition has been exported, and it stays verifiable from the export
 and the checkpoints. `purged` means the retention role dropped the partition, which it may do
@@ -2002,6 +2070,54 @@ collection.
 **Invariants.** I1 `tenant_id` and `component_id` are stamped from the client certificate; nothing in the
 payload names them (S1). I2 `(tenant_id, component_id, agent_seq)` is unique, so redelivery of an identical record is
 idempotent; the same seq with a different `content_sha256` is a divergence (alert, stored row kept). I3 `reported_dc_guid` is data to cross-check, never identity.
+
+### DM-90 MigrationProject · T · owner `modules/migration`
+**Definition.** One ManageEngine-to-activeDIQ migration effort of a tenant: the container its import jobs
+sit in. Created by an admin holding `migration.import` through the Action `migration.project.create`.
+**Key attributes:** `project_id` · `name` · `created_by` · `created_at` · `closed_at`.
+**Invariants.** I1 only the Action creates one; the runtime role cannot delete. I2 `created_by` is the
+real human requester of the chain, never the token that carried it.
+
+### DM-91 MigrationJob · T · owner `modules/migration`
+**Definition.** One intake of one source (a file upload; spec e2-11 §6.1) in a project. It records who
+submitted it, the source kind, the SHA-256 of the source, the ADMP build and the size, and starts in
+`quarantined`: nothing is parsed until a later stage releases it. A source over its size limit (spec §7)
+is recorded as `rejected` with the limit hit, having never been read.
+**Key attributes:** `job_id` · `project_id` · `actor` · `source_kind` · `source_sha256` · `admp_build` ·
+`size_bytes` · `state` · `limit_hit` · `created_at` · `finished_at`.
+**Invariants.** I1 `actor`, `source_kind`, `source_sha256`, `admp_build` and `size_bytes` never change
+after insert (trigger). I2 at most 3 active jobs (`quarantined`, `running`) per tenant and 1 per actor,
+checked under a per-tenant advisory lock. I3 `limit_hit` is set exactly when `state = rejected`, and a
+rejected job has no SHA-256 (nothing was read).
+
+### DM-92 MigrationFidelityRow · T · owner `modules/migration`
+**Definition.** The fidelity report (MIG-03) of one import job: exactly one row per parsed item, classed `exact`,
+`changed` (with its diff), `manual` or `not_supported`, with a reason code for the last two. A script body is kept
+only as bounded, escaped text on a `manual` row.
+**Key attributes:** `job_id` · `item_seq` · `item_ref` · `item_kind` · `item_name` · `class` · `reason` · `diff` · `detail`.
+**Invariants.** I1 insert-only for the runtime role; a job is recorded once. I2 `class` is decided server-side by
+`Classify`, never by the importer: what §6.4 never imports (tenant-owner, RBAC/delegation/connections permissions,
+tier0 or unresolvable scopes, credentials, raw SQL, open requests) is `not_supported`, a script is `manual`.
+I3 text is data and is re-encoded on every output (the CSV export goes through the shared encoder).
+
+### DM-93 MigrationProposal · T · owner `modules/migration`
+**Definition.** A stored, inert description of intended configuration and the grants it carries, for one `exact` or
+`changed` item. It grants nothing and no authorisation, job, schedule or notification path reads it; a later Action
+applies it (spec §6.3).
+**Key attributes:** `job_id` · `item_seq` · `class` · `config` · `grants`.
+**Invariants.** I1 at most one per item; its `class` is part of the foreign key to the fidelity row, so an item that
+is `manual` or `not_supported` cannot have one. I2 insert-only for the runtime role.
+
+### DM-94 HealthFinding · T · owner `platform/health`
+**Definition.** A condition a producer asks the tenant owner to look at (for example an abandoned TOTP
+enrolment notice, ENH-09 AC-ENR-10), raised under a stable key and cleared by the producer when the
+condition ends. The console lists the open ones. A cleared finding stays as history.
+**Key attributes:** `finding_id` · `key` · `severity` (`info`, `warning`, `critical`) · `message` ·
+`raised_at` · `cleared_at`.
+**Invariants.** I1 at most one open finding per (tenant, key) (partial unique index), so raising again is
+idempotent and a re-raise after a clear opens a new row. I2 raise and clear each append an audit event in
+the same transaction, and only when they change something. I3 `message` is fixed producer text: no secret,
+no personal or directory value. I4 the runtime role cannot delete.
 
 ---
 
@@ -2247,6 +2363,7 @@ AC2 was re-checked by script: every ADM ID in scope lock §3.3 (123 IDs) appears
 
 ## Changelog
 
+- 2026-11-04 · T-0224. ENH-09 §9 applied: DM-37 gains `cooling_off_until`, `notice_state` (incl. `abandoned`), `last_used_step`, `failed_attempts`, `replaces`, I8-I11 and the directory-user principal kind; DM-38 factor enum `email_otp|sms_otp|totp`, new attributes, I5-I9, `consumed`; the ENH-09 audit event names are listed in full under DM-80.
 - 2026-10-27 · T-0388. DM-30.I7 lists the guarded classes of threat model §6.9 rule 5 (TM-D28) instead of the five original changes, and names the fitness function that forces Actions to declare the permission.
 - 2026-10-28 · T-0283. DM-37 authority factor (TM-D19 rules 1-2): `authn_webauthn_credentials.purpose` (`second_factor` for AN-10, `authority`; at most one active authority credential per account; AN-10 never reads `authority`). Anchor is recorded as the audit reason of `authn.authority.enrolled` (`ad_proof` or `owner_approval`, approval id on `authn.authority.approved`) rather than a column. New tenant tables `authn_authority_challenges`, `authn_authority_approvals` (15 min, single-use, approver is never the account) and `authn_authority_notices` (outbox: the account and every tenant-owner, per enrolment/reset/removal). DM-31.I3 is derived: a session's factor counts only while `authority_factor_at >= mfa_at` (`Session.AuthorityCurrent`), so a TOTP step-up ends it until the credential is used again; reset/remove clear it in every session of the account. Carried to authz as `Principal.AuthorityFactor` (deny by default; `authority_factor_missing` refusal in the hybrid gate).
 - 2026-10-28 · T-0207. DM-37 `webauthn` slice: public credentials live in `authn_webauthn_credentials` (credential ID, COSE key, user handle, BE flag, `sign_count` that never decreases, state `active → revoked`) and the AN-10 challenge in `authn_webauthn_challenges` (one per pending sign-in, consumed by the first assertion, in its own committed transaction before evaluation). Registration is not yet built.
@@ -2314,3 +2431,4 @@ rules are what they leave open.
   ([msDS-User-Account-Control-Computed](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/b80798ae-1f8c-4d30-9d80-a1f3281e96e2)),
   so a disabled user with a live `lockoutTime` is locked out as the DC computes it. The lock holds while
   `now <= lockoutTime + duration` (inclusive).
+- 2026-11-01 · T-1245: V7 or EV3 `warn` is not a `fail`. DM-10.I9 (a) and I11 read the over-privilege outcome `pass` or `warn` as clear, DM-25 clearance accepts `warn`, and the activation guard trigger (migration 0074) agrees. `warn` is never acknowledged; the override still covers `fail` alone. Before this, a stock AD CS forest (Certificate-Enrollment for a broad principal, T-0237) could not activate.

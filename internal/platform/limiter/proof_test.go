@@ -224,7 +224,11 @@ func principalBurstPlusOne(t *testing.T, l *Limiter, class string, lim Limit, fr
 	if !frozen && n > lim.Burst {
 		return // the bucket legitimately refilled while the calls ran; burst+2 below would be a race
 	}
-	if d, err := l.AllowPrincipal(ctx, class, human); err != nil || d.Allowed || d.RetryAfter <= 0 {
+	d, err := l.AllowPrincipal(ctx, class, human)
+	// Admitting exactly burst does not mean no token has come back since: on a loaded machine the
+	// fast class refills one before this call. Measured after the call, so it bounds the refill.
+	refilled := !frozen && time.Since(started).Seconds()*float64(lim.Rate)/60 >= 1
+	if err != nil || (d.Allowed && !refilled) || (!d.Allowed && d.RetryAfter <= 0) {
 		t.Fatalf("burst+2 = %+v, %v; want refused with RetryAfter > 0", d, err)
 	}
 	if d, err := l.AllowPrincipal(ctx, class, apihost.Principal{ID: "human-2", Tenant: "t1"}); err != nil || !d.Allowed {
