@@ -49,6 +49,7 @@ type reportsRig struct {
 	src   client.ConnectorSource
 	scope authz.ReadScope
 	srv   http.Handler
+	sync  *syncKernel
 }
 
 func newReportsRig(t *testing.T, s *storetest.Server) *reportsRig {
@@ -96,6 +97,7 @@ func newReportsRig(t *testing.T, s *storetest.Server) *reportsRig {
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.sync = sk
 	r.svc, err = connection.NewService(r.conns, client.New(vopts...), ch, connection.WithActivationHook(sk.Jobs))
 	if err != nil {
 		t.Fatal(err)

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
+	"github.com/skenzeriq/activediq/internal/compose/connectorbind"
 	"github.com/skenzeriq/activediq/internal/compose/tunnelbind"
 	"github.com/skenzeriq/activediq/internal/platform/fleet"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/dial"
@@ -74,7 +75,7 @@ func run(ctx context.Context, cfg config.Config, e env) error {
 		return err
 	}
 	defer be.close()
-	binding, err := TunnelBinding(be.svc)
+	binding, err := connectorbind.TunnelBinding(be.svc.Server())
 	if err != nil {
 		return err
 	}

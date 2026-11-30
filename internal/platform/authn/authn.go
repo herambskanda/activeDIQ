@@ -27,6 +27,13 @@ type TOTPCookieVerifier interface {
 	VerifyTOTPCookie(ctx context.Context, pendingCookie, code string, from netip.Addr) (CreateResult, []string, error)
 }
 
+// StepUpReverifier is the HTTP-facing shape of step-up re-verification (TM-D16): a TOTP code of the
+// caller's own account, checked against the console session the account, tenant and session handle
+// name (never a raw token: the session token itself never reaches a handler).
+type StepUpReverifier interface {
+	ReverifySession(ctx context.Context, t tenant.ID, sessionID, account, code string) (Session, error)
+}
+
 // Handlers implements api.Handlers. AN-10 TOTP is real once a SecondFactor is supplied; the other
 // operations stay 501 stubs until their build tickets land.
 type Handlers struct {
@@ -34,11 +41,22 @@ type Handlers struct {
 	Password     PasswordCookieBeginner
 	SecondFactor TOTPCookieVerifier
 	WebAuthn     WebAuthnCookieVerifier
+	// StepUp is TM-D16. While nil ReverifyStepUp answers 501, so no behaviour is faked.
+	StepUp StepUpReverifier
 	// Profiles backs the caller's own profile (language). While nil those operations answer 501.
 	Profiles ProfileStore
 	// Permissions answers GET /auth/session. While nil the operation answers 501.
 	Permissions PermissionLister
-	Log         *slog.Logger
+	// Sessions ends the caller's session on sign-out, with ClearSessionCookie giving the Set-Cookie line
+	// that drops the cookie (authnhttp.ClearCookie). While either is nil SignOut answers 501.
+	Sessions           SessionRevoker
+	ClearSessionCookie func() string
+	Log                *slog.Logger
+}
+
+// SessionRevoker ends one session by its handle; *Store satisfies it.
+type SessionRevoker interface {
+	Revoke(ctx context.Context, t tenant.ID, sessionID string, why Reason, by authority.Chain) (bool, error)
 }
 
 // PermissionLister names the permissions a session principal holds. compose implements it over the same
@@ -166,8 +184,30 @@ func (h Handlers) VerifyTOTPSignIn(ctx context.Context, in api.VerifyTOTPSignInI
 	return api.VerifyTOTPSignIn204{SetCookie: lines}, nil
 }
 
-func (Handlers) SignOut(context.Context, api.SignOutInput) (api.SignOutOutput, error) {
-	return nil, apitypes.NotImplemented("")
+// SignOut is POST /auth/logout. It ends the calling session only: the handle comes from the authenticated
+// principal, never from the request, so no caller can name another session. The CSRF header is enforced
+// by the host before this runs. A session that is already ended is the ordinary 401. Success clears the
+// session cookie.
+func (h Handlers) SignOut(ctx context.Context, _ api.SignOutInput) (api.SignOutOutput, error) {
+	p, ok := apihost.PrincipalFrom(ctx)
+	if !ok || p.Kind != apihost.KindSession || p.SessionID == "" || p.ID == "" {
+		return nil, apitypes.Unauthenticated("")
+	}
+	if h.Sessions == nil || h.ClearSessionCookie == nil {
+		return nil, apitypes.NotImplemented("")
+	}
+	t, err := tenant.Parse(p.Tenant)
+	if err != nil {
+		return nil, apitypes.Unauthenticated("")
+	}
+	ended, err := h.Sessions.Revoke(ctx, t, p.SessionID, ReasonLogout, accountChain(p.ID))
+	if err != nil {
+		return nil, err // an infrastructure fault: the chain answers 500 without detail
+	}
+	if !ended {
+		return nil, apitypes.Unauthenticated("")
+	}
+	return api.SignOut204{SetCookie: h.ClearSessionCookie()}, nil
 }
 
 // CSRFHeader is the request header the console sends the CSRF value in; it names the header in the
@@ -208,10 +248,41 @@ func (h Handlers) GetSession(ctx context.Context, _ api.GetSessionInput) (api.Ge
 	return api.GetSession200{Body: api.SessionInfo{Permissions: names}}, nil
 }
 
-// ReverifyStepUp is the step-up re-verification (TM-D16). Its handler is T-0437; until then it answers 501
-// so no behaviour is faked. Request.FreshStepUp comes only from StepUp.Fresh, never from the request.
-func (Handlers) ReverifyStepUp(context.Context, api.ReverifyStepUpInput) (api.ReverifyStepUpOutput, error) {
-	return nil, apitypes.NotImplemented("")
+// ReverifyStepUp is the step-up re-verification (TM-D16). Only a console session can call it: any other
+// principal, or none, is the same 401 as a missing session. Every refusal below answers the single
+// uniform 403 /problems/step-up-refused, so a wrong, replayed or paused code, no enrolled factor and an
+// exhausted failure budget are indistinguishable and none names which enrolment matched; a session that
+// is revoked or expired is the ordinary 401. Request.FreshStepUp always comes from StepUp.Fresh
+// afterwards, never from this response or the request body.
+func (h Handlers) ReverifyStepUp(ctx context.Context, in api.ReverifyStepUpInput) (api.ReverifyStepUpOutput, error) {
+	if h.StepUp == nil {
+		return nil, apitypes.NotImplemented("")
+	}
+	p, ok := apihost.PrincipalFrom(ctx)
+	if !ok || p.Kind != apihost.KindSession || p.SessionID == "" || p.ID == "" {
+		return nil, apitypes.Unauthenticated("")
+	}
+	t, err := tenant.Parse(p.Tenant)
+	if err != nil {
+		return nil, apitypes.Unauthenticated("")
+	}
+	var code string
+	in.Body.Code.Expose(func(b []byte) { code = string(b) })
+	_, err = h.StepUp.ReverifySession(ctx, t, p.SessionID, p.ID, code)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrStepUpRefused):
+			if h.Log != nil {
+				h.Log.Info("step-up refused", "trace_id", apihost.TraceID(ctx))
+			}
+			return nil, apitypes.StepUpRefused("")
+		case errors.Is(err, ErrSessionNotFound), errors.Is(err, ErrRevoked), errors.Is(err, ErrExpired):
+			return nil, apitypes.Unauthenticated("")
+		default:
+			return nil, err // an infrastructure fault: the chain answers 500 without detail
+		}
+	}
+	return api.ReverifyStepUp204{}, nil
 }
 
 // ProfileStore is what the profile operations need of the account store; *Accounts satisfies it.

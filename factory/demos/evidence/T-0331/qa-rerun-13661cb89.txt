@@ -1,0 +1,1 @@
+rerun on 13661cb89: ownerfile diff vs d551af623 empty; race tests ownerfile(16 PASS)+rights+write ok; TestQA independent PASS; GOOS=windows vet ok; gofmt clean

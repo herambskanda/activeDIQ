@@ -207,3 +207,36 @@ test('a parked ticket is not pre-screened while park_new_work is on (it is not i
     assert.deepEqual(screenedIds, [normal.id]);
   } finally { f.cleanup(); }
 });
+
+// 2026-11-29 18:20: the only saved pass belonged to a parked ticket. It made the train "pre-screened only", every other
+// ticket was skipped for having no pass and the parked one for being held: no train, so no pre-screen either, for good.
+test('a pre-screen pass on a parked ticket does not stop the others; it counts again once the hold is off', async () => {
+  const f = setup({ train_prescreened_max: 6 });
+  try {
+    const a = await finished(f, 'a'); const parked = await finished(f, 'parked'); const b = await finished(f, 'b');
+    const { updateEntity } = await import('../lib/store.mjs');
+    updateEntity(f.ctx, 'tickets', parked.id, (t) => { t.tags = ['parked']; });
+    f.ctx.config.dispatcher.park_new_work = true;
+    const d = dispatcher(f); screen(f, d, parked);
+    await pass(d);
+    assert.deepEqual(f.runs(), [`cand-${a.id}`], 'the front ticket goes as with no pass at all');
+    await pass(d);
+    assert.equal(f.runs().at(-1), `cand-${b.id}`);
+    assert.equal(d.prescreenPass.get(parked.id), sha(f, parked), 'the parked ticket keeps its pass');
+    assert.equal(listEntities(f.ctx, 'tickets').find((t) => t.id === parked.id).status, 'done', 'and is not merged');
+    f.ctx.config.dispatcher.park_new_work = false;
+    await pass(d);
+    assert.equal(f.runs().at(-1), `cand-${parked.id}`, 'with the hold off it goes');
+  } finally { f.cleanup(); }
+});
+
+test('a pre-screen pass on a ticket held until main moves does not stop the others', async () => {
+  const f = setup({ train_prescreened_max: 6 });
+  try {
+    const a = await finished(f, 'a'); const held = await finished(f, 'held');
+    const d = dispatcher(f); screen(f, d, held);
+    d.heldOnMain.set(held.id, git(f.root, 'rev-parse', 'main').trim());
+    await pass(d);
+    assert.deepEqual(f.runs(), [`cand-${a.id}`]);
+  } finally { f.cleanup(); }
+});
