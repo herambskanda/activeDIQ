@@ -61,12 +61,19 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 			u := hUser{guid: g, sam: fmt.Sprintf("u%05d", i), rid: uint32(10000 + i), uac: i64(uacNormal), read: allRead, pwdLastSet: now.Add(-day(i % 80))}.obs()
 			u.WhenCreated = old
 			u.LastLogonTimestamp = now.Add(-day(i % 200))
+			// batch 7 (T-1113): every user reports to a manager (one in ten users manages), 513 is the primary group of all
+			u.PrimaryGroupID = i64(513)
+			u.Attributes = map[string]any{"manager": fmt.Sprintf("CN=u%05d,OU=People,DC=example,DC=test", i/10)}
 			members[i%groups] = append(members[i%groups], g)
 			members[(i*7+1)%groups] = append(members[(i*7+1)%groups], g)
 			add(u)
 		}
 		for i := 0; i < comps; i++ {
-			attrs := map[string]any{"operatingSystem": []string{"Windows 11 Pro", "Windows Server 2022 Standard", "Ubuntu"}[i%3]}
+			dup := i
+			if i%50 == 49 {
+				dup = i - 1 // every fiftieth computer repeats its neighbour's DNS name (T-1113)
+			}
+			attrs := map[string]any{"operatingSystem": []string{"Windows 11 Pro", "Windows Server 2022 Standard", "Ubuntu"}[i%3], "dNSHostName": fmt.Sprintf("pc%05d.example.test", dup)}
 			add(withAttrs(hComputer(hGUID(3, i+1), fmt.Sprintf("PC%05d", i), uint32(50000+i), 4096, attrs), old, attrs))
 		}
 		for i := 0; i < ous; i++ {
@@ -110,13 +117,17 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 			return
 		}
 		var runs []run
-		for _, id := range []string{"pwd-01", "pwd-02", "grp-01", "grp-04", "cmp-01", "cmp-02", "ctc-01", "ou-01"} {
+		for _, id := range []string{"pwd-01", "pwd-02", "grp-01", "grp-04", "cmp-01", "cmp-02", "ctc-01", "ou-01", "usr-12", "usr-13", "grp-06", "cmp-04"} {
 			d, _ := l.Definition(id, 0)
 			for _, p := range d.Def.Presets {
+				if p.Requires != nil {
+					continue // Manager Based Users names its managers: run below
+				}
 				runs = append(runs, run{id: id, preset: p.ID})
 			}
 		}
 		runs = append(runs,
+			run{"usr-12", "manager_based", report.RunParams{Subjects: []authz.ObjectID{rpID(hGUID(1, 1)), rpID(hGUID(1, 2))}}},
 			run{"grp-02", "members", report.RunParams{Subjects: grpIDs(1)}},
 			run{"grp-02", "detailed", report.RunParams{Subjects: grpIDs(1)}},
 			run{"grp-02", "detailed", report.RunParams{Subjects: grpIDs(20)}},
@@ -143,7 +154,7 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 		}
 		all := os.Getenv("ADIQ_SCALE_PLANS") != "" // every plan line, not only the scans of the objects table
 		if testing.Verbose() {                     // the plans behind the slowest timings
-			for _, k := range [][2]string{{"ou-01", "all"}, {"pwd-01", "never"}} {
+			for _, k := range [][2]string{{"ou-01", "all"}, {"pwd-01", "never"}, {"usr-12", "all_managers"}} {
 				d, _ := l.Definition(k[0], 0)
 				q, err := report.Resolve(d.Def, k[1], report.RunParams{}, d.Dataset)
 				if err != nil {
@@ -174,6 +185,13 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 			}
 		}
 		// counts that must hold at any size
+		wantMgrs := (users + 9) / 10 // user i reports to user i/10
+		if rows, _ := e.runB2(t, l, "usr-12", "all_managers", report.RunParams{}, scope, now); len(rows) != wantMgrs {
+			t.Errorf("usr-12/all_managers rows = %d, want %d", len(rows), wantMgrs)
+		}
+		if rows, _ := e.runB2(t, l, "cmp-04", "dns_host_name", report.RunParams{}, scope, now); len(rows) != 2*(comps/50) {
+			t.Errorf("cmp-04 rows = %d, want %d", len(rows), 2*(comps/50))
+		}
 		if rows, _ := e.runB2(t, l, "cmp-01", "all", report.RunParams{}, scope, now); len(rows) != comps {
 			t.Errorf("cmp-01/all rows = %d, want %d", len(rows), comps)
 		}
