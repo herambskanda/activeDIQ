@@ -1,6 +1,7 @@
 package reportsql
 
 import (
+	"github.com/jackc/pgx/v5/pgtype"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,10 @@ type Inputs struct {
 	// Limit, when positive, caps the rows read (the run path passes its row cap plus one). The
 	// smaller of Limit and the preset's Top applies.
 	Limit int
+	// Args are the run's resolved Days and HourMask parameters (report.ResolveArgs), by parameter name.
+	// A fragment's {arg.<name>} is bound from here as a numbered parameter, never written as text; a
+	// declared arg with no value fails the compile (ErrNoArg).
+	Args map[string]report.ParamValue
 }
 
 type outCol struct {
@@ -70,6 +75,7 @@ type builder struct {
 	plan    *scopePlan
 	relSQL  map[report.AnchorID]string
 	reasons []string
+	args0   map[string]report.ParamValue
 	// tenantWide: the runner holds the dataset's permission tenant-wide (store and tenant rows).
 	tenantWide bool
 }
@@ -108,7 +114,7 @@ func newBuilder(ds Dataset, scope authz.ReadScope, in Inputs) (*builder, error) 
 	if need := ds.d.src.RequiresPermission; need != "" && scope.Permission() != need {
 		return nil, ErrPermissionRequired // fail closed: a scope for another permission says nothing about this one
 	}
-	b := &builder{d: ds.d, idx: map[argKey]int{}, now: in.Now.UTC(), relSQL: map[report.AnchorID]string{}}
+	b := &builder{d: ds.d, idx: map[argKey]int{}, now: in.Now.UTC(), relSQL: map[report.AnchorID]string{}, args0: in.Args}
 	var err error
 	if b.plan, err = b.planScope(scope); err != nil {
 		return nil, err
@@ -290,6 +296,17 @@ func (b *builder) expand(f *frag) (string, error) {
 		case report.SlotNow:
 			sb.WriteString(b.nowParam())
 		case report.SlotRel:
+			if !afterFromOrJoin(sb.String()) {
+				// A column reference ({rel.x}.col, or a bare {rel.x}): the alias of the subselect that
+				// the FROM or JOIN of the same fragment wrote (fragcheck requires one).
+				if _, ok := b.d.anchors[p.ID]; !ok {
+					if _, ok := b.d.rels[p.ID]; !ok {
+						return "", ErrInvalidQuery
+					}
+				}
+				sb.WriteString(`"` + string(p.ID) + `"`)
+				continue
+			}
 			s, err := b.relation(p.ID)
 			if err != nil {
 				return "", err
@@ -297,9 +314,55 @@ func (b *builder) expand(f *frag) (string, error) {
 			sb.WriteString(s)
 		case report.SlotInScope:
 			sb.WriteString(`"` + string(p.ID) + `".in_scope`)
+		case report.SlotArg:
+			s, err := b.argParam(p.Arg)
+			if err != nil {
+				return "", err
+			}
+			sb.WriteString(s)
 		}
 	}
 	return sb.String(), nil
+}
+
+// afterFromOrJoin says whether the SQL written so far ends in the keyword FROM or JOIN, which is where
+// {rel.<id>} stands for the subselect the compiler builds; anywhere else it names that subselect's alias.
+func afterFromOrJoin(written string) bool {
+	w := strings.TrimRight(written, " \t\r\n")
+	for _, kw := range []string{"from", "join"} {
+		if len(w) >= len(kw) && strings.EqualFold(w[len(w)-len(kw):], kw) {
+			if len(w) == len(kw) {
+				return true
+			}
+			c := w[len(w)-len(kw)-1]
+			return !(c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '.')
+		}
+	}
+	return false
+}
+
+// argParam binds the run's value for {arg.<name>}. The registry already refused an undeclared name and a
+// kind other than Days or HourMask; the value's kind is checked again here against the declaration.
+func (b *builder) argParam(name string) (string, error) {
+	var kind report.ParamKind
+	found := false
+	for _, a := range b.d.src.Args {
+		if a.Name == name {
+			kind, found = a.Kind, true
+		}
+	}
+	v, ok := b.args0[name]
+	if !found || !ok || v.Kind() != kind {
+		return "", ErrNoArg
+	}
+	switch kind {
+	case report.ParamDays:
+		return b.bind("bigint", v.Days()), nil
+	case report.ParamHourMask:
+		m := v.Mask()
+		return b.bindList("bit(168)", pgtype.Bits{Bytes: m.Bytes(), Len: report.HoursPerWeek, Valid: true}), nil
+	}
+	return "", ErrNoArg
 }
 
 // relation builds {rel.<id>}: a subselect the compiler writes itself (contract §3.3).

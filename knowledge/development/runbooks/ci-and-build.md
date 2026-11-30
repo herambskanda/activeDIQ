@@ -342,7 +342,14 @@ What it enforces: a booted install is judged on eight named cases (threat-model 
   `packaging/linux-oci/Dockerfile.server` (`FROM scratch`, uid 10001, TLS dir 0700), boots it against PostgreSQL 16
   and observes the live process: kernel uid, `/proc/<pid>/limits`, the TLS directory's tar headers, a plaintext
   request and well-known logins against the TLS listener, and five remote-DSN boots (`disable`, `allow`, `prefer`,
-  `require`, `verify-ca` without a root) that must each be refused before any dial.
+  `require`, `verify-ca` without a root) that must each be refused before any dial. "Before any dial" is
+  proved directly (T-1415): each DSN names a TCP listener the harness owns on a non-loopback address of the host
+  (the container runs `--network host`), and the case fails if that listener accepted a connection or received a
+  byte. Elapsed time is never evidence, so load on the runner cannot flip the result. A self-test dials the listener
+  first, so a blind counter fails the run instead of passing it. The host needs one non-loopback IPv4 address
+  (docker0 or the NIC); without one the run errors rather than skipping. Failing proof: a server that dials
+  the DSN host before refusing makes the case fail (`TestDialBeforeRefusingFailsTheCase`, and an end-to-end run
+  with a dial patched in).
 - **windows (lab):** on a lab host run `packaging/windows/Get-HostObservation.ps1 -ServiceName … -InstallDir …
   -ConfigPaths … -InstallerResult refused|installed > obs.json`, then `go run ./tools/fitness/host evaluate obs.json`.
   For the DC refusal run the driver instead: `packaging/windows/Test-MsiRefusesDc.ps1 -MsiPath … -LogPath … > obs.json`

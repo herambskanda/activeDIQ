@@ -523,7 +523,10 @@ export class Dispatcher {
     // current branch commit, so it is big without being likely to fail. With none of them in line, the usual size applies.
     const screened = new Set();
     if (gated && settings.train_prescreened_max >= 2) {
-      for (const t of finished) if (code(t) && await this.passedPrescreen(t)) screened.add(t.id);
+      // Only a ticket that may go now counts: a pass on a held one (parked, embargoed, held until main moves) would leave
+      // every other ticket waiting for a pass and the held one skipped, so no train and, with no run in flight, no pre-screen.
+      const held = (t) => (head && this.heldOnMain.get(t.id) === head) || mergeHold(t, this.ctx.config);
+      for (const t of finished) if (code(t) && !held(t) && await this.passedPrescreen(t)) screened.add(t.id);
       if (screened.size) size = this.screenedTrainSize(settings);
     }
     if ((settings.train_size_max >= 2 || screened.size) && size !== this.lastTrainSize) {
