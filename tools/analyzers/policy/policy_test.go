@@ -74,6 +74,22 @@ func TestIsSQLForwarder(t *testing.T) {
 	}
 }
 
+func TestIsMigrationApplier(t *testing.T) {
+	for _, c := range []struct {
+		rel, fn string
+		want    bool
+	}{
+		{"internal/platform/store/migrate", "apply", true},
+		{"internal/platform/store/migrate", "load", false},
+		{"internal/platform/store", "apply", false},
+		{"internal/modules/m", "apply", false},
+	} {
+		if got := IsMigrationApplier(c.rel, c.fn); got != c.want {
+			t.Errorf("IsMigrationApplier(%q, %q) = %v, want %v", c.rel, c.fn, got, c.want)
+		}
+	}
+}
+
 // unlistedKits returns the directories under root/internal that hold a non-_test Go file, are named
 // …test or …fake, and are not in TestSupport.
 func unlistedKits(root string) ([]string, error) {

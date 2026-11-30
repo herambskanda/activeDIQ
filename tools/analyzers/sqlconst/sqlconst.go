@@ -211,6 +211,9 @@ func run(pass *analysis.Pass) (any, error) {
 				if fn == nil || !sqlMethods[fn.Name()] || !driverish(pass, fn) {
 					return true
 				}
+				if fn.Name() == "Exec" && fd != nil && fd.Recv == nil && policy.IsMigrationApplier(util.PkgDir(pass), fd.Name.Name) {
+					return true // the listed migration applier runs embedded repository migration files
+				}
 				sig := fn.Type().(*types.Signature)
 				// The SQL argument is the first string-typed parameter.
 				for i := 0; i < sig.Params().Len() && i < len(call.Args); i++ {

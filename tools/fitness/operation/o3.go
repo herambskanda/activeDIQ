@@ -686,6 +686,11 @@ func o3Site1(out *o3Target, opt o3Opts, p *packages.Package, pos func(*packages.
 			if forwardsSQL(info, mod, p, fd, fn, arg) {
 				return
 			}
+			// The listed migration applier runs the embedded migration files; what they write is judged
+			// by checkO3Migrations, which reads those files.
+			if fn.Name() == "Exec" && fd != nil && fd.Recv == nil && policy.IsMigrationApplier(relPkg(mod, p.PkgPath), fd.Name.Name) {
+				return
+			}
 			out.unfold = append(out.unfold, Violation{Check: "O3", Pos: pos(p, arg.Pos()), Msg: "the SQL argument of " + fn.Name() + " is not a constant O3 can fold (nor a reportsql.CompiledSQL): it cannot tell whether it writes a configuration table"})
 			return
 		}
