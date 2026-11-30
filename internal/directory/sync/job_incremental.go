@@ -110,7 +110,7 @@ func (j *Jobs) incrementalNC(ctx context.Context, tid tenant.ID, id connection.I
 	renewed := make(chan struct{})
 	go func() { defer close(renewed); ls.keepAlive(bctx, cancel) }()
 
-	rep, err := j.cfg.Incremental.IncrementalCycle(bctx, tid, id, nc, ls.get)
+	rep, err := j.cycleWithRetry(bctx, tid, id, nc, ls.get)
 
 	cancel(nil)
 	<-renewed
@@ -147,4 +147,49 @@ func incrementalFailure(err error, log *slog.Logger) error {
 		return &jobs.Failure{Code: CodeSourceFailed, Err: err}
 	}
 	return &jobs.Failure{Code: CodeCycleFailed, Err: err}
+}
+
+const (
+	// retryAttempts is how often one naming context's cycle is run in the same job while it fails with a
+	// *RetryableError; past it the job fails as unreachable and the platform backoff takes over.
+	retryAttempts = 3
+	// maxRetryWait caps the connector's back-off advice so a bad value cannot park a worker.
+	maxRetryWait = 5 * time.Minute
+)
+
+// cycleWithRetry runs IncrementalCycle and runs it again after the advised wait (RetryableError.After, else
+// the platform backoff, capped) while it reports a retryable failure. The lease stays held and renewed across
+// the wait, so no other node reads the partition meanwhile.
+func (j *Jobs) cycleWithRetry(ctx context.Context, tid tenant.ID, id connection.ID, nc inventory.GUID, lease LeaseFunc) (IncrementalReport, error) {
+	for attempt := 1; ; attempt++ {
+		rep, err := j.cfg.Incremental.IncrementalCycle(ctx, tid, id, nc, lease)
+		if err == nil || !errors.Is(err, ErrRetryable) || attempt >= retryAttempts {
+			return rep, err
+		}
+		j.cfg.Log.Info("sync: incremental: the feed is not reachable; retrying", "tenant_id", tid.String(), "connection", string(id), "nc", string(nc), "attempt", attempt)
+		if werr := j.cfg.Wait(ctx, retryWait(err, attempt)); werr != nil {
+			return rep, errors.Join(err, werr)
+		}
+	}
+}
+
+// retryWait is how long to wait before the next run: the connector's advice, else the platform backoff.
+func retryWait(err error, attempt int) time.Duration {
+	var re *RetryableError
+	d := jobs.Backoff(attempt)
+	if errors.As(err, &re) && re.After > 0 {
+		d = re.After
+	}
+	return min(d, maxRetryWait)
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-t.C:
+		return nil
+	}
 }

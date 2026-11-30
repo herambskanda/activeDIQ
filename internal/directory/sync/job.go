@@ -76,7 +76,9 @@ type JobConfig struct {
 	// Incremental, when set, registers sync.incremental (T-1199) over the engine's feed cycle; Domains then
 	// names the managed naming contexts it loops over. A completed full read chains one incremental pass.
 	Incremental IncrementalCycler
-	Domains     Domains
+	// Wait sleeps between in-job retries of a retryable cycle; nil waits on a timer. Tests replace it.
+	Wait    func(ctx context.Context, d time.Duration) error
+	Domains Domains
 	// Holder names this node on its leases (the install's instance id).
 	Holder string
 	// LeaseTTL is the lease length; zero is DefaultLeaseTTL. Tests shorten it.
@@ -107,6 +109,9 @@ func RegisterJobs(reg *jobs.Registry, cfg JobConfig) (*Jobs, error) {
 	}
 	if cfg.Incremental != nil && cfg.Domains == nil {
 		return nil, fmt.Errorf("%w: the incremental job needs the managed domains", ErrNotConfigured)
+	}
+	if cfg.Wait == nil {
+		cfg.Wait = sleepCtx
 	}
 	j := &Jobs{reg: reg, cfg: cfg}
 	err := reg.Register(jobs.Kind{Name: JobFull, Timeout: fullTimeout, Mode: jobs.ModeManagedTx, ValidateArgs: fullArgs, RunManaged: j.run})
