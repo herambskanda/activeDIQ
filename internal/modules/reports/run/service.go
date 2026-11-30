@@ -80,7 +80,6 @@ const (
 	ReuseWindow     = 60 * time.Second
 	OpenRunLimit    = 4
 	DefaultRowCap   = 1_000_000
-	ResultRetention = 7 * 24 * time.Hour
 	RecordRetention = 30 * 24 * time.Hour
 	BatchSize       = 2000
 	JobTimeout      = 30 * time.Minute
@@ -524,7 +523,11 @@ func (s *Service) finish(ctx context.Context, tx store.Tx, r Run, to State, reas
 		x := string(b)
 		doc = &x
 	}
-	tag, err := tx.Exec(ctx, finishRun, r.ID.String(), string(to), fr, now, now.Add(ResultRetention), doc, string(r.State))
+	keep, err := RetentionIn(ctx, tx)
+	if err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, finishRun, r.ID.String(), string(to), fr, now, now.Add(keep), doc, string(r.State))
 	if err != nil {
 		return err
 	}
@@ -554,6 +557,7 @@ type HiddenGroup struct {
 	Label  string
 	Count  int64
 	Locked bool
+	Listed bool
 }
 
 // HiddenGroups lists the groups a run hid, largest first and then by ID, with the label and lock of the
@@ -563,14 +567,14 @@ func (s *Service) HiddenGroups(r Run) []HiddenGroup {
 	if len(r.HiddenCounts) == 0 {
 		return nil
 	}
-	label, locked := map[string]string{}, map[string]bool{}
+	label, locked, listed := map[string]string{}, map[string]bool{}, map[string]bool{}
 	if def, ok := s.Catalog.Definition(r.DefinitionID, r.DefinitionVer); ok {
 		for _, p := range def.Def.Presets {
 			if p.ID != r.Preset {
 				continue
 			}
 			for _, h := range p.Hidden {
-				label[h.ID], locked[h.ID] = h.Label, h.Locked
+				label[h.ID], locked[h.ID], listed[h.ID] = h.Label, h.Locked, h.Listed
 			}
 		}
 	}
@@ -583,7 +587,7 @@ func (s *Service) HiddenGroups(r Run) []HiddenGroup {
 		if l == "" {
 			l = id
 		}
-		out = append(out, HiddenGroup{ID: id, Label: l, Count: n, Locked: locked[id]})
+		out = append(out, HiddenGroup{ID: id, Label: l, Count: n, Locked: locked[id], Listed: listed[id]})
 	}
 	slices.SortFunc(out, func(a, b HiddenGroup) int {
 		if a.Count != b.Count {

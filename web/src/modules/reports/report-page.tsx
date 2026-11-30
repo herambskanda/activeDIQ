@@ -8,6 +8,8 @@ import {
   Chip,
   DataGrid,
   type DataGridColumn,
+  DockLayout,
+  Link,
   Progress,
   Skeleton,
   StatePanel,
@@ -24,6 +26,7 @@ import {
 import { Controls } from "./controls";
 import { t } from "./messages";
 import { ReportsFrame } from "./frame";
+import { RowDetailPane } from "./row-detail";
 import { SubjectPicker } from "./subjects";
 import {
   ageFromSeconds,
@@ -31,10 +34,12 @@ import {
   failureText,
   filtersTest,
   formatCount,
+  isChangeHistory,
   formatTime,
   freshnessTone,
   operatorLabel,
   parseView,
+  runKey,
   SERVICE_ACCOUNT_COLUMN,
   staleCauseText,
   staleChipDetail,
@@ -48,6 +53,11 @@ type DefinitionState =
   | { readonly status: "loading" }
   | { readonly status: "failed"; readonly failure: Failure }
   | { readonly status: "ready"; readonly definition: Definition };
+
+/** Headers are set in capitals with letter-spacing, plus a sort mark: size the column so a server qualifier such as "(at least)" is never cut off. */
+function headerWidthCh(label: string): number {
+  return Math.ceil(label.length * 1.3) + 5;
+}
 
 function useDefinition(client: ApiClient, id: string) {
   const [state, setState] = useState<DefinitionState>({ status: "loading" });
@@ -208,10 +218,19 @@ function Banners({
     );
   }
   if (run.coverage && !run.coverage.complete) {
-    const { dcsAnswered: a, dcsInScope: m } = run.coverage;
+    const { dcsAnswered: a, dcsInScope: m, unreachable = [] } = run.coverage;
     out.push(
       <Banner key="dc" tone="warn" title={t("dcCoverageTitle", { answered: a, inScope: m })}>
         <p>{t("dcCoverageBody", { missing: m - a, answered: a })}</p>
+        {unreachable.length > 0 && (
+          <ul aria-label={t("unreachableDcsLabel")}>
+            {unreachable.map((u) => (
+              <li key={u.dc}>
+                <strong>{u.dc}</strong>: {u.error}
+              </li>
+            ))}
+          </ul>
+        )}
       </Banner>,
     );
   }
@@ -251,20 +270,82 @@ function Banners({
   return <>{out}</>;
 }
 
+const hasHistoryEmpty = (d: Pick<Definition, "dataset">) => isChangeHistory(d);
+
+/**
+ * The empty state of a change-history report (design §2): a real none for the period asked, with
+ * the way out (a wider period, the hidden group). Where the history starts per domain is not in the
+ * run record, so no "covers X to now" claim is made here.
+ */
+function HistoryEmpty({
+  run,
+  definition,
+  view,
+  change,
+}: {
+  readonly run: Run;
+  readonly definition: Definition;
+  readonly view: View;
+  readonly change: (n: Partial<View>) => void;
+}) {
+  const preset = definition.presets.find((p) => p.id === (view.preset ?? run.presetId));
+  const days = view.days ?? preset?.periodDays ?? null;
+  const presetHides = preset !== undefined && filtersTest(preset.filters, SERVICE_ACCOUNT_COLUMN);
+  const hidden = run.hiddenGroups.find((g) => !g.locked && presetHides);
+  const wider = days !== null && days < 30;
+  return (
+    <StatePanel
+      title={days !== null ? t("emptyDays", { days }) : t("emptyPeriod")}
+      actions={
+        <>
+          {wider && <Button onClick={() => change({ days: 30 })}>{t("widenTo30")}</Button>}
+          {hidden && (
+            <Button onClick={() => change({ showServiceAccounts: true })}>
+              {t("showHidden", { label: hidden.label })}
+            </Button>
+          )}
+          {view.filters.length > 0 && (
+            <Button onClick={() => change({ filters: [] })}>
+              {view.filters.length === 1 ? t("removeFilter") : t("removeAllFilters")}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <p>
+        {t("emptyChecked", {
+          known: String(run.objectsChecked !== null),
+          count: run.objectsChecked ?? 0,
+          hasAsOf: String(run.asOf !== null),
+          at: run.asOf !== null ? formatTime(run.asOf) : "",
+        })}
+        {hidden ? t("emptyHidden", { count: hidden.count, label: hidden.label }) : ""}
+      </p>
+    </StatePanel>
+  );
+}
+
 function Grid({
+  client,
   definition,
   run,
   view,
   rows,
   onSort,
+  onRow,
 }: {
+  readonly client: ApiClient;
   readonly definition: Definition;
   readonly run: Run;
   readonly view: View;
   readonly rows: ReturnType<typeof useRows>;
   readonly onSort: (key: string) => void;
+  /** Opens (or moves, or with null closes) the detail pane: `?row=`. */
+  readonly onRow: (rowKey: string | null, mode: "open" | "step") => void;
 }) {
   const s = rows.state;
+  const hasDetail = isChangeHistory(definition);
+  const pathBase = `/reports/${encodeURIComponent(definition.id)}`;
   const columns = useMemo<DataGridColumn<Row>[]>(
     () =>
       s.status !== "ready"
@@ -273,15 +354,22 @@ function Grid({
             key: c.id,
             header: c.label,
             sortable: c.sortable,
-            width: i === 0 ? 26 : 18,
+            width: Math.max(i === 0 ? 26 : 18, headerWidthCh(c.label)),
             ...(c.type === "integer" ? { align: "end" as const, mono: true } : {}),
             ...(c.type === "time" ? { mono: true } : {}),
             cell: (row: Row) => {
               const cell = row.cells[i];
-              return cell ? cellText(cell, c) : "";
+              const text = cell ? cellText(cell, c) : "";
+              // The first column opens the row's detail pane: a real link to `?row=`, so it works by
+              // pointer and keyboard and can be opened in a new tab.
+              return hasDetail && i === 0 ? (
+                <Link to={`${pathBase}${viewToSearch({ ...view, row: row.rowKey })}`}>{text}</Link>
+              ) : (
+                text
+              );
             },
           })),
-    [s],
+    [s, hasDetail, pathBase, view],
   );
   if (s.status === "loading" || s.status === "idle")
     return <Skeleton label={t("loadingRows")} rows={8} />;
@@ -290,19 +378,57 @@ function Grid({
     if (f.kind === "expired" || f.kind === "scope-changed") return null; // the run panel above says it
     return <FailurePanel failure={f} onRetry={rows.retry} />;
   }
+  const index = view.row === null ? -1 : s.rows.findIndex((r) => r.rowKey === view.row);
+  const at = (i: number) => s.rows[i];
+  const cellOf = (row: Row | undefined, id: string) => {
+    const i = s.columns.findIndex((c) => c.id === id);
+    const cell = row && i >= 0 ? row.cells[i] : undefined;
+    return cell ? cellText(cell, s.columns[i]) : undefined;
+  };
+  const current = index >= 0 ? at(index) : undefined;
+  const prev = index > 0 ? at(index - 1) : undefined;
+  const next = index >= 0 ? at(index + 1) : undefined;
+  const dock =
+    hasDetail && view.row !== null ? (
+      <RowDetailPane
+        client={client}
+        runId={run.id}
+        rowKey={view.row}
+        rowName={cellOf(current, "name")}
+        rowKind={cellOf(current, "change_kind")}
+        position={
+          index >= 0 ? { index: index + 1, total: run.rowCount ?? s.rows.length } : undefined
+        }
+        linkPath={`${pathBase}${viewToSearch(view)}`}
+        onClose={() => onRow(null, "open")}
+        onPrev={prev ? () => onRow(prev.rowKey, "step") : undefined}
+        onNext={next ? () => onRow(next.rowKey, "step") : undefined}
+      />
+    ) : undefined;
+  const grid = (
+    <DataGrid
+      caption={t("gridCaption", { name: definition.name, count: run.rowCount ?? s.rows.length })}
+      columns={columns}
+      rows={s.rows}
+      rowKey={(r) => r.rowKey}
+      sort={view.sort ? { key: view.sort, dir: view.order } : null}
+      onSort={onSort}
+      busy={s.busy}
+      resizable
+      visibleRows={18}
+      {...(hasDetail
+        ? {
+            currentRowKey: view.row,
+            // With the pane open, moving through the grid moves the pane; opening it is a link.
+            onActiveRowChange: (r: Row) => view.row !== null && onRow(r.rowKey, "step"),
+            onEscape: () => view.row !== null && onRow(null, "open"),
+          }
+        : {})}
+    />
+  );
   return (
     <>
-      <DataGrid
-        caption={t("gridCaption", { name: definition.name, count: run.rowCount ?? s.rows.length })}
-        columns={columns}
-        rows={s.rows}
-        rowKey={(r) => r.rowKey}
-        sort={view.sort ? { key: view.sort, dir: view.order } : null}
-        onSort={onSort}
-        busy={s.busy}
-        resizable
-        visibleRows={18}
-      />
+      {hasDetail ? <DockLayout dock={dock}>{grid}</DockLayout> : grid}
       <p className="rp-pager" role="status">
         {t("pager", { shown: s.rows.length, total: run.rowCount ?? s.rows.length })}
         {s.more && (
@@ -331,7 +457,7 @@ function RunBody({
   readonly client: ApiClient;
   readonly definition: Definition;
   readonly view: View;
-  readonly change: (n: Partial<View>) => void;
+  readonly change: (n: Partial<View>, o?: { readonly replace?: boolean }) => void;
   readonly rs: RunState;
   readonly rerun: () => void;
   readonly cancel: (id: string) => void;
@@ -351,6 +477,10 @@ function RunBody({
     else if (view.order === "asc") change({ order: "desc" });
     else change({ sort: null, order: "asc" });
   };
+
+  // Opening a row is a new history entry; stepping to the next row rewrites it, so back does not replay every arrow key.
+  const onRow = (rowKey: string | null, mode: "open" | "step") =>
+    change({ row: rowKey }, { replace: mode === "step" });
 
   if (rs.status === "starting") return <Skeleton label={t("startingReport")} rows={8} />;
   if (rs.status === "failed")
@@ -456,6 +586,8 @@ function RunBody({
         <p>{t("unsupportedScopeBody")}</p>
       </StatePanel>
     );
+  } else if ((r.rowCount ?? 0) === 0 && hasHistoryEmpty(definition)) {
+    body = <HistoryEmpty run={r} definition={definition} view={view} change={change} />;
   } else if ((r.rowCount ?? 0) === 0) {
     body = (
       <StatePanel
@@ -479,7 +611,17 @@ function RunBody({
       </StatePanel>
     );
   } else {
-    body = <Grid definition={definition} run={r} view={view} rows={rows} onSort={onSort} />;
+    body = (
+      <Grid
+        client={client}
+        definition={definition}
+        run={r}
+        view={view}
+        rows={rows}
+        onSort={onSort}
+        onRow={onRow}
+      />
+    );
   }
   return (
     <>
@@ -508,8 +650,12 @@ export function ReportPage({ client = api }: { readonly client?: ApiClient }) {
   const { state: rs, rerun, cancel, retry } = useReportRun(client, runnable, view);
   const run = rs.status === "run" ? rs.run : null;
 
-  const change = (next: Partial<View>) =>
-    navigate(`/reports/${encodeURIComponent(id)}${viewToSearch({ ...view, ...next })}`);
+  const change = (next: Partial<View>, options: { readonly replace?: boolean } = {}) => {
+    const merged = { ...view, ...next };
+    // A different run has different rows: the open row does not carry over to it.
+    const row = "row" in next || runKey(merged) === runKey(view) ? merged.row : null;
+    navigate(`/reports/${encodeURIComponent(id)}${viewToSearch({ ...merged, row })}`, options);
+  };
 
   let content: ReactNode;
   if (def.status === "loading") content = <Skeleton label={t("loadingReport")} rows={8} />;

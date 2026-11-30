@@ -271,6 +271,7 @@ func VerifyAD(ctx context.Context, d provider.RightsDirectory, in ADInput) (*ADR
 	c.step5(id)
 	c.v8()
 	c.v9()
+	c.r15b()
 
 	res.Findings = c.out
 	sort.SliceStable(res.Findings, func(i, j int) bool {

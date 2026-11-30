@@ -5555,10 +5555,12 @@ func (v ReportFreshnessState) Valid() bool {
 
 // ReportHiddenGroup: A set of rows the run counted and did not store, such as probable service accounts (E2). count is the number of hidden rows after scope trimming and is at least 1: a group with nothing hidden is not listed. label is the group's name in the report definition. locked is true when the report cannot show the group, so the console offers no Show control for it.
 type ReportHiddenGroup struct {
-	Count  int64  `json:"count"`
-	ID     string `json:"id"`
-	Label  string `json:"label"`
-	Locked bool   `json:"locked"`
+	Count int64  `json:"count"`
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// True when the group is a note, not a hiding: its rows are in the result and count says how many, such as the accounts whose logon threshold was raised to the domain's logon-sync interval. The console offers no Show control for it.
+	Listed *bool `json:"listed,omitzero"`
+	Locked bool  `json:"locked"`
 
 	p apitypes.Presence
 }
@@ -5616,12 +5618,24 @@ func (v *ReportHiddenGroup) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err := json.UnmarshalDecode(d, &v.Label); err != nil {
 				return err
 			}
-		case "locked":
+		case "listed":
 			null, err := apitypes.TakeNull(d)
 			if err != nil {
 				return err
 			}
 			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Listed); err != nil {
+				return err
+			}
+		case "locked":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(4, null)
 			if null {
 				continue
 			}
@@ -5673,12 +5687,16 @@ func (v *ReportHiddenGroup) Validate(at jsontext.Pointer, errs *apitypes.Errors)
 	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
 		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("label"), string(v.Label), 0, 200)
 	}
+	// listed
+	if v.p.Decoded() && v.p.IsNull(3) {
+		errs.NullNotAllowed(at, "listed")
+	}
 	// locked
 	if v.p.Decoded() {
-		if !v.p.Has(3) {
+		if !v.p.Has(4) {
 			errs.Required(at, "locked")
 		}
-		if v.p.IsNull(3) {
+		if v.p.IsNull(4) {
 			errs.NullNotAllowed(at, "locked")
 		}
 	}

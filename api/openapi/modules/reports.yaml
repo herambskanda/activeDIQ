@@ -3373,6 +3373,10 @@ components:
           maximum: 9007199254740991
         locked:
           type: boolean
+        listed:
+          description: >-
+            True when the group is a note, not a hiding: its rows are in the result and count says how many, such as the accounts whose logon threshold was raised to the domain's logon-sync interval. The console offers no Show control for it.
+          type: boolean
     ReportReplicationStatusValue:
       description: >-
         The derived status of one SYS-03 row (reports-2 second slice 7.3.3). healthy: the last success is within the warning threshold and there are no consecutive failures. warning: no failures, and the last success is older than the warning threshold

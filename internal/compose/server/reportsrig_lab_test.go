@@ -49,11 +49,20 @@ type reportsRig struct {
 	src   client.ConnectorSource
 	scope authz.ReadScope
 	srv   http.Handler
+	sync  *syncKernel
 }
 
 func newReportsRig(t *testing.T, s *storetest.Server) *reportsRig {
 	t.Helper()
-	r := &reportsRig{t: t, le: testlab.Load(t)}
+	le := testlab.Load(t)
+	return newRigFor(t, s, le, envOf(map[string]string{"LAB_LDAPS_PORT": le.Port, "LAB_SVC_PASSWORD": le.Values["LAB_SVC_PASSWORD"], "LAB_CA": le.CAPath}))
+}
+
+// newRigFor is the rig over the lab that env configures (labBootstrap's variables): the Samba lab (le set) or
+// the Windows lab (le nil, T-1243).
+func newRigFor(t *testing.T, s *storetest.Server, le *testlab.Env, env func(string) string) *reportsRig {
+	t.Helper()
+	r := &reportsRig{t: t, le: le}
 	r.d = s.NewDatabase(t)
 	r.d.Migrate(t)
 	var err error
@@ -65,9 +74,8 @@ func newReportsRig(t *testing.T, s *storetest.Server) *reportsRig {
 	var cancel context.CancelFunc
 	r.ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute)
 	t.Cleanup(cancel)
-	ctx, db, le := r.ctx, r.db, r.le
+	ctx, db := r.ctx, r.db
 
-	env := envOf(map[string]string{"LAB_LDAPS_PORT": le.Port, "LAB_SVC_PASSWORD": le.Values["LAB_SVC_PASSWORD"], "LAB_CA": le.CAPath})
 	r.conns = connection.NewRegistry(db)
 	var next client.ConnectorSource
 	src, seed, closeFn, err := labBootstrap(ctx, env, next)
@@ -96,6 +104,7 @@ func newReportsRig(t *testing.T, s *storetest.Server) *reportsRig {
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.sync = sk
 	r.svc, err = connection.NewService(r.conns, client.New(vopts...), ch, connection.WithActivationHook(sk.Jobs))
 	if err != nil {
 		t.Fatal(err)

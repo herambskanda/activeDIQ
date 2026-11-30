@@ -61,15 +61,17 @@ func (c *consoleStack) installTenant() (id tenant.ID, ok bool) {
 
 // Tags is the sign-in plane (/auth/*): AN-8 for a local account and AN-10 with TOTP, and with WebAuthn when
 // the install has a public URL. Without one the WebAuthn routes stay 501 (the field is left a nil interface,
-// not a wrapper around a nil factor). GET /auth/csrf returns the session's CSRF value, GET /auth/session the permission names it holds; sign-out answers 501
-// until its ticket lands.
+// not a wrapper around a nil factor). GET /auth/csrf returns the session's CSRF value, GET /auth/session the permission names it holds; POST /auth/logout ends the caller's own session and clears the cookie.
 func (c *consoleStack) Tags() apihost.TagHandlers {
 	h := authn.Handlers{
-		Password:     authnhttp.PasswordCookies{Factor: c.Local},
-		SecondFactor: authnhttp.TOTPCookies{Factor: c.Second},
-		Profiles:     c.Accounts,
-		Permissions:  heldPermissions{c},
-		Log:          c.log,
+		Password:           authnhttp.PasswordCookies{Factor: c.Local},
+		SecondFactor:       authnhttp.TOTPCookies{Factor: c.Second},
+		StepUp:             c.StepUp,
+		Profiles:           c.Accounts,
+		Permissions:        heldPermissions{c},
+		Sessions:           c.Sessions,
+		ClearSessionCookie: func() string { return authnhttp.ClearCookie().String() },
+		Log:                c.log,
 	}
 	if c.WebAuthn != nil {
 		h.WebAuthn = authnhttp.WebAuthnCookies{Factor: c.WebAuthn}
