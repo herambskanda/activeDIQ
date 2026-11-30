@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
@@ -146,3 +147,28 @@ type errRow struct{ err error }
 func (r errRow) Scan(...any) error { return r.err }
 
 var _ pgx.Row = errRow{}
+
+// ownedRows is what tx.Query returns: the pgx rows with Conn() answering nil. pgx.Rows.Conn() would hand the
+// body the raw *pgx.Conn and with it everything Tx withholds (transaction control, the guard). The wrapped
+// value is an unexported field with explicit methods, so nothing is promoted and the connection cannot be
+// reached by a type assertion either. pgx's own helpers (CollectRows, ForEachRow, ScanRow) do not call Conn.
+type ownedRows struct{ r pgx.Rows }
+
+func (o ownedRows) Close()                                       { o.r.Close() }
+func (o ownedRows) Err() error                                   { return o.r.Err() }
+func (o ownedRows) CommandTag() pgconn.CommandTag                { return o.r.CommandTag() }
+func (o ownedRows) FieldDescriptions() []pgconn.FieldDescription { return o.r.FieldDescriptions() }
+func (o ownedRows) Next() bool                                   { return o.r.Next() }
+func (o ownedRows) Scan(dest ...any) error                       { return o.r.Scan(dest...) }
+func (o ownedRows) Values() ([]any, error)                       { return o.r.Values() }
+func (o ownedRows) RawValues() [][]byte                          { return o.r.RawValues() }
+func (o ownedRows) Conn() *pgx.Conn                              { return nil }
+
+var _ pgx.Rows = ownedRows{}
+
+// ownedRow is what tx.QueryRow returns: Scan and nothing else, so no conversion reaches the connection.
+type ownedRow struct{ r pgx.Row }
+
+func (o ownedRow) Scan(dest ...any) error { return o.r.Scan(dest...) }
+
+var _ pgx.Row = ownedRow{}

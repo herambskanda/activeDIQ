@@ -577,7 +577,11 @@ func (x tx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error
 	if err := x.refused(sql); err != nil {
 		return nil, err
 	}
-	return x.t.Query(ctx, sql, args...)
+	rows, err := x.t.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return ownedRows{r: rows}, nil
 }
 
 func (x tx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
@@ -587,7 +591,7 @@ func (x tx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 	if err := x.refused(sql); err != nil {
 		return errRow{err}
 	}
-	return x.t.QueryRow(ctx, sql, args...)
+	return ownedRow{r: x.t.QueryRow(ctx, sql, args...)}
 }
 
 // refuseRewriter returns ErrQueryRewriter when the arguments hand pgx a custom pgx.QueryRewriter.
