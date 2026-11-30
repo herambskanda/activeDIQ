@@ -23,7 +23,38 @@ func SecretKey(key string) bool { return secretKey(key) }
 // Datasets returns the datasets this package registers. compose/server hands them to report.NewHost
 // with the owner key "inventory" (boot refuses them until the table-owner map lists their tables).
 func Datasets() []report.Dataset {
-	return []report.Dataset{usersDataset(), computersDataset(), groupsDataset(), groupMembersDataset(), ousDataset(), contactsDataset(), principalsDataset(), objectChangesDataset(), printersDataset()}
+	ds := []report.Dataset{usersDataset(), computersDataset(), groupsDataset(), groupMembersDataset(), ousDataset(), contactsDataset(), principalsDataset(), objectChangesDataset(), printersDataset()}
+	for i := range ds {
+		ds[i].Columns = flagGrouping(ds[i].Columns)
+	}
+	return ds
+}
+
+// groupableText are the text columns that make a useful group key: a small closed set of values, none of
+// them the name of a directory object. Every other text column is an identifier and is not Groupable.
+var groupableText = map[report.ColumnID]bool{"policy_source": true, "operating_system": true, "operating_system_version": true, "company": true}
+
+// flagGrouping sets the grouping flags of reports.md §3.2 in one reviewable place. A bool, an enum, a time
+// (always bucketed) and the text columns above are Groupable; an int is Numeric. A column that is filled
+// after the query (per-DC), that can be unknown (UnknownWhen) or that counts other objects in a group
+// is never Groupable, and an unknown-able int is never Numeric (a sum would include cells that read Unknown).
+func flagGrouping(cols []report.Column) []report.Column {
+	out := make([]report.Column, len(cols))
+	for i, c := range cols {
+		_, perDC := c.Source.(report.PerDC)
+		if !perDC && c.UnknownWhen == "" {
+			switch c.Type {
+			case report.TypeBool, report.TypeEnum, report.TypeTime:
+				c.Groupable = !c.Count
+			case report.TypeText:
+				c.Groupable = groupableText[c.ID]
+			case report.TypeInt:
+				c.Numeric = true
+			}
+		}
+		out[i] = c
+	}
+	return out
 }
 
 func idents(s ...string) []report.Ident {
@@ -159,6 +190,7 @@ func usersDataset() report.Dataset {
 		derived("only_primary_group", "Member of no group but its primary group", report.TypeBool, report.SQL(onlyPrimaryGroupSQL), opsBool),
 		withUnknown(derived("days_to_account_expiry", "Days to account expiry (negative: since)", report.TypeInt, report.SQL(daysToExpirySQL), opsInt), "account_expired"),
 		derived("logon_sync_interval_days", "Domain logon time sync interval (days)", report.TypeInt, report.SQL(logonSyncSQL), opsInt),
+		derived("logon_floor_days", "Logon-activity threshold floor (days): max(30, domain sync interval)", report.TypeInt, report.SQL(logonFloorSQL), opsInt),
 		derived("manager_guid", "Manager (object GUID)", report.TypeGUID, report.SQL(managerGUIDSQL), opsGUID),
 		derived("manager_name", "Manager (display name)", report.TypeText, report.SQL(managerNameSQL), opsText),
 		derived("has_manager", "Manager is set", report.TypeBool, report.SQL(hasManagerUserSQL), opsBool),

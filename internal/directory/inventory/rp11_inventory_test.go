@@ -142,51 +142,66 @@ func Test_dataset_reveals_nothing_outside_scope(t *testing.T) {
 		t.Run(string(src.ID), func(t *testing.T) {
 			storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 				e := setup(t, s)
-				reg := e.registry(t)
-				c := e.adA
-				e.hStructure(t, c)
-				now := hBase.Add(100 * 24 * time.Hour)
-				at := now.Add(-time.Hour)
-				cols := columnIDs(src)
-				switch src.ID {
-				case inventory.DatasetUsers:
-					// the manager column shows the stored DN text unmasked (a T-1111 gap, ticket filed in T-2019's
-					// advance note): a DN that is itself in scope names its out-of-scope parent OUs, which this
-					// world's reports-to relation needs, so the column is left out of this run
-					cols = slices.DeleteFunc(slices.Clone(cols), func(c report.ColumnID) bool { return c == "manager" })
-					rpUsers(t, e, reg, c, cols, now, at)
-				case inventory.DatasetComputers:
-					rpComputers(t, e, reg, c, cols, now, at)
-				case inventory.DatasetGroups:
-					rpGroups(t, e, reg, c, cols, now, at)
-					// a separate world: the same group and manager DN with a second connection
-					e2 := setup(t, s)
-					e2.hStructure(t, e2.adA)
-					rpGroupsManagerOtherConnection(t, e2, e2.registry(t), e2.adA, cols, now, at)
-					// a third world: the group is over the closure budget (its counts are Unknown)
-					e3 := setup(t, s)
-					e3.hStructure(t, e3.adA)
-					rpOverBudget(t, e3, e3.registry(t), e3.adA, src.ID, cols, now, at)
-				case inventory.DatasetGroupMembers:
-					rpGroupMembers(t, e, reg, c, cols, now, at)
-					e3 := setup(t, s)
-					e3.hStructure(t, e3.adA)
-					rpOverBudget(t, e3, e3.registry(t), e3.adA, src.ID, cols, now, at)
-				case inventory.DatasetOUs:
-					rpOUs(t, e, reg, c, cols, now, at)
-				case inventory.DatasetContacts:
-					rpContacts(t, e, reg, c, cols, now, at)
-				case inventory.DatasetPrincipals:
-					rpPrincipals(t, e, reg, c, cols, now, at)
-				case inventory.DatasetObjectChanges:
-					rpObjectChanges(t, e, reg, c, cols, now, at)
-				case inventory.DatasetPrinters:
-					rpPrinters(t, e, reg, c, cols, now, at)
-				default:
-					t.Fatalf("no RP11 world for %s", src.ID)
-				}
+				rp11World(t, s, e, src)
+			})
+			// T-2130 (reports.md §3.2, RP11 item 4): the grouped runs of the same world. The subtest name is
+			// "<dataset>/grouped", which the fitness job requires for every dataset.
+			t.Run("grouped", func(t *testing.T) {
+				storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+					e := setup(t, s)
+					rp11World(t, s, e, src)
+					rpGrouped(t, e, e.registry(t), src, hBase.Add(100*24*time.Hour))
+				})
 			})
 		})
+	}
+}
+
+// rp11World builds the dataset's world (out-of-scope sentinels around in-scope objects) and checks the
+// ungrouped run. The first dataset run it makes is the leak check, so e.firstScope is the scope under test.
+func rp11World(t *testing.T, s *storetest.Server, e *env, src report.Dataset) {
+	reg := e.registry(t)
+	c := e.adA
+	e.hStructure(t, c)
+	now := hBase.Add(100 * 24 * time.Hour)
+	at := now.Add(-time.Hour)
+	cols := columnIDs(src)
+	switch src.ID {
+	case inventory.DatasetUsers:
+		// the manager column shows the stored DN text unmasked (a T-1111 gap, ticket filed in T-2019's
+		// advance note): a DN that is itself in scope names its out-of-scope parent OUs, which this
+		// world's reports-to relation needs, so the column is left out of this run
+		cols = slices.DeleteFunc(slices.Clone(cols), func(c report.ColumnID) bool { return c == "manager" })
+		rpUsers(t, e, reg, c, cols, now, at)
+	case inventory.DatasetComputers:
+		rpComputers(t, e, reg, c, cols, now, at)
+	case inventory.DatasetGroups:
+		rpGroups(t, e, reg, c, cols, now, at)
+		// a separate world: the same group and manager DN with a second connection
+		e2 := setup(t, s)
+		e2.hStructure(t, e2.adA)
+		rpGroupsManagerOtherConnection(t, e2, e2.registry(t), e2.adA, cols, now, at)
+		// a third world: the group is over the closure budget (its counts are Unknown)
+		e3 := setup(t, s)
+		e3.hStructure(t, e3.adA)
+		rpOverBudget(t, e3, e3.registry(t), e3.adA, src.ID, cols, now, at)
+	case inventory.DatasetGroupMembers:
+		rpGroupMembers(t, e, reg, c, cols, now, at)
+		e3 := setup(t, s)
+		e3.hStructure(t, e3.adA)
+		rpOverBudget(t, e3, e3.registry(t), e3.adA, src.ID, cols, now, at)
+	case inventory.DatasetOUs:
+		rpOUs(t, e, reg, c, cols, now, at)
+	case inventory.DatasetContacts:
+		rpContacts(t, e, reg, c, cols, now, at)
+	case inventory.DatasetPrincipals:
+		rpPrincipals(t, e, reg, c, cols, now, at)
+	case inventory.DatasetObjectChanges:
+		rpObjectChanges(t, e, reg, c, cols, now, at)
+	case inventory.DatasetPrinters:
+		rpPrinters(t, e, reg, c, cols, now, at)
+	default:
+		t.Fatalf("no RP11 world for %s", src.ID)
 	}
 }
 

@@ -62,3 +62,32 @@ func (x *AccountIndex) BackedBy(ctx context.Context, t tenant.ID, ref DirectoryR
 	}
 	return out, nil
 }
+
+// RefOf returns the directory object a live (not deleted) account rests on, or nil when it rests on none
+// (a local account, or an sso account not yet bound). It is the other direction of BackedBy and serves the
+// rule that a technician never verifies themselves (ENH-09 4.15).
+func (x *AccountIndex) RefOf(ctx context.Context, t tenant.ID, accountID string) (*DirectoryRef, error) {
+	if t.IsZero() || !uuidRe.MatchString(accountID) {
+		return nil, ErrInvalidInput
+	}
+	var ref *DirectoryRef
+	err := x.db.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+		var conn, obj *string
+		err := tx.QueryRow(ctx, `SELECT directory_connection_id::text, directory_object_guid::text FROM public.authn_accounts
+			WHERE tenant_id = $1::uuid AND id = $2::uuid AND state <> 'deleted'`, t.String(), accountID).Scan(&conn, &obj)
+		if store.IsNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if conn != nil && obj != nil {
+			ref = &DirectoryRef{ConnectionID: *conn, ObjectGUID: *obj}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("authn: directory object of account: %w", err)
+	}
+	return ref, nil
+}

@@ -1,0 +1,15 @@
+fuzz: elapsed: 0s, gathering baseline coverage: 0/1 completed
+fuzz: elapsed: 0s, gathering baseline coverage: 1/1 completed, now fuzzing with 12 workers
+fuzz: minimizing 41-byte failing input file
+fuzz: elapsed: 0s, minimizing
+--- FAIL: FuzzX (0.04s)
+    --- FAIL: FuzzX (0.00s)
+        f_test.go:9: too long
+    
+    Failing input written to testdata/fuzz/FuzzX/d503c9c96aac93cf
+    To re-run:
+    go test -run=FuzzX/d503c9c96aac93cf
+FAIL
+exit status 1
+FAIL	fz.test	0.046s
+fuzz-target: FuzzX FAILED in internal/fz (exit 1)

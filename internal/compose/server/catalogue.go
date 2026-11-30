@@ -12,6 +12,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/module"
 	"github.com/skenzeriq/activediq/internal/platform/notify/syslog"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
+	"github.com/skenzeriq/activediq/internal/platform/searchkey"
 )
 
 // kernelPermissions are the permissions that exist outside any module: every permission a built-in
@@ -20,7 +21,9 @@ import (
 func kernelPermissions() []string {
 	// uiprefs.self is named by the T-2081 contract before its module exists. T-2082 registers it from
 	// internal/modules/uiprefs and grants it to every built-in role; delete it here in that change.
-	set := []string{syslog.ManagePermission, syslog.ReadPermission, auditread.Permission, "uiprefs.self"}
+	// BitLockerKeyRead gates the BitLocker key-ID search kind (ADR-0011 rule 9). No built-in role holds it: it
+	// is granted by name, so directory.read never admits a key ID.
+	set := []string{syslog.ManagePermission, syslog.ReadPermission, auditread.Permission, "uiprefs.self", searchkey.BitLockerKeyRead}
 	for _, r := range rbac.BuiltInRoles() {
 		for _, p := range r.Permissions {
 			set = append(set, string(p))
@@ -85,6 +88,22 @@ func checkCatalogue(c apihost.Permissions) error {
 	}
 	if c.Has("") {
 		return fmt.Errorf("server: permission catalogue holds an empty permission name")
+	}
+	return nil
+}
+
+// registerConsoleRoleScopes declares the scope class of the permissions the install-time console roles
+// carry, for the `account init-local` process, which does not run the boot-time registerScopeClasses.
+// Both are reads/run permissions, tenant by construction (see registerScopeClasses); unregistered they
+// would read as platform-only and CreateRole would refuse the role (ErrInvalidGrant). Declaring the same
+// class again is a no-op.
+func registerConsoleRoleScopes() error {
+	for _, r := range consoleRoles {
+		for _, p := range r.Perms {
+			if err := authz.RegisterScopeClass(p, authz.ScopeTenant); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
