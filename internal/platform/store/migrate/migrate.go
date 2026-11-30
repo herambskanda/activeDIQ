@@ -13,6 +13,9 @@
 //     run (ErrEdited): an applied migration is never edited, a new one is added.
 //  4. Each pending file runs, together with its bookkeeping row, in one transaction: a failing file leaves
 //     no half-applied schema and is retried whole by the next run.
+//  5. A file's "-- after:" lines (migrations.After: what cannot run inside a transaction, VACUUM) run one by
+//     one right after its transaction commits. Until all have run, its row says after_done = false, and the
+//     next run runs them again before any pending file.
 //
 // The migration files are repository content embedded in the binary, never input; they are executed as
 // multi-statement text with no arguments, exactly as the fitness harness and storetest do.
@@ -27,6 +30,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"sort"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -47,11 +51,17 @@ const (
 	ensureSQL = `CREATE TABLE IF NOT EXISTS schema_migrations (
   name       text        PRIMARY KEY,
   sha256     text        NOT NULL,
-  applied_at timestamptz NOT NULL DEFAULT now()
+  applied_at timestamptz NOT NULL DEFAULT now(),
+  after_done boolean     NOT NULL DEFAULT true
 )`
-	appliedSQL = `SELECT name, sha256 FROM schema_migrations`
-	recordSQL  = `INSERT INTO schema_migrations (name, sha256) VALUES ($1, $2)`
+	appliedSQL   = `SELECT name, sha256, after_done FROM schema_migrations`
+	recordSQL    = `INSERT INTO schema_migrations (name, sha256, after_done) VALUES ($1, $2, $3)`
+	afterDoneSQL = `UPDATE schema_migrations SET after_done = true WHERE name = $1`
 )
+
+// afterPrefix is the marker migrations.After reads. This package does not import the migrations package
+// (only compose/server does); a test holds the two readers to the same statements.
+const afterPrefix = "-- after: "
 
 // Conn is the part of *pgx.Conn the runner needs. It must be a connection as the migration owner role.
 type Conn interface {
@@ -106,17 +116,25 @@ func Run(ctx context.Context, c Conn, fsys fs.FS, log *slog.Logger) (Result, err
 	}
 	// An edited file is refused before any pending file runs.
 	for _, f := range files {
-		if sum, ok := done[f.name]; ok && sum != f.sum {
-			return res, fmt.Errorf("%w: %s (recorded %.12s…, now %.12s…); add a new migration instead", ErrEdited, f.name, sum, f.sum)
+		if row, ok := done[f.name]; ok && row.sum != f.sum {
+			return res, fmt.Errorf("%w: %s (recorded %.12s…, now %.12s…); add a new migration instead", ErrEdited, f.name, row.sum, f.sum)
 		}
 	}
 
 	for _, f := range files {
-		if _, ok := done[f.name]; ok {
+		if row, ok := done[f.name]; ok {
+			if !row.afterDone { // an earlier run committed the file and stopped before its after statements ended
+				if err := runAfter(ctx, c, f); err != nil {
+					return res, err
+				}
+			}
 			res.Skipped++
 			continue
 		}
 		if err := apply(ctx, c, f); err != nil {
+			return res, err
+		}
+		if err := runAfter(ctx, c, f); err != nil {
 			return res, err
 		}
 		res.Applied = append(res.Applied, f.name)
@@ -125,8 +143,19 @@ func Run(ctx context.Context, c Conn, fsys fs.FS, log *slog.Logger) (Result, err
 	return res, nil
 }
 
+// script is SQL taken verbatim from a migration file. Only load makes one (a test holds that), and its text
+// is the only SQL the two static checks let this package run without being a constant (policy.MigrationAppliers).
+type script struct{ text string }
+
 type file struct {
-	name, sum, text string
+	name, sum string
+	body      script
+	after     []script
+}
+
+type appliedRow struct {
+	sum       string
+	afterDone bool
 }
 
 func load(fsys fs.FS) ([]file, error) {
@@ -142,12 +171,18 @@ func load(fsys fs.FS) ([]file, error) {
 			return nil, fmt.Errorf("migrate: read %s: %w", n, err)
 		}
 		sum := sha256.Sum256(b)
-		out = append(out, file{name: n, sum: hex.EncodeToString(sum[:]), text: string(b)})
+		f := file{name: n, sum: hex.EncodeToString(sum[:]), body: script{text: string(b)}}
+		for _, line := range strings.Split(string(b), "\n") {
+			if rest, ok := strings.CutPrefix(line, afterPrefix); ok && strings.TrimSpace(rest) != "" {
+				f.after = append(f.after, script{text: strings.TrimSpace(rest)})
+			}
+		}
+		out = append(out, f)
 	}
 	return out, nil
 }
 
-func applied(ctx context.Context, c Conn) (map[string]string, error) {
+func applied(ctx context.Context, c Conn) (map[string]appliedRow, error) {
 	// Query is on pgx.Conn but not on Conn: a transaction is the portable way to read.
 	tx, err := c.Begin(ctx)
 	if err != nil {
@@ -159,13 +194,14 @@ func applied(ctx context.Context, c Conn) (map[string]string, error) {
 		return nil, fmt.Errorf("migrate: read schema_migrations: %w", err)
 	}
 	defer rows.Close()
-	out := map[string]string{}
+	out := map[string]appliedRow{}
 	for rows.Next() {
-		var n, s string
-		if err := rows.Scan(&n, &s); err != nil {
+		var n string
+		var row appliedRow
+		if err := rows.Scan(&n, &row.sum, &row.afterDone); err != nil {
 			return nil, fmt.Errorf("migrate: read schema_migrations: %w", err)
 		}
-		out[n] = s
+		out[n] = row
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("migrate: read schema_migrations: %w", err)
@@ -180,14 +216,30 @@ func apply(ctx context.Context, c Conn, f file) error {
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }() // a no-op after Commit
 	// No arguments: pgx sends the whole file through the simple protocol, which allows many statements.
-	if _, err := tx.Exec(ctx, f.text); err != nil {
+	if _, err := tx.Exec(ctx, f.body.text); err != nil {
 		return fmt.Errorf("migrate: %s: %w", f.name, err)
 	}
-	if _, err := tx.Exec(ctx, recordSQL, f.name, f.sum); err != nil {
+	if _, err := tx.Exec(ctx, recordSQL, f.name, f.sum, len(f.after) == 0); err != nil {
 		return fmt.Errorf("migrate: record %s: %w", f.name, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("migrate: commit %s: %w", f.name, err)
+	}
+	return nil
+}
+
+// runAfter runs the file's after statements outside any transaction, then records that they all ran.
+func runAfter(ctx context.Context, c Conn, f file) error {
+	if len(f.after) == 0 {
+		return nil
+	}
+	for _, s := range f.after {
+		if _, err := c.Exec(ctx, s.text); err != nil {
+			return fmt.Errorf("migrate: %s: after statement %q: %w", f.name, s.text, err)
+		}
+	}
+	if _, err := c.Exec(ctx, afterDoneSQL, f.name); err != nil {
+		return fmt.Errorf("migrate: %s: record the after statements: %w", f.name, err)
 	}
 	return nil
 }

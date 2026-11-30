@@ -10,6 +10,8 @@
 package policy
 
 import (
+	"go/ast"
+	"go/types"
 	"path"
 	"strings"
 )
@@ -237,14 +239,31 @@ var SQLForwarders = []SQLForwarder{
 	{Pkg: Store, Recv: "tx"}, // store.Tx over pgx.Tx
 }
 
-// MigrationApplier names a function that executes the embedded migration files, which are repository
-// content (migrations/*.sql, compiled into the binary), as multi-statement text with no arguments. It is
-// the one place product code runs SQL that is not a constant in Go source.
+// MigrationApplier names a function that executes SQL from the embedded migration files, which are
+// repository content (migrations/*.sql, compiled into the binary), with no arguments. It is the one place
+// product code runs SQL that is not a constant in Go source, and only through the argument
+// IsMigrationScript accepts: any other SQL in the same function is judged like the rest of the product.
 type MigrationApplier struct{ Pkg, Func string }
 
 // MigrationAppliers is the explicit list; a second applier is a reviewed change to it.
 var MigrationAppliers = []MigrationApplier{
-	{Pkg: Store + "/migrate", Func: "apply"}, // the migration runner (T-1316)
+	{Pkg: Store + "/migrate", Func: "apply"},    // the migration runner: a file's body (T-1316)
+	{Pkg: Store + "/migrate", Func: "runAfter"}, // the migration runner: a file's "-- after:" statements
+}
+
+// IsMigrationScript reports whether arg is, written out as it is, the field `text` of the type `script`
+// declared in the migration runner's package. A concatenation, a variable or another type is not.
+func IsMigrationScript(info *types.Info, arg ast.Expr) bool {
+	sel, ok := ast.Unparen(arg).(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "text" {
+		return false
+	}
+	named, ok := types.Unalias(info.TypeOf(sel.X)).(*types.Named)
+	if !ok || named.Obj().Name() != "script" || named.Obj().Pkg() == nil {
+		return false
+	}
+	p := named.Obj().Pkg().Path()
+	return p == Store+"/migrate" || strings.HasSuffix(p, "/"+Store+"/migrate")
 }
 
 // IsMigrationApplier reports whether the plain function fn declared in package directory rel is listed.

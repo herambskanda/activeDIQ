@@ -3,14 +3,21 @@ package migrate_test
 import (
 	"context"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skenzeriq/activediq/internal/platform/store/migrate"
 	"github.com/skenzeriq/activediq/internal/platform/store/preflight"
@@ -209,4 +216,154 @@ func TestConcurrentRunnersApplyEachFileOnce(t *testing.T) {
 			t.Fatalf("the file was applied %d times: %v", total, applied)
 		}
 	})
+}
+
+// spy records what the runner executes outside a file's transaction, and can fail one statement once.
+type spy struct {
+	migrate.Conn
+	execs    []string
+	failOnce string
+}
+
+func (s *spy) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	s.execs = append(s.execs, sql)
+	if sql == s.failOnce {
+		s.failOnce = ""
+		return pgconn.CommandTag{}, errors.New("injected failure")
+	}
+	return s.Conn.Exec(ctx, sql, args...)
+}
+
+func (s *spy) ran(prefix string) (out []string) {
+	for _, q := range s.execs {
+		if strings.HasPrefix(q, prefix) {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
+func TestRunExecutesEveryAfterStatementOfTheProductMigrations(t *testing.T) {
+	names, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, n := range names { // fs.Glob returns names in order
+		b, err := fs.ReadFile(migrations.FS, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, migrations.After(string(b))...)
+	}
+	if len(want) == 0 {
+		t.Fatal("no product migration has an after statement: this test proves nothing")
+	}
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		db := s.NewDatabase(t)
+		c := &spy{Conn: owner(t, db)}
+		if _, err := migrate.Run(context.Background(), c, migrations.FS, quiet); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.ran("VACUUM"); !slices.Equal(got, want) {
+			t.Fatalf("after statements run: %q, want %q", got, want)
+		}
+		pending, err := db.OwnerStrings(context.Background(), `SELECT name FROM schema_migrations WHERE NOT after_done`)
+		if err != nil || len(pending) != 0 {
+			t.Fatalf("files still waiting for their after statements: %v %v", pending, err)
+		}
+	})
+}
+
+func TestAFailedAfterStatementIsRunAgainByTheNextRun(t *testing.T) {
+	fsys := fstest.MapFS{
+		"0001_a.sql": {Data: []byte("CREATE TABLE a (x int);\n-- after: VACUUM (ANALYZE) public.a\n")},
+		"0002_b.sql": {Data: []byte("CREATE TABLE b (x int);\n")},
+	}
+	const vacuum = "VACUUM (ANALYZE) public.a"
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		ctx := context.Background()
+		db := s.NewDatabase(t)
+		c := &spy{Conn: owner(t, db), failOnce: vacuum}
+		if _, err := migrate.Run(ctx, c, fsys, quiet); err == nil || !strings.Contains(err.Error(), "after statement") {
+			t.Fatalf("a failed after statement must fail the run, got %v", err)
+		}
+		if got := recorded(t, db); !slices.Equal(got, []string{"0001_a.sql"}) {
+			t.Fatalf("recorded %v: the committed file only, and nothing after the failure", got)
+		}
+		c.execs = nil
+		res, err := migrate.Run(ctx, c, fsys, quiet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(c.ran("VACUUM"), []string{vacuum}) || !slices.Equal(res.Applied, []string{"0002_b.sql"}) || res.Skipped != 1 {
+			t.Fatalf("second run: vacuum %q, result %+v", c.ran("VACUUM"), res)
+		}
+		c.execs = nil
+		if _, err := migrate.Run(ctx, c, fsys, quiet); err != nil || len(c.ran("VACUUM")) != 0 {
+			t.Fatalf("third run repeats nothing: %q %v", c.ran("VACUUM"), err)
+		}
+	})
+}
+
+// The two static checks let apply and runAfter execute a `script`'s text without it being a constant. That is
+// safe only while a script can hold nothing but a migration file's own text, so only load may fill one in.
+func TestOnlyLoadMakesAScript(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	fills := 0
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		parsed, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range parsed.Decls {
+			where := "package level"
+			if fn, ok := decl.(*ast.FuncDecl); ok {
+				where = fn.Name.Name
+			}
+			bad := func(n ast.Node, what string) {
+				fills++
+				if where != "load" {
+					t.Errorf("%s: %s in %s: only load may fill a script", fset.Position(n.Pos()), what, where)
+				}
+			}
+			isScript := func(e ast.Expr) bool { id, ok := e.(*ast.Ident); return ok && id.Name == "script" }
+			ast.Inspect(decl, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.CompositeLit:
+					if isScript(x.Type) && len(x.Elts) > 0 {
+						bad(x, "a script literal")
+					}
+					if a, ok := x.Type.(*ast.ArrayType); ok && isScript(a.Elt) && len(x.Elts) > 0 {
+						bad(x, "a list of scripts")
+					}
+				case *ast.CallExpr:
+					if isScript(x.Fun) {
+						bad(x, "a conversion to script")
+					}
+				case *ast.AssignStmt:
+					for _, l := range x.Lhs {
+						if s, ok := l.(*ast.SelectorExpr); ok && s.Sel.Name == "text" {
+							bad(x, "an assignment to .text")
+						}
+					}
+				case *ast.UnaryExpr:
+					if s, ok := x.X.(*ast.SelectorExpr); ok && x.Op == token.AND && s.Sel.Name == "text" {
+						bad(x, "the address of .text")
+					}
+				}
+				return true
+			})
+		}
+	}
+	if fills != 2 {
+		t.Errorf("found %d places that fill a script, want the 2 in load: this guard no longer sees them", fills)
+	}
 }
