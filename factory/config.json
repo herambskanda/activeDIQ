@@ -30,7 +30,7 @@
       "culprit_split": true,
       "prescreen_ahead": true,
       "prescreen_argv": ["bash", "factory/bin/light-filter.sh"],
-      "prescreen_parallel": 1,
+      "prescreen_parallel": 2,
       "prescreen_lookahead": 3,
       "retry_failed_jobs": true,
       "baseline_daily_refresh": true,
