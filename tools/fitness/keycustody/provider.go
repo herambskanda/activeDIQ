@@ -1,0 +1,220 @@
+package main
+
+import (
+	"regexp"
+	"strings"
+)
+
+// FF-KEY-3 [provider-default] is deny-by-default (T-1767). Listing the ways to *set* ACTIVEDIQ_KEK_PROVIDER
+// (per line, multi-token, k8s, reg add, splats, aliases...) leaves every syntax nobody listed undetected, and
+// three tickets in a row patched a new one. So in shipped config (packaging/, Dockerfile*, *.env, helm.yaml)
+// every occurrence of the variable name is a violation unless it is one of the allowlisted safe forms below.
+// A false positive fails closed: reword, or add a reviewed allow comment.
+//
+// Allowlist, judged per occurrence of the name (case-insensitive: Windows variable names are):
+//  1. a line carrying `fitness-allow(FF-KEY-3): T-<id>` (a reviewed exception; the ticket id is the review);
+//  2. an empty value (NAME=, NAME: "", "NAME": "") or only the required form ${VAR:?msg} / ${VAR?msg};
+//  3. a compose pass-through `- NAME` or a Dockerfile `ARG NAME` with no value;
+//  4. a read: ${NAME:?msg}, ${NAME?msg}, ${NAME:-} (empty default), GetEnvironmentVariable("NAME"[, scope]),
+//     os.getenv/os.environ.get/LookupEnv("NAME") with no default, Test-Path Env:NAME, or $env:NAME not on the
+//     left of an assignment;
+//  5. an XML element naming it with no Value, an empty Value, or the WiX form Value="[PROP]" where the file
+//     declares <Property Id="PROP"> without a Value and a <Launch Condition> that requires PROP (the WiX
+//     counterpart of ${VAR:?msg}: the operator must choose).
+var (
+	providerName = regexp.MustCompile(`(?i)` + kekPrefix + `PROVIDER`)
+	identChar    = regexp.MustCompile(`[A-Za-z0-9_]`)
+	allowMarker  = regexp.MustCompile(`fitness-allow\(FF-KEY-3\):\s*T-\d+`)
+
+	requiredForm = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*:?\?[^}]*\}`)
+	assignSep    = regexp.MustCompile(`^["']?\s*[=:]\s*`)
+	// valueEnd ends one assigned value: end of line, another statement, a closing brace or a comment.
+	valueEnd    = `\s*(?:$|[;,}#]|&&|\|\|)`
+	emptyAssign = regexp.MustCompile(`^(?:""|'')?` + valueEnd)
+	reqAssign   = regexp.MustCompile(`^["']?` + requiredForm.String() + `["']?` + valueEnd)
+	passThrough = regexp.MustCompile(`(?i)^\s*(?:-\s+|ARG\s+)["']?` + kekPrefix + `PROVIDER["']?\s*(?:#.*)?$`)
+
+	shellRead = regexp.MustCompile(`^(?::?\?[^}]*|:-)\}`)
+	callPre   = regexp.MustCompile(`(?i)(?:\b(?:os\.getenv|getenv|os\.environ\.get|os\.LookupEnv|LookupEnv)|\bGetEnvironmentVariable)\(\s*["']$`)
+	getEnvPre = regexp.MustCompile(`(?i)\bGetEnvironmentVariable\(\s*["']$`)
+	callPost  = regexp.MustCompile(`^["']\s*\)`)
+	scopePost = regexp.MustCompile(`(?i)^["']\s*,\s*(?:["']?(?:Machine|User|Process)["']?|\[(?:System\.)?EnvironmentVariableTarget\]::\w+)\s*\)`)
+	testPath  = regexp.MustCompile(`(?i)\bTest-Path\s+(?:-(?:Literal)?Path\s+)?["']?Env:\\?$`)
+	psEnvPre  = regexp.MustCompile(`(?i)\$env:$`)
+	psEnvBr   = regexp.MustCompile(`(?i)\$\{env:$`)
+	psAssign  = regexp.MustCompile(`^\s*(?:[+\-*/%]?=)`)
+	setNull   = regexp.MustCompile(`(?i)\bSetEnvironmentVariable\(\s*["']$`)
+	setNullP  = regexp.MustCompile(`(?i)^["']\s*,\s*(?:\$null|""|'')\s*[,)]`)
+
+	xmlComment = regexp.MustCompile(`(?s)<!--.*?-->`)
+	xmlElement = regexp.MustCompile(`(?s)<[A-Za-z][\w:.-]*((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*/?>`)
+	xmlAttr    = regexp.MustCompile(`([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+	propRef    = regexp.MustCompile(`^\[([A-Za-z_][A-Za-z0-9_.]*)\]$`)
+	nameAttrs  = map[string]bool{"name": true, "key": true, "id": true, "variable": true}
+	valueAttrs = map[string]bool{"value": true, "default": true, "defaultvalue": true, "data": true, "text": true, "content": true}
+)
+
+type xmlAttrVal struct {
+	name, val string
+	lo, hi    int // byte range of the value in the document
+}
+
+type xmlTag struct {
+	lo, hi int
+	attrs  []xmlAttrVal
+}
+
+// providerViolations returns the 1-based lines of every occurrence of the provider variable's name that is not
+// on the allowlist.
+func providerViolations(src string) []int {
+	// Comments are blanked for tag-finding (newlines kept so offsets and lines stay true) but their text is
+	// still scanned for occurrences: a comment naming the variable is judged like any other line.
+	blank := xmlComment.ReplaceAllStringFunc(src, func(c string) string {
+		return strings.Map(func(r rune) rune {
+			if r == '\n' {
+				return r
+			}
+			return ' '
+		}, c)
+	})
+	var tags []xmlTag
+	for _, m := range xmlElement.FindAllStringSubmatchIndex(blank, -1) {
+		t := xmlTag{lo: m[0], hi: m[1]}
+		for _, a := range xmlAttr.FindAllStringSubmatchIndex(blank[m[2]:m[3]], -1) {
+			at := blank[m[2]:m[3]]
+			lo, hi := a[4], a[5]
+			if lo < 0 {
+				lo, hi = a[6], a[7]
+			}
+			t.attrs = append(t.attrs, xmlAttrVal{strings.ToLower(at[a[2]:a[3]]), at[lo:hi], m[2] + lo, m[2] + hi})
+		}
+		tags = append(tags, t)
+	}
+	var lines []int
+	seen := map[int]bool{}
+	for _, loc := range providerName.FindAllStringIndex(src, -1) {
+		i, j := loc[0], loc[1]
+		if i > 0 && identChar.MatchString(src[i-1:i]) || j < len(src) && identChar.MatchString(src[j:j+1]) {
+			continue // a different name that merely contains this one (…_PROVIDER_FILE)
+		}
+		ls := strings.LastIndex(src[:i], "\n") + 1
+		le := len(src)
+		if k := strings.Index(src[j:], "\n"); k >= 0 {
+			le = j + k
+		}
+		if occurrenceAllowed(src, blank, tags, i, j, ls, le) {
+			continue
+		}
+		if n := 1 + strings.Count(src[:i], "\n"); !seen[n] {
+			seen[n] = true
+			lines = append(lines, n)
+		}
+	}
+	return lines
+}
+
+func occurrenceAllowed(src, blank string, tags []xmlTag, i, j, ls, le int) bool {
+	line, pre, post := src[ls:le], src[ls:i], src[j:le]
+	if allowMarker.MatchString(line) {
+		return true
+	}
+	// Inside an XML start tag the tag, not the line, is judged.
+	for _, t := range tags {
+		if i >= t.lo && j <= t.hi {
+			return tagAllowed(blank, tags, t, i, j)
+		}
+	}
+	if passThrough.MatchString(line) {
+		return true
+	}
+	if strings.HasSuffix(pre, "${") && shellRead.MatchString(post) {
+		return true
+	}
+	if a := assignSep.FindString(post); a != "" {
+		v := post[len(a):]
+		if emptyAssign.MatchString(v) || reqAssign.MatchString(v) {
+			return true
+		}
+		return false
+	}
+	switch {
+	case callPre.MatchString(pre) && callPost.MatchString(post):
+		return true
+	case getEnvPre.MatchString(pre) && scopePost.MatchString(post):
+		return true
+	case setNull.MatchString(pre) && setNullP.MatchString(post):
+		return true
+	case testPath.MatchString(pre):
+		return true
+	case psEnvPre.MatchString(pre):
+		return !psAssign.MatchString(post)
+	case psEnvBr.MatchString(pre) && strings.HasPrefix(post, "}"):
+		return !psAssign.MatchString(post[1:])
+	}
+	return false
+}
+
+// tagAllowed judges an occurrence inside an XML start tag: it must be the whole value of a name-like attribute
+// (Name, Key, Id, Variable), and the element must carry no non-empty value attribute, except the WiX required
+// property form.
+func tagAllowed(blank string, tags []xmlTag, t xmlTag, i, j int) bool {
+	named := false
+	for _, a := range t.attrs {
+		if nameAttrs[a.name] && a.lo == i && a.hi == j {
+			named = true
+		}
+	}
+	if !named {
+		return false
+	}
+	for _, a := range t.attrs {
+		if !valueAttrs[a.name] || strings.TrimSpace(a.val) == "" {
+			continue
+		}
+		m := propRef.FindStringSubmatch(a.val)
+		if m == nil || !wixRequires(blank, tags, m[1]) {
+			return false
+		}
+	}
+	return true
+}
+
+// wixRequires is true when the document declares <Property Id="prop"> without a Value and a <Launch
+// Condition="…"> that needs prop (not negated): the operator has to supply it at install time.
+func wixRequires(blank string, tags []xmlTag, prop string) bool {
+	declared, required := false, false
+	word := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(prop) + `\b`)
+	negated := regexp.MustCompile(`(?i)\bNOT\s*\(?\s*` + regexp.QuoteMeta(prop) + `\b`)
+	for _, t := range tags {
+		el := strings.ToLower(strings.TrimPrefix(strings.Fields(blank[t.lo:t.hi])[0], "<"))
+		el = strings.TrimSuffix(el, "/>")
+		switch strings.TrimSuffix(el, ">") {
+		case "property":
+			id, hasVal := "", false
+			for _, a := range t.attrs {
+				if a.name == "id" {
+					id = a.val
+				}
+				if a.name == "value" {
+					hasVal = true
+				}
+			}
+			if id == prop && !hasVal {
+				declared = true
+			}
+			if id == prop && hasVal {
+				return false
+			}
+		case "launch":
+			for _, a := range t.attrs {
+				if a.name == "condition" {
+					c := strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&", "&quot;", `"`).Replace(a.val)
+					if word.MatchString(c) && !negated.MatchString(c) {
+						required = true
+					}
+				}
+			}
+		}
+	}
+	return declared && required
+}

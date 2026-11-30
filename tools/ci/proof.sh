@@ -1868,7 +1868,17 @@ must_fail_with "fitness-keys FF-KEY-3 on a backtick-continued Set-ItemProperty -
 fresh_kc; mkdir -p "$kct/packaging/windows"; printf "New-Item -Path Env:\\\\ACTIVEDIQ_KEK_PROVIDER -Value 'passphrase'\n" >"$kct/packaging/windows/Set-Env.ps1"
 must_fail_with "fitness-keys FF-KEY-3 on New-Item -Path Env:\\NAME -Value (T-1764)" 'packaging/windows/Set-Env.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging/windows"; printf '$required = @("ACTIVEDIQ_KEK_PROVIDER", "ACTIVEDIQ_KEK_DIR")\n' >"$kct/packaging/windows/Test-Env.ps1"
-must_pass "fitness-keys accepts a preflight list that merely names ACTIVEDIQ_KEK_PROVIDER (T-1764)" "$kcbin" -root "$kct" -static-only
+must_fail_with "fitness-keys FF-KEY-3 fails closed on a preflight list that names ACTIVEDIQ_KEK_PROVIDER (T-1767: deny by default)" 'packaging/windows/Test-Env.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows"; printf '$required = @("ACTIVEDIQ_KEK_PROVIDER", "ACTIVEDIQ_KEK_DIR") # fitness-allow(FF-KEY-3): T-1767\n' >"$kct/packaging/windows/Test-Env.ps1"
+must_pass "fitness-keys accepts a name list carrying a reviewed allow comment with a ticket id (T-1767)" "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows"; printf '$a = @{Name='"'"'ACTIVEDIQ_KEK_PROVIDER'"'"';Value='"'"'x'"'"'}\nSet-ItemProperty @a\n' >"$kct/packaging/windows/Set-Env.ps1"
+must_fail_with "fitness-keys FF-KEY-3 on an unlisted setter, a PowerShell splat (T-1767)" 'packaging/windows/Set-Env.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows"; printf 'ni Env:ACTIVEDIQ_KEK_PROVIDER -Value v\n' >"$kct/packaging/windows/Set-Env.ps1"
+must_fail_with "fitness-keys FF-KEY-3 on the ni alias (T-1767)" 'packaging/windows/Set-Env.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '<Wix><Package><Property Id="KEKPROVIDER" Secure="yes" />\n<Launch Condition="Installed OR KEKPROVIDER" Message="Choose a provider." />\n<Environment Name="ACTIVEDIQ_KEK_PROVIDER" Value="[KEKPROVIDER]" Action="set" /></Package></Wix>\n' >"$kct/packaging/windows/msi/Server.wxs"
+must_pass "fitness-keys accepts the WiX required-property form of ACTIVEDIQ_KEK_PROVIDER (T-1767)" "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '<Wix><Package><Property Id="KEKPROVIDER" Secure="yes" />\n<Environment Name="ACTIVEDIQ_KEK_PROVIDER" Value="[KEKPROVIDER]" Action="set" /></Package></Wix>\n' >"$kct/packaging/windows/msi/Server.wxs"
+must_fail_with "fitness-keys FF-KEY-3 on a WiX property ref with no launch condition requiring it (T-1767)" 'packaging/windows/msi/Server.wxs:2 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; printf 'package keys\n\nfunc (k *KeySource) Lazy() { _ = `insert into tenant_keys (a) values (1)` }\n' >"$kct/internal/platform/keys/lazy.go"
 must_fail_with "fitness-keys FF-KEY-5 on an INSERT reachable from the KeySource" 'FF-KEY-5 \[insert-site\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; printf 'package keys\n\nvar _ = tablekind.Declare(tablekind.Table{Name: "public.tenant_keys", Entity: "DM-02", Kind: tablekind.Tenant})\n\nfunc Provision() { _ = `INSERT INTO tenant_keys` }\n' >"$kct/internal/platform/keys/store.go"
