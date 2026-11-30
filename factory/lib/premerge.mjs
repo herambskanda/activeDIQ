@@ -208,10 +208,6 @@ export function findingKey(raw, roots = []) {
   const pos = /^([\w@.+~/<>-]+\.[A-Za-z][\w]*):\d+(?::\d+)?:\s*(.*)$/.exec(line);
   if (pos) return `${pos[1]}: ${stripTimes(pos[2])}`;
 
-  // The web type check (`tsc --noEmit` run inside web/): `src/x.tsx(12,3): error TS2322: message`.
-  const tsc = /^((?:src|e2e|tests?)\/[^()\s]+\.[cm]?tsx?)\(\d+,\d+\): error (TS\d+): (.*)$/.exec(line);
-  if (tsc) return stripTemp(`web/${tsc[1]}: ${tsc[2]}: ${stripTimes(tsc[3])}`);
-
   const failTest = /^--- FAIL: (\S+)/.exec(line);
   if (failTest) return `FAIL ${failTest[1]}`;
   const failPkg = /^FAIL\s+(\S+)/.exec(line);
@@ -258,10 +254,12 @@ function toolKey(line) {
   if ((m = /^FAIL\s+(\S+\.(?:test|spec)\.\w+)(?:\s+\[.*)?$/.exec(line))) return `vitest FAIL ${m[1]}`;
   // tsc: `src/x.ts(12,5): error TS2322: msg`, and the --pretty form `src/x.ts:12:5 - error TS2322: msg`.
   if ((m = /^(\S+?)\(\d+,\d+\): (error|warning) (TS\d+): (.*)$/.exec(line)) || (m = /^(\S+?):\d+:\d+ - (error|warning) (TS\d+): (.*)$/.exec(line))) {
+    // The web type check runs inside web/: name the repository path, so the culprit finder can tell which ticket changed it.
+    if (m[2] === 'error' && /^(?:src|e2e|tests?)\//.test(m[1])) return stripTemp(`web/${m[1]}: ${m[3]}: ${stripTimes(m[4])}`);
     return `tsc ${m[1]}: ${m[2]} ${m[3]}: ${stripTimes(m[4])}`;
   }
-  // prettier --check: `[warn] src/x.ts` for a file that is not formatted; `[error] src/x.ts: SyntaxError: …`.
-  if ((m = /^\[warn\] (\S+\.\w+)$/.exec(line))) return `prettier: ${m[1]} is not formatted`;
+  // prettier --check: `[error] src/x.ts: SyntaxError: …`. Its `[warn] <file>` lines count only inside its check output, which
+  // `extractFindings` reads; another tool's `[warn]` line is not a finding.
   if ((m = /^\[error\] (\S+\.\w+): (.*?)(?: \(\d+:\d+\))?$/.exec(line))) return `prettier: ${m[1]}: ${stripTimes(m[2])}`;
   // vite build.
   if ((m = /^\[vite[^\]]*\]: (.*)$/.exec(line)) || (m = /^RollupError: (.*)$/.exec(line))) return `vite build: ${stripTemp(stripTimes(m[1]))}`;
@@ -279,12 +277,18 @@ function toolKey(line) {
   // expiry or matching nothing, and a scan that did not finish. Its `N problem(s)` summary is not a finding.
   if ((m = /^((?:GO-\d{4}-\d+|GHSA(?:-[\w]+){3}|CVE-\d{4}-\d+)): (.*)$/.exec(line))) return `vuln-scan: ${m[1]}: ${stripTemp(stripTimes(m[2]))}`;
   if ((m = /^vuln-scan: (?!ok\b)(?!\d+ problem)(.+)$/.exec(line))) return `vuln-scan: ${stripTemp(stripTimes(m[1])).slice(0, 200)}`;
-  // tools/gen/{proto,modules,api} -check: `gen-modules: <file> is stale or hand-edited: …`; their `is current` / `wrote` lines are not findings.
-  if ((m = /^(gen-(?:proto|modules|api)): (.+)$/.exec(line)) && !/\bis current\b|^wrote\b/.test(m[2])) return `${m[1]}: ${stripTemp(stripTimes(m[2]))}`;
+  // tools/gen/{proto,modules,api} -check: `gen-modules: <file> is stale or hand-edited: …`; their `is current` / `lists current (…)` / `wrote` lines are not findings.
+  if ((m = /^(gen-(?:proto|modules|api)): (.+)$/.exec(line)) && !/\bis current\b|^module lists current \(|^wrote\b/.test(m[2])) return `${m[1]}: ${stripTemp(stripTimes(m[2]))}`;
   // The lab's shell tests: `FAIL: <what>`, `FAIL selftest: <what>`, `FAIL <case text>` (a Go package line has a tab).
   if ((m = /^FAIL: (.+)$/.exec(line))) return `lab-test: FAIL: ${stripTemp(stripTimes(m[1]))}`;
   if (!line.includes('\t') && (m = /^FAIL (\S+(?: \S+)+)$/.exec(line)) && !/\[(?:build|setup) failed\]$/.test(line)) return `lab-test: FAIL ${stripTemp(stripTimes(m[1]))}`;
   if ((m = /^([\w-]+): \d+ case\(s\) FAILED$/.exec(line))) return `lab-test: ${m[1]} has failing cases`;
+  // tools/fitness/groupmember: `<file, directory or file:line> GM<n>: <message>`.
+  if ((m = /^(\S+?)(?::\d+){0,2} (GM\d+): (\S.*)$/.exec(line))) return stripTemp(`${m[1]}: ${m[2]}: ${stripTimes(m[3])}`);
+  // factory/lib/fitness-merge-order.mjs: M5 names the two tickets (the merge commit's hash differs on every candidate);
+  // a bound part with no subtest at all. Its failed subtests are listed on one line, which `extractFindings` splits.
+  if ((m = /^M5: FAIL (\S+) \([0-9a-f]+\) (merged before its dependency .+)$/.exec(line))) return `merge-order M5: ${m[1]} ${m[2]}`;
+  if ((m = /^(M[1-4]): fail - (no \S+ subtest in .+)$/.exec(line))) return `merge-order ${m[1]}: ${m[2]}`;
   // go mod verify.
   if ((m = /^(\S+ \S+): (dir|zip) has been modified/.exec(line))) return `go mod verify: ${m[1]}: ${m[2]} has been modified`;
   return null;
@@ -329,6 +333,8 @@ export function extractFindings(text, roots = []) {
   const clean = (s) => { for (const root of roots) s = s.split(root).join('<root>'); return s; };
   let block = null; // the id of a `<id> … : FAIL` header whose indented lines are its violations
   let mode = null; // the open block of a tool that lists its findings under a heading, see below
+  // vacuum prints its rule table even when it passes (warnings only), so the rows wait for its verdict, printed after the table.
+  let rules = [];
   let linted = null; // the file whose ESLint messages follow (its path alone on a line, then indented `line:col  error  …`)
   let formatting = false; // inside Prettier's check output: `[warn] <file under web/>` lines until its closing sentence
   let scan = null; // gitleaks: which scan the next `leaks found` line belongs to
@@ -361,6 +367,11 @@ export function extractFindings(text, roots = []) {
     const esFile = ESLINT_FILE.exec(rooted);
     if (esFile) { linted = esFile[1]; continue; }
     const trimmed = line.trim();
+    const bound = /^(M[1-4]): fail - failed or skipped: (.+)$/.exec(line.trim());
+    if (bound) { // one finding per failed or skipped subtest; the TAP number moves when a subtest is added
+      for (const part of bound[2].split(' | ')) add(`merge-order ${bound[1]}: ${stripTimes(clean(part.trim().replace(/^(?:not )?ok \d+ - /, '')))}`);
+      continue;
+    }
     if (block !== null) {
       if (/^\s{2,}\S/.test(line)) {
         let body = trimmed.replace(/^[-*]\s+/, '');
@@ -383,13 +394,16 @@ export function extractFindings(text, roots = []) {
       // ` operation-tags                            2             ████`: a rule and how many times it fires.
       if (/^[─\s]+$/.test(line) && trimmed) continue; // the rule under the heading
       const r = /^\s*([a-z][\w-]*)\s+(\d+)\s+[█▓▒░\s]*$/.exec(line);
-      if (r && r[1] !== 'total') { add(`lint-api: ${r[1]}`, Number(r[2])); continue; }
+      if (r && r[1] !== 'total') { rules.push([`lint-api: ${r[1]}`, Number(r[2])]); continue; }
       if (r || !trimmed) { mode = null; continue; }
       mode = null;
     }
     if (/^gofmt: these files are not formatted/.test(trimmed)) { mode = 'gofmt'; continue; }
     if (/^--- go\.(?:mod|sum)(?:\s|$)/.test(trimmed)) { mode = 'tidy'; continue; }
-    if (/^rule\s+violations\s+quality impact/.test(trimmed)) { mode = 'vacuum'; continue; }
+    if (/^rule\s+violations\s+quality impact/.test(trimmed)) { mode = 'vacuum'; rules = []; continue; }
+    // A passing report's rows are dropped. A report with no verdict at all still leaves its `FAILED lint-api` make line.
+    const verdict = /^\|\s*\S+\s+(Failed|Passed)\b/u.exec(trimmed);
+    if (verdict) { if (verdict[1] === 'Failed') for (const [key, n] of rules) add(key, n); rules = []; continue; }
     // gitleaks: `>> history scan` / `>> worktree scan …` (tools/secrets/scan.sh), then `WRN leaks found: N`.
     const heading = /^>> (history|worktree) scan/.exec(trimmed);
     if (heading) { scan = heading[1]; continue; }
@@ -424,8 +438,9 @@ const PRETTIER_FILE = /^\[warn\] (\S+\.\w+)$/;
 
 // Bumped when `extractFindings` starts reading more from a failing target, so a saved result of `main` that was read
 // the older way is not compared with a result read the new way (see `readableRun`).
-const FINDINGS_PARSER = 3;
-const readableRun = (hit) => hit.parser === FINDINGS_PARSER || !(hit.findings ?? []).some(([key]) => key === 'FAILED lint-web');
+const FINDINGS_PARSER = 4;
+const REREAD_TARGETS = new Set(['FAILED lint-web', 'FAILED fitness-group-member', 'FAILED fitness-merge-order']);
+const readableRun = (hit) => hit.parser === FINDINGS_PARSER || !(hit.findings ?? []).some(([key]) => REREAD_TARGETS.has(key));
 
 // A result that lists its violations indented under a heading: agent-host prints
 // `A4  <what>: FAIL` and host prints `FAIL   <case>`, each then one indented line per violation.

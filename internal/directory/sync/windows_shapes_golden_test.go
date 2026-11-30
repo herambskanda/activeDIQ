@@ -254,8 +254,16 @@ func winMembers(t *testing.T, e *env, group string) []string {
 // winSeed stores the head and the OU the captured objects sit in (their GUID is the captures' parent_guid).
 func winSeed(t *testing.T, e *env, ap *dsync.Applier) string {
 	t.Helper()
-	ouGUID := loadWinChange(t, "created-user").GetParentGuid()
-	ou := live(staff, "OU=t1320,"+root, hGUID, classes("top", "organizationalUnit"), cset("whenCreated", gen(t0)))
+	created := loadWinChange(t, "created-user")
+	ouGUID := created.GetParentGuid()
+	// The OU's dn is the captured user's own dn minus its rdn: a parent whose stored dn disagrees with its
+	// children's would (rightly) rebase them.
+	userDN := created.GetDn().GetDisplayDn()
+	i := strings.Index(userDN, ",")
+	if i < 0 {
+		t.Fatalf("capture dn %q has no parent", userDN)
+	}
+	ou := live(staff, userDN[i+1:], hGUID, classes("top", "organizationalUnit"), cset("whenCreated", gen(t0)))
 	ou.ObjectGuid = ouGUID
 	if rep := e.apply(t, ap, t0, newHead(), ou); rep.Created != 2 || rep.Refused != 0 {
 		t.Fatalf("seed: %+v", rep)
