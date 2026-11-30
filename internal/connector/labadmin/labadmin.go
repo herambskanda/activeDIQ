@@ -76,17 +76,6 @@ func (a *Admin) add(dn string, attrs map[string][]string) string {
 	return dn
 }
 
-// CreateComputer adds the workstation account CN=cn,parent (sAMAccountName cn$) and deletes it when the
-// test ends. It returns the DN.
-func (a *Admin) CreateComputer(cn, parent string) string {
-	a.tb.Helper()
-	return a.add("CN="+cn+","+parent, map[string][]string{
-		"objectClass":        {"top", "person", "organizationalPerson", "user", "computer"},
-		"sAMAccountName":     {cn + "$"},
-		"userAccountControl": {"4096"},
-	})
-}
-
 // CreateGroup adds the global security group CN=cn,parent and deletes it when the test ends. It returns the DN.
 func (a *Admin) CreateGroup(cn, parent string) string {
 	a.tb.Helper()
