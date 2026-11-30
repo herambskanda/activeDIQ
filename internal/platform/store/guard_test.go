@@ -55,3 +55,33 @@ func TestIsTxControlLexing(t *testing.T) {
 		}
 	}
 }
+
+func TestIsChannelStatement(t *testing.T) {
+	for sql, want := range map[string]bool{
+		"NOTIFY c":                        true,
+		"notify c, 'p'":                   true,
+		"LISTEN c":                        true,
+		"LISTEN *":                        true,
+		"/* c */ NOTIFY\tc":               true,
+		"-- c\nNOTIFY c":                  true,
+		"SELECT 1; NOTIFY c":              true,
+		"SELECT 1;LISTEN c":               true,
+		"SELECT $$ -- $$; NOTIFY c":       true,
+		`SELECT E'\' -- '; NOTIFY c`:      true,
+		`SELECT '\' -- '; LISTEN c`:       true,
+		"UNLISTEN *":                      false,
+		"UNLISTEN c":                      false,
+		"SELECT 'NOTIFY c'":               false,
+		"SELECT $$LISTEN c$$":             false,
+		"SELECT 1 -- NOTIFY c":            false,
+		"/* LISTEN c */ SELECT 1":         false,
+		"SELECT notify, listen FROM t":    false,
+		"UPDATE t SET notify = true":      false,
+		"INSERT INTO listen (a) VALUES 1": false,
+		"":                                false,
+	} {
+		if got := isChannelStatement(sql); got != want {
+			t.Errorf("isChannelStatement(%q) = %v; want %v", sql, got, want)
+		}
+	}
+}

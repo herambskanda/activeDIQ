@@ -55,6 +55,22 @@ BEGIN
 END
 $lo$;
 SQL
+  # pg_notify, pg_logical_emit_message and the session-level advisory locks are open to PUBLIC too and are channels
+  # shared by every tenant (T-2558); the migration runner keeps pg_advisory_lock(bigint).
+  psql_ -d activediq <<'SQL'
+DO $ch$
+DECLARE f record;
+BEGIN
+  FOR f IN SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args FROM pg_proc p
+    WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname IN ('pg_notify', 'pg_logical_emit_message')
+      OR p.proname ~ '^pg_(try_)?advisory_lock(_shared)?$')
+  LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION pg_catalog.%I(%s) FROM PUBLIC', f.proname, f.args);
+  END LOOP;
+END
+$ch$;
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO activediq_owner;
+SQL
   for f in $(ls "$root"/migrations/*.sql | sort); do
     docker exec -i "$cid" psql -v ON_ERROR_STOP=1 -q -U activediq_owner -d activediq < "$f" >/dev/null || die "migration $(basename "$f") failed"
   done
