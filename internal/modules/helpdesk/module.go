@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/directory"
+	"github.com/skenzeriq/activediq/internal/modules/helpdesk/api"
 	"github.com/skenzeriq/activediq/internal/platform"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
@@ -40,7 +41,7 @@ func (m *Module) Register(r *module.Registrar) error {
 	if err != nil || !ok {
 		return err
 	}
-	if err := r.API(Handlers{Service: v, Throttle: m.deps.Throttle}.Bind()); err != nil {
+	if err := r.API(api.Bind(Handlers{Service: v, Throttle: m.deps.Throttle})); err != nil {
 		return err
 	}
 	job, _, err := purgeJob(m.deps.Jobs, v, purgeInterval, time.Now)
