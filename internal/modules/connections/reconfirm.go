@@ -66,7 +66,7 @@ func ReconfirmCorrelation(owners OwnerSource) (operation.Action, error) {
 	var w dirinv.Writer
 	return operation.Define(operation.Typed[ReconfirmInput, reconfirmPayload, ReconfirmOutcome]{
 		Descriptor: operation.Descriptor{
-			ID: ReconfirmActionID, Version: 1, Permission: ReconfirmPermission,
+			ID: ReconfirmActionID, Version: 1, Permission: ReconfirmPermission, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/CorrelationReconfirm",
 			Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: AuditCorrelationReconfirmed, StepUp: true, ControlPlane: true,
 		},

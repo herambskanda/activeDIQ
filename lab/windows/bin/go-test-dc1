@@ -17,6 +17,11 @@ Needs: pip install pywinrm requests-ntlm.
 import argparse, base64, hashlib, os, subprocess, sys, tempfile
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+sys.path.insert(0, os.path.join(REPO, "lab", "windows", "lib"))
+from labaddr import require_dc_addr  # noqa: E402
+
+# No default DC address (T-1279): fail before the dc1 lock, the build and any connection.
+DC_ADDR = require_dc_addr("go-test-dc1", REPO)
 
 if not os.environ.get("DIQ_DC1_LOCK_HELD"):
     os.execv(os.path.join(REPO, "lab", "windows", "bin", "with-dc1-lock"),
@@ -83,9 +88,7 @@ def main():
     if not all(c.isalnum() or c in "|_.()" for c in a.run):
         sys.exit("go-test-dc1: --run may contain only letters, digits and | _ . ( )")
     env = load_env()
-    if not env.get("WIN_LAB_DC_ADDR"):
-        sys.exit("go-test-dc1: WIN_LAB_DC_ADDR is not set in the lab env file; refusing to fall back to an address")
-    dc = DC(env["WIN_LAB_DC_ADDR"], env["WIN_LAB_ADMIN_PASSWORD"])
+    dc = DC(DC_ADDR, env["WIN_LAB_ADMIN_PASSWORD"])
     work = tempfile.mkdtemp(prefix="go-test-dc1-")
     genv = dict(os.environ, GOOS="windows", GOARCH="amd64", CGO_ENABLED="0")
     names = []

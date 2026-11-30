@@ -1,0 +1,10 @@
+P6 ok   step=isolation network activediq-p6-dn2m8z1vd7ux (192.168.80.0/20) is internal: a control container cannot reach 1.1.1.1
+P6 ok   step=lab Samba lab DC up at 192.168.80.2, LDAPS answered, service account bound (credentials generated for this run)
+P6 ok   step=postgres PostgreSQL 16 at 192.168.80.3, 101 migrations applied, TLS on (the server verifies it: sslmode=verify-full against a per-run CA)
+P6 ok   step=build linux-oci server image (lab composition) built in 36.861s
+P6 ok   step=isolation holder 4142f8d1c226 at 192.168.80.4; the server's only routes: 192.168.80.2 and 192.168.80.3 (egress witness running, default gateway 192.168.80.250 answers nobody)
+P6 ok   step=boot listening on 192.168.80.4:8443, /api/v1/health/ready answers ready; the lab connection activated at start-up
+P6 ok   step=sign-in local administrator "p6-admin-dn2m8z1vd7ux" created by `account init-local` (TOTP enrolled) and signed in: password step 204, second factor 204, session cookie issued
+P6 ok   step=directory-read GET /api/v1/directory/users?q=p6uf83442ff answered 1 item(s), including the user created on the DC a moment ago
+P6 ok   step=egress no outbound connection other than the lab DC 192.168.80.2 and PostgreSQL 192.168.80.3 was attempted
+fitness-host p6: ok

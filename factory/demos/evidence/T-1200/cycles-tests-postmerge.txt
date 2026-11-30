@@ -1,0 +1,154 @@
+=== RUN   TestCompleteCycleRowIsInTheTransactionOfTheLastBatch
+=== RUN   TestCompleteCycleRowIsInTheTransactionOfTheLastBatch/pg16
+=== RUN   TestCompleteCycleRowIsInTheTransactionOfTheLastBatch/pg18
+=== RUN   TestCompleteCycleRowIsInTheTransactionOfTheLastBatch/pg16#01
+=== RUN   TestCompleteCycleRowIsInTheTransactionOfTheLastBatch/pg18#01
+--- PASS: TestCompleteCycleRowIsInTheTransactionOfTheLastBatch (46.29s)
+    --- PASS: TestCompleteCycleRowIsInTheTransactionOfTheLastBatch/pg16 (32.03s)
+    --- PASS: TestCompleteCycleRowIsInTheTransactionOfTheLastBatch/pg18 (9.07s)
+    --- PASS: TestCompleteCycleRowIsInTheTransactionOfTheLastBatch/pg16#01 (3.03s)
+    --- PASS: TestCompleteCycleRowIsInTheTransactionOfTheLastBatch/pg18#01 (2.15s)
+=== RUN   TestFailedCycleRowIsItsOwnAndMovesNothing
+=== RUN   TestFailedCycleRowIsItsOwnAndMovesNothing/pg16
+=== RUN   TestFailedCycleRowIsItsOwnAndMovesNothing/pg18
+--- PASS: TestFailedCycleRowIsItsOwnAndMovesNothing (6.67s)
+    --- PASS: TestFailedCycleRowIsItsOwnAndMovesNothing/pg16 (2.76s)
+    --- PASS: TestFailedCycleRowIsItsOwnAndMovesNothing/pg18 (3.91s)
+=== RUN   TestUnreachableDCWritesNoCauseRow
+=== RUN   TestUnreachableDCWritesNoCauseRow/pg16
+=== RUN   TestUnreachableDCWritesNoCauseRow/pg18
+--- PASS: TestUnreachableDCWritesNoCauseRow (4.14s)
+    --- PASS: TestUnreachableDCWritesNoCauseRow/pg16 (2.80s)
+    --- PASS: TestUnreachableDCWritesNoCauseRow/pg18 (1.34s)
+=== RUN   TestCauseOf
+--- PASS: TestCauseOf (0.00s)
+=== RUN   TestRowsAreNeverUpdatedOrDeletedByTheRuntime
+=== RUN   TestRowsAreNeverUpdatedOrDeletedByTheRuntime/pg16
+=== RUN   TestRowsAreNeverUpdatedOrDeletedByTheRuntime/pg18
+--- PASS: TestRowsAreNeverUpdatedOrDeletedByTheRuntime (2.40s)
+    --- PASS: TestRowsAreNeverUpdatedOrDeletedByTheRuntime/pg16 (1.73s)
+    --- PASS: TestRowsAreNeverUpdatedOrDeletedByTheRuntime/pg18 (0.67s)
+=== RUN   TestRetentionKeepsTheNewestCompleteRowOfEachPartition
+=== RUN   TestRetentionKeepsTheNewestCompleteRowOfEachPartition/pg16
+=== RUN   TestRetentionKeepsTheNewestCompleteRowOfEachPartition/pg18
+--- PASS: TestRetentionKeepsTheNewestCompleteRowOfEachPartition (2.27s)
+    --- PASS: TestRetentionKeepsTheNewestCompleteRowOfEachPartition/pg16 (1.47s)
+    --- PASS: TestRetentionKeepsTheNewestCompleteRowOfEachPartition/pg18 (0.79s)
+=== RUN   TestFullCycleMemoryIsBounded
+    engine_mem_test.go:133:   10000 objects: peak heap growth 1.4 MiB, 21 batches, largest 500, 1 pass
+    engine_mem_test.go:133:  100000 objects: peak heap growth 5.8 MiB, 201 batches, largest 500, 1 pass
+--- PASS: TestFullCycleMemoryIsBounded (3.17s)
+=== RUN   TestFullCycleStoresTheWholeForest
+=== RUN   TestFullCycleStoresTheWholeForest/pg16
+=== RUN   TestFullCycleStoresTheWholeForest/pg18
+--- PASS: TestFullCycleStoresTheWholeForest (25.88s)
+    --- PASS: TestFullCycleStoresTheWholeForest/pg16 (13.77s)
+    --- PASS: TestFullCycleStoresTheWholeForest/pg18 (12.10s)
+=== RUN   TestFullCycleIsIdempotent
+=== RUN   TestFullCycleIsIdempotent/pg16
+=== RUN   TestFullCycleIsIdempotent/pg18
+--- PASS: TestFullCycleIsIdempotent (34.03s)
+    --- PASS: TestFullCycleIsIdempotent/pg16 (20.76s)
+    --- PASS: TestFullCycleIsIdempotent/pg18 (13.27s)
+=== RUN   TestFullCycleSurvivesACutOffStream
+=== RUN   TestFullCycleSurvivesACutOffStream/cut
+=== RUN   TestFullCycleSurvivesACutOffStream/cut/pg16
+=== RUN   TestFullCycleSurvivesACutOffStream/cut/pg18
+=== RUN   TestFullCycleSurvivesACutOffStream/err
+=== RUN   TestFullCycleSurvivesACutOffStream/err/pg16
+=== RUN   TestFullCycleSurvivesACutOffStream/err/pg18
+--- PASS: TestFullCycleSurvivesACutOffStream (62.73s)
+    --- PASS: TestFullCycleSurvivesACutOffStream/cut (29.95s)
+        --- PASS: TestFullCycleSurvivesACutOffStream/cut/pg16 (17.90s)
+        --- PASS: TestFullCycleSurvivesACutOffStream/cut/pg18 (12.05s)
+    --- PASS: TestFullCycleSurvivesACutOffStream/err (32.77s)
+        --- PASS: TestFullCycleSurvivesACutOffStream/err/pg16 (18.56s)
+        --- PASS: TestFullCycleSurvivesACutOffStream/err/pg18 (14.22s)
+=== RUN   TestFullCycleRefusesBeforeReading
+=== RUN   TestFullCycleRefusesBeforeReading/pg16
+=== RUN   TestFullCycleRefusesBeforeReading/pg16/draft
+=== RUN   TestFullCycleRefusesBeforeReading/pg16/suspended
+=== RUN   TestFullCycleRefusesBeforeReading/pg16/not_AD
+=== RUN   TestFullCycleRefusesBeforeReading/pg18
+=== RUN   TestFullCycleRefusesBeforeReading/pg18/draft
+=== RUN   TestFullCycleRefusesBeforeReading/pg18/suspended
+=== RUN   TestFullCycleRefusesBeforeReading/pg18/not_AD
+--- PASS: TestFullCycleRefusesBeforeReading (2.51s)
+    --- PASS: TestFullCycleRefusesBeforeReading/pg16 (1.62s)
+        --- PASS: TestFullCycleRefusesBeforeReading/pg16/draft (0.06s)
+        --- PASS: TestFullCycleRefusesBeforeReading/pg16/suspended (0.01s)
+        --- PASS: TestFullCycleRefusesBeforeReading/pg16/not_AD (0.01s)
+    --- PASS: TestFullCycleRefusesBeforeReading/pg18 (0.89s)
+        --- PASS: TestFullCycleRefusesBeforeReading/pg18/draft (0.04s)
+        --- PASS: TestFullCycleRefusesBeforeReading/pg18/suspended (0.01s)
+        --- PASS: TestFullCycleRefusesBeforeReading/pg18/not_AD (0.01s)
+=== RUN   TestFullCycleRefusesAStaleLease
+=== RUN   TestFullCycleRefusesAStaleLease/pg16
+=== RUN   TestFullCycleRefusesAStaleLease/pg18
+--- PASS: TestFullCycleRefusesAStaleLease (2.52s)
+    --- PASS: TestFullCycleRefusesAStaleLease/pg16 (1.59s)
+    --- PASS: TestFullCycleRefusesAStaleLease/pg18 (0.93s)
+=== RUN   TestFullCycleReadsOnlyManagedDomains
+=== RUN   TestFullCycleReadsOnlyManagedDomains/pg16
+=== RUN   TestFullCycleReadsOnlyManagedDomains/pg18
+=== RUN   TestFullCycleReadsOnlyManagedDomains/configuration_and_schema
+=== RUN   TestFullCycleReadsOnlyManagedDomains/configuration_and_schema/pg16
+=== RUN   TestFullCycleReadsOnlyManagedDomains/configuration_and_schema/pg18
+--- PASS: TestFullCycleReadsOnlyManagedDomains (19.39s)
+    --- PASS: TestFullCycleReadsOnlyManagedDomains/pg16 (8.02s)
+    --- PASS: TestFullCycleReadsOnlyManagedDomains/pg18 (6.94s)
+    --- PASS: TestFullCycleReadsOnlyManagedDomains/configuration_and_schema (4.43s)
+        --- PASS: TestFullCycleReadsOnlyManagedDomains/configuration_and_schema/pg16 (2.54s)
+        --- PASS: TestFullCycleReadsOnlyManagedDomains/configuration_and_schema/pg18 (1.90s)
+=== RUN   TestFullCycleSkipsMalformedEntries
+=== RUN   TestFullCycleSkipsMalformedEntries/pg16
+=== RUN   TestFullCycleSkipsMalformedEntries/pg18
+--- PASS: TestFullCycleSkipsMalformedEntries (9.12s)
+    --- PASS: TestFullCycleSkipsMalformedEntries/pg16 (5.57s)
+    --- PASS: TestFullCycleSkipsMalformedEntries/pg18 (3.56s)
+=== RUN   TestFullCycleHonoursTheSearchLimits
+=== RUN   TestFullCycleHonoursTheSearchLimits/pg16
+=== RUN   TestFullCycleHonoursTheSearchLimits/pg18
+--- PASS: TestFullCycleHonoursTheSearchLimits (21.32s)
+    --- PASS: TestFullCycleHonoursTheSearchLimits/pg16 (12.02s)
+    --- PASS: TestFullCycleHonoursTheSearchLimits/pg18 (9.29s)
+=== RUN   TestFullCycleStopsWhenSuspendedMidRead
+=== RUN   TestFullCycleStopsWhenSuspendedMidRead/suspended_and_paused
+=== RUN   TestFullCycleStopsWhenSuspendedMidRead/suspended_and_paused/pg16
+=== RUN   TestFullCycleStopsWhenSuspendedMidRead/suspended_and_paused/pg18
+=== RUN   TestFullCycleStopsWhenSuspendedMidRead/suspended,_cursors_not_paused
+=== RUN   TestFullCycleStopsWhenSuspendedMidRead/suspended,_cursors_not_paused/pg16
+=== RUN   TestFullCycleStopsWhenSuspendedMidRead/suspended,_cursors_not_paused/pg18
+=== RUN   TestFullCycleStopsWhenSuspendedMidRead/decommissioning
+=== RUN   TestFullCycleStopsWhenSuspendedMidRead/decommissioning/pg16
+=== RUN   TestFullCycleStopsWhenSuspendedMidRead/decommissioning/pg18
+=== RUN   TestFullCycleStopsWhenSuspendedMidRead/cursors_paused_only
+=== RUN   TestFullCycleStopsWhenSuspendedMidRead/cursors_paused_only/pg16
+=== RUN   TestFullCycleStopsWhenSuspendedMidRead/cursors_paused_only/pg18
+=== RUN   TestFullCycleStopsWhenSuspendedMidRead/suspended_during_the_pre-scan
+=== RUN   TestFullCycleStopsWhenSuspendedMidRead/suspended_during_the_pre-scan/pg16
+=== RUN   TestFullCycleStopsWhenSuspendedMidRead/suspended_during_the_pre-scan/pg18
+--- PASS: TestFullCycleStopsWhenSuspendedMidRead (40.59s)
+    --- PASS: TestFullCycleStopsWhenSuspendedMidRead/suspended_and_paused (9.01s)
+        --- PASS: TestFullCycleStopsWhenSuspendedMidRead/suspended_and_paused/pg16 (5.13s)
+        --- PASS: TestFullCycleStopsWhenSuspendedMidRead/suspended_and_paused/pg18 (3.88s)
+    --- PASS: TestFullCycleStopsWhenSuspendedMidRead/suspended,_cursors_not_paused (9.62s)
+        --- PASS: TestFullCycleStopsWhenSuspendedMidRead/suspended,_cursors_not_paused/pg16 (5.36s)
+        --- PASS: TestFullCycleStopsWhenSuspendedMidRead/suspended,_cursors_not_paused/pg18 (4.27s)
+    --- PASS: TestFullCycleStopsWhenSuspendedMidRead/decommissioning (8.89s)
+        --- PASS: TestFullCycleStopsWhenSuspendedMidRead/decommissioning/pg16 (5.49s)
+        --- PASS: TestFullCycleStopsWhenSuspendedMidRead/decommissioning/pg18 (3.40s)
+    --- PASS: TestFullCycleStopsWhenSuspendedMidRead/cursors_paused_only (10.62s)
+        --- PASS: TestFullCycleStopsWhenSuspendedMidRead/cursors_paused_only/pg16 (7.66s)
+        --- PASS: TestFullCycleStopsWhenSuspendedMidRead/cursors_paused_only/pg18 (2.96s)
+    --- PASS: TestFullCycleStopsWhenSuspendedMidRead/suspended_during_the_pre-scan (2.45s)
+        --- PASS: TestFullCycleStopsWhenSuspendedMidRead/suspended_during_the_pre-scan/pg16 (1.64s)
+        --- PASS: TestFullCycleStopsWhenSuspendedMidRead/suspended_during_the_pre-scan/pg18 (0.81s)
+=== RUN   TestFullCycleLogsOnlyAFixedClass
+=== RUN   TestFullCycleLogsOnlyAFixedClass/pg16
+=== RUN   TestFullCycleLogsOnlyAFixedClass/pg18
+--- PASS: TestFullCycleLogsOnlyAFixedClass (2.53s)
+    --- PASS: TestFullCycleLogsOnlyAFixedClass/pg16 (1.73s)
+    --- PASS: TestFullCycleLogsOnlyAFixedClass/pg18 (0.80s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/directory/sync	289.849s

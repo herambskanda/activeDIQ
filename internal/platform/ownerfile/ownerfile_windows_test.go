@@ -173,3 +173,95 @@ func TestWindowsOpenAppendRefusesLinkToOwnRestrictedFile(t *testing.T) {
 		t.Fatalf("target changed: %q", b)
 	}
 }
+
+// T-0331 AC2: a baseline with a second hard link is refused (OpenAppend and ReadFile), and the DACL
+// shared by both names is not rewritten.
+func TestWindowsHardLinkedBaselineRefused(t *testing.T) {
+	d := t.TempDir()
+	other := filepath.Join(d, "other")
+	if err := os.WriteFile(other, []byte("o"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(d, "b.jsonl")
+	if err := os.Link(other, p); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	before, _ := readDACL(t, other)
+	if _, _, err := OpenAppend(p); !errors.Is(err, ErrNotRegular) {
+		t.Fatalf("want ErrNotRegular, got %v", err)
+	}
+	if _, err := ReadFile(p); !errors.Is(err, ErrNotRegular) {
+		t.Fatalf("ReadFile: want ErrNotRegular, got %v", err)
+	}
+	after, _ := readDACL(t, other)
+	if len(before) != len(after) {
+		t.Fatalf("DACL of the linked file changed: %v -> %v", before, after)
+	}
+}
+
+// T-0331 (security-architect note): a link at the path is opened as itself and refused; the DACL of
+// its target is not touched, and a dangling link does not get its target created.
+func TestWindowsLinkTargetDACLUntouched(t *testing.T) {
+	d := t.TempDir()
+	target := filepath.Join(d, "target")
+	if err := os.WriteFile(target, []byte("t"), 0o600); err != nil { // inherits the parent ACL
+		t.Fatal(err)
+	}
+	before, protBefore := readDACL(t, target)
+	link := filepath.Join(d, "l")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if _, _, err := OpenAppend(link); !errors.Is(err, ErrNotRegular) {
+		t.Fatalf("want ErrNotRegular, got %v", err)
+	}
+	after, protAfter := readDACL(t, target)
+	if protBefore != protAfter || len(before) != len(after) {
+		t.Fatalf("target DACL changed: %v/%v -> %v/%v", before, protBefore, after, protAfter)
+	}
+	for sid, m := range before {
+		if after[sid] != m {
+			t.Fatalf("target DACL changed: %v -> %v", before, after)
+		}
+	}
+
+	dangling := filepath.Join(d, "dangling")
+	missing := filepath.Join(d, "missing")
+	if err := os.Symlink(missing, dangling); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if _, _, err := OpenAppend(dangling); err == nil {
+		t.Fatal("dangling link accepted")
+	}
+	if _, err := os.Lstat(missing); err == nil {
+		t.Fatal("link target was created through the link")
+	}
+}
+
+// T-0331 AC1: while OpenAppend's handle is open the file cannot be renamed or deleted (no
+// FILE_SHARE_DELETE), so a principal with delete rights on the parent cannot swap it after the open.
+func TestWindowsOpenFileCannotBeSwapped(t *testing.T) {
+	d := t.TempDir()
+	p := filepath.Join(d, "b.jsonl")
+	f, _, err := OpenAppend(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := os.Rename(p, filepath.Join(d, "moved")); err == nil {
+		t.Fatal("rename of an open baseline succeeded")
+	}
+	if err := os.Remove(p); err == nil {
+		t.Fatal("delete of an open baseline succeeded")
+	}
+	// Appends land at the end through the one handle.
+	if _, err := f.WriteString("a\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("b\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Sync(); err != nil {
+		t.Fatal(err)
+	}
+}

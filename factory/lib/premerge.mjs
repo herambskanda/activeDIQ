@@ -3,10 +3,16 @@
 //
 //  - Green: merge.
 //  - Red while `main` is green: refuse; every finding is new.
-//  - Red while `main` is red too: run the same command on `main` (cached per main commit) and
-//    refuse only if the merge result has a finding `main` does not have. Findings are compared as a
+//  - Red while `main` is red too: get the findings of the same command on `main` and refuse only if
+//    the merge result has a finding `main` does not have. They come from the cache when a cached run
+//    is on the same tree, or on a tree that differs only in paths no gate file reads (T-1378,
+//    `reusableBaseline`); only otherwise is a fresh run on `main` started. Findings are compared as a
 //    multiset keyed by a position-independent text, so an old finding that moves a line does not
 //    count and a new one in a red job cannot hide behind the old ones.
+//
+//  - Findings derived from the repository's refs, not the tree (P7 branch names), never count as new
+//    (T-1422, `excuseRefFindings`): the scratch worktree shares the main repo's refs, so another
+//    session's branch would otherwise refuse every candidate. The candidate's own branch still does.
 //
 // Nothing here edits the repository's checks; it only reads their output. Every subprocess runs
 // from an argument array, never a shell.
@@ -16,6 +22,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { git } from './git.mjs';
 import { FactoryError } from './errors.mjs';
+import { signalGroup } from './procgroup.mjs';
 import { branchName } from './worktree.mjs';
 
 const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
@@ -30,6 +37,65 @@ export const PRE_MERGE_DEFAULTS = Object.freeze({
   // once merged, and a red `main` can hide that failure from the ratchet. `null` = off.
   // { dir: 'migrations', argv: ['go', 'test', …], timeout_seconds: 120 }
   numbering: null,
+  // T-1297: how many done tickets one gate run judges together (the merge train). 1 = one ticket
+  // per run, as before the train.
+  train_size: 4,
+  // T-2210: how many gate runs (each its own scratch worktree, train and real-merge sequence) may
+  // be in flight at once. 1 = the original single lane. Safe to raise once the gate command itself
+  // is fast: each lane's test run is fully isolated (its own worktree, its own throwaway Postgres
+  // container), and the real-merge step detects and refuses a stale verdict rather than landing a
+  // combination that was never actually tested (see `gateGroup`'s staleness check).
+  concurrency: 1,
+  // T-xxxx: how many times in a row the gate may refuse a ticket before the dispatcher stops
+  // reopening it to its owner and opens a CEO decision instead. 1 = escalate on the first refusal.
+  max_gate_failures: 2,
+  // T-1617: agent worker slots held back from `max_parallel` while a gate run is in flight, so the
+  // gate's build/test run keeps CPU and disk headroom however high max_parallel is raised. 0 = off.
+  reserved_slots: 2,
+  // T-1378: reuse a cached run of the gate command on `main` when the tree differs from the one now
+  // only in files under these top-level directories that no gate file mentions (computed from the
+  // tree, see `readSurface`). They hold no gate code: knowledge base, agent memory, factory runtime
+  // and prototypes. `[]` = always run a fresh baseline per main commit.
+  baseline_reuse_roots: ['knowledge', '.claude', 'factory', 'garage'],
+  // A gate run that finishes after `main` moved is normally discarded and re-run ("main moved under
+  // this gate run"), because the verdict was for a main that no longer exists. When the move touched
+  // only files no gate job reads (the daily digest, agent memory, plan documents; see `unreadMove`)
+  // the verdict still holds, so with this on the ticket merges instead of losing a 75-minute run.
+  // Off by default: the move is always reported, and what it would have done is named.
+  keep_unread_moves: false,
+  // Merge plan 4.1: when a train of 2+ tickets is refused, map each new finding to the one ticket whose
+  // changed files or package it names (`culprit.mjs`), refuse that ticket and gate the rest again,
+  // instead of halving. Falls back to halving whenever any finding cannot be blamed on exactly one
+  // ticket. Only matters while train_size is above 1. Off by default.
+  culprit_split: false,
+  // Merge plan 4.2: 0 = off, `train_size` is used as is. 2 or more = the largest train the dispatcher may
+  // use; the size actually used follows the pass rate of the last 20 gate verdicts (`trainsize.mjs`):
+  // this many at 0.85 or better, 2 at 0.6 or better, 1 below. Rollback: 0.
+  train_size_max: 0,
+  train_prescreened_max: 0,
+  // Merge plan 5.12: before a train's full gate run, run this much cheaper command on the same combined tree (for example
+  // `bash factory/bin/light-filter.sh group`). A new finding there refuses or splits the train after minutes instead of
+  // after a full run. It can only refuse: a pass changes nothing, the full gate still runs. `null` = off.
+  train_check_argv: null,
+  // Merge plan 4.4: while a gate run is in flight, run `prescreen_argv` (the cheap checks, about 5 minutes) on the tickets
+  // at the front of the line, side by side with it. A ticket that fails is reopened to its owner at once, with no strike,
+  // so the failure costs no gate run. A pass changes nothing: the ticket still gets the full gate. Off by default.
+  prescreen_ahead: false,
+  prescreen_argv: ['make', 'prescreen'],
+  // Merge plan 5.4: how many tickets are pre-screened at the same time, and how far down the line it looks (0 = as many as the
+  // next train). With `prescreen_argv` set to the light filter (`bash factory/bin/light-filter.sh`) this is the stage that sends a
+  // failing ticket back before it uses a gate run.
+  prescreen_parallel: 1,
+  prescreen_lookahead: 0,
+  // Merge plan 5.1: before a ticket is refused for new findings, run the failing jobs once more in the same
+  // candidate tree. A finding counts only if it shows up in both runs, so a flaky test (a block-count tolerance,
+  // a timing check) no longer refuses a good ticket. A `make` command re-runs just the targets that failed
+  // (`FAILED <target>` findings); any other command is run again whole. Off by default.
+  retry_failed_jobs: false,
+  // Merge plan 5.2: a saved baseline of `main` (the result of the gate command on a tree) is only reused on the UTC day
+  // it was made. A check that depends on the date (an expiring deferral) can fail on an unchanged tree after
+  // midnight; without this the old result keeps being used and every ticket looks like it adds the finding. Off by default.
+  baseline_daily_refresh: false,
 });
 
 /**
@@ -40,6 +106,54 @@ export function preMergeSettings(config) {
   const s = { ...PRE_MERGE_DEFAULTS, ...(config.dispatcher?.pre_merge ?? {}) };
   if (!Array.isArray(s.argv) || !s.argv.length || s.argv.some((a) => typeof a !== 'string')) {
     throw new FactoryError('dispatcher.pre_merge.argv must be a non-empty array of strings');
+  }
+  if (!Number.isInteger(s.train_size) || s.train_size < 1) {
+    throw new FactoryError('dispatcher.pre_merge.train_size must be a whole number of at least 1');
+  }
+  if (!Number.isInteger(s.concurrency) || s.concurrency < 1) {
+    throw new FactoryError('dispatcher.pre_merge.concurrency must be a whole number of at least 1');
+  }
+  if (!Number.isInteger(s.max_gate_failures) || s.max_gate_failures < 1) {
+    throw new FactoryError('dispatcher.pre_merge.max_gate_failures must be a whole number of at least 1');
+  }
+  if (typeof s.keep_unread_moves !== 'boolean') {
+    throw new FactoryError('dispatcher.pre_merge.keep_unread_moves must be true or false');
+  }
+  if (!Number.isInteger(s.train_prescreened_max) || s.train_prescreened_max === 1 || s.train_prescreened_max < 0) {
+    throw new FactoryError('dispatcher.pre_merge.train_prescreened_max must be 0 (off) or a whole number of 2 or more');
+  }
+  if (s.train_check_argv !== null && (!Array.isArray(s.train_check_argv) || !s.train_check_argv.length || s.train_check_argv.some((a) => typeof a !== 'string'))) {
+    throw new FactoryError('dispatcher.pre_merge.train_check_argv must be null (off) or a non-empty array of strings');
+  }
+  if (!Number.isInteger(s.train_size_max) || s.train_size_max < 0) {
+    throw new FactoryError('dispatcher.pre_merge.train_size_max must be a whole number, 0 (off) or more');
+  }
+  if (typeof s.culprit_split !== 'boolean') {
+    throw new FactoryError('dispatcher.pre_merge.culprit_split must be true or false');
+  }
+  if (typeof s.prescreen_ahead !== 'boolean') {
+    throw new FactoryError('dispatcher.pre_merge.prescreen_ahead must be true or false');
+  }
+  if (!Array.isArray(s.prescreen_argv) || !s.prescreen_argv.length || s.prescreen_argv.some((a) => typeof a !== 'string')) {
+    throw new FactoryError('dispatcher.pre_merge.prescreen_argv must be a non-empty array of strings');
+  }
+  if (!Number.isInteger(s.prescreen_parallel) || s.prescreen_parallel < 1) {
+    throw new FactoryError('dispatcher.pre_merge.prescreen_parallel must be a whole number of at least 1');
+  }
+  if (!Number.isInteger(s.prescreen_lookahead) || s.prescreen_lookahead < 0) {
+    throw new FactoryError('dispatcher.pre_merge.prescreen_lookahead must be a whole number, 0 or more');
+  }
+  if (typeof s.retry_failed_jobs !== 'boolean') {
+    throw new FactoryError('dispatcher.pre_merge.retry_failed_jobs must be true or false');
+  }
+  if (typeof s.baseline_daily_refresh !== 'boolean') {
+    throw new FactoryError('dispatcher.pre_merge.baseline_daily_refresh must be true or false');
+  }
+  if (!Number.isInteger(s.reserved_slots) || s.reserved_slots < 0) {
+    throw new FactoryError('dispatcher.pre_merge.reserved_slots must be a whole number, 0 or more');
+  }
+  if (!Array.isArray(s.baseline_reuse_roots) || s.baseline_reuse_roots.some((r) => typeof r !== 'string' || !/^[\w.-]+$/.test(r))) {
+    throw new FactoryError('dispatcher.pre_merge.baseline_reuse_roots must be an array of top-level directory names');
   }
   const n = s.numbering;
   if (n !== null && n !== undefined) {
@@ -53,7 +167,21 @@ export function preMergeSettings(config) {
 
 // ---- findings ----------------------------------------------------------------------------
 
-const stripTimes = (s) => s.replace(/\(\d+(?:\.\d+)?s\)/g, '').replace(/\b\d+(?:\.\d+)?(?:ms|s)\b/g, '').replace(/\s+/g, ' ').trim();
+// Bump when findingKey/extractFindings key a line differently: it invalidates cached baselines (see argvTag).
+const KEY_VERSION = 2;
+
+// What differs between two runs of an unchanged tree and is not part of a finding: durations,
+// timestamps (ISO, clock times, `5:45AM` log stamps), addresses and content hashes (a fuzz crasher's
+// file name, a commit id). T-1470.
+const stripTimes = (s) => s
+  .replace(/\(\d+(?:\.\d+)?s\)/g, '')
+  .replace(/\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?/g, '<time>')
+  .replace(/\b\d{1,2}:\d\d:\d\d(?:\.\d+)?\b/g, '<time>')
+  .replace(/\b\d{1,2}:\d\d(?:AM|PM)\b/g, '<time>')
+  .replace(/\b\d+(?:\.\d+)?(?:ms|s)\b/g, '')
+  .replace(/\b0x[0-9a-f]{6,}\b/g, '<addr>')
+  .replace(/\b[0-9a-f]{16,}\b/g, '<hash>')
+  .replace(/\s+/g, ' ').trim();
 
 /**
  * Turn one output line into a finding key, or null when the line is not a finding. A key never
@@ -72,6 +200,9 @@ export function findingKey(raw, roots = []) {
   const mk = /^make(?:\[\d+\])?: \*\*\* \[(?:[^\]]*?:\d+: )?([^\]\s]+)\]/.exec(line);
   if (mk) return `FAILED ${mk[1]}`;
   if (/^make(?:\[\d+\])?: /.test(line)) return null;
+
+  const tool = toolKey(line);
+  if (tool !== null) return tool;
 
   // A positioned finding: `path/file.go:12:3: message` (Go, vet, fitness checks, test log lines).
   const pos = /^([\w@.+~/<>-]+\.[A-Za-z][\w]*):\d+(?::\d+)?:\s*(.*)$/.exec(line);
@@ -104,11 +235,81 @@ export function findingKey(raw, roots = []) {
   return null;
 }
 
+// ---- the non-fitness jobs of `make ci` (T-1470) --------------------------------------------------
+// Each tool below prints its findings in its own shape. A key names the tool and the finding and drops
+// everything that changes between two runs of an unchanged tree (positions, times, hashes, temp dirs).
+// Shapes were recorded from the real tools (factory/test/fixtures/ci-output/).
+
+/**
+ * One line of tool output as a finding, or null. Block-shaped output (eslint, gofmt, vacuum, gitleaks,
+ * go test names) is read by `extractFindings`, which needs the lines around it.
+ * @param {string} line a trimmed line
+ * @returns {string|null}
+ */
+function toolKey(line) {
+  let m;
+  // go test: a panic; a vitest failure; a package that failed to build or run is `FAIL pkg` below.
+  if ((m = /^panic: (.*)$/.exec(line))) return `panic: ${stripTemp(stripTimes(m[1]))}`;
+  if ((m = /^FAIL\s+(\S+\.(?:test|spec)\.\w+)\s+>\s+(.+)$/.exec(line))) return `vitest FAIL ${m[1]} > ${stripTimes(m[2])}`;
+  if ((m = /^FAIL\s+(\S+\.(?:test|spec)\.\w+)(?:\s+\[.*)?$/.exec(line))) return `vitest FAIL ${m[1]}`;
+  // tsc: `src/x.ts(12,5): error TS2322: msg`, and the --pretty form `src/x.ts:12:5 - error TS2322: msg`.
+  if ((m = /^(\S+?)\(\d+,\d+\): (error|warning) (TS\d+): (.*)$/.exec(line)) || (m = /^(\S+?):\d+:\d+ - (error|warning) (TS\d+): (.*)$/.exec(line))) {
+    // The web type check runs inside web/: name the repository path, so the culprit finder can tell which ticket changed it.
+    if (m[2] === 'error' && /^(?:src|e2e|tests?)\//.test(m[1])) return stripTemp(`web/${m[1]}: ${m[3]}: ${stripTimes(m[4])}`);
+    return `tsc ${m[1]}: ${m[2]} ${m[3]}: ${stripTimes(m[4])}`;
+  }
+  // prettier --check: `[error] src/x.ts: SyntaxError: …`. Its `[warn] <file>` lines count only inside its check output, which
+  // `extractFindings` reads; another tool's `[warn]` line is not a finding.
+  if ((m = /^\[error\] (\S+\.\w+): (.*?)(?: \(\d+:\d+\))?$/.exec(line))) return `prettier: ${m[1]}: ${stripTimes(m[2])}`;
+  // vite build.
+  if ((m = /^\[vite[^\]]*\]: (.*)$/.exec(line)) || (m = /^RollupError: (.*)$/.exec(line))) return `vite build: ${stripTemp(stripTimes(m[1]))}`;
+  // python unittest (lab tests): the failure headers, one per failing test.
+  if ((m = /^(FAIL|ERROR): (\S+) \(([\w.]+)\)(.*)$/.exec(line))) return `unittest ${m[1]}: ${m[3]}${m[4] ? ` ${stripTimes(m[4])}` : ''}`;
+  // tools/ci/proof.sh: `PROOF FAILED: <gate and case> — <why>`.
+  if ((m = /^PROOF FAILED: (.*)$/.exec(line))) return `ci-proof: ${stripTemp(stripTimes(m[1]))}`;
+  // tools/ci/fuzz-target.sh and go test -fuzz.
+  if ((m = /^fuzz-target: (\S+) FAILED in (\S+)(?: \(exit \d+\))?$/.exec(line))) return `fuzz-target: ${m[1]} FAILED in ${m[2]}`;
+  if ((m = /^fuzz-target: (\S+) did not fuzz/.exec(line))) return `fuzz-target: ${m[1]} did not fuzz`;
+  if ((m = /^Failing input written to (testdata\/fuzz\/\S+)$/.exec(line))) return `fuzz: failing input written to ${stripTimes(m[1])}`;
+  // tools/ci/workflows-check.sh prints `<file>: <message>` (a bare finding below); only its own error is here.
+  if ((m = /^workflows-check: (?!ok$)(.+)$/.exec(line))) return `workflows-check: ${stripTemp(m[1])}`;
+  // tools/vulnscan: `<OSV>: called through <symbol> in <module> <version> (fixed in …)`, an allow entry past its
+  // expiry or matching nothing, and a scan that did not finish. Its `N problem(s)` summary is not a finding.
+  if ((m = /^((?:GO-\d{4}-\d+|GHSA(?:-[\w]+){3}|CVE-\d{4}-\d+)): (.*)$/.exec(line))) return `vuln-scan: ${m[1]}: ${stripTemp(stripTimes(m[2]))}`;
+  if ((m = /^vuln-scan: (?!ok\b)(?!\d+ problem)(.+)$/.exec(line))) return `vuln-scan: ${stripTemp(stripTimes(m[1])).slice(0, 200)}`;
+  // tools/gen/{proto,modules,api} -check: `gen-modules: <file> is stale or hand-edited: …`; their `is current` / `lists current (…)` / `wrote` lines are not findings.
+  if ((m = /^(gen-(?:proto|modules|api)): (.+)$/.exec(line)) && !/\bis current\b|^module lists current \(|^wrote\b/.test(m[2])) return `${m[1]}: ${stripTemp(stripTimes(m[2]))}`;
+  // The lab's shell tests: `FAIL: <what>`, `FAIL selftest: <what>`, `FAIL <case text>` (a Go package line has a tab).
+  if ((m = /^FAIL: (.+)$/.exec(line))) return `lab-test: FAIL: ${stripTemp(stripTimes(m[1]))}`;
+  if (!line.includes('\t') && (m = /^FAIL (\S+(?: \S+)+)$/.exec(line)) && !/\[(?:build|setup) failed\]$/.test(line)) return `lab-test: FAIL ${stripTemp(stripTimes(m[1]))}`;
+  if ((m = /^([\w-]+): \d+ case\(s\) FAILED$/.exec(line))) return `lab-test: ${m[1]} has failing cases`;
+  // tools/fitness/groupmember: `<file, directory or file:line> GM<n>: <message>`.
+  if ((m = /^(\S+?)(?::\d+){0,2} (GM\d+): (\S.*)$/.exec(line))) return stripTemp(`${m[1]}: ${m[2]}: ${stripTimes(m[3])}`);
+  // factory/lib/fitness-merge-order.mjs: M5 names the two tickets (the merge commit's hash differs on every candidate);
+  // a bound part with no subtest at all. Its failed subtests are listed on one line, which `extractFindings` splits.
+  if ((m = /^M5: FAIL (\S+) \([0-9a-f]+\) (merged before its dependency .+)$/.exec(line))) return `merge-order M5: ${m[1]} ${m[2]}`;
+  if ((m = /^(M[1-4]): fail - (no \S+ subtest in .+)$/.exec(line))) return `merge-order ${m[1]}: ${m[2]}`;
+  // go mod verify.
+  if ((m = /^(\S+ \S+): (dir|zip) has been modified/.exec(line))) return `go mod verify: ${m[1]}: ${m[2]} has been modified`;
+  return null;
+}
+
 // Progress and summary lines of the fitness tools; the same on `main` and the branch unless the change
 // activates a check, which must not read as a new finding.
 const FITNESS_QUIET = [
   /:\s*ok\b/,
   /\bok \(/,
+  // A line that just ends in the bare word "ok" (no trailing "(" or following text), e.g. a
+  // sub-check's own pass summary ("fitness-sso: FIT-SSO-2 static half ok"). `/:\s*ok\b/` and
+  // `/\bok \(/` only catch "ok" right after a colon or right before "("; this catches it anywhere
+  // else in the line, as long as nothing (but optional trailing whitespace) follows it.
+  /\bok\s*$/,
+  // fitness-stack's F2 cross-build matrix (-v): "... ok for linux/amd64 (tools/apitools)". Matches
+  // the shape, not a hardcoded platform/dir list, so a new matrix entry needs no edit here.
+  /\bok for \S+ \(/,
+  // fitness-update-offline's own pass line: refusing a network call inside a --network none
+  // container is the success case, not a finding.
+  /container has no network \(connection refused, as required\)$/,
   /^fitness-[\w-]+:\s+activation table \(/,
   /\b\d+ (?:violation|problem|record)/,
   /^fitness-[\w-]+:\s+(?:inactive|pending)\b/,
@@ -128,25 +329,118 @@ const stripTemp = (s) => s.replace(/\/tmp\/[\w.-]+/g, '<tmp>');
  */
 export function extractFindings(text, roots = []) {
   const found = new Map();
-  const add = (key) => { if (key !== null) found.set(key, (found.get(key) ?? 0) + 1); };
+  const add = (key, n = 1) => { if (key !== null) found.set(key, (found.get(key) ?? 0) + n); };
+  const clean = (s) => { for (const root of roots) s = s.split(root).join('<root>'); return s; };
   let block = null; // the id of a `<id> … : FAIL` header whose indented lines are its violations
+  let mode = null; // the open block of a tool that lists its findings under a heading, see below
+  // vacuum prints its rule table even when it passes (warnings only), so the rows wait for its verdict, printed after the table.
+  let rules = [];
+  let linted = null; // the file whose ESLint messages follow (its path alone on a line, then indented `line:col  error  …`)
+  let formatting = false; // inside Prettier's check output: `[warn] <file under web/>` lines until its closing sentence
+  let scan = null; // gitleaks: which scan the next `leaks found` line belongs to
+  let tests = []; // `--- FAIL:` names since the last package result: go test prints the package line after them
+  const flushTests = (pkg) => {
+    for (const t of tests) add(pkg ? `FAIL ${pkg} ${t}` : `FAIL ${t}`);
+    tests = [];
+  };
   for (const raw of text.split('\n')) {
     const line = raw.replace(ANSI, '').replace(/\r$/, '');
+    if (linted !== null) {
+      const m = ESLINT_MESSAGE.exec(line);
+      if (m) {
+        if (m[1] === 'error') {
+          const ruled = /^(.*?)\s{2,}((?:@?[\w-]+\/)*[\w-]+)$/.exec(m[2].trim());
+          add(stripTemp(ruled ? `${linted}: eslint ${ruled[2]}: ${stripTimes(ruled[1])}` : `${linted}: eslint: ${stripTimes(m[2])}`));
+        }
+        continue;
+      }
+      linted = null;
+    }
+    if (line.trim() === 'Checking formatting...') { formatting = true; continue; }
+    if (formatting) {
+      const unformatted = PRETTIER_FILE.exec(line);
+      if (unformatted) { add(`web/${unformatted[1]}: prettier: not formatted`); continue; }
+      formatting = false;
+    }
+    let rooted = line;
+    for (const root of roots) rooted = rooted.split(root).join('<root>');
+    const esFile = ESLINT_FILE.exec(rooted);
+    if (esFile) { linted = esFile[1]; continue; }
+    const trimmed = line.trim();
+    const bound = /^(M[1-4]): fail - failed or skipped: (.+)$/.exec(line.trim());
+    if (bound) { // one finding per failed or skipped subtest; the TAP number moves when a subtest is added
+      for (const part of bound[2].split(' | ')) add(`merge-order ${bound[1]}: ${stripTimes(clean(part.trim().replace(/^(?:not )?ok \d+ - /, '')))}`);
+      continue;
+    }
     if (block !== null) {
       if (/^\s{2,}\S/.test(line)) {
-        let body = line.trim().replace(/^[-*]\s+/, '');
-        for (const root of roots) body = body.split(root).join('<root>');
+        let body = trimmed.replace(/^[-*]\s+/, '');
+        body = clean(body);
         add(stripTemp(`FAIL ${block}: ${stripTimes(body)}`));
         continue;
       }
       block = null;
     }
-    const header = FAIL_BLOCK.map((re) => re.exec(line.trim())).find(Boolean);
+    // Blocks of the tools that print a heading and then their findings.
+    if (mode === 'gofmt') {
+      const f = /^[\w@.+~/-]+\.go$/.exec(trimmed);
+      if (f) { add(`gofmt-check: ${clean(f[0])} is not formatted`); continue; }
+      mode = null;
+    } else if (mode === 'tidy') {
+      if (/^[-+]/.test(line) && !/^(?:---|\+\+\+)/.test(line)) { add(`go mod tidy: ${stripTimes(trimmed)}`); continue; }
+      if (/^(?:---|\+\+\+|@@|\s)/.test(line) && trimmed) continue;
+      mode = null;
+    } else if (mode === 'vacuum') {
+      // ` operation-tags                            2             ████`: a rule and how many times it fires.
+      if (/^[─\s]+$/.test(line) && trimmed) continue; // the rule under the heading
+      const r = /^\s*([a-z][\w-]*)\s+(\d+)\s+[█▓▒░\s]*$/.exec(line);
+      if (r && r[1] !== 'total') { rules.push([`lint-api: ${r[1]}`, Number(r[2])]); continue; }
+      if (r || !trimmed) { mode = null; continue; }
+      mode = null;
+    }
+    if (/^gofmt: these files are not formatted/.test(trimmed)) { mode = 'gofmt'; continue; }
+    if (/^--- go\.(?:mod|sum)(?:\s|$)/.test(trimmed)) { mode = 'tidy'; continue; }
+    if (/^rule\s+violations\s+quality impact/.test(trimmed)) { mode = 'vacuum'; rules = []; continue; }
+    // A passing report's rows are dropped. A report with no verdict at all still leaves its `FAILED lint-api` make line.
+    const verdict = /^\|\s*\S+\s+(Failed|Passed)\b/u.exec(trimmed);
+    if (verdict) { if (verdict[1] === 'Failed') for (const [key, n] of rules) add(key, n); rules = []; continue; }
+    // gitleaks: `>> history scan` / `>> worktree scan …` (tools/secrets/scan.sh), then `WRN leaks found: N`.
+    const heading = /^>> (history|worktree) scan/.exec(trimmed);
+    if (heading) { scan = heading[1]; continue; }
+    const leaks = /\bWRN\s+leaks found: (\d+)/.exec(trimmed);
+    if (leaks) { add(scan ? `secrets-scan: leak found in the ${scan} scan` : 'secrets-scan: leak found', Number(leaks[1])); continue; }
+    // go test: failing test names wait for the package line that follows them.
+    const failed = /^--- FAIL: (\S+)/.exec(trimmed);
+    if (failed) { tests.push(failed[1]); continue; }
+    const pkg = /^(?:FAIL|ok)\s+(\S+)(?:\s|$)/.exec(trimmed);
+    if (pkg && (line.includes('\t') || /^(?:ok)\s/.test(trimmed))) {
+      const isFail = trimmed.startsWith('FAIL');
+      flushTests(pkg[1]);
+      if (isFail) add(findingKey(raw, roots));
+      continue;
+    }
+    const header = FAIL_BLOCK.map((re) => re.exec(trimmed)).find(Boolean);
     if (header && !/^\s/.test(line)) { block = header[1]; continue; }
     add(findingKey(raw, roots));
   }
+  flushTests(null);
   return found;
 }
+
+// ESLint's default output: the file's absolute path alone on an unindented line, then one indented line per message.
+// Without this the gate saw only `FAILED lint-web`: it could not say which ticket was at fault, and while `main` failed
+// that target for one reason, a branch's new lint error was invisible to the ratchet.
+const ESLINT_FILE = /^<root>\/(\S+\.[cm]?[jt]sx?)$/;
+const ESLINT_MESSAGE = /^\s+\d+:\d+\s+(error|warning)\s+(\S.*)$/;
+// `prettier --check` (run in web/) names each unformatted file as `[warn] <path>`. The closing `[warn] Code style issues …`
+// sentence has spaces and no extension, so it ends the block.
+const PRETTIER_FILE = /^\[warn\] (\S+\.\w+)$/;
+
+// Bumped when `extractFindings` starts reading more from a failing target, so a saved result of `main` that was read
+// the older way is not compared with a result read the new way (see `readableRun`).
+const FINDINGS_PARSER = 4;
+const REREAD_TARGETS = new Set(['FAILED lint-web', 'FAILED fitness-group-member', 'FAILED fitness-merge-order']);
+const readableRun = (hit) => hit.parser === FINDINGS_PARSER || !(hit.findings ?? []).some(([key]) => REREAD_TARGETS.has(key));
 
 // A result that lists its violations indented under a heading: agent-host prints
 // `A4  <what>: FAIL` and host prints `FAIL   <case>`, each then one indented line per violation.
@@ -168,43 +462,107 @@ export function newFindings(base, head) {
   return out.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
 
+/**
+ * Findings that come from the repository's refs, not from the candidate's tree (T-1422). P7 lists
+ * every branch of the checkout, and the scratch worktree shares the main repo's refs, so a branch
+ * another session creates after the baseline was cached shows up as a finding the candidate "adds".
+ * Such a finding is never new in the candidate-versus-baseline diff, unless the branch is the
+ * candidate's own: a ticket branch that is not main or factory/T-NNNN is the candidate's violation.
+ * P7 itself is untouched and keeps failing in CI on `main`.
+ *
+ * When every violation the profiles tool printed was excused, the `FAILED fitness-profiles` line its
+ * make target adds is excused with them. Another profiles violation (the tool tags its lines
+ * `(ADR-0002 fitness function)`) keeps it.
+ * @param {Map<string, number>} found
+ * @param {string[]} own the candidate's own branch names
+ * `ownKeys` are the candidate's own branch findings: the caller removes them from the baseline too, so
+ * they are new even when a baseline run, made after the branch existed, already lists them.
+ * @returns {{kept: Map<string, number>, excused: string[], ownKeys: string[]}}
+ */
+export function excuseRefFindings(found, own = []) {
+  const kept = new Map(found);
+  const excused = [];
+  const ownKeys = [];
+  for (const key of found.keys()) {
+    const m = REF_FINDING.exec(key);
+    if (!m) continue;
+    if (own.includes(m[1])) { ownKeys.push(key); continue; }
+    kept.delete(key);
+    excused.push(m[1]);
+  }
+  if (excused.length && ![...kept.keys()].some((k) => k.includes(PROFILES_TAG))) kept.delete(PROFILES_FAILED);
+  return { kept, excused: excused.sort(), ownKeys };
+}
+
+const REF_FINDING = /^branch (\S+): P7 \(ADR-0002 fitness function\)/;
+const PROFILES_TAG = '(ADR-0002 fitness function)'; // only tools/fitness/profiles prints it
+const PROFILES_FAILED = 'FAILED fitness-profiles'; // the make target that runs P7 (tools/ci/ci.mk)
+
 // ---- running the command -------------------------------------------------------------------
+
+/**
+ * Note how fast a log grows, so a step's time can be read back from it later (`factory/bin/gate-timing`).
+ * Every two seconds, when the log has grown, one `<ms since start>\t<bytes>` line goes to `<log>.timing`
+ * (about 30 KB for a 75-minute run). It only reads the log's size, never the gate's command, and any
+ * failure to write the note is swallowed: it must never fail or slow a gate run.
+ * @param {string} logFile
+ * @param {string[]} argv
+ * @param {number} [everyMs] sampling interval; a step's time is read to within this much
+ * @returns {() => void} stop (takes one last sample)
+ */
+export function startLogTiming(logFile, argv, everyMs = 2000) {
+  const file = `${logFile}.timing`;
+  const t0 = Date.now();
+  let last = -1;
+  const sample = () => {
+    try {
+      const size = fs.statSync(logFile).size;
+      if (size !== last) { last = size; fs.appendFileSync(file, `${Date.now() - t0}\t${size}\n`); }
+    } catch { /* the note is best effort */ }
+  };
+  try { fs.writeFileSync(file, `# start ${t0}\n# argv ${argv.join(' ')}\n0\t0\n`); } catch { return () => {}; }
+  const timer = setInterval(sample, everyMs);
+  timer.unref();
+  return () => { clearInterval(timer); sample(); };
+}
 
 /**
  * Run argv in cwd, both streams to `logFile`. Kills the whole process group on timeout or abort.
  * @returns {Promise<{code: number, timedOut: boolean, aborted: boolean}>}
  */
-export function runLogged(argv, cwd, logFile, { timeoutMs, signal, env = process.env } = {}) {
+export function runLogged(argv, cwd, logFile, { timeoutMs, signal, env = process.env, timing = false, timingEveryMs } = {}) {
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   const fd = fs.openSync(logFile, 'w');
+  const stopTiming = timing ? startLogTiming(logFile, argv, timingEveryMs) : () => {};
   return new Promise((resolve, reject) => {
     let child;
     try {
       child = spawn(argv[0], argv.slice(1), { cwd, env: { ...env, CI: '1' }, stdio: ['ignore', fd, fd], detached: true });
     } catch (err) {
+      stopTiming();
       fs.closeSync(fd);
       reject(new FactoryError(`could not start ${argv[0]}: ${err.message}`));
       return;
     }
     let timedOut = false;
     let aborted = false;
-    const killGroup = (sig) => { try { process.kill(-child.pid, sig); } catch { /* already gone */ } };
+    const killGroup = (sig) => signalGroup(child.pid, sig);
     const stop = () => { killGroup('SIGTERM'); setTimeout(() => killGroup('SIGKILL'), 15_000).unref(); };
     const timer = timeoutMs ? setTimeout(() => { timedOut = true; stop(); }, timeoutMs) : null;
     const onAbort = () => { aborted = true; stop(); };
     signal?.addEventListener('abort', onAbort, { once: true });
     child.on('error', (err) => {
-      clearTimeout(timer); signal?.removeEventListener('abort', onAbort); fs.closeSync(fd);
+      stopTiming(); clearTimeout(timer); signal?.removeEventListener('abort', onAbort); fs.closeSync(fd);
       reject(new FactoryError(`could not start ${argv[0]}: ${err.message}`));
     });
     child.on('close', (code) => {
-      clearTimeout(timer); signal?.removeEventListener('abort', onAbort); fs.closeSync(fd);
+      stopTiming(); clearTimeout(timer); signal?.removeEventListener('abort', onAbort); fs.closeSync(fd);
       resolve({ code: code ?? -1, timedOut, aborted });
     });
   });
 }
 
-function readLog(file) {
+export function readLog(file) {
   const size = fs.statSync(file).size;
   if (size <= MAX_LOG_BYTES) return fs.readFileSync(file, 'utf8');
   const fd = fs.openSync(file, 'r');
@@ -215,43 +573,253 @@ function readLog(file) {
   } finally { fs.closeSync(fd); }
 }
 
-function gateDir(ctx) { return path.join(ctx.stateDir, 'premerge'); }
-function scratchRoot(ctx) { return path.resolve(ctx.root, ctx.config.dispatcher.worktree_root, '.premerge'); }
+export function gateDir(ctx) { return path.join(ctx.stateDir, 'premerge'); }
+/**
+ * Environment for every command the gate runs. The gate gets a Go build cache of its own under the
+ * state dir (T-2225): the default `~/.cache/go-build` is shared with every worker and any cleanup job,
+ * and an entry vanishing from it mid-run fails the run with "could not import ... no such file", which
+ * the gate then judges as real findings (T-0977: 343 phantom findings).
+ */
+export function gateEnv(ctx) { return { ...process.env, GOCACHE: path.join(ctx.stateDir, 'gocache') }; }
+export function scratchRoot(ctx) { return path.resolve(ctx.root, ctx.config.dispatcher.worktree_root, '.premerge'); }
 
-async function addDetached(ctx, dir, ref) {
+/**
+ * A tag unique to one gate invocation. Every scratch worktree and log name carries it (T-0696): with
+ * fixed names (`cand-<ticket>`, `base-<sha>`) two overlapping runs — the dispatcher and a worker's
+ * dry run, or an orphaned `make` left by a killed run — deleted each other's tree mid-run, and the
+ * truncated output was judged and cached as main's baseline.
+ */
+export function runTag() { return `${process.pid}-${crypto.randomBytes(4).toString('hex')}`; }
+
+/** @returns {Promise<string>} the identity (device:inode) of the new tree, for {@link assertTreeIntact} */
+export async function addDetached(ctx, dir, ref) {
   fs.rmSync(dir, { recursive: true, force: true });
   await git(ctx.root, ['worktree', 'prune']);
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   const added = await git(ctx.root, ['worktree', 'add', '--detach', dir, ref]);
   if (added.code !== 0) throw new FactoryError(`pre-merge: git worktree add failed: ${added.stderr.trim()}`);
+  return treeIdentity(dir);
 }
 
-async function dropWorktree(ctx, dir) {
+function treeIdentity(dir) {
+  try { const st = fs.statSync(dir); return `${st.dev}:${st.ino}`; } catch { return null; }
+}
+
+/** A run whose tree was removed or replaced while it ran says nothing about the code: refuse to judge it. */
+export function assertTreeIntact(dir, identity, log) {
+  if (treeIdentity(dir) !== identity) {
+    throw new FactoryError(`pre-merge: the scratch worktree ${dir} was removed or replaced while the command ran, so its output is not a verdict (${log})`);
+  }
+}
+
+export async function dropWorktree(ctx, dir) {
   await git(ctx.root, ['worktree', 'remove', '--force', dir]);
   fs.rmSync(dir, { recursive: true, force: true });
   await git(ctx.root, ['worktree', 'prune']);
 }
 
+// ---- the baseline: findings of the gate command on main ---------------------------------------------
+
+// KEY_VERSION is part of the tag: a cached baseline holds finding keys, so a change to how a line is
+// keyed must not be compared with keys made the old way (that would read every old finding as new).
+const argvTag = (settings) => crypto.createHash('sha256').update(JSON.stringify([KEY_VERSION, settings.argv])).digest('hex').slice(0, 10);
+const MAX_REUSE_CANDIDATES = 20;
+
 /**
- * The findings (and exit code) of the gate command on `main`, cached per commit and argv.
- * @returns {Promise<{code: number, findings: Map<string, number>, log: string, cached: boolean}>}
+ * The paths under `roots` that gate files mention (T-1378). A change to a path nothing mentions is not
+ * read by any gate job, so it cannot change what the gate command prints. Gate files are every tracked
+ * file outside the roots, minus prose (`*.md`) and `.gitignore`. A mention is a path literal
+ * (`knowledge/development/decisions`, a shell/Go/YAML string) or literals joined into one path
+ * (`filepath.Join(root, "knowledge", "development", "decisions")`, `repo / "knowledge" / "business"`),
+ * cut at the first glob character. A bare root name (`"knowledge"` in a skip list) is no mention.
+ * A dependency on a mentioned path is assumed to cover everything below it.
+ * @param {string} cwd
+ * @param {string} tree tree-ish to scan
+ * @param {string[]} roots
+ * @returns {Promise<string[]>} sorted, de-duplicated
  */
-async function baseline(ctx, settings, mainSha, { signal }) {
-  const tag = crypto.createHash('sha256').update(JSON.stringify(settings.argv)).digest('hex').slice(0, 10);
+export async function readSurface(cwd, tree, roots) {
+  if (!roots.length) return [];
+  const alt = roots.map((r) => r.replace(/[.]/g, '[.]')).join('|');
+  const spec = ['.', ...roots.map((r) => `:(exclude)${r}`), ':(exclude,glob)**/*.md', ':(exclude).gitignore'];
+  const grep = await git(cwd, ['grep', '-I', '-h', '-E', `(${alt})`, tree, '--', ...spec], { timeoutMs: 120_000 });
+  if (grep.code > 1) throw new FactoryError(`pre-merge: could not scan ${tree} for gate inputs: ${grep.stderr.trim()}`);
+  const out = new Set();
+  const root = `(?:${roots.map((r) => r.replace(/[.]/g, '\\.')).join('|')})`;
+  const literal = new RegExp(`(?<![\\w.-])(${root}/[\\w@.+~/*{}\\[\\]-]+)`, 'g');
+  const joined = new RegExp(`(["'\`])(${root})\\1((?:\\s*[,/]\\s*(["'\`])[^"'\`,\\n]+\\4)+)`, 'g');
+  const add = (m) => {
+    const parts = [];
+    for (const seg of m.replace(/[.,]+$/, '').split('/')) {
+      if (/[*{}\[\]]/.test(seg)) break;
+      if (seg) parts.push(seg);
+    }
+    if (parts.length >= 2) out.add(parts.join('/'));
+  };
+  for (const line of grep.stdout.split('\n')) {
+    for (const m of line.matchAll(literal)) add(m[1]);
+    for (const m of line.matchAll(joined)) {
+      const tail = [...m[3].matchAll(/(["'`])([^"'`,\n]+)\1/g)].map((x) => x[2]);
+      add([m[2], ...tail].join('/'));
+    }
+  }
+  return [...out].sort();
+}
+
+/**
+ * Whether every changed path is one the gate cannot read: under a reuse root and not at or below, nor
+ * a parent of, a mentioned path.
+ * @returns {{reusable: boolean, read: string[]}} `read`: the changed paths that the gate may read (first 10)
+ */
+export function classifyChanges(changed, roots, surface) {
+  const read = changed.filter((p) => !roots.some((r) => p.startsWith(`${r}/`)) || surface.some((m) => p === m || p.startsWith(`${m}/`) || m.startsWith(`${p}/`)));
+  return { reusable: read.length === 0, read: read.slice(0, 10) };
+}
+
+function cacheDir(ctx) { return gateDir(ctx); }
+
+/** Write a cache entry whole and rename it into place, so a concurrent reader never parses half a file (T-0696). */
+function writeWhole(file, value, run) {
+  const tmp = `${file}.${run}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(value));
+  fs.renameSync(tmp, file);
+}
+
+async function treeOf(ctx, rev) {
+  const r = await git(ctx.root, ['rev-parse', '--verify', '-q', `${rev}^{tree}`]);
+  return r.code === 0 ? r.stdout.trim() : null;
+}
+
+/**
+ * Remember the result of the gate command on a tree. A run on the merge result is the baseline of the
+ * next `main` when the merge lands as gated, so the next gate (the second half of a split train, the
+ * next train) does not run it again.
+ */
+async function recordBaseline(ctx, settings, tree, result, name) {
+  if (!tree) return;
+  const file = path.join(cacheDir(ctx), `baseline-tree-${tree.slice(0, 12)}-${argvTag(settings)}.json`);
+  if (fs.existsSync(file)) return;
+  fs.mkdirSync(cacheDir(ctx), { recursive: true });
+  writeWhole(file, { code: result.code, findings: [...result.findings], log: result.log, tree, from: name, parser: FINDINGS_PARSER }, runTag());
+}
+
+/** Cached runs of the gate command (this argv), newest first, each with its tree. */
+async function cachedRuns(ctx, settings) {
+  const tag = argvTag(settings);
+  const dir = cacheDir(ctx);
+  let names;
+  try { names = fs.readdirSync(dir).filter((n) => n.startsWith('baseline-') && n.endsWith(`-${tag}.json`)); } catch { return []; }
+  const entries = [];
+  const today = (ctx.now?.() ?? new Date()).toISOString().slice(0, 10);
+  for (const n of names) {
+    try {
+      const file = path.join(dir, n);
+      if (settings.baseline_daily_refresh && new Date(fs.statSync(file).mtimeMs).toISOString().slice(0, 10) !== today) continue; // made on an earlier UTC day
+      const hit = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!readableRun(hit)) continue;
+      const tree = hit.tree ?? await treeOf(ctx, n.split('-')[1]);
+      if (tree) entries.push({ hit, tree, mtime: fs.statSync(file).mtimeMs, name: n.replace(/^baseline-|\.json$/g, '') });
+    } catch { /* unreadable cache entry */ }
+  }
+  return entries.sort((a, b) => b.mtime - a.mtime);
+}
+
+const asBaseline = (e, note, extra = {}) => ({ code: e.hit.code, findings: new Map(e.hit.findings), log: e.hit.log, note, ...extra });
+
+/** The paths that differ between a cached run's tree and `mainTree`, or null when the tree object is gone (gc). */
+async function changedPaths(ctx, from, to) {
+  const diff = await git(ctx.root, ['diff', '--name-only', '--no-renames', '-z', from, to], { timeoutMs: 120_000 });
+  return diff.code === 0 ? diff.stdout.split('\0').filter(Boolean) : null;
+}
+
+// Under factory/, only these hold no code the gate runs. The rest (lib, bin, test, config) is read by
+// the factory's own tests that `make fitness` runs, so a move there always discards a verdict even when
+// the baseline-reuse rule would call it unread.
+const FACTORY_UNREAD = ['factory/reports/', 'factory/handoffs/', 'factory/demos/'];
+
+/**
+ * Did `main` move between `fromSha` (what a gate verdict was judged on) and `toSha` only in files no gate
+ * job reads? Same test as baseline reuse (`classifyChanges` over the paths a gate file mentions), made
+ * stricter for factory/: only reports, handoffs and demos count as unread there.
+ * @param {object} ctx
+ * @param {object} settings preMergeSettings
+ * @param {string} fromSha
+ * @param {string} toSha
+ * @returns {Promise<{unread: boolean, files: string[], read: string[]}>} `unread` is false when the diff cannot be read
+ */
+export async function unreadMove(ctx, settings, fromSha, toSha) {
+  const files = await changedPaths(ctx, fromSha, toSha);
+  if (!files) return { unread: false, files: [], read: ['(could not diff the two commits)'] };
+  const factoryRead = files.filter((p) => p.startsWith('factory/') && !FACTORY_UNREAD.some((d) => p.startsWith(d)));
+  if (factoryRead.length) return { unread: false, files, read: factoryRead.slice(0, 10) };
+  const roots = settings.baseline_reuse_roots;
+  const surface = await readSurface(ctx.root, toSha, roots);
+  const v = classifyChanges(files, roots, surface);
+  return { unread: v.reusable && files.length > 0, files, read: v.read };
+}
+
+/**
+ * A cached run of the gate command that stands for `mainTree`: one on the same tree, or the newest
+ * one on a tree that differs only in files the gate does not read.
+ * @returns {Promise<null | {code: number, findings: Map<string, number>, log: string, note: string}>}
+ */
+async function reusableBaseline(ctx, settings, mainTree, entries) {
+  const same = entries.find((e) => e.tree === mainTree);
+  if (same) return asBaseline(same, `reused the cached run on the same tree (${same.name})`);
+  const roots = settings.baseline_reuse_roots;
+  if (!roots.length) return null;
+  let surface = null;
+  for (const e of entries.slice(0, MAX_REUSE_CANDIDATES)) {
+    const changed = await changedPaths(ctx, e.tree, mainTree);
+    if (!changed || changed.some((p) => !roots.some((r) => p.startsWith(`${r}/`)))) continue;
+    surface ??= await readSurface(ctx.root, mainTree, roots);
+    if (classifyChanges(changed, roots, surface).reusable) {
+      return asBaseline(e, `reused the cached run ${e.name}: ${changed.length} path(s) changed since, none read by a gate job (${roots.join(', ')} only, no gate file mentions them)`);
+    }
+  }
+  return null;
+}
+
+/** The cached run closest to `mainTree` (fewest changed paths): a stale stand-in when a fresh run cannot finish. */
+async function nearestBaseline(ctx, mainTree, entries) {
+  let best = null;
+  for (const e of entries.slice(0, MAX_REUSE_CANDIDATES)) {
+    const changed = await changedPaths(ctx, e.tree, mainTree);
+    if (changed && (!best || changed.length < best.changed)) best = { e, changed: changed.length };
+  }
+  return best;
+}
+
+/**
+ * The findings (and exit code) of the gate command on `main`: reused (see `reusableBaseline`) or run
+ * fresh and cached per commit and argv. A fresh run that times out falls back to the nearest cached
+ * run, marked `stale`: the caller may only pass with it (T-1378: a baseline that cannot finish must
+ * not make the queue retry two hours of CI forever).
+ * @returns {Promise<{code: number, findings: Map<string, number>, log: string, cached: boolean, stale?: boolean, note: string}>}
+ */
+async function baseline(ctx, settings, mainSha, mainTree, { signal }) {
+  const tag = argvTag(settings);
   const cache = path.join(gateDir(ctx), `baseline-${mainSha.slice(0, 12)}-${tag}.json`);
+  const entries = await cachedRuns(ctx, settings);
+  const reused = await reusableBaseline(ctx, settings, mainTree, entries);
+  if (reused) return { ...reused, cached: true };
+  const run = runTag();
+  const dir = path.join(scratchRoot(ctx), `base-${mainSha.slice(0, 12)}-${run}`);
+  const log = path.join(gateDir(ctx), `baseline-${mainSha.slice(0, 12)}-${tag}-${run}.log`);
+  const identity = await addDetached(ctx, dir, mainSha);
   try {
-    const hit = JSON.parse(fs.readFileSync(cache, 'utf8'));
-    return { code: hit.code, findings: new Map(hit.findings), log: hit.log, cached: true };
-  } catch { /* no usable cache */ }
-  const dir = path.join(scratchRoot(ctx), `base-${mainSha.slice(0, 12)}`);
-  const log = path.join(gateDir(ctx), `baseline-${mainSha.slice(0, 12)}-${tag}.log`);
-  await addDetached(ctx, dir, mainSha);
-  try {
-    const ran = await runLogged(settings.argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal });
-    if (ran.timedOut || ran.aborted) throw new FactoryError(`pre-merge: the baseline run on main ${ran.timedOut ? 'timed out' : 'was stopped'} (${log})`);
+    const ran = await runLogged(settings.argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true });
+    if (ran.aborted) throw new FactoryError(`pre-merge: the baseline run on main was stopped (${log})`);
+    if (ran.timedOut) {
+      const near = await nearestBaseline(ctx, mainTree, entries);
+      const why = `the baseline run on main ${mainSha.slice(0, 12)} timed out after ${settings.timeout_minutes} minutes (${log})`;
+      if (!near) throw new FactoryError(`pre-merge: ${why} and no cached baseline exists to stand in for it`);
+      return asBaseline(near.e, `${why}; the nearest cached run ${near.e.name} (${near.changed} path(s) differ) stands in, so the merge result can pass but not be refused`, { cached: true, stale: true, staleOf: near.e.name });
+    }
+    assertTreeIntact(dir, identity, log);
     const findings = extractFindings(readLog(log), [fs.realpathSync(dir), dir]);
-    fs.writeFileSync(cache, JSON.stringify({ code: ran.code, findings: [...findings], log }));
-    return { code: ran.code, findings, log, cached: false };
+    writeWhole(cache, { code: ran.code, findings: [...findings], log, tree: mainTree, parser: FINDINGS_PARSER }, run);
+    return { code: ran.code, findings, log, cached: false, note: `ran a fresh baseline on ${mainSha.slice(0, 12)}` };
   } finally {
     await dropWorktree(ctx, dir);
   }
@@ -286,35 +854,241 @@ export function planRenumber(mainNames, addedNames) {
 }
 
 /**
- * Run the numbering check on the merge result in `dir`. Returns a `blocked` verdict when it fails
- * (naming the number to renumber to), or null when it passes. A check that cannot run throws.
+ * Apply a renumber plan to the working tree in `dir` (git-mv each colliding migration to its free
+ * number) and rewrite every reference to the old file's stem in the files this merge touched
+ * (`mainSha`..HEAD), so a test or comment naming the migration does not go stale — the same two
+ * steps the blocked note (`blockedNote`) has always told a human to do by hand. Pure mechanical
+ * step: does not commit. Returns false (nothing staged) when the plan is empty or a `git mv` fails.
+ * @param {string} dir
+ * @param {{from: string, to: string}[]} plan
+ * @param {string} migrationsDir
+ * @param {string} mainSha
+ * @returns {Promise<boolean>}
  */
-async function checkMigrationNumbering(ctx, settings, dir, mainSha, ticket, { signal }) {
+export async function applyMigrationRenumber(dir, plan, migrationsDir, mainSha) {
+  if (!plan.length) return false;
+  const stem = (name) => name.replace(/\.sql$/, '');
+  const touched = (await git(dir, ['diff', '--name-only', mainSha, 'HEAD'])).stdout.split('\n').map((l) => l.trim()).filter(Boolean);
+  for (const { from, to } of plan) {
+    const fromPath = `${migrationsDir}/${from}`;
+    const toPath = `${migrationsDir}/${to}`;
+    const mv = await git(dir, ['mv', fromPath, toPath]);
+    if (mv.code !== 0) return false;
+    const fromStem = stem(from);
+    const toStem = stem(to);
+    for (const file of touched) {
+      if (file === fromPath) continue; // already moved
+      const abs = path.join(dir, file);
+      if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
+      let text;
+      try { text = fs.readFileSync(abs, 'utf8'); } catch { continue; } // binary or unreadable: leave it
+      if (!text.includes(fromStem)) continue;
+      fs.writeFileSync(abs, text.split(fromStem).join(toStem));
+      const add = await git(dir, ['add', '--', file]);
+      if (add.code !== 0) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Run the numbering check on the merge result in `dir`. On failure, try the one-shot fix the
+ * blocked note has always described (renumber the clashing file, fix references, re-run): two
+ * parallel branches racing for the same next migration number is the expected case (T-1067's own
+ * comment), not a defect in either branch, so there is nothing for a human to design — just apply
+ * the plan `planRenumber` already computes and check the result is still green. Returns a `blocked`
+ * verdict when it fails and the fix did not clear it (naming the number to renumber to), or
+ * `{seconds, renumbered}` when it passes (`renumbered` is the plan actually applied, or null when
+ * none was needed). A check that cannot run throws.
+ */
+async function checkMigrationNumbering(ctx, settings, dir, mainSha, subject, { signal, run }) {
   const cfg = settings.numbering;
-  const log = path.join(gateDir(ctx), `${ticket.id}-${mainSha.slice(0, 12)}-numbering.log`);
+  const log = path.join(gateDir(ctx), `${subject.id}-${mainSha.slice(0, 12)}-${run}-numbering.log`);
   const started = Date.now();
-  const ran = await runLogged(cfg.argv, dir, log, { timeoutMs: cfg.timeout_seconds * 1000, signal });
-  const seconds = ((Date.now() - started) / 1000).toFixed(1);
-  if (ran.timedOut) throw new FactoryError(`pre-merge: the migration-numbering check on ${ticket.id} timed out after ${cfg.timeout_seconds} s (${log})`);
-  if (ran.aborted) throw new FactoryError(`pre-merge: the run for ${ticket.id} was stopped (${log})`);
-  if (ran.code === 0) { fs.appendFileSync(log, `\n# migration-numbering check passed in ${seconds} s\n`); return { seconds: Number(seconds) }; }
+  let ran = await runLogged(cfg.argv, dir, log, { timeoutMs: cfg.timeout_seconds * 1000, signal, env: gateEnv(ctx) });
+  if (ran.timedOut) throw new FactoryError(`pre-merge: the migration-numbering check on ${subject.label} timed out after ${cfg.timeout_seconds} s (${log})`);
+  if (ran.aborted) throw new FactoryError(`pre-merge: the run for ${subject.label} was stopped (${log})`);
 
   const names = async (ref) => (await git(dir, ['ls-tree', '--name-only', ref, `${cfg.dir}/`])).stdout.split('\n').map((l) => path.basename(l.trim())).filter((n) => n.endsWith('.sql'));
-  const added = (await git(dir, ['diff', '--name-only', '--diff-filter=A', mainSha, 'HEAD', '--', `${cfg.dir}/`])).stdout
+  const added = async () => (await git(dir, ['diff', '--name-only', '--diff-filter=A', mainSha, 'HEAD', '--', `${cfg.dir}/`])).stdout
     .split('\n').map((l) => path.basename(l.trim())).filter((n) => n.endsWith('.sql'));
-  const plan = planRenumber(await names(mainSha), added);
-  const findings = plan.map((r) => `renumber ${cfg.dir}/${r.from} to ${r.to}`);
-  const branch = branchName(ticket.id);
+  let plan = [];
+  let renumbered = null;
+  if (ran.code !== 0) {
+    plan = planRenumber(await names(mainSha), await added());
+    if (plan.length && await applyMigrationRenumber(dir, plan, cfg.dir, mainSha)) {
+      const commit = await git(dir, ['commit', '-m', `chore: migrations: auto-renumber ${plan.map((r) => `${r.from} -> ${r.to}`).join(', ')} (pre-merge gate, T-1067)`]);
+      if (commit.code === 0) {
+        // A fresh log file: `runLogged` truncates `log`, which would erase the first (failing) run's
+        // own output that the blocked note below may still need to quote.
+        const retryLog = log.replace(/\.log$/, '-retry.log');
+        ran = await runLogged(cfg.argv, dir, retryLog, { timeoutMs: cfg.timeout_seconds * 1000, signal, env: gateEnv(ctx) });
+        if (ran.timedOut) throw new FactoryError(`pre-merge: the migration-numbering check on ${subject.label} timed out after ${cfg.timeout_seconds} s (${retryLog})`);
+        if (ran.aborted) throw new FactoryError(`pre-merge: the run for ${subject.label} was stopped (${retryLog})`);
+        fs.appendFileSync(log, `\n# migration-numbering check failed; auto-renumbered ${plan.map((r) => `${r.from} -> ${r.to}`).join(', ')} and retried (${retryLog}, exit ${ran.code})\n`);
+        if (ran.code === 0) renumbered = plan;
+      }
+    }
+  }
+  const seconds = ((Date.now() - started) / 1000).toFixed(1);
+  if (ran.code === 0) {
+    fs.appendFileSync(log, `\n# migration-numbering check passed in ${seconds} s${renumbered ? ' (after auto-renumber)' : ''}\n`);
+    return { seconds: Number(seconds), renumbered };
+  }
+
+  // Either the fix did not apply (a `git mv` failed, no commit) or the retry is still red: recompute
+  // the plan against whatever `dir` looks like now so the blocked note always names the real gap.
+  const finalPlan = renumbered ? plan : planRenumber(await names(mainSha), await added());
+  const findings = finalPlan.map((r) => `renumber ${cfg.dir}/${r.from} to ${r.to}`);
+  const branch = subject.branches;
+  const main = ctx.config.dispatcher.main_branch;
+  // No clashing file of the branch: either main is already broken (a duplicate or gap landed without
+  // the gate) or the branch broke it some other way (a deleted or renamed migration). Main alone decides.
+  const mainBroken = finalPlan.length ? false : await mainFailsNumbering(ctx, settings, mainSha, { signal, run });
   return {
-    refused: true, status: 'blocked', mode: 'migration-numbering', findings, renumber: plan, log, seconds,
-    summary: plan.length
-      ? `${branch} adds migration number(s) that ${ctx.config.dispatcher.main_branch} already uses (or that now leave a gap): ${plan.map((r) => `${r.from} → ${r.to}`).join(', ')}`
-      : `the migration-numbering check fails on the merge of ${branch} into ${ctx.config.dispatcher.main_branch} but the branch adds no clashing file; read the log (a gap or a changed file name?)`,
+    refused: true, status: 'blocked', mode: 'migration-numbering', findings, renumber: finalPlan, log, seconds, mainSha, mainBroken,
+    summary: finalPlan.length
+      ? `${branch} adds migration number(s) that ${main} already uses (or that now leave a gap): ${finalPlan.map((r) => `${r.from} → ${r.to}`).join(', ')} (auto-renumber attempted and still red; read the log)`
+      : mainBroken
+        ? `${main} itself fails the migration-numbering check (a duplicate or a gap already on ${main}); ${branch} adds no clashing file, so the fix belongs on ${main}`
+        : `the migration-numbering check passes on ${main} alone but fails on the merge of ${branch}, which adds no clashing file; the branch breaks the numbering (a deleted or renamed migration?); read the log`,
   };
 }
 
 /**
- * Run the gate for a finished ticket.
+ * Merge plan 5.1: run the jobs that failed once more in the candidate tree and keep only the findings that appear in
+ * both runs. `make`: just the failed targets (`FAILED <target>` keys, same flags); any other command: the whole command.
+ * Returns null when it cannot be scoped or the re-run could not finish (the first run's findings then stand).
+ * @returns {Promise<{argv: string[], log: string, confirmed: Map<string, number>, dropped: string[]}|null>}
+ */
+async function retryFailedJobs(ctx, settings, dir, head, log, members, { signal } = {}) {
+  let argv = settings.argv;
+  /** @type {{argv: string[], log: string}[]} */
+  const runs = [];
+  const log2 = log.replace(/\.log$/, '-retry.log');
+  if (settings.argv[0] === 'make') {
+    let targets = [...new Set([...head.keys()].map((k) => /^FAILED (\S+)$/.exec(k)?.[1]).filter(Boolean))];
+    if (!targets.length) return null;
+    // `test-go` is about 50 minutes: re-run only the Go tests that failed, in their own packages (a few minutes at most).
+    const scoped = targets.includes(GO_TEST_TARGET) ? goTestRetryArgv(readLog(log)) : null;
+    if (scoped) {
+      targets = targets.filter((t) => t !== GO_TEST_TARGET);
+      runs.push({ argv: scoped, log: targets.length ? log2.replace(/\.log$/, '-go.log') : log2, scopedGo: true });
+    }
+    if (targets.length) runs.push({ argv: ['make', ...settings.argv.slice(1).filter((a) => a.startsWith('-')), ...targets], log: log2 });
+    argv = runs.flatMap((r, i) => (i ? ['&&', ...r.argv] : r.argv));
+  } else {
+    runs.push({ argv, log: log2 });
+  }
+  const head2 = new Map();
+  let failed = false;
+  for (const r of runs) {
+    const ran = await runLogged(r.argv, dir, r.log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: false });
+    if (ran.aborted) throw new FactoryError(`pre-merge: the re-run of the failed jobs was stopped (${r.log})`);
+    if (ran.timedOut) return null;
+    if (ran.code !== 0) failed = true;
+    const { kept } = excuseRefFindings(extractFindings(readLog(r.log), [fs.realpathSync(dir), dir]), members.map(branchName));
+    for (const [k, c] of kept) head2.set(k, (head2.get(k) ?? 0) + c);
+    // A direct `go test` prints no `make: *** [... test-go]` line, so a red re-run stands in for it.
+    if (r.scopedGo && ran.code !== 0) head2.set(`FAILED ${GO_TEST_TARGET}`, Math.max(1, head2.get(`FAILED ${GO_TEST_TARGET}`) ?? 0));
+  }
+  // A first run that stopped early (merge plan 5.11) did not run every check, so "seen in both runs" cannot be asked of it:
+  // when the re-run got further (no early stop), it is the first complete run, and all its findings count.
+  const early = (m) => [...m.keys()].some((k) => k.startsWith(EARLY_STOP));
+  if (early(head) && !early(head2) && failed && !head2.size) return null; // a red full run nobody can read clears nothing
+  if (early(head) && !early(head2)) return { argv, log: runs[runs.length - 1].log, confirmed: new Map(head2), dropped: [...head.keys()].filter((k) => !head2.has(k)) };
+  const confirmed = new Map();
+  const dropped = [];
+  for (const [key, count] of head) {
+    const again = Math.min(count, head2.get(key) ?? 0);
+    if (again > 0) confirmed.set(key, again);
+    if (again < count) dropped.push(key);
+  }
+  return { argv, log: runs[runs.length - 1].log, confirmed, dropped };
+}
+
+const GO_TEST_TARGET = 'test-go';
+const EARLY_STOP = 'light-filter/early-stop: ';
+const GO_PKG = /^[\w./@~-]+$/;
+const GO_TEST_NAME = /^Test[\w]*$/;
+
+/**
+ * The Go packages that failed in a `go test ./...` log and, per package, the top-level tests that failed
+ * (a package with no named failing test, such as a build failure, panic or timeout, maps to an empty set).
+ * go test prints one package's output together, ending in `FAIL\t<pkg>\t<time>`, so the `--- FAIL:` lines
+ * seen since the last package result belong to the next package line.
+ * @param {string} text
+ * @returns {Map<string, Set<string>>}
+ */
+export function failedGoTests(text) {
+  const out = new Map();
+  let tests = new Set();
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(ANSI, '').replace(/\r$/, '');
+    const t = /^\s*--- FAIL: (\S+)/.exec(line);
+    if (t) { tests.add(t[1].split('/')[0]); continue; }
+    const pkg = /^(ok|FAIL|\?)\s+(\S+)/.exec(line);
+    if (!pkg) continue;
+    if (pkg[1] === 'FAIL' && GO_PKG.test(pkg[2])) {
+      // A package run in parts (merge plan 5.13) has several result lines: add them up, and one part that failed
+      // without naming a test (a crash, a timeout) means the whole package has to run again.
+      const before = out.get(pkg[2]);
+      out.set(pkg[2], !before ? tests : before.size && tests.size ? new Set([...before, ...tests]) : new Set());
+    }
+    tests = new Set();
+  }
+  return out;
+}
+
+/**
+ * The command that re-runs just the failed Go tests, or null when the log names no failed package or a name
+ * is not a plain Go identifier or import path (the whole target is then re-run, as before). Test names come
+ * from a log, so they only reach the command line as separate, validated arguments, never through a shell.
+ * A package with no named failing test is re-run whole.
+ * @param {string} text
+ * @returns {string[]|null}
+ */
+export function goTestRetryArgv(text) {
+  const failed = failedGoTests(text);
+  if (!failed.size) return null;
+  const names = new Set();
+  let whole = false;
+  for (const tests of failed.values()) {
+    if (!tests.size) whole = true;
+    for (const n of tests) { if (!GO_TEST_NAME.test(n)) return null; names.add(n); }
+  }
+  const run = whole || !names.size ? [] : ['-run', `^(${[...names].sort().join('|')})$`];
+  return ['go', 'test', '-count=1', '-p', '3', '-timeout', '45m', ...run, ...[...failed.keys()].sort()];
+}
+
+const mainNumbering = new Map(); // main commit → whether the numbering check fails on main alone
+
+/**
+ * Run the numbering check on `main` alone, once per main commit. A check that cannot finish throws,
+ * so the gate retries later instead of blaming anyone.
+ */
+async function mainFailsNumbering(ctx, settings, mainSha, { signal, run }) {
+  if (mainNumbering.has(mainSha)) return mainNumbering.get(mainSha);
+  const cfg = settings.numbering;
+  const dir = path.join(scratchRoot(ctx), `main-numbering-${mainSha.slice(0, 12)}-${run}`);
+  const log = path.join(gateDir(ctx), `main-${mainSha.slice(0, 12)}-${run}-numbering.log`);
+  await addDetached(ctx, dir, mainSha);
+  try {
+    const ran = await runLogged(cfg.argv, dir, log, { timeoutMs: cfg.timeout_seconds * 1000, signal });
+    if (ran.timedOut || ran.aborted) throw new FactoryError(`pre-merge: the migration-numbering check on ${mainSha.slice(0, 12)} alone did not finish (${log})`);
+    if (mainNumbering.size > 64) mainNumbering.clear();
+    mainNumbering.set(mainSha, ran.code !== 0);
+    return ran.code !== 0;
+  } finally {
+    await dropWorktree(ctx, dir);
+  }
+}
+
+/** A slow disk can hold a merge for minutes; git's usual 60 s limit would fail a good one. */
+const TRIAL_MERGE_TIMEOUT_MS = 5 * 60_000;
+
+/**
+ * Run the gate for a finished ticket. A train of one (see `runPreMergeTrain`).
  *
  * Statuses: `pass` (merge may proceed), `blocked` (the branch adds a finding or breaks a green
  * job; `findings` names them), `conflict` (main moved and the branch no longer merges cleanly).
@@ -326,68 +1100,171 @@ async function checkMigrationNumbering(ctx, settings, dir, mainSha, ticket, { si
  * @param {{signal?: AbortSignal, argv?: string[]}} [opts] `argv` overrides the configured command (dry runs)
  * @returns {Promise<{status: 'pass'|'blocked'|'conflict', mode?: string, findings: string[], summary: string, log?: string, baseLog?: string}>}
  */
-export async function runPreMergeGate(ctx, ticket, { signal, argv } = {}) {
+export async function runPreMergeGate(ctx, ticket, opts = {}) {
+  return runPreMergeTrain(ctx, [ticket], opts);
+}
+
+/**
+ * Run the gate once on several finished tickets together (the merge train, T-1297). The tickets are
+ * merged one after another, in the order given, onto `main` in a scratch worktree, and the numbering
+ * check and the configured command run once on the combined result.
+ *
+ * A ticket that does not merge cleanly is left out and reported in `conflicts`: one that conflicts
+ * while nothing else has been merged yet conflicts with `main` itself (`withMain`, the caller reopens
+ * it as before); a later one conflicts with an earlier train member (the caller leaves it done for the
+ * next train). The verdict is for the tickets in `members` only. `blocked` does not say which member
+ * is at fault: the caller splits the train (`splitTrain`) and gates the halves.
+ *
+ * Statuses and throwing are as for `runPreMergeGate`; `conflict` means no member merged at all. A
+ * A `pass` carries `mainSha`, the `main` commit this verdict was judged against: with more than one
+ * gate lane running at once (T-2210) a sibling lane can land first, so the caller must check `main`
+ * is still at `mainSha` before trusting the verdict enough to really merge. It also carries
+ * `renumber` (T-1067) when the numbering check only passed after this run auto-renumbered a
+ * colliding migration in its own scratch worktree: the caller must re-apply that same plan
+ * (`applyMigrationRenumber`) to the real merge, which redoes the merge from scratch and would
+ * otherwise reproduce the exact collision this run just fixed.
+ *
+ * @param {object} ctx
+ * @param {{id: string, title: string}[]} tickets in merge order
+ * @param {{signal?: AbortSignal, argv?: string[], mainSha?: string}} [opts] `mainSha`: the commit of `main` to judge against,
+ *   read by a caller that knows no landing is in progress (default: `main` as it is now)
+ * @returns {Promise<{status: 'pass'|'blocked'|'conflict', mode?: string, findings: string[], summary: string, log?: string, baseLog?: string,
+ *   members: string[], conflicts: {id: string, detail: string, withMain: boolean}[], mainSha?: string, renumber?: {from: string, to: string}[]}>}
+ */
+export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pinned } = {}) {
+  if (!tickets.length) throw new FactoryError('pre-merge: a train needs at least one ticket');
   const settings = preMergeSettings(ctx.config);
   if (argv) settings.argv = argv;
   const main = ctx.config.dispatcher.main_branch;
-  const mainSha = (await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${main}`])).stdout.trim();
+  const mainSha = pinned || (await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${main}`])).stdout.trim();
   if (!mainSha) throw new FactoryError(`pre-merge: branch "${main}" not found`);
-  const branch = branchName(ticket.id);
-  if ((await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`])).code !== 0) {
-    throw new FactoryError(`pre-merge: branch "${branch}" not found`);
+  for (const ticket of tickets) {
+    if ((await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${branchName(ticket.id)}`])).code !== 0) {
+      throw new FactoryError(`pre-merge: branch "${branchName(ticket.id)}" not found`);
+    }
   }
-  const dir = path.join(scratchRoot(ctx), `cand-${ticket.id}`);
-  const log = path.join(gateDir(ctx), `${ticket.id}-${mainSha.slice(0, 12)}.log`);
-  await addDetached(ctx, dir, mainSha);
+  const ids = tickets.map((t) => t.id);
+  const name = ids.length === 1 ? ids[0] : `train-${ids.join('+')}`;
+  const label = ids.length === 1 ? ids[0] : `the train ${ids.join(', ')}`;
+  const mainTree = await treeOf(ctx, mainSha);
+  const run = runTag();
+  const dir = path.join(scratchRoot(ctx), `cand-${name}-${run}`);
+  const log = path.join(gateDir(ctx), `${name}-${mainSha.slice(0, 12)}-${run}.log`);
+  const identity = await addDetached(ctx, dir, mainSha);
   try {
-    const merged = await git(dir, ['merge', '--no-ff', '--no-edit', '-m', `Merge ${ticket.id}: ${ticket.title}`, branch]);
-    if (merged.code !== 0) {
+    const members = [];
+    const conflicts = [];
+    for (const ticket of tickets) {
+      const merged = await git(dir, ['merge', '--no-ff', '--no-edit', '-m', `Merge ${ticket.id}: ${ticket.title}`, branchName(ticket.id)], { timeoutMs: TRIAL_MERGE_TIMEOUT_MS });
+      if (merged.code === 0) { members.push(ticket.id); continue; }
+      // Only what git itself calls a conflict is one. A merge that timed out or failed for another reason says nothing
+      // about the ticket, and may have left the tree half merged (or merged): no verdict, and the tree is thrown away.
+      if (!/^CONFLICT/m.test(merged.stdout)) {
+        const why = (merged.stderr || merged.stdout).trim().split('\n').slice(0, 3).join(' | ');
+        throw Object.assign(new FactoryError(`pre-merge: the trial merge of ${ticket.id} failed without a conflict (exit ${merged.code}: ${why}), so there is no verdict`), { ticketIds: [ticket.id] });
+      }
       const detail = (merged.stdout + merged.stderr).trim().split('\n').slice(0, 6).join(' | ');
       await git(dir, ['merge', '--abort']);
-      return { status: 'conflict', findings: [], summary: detail };
+      conflicts.push({ id: ticket.id, detail, withMain: members.length === 0 });
     }
-    let numberingSeconds = null;
-    if (settings.numbering) {
-      const checked = await checkMigrationNumbering(ctx, settings, dir, mainSha, ticket, { signal });
-      if (checked.refused) { const { refused, ...verdict } = checked; return verdict; }
-      numberingSeconds = checked.seconds;
-    }
-    const withTiming = (text) => (numberingSeconds === null ? text : `${text}; migration numbering checked in ${numberingSeconds} s`);
-    const ran = await runLogged(settings.argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal });
-    if (ran.timedOut) throw new FactoryError(`pre-merge: ${settings.argv.join(' ')} on ${ticket.id} timed out after ${settings.timeout_minutes} minutes (${log})`);
-    if (ran.aborted) throw new FactoryError(`pre-merge: the run for ${ticket.id} was stopped (${log})`);
-    if (ran.code === 0) return { status: 'pass', mode: 'green', findings: [], summary: withTiming(`${settings.argv.join(' ')} passed on the merge result`), log };
+    const outcome = { members, conflicts };
+    if (!members.length) return { status: 'conflict', findings: [], summary: conflicts[0].detail, ...outcome };
 
-    const head = extractFindings(readLog(log), [fs.realpathSync(dir), dir]);
-    const base = await baseline(ctx, settings, mainSha, { signal });
-    const fresh = newFindings(base.code === 0 ? new Map() : base.findings, head);
+    const subject = { id: name, label, branches: members.map(branchName).join(', ') };
+    let numberingSeconds = null;
+    let renumber = null;
+    if (settings.numbering) {
+      const checked = await checkMigrationNumbering(ctx, settings, dir, mainSha, subject, { signal, run });
+      if (checked.refused) { const { refused, ...verdict } = checked; return { ...verdict, ...outcome }; }
+      numberingSeconds = checked.seconds;
+      renumber = checked.renumbered;
+    }
+    // Only this dry run's own worktree is auto-fixed above: the real merge (`mergeTicket`) redoes the
+    // merge from scratch on the real branches, so it reproduces the same collision unless the caller
+    // applies this identical, already-validated plan to the real checkout too (T-1067). `mainSha` is
+    // the base this verdict was judged against: with more than one gate lane in flight at once
+    // (T-2210) the caller must check `main` hasn't moved under it before trusting a `pass` enough to
+    // really merge.
+    const withRenumber = (verdict) => ({ ...verdict, mainSha, ...(renumber ? { renumber } : {}) });
+    const withTiming = (text) => (numberingSeconds === null ? text : `${text}; migration numbering checked in ${numberingSeconds} s`);
+    const ran = await runLogged(settings.argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true });
+    if (ran.timedOut) throw new FactoryError(`pre-merge: ${settings.argv.join(' ')} on ${label} timed out after ${settings.timeout_minutes} minutes (${log})`);
+    if (ran.aborted) throw new FactoryError(`pre-merge: the run for ${label} was stopped (${log})`);
+    assertTreeIntact(dir, identity, log);
+    const headTree = (await git(dir, ['rev-parse', '--verify', '-q', 'HEAD^{tree}'])).stdout.trim() || null;
+    if (ran.code === 0) {
+      await recordBaseline(ctx, settings, headTree, { code: 0, findings: new Map(), log }, name);
+      return withRenumber({ status: 'pass', mode: 'green', findings: [], summary: withTiming(`${settings.argv.join(' ')} passed on the merge result`), log, ...outcome });
+    }
+
+    const { kept: head, excused, ownKeys } = excuseRefFindings(extractFindings(readLog(log), [fs.realpathSync(dir), dir]), members.map(branchName));
+    const onlyExcused = excused.length > 0 && !head.size; // red solely because of other sessions' branches
+    const base = await baseline(ctx, settings, mainSha, mainTree, { signal });
+    base.findings = new Map(base.findings);
+    for (const key of ownKeys) base.findings.delete(key); // the candidate's own branch is its violation, whoever listed it first
+    const reuse = `; baseline: ${base.note}${excused.length ? `; not counted, they come from the repository's refs and not the candidate (P7): branch ${excused.join(', ')}` : ''}`;
+    if (base.stale) { // the baseline is an older tree: it can clear the merge result, never convict it
+      const fresh = base.code === 0 ? [...head.keys()] : newFindings(base.findings, head).map((f) => f.key);
+      if ((!head.size && !onlyExcused) || fresh.length) {
+        const named = fresh.slice(0, 10).map((k) => `\n  - ${k}`).join('');
+        throw new FactoryError(`pre-merge: ${base.note}; ${head.size || onlyExcused ? `${fresh.length} finding(s) of the merge result are not in it, so the gate cannot tell whether ${main} or the branch adds them${named}${fresh.length > 10 ? '\n  …' : ''}` : 'the merge result has no recognisable finding line'}. Logs: ${log}`);
+      }
+    }
+    let fresh = newFindings(base.code === 0 ? new Map() : base.findings, head);
+    let retried = null;
+    if (settings.retry_failed_jobs && fresh.length) { // about to refuse: does it reproduce?
+      retried = await retryFailedJobs(ctx, settings, dir, head, log, members, { signal });
+      if (retried) fresh = newFindings(base.code === 0 ? new Map() : base.findings, retried.confirmed);
+    }
+    const retryNote = retried ? (retried.dropped.length ? `; re-ran ${retried.argv.join(' ')} once: ${retried.dropped.length} finding(s) did not reproduce and are not counted (${retried.dropped.slice(0, 3).join(' | ').slice(0, 220)})` : `; re-ran ${retried.argv.join(' ')} once: the findings reproduced`) : '';
     const total = (m) => [...m.values()].reduce((a, b) => a + b, 0);
     const lines = fresh.map((f) => (f.known ? `${f.key}  (${f.extra} more than the ${f.known} on ${main})` : f.extra > 1 ? `${f.key}  (${f.extra} times)` : f.key));
-    if (base.code === 0) {
+    const flakyCleared = Boolean(retried) && fresh.length === 0; // every new finding failed to reproduce on the re-run
+    if (base.code === 0 && !onlyExcused && !flakyCleared) {
       return {
-        status: 'blocked', mode: 'main-green', findings: lines, log, baseLog: base.log,
-        summary: `${main} is green and ${settings.argv.join(' ')} fails on the merge result${lines.length ? '' : ' with no recognisable finding line; read the log'}`,
+        status: 'blocked', mode: 'main-green', findings: lines, log, baseLog: base.log, ...outcome,
+        summary: `${main} is green and ${settings.argv.join(' ')} fails on the merge result${lines.length ? '' : ' with no recognisable finding line; read the log'}${reuse}${retryNote}`,
       };
     }
-    if (!head.size) {
+    if (!head.size && !onlyExcused) {
       return {
-        status: 'blocked', mode: 'unrecognised', findings: [], log, baseLog: base.log,
-        summary: `${settings.argv.join(' ')} fails on the merge result and the log has no recognisable finding line, so it cannot be compared with the red ${main}; read the log`,
+        status: 'blocked', mode: 'unrecognised', findings: [], log, baseLog: base.log, ...outcome,
+        summary: `${settings.argv.join(' ')} fails on the merge result and the log has no recognisable finding line, so it cannot be compared with the red ${main}; read the log${reuse}${retryNote}`,
       };
     }
     if (fresh.length) {
       return {
-        status: 'blocked', mode: 'new-findings', findings: lines, log, baseLog: base.log,
-        summary: `${main} is red (${total(base.findings)} known findings) and the merge result adds ${lines.length} that ${main} does not have`,
+        status: 'blocked', mode: 'new-findings', findings: lines, log, baseLog: base.log, ...(retried ? { retry: { argv: retried.argv, log: retried.log, dropped: retried.dropped } } : {}), ...outcome,
+        summary: `${main} is red (${total(base.findings)} known findings) and the merge result adds ${lines.length} that ${main} does not have${reuse}${retryNote}`,
       };
     }
-    return {
-      status: 'pass', mode: 'ratchet', findings: [], log, baseLog: base.log,
-      summary: withTiming(`${main} is red (${total(base.findings)} known findings); the merge result adds none (${total(head)} findings, all already on ${main})`),
-    };
+    if (flakyCleared) { // do not cache a run that contained findings which did not reproduce: they would inflate the next baseline
+      return withRenumber({
+        status: 'pass', mode: 'ratchet', findings: [], log, baseLog: base.log, retry: { argv: retried.argv, log: retried.log, dropped: retried.dropped }, ...outcome,
+        summary: withTiming(`${base.code === 0 ? `${main} is green` : `${main} is red (${total(base.findings)} known findings)`}; after re-running the failed jobs once the merge result adds no finding that ${main} does not have${reuse}${retryNote}`),
+      });
+    }
+    await recordBaseline(ctx, settings, headTree, { code: ran.code, findings: head, log }, name);
+    return withRenumber({
+      status: 'pass', mode: 'ratchet', findings: [], log, baseLog: base.log, ...outcome,
+      summary: withTiming(base.code === 0 ? `${main} is green; the merge result is red only for ${excused.length} branch finding(s) that are not the candidate's${reuse}${retryNote}` : `${main} is red (${total(base.findings)} known findings); the merge result adds none (${total(head)} findings, all already on ${main})${reuse}${retryNote}`),
+    });
   } finally {
     await dropWorktree(ctx, dir);
   }
+}
+
+/**
+ * Split a refused train in halves (the first half is the larger when the count is odd). Each half
+ * keeps the queue order, and the first is gated and merged before the second is gated on the new
+ * `main`, so the ticket that adds the findings ends up alone in a train of one.
+ * @template T
+ * @param {T[]} members
+ * @returns {[T[], T[]]}
+ */
+export function splitTrain(members) {
+  const mid = Math.ceil(members.length / 2);
+  return [members.slice(0, mid), members.slice(mid)];
 }
 
 /**

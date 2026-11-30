@@ -8,6 +8,7 @@
    ============================================================ */
 
 import { createAgentsView, AG_WINDOWS, AG_DEFAULT_WINDOW } from './agents.js';
+import { createMilestonesView } from './milestones.js';
 
 /* ---------- constants ---------- */
 const POLL_MS = 4000;
@@ -17,7 +18,7 @@ const FIXTURE = (() => {
   const v = new URLSearchParams(location.search).get('fixture');
   return v !== null && v !== '0' && v !== 'false';
 })();
-const TABS = ['overview', 'agents', 'board', 'decisions', 'library', 'demos'];
+const TABS = ['overview', 'milestones', 'agents', 'board', 'decisions', 'library', 'demos'];
 const STATUSES = [
   ['backlog', 'Backlog'], ['ready', 'Ready'], ['in_progress', 'In progress'],
   ['review', 'Review'], ['qa', 'QA'], ['blocked', 'Blocked'], ['done', 'Done'],
@@ -105,6 +106,7 @@ const ui = {
   drawerPushed: false,
   fb: null,                   // { target, label }
   agWindow: AG_DEFAULT_WINDOW,
+  msId: '',
   route: { tab: 'overview', arg: '', t: '' },
   routed: false,
 };
@@ -688,6 +690,17 @@ function computeStatus() {
 /* ============================================================
    Chrome: pill, updated-ago, pause, tabs, banner, title
    ============================================================ */
+/** "Merge queue: 3 waiting · in gate T-0696 · last merge 2h ago" (T-1296); one "in gate" clause per
+ * lane when more than one is running at once (T-2210, pre_merge.concurrency); '' when the server predates it. */
+function mergeQueueText(q) {
+  if (!q) return '';
+  const parts = [`Merge queue: ${q.waiting.length} waiting`];
+  const gates = q.in_gates ?? (q.in_gate ? [q.in_gate] : []);
+  for (const g of gates) parts.push(`in gate ${(g.ids?.length ? g.ids : [g.id]).join(', ')}`);
+  const last = ts(q.last_merged_at);
+  parts.push(last == null ? 'no merge yet' : `last merge ${fmtRel(last)}`);
+  return parts.join(' · ');
+}
 function updateChrome() {
   const st = computeStatus();
   const pill = $('#pill');
@@ -695,6 +708,10 @@ function updateChrome() {
   setText($('#pill-label'), st.label);
   const upd = S.fetchedAt ? Math.floor((Date.now() - S.fetchedAt) / 1000) : null;
   setText($('#updated'), upd == null ? '' : `updated ${upd < 60 ? `${upd}s` : `${Math.floor(upd / 60)}m`} ago`);
+  const mq = $('#merge-queue');
+  const mqText = S.data ? mergeQueueText(D().merge_queue) : '';
+  mq.hidden = !mqText;
+  setText(mq, mqText);
   const pb = $('#btn-pause');
   const paused = !!D()?.control.paused;
   pb.disabled = !S.data;
@@ -746,9 +763,10 @@ function parseHash() {
 function buildHash(tab, arg = '', t = '') {
   return `${tab}${arg ? `/${encodeURI(arg).replace(/[?#]/g, enc)}` : ''}${t ? `?t=${enc(t)}` : ''}`;
 }
-const tkHref = (id) => `#${buildHash(ui.tab, ui.tab === 'library' ? ui.libPath : '', id)}`;
+const tkHref = (id) => `#${buildHash(ui.tab, ui.tab === 'library' ? ui.libPath : ui.tab === 'milestones' ? ui.msId : '', id)}`;
 function tabHash(tab) {
   if (tab === 'agents') return buildHash(tab, ui.agWindow === AG_DEFAULT_WINDOW ? '' : ui.agWindow);
+  if (tab === 'milestones') return buildHash(tab, ui.msId);
   return buildHash(tab, tab === 'library' ? ui.libPath : '');
 }
 
@@ -765,6 +783,7 @@ function route() {
   if (r.t && !ui.route.t) ui.drawerPushed = ui.routed; // opened by a click (history entry) vs deep link
   if (!r.t) ui.drawerPushed = false;
   if (r.tab === 'agents' && AG_WINDOWS.some(([k]) => k === r.arg)) ui.agWindow = r.arg;
+  if (r.tab === 'milestones') ui.msId = r.arg;
   ui.route = r;
   ui.routed = true;
   applyTabs();
@@ -790,6 +809,22 @@ function syncAgents() {
 }
 
 /* ============================================================
+   Milestones tab: features and modules, from /api/milestone-scope while visible
+   ============================================================ */
+let milestoneView = null;
+function renderMilestoneTab() {
+  milestoneView ??= createMilestonesView({
+    http, esc, mdi, reconcile, tkHref, fixture: FIXTURE,
+    libHref: (file) => `#${buildHash('library', file)}`,
+    pickHref: (id) => `#${buildHash('milestones', id)}`,
+    activeId: () => activeMilestone()?.id,
+    milestones: () => D().milestones,
+    visible: () => ui.tab === 'milestones',
+  });
+  milestoneView.render(ui.msId);
+}
+
+/* ============================================================
    Rendering orchestration
    ============================================================ */
 function renderAll() {
@@ -800,7 +835,7 @@ function renderAll() {
 }
 function renderActive() {
   if (!S.data) return;
-  const fn = { overview: renderOverview, agents: () => {}, board: renderBoard, decisions: renderDecisions, library: renderLibrary, demos: renderDemos }[ui.tab];
+  const fn = { overview: renderOverview, milestones: renderMilestoneTab, agents: () => {}, board: renderBoard, decisions: renderDecisions, library: renderLibrary, demos: renderDemos }[ui.tab];
   safe(fn, `render ${ui.tab}`);
 }
 
@@ -1054,7 +1089,7 @@ function milestoneCard(m) {
   const label = segs.map((k) => `${st.counts[k]} ${(STATUS_LABEL[k] || k).toLowerCase()}`).join(', ') || 'no tickets';
   const tgt = ts(m.target);
   return `<article class="ms">
-    <div class="ms-top"><h3 class="ms-name">${esc(m.id)} · ${esc(m.name)}</h3><span class="ms-pct mono">${st.pct}<small>%</small></span></div>
+    <div class="ms-top"><h3 class="ms-name"><a href="#milestones/${esc(m.id)}">${esc(m.id)} · ${esc(m.name)}</a></h3><span class="ms-pct mono">${st.pct}<small>%</small></span></div>
     <p class="ms-goal">${mdi(m.goal || '')}</p>
     <div class="seg" role="img" aria-label="${esc(label)}">${segs.map((k) => `<span class="s-${k}" data-flex="${st.counts[k]}" title="${esc(`${st.counts[k]} ${STATUS_LABEL[k]}`)}"></span>`).join('')}</div>
     <div class="seg-legend">${segs.map((k) => `<span><i class="s-${k}"></i>${st.counts[k]} ${esc((STATUS_LABEL[k] || k).toLowerCase())}</span>`).join('') || '<span>No tickets yet</span>'}</div>
@@ -1167,11 +1202,13 @@ function waitingOn(t) {
   return (t.decisions || []).filter((id) => decisionById(id)?.status === 'pending');
 }
 function ticketCard(t, live, waiting) {
+  const merging = t.waiting_on_merge || [];
   const tags = t.tags || [];
   return `<li><a class="tcard${live ? ' is-live' : ''}" href="${tkHref(t.id)}" data-fk="tc:${esc(t.id)}">
     <span class="tc-top"><span class="id mono">${esc(t.id)}</span>${waiting.length ? `<span class="lock" title="Waiting on your decision: ${esc(waiting.join(', '))}" role="img" aria-label="Waiting on your decision">${ic('lock')}</span>` : ''}${live ? '<span class="live-dot" title="A worker is running this now" role="img" aria-label="Worker running"></span>' : ''}<span class="pri mono ${esc((t.priority || '').toLowerCase())}">${esc(t.priority || '')}</span></span>
     <span class="tc-title">${esc(t.title)}</span>
     <span class="tc-meta">${ownerChip(t.owner)}${t.type ? `<span class="chip">${esc(t.type)}</span>` : ''}</span>
+    ${merging.length ? `<span class="tc-tags"><span class="tag" title="${esc(merging.join(', '))} is done but its branch is not on main yet; this ticket starts when it merges">${ic('lock')}waiting on merge of ${esc(merging.join(', '))}</span></span>` : ''}
     ${t.held ? `<span class="tc-tags"><span class="tag sec" title="${esc(t.held)}">${ic('lock')}merge held: embargoed</span></span>` : ''}
     ${tags.length ? `<span class="tc-tags">${tags.map((g) => (g === 'security-sensitive' ? `<span class="tag sec">${ic('shield')}security-sensitive</span>` : `<span class="tag">${esc(g)}</span>`)).join('')}</span>` : ''}
   </a></li>`;
@@ -1607,6 +1644,7 @@ function drawerBody(t, dr) {
     tags,
     heldChip,
     drawerSection('Summary', t.summary ? `<div class="md">${md(t.summary, { h: 4 })}</div>` : ''),
+    drawerSection('Waiting on merge', (t.waiting_on_merge || []).length ? `<div class="chips">${t.waiting_on_merge.map((id) => `<a class="chip warn tlink" href="#" data-ticket-nav="${esc(id)}" title="Done, but factory/${esc(id)} has commits that are not on main yet. ${esc(t.id)} is claimed when it merges.">${ic('lock')}${esc(id)} · done, not merged</a>`).join('')}</div>` : ''),
     drawerSection('Waiting on you', waiting.length ? `<div class="chips">${waiting.join('')}</div>` : ''),
     drawerSection('Acceptance criteria', (t.acceptance || []).length ? `<ol class="ac-list">${t.acceptance.map((a) => `<li><span>${mdi(a)}</span></li>`).join('')}</ol>` : ''),
     drawerSection('Details', t.body ? `<div class="md">${md(t.body, { h: 4 })}</div>` : ''),
