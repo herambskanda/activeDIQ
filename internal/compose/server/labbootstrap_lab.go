@@ -44,7 +44,7 @@ import (
 // Environment (nothing configured = nothing seeded):
 //
 //	Windows lab (VM 119): WIN_LAB_DC_ADDR [WIN_LAB_TLS_NAME] WIN_LAB_SVC_KEYTAB (keytab path) WIN_LAB_CA (CA PEM path)
-//	Samba lab:            LAB_LDAPS_PORT LAB_SVC_PASSWORD LAB_CA (CA PEM path)
+//	Samba lab:            LAB_LDAPS_PORT LAB_SVC_PASSWORD LAB_CA (CA PEM path) [LAB_LDAPS_HOST (default localhost)] [LAB_TLS_NAME]
 //
 // The Windows lab binds like the shipping connector (T-1267): SASL GSSAPI from a keytab over verified
 // LDAPS with channel binding (internal/compose/connector adConfig). The Samba lab keeps a simple bind
@@ -109,7 +109,13 @@ func labSpecs(getenv func(string) string) ([]labSpec, error) {
 		if getenv("LAB_CA") == "" {
 			return nil, errLabConfig("samba", "LAB_CA")
 		}
-		out = append(out, labSpec{Name: "samba", Server: "localhost:" + port, BindName: sambaLabBind,
+		// LAB_LDAPS_HOST / LAB_TLS_NAME (T-1466, P6): the server runs in a container and the DC is another
+		// container on an internal network, so "localhost" is not the DC. Unset, nothing changes.
+		host := getenv("LAB_LDAPS_HOST")
+		if host == "" {
+			host = "localhost"
+		}
+		out = append(out, labSpec{Name: "samba", Server: host + ":" + port, ServerName: getenv("LAB_TLS_NAME"), BindName: sambaLabBind,
 			Password: secret.FromBytes([]byte(getenv("LAB_SVC_PASSWORD"))), CAPath: getenv("LAB_CA")})
 	}
 	return out, nil
@@ -206,7 +212,7 @@ func openLab(ctx context.Context, sp labSpec) (client.LabConnector, func(), erro
 	if err != nil {
 		return client.LabConnector{}, nil, err
 	}
-	cl, stop, err := client.DialInProcess(srv)
+	cl, stop, err := client.DialInProcess(srv.Server())
 	if err != nil {
 		closeSrv()
 		return client.LabConnector{}, nil, err
@@ -216,7 +222,7 @@ func openLab(ctx context.Context, sp labSpec) (client.LabConnector, func(), erro
 
 // openLabServer opens the lab session and builds the connector's served side over it: the connector service
 // (verification, reads, plan and apply) over it. openLab dials it in process; the tunnel e2e serves it over a fleet tunnel.
-func openLabServer(ctx context.Context, sp labSpec) (connectorv1.ConnectorServer, func(), error) {
+func openLabServer(ctx context.Context, sp labSpec) (*service.Service, func(), error) {
 	pem, err := os.ReadFile(sp.CAPath)
 	if err != nil {
 		return nil, nil, errors.New("CA file unreadable")
@@ -285,7 +291,7 @@ func openLabServer(ctx context.Context, sp labSpec) (connectorv1.ConnectorServer
 		return nil, nil, errors.New("connector service")
 	}
 	ok = true
-	return svc.Server(), func() { sess.Close(); _ = os.RemoveAll(dir) }, nil
+	return svc, func() { sess.Close(); _ = os.RemoveAll(dir) }, nil
 }
 
 // labBaseline is the in-memory write.Baseline of a lab connector: the ratchet needs no durability

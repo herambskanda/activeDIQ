@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/report"
 )
 
@@ -114,6 +115,20 @@ func (r *Registry) Dataset(id report.DatasetID) (Dataset, bool) {
 	return Dataset{d: d}, true
 }
 
+// Visible lists the datasets a runner may see, in registration order. A dataset whose RequiresPermission
+// the runner does not hold is left out entirely: hidden, not greyed (spec §5.3). held answers for the
+// runner; a nil held holds nothing.
+func (r *Registry) Visible(held func(authz.Permission) bool) []report.DatasetID {
+	var out []report.DatasetID
+	for _, id := range r.order {
+		need := r.ds[id].src.RequiresPermission
+		if need == "" || (held != nil && held(need)) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // IDs lists the registered datasets in registration order.
 func (r *Registry) IDs() []report.DatasetID { return slices.Clone(r.order) }
 
@@ -143,7 +158,11 @@ func buildDataset(opt Options, src report.Dataset) (*dataset, error) {
 			rowAnchors[a.ID] = true
 		}
 	}
-	env := &fragEnv{tables: tableNames, rowAnchors: rowAnchors, ids: map[string]bool{"t": true}, secretKey: opt.SecretKey}
+	args := map[string]report.ParamKind{}
+	for _, a := range src.Args {
+		args[a.Name] = a.Kind
+	}
+	env := &fragEnv{tables: tableNames, rowAnchors: rowAnchors, ids: map[string]bool{"t": true}, args: args, secretKey: opt.SecretKey}
 	dsTables := map[string]bool{string(src.Base.Table): true}
 	for _, t := range src.Tables {
 		dsTables[t] = true
@@ -224,6 +243,15 @@ func buildDataset(opt Options, src report.Dataset) (*dataset, error) {
 	}
 	if ta, ok := d.anchors["t"]; ok && ta.src.Table != src.Base.Table {
 		return nil, errors.New(`anchor "t" must be over the base table`)
+	}
+	if sc := src.ScopeClass; sc != "" {
+		ta, ok := d.anchors["t"]
+		if !ok || ta.src.Mode != report.RowAnchor {
+			return nil, errors.New(`a scope_class dataset needs a RowAnchor "t" over the base table`)
+		}
+		if k, ok := sch.Column(string(src.Base.Table), string(sc)); !ok || (k != KindEnum && k != KindText) {
+			return nil, fmt.Errorf("scope class column %q is not an enum or text column of %q", sc, src.Base.Table)
+		}
 	}
 	joined := map[report.AnchorID]bool{}
 	for i, j := range src.Base.Joins {

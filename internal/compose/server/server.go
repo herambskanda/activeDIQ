@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	auditread "github.com/skenzeriq/activediq/internal/platform/audit/read"
+	"github.com/skenzeriq/activediq/internal/platform/egress"
 	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
+	"github.com/skenzeriq/activediq/internal/platform/notify/mail"
 	"github.com/skenzeriq/activediq/internal/platform/notify/syslog"
 	"log/slog"
 	"net"
@@ -24,6 +26,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apitls"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
+	healthapi "github.com/skenzeriq/activediq/internal/platform/health/api"
 	"github.com/skenzeriq/activediq/internal/webui"
 
 	"github.com/skenzeriq/activediq/internal/platform/fleet/gateway"
@@ -51,6 +54,10 @@ var ErrNoDatabase = errors.New("server: no database configured (" + config.EnvDa
 func Run(ctx context.Context, cfg config.Config, getenv func(string) string) error {
 	if cfg.DatabaseDSN == "" {
 		return ErrNoDatabase
+	}
+	caps, err := capabilities(cfg)
+	if err != nil {
+		return err
 	}
 	// The identity is settled before anything is opened too: a non-loopback bind without a TLS
 	// directory, or an unwritable one, fails startup here.
@@ -146,7 +153,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	// Boot the modules. Capabilities come from the deployment profile once config selects one; no module
+	// Boot the modules. Capabilities come from the deployment profile config selects; no module
 	// requires one yet. Modules build their services from these kernel ports in Register (ADR-0013); the
 	// read-scope producer is made from what they contribute, so it is bound after Boot.
 	jreg := jobs.NewRegistry()
@@ -154,9 +161,14 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
+	mailEgress, err := egress.New(egress.Config{})
+	if err != nil {
+		return fmt.Errorf("server: egress: %w", err)
+	}
 	lateScopes := &rbac.LateReadScopes{}
 	deps := platform.Deps{DB: db, Jobs: jreg, Audit: ok.Chainer, Authz: authzr, ReadScopes: lateScopes, BlobDir: cfg.BlobDir,
 		StepUp: console.StepUp, Attestation: attest,
+		Facts: dirClient, Keys: keys.NewStore(kekp).KeySource(), Throttle: ps, Mail: &mail.Sender{Dialer: mailEgress},
 		Runner: ok.Runner, OwnerStatus: accountOwnerStatus{}, Deliveries: deliveries, Accounts: accountMail{}}
 	dirSvc := directoryServices(db)
 	dirSvc.Source, dirSvc.Reads = csrc, reads // the connector transport the directory module's user search reads over
@@ -167,7 +179,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if dirSvc.PerDC, err = client.NewConnectorPerDC(conns, perDCTr, client.PerDCConfig{Describe: csrc}); err != nil {
 		return fmt.Errorf("server: per-DC reader: %w", err)
 	}
-	contrib, _, err := bootModules(ctx, deps, capability.NewSet(), dirSvc, owners.Lookup)
+	contrib, _, err := bootModules(ctx, deps, caps, dirSvc, owners.Lookup)
 	if err != nil {
 		return fmt.Errorf("server: boot modules: %w", err)
 	}
@@ -197,7 +209,8 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	// The admin audit read (audit.read, T-2300): a typed search of the chain that records itself.
 	tags = append(tags, auditread.Handlers{DB: db, Sink: ok.Chainer}.Bind())
 	// The anonymous liveness and readiness probes (AN-1). Readiness is the store answering.
-	tags = append(tags, buildHealth(db, slog.Default()))
+	healthH := newHealth(db, slog.Default())
+	tags = append(tags, healthapi.Bind(healthH))
 	// First-run setup (TM-TB16-T7, AN-4): an unclaimed install holds a one-time secret the installing
 	// administrator reads from the setup directory; the claim route consumes it. Needs the TLS directory.
 	setupTags, err := buildSetup(cfg, time.Now, firstOwner)
@@ -236,10 +249,17 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err := checkCatalogue(cat); err != nil {
 		return err
 	}
+	// The policy signer and the keyset maintenance kind, over the tenant DEK source the console uses.
+	// The Addc service (T-0600) is handed these.
+	fleet, err := buildAgentFleet(db, ok.Chainer, keys.NewStore(kekp).KeySource(), jreg)
+	if err != nil {
+		return err
+	}
+	_ = fleet // handed to the Addc service (T-0600)
 	if err := registerScopeClasses(contrib, cat); err != nil {
 		return err
 	}
-	api, err := buildAPIPorts(cfg, cat, console.ports(lim, authzr, cat), tags...)
+	api, err := buildAPIPortsExtra(cfg, cat, console.ports(lim, authzr, cat), healthProbes(healthH, slog.Default()), tags...)
 	if err != nil {
 		return err
 	}
@@ -334,6 +354,9 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	// Queue the directory sync for every active AD connection now and on the interval.
 	supDone := make(chan struct{})
 	go func() { defer close(supDone); syncKernel.Supervisor.run(wctx, tid) }()
+	// And a feed pass every cadence interval (T-1199), the first chained after the full read.
+	incDone := make(chan struct{})
+	go func() { defer close(incDone); syncKernel.Supervisor.runIncremental(wctx, tid) }()
 
 	var firstErr error
 	select {
@@ -347,6 +370,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	}
 	cancel()
 	<-supDone
+	<-incDone
 	// The listener stops accepting and in-flight requests get the shutdown grace.
 	sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownGrace)
 	defer scancel()
@@ -401,19 +425,25 @@ func apiIdentityProvider(cfg config.Config, kc KEKConfig, now time.Time) (apitls
 
 // buildAPIPorts makes the API handler over the given ports: Run mounts the console stack's.
 func buildAPIPorts(cfg config.Config, cat apihost.Permissions, ports apihost.Ports, tags ...apihost.TagHandlers) (http.Handler, error) {
+	return buildAPIPortsExtra(cfg, cat, ports, nil, tags...)
+}
+
+// buildAPIPortsExtra is buildAPIPorts plus router options, the routes outside the document (nonApiRoutes).
+func buildAPIPortsExtra(cfg config.Config, cat apihost.Permissions, ports apihost.Ports, extra []apihost.Option, tags ...apihost.TagHandlers) (http.Handler, error) {
 	policy, err := apihost.LoadPolicy()
 	if err != nil {
 		return nil, fmt.Errorf("server: api policy: %w", err)
 	}
-	return buildAPIPortsWith(cfg, policy, cat, ports, tags...)
+	return buildAPIPortsWith(cfg, policy, cat, ports, extra, tags...)
 }
 
-func buildAPIPortsWith(cfg config.Config, policy apihost.Policy, cat apihost.Permissions, ports apihost.Ports, tags ...apihost.TagHandlers) (http.Handler, error) {
+func buildAPIPortsWith(cfg config.Config, policy apihost.Policy, cat apihost.Permissions, ports apihost.Ports, extra []apihost.Option, tags ...apihost.TagHandlers) (http.Handler, error) {
 	doc, err := apihost.LoadDocument()
 	if err != nil {
 		return nil, fmt.Errorf("server: api contract: %w", err)
 	}
-	s, err := apihost.Build(doc, tags, policy, cat, ports, apihost.WithBodyBudget(cfg.APIBodyBudget), apihost.WithTrustedProxies(cfg.TrustedProxies), apihost.WithConsole(webui.Console()))
+	opts := append([]apihost.Option{apihost.WithBodyBudget(cfg.APIBodyBudget), apihost.WithTrustedProxies(cfg.TrustedProxies), apihost.WithConsole(webui.Console())}, extra...)
+	s, err := apihost.Build(doc, tags, policy, cat, ports, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("server: build api: %w", err)
 	}

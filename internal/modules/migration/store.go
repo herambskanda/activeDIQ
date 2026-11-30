@@ -58,10 +58,18 @@ func insertJob(ctx context.Context, s step.Step, tenantID string, j jobRow) erro
 	if tx == nil {
 		return errors.New("migration: no step transaction")
 	}
-	if j.State != "rejected" {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('migration.quota:' || $1, 0))`, tenantID); err != nil {
-			return fmt.Errorf("migration: quota lock: %w", err)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('migration.quota:' || $1, 0))`, tenantID); err != nil {
+		return fmt.Errorf("migration: quota lock: %w", err)
+	}
+	if j.State == "rejected" {
+		n, err := rejectedRecent(ctx, tx, tenantID)
+		if err != nil {
+			return fmt.Errorf("migration: rejected count: %w", err)
 		}
+		if n >= MaxRejectedPerWindow {
+			return ErrRejectedBudget
+		}
+	} else {
 		tn, un, err := activeCounts(ctx, tx, tenantID, j.Actor)
 		if err != nil {
 			return fmt.Errorf("migration: quota count: %w", err)
@@ -103,4 +111,22 @@ func getJob(ctx context.Context, tx store.Tx, jobID string) (jobRow, bool, error
 		j.LimitHit = *limit
 	}
 	return j, err == nil, err
+}
+
+// rejectedRecent counts the tenant's rejected jobs inside RejectedWindow.
+func rejectedRecent(ctx context.Context, tx store.Tx, tenantID string) (int, error) {
+	var n int
+	err := tx.QueryRow(ctx, `SELECT count(*)::int FROM public.migration_jobs
+		WHERE tenant_id = $1::uuid AND state = 'rejected' AND created_at > now() - make_interval(secs => $2::float8)`,
+		tenantID, RejectedWindow.Seconds()).Scan(&n)
+	return n, err
+}
+
+// tenantIDOf reads the transaction's tenant.
+func tenantIDOf(ctx context.Context, tx store.Tx) (string, error) {
+	var tid string
+	if err := tx.QueryRow(ctx, `SELECT coalesce(current_setting('app.tenant_id', true), '')`).Scan(&tid); err != nil || tid == "" {
+		return "", errors.New("migration: no tenant context")
+	}
+	return tid, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -36,9 +37,17 @@ func buildSync(db *store.DB, conns *connection.Registry, csrc client.ConnectorSo
 	if err != nil {
 		return nil, fmt.Errorf("server: sync job: %w", err)
 	}
-	eng := &dsync.Engine{Tenants: db, Conns: conns, Domains: connectionDomains{conns: conns}, Source: rsrc,
-		Ingester: dsync.NewIngester(), Cursors: dsync.Store{}, Cycles: dsync.Cycles{}, Policies: inventory.PolicyWriter{}, Log: slog.Default()}
-	j, err := dsync.RegisterJobs(jreg, dsync.JobConfig{DB: db, Cycle: eng, Passes: inventory.Writer{}, Holder: holder, LeaseTTL: leaseTTL, Log: slog.Default()})
+	doms := connectionDomains{conns: conns}
+	eng := &dsync.Engine{Tenants: db, Conns: conns, Domains: doms, Source: rsrc,
+		Ingester: dsync.NewIngester(), Cursors: dsync.Store{}, Reconciler: dsync.NewIngester(), FeedCursors: dsync.Store{},
+		Passes: inventory.Writer{}, Cycles: dsync.Cycles{}, Policies: inventory.PolicyWriter{}, Log: slog.Default()}
+	feed, err := client.NewChangeFeedReader(conns, csrc, doms)
+	if err != nil {
+		return nil, fmt.Errorf("server: sync job: %w", err)
+	}
+	eng.Feed = feed
+	j, err := dsync.RegisterJobs(jreg, dsync.JobConfig{DB: db, Cycle: eng, Passes: inventory.Writer{}, Incremental: feedCycler{eng: eng},
+		Domains: doms, Holder: holder, LeaseTTL: leaseTTL, Log: slog.Default()})
 	if err != nil {
 		return nil, fmt.Errorf("server: sync job: %w", err)
 	}
@@ -46,7 +55,37 @@ func buildSync(db *store.DB, conns *connection.Registry, csrc client.ConnectorSo
 	if err != nil {
 		return nil, err
 	}
+	sup.doms = doms
 	return &syncKernel{Jobs: j, Supervisor: sup}, nil
+}
+
+// feedCycler runs the engine's feed cycle for one naming context: the change mapper is bound to the context,
+// so each cycle gets an applier of its own over a copy of the shared engine (which holds no per-run state).
+type feedCycler struct{ eng *dsync.Engine }
+
+func (f feedCycler) IncrementalCycle(ctx context.Context, tid tenant.ID, id connection.ID, nc inventory.GUID, lease dsync.LeaseFunc) (dsync.IncrementalReport, error) {
+	cm, err := dsync.NewChangeMapper(dsync.Config{NC: nc})
+	if err != nil {
+		return dsync.IncrementalReport{NC: nc}, err
+	}
+	e := *f.eng
+	e.Applier = &dsync.Applier{Mapper: cm, Writer: dsync.NewIngester()}
+	return e.IncrementalCycle(ctx, tid, id, nc, lease)
+}
+
+// Managed implements client.ManagedPartitions: a naming context is managed when it is one of the connection's
+// managed domains.
+func (d connectionDomains) Managed(ctx context.Context, tid tenant.ID, id connection.ID, nc string) (bool, error) {
+	all, err := d.ManagedDomains(ctx, tid, id)
+	if err != nil {
+		return false, err
+	}
+	for _, m := range all {
+		if string(m.NC) == strings.ToLower(nc) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // connectionDomains is the dsync.Domains of a connection until the managed-domain set (DM-14, FR-24) is
@@ -74,6 +113,12 @@ type syncSupervisor struct {
 	conns    *connection.Registry
 	jobs     *dsync.Jobs
 	interval time.Duration
+
+	// doms names the naming contexts a suspended connection's feed pass is marked paused on.
+	doms dsync.Domains
+	// cadence is the incremental interval of the tenant, read again before every wait so a changed setting
+	// takes effect without a restart. Nil reads the tenant's sync_settings (T-1199); a test sets it.
+	cadence func(ctx context.Context, tid tenant.ID) (time.Duration, error)
 }
 
 func newSyncSupervisor(db *store.DB, conns *connection.Registry, j *dsync.Jobs, interval time.Duration) (*syncSupervisor, error) {
@@ -109,6 +154,109 @@ func (s *syncSupervisor) enqueueActive(ctx context.Context, tid tenant.ID) (int,
 		}
 	}
 	return queued, nil
+}
+
+// tenantCadence is the tenant's stored incremental interval, or the default.
+func (s *syncSupervisor) tenantCadence(ctx context.Context, tid tenant.ID) (time.Duration, error) {
+	if s.cadence != nil {
+		return s.cadence(ctx, tid)
+	}
+	var st dsync.Settings
+	err := s.db.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		st, err = dsync.SettingsStore{}.Get(ctx, tx)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return st.IncrementalInterval, nil
+}
+
+// enqueueIncremental queues one feed pass for each active, unretired AD connection (a duplicate is not
+// counted) and, for a suspended one, queues nothing and marks its cursors and passes paused, so the first
+// cycle after the connection is active again is a resync (DM-19: a cookie is not trusted across a pause).
+func (s *syncSupervisor) enqueueIncremental(ctx context.Context, tid tenant.ID) (int, error) {
+	all, err := s.conns.List(ctx, tid, false)
+	if err != nil {
+		return 0, fmt.Errorf("server: sync supervisor: list connections: %w", err)
+	}
+	queued := 0
+	var errs []error
+	for _, c := range all {
+		if c.Kind != connection.KindADForest || c.RetiredAt != nil {
+			continue
+		}
+		switch c.State {
+		case connection.StateActive:
+			var dup bool
+			if err := s.db.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
+				e, err := s.jobs.EnqueueIncremental(ctx, tx, tid, c.ID)
+				dup = e.Duplicate
+				return err
+			}); err != nil {
+				errs = append(errs, fmt.Errorf("server: sync supervisor: enqueue incremental: %w", err))
+				continue
+			}
+			if !dup {
+				queued++
+			}
+		case connection.StateSuspended:
+			if err := s.pause(ctx, tid, c.ID); err != nil {
+				errs = append(errs, fmt.Errorf("server: sync supervisor: pause: %w", err))
+			}
+		}
+	}
+	return queued, errors.Join(errs...)
+}
+
+// pause marks a suspended connection's cursors paused and its naming contexts' passes paused, in one
+// transaction. It is idempotent: a cursor already paused is left as it is.
+func (s *syncSupervisor) pause(ctx context.Context, tid tenant.ID, id connection.ID) error {
+	var ncs []dsync.Domain
+	if s.doms != nil {
+		var err error
+		if ncs, err = s.doms.ManagedDomains(ctx, tid, id); err != nil {
+			return err
+		}
+	}
+	return s.db.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
+		if _, err := (dsync.Store{}).PauseConnection(ctx, tx, inventory.ConnectionID(id)); err != nil {
+			return err
+		}
+		for _, d := range ncs {
+			if err := (inventory.Writer{}).MarkNC(ctx, tx, inventory.ConnectionID(id), d.NC, inventory.PassPaused); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// runIncremental queues a feed pass now and then after every cadence interval until ctx ends. A failed pass
+// is logged and retried at the next tick; a cadence that cannot be read falls back to the default.
+func (s *syncSupervisor) runIncremental(ctx context.Context, tid tenant.ID) {
+	for {
+		n, err := s.enqueueIncremental(ctx, tid)
+		switch {
+		case err != nil && ctx.Err() == nil:
+			slog.Warn("server: queueing the incremental sync failed; will retry", "tenant_id", tid.String(), "err", err)
+		case err == nil && n > 0:
+			slog.Debug("server: incremental sync queued", "tenant_id", tid.String(), "connections", n)
+		}
+		every, err := s.tenantCadence(ctx, tid)
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("server: reading the sync cadence failed; using the default", "tenant_id", tid.String(), "err", err)
+			}
+			every = dsync.DefaultCadence
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+	}
 }
 
 // run queues once now (boot) and then every interval until ctx ends. A failed pass is logged and the next

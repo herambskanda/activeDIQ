@@ -5,6 +5,9 @@ import type {
   ColumnInfo,
   Definition,
   DefinitionSummary,
+  DetailInteger,
+  DetailText,
+  DetailTime,
   Filter,
   FilterView,
   Preset,
@@ -311,6 +314,8 @@ export interface View {
   readonly order: SortOrder;
   /** The objectGUIDs of the groups or users a subject report is about (GRP-02, GRP-03). */
   readonly subjects: readonly string[];
+  /** The row whose detail pane is open (`?row=<rowKey>`); not part of the run. */
+  readonly row: string | null;
 }
 
 export const EMPTY_VIEW: View = {
@@ -322,6 +327,7 @@ export const EMPTY_VIEW: View = {
   sort: null,
   order: "asc",
   subjects: [],
+  row: null,
 };
 
 export const PERIOD_DAYS: readonly number[] = [7, 30, 90, 180, 365];
@@ -360,6 +366,7 @@ export function parseView(search: URLSearchParams): View {
     sort: sort || null,
     order: search.get("order") === "desc" ? "desc" : "asc",
     subjects: [...new Set(search.getAll("s").filter((g) => GUID.test(g)))].slice(0, MAX_SUBJECTS),
+    row: search.get("row") || null,
   };
 }
 
@@ -371,6 +378,7 @@ export function viewToSearch(v: View): string {
   for (const f of v.filters) p.append("f", `${f.column}:${f.operator}:${f.value}`);
   for (const g of v.subjects) p.append("s", g);
   if (v.showServiceAccounts) p.set("svc", "1");
+  if (v.row) p.set("row", v.row);
   if (v.sort) {
     p.set("sort", v.sort);
     if (v.order === "desc") p.set("order", "desc");
@@ -381,7 +389,7 @@ export function viewToSearch(v: View): string {
 
 /** The part of the view that defines a run: the sort is not part of it (sorting re-orders the same run). */
 export function runKey(v: View): string {
-  return viewToSearch({ ...v, sort: null, order: "asc" });
+  return viewToSearch({ ...v, sort: null, order: "asc", row: null });
 }
 
 /**
@@ -417,6 +425,54 @@ export function buildRunBody(
     ...(Object.keys(parameters).length > 0 ? { parameters } : {}),
     ...(timeZone ? { timeZone } : {}),
   };
+}
+
+// ---- change-history row detail -------------------------------------------------------------
+
+/** The reports whose rows have a detail pane (USR-06, GRP-05, CMP-03, CTC-02, OU-02) share this dataset. */
+export const CHANGE_HISTORY_DATASET = "inventory.object_changes";
+
+export const isChangeHistory = (d: Pick<Definition, "dataset">) =>
+  d.dataset === CHANGE_HISTORY_DATASET;
+
+/** A time the history holds, or the words for one it does not (FR-09: never blank, never a guess). */
+export function detailTimeText(d: DetailTime): string {
+  return d.kind === "time" ? formatTime(d.value) : t("detailNotRecorded");
+}
+
+export function detailTextValue(d: DetailText, absent = t("detailAbsent")): string {
+  if (d.kind === "text") return d.value;
+  return d.kind === "absent" ? absent : t("detailNotRead");
+}
+
+export function detailIntegerText(n: DetailInteger): string {
+  return n.kind === "integer" ? n.value : t("detailNotRecorded");
+}
+
+/** The chip beside the changed-at time: where that time comes from. */
+export function basisText(basis: string): string {
+  switch (basis) {
+    case "origin":
+      return t("basisOrigin");
+    case "observed":
+      return t("basisObserved");
+    case "last_seen":
+      return t("basisLastSeen");
+    default:
+      return basis.replace(/_/g, " ");
+  }
+}
+
+/** The gap line: minutes between the previous observation and this change, with the rule it comes from. */
+export function gapText(minutes: DetailInteger): string {
+  if (minutes.kind !== "integer") return t("gapNone");
+  return t("gapMinutes", { minutes: Number(minutes.value) });
+}
+
+/** Why a removed object's restore status is not known (never inferred from elapsed time, spec rule 7). */
+export function restoreReasonText(reason: string): string {
+  if (reason === "deleted_objects_not_readable") return t("restoreDeletedObjects");
+  return reason.replace(/_/g, " ");
 }
 
 /** The viewer's IANA zone (such as Europe/Berlin) from the browser, so PDF and HTML exports show their local time. */
