@@ -1,7 +1,7 @@
 ---
 title: "Module: reports — contract for the definition AST, dataset registry, compiler and run record"
 date: 2026-10-30
-updated: 2026-11-04
+updated: 2026-11-15
 status: draft
 owner: heramb
 author: solution-architect
@@ -36,13 +36,14 @@ scope decision, not a platform asymmetry.
 | --- | --- | --- |
 | `internal/platform/report` (EP-8 host), `Registrar.Dataset` | **Built (T-0956, row B1).** Pure types and `Resolve` (no SQL driver), `Registrar.Dataset`, `Contributions.Datasets()`, `platform.Deps.Report`, and the Boot table-ownership check (`report.CheckTables`). Deviations below | §2, §3, row B1 |
 | `internal/platform/store/reportsql` | **Built (T-0957, row B2).** `NewRegistry`, `Compile`, `CompileCount`, `Exec`, `Count`, the scope and narrowing renderers, SQL vectors (FF-SP4) and RP6. `sqlconst` (FF-SP2) lets a value of type `reportsql.CompiledSQL` reach `Exec` and `string(x)` of one is a constant for it. Deviations in §5 | §5, row B2, RP1, RP6 |
-| Directory read-scope producer | **Built (T-0880, T-0881, T-0882).** `authz.ReadScope` and the EP-6 `ScopeEvaluator` host (T-0880), the `ou_one_level` root kind (T-0881), and the one producer `rbac.ReadScopes.For` with the read oracle `authz.Evaluator.AuthorizeRead` (T-0882). The old per-object post-filter over candidates, which had no callers, is deleted. **Wired in `compose/server` (T-0916, `readscopes.go`):** `rbac.OwnerStatus` over `authn_accounts` (active only), `rbac.ObjectConnections` over `directory_objects` (one connection, else ok=false), `buildReadScopes(authorizer, module.Contributions)`, and `txReadScopes` (opens the tenant tx) for `directory.ReadScopes`; search and report runs both receive it | §4 |
+| Directory read-scope producer | **Built (T-0880, T-0881, T-0882).** `authz.ReadScope` and the EP-6 `ScopeEvaluator` host (T-0880), the `ou_one_level` root kind (T-0881), and the one producer `rbac.ReadScopes.For` with the read oracle `authz.Evaluator.AuthorizeRead` (T-0882). The old per-object post-filter over candidates, which had no callers, is deleted. **Wired in `compose/server` (T-0916, `readscopes.go`):** `rbac.OwnerStatus` over `authn_accounts` (active only), `rbac.ObjectConnections` over `directory_objects` (one connection, else ok=false), `buildReadScopes(authorizer, module.Contributions)`, and the directory module's `txScopes` adapter (opens the tenant tx) for `directory.ReadScopes`, over `platform.Deps.ReadScopes`; search and report runs both receive it | §4 |
 | Inventory rows | `directory_objects` (migration 0033) holds `connection_id`, `object_guid`, `nc_guid`, `parent_guid`, `ancestry uuid[]`, `kind`, `state`, `lockout_time`, `pwd_last_set`, `account_expires`, `attributes jsonb`, `observed_at`. Links are in `links` (0012). **Row B3 (T-0958, migration 0061) added** the GIN index `directory_objects_by_ancestry`, the D7 inputs (`user_account_control`, `primary_group_id`, `last_logon_timestamp`, `spn_present`, `inputs_read`) and the D4 tables `inventory_domain_policies`, `inventory_psos`, `inventory_pso_applies`. **Row B6 (T-0961, migration 0068) added** the group closure `inventory_group_members` and its dirty set `inventory_group_closure_dirty`. Row P2 (T-0948, migration 0059) is built: `Populate` takes a per-(tenant, connection) advisory lock and refuses non-READ COMMITTED transactions (DM-16.I10); `ancestry_complete` is derived by the writer on every upsert (`objects.go`, `upsertObjectSQL`), a move rewrites every descendant's `ancestry` in the same transaction (`rewriteDescendants`, found by `ancestry @>` until B3's GIN index) and `repairCompleteness` walks `parent_guid` to set or clear the flag below a row that arrived or changed Row P1 (T-0949, migration 0063) is built: `nc_sync_passes` (one row per tenant, connection, NC) holds `last_pass_at` and `state` (`ok`, `resync_required`, `paused`). `Writer.RecordPass` sets the pass as-of (start of the read) in the cycle's transaction and `Ingest` calls it on the last batch for each `Cycle.PassNCs`, so a quiet domain is fresh; `Writer.MarkNC` records resync or pause; `Reader.Freshness` returns `[]report.NCWatermark` and the `report.Label` result, with `DefaultStalenessThreshold` = 60 min | §3.4, §4.5, rows P1, **P2**, B3, B6 |
-| Run path (`modules/reports`, `modules/reports/run`) | **Built (T-0959, row B4).** Migration 0064 (`report_runs`, `report_run_rows`, both guard triggers) and 0065 (`report_runs_insert_guard`: a run is born queued, attempt 0, no result; T-1061), `run.Service` (`Create`, `Cancel`, `Retry`, `Read`/`ReadAccess`, `Page`, `List`), the `reports.run` and retention job kinds, the six run operations of the API, RP4 and RP9 landed. **T-1105 added the two library reads** (`listReportDefinitions`, `getReportDefinition`, `modules/reports/definitions.go`, §3.6). The export operations are built in row B9 (T-0963); the other 9 operations answer 501 until B11 | §6, §9, row B4 |
-| Console screens (`web/src/modules/reports`) | **Built (T-0966, row B12 part 1; export and schedule are B12b, T-0902).** Routes `/reports` (library) and `/reports/<id>`; the run starts when the report opens and the grid reads `listReportRunRows` (500 a page, server sort, windowed DataGrid). Client state is the URL plus `use-definitions.ts` and `use-report-run.ts` (start, poll `getReportRun`, cancel, retry). The stale banner and header chip render `ReportFreshness.stale[]` (connection name, cause, age) and the hidden-group banner renders `ReportRun.hiddenGroups[]` (count, `locked` removes Show), all from the API (T-1074); the console derives neither. Open gaps: no report+object composite hit (T-1075), subject reports need an object picker (T-1076), live-stack check (T-1077) | §6, row B12 |
+| Run path (`modules/reports`, `modules/reports/run`) | **Built (T-0959, row B4).** Migration 0064 (`report_runs`, `report_run_rows`, both guard triggers) and 0065 (`report_runs_insert_guard`: a run is born queued, attempt 0, no result; T-1061), `run.Service` (`Create`, `Cancel`, `Retry`, `Read`/`ReadAccess`, `Page`, `List`), the `reports.run` and retention job kinds, the six run operations of the API, RP4 and RP9 landed. **T-1105 added the two library reads** (`listReportDefinitions`, `getReportDefinition`, `modules/reports/definitions.go`, §3.6). The export operations are built in row B9 (T-0963); the schedule operations are built in row B11 (T-0965, §8.1); only `listReportRunPolicyTargets` answers 501 | §6, §9, row B4 |
+| Console screens (`web/src/modules/reports`) | **Built (T-0966, row B12 part 1; export and schedule are B12b, T-0902).** Routes `/reports` (library) and `/reports/<id>`; the run starts when the report opens and the grid reads `listReportRunRows` (500 a page, server sort, windowed DataGrid). Client state is the URL plus `use-definitions.ts` and `use-report-run.ts` (start, poll `getReportRun`, cancel, retry). The stale banner and header chip render `ReportFreshness.stale[]` (connection name, cause, age) and the hidden-group banner renders `ReportRun.hiddenGroups[]` (count, `locked` removes Show), all from the API (T-1074); the console derives neither. Open gaps: no report+object composite hit (T-1075), subject reports use the ds `ObjectPicker` (`subjects.tsx`; GUIDs in the URL as `s=`; T-1076) and the ds `Link`, live-stack check (T-1077) | §6, row B12 |
 | `platform/export` | CSV, XLSX and PDF encoders (HTML is `platform/htmlx`), `export.Cell`, `Source`, `Run`, `RunToBlob` (T-0150), the canonical `Digest`/`Digester` and `Unknown()`. **Built (T-0963, row B9):** `modules/reports/export` (service, `reports.export` job, About block), migration 0065, RP5 landed. **PDF and HTML built (T-0964, row B10)**, §7.1b | §7, rows B9, B10 |
+| `platform/chartimg` | **Decided, not built (ADR-0014, ratified 2026-11-15; build T-2135, fitness `fitness-chartimg` CI1–CI5 T-2134).** The one chart-image renderer: typed chart spec + stored run rows → `Scene` → PNG (`x/image/vector`, embedded Plex TTF, integer layout) and SVG. PDF embeds the PNG as a Flate image XObject, PNG export and inline mail image (`Content-ID`, no attachment fallback) use the same pixels, HTML export uses the SVG. Limits 2,400×1,600 px, 4 MiB, 5 s deadline, `GOMAXPROCS/2` concurrent; no network or filesystem | EB-5 §4.2, §6.3, §6.4, FR-GC-19, AC-GC-13 |
 | `platform/jobs` | Kinds, `ModeDefault` and `ModeManagedTx`, queue, leases, and the DM-44 `Schedule` value (T-0951: recurrence, IANA zone, DST rules, `Check` fires a missed run once). **The stored schedule table and the tick loop are not built** (T-0951 follow-up) | §8, row P4 |
-| `platform/notify` | **Built (T-0950).** `notify/mailaddr` (strict address parser), `notify/settings` (allowed recipient domains, SMTP relay; migration 0062), `notify/mail` (SMTP over egress), `notify/mailtest`, `notify/delivery` (DM-84 `Deliveries.Enqueue/ForSource/Get`, `Dispatcher.DispatchDue`), the `notify.settings.update` Action in `modules/notify`. **Not yet wired:** nothing calls `DispatchDue` (needs the DM-44 schedule, row P4, or a notify job), no `Renderer` per purpose, no SMTP AUTH credentials. Terminal failure state is `given_up` | §7.2, §8, row P3 |
+| `platform/notify` | **Built (T-0950).** `notify/mailaddr` (strict address parser), `notify/settings` (allowed recipient domains, SMTP relay; migration 0062), `notify/mail` (SMTP over egress), `notify/mailtest`, `notify/delivery` (DM-84 `Deliveries.Enqueue/ForSource/Get`, `Dispatcher.DispatchDue`), the `notify.settings.update` Action in `modules/notify`. **T-1004:** `notify/dispatchjob` (`notify.dispatch` job) runs `DispatchDue` per tenant; `compose/server` does not register it yet. **Not yet wired:** no `Renderer` per purpose (B11), no SMTP AUTH credentials. Terminal failure state is `given_up` | §7.2, §8, row P3 |
 | Per-DC read | **Built (T-0970, row P5).** `client.ConnectorPerDC` (`directory/client/perdc.go`) implements `report.PerDCReader` over the connector's `ReadPerDC` (`GRPCPerDCTransport`): one call per object, at most `PerDCConfig.InFlight` (default 8, max 64) in flight **per tenant** across every `Read`, `FanOut` (default 4) as `max_concurrency`, `Reads()` counter. Attributes and scope are the closed enums (an undefined value is refused before any RPC). The batch summary is the weakest object's (largest `DCsInScope`, smallest `DCsAnswered`, COMPLETE only if all were). Coverage is derived from the answers accepted: a DC whose values are missing, mistyped or out of range becomes an errored result (`incomplete_values`, `invalid_value`), and a stream that deviates from results-then-one-summary is `ErrReadProtocol`. Per-DC `Err` is the lower-case connector code, never its message. A stream-level `OBJECT_NOT_FOUND` is an object with no answers and PARTIAL. **The connector has no `ReadPerDC` handler yet** (`internal/connector/read` serves `Read` and `ScopedSearch` only), so the client is proved over a real gRPC hop against a scripted server, not Samba | §6.5, row P5 |
 | `platform/store` | Entry points `WithTenant`, `WithTenantSeparate` and `WithPlatform`. `store.Tx` exposes `Exec`, `Query` and `QueryRow` | §6.3 uses them as they are |
 
@@ -106,6 +107,12 @@ type Dataset struct {
     Rels      []Rel          // every other relation a fragment may read, each through {rel.<id>} (§3.3)
     Columns   []Column
     Freshness FreshnessSource
+    // T-2129 (R3, audit-dataset-history §5.3, §6): RequiresPermission gates the dataset (Registry.Visible hides
+    // it from a runner without it; Compile refuses a ReadScope not produced for it). ScopeClass names the
+    // base-table column trimming rows: directory rows follow the delegation scope, store and tenant rows need
+    // ReadScope.TenantWide (the permission held through a tenant root, no token layer).
+    RequiresPermission authz.Permission
+    ScopeClass         Ident
     Tables    []string       // every table any anchor or rel names; Boot checks owners.gen.tsv (ADR-0003 rule 6)
 }
 
@@ -159,6 +166,7 @@ type Column struct {
     Sortable bool
     Default  bool            // shown when a definition names no columns (definitions normally do)
     Count    bool            // Derived only: counts other objects (member, subtree counts); RP11 compares it
+    Groupable, Numeric, Multi bool // grouping registry flags, rules in §3.2
     UnknownWhen ColumnID     // Derived non-enum only: the state column whose unknown_input_missing makes this cell "u" (§3.3, §6.2)
 }
 
@@ -170,7 +178,7 @@ type JSONAttr struct{ Col Ident; Key string; As ValueType }      // t."attribute
 type Derived  struct{ SQL Fragment }                             // §3.3: constant SQL with slots
 type PerDC    struct{ Attr PerDCAttr; Agg PerDCAgg }             // §6.5: filled after the query, never SQL
 
-type FreshnessSource uint8 // FreshNCWatermark | FreshPolicyRead | FreshPerDC
+type FreshnessSource uint8 // FreshNCWatermark | FreshPolicyRead | FreshPerDC | FreshProjection (T-2129)
 ```
 
 **Identifiers (P5 rule 3).** `Ident` is a string that `report` validates against
@@ -210,9 +218,78 @@ type Value struct{ /* unexported: one typed value; constructors TextV, IntV, Boo
 - Relative-time operators take whole days. A definition parameter can set a floor (§3.5), for
   example 30 days on replicated logon.
 
-There is **no function, aggregate or grouping node at 2a**. Top N is a sort plus `Query.Top`. The
-2c builder adds grouping with an amendment to this page, so the type never names something that
-does not exist.
+There is **no function, aggregate or free-expression node**. Top N is a sort plus `Query.Top`. The one
+grouping construct is the closed `Group` node below (amended 2026-11-15, T-2107, for EB-5; spec
+[reports-eb5-grouping-charts](../../../product/specs/reports-eb5-grouping-charts.md) §3, Q1 confirmed).
+
+**The `Group` node (closed).** A `Query` carries at most one `*Group`, applied after `Where` and scope
+trimming (§4.3) and before sort. Everything in it is a registered ID or a typed constant; no field is text
+that reaches SQL.
+
+```go
+type Group struct {
+    Keys     []GroupKey     // 1..2 (ErrTooManyGroupKeys)
+    Measures []Measure      // 0..4 beyond the implicit count (ErrTooManyMeasures); count is always present
+    Having   *GroupFilter   // optional: one measure, Op in Eq/Ne/Lt/Le/Gt/Ge, typed Value
+    Sort     SortKey        // a key or a measure ID; the compiler appends the key tuple as tie-break
+}
+type GroupKey struct{ Column ColumnID; Bucket Bucket }   // Bucket only for TypeTime: BucketDay|Week|Month|Quarter|Year; else BucketNone
+type Measure  struct{ ID string; Fn MeasureFn; Column ColumnID } // Fn: FnCount (no Column), FnCountDistinct, FnMin, FnMax, FnSum, FnAvg
+type GroupFilter struct{ Measure string; Op Op; Value Value }
+```
+
+- **Key rules.** A key column must have `Groupable` (below), type enum, bool, text, GUID or time, and must not be
+  `Multi`. A `PerDC` column or a secret `JSONAttr` is never groupable (registry build refuses it). Bucketing
+  is `date_trunc(<keyword>, <column>, 'UTC')` over a fixed enum keyword; the bucket never comes from text.
+- **Measure rules.** `FnMin`/`FnMax` accept `Numeric` or time columns; `FnSum`/`FnAvg` accept `Numeric` only;
+  `FnCountDistinct` accepts any `Groupable` column. `Measure.ID` is a generated `m1..m4`, never admin text.
+- **`(none)` key.** A NULL key value forms its own group; it is never dropped or merged. The compiler groups by
+  the raw key (so NULL is one group) and the group's cell is `Absent` and `Row.KeyNone[i]` is true (no new cell kind); the label
+  "(none)" is presentation, not a stored value, so a real value spelled "(none)" cannot collide.
+- **1,000-group cut-off, N by window.** The compiler emits `count(*) OVER () AS group_total` over the grouped
+  relation, orders by `Group.Sort`, and applies `LIMIT 1000` (the run path passes the cap through
+  `Inputs.Limit`). `N` is read from `group_total` of the first row, and **N is 0 when the run has no groups** (no first row, so no window count to read);
+  the run header records `group_count = N` and `groups_shown = min(N, 1000)`. `Row.GroupTotal` carries it. The cut-off is never silent (spec FR-GC-05). `group_total` is computed
+  after `Having`, so N equals the groups the admin would see uncut.
+- **Output.** A grouped run's columns are the key columns, the measures, `_group_size`, in that order. `count`,
+  `count_distinct`, `sum` are int cells, `min`/`max` have the column's type, and `avg` is a text cell rounded to two
+  decimals (there is no decimal cell kind; the SQL sorts on the number). The row key is the md5 of the key tuple.
+  `RunParams.Group` carries the node; `Query.Hash` includes it. `Query.Top` and `Inputs.Limit` both cap the groups, never above 1,000. Rows are
+  groups, not objects; digest, export and paging use the stored run as for any run (§6).
+- **Registry flags on `Column`** (added to the struct above):
+
+```go
+    Groupable bool   // may be a Group key or count_distinct target; false by default
+    Numeric   bool   // TypeInt (or a registered numeric derived/JSON column) usable by sum/avg/min/max
+    Multi     bool   // multi-valued: TypeTextList only (one cell holds many values); never Groupable
+```
+
+  `NewRegistry` additionally refuses: `Groupable` with `Multi`; `Groupable` on `PerDC`, on a secret key, or on
+  a `Derived` column that carries `UnknownWhen` (an unknown cell cannot be a group value; revisit if the
+  spec needs it); `Groupable` on a `TypeInt` column (an int is `Numeric`, not a key) or a `Count` column; `Groupable`
+  without the operators a drill-through needs (`OpEq` and `OpAbsent`; for a time column `OpGe`, `OpLt` and `OpAbsent`);
+  `Numeric` on a type other than `TypeInt` or on a column with `UnknownWhen` (a sum would include cells that read
+  Unknown); `Multi` on a non-`TypeTextList` column. A `Count` column may be `Numeric` and is never `Groupable`.
+  A JSON attribute whose key is secret is already refused whole by `NewRegistry`, so it cannot be a key either.
+  The rules live in `report.Dataset.Validate` (`Column.checkGrouping`), which `NewRegistry` calls. Built (T-2130):
+  `inventory.flagGrouping` sets the flags for the inventory datasets in one place: bool, enum and time columns
+  are `Groupable`, int columns `Numeric`, text only for `policy_source`, `operating_system`,
+  `operating_system_version` and `company` (never an object name), and none of it on per-DC, `UnknownWhen` or `Count` columns.
+- **Compile-time checks** (`report.Code*`, from `Group.Validate`, which `Resolve`, `Query.Validate` and so the compiler run:
+  `too_many_group_keys`, `too_many_measures`, `bad_group_key`, `bad_group_bucket`, `bad_measure`, `bad_group_having`,
+  `group_per_dc`, `unknown_column`, `bad_sort`; none echoes a value): unknown column, non-`Groupable` key, `Bucket` on a non-time key, a
+  measure function the column's flags do not allow, a measure ID that is not the generated `m<i>`, a time key without a
+  bucket (a time key is always bucketed, so a group is a range and drill-through is a `>=`/`<` pair), `Having` naming an
+  absent measure (or `avg`, a decimal no typed `Value` compares with), and a `Group` on a
+  dataset whose preset has `PerDCWhere` (per-DC columns are filled after the query, §6.5, so they cannot be
+  grouped).
+- **Drill-through (spec §3.4).** `report.DrillFilter(g Group, keys []KeyValue)` returns a `Where` extension (`KeyValue{None, Value}`; a bucketed key
+  holds the bucket start), never query
+  text: for each key, a non-NULL value yields `Cmp{Column, OpEq, Value}` (for a bucketed time key, a `>=`
+  and `<` pair over the bucket bounds); a **`(none)` key yields `Cmp{Column, OpAbsent}`, which compiles to
+  `IS NULL`** (and to the empty-string/zero sentinel check only where the registry declares one for that
+  column). The extension is ANDed to the definition's `Where` and run as a new ungrouped run under the same
+  scope.
 
 ### 3.3 Derived columns and fragments (spec §6.4, FR-09)
 
@@ -346,6 +423,16 @@ parent RDNs are not an exception to the masking rules; they are part of the obje
    disclosure rule above), or when any numeric aggregate column differs
    from the same aggregate computed with the out-of-scope objects deleted. Aggregate columns are
    those declared `Column.Count`.
+4. **Grouped runs (T-2107).** For every `Groupable` column and every `Numeric` column (and each bucket for a
+   time key), run the grouped query under the same `ReadScope`: a count, `count_distinct`, `min`, `max`, `sum`
+   and `avg` measure over each, with that column as a key (and one 2-key run per dataset). Fail when any
+   group key value or label holds a sentinel; when the set of groups, any group's `_group_size`, any measure,
+   or `group_total` (N) differs from the oracle; or when the `(none)` group's count differs. The oracle (T-2130) is the
+   ungrouped run of the same dataset under the same scope, grouped in Go: that run is already proven leak-free by items
+   1-3, so a grouped run that equals it cannot have counted an out-of-scope object (a second world with those
+   objects deleted adds nothing the ungrouped oracle does not). A key cell that holds the sentinel also fails. A drill-through of every shown group
+   (including `(none)`, as `IS NULL`) must return exactly `_group_size` rows. Subtest name:
+   `<dataset>/grouped`.
 
 **The derived columns of `inventory.users` (row B3).** Each one is evaluated in the query. Each
 state column has a companion `<column>_reason` enum, which the UI shows on hover:
@@ -359,6 +446,7 @@ state column has a companion `<column>_reason` enum, which the UI shows on hover
 | `account_expired` | enum | `expired`, `not_expired`, `never`, `unknown_input_missing` (`accountExpires` 0 or max means `never`, DM-16 codec) |
 | `policy_source` | text | "Domain policy", the PSO's name when the PSO is in scope, or "(policy outside your scope)" (PSO read through a `MaskAnchor`, §3.3) |
 | `probable_service_account`, `probable_service_account_reason` | bool, enum | spec §6.7 (SPN; or `DONT_EXPIRE_PASSWORD` plus the tenant pattern list) |
+| `logon_floor_days` (`inventory.users`) | int | `max(30, msDS-LogonTimeSyncInterval)` of the user's domain; 30 when the interval was not read (T-1485). A relative-time comparison names it as `floor_col` (`report.Cmp.FloorColumn`) and compiles to `GREATEST(<bound days>, COALESCE(<floor>, 0))`: the per-domain floor is a column reference, never text. Preset `HiddenGroup`s marked `listed` count rows for the header (floor raised, interval not read) and keep the rows in the result |
 | `last_activity`, `activity_source` (`inventory.computers`) | time, enum | later of `lastLogonTimestamp` and `pwdLastSet`, with a fallback to `whenCreated` (spec §6.4 CMP-02) |
 
 **Effective policy is resolved inside the query** from the D4 policy-input tables, which
@@ -401,8 +489,11 @@ equals a pure-Go reference function `inventory.DeriveUserState(inputs, now)`. Th
   refuses a time that is set without its bit. The D4 tables hold whole seconds: NULL is "not read", 0 is
   forever (the lockout "until an admin unlocks", max age "never"). `PolicyWriter` (policy.go) takes
   `*filetime.Interval` from the one codec and ignores an observation older than the stored one.
-- **Policy resolution is in SQL**, as a per-row recursive CTE (`resInner`): direct `msDS-PSOAppliesTo` edges
-  win over every group-linked PSO (transitive `member` links plus the primary-group edge); the lowest
+- **Policy resolution is in SQL**, per row (`resInner`, no recursion): direct `msDS-PSOAppliesTo` edges
+  win over every group-linked PSO, whose groups are read from the materialised closure
+  `inventory_group_members` (one indexed lookup by member; direct, primary-group and nested edges). If the
+  closure is behind the links (a row in `inventory_group_closure_dirty`) or a PSO-linked group is
+  `over_budget`, or any closure row of the connection is flagged `cut` (nesting beyond 128 levels hides members), and no direct PSO exists, the policy is unresolved with reason `group_closure_incomplete`; the lowest
   precedence wins, then the lowest GUID compared as the 16 raw wire bytes (not the text); only
   NORMAL_ACCOUNT users that are not krbtgt resolve a PSO. A candidate with no stored PSO row or no
   precedence, or a domain whose PSO set was never read (`psos_read_at` NULL) leaves the policy
@@ -419,7 +510,7 @@ equals a pure-Go reference function `inventory.DeriveUserState(inputs, now)`. Th
   `account_expired_reason`, `activity_source_reason`); `probable_service_account_reason` was already there.
   Each is `none` when the state is known, else the cause: `uac_not_read`, `lockout_time_not_read`,
   `pwd_last_set_not_read`, `last_logon_not_read`, `activity_inputs_not_read`, `account_expires_not_read`,
-  `pso_set_not_read` (PSO set never read), `pso_not_read` (an applying PSO has no stored row),
+  `domain_level_not_read` (functional level unread), `pso_set_not_read` (PSO set never read), `pso_not_read` (an applying PSO has no stored row),
   `pso_precedence_not_read`, `pso_interval_not_read`, `domain_policy_not_read` (domain row or interval
   missing), `account_inputs_not_read` (uac, SID or logon name missing: the policy cannot be chosen, so it
   fails closed). They are evaluated in the same query from the same CTE row as the state. (3) The codec refuses a stored max age of 0 (`UnverifiedValue`), so
@@ -445,12 +536,12 @@ equals a pure-Go reference function `inventory.DeriveUserState(inputs, now)`. Th
 `datasets_groups.go`, migration 0068; tests `closure_test.go`, `datasets_groups_test.go`, `rp11_inventory_test.go`).
 
 - **Fragment allowlist (T-1033).** A report fragment may not call `unnest`, `string_agg`, `get_byte` or `generate_series`. `Via` is built
-  by a recursive CTE that walks `{t}.via[i]` and names each hop through the `via` `MaskAnchor`; `member_sid` reads the generated column
+  by a recursive CTE that walks `parent_guid` up through the group's own rows (the `clo` relation) and names each hop through the `via` `MaskAnchor`; `member_sid` reads the generated column
   `directory_objects.sid_text` (`directory_sid_text(sid)`, migration 0068; stored, so adding it rewrites the table once).
-- **Closure table.** `inventory_group_members (tenant_id, connection_id, group_guid, member_guid, edge_kind, depth, via uuid[])`,
-  one row per (group, effective member). `edge_kind` is `direct`, `primary_group`, `nested`, `cycle` or `over_budget` (plus the flag `cut`); `via` holds the
-  groups between the group and the member (`cardinality(via) = depth - 1`), the shortest path with the lowest GUID as tie-break. A cycle is a
-  row with `group_guid = member_guid`, `edge_kind = 'cycle'` and `via` = the loop. `inventory_group_closure_dirty` holds the
+- **Closure table.** `inventory_group_members (tenant_id, connection_id, group_guid, member_guid, edge_kind, depth, parent_guid uuid)`,
+  one row per (group, effective member). `edge_kind` is `direct`, `primary_group`, `nested`, `cycle` or `over_budget` (plus the flag `cut`); `parent_guid` is the
+  group that holds the member on the shortest path (lowest GUID as tie-break; NULL at depth 1), one hop, never the whole path (T-1176, migration 0110): the path is rebuilt at read time by walking `parent_guid` through the same group's rows, so a 127-deep chain costs what a flat fan of the same rows costs. A cycle is a
+  row with `group_guid = member_guid`, `edge_kind = 'cycle'` and `parent_guid` = the last group of the loop. `inventory_group_closure_dirty` holds the
   groups whose own edges or state changed. It is derived data: the runtime role keeps DELETE (the links table does not).
 - **Refresh seam.** `Writer.RefreshClosure` runs at the end of `Populate`, in the same transaction and under the connection
   advisory lock. It recomputes the dirty groups and every live group above them by a Go breadth-first walk, replaces their
@@ -494,13 +585,13 @@ equals a pure-Go reference function `inventory.DeriveUserState(inputs, now)`. Th
   containers took 12-38 s once. **Residual risk:** (1) the decision reads every live group, its
   nesting edges and its own link count on every refresh with a dirty group: that work is linear in the groups and nesting links, not
   in the budget (measured: a hub of 4,000 groups held by 4,000 groups, 8,001 groups and 12,000 edges, decides in about 10 ms and
-  2 MB; the same graph was 18.6 s and 9.3 GB with per-group reach sets), filed with the threat model row (T-1142); (1b) diamonds over-count
+  2 MB; the same graph was 18.6 s and 9.3 GB with per-group reach sets), filed with the threat model row (T-1142); (1a) path amplification (T-1176) is closed: the rows were budgeted by count but each stored its full Via path (254k Via elements flat, 16.6M deep at the same ~260k rows: 59 MB against 312 MB, about 1 GB worst case rewritten on every refresh); a row now stores one hop, so the row budget is again the byte budget (`Test_group_closure_deep_chain_costs_what_a_flat_fan_costs`: deep within 2x of flat, nothing Unknown); (1b) diamonds over-count
   as above, so a legitimately diamond-shaped big group can read Unknown while its exact count would have fitted; (2) an attacker can still
   push an ordinary *legitimate* big group out of the budget by creating enough smaller groups to fill it (500,000 rows of them);
   privileged groups cannot be pushed out, and a group out of the budget shows Unknown, never a wrong number; (3) over-budget groups
   show Unknown until the budget has room, and there is no setting to raise it per tenant yet. `nesting_cut` and `membership_listing`
   are named one-bit exceptions (see above). Tests: `Test_group_closure_fanout_is_bounded`, `Test_group_closure_no_displacement` (the displacement probe as a regression, with the
-  stored decision compared to a from-scratch one after every refresh), `Test_splitByBudget`, `Test_splitByBudget_privileged_and_small_first`, `Test_splitByBudget_work_is_linear_in_the_graph` (4,000 + 4,000 hub fan under 1 s and 64 MB), `Test_estimates_are_an_upper_bound_of_the_reach_set`, `Test_splitByBudget_diamond_turns_a_group_unknown`, `Test_group_closure_hub_fan_is_bounded` (database level, from-scratch invariant, Domain Admins listed), `Test_live_groups_privileged_classification`, `Test_closure_budget_is_the_declared_one`,
+  stored decision compared to a from-scratch one after every refresh), `Test_splitByBudget`, `Test_splitByBudget_privileged_and_small_first`, `Test_splitByBudget_work_is_linear_in_the_graph` (4,000 + 4,000 hub fan under 1 s and 64 MB), `Test_estimates_are_an_upper_bound_of_the_reach_set`, `Test_splitByBudget_diamond_turns_a_group_unknown`, `Test_group_closure_hub_fan_is_bounded` (database level, from-scratch invariant, Domain Admins listed), `Test_live_groups_privileged_classification`, `Test_closure_budget_is_the_declared_one`, `Test_group_closure_deep_chain_costs_what_a_flat_fan_costs`,
   RP11 `rpOverBudget`.
 - **Datasets.** `inventory.groups` counts `direct_members` (depth 1: member values and primary group), `effective_members`
   (every non-cycle closure row), `primary_group_members`; `has_members` is the Groups Without Members test; `managed_by` shows the
@@ -546,7 +637,8 @@ exist: derived columns whose fragments aggregate over a compiler-scoped anchor (
 are on the allowlist, and a correlated `SELECT … FROM {rel.x} WHERE …` is the GRP-01 and OU-01
 pattern), `Preset.Where` over a derived column, and `Preset.Hidden`. "No aggregate node" holds
 because the aggregates live inside constant fragments, never in the AST. Three small, named changes
-to the **fragment** layer (not the AST) are needed and are the only ones:
+to the **fragment** layer (not the AST) are needed and are the only ones. **F-1, F-2 and F-3 are built (T-1882):** args are declared on `Dataset.Args` (name = the definition's `ParamSpec` name, same kind), carried in `reportsql.Inputs.Args`, `HourMask` is `report.HourMask` (bit 0 = the high bit of byte 0, the PG bit-string order), and RP12 to RP16 are in `second_slice_pg_test.go` and `fragments2_test.go`. Preset IDs cannot contain a hyphen, so the duplicate presets are `dup_mail` and so on, not `dup-<attr>`. A correlated fragment over a scoped `Rel` wraps the scope in `COALESCE`, so an index on the compared column must lead with the norm column, not `connection_id` (follow-up for the inventory index ticket).
+
 
 | # | Change | Where | Why |
 | --- | --- | --- | --- |
@@ -589,7 +681,7 @@ Each is in review under §3.3's own rule ("a dataset that needs another function
   (ticket filed). Option rejected: a per-SPN edge dataset (one row per computer and SPN), which gives the
   value but costs a new table with scope columns; revisit if ADMP shows it matters.
 - **Cost.** A correlated count is O(n) per row against an indexed column; RP12 measures the 200,000-user
-  case and fails above the calibrated bound (`[PROPOSED]` 5 s for the first page, row B13).
+  case and fails above the calibrated bound (5 s for the first page, row B13). **Calibrated (T-0972):** the first 50 rows and the count of a 100,000-object run return in 0.09 s on PG16 and PG18; the 5 s bound stays (it is a ceiling for the synthetic harness dataset, not a prediction for the correlated count, which RP12 still has to measure on the lab).
 
 **(b) Direct-report count and manager filter: USR-12.**
 
@@ -678,6 +770,19 @@ Each is in review under §3.3's own rule ("a dataset that needs another function
 - RP11 world gains an out-of-scope object with changes, a moved object and a deleted object whose last-known OU
   is out of scope; RP14 pins the grain, the noise rule (every attribute) and the version isolation.
 
+**(d2) Published printers: SYS-02 over `inventory.printers` (D13, T-1719).**
+
+- A dataset over `directory_objects`, not a new table: kind `printqueue` (migration 0082 widens the two kind
+  CHECKs and sends incremental cursors to a resync, so rows stored as `other` are reclassified by one full
+  read), `state = 'live'`, `t` the `RowAnchor`. A printQueue is a child of its server's computer object, so its
+  stored ancestry runs through the server and the server's OUs: scope is the server's ancestry, and a printer
+  whose server is not in the inventory has incomplete ancestry and grants nothing (2a §8.1).
+- The attributes are read for printQueue objects only (a computer's own `location` never enters the bag) and live
+  in the JSONB bag; `description` was already on the closed list. "OU path of the server" is the `dn` column
+  (`ou_path_is_dn`): a second column derived from the DN would name parent OUs outside the dn cell, which RP11 refuses.
+- Published is not installed: the row is the directory's record, `observed_at` is the as-of, and an empty
+  directory is zero rows with the sync's freshness label.
+
 **(e) Policy rows: SYS-01 over `inventory.policies` (D12).**
 
 - **Grain: one row per policy**: the domain policy of each NC, each `msDS-PasswordSettings`, and, when
@@ -701,6 +806,27 @@ Each is in review under §3.3's own rule ("a dataset that needs another function
   direction of "stricter" per field written once in the fragment (ad-expert confirms the direction
   table). A value that was not read, or a `0` that means "never" (max age) or "until unlocked"
   (duration) is handled through the 2a codec states, never as a number.
+- **API surface (T-1718, `api/openapi/modules/reports.yaml`, additive within `/api/v1`).** Columns `policy_name`,
+  `policy_kind` (`domain`|`pso`), `precedence`, `applies_to_count`, `applies_to_first`, `min_length`, `history_length`,
+  `max_age`, `min_age`, `complexity`, `reversible_encryption`, `lockout_threshold`, `lockout_duration`,
+  `lockout_window` are in `ReportColumnId`; numbers are `integer` cells and `ReportColumnInfo.unit` (`count`|`seconds`)
+  says what they count, so the console computes deltas from typed cells and the server sends no delta text (the
+  `*_vs_domain` enums above stay a dataset option for exports, not a contract member). The 2a codec's no-limit values
+  (max age 0, threshold 0, duration "until unlocked") arrive as a `never` cell and are the loosest value of their
+  column. The stored `pso_unreadable` fact and the container reads surface as `ReportRun.policyReads`: one entry
+  per domain in scope, `kind` = `readable` (psoCount, readAt) | `none_exist` (a real zero, readAt) | `unreadable`
+  (containerName, reason, optional readAt), each with `domainPolicyRowKey` (its baseline row); `complete` is false
+  and `domainsReadable < domainsInScope` for partial coverage. `GET /reports/runs/{runId}/policies/{policyId}/targets`
+  pages one policy row's direct targets (`basis: direct_targets`, `count` in scope, name order) behind the
+  `listReportRunRows` run-read gate. Until T-1114 lands the dataset it answers 501 (`pending.go`).
+- **Change-history row detail (T-1717, additive within `/api/v1`).** `GET /reports/runs/{runId}/rows/{rowKey}/detail`
+  (`getReportRunRowDetail`, `reports.run`, the `listReportRunRows` run-read gate) answers `ReportRowDetail`, one of
+  `edited` (attributes: name, originating time, version; `valuesRecorded` false), `membership` (added/removed counts,
+  out-of-scope counts, one page of in-scope names per `side`), `credential`, `permissions` (`descriptorRead` false) and
+  `removed` (Deleted presets: `deletedAt` on or before, `state` `removed_restore_unknown`, `restorableUntil` always
+  typed unknown with its reason). Every kind carries `when`, `object` (logon name, domain, OU path, DN as attributes)
+  and `actor` (`notRecorded`, or `activediq` with principal and `operationId`). Unknowns are typed cells, never
+  empty or zero. The read behind it is T-2117; until then it answers 501 (`pending.go`).
 - A PSO row's own name is its own identity (row anchor `dom` makes the row visible); a PSO is **not** a
   `MaskAnchor` identity here because the row is the PSO. The `policy_source` masking of `inventory.users`
   (§3.3) is unchanged.
@@ -856,8 +982,8 @@ replicated-logon thresholds (spec §6.4) is `Min: 30` on USR-03's `days` paramet
     `exportFormats` is `[]` until B9 lands; `subjectKind` is `none`, `group` or `user` when a preset requires subjects and names their kind (GRP-02, GRP-03), or `object` when it names none; `freshnessKind` is `nc_watermark`, `policy_read` or `per_dc` from the dataset.
   - Test: `definitions_pg_test.go` (whole HTTP stack, response conformance on, both PostgreSQL versions).
 - **Wired in production (T-1104):** `compose/server.bootReport` adds `inventory.Datasets()` to the host under owner key
-  `inventory` (checked by `report.CheckTables` against `store/owners`); `buildReports` compiles the host's datasets with
-  `reportsql.NewRegistry` over the live schema catalogue (`reportSchema`, a registered platform path: it runs before the
+  `inventory` (checked by `report.CheckTables` against `store/owners`); the reports module (`wiring.go`, ready hook after the host is sealed) compiles the host's datasets with
+  `reportsql.NewRegistry` over the live schema catalogue (`schema` in the reports module; the directory module's `catalogSchema` is the other, a registered platform path: it runs before the
   install tenant exists) and passes `library.Load(library.Shipped(), …)` as `run.Catalog`. The placeholder catalogue that knew no definition is deleted.
 - **Tests.** `library/library_test.go` (`Test_reports_library_matches_spec`, `Test_reports_search_by_me_name`,
   immutability, broken definitions, crosswalk agreement); `directory/inventory/reports_library_test.go` (every
@@ -890,10 +1016,13 @@ duplicate and names the kind), and `modules/delegation/scope.go`, which register
 fitness-reports RP2 (`tools/fitness/reports`, type-aware) enforces that only `authz`, `rbac` and `authztest` call
 `NewReadScope`. `ou_one_level` is evaluated here but not yet assignable: that is T-0881.
 
-A read scope has **two layers**: the union of the account's grants, and an optional token layer
-that is **AND-ed** with that union. This mirrors per-target `Authorize`, which checks
-`tok.Scope.covers` separately from the assignments (`authz.go`). A token's narrowing can't be
-merged into the grants: "(A ∪ B) ∩ T" is not a union of grants.
+A read scope has **three layers**: the union of the account's grants, an optional token layer,
+and an optional policy layer (T-0917), each **AND-ed** with the first. This mirrors per-target
+`Authorize`, which checks `tok.Scope.covers` separately from the assignments and, for an automation
+hop, evaluates the policy as a second principal that must also be allowed (`authorizer.go`,
+DM-60.I2). A token's narrowing can't be merged into the grants: "(A ∪ B) ∩ T" is not a union of
+grants. The policy is a second union, not an intersection per grant: that would need
+|requester| × |policy| grants and the 512-term cap.
 
 ```go
 // package authz
@@ -901,12 +1030,14 @@ type ReadScope struct{ /* unexported: grants []ScopeGrant, token *TokenLayer, re
 func (s ReadScope) Empty() bool                 // no grants, or a token layer with no include: grants nothing
 func (s ReadScope) Terms() []ScopeGrant         // callers: reportsql and authz only (RP2)
 func (s ReadScope) Token() (TokenLayer, bool)   // false = no token narrowing (a session, or a token with nil Scope)
+func (s ReadScope) Policy() (PolicyLayer, bool) // false = no automation hop in the chain (callers: reportsql and authz only, RP2)
 func (s ReadScope) Reasons() []ScopeReason      // e.g. "scope_kind_unsupported:group_members"
 func (s ReadScope) Summary() string             // human text for scope_applied
 func (s ReadScope) Fingerprint() [32]byte       // SHA-256 of the canonical form of grants AND token layer (§6.1, §6.6)
 
 type ScopeGrant struct{ Include, Exclude []ScopeTerm }  // one per assignment
 type TokenLayer struct{ Include, Exclude []ScopeTerm }  // the token's DM-32 scope_narrowing; required when present
+type PolicyLayer struct{ Grants []ScopeGrant }           // the automation policy's own grants, one per assignment; present with no grants = grants nothing
 type ScopeTerm  struct{ Kind TermKind; Connection, Root ObjectID }
 type TermKind uint8 // TermNamingContext, TermSubtree, TermOneLevel (2a); any other value is unknown
 
@@ -916,7 +1047,10 @@ func (r ReadScopes) For(ctx context.Context, tx store.Tx, t tenant.ID, chain aut
 ```
 
 - **Canonical form** for `Fingerprint`: grants sorted, terms sorted within each list by
-  (kind, connection, root), the token layer encoded after the grants with a presence byte. Two
+  (kind, connection, root), the token layer encoded after the grants with a presence byte, and
+  the policy layer, only when there is one, after that as the marker byte `0x02` and its grants
+  in the same form. A scope without a policy therefore keeps the fingerprint it had before
+  T-0917, so runs stored before the upgrade are still readable (§6.6 check 4). Two
   scopes that grant the same rows by different routes may have different fingerprints. That only
   costs a re-run, never a leak.
 - **Token layer.** A token's `Scope` roots carry no kind. `authz.Scope.covers` treats a root as
@@ -927,6 +1061,22 @@ func (r ReadScopes) For(ctx context.Context, tx store.Tx, t tenant.ID, chain aut
   - A token with a non-nil empty `Scope` adds a layer with no include, so the scope is `Empty`.
   - A token that is expired, or does not list `perm`, gives `ErrTokenRefused` (the same reasons
     as `tokenOK`).
+- **Policy layer (T-0917).** A chain `requester → Automation(policy)` (optionally also one API
+  token, in either order; any other hop or a second of the same kind is `ErrUnsupportedChain`)
+  yields the requester's grants plus a policy layer. The layer is built from the policy's own
+  assignments only (`Authorizer.automation`: no groups, no tenant-owner or control-plane
+  permissions, DM-60.I2), by the same `grantOf` rules as the requester's.
+  - The layer is always present for an automation hop. A policy that holds `perm` through no
+    renderable assignment gives a layer with no grants, so the scope is `Empty`; reason
+    `scope_policy_grants_nothing`.
+  - An unusable exclude drops only its own policy grant (the layer is a union of whole
+    assignments), unlike the token layer, where it empties the scope.
+  - `Connections()` returns only connections some policy grant also reaches, and
+    `SearchRoots(conn)` returns nothing for a connection no policy grant reaches, so the
+    freshness label (§6.4) never names a naming context the intersection cannot read.
+  - A scheduled run executes as the requester via the policy, so its `scope_fingerprint` carries
+    the policy layer: editing the policy's grants changes it (stored runs read as
+    `scope_changed_rerun`).
 
 The producer's rules are in T-0882:
 - grants from the account and its groups;
@@ -944,11 +1094,12 @@ Every part is parenthesised, and every place where SQL could yield `NULL` is clo
 For an anchor `a`:
 
 ```
-scope(a)   = COALESCE( ( a.complete ) AND ( G(a) ) [AND ( K(a) )] , false )
+scope(a)   = COALESCE( ( a.complete ) AND ( G(a) ) [AND ( P(a) )] [AND ( K(a) )] , false )
 
 G(a)       = ( grant(a, g1) ) OR ( grant(a, g2) ) OR …               -- no grants: FALSE
 grant(a,g) = ( inc(a, g.Include) ) [AND NOT ( exc(a, g.Exclude) )]   -- clause omitted when Exclude is empty
 K(a)       = ( inc(a, k.Include) ) [AND NOT ( exc(a, k.Exclude) )]   -- token layer k, only when present
+P(a)       = ( grant(a, p1) ) OR ( grant(a, p2) ) OR …               -- policy layer, only when present; no usable grant: FALSE
 inc(a, L)  = ( COALESCE(term(a, l1), false) ) OR ( COALESCE(term(a, l2), false) ) OR …   -- empty L: FALSE
 exc(a, L)  = ( COALESCE(term(a, l1), true) )  OR ( COALESCE(term(a, l2), true) )  OR …   -- unknown counts as excluded
 
@@ -961,6 +1112,8 @@ term(a, OneLevel{c, r})      = ( a.connection = $c AND a.parent = $r )      -- d
 - **Fail closed, at every level.**
   - The zero or empty `ReadScope` compiles to `FALSE`. There is no "empty means everything"
     path in the scope renderer.
+  - In the policy layer a grant that cannot be bound drops alone, as in `G(a)`; a layer left with
+    no grant renders the whole scope `FALSE`. The 512-term cap counts all three layers.
   - A term with a zero `Connection` or a zero `Root` is invalid. The compiler renders its whole
     grant `FALSE` (an exclude we cannot bind must never widen), or, in the token layer, the whole
     scope `FALSE`. Reason: `scope_term_invalid`.
@@ -1101,8 +1254,14 @@ in memory** rather than filter through inventory.
   consistency GUID; `mail` for contacts and `dNSHostName` for computers, only when they are JSON strings):
   keys are built from named columns, never from the attribute bag, so a secret attribute cannot reach the
   index. Purged objects have no keys; deleted and out-of-scope objects keep theirs and rank after live ones.
-  Table `inventory_search_keys` (migration 0069): B-tree `(tenant_id, key_kind, key)`, partial GIN on kinds
-  1-5, RLS + FORCE.
+  Table `inventory_search_keys` (migration 0069): B-tree `(tenant_id, key_kind, key)`, RLS + FORCE; migration 0074
+  (T-1335) adds `key_id` (identity, `UNIQUE (tenant_id, key_id)`, never leaves a statement) and drops the GIN.
+  Table `inventory_search_trigrams` (migration 0074, `-- write-class: system`): `(tenant_id, trgm, key_id)`,
+  primary key in that order, RLS + FORCE, no UPDATE or TRUNCATE for the runtime role. It holds the `show_trgm`
+  postings of the name (1) and sam (3) keys only (`searchkey.Kind.FuzzyEligible`), kept equal to the keys by
+  `inventory_search_trigrams_sync()` through three statement-level triggers (AFTER INSERT, DELETE, UPDATE with
+  transition tables), so every writer of the keys is covered. The runner runs the `-- after:` line of a
+  migration (`VACUUM (ANALYZE)` of the postings) outside the migration transaction (`migrations.After`).
 - **Backfill.** `Reader.Backfill(ctx, tenant, progress)` walks `directory_objects` in `(connection, object)`
   pages of 500 and never reads the key table; it rewrites rows of an older `norm_version`, and a second run
   changes nothing. Entra objects are indexed but admitted by no 2a scope kind (T-1131), so they are
@@ -1111,13 +1270,17 @@ in memory** rather than filter through inventory.
   holds no NetBIOS or DNS name.
 - **Statement.** `reportsql.CompileSearch(src, SearchQuery, SearchScopes)` and `ExecSearch`: `m_exact`,
   `m_prefix`, `m_fuzzy` (MATERIALIZED, `LIMIT W+1`), `ceil`, `cand`, `hits` (scope by `scopeSQL` per
-  permission, `DISTINCT ON` object), `visible`, `paged`. Key kinds are integer literals so the partial
-  index predicate is provable. `inventory.Searcher.Search(ctx, tx, tenant, scopes, SearchRequest)` is the
+  permission, `DISTINCT ON` object), `visible`, `paged`. `m_fuzzy` (queries of 3 to 32 runes) reads the
+  tenant's postings for the query's trigrams, keeps the `key_id`s whose count `c` satisfies
+  `c::real / n::real >= t` (pg_trgm's own float4 rule, so nothing a `<%` would accept is lost), then rechecks each
+  candidate through `CROSS JOIN LATERAL` over `(tenant_id, key_id)` with `$q <% key`. `inventory.Searcher.Search(ctx, tx, tenant, scopes, SearchRequest)` is the
   port; counts only from three characters and never in the refine state. The fuzzy threshold is
   transaction-local, 0.3 (0.5 cannot find the 'Pryia Ramn' vector, whose word similarity is 0.333).
-- **Known limit.** Under FORCE RLS the planner cannot use the trigram GIN (pg_trgm's operators are not
-  leakproof): the fuzzy probe filters the tenant's kind 1-5 rows. `Test_search_plan_uses_the_indexes` pins
-  it; T-1180 decides the fix. The per-script vectors (Latin with diacritics, Cyrillic, Greek, CJK) all
+- **Fuzzy under row security (T-1335).** pg_trgm's operators are not leakproof, so under FORCE RLS the planner
+  never uses a trigram GIN; that is why the fuzzy probe reads a tenant-led B-tree of postings instead (ADR-0011
+  rule 5a). `Test_search_plan_uses_the_indexes` and SE5 assert the plan, and
+  `Test_search_fuzzy_reads_only_the_tenants_own_postings` proves that another tenant's size changes no row
+  examined. The hits join probes `directory_objects` once per candidate (`cand c CROSS JOIN LATERAL (… WHERE tenant_id, connection_id, object_guid … LIMIT 1)`, T-1345), so at the default W (`inventory.DefaultSearchCeiling`) it is a nested loop of primary-key probes, not a hash join over a Seq Scan of every tenant's rows (PostgreSQL 18 chose that before); the plan tests and the isolation test run at both W=100 and the default, with tenant B ten times A. The per-script vectors (Latin with diacritics, Cyrillic, Greek, CJK) all
   match fuzzily on the bundled pg16 and pg18 images.
 
 ## 5. The compiler: `store/reportsql`
@@ -1172,7 +1335,7 @@ func Count(ctx context.Context, tx store.Tx, q Query) (int64, error)
   per-DC path uses it for its estimate. Totals shown to users are never `COUNT(*)` (ADR-0010
   rule 3).
 - `Exec` sets nothing: `WithTenant` already set `app.tenant_id` and `statement_timeout` (P5 rule 11).
-  The run job's `statement_timeout` is the `[PROPOSED]` 15 minutes; on expiry the run fails with
+  The run job's `statement_timeout` is the `[PROPOSED]` 15 minutes (T-0972: the longest measured run, 1M stored rows, copies in 7 to 18 s per 100k objects on PG16/PG18; 15 minutes keeps ample headroom; still `[PROPOSED]` until the lab run with real data); on expiry the run fails with
   `query_timeout` (SQL-22).
 - **Errors** are typed and carry no SQL or values: `ErrUnknownColumn`, `ErrBadOperator`,
   `ErrBadSortDirection`, `ErrTooManyValues`, `ErrScopeTooLarge`, `ErrNulInText`,
@@ -1203,7 +1366,7 @@ func Count(ctx context.Context, tx store.Tx, q Query) (int64, error)
   projection (GUID, int, bool, time, enum; no text, no jsonb; T-0865 re-review). An anchor or rel ID
   that equals a schema table name is refused (a fragment names no table, not even by alias).
   `{rel.<id>}` on a **joined RowAnchor** expands to its quoted alias (no subselect); on a Rel or a
-  MaskAnchor it expands to the scoped subselect.
+  MaskAnchor it expands to the scoped subselect, but only directly after `FROM` or `JOIN`; anywhere else (`{rel.x}.col`) it is the bare alias, otherwise the whole subselect would be embedded in the expression.
 - **Cursor.** `FETCH FORWARD n` runs with `pgx.QueryExecModeExec`: pgx's statement cache is keyed by
   SQL text, and a cursor's `FETCH` text is the same for every cursor, so a cached description would
   misdescribe the columns of the next query. SQLSTATE 57014 maps to `ErrQueryTimeout`.
@@ -1338,6 +1501,7 @@ that the Go constants and the two `CHECK` lists are the same sets.
 | `"l"` | text list | array of strings | `textList` |
 | `"n"` | never | none | `never` |
 | `"u"` | unknown (input missing, FR-09; §3.3) | none | `unknown` |
+| `"p"` | personal reference (ADR-0010 amendment 1, T-2128) | the `personal.PersonalRef` as stored by `platform/personal`: subject reference, `value_id`, field, commitment. **Never the resolved text** | `personalRef` (the API resolves it to `text` on read) |
 
 The tags map one-to-one onto:
 - the **canonical digest tags** of spec §8.3. Row B9 fixes the byte values. `u` has its own digest
@@ -1348,6 +1512,50 @@ The tags map one-to-one onto:
   `Unknown (input missing)`, as `Never()` resolves to `Never`;
 - the **API `ReportCell` kinds** in the last column (`api/openapi/modules/reports.yaml`, T-0866).
   A test in B4 asserts the three sets are equal.
+
+**`PersonalRef` cell (`"p"`, ADR-0010 amendment 1).** Report cells are persisted in `report_run_rows`
+and survive an erasure, so a column that shows a personal value (a name, UPN, mail, client address;
+ADR-0005 rule 12) is stored as the reference and never as the resolved text. The first users are
+the audit dataset's `actor_name` and `target_name` (spec audit-dataset-history §5.4). Rules:
+1. **Write.** A column the dataset marks `Personal` (a closed column attribute, set only in the
+   dataset registration) yields a `"p"` cell. The run path never calls `personal.Resolve`, and
+   `report.NewTextCell` on a `Personal` column is refused by the run path and by the dataset
+   validator. The stored value holds no clear text. A dataset whose source holds only clear text
+   cannot mark a column `Personal`; it must come from a `PersonalRef`.
+2. **Read.** The page query and the export serialiser resolve a `"p"` cell through
+   `personal.Resolve(ctx, ref)` at that moment, per page and per export row, in batches, within the
+   reader's tenant transaction. The result is a `text` cell in the API and `export.Cell` text in
+   exports; it is held in memory for the response only. `Resolve` runs under the reader's authz;
+   the reader-scope fingerprint check (§6.6) still gates the page first, and `ErrTampered` fails
+   the read closed with no cached fallback. An erased value resolves to `[erased]`
+   (`Resolve`'s placeholder); a value the reader may not see resolves as `Resolve` decides, never
+   from a cache.
+3. **No sort, no filter.** A `"p"` cell has no sort key (like `a` and `u`), so the column is
+   not sortable or filterable. Filtering is on the GUID and ID columns beside it.
+4. **Digest.** The canonical digest takes a `"p"` cell as its own tag over the reference bytes
+   (`value_id` and commitment), never the resolved text. A run's digest therefore does not change
+   when a subject is erased, and the page, the API recompute and the export agree. The RP5 CSV
+   parse-back recompute excludes `Personal` columns and checks them from the run's digest instead
+   (follow-on in B9 / T-0963's fitness; recorded as a ticket, not done here).
+5. **Exports.** An export resolves at serialisation. The About block states `names resolved at
+   <generated-at>`. The export blob is stored for the run's retention (ADR-0010 rule 4), so it is
+   inside our reach: a file already downloaded is the only copy outside it.
+6. **Erasure and stored artefacts.** The run path records the run's distinct subject references in
+   `report_run_personal_subjects (tenant_id, run_id, subject_id)` (references only; RLS + `FORCE`;
+   expires with the run). Erasure calls a `reports` erasure sink in the same transaction. It
+   selects, tenant-scoped, the unexpired `report_exports` rows whose run references the subject,
+   sets them `deleted` and enqueues blob deletion (`blob.Sweep` is the backstop). A `deleted`
+   export answers 410 at once. Stored rows stay immutable (ADR-0010 rule 2); `PurgeValues` and the
+   retention job still need no knowledge of reports, because the sink is registered on
+   `personal/erasure` by `compose/server`, not called from `personal`.
+7. **Delivery.** Link delivery is covered by rule 6 (it points at the export). Email attachments
+   and webhook payloads never carry a `Personal` column; the renderer drops it and the message
+   says so.
+Fitness: `Test_personal_cells_hold_no_clear_text` (reconciles AC-AD-11): run an audit report, assert
+every `Personal` column of `report_run_rows.cells` decodes to `"p"` and contains no substring of the
+subject's name; erase the subject; page-read the stored run and export it, and assert `[erased]`;
+assert the earlier export refuses download (410) and its blob is gone, and that a mail or webhook
+render holds no `Personal` column.
 
 `u` has no sort key, like `a`, so unknown rows sort `NULLS LAST`. That is where
 `unknown_input_missing` sits in every state enum's `SortRank` anyway.
@@ -1410,7 +1618,8 @@ is `report_runs.row_count` (ADR-0010 rule 3, FR-12). An expired run gives `ErrRu
   `[]NCWatermark{Connection, NC, LastPassAt, State (ok | resync_required | paused | never_synced)}`.
   `LastPassAt` is the **last successful sync pass**, not `last_change_at`, so a quiet domain is not
   "Stale" (AC-09).
-- **Covered NCs** are those of the connections the scope's terms and the narrowing reach.
+- **Covered NCs** are those of the connections the scope's terms and the narrowing reach
+  (`ReadScope.Connections()`, which with a policy layer is the intersection, §4.2).
 - **The label** is computed by the pure function `report.Label(ws []NCWatermark, threshold, now) Freshness`:
   - `synced` when every covered NC is `ok` and within the threshold;
   - `stale` (naming the age and the connection) when any covered NC is older than the threshold,
@@ -1457,7 +1666,7 @@ implementation could replace it later without touching the module.
 
 **Stages:**
 1. **Candidates.** T2 as in §6.3, with the run still `running`.
-2. **Read cap.** `candidates × DCs in scope > 250,000` (`[PROPOSED]`) fails the run with
+2. **Read cap.** `candidates × DCs in scope > 250,000` (**confirmed by T-0972**: a run exactly at the cap, 50,000 candidates × 5 DCs, completes in 93 s on PG16 and PG18 with a zero-latency reader, in 250 reader calls of 200 objects; real DC latency adds to that and is not yet measured) fails the run with
    `per_dc_read_cap_exceeded {candidates, dcs, cap}` **before any read** (AC-41).
 3. **Reads.** These happen outside any transaction (ModeManagedTx, ADR-0005 rule 6), in batches
    of 200 objects. After each batch, a short transaction locks the run row, checks it is still
@@ -1519,11 +1728,40 @@ A stored run holds rows trimmed to one account's scope at one moment. Holding `r
   `ReadScopes.For` call per request and sets each item's `scopeCurrent` to "fingerprint equals the
   stored one" (check 4 as data, not as a 409). Where it is false the item's `rowCount` is null. No
   refusal here, so no `read_denied` event.
+- **Latest run** (`GET /reports/runs/latest`, `getLatestReportRun`, T-2083, home-report-widgets §3.2) is
+  `run.Service.Latest`. It selects `WHERE runner_account = chain.Requester AND definition_id AND preset`
+  (never another account, so a schedule owned by someone else that delivers to the caller is never a
+  candidate: `never_run`), prefers the latest succeeded run over a newer failed one, and reports a newer
+  queued or running run as `inFlight`. Header only (`rows=0`) it does one `ReadScopes.For` call and compares the
+  fingerprint like the history list (`scope_changed`: no count, no rows). With `rows=10` the first page goes through
+  `Service.Page` and so through `ReadAccess` (checks 1 to 5): no second gate. The page is trimmed to the
+  definition's **widget profile** (`report.WidgetProfile`: `views`, at most 5 `tableColumns`, optional `widget` member of
+  the definition file, validated against the definition's own columns; no profile means count only and
+  `rows=10` is a 400 `no_table_view`). `stale_data` is a current run whose freshness state is `stale`.
+  The response carries `asOf` and `freshness` (with `stale[]`), never the digest, parameters or scope text.
+  The shipped definitions get their profiles in the shipped-library change (LOCK-hashed files).
 - **Retry** (`POST /reports/runs/{id}/retry`, `retryReportRun`, T-0891) passes checks 1 and 2 only. It
   is not blocked by 3 or 4, which is its purpose. It resolves the stored `definition_id`, version,
   preset and `params` again under the caller's current scope, then takes the §6.1 create path
   (reuse window, job limit) with `rerun_of` = the source run. A source in `queued` or `running` is a 409
   `run_in_progress`.
+
+- **SYS-03 contract (T-1720; implementation T-1743, T-1744, T-1745).** `api/openapi/modules/reports.yaml` carries, for DC
+  Replication Status: ten new `ReportColumnId` values (`domain_controller`, `partition`, `partner_dc`, `last_attempt`,
+  `last_success`, `consecutive_failures`, `last_error_code`, `last_error`, `lingering_risk`, `read_at`; `domain` and
+  `status` are reused); `ReportRun.coverage` extended with optional `unanswered[]` (DC, reason, error code and fixed
+  message, row key, read time), `notReadByCap` and `readCap` (100); and `ReportRun.replication` (pinned thresholds,
+  `statusCounts` for failing, warning, healthy and not_reported in that order, `tombstoneLifetimeDays`,
+  `nextReadAllowedAfter`). A DC that did not answer is **both** an `unanswered` entry and one stored row with status
+  `not_reported`, so exports and the digest cannot drop it, and it is counted under not_reported, never healthy. A DC
+  left unread by the cap has no row, only the `notReadByCap` count. SYS-03 reads at most 100 DCs, in DNS-name order,
+  and does not refuse the run (the USR-04/PWD-03 cap refuses with `per_dc_read_cap_exceeded`). The status `status`
+  sort is by severity (failing, warning, not_reported, healthy). Two permissions, distinct from `reports.run`:
+  `reports.replication.read` (thresholds read; also checked inside `createReportRun` for the SYS-03 definition, like
+  the export check of `reports.run`) and `reports.replication.configure` (thresholds Action
+  `reports.replication.thresholds.update` with preview twin and undo pair `…restore`). The thresholds are a tenant
+  setting; a run pins the values it used. `listReportManagers` (`GET /reports/managers`) is the USR-12 picker list; the
+  pick travels as the existing `ReportSubjectRef`. Until the owning rows land the new operations answer 501 from `pending.go`.
 
 **Test RP9** (row B4, listed by T-0873): `Test_run_read_bound_to_runner_and_scope`:
 - a second account holding `reports.run` and `reports.export` gets 404 on GET, page and export
@@ -1535,6 +1773,32 @@ A stored run holds rows trimmed to one account's scope at one moment. Holding `r
   carrying the operation, the failed check and the run ID;
 - a sink that fails on the append leaves an error-level log record and the caller still gets the refusal
   (`Test_read_denied_append_failure_is_logged`).
+
+#### As built (T-0971, row B8)
+
+- **Files.** `platform/report/perdc_eval.go` (fold, cells, `EvalPerDC`, tally, `DCCounter`, `DefaultPerDCReadCap` 250 000, `PerDCBatchSize` 200),
+  `modules/reports/run/perdc.go` (stages 2 to 4), `job.go` (`execute` routes a definition with `PerDC` and stops stage 1 after storing the
+  candidates), `record.go` (`Run.PerDC`, `ColumnLabel`).
+- **Stages.** 1 candidates (T2, run left `running`; `connection_id` and `domain` ride along as unstored helper columns; SQL sort keys and
+  `PerDCWhere` on per-DC columns are taken out of the compiled query). 2 cap: `DCCounter.DCsInScope` per (connection, NC), candidates × DCs
+  against `Service.PerDCReadCap`; over it the run fails `per_dc_read_cap_exceeded` with `candidates`, `dcs`, `reads`, `cap` in the detail,
+  rows deleted, **zero reads made** (AC-41). 3 reads: one `PerDCReader.Read` in flight at a time, at most 200 objects per call, outside any
+  transaction; after each batch a short transaction locks the run, checks it is still this attempt's, writes the per-DC cells and sort keys,
+  deletes rows `PerDCWhere` rejects and updates `report_runs.per_dc` progress. Cancel stops the next read (the batch transaction finds the run
+  no longer running). 4 finalise: order by stored sort keys (a cell with no key sorts last), renumber ordinals, digest in that order, succeed.
+- **Cells.** `PerDCFold` takes the maximum (or minimum) over the DCs that answered, never a sum; a count column shows the count at the DC of the
+  latest failed logon (`PartAtWinner`). Row coverage reads "2 of 3 DCs". With a DC silent, a time with no value reads "Not confirmed" (text cell,
+  Unknown to filters, never "never"); with every DC answering, unset is `Never`.
+- **Run record.** `report_runs.per_dc` (progress while running; `complete`, `dcs_in_scope`, `dcs_answered`, `unreachable[{dc,error}]`, `read_at` when
+  done). `Run.ColumnLabel` appends " (at least)" to value columns of a partial run; the API `coverage` has `label` and `unreachable`; the export
+  header uses the same label and the About block gains a "DC coverage" line.
+- **Migration 0076** lets `report_run_rows` rows be deleted while the run is `running` (per-DC filtering removes rows).
+- **Not wired yet.** `Service.PerDC` and `Service.PerDCDCs` are nil in `compose/server`; until the follow-ups land a per-DC run fails
+  `connection_unavailable`. Needed: a `DCsInScope` on `client.ConnectorPerDC` and the wiring (directory-engineer), calibration of the cap and a
+  500k-candidate timing (B13), the coverage label and "(at least)" header on screen (B12).
+- **Tests.** `run/perdc_pg_test.go`: `TestPerDCRunTakesTheMaximumOverDCsAndNamesTheDC` (AC-39), `TestPerDCRunWithADCDownIsLabelledPartial` (AC-40),
+  `TestPerDCRunOverTheReadCapIsRefusedBeforeAnyRead` (AC-41), `TestPerDCRunReadsInBoundedBatchesAndShowsProgress`, `TestPerDCRunCancelStopsReading`,
+  `TestPerDCRunFiltersAndSortsOnPerDCColumns`, `TestPerDCRunWithoutAReaderFailsConnectionUnavailable`; unit tests in `platform/report/perdc_eval_test.go`.
 
 ## 7. Export (spec §8.3, FR-16 to FR-22)
 
@@ -1758,6 +2022,41 @@ Consequences:
   `platform/notify` beside the SMTP settings (row P3), changed by a `notify.settings.update`
   Action. Any later mail sender reuses it. Reports only read it.
 
+### 8.1 As built (T-0965, row B11)
+
+Package `internal/modules/reports/schedule`, migration `0093_report_schedules.sql`, handlers `reports/schedules.go`.
+
+- **Store (DM-73).** `report_schedules` (current version), `report_schedule_versions` (`content` is the
+  AFTER-image of each version; undo restores one), `report_schedule_recipients` (current version only),
+  `report_schedule_fires` (unique `(schedule, due_at)` = the idempotency key; `run_id`, `exports`,
+  `recipients`, `scope_applied`). `recurrence` holds the API-shape recurrence, converted to the DM-44
+  `jobs.Schedule` by `Recurrence.Jobs`. Schedules are archived, never deleted.
+- **Actions.** `reports.schedule.{create,update,pause,resume,reassign,delete,restore}`. Input = the request body
+  plus `scheduleId`. The inverse of every write is `restore` (modes `version`, `archive`, `reassign_back`). Plan
+  holds the rules: owner-only edit (R1), `manage_all` pauses and reassigns, external recipients confirmed and
+  stepped up (SX-1/SX-6), `reports.deliver.external`, the per-DC floor (AC-38), non-empty owner scope (AC-31/32).
+- **Jobs.** `reports.schedule.tick` (seeded per tenant, every minute) turns due schedules into fire rows and moves
+  `next_run_at`; a schedule missed for several periods fires once (coalesce). `reports.schedule.fire` is staged,
+  because run and export are jobs: (1) owner checks (active, `reports.run`, non-empty scope; a failure pauses the
+  schedule as the system, audits `system_paused`, tells the tenant owners, sends nothing); (2) the run as the
+  owner, recording its scope (AC-30); (3) one export per format needed; (4) per-recipient re-evaluation with the
+  settings in force now, each failing alone with a stable reason (`account_address_external`,
+  `address_became_external`, `owner_external_not_permitted`, `no_address`, `recipient_not_active`,
+  `format_unavailable`, `format_not_attachable`, `attachment_too_large`), audited `delivery_failed`; (5) one DM-84
+  Delivery per recipient (attachments: one message, `RequireInternal`; links: one per format, which is what the RP10
+  authority reads). Zero rows with `notifyOnlyIfData` is `nothing_to_send`. A step that must wait re-enqueues the
+  fire 10 s on; a fire older than 30 min fails `run_timeout`. A crash repeats a step, never a send (delivery
+  dedup key `<fire>:<ordinal>`).
+- **Handlers.** The 17 schedule operations; previews are `Runner.PreviewStore` with the external set classified
+  server-side; `not_owner` is 403 for a `manage_all` holder and 404 for anyone who cannot see the schedule;
+  `runReportScheduleNow` is owner-only.
+- **Renderer.** `schedule.Renderer` renders purposes `reports.schedule.delivery` and `reports.schedule.paused`
+  (reads the blob by export id at send time). **No `notify.dispatch` Dispatcher is composed anywhere yet**: mail
+  does not leave until P3/P4 wires it with these renderers.
+- **Not built / deviations.** No ZIP of several attachments (one attachment per format); the HTML format is
+  link-only (the mailer cannot attach it); the per-DC daily limit is checked at write time only; formats against
+  the column count are not checked at write time (a bad format fails alone at fire time).
+
 ## 9. Fitness functions
 
 The job is `fitness-reports` (`tools/fitness/reports`, **T-0873**), plus the FF-SP2 amendment.
@@ -1818,13 +2117,21 @@ landed prints `pending`; the owning build ticket flips `Landed` in `tools/fitnes
 
 ## 11. Retention
 
-- Runs, rows and exports expire 7 days after `finished_at`. This is fixed at 2a (`[PROPOSED]`).
+- Runs, rows and exports expire after the tenant's retention setting from `finished_at`: 1 to 30 days,
+  default 7 (`[PROPOSED]`). The value is read when a run or export finishes, so a change governs later
+  results only; stored results keep the expiry they were given. Run and export records are still deleted
+  30 days after `expires_at` (fixed, not a setting).
 - `reports.retention`:
   - flips runs past `expires_at` to `expired`;
   - deletes their rows in batches of 10,000;
   - marks their exports `expired`.
 - `blob.Sweep` removes the expired artefact blobs.
-- The tenant setting of 1 to 30 days (spec §8.1) is row B15, after 2a.
+- **The setting (T-0969, row B15).** `report_settings` (migration 0105, one row per tenant, `retention_days`
+  CHECK 1–30, `version`; no row = 7) is written only by the configuration Action `reports.retention.set`
+  (`modules/reports/retention_action.go`, reversible, permission `reports.retention.set`, held by no built-in
+  role). Plan is the preview and refuses a value outside 1–30; Apply is version-checked; the audit event
+  `reports.retention.set` carries `retention_days` before and after; the kernel's undo runs the inverse (the
+  before-image). `run.SettingsStore` reads it in the finishing transaction (`run.RetentionIn`).
 
 ## 12. Build-ticket breakdown (for the project-manager, T-0869)
 
@@ -1850,14 +2157,14 @@ with the same owners. Existing tickets are named by ID. "AC" means reports-2a §
 | **B5** (built, T-0960; §3.6 "As built") | Library batch 1: loader, `LOCK`, crosswalk search index, USR-01, USR-02, USR-03, USR-05 with presets and hidden groups, sync-interval-0 narrowing | reporting-engineer | B3, B4 | FR-01, FR-02, FR-03, FR-04, FR-06, FR-09, FR-14; AC-01–AC-04, AC-12, AC-16, AC-17, AC-18, AC-49 |
 | **B6** (built, T-0961; §3.3 "As built (T-0961)") | inventory: `inventory.groups`, `.group_members` (`grp` and `mbr` row anchors, primary-group edges, effective closure, cycle findings, FSP rows, `Via` hop as `MaskAnchor`), `.ous` (in-scope subtree counts over a `FilterAnchor`), `.contacts`, **RP11** for its datasets | directory-engineer | B1, B2, P2 | FR-15, FR-06; AC-19, AC-20, AC-21 |
 | **B7** (built, T-0962) | Library batch 2: PWD-01, PWD-02, GRP-01–GRP-04, CMP-01, CMP-02, OU-01, CTC-01 | reporting-engineer | B5, B6 | FR-01, FR-02, FR-09, FR-14, FR-15; AC-13, AC-19, AC-20, AC-22, AC-23 |
-| **B8** | Per-DC runs: the §6.5 stages, read cap, coverage labels, `EvalPerDC`; USR-04, PWD-03 | reporting-engineer | B4, B5, P5 | FR-10; AC-39, AC-40, AC-41 |
+| **B8** (built, T-0971; §6.5 "As built") | Per-DC runs: the §6.5 stages, read cap, coverage labels, `EvalPerDC`; USR-04, PWD-03 | reporting-engineer | B4, B5, P5 | FR-10; AC-39, AC-40, AC-41 |
 | **B9** | Export: `export.Digest` (canonical form and vectors, `u` tag included), `export.Unknown()`, `run.StoredSource`, About block, CSV and XLSX export jobs, `report_exports`, creator download through `run.ReadAccess` (§7.1), 410, delete, caps, export audit kinds, **RP5** | reporting-engineer | B4 | FR-16, FR-17, FR-18, FR-19, FR-20, FR-21, FR-22 (export), FR-31; AC-24–AC-28, AC-50 |
 | **B10** | PDF and HTML encoders and export formats (before M2 exit). **Built (T-0964), §7.1b** | reporting-engineer | B9 | FR-16, FR-19 |
 | **B11** | Schedules: DM-73 tables, `reports.schedule.*` Actions, fire job, owner-authority checks, delivery links authorised by the Delivery row (§7.2), ZIP, notify-only-if-data, `manage_all` metadata view, delivery audit kinds, **RP10** | reporting-engineer (backend-engineer reviews) | B4, B9, P3, P4 | FR-22 (delivery), FR-23–FR-29, FR-26a–FR-26d, FR-31; AC-30–AC-38, AC-45, AC-46, AC-47, AC-51–AC-57 |
 | **B12** | Screens: library and `/` search, run and results grid (sort, column filters, column chooser, row count, freshness, coverage, hidden-group banner), export dialog, schedule sheet; empty, error, stale and loading states | frontend-engineer | T-0866, T-0867, B4 (then B9, B11 per screen) | FR-01, FR-02, FR-04, FR-13, FR-32; AC-44 |
 | **B13** | Scale-tier calibration: row caps, sort p95 on 1M rows (ADR-0010 budget), per-DC read cap, report accuracy | test-engineer | B7, B8, B9 | FR-12, FR-18; AC-21, AC-22, AC-23, AC-39 |
 | **B14** (done, T-0968; accepted 2026-11-01) | ADR-0010 to `accepted`: confirm RP3–RP5 are green in CI and update the ADR status | solution-architect | T-0873, B4, B9 | none (ADR ladder) |
-| **B15** | (after 2a) Report retention tenant setting, 1–30 days, as a configuration Action | reporting-engineer | B4 | spec §8.1 retention |
+| **B15** | (built, T-0969) Report retention tenant setting, 1–30 days, as a configuration Action | reporting-engineer | B4 | spec §8.1 retention |
 
 **Coverage check:** every FR-01 to FR-32 appears in at least one row above.
 
@@ -1907,6 +2214,12 @@ threshold, the 10 MB limit) are confirmed by row B13, and the defaults apply unt
 
 ## Changelog
 
+- 2026-11-15 · T-2128 · §6.2 gains the `"p"` `PersonalRef` cell kind, resolved at page read and export through `personal.Resolve`; amends ADR-0010 (amendment 1). Resolves audit-dataset-history Q2.  Rework after security review: export-erasure sink (`report_run_personal_subjects`), delivery rule, Resolve under reader authz.
+
+- 2026-11-04 · T-0917 · `ReadScope` gains the policy layer for a chain with an automation hop
+  (§4.2, §4.3, §6.4); the fingerprint of a scope without one is unchanged.
+- 2026-11-14 · T-2083 · §6.6 latest-run read (`getLatestReportRun`) and the definition widget profile (home-report-widgets §3).
+- 2026-11-15 · T-2130 · §3.2 `Group` node built (`report/group.go`, `reportsql/group.go`), flags and refusals, RP11 item 4 as `<dataset>/grouped`. Review nits of T-2107 fixed: Multi is `TypeTextList` only; `object_count` dropped (the count measure and `_group_size` are what RP11 compares); N is 0 with zero groups.
 - 2026-11-04 · T-1124 · §3.3a second-slice fragments (duplicates, direct reports, logon hours in a zone, noise-filtered change aggregation, policy rows), slot `{arg}`, `HourMask`, RP12 to RP16, decisions 12 and 13. No AST change.
 - 2026-11-04 · T-0981 · §8 aligned with TM-D30 and spec reports-2a §8.4–§8.6: owner-only update, delete and resume with `not_owner` (was `owner_only`), run now 404 to every non-owner, resume `confirmedExternal` (R5), SX-1/SX-2 step-up, SX-5 and SX-6 in the fire checks, SX-8 audit fields. Proof: spec AC-51–AC-57 (B11).
 
@@ -1968,7 +2281,7 @@ threshold, the 10 MB limit) are confirmed by row B13, and the defaults apply unt
   - Cancel is audited as `reports.run.failed` with Reason `cancelled`. Token principals (a Via chain) are
     refused at 2a (403). `too_many_report_jobs` is `errors[].code` on a 429.
   - Production wiring: compose passes the composed `*rbac.ReadScopes` (T-0916, the producer search shares)
-    to `buildReports`, which refuses to start without it; `noScopes` and its 503 `not-ready` fallback are gone
+    to the reports module, whose `Register` refuses to start without it (`ErrNoReadScopes`); `noScopes` and its 503 `not-ready` fallback are gone
     (T-1151). The handler still maps `run.ErrScopesUnavailable` to 503 for any other host that builds the
     service without a producer. The catalogue is the shipped library since T-1104 (an unknown id is 404
     `definition_not_found`).
@@ -1999,3 +2312,5 @@ threshold, the 10 MB limit) are confirmed by row B13, and the defaults apply unt
 - 2026-11-01 · T-0964 · row B10 built: `platform/export/pdf` (+ `pdftest`), `platform/htmlx`, PDF and HTML formats with
   caps of 5,000 and 20,000 rows, per-format `HardCap`, `FormatsFor`, `exportFormats` served by the API. As built:
   §7.1b. Follow-ups: the owner's time zone on a run; an embedded font for CJK in the PDF.
+- 2026-11-04 · T-0971 · row B8 built: per-DC run stages, read cap, coverage labels, `EvalPerDC`, USR-04 and PWD-03 (§6.5 "As built"); `DCCounter` port; migration 0076.
+- 2026-11-15 · T-2107 · §3.2 amended for EB-5: closed `Group` node, `Column.Groupable/Numeric/Multi`, 1,000-group cut-off with N by window count, `(none)` as `IS NULL` drill-through, RP11 extended to grouped runs. Follow-ups: build and fitness tickets (see T-2107 note).

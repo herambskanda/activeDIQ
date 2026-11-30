@@ -25,6 +25,20 @@ type fileDef struct {
 	Presets     []filePreset `json:"presets"`
 	Params      []fileParam  `json:"params"`
 	Caveats     []string     `json:"caveats"`
+	PerDC       *filePerDC   `json:"perDC"`
+	Widget      *fileWidget  `json:"widget"`
+}
+
+// fileWidget is the widget profile: the views Home may render and the table's columns.
+type fileWidget struct {
+	Views        []string `json:"views"`
+	TableColumns []string `json:"tableColumns"`
+}
+
+// filePerDC marks a report that reads per-DC attributes live; Scope is "all" (read-only DCs included, the
+// default of spec 6.5) or "writable".
+type filePerDC struct {
+	Scope string `json:"scope"`
 }
 
 type fileSort struct {
@@ -48,6 +62,7 @@ type fileHidden struct {
 	Label  string         `json:"label"`
 	Where  jsontext.Value `json:"where"`
 	Locked bool           `json:"locked"`
+	Listed bool           `json:"listed"`
 }
 
 type fileSubjects struct {
@@ -94,8 +109,27 @@ func Decode(data []byte) (report.Definition, error) {
 	if d.Sort, err = sortKeys(f.Sort); err != nil {
 		return report.Definition{}, err
 	}
+	if f.PerDC != nil {
+		switch f.PerDC.Scope {
+		case "all":
+			d.PerDC = &report.PerDCSpec{Scope: report.ScopeAll}
+		case "writable":
+			d.PerDC = &report.PerDCSpec{Scope: report.ScopeWritable}
+		default:
+			return report.Definition{}, errors.New("library: perDC scope is all or writable")
+		}
+	}
 	for _, c := range f.Caveats {
 		d.Caveats = append(d.Caveats, report.CaveatID(c))
+	}
+	if f.Widget != nil {
+		d.Widget = &report.WidgetProfile{}
+		for _, v := range f.Widget.Views {
+			d.Widget.Views = append(d.Widget.Views, report.WidgetView(v))
+		}
+		for _, c := range f.Widget.TableColumns {
+			d.Widget.TableColumns = append(d.Widget.TableColumns, report.ColumnID(c))
+		}
 	}
 	for _, p := range f.Params {
 		ps, err := param(p)
@@ -147,7 +181,7 @@ func preset(p filePreset) (report.Preset, error) {
 		if err != nil {
 			return report.Preset{}, fmt.Errorf("library: preset %q hidden %q: %w", p.ID, h.ID, err)
 		}
-		out.Hidden = append(out.Hidden, report.HiddenGroup{ID: h.ID, Label: h.Label, Where: w, Locked: h.Locked})
+		out.Hidden = append(out.Hidden, report.HiddenGroup{ID: h.ID, Label: h.Label, Where: w, Locked: h.Locked, Listed: h.Listed})
 	}
 	for _, c := range p.Columns {
 		out.Columns = append(out.Columns, report.ColumnID(c))

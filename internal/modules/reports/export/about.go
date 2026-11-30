@@ -27,6 +27,10 @@ func (s *Service) about(r run.Run, def run.Definition, q report.Query, e Export)
 		fresh = r.Freshness.Label
 	}
 	lines = append(lines, pexport.AboutLine{Label: "Freshness", Value: fresh})
+	if r.PerDC != nil && r.PerDC.Stage == "" {
+		// An export of a per-DC run says how many DCs answered, so a lower bound is never taken for an exact value.
+		lines = append(lines, pexport.AboutLine{Label: "DC coverage", Value: r.PerDC.CoverageText()})
+	}
 	if r.AsOf != nil {
 		lines = append(lines, pexport.AboutLine{Label: "Data as of (UTC)", Value: r.AsOf.UTC().Format(time.RFC3339)})
 	}
@@ -38,7 +42,7 @@ func (s *Service) about(r run.Run, def run.Definition, q report.Query, e Export)
 	if len(q.Hidden) > 0 {
 		var hidden []string
 		for _, g := range q.Hidden {
-			if n := r.HiddenCounts[g.ID]; n > 0 {
+			if n := r.HiddenCounts[g.ID]; n > 0 && !g.Listed {
 				hidden = append(hidden, g.ID+": "+strconv.FormatInt(n, 10))
 			}
 		}
