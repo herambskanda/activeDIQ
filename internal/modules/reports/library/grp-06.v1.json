@@ -1,0 +1,60 @@
+{
+  "id": "grp-06",
+  "version": 1,
+  "category": "groups",
+  "title": "Users only in Domain Users",
+  "description": "Users whose only group is Domain Users: the primary group is Domain Users (RID 513) and the user is an explicit member of no other group. An explicit membership of Domain Users itself changes nothing. A user whose primary group is anything else is never listed, because that is a group too. Direct membership only; nested groups are not counted. A group outside the directories you may read still takes a user out of the report.",
+  "dataset": "inventory.users",
+  "columns": [
+    "display_name",
+    "sam_account_name",
+    "domain",
+    "dn",
+    "primary_group",
+    "when_created",
+    "last_logon_timestamp",
+    "enabled"
+  ],
+  "sort": [
+    {
+      "column": "display_name",
+      "dir": "asc"
+    }
+  ],
+  "caveats": [
+    "ou_path_is_dn",
+    "covered_domains",
+    "primary_group_is_a_membership",
+    "accurate_to_sync_interval"
+  ],
+  "presets": [
+    {
+      "id": "only_domain_users",
+      "names": [
+        "Users Only Members of Domain Users Group"
+      ],
+      "where": {
+        "and": [
+          {
+            "cmp": {
+              "col": "primary_group_id",
+              "op": "eq",
+              "value": {
+                "int": 513
+              }
+            }
+          },
+          {
+            "cmp": {
+              "col": "only_primary_group",
+              "op": "eq",
+              "value": {
+                "bool": true
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

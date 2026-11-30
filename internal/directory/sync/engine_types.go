@@ -135,6 +135,9 @@ type ConnectorError struct {
 	Code codes.Code
 	// Reason is the connector contract's ErrorCode from the status details; unspecified when it sent none.
 	Reason connectorv1.ErrorCode
+	// DC is the DSA GUID (canonical text) of the DC the connector named in the failure, empty when it named
+	// none or a malformed one. It is what makes UNREACHABLE_DC attributable to one DC.
+	DC string
 }
 
 // connectorFailure is the typed form of a failed connector call.
@@ -144,6 +147,9 @@ func connectorFailure(err error) *ConnectorError {
 	for _, d := range st.Details() {
 		if d, ok := d.(*connectorv1.ConnectorError); ok {
 			ce.Reason = d.GetCode()
+			if g := d.GetDc().GetDsaGuid().GetValue(); len(g) == 16 {
+				ce.DC = textOf(g)
+			}
 			break
 		}
 	}

@@ -30,6 +30,10 @@ var (
 	// ErrTxControl is returned for COMMIT, ROLLBACK, SAVEPOINT and friends inside a transaction body,
 	// which could commit around the hook.
 	ErrTxControl = errors.New("store: transaction-control SQL is not allowed inside a store transaction")
+	// ErrQueryRewriter is returned by Tx.Exec, Query and QueryRow when the leading arguments
+	// (the ones pgx treats as options) include a pgx.QueryRewriter other than a single pgx.NamedArgs or
+	// pgx.StrictNamedArgs: pgx would pass it the raw connection. No SQL has been sent.
+	ErrQueryRewriter = errors.New("store: a custom pgx.QueryRewriter is not allowed as a statement argument: only pgx.NamedArgs and pgx.StrictNamedArgs")
 	// ErrClientEncoding is returned (wrapping ErrTxControl) for any statement sent while the session's
 	// client_encoding is not UTF8: the guard's scanner reads UTF-8 text and cannot tell where a quote
 	// ends once a multibyte client encoding (SJIS, BIG5, GBK, ...) is in force.
