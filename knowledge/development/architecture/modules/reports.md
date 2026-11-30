@@ -940,7 +940,7 @@ replicated-logon thresholds (spec §6.4) is `Min: 30` on USR-03's `days` paramet
   start-up.
 
 **As built (T-0960, row B5): `internal/modules/reports/library`.**
-- **Files.** `usr-01.v1.json`, `usr-02.v1.json`, `usr-03.v1.json`, `usr-05.v1.json` (lower case, one file per
+- **Files.** `usr-01.v1.json`, `usr-02.v1.json`, `usr-03.v1.json`, `usr-05.v1.json`, plus the T-1478 v2 files (usr-03 is v3: main's v2 from T-1485 is immutable and keeps dn) (lower case, one file per
   (ID, version)); `LOCK` (sha256sum lines, RP7 checks it in CI); `crosswalk.tsv` (all 54 ME names of spec §6.2:
   name, report ID, title, preset, pending note). `Load(fsys, Options{Datasets, Registry})` is strict (unknown
   member, bad operator, file name not `<id>.v<n>.json`, a hash that differs, a file not in `LOCK`, a listed file

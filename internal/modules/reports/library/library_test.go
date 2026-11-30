@@ -1,6 +1,8 @@
 package library_test
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"io/fs"
 	"slices"
 	"strings"
@@ -49,7 +51,7 @@ var specRows = []specRow{
 		// Name, Logon name, Domain, OU path, Last logon (replicated), Days since, Created, Status, Probable service account
 		columns: []string{"display_name", "sam_account_name", "domain", "ou_path", "last_logon_timestamp", "days_since_logon", "when_created", "enabled",
 			"probable_service_account", "probable_service_account_reason"},
-		version:    2,
+		version:    3,
 		deviations: []string{"adds the service-account reason column (spec 6.7: every flagged row shows its reason)"}},
 	{id: "usr-04", title: "Real last logon", category: report.CategoryUsers, dataset: "inventory.users",
 		presets: map[string][]string{"real": {"Real Last Logon"}},
@@ -419,6 +421,11 @@ func Test_reports_library_is_immutable(t *testing.T) {
 	}
 	if _, err := library.Load(fresh(), opt); err != nil {
 		t.Fatalf("baseline: %v", err)
+	}
+	// T-1485 shipped usr-03 v2 (it keeps dn); T-1478's OU-path swap is v3, so v2 stays as it was shipped.
+	v2, _ := fsReadFile("usr-03.v2.json")
+	if got := fmt.Sprintf("%x", sha256.Sum256(v2)); got != "2748a01dd4bcee3e27b91482d42fd0ef2af52ca6bc24cb9c7602315959315460" || !strings.Contains(string(v2), `"dn"`) {
+		t.Errorf("usr-03 v2 changed after it shipped: %s", got)
 	}
 	edit := fresh()
 	edit["usr-01.v1.json"].Data = append(edit["usr-01.v1.json"].Data, ' ')

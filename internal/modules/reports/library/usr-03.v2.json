@@ -9,7 +9,7 @@
     "display_name",
     "sam_account_name",
     "domain",
-    "ou_path",
+    "dn",
     "last_logon_timestamp",
     "days_since_logon",
     "when_created",
@@ -44,7 +44,8 @@
     }
   ],
   "caveats": [
-    "accurate_to_sync_interval"
+    "accurate_to_sync_interval",
+    "ou_path_is_dn"
   ],
   "presets": [
     {
