@@ -317,7 +317,7 @@ func checkT2(ctx context.Context, d *Database, reg *registry.Registry) ([]Violat
 		for _, p := range ps {
 			canonQual := p.qual != nil && *p.qual == canon
 			canonCheck := p.check != nil && *p.check == canon
-			if p.permissive && r.qname() == poolTable && isTrustReadPolicy(p.cmd, p.roles, p.qual, p.check) {
+			if p.permissive && r.qname() == poolTable && isTrustReadPolicy(p.name, p.cmd, p.roles, p.qual, p.check) {
 				continue // the one policy the pool design adds (F-POOL-2); it applies to the reader role only
 			}
 			if p.permissive {
@@ -522,11 +522,14 @@ func hasBoolOption(opts []string, name string) bool {
 	return false
 }
 
+// trustReadPolicy is its name; a second policy of the same shape under another name is a policy-shape violation.
+const trustReadPolicy = "fleet_ca_trust_read"
+
 // isTrustReadPolicy is the single extra permissive policy the gateway client-CA pool adds to fleet_ca:
 // FOR SELECT, TO activediq_catrust only, USING (state IN ('active','retired')), no WITH CHECK. It leaves
 // fleet_ca_tenant untouched, so the runtime role still reads the table as empty without a tenant.
-func isTrustReadPolicy(cmd string, roles []string, qual, check *string) bool {
-	if cmd != "r" || check != nil || qual == nil || !slices.Equal(roles, []string{pgharness.CatrustRole}) {
+func isTrustReadPolicy(name, cmd string, roles []string, qual, check *string) bool {
+	if name != trustReadPolicy || cmd != "r" || check != nil || qual == nil || !slices.Equal(roles, []string{pgharness.CatrustRole}) {
 		return false
 	}
 	norm := strings.NewReplacer("(", "", ")", "", " ", "").Replace(*qual)

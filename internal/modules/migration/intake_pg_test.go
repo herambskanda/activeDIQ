@@ -113,7 +113,7 @@ func setup(t *testing.T, s *storetest.Server) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{d: d, db: db, tid: tid, svc: &migration.Service{Runner: runner, DB: db, Authz: granted{"ann": true}}, rec: rec}
+	return &env{d: d, db: db, tid: tid, svc: &migration.Service{Runner: runner, DB: db, Authz: granted{"ann": true, "bob": true, "cy": true, "di": true, "eve": true}}, rec: rec}
 }
 
 func (e *env) project(t *testing.T) string {

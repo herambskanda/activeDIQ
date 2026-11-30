@@ -15,6 +15,11 @@ var crossing = map[authz.Permission]bool{
 	// directory.read is a read of the tenant's own directory (universal search). It administers neither
 	// RBAC, scopes nor connections, so a matched, attested, non-tier0 correlation may carry it (TM-D17 rule 5).
 	"directory.read": true,
+	// reports.run reads the tenant's own directory: every report dataset is an inventory.* dataset over
+	// directory tables, under the caller's read scope. It is not control_plane (DM-33.I3), so like
+	// directory.read it may cross (DM-20.I7). A dataset over audit, RBAC or connection data would need its
+	// own never-cross permission (T-2391).
+	"reports.run": true,
 	// helpdesk.caller.verify proves a caller before a reset or unlock, the same Actions objects.user.reset_password
 	// runs, so it crosses exactly where that does (T-2145).
 	"helpdesk.caller.verify": true,

@@ -216,6 +216,11 @@
       "ref": "TM-D16"
     },
     {
+      "permission": "notify.settings.update",
+      "reason": "Widening the allowed recipient domains turns external addresses internal, and changing the SMTP relay re-points every outbound mail, so it needs a fresh MFA (TM §7.4, TM-TB15-T10). Reads do not exist.",
+      "ref": "TM-D30"
+    },
+    {
       "permission": "objects.user.reset_password",
       "reason": "Resetting a password takes over an account, so it needs a fresh MFA (TM §7.4, TM-D16); an API token or automation is held for an approval that carries step-up (TM-D30 SX-4). Its preview twin does not.",
       "ref": "TM-D16"

@@ -10,9 +10,10 @@ No i18n dependency: an ICU MessageFormat subset (`icu.ts`) over the platform `In
 | `format.ts`    | `formatNumber`, `formatDateTime` through `Intl` with the current locale.                                                                                                                                                                                                                                       |
 | `pseudo.ts`    | An accented pseudo-translation of every catalogue, registered only when the build sets `VITE_DIQ_PSEUDO_LOCALE` (the Playwright build does).                                                                                                                                                                   |
 
-The account preference is read from nowhere yet: no API field carries a language
-(`initLocale({ account: undefined, … })` in `main.tsx`); the follow-up ticket adds it. The locale is
-chosen once at start-up, so changing it needs a reload.
+The account preference comes from `GET /api/v1/account/profile` (`language`). `main.tsx` first
+resolves from Accept-Language; once the session is confirmed the shell calls `applyAccountLocale`
+(`app/session.ts`), which re-runs `initLocale({ account, accepted })`. If the profile is unavailable
+the Accept-Language locale stands. Text already rendered picks up the new locale on its next render.
 
 Limits: a message that wraps a React element is split around it (no rich-text tags yet); the shell
 (`src/app`, `src/ds`) is not yet migrated, only `src/modules/**` is linted.

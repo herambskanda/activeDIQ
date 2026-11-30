@@ -48,3 +48,4 @@ CEO unless they state otherwise.
 ## Research and claims
 - 2026-08-12 · External claims carry inline source URLs; unverified claims tagged [UNVERIFIED]; never guess competitor features. (../UEM/CLAUDE.md)
 - 2026-11-13 · Brand: the CEO overrode the Ledger recommendation and chose Harbor Teal (D-0032), superseding D-0012 and the earlier 'no cards / no soft shadows' stance for the brand look. Their kept UI work (A-0042) was deliberate: when they keep work that conflicts with a ratified decision, assume it is intentional and ask once, not twice. Do not defend Ledger further.
+- 2026-11-26 · Gate failures: do not accept "host overload" as the whole story when an earlier refusal shows deterministic test failures; read every refusal log before dismissing. Fix code, never weaken tests; reviews must run the named failing tests. (D-0050)
