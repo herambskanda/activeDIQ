@@ -1881,6 +1881,8 @@ fresh_kc; mkdir -p "$kct/packaging/windows"; printf 'ni Env:ACTIVEDIQ_KEK_PROVID
 must_fail_with "fitness-keys FF-KEY-3 on the ni alias (T-1767)" 'packaging/windows/Set-Env.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '<Wix><Package><Property Id="KEKPROVIDER" Secure="yes" />\n<Launch Condition="Installed OR KEKPROVIDER" Message="Choose a provider." />\n<Environment Name="ACTIVEDIQ_KEK_PROVIDER" Value="[KEKPROVIDER]" Action="set" /></Package></Wix>\n' >"$kct/packaging/windows/msi/Server.wxs"
 must_pass "fitness-keys accepts the WiX required-property form of ACTIVEDIQ_KEK_PROVIDER (T-1767)" "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '<Wix><Property Id="ACTIVEDIQ_KEK_PROVIDER">passphrase</Property></Wix>\n' >"$kct/packaging/windows/msi/Server.wxs"
+must_fail_with "fitness-keys FF-KEY-3 on an XML element whose text content sets ACTIVEDIQ_KEK_PROVIDER (T-1767)" 'packaging/windows/msi/Server.wxs:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '<Wix><Package><Property Id="KEKPROVIDER" Secure="yes" />\n<Environment Name="ACTIVEDIQ_KEK_PROVIDER" Value="[KEKPROVIDER]" Action="set" /></Package></Wix>\n' >"$kct/packaging/windows/msi/Server.wxs"
 must_fail_with "fitness-keys FF-KEY-3 on a WiX property ref with no launch condition requiring it (T-1767)" 'packaging/windows/msi/Server.wxs:2 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; printf 'package keys\n\nfunc (k *KeySource) Lazy() { _ = `insert into tenant_keys (a) values (1)` }\n' >"$kct/internal/platform/keys/lazy.go"

@@ -212,6 +212,10 @@ func tagAllowed(blank string, tags []xmlTag, t xmlTag, i, j int) bool {
 	if !named {
 		return false
 	}
+	// A start tag that is not self-closing can carry its value as text content: <Property Id="NAME">x</Property>.
+	if tagText(blank, t) {
+		return false
+	}
 	for _, a := range t.attrs {
 		if !valueAttrs[a.name] || strings.TrimSpace(a.val) == "" {
 			continue
@@ -222,6 +226,22 @@ func tagAllowed(blank string, tags []xmlTag, t xmlTag, i, j int) bool {
 		}
 	}
 	return true
+}
+
+// tagText is true when the element opened by t has non-empty text content (or a CDATA section) before the next
+// tag. Self-closing elements have none.
+func tagText(blank string, t xmlTag) bool {
+	if strings.HasSuffix(blank[t.lo:t.hi], "/>") {
+		return false
+	}
+	rest := blank[t.hi:]
+	if k := strings.Index(rest, "<"); k >= 0 {
+		if strings.HasPrefix(rest[k:], "<![CDATA[") {
+			return true
+		}
+		rest = rest[:k]
+	}
+	return strings.TrimSpace(rest) != ""
 }
 
 // wixRequires is true when the document declares <Property Id="prop"> without a Value and a <Launch
@@ -243,6 +263,9 @@ func wixRequires(blank string, tags []xmlTag, prop string) bool {
 				if a.name == "value" {
 					hasVal = true
 				}
+			}
+			if tagText(blank, t) {
+				hasVal = true
 			}
 			if id == prop && !hasVal {
 				declared = true
