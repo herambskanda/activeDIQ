@@ -22,7 +22,9 @@ merge_result() { git rev-parse -q --verify HEAD^2 >/dev/null && ! git merge-base
 # lab-test-windows-unit is the gate's offline check of the Windows lab tooling (about 30 s, no lab or Docker). Without it a
 # ticket that broke that tooling passed here and refused whole trains (T-0845, 2026-11-28). It is in this list, not only
 # run for lab changes, so that main and the merge result always run the same checks and compare.
-LIGHT_FITNESS="${LIGHT_FITNESS:-fitness-modules fitness-tenancy fitness-domain-keys fitness-profiles fitness-api fitness-operation fitness-audit fitness-reports fitness-keys lab-test-windows-unit}"
+# The last six are short checks the full run has and this list lacked: agent-host (A4) and group-member (GM2) findings
+# refused full runs on 2026-11-29. fitness-search is left out: on its own it ran longer than 5 minutes.
+LIGHT_FITNESS="${LIGHT_FITNESS:-fitness-modules fitness-tenancy fitness-domain-keys fitness-profiles fitness-api fitness-operation fitness-audit fitness-reports fitness-keys lab-test-windows-unit fitness-agent-host fitness-group-member fitness-platform-scope fitness-connector-repl fitness-oracles fitness-packaging}"
 rc=0
 # main itself may fail some checks (known findings); the gate's ratchet judges, so keep going. The one exception is a quick
 # check that fails on the merge result in a way main does not: the verdict is then already "refused", so stop here instead
