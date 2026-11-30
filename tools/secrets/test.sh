@@ -97,6 +97,20 @@ check "T-1162: a planted key inside the allowlisted evidence file is still flagg
 : > "$ev/qa3-linux-tests-0123abcd.txt"
 fake_aws > planted-new-file.txt
 check "T-1162: a planted key in a new file is flagged" nonzero tools/secrets/scan.sh --tree-only
+rm planted-new-file.txt
+
+# T-1374: the same entry also covers the T-0537 linux-tests-main evidence log — and nothing wider
+ev2=factory/demos/evidence/T-0537; mkdir -p "$ev2"
+logline > "$ev2/linux-tests-main-376c7eebc.txt"
+check "T-1374: the known empty-digest log line in the T-0537 linux-tests-main log is allowlisted" 0 tools/secrets/scan.sh --tree-only
+logline > "$ev2/dc1-other-evidence.txt"
+check "T-1374: the same line in another T-0537 evidence file is still flagged" nonzero tools/secrets/scan.sh --tree-only
+rm "$ev2/dc1-other-evidence.txt"
+fake_aws >> "$ev2/linux-tests-main-376c7eebc.txt"
+check "T-1374: a planted key inside the allowlisted T-0537 log is still flagged" nonzero tools/secrets/scan.sh --tree-only
+logline > "$ev2/linux-tests-main-376c7eebc.txt"
+printf 'WARN connector write api_token_id="" %s="Zk9fQ2xhdW5kZXI3NzEhQ2xh" tier0_revision=7\n' "$(pd)" >> "$ev2/linux-tests-main-376c7eebc.txt"
+check "T-1374: a non-empty digest value in the allowlisted T-0537 log is still flagged" nonzero tools/secrets/scan.sh --tree-only
 
 # T-1605: the T-1002 canary-password and T-0537 evidence-log allowlists (.gitleaks.toml, T-2239) hide ONLY those exact lines in
 # those exact files, in both tree and history mode.
@@ -119,6 +133,62 @@ rp > internal/modules/notify/credentials_test.go
 logline > factory/demos/evidence/T-0537/linux-tests-other.txt
 check "T-1605: the evidence log line in a different T-0537 file is still flagged" nonzero tools/secrets/scan.sh --tree-only
 rm factory/demos/evidence/T-0537/linux-tests-other.txt
+
+# T-1912: the four scoped allowlists hide ONLY their exact line in their exact file
+new_repo "$work/r6b"
+mf=internal/platform/notify/mail/auth_test.go; mkdir -p "$(dirname "$mf")"
+fix() { printf 'const %s = "%s"\n' "$1" "$2"; }   # fixture assembled from fragments, this file stays clean
+fix authPass "p4ss-w0rd-""unique-7f3a" > "$mf"
+check "T-1912: the known fixture password line in its exact file is allowlisted" 0 tools/secrets/scan.sh --tree-only
+cp "$mf" elsewhere_test.go
+check "T-1912: the same fixture line in another path is still flagged" nonzero tools/secrets/scan.sh --tree-only
+rm elsewhere_test.go
+fix authPass "Xk9vR2mQ7zLw""4Tn8Bf3Yc6" >> "$mf"
+check "T-1912: a different password planted in the allowlisted file is still flagged" nonzero tools/secrets/scan.sh --tree-only
+
+# T-1610: the history scan covers the merge result's ancestry (HEAD), not every local ref
+new_repo "$work/r8"
+git checkout -q -b factory/T-9001
+fake_aws > other-branch-leak.txt; git add other-branch-leak.txt; git commit -q --no-verify -m "unmerged leak"
+git checkout -q main
+git checkout -q -b factory/T-9002
+echo ok > clean.txt; git add clean.txt; git commit -q -m "clean candidate"
+check "T-1610: an unmerged OTHER branch holding a key does not fail the gate for a clean candidate" 0 tools/secrets/scan.sh
+fake_aws > cand-leak.txt; git add cand-leak.txt; git commit -q --no-verify -m "candidate leak"
+check "T-1610: a key in the candidate's own commits fails the gate" nonzero tools/secrets/scan.sh --history-only
+git reset -q --hard HEAD~1
+git checkout -q main
+fake_aws > main-leak.txt; git add main-leak.txt; git commit -q --no-verify -m "direct main leak"
+git checkout -q factory/T-9002; git merge -q --no-edit main
+check "T-1610: a key that ever landed on main fails the gate for the merged candidate" nonzero tools/secrets/scan.sh --history-only
+
+# T-1610: the all-refs sweep files a P0 security-sensitive bug for the owning ticket and never blocks
+new_repo "$work/r9"
+git checkout -q -b factory/T-9001
+fake_aws > leak.txt; git add leak.txt; git commit -q --no-verify -m "unmerged leak"
+git checkout -q main
+stub="$work/stub-factory"; calls="$work/calls.txt"; : > "$calls"
+printf '#!/bin/sh\n[ "$2" = list ] && { echo "[]"; exit 0; }\necho "$@" >> "%s"\n' "$calls" > "$stub"; chmod +x "$stub"
+export FACTORY_BIN="$stub"
+check "T-1610: sweep exits 0 even when a ref has a finding (not a gate)" 0 tools/secrets/sweep.sh
+check "T-1610: sweep filed a P0 security-sensitive bug naming the owning ticket" 0 sh -c "grep -q -- '--priority P0' '$calls' && grep -q -- '--type bug' '$calls' && grep -q 'security-sensitive' '$calls' && grep -q 'T-9001' '$calls'"
+check "T-1610: the gate still passes on main while the sweep reports the branch" 0 tools/secrets/scan.sh --history-only
+: > "$calls"; git branch -q -D factory/T-9001
+check "T-1610: sweep files nothing when no ref has a finding" 0 sh -c "tools/secrets/sweep.sh && ! test -s '$calls'"
+unset FACTORY_BIN
+
+# T-1388: a .gitleaksignore fingerprint hides ONE finding (commit:file:rule:line) and nothing else
+new_repo "$work/r7"
+ev=factory/demos/evidence/T-9999; mkdir -p "$ev"
+logline > "$ev/tests.txt"; git add -A; git commit -q --no-verify -m "evidence with the empty-digest log line"
+check "T-1388: the empty-digest log line in history is flagged before a fingerprint exists" nonzero tools/secrets/scan.sh --history-only
+fp=$("$src/tools/secrets/gitleaks.sh" git . --config .gitleaks.toml --redact --no-banner -v 2>&1 | sed -n 's/^Fingerprint: *//p' | head -n1)
+printf '%s\n' "$fp" > .gitleaksignore
+check "T-1388: the exact commit:file:rule:line fingerprint allowlists it" 0 tools/secrets/scan.sh --history-only
+fake_aws >> "$ev/tests.txt"; git add -A; git commit -q --no-verify -m "plant a key in the same file"
+check "T-1388: a key planted later in the same file is still flagged" nonzero tools/secrets/scan.sh --history-only
+check "T-1388: the real .gitleaksignore holds only exact fingerprints (no globs, no bare paths)" 0 \
+  sh -c "! grep -vE '^(#|[[:space:]]*$)' '$src/.gitleaksignore' | grep -qvE '^[0-9a-f]{40}:[^:*?]+:[a-z0-9-]+:[0-9]+$'"
 
 # gitignored secrets stay out of scope
 new_repo "$work/r2"

@@ -3,7 +3,7 @@
   "version": 2,
   "category": "users",
   "title": "Logon activity",
-  "description": "Accounts by their replicated last logon: inactive, recently logged on, or never logged on. The replicated value lags the real logon by up to the domain's sync interval.",
+  "description": "Accounts by their replicated last logon: inactive, recently logged on, or never logged on. The replicated value lags the real logon by up to the domain's sync interval, so the Inactive threshold is raised per domain to max(30, that domain's logon-sync interval).",
   "dataset": "inventory.users",
   "columns": [
     "display_name",
@@ -43,6 +43,9 @@
       "max": 365
     }
   ],
+  "caveats": [
+    "accurate_to_sync_interval"
+  ],
   "presets": [
     {
       "id": "inactive",
@@ -77,7 +80,8 @@
                     "cmp": {
                       "col": "last_logon_timestamp",
                       "op": "older_than_days",
-                      "param": "days"
+                      "param": "days",
+                      "floor_col": "logon_floor_days"
                     }
                   }
                 ]
@@ -97,7 +101,8 @@
                     "cmp": {
                       "col": "when_created",
                       "op": "older_than_days",
-                      "param": "days"
+                      "param": "days",
+                      "floor_col": "logon_floor_days"
                     }
                   }
                 ]
@@ -131,6 +136,29 @@
               "value": {
                 "bool": true
               }
+            }
+          }
+        },
+        {
+          "id": "floor_raised",
+          "listed": true,
+          "label": "accounts in domains where the threshold was raised to the domain's logon-sync interval",
+          "where": {
+            "cmp": {
+              "col": "logon_sync_interval_days",
+              "op": "gt",
+              "param": "days"
+            }
+          }
+        },
+        {
+          "id": "interval_not_read",
+          "listed": true,
+          "label": "accounts in domains whose logon-sync interval was not read (floor of 30 days used)",
+          "where": {
+            "cmp": {
+              "col": "logon_sync_interval_days",
+              "op": "absent"
             }
           }
         }

@@ -125,8 +125,8 @@ WHERE tenant_id = $1::uuid AND technician_id = $2 AND operation = $3 AND idem_ke
 
 // PurgeRequestKeys removes keys older than before. Keys are honoured for 24 hours; a retention job calls this.
 func (v *Verifier) PurgeRequestKeys(ctx context.Context, t tenant.ID, before time.Time) (int64, error) {
-	if err := v.ready(); err != nil {
-		return 0, err
+	if v == nil || v.DB == nil { // a purge sends and verifies nothing: it needs the database only
+		return 0, errors.New("helpdesk: Verifier has no database")
 	}
 	var n int64
 	err := v.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {

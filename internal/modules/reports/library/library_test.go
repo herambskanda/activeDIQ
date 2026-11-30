@@ -349,7 +349,7 @@ func Test_reports_library_default_filters(t *testing.T) {
 		t.Error("sync_off was shown")
 	}
 	q, err := report.Resolve(d3.Def, "inactive", report.RunParams{ShowHidden: []string{"service_accounts"}}, d3.Dataset)
-	if err != nil || len(q.Hidden) != 1 || q.Hidden[0].ID != "sync_off" {
+	if err != nil || len(q.Hidden) != 3 || q.Hidden[0].ID != "sync_off" || !q.Hidden[1].Listed || !q.Hidden[2].Listed {
 		t.Errorf("show service accounts: %v %+v", err, q.Hidden)
 	}
 }

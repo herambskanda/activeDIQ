@@ -59,7 +59,8 @@ var attributes = []string{
 	"msDS-LogonTimeSyncInterval",
 	"msDS-Behavior-Version",
 	// The search identifiers (T-1129, ADR-0011 rule 9). None is a secret. The BitLocker recovery key ID is
-	// not read here: it lives on child objects and is gated by a permission the catalogue lacks.
+	// not read here: it lives on child objects (connector ad.Session.BitLockerKeyIDs, T-1931) and is gated by
+	// the bitlocker.key.read permission.
 	"givenName",
 	"sn",
 	"title",

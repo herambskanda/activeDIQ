@@ -51,3 +51,17 @@ func SaaS() Manifest {
 		Capabilities: []capability.ID{capability.DirectoryEntra, capability.TenantProvisioning},
 	}
 }
+
+// ByName returns the manifest called name ("windows", "linux-oci" or "saas"), and false for any other
+// name. It is how the composition root turns the configured profile into its capabilities.
+func ByName(name string) (Manifest, bool) {
+	switch name {
+	case "windows":
+		return Windows(), true
+	case "linux-oci":
+		return LinuxOCI(), true
+	case "saas":
+		return SaaS(), true
+	}
+	return Manifest{}, false
+}
