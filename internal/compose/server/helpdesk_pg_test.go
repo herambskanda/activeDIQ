@@ -96,10 +96,15 @@ VALUES ($1::uuid, '{}', $2, $3, 'starttls', 'helpdesk@example.test', false, 1, n
 		}
 		conn := string(e.conn.ID)
 		// The app role writes objects; change records are the collector's, so those go in as the owner,
-		// with the tenant set inside the one statement for row-level security.
+		// on a connection whose tenant is a start-up parameter, for row-level security.
 		asTenant := func(t *testing.T, sql string, args ...any) {
 			t.Helper()
-			if err := e.dbs.ExecOwner(ctx, `WITH s AS (SELECT set_config('app.tenant_id', $1, true)) `+sql, append([]any{e.ten.String()}, args...)...); err != nil {
+			c, err := e.dbs.OwnerForTenant(ctx, e.ten.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close(ctx)
+			if _, err := c.Exec(ctx, sql, args...); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -113,10 +118,10 @@ VALUES ($1::uuid, '{}', $2, $3, 'starttls', 'helpdesk@example.test', false, 1, n
 		seed := func(t *testing.T, guid, mailAddr string, changedAt *time.Time) {
 			t.Helper()
 			asTenant(t, `INSERT INTO public.directory_objects (tenant_id, connection_id, object_guid, kind, object_class, attributes, observed_at, state)
-SELECT $1::uuid, $2::uuid, $3::uuid, 'user', 'user', jsonb_build_object('mail', $4::text), now(), 'live' FROM s`, conn, guid, mailAddr)
+SELECT $1::uuid, $2::uuid, $3::uuid, 'user', 'user', jsonb_build_object('mail', $4::text), now(), 'live'`, e.ten.String(), conn, guid, mailAddr)
 			if changedAt != nil {
 				asTenant(t, `INSERT INTO public.directory_object_changes (tenant_id, connection_id, object_guid, change_kind, object_kind, attributes_changed, observed_at)
-SELECT $1::uuid, $2::uuid, $3::uuid, 'edited', 'user', ARRAY['mail'], $4::timestamptz FROM s`, conn, guid, *changedAt)
+SELECT $1::uuid, $2::uuid, $3::uuid, 'edited', 'user', ARRAY['mail'], $4::timestamptz`, e.ten.String(), conn, guid, *changedAt)
 			}
 		}
 		issueFor := func(guid string) string {
