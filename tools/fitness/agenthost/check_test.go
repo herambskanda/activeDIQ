@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/skenzeriq/activediq/tools/analyzers/policy"
 )
 
 const hostProto = `syntax = "proto3";
@@ -1010,5 +1012,23 @@ func TestRunOnRepositoryTreeIsConsistent(t *testing.T) {
 		if len(r.Violations) != 0 {
 			t.Errorf("%s: %v", r.ID, r.Violations)
 		}
+	}
+}
+
+// TestA4BannedCoversPolicy keeps A4 from drifting from the shared library list.
+func TestA4BannedCoversPolicy(t *testing.T) {
+	have := map[string]bool{}
+	for _, p := range a4Banned {
+		have[p] = true
+	}
+	for _, l := range [][]string{policy.LDAPLibraries, policy.KerberosLibraries, policy.GraphLibraries} {
+		for _, p := range l {
+			if !have[strings.ToLower(p)] {
+				t.Errorf("A4 a4Banned lacks policy library %q", p)
+			}
+		}
+	}
+	if len(judgeDeps([]pkgInfo{{Path: "github.com/AzureAD/microsoft-authentication-library-for-go/x"}}, nil)) == 0 {
+		t.Error("A4 does not ban MSAL")
 	}
 }
