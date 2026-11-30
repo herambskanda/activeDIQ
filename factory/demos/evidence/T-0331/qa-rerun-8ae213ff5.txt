@@ -1,0 +1,15 @@
+8ae213ff5944956641fc8a1f4c6c4bbc0cf13fc8
+ok  	github.com/skenzeriq/activediq/internal/platform/ownerfile	14.510s
+ok  	github.com/skenzeriq/activediq/internal/connector/rights	134.364s
+ok  	github.com/skenzeriq/activediq/internal/connector/write	11.538s
+ok  	github.com/skenzeriq/activediq/internal/connector/write/ops	1.058s
+winvet ok
+=== RUN   TestQA
+    zz_qa_test.go:42: ReadFile: ownerfile: file is not restricted to the service identity: ownerfile: path is not a regular file: hl.log
+--- PASS: TestQA (0.00s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/platform/ownerfile	1.029s
+?? factory/demos/evidence/T-0331/qa-rerun-8ae213ff5.txt
+52:	f, err = os.OpenFile(path, appendFlags, 0)
+57:		f, err = os.OpenFile(path, appendFlags|os.O_CREATE|os.O_EXCL, 0o600)
+78:	r, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)

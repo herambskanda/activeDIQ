@@ -289,6 +289,11 @@
   "exceptions": {
     "platformAdapters": [
       {
+        "path": "tools/fitness/host/egress",
+        "adr": "0002-deployment-model.md",
+        "reason": "P6 egress witness reads raw packets with AF_PACKET, which exists only on Linux: sniff_linux.go with a sniff_other.go stub that returns a typed unsupported error; the OCI lab runs on Linux hosts only"
+      },
+      {
         "path": "cmd/agent",
         "adr": "0001-technology-stack.md",
         "reason": "Windows service wrapper (run_windows.go, SCM) versus a console stub elsewhere (run_other.go); the SCM API has no portable form"

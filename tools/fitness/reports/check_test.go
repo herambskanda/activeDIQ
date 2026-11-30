@@ -571,7 +571,7 @@ func ` + rp11 + `(t *testing.T) {}
 
 // One subtest per registered dataset: a dataset the test does not cover fails and is named.
 func TestRP11DatasetWithoutSubtestFails(t *testing.T) {
-	r := run(t, rp11Tree(t), Options{Bindings: landed(rp11), Runner: fake(ev("pass", rp11+"/inventory.users"), ev("pass", rp11))})
+	r := run(t, rp11Tree(t), Options{Bindings: landed(rp11), Runner: fake(ev("pass", rp11+"/inventory.users"), ev("pass", rp11+"/inventory.users/grouped"), ev("pass", rp11))})
 	expect(t, r, "RP11", "subtest-missing", "inventory.groups", "no subtest named inventory.groups")
 	for _, v := range r.Violations {
 		if strings.Contains(v.Where, "inventory.users") {
@@ -581,15 +581,29 @@ func TestRP11DatasetWithoutSubtestFails(t *testing.T) {
 }
 
 func TestRP11SkippedDatasetSubtestFails(t *testing.T) {
-	r := run(t, rp11Tree(t), Options{Bindings: landed(rp11), Runner: fake(ev("pass", rp11+"/inventory.users"), ev("skip", rp11+"/inventory.groups"), ev("pass", rp11))})
+	r := run(t, rp11Tree(t), Options{Bindings: landed(rp11), Runner: fake(ev("pass", rp11+"/inventory.users"), ev("skip", rp11+"/inventory.groups"), ev("pass", rp11+"/inventory.users/grouped"), ev("pass", rp11+"/inventory.groups/grouped"), ev("pass", rp11))})
 	expect(t, r, "RP11", "subtest-skip", "inventory.groups", "did not pass")
 }
 
 func TestRP11AllDatasetsCoveredPasses(t *testing.T) {
-	r := run(t, rp11Tree(t), Options{Bindings: landed(rp11), Runner: fake(ev("pass", rp11+"/inventory.users"), ev("pass", rp11+"/inventory.groups"), ev("pass", rp11))})
+	r := run(t, rp11Tree(t), Options{Bindings: landed(rp11), Runner: fake(ev("pass", rp11+"/inventory.users"), ev("pass", rp11+"/inventory.groups"),
+		ev("pass", rp11+"/inventory.users/grouped"), ev("pass", rp11+"/inventory.groups/grouped"), ev("pass", rp11))})
 	if len(r.Violations) != 0 {
 		t.Fatalf("%v", r.Violations)
 	}
+}
+
+// T-2130: a dataset whose grouped subtest is missing or skipped fails, and is named.
+func TestRP11GroupedSubtestMissingFails(t *testing.T) {
+	r := run(t, rp11Tree(t), Options{Bindings: landed(rp11), Runner: fake(ev("pass", rp11+"/inventory.users"), ev("pass", rp11+"/inventory.groups"),
+		ev("pass", rp11+"/inventory.users/grouped"), ev("pass", rp11))})
+	expect(t, r, "RP11", "subtest-missing", "inventory.groups/grouped", "no subtest named inventory.groups/grouped")
+}
+
+func TestRP11GroupedSubtestSkippedFails(t *testing.T) {
+	r := run(t, rp11Tree(t), Options{Bindings: landed(rp11), Runner: fake(ev("pass", rp11+"/inventory.users"), ev("pass", rp11+"/inventory.groups"),
+		ev("pass", rp11+"/inventory.users/grouped"), ev("skip", rp11+"/inventory.groups/grouped"), ev("pass", rp11))})
+	expect(t, r, "RP11", "subtest-skip", "inventory.groups/grouped", "did not pass")
 }
 
 func TestRP11LandedWithoutDatasetsFails(t *testing.T) {

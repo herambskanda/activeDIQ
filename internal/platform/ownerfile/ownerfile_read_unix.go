@@ -38,6 +38,8 @@ func readOpened(f *os.File, name string) ([]byte, error) {
 		return nil, refuse(name, ErrNotRegular)
 	case !ownedBy(st, os.Geteuid()):
 		return nil, refuse(name, ErrForeignOwner)
+	case linkCount(st) > 1: // a hard link to some other file: not a baseline we created
+		return nil, refuse(name, ErrNotRegular)
 	case st.Mode().Perm()&0o077 != 0:
 		return nil, refuse(name, nil)
 	}

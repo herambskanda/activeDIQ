@@ -1,0 +1,9 @@
+# gitleaks fingerprint allowlist (T-1388). One exact finding per line: commit:file:rule:line.
+# Standard: knowledge/development/standards/secret-scanning.md ("Fingerprint allowlist").
+# Each entry needs a comment saying why it is a false positive. Never add a path, rule or glob here.
+#
+# T-0537 QA evidence log (Go test output of a refused connector write plan). Line 42 is the slog line
+# with an empty plan digest field; generic-api-key reads the field NAME as the secret (the value is
+# empty; the neighbouring ids are all-zero test UUIDs). Not a credential.
+# The file exists only in history (it is no longer in the tree), so a commit-bound fingerprint is exact.
+74132aab4f10d97102add10b4e67c1fc8e538d6d:factory/demos/evidence/T-0537/linux-tests-main-376c7eebc.txt:generic-api-key:42

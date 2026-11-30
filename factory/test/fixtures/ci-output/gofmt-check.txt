@@ -1,0 +1,2 @@
+gofmt: these files are not formatted (run: gofmt -w <file>):
+fmt/bad.go

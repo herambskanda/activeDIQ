@@ -93,6 +93,20 @@
       "mintsTenantID": true
     },
     {
+      "package": "internal/platform/tenant/provision",
+      "function": "NewTenant",
+      "reason": "SaaS tenant provisioning (capability tenant-provisioning, T-1490) creates a tenant before it exists, so it runs outside a tenant context under WithPlatform and mints the tenant ID (ADR-0002 rules 4 and 5). It refuses unless the process has the capability and is idempotent on its provisioning key.",
+      "withPlatform": true,
+      "mintsTenantID": true
+    },
+    {
+      "package": "internal/compose/server",
+      "function": "TenantProvision",
+      "reason": "The operator CLI (activediq-server tenant provision, T-1490) provisions a tenant by calling the registered provision.NewTenant, which refuses unless the process has the tenant-provisioning capability. It runs on the server host under the operator's own credentials, takes the tenant from the call's result and never from a request (ADR-0002 rule 5).",
+      "withPlatform": false,
+      "mintsTenantID": true
+    },
+    {
       "package": "internal/compose/server",
       "function": "bootstrapTenant",
       "reason": "Start-up resolves the install's single tenant by calling the registered provision.FirstRun, which creates it on first run and finds it afterwards. The result is the tenant of this self-hosted install, taken from the database the operator configured, never from a request; the composition root hands it to the server and grants no access with it (ADR-0002 rule 5; T-1430, which widened T5 to values that carry a tenant.ID).",
@@ -284,6 +298,16 @@
   ],
   "platformJobs": [],
   "probeValues": [
+    {
+      "column": "public.sync_settings.incremental_interval_seconds",
+      "value": "300",
+      "reason": "CHECK: the cadence is 60 to 3600 seconds; the probe row carries the 5 minute default."
+    },
+    {
+      "column": "public.tenants.provision_key",
+      "null": true,
+      "reason": "provision_key is a unique idempotency key (T-1490) that only tenant provisioning sets; the probe tenants are seeded without one, as FirstRun does, so the two probe tenants do not collide on it."
+    },
     {
       "column": "public.tier0_verdicts.bases",
       "value": "{C1}",
