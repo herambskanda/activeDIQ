@@ -18,7 +18,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/skenzeriq/activediq/internal/compose/tunnelbind"
+	"github.com/skenzeriq/activediq/internal/compose/connectorbind"
 	"github.com/skenzeriq/activediq/internal/connector/ad"
 	"github.com/skenzeriq/activediq/internal/connector/provider"
 	"github.com/skenzeriq/activediq/internal/connector/rights"
@@ -193,7 +193,7 @@ type tunnel struct {
 // newTunnel runs a RoleServer mux against a RoleComponent mux that carries the connector's binding.
 func newTunnel(t *testing.T) (tunnel, context.Context) {
 	t.Helper()
-	bd, err := tunnelbind.TunnelBinding(svc(t, "").Server())
+	bd, err := connectorbind.TunnelBinding(svc(t, "").Server())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func tunnelFor(t *testing.T, bd fleet.Binding, timeout time.Duration) (tunnel, c
 // The server (RoleServer) opens VerifyConnection over a tunnel whose component side is the
 // connector's TunnelBinding; a method outside the contract is refused at registration.
 func TestTunnelBindingServesVerifyOverTunnel(t *testing.T) {
-	if _, err := tunnelbind.TunnelBinding(nil); err == nil {
+	if _, err := connectorbind.TunnelBinding(nil); err == nil {
 		t.Fatal("nil service accepted")
 	}
 	tn, ctx := newTunnel(t)
@@ -396,7 +396,7 @@ func (r *regCount) RegisterService(*grpc.ServiceDesc, any) { r.n++ }
 
 // AC3: a tunnel whose identity is not a tenant's connector gets no handlers at all.
 func TestBindingServesNothingForAnIdentityThatIsNotATenantConnector(t *testing.T) {
-	bd, err := tunnelbind.TunnelBinding(svc(t, "").Server())
+	bd, err := connectorbind.TunnelBinding(svc(t, "").Server())
 	if err != nil {
 		t.Fatal(err)
 	}

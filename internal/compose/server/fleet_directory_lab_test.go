@@ -25,6 +25,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
+	"github.com/skenzeriq/activediq/internal/compose/connectorbind"
 	"github.com/skenzeriq/activediq/internal/compose/tunnelbind"
 	"github.com/skenzeriq/activediq/internal/connector/labadmin"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
@@ -56,7 +57,7 @@ import (
 // certificate. Nothing is stubbed between the facts reader and the DC.
 
 // readCounter counts the Read RPCs that reach the connector, so a refusal can be proved to have read
-// nothing. It wraps the registrar the production tunnelbind.TunnelBinding registers on; the served
+// nothing. It wraps the registrar the production connectorbind.TunnelBinding registers on; the served
 // ConnectorServer is the production one, unmodified.
 type readCounter struct{ reads atomic.Int32 }
 
@@ -229,7 +230,7 @@ func TestLabDirectoryReadsOverTheSharedFleetHub(t *testing.T) {
 		t.Cleanup(gs.Stop)
 
 		// The connector component of tenant A dials in and serves the Connector contract on its tunnel.
-		prod, err := tunnelbind.TunnelBinding(lab.Server())
+		prod, err := connectorbind.TunnelBinding(lab.Server())
 		if err != nil {
 			t.Fatalf("production tunnel binding: %v", err)
 		}

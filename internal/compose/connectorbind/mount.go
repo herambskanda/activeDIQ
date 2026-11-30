@@ -1,4 +1,4 @@
-package tunnelbind
+package connectorbind
 
 import (
 	"errors"
