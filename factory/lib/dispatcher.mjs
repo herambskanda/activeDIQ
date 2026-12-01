@@ -33,6 +33,7 @@ import { EMBARGO_TAG, PARKED_TAG, mergeHold, orderDoneQueue } from './mergequeue
 import { applyMigrationRenumber, blockedNote, preMergeSettings, runPreMergeTrain, splitTrain, unreadMove } from './premerge.mjs';
 import { postMergeVerifySettings, readKnownFindings, runPostMergeVerify } from './postmerge.mjs';
 import { git } from './git.mjs';
+import { createAction } from './items.mjs';
 import { loadPrescreenPass, savePrescreenPass } from './prescreenpass.mjs';
 import { diskCleanupSettings, lastCleanupMs, runDiskCleanup } from './diskcleanup.mjs';
 import { planDrop } from './culprit.mjs';
@@ -42,6 +43,7 @@ import {
   awaitPredecessor, awaitSuccessor, factoryChange, mainSha, shortSha, spawnSuccessor, stopStaleGateChildren,
 } from './reload.mjs';
 import { restartBoard } from './lifecycle.mjs';
+import { acquireDispatcherLock } from './singleton.mjs';
 
 /** How often the daemon looks for orphaned harness containers. */
 const HARNESS_SWEEP_MS = 5 * 60_000;
@@ -125,6 +127,10 @@ export class Dispatcher {
     };
     this.codeSha = null; // the main commit whose factory code this process has loaded
     this.restartRequested = false; // `factory restart` (SIGUSR2): reload now, aborting a gate in flight
+    this.dirtyRetryMs = 60_000; // how often a passed gate re-checks a dirty main checkout
+    this.dirtyAlertAfter = 10; // consecutive dirty checks before an action item is filed (once per streak)
+    this.dirtyStreak = 0;
+    this.dirtyAlerted = false;
     this.reloaded = false; // handed over to a successor: exit without stopping workers
     this.active = new Map(); // runId → run record (running)
     this.children = new Map(); // runId → { child, exit } for workers this process started
@@ -545,7 +551,11 @@ export class Dispatcher {
       if (this.stopping) return;
       if (this.holdEmbargoed(ticket)) continue;
       if (!gated || !code(ticket)) { // spec/docs branches carry no product code to gate
-        if (!train.length) await this.guard(`merge ${ticket.id}`, () => this.withMergeLock(() => this.mergeOne(ticket)));
+        if (!train.length) await this.guard(`merge ${ticket.id}`, () => this.withMergeLock(async () => {
+          const files = await this.dirtyCheckout();
+          this.noteCheckout(files, ticket.id);
+          if (!files.length) await this.mergeOne(ticket);
+        }));
         continue;
       }
       if ((this.gateRetryAt.get(ticket.id) ?? 0) > this.#nowMs()) continue;
@@ -1133,7 +1143,65 @@ export class Dispatcher {
     // one number (merge plan 5.10). On a mismatch the remaining members are left `done` for a fresh
     // gate run — never merged unvalidated. (With concurrency 1 this can never fire: nothing else can
     // move main meanwhile.)
-    await this.withMergeLock(() => this.landGroup(members, memberIds, verdict, settings, train));
+    await this.landWhenClean(members, memberIds, verdict, settings, train, signal);
+  }
+
+  /**
+   * Tracked files with uncommitted changes (staged or not) in the shared checkout, as `git status --porcelain
+   * --untracked-files=no` lists them. A merge started over them fails with "local changes would be overwritten"
+   * after the whole gate run was spent, and the passed verdict is lost with it. Nothing is changed or discarded.
+   * @returns {Promise<string[]>}
+   */
+  async dirtyCheckout() {
+    const r = await git(this.ctx.root, ['status', '--porcelain', '--untracked-files=no']);
+    if (r.code !== 0) throw new FactoryError(`cannot read the status of the main checkout: ${r.stderr.trim()}`);
+    return r.stdout.split('\n').filter(Boolean).map((l) => l.slice(3));
+  }
+
+  /**
+   * Streak bookkeeping for a blocked merge: one event when it starts, one action item once it has lasted
+   * `dirtyAlertAfter` checks; a clean check ends the streak (a later one starts a new event and alert).
+   */
+  noteCheckout(files, what) {
+    const { ctx } = this;
+    if (!files.length) { this.dirtyStreak = 0; this.dirtyAlerted = false; return; }
+    this.dirtyStreak = (this.dirtyStreak ?? 0) + 1;
+    const names = `${files.slice(0, 8).join(', ')}${files.length > 8 ? `, +${files.length - 8} more` : ''}`;
+    if (this.dirtyStreak === 1) {
+      appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `${what}: not merged, the main checkout has uncommitted tracked changes (${names}); nothing is touched, the merge is retried while the checkout stays like this` });
+    }
+    if (this.dirtyStreak >= this.dirtyAlertAfter && !this.dirtyAlerted) {
+      this.dirtyAlerted = true;
+      createAction(ctx, {
+        title: `Merging is blocked: ${ctx.root} has uncommitted tracked changes`,
+        detail: `${what} passed its gate but cannot merge while these files differ from HEAD: ${names}. Commit, stash or discard them (the factory will not).`,
+        why: 'a passed gate run is waiting to land; every minute it waits risks main moving under its verdict',
+        by: 'dispatcher',
+      });
+    }
+  }
+
+  /**
+   * Land a passed group, but never start the merge while the shared checkout has uncommitted tracked changes.
+   * The group waits here (its lane stays in flight, the verdict is kept) and checks again every
+   * `dirtyRetryMs`; the check and the merge sit in one merge-lock section. If `main` moves meanwhile,
+   * `landGroup`'s own staleness check decides about the verdict as usual. Stopping or aborting ends the wait.
+   */
+  async landWhenClean(members, memberIds, verdict, settings, train, signal) {
+    const what = `${memberIds.join(', ')}${train}`;
+    for (;;) {
+      const blocked = await this.withMergeLock(async () => {
+        const files = await this.dirtyCheckout();
+        this.noteCheckout(files, what);
+        if (files.length) return true;
+        await this.landGroup(members, memberIds, verdict, settings, train);
+        return false;
+      });
+      if (!blocked) return;
+      if (this.stopping || signal?.aborted) return; // left done: the gate runs again later
+      await new Promise((resolve) => { const t = setTimeout(resolve, this.dirtyRetryMs); signal?.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true }); });
+      if (this.stopping || signal?.aborted) return;
+    }
   }
 
   /** Merge a passed group into `main` and re-apply its renumber. The caller holds the merge lock. */
@@ -1496,13 +1564,19 @@ export class Dispatcher {
       const gone = await awaitPredecessor(predecessor, (patch) => updateDispatcherState(ctx, patch));
       if (!gone) throw new FactoryError(`the dispatcher I replace (pid ${predecessor}) did not exit`);
     }
+    // The singleton: an exclusive lock file, not a read of dispatcher.json. A refused start touches nothing else.
+    // A reloading predecessor does not release it: it dies holding it, and the stale lock is reclaimed here.
+    const lock = acquireDispatcherLock(ctx);
     const existing = readDispatcherState(ctx);
-    if (pidAlive(existing.pid) && existing.pid !== process.pid) throw new FactoryError(`a dispatcher is already running (pid ${existing.pid})`);
+    if (pidAlive(existing.pid) && existing.pid !== process.pid) {
+      lock.release();
+      throw new FactoryError(`a dispatcher is already running (pid ${existing.pid})`);
+    }
     this.daemon = true;
     this.codeSha = await mainSha(ctx);
     await this.sweepHarness(); // leftovers of runs killed while no dispatcher was watching
     await this.guard('stale gate sweep', () => stopStaleGateChildren(ctx)); // a gate's `make` a dead predecessor left behind
-    updateDispatcherState(ctx, { pid: process.pid, started: nowIso(ctx), heartbeat: nowIso(ctx), stopped: null, successor_ready: null, code_sha: this.codeSha });
+    updateDispatcherState(ctx, { pid: process.pid, started: nowIso(ctx), heartbeat: nowIso(ctx), stopped: null, successor_ready: null, code_sha: this.codeSha, merge_gates: [] });
     appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `dispatcher started (pid ${process.pid}, factory code at ${shortSha(this.codeSha)})` });
     const onSignal = () => this.stop();
     const onRestart = () => this.requestRestart();
@@ -1530,6 +1604,7 @@ export class Dispatcher {
       process.off('SIGTERM', onSignal);
       process.off('SIGINT', onSignal);
       process.off('SIGUSR2', onRestart);
+      if (!this.reloaded) lock.release();
       if (!this.reloaded) {
         updateDispatcherState(ctx, { pid: null, stopped: nowIso(ctx), active: [...this.active.keys()] });
         appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: 'dispatcher stopped' });
