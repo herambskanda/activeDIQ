@@ -23,8 +23,9 @@ merge_result() { git rev-parse -q --verify HEAD^2 >/dev/null && ! git merge-base
 # ticket that broke that tooling passed here and refused whole trains (T-0845, 2026-11-28). It is in this list, not only
 # run for lab changes, so that main and the merge result always run the same checks and compare.
 # The last six are short checks the full run has and this list lacked: agent-host (A4) and group-member (GM2) findings
-# refused full runs on 2026-11-29. fitness-search is left out: on its own it ran longer than 5 minutes.
-LIGHT_FITNESS="${LIGHT_FITNESS:-fitness-modules fitness-tenancy fitness-domain-keys fitness-profiles fitness-api fitness-operation fitness-audit fitness-reports fitness-keys lab-test-windows-unit fitness-agent-host fitness-group-member fitness-platform-scope fitness-connector-repl fitness-oracles fitness-packaging}"
+# refused full runs on 2026-11-29. fitness-stack (ADR-0001, about 2.5 min) is the seventh: it refused T-0851 (2026-11-30) and T-0847's
+# lab-tagged non-test file (2026-12-01) only after a full run. fitness-search is left out: on its own it ran longer than 5 minutes.
+LIGHT_FITNESS="${LIGHT_FITNESS:-fitness-modules fitness-tenancy fitness-domain-keys fitness-profiles fitness-api fitness-operation fitness-audit fitness-reports fitness-keys lab-test-windows-unit fitness-agent-host fitness-group-member fitness-platform-scope fitness-connector-repl fitness-oracles fitness-packaging fitness-stack}"
 rc=0
 # main itself may fail some checks (known findings); the gate's ratchet judges, so keep going. The one exception is a quick
 # check that fails on the merge result in a way main does not: the verdict is then already "refused", so stop here instead
