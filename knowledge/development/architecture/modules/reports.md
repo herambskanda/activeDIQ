@@ -888,8 +888,9 @@ credential attribute, `permissions` a change to the security descriptor, `unknow
 cannot classify (for example `pwdLastSet` when the earlier or the later read never read it). One observation
 of one object is one row per class: the ordinary row (kind of the change, ordinary attributes) plus a
 credential, permissions or unknown row when such an attribute changed. Membership is not a kind: member
-changes attach to the object's ordinary row at the observation (or to an `edited` row with the attribute
-`member` when the group had no other change), and the detail kind `membership` is chosen by the read when the
+changes are always the group's own `edited` row with the attribute `member` (one per observation), never
+attached to another row of the observation, so its operation link is decided from `member` alone (a native
+member change beside an activeDIQ attribute edit is not credited to the operation, and the reverse); and the detail kind `membership` is chosen by the read when the
 change has member rows. No security descriptor is stored today, so `permissions` rows start when the sync
 stores one; until then the detail's `descriptorRead` is `false` (contract).
 

@@ -114,7 +114,9 @@ type AppliedStep struct {
 	Attributes []string
 	// Requester is the principal the operation was requested by.
 	Requester authority.Principal
-	// StartedAt is when the step was claimed, which is before the write began.
+	// StartedAt is when the step was claimed, which is before the write began. On a recovered re-claim it is
+	// the later claim, so a write of an earlier attempt can precede it: that change is then not linked
+	// (notRecorded), which fails safe.
 	StartedAt time.Time
 }
 

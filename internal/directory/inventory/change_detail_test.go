@@ -63,8 +63,8 @@ func Test_member_changes_by_guid_and_scope(t *testing.T) {
 		if _, err := e.populate(t, c, t1, g); err != nil {
 			t.Fatal(err)
 		}
-		if n := e.count(t, `SELECT count(*) FROM public.directory_object_changes WHERE object_guid = $1::uuid AND observed_at = $2`, cdStaff, t1); n != 1 {
-			t.Fatalf("the group has %d change rows at this observation, want 1 (members attach to the ordinary edit)", n)
+		if n := e.count(t, `SELECT count(*) FROM public.directory_object_changes WHERE object_guid = $1::uuid AND observed_at = $2`, cdStaff, t1); n != 2 {
+			t.Fatalf("the group has %d change rows at this observation, want 2 (the ordinary edit and its own member row)", n)
 		}
 		if n := e.count(t, `SELECT count(*) FROM public.directory_object_member_changes m JOIN public.directory_object_changes c USING (tenant_id, change_id)
 			WHERE c.object_guid = $1::uuid`, cdStaff); n != 3 {
@@ -74,10 +74,13 @@ func Test_member_changes_by_guid_and_scope(t *testing.T) {
 		now := t1.Add(24 * time.Hour)
 		res := e.run(t, reg, hQuery{dataset: inventory.DatasetObjectChanges, cols: cols, scope: e.scopeOU(c), now: now,
 			where: report.Cmp{Column: "object_guid", Op: report.OpEq, Value: report.GUIDV(rpID(cdStaff))}})
-		if len(res.rows) != 1 {
-			t.Fatalf("rows = %d, want 1", len(res.rows))
+		if len(res.rows) != 2 {
+			t.Fatalf("rows = %d, want 2 (description edit, member edit)", len(res.rows))
 		}
 		for _, r := range res.rows {
+			if string(r["members_added"].DigestValue()) == "0" && string(r["members_removed"].DigestValue()) == "0" {
+				continue // the ordinary description row carries no members
+			}
 			want := map[report.ColumnID]string{"members_added": "1", "members_removed": "1", "members_added_out_of_scope": "1", "members_removed_out_of_scope": "0"}
 			for k, w := range want {
 				if got := string(r[k].DigestValue()); got != w {
@@ -275,4 +278,63 @@ func countAs(t *testing.T, e *env, tid tenant.ID, sql string) (n int) {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// A member change is never credited through another row of the same observation: it has its own row, and
+// its operation link is decided from the member attribute alone, in both directions.
+func Test_member_change_link_is_decided_apart_from_other_attributes(t *testing.T) {
+	linked := func(t *testing.T, e *env, member bool) (n, withOp int) {
+		t.Helper()
+		q := `SELECT count(*), count(operation_id) FROM public.directory_object_changes WHERE object_guid = $1::uuid AND observed_at > $2 AND (attributes_changed = ARRAY['member']) = $3`
+		if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
+			return tx.QueryRow(ctx, q, cdStaff, hBase.Add(2*time.Hour), member).Scan(&n, &withOp)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n, withOp
+	}
+	eff := func(t *testing.T, e *env, c inventory.ConnectionID, attr string) {
+		t.Helper()
+		err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
+			return inventory.Writer{}.RecordEffect(ctx, tx, inventory.OperationEffect{Ref: inventory.Ref{Connection: c, Object: inventory.GUID(cdStaff)},
+				Operation: cdOp, Principal: cdActors, Attributes: []string{attr}, AppliedAt: hBase.Add(150 * time.Minute)})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(t *testing.T, s *storetest.Server, attr string) *env {
+		e := setup(t, s)
+		c := e.adA
+		t1 := cdWorld(t, e, c)
+		eff(t, e, c, attr)
+		g := hGroup(cdStaff, "staff", 2001, cdAlice, cdCarol) // carol joins
+		g.Attributes = map[string]any{"description": "changed"}
+		if _, err := e.populate(t, c, t1, g); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	t.Run("activeDIQ attribute edit, native member add", func(t *testing.T) {
+		storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+			e := run(t, s, "description")
+			if n, op := linked(t, e, true); n != 1 || op != 0 {
+				t.Errorf("member rows = %d, linked = %d, want 1 native (not recorded)", n, op)
+			}
+			if n, op := linked(t, e, false); n != 1 || op != 1 {
+				t.Errorf("attribute rows = %d, linked = %d, want 1 linked", n, op)
+			}
+		})
+	})
+	t.Run("activeDIQ member add, native attribute edit", func(t *testing.T) {
+		storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+			e := run(t, s, "member")
+			if n, op := linked(t, e, true); n != 1 || op != 1 {
+				t.Errorf("member rows = %d, linked = %d, want 1 linked", n, op)
+			}
+			if n, op := linked(t, e, false); n != 1 || op != 0 {
+				t.Errorf("attribute rows = %d, linked = %d, want 1 native (not recorded)", n, op)
+			}
+		})
+	})
 }

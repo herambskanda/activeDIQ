@@ -493,9 +493,10 @@ const (
 
 // memberChangeTail is the tail of a statement that has a CTE tr (member_guid, action) of the member edges
 // this statement flipped: it records them as member changes against the change row of the group at this
-// observation (T-2591). The change row is the one the object upsert wrote at this observation for an
-// ordinary change that is not automatic-only; when there is none, an 'edited' row naming the attribute
-// member is written, linked to its activeDIQ operation when one wrote the members in the interval.
+// observation (T-2591). The change row is always the group's own 'edited' row naming the attribute
+// member (one per observation: the add and the remove statements share it), linked to its activeDIQ operation only when an operation wrote the members in the interval. It is
+// never attached to an ordinary row of the same observation: that row's link was computed from its own
+// attributes, so a native member change would be credited to an operation (or the reverse).
 // Nothing is recorded for an Entra connection or before the connection's first completed pass (the
 // baseline), the same rule as the object history. $1 is the connection, $2 the group and $3 the observation time; they are
 // fixed placeholders, never data (a constant so the O3 fitness check can fold it).
@@ -512,8 +513,7 @@ const memberChangeTail = `,
 			AND EXISTS (SELECT 1 FROM public.connections k WHERE k.tenant_id = ` + mcT + ` AND k.id = ` + mcC + ` AND k.kind = 'ad_forest')),
 		ex AS (SELECT x.change_id FROM public.directory_object_changes x, gate
 			WHERE x.tenant_id = ` + mcT + ` AND x.connection_id = ` + mcC + ` AND x.object_guid = ` + mcG + ` AND x.observed_at = ` + mcO + `
-			AND x.change_kind IN ('created', 'edited', 'moved', 'renamed') AND NOT x.automatic_only
-			ORDER BY (x.change_kind = 'edited') DESC, x.change_id LIMIT 1),
+			AND x.change_kind = 'edited' AND x.attributes_changed = ARRAY['member'] ORDER BY x.change_id LIMIT 1),
 		newchg AS (
 			INSERT INTO public.directory_object_changes (tenant_id, connection_id, object_guid, change_kind, object_kind, attributes_changed,
 				automatic_only, name, sam_account_name, dn, observed_at, operation_id, operation_principal)

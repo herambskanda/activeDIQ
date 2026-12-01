@@ -17,8 +17,20 @@ import (
 // member, and a password write is named by the attribute that moves with it, pwdLastSet, so the sync's
 // pwdLastSet change is covered without any secret name reaching the table.
 func recordOperationEffect(ctx context.Context, q store.Tx, a operation.AppliedStep) error {
-	if a.Target.Connection == "" || a.Target.GUID == "" || a.Kind == writechange.KeyObjectCreate || a.Requester.ID == "" {
+	e, ok := effectOf(a)
+	if !ok {
 		return nil
+	}
+	if err := (inventory.Writer{}).RecordEffect(ctx, q, e); err != nil && err != inventory.ErrInvalid { // an id the inventory cannot key: nothing to link
+		return err
+	}
+	return nil
+}
+
+// effectOf maps an applied step to the effect the inventory stores; false when the step has none to link.
+func effectOf(a operation.AppliedStep) (inventory.OperationEffect, bool) {
+	if a.Target.Connection == "" || a.Target.GUID == "" || a.Kind == writechange.KeyObjectCreate || a.Requester.ID == "" {
+		return inventory.OperationEffect{}, false
 	}
 	var names []string
 	if a.Kind == writechange.KeyObjectDelete {
@@ -35,14 +47,10 @@ func recordOperationEffect(ctx context.Context, q store.Tx, a operation.AppliedS
 		}
 	}
 	if len(names) == 0 {
-		return nil
+		return inventory.OperationEffect{}, false
 	}
-	err := inventory.Writer{}.RecordEffect(ctx, q, inventory.OperationEffect{
+	return inventory.OperationEffect{
 		Ref:       inventory.Ref{Connection: inventory.ConnectionID(strings.ToLower(a.Target.Connection)), Object: inventory.GUID(strings.ToLower(a.Target.GUID))},
 		Operation: a.Operation, Principal: string(a.Requester.ID), Attributes: names, AppliedAt: a.StartedAt,
-	})
-	if err == inventory.ErrInvalid { // an id the inventory cannot key (not a directory object): nothing to link
-		return nil
-	}
-	return err
+	}, true
 }
