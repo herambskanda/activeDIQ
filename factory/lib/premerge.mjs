@@ -23,6 +23,8 @@ import { spawn } from 'node:child_process';
 import { git } from './git.mjs';
 import { FactoryError } from './errors.mjs';
 import { signalGroup } from './procgroup.mjs';
+import { DEFAULT_STALL_MINUTES, StallWatch, procAvailable } from './stallwatch.mjs';
+import { appendEvent } from './store.mjs';
 import { branchName } from './worktree.mjs';
 
 const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
@@ -32,6 +34,10 @@ export const PRE_MERGE_DEFAULTS = Object.freeze({
   enabled: false,
   argv: ['make', '-k', 'ci'],
   timeout_minutes: 120,
+  // Step 1d: a gate run whose whole process tree (plus Docker) shows no progress at all for this many minutes is
+  // stopped as hung and retried, long before `timeout_minutes`. It is "could not judge": never a pass, never a refusal.
+  // 0 = off. See lib/stallwatch.mjs for what counts as progress.
+  stall_minutes: DEFAULT_STALL_MINUTES,
   // T-1067: a cheap check that runs on the merge result BEFORE the full command. Each branch passes
   // the migration-numbering test on its own; two parallel branches that both add 00NN only collide
   // once merged, and a red `main` can hide that failure from the ratchet. `null` = off.
@@ -106,6 +112,9 @@ export function preMergeSettings(config) {
   const s = { ...PRE_MERGE_DEFAULTS, ...(config.dispatcher?.pre_merge ?? {}) };
   if (!Array.isArray(s.argv) || !s.argv.length || s.argv.some((a) => typeof a !== 'string')) {
     throw new FactoryError('dispatcher.pre_merge.argv must be a non-empty array of strings');
+  }
+  if (typeof s.stall_minutes !== 'number' || !Number.isFinite(s.stall_minutes) || s.stall_minutes < 0) {
+    throw new FactoryError('dispatcher.pre_merge.stall_minutes must be 0 (off) or a number of minutes above 0');
   }
   if (!Number.isInteger(s.train_size) || s.train_size < 1) {
     throw new FactoryError('dispatcher.pre_merge.train_size must be a whole number of at least 1');
@@ -532,11 +541,17 @@ export function startLogTiming(logFile, argv, everyMs = 2000) {
   return () => { clearInterval(timer); sample(); };
 }
 
+/** The watchdog window in ms, 0 = off. @param {{stall_minutes?: number}} settings */
+export const stallMs = (settings) => Math.round((settings.stall_minutes ?? 0) * 60_000);
+
 /**
  * Run argv in cwd, both streams to `logFile`. Kills the whole process group on timeout or abort.
- * @returns {Promise<{code: number, timedOut: boolean, aborted: boolean}>}
+ * With `stallMs` a watchdog (lib/stallwatch.mjs) also kills it when nothing in its process tree moved for that long;
+ * `stalled` is then true and the exit code means nothing: callers must treat it as "no verdict", like `timedOut`.
+ * `stallEveryMs` and `stallProc` are for tests.
+ * @returns {Promise<{code: number, timedOut: boolean, aborted: boolean, stalled: boolean, stallNote?: string}>}
  */
-export function runLogged(argv, cwd, logFile, { timeoutMs, signal, env = process.env, timing = false, timingEveryMs } = {}) {
+export function runLogged(argv, cwd, logFile, { timeoutMs, signal, env = process.env, timing = false, timingEveryMs, stallMs = 0, stallEveryMs, stallProc } = {}) {
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   const fd = fs.openSync(logFile, 'w');
   const stopTiming = timing ? startLogTiming(logFile, argv, timingEveryMs) : () => {};
@@ -556,16 +571,47 @@ export function runLogged(argv, cwd, logFile, { timeoutMs, signal, env = process
     const stop = () => { killGroup('SIGTERM'); setTimeout(() => killGroup('SIGKILL'), 15_000).unref(); };
     const timer = timeoutMs ? setTimeout(() => { timedOut = true; stop(); }, timeoutMs) : null;
     const onAbort = () => { aborted = true; stop(); };
+    let stalled = false;
+    let stallNote;
+    let watchdog = null;
+    if (stallMs > 0 && procAvailable(stallProc?.procRoot)) {
+      const watch = new StallWatch({ rootPid: child.pid, logFile, ...stallProc });
+      const every = stallEveryMs ?? Math.min(30_000, Math.max(20, stallMs / 4));
+      let sampling = false;
+      watchdog = setInterval(async () => {
+        if (aborted || timedOut || stalled || sampling) return; // a stop or the timeout already decided
+        sampling = true;
+        let seen;
+        try { await watch.refresh(); seen = watch.sample(); } catch { return; } finally { sampling = false; } // a sampling error is never a hang
+        if (aborted || timedOut || stalled) return;
+        if (seen.idleMs >= stallMs) {
+          stalled = true;
+          stallNote = `no progress for ${Math.round(seen.idleMs / 600) / 100} minutes (last: ${seen.why}; ${seen.treeSize} process(es) in the tree)`;
+          stop();
+        }
+      }, every);
+      watchdog.unref();
+    }
     signal?.addEventListener('abort', onAbort, { once: true });
     child.on('error', (err) => {
-      stopTiming(); clearTimeout(timer); signal?.removeEventListener('abort', onAbort); fs.closeSync(fd);
+      stopTiming(); clearTimeout(timer); clearInterval(watchdog); signal?.removeEventListener('abort', onAbort); fs.closeSync(fd);
       reject(new FactoryError(`could not start ${argv[0]}: ${err.message}`));
     });
     child.on('close', (code) => {
-      stopTiming(); clearTimeout(timer); signal?.removeEventListener('abort', onAbort); fs.closeSync(fd);
-      resolve({ code: code ?? -1, timedOut, aborted });
+      stopTiming(); clearTimeout(timer); clearInterval(watchdog); signal?.removeEventListener('abort', onAbort); fs.closeSync(fd);
+      resolve({ code: code ?? -1, timedOut, aborted, stalled, stallNote });
     });
   });
+}
+
+/**
+ * The error for a run the watchdog stopped as hung. It is the same kind as a timeout: the gate could not judge, nothing
+ * merges and nothing is refused, and the dispatcher counts it in the no-verdict streak (gatestreak.mjs) and retries.
+ */
+export function stalledError(ctx, what, ran, log) {
+  const text = `pre-merge: ${what} was stopped as hung: ${ran.stallNote} (${log})`;
+  try { appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text }); } catch { /* the event is a note; the error is the signal */ }
+  return new FactoryError(text);
 }
 
 export function readLog(file) {
@@ -824,8 +870,9 @@ async function baseline(ctx, settings, mainSha, mainTree, { signal }) {
   const identity = await addDetached(ctx, dir, mainSha);
   try {
     const startedAt = new Date();
-    const ran = await runLogged(settings.argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true });
+    const ran = await runLogged(settings.argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true, stallMs: stallMs(settings) });
     if (ran.aborted) throw new FactoryError(`pre-merge: the baseline run on main was stopped (${log})`);
+    if (ran.stalled) throw stalledError(ctx, 'the baseline run on main', ran, log);
     if (ran.timedOut) {
       const near = await nearestBaseline(ctx, mainTree, entries);
       const why = `the baseline run on main ${mainSha.slice(0, 12)} timed out after ${settings.timeout_minutes} minutes (${log})`;
@@ -1067,8 +1114,9 @@ async function completeRun(ctx, settings, dir, identity, code, log, { signal, ba
   const flags = settings.argv.slice(1).filter((a) => a.startsWith('-') || a.includes('='));
   const argv = ['make', ...(flags.includes('-k') ? flags : ['-k', ...flags]), ...jobs];
   const log2 = log.replace(/\.log$/, '-skipped.log');
-  const ran = await runLogged(argv, dir, log2, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true });
+  const ran = await runLogged(argv, dir, log2, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true, stallMs: stallMs(settings) });
   if (ran.aborted) throw new FactoryError(`pre-merge: the run of the jobs behind ${failed.join(', ')} was stopped (${log2})`);
+  if (ran.stalled) throw stalledError(ctx, `the run of the jobs behind ${failed.join(', ')}`, ran, log2);
   if (ran.timedOut) return { why: `${failed.join(', ')} failed and the run of the ${jobs.length} job(s) behind it (${jobs.join(', ')}) timed out` };
   assertTreeIntact(dir, identity, log2);
   const done = { ...complete, ran: { argv, log: log2, jobs } };
@@ -1158,8 +1206,9 @@ async function retryFailedJobs(ctx, settings, dir, head, log, members, { signal 
   const asked = settings.argv[0] === 'make' ? new Set([...head.keys()].map((k) => /^FAILED (\S+)$/.exec(k)?.[1]).filter(Boolean)) : null;
   let failed = false;
   for (const r of runs) {
-    const ran = await runLogged(r.argv, dir, r.log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: false });
+    const ran = await runLogged(r.argv, dir, r.log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: false, stallMs: stallMs(settings) });
     if (ran.aborted) throw new FactoryError(`pre-merge: the re-run of the failed jobs was stopped (${r.log})`);
+    if (ran.stalled) throw stalledError(ctx, 'the re-run of the failed jobs', ran, r.log);
     if (ran.timedOut) return null;
     if (ran.code !== 0) failed = true;
     if (asked && !r.scopedGo && ran.code !== 0) {
@@ -1384,7 +1433,8 @@ export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pi
     const withRenumber = (verdict) => ({ ...verdict, mainSha, ...(renumber ? { renumber } : {}) });
     const withTiming = (text) => (numberingSeconds === null ? text : `${text}; migration numbering checked in ${numberingSeconds} s`);
     const startedAt = new Date();
-    const ran = await runLogged(settings.argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true });
+    const ran = await runLogged(settings.argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true, stallMs: stallMs(settings) });
+    if (ran.stalled) throw stalledError(ctx, `${settings.argv.join(' ')} on ${label}`, ran, log);
     if (ran.timedOut) throw new FactoryError(`pre-merge: ${settings.argv.join(' ')} on ${label} timed out after ${settings.timeout_minutes} minutes (${log})`);
     if (ran.aborted) throw new FactoryError(`pre-merge: the run for ${label} was stopped (${log})`);
     assertTreeIntact(dir, identity, log);
