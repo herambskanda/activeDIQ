@@ -2,7 +2,7 @@
 title: Upgrading an existing install
 status: draft
 owner: devops-engineer
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 # Upgrading an existing install
@@ -11,7 +11,15 @@ updated: 2026-11-30
 
 1. Stop the server.
 2. Take a full database backup as a PostgreSQL superuser (tenant tables force row-level security), and keep the
-   old program with it. This backup is the way back: see Rolling back.
+   old program's installer or binary. This backup is the way back: see Rolling back.
+   - The backup holds every tenant's data and the encrypted directory credentials. Store it where only the
+     database administrators can read it.
+   - **Never put the key material in the same backup set or location as the database backup**: not
+     `ACTIVEDIQ_KEK_DIR` and not the file named by `ACTIVEDIQ_KEK_PASSPHRASE_FILE` (TM-TB5-T4,
+     `architecture/keys-custody-design.md`). Whoever holds both can decrypt the directory credentials. Keep only
+     the old program's installer or binary, never an archive of the install directory with its keys.
+   - A restore needs the KEK that was in force when the backup was taken. Without it the encrypted directory
+     credentials in the backup cannot be decrypted and must be re-entered.
 3. Revoke the large-object functions (T-1352). Run this as a PostgreSQL superuser, connected to the activeDIQ
    database (not `postgres`: the revoke is per database). The migration role cannot do it. An install created
    before T-1352 has not had this step. It is safe to repeat.

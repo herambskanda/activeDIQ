@@ -228,6 +228,20 @@ func TestUpgradeRunbookQuotesTheRevoke(t *testing.T) {
 	}
 }
 
+// The backup step must keep the key material out of the database backup set (TM-TB5-T4); a whole-install
+// archive beside the backup hands over the directory credentials.
+func TestUpgradeRunbookKeepsKeysOutOfTheBackup(t *testing.T) {
+	b, err := os.ReadFile("../../../../knowledge/development/runbooks/upgrade.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"TM-TB5-T4", "ACTIVEDIQ_KEK_DIR", "ACTIVEDIQ_KEK_PASSPHRASE_FILE", "same backup set", "KEK that was in force"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("runbooks/upgrade.md backup step no longer mentions %q", want)
+		}
+	}
+}
+
 func TestRealServers(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		ctx := context.Background()
