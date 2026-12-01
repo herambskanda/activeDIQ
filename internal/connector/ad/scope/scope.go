@@ -151,3 +151,17 @@ func (o Operation) Attributes() []string { return append([]string(nil), o.attrib
 // Controls returns the operation's escape controls, to be sent with the caller's own non-escape
 // controls (SD flags).
 func (o Operation) Controls() []ldap.Control { return append([]ldap.Control(nil), o.controls...) }
+
+// Advertised reports which of the two ChangeTracking controls a DC lists in its rootDSE
+// supportedControl. It only reads the list; it builds no control.
+func Advertised(supported []string) (dirSync, showDeleted bool) {
+	for _, c := range supported {
+		switch c {
+		case oidDirSync:
+			dirSync = true
+		case oidShowDeleted:
+			showDeleted = true
+		}
+	}
+	return dirSync, showDeleted
+}

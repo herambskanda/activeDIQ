@@ -131,6 +131,22 @@ type Describer interface {
 	IsSamba(ctx context.Context) (bool, error)
 }
 
+// DetailDescriber is the optional detail half of Describe: the DC list with per-DC facts, the forest
+// deletion settings and the schema fingerprint. A provider without it answers Describe with the
+// topology only.
+type DetailDescriber interface {
+	// DomainControllerList lists the DCs of the domain NC from the configuration NC, reachable or not.
+	DomainControllerList(ctx context.Context, domainNC adguid.GUID) ([]DC, error)
+	// DCFacts reads one DC's own facts: the bound DC when host is empty, else a short-lived session
+	// on that host only (never another server).
+	DCFacts(ctx context.Context, host, domainHead string) (*ad.DCFacts, error)
+	ForestSettings(ctx context.Context) (ad.ForestSettings, error)
+	// SchemaFingerprint is "" when the DC does not expose one.
+	SchemaFingerprint(ctx context.Context) (string, error)
+	// Servers are the configured DCs, the attempts an unreachable answer names.
+	Servers() []string
+}
+
 // SchemaObject is one attribute or class of the forest's schema.
 type SchemaObject struct {
 	Name        string // lDAPDisplayName
