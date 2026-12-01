@@ -174,3 +174,14 @@ test('the same crash on main is not counted against the ticket', async () => {
   const r = await run({ onMain: { 'go-crash.txt': 'x\n' }, branch: {}, retry: false });
   assert.equal(r.verdict.status, 'pass', r.verdict.summary);
 });
+
+test('the default list holds the short full-run checks, and every fitness target in it is part of make fitness', () => {
+  const script = fs.readFileSync(path.join(REAL_FACTORY, 'bin', 'light-filter.sh'), 'utf8');
+  const list = /^LIGHT_FITNESS="\$\{LIGHT_FITNESS:-([^}]+)\}"$/m.exec(script)?.[1].split(' ') ?? [];
+  for (const t of ['fitness-agent-host', 'fitness-group-member', 'fitness-platform-scope', 'fitness-connector-repl', 'fitness-oracles', 'fitness-packaging', 'fitness-stack']) {
+    assert.ok(list.includes(t), `${t} is not in the quick check`);
+  }
+  const mk = fs.readFileSync(path.join(REAL_FACTORY, '..', 'tools', 'ci', 'ci.mk'), 'utf8');
+  const full = /^fitness:([^#\n]*)/m.exec(mk)[1].trim().split(/\s+/);
+  assert.deepEqual(list.filter((t) => t.startsWith('fitness-') && !full.includes(t)), []);
+});

@@ -4,7 +4,7 @@
  * See knowledge/product/design-system/brand-guidelines.md for clear space, minimum size and misuse.
  */
 
-/* Wordmark: "active" in Plex Sans 600 over ink, "DIQ" in Plex Mono 500 in cobalt behind a 2 px rule. */
+/* Wordmark: "active" in Plex Sans 600 over ink, "DIQ" in Plex Mono 500 in teal behind a 2 px rule. */
 .diq-wordmark {
   display: inline-flex;
   align-items: baseline;

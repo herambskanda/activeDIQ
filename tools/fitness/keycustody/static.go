@@ -166,7 +166,6 @@ var (
 	// requiredForm is the only expansion that is not a default: ${VAR:?msg} / ${VAR?msg} fail when VAR is
 	// unset, so the operator has to choose.
 	requiredForm = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*:?\?[^}]*\}`)
-	valueToken   = regexp.MustCompile(`^[^\s;&|#,}\]\\]+`)
 	// providerRead is a read of the provider variable itself, `${<KEK prefix>PROVIDER<op><body>}`, as in a
 	// launcher guard `: "${<KEK prefix>PROVIDER:?must choose}"`. It is not an assignment: the ?-forms and an
 	// empty `${NAME:-}` (a test for "unset") are the operator-must-choose shapes; `${NAME:-x}`, `${NAME:=x}`
@@ -189,11 +188,22 @@ func providerDefault(line string) bool {
 	}
 	segs, _ := providerSegments(providerRead.ReplaceAllString(line, ""))
 	for _, sg := range segs {
+		if continuesOnNextLine(sg) {
+			continue // judged with the following lines by providerDefaultLines (T-1766)
+		}
 		if providerValueDefault(sg.text) {
 			return true
 		}
 	}
 	return false
+}
+
+// continuesOnNextLine is true for a value that is only a line-continuation backslash, or (YAML) a block
+// scalar header: the value is on the next lines, so the line alone says nothing.
+func continuesOnNextLine(sg providerSeg) bool {
+	rest := strings.TrimSpace(commentTailRE.ReplaceAllString(sg.text, ""))
+	rest = strings.TrimSpace(strings.NewReplacer(`"`, "", `'`, "").Replace(rest))
+	return rest == `\` || sg.colon && blockScalarRE.MatchString(rest)
 }
 
 // providerSeg is the text after one assignment of the provider setting. colon: the separator was ':' (YAML,
@@ -292,17 +302,39 @@ func providerDefaultLines(lines []string) []int {
 	return out
 }
 
-// providerValueDefault judges the text that follows one assignment of the provider setting.
+// providerValueDefault judges the text that follows one assignment of the provider setting. It is an
+// allow-list (T-1768): the value is compliant only when it is empty (bare, or `""` / `”`), a comment
+// (`#` at the start of the text or after whitespace), or ends at a terminator right after the separator
+// (`;`, `&&`, `||`, and the JSON / flow-YAML `,` `}` `]`). Anything else is a default, including a YAML
+// anchor (`&a passphrase`), a YAML tag or alias, a `\u0070` / `\x70` escape that decodes to a value, a
+// block-scalar `|`, and a backslash.
 func providerValueDefault(rest string) bool {
 	rest = requiredForm.ReplaceAllString(rest, "")
-	rest = strings.TrimLeft(rest, " \t\"'")
-	rest = strings.ReplaceAll(rest, `"`, "")
-	rest = strings.ReplaceAll(rest, `'`, "")
-	// A backslash before an ordinary character is an escape the shell drops: NAME=\passphrase is "passphrase".
-	if len(rest) > 1 && rest[0] == '\\' && rest[1] != ' ' && rest[1] != '\t' && rest[1] != '\\' {
-		rest = rest[1:]
+	spaced := true // whitespace (or the start) precedes the cursor, so a `#` starts a comment
+	for {
+		t := strings.TrimLeft(rest, " \t")
+		if t != rest {
+			spaced = true
+		}
+		rest = t
+		if len(rest) >= 2 && (rest[0] == '"' || rest[0] == '\'') && rest[1] == rest[0] {
+			rest, spaced = rest[2:], false // an empty quoted string adds no value
+			continue
+		}
+		break
 	}
-	return valueToken.MatchString(rest)
+	if rest == "" || rest[0] == '"' && len(rest) == 1 || rest[0] == '\'' && len(rest) == 1 {
+		return false
+	}
+	if rest[0] == '#' {
+		return !spaced
+	}
+	for _, term := range []string{";", "&&", "||", ",", "}", "]"} {
+		if strings.HasPrefix(rest, term) {
+			return false
+		}
+	}
+	return true
 }
 
 var (
