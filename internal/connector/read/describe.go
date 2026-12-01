@@ -56,6 +56,15 @@ func (h *Handler) Describe(ctx context.Context, req *connectorv1.DescribeRequest
 		DescribedAt:       timestamppb.New(h.now()),
 		Limits:            &connectorv1.Limits{MaxPageSize: top.Limits.MaxPageSize, MaxValueRange: top.Limits.MaxValueRange},
 	}
+	// The schema fingerprint is DescribeSchema's, computed over the same mapped attributes, so a caller
+	// that holds this value knows whether its cached schema is current.
+	if _, ok := h.prov.(provider.SchemaDescriber); ok {
+		_, fp, err := h.loadSchema(ctx)
+		if err != nil {
+			return nil, mapAD(err, before)
+		}
+		out.SchemaFingerprint = fp
+	}
 	// The bound DC answered live above, so one DC is reachable. A source that cannot tell Samba from
 	// Windows (or fails to) is reported as UNVERIFIED, never SUPPORTED (rule 7).
 	samba := true
