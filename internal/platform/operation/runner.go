@@ -112,6 +112,11 @@ type AppliedStep struct {
 	// diff, in plan order. A secret value is in neither.
 	Kind       string
 	Attributes []string
+	// Values are the non-secret values the step wrote, by Attributes name (a secret change has none).
+	// Member-change steps carry the member GUID under the name "~member".
+	Values map[string][]string
+	// AppliedAt is when the step was recorded as applied, the end of its write window.
+	AppliedAt time.Time
 	// Requester is the principal the operation was requested by.
 	Requester authority.Principal
 	// StartedAt is when the step was claimed, which is before the write began. On a recovered re-claim it is

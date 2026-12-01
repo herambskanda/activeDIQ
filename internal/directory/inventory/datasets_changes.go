@@ -104,10 +104,14 @@ func objectChangeMembersDataset() report.Dataset {
 	return report.Dataset{
 		ID: DatasetObjectChangeMembers,
 		Base: report.Relation{Table: "directory_object_member_changes",
-			Joins: []report.RowJoin{{Anchor: "mbr", On: report.SQL("{rel.mbr}.connection_id = {t}.connection_id AND {rel.mbr}.object_guid = {t}.member_guid")}}},
+			Joins: []report.RowJoin{
+				{Anchor: "grp", On: report.SQL("{rel.grp}.connection_id = {t}.connection_id AND {rel.grp}.object_guid = {t}.group_guid")},
+				{Anchor: "mbr", On: report.SQL("{rel.mbr}.connection_id = {t}.connection_id AND {rel.mbr}.object_guid = {t}.member_guid")}}},
 		RowKey: report.SQL("{t}.change_id::text || ':' || {t}.member_guid::text || ':' || {t}.action"),
-		Anchors: []report.Anchor{{ID: "mbr", Table: "directory_objects", Mode: report.RowAnchor, Project: idents("connection_id", "object_guid", "nc_guid", "sam_account_name", "display_name", "rdn", "kind"),
-			Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"}},
+		Anchors: []report.Anchor{{ID: "grp", Table: "directory_objects", Mode: report.RowAnchor, Project: idents("object_guid"),
+			Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"},
+			{ID: "mbr", Table: "directory_objects", Mode: report.RowAnchor, Project: idents("connection_id", "object_guid", "nc_guid", "sam_account_name", "display_name", "rdn", "kind"),
+				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"}},
 		Columns:   cols,
 		Freshness: report.FreshNCWatermark,
 		Tables:    []string{"directory_object_member_changes", "directory_objects"},

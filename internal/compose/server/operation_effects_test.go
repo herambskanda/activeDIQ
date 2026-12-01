@@ -33,7 +33,40 @@ func Test_effectOf_maps_an_applied_step(t *testing.T) {
 				t.Errorf("effect = %+v", e)
 			}
 		}},
-		{name: "member diff strips the tilde", mod: func(a *operation.AppliedStep) { a.Attributes = []string{"~member", "description"} }, want: []string{"member", "description"}},
+		{name: "member add is linked by guid", mod: func(a *operation.AppliedStep) {
+			a.Kind = writechange.KeyGroupMemberAdd
+			a.Attributes = []string{"~member", "~memberClass"}
+			a.Values = map[string][]string{"~member": {"CCCCCCCC-0000-4000-8000-000000000003"}, "~memberClass": {"user"}}
+		}, want: []string{"member"}, check: func(t *testing.T, e inventory.OperationEffect) {
+			if !reflect.DeepEqual(e.MemberAdds, []inventory.GUID{"cccccccc-0000-4000-8000-000000000003"}) || len(e.MemberRemoves) != 0 {
+				t.Errorf("adds = %v removes = %v", e.MemberAdds, e.MemberRemoves)
+			}
+		}},
+		{name: "member remove is linked by guid", mod: func(a *operation.AppliedStep) {
+			a.Kind = writechange.KeyGroupMemberRemove
+			a.Attributes = []string{"~member"}
+			a.Values = map[string][]string{"~member": {"cccccccc-0000-4000-8000-000000000003"}}
+		}, want: []string{"member"}, check: func(t *testing.T, e inventory.OperationEffect) {
+			if len(e.MemberAdds) != 0 || len(e.MemberRemoves) != 1 {
+				t.Errorf("adds = %v removes = %v", e.MemberAdds, e.MemberRemoves)
+			}
+		}},
+		{name: "written value is kept for the match", mod: func(a *operation.AppliedStep) {
+			a.Values = map[string][]string{"description": {"x"}}
+			a.AppliedAt = at.Add(time.Second)
+		}, want: []string{"description"}, check: func(t *testing.T, e inventory.OperationEffect) {
+			if !reflect.DeepEqual(e.Values, map[string][]string{"description": {"x"}}) || !e.WindowEnd.Equal(at.Add(time.Second)) {
+				t.Errorf("values = %v window end = %v", e.Values, e.WindowEnd)
+			}
+		}},
+		{name: "password has no value, only the pwdLastSet name", mod: func(a *operation.AppliedStep) {
+			a.Attributes = []string{"unicodePwd"}
+			a.Values = nil
+		}, want: []string{"pwdLastSet"}, check: func(t *testing.T, e inventory.OperationEffect) {
+			if len(e.Values) != 0 {
+				t.Errorf("values = %v", e.Values)
+			}
+		}},
 		{name: "unicodePwd is named pwdLastSet", mod: func(a *operation.AppliedStep) { a.Attributes = []string{"unicodePwd"} }, want: []string{"pwdLastSet"}},
 		{name: "userPassword is named pwdLastSet", mod: func(a *operation.AppliedStep) { a.Attributes = []string{"userPassword"} }, want: []string{"pwdLastSet"}},
 		{name: "delete", mod: func(a *operation.AppliedStep) { a.Kind = writechange.KeyObjectDelete; a.Attributes = nil }, want: []string{inventory.EffectDeleted}},

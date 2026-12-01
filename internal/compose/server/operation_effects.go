@@ -33,17 +33,30 @@ func effectOf(a operation.AppliedStep) (inventory.OperationEffect, bool) {
 		return inventory.OperationEffect{}, false
 	}
 	var names []string
+	values := map[string][]string{}
+	var adds, removes []inventory.GUID
 	if a.Kind == writechange.KeyObjectDelete {
 		names = []string{inventory.EffectDeleted}
 	}
-	for _, n := range a.Attributes {
-		n = strings.TrimPrefix(n, "~")
+	for _, raw := range a.Attributes {
+		n := strings.TrimPrefix(raw, "~")
 		switch {
-		case n == "":
+		case n == "", raw == writechange.AttrMemberClass:
+		case raw == writechange.AttrMember: // the member's GUID is what a member change is linked by, never the attribute value
+			names = append(names, "member")
+			g := inventory.GUID(strings.ToLower(first(a.Values[raw])))
+			if a.Kind == writechange.KeyGroupMemberRemove {
+				removes = append(removes, g)
+			} else {
+				adds = append(adds, g)
+			}
 		case strings.EqualFold(n, "unicodePwd"), strings.EqualFold(n, "userPassword"):
-			names = append(names, "pwdLastSet")
+			names = append(names, "pwdLastSet") // linked by the write window, not by value
 		default:
 			names = append(names, n)
+			if v, ok := a.Values[raw]; ok {
+				values[n] = v
+			}
 		}
 	}
 	if len(names) == 0 {
@@ -51,6 +64,14 @@ func effectOf(a operation.AppliedStep) (inventory.OperationEffect, bool) {
 	}
 	return inventory.OperationEffect{
 		Ref:       inventory.Ref{Connection: inventory.ConnectionID(strings.ToLower(a.Target.Connection)), Object: inventory.GUID(strings.ToLower(a.Target.GUID))},
-		Operation: a.Operation, Principal: string(a.Requester.ID), Attributes: names, AppliedAt: a.StartedAt,
+		Operation: a.Operation, Principal: string(a.Requester.ID), Attributes: names, AppliedAt: a.StartedAt, WindowEnd: a.AppliedAt,
+		Values: values, MemberAdds: adds, MemberRemoves: removes,
 	}, true
+}
+
+func first(v []string) string {
+	if len(v) == 0 {
+		return ""
+	}
+	return v[0]
 }

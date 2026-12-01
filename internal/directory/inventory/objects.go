@@ -748,7 +748,11 @@ const upsertObjectSQL = `WITH old AS (
 		CROSS JOIN LATERAL (SELECT r.kind, r.attrs FROM (VALUES (c.kind, c.attrs), ('credential', cl.cred), ('permissions', cl.perm), ('unknown', cl.unk)) AS r(kind, attrs)
 			WHERE (r.kind = c.kind AND (c.kind <> 'edited' OR cardinality(r.attrs) > 0))
 				OR (r.kind IN ('credential', 'permissions', 'unknown') AND c.kind IN ('edited', 'moved', 'renamed') AND cardinality(r.attrs) > 0)) rw
-		LEFT JOIN LATERAL public.inventory_operation_link($1::uuid, $2::uuid, COALESCE(old.observed_at, '-infinity'::timestamptz), $22::timestamptz, rw.kind, rw.attrs) op ON true
+		LEFT JOIN LATERAL public.inventory_operation_link($1::uuid, $2::uuid, COALESCE(old.observed_at, '-infinity'::timestamptz), $22::timestamptz, rw.kind, rw.attrs,
+			(SELECT COALESCE(jsonb_object_agg(lower(j.key), j.value), '{}'::jsonb) FROM jsonb_each($19::jsonb) j)
+				|| jsonb_build_object('samaccountname', to_jsonb($11::text), 'userprincipalname', to_jsonb($12::text), 'displayname', to_jsonb($13::text),
+					'useraccountcontrol', to_jsonb($31::bigint::text), 'primarygroupid', to_jsonb($32::bigint::text)),
+			$16::timestamptz) op ON true
 		WHERE $38::boolean AND c.kind IS NOT NULL)
 	SELECT ins.inserted,
 		COALESCE((SELECT o.parent_guid IS DISTINCT FROM ins.parent_guid OR o.ancestry <> ins.ancestry FROM old o), false),

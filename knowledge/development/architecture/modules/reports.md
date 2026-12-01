@@ -895,13 +895,25 @@ change has member rows. No security descriptor is stored today, so `permissions`
 stores one; until then the detail's `descriptorRead` is `false` (contract).
 
 **Actor.** `operation_id` and `operation_principal` are set only when activeDIQ wrote the change: the
-operation runner's `OnApplied` hook records what each applied directory step wrote (`inventory_operation_effects`,
-attribute names only) and the sync links an observed change to an effect on the same object, written inside
-the observation interval, whose attributes cover **every** attribute of the change. A change not so covered,
+operation runner's `OnApplied` hook records what each applied directory step wrote
+(`inventory_operation_effects`: attribute names, the non-secret values written, the member GUIDs added or
+removed, and the step's write window) and the sync links an observed change to an effect on the same object,
+written inside the observation interval, only when **what was observed matches what the operation wrote**
+(T-2591, security review): every attribute of the change is named by the effect and its observed value equals
+the written value; a password reset (`pwdLastSet`, no value stored) matches only when the observed time lies
+in the step's write window plus 60 s of clock skew; a member change matches only for a member GUID the effect
+added or removed, on the same side, and each member is linked on its own, so one observation can yield an
+activeDIQ `[member]` row and a native one. Attributes the sync does not store as comparable values
+(`lockoutTime`, `accountExpires`, `lastLogonTimestamp`, SPN presence) are never linked by value. A change not so matched,
 a native change, a create (no GUID until the sync sees it) and any change before this ticket have both NULL:
-the actor is `notRecorded`, never a guessed user. Origin time and replication version are not recorded in
+the actor is `notRecorded`, never a guessed user. This is a heuristic with a fail-safe direction (a native
+overwrite is never credited to activeDIQ; an activeDIQ change may stay `notRecorded`); a native change that
+writes the same value as the operation inside the interval is indistinguishable and is linked. Origin time and replication version are not recorded in
 v1 (no replication metadata is delivered): `when.basis` is `observed` and attribute `originAt` / `version`
 are typed unknown until a source exists.
+
+**Scope of member rows.** `inventory.object_change_members` carries the changed group's GUID and anchors on
+both the group and the member: a row exists only when the group AND the member are in the viewer's scope.
 
 ### 3.4 Definitions, presets and the AST a run executes
 

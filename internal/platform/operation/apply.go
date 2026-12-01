@@ -497,11 +497,15 @@ func (r *Runner) recordIn(ctx context.Context, q store.Tx, t tenant.ID, c *claim
 		}
 		if r.cfg.OnApplied != nil && c.dc != "" {
 			names := make([]string, 0, len(c.plan.Diff))
+			values := make(map[string][]string, len(c.plan.Diff))
 			for _, d := range c.plan.Diff {
 				names = append(names, d.Attribute)
+				if !d.Secret {
+					values[d.Attribute] = append([]string(nil), d.After...)
+				}
 			}
 			if err := r.cfg.OnApplied(ctx, q, AppliedStep{Tenant: t, Operation: opID, Item: c.key.Item, Step: c.key.Step, Target: c.plan.Target,
-				Kind: c.plan.Kind, Attributes: names, Requester: c.op.Chain.Requester, StartedAt: c.claimedAt}); err != nil {
+				Kind: c.plan.Kind, Attributes: names, Values: values, AppliedAt: r.cfg.Now(), Requester: c.op.Chain.Requester, StartedAt: c.claimedAt}); err != nil {
 				return err
 			}
 		}

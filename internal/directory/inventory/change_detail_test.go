@@ -197,20 +197,13 @@ func Test_change_links_to_the_activediq_operation(t *testing.T) {
 		reg := e.registry(t)
 		c := e.adA
 		t1 := cdWorld(t, e, c)
-		eff := func(guid string, at time.Time, attrs ...string) {
-			t.Helper()
-			err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
-				return inventory.Writer{}.RecordEffect(ctx, tx, inventory.OperationEffect{Ref: inventory.Ref{Connection: c, Object: inventory.GUID(guid)},
-					Operation: cdOp, Principal: cdActors, Attributes: attrs, AppliedAt: at})
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
 		inside := hBase.Add(150 * time.Minute)
-		eff(cdAlice, inside, "description")           // covers alice's one change
-		eff(cdCarol, inside, "description")           // carol changed description AND displayName: not all covered
-		eff(cdStaff, inside, "member", "memberClass") // the adapter strips the diff's "~"; names are lower-cased
+		recordEffect(t, e, inventory.OperationEffect{Ref: inventory.Ref{Connection: c, Object: inventory.GUID(cdAlice)}, // covers alice's one change
+			Attributes: []string{"description"}, Values: map[string][]string{"description": {"x"}}, AppliedAt: inside})
+		recordEffect(t, e, inventory.OperationEffect{Ref: inventory.Ref{Connection: c, Object: inventory.GUID(cdCarol)}, // carol changed description AND displayName: not all covered
+			Attributes: []string{"description"}, Values: map[string][]string{"description": {"x"}}, AppliedAt: inside})
+		recordEffect(t, e, inventory.OperationEffect{Ref: inventory.Ref{Connection: c, Object: inventory.GUID(cdStaff)}, // names are lower-cased
+			Attributes: []string{"member"}, MemberAdds: []inventory.GUID{inventory.GUID(cdCarol)}, AppliedAt: inside})
 		alice := cdUser(cdAlice, "alice", 1101, nil)
 		alice.Attributes = map[string]any{"description": "x"}
 		carol := cdUser(cdCarol, "carol", 1103, nil)
@@ -239,6 +232,15 @@ func Test_change_links_to_the_activediq_operation(t *testing.T) {
 			t.Errorf("a member change the operation wrote must link: %v", r)
 		}
 	})
+}
+
+// recordEffect stores an effect of the operation cdOp (principal cdActors) in tenant a.
+func recordEffect(t *testing.T, e *env, ef inventory.OperationEffect) {
+	t.Helper()
+	ef.Operation, ef.Principal = cdOp, cdActors
+	if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error { return inventory.Writer{}.RecordEffect(ctx, tx, ef) }); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func Test_change_detail_tables_are_tenant_isolated_and_append_only(t *testing.T) {
@@ -293,21 +295,13 @@ func Test_member_change_link_is_decided_apart_from_other_attributes(t *testing.T
 		}
 		return n, withOp
 	}
-	eff := func(t *testing.T, e *env, c inventory.ConnectionID, attr string) {
-		t.Helper()
-		err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
-			return inventory.Writer{}.RecordEffect(ctx, tx, inventory.OperationEffect{Ref: inventory.Ref{Connection: c, Object: inventory.GUID(cdStaff)},
-				Operation: cdOp, Principal: cdActors, Attributes: []string{attr}, AppliedAt: hBase.Add(150 * time.Minute)})
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	run := func(t *testing.T, s *storetest.Server, attr string) *env {
+	run := func(t *testing.T, s *storetest.Server, ef inventory.OperationEffect) *env {
 		e := setup(t, s)
 		c := e.adA
 		t1 := cdWorld(t, e, c)
-		eff(t, e, c, attr)
+		ef.Ref = inventory.Ref{Connection: c, Object: inventory.GUID(cdStaff)}
+		ef.AppliedAt = hBase.Add(150 * time.Minute)
+		recordEffect(t, e, ef)
 		g := hGroup(cdStaff, "staff", 2001, cdAlice, cdCarol) // carol joins
 		g.Attributes = map[string]any{"description": "changed"}
 		if _, err := e.populate(t, c, t1, g); err != nil {
@@ -317,7 +311,7 @@ func Test_member_change_link_is_decided_apart_from_other_attributes(t *testing.T
 	}
 	t.Run("activeDIQ attribute edit, native member add", func(t *testing.T) {
 		storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-			e := run(t, s, "description")
+			e := run(t, s, inventory.OperationEffect{Attributes: []string{"description"}, Values: map[string][]string{"description": {"changed"}}})
 			if n, op := linked(t, e, true); n != 1 || op != 0 {
 				t.Errorf("member rows = %d, linked = %d, want 1 native (not recorded)", n, op)
 			}
@@ -328,7 +322,7 @@ func Test_member_change_link_is_decided_apart_from_other_attributes(t *testing.T
 	})
 	t.Run("activeDIQ member add, native attribute edit", func(t *testing.T) {
 		storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-			e := run(t, s, "member")
+			e := run(t, s, inventory.OperationEffect{Attributes: []string{"member"}, MemberAdds: []inventory.GUID{inventory.GUID(cdCarol)}})
 			if n, op := linked(t, e, true); n != 1 || op != 1 {
 				t.Errorf("member rows = %d, linked = %d, want 1 linked", n, op)
 			}
@@ -336,5 +330,119 @@ func Test_member_change_link_is_decided_apart_from_other_attributes(t *testing.T
 				t.Errorf("attribute rows = %d, linked = %d, want 1 native (not recorded)", n, op)
 			}
 		})
+	})
+}
+
+// A native change is never credited to an operation because the operation touched the same object or the
+// same attribute in the interval: the link needs what was observed to equal what the operation wrote.
+func Test_native_change_beside_an_operation_is_not_credited(t *testing.T) {
+	op := func(t *testing.T, e *env, where string, args ...any) (n, withOp int) {
+		t.Helper()
+		if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*), count(c.operation_id) FROM public.directory_object_changes c WHERE c.observed_at > $1 AND `+where,
+				append([]any{hBase.Add(2 * time.Hour)}, args...)...).Scan(&n, &withOp)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n, withOp
+	}
+	inside := hBase.Add(150 * time.Minute)
+	t.Run("member: activeDIQ adds carol, native adds bob", func(t *testing.T) {
+		storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+			e := setup(t, s)
+			c := e.adA
+			t1 := cdWorld(t, e, c)
+			recordEffect(t, e, inventory.OperationEffect{Ref: inventory.Ref{Connection: c, Object: inventory.GUID(cdStaff)},
+				Attributes: []string{"member"}, MemberAdds: []inventory.GUID{inventory.GUID(cdCarol)}, AppliedAt: inside})
+			if _, err := e.populate(t, c, t1, hGroup(cdStaff, "staff", 2001, cdAlice, cdCarol, cdBob)); err != nil {
+				t.Fatal(err)
+			}
+			for guid, want := range map[string]int{cdCarol: 1, cdBob: 0} {
+				var got int
+				if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
+					return tx.QueryRow(ctx, `SELECT count(*) FROM public.directory_object_member_changes m JOIN public.directory_object_changes c USING (tenant_id, change_id)
+						WHERE m.member_guid = $1::uuid AND c.operation_id IS NOT NULL`, guid).Scan(&got)
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if got != want {
+					t.Errorf("member %s credited to an operation %d times, want %d", guid, got, want)
+				}
+			}
+		})
+	})
+	t.Run("attribute: activeDIQ writes description, native overwrites it", func(t *testing.T) {
+		storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+			e := setup(t, s)
+			c := e.adA
+			t1 := cdWorld(t, e, c)
+			recordEffect(t, e, inventory.OperationEffect{Ref: inventory.Ref{Connection: c, Object: inventory.GUID(cdAlice)},
+				Attributes: []string{"description"}, Values: map[string][]string{"description": {"from activeDIQ"}}, AppliedAt: inside})
+			a := cdUser(cdAlice, "alice", 1101, nil)
+			a.Attributes = map[string]any{"description": "native overwrite"}
+			if _, err := e.populate(t, c, t1, a); err != nil {
+				t.Fatal(err)
+			}
+			if n, w := op(t, e, `c.object_guid = $2::uuid`, cdAlice); n != 1 || w != 0 {
+				t.Errorf("rows = %d, linked = %d, want 1 unlinked", n, w)
+			}
+		})
+	})
+	t.Run("credential: activeDIQ resets a password, native reset after the window", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			at   time.Time
+			want int
+		}{{"inside the window", inside.Add(20 * time.Second), 1}, {"after the window", inside.Add(10 * time.Minute), 0}} {
+			t.Run(tc.name, func(t *testing.T) {
+				storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+					e := setup(t, s)
+					c := e.adA
+					t1 := cdWorld(t, e, c)
+					recordEffect(t, e, inventory.OperationEffect{Ref: inventory.Ref{Connection: c, Object: inventory.GUID(cdAlice)},
+						Attributes: []string{"pwdLastSet"}, AppliedAt: inside, WindowEnd: inside.Add(30 * time.Second)})
+					a := cdUser(cdAlice, "alice", 1101, func(u *hUser) { u.pwdLastSet = tc.at })
+					if _, err := e.populate(t, c, t1, a); err != nil {
+						t.Fatal(err)
+					}
+					if n, w := op(t, e, `c.object_guid = $2::uuid AND c.change_kind = 'credential'`, cdAlice); n != 1 || w != tc.want {
+						t.Errorf("credential rows = %d, linked = %d, want 1 and %d", n, w, tc.want)
+					}
+				})
+			})
+		}
+	})
+}
+
+// A member change names a group in the viewer's scope: a member in scope of a group out of scope shows nothing.
+func Test_member_change_dataset_needs_the_group_in_scope(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		reg := e.registry(t)
+		c := e.adA
+		t1 := cdWorld(t, e, c)
+		hidden := hGUID(2, 2)
+		hg := hGroup(hidden, "tier0", 2002)
+		hg.Parent, hg.Ancestry = inventory.GUID(hSys), []inventory.GUID{inventory.GUID(hSys), inventory.GUID(hDom)}
+		hg.DN = "CN=tier0,CN=System,DC=example,DC=test"
+		if _, err := e.populate(t, c, t1, hg); err != nil {
+			t.Fatal(err)
+		}
+		hg2 := hg
+		hg2.Members = []inventory.GUID{inventory.GUID(cdCarol)} // carol is in the OU scope, the group is not
+		if _, err := e.populate(t, c, t1.Add(time.Hour), hg2); err != nil {
+			t.Fatal(err)
+		}
+		if n := e.count(t, `SELECT count(*) FROM public.directory_object_member_changes WHERE group_guid = $1::uuid`, hidden); n != 1 {
+			t.Fatalf("recorded member changes of the hidden group = %d, want 1", n)
+		}
+		mcols := []report.ColumnID{"change_id", "member_guid", "action"}
+		now := t1.Add(24 * time.Hour)
+		if res := e.run(t, reg, hQuery{dataset: inventory.DatasetObjectChangeMembers, cols: mcols, scope: e.scopeOU(c), now: now}); len(res.rows) != 0 {
+			t.Errorf("a viewer scoped to the OU reads %d rows of an out-of-scope group, want 0", len(res.rows))
+		}
+		if res := e.run(t, reg, hQuery{dataset: inventory.DatasetObjectChangeMembers, cols: mcols, scope: e.scopeNC(c), now: now}); len(res.rows) != 1 {
+			t.Errorf("a viewer of the whole NC reads %d rows, want 1", len(res.rows))
+		}
 	})
 }
