@@ -230,6 +230,21 @@ BEGIN
 END
 $lo$`
 
+// revokeSharedChannels is the installer's second per-database step (T-2558): pg_notify, pg_logical_emit_message and
+// the session-level advisory-lock functions are executable by PUBLIC; only the superuser can revoke that. The
+// migration role is granted the one session lock the migration runner takes, separately (see NewDatabase).
+const revokeSharedChannels = `DO $ch$
+DECLARE f record;
+BEGIN
+  FOR f IN SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args FROM pg_proc p
+    WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname IN ('pg_notify', 'pg_logical_emit_message')
+      OR p.proname ~ '^pg_(try_)?advisory_lock(_shared)?$')
+  LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION pg_catalog.%I(%s) FROM PUBLIC', f.proname, f.args);
+  END LOOP;
+END
+$ch$`
+
 // Database is one fresh database on the server with the bootstrap applied.
 type Database struct {
 	Name string
@@ -276,7 +291,11 @@ func (s *Server) NewDatabase(ctx context.Context) (*Database, error) {
 	if _, err := c.Exec(ctx, revokeLargeObjects); err != nil {
 		return nil, fmt.Errorf("revoke large-object functions from PUBLIC: %w", err)
 	}
+	if _, err := c.Exec(ctx, revokeSharedChannels); err != nil {
+		return nil, fmt.Errorf("revoke cross-tenant channel functions from PUBLIC: %w", err)
+	}
 	boot := []string{
+		`GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO %1$I`,
 		`ALTER SCHEMA public OWNER TO %1$I`,
 		`REVOKE ALL ON SCHEMA public FROM PUBLIC`,
 		`GRANT USAGE ON SCHEMA public TO %2$I`,

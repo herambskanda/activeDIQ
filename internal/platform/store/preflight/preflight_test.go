@@ -24,6 +24,8 @@ type rows struct {
 	available, installed, creatable   bool
 	super                             bool
 	encoding, provider, ctype, locale string
+	exposed                           string // channel functions the runtime role can execute
+	cannotLock                        bool   // the migration role cannot execute pg_advisory_lock(bigint)
 }
 
 type row struct{ vals []any }
@@ -44,6 +46,8 @@ func (r row) Scan(dest ...any) error {
 
 func (f rows) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
 	switch {
+	case strings.Contains(sql, "pg_notify"):
+		return row{[]any{f.exposed, map[bool]string{true: "false", false: "true"}[f.cannotLock]}}
 	case strings.Contains(sql, "server_version_num"):
 		return row{[]any{f.version}}
 	case strings.Contains(sql, "pg_available_extensions"):
@@ -82,6 +86,30 @@ func unwrapAll(err error) []error {
 
 func TestCheckBranches(t *testing.T) {
 	ctx := context.Background()
+	t.Run("an exposed channel function is refused, naming it and the fix", func(t *testing.T) {
+		f := good()
+		f.exposed = "pg_notify(text,text), pg_try_advisory_lock(bigint)"
+		_, err := preflight.Check(ctx, f)
+		if c := refusalCodes(t, err); len(c) != 1 || c[0] != preflight.CodeSharedChannels {
+			t.Fatalf("codes = %v (%v)", c, err)
+		}
+		for _, want := range []string{"pg_notify(text,text)", "REVOKE ALL ON FUNCTION", "FROM PUBLIC", "Nothing has been changed"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("message lacks %q: %v", want, err)
+			}
+		}
+	})
+	t.Run("a migration role without the session lock is refused", func(t *testing.T) {
+		f := good()
+		f.cannotLock = true
+		_, err := preflight.Check(ctx, f)
+		if c := refusalCodes(t, err); len(c) != 1 || c[0] != preflight.CodeSharedChannels {
+			t.Fatalf("codes = %v (%v)", c, err)
+		}
+		if !strings.Contains(err.Error(), "GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint)") {
+			t.Errorf("message lacks the grant: %v", err)
+		}
+	})
 	t.Run("passes", func(t *testing.T) {
 		rep, err := preflight.Check(ctx, good())
 		if err != nil || len(rep.Warnings) != 0 {
@@ -207,6 +235,48 @@ func TestRealServers(t *testing.T) {
 			}
 			if after := objectCount(t, db); after != before {
 				t.Fatalf("database changed: %s -> %s", before, after)
+			}
+		})
+	})
+}
+
+// T-2558: a database where the installer's revoke is missing, or the migration role cannot take its session lock,
+// is refused before anything is created; Apply refuses it too.
+func TestRealServersRefuseOpenChannels(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		ctx := context.Background()
+		for _, b := range storetest.ChannelBreaches() {
+			t.Run(b.Name, func(t *testing.T) {
+				db := s.NewDatabase(t)
+				db.Break(t, b)
+				c, err := db.Owner(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer c.Close(ctx)
+				_, err = preflight.Check(ctx, c)
+				if cs := refusalCodes(t, err); len(cs) != 1 || cs[0] != preflight.CodeSharedChannels {
+					t.Fatalf("Check = %v; want one %s refusal", err, preflight.CodeSharedChannels)
+				}
+				if aerr := db.Apply(ctx, migrations.FS); aerr == nil || objectCount(t, db) != "0/0" {
+					t.Fatalf("Apply on a database with the channel open = %v, objects %s; want a refusal and nothing created", aerr, objectCount(t, db))
+				}
+			})
+		}
+		t.Run("migration role without the session lock", func(t *testing.T) {
+			db := s.NewDatabase(t)
+			db.Break(t, storetest.Breach{
+				Setup:    []string{`REVOKE EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) FROM activediq_owner`},
+				Teardown: []string{`GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO activediq_owner`},
+			})
+			c, err := db.Owner(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close(ctx)
+			_, err = preflight.Check(ctx, c)
+			if cs := refusalCodes(t, err); len(cs) != 1 || cs[0] != preflight.CodeSharedChannels {
+				t.Fatalf("Check = %v; want one %s refusal", err, preflight.CodeSharedChannels)
 			}
 		})
 	})

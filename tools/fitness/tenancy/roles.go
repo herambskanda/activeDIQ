@@ -14,6 +14,10 @@ var superuserEquivalentRoles = []string{"pg_execute_server_program", "pg_read_se
 // largeObjectFunction selects, as alias p over pg_proc, the client-side large-object API in pg_catalog
 // (lo_create, lo_from_bytea, lo_put, lo_get, lo_unlink, loread, lowrite ...). A pattern so that a function a
 // later PostgreSQL adds is covered. internal/platform/store.largeObjectFunction and migration 0001 repeat it.
+// sharedChannelFunction (T-2558) is the same selector as store.sharedChannelFunction.
+const sharedChannelFunction = `p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname IN ('pg_notify', 'pg_logical_emit_message')
+	OR p.proname ~ '^pg_(try_)?advisory_lock(_shared)?$')`
+
 const largeObjectFunction = `p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE 'lo\_%' OR p.proname IN ('loread', 'lowrite'))`
 
 // ownedHere restricts a pg_shdepend row (alias s) to objects of the database being checked. Ownership of
@@ -174,6 +178,30 @@ func checkT3(ctx context.Context, d *Database, m *catalogModel) ([]Violation, er
 			return nil, err
 		}
 		add("runtime-large-object", d.Name, fmt.Sprintf("runtime role can EXECUTE %d large-object functions %s (for example %s): a tenant body could create a large object, a storage channel without row-level security shared by every tenant that also blocks the next start; the installer must REVOKE EXECUTE on them FROM PUBLIC as superuser", n, through(app, via), strings.Join(sample, ", ")))
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Cross-tenant channel functions (T-2558): pg_notify, pg_logical_emit_message and the session-level advisory
+	// locks are executable by PUBLIC on a stock cluster. Same reach rules as the large-object check above.
+	rows, err = c.Query(ctx, `SELECT g.rolname, (array_agg(p.oid::regprocedure::text ORDER BY p.oid::regprocedure::text))[1:3], count(*)
+		FROM pg_roles g, pg_proc p
+		WHERE pg_has_role($1::name, g.oid, 'MEMBER') AND NOT g.rolsuper AND `+sharedChannelFunction+`
+		AND has_function_privilege(g.oid, p.oid, 'EXECUTE') GROUP BY g.rolname ORDER BY 1`, app)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var via string
+		var sample []string
+		var n int
+		if err := rows.Scan(&via, &sample, &n); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		add("runtime-shared-channel", d.Name, fmt.Sprintf("runtime role can EXECUTE %d cross-tenant channel functions %s (for example %s): a tenant body could notify every listening session, write to the WAL stream or hold a session advisory lock other tenants and the migration runner wait on; the installer must REVOKE EXECUTE on them FROM PUBLIC as superuser", n, through(app, via), strings.Join(sample, ", ")))
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {

@@ -136,7 +136,12 @@ func occurrenceAllowed(src, blank string, tags []xmlTag, i, j, ls, le int) bool 
 		// An unquoted empty value is only explicit for NAME= with no continuation. After ':' (YAML, JSON) the
 		// value can be a block scalar or nested value on the next line, so require a quoted empty ("" or '').
 		if strings.TrimSpace(v) == "" || strings.HasPrefix(strings.TrimSpace(v), "#") {
-			return strings.Contains(a, "=") && !strings.ContainsAny(a, ":") && !continues(post)
+			if strings.Contains(a, "=") && !strings.ContainsAny(a, ":") && !continues(post) {
+				return true
+			}
+			// `NAME: # comment` is empty only when the value cannot continue below: the next content line
+			// must not be indented deeper (a nested or block scalar value) or be a same-indent `- ` item.
+			return strings.Contains(a, ":") && strings.HasPrefix(strings.TrimSpace(v), "#") && yamlEndsHere(src, ls, le)
 		}
 		if emptyAssign.MatchString(v) || reqAssign.MatchString(v) {
 			return true
@@ -158,6 +163,25 @@ func occurrenceAllowed(src, blank string, tags []xmlTag, i, j, ls, le int) bool 
 		return !psAssign.MatchString(psNext(src, le, post[1:]))
 	}
 	return false
+}
+
+// yamlEndsHere is true when the next content line after the line [ls,le) is a sibling or a parent, so the
+// key on that line has no value below it. End of file counts as ending.
+func yamlEndsHere(src string, ls, le int) bool {
+	indent := func(s string) int { return len(s) - len(strings.TrimLeft(s, " \t")) }
+	own := indent(src[ls:le])
+	for {
+		var next string
+		next, le = nextLine(src, le)
+		t := strings.TrimSpace(next)
+		if t != "" && !strings.HasPrefix(t, "#") {
+			n := indent(next)
+			return n < own || (n == own && !strings.HasPrefix(t, "-") && !strings.HasPrefix(t, "|") && !strings.HasPrefix(t, ">"))
+		}
+		if le >= len(src) {
+			return true
+		}
+	}
 }
 
 // continues is true when a line ends in a continuation (backtick or backslash): its value is on the next line.
