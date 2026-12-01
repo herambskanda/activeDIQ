@@ -11,6 +11,8 @@
 //   - the runtime role cannot EXECUTE a pg_catalog large-object function (T-1352). Migration 0001 checks
 //     that on a new install, but an install migrated before T-1352 has 0001 recorded already, so without
 //     this check an upgrade applied every migration and then the server refused to start (store.Open).
+//   - the runtime role cannot execute the cross-tenant channel functions (pg_notify, pg_logical_emit_message,
+//     session-level advisory locks) and the migration role can take its session lock (T-2558).
 //
 // Check issues only SELECTs: when it refuses, the database is unchanged.
 package preflight
@@ -41,11 +43,10 @@ const (
 	// CodeLargeObjects: the runtime role, directly, through PUBLIC or through a role it is a member of,
 	// can EXECUTE a pg_catalog large-object function (T-1352).
 	CodeLargeObjects Code = "runtime-large-object"
+	// CodeSharedChannels: the runtime role can still EXECUTE pg_notify, pg_logical_emit_message or a session-level
+	// advisory-lock function (T-2558), or the migration role cannot take the migration runner's session lock.
+	CodeSharedChannels Code = "shared-channels-open"
 )
-
-// RuntimeRole is the role the server runs as. The large-object check is about this role, not the
-// migration role the preflight is connected as.
-const RuntimeRole = "activediq_app"
 
 // RevokeLargeObjectsSQL is the installer's per-database step (T-1352), the same statement as the lab boot
 // script and storetest run. It must run as a superuser (the owner of the pg_catalog functions), connected
@@ -130,6 +131,29 @@ const (
 	providerBuiltin = "b"
 )
 
+// RuntimeRole and OwnerRole are the roles the installer creates (migration 0001).
+const (
+	RuntimeRole = "activediq_app"
+	OwnerRole   = "activediq_owner"
+)
+
+// channelSQL (T-2558) reads two facts as text: the cross-tenant channel functions (pg_notify,
+// pg_logical_emit_message, the session-level advisory locks) the runtime role can EXECUTE, directly, through
+// PUBLIC or through any role it is a member of (empty when the role does not exist yet: migration 0001 reports
+// that), and whether the connected migration role can EXECUTE pg_advisory_lock(bigint), which the migration
+// runner needs. It is a literal; the role name is a parameter. Keep the function selector in step with
+// store.sharedChannelFunction.
+const channelSQL = `SELECT
+  COALESCE((SELECT string_agg(DISTINCT p.oid::regprocedure::text, ', ' ORDER BY p.oid::regprocedure::text)
+    FROM pg_roles g, pg_proc p
+    WHERE pg_has_role($1::name, g.oid, 'MEMBER') AND NOT g.rolsuper
+      AND g.rolname <> current_user AND NOT pg_has_role($1::name, current_user, 'MEMBER') -- the migration role holds the runner's lock by design; a runtime role that is its member is migration 0001's refusal
+      AND p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname IN ('pg_notify', 'pg_logical_emit_message')
+        OR p.proname ~ '^pg_(try_)?advisory_lock(_shared)?$')
+      AND has_function_privilege(g.oid, p.oid, 'EXECUTE')
+      AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1::name)), '') AS exposed,
+  has_function_privilege('pg_catalog.pg_advisory_lock(bigint)', 'EXECUTE')::text AS can_lock`
+
 // Check reads the catalogs through q and returns a Report. When the install cannot proceed it returns
 // the Report together with an error that unwraps (errors.As) to one or more *Refusal. An error that is
 // not a *Refusal means the check itself could not run.
@@ -204,6 +228,28 @@ func Check(ctx context.Context, q Querier) (Report, error) {
 				RevokeLargeObjectsSQL + "\n" +
 				"If the role was granted EXECUTE directly or through another role, revoke that grant too. " +
 				"Nothing has been changed; run the migration again afterwards.",
+		})
+	}
+
+	var exposed, canLock string
+	if err := q.QueryRow(ctx, channelSQL, RuntimeRole).Scan(&exposed, &canLock); err != nil {
+		return rep, errors.Join(append(refusals, fmt.Errorf("preflight: read the channel-function privileges: %w", err))...)
+	}
+	if exposed != "" {
+		refusals = append(refusals, &Refusal{
+			Code: CodeSharedChannels,
+			Detail: "the runtime role " + RuntimeRole + " can execute functions that reach every tenant: " + exposed +
+				" (notifications, WAL messages and session-level advisory locks are shared by all tenants).",
+			Fix: "As a PostgreSQL superuser, connected to the activeDIQ database, run REVOKE ALL ON FUNCTION pg_catalog.<function>(<arguments>) FROM PUBLIC " +
+				"for pg_notify, pg_logical_emit_message, pg_advisory_lock, pg_advisory_lock_shared, pg_try_advisory_lock and pg_try_advisory_lock_shared " +
+				"(every overload), and GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO " + OwnerRole + ". " +
+				"The installation guide has the script. Nothing has been changed.",
+		})
+	} else if canLock != "true" {
+		refusals = append(refusals, &Refusal{
+			Code:   CodeSharedChannels,
+			Detail: "the migration role cannot execute pg_advisory_lock(bigint), which the migration runner needs to serialise servers started together.",
+			Fix:    "As a PostgreSQL superuser, run GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO " + OwnerRole + " in the activeDIQ database. Nothing has been changed.",
 		})
 	}
 

@@ -38,3 +38,27 @@ func isRoleSettingChange(sql string) bool {
 	}
 	return false
 }
+
+// ErrSharedChannel is returned for a NOTIFY or LISTEN statement in a transaction body (T-2558). Notifications
+// are delivered to every session listening on a channel name, whatever its tenant, and need no privilege to send
+// or to receive, so permissions cannot stop the statement; the function forms (pg_notify and the rest) are
+// refused by the database itself, because the installer revokes EXECUTE on them from PUBLIC. No SQL has run.
+var ErrSharedChannel = errors.New("store: NOTIFY and LISTEN are not allowed inside a store transaction: a notification channel is shared by every tenant")
+
+// isChannelStatement reports whether sql contains a statement ErrSharedChannel refuses. UNLISTEN is not
+// refused: it only ends this session's own subscriptions.
+func isChannelStatement(sql string) bool {
+	for _, lexing := range Lexings(sql) {
+		for _, stmt := range lexing {
+			f := strings.Fields(stmt)
+			if len(f) == 0 {
+				continue
+			}
+			switch strings.ToUpper(f[0]) {
+			case "NOTIFY", "LISTEN":
+				return true
+			}
+		}
+	}
+	return false
+}
