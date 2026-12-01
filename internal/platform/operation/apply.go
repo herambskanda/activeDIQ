@@ -495,6 +495,16 @@ func (r *Runner) recordIn(ctx context.Context, q store.Tx, t tenant.ID, c *claim
 		if err := own(StepApplying, StepApplied, "", s.recovered, outJSON); err != nil {
 			return err
 		}
+		if r.cfg.OnApplied != nil && c.dc != "" {
+			names := make([]string, 0, len(c.plan.Diff))
+			for _, d := range c.plan.Diff {
+				names = append(names, d.Attribute)
+			}
+			if err := r.cfg.OnApplied(ctx, q, AppliedStep{Tenant: t, Operation: opID, Item: c.key.Item, Step: c.key.Step, Target: c.plan.Target,
+				Kind: c.plan.Kind, Attributes: names, Requester: c.op.Chain.Requester, StartedAt: c.claimedAt}); err != nil {
+				return err
+			}
+		}
 		switch {
 		case s.verified:
 			if err := own(StepApplied, StepVerified, "", false, nil); err != nil {

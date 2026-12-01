@@ -1,0 +1,278 @@
+package inventory_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/skenzeriq/activediq/internal/directory/inventory"
+	"github.com/skenzeriq/activediq/internal/platform/report"
+	"github.com/skenzeriq/activediq/internal/platform/store"
+	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
+)
+
+// T-2591: the data behind the change-history row detail read: member changes by GUID with a scope check,
+// credential / permissions / unknown kinds, and the activeDIQ operation behind a change.
+
+var (
+	cdAlice  = hGUID(1, 1)
+	cdBob    = hGUID(1, 2) // out of the OU scope: lives in the system container
+	cdCarol  = hGUID(1, 3)
+	cdStaff  = hGUID(2, 1)
+	cdOp     = "11111111-2222-4333-8444-555555555555"
+	cdActors = "console:alice-admin"
+)
+
+func cdUser(g, sam string, rid uint32, mod func(*hUser)) inventory.Observation {
+	u := hUser{guid: g, sam: sam, rid: rid, uac: i64(uacNormal), read: 15, pwdLastSet: hBase}
+	if mod != nil {
+		mod(&u)
+	}
+	return u.obs()
+}
+
+// cdWorld baselines three users and the group staff = {alice}, completes a pass, and returns the next as-of.
+func cdWorld(t *testing.T, e *env, c inventory.ConnectionID) time.Time {
+	t.Helper()
+	e.hStructure(t, c)
+	if _, err := e.populate(t, c, hBase.Add(time.Hour),
+		cdUser(cdAlice, "alice", 1101, nil), cdUser(cdBob, "bob", 1102, func(u *hUser) { u.parent = hSys }), cdUser(cdCarol, "carol", 1103, nil),
+		hGroup(cdStaff, "staff", 2001, cdAlice)); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(t, `SELECT count(*) FROM public.directory_object_member_changes`); n != 0 {
+		t.Fatalf("the baseline recorded %d member changes, want 0", n)
+	}
+	if err := e.pass(t, c, hDom, hBase.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	return hBase.Add(3 * time.Hour)
+}
+
+func Test_member_changes_by_guid_and_scope(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		reg := e.registry(t)
+		c := e.adA
+		t1 := cdWorld(t, e, c)
+		// alice leaves the group, bob (out of the OU scope) and carol join; the group is also edited.
+		g := hGroup(cdStaff, "staff", 2001, cdBob, cdCarol)
+		g.Attributes = map[string]any{"description": "new"}
+		if _, err := e.populate(t, c, t1, g); err != nil {
+			t.Fatal(err)
+		}
+		if n := e.count(t, `SELECT count(*) FROM public.directory_object_changes WHERE object_guid = $1::uuid AND observed_at = $2`, cdStaff, t1); n != 1 {
+			t.Fatalf("the group has %d change rows at this observation, want 1 (members attach to the ordinary edit)", n)
+		}
+		if n := e.count(t, `SELECT count(*) FROM public.directory_object_member_changes m JOIN public.directory_object_changes c USING (tenant_id, change_id)
+			WHERE c.object_guid = $1::uuid`, cdStaff); n != 3 {
+			t.Fatalf("member changes = %d, want 3 (add bob, add carol, remove alice)", n)
+		}
+		cols := []report.ColumnID{"change_id", "object_guid", "change_kind", "members_added", "members_removed", "members_added_out_of_scope", "members_removed_out_of_scope", "actor"}
+		now := t1.Add(24 * time.Hour)
+		res := e.run(t, reg, hQuery{dataset: inventory.DatasetObjectChanges, cols: cols, scope: e.scopeOU(c), now: now,
+			where: report.Cmp{Column: "object_guid", Op: report.OpEq, Value: report.GUIDV(rpID(cdStaff))}})
+		if len(res.rows) != 1 {
+			t.Fatalf("rows = %d, want 1", len(res.rows))
+		}
+		for _, r := range res.rows {
+			want := map[report.ColumnID]string{"members_added": "1", "members_removed": "1", "members_added_out_of_scope": "1", "members_removed_out_of_scope": "0"}
+			for k, w := range want {
+				if got := string(r[k].DigestValue()); got != w {
+					t.Errorf("%s = %s, want %s", k, got, w)
+				}
+			}
+		}
+		// The names: only in-scope members, by row; the out-of-scope member is nowhere in any cell or key.
+		mcols := []report.ColumnID{"change_id", "member_guid", "action", "member_name", "member_kind"}
+		mres := e.run(t, reg, hQuery{dataset: inventory.DatasetObjectChangeMembers, cols: mcols, scope: e.scopeOU(c), now: now})
+		if len(mres.rows) != 2 {
+			t.Fatalf("scoped member rows = %d, want 2 (carol added, alice removed)", len(mres.rows))
+		}
+		for k, r := range mres.rows {
+			if strings.Contains(k, cdBob) {
+				t.Errorf("out-of-scope member keyed in %q", k)
+			}
+			for _, cell := range r {
+				if strings.Contains(strings.ToLower(string(cell.DigestValue())), "bob") || strings.Contains(string(cell.DigestValue()), cdBob) {
+					t.Errorf("out-of-scope member shown in a cell: %q", cell.DigestValue())
+				}
+			}
+		}
+		// A scope that holds nobody the change touched shows no row and counts nothing in scope.
+		if all := e.run(t, reg, hQuery{dataset: inventory.DatasetObjectChangeMembers, cols: mcols, scope: e.scopeNC(c), now: now}); len(all.rows) != 3 {
+			t.Fatalf("whole-NC member rows = %d, want 3", len(all.rows))
+		}
+	})
+}
+
+func Test_member_change_alone_is_an_edited_row_and_noise_row_is_not_reused(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		c := e.adA
+		t1 := cdWorld(t, e, c)
+		if _, err := e.populate(t, c, t1, hGroup(cdStaff, "staff", 2001, cdAlice, cdCarol)); err != nil {
+			t.Fatal(err)
+		}
+		var kind string
+		var attrs []string
+		var auto bool
+		err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
+			return tx.QueryRow(ctx, `SELECT change_kind, attributes_changed, automatic_only FROM public.directory_object_changes WHERE object_guid = $1::uuid AND observed_at = $2`,
+				cdStaff, t1).Scan(&kind, &attrs, &auto)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kind != "edited" || len(attrs) != 1 || attrs[0] != "member" || auto {
+			t.Fatalf("row = %s %v automatic=%v, want edited [member] not automatic", kind, attrs, auto)
+		}
+	})
+}
+
+func Test_credential_permissions_and_unknown_kinds(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		c := e.adA
+		t1 := cdWorld(t, e, c)
+		kinds := func(guid string) map[string][]string {
+			out := map[string][]string{}
+			err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
+				rows, err := tx.Query(ctx, `SELECT change_kind, attributes_changed FROM public.directory_object_changes WHERE object_guid = $1::uuid AND observed_at = $2`, guid, t1)
+				if err != nil {
+					return err
+				}
+				defer rows.Close()
+				for rows.Next() {
+					var k string
+					var a []string
+					if err := rows.Scan(&k, &a); err != nil {
+						return err
+					}
+					out[k] = a
+				}
+				return rows.Err()
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+		// alice: a password change and an ordinary edit together; carol: a descriptor change; bob: pwdLastSet seen
+		// when the earlier read never read it (the input bit), so the change cannot be classified.
+		alice := cdUser(cdAlice, "alice", 1101, func(u *hUser) { u.pwdLastSet = hBase.Add(time.Hour) })
+		alice.Attributes = map[string]any{"description": "x"}
+		carol := cdUser(cdCarol, "carol", 1103, nil)
+		carol.Attributes = map[string]any{"nTSecurityDescriptor": "sd-digest-2"}
+		bob := cdUser(cdBob, "bob", 1102, func(u *hUser) { u.parent = hSys; u.pwdLastSet = hBase.Add(time.Hour) })
+		// make bob's stored row an unread one first
+		unread := cdUser(cdBob, "bob", 1102, func(u *hUser) { u.parent = hSys; u.read = 0; u.pwdLastSet = time.Time{} })
+		if _, err := e.populate(t, c, hBase.Add(150*time.Minute), unread); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.populate(t, c, t1, alice, carol, bob); err != nil {
+			t.Fatal(err)
+		}
+		a := kinds(cdAlice)
+		if len(a) != 2 || len(a["credential"]) != 1 || a["credential"][0] != "pwdLastSet" || len(a["edited"]) != 1 || a["edited"][0] != "description" {
+			t.Fatalf("alice rows = %v, want credential [pwdLastSet] and edited [description]", a)
+		}
+		if k := kinds(cdCarol); len(k) != 1 || len(k["permissions"]) != 1 {
+			t.Fatalf("carol rows = %v, want one permissions row", k)
+		}
+		if k := kinds(cdBob); len(k) != 1 || len(k["unknown"]) == 0 {
+			t.Fatalf("bob rows = %v, want one unknown row, never a guessed credential", k)
+		}
+	})
+}
+
+func Test_change_links_to_the_activediq_operation(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		reg := e.registry(t)
+		c := e.adA
+		t1 := cdWorld(t, e, c)
+		eff := func(guid string, at time.Time, attrs ...string) {
+			t.Helper()
+			err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
+				return inventory.Writer{}.RecordEffect(ctx, tx, inventory.OperationEffect{Ref: inventory.Ref{Connection: c, Object: inventory.GUID(guid)},
+					Operation: cdOp, Principal: cdActors, Attributes: attrs, AppliedAt: at})
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		inside := hBase.Add(150 * time.Minute)
+		eff(cdAlice, inside, "description")           // covers alice's one change
+		eff(cdCarol, inside, "description")           // carol changed description AND displayName: not all covered
+		eff(cdStaff, inside, "member", "memberClass") // the adapter strips the diff's "~"; names are lower-cased
+		alice := cdUser(cdAlice, "alice", 1101, nil)
+		alice.Attributes = map[string]any{"description": "x"}
+		carol := cdUser(cdCarol, "carol", 1103, nil)
+		carol.Attributes = map[string]any{"description": "x"}
+		carol.DisplayName = "Carol C"
+		bob := cdUser(cdBob, "bob", 1102, func(u *hUser) { u.parent = hSys })
+		bob.Attributes = map[string]any{"description": "native"} // no effect: native
+		if _, err := e.populate(t, c, t1, alice, carol, bob, hGroup(cdStaff, "staff", 2001, cdAlice, cdCarol)); err != nil {
+			t.Fatal(err)
+		}
+		cols := []report.ColumnID{"object_guid", "actor", "operation_id", "operation_principal", "change_kind"}
+		res := e.run(t, reg, hQuery{dataset: inventory.DatasetObjectChanges, cols: cols, scope: e.scopeNC(c), now: t1.Add(time.Hour)})
+		by := map[string]map[report.ColumnID]report.Cell{}
+		for _, r := range res.rows {
+			by[strings.ToLower(string(r["object_guid"].DigestValue()))] = r
+		}
+		if r := by[cdAlice]; r == nil || string(r["actor"].DigestValue()) != "activediq" || string(r["operation_principal"].DigestValue()) != cdActors {
+			t.Errorf("alice's change is not linked to the operation: %v", r)
+		}
+		for _, g := range []string{cdBob, cdCarol} {
+			if r := by[g]; r == nil || string(r["actor"].DigestValue()) != "not_recorded" {
+				t.Errorf("%s: a change the operation did not fully cover must be not_recorded: %v", g, r)
+			}
+		}
+		if r := by[cdStaff]; r == nil || string(r["actor"].DigestValue()) != "activediq" {
+			t.Errorf("a member change the operation wrote must link: %v", r)
+		}
+	})
+}
+
+func Test_change_detail_tables_are_tenant_isolated_and_append_only(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		c := e.adA
+		t1 := cdWorld(t, e, c)
+		if _, err := e.populate(t, c, t1, hGroup(cdStaff, "staff", 2001, cdCarol)); err != nil {
+			t.Fatal(err)
+		}
+		err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
+			return inventory.Writer{}.RecordEffect(ctx, tx, inventory.OperationEffect{Ref: inventory.Ref{Connection: c, Object: inventory.GUID(cdAlice)},
+				Operation: cdOp, Principal: cdActors, Attributes: []string{"description"}, AppliedAt: t1})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tbl := range []string{"directory_object_member_changes", "inventory_operation_effects"} {
+			if n := e.count(t, `SELECT count(*) FROM public.`+tbl); n == 0 {
+				t.Fatalf("%s empty for the owning tenant", tbl)
+			}
+			if n := countAs(t, e, e.b, `SELECT count(*) FROM public.`+tbl); n != 0 {
+				t.Errorf("%s: another tenant sees %d rows", tbl, n)
+			}
+			for _, stmt := range []string{`UPDATE public.` + tbl + ` SET tenant_id = tenant_id`, `DELETE FROM public.` + tbl} {
+				if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error { _, err := tx.Exec(ctx, stmt); return err }); err == nil {
+					t.Errorf("%s: %q succeeded, want refused (append-only)", tbl, stmt)
+				}
+			}
+		}
+	})
+}
+
+func countAs(t *testing.T, e *env, tid tenant.ID, sql string) (n int) {
+	t.Helper()
+	if err := e.tx(t, tid, func(ctx context.Context, tx store.Tx) error { return tx.QueryRow(ctx, sql).Scan(&n) }); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}

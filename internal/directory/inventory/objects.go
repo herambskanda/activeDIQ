@@ -18,6 +18,8 @@ import (
 
 var _ = tablekind.Declare(tablekind.Table{Name: "public.directory_objects", Entity: "DM-16", Kind: tablekind.Directory})
 var _ = tablekind.Declare(tablekind.Table{Name: "public.directory_object_changes", Entity: "DM-18", Kind: tablekind.Directory, AppendOnly: true})
+var _ = tablekind.Declare(tablekind.Table{Name: "public.directory_object_member_changes", Entity: "DM-18", Kind: tablekind.Directory, AppendOnly: true})
+var _ = tablekind.Declare(tablekind.Table{Name: "public.inventory_operation_effects", Entity: "DM-18", Kind: tablekind.Directory, AppendOnly: true})
 
 // Kind is DM-16 `kind`.
 type Kind string
@@ -513,7 +515,7 @@ func (p Populator) Populate(ctx context.Context, tx store.Tx, connection Connect
 			cg, string(attrs[i]), nullTime(o.WhenCreated), nullTime(o.WhenChanged), observed.UTC(), o.ObservedDSA, cloud, string(o.State),
 			syncEnabledVal, cloudManagedVal, nilIfEmpty(o.OnPremisesSecurityIdentifier), o.OnPremisesDomainName, nilIfEmpty(o.OnPremisesImmutableID),
 			o.UserAccountControl, o.PrimaryGroupID, nullTime(o.LastLogonTimestamp), o.HasSPN, int16(o.InputsRead),
-			pwState, nullTime(o.PasswordChangeAt), record, noiseAttributes, o.RODCKrbtgt, o.ClusterSPN, newKeys).
+			pwState, nullTime(o.PasswordChangeAt), record, noiseAttributes, o.RODCKrbtgt, o.ClusterSPN, newKeys, credentialAttributes, permissionAttributes).
 			Scan(&w.inserted, &w.moved, &w.completeChanged)
 		if store.IsNoRows(err) {
 			out.Stale++
@@ -612,6 +614,16 @@ var noiseAttributes = []string{"lastLogonTimestamp", "lastLogon", "logonCount", 
 	"operatingSystemServicePack", "operatingSystemHotfix", "dNSHostName", "servicePrincipalName",
 	"msDS-SupportedEncryptionTypes", "msDS-KeyVersionNumber"}
 
+// credentialAttributes and permissionAttributes classify a changed attribute name for the change history
+// (T-2591): a change touching one is a credential or permissions row, never an ordinary edit. Names are those
+// of the stored attributes bag and typed columns; a secret attribute is never stored, so its change is seen
+// through the attribute that moves with it (pwdLastSet). The security descriptor is not stored today (no
+// descriptor read), so permissions rows start when the sync stores a descriptor digest under this name.
+var (
+	credentialAttributes = []string{"pwdLastSet", "msDS-KeyCredentialLink", "userCertificate", "unixUserPassword"}
+	permissionAttributes = []string{"nTSecurityDescriptor"}
+)
+
 // syncSetVersion is the version of the sync set this build requests. Raise it, and list in keysIntroduced
 // every bag key the new attributes add, whenever the sync set grows: the change history then does not
 // record those keys' first appearance as an edit.
@@ -642,7 +654,8 @@ type written struct {
 // observation matches no row and returns no rows.
 const upsertObjectSQL = `WITH old AS (
 		SELECT true AS present, parent_guid, ancestry, ancestry_complete, state, rdn, dn, sam_account_name, upn, display_name, enabled,
-			user_account_control, primary_group_id, lockout_time, pwd_last_set, account_expires, last_logon_timestamp, spn_present, attributes
+			user_account_control, primary_group_id, lockout_time, pwd_last_set, account_expires, last_logon_timestamp, spn_present, attributes,
+			inputs_read, observed_at
 		FROM public.directory_objects
 		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND object_guid = $2::uuid),
 	ins AS (
@@ -685,10 +698,11 @@ const upsertObjectSQL = `WITH old AS (
 		RETURNING (xmax = 0) AS inserted, d.parent_guid, d.ancestry, d.ancestry_complete),
 	chg AS (
 		INSERT INTO public.directory_object_changes (tenant_id, connection_id, object_guid, change_kind, object_kind, attributes_changed,
-			automatic_only, name, sam_account_name, dn, observed_at)
-		SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2::uuid, c.kind, $4::text, c.attrs,
-			c.kind = 'edited' AND cardinality(c.attrs) > 0 AND c.attrs <@ $39::text[],
-			COALESCE(NULLIF(c.sam, ''), NULLIF(c.disp, ''), c.rdn, ''), COALESCE(c.sam, ''), COALESCE(c.dn, ''), $22::timestamptz
+			automatic_only, name, sam_account_name, dn, observed_at, operation_id, operation_principal)
+		SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2::uuid, rw.kind, $4::text, rw.attrs,
+			rw.kind = 'edited' AND cardinality(rw.attrs) > 0 AND rw.attrs <@ $39::text[],
+			COALESCE(NULLIF(c.sam, ''), NULLIF(c.disp, ''), c.rdn, ''), COALESCE(c.sam, ''), COALESCE(c.dn, ''), $22::timestamptz,
+			op.operation_id, op.principal
 		FROM ins
 		LEFT JOIN old ON true
 		CROSS JOIN LATERAL (SELECT COALESCE(old.present, false) AS had, $25::text IN ('deleted', 'recycled', 'purged') AS gone,
@@ -709,6 +723,12 @@ const upsertObjectSQL = `WITH old AS (
 					CASE WHEN old.last_logon_timestamp IS DISTINCT FROM $33::timestamptz THEN 'lastLogonTimestamp' END,
 					CASE WHEN old.spn_present IS DISTINCT FROM $34::boolean THEN 'servicePrincipalName' END
 				], NULL)) AS k ORDER BY k) AS attrs) d
+		CROSS JOIN LATERAL (SELECT COALESCE(old.present AND (old.inputs_read & 2) = 0, false) OR ($35::smallint & 2) = 0 AS pwd_unread) unr
+		CROSS JOIN LATERAL (SELECT
+				ARRAY(SELECT a FROM unnest(d.attrs) a WHERE a = ANY($43::text[]) AND NOT (a = 'pwdLastSet' AND unr.pwd_unread)) AS cred,
+				ARRAY(SELECT a FROM unnest(d.attrs) a WHERE a = ANY($44::text[])) AS perm,
+				ARRAY(SELECT a FROM unnest(d.attrs) a WHERE a = 'pwdLastSet' AND unr.pwd_unread) AS unk,
+				ARRAY(SELECT a FROM unnest(d.attrs) a WHERE a <> ALL($43::text[]) AND a <> ALL($44::text[])) AS ord) cl
 		CROSS JOIN LATERAL (SELECT CASE
 				WHEN NOT st.had THEN CASE WHEN NOT st.gone THEN 'created' END
 				WHEN st.gone THEN CASE WHEN NOT st.was_gone THEN 'deleted' END
@@ -717,11 +737,18 @@ const upsertObjectSQL = `WITH old AS (
 				WHEN old.rdn IS DISTINCT FROM $9::text THEN 'renamed'
 				WHEN cardinality(d.attrs) > 0 THEN 'edited' END AS kind) k0
 		CROSS JOIN LATERAL (SELECT k0.kind,
-				CASE WHEN k0.kind = 'deleted' THEN '{}'::text[] WHEN k0.kind = 'created' THEN '{}'::text[] ELSE d.attrs END AS attrs,
+				CASE WHEN k0.kind = 'deleted' THEN '{}'::text[] WHEN k0.kind = 'created' THEN '{}'::text[] ELSE cl.ord END AS attrs,
 				CASE WHEN k0.kind = 'deleted' THEN old.sam_account_name ELSE $11::text END AS sam,
 				CASE WHEN k0.kind = 'deleted' THEN old.display_name ELSE $13::text END AS disp,
 				CASE WHEN k0.kind = 'deleted' THEN old.rdn ELSE $9::text END AS rdn,
 				CASE WHEN k0.kind = 'deleted' THEN old.dn ELSE $8::text END AS dn) c
+		-- One row per class of change: the ordinary row (kind of the change, ordinary attributes) and, for a
+		-- change of an existing live object, a credential, a permissions and an unknown row when it touched
+		-- such an attribute. A change no row of which can be classified is never guessed (unknown).
+		CROSS JOIN LATERAL (SELECT r.kind, r.attrs FROM (VALUES (c.kind, c.attrs), ('credential', cl.cred), ('permissions', cl.perm), ('unknown', cl.unk)) AS r(kind, attrs)
+			WHERE (r.kind = c.kind AND (c.kind <> 'edited' OR cardinality(r.attrs) > 0))
+				OR (r.kind IN ('credential', 'permissions', 'unknown') AND c.kind IN ('edited', 'moved', 'renamed') AND cardinality(r.attrs) > 0)) rw
+		LEFT JOIN LATERAL public.inventory_operation_link($1::uuid, $2::uuid, COALESCE(old.observed_at, '-infinity'::timestamptz), $22::timestamptz, rw.kind, rw.attrs) op ON true
 		WHERE $38::boolean AND c.kind IS NOT NULL)
 	SELECT ins.inserted,
 		COALESCE((SELECT o.parent_guid IS DISTINCT FROM ins.parent_guid OR o.ancestry <> ins.ancestry FROM old o), false),
@@ -931,9 +958,11 @@ func (Writer) endActiveEdges(ctx context.Context, tx store.Tx, attr string, conn
 			UPDATE public.links SET state = 'removed', observed_at = $3
 			WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid
 			AND source_guid = $2::uuid AND link_attr = $4 AND state = 'active' AND ($5::boolean OR observed_at < $3)
-			RETURNING tenant_id, connection_id, source_guid)
-		INSERT INTO public.inventory_group_closure_dirty (tenant_id, connection_id, group_guid)
-		SELECT DISTINCT tenant_id, connection_id, source_guid FROM edge ON CONFLICT DO NOTHING`,
+			RETURNING tenant_id, connection_id, source_guid, target_guid),
+		dirty AS (
+			INSERT INTO public.inventory_group_closure_dirty (tenant_id, connection_id, group_guid)
+			SELECT DISTINCT tenant_id, connection_id, source_guid FROM edge ON CONFLICT DO NOTHING),
+		tr AS (SELECT target_guid AS member_guid, 'remove'::text AS action FROM edge WHERE $4 = 'member')`+memberChangeSQL("$1", "$2", "$3"),
 		string(connection), string(group), observed.UTC(), attr, all)
 	if err != nil {
 		return writeErr("remove unseen "+attr, err)
