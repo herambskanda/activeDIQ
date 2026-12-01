@@ -164,7 +164,9 @@ type claim struct {
 	key   Key
 	lease jobs.Lease
 	state State
-	kind  CycleKind
+	// fullReadDSA is the DC the partition's last full read used (empty when none recorded one).
+	fullReadDSA string
+	kind        CycleKind
 }
 
 // claimAll claims the cursor of every domain under its lease, in order, before anything is read from the
@@ -200,7 +202,7 @@ func (e *Engine) claimAll(ctx context.Context, tid tenant.ID, id connection.ID, 
 		if cur.State == StateResyncRequired {
 			kind = CycleFull
 		}
-		out = append(out, claim{d: d, key: key, lease: l, state: cur.State, kind: kind})
+		out = append(out, claim{d: d, key: key, lease: l, state: cur.State, kind: kind, fullReadDSA: cur.FullReadDSA})
 	}
 	return out, nil
 }
@@ -439,6 +441,8 @@ func errClass(err error) (phase, class string) {
 		return phase, "fenced"
 	case errors.Is(err, ErrPaused):
 		return phase, "paused"
+	case errors.Is(err, ErrPinUnverified):
+		return phase, "pin_unverified"
 	case errors.Is(err, ErrIncomplete):
 		return phase, "incomplete"
 	case errors.Is(err, ErrProtocol):

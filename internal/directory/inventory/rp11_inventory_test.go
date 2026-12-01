@@ -142,51 +142,66 @@ func Test_dataset_reveals_nothing_outside_scope(t *testing.T) {
 		t.Run(string(src.ID), func(t *testing.T) {
 			storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 				e := setup(t, s)
-				reg := e.registry(t)
-				c := e.adA
-				e.hStructure(t, c)
-				now := hBase.Add(100 * 24 * time.Hour)
-				at := now.Add(-time.Hour)
-				cols := columnIDs(src)
-				switch src.ID {
-				case inventory.DatasetUsers:
-					// the manager column shows the stored DN text unmasked (a T-1111 gap, ticket filed in T-2019's
-					// advance note): a DN that is itself in scope names its out-of-scope parent OUs, which this
-					// world's reports-to relation needs, so the column is left out of this run
-					cols = slices.DeleteFunc(slices.Clone(cols), func(c report.ColumnID) bool { return c == "manager" })
-					rpUsers(t, e, reg, c, cols, now, at)
-				case inventory.DatasetComputers:
-					rpComputers(t, e, reg, c, cols, now, at)
-				case inventory.DatasetGroups:
-					rpGroups(t, e, reg, c, cols, now, at)
-					// a separate world: the same group and manager DN with a second connection
-					e2 := setup(t, s)
-					e2.hStructure(t, e2.adA)
-					rpGroupsManagerOtherConnection(t, e2, e2.registry(t), e2.adA, cols, now, at)
-					// a third world: the group is over the closure budget (its counts are Unknown)
-					e3 := setup(t, s)
-					e3.hStructure(t, e3.adA)
-					rpOverBudget(t, e3, e3.registry(t), e3.adA, src.ID, cols, now, at)
-				case inventory.DatasetGroupMembers:
-					rpGroupMembers(t, e, reg, c, cols, now, at)
-					e3 := setup(t, s)
-					e3.hStructure(t, e3.adA)
-					rpOverBudget(t, e3, e3.registry(t), e3.adA, src.ID, cols, now, at)
-				case inventory.DatasetOUs:
-					rpOUs(t, e, reg, c, cols, now, at)
-				case inventory.DatasetContacts:
-					rpContacts(t, e, reg, c, cols, now, at)
-				case inventory.DatasetPrincipals:
-					rpPrincipals(t, e, reg, c, cols, now, at)
-				case inventory.DatasetObjectChanges:
-					rpObjectChanges(t, e, reg, c, cols, now, at)
-				case inventory.DatasetPrinters:
-					rpPrinters(t, e, reg, c, cols, now, at)
-				default:
-					t.Fatalf("no RP11 world for %s", src.ID)
-				}
+				rp11World(t, s, e, src)
+			})
+			// T-2130 (reports.md §3.2, RP11 item 4): the grouped runs of the same world. The subtest name is
+			// "<dataset>/grouped", which the fitness job requires for every dataset.
+			t.Run("grouped", func(t *testing.T) {
+				storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+					e := setup(t, s)
+					rp11World(t, s, e, src)
+					rpGrouped(t, e, e.registry(t), src, hBase.Add(100*24*time.Hour))
+				})
 			})
 		})
+	}
+}
+
+// rp11World builds the dataset's world (out-of-scope sentinels around in-scope objects) and checks the
+// ungrouped run. The first dataset run it makes is the leak check, so e.firstScope is the scope under test.
+func rp11World(t *testing.T, s *storetest.Server, e *env, src report.Dataset) {
+	reg := e.registry(t)
+	c := e.adA
+	e.hStructure(t, c)
+	now := hBase.Add(100 * 24 * time.Hour)
+	at := now.Add(-time.Hour)
+	cols := columnIDs(src)
+	switch src.ID {
+	case inventory.DatasetUsers:
+		// the manager column shows the stored DN text unmasked (a T-1111 gap, ticket filed in T-2019's
+		// advance note): a DN that is itself in scope names its out-of-scope parent OUs, which this
+		// world's reports-to relation needs, so the column is left out of this run
+		cols = slices.DeleteFunc(slices.Clone(cols), func(c report.ColumnID) bool { return c == "manager" })
+		rpUsers(t, e, reg, c, cols, now, at)
+	case inventory.DatasetComputers:
+		rpComputers(t, e, reg, c, cols, now, at)
+	case inventory.DatasetGroups:
+		rpGroups(t, e, reg, c, cols, now, at)
+		// a separate world: the same group and manager DN with a second connection
+		e2 := setup(t, s)
+		e2.hStructure(t, e2.adA)
+		rpGroupsManagerOtherConnection(t, e2, e2.registry(t), e2.adA, cols, now, at)
+		// a third world: the group is over the closure budget (its counts are Unknown)
+		e3 := setup(t, s)
+		e3.hStructure(t, e3.adA)
+		rpOverBudget(t, e3, e3.registry(t), e3.adA, src.ID, cols, now, at)
+	case inventory.DatasetGroupMembers:
+		rpGroupMembers(t, e, reg, c, cols, now, at)
+		e3 := setup(t, s)
+		e3.hStructure(t, e3.adA)
+		rpOverBudget(t, e3, e3.registry(t), e3.adA, src.ID, cols, now, at)
+	case inventory.DatasetOUs:
+		rpOUs(t, e, reg, c, cols, now, at)
+	case inventory.DatasetContacts:
+		rpContacts(t, e, reg, c, cols, now, at)
+	case inventory.DatasetPrincipals:
+		rpPrincipals(t, e, reg, c, cols, now, at)
+	case inventory.DatasetObjectChanges:
+		rpObjectChanges(t, e, reg, c, cols, now, at)
+	case inventory.DatasetPrinters:
+		rpPrinters(t, e, reg, c, cols, now, at)
+	default:
+		t.Fatalf("no RP11 world for %s", src.ID)
 	}
 }
 
@@ -258,8 +273,10 @@ func rpUsers(t *testing.T, e *env, reg *reportsql.Registry, c inventory.Connecti
 		}
 	}
 	// direct_reports counts the in-scope report only (the out-of-scope one is not counted, not named)
+	// the group counts (T-1113) count the in-scope groups only: every group of this world is out of scope
 	for g, want := range map[string]string{base1: "1", base2: "0"} {
-		aggregate(t, dsOf(inventory.DatasetUsers), res.rows[strings.ToLower(g)], map[report.ColumnID]string{"direct_reports": want})
+		aggregate(t, dsOf(inventory.DatasetUsers), res.rows[strings.ToLower(g)], map[report.ColumnID]string{"direct_reports": want,
+			"group_count": "0", "group_count_with_primary": "0", "group_count_effective": "0"})
 	}
 	// Named exception (§3.3): in_other_groups is one bit about the user's own memberOf, true when the
 	// only other group is out of scope. It must not widen into a name or a count.
@@ -277,6 +294,14 @@ func rpUsers(t *testing.T, e *env, reg *reportsql.Registry, c inventory.Connecti
 		if got := cellKey(row["password_state"]); got != "e:expired" {
 			t.Errorf("%s password_state = %s, want expired (the PSO's values apply)", g, got)
 		}
+	}
+
+	// positive control for the group counts: with the inner group in scope it counts, the outer one still does not
+	// (base-one: the inner group is its primary group and an explicit one; base-two: explicit only)
+	res = q(base1, base2, hGUID(2, 2))
+	for g, want := range map[string][3]string{base1: {"0", "1", "1"}, base2: {"1", "1", "1"}} {
+		aggregate(t, dsOf(inventory.DatasetUsers), res.rows[strings.ToLower(g)], map[report.ColumnID]string{"direct_reports": map[string]string{base1: "1", base2: "0"}[g],
+			"group_count": want[0], "group_count_with_primary": want[1], "group_count_effective": want[2]})
 	}
 
 	// positive control: the same run with the PSOs in scope names them
@@ -321,6 +346,8 @@ func rpComputers(t *testing.T, e *env, reg *reportsql.Registry, c inventory.Conn
 	if got := cellKey(res.rows[strings.ToLower(base)]["dns_host_name"]); got != "s:base-pc$.example.test" {
 		t.Errorf("dns_host_name = %s", got)
 	}
+	// the duplicate count counts the computers in scope with the name, this one included (T-1113)
+	aggregate(t, dsOf(inventory.DatasetComputers), res.rows[strings.ToLower(base)], map[report.ColumnID]string{"dns_host_name_count": "1"})
 }
 
 // named gives an in-scope object its real DN (with the out-of-scope parent OUs, §3.3 DN disclosure rule)

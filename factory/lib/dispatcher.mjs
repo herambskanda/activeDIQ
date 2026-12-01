@@ -20,6 +20,8 @@ import { pollAdvisories } from './advisories.mjs';
 import { applyNoProgress } from './escalation.mjs';
 import { buildPrompt } from './prompt.mjs';
 import { buildWorkerArgs, launchWorker, runFiles, signalPid } from './launcher.mjs';
+import { groupAlive, signalGroup } from './procgroup.mjs';
+import { reapHarnessContainers } from './harness.mjs';
 import {
   branchName, branchesAheadOfMain, cleanupWorktree, ensureWorktree, landedCommit, mergeTicket, repoState, unmergedBranches, usesSharedCheckout,
 } from './worktree.mjs';
@@ -38,6 +40,9 @@ import {
   awaitPredecessor, awaitSuccessor, factoryChange, mainSha, shortSha, spawnSuccessor, stopStaleGateChildren,
 } from './reload.mjs';
 import { restartBoard } from './lifecycle.mjs';
+
+/** How often the daemon looks for orphaned harness containers. */
+const HARNESS_SWEEP_MS = 5 * 60_000;
 
 export { selectCandidates, launchGate } from './candidates.mjs';
 
@@ -133,6 +138,7 @@ export class Dispatcher {
     this.requestTick = false;
     this.lastTick = 0;
     this.lastHeartbeat = 0;
+    this.lastHarnessSweep = 0;
     this.wake = null;
     this.gateLanes = []; // pre-merge gates + merge(s) in flight, each { ids, abort, run } (T-1297, T-2210: up to pre_merge.concurrency at once)
     this.mergeLock = Promise.resolve(); // serializes real merges into ctx.root across lanes (T-2210): git allows only one merge in progress at a time
@@ -378,9 +384,36 @@ export class Dispatcher {
     appendEvent(this.ctx, { actor: 'dispatcher', kind: 'run', ticket: run.ticket, run: run.id, text: `${run.id} (${run.ticket}, ${run.role}) ${reason}: sent SIGTERM` });
   }
 
+  /**
+   * The worker is gone; whatever it started in its process group (go test, make, a hung build) must
+   * not outlive it (T-1286). SIGKILL the group, wait briefly for it to empty, then remove harness
+   * containers whose owner pid died with it.
+   */
+  async sweepDescendants(run) {
+    // For a run this dispatcher did not spawn (adopted), a live leader pid means the pid was recycled to an
+    // unrelated process after the worker died: leave that group alone. While the group has members the
+    // kernel cannot reuse its pgid, so a dead leader with a live group is genuinely ours.
+    const ours = this.children.has(run.id) || !pidAlive(run.pid);
+    if (run.pid && ours && groupAlive(run.pid)) {
+      signalGroup(run.pid, 'SIGKILL');
+      for (let i = 0; i < 40 && groupAlive(run.pid); i++) await new Promise((r) => setTimeout(r, 50));
+    }
+    await this.sweepHarness();
+  }
+
+  /** Remove harness containers whose owning test process is dead; never throws. */
+  async sweepHarness() {
+    this.lastHarnessSweep = this.#nowMs();
+    try {
+      const { removed } = await reapHarnessContainers();
+      if (removed.length) appendEvent(this.ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `removed ${removed.length} orphaned harness container(s): ${removed.join(' ')}` });
+    } catch { /* docker is optional */ }
+  }
+
   /** Finalise a finished run and apply its consequences to the ticket. */
   async reap(run, exit) {
     const { ctx } = this;
+    await this.sweepDescendants(run);
     const tail = this.readLog(run.id);
     tail.scanner.flush();
     const s = tail.scanner.state;
@@ -490,7 +523,10 @@ export class Dispatcher {
     // current branch commit, so it is big without being likely to fail. With none of them in line, the usual size applies.
     const screened = new Set();
     if (gated && settings.train_prescreened_max >= 2) {
-      for (const t of finished) if (code(t) && await this.passedPrescreen(t)) screened.add(t.id);
+      // Only a ticket that may go now counts: a pass on a held one (parked, embargoed, held until main moves) would leave
+      // every other ticket waiting for a pass and the held one skipped, so no train and, with no run in flight, no pre-screen.
+      const held = (t) => (head && this.heldOnMain.get(t.id) === head) || mergeHold(t, this.ctx.config);
+      for (const t of finished) if (code(t) && !held(t) && await this.passedPrescreen(t)) screened.add(t.id);
       if (screened.size) size = this.screenedTrainSize(settings);
     }
     if ((settings.train_size_max >= 2 || screened.size) && size !== this.lastTrainSize) {
@@ -511,6 +547,9 @@ export class Dispatcher {
         continue;
       }
       if ((this.gateRetryAt.get(ticket.id) ?? 0) > this.#nowMs()) continue;
+      // A ticket still in the pre-screen waits for its verdict: a failing one is reported only after the comparison with
+      // main, and a gate run that took it meanwhile dropped that verdict (T-1199 on 2026-11-27). Others go ahead of it.
+      if (this.prescreenRuns.has(ticket.id)) continue;
       if (screened.size && !screened.has(ticket.id)) continue; // not pre-screened yet: it waits its turn, the screened ones go first
       if (size > 1) { // a ticket that does not merge cleanly with main would take a slot and give nothing back
         if (reopened >= MAX_CONFLICT_REOPENS_PER_PASS) { if (await this.conflictsWithMain(ticket)) continue; }
@@ -565,10 +604,12 @@ export class Dispatcher {
     let reach = settings.prescreen_lookahead || Math.max(1, effectiveTrainSize(ctx, settings));
     if (settings.train_prescreened_max >= 2) reach = Math.max(reach, settings.train_prescreened_max * 2); // enough screened tickets to fill a train
     let reopened = 0;
-    for (const ticket of orderDoneQueue(done, all).slice(0, reach)) {
+    // Tickets the pre-screen may never take are left out before the window is cut: with enough of them at the front
+    // (13 parked tickets on 2026-11-26) they filled it, and nothing behind them was ever pre-screened.
+    const line = orderDoneQueue(done, all).filter((t) => !mergeHold(t, ctx.config) && (t.prescreen_failures ?? 0) < MAX_PRESCREEN_FAILURES);
+    for (const ticket of line.slice(0, reach)) {
       if (this.prescreenRuns.size >= settings.prescreen_parallel) return;
       if (this.prescreenRuns.has(ticket.id)) continue;
-      if (mergeHold(ticket, ctx.config) || (ticket.prescreen_failures ?? 0) >= MAX_PRESCREEN_FAILURES) continue;
       if (head && this.heldOnMain.get(ticket.id) === head) continue;
       const sha = (await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${branchName(ticket.id)}`])).stdout.trim();
       if (!sha || this.prescreened.get(ticket.id) === sha) continue;
@@ -1434,6 +1475,7 @@ export class Dispatcher {
     if (pidAlive(existing.pid) && existing.pid !== process.pid) throw new FactoryError(`a dispatcher is already running (pid ${existing.pid})`);
     this.daemon = true;
     this.codeSha = await mainSha(ctx);
+    await this.sweepHarness(); // leftovers of runs killed while no dispatcher was watching
     await this.guard('stale gate sweep', () => stopStaleGateChildren(ctx)); // a gate's `make` a dead predecessor left behind
     updateDispatcherState(ctx, { pid: process.pid, started: nowIso(ctx), heartbeat: nowIso(ctx), stopped: null, successor_ready: null, code_sha: this.codeSha });
     appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `dispatcher started (pid ${process.pid}, factory code at ${shortSha(this.codeSha)})` });
@@ -1444,6 +1486,7 @@ export class Dispatcher {
     process.on('SIGUSR2', onRestart);
     try {
       while (!this.stopping) {
+        if (this.#nowMs() - this.lastHarnessSweep >= HARNESS_SWEEP_MS) await this.sweepHarness();
         const due = this.requestTick || this.#nowMs() - this.lastTick >= ctx.config.dispatcher.tick_seconds * 1000;
         if (due || this.restartRequested) {
           // The safe point: between ticks, before this tick can start another merge gate.

@@ -141,12 +141,24 @@ func shippedWithoutDeferrals(t *testing.T) string {
 	// P2-oci's check is implemented now (T-1462); the cases below model a row whose check is missing, so
 	// they blank its command as well. TestShippedP2OCIRowHasCommandAndNoDeferral pins the shipped row.
 	out := deferralLine.ReplaceAllString(string(b), "")
-	return strings.Replace(out, `"command": ["go", "run", "./tools/fitness/host", "p2-oci"],`, `"command": [],`, 1)
+	// P6's check is implemented too (T-1466), blanked the same way.
+	out = strings.Replace(out, `"command": ["go", "run", "./tools/fitness/host", "p2-oci"],`, `"command": [],`, 1)
+	return strings.Replace(out, `"command": ["go", "run", "./tools/fitness/host", "p6"],`, `"command": [],`, 1)
 }
 
 // The shipped P2-oci row names its command and carries no deferral: the check is implemented, so ADR-0002
 // E-3 no longer excuses it (T-1462).
 func TestShippedP2OCIRowHasCommandAndNoDeferral(t *testing.T) {
+	shippedRowHasCommandAndNoDeferral(t, "P2-oci", "go run ./tools/fitness/host p2-oci")
+}
+
+// The shipped P6 row names its command and carries no deferral (T-1466, ADR-0002 E-4).
+func TestShippedP6RowHasCommandAndNoDeferral(t *testing.T) {
+	shippedRowHasCommandAndNoDeferral(t, "P6", "go run ./tools/fitness/host p6")
+}
+
+func shippedRowHasCommandAndNoDeferral(t *testing.T, check, command string) {
+	t.Helper()
 	b, err := os.ReadFile("manifest.json")
 	if err != nil {
 		t.Fatal(err)
@@ -158,15 +170,15 @@ func TestShippedP2OCIRowHasCommandAndNoDeferral(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, a := range m.Activation {
-		if a.Check != "P2-oci" {
+		if a.Check != check {
 			continue
 		}
-		if strings.Join(a.Command, " ") != "go run ./tools/fitness/host p2-oci" || a.Deferral != nil {
-			t.Fatalf("P2-oci row: command %v deferral %v", a.Command, a.Deferral)
+		if strings.Join(a.Command, " ") != command || a.Deferral != nil {
+			t.Fatalf("%s row: command %v deferral %v", check, a.Command, a.Deferral)
 		}
 		return
 	}
-	t.Fatal("no P2-oci row")
+	t.Fatalf("no %s row", check)
 }
 
 // copyReal brings in the real manifest and denylist, so the tests exercise what `make ci` runs.
@@ -862,8 +874,8 @@ func TestShippedDeferralsMatchADRTable(t *testing.T) {
 			t.Errorf("%s: %s", a.Check, strings.Join(ps, "; "))
 		}
 	}
-	if n != 4 { // P2-oci (T-1462), U3 (T-1467) and U4 (T-2418) left the table when their checks landed
-		t.Errorf("manifest carries %d deferrals, want four", n)
+	if n != 3 { // P2-oci (T-1462), P6 (T-1466), U3 (T-1467) and U4 (T-2418) left the table when their checks landed
+		t.Errorf("manifest carries %d deferrals, want three", n)
 	}
 }
 

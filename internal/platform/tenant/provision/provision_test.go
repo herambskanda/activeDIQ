@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 
@@ -189,6 +190,47 @@ func TestFirstRunInitialisers(t *testing.T) {
 		}
 		if len(ranFor) != 1 || ranFor[0] != res.Tenant || sawTenant[0] != res.Tenant.String() {
 			t.Fatalf("initialiser ran for %v in contexts %v; want once, as tenant %s", ranFor, sawTenant, res.Tenant)
+		}
+	})
+}
+
+// T-2556: EachTenant runs the initialisers once per tenant in that tenant's own context, and the first
+// failure stops the walk with an error naming the tenant.
+func TestEachTenant(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		d := s.NewDatabase(t)
+		d.Migrate(t)
+		db := open(t, d)
+		ctx := context.Background()
+		var want []string
+		for _, k := range []string{"a", "b", "c"} {
+			r, err := NewTenant(ctx, withCap, db, "T "+k, k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want = append(want, r.Tenant.String())
+		}
+		seen := map[string]string{}
+		err := EachTenant(ctx, db, func(ctx context.Context, tx store.Tx, id tenant.ID) error {
+			var got string
+			if err := tx.QueryRow(ctx, `SELECT current_setting('app.tenant_id', true)`).Scan(&got); err != nil {
+				return err
+			}
+			seen[id.String()] = got
+			return nil
+		})
+		if err != nil || len(seen) != 3 {
+			t.Fatalf("EachTenant = %v, saw %d tenants; want 3", err, len(seen))
+		}
+		for _, id := range want {
+			if seen[id] != id {
+				t.Errorf("tenant %s initialised in context %q", id, seen[id])
+			}
+		}
+		boom := errors.New("seed failed")
+		err = EachTenant(ctx, db, func(context.Context, store.Tx, tenant.ID) error { return boom })
+		if !errors.Is(err, boom) || !strings.Contains(err.Error(), "initialise tenant") {
+			t.Fatalf("failing initialiser = %v; want the error wrapped with the tenant", err)
 		}
 	})
 }

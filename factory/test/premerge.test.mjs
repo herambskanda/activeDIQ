@@ -3,7 +3,7 @@
 // The "CI" in the fixture repo is check.mjs: it prints one fitness-style finding per line of
 // violations.txt (file|line|message) and one failed make target per line of targets.txt, to stderr,
 // and exits 1 when it printed anything — the shape of `make -k ci` over fitness-profiles.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,7 +24,7 @@ for (const l of read('violations.txt')) {
   bad++;
 }
 if (process.env.SLOW_BASELINE && process.cwd().includes('.premerge/base-')) await new Promise((r) => setTimeout(r, 60000));
-for (const l of read('raw.txt')) { console.error(l); bad++; }
+for (const l of read('raw.txt')) { console.error(l.replaceAll('/srv/wt/cand-T-1', process.cwd())); bad++; }
 for (const t of read('targets.txt')) { console.error(\`make: *** [tools/ci/ci.mk:7: \${t}] Error 1\`); bad++; }
 console.log('ok  \\tsome/package\\t0.123s');
 process.exit(bad ? 1 : 0);
@@ -504,6 +504,11 @@ const JOBS = {
     moved: 'internal/directory/x/y.go:30:9: conversion to authz.ObjectID is forbidden',
     other: 'internal/directory/x/z.go:3:2: conversion to authz.ObjectID is forbidden',
   },
+  'fitness-search': {
+    line: 'internal/modules/reports/export/e.go:5 SE1 [scope-renderer]: ReadScope.Terms is called outside authz and store/reportsql',
+    moved: 'internal/modules/reports/export/e.go:9 SE1 [scope-renderer]: ReadScope.Terms is called outside authz and store/reportsql',
+    other: 'internal/modules/users/u.go:6 SE1 [scope-renderer]: Admits is called outside authz',
+  },
   'fitness-grantbootstrap': {
     line: 'internal/modules/rbac/grant.go:55:4: reference to GrantBootstrap',
     moved: 'internal/modules/rbac/grant.go:70:4: reference to GrantBootstrap',
@@ -559,6 +564,37 @@ const JOBS = {
     moved: 'internal/modules/reports/run/x.go:25 RP2 [readscope]: ReadScope.Terms is called outside authz and reportsql',
     other: 'internal/platform/report/library/LOCK RP7 [append-only]: library/LOCK lost an entry against main',
   },
+  // tools/fitness/connectorrepl: Violation.String "<pos>: [<rule>] <message>".
+  'fitness-connector-repl': {
+    line: 'internal/directory/sync/pull.go:40: [RX1] imports encoding/xml outside the one replication XML parser',
+    moved: 'internal/directory/sync/pull.go:97: [RX1] imports encoding/xml outside the one replication XML parser',
+    other: 'internal/directory/sync/push.go:12: [RX1] imports encoding/xml outside the one replication XML parser',
+  },
+  // tools/fitness/groupmember: Violation.String "<where> <check>: <message>"; <where> is a file, a directory or file:line.
+  'fitness-group-member': {
+    line: 'internal/directory/client/write.go:88 GM2: kindTable row for add_member has no class (TM §6.9 rule 4)',
+    moved: 'internal/directory/client/write.go:131 GM2: kindTable row for add_member has no class (TM §6.9 rule 4)',
+    other: 'internal/directory/client/write.go:88 GM2: kindTable row for remove_member has no class (TM §6.9 rule 4)',
+  },
+  // factory/lib/fitness-merge-order.mjs, M5. The merge commit's hash is new on every candidate.
+  'fitness-merge-order': {
+    line: 'M5: FAIL T-0001 (abcdef123) merged before its dependency T-0002 reached main',
+    moved: 'M5: FAIL T-0001 (0123456fe) merged before its dependency T-0002 reached main',
+    other: 'M5: FAIL T-0003 (abcdef123) merged before its dependency T-0002 reached main',
+  },
+  // A `go test -run` over five platform tests in internal/compose/server: each violation is a t.Errorf line.
+  // (Its `--- FAIL: <test>` names are read as for `test-go`.)
+  'fitness-platform-scope': {
+    line: '    scopeclass_drift_test.go:95: platform permission platform.tenant.create is in a built-in role',
+    moved: '    scopeclass_drift_test.go:132: platform permission platform.tenant.create is in a built-in role',
+    other: '    scopeclass_drift_test.go:95: platform permission platform.tenant.delete is in a built-in role',
+  },
+  // tools/fitness/search: Violation.String "<where> <check> [<rule>]: <message>".
+  'fitness-search': {
+    line: 'internal/directory/search/query.go:40 SE1 [filter]: SQL built by concatenation',
+    moved: 'internal/directory/search/query.go:77 SE1 [filter]: SQL built by concatenation',
+    other: 'internal/directory/search/page.go:40 SE1 [filter]: SQL built by concatenation',
+  },
 };
 
 const fitnessTargets = () => {
@@ -594,22 +630,232 @@ for (const [job, s] of Object.entries(JOBS)) {
   });
 }
 
-test('through the gate, one violation added to any job is refused naming it, and moved ones pass', async () => {
+// One test and one fixture repo per job. This used to be a single test that walked all of JOBS
+// against one repo, two gate runs and a baseline run per job (T-1365): 47 s idle and up to 137 s
+// under CPU load, the longest single test in the suite, with main's history carrying every earlier
+// job's violation and a failure that did not name the job it came from. Now each job is isolated
+// (no order dependence), a failure names its job, and the jobs run four at a time, so the file's
+// wall time stops scaling with load times the number of jobs.
+describe('through the gate, one violation added to a job is refused naming it, and a moved one passes', { concurrency: 4 }, () => {
+  for (const [job, { line, moved, other }] of Object.entries(JOBS)) {
+    test(job, async () => {
+      const f = setup({ main: [] });
+      try {
+        fs.writeFileSync(path.join(f.root, 'raw.txt'), `${line}\n`);
+        commitAll(f.root, `main is red in ${job}`);
+        const refused = await branchWith(f, 'T-0001', [], { 'raw.txt': `${line}\n${other}\n` });
+        const v = await runPreMergeGate(f.ctx, refused);
+        assert.deepEqual([v.status, v.mode, v.findings], ['blocked', 'new-findings', [...extractFindings(other).keys()]], job);
+        assert.match(blockedNote(v, 'main'), /New findings/, job);
+        const same = await branchWith(f, 'T-0002', [], { 'raw.txt': `${moved}\n` });
+        const p = await runPreMergeGate(f.ctx, same);
+        assert.deepEqual([p.status, p.mode], ['pass', 'ratchet'], job);
+      } finally { f.cleanup(); }
+    });
+  }
+});
+
+
+// ---- the non-fitness jobs of make ci (T-1470) ---------------------------------------------------------
+// `make -k ci` runs more than make fitness. Each job below prints findings in its tool's own shape; a
+// shape findingKey cannot key is red on main yet lets a new finding through (only `FAILED <target>` would
+// be compared). Fixtures marked "recorded" are the real tool's output (factory/test/fixtures/ci-output/);
+// the others copy the format string of the tool's source, named in the comment.
+const here = path.dirname(fileURLToPath(import.meta.url));
+const recorded = (name) => fs.readFileSync(path.join(here, 'fixtures', 'ci-output', name), 'utf8');
+
+// What two runs of an unchanged tree do differently: line numbers move, durations, clock times, temp
+// dirs and content hashes change.
+const noisy = (text) => text
+  .replace(/(\.\w+):(\d+)(?=:|\s|$)/gm, (_, ext, n) => `${ext}:${Number(n) + 7}`)
+  .replace(/\((\d+),(\d+)\)/g, (_, a, b) => `(${Number(a) + 7},${b})`)
+  .replace(/^(\s+)(\d+):(\d+)(\s+(?:error|warning))/gm, (_, sp, l, c, rest) => `${sp}${Number(l) + 7}:${c}${rest}`)
+  .replace(/\b\d+\.\d+s\b/g, '9.99s')
+  .replace(/\b\d{1,2}:\d\d:\d\d\b/g, '23:59:58')
+  .replace(/\b\d{1,2}:\d\dAM\b/g, '11:58PM')
+  .replace(/\b[0-9a-f]{16}\b/g, 'feedfacefeedface')
+  .replace(/\/tmp\/ws\b/g, '/tmp/other-run');
+
+const gitleaks = (history, worktree) => `>> history scan\n${history}>> worktree scan (tracked + untracked, gitignored excluded)\n${worktree}SECRET SCAN FAILED\n`;
+const LEAK = '9:44AM WRN leaks found: ';
+const CI_JOBS = {
+  'lint-go': {
+    base: recorded('gofmt-check.txt'),
+    added: `${recorded('gofmt-check.txt')}internal/other/new.go\n`,
+    names: /gofmt-check: internal\/other\/new\.go is not formatted/,
+  },
+  'lint-web:tsc': {
+    base: recorded('tsc.txt'),
+    added: `${recorded('tsc.txt')}src/other.ts(3,1): error TS2304: Cannot find name 'x'.\n`,
+    names: /web\/src\/other\.ts: TS2304/,
+  },
+  'lint-web:eslint': {
+    base: recorded('eslint.txt'),
+    added: `${recorded('eslint.txt').trimEnd()}\n\n/srv/wt/cand-T-1/web/src/other.ts\n  9:1  error  Unexpected any  @typescript-eslint/no-explicit-any\n`,
+    names: /web\/src\/other\.ts: eslint @typescript-eslint\/no-explicit-any: Unexpected any/,
+  },
+  'lint-web:prettier': {
+    base: recorded('prettier.txt'),
+    added: recorded('prettier.txt').replace('[warn] Code style', '[warn] src/other.tsx\n[warn] Code style'),
+    names: /web\/src\/other\.tsx: prettier: not formatted/,
+  },
+  // tools/gen/modules/main.go: "gen-modules: " + the error; the proto and api generators print the same prefix.
+  'gen-check': {
+    base: 'gen-proto: internal/proto/connector.pb.go is stale or hand-edited: run `make gen-proto`\n',
+    added: 'gen-proto: internal/proto/connector.pb.go is stale or hand-edited: run `make gen-proto`\ngen-proto: internal/proto/extra.pb.go is orphaned: no proto/ file produces it\n',
+    names: /gen-proto: internal\/proto\/extra\.pb\.go is orphaned/,
+  },
+  'gen-modules-check': {
+    base: 'gen-modules: internal/platform/store/owners/owners.gen.tsv is stale or hand-edited: it differs from what the migrations produce (run `make gen-modules` and commit it)\n',
+    added: 'gen-modules: internal/platform/store/owners/owners.gen.tsv is stale or hand-edited: it differs from what the migrations produce (run `make gen-modules` and commit it)\ngen-modules: migrations/0090_x.sql has no `-- write-class: x config|system` line\n',
+    names: /gen-modules: migrations\/0090_x\.sql has no/,
+  },
+  'gen-api-check': {
+    base: 'gen-api: web/src/api/schema.gen.ts is stale (run `make gen-api`)\n',
+    added: 'gen-api: web/src/api/schema.gen.ts is stale (run `make gen-api`)\ngen-api: internal/platform/apihost/spec/openapi.gen.json is missing (run `make gen-api`)\n',
+    names: /gen-api: internal\/platform\/apihost\/spec\/openapi\.gen\.json is missing/,
+  },
+  // vacuum's default report: a table of the rules that fire and how often (no per-finding lines).
+  'lint-api': {
+    base: recorded('vacuum.txt'),
+    added: recorded('vacuum.txt').replace(/( operation-tags\s+)2/, '$13'),
+    names: /lint-api: operation-tags\s+\(1 more than the 2 on main\)/,
+  },
+  'test-go': {
+    base: recorded('go-test.txt'),
+    added: `${recorded('go-test.txt')}--- FAIL: TestNew (0.00s)\n    new_test.go:9: nope\nFAIL\tgt.other\t0.1s\n`,
+    names: /FAIL gt\.other TestNew/,
+    fresh: 3, // the package, the test and its message
+  },
+  'test-web': {
+    base: recorded('vitest.txt'),
+    added: recorded('vitest.txt').replace('\n Test Files', '\n FAIL  src/other.test.ts > other suite > other test\n\n Test Files'),
+    names: /vitest FAIL src\/other\.test\.ts > other suite > other test/,
+  },
+  'build-web': {
+    // vite's message for an import it cannot resolve.
+    base: 'error during build:\n[vite]: Rollup failed to resolve import "./missing" from "src/main.tsx".\n',
+    added: 'error during build:\n[vite]: Rollup failed to resolve import "./missing" from "src/main.tsx".\n[vite]: Rollup failed to resolve import "./gone" from "src/app.tsx".\n',
+    names: /vite build: Rollup failed to resolve import "\.\/gone"/,
+  },
+  'workflows-check': {
+    base: recorded('workflows-check.txt'),
+    added: `${recorded('workflows-check.txt')}.github/workflows/release.yml: continue-on-error disables a gate\n`,
+    names: /\.github\/workflows\/release\.yml: continue-on-error disables a gate/,
+  },
+  'secrets-scan': {
+    // gitleaks prints only a count (the findings are redacted and no report is written).
+    base: gitleaks(`${LEAK}1\n`, '9:44AM INF no leaks found\n'),
+    added: gitleaks(`${LEAK}1\n`, `${LEAK}1\n`),
+    names: /secrets-scan: leak found in the worktree scan/,
+  },
+  'secrets-scan:more': {
+    base: gitleaks(`${LEAK}2\n`, '9:44AM INF no leaks found\n'),
+    added: gitleaks(`${LEAK}3\n`, '9:44AM INF no leaks found\n'),
+    names: /secrets-scan: leak found in the history scan {2}\(1 more than the 2 on main\)/,
+  },
+  // tools/vulnscan/scan.go: "<OSV>: called through <function> in <module> <version> (<fix>). <summary>. Upgrade, …"
+  'vuln-scan': {
+    base: 'GO-2026-0001: called through x509.Parse in stdlib go1.27.0 (fixed in go1.27.1). Parsing panics. Upgrade, or add an entry to tools/ci/vuln-allow.json with a reason, a ticket and an expiry\n',
+    added: 'GO-2026-0001: called through x509.Parse in stdlib go1.27.0 (fixed in go1.27.1). Parsing panics. Upgrade, or add an entry to tools/ci/vuln-allow.json with a reason, a ticket and an expiry\nGO-2026-0002: called through yaml.Unmarshal in gopkg.in/yaml.v3 v3.0.0 (fixed in v3.0.1). Alias bomb. Upgrade, or add an entry to tools/ci/vuln-allow.json with a reason, a ticket and an expiry\n',
+    names: /vuln-scan: GO-2026-0002: called through yaml\.Unmarshal/,
+  },
+  'fuzz-saml': {
+    base: recorded('fuzz-target.txt'),
+    added: `${recorded('fuzz-target.txt')}fuzz-target: FuzzOther FAILED in internal/other (exit 1)\n`,
+    names: /fuzz-target: FuzzOther FAILED in internal\/other/,
+  },
+  'lab-test-unit': {
+    base: recorded('unittest-v.txt'),
+    added: `${recorded('unittest-v.txt')}FAIL: test_new (test_x.T.test_new)\nFAIL: override found outside lab/seed/schema-seed.sh\n`.replace(/\nFAIL: override.*$/m, ''),
+    names: /unittest FAIL: test_x\.T\.test_new/,
+  },
+  'lab-test-windows-unit': {
+    // lab/windows/tests/test_with_dc1_lock.sh prints `FAIL <case>` and a summary.
+    base: `${recorded('unittest.txt')}FAIL the lock is released when the wrapped command fails\nwith-dc1-lock: 1 case(s) FAILED\n`,
+    added: `${recorded('unittest.txt')}FAIL the lock is released when the wrapped command fails\nFAIL a second holder waits\nwith-dc1-lock: 2 case(s) FAILED\n`,
+    names: /lab-test: FAIL a second holder waits/,
+  },
+  // tools/ci/proof.sh: "PROOF FAILED: <name> — <why>" then the gate's own output indented.
+  'ci-proof': {
+    base: 'PROOF FAILED: fitness-safeprim on the repository itself — the gate rejected clean input\n    internal/platform/notify/delivery/dispatch.go:116: [FF-SP3] sql-shape: built by concatenation\nci-proof: 1 proof(s) failed\n',
+    added: 'PROOF FAILED: fitness-safeprim on the repository itself — the gate rejected clean input\n    internal/platform/notify/delivery/dispatch.go:116: [FF-SP3] sql-shape: built by concatenation\nPROOF FAILED: gofmt-check on an unformatted file — the gate accepted a violation\nci-proof: 2 proof(s) failed\n',
+    names: /ci-proof: gofmt-check on an unformatted file — the gate accepted a violation/,
+  },
+};
+
+/** The leaf jobs of `make ci` apart from the fitness ones: `ci:` prerequisites with ci-fast, ci-full and the umbrella targets expanded. */
+const ciJobs = () => {
+  const mk = fs.readFileSync(path.resolve(here, '../../tools/ci/ci.mk'), 'utf8');
+  const prereqs = (name) => {
+    const m = new RegExp(`^${name}:\\s*(.*?)\\s*##`, 'm').exec(mk);
+    assert.ok(m, `tools/ci/ci.mk defines the ${name} target`);
+    return m[1].split(/\s+/).filter(Boolean);
+  };
+  const expand = { lint: ['lint-go', 'lint-web'], test: ['test-go', 'test-web'], build: ['build-web'] };
+  const leaves = prereqs('ci').flatMap((t) => (t === 'ci-fast' || t === 'ci-full' ? prereqs(t) : [t]));
+  return new Set(leaves.flatMap((t) => expand[t] ?? [t]).filter((t) => !t.startsWith('fitness')));
+};
+
+test('every non-fitness job of make ci has a fixture, so none is red on main but unratcheted', () => {
+  const have = new Set(Object.keys(CI_JOBS).map((k) => k.split(':')[0]));
+  assert.deepEqual([...ciJobs()].filter((t) => !have.has(t)).sort(), [], 'a make ci job has no fixture: add its output to CI_JOBS in factory/test/premerge.test.mjs (recorded from the tool), and make findingKey/extractFindings key it');
+  assert.deepEqual([...have].filter((t) => !ciJobs().has(t)).sort(), [], 'a fixture names a job that is not in make ci: delete it');
+});
+
+const entries = (text) => [...extractFindings(text, ['/srv/wt/cand-T-1'])].sort(([a], [b]) => (a < b ? -1 : 1));
+
+for (const [job, s] of Object.entries(CI_JOBS)) {
+  test(`${job}: the output has stable keys, a moved or re-timed run is the same finding set, one more is new and named`, () => {
+    const base = extractFindings(s.base, ['/srv/wt/cand-T-1']);
+    assert.ok(base.size > 0, `${job}: the recorded output has no finding`);
+    for (const k of base.keys()) assert.doesNotMatch(k, /\b\d{1,2}:\d\d:\d\d\b|\/tmp\/ws|[0-9a-f]{16}|\(\d+\.\d+s\)/, `a key carries run-specific text: ${k}`);
+    assert.deepEqual(entries(noisy(s.base)), entries(s.base), `${job}: positions, times, temp dirs and hashes must not change the keys`);
+    assert.deepEqual(entries(s.base), entries(s.base), 'two runs of the same output give the same keys');
+    const fresh = newFindings(base, extractFindings(s.added, ['/srv/wt/cand-T-1']));
+    assert.equal(fresh.length, s.fresh ?? 1, `${job}: the new finding, got ${JSON.stringify(fresh)}`);
+    assert.match(fresh.map((x) => `${x.key}${x.known ? `  (${x.extra} more than the ${x.known} on main)` : ''}`).join('\n'), s.names);
+    assert.equal(newFindings(base, extractFindings(noisy(s.added), ['/srv/wt/cand-T-1'])).length, s.fresh ?? 1, `${job}: a re-timed run with one more finding still has exactly one new finding`);
+  });
+}
+
+test('a failing test in another package with a known test name is a new finding', () => {
+  const base = extractFindings('--- FAIL: TestRun (0.00s)\nFAIL\tgithub.com/x/a\t0.1s\n');
+  const head = extractFindings('--- FAIL: TestRun (0.00s)\nFAIL\tgithub.com/x/a\t0.1s\n--- FAIL: TestRun (0.00s)\nFAIL\tgithub.com/x/b\t0.2s\n');
+  assert.deepEqual(newFindings(base, head).map((f) => f.key), ['FAIL github.com/x/b', 'FAIL github.com/x/b TestRun']);
+});
+
+test('through the gate, one finding added to any make ci job is refused naming the job, and a re-timed baseline passes', async () => {
   const f = setup({});
   try {
     let n = 0;
-    for (const [job, { line, moved, other }] of Object.entries(JOBS)) {
+    for (const [job, { base, added, names, fresh }] of Object.entries(CI_JOBS)) {
       n += 1;
-      fs.writeFileSync(path.join(f.root, 'raw.txt'), `${line}\n`);
+      fs.writeFileSync(path.join(f.root, 'raw.txt'), base);
       commitAll(f.root, `main is red in ${job}`);
-      const refused = await branchWith(f, `T-9${n}01`, [], { 'raw.txt': `${line}\n${other}\n` });
+      const refused = await branchWith(f, `T-8${String(n).padStart(2, '0')}1`, [], { 'raw.txt': added });
       const v = await runPreMergeGate(f.ctx, refused);
-      assert.deepEqual([v.status, v.mode, v.findings], ['blocked', 'new-findings', [...extractFindings(other).keys()]], job);
+      assert.deepEqual([v.status, v.mode], ['blocked', 'new-findings'], job);
+      assert.equal(v.findings.length, fresh ?? 1, `${job}: ${JSON.stringify(v.findings)}`);
+      assert.match(v.findings.join('\n'), names, job);
       assert.match(blockedNote(v, 'main'), /New findings/, job);
-      const same = await branchWith(f, `T-9${n}02`, [], { 'raw.txt': `${moved}\n` });
+      const same = await branchWith(f, `T-8${String(n).padStart(2, '0')}2`, [], { 'raw.txt': noisy(base) });
       const p = await runPreMergeGate(f.ctx, same);
       assert.deepEqual([p.status, p.mode], ['pass', 'ratchet'], job);
     }
+  } finally { f.cleanup(); }
+});
+
+test('a fixed finding shrinks the baseline, and putting it back is refused: the baseline never grows silently', async () => {
+  const f = setup({ main: [OLD1, OLD2] });
+  try {
+    const fix = await branchWith(f, 'T-0001', [OLD1]);
+    const v = await runPreMergeGate(f.ctx, fix);
+    assert.deepEqual([v.status, v.mode], ['pass', 'ratchet']);
+    git(f.root, 'merge', '--no-ff', '--no-edit', 'factory/T-0001');
+    const back = await runPreMergeGate(f.ctx, await branchWith(f, 'T-0002', [OLD1, OLD2]));
+    assert.deepEqual([back.status, back.mode], ['blocked', 'new-findings']);
+    assert.deepEqual(back.findings, ['internal/b/y.go: P1 (ADR-0002 fitness function): os.Getenv reads an environment variable whose name is not a constant']);
   } finally { f.cleanup(); }
 });
 
@@ -715,4 +961,46 @@ test("a candidate whose own branch is not main or factory/T-NNNN is still refuse
 test('the make target that runs P7 is the one the gate knows', () => {
   const mk = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'tools', 'ci', 'ci.mk'), 'utf8');
   assert.match(mk, /^fitness-profiles:.*\n\tgo run \.\/tools\/fitness\/profiles\s*$/m);
+});
+
+// 2026-11-29: with main green, one flaky test got a ticket refused, because the success output of two passing
+// jobs was read as findings (the re-run printed it again, so it "reproduced").
+test('the output of a passing gen-modules and lint-api job is not a finding', () => {
+  const passed = recorded('vacuum.txt').replace(/\| ✗ Failed with [^\n]*/, '| ▲ Passed, but with 422 warnings and 249 informs.');
+  assert.notEqual(passed, recorded('vacuum.txt'));
+  const modules = 'gen-modules: internal/platform/store/owners/owners.gen.tsv is current (105 tables)\n'
+    + 'gen-modules: module lists current (11 server modules, 1 agent modules)\n';
+  assert.deepEqual([...extractFindings(`${modules}== prescreen: lint-api\n${passed}\n== prescreen: lint-api ok (2s)\n`)], []);
+});
+
+test('a failing lint-api keeps its rules, also next to a passing report, and a cut-off report keeps its target', () => {
+  const failed = recorded('vacuum.txt');
+  const passed = failed.replace(/\| ✗ Failed with [^\n]*/, '| ✓ Passed with a perfect score.');
+  for (const text of [`${failed}\n${passed}`, `${passed}\n${failed}`]) {
+    assert.deepEqual(extractFindings(text), extractFindings(failed));
+  }
+  assert.equal(extractFindings(failed).get('lint-api: operation-tags'), 2);
+  const cut = `${failed.slice(0, failed.indexOf('| Quality Score'))}\nmake: *** [tools/ci/ci.mk:42: lint-api] Error 1\n`;
+  assert.deepEqual([...extractFindings(cut).keys()], ['FAILED lint-api']);
+});
+
+test('fitness-group-member keys a file, a document and a directory; fitness-merge-order keys each failed subtest', () => {
+  assert.deepEqual([...extractFindings([
+    'knowledge/development/architecture/connector-contract.md GM4: WriteKind add_member has no WriteChange arm "add_member" numbered 11',
+    'internal/directory/guarded GM3: sample message',
+    '  pending   GM3 guarded-v1 (not yet checked, not a pass)',
+    'fitness-group-member: 2 violation(s); rules: connector-contract §8.10.8',
+  ].join('\n')).keys()], [
+    'knowledge/development/architecture/connector-contract.md: GM4: WriteKind add_member has no WriteChange arm "add_member" numbered 11',
+    'internal/directory/guarded: GM3: sample message',
+  ]);
+  const quiet = 'M1: pass - 3 subtest(s)\nM3: pending (pending, not a pass) - no M3 subtest in factory/test/x.test.mjs (T-1706 has not landed)\nM5: pass - 40 Merge commit(s) on first-parent main\nM5: inactive (no factory/state/tickets here: set FACTORY_STATE_DIR) - not a pass\n';
+  assert.deepEqual([...extractFindings(quiet)], []);
+  const one = extractFindings('M2: fail - failed or skipped: not ok 3 - M2a holds the dependent\n');
+  const two = extractFindings('M2: fail - failed or skipped: not ok 4 - M2a holds the dependent | not ok 5 - M2b skips a cycle\n');
+  assert.deepEqual([...one.keys()], ['merge-order M2: M2a holds the dependent']);
+  assert.deepEqual(newFindings(one, two).map((f) => f.key), ['merge-order M2: M2b skips a cycle'], 'a second broken subtest is new; a renumbered one is not');
+  assert.deepEqual(newFindings(two, one), [], 'one of two fixed is not a new finding');
+  assert.deepEqual([...extractFindings('M4: fail - no M4 subtest in factory/test/x.test.mjs (stacking has landed: it must exist)\n').keys()],
+    ['merge-order M4: no M4 subtest in factory/test/x.test.mjs (stacking has landed: it must exist)']);
 });

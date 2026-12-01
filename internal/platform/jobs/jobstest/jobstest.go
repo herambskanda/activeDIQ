@@ -38,6 +38,14 @@ func MakeDue(t testing.TB, exec Exec, kind string) {
 	}
 }
 
+// DeleteKind removes every queued job of the kind, so a later count shows only jobs queued after it.
+func DeleteKind(t testing.TB, exec Exec, kind string) {
+	t.Helper()
+	if err := exec(context.Background(), `DELETE FROM public.jobs WHERE kind = $1`, kind); err != nil {
+		t.Fatalf("jobstest: delete %s jobs: %v", kind, err)
+	}
+}
+
 // MakeDueUnderKey makes every queued job of the kind runnable now and moves it to its own unique key, as
 // a real run in a later schedule bucket has (a test cannot wait out the bucket).
 func MakeDueUnderKey(t testing.TB, exec Exec, kind, uniqueKey string) {
