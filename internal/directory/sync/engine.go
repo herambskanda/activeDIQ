@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -11,8 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/grpc/status"
-
+	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
@@ -79,44 +79,18 @@ func (e *Engine) FullCycle(ctx context.Context, tid tenant.ID, id connection.ID,
 	}
 
 	// Claim every cursor before the first connector call, so a deposed holder reads nothing.
-	type target struct {
-		d     Domain
-		key   Key
-		lease jobs.Lease
-		skip  bool
+	claims, err := e.claimAll(ctx, tid, id, domains, lease)
+	if err != nil {
+		return rep, err
 	}
-	targets := make([]target, len(domains))
-	for i, d := range domains {
-		part, err := NCPartition(string(d.NC))
-		if err != nil {
-			return rep, fmt.Errorf("%w: naming context", ErrNotDomainNC)
-		}
-		key := Key{Connection: inventory.ConnectionID(id), Partition: part}
-		name, err := LeaseName(key)
-		if err != nil {
-			return rep, err
-		}
-		l, err := lease(ctx, name)
-		if err != nil {
-			return rep, fmt.Errorf("%w: lease: %w", ErrSource, err)
-		}
-		var cur Cursor
-		if err := e.Tenants.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
-			var err error
-			cur, err = e.Cursors.Claim(ctx, tx, key, l)
-			return err
-		}); err != nil {
-			return rep, err
-		}
-		t := target{d: d, key: key, lease: l}
-		switch cur.State {
-		case StatePaused:
-			return rep, fmt.Errorf("%w", ErrPaused)
-		case StateIncremental:
-			t.skip = true
-		}
-		targets[i] = t
-		rep.Domains = append(rep.Domains, DomainReport{NC: d.NC, Skipped: t.skip})
+	type target struct {
+		claim
+		skip bool
+	}
+	targets := make([]target, len(claims))
+	for i, c := range claims {
+		targets[i] = target{claim: c, skip: c.state == StateIncremental}
+		rep.Domains = append(rep.Domains, DomainReport{NC: c.d.NC, Skipped: targets[i].skip})
 	}
 	todo := false
 	for _, t := range targets {
@@ -126,28 +100,28 @@ func (e *Engine) FullCycle(ctx context.Context, tid tenant.ID, id connection.ID,
 		return rep, nil
 	}
 
-	cc, err := e.Source.Reader(ctx, string(id))
+	started := e.utc()
+	cc, pageSize, err := e.connect(ctx, id, ref, domains)
 	if err != nil {
-		return rep, fmt.Errorf("%w: connector: %w", ErrSource, err)
-	}
-	desc, err := cc.Describe(ctx, &connectorv1.DescribeRequest{Connection: ref})
-	if err != nil {
-		if ctx.Err() != nil {
-			return rep, ctx.Err()
+		var ce *ConnectorError
+		if errors.As(err, &ce) {
+			// No domain was read: every domain this cycle meant to read failed with the same cause.
+			for i, t := range targets {
+				if !t.skip {
+					e.recordFailure(ctx, tid, t.key, t.kind, started, &rep.Domains[i], "", ce)
+				}
+			}
 		}
-		return rep, &ConnectorError{Code: status.Code(err)}
-	}
-	if err := confirmDomains(desc, domains); err != nil {
 		return rep, err
 	}
-	pageSize := min(desc.GetLimits().GetMaxPageSize(), maxPageSize)
 
 	var failed []error
 	for i, t := range targets {
 		if t.skip {
 			continue
 		}
-		r := &readJob{e: e, tid: tid, conn: id, ref: ref, cc: cc, key: t.key, lease: t.lease, nc: t.d.NC, pageSize: pageSize, rep: &rep.Domains[i]}
+		r := &readJob{e: e, tid: tid, conn: id, ref: ref, cc: cc, key: t.key, lease: t.lease, nc: t.d.NC, pageSize: pageSize, rep: &rep.Domains[i],
+			kind: t.kind, started: e.utc()}
 		err := r.run(ctx)
 		e.logDomain(rep.Domains[i], err)
 		if err == nil {
@@ -155,12 +129,82 @@ func (e *Engine) FullCycle(ctx context.Context, tid tenant.ID, id connection.ID,
 		}
 		var de *DomainError
 		if errors.As(err, &de) && !errors.Is(err, ErrFenced) && ctx.Err() == nil {
+			e.recordFailure(ctx, tid, t.key, t.kind, r.started, &rep.Domains[i], r.dsa, err)
 			failed = append(failed, err)
 			continue
 		}
 		return rep, err
 	}
 	return rep, errors.Join(failed...)
+}
+
+// connect resolves the connection's connector, checks that every domain to read is a domain NC of this
+// directory, and returns the page size to ask for.
+func (e *Engine) connect(ctx context.Context, id connection.ID, ref *connectorv1.ConnectionRef, domains []Domain) (client.Reader, uint32, error) {
+	cc, err := e.Source.Reader(ctx, string(id))
+	if err != nil {
+		return nil, 0, fmt.Errorf("%w: connector: %w", ErrSource, err)
+	}
+	desc, err := cc.Describe(ctx, &connectorv1.DescribeRequest{Connection: ref})
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, 0, ctx.Err()
+		}
+		return nil, 0, connectorFailure(err)
+	}
+	if err := confirmDomains(desc, domains); err != nil {
+		return nil, 0, err
+	}
+	return cc, min(desc.GetLimits().GetMaxPageSize(), maxPageSize), nil
+}
+
+// claim is a managed domain whose partition cursor this holder has claimed under its lease.
+type claim struct {
+	d     Domain
+	key   Key
+	lease jobs.Lease
+	state State
+	// fullReadDSA is the DC the partition's last full read used (empty when none recorded one).
+	fullReadDSA string
+	kind        CycleKind
+}
+
+// claimAll claims the cursor of every domain under its lease, in order, before anything is read from the
+// connector: a lease behind the stored fencing token is ErrFenced, and a paused partition is ErrPaused.
+func (e *Engine) claimAll(ctx context.Context, tid tenant.ID, id connection.ID, domains []Domain, lease LeaseFunc) ([]claim, error) {
+	out := make([]claim, 0, len(domains))
+	for _, d := range domains {
+		part, err := NCPartition(string(d.NC))
+		if err != nil {
+			return nil, fmt.Errorf("%w: naming context", ErrNotDomainNC)
+		}
+		key := Key{Connection: inventory.ConnectionID(id), Partition: part}
+		name, err := LeaseName(key)
+		if err != nil {
+			return nil, err
+		}
+		l, err := lease(ctx, name)
+		if err != nil {
+			return nil, fmt.Errorf("%w: lease: %w", ErrSource, err)
+		}
+		var cur Cursor
+		if err := e.Tenants.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
+			var err error
+			cur, err = e.Cursors.Claim(ctx, tx, key, l)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+		if cur.State == StatePaused {
+			return nil, fmt.Errorf("%w", ErrPaused)
+		}
+		kind := CycleInitial
+		if cur.State == StateResyncRequired {
+			kind = CycleFull
+		}
+		out = append(out, claim{d: d, key: key, lease: l, state: cur.State, kind: kind, fullReadDSA: cur.FullReadDSA})
+	}
+	return out, nil
 }
 
 // refuse is the gate before anything is read: an active, unretired AD forest connection with a verified
@@ -230,6 +274,14 @@ func (e *Engine) logDomain(r DomainReport, err error) {
 	attrs := []any{"nc", string(r.NC), "completed", r.Completed, "skipped", r.Skipped, "entries", r.Entries, "mapped", r.Mapped,
 		"refused", r.Refused, "batches", r.Batches, "ancestry_unresolved", r.AncestryUnresolved,
 		"groups_partial", r.GroupsPartial, "members_unresolved", r.MembersUnresolved}
+	pw := make([]string, 0, len(r.PasswordChange))
+	for k := range r.PasswordChange {
+		pw = append(pw, k)
+	}
+	sort.Strings(pw)
+	for _, k := range pw {
+		attrs = append(attrs, "password_change."+k, r.PasswordChange[k])
+	}
 	keys := make([]RefusalKey, 0, len(r.RefusedBy))
 	for k := range r.RefusedBy {
 		keys = append(keys, k)
@@ -237,6 +289,14 @@ func (e *Engine) logDomain(r DomainReport, err error) {
 	sort.Slice(keys, func(i, j int) bool { return keys[i].Attr+string(keys[i].Code) < keys[j].Attr+string(keys[j].Code) })
 	for _, k := range keys {
 		attrs = append(attrs, "refused."+k.Attr+"."+string(k.Code), r.RefusedBy[k])
+	}
+	// The first few refused objects by GUID (an identifier, not a directory value); the report has up to
+	// MaxRefusedEntries.
+	for i, re := range r.RefusedEntries {
+		if i == 20 {
+			break
+		}
+		attrs = append(attrs, fmt.Sprintf("refused_object.%d", i), string(re.Object)+" "+re.Attr+"."+string(re.Code))
 	}
 	if err != nil {
 		// Never err.Error(): a store error can carry a database message that repeats a bound value. Log the
@@ -279,6 +339,8 @@ type searchSpec struct {
 	attrs    []string
 	pageSize uint32
 	pin      *connectorv1.Guid
+	// filter narrows the search; nil asks for every object of the domain (objectClass present).
+	filter *connectorv1.Filter
 }
 
 // stream runs one ScopedSearch of the whole domain (a subtree search rooted at the NC head) and calls onEntry
@@ -301,7 +363,7 @@ func (r *readJob) stream(ctx context.Context, spec searchSpec, onEntry func(*con
 		Connection: r.ref,
 		Roots:      roots,
 		Depth:      connectorv1.SearchDepth_SEARCH_DEPTH_SUBTREE,
-		Filter:     &connectorv1.Filter{Node: &connectorv1.Filter_Present{Present: "objectClass"}},
+		Filter:     cmp.Or(spec.filter, &connectorv1.Filter{Node: &connectorv1.Filter_Present{Present: "objectClass"}}),
 		Attributes: spec.attrs,
 		PageSize:   min(spec.pageSize, maxPageSize),
 	}
@@ -354,7 +416,7 @@ func (r *readJob) connErr(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return &ConnectorError{Code: status.Code(err)}
+	return connectorFailure(err)
 }
 
 // errClass is the phase and the class of a failure of a domain read, both from a fixed vocabulary: the
@@ -373,10 +435,14 @@ func errClass(err error) (phase, class string) {
 		return phase, "connector:" + ce.Code.String()
 	case errors.As(err, &rf):
 		return phase, "refused:" + string(rf.Reason)
+	case errors.Is(err, inventory.ErrMassDelete):
+		return phase, "mass_delete_refused"
 	case errors.Is(err, ErrFenced):
 		return phase, "fenced"
 	case errors.Is(err, ErrPaused):
 		return phase, "paused"
+	case errors.Is(err, ErrPinUnverified):
+		return phase, "pin_unverified"
 	case errors.Is(err, ErrIncomplete):
 		return phase, "incomplete"
 	case errors.Is(err, ErrProtocol):

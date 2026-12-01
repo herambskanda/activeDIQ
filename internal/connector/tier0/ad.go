@@ -67,6 +67,8 @@ const (
 var (
 	getChanges    = mustGUID("1131f6aa-9c07-11d1-f79f-00c04fc2dcd2") // DS-Replication-Get-Changes
 	getChangesAll = mustGUID("1131f6ad-9c07-11d1-f79f-00c04fc2dcd2") // DS-Replication-Get-Changes-All
+	// DS-Replication-Get-Changes-In-Filtered-Set
+	getChangesInFilteredSet = mustGUID("89e95b76-444d-4c62-991a-0facbeda640c")
 )
 
 func mustGUID(s string) guid.GUID {
@@ -177,7 +179,40 @@ type ADSet struct {
 	c13        []guid.GUID
 	findings   []Finding
 	c19Rights  []C19Right
+	sidRefs    []SIDRef
+	dcs        int // domain controller computer objects found (C5); zero means the snapshot cannot say
 }
+
+// SIDRef is one live reference to a SID that a restore of a deleted account would re-arm (T-1751,
+// TM-D33 rule 8): a trustee or owner of a C17 or C19 object, a trustee of a DC's RBCD descriptor
+// (C12) or the SID of a C13 group. Mask and ObjectType are the allow ACE's own (zero and nil for an
+// owner, an RBCD trustee's own mask, and a C13 group). Nothing here is resolved: a SID that names no
+// live object is recorded like any other.
+type SIDRef struct {
+	Basis      Basis
+	Object     guid.GUID // the object the reference sits on (the group itself for C13)
+	Trustee    sid.SID
+	Mask       uint32
+	ObjectType *guid.GUID
+	Owner      bool
+}
+
+// SIDRefs lists the references of the snapshot: C17 and C19 trustees and owners, C12 RBCD trustees,
+// C13 group SIDs. The C19 entries come from the same list the rights check uses.
+func (s *ADSet) SIDRefs() []SIDRef {
+	out := slices.Clone(s.sidRefs)
+	for _, r := range s.c19Rights {
+		out = append(out, SIDRef{Basis: C19, Object: r.Object, Trustee: r.Trustee, Mask: r.Mask, ObjectType: r.ObjectType, Owner: r.Owner})
+	}
+	return out
+}
+
+// DCCount is the number of domain controller computer objects the snapshot found.
+func (s *ADSet) DCCount() int { return s.dcs }
+
+// AddSIDRef and SetDCCount supply a snapshot from elsewhere (tests of the restore classifier).
+func (s *ADSet) AddSIDRef(r SIDRef) { s.sidRefs = append(s.sidRefs, r) }
+func (s *ADSet) SetDCCount(n int)   { s.dcs = n }
 
 // C19Rights lists every rule-2 right and every owner found on a C19 object (TM-D27 rule 8 input). A
 // trustee may be ignorable (SELF, SYSTEM) only when the classifier ignored it; those never appear.
@@ -839,6 +874,7 @@ func (b *builder) c5c6c15() error {
 			return nil
 		}
 		seen[g.String()] = true
+		b.s.dcs++
 		d, err := entryDN(e)
 		if err != nil {
 			return err
@@ -1369,6 +1405,28 @@ func (b *builder) markPrincipalsSkip(sids []sid.SID, basis Basis, skip func(*ad.
 				}
 			}
 		}
+		// T-0834: a SID of another domain of the forest (root or sibling) is answered by the GC, not by
+		// the bound DC and not by the trust seam (which is for external trusts). Live group: its members
+		// in this domain are marked and walked; absent from the GC: a dead grant, only holders are marked.
+		if !found {
+			ms, _, ok, err := b.forestGrant(s)
+			if err != nil {
+				return err
+			}
+			if ok {
+				for _, m := range ms {
+					if err := take(m); err != nil {
+						return err
+					}
+				}
+				for _, h := range holders {
+					if err := take(h); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+		}
 		// T-0819: after an ADMT group migration the source group often still exists in the trusted domain
 		// and its members carry its SID across the trust, so a holder alone under-reports who holds the
 		// right. A foreign custom-RID SID with no FSP but a holder is resolved through the trust exactly
@@ -1443,6 +1501,9 @@ func (b *builder) c12() error {
 		}
 		for _, a := range aces {
 			all = append(all, a.trustee)
+			if og, perr := guid.Parse(k); perr == nil {
+				b.s.sidRefs = append(b.s.sidRefs, SIDRef{Basis: C12, Object: og, Trustee: a.trustee, Mask: a.mask, ObjectType: a.objectType})
+			}
 		}
 	}
 	return b.markPrincipals(all, C12)
@@ -1474,6 +1535,11 @@ func (b *builder) c13() error {
 			seen[g.String()] = true
 			groups = append(groups, e)
 			b.s.c13 = append(b.s.c13, g)
+			gs, serr := e.SIDs("objectSid")
+			if serr != nil || len(gs) != 1 {
+				return errors.New("tier0: a C13 group has no readable objectSid")
+			}
+			b.s.sidRefs = append(b.s.sidRefs, SIDRef{Basis: C13, Object: g, Trustee: gs[0]})
 		}
 		return nil
 	}
@@ -1743,6 +1809,17 @@ func (b *builder) c17() error {
 		if !d.HasOwner {
 			return errors.New("tier0: a root of trust has no readable owner")
 		}
+		og, err := e.GUID()
+		if err != nil {
+			return errors.New("tier0: a root of trust has no readable objectGUID")
+		}
+		b.s.sidRefs = append(b.s.sidRefs, SIDRef{Basis: C17, Object: og, Trustee: d.Owner, Owner: true})
+		for _, a := range aces {
+			// For the restore check only (TM-D33 rule 8) each replication right counts singly.
+			if a.controlsRoot(gp) || a.grantsAny(getChanges, getChangesAll, getChangesInFilteredSet) {
+				b.s.sidRefs = append(b.s.sidRefs, SIDRef{Basis: C17, Object: og, Trustee: a.trustee, Mask: a.mask, ObjectType: a.objectType})
+			}
+		}
 		seen := map[string]bool{}
 		var trustees []sid.SID
 		for _, a := range aces {
@@ -1926,25 +2003,108 @@ func (b *builder) resolveHistory(s sid.SID) (e *ad.Entry, found, foreign bool, e
 		e, found, err = b.get(dn.SIDRef(s), idAttrs)
 		return e, found, false, err
 	}
+	in, err := b.inForest(dom)
+	if err != nil {
+		return nil, false, false, err
+	}
+	if !in {
+		return nil, false, false, nil
+	}
+	e, found, err = b.d.(ForestDirectory).GCLookup(b.ctx, s, idAttrs)
+	return e, found, true, err
+}
+
+// errNoForestSeam: the directory cannot list the forest's domains at all.
+var errNoForestSeam = errors.New("directory cannot resolve a SID of another domain")
+
+// inForest reports whether dom is the SID of a domain of this forest. A directory that cannot list
+// the forest's domains is an error (callers fail closed).
+func (b *builder) inForest(dom sid.SID) (bool, error) {
 	fd, ok := b.d.(ForestDirectory)
 	if !ok {
-		return nil, false, false, errors.New("directory cannot resolve a SID of another domain")
+		return false, errNoForestSeam
 	}
 	if b.forest == nil {
 		ds, err := fd.ForestDomains(b.ctx)
 		if err != nil {
-			return nil, false, false, err
+			return false, err
 		}
-		b.forest = map[sid.SID]bool{}
+		m := map[sid.SID]bool{}
 		for _, d := range ds {
-			b.forest[d] = true
+			m[d] = true
 		}
+		b.forest = m
 	}
-	if !b.forest[dom] {
+	return b.forest[dom], nil
+}
+
+// forestGrant resolves a granted domain account SID whose prefix is another domain of the forest
+// (root or sibling) through the GC (T-0834). The bound DC cannot see that domain, so a local miss says
+// nothing about it. ok is false when the SID is not one to resolve here. dead is true when the GC holds
+// no such object: the grant names no principal. Otherwise the returned objects are the principals this
+// domain's snapshot can mark: the members of a group that live in this domain (and the group walk
+// follows nested groups from there). A GC failure, a member the DC cannot read, or a member of a third
+// domain (no DN-keyed GC read) fails the snapshot: the grant may reach principals we cannot see.
+func (b *builder) forestGrant(s sid.SID) (members []*ad.Entry, dead, ok bool, err error) {
+	dom, has := s.DomainSID()
+	if !has || !isDomainAccountSID(s) || dom == b.domSID {
 		return nil, false, false, nil
 	}
-	e, found, err = fd.GCLookup(b.ctx, s, idAttrs)
-	return e, found, true, err
+	in, err := b.inForest(dom)
+	if errors.Is(err, ErrNoGC) || errors.Is(err, errNoForestSeam) {
+		// No GC configured: the forest is unknown, so the SID is not provably a forest domain's. Keep the
+		// pre-T-0834 handling (ignorable own-forest prefix, T-0819 trust seam, fail closed otherwise).
+		return nil, false, false, nil
+	}
+	if err != nil {
+		return nil, false, false, fmt.Errorf("tier0: grant to %s, an account of another domain; forest lookup failed: %w", s, err)
+	}
+	if !in {
+		return nil, false, false, nil
+	}
+	e, found, err := b.d.(ForestDirectory).GCLookup(b.ctx, s, append([]string{"member"}, idAttrs...))
+	if err != nil {
+		return nil, false, true, fmt.Errorf("tier0: grant to %s, an account of another domain of the forest; GC lookup failed: %w", s, err)
+	}
+	if !found {
+		return nil, true, true, nil
+	}
+	// A protected account or group (C1/C13 RID) of a forest domain is Tier 0 in that domain's own
+	// snapshot, and so are its members that live there: members elsewhere are not this snapshot's to mark.
+	rid, _ := s.RID()
+	protectedRID := privilegedDomainRIDs[rid]
+	if !hasClass(e, "group") {
+		if protectedRID {
+			return nil, false, true, nil
+		}
+		// A live user or computer of another domain controls this object; no snapshot but this one reads
+		// this domain's DACLs, so it must not pass silently.
+		return nil, false, true, fmt.Errorf("tier0: grant to %s, a live principal of another domain of the forest, controls a Tier-0 object and cannot be classified here", s)
+	}
+	if slices.ContainsFunc(e.Names(), func(n string) bool { return strings.HasPrefix(strings.ToLower(n), "member;range=") }) {
+		return nil, false, true, fmt.Errorf("tier0: grant to %s, a group of another domain with a ranged member list the GC could not complete", s)
+	}
+	for _, v := range e.Strings("member") {
+		d, err := dn.Parse(v, dn.Strict)
+		if err != nil {
+			return nil, false, true, fmt.Errorf("tier0: grant to %s: member %q: %w", s, v, err)
+		}
+		if !d.IsDescendantOf(b.nm.Domain) {
+			if protectedRID {
+				continue
+			}
+			return nil, false, true, fmt.Errorf("tier0: grant to %s, a group of another domain, has a member in a third domain the classifier cannot read", s)
+		}
+		m, found, err := b.get(dn.DNRef(d), walkAttrs)
+		if err != nil {
+			return nil, false, true, err
+		}
+		if !found {
+			return nil, false, true, fmt.Errorf("tier0: grant to %s, a group of another domain, has a member the connector cannot read", s)
+		}
+		members = append(members, m)
+	}
+	return members, false, true, nil
 }
 
 // spnHost is the host part of the "host[:port][/name]" remainder of an SPN.

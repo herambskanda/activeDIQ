@@ -1,6 +1,6 @@
 ---
 title: Decisions log
-updated: 2026-11-07
+updated: 2026-11-28
 budget: 120 lines
 ---
 
@@ -9,7 +9,34 @@ budget: 120 lines
 Newest first. `date · who · decision · why/source`. CEO decisions also live on the board as D-ids;
 architecture decisions as ADRs in knowledge/development/decisions/. Roll entries older than the
 current milestone into archive/ when this file nears its budget.
+2026-11-28 · CEO · D-0054: T-1466 gate failures → retry with fresh budget, same owner (devops-engineer); fix cause (missing ./tools/fitness/host, replxml fuzz crash corpus), never weaken checks · board
+2026-11-26 · CEO · D-0050: T-1176 gate failures → retry with fresh budget, same owner; 14:31 train shows a real regression (deep-chain upward walk and policy CTE tests on pg16/18), not just host overload; fix code, never weaken those tests, review/QA run both named tests · board
+2026-11-21 · CEO · D-0049: T-1636 gate failures (U4 deferral expired, fitness-profiles) → retry with fresh budget, same owner (directory-engineer); cause is main-side, held on T-2398 · board
+2026-11-20 · CEO · D-0047: T-1224 gate failures (34 new pg16/pg18 test findings vs red main) → retry once more with fresh budget; same owner (backend-engineer) · board
+2026-11-20 · CEO · D-0046: T-1880 gate failures (lab-test-windows-unit new finding vs red main) → retry once more with fresh budget; same owner (test-engineer) · board
 
+
+2026-11-20 · CEO · D-0045: T-0965 gate failures (fitness-tenancy T4 write-cross-tenant on report_schedules) → retry once more with fresh budget; same owner · board
+
+2026-11-19 · CEO (D-0044) · T-1477 merge-gate failures: retry · stays ready, gated on T-2356 (fixture fix for the secrets-scan history finding in c168e5dc, not T-1477's code); fresh attempt once T-2356 is on main.
+
+2026-11-19 · CEO (D-0042, D-0043) · T-0205 and T-0599 merge-gate failures: retry · both unblocked to ready with fresh budget and already running; T-0599's refusal was an inventory wall-clock flake, T-0205's were SP2/probe-seed fixes.
+
+2026-11-18 · CEO (D-0041) · T-2237 merge-gate failures: escalate · owner → principal-engineer (high); unblocked to ready; gate's new findings are blueprint import/catalogue rules on main-red, not the ticket's 2-file diff.
+
+2026-11-18 · CEO (D-0040) · T-1586 merge-gate failures: retry (not escalate/cancel) · ticket re-run on fresh main merge (396d76c90), review+QA passed; gate failures were reports batch2 scale tests, not T-1586 code.
+
+2026-11-18 · CEO (D-0039) · T-1865 merge-gate failures: retry (not escalate/cancel) · cause known (explorer handlers missing after main merge); ticket already unblocked to ready with fix note.
+
+- 2026-11-16 · factory-director · **ADR-0017 ratified (T-2214, notice D-0038): group-member write steps keep Target.Class=group as an unhashed asserted class; digest/wire/kernel unchanged; connector live class read enforces.** T-2217 (client derive), T-2218 (GM1/GM5 CI); T-1915 re-scoped to verification after T-1586 merges.
+- 2026-11-15 · factory-director · **ADR-0016 ratified (T-1131, notice D-0037): Entra read scopes are `entra_tenant` and `administrative_unit` (direct AU members only); per-term AD completeness guard; fail-closed AU excludes.** `group_members` stays unsupported (T-2176). Impl T-2171..T-2175, T-2177.
+- 2026-11-15 · factory-director · **ADR-0015 ratified (T-2162, notice D-0036): TemplateGate port on PlanContext; `ad` keeps create/modify Actions (objects owns only store Actions); fitness-modules M3 in two cuts; typed ErrNameInUse.** TG3 scoped to ad/objects/importers with allowlist delegation, connections, directory, reports, search. Impl T-2163..T-2166, T-2142 narrowed.
+- 2026-11-15 · factory-director · **ADR-0014 ratified (T-2108, notice D-0035): chart images are drawn in-process by pure-Go `platform/chartimg` (x/image + embedded Plex TTF); no browser.** Windows vs Linux amd64 byte-identical; arm64 ≤2/255 on ≤0.1% px, max 16/255 (proposed, calibrate; never loosen without amendment). Accepted when `fitness-chartimg` CI1–CI5 runs in `make ci` (T-2134); build T-2135, spec/map T-2136.
+- 2026-11-11 · CEO · **Off-board M2c: the 2c plan stops at the ticket plan; only the two E2.11 importer reviews (plan keys C-01, C-02) run here before M1 is accepted. Push `m2c-plan` to the public GitHub repo.** Both picks were the recommended options. ADR drafts (C-04, C-07, C-11, C-16, C-22) wait for the server, because they would be written against 11-02 code. The push publishes the specs and their security reviews, consistent with D-0018. Off-board, so no D-id; file at merge (carry-over row 1). Factory call (notice at merge): E2.11's 2c scope is the file and DB-dump routes; discovery, comparator, ownership switch and §8 lifecycle limits are 2d (roadmap 2d row: MIG-14). (knowledge/business/scoping/m2c-plan.md)
+- 2026-11-10 · CEO · **M2c (checkpoint 2c "Hybrid and import") is planned on the second machine and built later on the server.** No board, no Docker or AD lab, and code from 11-02 main here, so this branch (`m2c-plan`) carries documents only: specs for E2.7 hybrid provisioning and the E2.6 report builder, plus a groomed ticket plan. No product code and no ticket IDs: tickets are created on the server board when it is reachable. The 2026-11-02 M1-focus hold on the server stands. Recorded off-board, so there is no D-id; file it on the board at merge. (interactive session 2026-11-10)
+- 2026-11-14 · factory · **ADR-0011 amendment E3 ratified (T-2086, notice D-0034): SE1 widens to the closed set {Compile, CompileCount, CompileSearch, CompileTree}; Explorer tree uses the one scope renderer; inventory joins the Connections() allow-list.** Accepted waits on T-2094 (SE1 code+fixtures).
+- 2026-11-12 · factory-director · **ADR-0013 ratified (T-1863, notice D-0031): modules wire through Registrar `API`/`Permission`; builders move into modules; no rule 2.5 exemption.** Impl T-1864..T-1869.
+- 2026-11-13 · CEO · **Brand: Harbor Teal replaces Ledger (D-0032, supersedes D-0012).** Teal, cool slate, 8/12 px radii, soft shadows, from activeDIQ-mockup / T-1421. Chosen over the recommended Ledger. Tokens are CSS variables; Ledger-based previews, docs and tickets are reworked by T-1421 and its follow-up.
 - 2026-11-07 · CEO · **Model policy: Sonnet at medium effort for every role, no exceptions.** Replaces the prior split (Opus high for factory-director/solution-architect/security-architect/principal-engineer, Sonnet high for everyone else). `high` stays on the effort ladder as an escalation-only rung for a stuck ticket; nothing runs above it; never Haiku. Updated: CLAUDE.md rule 2, `factory/config.json` `models`, `.claude/settings.json` effort pins, all 24 `.claude/agents/*.md`. `factory doctor` confirms every agent complies.
 - 2026-11-07 · security-architect · **TM-D33 (T-1730): kind 6 restore ships in v1, gated on an optional, customer-applied List Contents + Read Control ACE on `CN=Deleted Objects` for the connection identity only; without it restore is refused with a named missing right and stays manual.** Why: T-1633 lab found no per-object grant; dropping restore would be a scope cut safety does not require. Residual TM-R28; follow-ups T-1734..T-1736.
 - 2026-11-06 · factory · **ADR-0012 ratified (notice D-0030): a dependent may start as a stacked branch on a done-but-unmerged dependency (code tickets, depth ≤2, `dispatcher.stacking`).** Merge order is enforced (never in a train or merged before its dependencies reach main); a dependency gate failure marks dependents stale, then rebases. Traded away: workers build only on gated code; kept: main gains only gated code on the exact merge tree. Answers the CEO's 'merge in the background' ask. Accepted when `fitness-merge-order` M1–M5 runs in `make ci` (T-1707); build T-1706, T-1708, T-1709. (T-1705)

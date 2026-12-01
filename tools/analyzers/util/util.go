@@ -33,9 +33,10 @@ func TypesPkgDir(pass *analysis.Pass, pkg *types.Package) string {
 	return p
 }
 
-// IsTestFile reports a Go test file, or a file of a test-support package (policy.TestSupport).
+// IsTestFile reports a Go test file, or a file of a test-support package (policy.TestSupport). The
+// real file name decides, never a //line-adjusted one (a non-test file could claim to be x_test.go).
 func IsTestFile(pass *analysis.Pass, f *ast.File) bool {
-	return strings.HasSuffix(pass.Fset.Position(f.Pos()).Filename, "_test.go") || policy.IsTestSupport(PkgDir(pass))
+	return strings.HasSuffix(pass.Fset.PositionFor(f.Pos(), false).Filename, "_test.go") || policy.IsTestSupport(PkgDir(pass))
 }
 
 // HasHeader reports whether the file's first comment line starts with header.
