@@ -348,7 +348,7 @@ func TestRatchetAppendFailureClosesGate(t *testing.T) {
 }
 
 func TestFileBaselineIsDurableAndPrivate(t *testing.T) {
-	fb := &FileBaseline{Path: t.TempDir() + "/baseline.jsonl", Recorder: &memRecorder{}}
+	fb := &FileBaseline{Path: privDir(t) + "/baseline.jsonl", Recorder: &memRecorder{}}
 	if err := fb.Append(connID, []Mark{{Object: mk(1), Basis: tier0.C16, Source: "request", Revision: 3}}); err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestFileBaselineIsDurableAndPrivate(t *testing.T) {
 	if err != nil || st.Mode().Perm() != 0o600 || st.Size() == 0 {
 		t.Fatalf("%v %v", st, err)
 	}
-	bad := &FileBaseline{Path: t.TempDir() + "/missing-dir/x", Recorder: &memRecorder{}}
+	bad := &FileBaseline{Path: privDir(t) + "/missing-dir/x", Recorder: &memRecorder{}}
 	if bad.Append(connID, []Mark{{Object: mk(1), Basis: tier0.C16}}) == nil {
 		t.Fatal("append to an unwritable path must fail")
 	}
@@ -662,7 +662,7 @@ func TestFileBaselineWidenedIsRecorded(t *testing.T) {
 		t.Skip("DACL widening is covered by the ownerfile windows tests")
 	}
 	rec := &memRecorder{}
-	fb := &FileBaseline{Path: t.TempDir() + "/baseline.jsonl", Recorder: rec}
+	fb := &FileBaseline{Path: privDir(t) + "/baseline.jsonl", Recorder: rec}
 	m := []Mark{{Object: mk(1), Basis: tier0.C16, Source: "request"}}
 	if err := fb.Append(connID, m); err != nil {
 		t.Fatal(err)
@@ -698,7 +698,7 @@ func TestFileBaselineWidenedIsRecorded(t *testing.T) {
 
 // json/v2 omitempty keeps numeric 0; the baseline line must still omit a zero revision (v1 bytes).
 func TestFileBaselineOmitsZeroRevision(t *testing.T) {
-	fb := &FileBaseline{Path: t.TempDir() + "/baseline.jsonl", Recorder: &memRecorder{}}
+	fb := &FileBaseline{Path: privDir(t) + "/baseline.jsonl", Recorder: &memRecorder{}}
 	if err := fb.Append(connID, []Mark{{Object: mk(1), Basis: tier0.C16, Source: "run"}, {Object: mk(2), Basis: tier0.C16, Source: "request", Revision: 3}}); err != nil {
 		t.Fatal(err)
 	}
