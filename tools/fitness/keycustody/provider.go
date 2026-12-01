@@ -141,7 +141,9 @@ func occurrenceAllowed(src, blank string, tags []xmlTag, i, j, ls, le int) bool 
 			}
 			// `NAME: # comment` is empty only when the value cannot continue below: the next content line
 			// must not be indented deeper (a nested or block scalar value) or be a same-indent `- ` item.
-			return strings.Contains(a, ":") && strings.HasPrefix(strings.TrimSpace(v), "#") && yamlEndsHere(src, ls, le)
+			// Indentation means nothing inside a flow collection ({...} or [...]), so only block context qualifies.
+			return strings.Contains(a, ":") && strings.HasPrefix(strings.TrimSpace(v), "#") && yamlBlockContext(src, i) &&
+				yamlEndsHere(src, ls, le)
 		}
 		if emptyAssign.MatchString(v) || reqAssign.MatchString(v) {
 			return true
@@ -163,6 +165,53 @@ func occurrenceAllowed(src, blank string, tags []xmlTag, i, j, ls, le int) bool 
 		return !psAssign.MatchString(psNext(src, le, post[1:]))
 	}
 	return false
+}
+
+// yamlBlockContext is true when offset i is outside every YAML flow collection: no '{' or '[' opened before it
+// is still open. Quoted scalars and comments are skipped. It fails closed: a stray '{' or '[' in a plain or
+// block scalar counts as open, a stray '}' or ']' never takes the depth below zero, and offset i inside a
+// quoted scalar (other than a quoted key that starts right before i) is not block context.
+func yamlBlockContext(src string, i int) bool {
+	depth := 0
+	start := func(k int) bool { // a quote or '#' starts a scalar or comment only after a separator
+		if k == 0 {
+			return true
+		}
+		return strings.ContainsRune(" \t\r\n{[,:", rune(src[k-1]))
+	}
+	for k := 0; k < i; k++ {
+		switch c := src[k]; {
+		case c == '#' && (k == 0 || strings.ContainsRune(" \t\r\n", rune(src[k-1]))):
+			for k < i && src[k] != '\n' {
+				k++
+			}
+		case (c == '"' || c == '\'') && start(k):
+			if k == i-1 {
+				return depth == 0 // the quoted key itself
+			}
+			for k++; ; k++ {
+				if k >= i {
+					return false // offset i is inside a quoted scalar
+				}
+				if c == '"' && src[k] == '\\' {
+					k++
+					continue
+				}
+				if src[k] == c {
+					if c == '\'' && k+1 < len(src) && src[k+1] == '\'' {
+						k++
+						continue
+					}
+					break
+				}
+			}
+		case c == '{' || c == '[':
+			depth++
+		case (c == '}' || c == ']') && depth > 0:
+			depth--
+		}
+	}
+	return depth == 0
 }
 
 // yamlEndsHere is true when the next content line after the line [ls,le) is a sibling or a parent, so the
