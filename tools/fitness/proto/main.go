@@ -372,13 +372,13 @@ func main() {
 		if have := AgentContractsPresent(files); len(have) == 0 {
 			fmt.Println("fitness-proto: AG1-AG8 inactive (no agent contract yet: T-0555 addc/host, T-0559 fileserver)")
 		} else {
-			fmt.Printf("fitness-proto: AG1-AG8 active on %s\n", strings.Join(have, ", "))
+			fmt.Printf("fitness-proto: AG1-AG8 on %s: ok\n", strings.Join(have, ", "))
 		}
-		fmt.Println("fitness-proto: NS1 active (skenzeriq.* references no activediq.* type)")
+		fmt.Println("fitness-proto: NS1 (skenzeriq.* references no activediq.* type): ok")
 		if goldenDir == "" {
 			fmt.Println("fitness-proto: BC1-BC6 inactive (no -golden directory given)")
 		} else {
-			fmt.Printf("fitness-proto: BC1-BC6 active against %s\n", goldenDir)
+			fmt.Printf("fitness-proto: BC1-BC6 against %s: ok\n", goldenDir)
 		}
 		for _, n := range notes {
 			fmt.Println("fitness-proto: note:", n)
