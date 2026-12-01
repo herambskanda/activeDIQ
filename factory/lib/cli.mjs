@@ -37,7 +37,8 @@ const USAGE = `usage: factory <command>
 
   up | down | status [--json] | pause [--reason R] | resume | doctor [--fix]
   drain [--minutes N] [--reason R] | undrain   hold all merging so a hand merge to main wastes no gate run (ends by itself, default 30 min, max 120)
-  restart                           reload the dispatcher and board on the code now on disk; running workers are kept and adopted
+  restart [--force] [--wait-minutes N]  reload the dispatcher and board on the code now on disk; running workers are kept and adopted.
+                                    Waits (default 120 min) until no merge gate is in flight, since a restart aborts one; --force restarts at once and aborts it
   board [--port N]                  run the board in the foreground
   run [--once] [--dry-run]          run the dispatcher in the foreground
   premerge ID [-- CMD ARGS…]        dry-run the pre-merge gate for a ticket's branch (changes nothing); CMD overrides dispatcher.pre_merge.argv
@@ -109,8 +110,14 @@ const COMMANDS = {
     c.out(`board       ${stopped.board ? `stopping (pid ${stopped.board})` : 'was not running'}`);
     c.out(`dispatcher  ${stopped.dispatcher ? `stopping (pid ${stopped.dispatcher}); running workers get up to 2 minutes to finish` : 'was not running'}`);
   } },
-  restart: { options: {}, run: async (c) => {
-    const r = await restart(c.ctx, BIN_PATH);
+  restart: { options: { force: bool, 'wait-minutes': str }, run: async (c) => {
+    const wait = c.values['wait-minutes'];
+    if (wait !== undefined && !(Number(wait) > 0)) throw new FactoryError(`--wait-minutes must be a positive number, got "${wait}"`);
+    const r = await restart(c.ctx, BIN_PATH, {
+      force: Boolean(c.values.force),
+      ...(wait === undefined ? {} : { waitMs: Number(wait) * 60_000 }),
+      onWait: (tickets) => c.out(`waiting for the merge gate on ${tickets.join(', ')} to finish before restarting (a restart would abort it; --force restarts now)`),
+    });
     c.out(r.dispatcher
       ? `dispatcher  restarted${r.legacy ? ' (the old one predates self-reload and was stopped by the signal)' : ''}: pid ${r.dispatcher.old} → ${r.dispatcher.pid}; running workers kept`
       : 'dispatcher  was not running (factory up starts it)');

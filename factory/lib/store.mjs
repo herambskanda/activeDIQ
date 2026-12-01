@@ -594,16 +594,16 @@ export function readMergeDrain(ctx) {
 /**
  * Start or end the merge drain.
  * @param {object} ctx
- * @param {{on: boolean, minutes?: number, reason?: string|null, by?: string}} change
+ * @param {{on: boolean, minutes?: number, reason?: string|null, by?: string, quiet?: boolean}} change quiet: no event (a renewal)
  */
-export function setMergeDrain(ctx, { on, minutes = MERGE_DRAIN_DEFAULT_MINUTES, reason = null, by = 'cli' }) {
+export function setMergeDrain(ctx, { on, minutes = MERGE_DRAIN_DEFAULT_MINUTES, reason = null, by = 'cli', quiet = false }) {
   if (on && !(Number.isFinite(minutes) && minutes > 0 && minutes <= MERGE_DRAIN_MAX_MINUTES)) {
     throw new FactoryError(`--minutes must be between 1 and ${MERGE_DRAIN_MAX_MINUTES}`);
   }
   const until = on ? new Date(ctx.now().getTime() + minutes * 60_000).toISOString() : null;
   const drain = { on: Boolean(on), until, reason: on ? reason : null, by, ts: nowIso(ctx) };
   writeJsonAtomic(path.join(ctx.stateDir, 'merge-drain.json'), drain);
-  appendEvent(ctx, {
+  if (!quiet) appendEvent(ctx, {
     actor: by, kind: 'dispatcher',
     text: on ? `merge drain on until ${until}${reason ? `: ${reason}` : ''}; no new gate run or automatic merge starts, a run in flight finishes` : 'merge drain off',
   });
