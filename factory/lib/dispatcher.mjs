@@ -15,6 +15,8 @@ import { checkLaunchPolicy } from './policy.mjs';
 import { isCodeType } from './flows.mjs';
 import { LogScanner, detectConnectivityError, detectRateLimit, resultKeyword } from './runlog.mjs';
 import { claimTicket, createTicket, doneDependencies, indexById, blockTicket, holdForDecision, reopenTicket, setTicketLinks } from './tickets.mjs';
+import { createAction } from './items.mjs';
+import { NO_VERDICT_ESCALATE_AT, clearNoVerdict, noteNoVerdict } from './gatestreak.mjs';
 import { applyAdvisoryDefaults, createDecision } from './decisions.mjs';
 import { pollAdvisories } from './advisories.mjs';
 import { applyNoProgress } from './escalation.mjs';
@@ -1021,18 +1023,40 @@ export class Dispatcher {
     // What the real gate is about to judge, so the shadow gate can replay exactly that merge later.
     const shadowBase = group.length === 1 && shadowGateSettings(ctx.config).enabled ? await this.shadowBase(group[0]) : null;
     let early = false; // the verdict is the train check's refusal: no full run was spent
+    let mainSha = null;
     try {
-      const mainSha = await this.settledMainSha();
+      mainSha = await this.settledMainSha();
       verdict = await this.checkTrain(group, split, settings, mainSha, signal);
       early = verdict !== null;
       verdict ??= await this.runGate(ctx, group, { signal, mainSha });
     } catch (err) {
       // The gate could not judge (timeout, stop, worktree failure): never merge on that. Retry later.
       // An error that names its ticket (a failed trial merge) holds only that one back, so the others can go.
-      for (const id of err.ticketIds ?? ids) this.gateRetryAt.set(id, this.#nowMs() + 10 * 60_000);
+      // A gate that keeps failing to judge must not spend a full run every 10 minutes, unseen. The streak is counted by
+      // error class on one main commit (the train changes every run) and kept across restarts (state/gate-no-verdict.json):
+      // the wait doubles each time (10 min up to 2 h), and the third time in a row an action tells the CEO, once. A stop
+      // is not a failure, and any verdict ends the streak.
+      const held = err.ticketIds ?? ids;
+      let wait = 10 * 60_000;
+      if (!signal?.aborted) {
+        const { count, escalate } = noteNoVerdict(ctx, err, mainSha);
+        wait = Math.min(10 * 2 ** (count - 1), 120) * 60_000;
+        if (escalate) try {
+          const why = String(err.message).slice(0, 600);
+          appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `the gate could not judge ${held.join(', ')}; ${NO_VERDICT_ESCALATE_AT} gate runs in a row on ${String(mainSha).slice(0, 12)} ended with no verdict for this reason; retries now wait ${Math.round(wait / 60_000)} min and longer. ${why}` });
+          createAction(ctx, {
+            title: `The merge gate cannot judge (${NO_VERDICT_ESCALATE_AT} runs in a row, same reason)`,
+            detail: `Each run ended with no verdict, so nothing merged and no ticket was blamed. Latest tickets: ${held.join(', ')}. Last reason: ${why}`,
+            why: 'Retries are slowing down (10 min, doubling to 2 h). Look at the named log; a ticket that breaks a build step or a Makefile rule may need to go back to its owner.',
+            by: 'dispatcher',
+          });
+        } catch { /* telling the CEO must not hide the gate's own error */ }
+      }
+      for (const id of held) this.gateRetryAt.set(id, this.#nowMs() + wait);
       throw err;
     }
     for (const id of ids) this.gateRetryAt.delete(id);
+    clearNoVerdict(ctx);
     if (shadowBase && !early) this.startShadow(group[0], shadowBase, verdict);
     if (verdict.fastLane) {
       const fl = verdict.fastLane;

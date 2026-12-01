@@ -143,3 +143,69 @@ test('train_check_argv is off by default and must be null or a list of strings',
   assert.equal(of({}).train_check_argv, null);
   for (const bad of [[], 'make', [1], false]) assert.throws(() => of({ train_check_argv: bad }), /train_check_argv/);
 });
+
+// The gate throws this when it cannot judge; the text differs run to run only in its log path.
+const noVerdict = (n = 1) => new Error(`pre-merge: setup failed, so tests may never have run; the gate cannot pass the merge result. Logs: /tmp/x/run-${n}.log`);
+const noVerdictActions = (f) => listEntities(f.ctx, 'actions').filter((a) => /cannot judge/.test(a.title));
+const fail = async (d, group, err) => { d.runGate = async () => { throw err; }; await d.gateGroup(group).catch(() => {}); };
+
+test('a gate that keeps failing to judge waits longer each time and tells the CEO once, however the train changes', async () => {
+  const f = setup({ train_check_argv: null });
+  try {
+    const { d, ts } = await train(f, null, null, null);
+    const [a, b, c] = ts;
+    let now = Date.UTC(2026, 11, 1, 8, 0);
+    f.ctx.now = () => new Date(now);
+    const waits = [];
+    // a different train every time: the streak must not depend on which tickets were in it
+    for (const [i, group] of [[a], [b], [a, c], [b, c], [a, b, c], [c]].entries()) {
+      await fail(d, group, noVerdict(i));
+      waits.push(Math.round((d.gateRetryAt.get(group[0].id) - now) / 60_000));
+      now += 200 * 60_000;
+    }
+    assert.deepEqual(waits, [10, 20, 40, 80, 120, 120]);
+    assert.equal(noVerdictActions(f).length, 1, 'one action for the streak, raised on the third time only');
+    assert.match(events(f), /3 gate runs in a row .* ended with no verdict/);
+  } finally { f.cleanup(); }
+});
+
+test('the streak survives a restart, and a verdict, another reason or another main commit ends it', async () => {
+  const f = setup({ train_check_argv: null });
+  try {
+    const { d, ts } = await train(f, null, null);
+    const [a, b] = ts;
+    const waitAfter = async (disp, group, err) => {
+      const t0 = f.ctx.now().getTime();
+      await fail(disp, group, err);
+      return Math.round((disp.gateRetryAt.get(group[0].id) - t0) / 60_000);
+    };
+    f.ctx.now = () => new Date(Date.UTC(2026, 11, 1, 8, 0));
+    assert.equal(await waitAfter(d, [a], noVerdict()), 10);
+    const d2 = new Dispatcher(f.ctx); // the factory restarted
+    d2.shared = false;
+    assert.equal(await waitAfter(d2, [b], noVerdict()), 20);
+    assert.equal(await waitAfter(d2, [a], new Error('pre-merge: the run for x timed out after 5 minutes')), 10, 'another reason starts again');
+    assert.equal(await waitAfter(d2, [a], noVerdict()), 10, 'and the first reason starts again too');
+    d2.runGate = async () => ({ status: 'blocked', mode: 'new-findings', findings: ['x'], summary: 'refused', log: '/dev/null' });
+    await d2.gateGroup([b]).catch(() => {});
+    assert.equal(await waitAfter(d2, [a], noVerdict()), 10, 'a verdict ended the streak');
+    assert.equal(await waitAfter(d2, [a], noVerdict()), 20);
+    fs.writeFileSync(path.join(f.root, 'moved.txt'), 'x\n');
+    commitAll(f.root, 'main moved');
+    assert.equal(await waitAfter(d2, [a], noVerdict()), 10, 'main moved, so it is another streak');
+    assert.equal(noVerdictActions(f).length, 0);
+  } finally { f.cleanup(); }
+});
+
+test('a stopped gate is not a failed one', async () => {
+  const f = setup({ train_check_argv: null });
+  try {
+    const { d, ts } = await train(f, null);
+    d.runGate = async () => { throw noVerdict(); };
+    const stopped = new AbortController();
+    stopped.abort();
+    for (let i = 0; i < 4; i++) await d.gateGroup([ts[0]], stopped.signal).catch(() => {});
+    assert.equal(noVerdictActions(f).length, 0);
+    assert.equal(fs.existsSync(path.join(f.ctx.stateDir, 'gate-no-verdict.json')), false);
+  } finally { f.cleanup(); }
+});
