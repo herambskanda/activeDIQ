@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"strconv"
 	"strings"
+
+	"github.com/go-ldap/ldap/v3"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/connector/ad/scope"
@@ -69,13 +71,9 @@ func (s *Session) DCFacts(ctx context.Context, domainHead string) (DCFacts, erro
 	if rd.HighestCommittedUSN > 0 {
 		f.HighestCommittedUSN = rd.HighestCommittedUSN
 	}
-	if rd.HasValidFSMOs && domainHead != "" {
-		f.PDC = TriFalse
-		head, herr := dn.Parse(domainHead, dn.Strict)
-		for _, v := range rd.ValidFSMOs {
-			if d, perr := dn.Parse(v, dn.Strict); herr == nil && perr == nil && d.Equal(head) {
-				f.PDC = TriTrue
-			}
+	if domainHead != "" {
+		if f.PDC, err = s.pdcRole(ctx, rd, domainHead); err != nil {
+			return DCFacts{}, err
 		}
 	}
 	return f, nil
@@ -173,4 +171,45 @@ func (s *Session) Servers() []string {
 		out = append(out, strings.ToLower(h))
 	}
 	return out
+}
+
+// pdcRole is whether this DC holds the PDC emulator role. The DC's own validFSMOs is the authority
+// (a DC that has not replicated a role move still reports the old fSMORoleOwner). Samba answers a
+// validFSMOs request with an operations error: there the DC's own copy of the domain head's
+// fSMORoleOwner is the only evidence, and the stale-owner cross-check is a Windows-lab case
+// (CC-DESC-09). With neither, the answer is unknown.
+func (s *Session) pdcRole(ctx context.Context, rd *RootDSE, domainHead string) (Tri, error) {
+	head, err := dn.Parse(domainHead, dn.Strict)
+	if err != nil {
+		return TriUnknown, nil
+	}
+	res, err := s.searchOnce(ctx, "", ldap.ScopeBaseObject, objectClassPresent, []string{"validFSMOs"}, nil)
+	switch {
+	case err == nil && len(res.Entries) == 1 && len(res.Entries[0].GetAttributeValues("validFSMOs")) > 0:
+		for _, v := range res.Entries[0].GetAttributeValues("validFSMOs") {
+			if d, perr := dn.Parse(v, dn.Strict); perr == nil && d.Equal(head) {
+				return TriTrue, nil
+			}
+		}
+		return TriFalse, nil
+	case err != nil && CodeOf(err) != CodeProtocol:
+		return TriUnknown, err
+	}
+	e, err := s.Read(ctx, dn.DNRef(head), []string{"fSMORoleOwner"}, ReadOptions{})
+	if err != nil {
+		if CodeOf(err) == CodeProtocol || CodeOf(err) == CodeObjectNotFound || CodeOf(err) == CodeInsufficientRights {
+			return TriUnknown, nil
+		}
+		return TriUnknown, err
+	}
+	v := e.Strings("fSMORoleOwner")
+	own, oerr := dn.Parse(rd.DSServiceName, dn.Strict)
+	if len(v) != 1 || oerr != nil {
+		return TriUnknown, nil
+	}
+	owner, perr := dn.Parse(v[0], dn.Strict)
+	if perr != nil {
+		return TriUnknown, nil
+	}
+	return triOf(owner.Equal(own)), nil
 }

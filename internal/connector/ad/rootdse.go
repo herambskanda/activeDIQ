@@ -30,10 +30,6 @@ type RootDSE struct {
 	// VendorName is set by Samba ("Samba Team (https://www.samba.org)") and not by Windows [UNVERIFIED:
 	// confirm on the Windows lab]; it only labels a capability, nothing is gated on it.
 	VendorName string
-	// ValidFSMOs is the DC's own list of the FSMO role objects it holds (DNs); HasValidFSMOs is false
-	// when the DC does not return the attribute at all, so "holds no role" is never guessed.
-	ValidFSMOs    []string
-	HasValidFSMOs bool
 	// CurrentTime is the DC's clock (rootDSE currentTime); zero when absent or unparseable.
 	CurrentTime time.Time
 	// HasGCReady is true when the DC returned isGlobalCatalogReady at all (Samba may not).
@@ -55,7 +51,7 @@ var rootDSEAttrs = []string{
 	"configurationNamingContext", "schemaNamingContext", "namingContexts", "supportedControl",
 	"supportedCapabilities", "domainFunctionality", "forestFunctionality",
 	"domainControllerFunctionality", "highestCommittedUSN", "isSynchronized", "isGlobalCatalogReady",
-	"vendorName", "validFSMOs", "currentTime",
+	"vendorName", "currentTime",
 }
 
 // RootDSE reads the rootDSE of the bound DC (anonymous-readable, but read on the bound session so
@@ -90,8 +86,6 @@ func (s *Session) RootDSE(ctx context.Context) (*RootDSE, error) {
 		IsSynchronized:                one("isSynchronized") == "TRUE",
 		IsGlobalCatalogReady:          one("isGlobalCatalogReady") == "TRUE",
 		VendorName:                    one("vendorName"),
-		ValidFSMOs:                    e.GetAttributeValues("validFSMOs"),
-		HasValidFSMOs:                 len(e.GetAttributeValues("validFSMOs")) > 0,
 		CurrentTime:                   parseGeneralized(one("currentTime")),
 		HasGCReady:                    one("isGlobalCatalogReady") != "",
 	}, nil

@@ -17,10 +17,10 @@ import (
 type detailing struct {
 	*describing
 	provider.Feeder // present so the feed rows are declared; never called here
-	dcs   []provider.DC
-	facts map[string]*ad.DCFacts // by host; "" is the bound DC
-	ferr  map[string]error
-	fs    ad.ForestSettings
+	dcs             []provider.DC
+	facts           map[string]*ad.DCFacts // by host; "" is the bound DC
+	ferr            map[string]error
+	fs              ad.ForestSettings
 }
 
 func (d *detailing) DomainControllerList(context.Context, guid.GUID) ([]provider.DC, error) {
