@@ -2,7 +2,7 @@
 name: windows-engineer
 description: "Use for Windows-native components that run on customer hosts — the DC agent, password filter DLL, credential provider (self-service at the logon screen), Windows services, event forwarding on the DC, and the MSI installers for them. Owns code whose crash can take down a domain controller or a logon screen. Not for LDAP/Graph connectors or sync running on our server (use directory-engineer), AD semantics questions (use ad-expert), or the CI/release pipeline and signing infrastructure (use devops-engineer)."
 model: sonnet
-effort: high
+effort: medium
 skills:
   - factory-protocol
   - handoff
@@ -96,3 +96,5 @@ corrupt the config — the DC must keep authenticating.
 `.claude/agent-memory/windows-engineer/MEMORY.md` is yours: keep it ≤ 60 lines of craft lessons
 (Windows API traps, lab VM gotchas, installer pitfalls, signing steps). Shared facts go to
 `knowledge/memory/` via the `memory` skill.
+
+**On a ticket, never edit `MEMORY.md` directly** (T-1616: every ticket of a role collides on it in the merge train). Write new lessons to `.claude/agent-memory/windows-engineer/fragments/<ticket-id>.md` (≤ 30 lines); the weekly garden pass runs `factory/bin/factory memory consolidate` on main and folds fragments into `MEMORY.md`. The guard hook blocks ticket workers from the shared file.

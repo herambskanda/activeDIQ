@@ -8,7 +8,7 @@ import { Dispatcher } from '../lib/dispatcher.mjs';
 import { buildMergeQueue, orderDoneQueue } from '../lib/mergequeue.mjs';
 import { advanceTicket, claimTicket, createTicket, setTicketLinks } from '../lib/tickets.mjs';
 import { ensureWorktree } from '../lib/worktree.mjs';
-import { listEntities, updateDispatcherState } from '../lib/store.mjs';
+import { listEntities, updateDispatcherState, updateEntity } from '../lib/store.mjs';
 import { startBoard } from '../board/server.mjs';
 import { commitAll, git, initRepo, makeFactory, ticketInput } from './helpers.mjs';
 
@@ -80,12 +80,18 @@ test('buildMergeQueue lists waiting in gate order, the gate in flight and the la
     const merged = await withBranch(f, { priority: 'P2', title: 'merged' });
     for (const t of [lo, hi, gated, merged]) finish(f, t);
     setTicketLinks(f.ctx, merged.id, { worktree: null, merged: '2026-11-01T12:00:00.000Z' });
-    const state = { merge_gate: { ticket: gated.id, started_at: '2026-11-01T12:30:00.000Z' } };
+    const state = { merge_gates: [{ ticket: gated.id, started_at: '2026-11-01T12:30:00.000Z' }] };
     assert.deepEqual(buildMergeQueue(f.ctx, state, true), {
-      waiting: [hi.id, lo.id], in_gate: { id: gated.id, ids: [gated.id], started_at: '2026-11-01T12:30:00.000Z' }, last_merged_at: '2026-11-01T12:00:00.000Z',
+      waiting: [hi.id, lo.id],
+      held: [],
+      in_gate: { id: gated.id, ids: [gated.id], started_at: '2026-11-01T12:30:00.000Z' },
+      in_gates: [{ id: gated.id, ids: [gated.id], started_at: '2026-11-01T12:30:00.000Z' }],
+      last_merged_at: '2026-11-01T12:00:00.000Z',
+      drain: null,
     });
     const dead = buildMergeQueue(f.ctx, state, false);
     assert.equal(dead.in_gate, null, 'a gate record from a dead dispatcher is not shown');
+    assert.deepEqual(dead.in_gates, []);
     assert.deepEqual(dead.waiting, [hi.id, gated.id, lo.id]);
   } finally { f.cleanup(); }
 });
@@ -99,11 +105,12 @@ test('the dispatcher records the gate in flight in its state and clears it after
     const d = new Dispatcher(f.ctx);
     d.shared = false;
     let seen = null;
-    d.runGate = async () => { seen = readDispatcherState(f.ctx).merge_gate; return { status: 'pass', mode: 'stub', summary: 's' }; };
+    d.runGate = async () => { seen = readDispatcherState(f.ctx).merge_gates; return { status: 'pass', mode: 'stub', summary: 's' }; };
     await d.mergePass(); await d.gateIdle();
-    assert.equal(seen.ticket, t.id);
-    assert.match(seen.started_at, /^2026-11-01T/);
-    assert.equal(readDispatcherState(f.ctx).merge_gate, null);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].tickets[0], t.id);
+    assert.match(seen[0].started_at, /^2026-11-01T/);
+    assert.deepEqual(readDispatcherState(f.ctx).merge_gates, []);
   } finally { f.cleanup(); }
 });
 
@@ -119,9 +126,16 @@ test('GET /api/state carries merge_queue', async () => {
     };
     const lo = mk('lo', 'P3'); const hi = mk('hi', 'P0'); const gated = mk('gated', 'P1');
     f.ctx.now = () => new Date();
-    updateDispatcherState(f.ctx, { pid: process.pid, heartbeat: new Date().toISOString(), merge_gate: { ticket: gated.id, started_at: '2026-11-01T12:30:00.000Z' } });
+    updateDispatcherState(f.ctx, { pid: process.pid, heartbeat: new Date().toISOString(), merge_gates: [{ ticket: gated.id, started_at: '2026-11-01T12:30:00.000Z' }] });
     const s = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json();
-    assert.deepEqual(s.merge_queue, { waiting: [hi.id, lo.id], in_gate: { id: gated.id, ids: [gated.id], started_at: '2026-11-01T12:30:00.000Z' }, last_merged_at: null });
+    assert.deepEqual(s.merge_queue, {
+      waiting: [hi.id, lo.id],
+      held: [],
+      in_gate: { id: gated.id, ids: [gated.id], started_at: '2026-11-01T12:30:00.000Z' },
+      in_gates: [{ id: gated.id, ids: [gated.id], started_at: '2026-11-01T12:30:00.000Z' }],
+      last_merged_at: null,
+      drain: null,
+    });
   } finally {
     server.closeAllConnections();
     await new Promise((r) => server.close(r));
@@ -146,8 +160,81 @@ test('the board header line is built by the real app.js from merge_queue', async
       'Merge queue: 3 waiting · in gate T-0696 · last merge 3h ago');
     assert.equal(text({ waiting: [], in_gate: null, last_merged_at: null }), 'Merge queue: 0 waiting · no merge yet');
     assert.equal(text(undefined), '');
+    // T-2210: concurrency > 1 means more than one lane can be in flight; every one of them shows.
+    assert.equal(
+      text({
+        waiting: ['T-1'],
+        in_gates: [
+          { id: 'T-0696', ids: ['T-0696', 'T-0697'], started_at: '2026-11-02T11:00:00Z' },
+          { id: 'T-0700', ids: ['T-0700'], started_at: '2026-11-02T11:05:00Z' },
+        ],
+        last_merged_at: '2026-11-02T09:00:00Z',
+      }),
+      'Merge queue: 1 waiting · in gate T-0696, T-0697 · in gate T-0700 · last merge 3h ago',
+    );
+    assert.equal(text({ waiting: ['T-1'], in_gates: [], last_merged_at: null }), 'Merge queue: 1 waiting · no merge yet', 'an empty in_gates shows no lane, same as in_gate: null');
     const html = fs.readFileSync(new URL('../board/public/index.html', import.meta.url), 'utf8');
     assert.match(html, /id="merge-queue"/);
     assert.match(src, /setText\(mq, mqText\)/);
   }
+});
+
+test('T-1817: a done ticket named in a blocked ticket\'s block note is taken ahead of the queue, with no depends_on', () => {
+  const done = (id, priority, ts) => ({ id, priority, status: 'done', history: [{ to: 'done', ts }] });
+  const a = done('T-0001', 'P1', '2026-11-01T10:00:00Z');
+  const b = done('T-0002', 'P1', '2026-11-01T09:00:00Z');
+  const c = done('T-0003', 'P3', '2026-11-01T11:00:00Z');
+  const waiter = (status, note, extra = {}) => ({ id: 'T-0009', status, history: [{ to: status, note }], ...extra });
+  const order = (w) => orderDoneQueue([a, b, c], [a, b, c, w]).map((t) => t.id);
+  assert.deepEqual(order(waiter('blocked', 'blocked: T-0003 is done but not merged to main')), ['T-0003', 'T-0002', 'T-0001']);
+  assert.deepEqual(order(waiter('in_progress', 'T-0003 mentioned')), ['T-0002', 'T-0001', 'T-0003'], 'only a blocked ticket waits');
+  assert.deepEqual(order(waiter('blocked', 'blocked on T-0009 itself and T-0777')), ['T-0002', 'T-0001', 'T-0003'], 'self and unknown ids do not count');
+});
+
+test('a gate-first ticket goes ahead of waiting dependents and of priority, and only that tag does', () => {
+  const done = (id, priority, ts, tags = []) => ({ id, priority, tags, status: 'done', history: [{ to: 'done', ts }] });
+  const p0 = done('T-0001', 'P0', '2026-11-01T09:00:00Z');
+  const awaited = done('T-0002', 'P3', '2026-11-01T11:00:00Z');      // low priority but another ticket waits on it
+  const first = done('T-0003', 'P3', '2026-11-01T12:00:00Z', ['gate-first']);
+  const lookalike = done('T-0004', 'P0', '2026-11-01T08:00:00Z', ['gate-first-ish', 'security-sensitive']);
+  const all = (extra) => [p0, awaited, first, lookalike, { id: 'T-0009', status: 'ready', depends_on: ['T-0002'] }, ...extra];
+  const ids = (list) => orderDoneQueue(list, all([])).map((t) => t.id);
+  assert.deepEqual(ids([p0, awaited, first, lookalike]), ['T-0003', 'T-0002', 'T-0004', 'T-0001'], 'tagged first, then the awaited one, then priority/time; a similar tag name does nothing');
+  assert.deepEqual(ids([p0, awaited, { ...first, tags: [] }, lookalike]), ['T-0002', 'T-0004', 'T-0001', 'T-0003'], 'without the tag it sorts last, as before');
+  const two = ids([{ ...first, id: 'T-0010', history: [{ to: 'done', ts: '2026-11-01T13:00:00Z' }] }, first]);
+  assert.deepEqual(two, ['T-0003', 'T-0010'], 'two tagged tickets keep the usual order between themselves (earliest done first)');
+});
+
+test('a finished ticket tagged parked is outside the queue and the pre-merge pass while park_new_work is on, and joins it when it is off', async () => {
+  const f = setup();
+  try {
+    const a = await withBranch(f, { priority: 'P2', title: 'normal' });
+    const b = await withBranch(f, { priority: 'P0', title: 'parked work' });
+    finish(f, a); finish(f, b);
+    updateEntity(f.ctx, 'tickets', b.id, (t) => { t.tags = ['parked']; });
+    assert.deepEqual(buildMergeQueue(f.ctx).waiting, [b.id, a.id], 'park off: the tag changes nothing');
+    f.ctx.config.dispatcher.park_new_work = true;
+    assert.deepEqual(buildMergeQueue(f.ctx).waiting, [a.id], 'park on: b is held');
+    const d = new Dispatcher(f.ctx);
+    d.shared = false;
+    await d.mergePass();
+    const cur = Object.fromEntries(listEntities(f.ctx, 'tickets').map((t) => [t.id, t]));
+    assert.match(cur[b.id].links.held ?? '', /parked/, 'the board shows why');
+    assert.equal(cur[b.id].links.merged, undefined, 'b did not merge');
+    f.ctx.config.dispatcher.park_new_work = false;
+    assert.ok(buildMergeQueue(f.ctx).waiting.includes(b.id), 'park off again: b is back in line');
+  } finally { f.cleanup(); }
+});
+
+test('F1: a ticket held for an interaction (merge_after) is not "waiting" and is listed as held', async () => {
+  const f = setup();
+  try {
+    const a = await withBranch(f, { priority: 'P2', title: 'a' });
+    const b = await withBranch(f, { priority: 'P2', title: 'b' });
+    for (const t of [a, b]) finish(f, t);
+    updateEntity(f.ctx, 'tickets', b.id, (t) => { t.merge_after = [a.id]; });
+    const q = buildMergeQueue(f.ctx, {}, false);
+    assert.deepEqual(q.waiting, [a.id]);
+    assert.deepEqual(q.held, [{ id: b.id, after: [a.id] }]);
+  } finally { f.cleanup(); }
 });

@@ -8,7 +8,7 @@ import (
 )
 
 func TestOpenAppendCreatesOwnerOnly(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "b.jsonl")
+	p := filepath.Join(privDir(t), "b.jsonl")
 	f, corrected, err := OpenAppend(p)
 	if err != nil || corrected {
 		t.Fatal(corrected, err)
@@ -27,7 +27,7 @@ func TestOpenAppendCorrectsWiderExistingFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("covered by TestWindowsDACL")
 	}
-	p := filepath.Join(t.TempDir(), "b.jsonl")
+	p := filepath.Join(privDir(t), "b.jsonl")
 	if err := os.WriteFile(p, []byte("old\n"), 0o666); err != nil {
 		t.Fatal(err)
 	}

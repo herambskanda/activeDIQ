@@ -1,0 +1,4 @@
+=== RUN   TestLabReadDeletedObjectsDescriptor
+--- PASS: TestLabReadDeletedObjectsDescriptor (1.79s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/connector/ad	2.829s

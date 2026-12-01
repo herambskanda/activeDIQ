@@ -12,7 +12,7 @@ const (
 	MaxExprNodes  = 64
 	MaxInValues   = 1000
 	MaxSortKeys   = 4
-	MaxQueryCols  = 64
+	MaxQueryCols  = 96
 	maxDaysNumber = 3660
 )
 
@@ -39,6 +39,10 @@ type Cmp struct {
 	Value  Value
 	Values []Value
 	Param  string
+	// FloorColumn, for the three day operators only, names an Int column whose value (days, per row) raises the
+	// day count: the effective span is GREATEST(Value, that column), a NULL column raising nothing. It is how a
+	// per-domain floor such as max(30, msDS-LogonTimeSyncInterval) travels as a column, never as built text.
+	FloorColumn ColumnID
 }
 
 func (And) expr() {}
@@ -54,6 +58,7 @@ type cmpJSON struct {
 	Value  *Value   `json:"value,omitempty"`
 	Values []Value  `json:"values,omitempty"`
 	Param  string   `json:"param,omitempty"`
+	Floor  ColumnID `json:"floor_col,omitempty"`
 }
 
 // MarshalJSON writes the canonical form.
@@ -73,7 +78,7 @@ func (n Not) MarshalJSON() ([]byte, error) {
 
 // MarshalJSON writes the canonical form.
 func (c Cmp) MarshalJSON() ([]byte, error) {
-	j := cmpJSON{Col: c.Column, Op: c.Op.String(), Values: c.Values, Param: c.Param}
+	j := cmpJSON{Col: c.Column, Op: c.Op.String(), Values: c.Values, Param: c.Param, Floor: c.FloorColumn}
 	if c.Value.Type() != TypeInvalid {
 		v := c.Value
 		j.Value = &v
@@ -139,7 +144,7 @@ func decodeExpr(data []byte, depth int, nodes *int) (Expr, error) {
 			if !ok {
 				return nil, verr(CodeUnknownOperator, "expr.cmp.op")
 			}
-			c := Cmp{Column: j.Col, Op: op, Values: j.Values, Param: j.Param}
+			c := Cmp{Column: j.Col, Op: op, Values: j.Values, Param: j.Param, FloorColumn: j.Floor}
 			if j.Value != nil {
 				c.Value = *j.Value
 			}
@@ -177,6 +182,9 @@ func columns(e Expr, out []ColumnID) []ColumnID {
 		out = columns(x.Term, out)
 	case Cmp:
 		out = append(out, x.Column)
+		if x.FloorColumn != "" {
+			out = append(out, x.FloorColumn)
+		}
 	}
 	return out
 }

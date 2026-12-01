@@ -64,6 +64,14 @@ var (
 	// a superuser, has BYPASSRLS, owns objects or the database, can create in a schema, or is a member of a
 	// role that does (ADR-0002 rule 4).
 	ErrPrivilegedRole = errors.New("store: the runtime role must not be, or be a member of, a role that is a superuser, has BYPASSRLS, owns objects, can create in a schema or create temporary tables, and must log in as itself rather than SET ROLE to itself: connect as the runtime role, never the migration role")
+	// ErrSessionSettingInDSN is returned by Open when the connection settings try to set a session
+	// parameter the store pins (pinnedSession) to another value.
+	ErrSessionSettingInDSN = errors.New("store: the connection settings must not set a session parameter the store pins (search_path, standard_conforming_strings, backslash_quote, row_security, default_transaction_read_only)")
+	// ErrRoleSettings is returned by Open when the runtime role has stored per-role settings
+	// (pg_db_role_setting). The runtime role must have none: an ALTER ROLE ... SET persists across
+	// restarts and applies to every tenant's connections. Clear them as an administrator with
+	// ALTER ROLE <runtime role> RESET ALL.
+	ErrRoleSettings = errors.New("store: the runtime role has stored per-role settings (pg_db_role_setting), which apply to every connection of every tenant: remove them with ALTER ROLE ... RESET ALL as an administrator")
 	// ErrClosed is returned by an entry point on a nil or closed DB.
 	ErrClosed = errors.New("store: closed")
 )
@@ -120,6 +128,7 @@ func open(ctx context.Context, cfg Config, maintenance bool) (*DB, error) {
 	if err := checkConnConfig(pc.ConnConfig); err != nil {
 		return nil, err
 	}
+	pinSession(pc.ConnConfig)
 	ts, err := checkTransport(pc.ConnConfig, cfg.AllowInsecureTransport)
 	if err != nil {
 		return nil, err
@@ -145,6 +154,8 @@ func open(ctx context.Context, cfg Config, maintenance bool) (*DB, error) {
 	if sepWait <= 0 {
 		sepWait = 5 * time.Second
 	}
+	installReset(pc)
+	installReset(sc)
 	pool, err := pgxpool.NewWithConfig(ctx, pc)
 	if err != nil {
 		return nil, fmt.Errorf("store: open pool: %w", err)
@@ -177,8 +188,39 @@ func checkConnConfig(cc *pgx.ConnConfig) error {
 		if strings.EqualFold(k, "app.tenant_id") || (strings.EqualFold(k, "options") && strings.Contains(strings.ToLower(v), "app.tenant_id")) {
 			return ErrTenantInDSN
 		}
+		for _, p := range pinnedSession {
+			if strings.EqualFold(k, p.name) || (strings.EqualFold(k, "options") && strings.Contains(strings.ToLower(v), p.name)) {
+				return ErrSessionSettingInDSN
+			}
+		}
 	}
 	return nil
+}
+
+// pinnedSession are the session parameters that change how SQL text is lexed or how a name resolves,
+// or that make a transaction read-only or skip row security. They are sent in the connection's startup
+// packet, which takes precedence over a database or role default (ALTER DATABASE / ALTER ROLE ... SET:
+// https://www.postgresql.org/docs/current/config-setting.html#CONFIG-SETTING-SQL), and RESET ALL goes
+// back to the startup value. The values are PostgreSQL's own defaults, so pinning changes nothing on a
+// clean server and stops a changed default from reaching a new connection. A body could still SET one
+// for its session; the pool's reset on return (not this change) undoes that.
+var pinnedSession = []struct{ name, value string }{
+	{"search_path", `"$user", public`},
+	{"standard_conforming_strings", "on"},
+	{"backslash_quote", "safe_encoding"},
+	{"row_security", "on"},
+	{"default_transaction_read_only", "off"},
+}
+
+// pinSession adds pinnedSession to the startup parameters of cc. checkSessionConfig has already
+// refused a DSN that sets one differently.
+func pinSession(cc *pgx.ConnConfig) {
+	if cc.RuntimeParams == nil {
+		cc.RuntimeParams = map[string]string{}
+	}
+	for _, p := range pinnedSession {
+		cc.RuntimeParams[p.name] = p.value
+	}
 }
 
 // roleRisk is the one query that decides whether the connected role could get out of row-level
@@ -191,8 +233,13 @@ func checkConnConfig(cc *pgx.ConnConfig) error {
 // schema, can CREATE in one (which lets it plant objects that shadow ours), holds TEMPORARY on the
 // database (pg_temp is searched first, so a planted temp table captures another tenant's unqualified
 // writes on a reused connection), or is one of the predefined roles the PostgreSQL docs say can be
-// used to gain superuser-level access. migrations/0001 repeats
-// this logic in plpgsql for the role named activediq_app; keep the two in step.
+// used to gain superuser-level access. It also refuses a role that can EXECUTE a client-side large-object
+// function (largeObjectFunction): lo_create and its siblings need no privilege by default, the object a
+// body creates belongs to the runtime role (so the next start would find an owner of objects) and large
+// objects have no tenant_id and no row-level security, so they are a storage channel shared by every
+// tenant (T-1352). Only the installer, as superuser, can revoke them: the migration role does not own
+// pg_catalog functions. migrations/0001 repeats this logic in plpgsql for the role named activediq_app;
+// keep the two in step.
 const roleRisk = `SELECT x.rolname, CASE
 		WHEN x.rolname = 'activediq_catrust' THEN 'trust-anchor reader (column-limited reader of fleet_ca; the runtime role may only EXECUTE its function)'
 		WHEN x.rolsuper THEN 'superuser'
@@ -204,6 +251,10 @@ const roleRisk = `SELECT x.rolname, CASE
 		WHEN EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspowner = x.oid AND ` + productSchema + `) THEN 'owner of a schema'
 		WHEN EXISTS (SELECT 1 FROM pg_namespace n WHERE ` + productSchema + ` AND has_schema_privilege(x.oid, n.oid, 'CREATE')) THEN 'can create in a schema'
 		WHEN has_database_privilege(x.oid, current_database(), 'TEMPORARY') THEN 'has TEMPORARY on the database'
+		WHEN EXISTS (SELECT 1 FROM pg_proc p WHERE ` + largeObjectFunction + ` AND has_function_privilege(x.oid, p.oid, 'EXECUTE'))
+			THEN 'role that can EXECUTE a large-object function (the installer must REVOKE EXECUTE on the pg_catalog lo_* functions, loread and lowrite FROM PUBLIC)'
+		WHEN EXISTS (SELECT 1 FROM pg_proc p WHERE ` + sharedChannelFunction + ` AND has_function_privilege(x.oid, p.oid, 'EXECUTE'))
+			THEN 'role that can EXECUTE a cross-tenant channel function (the installer must REVOKE EXECUTE on pg_notify, pg_logical_emit_message and the session-level pg_advisory_lock family FROM PUBLIC, T-2558)'
 	END AS risk
 	FROM pg_roles x
 	WHERE pg_has_role(session_user, x.oid, 'MEMBER')
@@ -212,6 +263,23 @@ const roleRisk = `SELECT x.rolname, CASE
 // roleSwitched is true when the session runs as another role than it logged in as: the DSN's options
 // parameter (-c role=...) or ALTER ROLE ... SET role. The runtime DSN must log in as the runtime role.
 const roleSwitched = `SELECT session_user::text, current_user::text, session_user <> current_user`
+
+// largeObjectFunction selects, as alias p over pg_proc, the server's client-side large-object API: lo_create,
+// lo_creat, lo_from_bytea, lo_put, lo_get, lo_open, lo_unlink, lo_import, lo_export, loread, lowrite and the
+// rest of the family. A pattern, not a list, so a function a later PostgreSQL adds is covered. The
+// pattern is a literal: nothing here is built from input.
+const largeObjectFunction = `p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE 'lo\_%' OR p.proname IN ('loread', 'lowrite'))`
+
+// sharedChannelFunction selects, as alias p over pg_proc, the functions through which a tenant transaction can reach
+// every other tenant over a channel row-level security does not cover (T-2558): pg_notify (a message every
+// session listening on that channel receives, whatever its tenant), pg_logical_emit_message (a record in the WAL
+// that every logical-decoding consumer reads) and the SESSION-level advisory locks pg_advisory_lock,
+// pg_advisory_lock_shared, pg_try_advisory_lock and pg_try_advisory_lock_shared (a lock that outlives the
+// transaction in a namespace shared by all tenants and by the migration runner). The transaction-level
+// pg_advisory_xact_lock family is NOT matched: it ends with the transaction and our triggers use it. A literal:
+// nothing here is built from input. Keep in step with tools/fitness/tenancy/roles.go, storetest and pgharness.
+const sharedChannelFunction = `p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname IN ('pg_notify', 'pg_logical_emit_message')
+	OR p.proname ~ '^pg_(try_)?advisory_lock(_shared)?$')`
 
 const productSchema = `n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%'`
 
@@ -239,6 +307,9 @@ func (d *DB) checkRole(ctx context.Context) error {
 	if switched {
 		return fmt.Errorf("%w (the session logged in as %s and was switched to %s; log in as the runtime role)", ErrPrivilegedRole, login, running)
 	}
+	if err := d.checkRoleSettings(ctx); err != nil {
+		return err
+	}
 	rows, err := d.pool.Query(ctx, roleRisk)
 	if err != nil {
 		return fmt.Errorf("store: check the runtime role: %w", err)
@@ -256,6 +327,39 @@ func (d *DB) checkRole(ctx context.Context) error {
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("store: check the runtime role: %w", err)
+	}
+	return nil
+}
+
+// roleSettings lists the parameter names stored for the login role (ALTER ROLE ... SET, in any database
+// or in this one). Names only: a value can be anything. Rows for the database as a whole (ALTER DATABASE)
+// are the administrator's and are overridden by pinnedSession.
+const roleSettings = `SELECT split_part(c, '=', 1)
+	FROM pg_db_role_setting s, unnest(s.setconfig) c
+	WHERE s.setrole = (SELECT oid FROM pg_roles WHERE rolname = session_user)
+	AND s.setdatabase IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
+	ORDER BY 1`
+
+// checkRoleSettings refuses a runtime role that has stored per-role settings.
+func (d *DB) checkRoleSettings(ctx context.Context) error {
+	rows, err := d.pool.Query(ctx, roleSettings)
+	if err != nil {
+		return fmt.Errorf("store: check the runtime role's settings: %w", err)
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return fmt.Errorf("store: check the runtime role's settings: %w", err)
+		}
+		names = append(names, n)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("store: check the runtime role's settings: %w", err)
+	}
+	if len(names) > 0 {
+		return fmt.Errorf("%w (stored for the role: %s)", ErrRoleSettings, strings.Join(names, ", "))
 	}
 	return nil
 }
@@ -443,8 +547,8 @@ func (d *DB) run(ctx context.Context, pool *pgxpool.Pool, acquire time.Duration,
 	return nil
 }
 
-// tx hides the pgx.Tx: no Commit, Rollback, Begin or Conn. guard refuses transaction-control SQL; the
-// hook's own Tx is not guarded.
+// tx hides the pgx.Tx: no Commit, Rollback, Begin or Conn. guard refuses transaction-control SQL and
+// statements that change stored server settings (guardSQL); the hook's own Tx is not guarded.
 type tx struct {
 	t     pgx.Tx
 	st    *txState
@@ -466,13 +570,13 @@ func (x tx) refused(sql string) error {
 	if enc := x.t.Conn().PgConn().ParameterStatus("client_encoding"); enc != "UTF8" {
 		return ErrClientEncoding
 	}
-	if IsTxControl(sql) {
-		return ErrTxControl
-	}
-	return nil
+	return guardSQL(sql)
 }
 
 func (x tx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if err := refuseRewriter(args); err != nil {
+		return pgconn.CommandTag{}, err
+	}
 	if err := x.refused(sql); err != nil {
 		return pgconn.CommandTag{}, err
 	}
@@ -480,17 +584,86 @@ func (x tx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTa
 }
 
 func (x tx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if err := refuseRewriter(args); err != nil {
+		return nil, err
+	}
 	if err := x.refused(sql); err != nil {
 		return nil, err
 	}
-	return x.t.Query(ctx, sql, args...)
+	rows, err := x.t.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return ownedRows{r: rows}, nil
 }
 
 func (x tx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if err := refuseRewriter(args); err != nil {
+		return errRow{err}
+	}
 	if err := x.refused(sql); err != nil {
 		return errRow{err}
 	}
-	return x.t.QueryRow(ctx, sql, args...)
+	return ownedRow{r: x.t.QueryRow(ctx, sql, args...)}
+}
+
+// refuseRewriter returns ErrQueryRewriter when the arguments hand pgx a custom pgx.QueryRewriter.
+// pgx calls RewriteQuery(ctx, *pgx.Conn, ...) on it, which gives the body the raw connection and with it
+// everything Tx withholds. pgx does not look only at the first argument: it consumes every leading
+// QueryExecMode, QueryResultFormats, QueryResultFormatsByOID and QueryRewriter (the last rewriter wins),
+// so this walks the same prefix and stops where pgx does. In that prefix only pgx.NamedArgs and
+// pgx.StrictNamedArgs may appear as a rewriter (they ignore the connection), and at most once. The match
+// is on the concrete type, so a pointer to either, or a struct that embeds NamedArgs and overrides
+// RewriteQuery, is refused. The other option types are refused with ErrQueryOption: QueryResultFormats
+// and QueryResultFormatsByOID always, QueryExecMode unless it is one of the modes that bind parameters
+// on the server (safeExecMode); QueryExecModeSimpleProtocol interpolates them client-side, which is the
+// SQL-20 refusal Open applies to the DSN (T-1358). It applies to the hook's Tx as well: no caller needs a custom rewriter.
+func refuseRewriter(args []any) error {
+	rewriters := 0
+	for _, a := range args {
+		switch m := a.(type) {
+		case pgx.QueryExecMode:
+			if !safeExecMode(m) {
+				return ErrQueryOption
+			}
+			continue
+		case pgx.QueryResultFormats, pgx.QueryResultFormatsByOID:
+			return ErrQueryOption
+		case pgx.NamedArgs, pgx.StrictNamedArgs:
+			rewriters++
+			if rewriters > 1 {
+				return ErrQueryRewriter
+			}
+			continue
+		case pgx.QueryRewriter:
+			return ErrQueryRewriter
+		}
+		break
+	}
+	return nil
+}
+
+// guardSQL is the check every statement of a transaction body passes before it is sent.
+func guardSQL(sql string) error {
+	switch {
+	case IsTxControl(sql):
+		return ErrTxControl
+	case isRoleSettingChange(sql):
+		return ErrServerSettings
+	case isChannelStatement(sql):
+		return ErrSharedChannel
+	}
+	return nil
+}
+
+// safeExecMode reports whether m is a pgx execution mode that sends parameters to the server for binding.
+// Default deny: QueryExecModeSimpleProtocol, and any mode added later, is refused until reviewed.
+func safeExecMode(m pgx.QueryExecMode) bool {
+	switch m {
+	case pgx.QueryExecModeCacheStatement, pgx.QueryExecModeCacheDescribe, pgx.QueryExecModeDescribeExec, pgx.QueryExecModeExec:
+		return true
+	}
+	return false
 }
 
 // noTenant is the zero tenant.ID: the transaction has no tenant (WithPlatform).
