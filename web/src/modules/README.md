@@ -9,10 +9,10 @@ every import against the importing file, so it bars `src/app` and `src/ds` from 
 and bars one module from importing another at any folder depth. Only `src/app/modules.gen.ts` names a
 module (edited by hand until `tools/gen/modules` exists).
 
-| Module      | Routes                        | Palette                                   | Reads                                                                                                                                                                 |
-| ----------- | ----------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `directory` | `/directory/users`, `/search` | `directory.search-users` ("Search users") | `searchDirectory` (`POST /directory/search`) for both routes (the old `searchDirectoryUsers` is deleted, T-1474) |
-| `reports`   | `/reports`, `/reports/*`      | none (its own `/` search)                 | `listReportDefinitions`, `getReportDefinition`, `createReportRun`, `getReportRun`, `cancelReportRun`, `retryReportRun`, `listReportRunRows`, `getReportRunRowDetail`  |
+| Module      | Routes                        | Palette                                   | Reads                                                                                                                                                                |
+| ----------- | ----------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `directory` | `/directory/users`, `/search` | `directory.search-users` ("Search users") | `searchDirectory` (`POST /directory/search`) for both routes (the old `searchDirectoryUsers` is deleted, T-1474)                                                     |
+| `reports`   | `/reports`, `/reports/*`      | none (its own `/` search)                 | `listReportDefinitions`, `getReportDefinition`, `createReportRun`, `getReportRun`, `cancelReportRun`, `retryReportRun`, `listReportRunRows`, `getReportRunRowDetail` |
 
 Routes end in `/*` for a prefix match (`matchRoute` in `src/app/modules.ts`: an exact path wins, then
 the longest prefix). Screens move between routes with `navigate()` and read the URL with
