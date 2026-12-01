@@ -1,4 +1,4 @@
-package fleetproof
+package server_test
 
 import (
 	"bytes"
@@ -31,7 +31,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/compose/connectorbind"
 	"github.com/skenzeriq/activediq/internal/compose/profile"
-	tunnelserver "github.com/skenzeriq/activediq/internal/compose/server"
+	"github.com/skenzeriq/activediq/internal/compose/server"
 	"github.com/skenzeriq/activediq/internal/compose/tunnelbind"
 	"github.com/skenzeriq/activediq/internal/connector/ad"
 	"github.com/skenzeriq/activediq/internal/connector/graph"
@@ -44,11 +44,13 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/ldapfilter"
+	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authn/tenantref"
 	authctx "github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/fleet"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/fleetsql"
+	"github.com/skenzeriq/activediq/internal/platform/fleet/fleettest"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/gateway"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
@@ -73,6 +75,21 @@ import (
 // fleetproof TestCertificateFromAnotherCAOrTenantIsRefused (the CA binding) nor graph_test.go
 // TestTokenForOtherTenantRefused (the Graph tenant claim) can prove alone: that the pieces together
 // leave no path from one tenant's credentials to another tenant's data.
+
+// saasSink accepts the audit events the real fleetsql.TunnelReporter appends; the P4 proof asserts
+// on directory rows and handler counters, not on the audit trail.
+type saasSink struct{}
+
+func (saasSink) Append(_ context.Context, _ store.Tx, ev audit.Event) error { return ev.Validate() }
+
+func saasWaitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("timed out: " + what)
+		}
+	}
+}
 
 const (
 	saasCompA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -183,8 +200,8 @@ type saasCell struct {
 	hub        *gateway.Hub
 	src        *client.TunnelSource
 	addr       string
-	srvCA      authority
-	caA, caB   authority
+	srvCA      fleettest.Authority
+	caA, caB   fleettest.Authority
 	tidA, tidB tenant.ID
 	a, b       *saasConnector
 }
@@ -192,7 +209,7 @@ type saasCell struct {
 func (c *saasCell) dial(t *testing.T, cert tls.Certificate) *grpc.ClientConn {
 	t.Helper()
 	roots := x509.NewCertPool()
-	roots.AddCert(c.srvCA.cert)
+	roots.AddCert(c.srvCA.Cert)
 	cc, err := grpc.NewClient(c.addr, grpc.WithTransportCredentials(credentials.NewTLS(
 		&tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: "localhost", Certificates: []tls.Certificate{cert}})))
 	if err != nil {
@@ -203,9 +220,9 @@ func (c *saasCell) dial(t *testing.T, cert tls.Certificate) *grpc.ClientConn {
 }
 
 // runComponent opens the tunnel as the connector (tid, comp) and runs the component Mux that serves b.
-func (c *saasCell) runComponent(ctx context.Context, t *testing.T, ca authority, tid tenant.ID, comp string, b fleet.Binding) {
+func (c *saasCell) runComponent(ctx context.Context, t *testing.T, ca fleettest.Authority, tid tenant.ID, comp string, b fleet.Binding) {
 	t.Helper()
-	cc := c.dial(t, ca.clientCert(t, tid, comp))
+	cc := c.dial(t, ca.ClientCert(t, tid, comp))
 	rctx, stop := context.WithCancel(ctx)
 	st, err := tunnelbind.Open(rctx, cc)
 	if err != nil {
@@ -225,7 +242,7 @@ func (c *saasCell) runComponent(ctx context.Context, t *testing.T, ca authority,
 // waitHub waits until the hub holds the component's tunnel: a call on it is no longer UNAVAILABLE.
 func (c *saasCell) waitHub(ctx context.Context, t *testing.T, tid tenant.ID, comp string) {
 	t.Helper()
-	waitFor(t, "the tunnel attaches to the hub", func() bool {
+	saasWaitFor(t, "the tunnel attaches to the hub", func() bool {
 		_, err := connectorv1.NewConnectorClient(c.hub.Conn(tid, comp)).Describe(ctx, &connectorv1.DescribeRequest{})
 		return status.Code(err) != codes.Unavailable
 	})
@@ -296,7 +313,7 @@ func newSaasCell(ctx context.Context, t *testing.T, srv *storetest.Server) *saas
 	t.Cleanup(db.Close)
 	c := &saasCell{db: db, conns: connection.NewRegistry(db), hub: gateway.NewHub(),
 		tidA: tenanttest.Seed(t, d.ExecOwner, "A"), tidB: tenanttest.Seed(t, d.ExecOwner, "B"),
-		srvCA: newAuthority(t, "installation server CA"), caA: newAuthority(t, "tenant A client CA"), caB: newAuthority(t, "tenant B client CA")}
+		srvCA: fleettest.NewAuthority(t, "installation server CA"), caA: fleettest.NewAuthority(t, "tenant A client CA"), caB: fleettest.NewAuthority(t, "tenant B client CA")}
 	c.a = &saasConnector{ident: saasIdent(0xa1), dn: "CN=user,DC=a1,DC=test"}
 	c.b = &saasConnector{ident: saasIdent(0xb2), dn: "CN=user,DC=b2,DC=test"}
 
@@ -304,22 +321,22 @@ func newSaasCell(ctx context.Context, t *testing.T, srv *storetest.Server) *saas
 		t.Fatal(err)
 	}
 	// The fleet listener of the cell: one gateway, each tenant's own CA, the one service over the one hub.
-	bd, err := tunnelserver.FleetBindings()
+	bd, err := server.FleetBindings()
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := tunnelserver.NewFleetService(&fleetsql.Enroller{},
-		tunnelserver.TunnelDeps{Hub: c.hub, Bindings: bd, Reporter: &fleetsql.TunnelReporter{DB: db, Audit: &recSink{}}})
+	svc, err := server.NewFleetService(&fleetsql.Enroller{},
+		server.TunnelDeps{Hub: c.hub, Bindings: bd, Reporter: &fleetsql.TunnelReporter{DB: db, Audit: &saasSink{}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	gw, err := gateway.NewGateway(gateway.Config{Methods: classes(), Components: &comps{}, Recheck: 50 * time.Millisecond,
-		CAs: cas{c.tidA: {c.caA.cert}, c.tidB: {c.caB.cert}}})
+	gw, err := gateway.NewGateway(gateway.Config{Methods: fleettest.Methods(fleetv1.Fleet_ServiceDesc), Components: &fleettest.Components{}, Recheck: 50 * time.Millisecond,
+		CAs: fleettest.CAs{c.tidA: {c.caA.Cert}, c.tidB: {c.caB.Cert}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool := gateway.NewCAIndex([]*x509.Certificate{c.caA.cert, c.caB.cert}) // the listener trusts every tenant's CA
-	gs, err := gw.NewServer(c.srvCA.serverCert(t), func() *gateway.CAIndex { return pool }, func(r grpc.ServiceRegistrar) {
+	pool := gateway.NewCAIndex([]*x509.Certificate{c.caA.Cert, c.caB.Cert}) // the listener trusts every tenant's CA
+	gs, err := gw.NewServer(c.srvCA.ServerCert(t), func() *gateway.CAIndex { return pool }, func(r grpc.ServiceRegistrar) {
 		fleetv1.RegisterFleetServer(r, svc)
 	})
 	if err != nil {
@@ -492,7 +509,7 @@ func TestSaaSTwoTenantsTwoRemoteConnectorsCannotCrossTenants(t *testing.T) {
 
 			// A certificate of A's CA whose name says tenant B reaches no tunnel (TestTenantBoundToIssuer's
 			// case, on the composed cell), and so attaches nothing to B.
-			bad := c.caA.clientCert(t, c.tidB, saasCompB)
+			bad := c.caA.ClientCert(t, c.tidB, saasCompB)
 			s, err := c.dial(t, bad).NewStream(ctx, &grpc.StreamDesc{ClientStreams: true, ServerStreams: true}, "/activediq.fleet.v1.Fleet/Tunnel")
 			if err == nil {
 				err = s.RecvMsg(new(fleetv1.TunnelFrame))
@@ -548,7 +565,7 @@ func TestSaaSTwoTenantsTwoRemoteConnectorsCannotCrossTenants(t *testing.T) {
 			c.a.reads.Store(0)
 			c.b.reads.Store(0)
 			const hostile = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-			cc := c.dial(t, c.caA.clientCert(t, c.tidA, hostile))
+			cc := c.dial(t, c.caA.ClientCert(t, c.tidA, hostile))
 			s, err := cc.NewStream(ctx, &grpc.StreamDesc{ClientStreams: true, ServerStreams: true}, "/activediq.fleet.v1.Fleet/Tunnel")
 			if err != nil {
 				t.Fatalf("open the hostile tunnel: %v", err)

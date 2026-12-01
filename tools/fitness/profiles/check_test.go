@@ -566,7 +566,7 @@ func TestActivationSubjectWithoutCheckFails(t *testing.T) {
 // "unimplemented", it is a registered command that cannot run, and the row fails either way.
 func TestActivationP4WithoutItsTestsFails(t *testing.T) {
 	vs := run(t, repo(t, map[string]string{"internal/connector/ldap/ldap.go": "package x\n"}), "ACT")
-	expect(t, vs, "ACT", "activation table P4", "activates P4", "cannot run", "./internal/compose/fleetproof/")
+	expect(t, vs, "ACT", "activation table P4", "activates P4", "cannot run", "./internal/compose/server/")
 }
 
 // The P4 command is `go test -run <regexp>`, which exits 0 when the regexp matches no test. So the

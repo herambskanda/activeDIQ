@@ -83,8 +83,8 @@
       "check": "P4",
       "subject": "multi-tenant saas composition: tenant A's connector certificate and Entra certificate cannot touch tenant B",
       "paths": ["internal/connector/*/"],
-      "command": ["go", "test", "-count=1", "-run", "^(TestSaaSTwoTenantsTwoRemoteConnectorsCannotCrossTenants|TestSaaSEntraJobAuthenticatesWithItsOwnTenantsCertificate)$", "./internal/compose/fleetproof/"],
-      "reason": "ADR-0002 Fitness function: P3 and P4 need the connector; P4 additionally composes the saas manifest with two remote connectors, so it activates with the first connector package. T-1465: the check runs the two tests of internal/compose/fleetproof/saas_test.go (needs Docker for the PostgreSQL harness); check_test.go TestShippedP4CommandNamesRealTests fails if either name stops existing. Bullet 3 (Entra thumbprint) is proved against a stand-in tenant-to-credential resolver until T-1493 lands the credential port; the Entra test carries a tripwire that fails, naming T-1493, when product code first calls graph.New"
+      "command": ["go", "test", "-count=1", "-run", "^(TestSaaSTwoTenantsTwoRemoteConnectorsCannotCrossTenants|TestSaaSEntraJobAuthenticatesWithItsOwnTenantsCertificate)$", "./internal/compose/server/"],
+      "reason": "ADR-0002 Fitness function: P3 and P4 need the connector; P4 additionally composes the saas manifest with two remote connectors, so it activates with the first connector package. T-1465: the check runs the two tests of internal/compose/server/saas_tenants_pg_test.go (it imports the connector packages, which blueprint §2.3 admits only in compose/server, compose/connector and compose/t0connector; needs Docker for the PostgreSQL harness); check_test.go TestShippedP4CommandNamesRealTests fails if either name stops existing. Bullet 3 (Entra thumbprint) is proved against a stand-in tenant-to-credential resolver until T-1493 lands the credential port; the Entra test carries a tripwire that fails, naming T-1493, when product code first calls graph.New"
     },
     {
       "check": "P5",
