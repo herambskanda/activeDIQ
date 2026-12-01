@@ -319,6 +319,11 @@
         "reason": "quarantine directory-ownership checks differ by OS: quarantine_unix.go (unix, syscall owner/mode) and quarantine_other.go (!unix, no portable owner check; returns a typed unsupported error) (T-0645)"
       },
       {
+        "path": "internal/platform/dchost",
+        "adr": "0001-technology-stack.md",
+        "reason": "server refuses to start on a domain controller (TM-TB16-T1, T-0851): probe_windows.go reads the product type with RtlGetVersion (a local call, no portable form) and probe_other.go is the non-Windows stub that reports a member server; Check and Enforce in dchost.go carry no OS-specific code"
+      },
+      {
         "path": "internal/platform/apitls",
         "adr": "0001-technology-stack.md",
         "reason": "identity-directory permission checks differ by OS: perm_unix.go (unix) and perm_other.go (!unix, Windows/OCI ACL checks are T-0104)"
