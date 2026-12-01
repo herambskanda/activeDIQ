@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// FF-KEY-3 [provider-default] is deny-by-default (T-1767). Listing the ways to *set* ACTIVEDIQ_KEK_PROVIDER
+// FF-KEY-3 [provider-default] is deny-by-default (T-1767). Listing the ways to *set* the KEK provider setting
 // (per line, multi-token, k8s, reg add, splats, aliases...) leaves every syntax nobody listed undetected, and
 // three tickets in a row patched a new one. So in shipped config (packaging/, Dockerfile*, *.env, helm.yaml)
 // every occurrence of the variable name is a violation unless it is one of the allowlisted safe forms below.
