@@ -104,10 +104,10 @@ type Config struct {
 
 // AppliedStep is what a directory step wrote, as OnApplied sees it.
 type AppliedStep struct {
-	Tenant    tenant.ID
-	Operation string
+	Tenant     tenant.ID
+	Operation  string
 	Item, Step int
-	Target    authority.TargetRef
+	Target     authority.TargetRef
 	// Kind is the step's write kind (the plan's Kind) and Attributes the names of the attributes of its
 	// diff, in plan order. A secret value is in neither.
 	Kind       string

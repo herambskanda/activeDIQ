@@ -77,7 +77,9 @@ REVOKE UPDATE, DELETE, TRUNCATE ON public.directory_object_member_changes FROM a
 -- observation interval (p_since, p_until] whose attributes cover every attribute of the change. Not
 -- SECURITY DEFINER: the caller's RLS applies.
 CREATE FUNCTION public.inventory_operation_link(p_connection uuid, p_object uuid, p_since timestamptz, p_until timestamptz, p_kind text, p_attrs text[])
-RETURNS TABLE (operation_id uuid, principal text) LANGUAGE sql STABLE AS $$
+RETURNS TABLE (operation_id uuid, principal text) LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  RETURN QUERY
   SELECT e.operation_id, e.principal FROM public.inventory_operation_effects e
   WHERE e.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
     AND e.connection_id = p_connection AND e.object_guid = p_object
@@ -86,8 +88,8 @@ RETURNS TABLE (operation_id uuid, principal text) LANGUAGE sql STABLE AS $$
              WHEN p_kind IN ('edited', 'credential', 'permissions') THEN cardinality(p_attrs) > 0 AND ARRAY(SELECT lower(a) FROM unnest(p_attrs) a) <@ e.attributes
              ELSE false END
   ORDER BY e.applied_at DESC, e.operation_id
-  LIMIT 1
-$$;
+  LIMIT 1;
+END $$;
 
 COMMENT ON TABLE public.inventory_operation_effects IS 'What an activeDIQ operation wrote to which directory object, to link observed changes to their operation (directory table, RLS, append-only). Only internal/directory/inventory references it in SQL.';
 COMMENT ON TABLE public.directory_object_member_changes IS 'Each member add or remove of an observed group change, by member GUID, no names (directory table, RLS, append-only). Only internal/directory/inventory references it in SQL.';

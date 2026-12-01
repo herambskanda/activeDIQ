@@ -155,10 +155,14 @@ func Test_object_changes_registry_labels_observed(t *testing.T) {
 	if b := byID["basis"]; len(b.Enum) != 1 || b.Enum[0].ID != "observed" {
 		t.Errorf("basis enum = %+v, want exactly observed", b.Enum)
 	}
-	for _, id := range []report.ColumnID{"actor", "changed_at", "changed_by", "origin_at"} {
+	for _, id := range []report.ColumnID{"changed_at", "changed_by", "origin_at"} {
 		if _, ok := byID[id]; ok {
-			t.Errorf("column %s must not exist (DM-18.I3: no actor, no invented DC time)", id)
+			t.Errorf("column %s must not exist (no invented DC time or user)", id)
 		}
+	}
+	// DM-18.I3: the actor is an activeDIQ operation or not recorded, never a name read from the directory.
+	if a := byID["actor"]; len(a.Enum) != 2 || a.Enum[0].ID != "not_recorded" || a.Enum[1].ID != "activediq" {
+		t.Errorf("actor enum = %+v, want exactly not_recorded and activediq", a.Enum)
 	}
 }
 
@@ -206,5 +210,33 @@ func rpObjectChanges(t *testing.T, e *env, reg *reportsql.Registry, c inventory.
 	wide := e.run(t, reg, hQuery{dataset: inventory.DatasetObjectChanges, cols: cols, scope: scopeOf(c, baseU, baseDel, sentU, sentDel), now: now})
 	if len(wide.rows) != 4 {
 		t.Fatalf("widened scope rows = %d, want 4", len(wide.rows))
+	}
+}
+
+// RP11 world for inventory.object_change_members: a group gains one in-scope and one out-of-scope member.
+func rpObjectChangeMembers(t *testing.T, e *env, reg *reportsql.Registry, c inventory.ConnectionID, cols []report.ColumnID, now, at time.Time) {
+	baseU, sentU, grp := hGUID(1, 1), sentinelGUID(1), hGUID(2, 1)
+	users := func() []inventory.Observation {
+		return []inventory.Observation{named(hUser{guid: baseU, sam: "base-user", rid: 1101, uac: i64(uacNormal), read: 15}.obs(), "base-user"),
+			named(hUser{guid: sentU, sam: sentinel + "-user", rid: 1201, uac: i64(uacNormal), read: 15}.obs(), sentinel+"-user")}
+	}
+	if _, err := e.populate(t, c, at.Add(-3*time.Hour), append(users(), hGroup(grp, "base-group", 2001))...); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.pass(t, c, hDom, at.Add(-2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.populate(t, c, at, hGroup(grp, "base-group", 2001, baseU, sentU)); err != nil {
+		t.Fatal(err)
+	}
+	res := e.run(t, reg, hQuery{dataset: inventory.DatasetObjectChangeMembers, cols: cols, scope: scopeOf(c, grp, baseU), now: now})
+	if len(res.rows) != 1 || res.count != 1 {
+		t.Fatalf("rows = %d, count = %d, want 1 and 1 (the out-of-scope member is not a row)", len(res.rows), res.count)
+	}
+	if l := leaks(res, map[string]string{}); len(l) > 0 {
+		t.Fatalf("out-of-scope values leaked: %v", l)
+	}
+	if wide := e.run(t, reg, hQuery{dataset: inventory.DatasetObjectChangeMembers, cols: cols, scope: scopeOf(c, grp, baseU, sentU), now: now}); len(wide.rows) != 2 {
+		t.Fatalf("widened scope rows = %d, want 2", len(wide.rows))
 	}
 }

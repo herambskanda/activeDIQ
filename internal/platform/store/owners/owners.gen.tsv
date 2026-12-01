@@ -45,6 +45,7 @@ correlation_evaluations	inventory	system
 correlations	inventory	config
 dc_observations	sync	system
 directory_object_changes	inventory	system
+directory_object_member_changes	inventory	system
 directory_objects	inventory	system
 enrollment_tokens	fleet	config
 fleet_ca	fleet	system
@@ -58,6 +59,7 @@ inventory_ancestors	inventory	system
 inventory_domain_policies	inventory	system
 inventory_group_closure_dirty	inventory	system
 inventory_group_members	inventory	system
+inventory_operation_effects	inventory	system
 inventory_pso_applies	inventory	system
 inventory_psos	inventory	system
 inventory_recent_objects	inventory	system
