@@ -8,6 +8,7 @@ import { git } from './git.mjs';
 import { pidAlive, readDispatcherState, readJson } from './store.mjs';
 import { scratchRoot } from './premerge.mjs';
 import { spawnDetached } from './lifecycle.mjs';
+import { isFactoryProcess } from './singleton.mjs';
 
 /** Directories under factory/ whose code a running process has loaded. */
 export const RELOAD_DIRS = ['lib', 'bin', 'board'];
@@ -44,13 +45,15 @@ export async function factoryChange(ctx, from, to) {
 }
 
 /**
- * The pid of the process that made a scratch dir, from its name (`cand-T-1-<pid>-<8 hex>`, see `runTag`);
- * null for a name without a tag (made by code older than the tag, so by no live process).
+ * The pid of the process that made a scratch dir, from its name when it has the tagged form of `runTag`
+ * (`cand-T-1-<pid>-<8 hex>`, `cand-train-T-1+T-2-<pid>-<8 hex>`, `base-<sha12>-<pid>-<8 hex>`,
+ * `main-numbering-<sha12>-<pid>-<8 hex>`); null for any other name. An older name such as
+ * `cand-T-1555-6b58476e` carries no pid: the ticket number in it must not be read as one.
  * @param {string} dirName
  * @returns {number|null}
  */
 export function scratchOwner(dirName) {
-  const m = /-(\d+)-[0-9a-f]{8}$/.exec(dirName);
+  const m = /^(?:cand-(?:[A-Za-z]+-\d+|train-[A-Za-z]+-\d+(?:\+[A-Za-z]+-\d+)*)|(?:base|main-numbering|verify)-[0-9a-f]{12})-(\d+)-[0-9a-f]{8}$/.exec(dirName);
   return m ? Number(m[1]) : null;
 }
 
@@ -62,10 +65,10 @@ export function scratchOwner(dirName) {
  * Linux only (reads /proc); elsewhere it finds nothing. SIGTERM to the process group (gate commands run
  * as group leaders), SIGKILL after `graceMs`.
  * @param {object} ctx
- * @param {{graceMs?: number, kill?: (pid: number, signal: string) => void, alive?: (pid: number) => boolean}} [opts] kill and alive are injectable for tests
+ * @param {{graceMs?: number, kill?: (pid: number, signal: string) => void, alive?: (pid: number) => boolean, owns?: (pid: number) => boolean}} [opts] kill, alive and owns (is this pid a live factory process) are injectable for tests
  * @returns {Promise<number[]>} pids found
  */
-export async function stopStaleGateChildren(ctx, { graceMs = 3000, kill = (pid, signal) => process.kill(pid, signal), alive = pidAlive } = {}) {
+export async function stopStaleGateChildren(ctx, { graceMs = 3000, kill = (pid, signal) => process.kill(pid, signal), alive = pidAlive, owns = isFactoryProcess } = {}) {
   const scratch = scratchRoot(ctx);
   let names;
   try {
@@ -80,7 +83,7 @@ export async function stopStaleGateChildren(ctx, { graceMs = 3000, kill = (pid, 
       const cwd = fs.readlinkSync(`/proc/${name}/cwd`);
       if (cwd !== scratch && !cwd.startsWith(scratch + path.sep)) continue;
       const owner = scratchOwner(cwd.slice(scratch.length + 1).split(path.sep)[0]);
-      if (owner !== null && owner !== process.pid && alive(owner)) continue; // another live process's gate
+      if (owner !== null && owner !== process.pid && owns(owner)) continue; // another live process's gate
       found.push(Number(name));
     } catch {
       // gone, or not ours to inspect

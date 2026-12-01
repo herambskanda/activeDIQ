@@ -7,13 +7,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { Dispatcher } from '../lib/dispatcher.mjs';
-import { acquireDispatcherLock, isLiveDispatcher, releaseDispatcherLock } from '../lib/singleton.mjs';
+import { acquireDispatcherLock, isLiveDispatcher, processInfo, releaseDispatcherLock } from '../lib/singleton.mjs';
 import { scratchOwner, stopStaleGateChildren } from '../lib/reload.mjs';
 import { scratchRoot } from '../lib/premerge.mjs';
 import { restart } from '../lib/lifecycle.mjs';
 import { advanceTicket, claimTicket, createTicket, setTicketLinks } from '../lib/tickets.mjs';
 import { ensureWorktree } from '../lib/worktree.mjs';
-import { listEntities, pidAlive, readDispatcherState, readRecentEvents, updateDispatcherState } from '../lib/store.mjs';
+import { listEntities, pidAlive, readDispatcherState, readMergeDrain, readRecentEvents, setMergeDrain, updateDispatcherState } from '../lib/store.mjs';
 import { FACTORY_BIN, commitAll, git, initRepo, makeFactory, makeLiveFactory, ticketInput, waitFor } from './helpers.mjs';
 
 const sleeper = () => spawn('sleep', ['120'], { stdio: 'ignore', detached: true });
@@ -126,6 +126,9 @@ test('scratchOwner reads the pid out of a run tag', () => {
   assert.equal(scratchOwner('cand-T-0123-4242-deadbeef'), 4242);
   assert.equal(scratchOwner('base-0123456789ab-77-0a1b2c3d'), 77);
   assert.equal(scratchOwner('cand-T-0001'), null);
+  assert.equal(scratchOwner('cand-T-1555-6b58476e'), null, 'an older name: 1555 is the ticket');
+  assert.equal(scratchOwner('cand-train-T-1421+T-2530-3751364-bfce9297'), 3751364);
+  assert.equal(scratchOwner('cand-train-T-1176+T-1239-1329477-eaa21586.stopped'), null);
 });
 
 test('stopStaleGateChildren leaves the gate of a live dispatcher alone and stops those of dead or unknown owners', { skip: !fs.existsSync('/proc') }, async () => {
@@ -146,8 +149,9 @@ test('stopStaleGateChildren leaves the gate of a live dispatcher alone and stops
     const live = await mk(`cand-T-0001-${liveOwner.pid}-deadbeef`);
     const orphan = await mk(`cand-T-0002-${dead}-deadbeef`);
     const untagged = await mk('cand-T-0003');
-    const found = await stopStaleGateChildren(f.ctx, { graceMs: 0, kill: (pid, sig) => { sent.push([pid, sig]); throw new Error('injected: nothing is signalled'); } });
-    assert.deepEqual(found.sort(), [orphan.pid, untagged.pid].sort());
+    const oldStyle = await mk(`cand-T-${liveOwner.pid}-6b58476e`); // a ticket number that happens to be a live pid: not an owner
+    const found = await stopStaleGateChildren(f.ctx, { graceMs: 0, owns: (pid) => pid === liveOwner.pid, kill: (pid, sig) => { sent.push([pid, sig]); throw new Error('injected: nothing is signalled'); } });
+    assert.deepEqual(found.sort(), [orphan.pid, untagged.pid, oldStyle.pid].sort());
     assert.equal(sent.some(([pid]) => Math.abs(pid) === live.pid), false, 'the live dispatcher\'s gate was not signalled');
     assert.equal(sent.some(([pid]) => Math.abs(pid) === orphan.pid), true);
   } finally { for (const p of procs) kill(p); kill(liveOwner); f.cleanup(); }
@@ -218,10 +222,10 @@ test('a dispatcher starts with no gate lanes recorded, so a crashed predecessor\
 
 // ---- 4. a dirty shared checkout ---------------------------------------------------------------------------------
 
-async function finished(f, title) {
+async function finished(f, title, touch = null) {
   const t = createTicket(f.ctx, ticketInput({ title, priority: 'P1', status: 'ready' }), 'x');
   const wt = await ensureWorktree(f.ctx, t.id);
-  fs.writeFileSync(path.join(wt.path, `work-${t.id}.txt`), 'work\n');
+  fs.writeFileSync(path.join(wt.path, touch ?? `work-${t.id}.txt`), 'work\n');
   commitAll(wt.path, `work ${t.id}`);
   setTicketLinks(f.ctx, t.id, { branch: wt.branch, worktree: wt.path });
   claimTicket(f.ctx, t.id);
@@ -249,7 +253,7 @@ for (const [label, dirty] of [
   test(`${label} in the shared checkout blocks the merge, keeps the verdict, alerts once, and lands when it is cleaned`, async () => {
     const { f, d, runs } = dirtyRig();
     try {
-      const t = await finished(f, 'blocked by a dirty checkout');
+      const t = await finished(f, 'blocked by a dirty checkout', 'README.md');
       dirty(f.root);
       const edited = fs.readFileSync(path.join(f.root, 'README.md'), 'utf8');
       const done = d.gateGroup([t], undefined);
@@ -257,7 +261,7 @@ for (const [label, dirty] of [
       await new Promise((r) => { setTimeout(r, 300); }); // many more retries: still one event and one alert
       assert.equal(mergedTicket(f, t), false, 'not merged while dirty');
       assert.equal(fs.readFileSync(path.join(f.root, 'README.md'), 'utf8'), edited, 'the edit is untouched');
-      const blocked = events(f.ctx).filter((e) => /uncommitted tracked changes \(README\.md\)/.test(e));
+      const blocked = events(f.ctx).filter((e) => /blocks the merge \(README\.md\)/.test(e));
       assert.equal(blocked.length, 1, blocked.join('\n'));
       assert.equal(listEntities(f.ctx, 'actions').length, 1);
       assert.match(listEntities(f.ctx, 'actions')[0].detail, /README\.md/);
@@ -273,14 +277,228 @@ for (const [label, dirty] of [
 test('a dirty checkout and a gate that is aborted: nothing merged, nothing discarded', async () => {
   const { f, d } = dirtyRig();
   try {
-    const t = await finished(f, 'aborted while waiting');
+    const t = await finished(f, 'aborted while waiting', 'README.md');
     fs.writeFileSync(path.join(f.root, 'README.md'), '# mine\n');
     const ac = new AbortController();
     const done = d.gateGroup([t], ac.signal);
-    await waitFor(() => events(f.ctx).some((e) => /uncommitted tracked changes/.test(e)), { what: 'blocked' });
+    await waitFor(() => events(f.ctx).some((e) => /blocks the merge/.test(e)), { what: 'blocked' });
     ac.abort();
     await done;
     assert.equal(mergedTicket(f, t), false);
     assert.equal(fs.readFileSync(path.join(f.root, 'README.md'), 'utf8'), '# mine\n');
   } finally { f.cleanup(); }
+});
+
+// ---- review round: scope of the dirty rule, git failures, mid-merge, per-lane streaks -------------------------------
+
+test('dirt in a file the merge does not write neither blocks it nor alerts', async () => {
+  const { f, d } = dirtyRig();
+  try {
+    const t = await finished(f, 'unrelated dirt'); // the branch adds work-<id>.txt only
+    fs.writeFileSync(path.join(f.root, 'README.md'), '# a docs worker is editing this\n');
+    await d.gateGroup([t], undefined);
+    assert.equal(mergedTicket(f, t), true);
+    assert.equal(fs.readFileSync(path.join(f.root, 'README.md'), 'utf8'), '# a docs worker is editing this\n');
+    assert.equal(events(f.ctx).some((e) => /blocks the merge/.test(e)), false);
+    assert.equal(listEntities(f.ctx, 'actions').length, 0);
+  } finally { f.cleanup(); }
+});
+
+test('a merge already in progress in the shared checkout blocks the merge until it is over; the verdict survives', async () => {
+  const { f, d, runs } = dirtyRig();
+  try {
+    const t = await finished(f, 'mid-merge');
+    const mergeHead = path.join(f.root, '.git', 'MERGE_HEAD');
+    fs.writeFileSync(mergeHead, `${git(f.root, 'rev-parse', 'HEAD')}\n`);
+    const done = d.gateGroup([t], undefined);
+    await waitFor(() => events(f.ctx).some((e) => /blocks the merge \(merge in progress\)/.test(e)), { what: 'blocked by the merge in progress' });
+    assert.equal(mergedTicket(f, t), false);
+    fs.rmSync(mergeHead);
+    await done;
+    assert.equal(mergedTicket(f, t), true);
+    assert.equal(runs(), 1);
+  } finally { f.cleanup(); }
+});
+
+test('git failing while checking the checkout is a blocker, not an exception: one event, retry, verdict kept', async () => {
+  const { f, d, runs } = dirtyRig();
+  try {
+    const t = await finished(f, 'git broken');
+    const gitDir = path.join(f.root, '.git');
+    const stash = `${gitDir}.away`;
+    const stub = d.runGate;
+    d.runGate = async (...args) => { const v = await stub(...args); fs.renameSync(gitDir, stash); return v; };
+    const done = d.gateGroup([t], undefined);
+    await waitFor(() => events(f.ctx).some((e) => /cannot tell/.test(e)), { what: 'the blocker' });
+    await new Promise((r) => { setTimeout(r, 200); });
+    assert.equal(events(f.ctx).filter((e) => /cannot tell/.test(e)).length, 1);
+    fs.renameSync(stash, gitDir);
+    await done;
+    assert.equal(mergedTicket(f, t), true);
+    assert.equal(runs(), 1);
+  } finally { f.cleanup(); }
+});
+
+test('streaks are per lane: ten ungated tickets do not alert, and a clean ungated check does not end a gated lane\'s streak', () => {
+  const f = makeFactory();
+  try {
+    const d = new Dispatcher(f.ctx);
+    d.dirtyAlertAfter = 3;
+    d.noteCheckout('T-1+T-2', ['a.go'], 'T-1, T-2');
+    d.noteCheckout('T-1+T-2', ['a.go'], 'T-1, T-2');
+    for (let i = 0; i < 10; i++) d.noteCheckout(`T-${100 + i}`, ['b.go'], `T-${100 + i}`); // one blocked check each
+    d.noteCheckout('T-300', [], 'T-300'); // a clean check elsewhere
+    assert.equal(listEntities(f.ctx, 'actions').length, 0);
+    d.noteCheckout('T-1+T-2', ['a.go'], 'T-1, T-2'); // the lane's third in a row
+    assert.equal(listEntities(f.ctx, 'actions').length, 1);
+    d.noteCheckout('T-1+T-2', ['a.go'], 'T-1, T-2');
+    assert.equal(listEntities(f.ctx, 'actions').length, 1, 'once per streak');
+  } finally { f.cleanup(); }
+});
+
+// ---- review round: lock identity, handover from a lock-less predecessor, a lost race -------------------------------------
+
+test('matching start ticks keep a lock live whatever the command line says; a different start or no start and a foreign command line do not', { skip: !fs.existsSync('/proc') }, () => {
+  const p = sleeper();
+  try {
+    const { start } = processInfo(p.pid);
+    assert.equal(isLiveDispatcher({ pid: p.pid, start }), true);
+    assert.equal(isLiveDispatcher({ pid: p.pid, start: String(Number(start) + 1) }), false);
+    assert.equal(isLiveDispatcher({ pid: p.pid, start: null }), false);
+  } finally { kill(p); }
+});
+
+test('reclaim rounds pause when the guard is busy, and give up with a message instead of spinning', () => {
+  const f = makeFactory();
+  try {
+    fs.writeFileSync(lockPath(f.ctx), JSON.stringify({ pid: deadPid(), start: '1' }));
+    fs.writeFileSync(`${lockPath(f.ctx)}.reclaim`, '');
+    const t0 = Date.now();
+    assert.throws(() => acquireDispatcherLock(f.ctx, { rounds: 4, pauseMs: 60 }), /could not settle/);
+    assert.ok(Date.now() - t0 >= 180, `paused between rounds (${Date.now() - t0} ms)`);
+  } finally { f.cleanup(); }
+});
+
+function liveRun(f, replaces) {
+  return spawn(process.execPath, [FACTORY_BIN, 'run'], { ...spawnOpts(f), env: { ...process.env, FACTORY_HOME: f.home, ...(replaces ? { FACTORY_REPLACES: String(replaces) } : {}) } });
+}
+
+test('real processes: a successor of a predecessor that holds no lock (started before this change) takes over once it is gone', { timeout: 60_000 }, async () => {
+  const f = makeLiveFactory({ config: (c) => { c.dispatcher.tick_seconds = 1; c.dispatcher.poll_seconds = 0.2; } });
+  initRepo(f.root);
+  const predecessor = sleeper();
+  let successor;
+  try {
+    updateDispatcherState(f.ctx, { pid: predecessor.pid });
+    successor = liveRun(f, predecessor.pid);
+    await waitFor(() => readDispatcherState(f.ctx).successor_ready === successor.pid, { what: 'the successor announces itself' });
+    assert.equal(fs.existsSync(lockPath(f.ctx)), false, 'it waits for the predecessor before taking the lock');
+    kill(predecessor);
+    await waitFor(() => readDispatcherState(f.ctx).pid === successor.pid && fs.existsSync(lockPath(f.ctx)), { what: 'the successor took over' });
+    assert.equal(JSON.parse(fs.readFileSync(lockPath(f.ctx), 'utf8')).pid, successor.pid);
+  } finally { kill(predecessor); if (successor) kill(successor); f.cleanup(); }
+});
+
+test('real processes: a successor that loses the lock to somebody else exits with a message and does not run', { timeout: 60_000 }, async () => {
+  const f = makeLiveFactory({ config: (c) => { c.dispatcher.tick_seconds = 1; } });
+  initRepo(f.root);
+  const predecessor = sleeper();
+  const rival = sleeper();
+  let successor;
+  try {
+    updateDispatcherState(f.ctx, { pid: predecessor.pid });
+    successor = liveRun(f, predecessor.pid);
+    await waitFor(() => readDispatcherState(f.ctx).successor_ready === successor.pid, { what: 'announced' });
+    fs.writeFileSync(lockPath(f.ctx), JSON.stringify({ pid: rival.pid, start: processInfo(rival.pid).start })); // a live holder appears
+    kill(predecessor);
+    await waitFor(() => !pidAlive(successor.pid), { what: 'the successor gives up' });
+    assert.equal(JSON.parse(fs.readFileSync(lockPath(f.ctx), 'utf8')).pid, rival.pid, 'the rival keeps the lock');
+    assert.notEqual(readDispatcherState(f.ctx).pid, successor.pid);
+  } finally { kill(predecessor); kill(rival); if (successor) kill(successor); f.cleanup(); }
+});
+
+test('a second `factory run --once` is refused while the dispatcher lock is live', async () => {
+  const f = makeFactory();
+  initRepo(f.root);
+  const holder = sleeper();
+  try {
+    fs.writeFileSync(lockPath(f.ctx), JSON.stringify({ pid: holder.pid, start: processInfo(holder.pid).start }));
+    await assert.rejects(() => new Dispatcher(f.ctx).run({ once: true }), /already running/);
+  } finally { kill(holder); f.cleanup(); }
+});
+
+// ---- review round: restart ---------------------------------------------------------------------------------------
+
+const drainFile = (ctx) => path.join(ctx.stateDir, 'merge-drain.json');
+
+test('a waiting restart holds a self-ending drain while it waits and lets go on success', { timeout: 30_000 }, async () => {
+  const r = restartRig();
+  try {
+    let during = null;
+    setTimeout(() => { during = readMergeDrain(r.f.ctx); fs.writeFileSync(path.join(r.f.ctx.stateDir, 'dispatcher.json'), JSON.stringify({ pid: r.dispatcher.pid, merge_gates: [] })); }, 1200);
+    await restart(r.f.ctx, FACTORY_BIN, { signal: r.signal, waitMs: 20_000 });
+    assert.equal(during.on, true);
+    assert.equal(during.reason, 'restart waiting for the gate');
+    assert.ok(Date.parse(during.until) > r.f.ctx.now().getTime(), 'it ends by itself');
+    assert.equal(readMergeDrain(r.f.ctx).on, false, 'released after the handover');
+  } finally { r.cleanup(); }
+});
+
+test('the drain is released on a timeout and when the signal fails, and a drain somebody else set is never released', { timeout: 30_000 }, async () => {
+  const r = restartRig();
+  try {
+    await assert.rejects(() => restart(r.f.ctx, FACTORY_BIN, { signal: r.signal, waitMs: 1200 }), /not restarting/);
+    assert.equal(readMergeDrain(r.f.ctx).on, false, 'released after the timeout');
+    fs.writeFileSync(path.join(r.f.ctx.stateDir, 'dispatcher.json'), JSON.stringify({ pid: r.dispatcher.pid, merge_gates: [] }));
+    fs.writeFileSync(path.join(r.f.ctx.stateDir, 'dispatcher.json'), JSON.stringify({ pid: r.dispatcher.pid, merge_gates: [{ tickets: ['T-1'] }] }));
+    setTimeout(() => fs.writeFileSync(path.join(r.f.ctx.stateDir, 'dispatcher.json'), JSON.stringify({ pid: r.dispatcher.pid, merge_gates: [] })), 1200);
+    await assert.rejects(() => restart(r.f.ctx, FACTORY_BIN, { waitMs: 20_000, signal: () => { throw new Error('boom'); } }), /boom/);
+    assert.equal(readMergeDrain(r.f.ctx).on, false, 'released after an error');
+
+    fs.writeFileSync(path.join(r.f.ctx.stateDir, 'dispatcher.json'), JSON.stringify({ pid: r.dispatcher.pid, merge_gates: [{ tickets: ['T-1'] }] }));
+    setMergeDrain(r.f.ctx, { on: true, minutes: 30, reason: 'hand merge', by: 'someone' });
+    await assert.rejects(() => restart(r.f.ctx, FACTORY_BIN, { signal: r.signal, waitMs: 1200 }), /not restarting/);
+    const kept = readMergeDrain(r.f.ctx);
+    assert.deepEqual([kept.on, kept.by, kept.reason], [true, 'someone', 'hand merge']);
+  } finally { r.cleanup(); }
+});
+
+test('the dispatcher dying during the wait: no signal to a dead pid, the not-running path is taken', { timeout: 30_000 }, async () => {
+  const r = restartRig();
+  try {
+    setTimeout(() => kill(r.dispatcher), 1200);
+    const result = await restart(r.f.ctx, FACTORY_BIN, { signal: r.signal, waitMs: 20_000 });
+    assert.deepEqual(r.signals, []);
+    assert.equal(result.dispatcher, null);
+    assert.equal(readMergeDrain(r.f.ctx).on, false);
+  } finally { r.cleanup(); }
+});
+
+test('an old dispatcher killed by the signal while a successor is coming up: restart waits for it and starts no third one', { timeout: 40_000 }, async () => {
+  const r = restartRig();
+  try {
+    const signal = (pid) => {
+      r.signals.push([pid, 'SIGUSR2']);
+      kill(r.dispatcher);
+      fs.writeFileSync(path.join(r.f.ctx.stateDir, 'dispatcher.json'), JSON.stringify({ pid: r.dispatcher.pid, merge_gates: [], successor_ready: r.successor.pid }));
+      setTimeout(() => fs.writeFileSync(path.join(r.f.ctx.stateDir, 'dispatcher.json'), JSON.stringify({ pid: r.successor.pid, merge_gates: [] })), 9000);
+    };
+    const result = await restart(r.f.ctx, FACTORY_BIN, { force: true, signal, timeoutMs: 30_000 });
+    assert.equal(result.legacy, false);
+    assert.equal(result.dispatcher.pid, r.successor.pid);
+  } finally { r.cleanup(); }
+});
+
+test('a scratch dir whose owner pid is alive but is not a factory process (a reused pid) is stale', { skip: !fs.existsSync('/proc') }, async () => {
+  const f = makeFactory();
+  const stranger = sleeper();
+  let p;
+  try {
+    const dir = path.join(scratchRoot(f.ctx), `cand-T-0009-${stranger.pid}-deadbeef`);
+    fs.mkdirSync(dir, { recursive: true });
+    p = spawn('sleep', ['120'], { cwd: dir, stdio: 'ignore', detached: true });
+    await waitFor(() => { try { return fs.readlinkSync(`/proc/${p.pid}/cwd`) === fs.realpathSync(dir); } catch { return false; } });
+    const found = await stopStaleGateChildren(f.ctx, { graceMs: 0, kill: () => { throw new Error('injected'); } });
+    assert.deepEqual(found, [p.pid]);
+  } finally { if (p) kill(p); kill(stranger); f.cleanup(); }
 });

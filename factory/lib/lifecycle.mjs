@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { ensureStateDirs, pidAlive, readJson, sleepSync } from './store.mjs';
+import { MERGE_DRAIN_MAX_MINUTES, ensureStateDirs, pidAlive, readJson, readMergeDrain, setMergeDrain, sleepSync } from './store.mjs';
+import { liveLockOwner } from './singleton.mjs';
 import { FactoryError } from './errors.mjs';
 
 const START_WAIT_MS = 6000;
@@ -152,23 +153,61 @@ export async function restartBoard(ctx, binPath) {
  */
 export async function restart(ctx, binPath, { timeoutMs = 120_000, force = false, waitMs = 120 * 60_000, onWait = () => {}, signal = (pid, sig) => process.kill(pid, sig) } = {}) {
   ensureStateDirs(ctx);
-  const old = recordedPid(ctx, 'dispatcher.json');
+  let old = recordedPid(ctx, 'dispatcher.json');
   if (!old) return { dispatcher: null, board: await restartBoard(ctx, binPath), legacy: false };
-  if (!force) {
-    const inFlight = () => {
-      let gates = [];
-      try { gates = readJson(stateFile(ctx, 'dispatcher.json'))?.merge_gates ?? []; } catch { /* being written: look again */ }
-      return gates.flatMap((g) => g.tickets ?? []);
-    };
-    let tickets = inFlight();
+  const inFlight = () => {
+    let gates = [];
+    try { gates = readJson(stateFile(ctx, 'dispatcher.json'))?.merge_gates ?? []; } catch { /* being written: look again */ }
+    return gates.flatMap((g) => g.tickets ?? []);
+  };
+  let release = () => {};
+  let tickets = force ? [] : inFlight();
+  if (tickets.length) {
+    // A drain keeps the dispatcher from starting the next gate in the gap between two lanes, so the wait can end.
+    // It is held through the signal and the handover and released on every way out; a drain somebody else set is left alone.
+    release = takeDrain(ctx, waitMs);
+    onWait(tickets);
+  }
+  const interrupted = (sig) => () => { release(); process.kill(process.pid, sig); };
+  const onInt = interrupted('SIGINT');
+  const onTerm = interrupted('SIGTERM');
+  if (tickets.length) { process.once('SIGINT', onInt); process.once('SIGTERM', onTerm); }
+  try {
     if (tickets.length) {
-      onWait(tickets);
       const idle = await waitUntil(() => { tickets = inFlight(); return !tickets.length || !pidAlive(old); }, waitMs, 1000);
       if (!idle) {
-        throw new FactoryError(`not restarting: a merge gate is still in flight (${tickets.join(', ')}) after ${Math.round(waitMs / 60_000)} min, and a restart would abort it. Nothing was signalled. Try again later ("factory drain" stops new gate runs so the lane empties), or use "factory restart --force" to abort the gate.`);
+        throw new FactoryError(`not restarting: a merge gate is still in flight (${tickets.join(', ')}) after ${Math.round(waitMs / 60_000)} min, and a restart would abort it. Nothing was signalled. Try again later, or use "factory restart --force" to abort the gate.`);
       }
+      old = recordedPid(ctx, 'dispatcher.json'); // it may have died, or been replaced, during the wait
+      if (!old) return { dispatcher: null, board: await restartBoard(ctx, binPath), legacy: false };
     }
+    return await reload(ctx, binPath, old, { timeoutMs, signal });
+  } finally {
+    process.off('SIGINT', onInt);
+    process.off('SIGTERM', onTerm);
+    release();
   }
+}
+
+/**
+ * Hold a merge drain for the length of a waiting restart, unless one is already on (not ours to release).
+ * @returns {() => void} releases it, only if it is still the one this call wrote
+ */
+function takeDrain(ctx, waitMs) {
+  if (readMergeDrain(ctx).on) return () => {};
+  const minutes = Math.min(MERGE_DRAIN_MAX_MINUTES, Math.ceil(waitMs / 60_000) + 5);
+  const mine = setMergeDrain(ctx, { on: true, minutes, reason: 'restart waiting for the gate', by: 'restart' });
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const now = readMergeDrain(ctx);
+    if (now.on && now.by === 'restart' && now.ts === mine.ts) setMergeDrain(ctx, { on: false, by: 'restart' });
+  };
+}
+
+/** Signal the dispatcher `old` and see the handover through. */
+async function reload(ctx, binPath, old, { timeoutMs, signal }) {
   const successor = () => {
     let s = null;
     try { s = readJson(stateFile(ctx, 'dispatcher.json')); } catch { /* being written */ }
@@ -177,7 +216,14 @@ export async function restart(ctx, binPath, { timeoutMs = 120_000, force = false
   signal(old, 'SIGUSR2');
   let next = await waitUntil(successor, 8000); // a reload with nothing in flight takes well under this
   let legacy = false;
-  if (!next && !pidAlive(old)) { // killed by the signal: it predates the handler
+  const rival = () => { // a successor that is coming up (ready, or already holding the lock) is not a reason to start another
+    let ready = null;
+    try { ready = readJson(stateFile(ctx, 'dispatcher.json'))?.successor_ready; } catch { /* being written */ }
+    if (ready && ready !== old && pidAlive(ready)) return ready;
+    const owner = liveLockOwner(ctx);
+    return owner && owner.pid !== old ? owner.pid : null;
+  };
+  if (!next && !pidAlive(old) && !rival()) { // killed by the signal: it predates the handler
     legacy = true;
     const pid = spawnDetached(ctx, binPath, ['run'], 'dispatcher.log');
     next = waitFor(ctx, 'dispatcher.json', pid);

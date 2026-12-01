@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { FactoryError } from './errors.mjs';
-import { pidAlive } from './store.mjs';
+import { pidAlive, sleepSync } from './store.mjs';
 
 const EMPTY_GRACE_MS = 10_000; // a lock file with no readable content this young is being written right now
 const GUARD_STALE_MS = 30_000;
@@ -31,17 +31,40 @@ export function processInfo(pid) {
 }
 
 /**
- * Whether `owner` is still the process that took the lock: alive, started when it said, and a
- * `factory run` (not an unrelated program that got the pid after a reboot or a crash). Without /proc
- * it falls back to "alive".
+ * Whether `owner` is still the process that took the lock. Alive, and either its start time matches the
+ * recorded one (then it is the same process whatever its command line says) or, with no start recorded,
+ * its command line is a `factory … run`. A pid reused by another program has a different start time.
+ * Without /proc it falls back to "alive".
  * @param {{pid: number, start?: string|null}} owner
  */
 export function isLiveDispatcher(owner) {
   if (!pidAlive(owner.pid)) return false;
   const info = processInfo(owner.pid);
   if (!info) return !fs.existsSync('/proc/self'); // alive but unreadable: only trust that where there is no /proc
-  if (owner.start && info.start !== owner.start) return false;
+  if (owner.start) return info.start === owner.start;
   return /(^|[\s/])factory(\.mjs)?\s/.test(`${info.cmdline} `) && /(^|\s)run(\s|$)/.test(info.cmdline);
+}
+
+/**
+ * Whether `pid` is alive and a factory process (a dispatcher or `factory premerge`): the owner of a gate's
+ * scratch dir. A pid reused by an unrelated program is not.
+ * @param {number} pid
+ */
+export function isFactoryProcess(pid) {
+  if (!pidAlive(pid)) return false;
+  const info = processInfo(pid);
+  if (!info) return !fs.existsSync('/proc/self');
+  return /(^|[\s/])factory(\.mjs)?(\s|$)/.test(`${info.cmdline} `);
+}
+
+/**
+ * The live dispatcher that holds the lock, or null.
+ * @param {object} ctx
+ * @returns {{pid: number, start?: string|null}|null}
+ */
+export function liveLockOwner(ctx) {
+  const held = readOwner(lockFile(ctx));
+  return held.owner && isLiveDispatcher(held.owner) ? held.owner : null;
 }
 
 function readOwner(file) {
@@ -91,14 +114,14 @@ function reclaim(file, text) {
 /**
  * Take the dispatcher lock for `pid` (default: this process).
  * @param {object} ctx
- * @param {{pid?: number, isLive?: (owner: {pid: number, start?: string|null}) => boolean}} [opts] isLive is injectable for tests
+ * @param {{pid?: number, isLive?: (owner: {pid: number, start?: string|null}) => boolean, rounds?: number, pauseMs?: number}} [opts] isLive, rounds and pauseMs are injectable for tests
  * @returns {{file: string, release: () => void}}
  * @throws {FactoryError} a live dispatcher holds it, or the lock cannot be written
  */
-export function acquireDispatcherLock(ctx, { pid = process.pid, isLive = isLiveDispatcher } = {}) {
+export function acquireDispatcherLock(ctx, { pid = process.pid, isLive = isLiveDispatcher, rounds = 50, pauseMs = 100 } = {}) {
   const file = lockFile(ctx);
   fs.mkdirSync(ctx.stateDir, { recursive: true });
-  for (let round = 0; round < 50; round++) {
+  for (let round = 0; round < rounds; round++) {
     try {
       create(file, pid);
       return { file, release: () => releaseDispatcherLock(ctx, pid) };
@@ -110,7 +133,7 @@ export function acquireDispatcherLock(ctx, { pid = process.pid, isLive = isLiveD
     if (held.owner ? isLive(held.owner) : held.young) {
       throw new FactoryError(`a dispatcher is already running (pid ${held.owner?.pid ?? 'unknown, lock being written'}); lock ${file}`);
     }
-    reclaim(file, held.text);
+    if (!reclaim(file, held.text)) sleepSync(pauseMs); // another process holds the guard: give it a moment
   }
   throw new FactoryError(`could not settle the dispatcher lock ${file}`);
 }

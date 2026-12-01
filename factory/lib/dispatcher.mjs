@@ -43,7 +43,7 @@ import {
   awaitPredecessor, awaitSuccessor, factoryChange, mainSha, shortSha, spawnSuccessor, stopStaleGateChildren,
 } from './reload.mjs';
 import { restartBoard } from './lifecycle.mjs';
-import { acquireDispatcherLock } from './singleton.mjs';
+import { acquireDispatcherLock, liveLockOwner } from './singleton.mjs';
 
 /** How often the daemon looks for orphaned harness containers. */
 const HARNESS_SWEEP_MS = 5 * 60_000;
@@ -129,8 +129,7 @@ export class Dispatcher {
     this.restartRequested = false; // `factory restart` (SIGUSR2): reload now, aborting a gate in flight
     this.dirtyRetryMs = 60_000; // how often a passed gate re-checks a dirty main checkout
     this.dirtyAlertAfter = 10; // consecutive dirty checks before an action item is filed (once per streak)
-    this.dirtyStreak = 0;
-    this.dirtyAlerted = false;
+    this.dirtyStreaks = new Map(); // blocked-merge streaks by lane (ticket ids joined) or ungated ticket
     this.reloaded = false; // handed over to a successor: exit without stopping workers
     this.active = new Map(); // runId → run record (running)
     this.children = new Map(); // runId → { child, exit } for workers this process started
@@ -552,9 +551,9 @@ export class Dispatcher {
       if (this.holdEmbargoed(ticket)) continue;
       if (!gated || !code(ticket)) { // spec/docs branches carry no product code to gate
         if (!train.length) await this.guard(`merge ${ticket.id}`, () => this.withMergeLock(async () => {
-          const files = await this.dirtyCheckout();
-          this.noteCheckout(files, ticket.id);
-          if (!files.length) await this.mergeOne(ticket);
+          const blockers = await this.mergeBlockers([ticket]);
+          this.noteCheckout(ticket.id, blockers, ticket.id);
+          if (!blockers.length) await this.mergeOne(ticket);
         }));
         continue;
       }
@@ -1147,34 +1146,63 @@ export class Dispatcher {
   }
 
   /**
-   * Tracked files with uncommitted changes (staged or not) in the shared checkout, as `git status --porcelain
-   * --untracked-files=no` lists them. A merge started over them fails with "local changes would be overwritten"
-   * after the whole gate run was spent, and the passed verdict is lost with it. Nothing is changed or discarded.
+   * What stops the real merge of `members` into the shared checkout right now, as short descriptions (empty: go).
+   * Only what git itself would refuse over: a merge/rebase/cherry-pick/revert already in progress, or uncommitted
+   * changes (staged or not, tracked files only) to a file the merge would write: the files each member branch
+   * changed since it left `main`, plus the migrations directory when the gate planned a renumber. Dirt elsewhere
+   * (a docs worker's edit, a hand merge's leftovers) does not stop it. Any git failure counts as a blocker: the
+   * merge is not started blind. Nothing is changed or discarded.
+   * @param {object[]} members
+   * @param {{renumber?: object[]}} [verdict]
    * @returns {Promise<string[]>}
    */
-  async dirtyCheckout() {
-    const r = await git(this.ctx.root, ['status', '--porcelain', '--untracked-files=no']);
-    if (r.code !== 0) throw new FactoryError(`cannot read the status of the main checkout: ${r.stderr.trim()}`);
-    return r.stdout.split('\n').filter(Boolean).map((l) => l.slice(3));
+  async mergeBlockers(members, verdict = {}) {
+    const { ctx } = this;
+    const out = [];
+    try {
+      for (const op of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']) {
+        const r = await git(ctx.root, ['rev-parse', '--git-path', op]);
+        if (r.code === 0 && fs.existsSync(path.resolve(ctx.root, r.stdout.trim()))) out.push(`${op.replace(/_HEAD$/, '').toLowerCase().replace('rebase-', 'rebase ')} in progress`);
+      }
+      const status = await git(ctx.root, ['status', '--porcelain', '--untracked-files=no']);
+      if (status.code !== 0) throw new Error(`git status: ${status.stderr.trim()}`);
+      const dirty = new Set(status.stdout.split('\n').filter(Boolean).flatMap((l) => l.slice(3).split(' -> ')));
+      if (dirty.size) {
+        const writes = new Set();
+        for (const ticket of members) {
+          const diff = await git(ctx.root, ['diff', '--name-only', `HEAD...${branchName(ticket.id)}`]);
+          if (diff.code !== 0) throw new Error(`git diff for ${ticket.id}: ${diff.stderr.trim()}`);
+          for (const f of diff.stdout.split('\n').filter(Boolean)) writes.add(f);
+        }
+        const dir = verdict.renumber?.length ? preMergeSettings(ctx.config).numbering?.dir : null;
+        for (const f of dirty) if (writes.has(f) || (dir && f.startsWith(`${dir}/`))) out.push(f);
+      }
+    } catch (err) {
+      out.push(`(cannot tell: ${err.message})`);
+    }
+    return out;
   }
 
   /**
-   * Streak bookkeeping for a blocked merge: one event when it starts, one action item once it has lasted
-   * `dirtyAlertAfter` checks; a clean check ends the streak (a later one starts a new event and alert).
+   * Streak bookkeeping for a blocked merge, per `key` (a lane's ticket set, or one ungated ticket): one event when
+   * its streak starts, one action item once it has lasted `dirtyAlertAfter` checks; a clean check of that key ends
+   * its streak, and no other key's.
    */
-  noteCheckout(files, what) {
+  noteCheckout(key, blockers, what) {
     const { ctx } = this;
-    if (!files.length) { this.dirtyStreak = 0; this.dirtyAlerted = false; return; }
-    this.dirtyStreak = (this.dirtyStreak ?? 0) + 1;
-    const names = `${files.slice(0, 8).join(', ')}${files.length > 8 ? `, +${files.length - 8} more` : ''}`;
-    if (this.dirtyStreak === 1) {
-      appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `${what}: not merged, the main checkout has uncommitted tracked changes (${names}); nothing is touched, the merge is retried while the checkout stays like this` });
+    if (!blockers.length) { this.dirtyStreaks.delete(key); return; }
+    const streak = this.dirtyStreaks.get(key) ?? { n: 0, alerted: false };
+    streak.n += 1;
+    this.dirtyStreaks.set(key, streak);
+    const names = `${blockers.slice(0, 8).join(', ')}${blockers.length > 8 ? `, +${blockers.length - 8} more` : ''}`;
+    if (streak.n === 1) {
+      appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `${what}: not merged, the main checkout blocks the merge (${names}); nothing is touched, the merge is retried while it stays like this` });
     }
-    if (this.dirtyStreak >= this.dirtyAlertAfter && !this.dirtyAlerted) {
-      this.dirtyAlerted = true;
+    if (streak.n >= this.dirtyAlertAfter && !streak.alerted) {
+      streak.alerted = true;
       createAction(ctx, {
-        title: `Merging is blocked: ${ctx.root} has uncommitted tracked changes`,
-        detail: `${what} passed its gate but cannot merge while these files differ from HEAD: ${names}. Commit, stash or discard them (the factory will not).`,
+        title: `Merging is blocked: ${ctx.root} blocks the merge of ${what}`,
+        detail: `${what} passed its gate but cannot merge: ${names}. Commit, stash or discard those changes (the factory will not).`,
         why: 'a passed gate run is waiting to land; every minute it waits risks main moving under its verdict',
         by: 'dispatcher',
       });
@@ -1182,18 +1210,19 @@ export class Dispatcher {
   }
 
   /**
-   * Land a passed group, but never start the merge while the shared checkout has uncommitted tracked changes.
+   * Land a passed group, but never start the merge while the shared checkout blocks it (`mergeBlockers`).
    * The group waits here (its lane stays in flight, the verdict is kept) and checks again every
    * `dirtyRetryMs`; the check and the merge sit in one merge-lock section. If `main` moves meanwhile,
    * `landGroup`'s own staleness check decides about the verdict as usual. Stopping or aborting ends the wait.
    */
   async landWhenClean(members, memberIds, verdict, settings, train, signal) {
     const what = `${memberIds.join(', ')}${train}`;
+    const key = memberIds.join('+');
     for (;;) {
       const blocked = await this.withMergeLock(async () => {
-        const files = await this.dirtyCheckout();
-        this.noteCheckout(files, what);
-        if (files.length) return true;
+        const blockers = await this.mergeBlockers(members, verdict);
+        this.noteCheckout(key, blockers, what);
+        if (blockers.length) return true;
         await this.landGroup(members, memberIds, verdict, settings, train);
         return false;
       });
@@ -1556,7 +1585,11 @@ export class Dispatcher {
    */
   async run({ once = false } = {}) {
     const { ctx } = this;
-    if (once) return this.tick();
+    if (once) {
+      const owner = liveLockOwner(ctx); // a single tick can launch, gate and merge: not next to the daemon
+      if (owner && owner.pid !== process.pid) throw new FactoryError(`a dispatcher is already running (pid ${owner.pid}); --once would tick next to it`);
+      return this.tick();
+    }
 
     if (process.env.FACTORY_REPLACES) {
       const predecessor = Number(process.env.FACTORY_REPLACES);
