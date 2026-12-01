@@ -23,7 +23,7 @@ up)
   mkdir -p "$dir"; chmod 700 "$dir"; dir="$(cd "$dir" && pwd)"
   # 1. The console is embedded in the server binary (ADR-0001 tier W): build it unless the caller already did.
   if [ -z "$(find "$root/internal/webui/dist" -mindepth 1 ! -name .gitkeep -print -quit)" ]; then
-    (cd "$root" && make web-embed)
+    (cd "$root" && make web-embed) >&2   # build noise to stderr: stdout is only the directory (DIR=$(… up))
   fi
   # 2. The lab build: the only build that has `account add-passkey` (labpasskey_lab.go).
   (cd "$root" && go build -tags lab -o "$dir/server" ./cmd/server)
@@ -41,12 +41,27 @@ CREATE ROLE activediq_catrust NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPA
 GRANT activediq_catrust TO activediq_owner;
 CREATE DATABASE activediq OWNER activediq_owner;
 SQL
+  # lo_create and the other large-object functions are executable by PUBLIC and only the superuser may revoke
+  # that; the runtime role must not reach them (T-1352, store.Open refuses it).
+  psql_ -d activediq <<'SQL'
+DO $lo$
+DECLARE f record;
+BEGIN
+  FOR f IN SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args FROM pg_proc p
+    WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE 'lo\_%' OR p.proname IN ('loread', 'lowrite'))
+  LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION pg_catalog.%I(%s) FROM PUBLIC', f.proname, f.args);
+  END LOOP;
+END
+$lo$;
+SQL
   for f in $(ls "$root"/migrations/*.sql | sort); do
     docker exec -i "$cid" psql -v ON_ERROR_STOP=1 -q -U activediq_owner -d activediq < "$f" >/dev/null || die "migration $(basename "$f") failed"
   done
   port="$(docker port "$cid" 5432/tcp | head -1 | sed 's/.*://')"
   # 4. The installation KEK (passphrase provider) and the server settings.
   mkdir -p "$dir/kek" "$dir/tls"; chmod 700 "$dir/kek" "$dir/tls"
+  # The lab chooses its custody model explicitly in the env file below (FF-KEY-3: shipped config never defaults it).
   openssl rand -hex 24 > "$dir/kek.pass"; chmod 600 "$dir/kek.pass"
   apiport="$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
   # The lab harness provisions a passphrase keystore (kek.pass above), so it names that provider itself, per boot.
@@ -67,7 +82,7 @@ ENV
   chmod 600 "$dir/env"
   # shellcheck disable=SC1090,SC1091
   . "$dir/env"
-  "$dir/server" kek init
+  "$dir/server" kek init >&2
   # 5. Start it; wait for the readiness probe (this is process start-up, not test synchronisation).
   "$dir/server" > "$dir/server.log" 2>&1 &
   echo $! > "$dir/server.pid"

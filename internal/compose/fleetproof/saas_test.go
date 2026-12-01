@@ -29,7 +29,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/skenzeriq/activediq/internal/compose/connector"
+	"github.com/skenzeriq/activediq/internal/compose/connectorbind"
 	"github.com/skenzeriq/activediq/internal/compose/profile"
 	tunnelserver "github.com/skenzeriq/activediq/internal/compose/server"
 	"github.com/skenzeriq/activediq/internal/compose/tunnelbind"
@@ -164,7 +164,7 @@ func (c *saasConnector) binding(t *testing.T) fleet.Binding {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := connector.TunnelBinding(svc)
+	b, err := connectorbind.TunnelBinding(svc.Server())
 	if err != nil {
 		t.Fatal(err)
 	}

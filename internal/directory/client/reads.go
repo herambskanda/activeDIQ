@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
+	"strings"
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -81,6 +83,37 @@ func (r *ConnectorReads) Object(ctx context.Context, pins authority.Pins, target
 	}
 	req.IncludeTier0 = needTier0
 	return r.read(ctx, req, id, needTier0, false, dsa)
+}
+
+// Attributes reads one object live and returns the named single-valued attributes as text in
+// ObjectRead.Attrs (an Integer or Large Integer renders as decimal; a multi-valued or other-syntax
+// attribute is left out). It exists for the help desk's destination read (ENH-09 4.12, 4.13) and takes no
+// pins: the connector picks the DC for the call. The Tier-0 verdict is asked for with the attributes, so
+// a protected account is known from the same read.
+func (r *ConnectorReads) Attributes(ctx context.Context, target authority.TargetRef, guid string, attrs []string) (ObjectRead, error) {
+	req, id, _, err := r.request(ctx, nil, target, guid)
+	if err != nil {
+		return ObjectRead{}, err
+	}
+	req.Attributes = append([]string{"objectClass"}, attrs...)
+	req.IncludeTier0 = true
+	return r.read(ctx, req, id, true, false, nil)
+}
+
+// attrText renders the one value of a single-valued attribute, or false.
+func attrText(a *connectorv1.Attribute) (string, bool) {
+	if len(a.GetValues()) != 1 {
+		return "", false
+	}
+	switch v := a.GetValues()[0].GetValue().(type) {
+	case *connectorv1.AttributeValue_Text:
+		return v.Text, true
+	case *connectorv1.AttributeValue_Int32Value:
+		return strconv.FormatInt(int64(v.Int32Value), 10), true
+	case *connectorv1.AttributeValue_Int64Value:
+		return strconv.FormatInt(v.Int64Value, 10), true
+	}
+	return "", false
 }
 
 // ChildCount reads the number of immediate children of the container target (connector-contract
@@ -221,6 +254,14 @@ func (r *ConnectorReads) read(ctx context.Context, req *connectorv1.ReadRequest,
 			}
 			header = true
 			out.Exists = true
+			for _, a := range e.GetAttributes() {
+				if t, ok := attrText(a); ok {
+					if out.Attrs == nil {
+						out.Attrs = map[string]string{}
+					}
+					out.Attrs[strings.ToLower(a.GetName())] = t
+				}
+			}
 			if p := e.GetParentGuid().GetValue(); len(p) != 0 {
 				if len(p) != 16 || allZero(p) {
 					return ObjectRead{}, ErrReadProtocol

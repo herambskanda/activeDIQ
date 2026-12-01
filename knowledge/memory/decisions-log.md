@@ -1,6 +1,6 @@
 ---
 title: Decisions log
-updated: 2026-11-12
+updated: 2026-11-28
 budget: 120 lines
 ---
 
@@ -9,6 +9,24 @@ budget: 120 lines
 Newest first. `date · who · decision · why/source`. CEO decisions also live on the board as D-ids;
 architecture decisions as ADRs in knowledge/development/decisions/. Roll entries older than the
 current milestone into archive/ when this file nears its budget.
+2026-11-28 · CEO · D-0054: T-1466 gate failures → retry with fresh budget, same owner (devops-engineer); fix cause (missing ./tools/fitness/host, replxml fuzz crash corpus), never weaken checks · board
+2026-11-26 · CEO · D-0050: T-1176 gate failures → retry with fresh budget, same owner; 14:31 train shows a real regression (deep-chain upward walk and policy CTE tests on pg16/18), not just host overload; fix code, never weaken those tests, review/QA run both named tests · board
+2026-11-21 · CEO · D-0049: T-1636 gate failures (U4 deferral expired, fitness-profiles) → retry with fresh budget, same owner (directory-engineer); cause is main-side, held on T-2398 · board
+2026-11-20 · CEO · D-0047: T-1224 gate failures (34 new pg16/pg18 test findings vs red main) → retry once more with fresh budget; same owner (backend-engineer) · board
+2026-11-20 · CEO · D-0046: T-1880 gate failures (lab-test-windows-unit new finding vs red main) → retry once more with fresh budget; same owner (test-engineer) · board
+
+
+2026-11-20 · CEO · D-0045: T-0965 gate failures (fitness-tenancy T4 write-cross-tenant on report_schedules) → retry once more with fresh budget; same owner · board
+
+2026-11-19 · CEO (D-0044) · T-1477 merge-gate failures: retry · stays ready, gated on T-2356 (fixture fix for the secrets-scan history finding in c168e5dc, not T-1477's code); fresh attempt once T-2356 is on main.
+
+2026-11-19 · CEO (D-0042, D-0043) · T-0205 and T-0599 merge-gate failures: retry · both unblocked to ready with fresh budget and already running; T-0599's refusal was an inventory wall-clock flake, T-0205's were SP2/probe-seed fixes.
+
+2026-11-18 · CEO (D-0041) · T-2237 merge-gate failures: escalate · owner → principal-engineer (high); unblocked to ready; gate's new findings are blueprint import/catalogue rules on main-red, not the ticket's 2-file diff.
+
+2026-11-18 · CEO (D-0040) · T-1586 merge-gate failures: retry (not escalate/cancel) · ticket re-run on fresh main merge (396d76c90), review+QA passed; gate failures were reports batch2 scale tests, not T-1586 code.
+
+2026-11-18 · CEO (D-0039) · T-1865 merge-gate failures: retry (not escalate/cancel) · cause known (explorer handlers missing after main merge); ticket already unblocked to ready with fix note.
 
 - 2026-11-16 · factory-director · **ADR-0017 ratified (T-2214, notice D-0038): group-member write steps keep Target.Class=group as an unhashed asserted class; digest/wire/kernel unchanged; connector live class read enforces.** T-2217 (client derive), T-2218 (GM1/GM5 CI); T-1915 re-scoped to verification after T-1586 merges.
 - 2026-11-15 · factory-director · **ADR-0016 ratified (T-1131, notice D-0037): Entra read scopes are `entra_tenant` and `administrative_unit` (direct AU members only); per-term AD completeness guard; fail-closed AU excludes.** `group_members` stays unsupported (T-2176). Impl T-2171..T-2175, T-2177.

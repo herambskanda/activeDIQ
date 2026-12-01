@@ -3,6 +3,8 @@
 //	host oci [-repo .]        build and boot the real server in a container and judge it (needs Docker)
 //	host p2-oci [-repo .]     P2-oci: build the server image of linux-oci and saas for amd64 and arm64, boot
 //	                          each against PostgreSQL 16 and 18, prove migrations, health and tenant count
+//	host p6 [-repo .]         P6: boot, local-admin sign-in and one directory read of the linux-oci server on a
+//	                          network that reaches only a Samba lab DC and PostgreSQL; any other destination fails
 //	host evaluate <file.json> judge an observation collected elsewhere (the Windows lab collector)
 //	host cases                list the named cases
 //
@@ -27,7 +29,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: host oci|p2-oci|evaluate|cases")
+		fmt.Fprintln(os.Stderr, "usage: host oci|p2-oci|p6|evaluate|cases")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
@@ -54,6 +56,8 @@ func main() {
 		os.Exit(report(o, *repo))
 	case "p2-oci":
 		os.Exit(runP2OCI(os.Args[2:]))
+	case "p6":
+		os.Exit(runP6(os.Args[2:]))
 	case "oci":
 		fs := flag.NewFlagSet("oci", flag.ExitOnError)
 		repo := fs.String("repo", ".", "repository root")
@@ -144,5 +148,26 @@ func runP2OCI(args []string) int {
 		return 1
 	}
 	fmt.Println("fitness-host p2-oci: ok")
+	return 0
+}
+
+// runP6 is the P6 check of the fitness-profiles activation table (ADR-0002 erratum E-4). -fixture-dial wraps
+// the server image with a launcher that dials an outside address while it boots: the run must fail and name it.
+func runP6(args []string) int {
+	fs := flag.NewFlagSet("p6", flag.ExitOnError)
+	repo := fs.String("repo", ".", "repository root")
+	pg := fs.String("pg", "16", "PostgreSQL major")
+	fixture := fs.String("fixture-dial", "", "host:port a fixture build dials during boot (proves the check fails)")
+	_ = fs.Parse(args)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	if err := pgharness.DockerAvailable(ctx); err != nil {
+		fatal(fmt.Errorf("P6 needs Docker: %w", err))
+	}
+	if err := host.P6(ctx, host.P6Options{Repo: *repo, PG: *pg, FixtureDial: *fixture, Log: func(f string, a ...any) { fmt.Printf(f+"\n", a...) }}); err != nil {
+		fmt.Fprintln(os.Stderr, "fitness-host p6: FAIL")
+		return 1
+	}
+	fmt.Println("fitness-host p6: ok")
 	return 0
 }

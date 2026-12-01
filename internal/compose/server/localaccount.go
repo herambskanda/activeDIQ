@@ -88,6 +88,9 @@ func roleID(name string, t tenant.ID) string {
 // createLocalAccount makes the account, its password and TOTP enrolment and grants the roles. The account
 // stays inactive, so it cannot sign in and its roles are inert, until confirmTOTP succeeds.
 func createLocalAccount(ctx context.Context, d localAccountDeps, spec LocalAccountSpec) (LocalAccount, error) {
+	if err := registerConsoleRoleScopes(); err != nil {
+		return LocalAccount{}, err
+	}
 	res, err := provision.FirstRun(ctx, d.DB, firstRunTenantName) // no initialisers: finds the tenant the server created
 	if err != nil {
 		return LocalAccount{}, fmt.Errorf("server: find the install's tenant: %w", err)
@@ -122,7 +125,7 @@ func createLocalAccount(ctx context.Context, d localAccountDeps, spec LocalAccou
 		if err := local.SetPassword(ctx, tx, t, acct.ID, spec.Username, spec.Password, cliActor); err != nil {
 			return err
 		}
-		// Nothing else on a booted server seeds the built-in roles yet; the call is idempotent.
+		// Server start seeds them (T-2556); this keeps init-local self-sufficient on a host the server never booted. Idempotent.
 		if err := rbac.SeedBuiltIns(ctx, tx, t); err != nil {
 			return fmt.Errorf("server: seed built-in roles: %w", err)
 		}

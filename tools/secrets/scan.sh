@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # The secret-scan target: exits 0 only if both scans are clean.
-#  1. history  — every commit reachable from any ref (a secret that ever landed is a finding forever)
+#  1. history  — every commit reachable from HEAD (the merge result in the pre-merge gate: main's full
+#     history + the candidate's commits; a secret that ever landed on main is a finding forever).
+#     Other tickets' unmerged branches are deliberately NOT walked: one branch's finding must never block
+#     every other ticket's merge (T-1610). Those are covered by tools/secrets/sweep.sh (--all refs).
 #  2. worktree — every tracked or untracked-but-not-ignored file as it is on disk now (catches
 #     uncommitted edits). Gitignored files (lab/.lab.env, .env*) are deliberately out of scope: they
 #     are where secrets are allowed to live and git never sees them.
@@ -15,7 +18,7 @@ rc=0
 
 if [ "$mode" != "--tree-only" ]; then
   echo ">> history scan"
-  gl git "$root" || rc=1
+  gl git "$root" --log-opts="HEAD" || rc=1
 fi
 if [ "$mode" != "--history-only" ]; then
   echo ">> worktree scan (tracked + untracked, gitignored excluded)"

@@ -73,6 +73,7 @@ export function makeFactory({ config, agents = AGENTS } = {}) {
   cfg.dispatcher.shadow_gate = { ...cfg.dispatcher.shadow_gate, enabled: false }; // fixture repos have no `make fitness`; the shadow gate's own tests switch it on
   cfg.dispatcher.only_milestone = null; // the live milestone lock must not gate fixture tickets, which carry no milestone
   cfg.dispatcher.min_free_disk_gb = 0; // the host's free disk must not gate fixture launches
+  cfg.dispatcher.max_parallel = 8; // the live limit follows the host's load; fixtures need room for their filler tickets and the one under test
   config?.(cfg);
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(cfg, null, 2));
   for (const [name, [model, effort]] of Object.entries(agents)) writeAgent(path.join(root, '.claude', 'agents'), name, model, effort);
@@ -86,9 +87,18 @@ export function makeFactory({ config, agents = AGENTS } = {}) {
   return { root, home, ctx, clock, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 
-/** Same as makeFactory, with the real wall clock (for tests that spawn processes). */
-export function makeLiveFactory(opts) {
-  const f = makeFactory(opts);
+/**
+ * Same as makeFactory, with the real wall clock (for tests that spawn processes).
+ * The wall clock must not change what launches, so the daily digest meta is put out of reach
+ * (no local hour is >= 24); otherwise every run after `digest_hour_local` finds a 'Digest: <date>'
+ * ticket launching ahead of the ticket under test (T-1387). A test that wants the digest sets
+ * `dispatcher.digest_hour_local` itself in its `config` callback, which runs after this default.
+ */
+export function makeLiveFactory(opts = {}) {
+  const f = makeFactory({
+    ...opts,
+    config: (cfg) => { cfg.dispatcher.digest_hour_local = 24; opts.config?.(cfg); },
+  });
   f.ctx.now = () => new Date();
   return f;
 }
@@ -137,7 +147,7 @@ export function ticketInput(overrides = {}) {
  * @returns {() => void} restore the environment
  */
 export function useFakeClaude(extra = {}) {
-  const set = { FACTORY_CLAUDE_BIN: FAKE_CLAUDE, FAKE_CLAUDE_FACTORY_BIN: FACTORY_BIN, ...extra };
+  const set = { FACTORY_CLAUDE_BIN: FAKE_CLAUDE, FAKE_CLAUDE_FACTORY_BIN: FACTORY_BIN, FACTORY_DOCKER_BIN: '/nonexistent/docker', ...extra };
   const before = Object.fromEntries(Object.keys(set).map((k) => [k, process.env[k]]));
   Object.assign(process.env, set);
   return () => {
