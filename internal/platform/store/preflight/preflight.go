@@ -48,8 +48,8 @@ const (
 	CodeSharedChannels Code = "shared-channels-open"
 )
 
-// RevokeLargeObjectsSQL is the installer's per-database step (T-1352), the same statement as the lab boot
-// script and storetest run. It must run as a superuser (the owner of the pg_catalog functions), connected
+// RevokeLargeObjectsSQL is the installer's per-database step (T-1352); storetest runs this constant on every
+// test database, so the refusal, the upgrade runbook and the tests share one statement. It must run as a superuser (the owner of the pg_catalog functions), connected
 // to the activeDIQ database. The refusal and the upgrade runbook quote it.
 const RevokeLargeObjectsSQL = `DO $lo$
 DECLARE f record;
