@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { FactoryError, UsageError } from './errors.mjs';
 import {
-  EVENT_KINDS, appendEvent, ensureStateDirs, getEntity, listEntities, listRecentRuns, openStore, requireEntity, resolveHome, setControl,
+  EVENT_KINDS, appendEvent, ensureStateDirs, getEntity, listEntities, listRecentRuns, openStore, readMergeDrain, requireEntity, resolveHome, setControl, setMergeDrain,
 } from './store.mjs';
 import {
   addNote, advanceTicket, blockTicket, cancelTicket, createTicket, markReady, rejectTicket, setTicketFields, unblockTicket,
@@ -18,6 +18,7 @@ import {
 } from './items.mjs';
 import { unmergedBranches } from './worktree.mjs';
 import { createHandoff, latestHandoff } from './handoffs.mjs';
+import { consolidateFragments } from './memoryfragments.mjs';
 import { Dispatcher, planDryRun } from './dispatcher.mjs';
 import { blockedNote, runPreMergeGate } from './premerge.mjs';
 import { pollAdvisories } from './advisories.mjs';
@@ -34,7 +35,8 @@ const BIN_PATH = path.join(FALLBACK_HOME, 'bin', 'factory');
 
 const USAGE = `usage: factory <command>
 
-  up | down | status [--json] | pause [--reason R] | resume | doctor
+  up | down | status [--json] | pause [--reason R] | resume | doctor [--fix]
+  drain [--minutes N] [--reason R] | undrain   hold all merging so a hand merge to main wastes no gate run (ends by itself, default 30 min, max 120)
   restart                           reload the dispatcher and board on the code now on disk; running workers are kept and adopted
   board [--port N]                  run the board in the foreground
   run [--once] [--dry-run]          run the dispatcher in the foreground
@@ -126,8 +128,19 @@ const COMMANDS = {
     setControl(c.ctx, { paused: false, by: c.values.by ?? 'cli' });
     c.out('resumed');
   } },
-  doctor: { options: {}, standalone: true, run: async (c) => {
-    const { checks, failed } = await runDoctor(c.home);
+  drain: { options: { minutes: str, reason: str, by: str }, run: (c) => {
+    const minutes = c.values.minutes === undefined ? undefined : Number(c.values.minutes);
+    const d = setMergeDrain(c.ctx, { on: true, ...(minutes === undefined ? {} : { minutes }), reason: c.values.reason ?? null, by: c.values.by ?? 'cli' });
+    c.out(`merge drain on until ${d.until}: no new gate run or automatic merge starts`);
+    c.out('a gate run already in flight finishes and lands; hand-merge to main only once `factory status` shows no gate in flight, then run `factory undrain`');
+  } },
+  undrain: { options: { by: str }, run: (c) => {
+    const was = readMergeDrain(c.ctx);
+    setMergeDrain(c.ctx, { on: false, by: c.values.by ?? 'cli' });
+    c.out(was.on ? 'merge drain off: merging resumes' : 'no merge drain was on');
+  } },
+  doctor: { options: { fix: bool }, standalone: true, run: async (c) => {
+    const { checks, failed } = await runDoctor(c.home, { fix: c.values.fix });
     c.print(checks, () => formatDoctor(checks));
     return failed ? 1 : 0;
   } },
@@ -331,6 +344,12 @@ const COMMANDS = {
     const e = appendEvent(c.ctx, { actor: c.values.actor, kind: c.values.kind, ticket: c.values.ticket ?? null, text: c.pos.join(' ') });
     c.print(e, () => 'event recorded');
   } },
+  'memory consolidate': { options: { 'dry-run': bool }, run: (c) => {
+    const res = consolidateFragments(c.ctx.root, { dryRun: Boolean(c.values['dry-run']) });
+    c.print(res, () => (res.length
+      ? res.map((r) => `${r.role}: folded ${r.fragments.length} fragment(s) → ${r.lines} lines${r.overLimit ? ' — OVER 60, compress it' : ''}`).join('\n')
+      : 'no fragments to consolidate'));
+  } },
   digest: { options: {}, run: (c) => {
     const digest = buildDigest(c.ctx);
     c.print(digest, () => formatDigest(digest));
@@ -343,7 +362,7 @@ function transitionCommand(c, fn, past) {
   c.print(t, () => `${t.id} ${past}: now ${t.status}${t.stage_role ? ` (${t.stage_role})` : ''}`);
 }
 
-const SUBCOMMAND_GROUPS = new Set(['ticket', 'decision', 'action', 'feedback', 'epic', 'milestone', 'handoff']);
+const SUBCOMMAND_GROUPS = new Set(['ticket', 'decision', 'action', 'feedback', 'epic', 'milestone', 'handoff', 'memory']);
 /** Commands whose first positional argument is an entity id. */
 const NEEDS_ID = /^(ticket (show|ready|note|advance|reject|block|unblock|cancel|set)|decision (show|answer|applied|withdraw|ack|veto)|action done|feedback triage|epic (show|set)|milestone (show|set)|handoff (new|latest)|premerge)$/;
 

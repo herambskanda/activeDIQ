@@ -10,6 +10,8 @@
 package policy
 
 import (
+	"go/ast"
+	"go/types"
 	"path"
 	"strings"
 )
@@ -167,16 +169,64 @@ func IsTest(file string) bool { return strings.HasSuffix(file, "_test.go") }
 // TestSupport lists the packages that exist only to be imported by tests: they start the Docker
 // PostgreSQL of the integration suites and run DDL by hand, which product code may not do. They are
 // judged like test files, and product code may not import them (FF-SP1 test-support-import). Each is
-// named, never matched by a "…test" suffix, so a new one is a reviewed change to this list.
+// named, never matched by a "…test" suffix, so a new one is a reviewed change to this list; TestTestSupportComplete fails for any internal/ package named …test or …fake that is missing here.
 var TestSupport = []string{
 	"internal/platform/store/storetest",
-	"internal/platform/operation/operationtest", // the Contract kit: fake store, fake directory and an allow-all authoriser; tests only (T-1222)
-	"internal/platform/tenant/tenanttest",       // creates tenants and mints tenant IDs for tests; a product import would bypass ADR-0002 rule 5 (T-1222)
-	"internal/platform/jobs/jobstest",           // fleet-wide claim lapse: a product import could double-run jobs
-	"internal/testlab",                          // lab environment discovery (.lab.env, LDAPS dial to the lab DC); imported by *_test.go and storetest only (T-0800)
-	"internal/testlab/harnessdocker",            // docker run/rm/reap of harness Postgres containers, fixed argv (T-0377, T-0800)
-	"internal/connector/labadmin",               // lab-only LDAP admin that builds hostile DNs by hand in lab tests (T-0800)
+	"internal/platform/operation/operationtest",     // the Contract kit: fake store, fake directory and an allow-all authoriser; tests only (T-1222)
+	"internal/platform/tenant/tenanttest",           // creates tenants and mints tenant IDs for tests; a product import would bypass ADR-0002 rule 5 (T-1222)
+	"internal/platform/jobs/jobstest",               // fleet-wide claim lapse: a product import could double-run jobs
+	"internal/testlab",                              // lab environment discovery (.lab.env, LDAPS dial to the lab DC); imported by *_test.go and storetest only (T-0800)
+	"internal/testlab/harnessdocker",                // docker run/rm/reap of harness Postgres containers, fixed argv (T-0377, T-0800)
+	"internal/connector/labadmin",                   // lab-only LDAP admin that builds hostile DNs by hand in lab tests (T-0800)
+	"internal/platform/authz/authztest",             // forges authz.ReadScope; production must never import (T-1679)
+	"internal/platform/keys/keystest",               // fake KMS: a product import would run with fake key custody (T-1679)
+	"internal/platform/authn/sso/saml/samltest",     // SAML IdP/assertion kit: signs assertions for tests (T-1679)
+	"internal/platform/authn/sso/signin/signintest", // sign-in flow kit: bypasses the real identity providers (T-1679)
+	"internal/platform/notify/mailtest",             // fake mail transport (T-1679)
+	"internal/platform/apihost/apitest",             // API host test harness with test auth (T-1679)
+	"internal/platform/apihost/apihosttest",         // builds apihost routes with no handlers for tests; never mounted, a product import would register fake routes (T-1679)
+	"internal/platform/corpus/corpustest",           // corpus fixtures for tests (T-1679)
+	"internal/platform/module/moduletest",           // module-registry test kit (T-1679)
+	"internal/platform/export/pdf/pdftest",          // PDF test helpers (T-1679)
+	"internal/directory/odata/odatatest",            // fake OData directory server (T-1679)
+	"internal/directory/client/clienttest",          // fake directory client (T-1679)
+	"internal/directory/connection/connectiontest",  // fake directory connection (T-1679)
+	"internal/directory/inventory/invtest",          // exported inventory test kit: starts storetest databases and seeds tenants; tests only (ADR-0013 §4, T-2233)
+	"internal/connector/graph/graphtest",            // fake Graph server with its own trust root and test credentials; a product import would ship them (T-1676)
+	"internal/connector/ad/adtest",                  // keytab preparation for lab tests outside the connector, which may not import the Kerberos library (T-1464)
 }
+
+// Directory client libraries (ADR-0002 P3, blueprint §2.2 rule 3). This is the one list of import-path
+// prefixes that only internal/connector may import: FF-SP1 turns each group into a rule, and the P3
+// activation row runs those same rules (safeprim -p3). A new directory, Kerberos or Entra library is
+// added here and nowhere else.
+var (
+	// LDAPLibraries are the LDAP client and its BER codec.
+	LDAPLibraries = []string{"github.com/go-ldap/", "github.com/go-asn1-ber/"}
+	// KerberosLibraries are the Kerberos, GSSAPI, SSPI and NTLM client libraries: gokrb5 and its fork
+	// go-krb5, and the GSSAPI bindings a bind to a domain controller could use instead.
+	KerberosLibraries = []string{"github.com/go-krb5/", "github.com/jcmturner/", "github.com/openshift/gssapi", "github.com/golang-auth/go-gssapi", "github.com/alexbrainman/sspi", "github.com/Azure/go-ntlmssp"}
+	// GraphLibraries are the Microsoft Graph and Entra client libraries: the Graph SDKs and Kiota, MSAL,
+	// azidentity and the oauth2 Microsoft endpoint. golang.org/x/oauth2 itself is generic (OIDC sign-in
+	// uses it) and is not listed.
+	GraphLibraries = []string{"github.com/microsoftgraph/", "github.com/microsoft/kiota", "github.com/AzureAD/microsoft-authentication-library-for-go", "github.com/Azure/azure-sdk-for-go/sdk/azidentity", "golang.org/x/oauth2/microsoft"}
+)
+
+// Directory credentials (ADR-0002 P3, blueprint §7.3). The credential port lives in
+// internal/connector/credential. Only code under Connector may name the credential types it declares
+// or unseal them.
+const (
+	CredentialPkg    = "internal/connector/credential"        // declares the credential types and the Source interface
+	CredentialSealed = "internal/connector/credential/sealed" // unseals DM-11 rows; the embedded connector only
+	CredentialLocal  = "internal/connector/credential/local"  // gMSA, keytab file, OS-protected certificate; both roles
+	ComposeServer    = "internal/compose/server"              // wires credential/sealed into the embedded connector as a value
+)
+
+// CredentialPassable are the credential-package types that may be named outside Connector: the interface
+// the composition roots hand around as a value. Every other exported type the credential packages
+// declare is a credential type, and naming one outside Connector fails. A new entry is a reviewed
+// change to this list.
+var CredentialPassable = []string{"Source"}
 
 // SQLForwarder names one access wrapper whose Exec/Query/QueryRow pass their own SQL parameter to the
 // same-named method of the type they hide (FF-SP2 sqlconst). Pkg is the exact package directory, Recv
@@ -187,6 +237,43 @@ type SQLForwarder struct{ Pkg, Recv string }
 // to this list; the callers of the interface the wrapper implements are still judged.
 var SQLForwarders = []SQLForwarder{
 	{Pkg: Store, Recv: "tx"}, // store.Tx over pgx.Tx
+}
+
+// MigrationApplier names a function that executes SQL from the embedded migration files, which are
+// repository content (migrations/*.sql, compiled into the binary), with no arguments. It is the one place
+// product code runs SQL that is not a constant in Go source, and only through the argument
+// IsMigrationScript accepts: any other SQL in the same function is judged like the rest of the product.
+type MigrationApplier struct{ Pkg, Func string }
+
+// MigrationAppliers is the explicit list; a second applier is a reviewed change to it.
+var MigrationAppliers = []MigrationApplier{
+	{Pkg: Store + "/migrate", Func: "apply"},    // the migration runner: a file's body (T-1316)
+	{Pkg: Store + "/migrate", Func: "runAfter"}, // the migration runner: a file's "-- after:" statements
+}
+
+// IsMigrationScript reports whether arg is, written out as it is, the field `text` of the type `script`
+// declared in the migration runner's package. A concatenation, a variable or another type is not.
+func IsMigrationScript(info *types.Info, arg ast.Expr) bool {
+	sel, ok := ast.Unparen(arg).(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "text" {
+		return false
+	}
+	named, ok := types.Unalias(info.TypeOf(sel.X)).(*types.Named)
+	if !ok || named.Obj().Name() != "script" || named.Obj().Pkg() == nil {
+		return false
+	}
+	p := named.Obj().Pkg().Path()
+	return p == Store+"/migrate" || strings.HasSuffix(p, "/"+Store+"/migrate")
+}
+
+// IsMigrationApplier reports whether the plain function fn declared in package directory rel is listed.
+func IsMigrationApplier(rel, fn string) bool {
+	for _, a := range MigrationAppliers {
+		if a.Pkg == path.Clean(rel) && a.Func == fn {
+			return true
+		}
+	}
+	return false
 }
 
 // IsSQLForwarder reports whether the receiver type recv declared in package directory rel is listed.

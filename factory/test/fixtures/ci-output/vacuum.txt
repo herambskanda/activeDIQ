@@ -1,0 +1,42 @@
+   
+ ██╗   ██╗ █████╗  ██████╗██╗   ██╗██╗   ██╗███╗   ███╗ 《《《─═─═── ·* · ˙*
+ ██║   ██║██╔══██╗██╔════╝██║   ██║██║   ██║████╗ ████║《《《──═─═──· ··* ˙˙
+ ██║   ██║███████║██║     ██║   ██║██║   ██║██╔████╔██║《《《───═─═─··· ˙˙ ˙
+ ╚██╗ ██╔╝██╔══██║██║     ██║   ██║██║   ██║██║╚██╔╝██║《《──═─═──·* ·· ˙˙
+  ╚████╔╝ ██║  ██║╚██████╗╚██████╔╝╚██████╔╝██║ ╚═╝ ██║ 《《─═─═──* · · ˙
+   ╚═══╝  ╚═╝  ╚═╝ ╚═════╝ ╚═════╝  ╚═════╝ ╚═╝     ╚═╝ 《───═─═─· ··* ˙˙ ˙
+
+ version: v0.30.6 | compiled: Wed, 04 Nov 2026 09:41:53 UTC
+ https://quobix.com/vacuum/ | https://github.com/daveshanley/vacuum
+
+ using ruleset '../../api/openapi/.vacuum.yaml' (containing 52 rules)
+ vacuuming file '/tmp/ws/bad.json' against 52 rules: https://quobix.com/vacuum/rulesets/recommended
+
+ category              ✗ errors      ▲ warnings    ● info                                                  
+ ────────────────────  ────────────  ────────────  ────────────────────────────────────────────────────────
+ Contract Information  1             0             0                                                       
+ Operations            1             0             0                                                       
+ Tags                  0             2             0                                                       
+ Validation            0             1             0                                                       
+ Descriptions          0             0             1                                                       
+ ────────────────────  ────────────  ────────────  ────────────────────────────────────────────────────────
+ total                 2             3             1                                                       
+
+ rule                                      violations    quality impact                                    
+ ────────────────────────────────────────  ────────────  ──────────────────────────────────────────────────
+ operation-tags                            2             ██████████████████████████████████████████████████
+ operation-operationId                     1             █████████████████████████                         
+ oas3-api-servers                          1             █████████████████████████                         
+ description-duplication                   1             █████████████████████████                         
+ info-description                          1             █████████████████████████                         
+ ────────────────────────────────────────  ────────────  ──────────────────────────────────────────────────
+ total                                     6           
+
+ --> use the <dashboard> command to be able to navigate results interactively <--
+
+ | Quality Score: 69/100 [D]
+
+ | ✗ Failed with 2 errors, 3 warnings and 1 informs.
+
+ use --debug if you want to enable developer logging
+
