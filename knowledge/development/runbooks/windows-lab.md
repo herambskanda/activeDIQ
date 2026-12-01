@@ -478,7 +478,11 @@ major upgrade, `agentsetup` refusals, `CheckDataDir`, `EvtLogOldestRecordNumber`
 ```bash
 pip install pywinrm requests-ntlm                      # operator tooling; licence register row
 export WIN_LAB_ENV=<path to the main checkout's lab/windows/.win-lab.env>   # gitignored
-export WIN_LAB_DC_ADDR=<dc ip>                         # REQUIRED unless it is set in that env file; no default
+# dc1's address is not fixed in docs: `PVE_HOST=… PVE_USER=… PVE_PASSWORD=… PVE_CERT_SHA256=… lab/windows/bin/dc1-addr --write`
+# reads it from Proxmox (VM 119 guest agent) and updates WIN_LAB_DC_ADDR in the env file; the PVE password stays in the
+# environment (never committed). PVE_CERT_SHA256 (the API cert pin, as in lab/proxmox) or PVE_CA is required; with neither,
+# or on a mismatch, it sends nothing. Offline test: python3 -m unittest lab/windows/tests/test_dc1_addr.py
+export WIN_LAB_DC_ADDR=<dc ip>                         # REQUIRED unless set in that env file (dc1-addr --write sets it); no default
 lab/windows/bin/agent-verify --log knowledge/development/runbooks/windows-lab-runs/T-0648-agent-<date>.log
 ```
 
