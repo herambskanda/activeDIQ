@@ -204,6 +204,27 @@ func checkFFKey3(root string, files []goFile) ([]Violation, error) {
 			return true
 		})
 	}
+	// The WiX sources under packaging/ (one MSI can span several .wxs/.wxi files): the WiX required-property
+	// form of FF-KEY-3 must hold across all of them, not only in the file that names the provider.
+	wix := map[string]string{}
+	if err := filepath.WalkDir(filepath.Join(root, "packaging"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return filepath.SkipDir
+			}
+			return err
+		}
+		if ext := strings.ToLower(filepath.Ext(p)); !d.IsDir() && (ext == ".wxs" || ext == ".wxi") {
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			wix[p] = string(b)
+		}
+		return nil
+	}); err != nil {
+		return vs, err
+	}
 	// Non-Go files: migrations (columns) and shipped config (defaults for the provider).
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -230,7 +251,13 @@ func checkFFKey3(root string, files []goFile) ([]Violation, error) {
 			return err
 		}
 		if inShip {
-			for _, n := range providerViolations(string(b)) {
+			var others []string
+			for wp, ws := range wix {
+				if wp != p {
+					others = append(others, ws)
+				}
+			}
+			for _, n := range providerViolations(string(b), others) {
 				vs = append(vs, Violation{"FF-KEY-3", "provider-default", rel + ":" + strconv.Itoa(n), "the KEK provider setting is named in shipped config in a form that is not on the allowlist (empty, required-without-default, pass-through, a read, a WiX required property, or a reviewed allow comment); there is no default custody model"})
 			}
 		}

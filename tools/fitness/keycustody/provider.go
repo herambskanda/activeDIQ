@@ -50,6 +50,7 @@ var (
 	xmlElement = regexp.MustCompile(`(?s)<[A-Za-z][\w:.-]*((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*/?>`)
 	xmlAttr    = regexp.MustCompile(`([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
 	propRef    = regexp.MustCompile(`^\[([A-Za-z_][A-Za-z0-9_.]*)\]$`)
+	wixDefine  = regexp.MustCompile(`(?s)<\?define\b.*?\?>`)
 	nameAttrs  = map[string]bool{"name": true, "key": true, "id": true, "variable": true}
 	valueAttrs = map[string]bool{"value": true, "default": true, "defaultvalue": true, "data": true, "text": true, "content": true}
 )
@@ -64,11 +65,9 @@ type xmlTag struct {
 	attrs  []xmlAttrVal
 }
 
-// providerViolations returns the 1-based lines of every occurrence of the provider variable's name that is not
-// on the allowlist.
-func providerViolations(src string) []int {
-	// Comments are blanked for tag-finding (newlines kept so offsets and lines stay true) but their text is
-	// still scanned for occurrences: a comment naming the variable is judged like any other line.
+// parseXML blanks XML comments (newlines kept so offsets and lines stay true) and returns the start tags with
+// their attributes. Elements whose attributes do not parse (unquoted values) are not valid XML for WiX either.
+func parseXML(src string) (string, []xmlTag) {
 	blank := xmlComment.ReplaceAllStringFunc(src, func(c string) string {
 		return strings.Map(func(r rune) rune {
 			if r == '\n' {
@@ -90,6 +89,17 @@ func providerViolations(src string) []int {
 		}
 		tags = append(tags, t)
 	}
+	return blank, tags
+}
+
+// providerViolations returns the 1-based lines of every occurrence of the provider variable's name in src that
+// is not on the allowlist. wixOthers holds the other WiX sources (*.wxs, *.wxi) under packaging/: the WiX
+// required-property form also needs that none of them assigns the property.
+func providerViolations(src string, wixOthers []string) []int {
+	// Comments are blanked for tag-finding but their text is still scanned for occurrences: a comment naming
+	// the variable is judged like any other line.
+	blank, tags := parseXML(src)
+	w := &wixCtx{others: wixOthers}
 	var lines []int
 	seen := map[int]bool{}
 	for _, loc := range providerName.FindAllStringIndex(src, -1) {
@@ -102,7 +112,7 @@ func providerViolations(src string) []int {
 		if k := strings.Index(src[j:], "\n"); k >= 0 {
 			le = j + k
 		}
-		if occurrenceAllowed(src, blank, tags, i, j, ls, le) {
+		if occurrenceAllowed(src, blank, tags, w, i, j, ls, le) {
 			continue
 		}
 		if n := 1 + strings.Count(src[:i], "\n"); !seen[n] {
@@ -113,7 +123,7 @@ func providerViolations(src string) []int {
 	return lines
 }
 
-func occurrenceAllowed(src, blank string, tags []xmlTag, i, j, ls, le int) bool {
+func occurrenceAllowed(src, blank string, tags []xmlTag, w *wixCtx, i, j, ls, le int) bool {
 	line, pre, post := src[ls:le], src[ls:i], src[j:le]
 	if allowMarker.MatchString(line) {
 		return true
@@ -121,7 +131,7 @@ func occurrenceAllowed(src, blank string, tags []xmlTag, i, j, ls, le int) bool 
 	// Inside an XML start tag the tag, not the line, is judged.
 	for _, t := range tags {
 		if i >= t.lo && j <= t.hi {
-			return tagAllowed(blank, tags, t, i, j)
+			return tagAllowed(blank, tags, w, t, i, j)
 		}
 	}
 	if passThrough.MatchString(line) {
@@ -208,7 +218,7 @@ func psNext(src string, le int, post string) string {
 // tagAllowed judges an occurrence inside an XML start tag: it must be the whole value of a name-like attribute
 // (Name, Key, Id, Variable), and the element must carry no non-empty value attribute, except the WiX required
 // property form.
-func tagAllowed(blank string, tags []xmlTag, t xmlTag, i, j int) bool {
+func tagAllowed(blank string, tags []xmlTag, w *wixCtx, t xmlTag, i, j int) bool {
 	named := false
 	for _, a := range t.attrs {
 		if nameAttrs[a.name] && a.lo == i && a.hi == j {
@@ -227,7 +237,7 @@ func tagAllowed(blank string, tags []xmlTag, t xmlTag, i, j int) bool {
 			continue
 		}
 		m := propRef.FindStringSubmatch(a.val)
-		if m == nil || !wixRequires(blank, tags, m[1]) {
+		if m == nil || !wixRequires(blank, tags, w, m[1]) {
 			return false
 		}
 	}
@@ -250,33 +260,93 @@ func tagText(blank string, t xmlTag) bool {
 	return strings.TrimSpace(rest) != ""
 }
 
-// isPropertyTag is true when t opens a <Property> element.
-func isPropertyTag(blank string, t xmlTag) bool {
+// elemName is the lower-cased element name of start tag t, namespace prefix included (wix:Property).
+func elemName(blank string, t xmlTag) string {
 	el := strings.ToLower(strings.TrimPrefix(strings.Fields(blank[t.lo:t.hi])[0], "<"))
-	return strings.TrimRight(el, "/>") == "property"
+	return strings.TrimSuffix(strings.TrimSuffix(el, "/>"), ">")
+}
+
+// wixCtx carries the other WiX sources under packaging/, parsed once on first use.
+type wixCtx struct {
+	others []string
+	parsed []wixDoc
+	done   bool
+}
+
+type wixDoc struct {
+	raw, blank string
+	tags       []xmlTag
+}
+
+func (w *wixCtx) docs() []wixDoc {
+	if !w.done {
+		for _, o := range w.others {
+			b, t := parseXML(o)
+			w.parsed = append(w.parsed, wixDoc{o, b, t})
+		}
+		w.done = true
+	}
+	return w.parsed
+}
+
+// unresolvable is true for an attribute value WiX would rewrite before use (an XML character or entity
+// reference, a preprocessor $(var.X) / !(bind.X) expression), so the raw text cannot be compared statically.
+func unresolvable(v string) bool {
+	return strings.Contains(v, "&") || strings.Contains(v, "$(") || strings.Contains(v, "!(")
+}
+
+// wixPreprocessed is true when a WiX source pulls in other text (<?include ?>) or defines a preprocessor
+// variable whose text names prop: what WiX compiles is then not what we scanned.
+func wixPreprocessed(blank, prop string) bool {
+	if strings.Contains(blank, "<?include") {
+		return true
+	}
+	for _, d := range wixDefine.FindAllString(blank, -1) {
+		if strings.Contains(strings.ToLower(d), strings.ToLower(prop)) {
+			return true
+		}
+	}
+	return false
 }
 
 // wixRequires is true when the document declares <Property Id="prop"> once, without a Value, has a <Launch
-// Condition="…"> that needs prop (not negated), and nothing else in the document carries Id= or Property=
-// prop (so no SetProperty/CustomAction/Publish can give it a default): the operator has to supply it.
-func wixRequires(blank string, tags []xmlTag, prop string) bool {
+// Condition="…"> that needs prop (not negated), and nothing can give prop a default (T-1767, deny by default):
+//   - in this document, no element other than that declaration carries Id= or Property= prop (SetProperty,
+//     CustomAction, Publish, RadioButtonGroup, ComboBox, … without listing them; MSI names are case-sensitive);
+//   - in every other WiX source under packaging/ (a UI fragment of the same MSI), no element at all does;
+//   - no Id= or Property= value anywhere is unresolvable (&#75;P, $(var.P), !(bind.P));
+//   - no WiX source uses <?include ?> or a <?define ?> that names prop.
+func wixRequires(blank string, tags []xmlTag, w *wixCtx, prop string) bool {
+	if wixPreprocessed(blank, prop) {
+		return false
+	}
+	for _, d := range w.docs() {
+		if wixPreprocessed(d.blank, prop) {
+			return false
+		}
+		for _, t := range d.tags {
+			for _, a := range t.attrs {
+				if (a.name == "id" || a.name == "property") && (a.val == prop || unresolvable(a.val)) {
+					return false
+				}
+			}
+		}
+	}
 	declared, required := false, false
 	word := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(prop) + `\b`)
 	negated := regexp.MustCompile(`(?i)\bNOT\s*\(?\s*` + regexp.QuoteMeta(prop) + `\b`)
 	for _, t := range tags {
-		// Deny by default (T-1767): besides the one valueless <Property Id=prop> declaration, no element
-		// may carry an Id or Property attribute equal to prop. That covers every way of assigning it
-		// (SetProperty, CustomAction, Publish, RadioButtonGroup, ComboBox, …) without listing them.
-		// MSI property names are case-sensitive.
+		el := elemName(blank, t)
 		for _, a := range t.attrs {
-			if (a.name == "id" || a.name == "property") && a.val == prop && !isPropertyTag(blank, t) {
+			if a.name != "id" && a.name != "property" {
+				continue
+			}
+			if unresolvable(a.val) || a.val == prop && el != "property" && !strings.HasSuffix(el, ":property") {
 				return false
 			}
 		}
-		el := strings.ToLower(strings.TrimPrefix(strings.Fields(blank[t.lo:t.hi])[0], "<"))
-		el = strings.TrimSuffix(el, "/>")
-		switch strings.TrimSuffix(el, ">") {
-		case "property":
+		switch {
+		case el == "property" || strings.HasSuffix(el, ":property"):
 			id, hasVal := "", false
 			for _, a := range t.attrs {
 				if a.name == "id" {
@@ -294,9 +364,8 @@ func wixRequires(blank string, tags []xmlTag, prop string) bool {
 					return false // a default, or a second declaration: fail closed
 				}
 				declared = true
-				continue
 			}
-		case "launch":
+		case el == "launch" || strings.HasSuffix(el, ":launch"):
 			for _, a := range t.attrs {
 				if a.name == "condition" {
 					c := strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&", "&quot;", `"`).Replace(a.val)
