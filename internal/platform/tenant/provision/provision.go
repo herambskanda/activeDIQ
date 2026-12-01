@@ -203,3 +203,48 @@ func NewTenant(ctx context.Context, caps capability.Set, db *store.DB, name, key
 	}
 	return res, nil
 }
+
+// EachTenant runs the initialisers once for every tenant the database holds, each in that tenant's own
+// store.WithTenant transaction, so an upgraded install brings tenants created by an older build up to
+// date (for example built-in roles added since). Tenants are initialised in creation order, one
+// transaction each; the first failure stops the walk and is returned naming the tenant. The initialisers
+// must be idempotent (see Initialiser). It creates no tenant.
+func EachTenant(ctx context.Context, db *store.DB, inits ...Initialiser) error {
+	var ids []tenant.ID
+	err := db.WithPlatform(ctx, "start-up: list the tenants to initialise", func(ctx context.Context, tx store.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id::text FROM public.tenants ORDER BY created_at, id`)
+		if err != nil {
+			return fmt.Errorf("provision: read tenants: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				return fmt.Errorf("provision: read tenants: %w", err)
+			}
+			id, err := tenant.Parse(s)
+			if err != nil {
+				return fmt.Errorf("provision: the stored tenant id is not a UUID: %w", err)
+			}
+			ids = append(ids, id)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		err := db.WithTenant(ctx, id, func(ctx context.Context, tx store.Tx) error {
+			for _, init := range inits {
+				if err := init(ctx, tx, id); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("provision: initialise tenant %s: %w", id, err)
+		}
+	}
+	return nil
+}

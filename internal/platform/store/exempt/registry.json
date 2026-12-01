@@ -100,9 +100,16 @@
       "mintsTenantID": true
     },
     {
+      "package": "internal/platform/tenant/provision",
+      "function": "EachTenant",
+      "reason": "Start-up runs the idempotent tenant initialisers (built-in role seeding, T-2556) for every existing tenant, so one read of public.tenants runs under WithPlatform; each initialiser then runs in that tenant's own WithTenant transaction. The IDs come from the database's own tenants table, never a request (ADR-0002 rules 4 and 5).",
+      "withPlatform": true,
+      "mintsTenantID": true
+    },
+    {
       "package": "internal/compose/server",
-      "function": "TenantProvision",
-      "reason": "The operator CLI (activediq-server tenant provision, T-1490) provisions a tenant by calling the registered provision.NewTenant, which refuses unless the process has the tenant-provisioning capability. It runs on the server host under the operator's own credentials, takes the tenant from the call's result and never from a request (ADR-0002 rule 5).",
+      "function": "provisionTenant",
+      "reason": "The operator CLI (activediq-server tenant provision, T-1490; the call moved into this helper by T-2556) provisions a tenant by calling the registered provision.NewTenant, which refuses unless the process has the tenant-provisioning capability. It runs on the server host under the operator's own credentials, takes the tenant from the call's result and never from a request (ADR-0002 rule 5).",
       "withPlatform": false,
       "mintsTenantID": true
     },
