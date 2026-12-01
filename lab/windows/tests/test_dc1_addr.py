@@ -58,7 +58,7 @@ class Dc1Addr(unittest.TestCase):
     def test_write_updates_existing_and_appends_missing(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / ".win-lab.env"
-            p.write_text('A=1\nWIN_LAB_DC_ADDR=192.168.1.9\nB=2\n')
+            p.write_text('A=1\nWIN_LAB_DC_ADDR=192.168.1.77\nB=2\n')
             self.run_main([iface(MAC, "192.168.1.250")], ["--write"], {"WIN_LAB_ENV": str(p)})
             self.assertEqual(p.read_text(), 'A=1\nWIN_LAB_DC_ADDR=192.168.1.250\nB=2\n')
             p.write_text("A=1\n")
