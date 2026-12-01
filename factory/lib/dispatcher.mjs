@@ -59,6 +59,7 @@ export { selectCandidates, launchGate } from './candidates.mjs';
 /** At most this many conflicting tickets are reopened in one merge pass, so a long run of them cannot start a burst of reworks. */
 const MAX_PRESCREEN_FAILURES = 3;
 const MAX_CONFLICT_REOPENS_PER_PASS = 5;
+const INTERACTION_HOLD_HOURS = 12; // a held ticket never waits longer than this for the ticket it clashes with
 const MAX_INTERACTION_REQUEUES = 2; // holds for a clash with another member before the next one counts as a gate strike
 
 export function diskFreeBytes(dir) {
@@ -519,11 +520,11 @@ export class Dispatcher {
     const concurrency = gated ? settings.concurrency : 1;
     if (gated && this.gateLanes.length >= concurrency) { await this.guard('pre-screen', () => this.prescreenAhead(settings)); return; }
     const claimed = new Set(this.gateLanes.flatMap((lane) => lane.ids));
-    const done = this.settleInteractionHolds(listEntities(this.ctx, 'tickets').filter((t) => t.status === 'done' && !claimed.has(t.id)));
+    const done = listEntities(this.ctx, 'tickets').filter((t) => t.status === 'done' && !claimed.has(t.id));
     const code = (t) => isCodeType(this.ctx.config, t.type);
     const stranded = done.some((t) => !code(t)) ? await branchesAheadOfMain(this.ctx) : new Map();
     const pending = done.filter((t) => (code(t) ? t.links?.worktree : stranded.has(t.id)));
-    const finished = orderDoneQueue(await this.settleLanded(pending), listEntities(this.ctx, 'tickets'));
+    const finished = orderDoneQueue(await this.settleInteractionHolds(await this.settleLanded(pending)), listEntities(this.ctx, 'tickets'));
     const head = this.heldOnMain.size ? await mainSha(this.ctx) : null;
     let size = effectiveTrainSize(this.ctx, settings);
     // Merge plan 5.5: with train_prescreened_max set, a train is built only from tickets that passed the pre-screen on their
@@ -1008,25 +1009,53 @@ export class Dispatcher {
     updateEntity(ctx, 'tickets', ticket.id, (t) => {
       t.interaction_requeues = before + 1;
       t.merge_after = [...new Set([...(t.merge_after ?? []), ...clash.with])];
+      t.merge_after_since ??= nowIso(ctx);
       t.interaction_note = `${ticket.id} and ${others} both declare ${clash.ident} in ${clash.file}`;
     });
   }
 
   /**
-   * Tickets held for an interaction (`merge_after`): still waiting while any named ticket is open (not merged, cancelled
-   * or blocked); released once none is. When the other ticket merged, the held one goes to its owner now, once, to
-   * rebase on main; if it was cancelled or blocked the hold just ends. Returns the tickets that may be gated.
+   * Tickets held for an interaction (`merge_after`): they wait while any named ticket is open, released once none is. A
+   * named ticket is gone from the wait when it is cancelled or blocked, or merged (`links.merged`, or by git: its branch
+   * is gone or not ahead of main, as a hand merge leaves it). Merged: the held ticket goes to its owner now, once, to
+   * rebase on main; otherwise the hold just ends. After INTERACTION_HOLD_HOURS the hold ends anyway and the CEO gets one
+   * action (once per hold: the field is cleared). Runs after `settleLanded`, so a held ticket already on main is not
+   * reopened. Returns the tickets that may be gated.
    */
-  settleInteractionHolds(tickets) {
+  async settleInteractionHolds(tickets) {
     const { ctx } = this;
     const byId = new Map(listEntities(ctx, 'tickets').map((t) => [t.id, t]));
     const free = [];
     for (const t of tickets) {
       const after = t.merge_after ?? [];
       if (!after.length) { free.push(t); continue; }
-      if (after.some((id) => { const e = byId.get(id); return e && !e.links?.merged && !['cancelled', 'blocked'].includes(e.status); })) continue;
-      const merged = after.filter((id) => byId.get(id)?.links?.merged);
-      updateEntity(ctx, 'tickets', t.id, (x) => { x.merge_after = null; });
+      const state = new Map();
+      for (const id of after) {
+        const e = byId.get(id);
+        if (!e || ['cancelled', 'blocked'].includes(e.status)) { state.set(id, 'gone'); continue; }
+        const landed = e.links?.merged || !(await unmergedBranches(ctx, [id])).has(id);
+        state.set(id, landed ? 'merged' : 'open');
+      }
+      const open = [...state].filter(([, v]) => v === 'open').map(([id]) => id);
+      if (open.length) {
+        const since = Date.parse(t.merge_after_since ?? '');
+        if (!Number.isFinite(since)) { updateEntity(ctx, 'tickets', t.id, (x) => { x.merge_after_since = nowIso(ctx); }); continue; }
+        if (ctx.now().getTime() - since < INTERACTION_HOLD_HOURS * 3_600_000) continue;
+        appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: t.id, text: `${t.id} waited ${INTERACTION_HOLD_HOURS} h for ${open.join(', ')} to merge; released to a normal gate run` });
+        try {
+          createAction(ctx, {
+            title: `${t.id} was held ${INTERACTION_HOLD_HOURS} h for ${open.join(', ')}`,
+            detail: `${t.interaction_note ?? `${t.id} clashes with ${open.join(', ')}`}. ${open.join(', ')} has not merged, so ${t.id} goes back to the gate now (hold cleared; ${t.interaction_requeues ?? 0} interaction hold(s) so far).`,
+            why: 'A held ticket must not wait forever for one that is stuck: look at why the other ticket has not merged.',
+            by: 'dispatcher',
+          });
+        } catch { /* the release below is the signal */ }
+        updateEntity(ctx, 'tickets', t.id, (x) => { x.merge_after = null; x.merge_after_since = null; });
+        free.push(t);
+        continue;
+      }
+      const merged = [...state].filter(([, v]) => v === 'merged').map(([id]) => id);
+      updateEntity(ctx, 'tickets', t.id, (x) => { x.merge_after = null; x.merge_after_since = null; });
       if (merged.length) {
         reopenTicket(ctx, t.id, 'dispatcher',
           `${t.interaction_note ?? `${t.id} clashes with ${merged.join(', ')}`}; ${merged.join(', ')} is now merged to main. The gate counted no strike for this. Rebase this branch onto main now and resolve the duplicate declaration (reuse or rename it).`);

@@ -69,7 +69,7 @@ export function buildStatus(ctx) {
     control: readControl(ctx),
     merge_drain: (() => { const d = readMergeDrain(ctx); return d.on ? { until: d.until, reason: d.reason, by: d.by } : null; })(),
     dispatcher: dispatcherInfo(ctx),
-    merge_queue: (() => { const q = buildMergeQueue(ctx, readDispatcherState(ctx), dispatcherInfo(ctx).alive); return { waiting: q.waiting.length, in_gates: q.in_gates, last_merged_at: q.last_merged_at }; })(),
+    merge_queue: (() => { const q = buildMergeQueue(ctx, readDispatcherState(ctx), dispatcherInfo(ctx).alive); return { waiting: q.waiting.length, held: q.held.length, in_gates: q.in_gates, last_merged_at: q.last_merged_at }; })(),
     board,
     active_runs: listRecentRuns(ctx, 100).filter((r) => r.status === 'running').map((r) => ({
       id: r.id, ticket: r.ticket, role: r.role, started: r.started,

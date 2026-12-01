@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bareFinding, blameFindings, classifyFinding, clashCandidates, diffAddsDeclaration, packageDetails, planDrop } from '../lib/culprit.mjs';
+import { isSharedFile, bareFinding, blameFindings, classifyFinding, clashCandidates, diffAddsDeclaration, packageDetails, planDrop } from '../lib/culprit.mjs';
 
 const A = { id: 'T-1', files: ['internal/compose/server/directory.go', 'internal/directory/inventory/a_test.go'] };
 const B = { id: 'T-2', files: ['internal/platform/rbac/catalog.go', 'tools/ci/ci.mk'] };
@@ -300,4 +300,19 @@ test('(a) suspects only plus an unplaced finding still returns null: the veto th
   const pkg = 'FAIL github.com/skenzeriq/activediq/internal/platform/rbac';
   assert.ok(planDrop([pkg], [A, B, C]));
   assert.equal(planDrop([pkg, 'some odd finding'], [A, B, C]), null);
+});
+
+test('F4: generated, proto, nested lock and build files at any depth never give ownership', () => {
+  for (const f of ['web/src/api/schema.gen.d.ts', 'internal/proto/x/v1/x.pb.go', 'internal/proto/x/v1/x_grpc.pb.go', 'web/package-lock.json', 'tools/playwright/package-lock.json',
+    'tools/apitools/go.mod', 'tools/vulntools/go.sum', 'garage/go.mod', 'web/Makefile', 'lab/sub/rules.mk', 'tools/ci/x.sh', 'package-lock.json']) {
+    assert.ok(isSharedFile(f), f);
+  }
+  for (const f of ['internal/x/y.go', 'web/src/app/a.tsx', 'tools/fitness/stack/check.go', 'docs/gomod.md']) assert.ok(!isSharedFile(f), f);
+  assert.equal(planDrop(['tools/apitools/go.mod: F2 (ADR-0001 rule 2): x'], [{ id: 'T-A', files: ['tools/apitools/go.mod'] }, M]), null);
+});
+
+test('M1 pin: the token /x/cmd/foo/main.go is not a changed root-level main.go', () => {
+  const root = { id: 'T-1', files: ['main.go'] };
+  const d = packageDetails([`    t_test.go:5: /x/cmd/foo/main.go:12: boom\nFAIL\t${PKG}\t0.1s`]);
+  assert.equal(planDrop([`FAIL ${PKG}`], [root, M], d), null);
 });

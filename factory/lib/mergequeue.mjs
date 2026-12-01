@@ -84,7 +84,7 @@ export function orderDoneQueue(done, all) {
  * @param {object} ctx
  * @param {object} dispatcherState result of readDispatcherState
  * @param {boolean} dispatcherAlive a stale gate record from a dead dispatcher is not shown
- * @returns {{waiting: string[], in_gate: {id: string, ids: string[], started_at: string}|null,
+ * @returns {{waiting: string[], held: {id: string, after: string[]}[], in_gate: {id: string, ids: string[], started_at: string}|null,
  *   in_gates: {id: string, ids: string[], started_at: string}[], last_merged_at: string|null,
  *   drain: {until: string, reason: string|null, by: string|null}|null}}
  */
@@ -98,13 +98,17 @@ export function buildMergeQueue(ctx, dispatcherState, dispatcherAlive) {
   const claimed = new Set(inGates.flatMap((g) => g.ids));
   const waiting = orderDoneQueue(
     all.filter((t) => t.status === 'done' && isCodeType(ctx.config, t.type) && t.links?.worktree
-      && !mergeHold(t, ctx.config) && !claimed.has(t.id)),
+      && !mergeHold(t, ctx.config) && !claimed.has(t.id) && !(t.merge_after ?? []).length),
     all,
   ).map((t) => t.id);
+  // Step 2a: a ticket held back because it clashes with another member of its train is not "waiting" for the gate.
+  const held = all.filter((t) => t.status === 'done' && (t.merge_after ?? []).length && !claimed.has(t.id))
+    .map((t) => ({ id: t.id, after: [...t.merge_after] }));
   const merged = all.map((t) => t.links?.merged).filter(Boolean).sort();
   const drain = readMergeDrain(ctx);
   return {
     waiting,
+    held,
     in_gate: inGates[0] ?? null,
     in_gates: inGates,
     last_merged_at: merged.at(-1) ?? null,

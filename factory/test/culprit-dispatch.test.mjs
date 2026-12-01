@@ -242,3 +242,61 @@ test('culprit_split on: a certain culprit plus a finding nobody can be blamed fo
     assert.match(events(f), /1 finding\(s\) name nobody; the rest is gated again in full/);
   } finally { f.cleanup(); }
 });
+
+// F2: the earlier ticket counts as merged when git says so (hand merge, branch deleted); a held ticket already on main is not reopened.
+async function heldPair(f) {
+  const e = await finished(f, 'earlier');
+  const l = await finished(f, 'later');
+  updateEntity(f.ctx, 'tickets', l.id, (t) => { t.merge_after = [e.id]; t.merge_after_since = f.ctx.now().toISOString(); t.interaction_note = `${l.id} and ${e.id} both declare Dup in shared.go`; });
+  updateEntity(f.ctx, 'tickets', e.id, (t) => { t.tags = ['embargoed']; });
+  return { e, l };
+}
+
+test('F2: the earlier ticket hand-merged with its branch deleted releases the held one to its owner (once)', async () => {
+  const f = setup({ split: true, gate: CLASH_GATE });
+  try {
+    const { e, l } = await heldPair(f);
+    const d = dispatcher(f);
+    await pass(d);
+    assert.equal(byId(f)[l.id].status, 'done', 'still held while the earlier ticket is open');
+    git(f.root, 'merge', '--no-ff', '-m', 'hand merge', `factory/${e.id}`);
+    git(f.root, 'worktree', 'remove', '--force', byId(f)[e.id].links.worktree);
+    git(f.root, 'branch', '-D', `factory/${e.id}`);
+    await pass(d);
+    const out = byId(f)[l.id];
+    assert.equal(out.status, 'in_progress');
+    assert.equal(out.merge_after, null);
+    assert.match(out.notes.at(-1).text, /Rebase this branch onto main now/);
+  } finally { f.cleanup(); }
+});
+
+test('F2: a held ticket that was hand-merged meanwhile is recorded as merged, not reopened', async () => {
+  const f = setup({ split: true, gate: CLASH_GATE });
+  try {
+    const { e, l } = await heldPair(f);
+    git(f.root, 'merge', '--no-ff', '-m', 'hand merge e', `factory/${e.id}`);
+    git(f.root, 'merge', '--no-ff', '-m', 'hand merge l', `factory/${l.id}`);
+    await pass(dispatcher(f));
+    const out = byId(f)[l.id];
+    assert.equal(out.status, 'done');
+    assert.ok(out.links.merged, 'recorded as merged');
+  } finally { f.cleanup(); }
+});
+
+test('F1: after 12 hours a hold ends with one action for the CEO and the ticket goes to the gate', async () => {
+  const f = setup({ split: true, gate: CLASH_GATE });
+  try {
+    const { e, l } = await heldPair(f);
+    const d = dispatcher(f);
+    await pass(d);
+    assert.equal(byId(f)[l.id].merge_after.length, 1, 'held inside the 12 hours');
+    const t0 = f.ctx.now().getTime();
+    f.ctx.now = () => new Date(t0 + 13 * 3_600_000);
+    await pass(d);
+    await pass(d);
+    const out = byId(f)[l.id];
+    assert.equal(out.merge_after, null);
+    assert.ok(out.links.merged, 'gated and merged after the release');
+    assert.equal(listEntities(f.ctx, 'actions').filter((a) => a.title.includes(`${l.id} was held 12 h for ${e.id}`)).length, 1, 'exactly one action');
+  } finally { f.cleanup(); }
+});

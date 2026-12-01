@@ -42,7 +42,7 @@ const CLASH = /^(.*?)\s+(?:already declared at|redeclared in this block)/; // me
 const MAX_LINE = 2000; // a longer line is a dump, not a finding: never run the located-line patterns over it (they are quadratic)
 // What breaks other people's builds or is written by a tool: a finding that names only these never proves WHO broke it
 // (a `go.mod: F2 ... go build fails` header is caused by whatever broke the build).
-const SHARED_FILE = /^(?:go\.(?:mod|sum|work(?:\.sum)?)|Makefile|(?:.*\/)?[^/]*\.mk|tools\/ci(?:\/.*)?|knowledge(?:\/.*)?|.*\.gen\.\w+|.*\.gen|(?:.*\/)?owners\.gen\.tsv|(?:.*\/)?modules\.gen\.go|api\/.*bundle.*)$/;
+const SHARED_FILE = /^(?:(?:.*\/)?go\.(?:mod|sum|work(?:\.sum)?)|(?:.*\/)?Makefile|(?:.*\/)?[^/]*\.mk|(?:.*\/)?package-lock\.json|tools\/ci(?:\/.*)?|knowledge(?:\/.*)?|.*\.gen\.[\w.]+|.*\.gen|.*\.pb\.go|.*_grpc\.pb\.go|api\/.*bundle.*)$/;
 export const isSharedFile = (f) => SHARED_FILE.test(f);
 // A compile error that another member's change (a removed or renamed symbol, a changed signature) can cause in a file this member merely uses.
 const SOFT_ERROR = /\b(?:undefined: |cannot use |has no field or method|not enough arguments|too many arguments|undeclared name)/;
