@@ -250,13 +250,29 @@ func tagText(blank string, t xmlTag) bool {
 	return strings.TrimSpace(rest) != ""
 }
 
-// wixRequires is true when the document declares <Property Id="prop"> without a Value and a <Launch
-// Condition="…"> that needs prop (not negated): the operator has to supply it at install time.
+// isPropertyTag is true when t opens a <Property> element.
+func isPropertyTag(blank string, t xmlTag) bool {
+	el := strings.ToLower(strings.TrimPrefix(strings.Fields(blank[t.lo:t.hi])[0], "<"))
+	return strings.TrimRight(el, "/>") == "property"
+}
+
+// wixRequires is true when the document declares <Property Id="prop"> once, without a Value, has a <Launch
+// Condition="…"> that needs prop (not negated), and nothing else in the document carries Id= or Property=
+// prop (so no SetProperty/CustomAction/Publish can give it a default): the operator has to supply it.
 func wixRequires(blank string, tags []xmlTag, prop string) bool {
 	declared, required := false, false
 	word := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(prop) + `\b`)
 	negated := regexp.MustCompile(`(?i)\bNOT\s*\(?\s*` + regexp.QuoteMeta(prop) + `\b`)
 	for _, t := range tags {
+		// Deny by default (T-1767): besides the one valueless <Property Id=prop> declaration, no element
+		// may carry an Id or Property attribute equal to prop. That covers every way of assigning it
+		// (SetProperty, CustomAction, Publish, RadioButtonGroup, ComboBox, …) without listing them.
+		// MSI property names are case-sensitive.
+		for _, a := range t.attrs {
+			if (a.name == "id" || a.name == "property") && a.val == prop && !isPropertyTag(blank, t) {
+				return false
+			}
+		}
 		el := strings.ToLower(strings.TrimPrefix(strings.Fields(blank[t.lo:t.hi])[0], "<"))
 		el = strings.TrimSuffix(el, "/>")
 		switch strings.TrimSuffix(el, ">") {
@@ -273,11 +289,12 @@ func wixRequires(blank string, tags []xmlTag, prop string) bool {
 			if tagText(blank, t) {
 				hasVal = true
 			}
-			if id == prop && !hasVal {
+			if id == prop {
+				if hasVal || declared {
+					return false // a default, or a second declaration: fail closed
+				}
 				declared = true
-			}
-			if id == prop && hasVal {
-				return false
+				continue
 			}
 		case "launch":
 			for _, a := range t.attrs {
