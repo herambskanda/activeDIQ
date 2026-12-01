@@ -47,8 +47,8 @@ type DomainPolicy struct {
 type PSOSetRead struct {
 	// Returned is the number of PSO entries the paged search delivered.
 	Returned int
-	// ListProven is set only when the container's DACL was evaluated for the bind identity and grants
-	// list-children and read on the PSOs.
+	// ListProven is set only when the container's DACL was evaluated for the bind identity's full token
+	// and grants it List Contents (ad.Session.ReadPSOSet). Read on each PSO is not proven by it.
 	ListProven bool
 }
 
