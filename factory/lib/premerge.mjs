@@ -712,7 +712,11 @@ async function recordBaseline(ctx, settings, tree, result, name, startedAt) {
 
 // The daily refresh reads a saved result's file time. A check can depend on the date, so that time is when the run
 // started: one that began before midnight UTC and ended after it must not count as today's (2026-12-01).
-function dateAt(file, startedAt) { if (startedAt) fs.utimesSync(file, startedAt, startedAt); }
+// Best effort, but a result that cannot be dated must not be saved: undated, it would pass for today's.
+function dateAt(file, startedAt) {
+  if (!startedAt) return;
+  try { fs.utimesSync(file, startedAt, startedAt); } catch { fs.rmSync(file, { force: true }); }
+}
 
 /** Cached runs of the gate command (this argv), newest first, each with its tree. */
 async function cachedRuns(ctx, settings) {
@@ -1051,7 +1055,8 @@ async function completeRun(ctx, settings, dir, identity, code, log, { signal, ba
   const why = unfinishedRun(text, code);
   if (why) return { why };
   const failed = failedByMake(text);
-  if (!failed.length) return complete;
+  // Exit 2 with no failed target to read (another locale, an unusual format) shows nothing about what was skipped.
+  if (!failed.length) return { why: 'make failed (exit 2) but no failed job could be read from its log, so jobs it held back may never have run' };
   const db = await readMakeDatabase(ctx, dir, log, { signal });
   const goals = settings.argv.slice(1).filter((a) => !a.startsWith('-') && !a.includes('='));
   // With no named goal, or one make does not know, what the run covers is unknown. A failed target make does not know

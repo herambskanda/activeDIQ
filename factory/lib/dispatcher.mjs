@@ -1038,7 +1038,7 @@ export class Dispatcher {
       // is not a failure, and any verdict ends the streak.
       const held = err.ticketIds ?? ids;
       let wait = 10 * 60_000;
-      if (!signal?.aborted) {
+      if (!signal?.aborted && !err.ticketIds) { // a per-ticket failure (a trial merge) is not the gate failing to run
         const { count, escalate } = noteNoVerdict(ctx, err, mainSha);
         wait = Math.min(10 * 2 ** (count - 1), 120) * 60_000;
         if (escalate) try {
@@ -1056,7 +1056,8 @@ export class Dispatcher {
       throw err;
     }
     for (const id of ids) this.gateRetryAt.delete(id);
-    clearNoVerdict(ctx);
+    // Only a pass or a refusal by the full gate shows the run works: a conflict or the train check's refusal comes from other trains.
+    if (!early && (verdict.status === 'pass' || verdict.status === 'blocked')) clearNoVerdict(ctx);
     if (shadowBase && !early) this.startShadow(group[0], shadowBase, verdict);
     if (verdict.fastLane) {
       const fl = verdict.fastLane;

@@ -307,6 +307,26 @@ test('findings of held-back jobs seen once, after an early stop, are not saved a
   } finally { f.cleanup(); }
 });
 
+test('exit 2 with no failed job that can be read from the log gives no verdict', async () => {
+  const makefile = 'ci: known tests\nknown:\n\t@echo "internal/a/x.go:1: P1 (ADR-0002 fitness function): old"; exit 1\ntests:\n\t@true\n';
+  // another locale: make's error line is not the one the gate reads
+  const foreign = (real) => `#!/bin/sh\ncase "$*" in *-pRrq*) exec ${real} "$@";; esac\nout=$(${real} "$@" 2>&1); rc=$?\nprintf '%s\\n' "$out" | sed 's/\\*\\*\\* \\[/XXX [/'\nexit $rc\n`;
+  await assert.rejects(gate(makefile, { fakeMake: foreign }), /no failed job could be read from its log/);
+  assert.equal((await gate(makefile)).status, 'pass', 'the same run passes when its failures can be read');
+});
+
+test('a result that cannot be dated is not saved, and the verdict stands', async () => {
+  const f = setup({ retry: true });
+  const real = fs.utimesSync;
+  fs.utimesSync = (file, ...rest) => { if (/baseline-tree-/.test(String(file))) throw new Error('EPERM'); return real(file, ...rest); };
+  try {
+    const v = await runPreMergeGate(f.ctx, await branchWith(f, 'T-9001', { 'noop.txt': 'x\n' }));
+    assert.equal(v.status, 'pass', v.summary);
+    land(f, 'T-9001');
+    assert.deepEqual(fs.readdirSync(path.join(f.ctx.stateDir, 'premerge')).filter((n) => n.startsWith('baseline-tree-') && n.endsWith('.json')), []);
+  } finally { fs.utimesSync = real; f.cleanup(); }
+});
+
 test('a killed run of the held-back jobs gives no verdict', async () => {
   const f = setup({ retry: true, argv: ['make', '-k', 'ci'], makefile: `ci: tests\ninstall:\n\t${ONCE('install')}\ntests: install\n\t${CAND('kill -9 $$PPID')}\n` });
   try {

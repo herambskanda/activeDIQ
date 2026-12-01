@@ -209,3 +209,25 @@ test('a stopped gate is not a failed one', async () => {
     assert.equal(fs.existsSync(path.join(f.ctx.stateDir, 'gate-no-verdict.json')), false);
   } finally { f.cleanup(); }
 });
+
+test('only a pass or a full-gate refusal ends the streak; a conflict, a train-check refusal and a per-ticket error do not', async () => {
+  const f = setup({ train_check_argv: null });
+  try {
+    const { d, ts } = await train(f, null, null);
+    const [a, b] = ts;
+    f.ctx.now = () => new Date(Date.UTC(2026, 11, 1, 8, 0));
+    const wait = async (group, err) => { const t0 = f.ctx.now().getTime(); await fail(d, group, err); return Math.round((d.gateRetryAt.get(group[0].id) - t0) / 60_000); };
+    assert.equal(await wait([a], noVerdict()), 10);
+    d.runGate = async () => ({ status: 'conflict', findings: [], summary: 'conflict', conflicts: [], members: [] });
+    await d.gateGroup([b]).catch(() => {});
+    assert.equal(await wait([a], noVerdict()), 20, 'a conflict verdict did not end it');
+    d.checkTrain = async () => ({ status: 'blocked', mode: 'new-findings', findings: ['x'], summary: 'refused early', log: '/dev/null' });
+    await d.gateGroup([b]).catch(() => {});
+    delete d.checkTrain;
+    assert.equal(await wait([a], noVerdict()), 40, 'a train-check refusal did not end it');
+    const own = Object.assign(noVerdict(), { ticketIds: [b.id] });
+    assert.equal(await wait([b], own), 10, 'a per-ticket error waits 10 minutes');
+    assert.equal(await wait([a], noVerdict()), 80, 'and did not count in the streak');
+    assert.equal(noVerdictActions(f).length, 1);
+  } finally { f.cleanup(); }
+});
