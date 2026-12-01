@@ -55,7 +55,7 @@
       "enabled": true,
       "argv": ["make", "-k", "ci-full"],
       "timeout_minutes": 150,
-      "cooldown_minutes": 15,
+      "cooldown_minutes": 240,
       "raise_ticket": true
     },
     "permission_mode": "auto",
