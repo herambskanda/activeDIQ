@@ -204,9 +204,10 @@ func checkFFKey3(root string, files []goFile) ([]Violation, error) {
 			return true
 		})
 	}
-	// The WiX sources under packaging/ (one MSI can span several .wxs/.wxi files): the WiX required-property
-	// form of FF-KEY-3 must hold across all of them, not only in the file that names the provider.
-	wix := map[string]string{}
+	// Every file under packaging/ (one MSI can span several WiX sources, a bundle, custom-action sources): the
+	// WiX required-property form of FF-KEY-3 must hold across all of them, not only in the file that names the
+	// provider.
+	pack := map[string]packFile{}
 	if err := filepath.WalkDir(filepath.Join(root, "packaging"), func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -214,12 +215,13 @@ func checkFFKey3(root string, files []goFile) ([]Violation, error) {
 			}
 			return err
 		}
-		if ext := strings.ToLower(filepath.Ext(p)); !d.IsDir() && (ext == ".wxs" || ext == ".wxi") {
+		if !d.IsDir() {
 			b, err := os.ReadFile(p)
 			if err != nil {
 				return err
 			}
-			wix[p] = string(b)
+			ext := strings.ToLower(filepath.Ext(p))
+			pack[p] = packFile{string(b), ext == ".wxs" || ext == ".wxi"}
 		}
 		return nil
 	}); err != nil {
@@ -251,8 +253,8 @@ func checkFFKey3(root string, files []goFile) ([]Violation, error) {
 			return err
 		}
 		if inShip {
-			var others []string
-			for wp, ws := range wix {
+			var others []packFile
+			for wp, ws := range pack {
 				if wp != p {
 					others = append(others, ws)
 				}

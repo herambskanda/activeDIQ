@@ -19,8 +19,9 @@ import (
 //     os.getenv/os.environ.get/LookupEnv("NAME") with no default, Test-Path Env:NAME, or $env:NAME not on the
 //     left of an assignment;
 //  5. an XML element naming it with no Value, an empty Value, or the WiX form Value="[PROP]" where the file
-//     declares <Property Id="PROP"> without a Value and a <Launch Condition> that requires PROP (the WiX
-//     counterpart of ${VAR:?msg}: the operator must choose).
+//     declares <Property Id="PROP"> without a Value and a <Launch Condition> that requires PROP, and PROP
+//     appears nowhere else in packaging/ (the WiX counterpart of ${VAR:?msg}: the operator must choose; see
+//     wixRequires).
 var (
 	providerName = regexp.MustCompile(`(?i)` + kekPrefix + `PROVIDER`)
 	identChar    = regexp.MustCompile(`[A-Za-z0-9_]`)
@@ -93,13 +94,13 @@ func parseXML(src string) (string, []xmlTag) {
 }
 
 // providerViolations returns the 1-based lines of every occurrence of the provider variable's name in src that
-// is not on the allowlist. wixOthers holds the other WiX sources (*.wxs, *.wxi) under packaging/: the WiX
-// required-property form also needs that none of them assigns the property.
-func providerViolations(src string, wixOthers []string) []int {
+// is not on the allowlist. others holds the other files under packaging/: the WiX required-property form also
+// needs that none of them names the property.
+func providerViolations(src string, others []packFile) []int {
 	// Comments are blanked for tag-finding but their text is still scanned for occurrences: a comment naming
 	// the variable is judged like any other line.
 	blank, tags := parseXML(src)
-	w := &wixCtx{others: wixOthers}
+	w := &wixCtx{others: others}
 	var lines []int
 	seen := map[int]bool{}
 	for _, loc := range providerName.FindAllStringIndex(src, -1) {
@@ -266,23 +267,33 @@ func elemName(blank string, t xmlTag) string {
 	return strings.TrimSuffix(strings.TrimSuffix(el, "/>"), ">")
 }
 
-// wixCtx carries the other WiX sources under packaging/, parsed once on first use.
+// packFile is a file under packaging/ other than the one being judged. One MSI can span several WiX sources, a
+// Burn bundle (MsiProperty), and custom-action sources (.cs/.vbs/.js/.ps1) that set Session["PROP"]; any of
+// them could give the required property a default.
+type packFile struct {
+	content string
+	wix     bool // *.wxs / *.wxi
+}
+
+// wixCtx carries the other files under packaging/, the WiX ones parsed once on first use.
 type wixCtx struct {
-	others []string
+	others []packFile
 	parsed []wixDoc
 	done   bool
 }
 
 type wixDoc struct {
-	raw, blank string
-	tags       []xmlTag
+	blank string
+	tags  []xmlTag
 }
 
 func (w *wixCtx) docs() []wixDoc {
 	if !w.done {
 		for _, o := range w.others {
-			b, t := parseXML(o)
-			w.parsed = append(w.parsed, wixDoc{o, b, t})
+			if o.wix {
+				b, t := parseXML(o.content)
+				w.parsed = append(w.parsed, wixDoc{b, t})
+			}
 		}
 		w.done = true
 	}
@@ -295,10 +306,11 @@ func unresolvable(v string) bool {
 	return strings.Contains(v, "&") || strings.Contains(v, "$(") || strings.Contains(v, "!(")
 }
 
-// wixPreprocessed is true when a WiX source pulls in other text (<?include ?>) or defines a preprocessor
-// variable whose text names prop: what WiX compiles is then not what we scanned.
-func wixPreprocessed(blank, prop string) bool {
-	if strings.Contains(blank, "<?include") {
+// wixOpaque is true when a WiX source contains text WiX rewrites before compiling, so what it compiles is not
+// what we scanned: an <?include ?>, a <?define ?> naming prop, a character reference anywhere (&#75;P can spell
+// the property in any attribute, MsiProperty Name= included), or an unresolvable Id/Property value.
+func wixOpaque(blank string, tags []xmlTag, prop string) bool {
+	if strings.Contains(blank, "<?include") || strings.Contains(blank, "&#") {
 		return true
 	}
 	for _, d := range wixDefine.FindAllString(blank, -1) {
@@ -306,75 +318,124 @@ func wixPreprocessed(blank, prop string) bool {
 			return true
 		}
 	}
+	for _, t := range tags {
+		for _, a := range t.attrs {
+			if (a.name == "id" || a.name == "property" || a.name == "name") && unresolvable(a.val) {
+				return true
+			}
+		}
+	}
 	return false
 }
 
-// wixRequires is true when the document declares <Property Id="prop"> once, without a Value, has a <Launch
-// Condition="…"> that needs prop (not negated), and nothing can give prop a default (T-1767, deny by default):
-//   - in this document, no element other than that declaration carries Id= or Property= prop (SetProperty,
-//     CustomAction, Publish, RadioButtonGroup, ComboBox, … without listing them; MSI names are case-sensitive);
-//   - in every other WiX source under packaging/ (a UI fragment of the same MSI), no element at all does;
-//   - no Id= or Property= value anywhere is unresolvable (&#75;P, $(var.P), !(bind.P));
-//   - no WiX source uses <?include ?> or a <?define ?> that names prop.
+// wordAt returns the byte offsets of every whole-word, case-sensitive occurrence of prop in s (MSI property names
+// are case-sensitive). Only [A-Za-z0-9_] continue a word, so PROP.x still counts: fail closed.
+func wordAt(s, prop string) []int {
+	var at []int
+	for k := 0; ; {
+		n := strings.Index(s[k:], prop)
+		if n < 0 {
+			return at
+		}
+		i, j := k+n, k+n+len(prop)
+		if !(i > 0 && identChar.MatchString(s[i-1:i])) && !(j < len(s) && identChar.MatchString(s[j:j+1])) {
+			at = append(at, i)
+		}
+		k = i + 1
+	}
+}
+
+// utf16le spells s as UTF-16LE, how a compiled custom-action DLL stores a wide string literal.
+func utf16le(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		b.WriteRune(r)
+		b.WriteByte(0)
+	}
+	return b.String()
+}
+
+// wixRequires is true when the WiX form Value="[prop]" really is the counterpart of ${VAR:?msg}: the operator
+// must supply prop and nothing in what we ship can give it a default. Deny by default (T-1767): rather than
+// listing the elements that set a property (SetProperty, CustomAction, Publish, MsiProperty, script CAs, … —
+// three review rounds each found one more), every whole-word occurrence of prop anywhere in packaging/ fails
+// closed unless it is exactly one of:
+//   - the Id of the single <Property Id="prop"> declaration, which has no Value and no text;
+//   - inside the Condition of a <Launch> that requires prop (at least one such condition, not negated);
+//   - the whole Value="[prop]" of an element whose Name/Id/Key/Variable is the provider setting.
+//
+// Comments in WiX sources are inert and blanked; everything else, CDATA script bodies included, is scanned. Every
+// other file under packaging/ must not contain the word at all (as text or as a UTF-16LE literal in a binary).
+// WiX sources whose compiled text differs from the scanned text (wixOpaque) fail closed. Residual risk, named in
+// keys-custody-design §7: a custom action that computes the name at run time (string concatenation in a script,
+// a prebuilt DLL) cannot be found by any static scan.
 func wixRequires(blank string, tags []xmlTag, w *wixCtx, prop string) bool {
-	if wixPreprocessed(blank, prop) {
+	if wixOpaque(blank, tags, prop) {
 		return false
 	}
 	for _, d := range w.docs() {
-		if wixPreprocessed(d.blank, prop) {
+		if wixOpaque(d.blank, d.tags, prop) || len(wordAt(d.blank, prop)) > 0 {
 			return false
 		}
-		for _, t := range d.tags {
-			for _, a := range t.attrs {
-				if (a.name == "id" || a.name == "property") && (a.val == prop || unresolvable(a.val)) {
+	}
+	for _, o := range w.others {
+		if !o.wix && (len(wordAt(o.content, prop)) > 0 || strings.Contains(o.content, utf16le(prop))) {
+			return false
+		}
+	}
+	negated := regexp.MustCompile(`(?i)\bNOT\s*\(?\s*` + regexp.QuoteMeta(prop) + `\b`)
+	ref := "[" + prop + "]"
+	declared, required := false, false
+	for _, at := range wordAt(blank, prop) {
+		var tag *xmlTag
+		var attr *xmlAttrVal
+		for ti := range tags {
+			t := &tags[ti]
+			if at < t.lo || at >= t.hi {
+				continue
+			}
+			tag = t
+			for ai := range t.attrs {
+				if a := &t.attrs[ai]; at >= a.lo && at+len(prop) <= a.hi {
+					attr = a
+				}
+			}
+		}
+		if tag == nil || attr == nil {
+			return false // text content, CDATA, an element name, a processing instruction: not on the allowlist
+		}
+		el := elemName(blank, *tag)
+		switch {
+		case attr.name == "id" && attr.val == prop && (el == "property" || strings.HasSuffix(el, ":property")):
+			if declared || tagText(blank, *tag) {
+				return false // a second declaration, or a default as text content
+			}
+			for _, a := range tag.attrs {
+				if a.name == "value" {
 					return false
 				}
 			}
-		}
-	}
-	declared, required := false, false
-	word := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(prop) + `\b`)
-	negated := regexp.MustCompile(`(?i)\bNOT\s*\(?\s*` + regexp.QuoteMeta(prop) + `\b`)
-	for _, t := range tags {
-		el := elemName(blank, t)
-		for _, a := range t.attrs {
-			if a.name != "id" && a.name != "property" {
-				continue
-			}
-			if unresolvable(a.val) || a.val == prop && el != "property" && !strings.HasSuffix(el, ":property") {
+			declared = true
+		case attr.name == "condition" && (el == "launch" || strings.HasSuffix(el, ":launch")):
+			c := strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&", "&quot;", `"`).Replace(attr.val)
+			if negated.MatchString(c) {
 				return false
 			}
-		}
-		switch {
-		case el == "property" || strings.HasSuffix(el, ":property"):
-			id, hasVal := "", false
-			for _, a := range t.attrs {
-				if a.name == "id" {
-					id = a.val
-				}
-				if a.name == "value" {
-					hasVal = true
-				}
-			}
-			if tagText(blank, t) {
-				hasVal = true
-			}
-			if id == prop {
-				if hasVal || declared {
-					return false // a default, or a second declaration: fail closed
-				}
-				declared = true
-			}
-		case el == "launch" || strings.HasSuffix(el, ":launch"):
-			for _, a := range t.attrs {
-				if a.name == "condition" {
-					c := strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&", "&quot;", `"`).Replace(a.val)
-					if word.MatchString(c) && !negated.MatchString(c) {
-						required = true
-					}
-				}
-			}
+			required = true
+		case valueAttrs[attr.name] && attr.val == ref && namesProvider(*tag):
+		default:
+			return false
 		}
 	}
 	return declared && required
+}
+
+// namesProvider is true when a name-like attribute of t is exactly the provider setting.
+func namesProvider(t xmlTag) bool {
+	for _, a := range t.attrs {
+		if nameAttrs[a.name] && providerName.FindString(a.val) == a.val && a.val != "" {
+			return true
+		}
+	}
+	return false
 }
