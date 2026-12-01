@@ -783,6 +783,18 @@ Each is in review under §3.3's own rule ("a dataset that needs another function
 - Published is not installed: the row is the directory's record, `observed_at` is the as-of, and an empty
   directory is zero rows with the sync's freshness label.
 
+**(d2) Grouping-logic reports: USR-12, USR-13, GRP-06, CMP-04 (T-1113).** Four library definitions, no new handler:
+
+- `inventory.users` gains the Count columns `group_count` (explicit groups, primary group left out),
+  `group_count_with_primary` and `group_count_effective` (closure: nested groups and the primary group; empty while
+  the connection's closure is dirty, cut or over budget). They read the `mgrp` `FilterAnchor` (in-scope live groups),
+  so an out-of-scope group is never counted (RP11). `only_primary_group` is a bit about the user's own edges: the one
+  group it is linked to is its primary group, in or out of scope; GRP-06 reads it with `primary_group_id = 513`.
+- `inventory.computers` gains `dns_host_name_count` (computers in scope with the same DNS host name, case-insensitive,
+  the row itself included) over the `twin` `FilterAnchor`, served by `directory_objects_by_dns_key` (0116).
+- The SPN choice of CMP-04 is not shipped: the sync stores only whether an SPN exists (T-2474). The `Member of` list
+  of USR-13 is not shipped (T-2475). Manager Based Users is the one preset with `requires` (`manager_guid`, user).
+
 **(e) Policy rows: SYS-01 over `inventory.policies` (D12).**
 
 - **Grain: one row per policy**: the domain policy of each NC, each `msDS-PasswordSettings`, and, when

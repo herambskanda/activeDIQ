@@ -31,8 +31,17 @@ up)
   pgpass="$(openssl rand -hex 16)"; apppass="$(openssl rand -hex 16)"; ownpass="$(openssl rand -hex 16)"
   cid="$(docker run -d --rm -e POSTGRES_PASSWORD="$pgpass" -p 127.0.0.1::5432 "$PG_IMAGE")"
   echo "$cid" > "$dir/pg.cid"
-  for _ in $(seq 1 60); do docker exec "$cid" pg_isready -U postgres -q 2>/dev/null && break; sleep 1; done
-  docker exec "$cid" pg_isready -U postgres -q || die "PostgreSQL did not come up"
+  # The official postgres image starts a throwaway server to run initdb scripts, stops it, then
+  # starts the real one. pg_isready can pass against that throwaway server, so a client connecting
+  # right after can get "terminating connection due to administrator command" when it shuts down.
+  # Wait for "ready to accept connections" to appear twice in the log (init server, then real one)
+  # before trusting pg_isready.
+  pg_ready_count() { docker logs "$cid" 2>&1 | grep -c 'ready to accept connections' || true; }
+  for _ in $(seq 1 60); do
+    [ "$(pg_ready_count)" -ge 2 ] && docker exec "$cid" pg_isready -U postgres -q 2>/dev/null && break
+    sleep 1
+  done
+  [ "$(pg_ready_count)" -ge 2 ] || die "PostgreSQL did not come up"
   psql_() { docker exec -i "$cid" psql -v ON_ERROR_STOP=1 -q -U postgres "$@"; }
   psql_ -d postgres <<SQL
 CREATE ROLE activediq_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '$ownpass';

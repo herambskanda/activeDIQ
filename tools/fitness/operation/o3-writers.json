@@ -604,7 +604,9 @@
       "ticket": "T-1221",
       "callers": [
         "internal/compose/server.firstOwners.CreateFirstOwner",
-        "internal/compose/server.createLocalAccount"
+        "internal/compose/server.createLocalAccount",
+        "internal/compose/server.bootstrapTenant",
+        "internal/compose/server.provisionTenant"
       ],
       "reason": "Idempotent seed of the built-in roles of a new tenant, in the tenant's bootstrap transaction. Built-in roles are not edited by principals. Widens only in the sense that the roles exist; it assigns them to no one."
     },
