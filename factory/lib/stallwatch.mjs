@@ -19,7 +19,7 @@ import { execFile } from 'node:child_process';
 
 /** Docker CPU (all containers, dockerd, containerd) must rise by this fraction of a core, averaged over a sample, to count as work. */
 export const DOCKER_BUSY_FRACTION = 0.02;
-export const DEFAULT_STALL_MINUTES = 25;
+export const DEFAULT_STALL_MINUTES = 60;
 export const OWNER_LABEL = 'activediq.harness.pid';
 
 /** Containers labelled by the test harness: id -> owner pid; null when Docker cannot be asked in time. */

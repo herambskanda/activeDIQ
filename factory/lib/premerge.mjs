@@ -34,8 +34,8 @@ export const PRE_MERGE_DEFAULTS = Object.freeze({
   enabled: false,
   argv: ['make', '-k', 'ci'],
   timeout_minutes: 120,
-  // Step 1d: a gate run whose whole process tree (plus Docker) shows no progress at all for this many minutes is
-  // stopped as hung and retried, long before `timeout_minutes`. It is "could not judge": never a pass, never a refusal.
+  // Step 1d: a gate run whose whole process tree (plus its own containers) shows no progress at all for this many minutes
+  // (60: a wrong kill costs about 90 minutes of lane, and the real hangs lasted 70+) is stopped as hung and retried, before `timeout_minutes`. It is "could not judge": never a pass, never a refusal.
   // 0 = off. See lib/stallwatch.mjs for what counts as progress.
   stall_minutes: DEFAULT_STALL_MINUTES,
   // T-1067: a cheap check that runs on the merge result BEFORE the full command. Each branch passes
@@ -548,10 +548,11 @@ export const stallMs = (settings) => Math.round((settings.stall_minutes ?? 0) * 
  * Run argv in cwd, both streams to `logFile`. Kills the whole process group on timeout or abort.
  * With `stallMs` a watchdog (lib/stallwatch.mjs) also kills it when nothing in its process tree moved for that long;
  * `stalled` is then true and the exit code means nothing: callers must treat it as "no verdict", like `timedOut`.
- * `stallEveryMs` and `stallProc` are for tests.
+ * `onHalfWindow(note)` is called once per idle stretch when half the window has passed with no progress (to tune the window
+ * from data). `stallEveryMs` and `stallProc` are for tests.
  * @returns {Promise<{code: number, timedOut: boolean, aborted: boolean, stalled: boolean, stallNote?: string}>}
  */
-export function runLogged(argv, cwd, logFile, { timeoutMs, signal, env = process.env, timing = false, timingEveryMs, stallMs = 0, stallEveryMs, stallProc } = {}) {
+export function runLogged(argv, cwd, logFile, { timeoutMs, signal, env = process.env, timing = false, timingEveryMs, stallMs = 0, stallEveryMs, stallProc, onHalfWindow } = {}) {
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   const fd = fs.openSync(logFile, 'w');
   const stopTiming = timing ? startLogTiming(logFile, argv, timingEveryMs) : () => {};
@@ -578,15 +579,19 @@ export function runLogged(argv, cwd, logFile, { timeoutMs, signal, env = process
       const watch = new StallWatch({ rootPid: child.pid, logFile, ...stallProc });
       const every = stallEveryMs ?? Math.min(30_000, Math.max(20, stallMs / 4));
       let sampling = false;
+      let halfSaid = false;
       watchdog = setInterval(async () => {
         if (aborted || timedOut || stalled || sampling) return; // a stop or the timeout already decided
         sampling = true;
         let seen;
         try { await watch.refresh(); seen = watch.sample(); } catch { return; } finally { sampling = false; } // a sampling error is never a hang
         if (aborted || timedOut || stalled) return;
+        const note = `no progress for ${Math.round(seen.idleMs / 600) / 100} minutes (last progress: ${seen.why}; ${seen.treeSize} process(es) in the tree)`;
+        if (seen.idleMs < stallMs / 2) halfSaid = false;
+        else if (!halfSaid && seen.idleMs < stallMs) { halfSaid = true; try { onHalfWindow?.(note); } catch { /* a note only */ } }
         if (seen.idleMs >= stallMs) {
           stalled = true;
-          stallNote = `no progress for ${Math.round(seen.idleMs / 600) / 100} minutes (last: ${seen.why}; ${seen.treeSize} process(es) in the tree)`;
+          stallNote = note;
           stop();
         }
       }, every);
@@ -599,7 +604,7 @@ export function runLogged(argv, cwd, logFile, { timeoutMs, signal, env = process
     });
     child.on('close', (code) => {
       stopTiming(); clearTimeout(timer); clearInterval(watchdog); signal?.removeEventListener('abort', onAbort); fs.closeSync(fd);
-      resolve({ code: code ?? -1, timedOut, aborted, stalled, stallNote });
+      resolve({ code: code ?? -1, timedOut, aborted, stalled, stallNote, stallMinutes: stallMs / 60_000 });
     });
   });
 }
@@ -609,10 +614,15 @@ export function runLogged(argv, cwd, logFile, { timeoutMs, signal, env = process
  * merges and nothing is refused, and the dispatcher counts it in the no-verdict streak (gatestreak.mjs) and retries.
  */
 export function stalledError(ctx, what, ran, log) {
-  const text = `pre-merge: ${what} was stopped as hung: ${ran.stallNote} (${log})`;
+  // The text up to ". Logs: " is the error class of the no-verdict streak (gatestreak.mjs `errorClass`), so it must not
+  // carry anything that differs between stalls (the reason, the train, the log); that detail comes after it.
+  const text = `pre-merge: the gate run was stopped as hung (no progress for ${ran.stallMinutes} minutes). Logs: ${log}. ${what}: ${ran.stallNote}`;
   try { appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text }); } catch { /* the event is a note; the error is the signal */ }
   return new FactoryError(text);
 }
+
+/** The half-window note of a watched run, as an event: `runLogged`'s `onHalfWindow`. */
+export const halfWindowNote = (ctx, what) => (note) => appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `pre-merge: ${what} is half way to being stopped as hung: ${note}` });
 
 export function readLog(file) {
   const size = fs.statSync(file).size;
@@ -870,7 +880,7 @@ async function baseline(ctx, settings, mainSha, mainTree, { signal }) {
   const identity = await addDetached(ctx, dir, mainSha);
   try {
     const startedAt = new Date();
-    const ran = await runLogged(settings.argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true, stallMs: stallMs(settings) });
+    const ran = await runLogged(settings.argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true, stallMs: stallMs(settings), onHalfWindow: halfWindowNote(ctx, 'the baseline run on main') });
     if (ran.aborted) throw new FactoryError(`pre-merge: the baseline run on main was stopped (${log})`);
     if (ran.stalled) throw stalledError(ctx, 'the baseline run on main', ran, log);
     if (ran.timedOut) {
@@ -1114,7 +1124,7 @@ async function completeRun(ctx, settings, dir, identity, code, log, { signal, ba
   const flags = settings.argv.slice(1).filter((a) => a.startsWith('-') || a.includes('='));
   const argv = ['make', ...(flags.includes('-k') ? flags : ['-k', ...flags]), ...jobs];
   const log2 = log.replace(/\.log$/, '-skipped.log');
-  const ran = await runLogged(argv, dir, log2, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true, stallMs: stallMs(settings) });
+  const ran = await runLogged(argv, dir, log2, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true, stallMs: stallMs(settings), onHalfWindow: halfWindowNote(ctx, `the run of the jobs behind ${failed.join(', ')}`) });
   if (ran.aborted) throw new FactoryError(`pre-merge: the run of the jobs behind ${failed.join(', ')} was stopped (${log2})`);
   if (ran.stalled) throw stalledError(ctx, `the run of the jobs behind ${failed.join(', ')}`, ran, log2);
   if (ran.timedOut) return { why: `${failed.join(', ')} failed and the run of the ${jobs.length} job(s) behind it (${jobs.join(', ')}) timed out` };
@@ -1206,7 +1216,7 @@ async function retryFailedJobs(ctx, settings, dir, head, log, members, { signal 
   const asked = settings.argv[0] === 'make' ? new Set([...head.keys()].map((k) => /^FAILED (\S+)$/.exec(k)?.[1]).filter(Boolean)) : null;
   let failed = false;
   for (const r of runs) {
-    const ran = await runLogged(r.argv, dir, r.log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: false, stallMs: stallMs(settings) });
+    const ran = await runLogged(r.argv, dir, r.log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: false, stallMs: stallMs(settings), onHalfWindow: halfWindowNote(ctx, 'the re-run of the failed jobs') });
     if (ran.aborted) throw new FactoryError(`pre-merge: the re-run of the failed jobs was stopped (${r.log})`);
     if (ran.stalled) throw stalledError(ctx, 'the re-run of the failed jobs', ran, r.log);
     if (ran.timedOut) return null;
@@ -1433,7 +1443,7 @@ export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pi
     const withRenumber = (verdict) => ({ ...verdict, mainSha, ...(renumber ? { renumber } : {}) });
     const withTiming = (text) => (numberingSeconds === null ? text : `${text}; migration numbering checked in ${numberingSeconds} s`);
     const startedAt = new Date();
-    const ran = await runLogged(settings.argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true, stallMs: stallMs(settings) });
+    const ran = await runLogged(settings.argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true, stallMs: stallMs(settings), onHalfWindow: halfWindowNote(ctx, `${settings.argv.join(' ')} on ${label}`) });
     if (ran.stalled) throw stalledError(ctx, `${settings.argv.join(' ')} on ${label}`, ran, log);
     if (ran.timedOut) throw new FactoryError(`pre-merge: ${settings.argv.join(' ')} on ${label} timed out after ${settings.timeout_minutes} minutes (${log})`);
     if (ran.aborted) throw new FactoryError(`pre-merge: the run for ${label} was stopped (${log})`);

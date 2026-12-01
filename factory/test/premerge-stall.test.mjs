@@ -54,6 +54,20 @@ describe('runLogged watchdog on real process trees', () => {
     assert.deepEqual([ran.stalled, ran.code], [false, 0]);
   });
 
+  test('half way through the window the idle run is noted once, with the last progress reason', async () => {
+    const notes = [];
+    const ran = await run(tree(IDLE), { stallMs: 1600, timeoutMs: 20_000, onHalfWindow: (n) => notes.push(n) });
+    assert.equal(ran.stalled, true);
+    assert.equal(notes.length, 1);
+    assert.match(notes[0], /no progress for .* minutes \(last progress: .*process/);
+  });
+
+  test('a busy run is never noted as half way', async () => {
+    const notes = [];
+    await run(tree(BUSY), { stallMs: 1600, onHalfWindow: (n) => notes.push(n) });
+    assert.deepEqual(notes, []);
+  });
+
   test('the setting off (0) never stops a silent run: the timeout still does', async () => {
     const ran = await run(tree(IDLE), { stallMs: 0, timeoutMs: 1500 });
     assert.deepEqual([ran.stalled, ran.timedOut], [false, true]);
@@ -265,26 +279,35 @@ describe('StallWatch', () => {
 // ---- settings, the streak, the gate --------------------------------------------------------
 
 describe('settings and no-verdict handling', () => {
-  test('stall_minutes: default 25, 0 or a fraction allowed, junk refused', () => {
-    assert.equal(preMergeSettings({}).stall_minutes, 25);
+  test('stall_minutes: default 60, 0 or a fraction allowed, junk refused', () => {
+    assert.equal(preMergeSettings({}).stall_minutes, 60);
     assert.equal(preMergeSettings({ dispatcher: { pre_merge: { stall_minutes: 0 } } }).stall_minutes, 0);
     assert.equal(preMergeSettings({ dispatcher: { pre_merge: { stall_minutes: 0.5 } } }).stall_minutes, 0.5);
     for (const bad of [-1, '25', null, NaN, Infinity]) assert.throws(() => preMergeSettings({ dispatcher: { pre_merge: { stall_minutes: bad } } }), /stall_minutes/);
   });
 
-  test('repeated hangs are one error class and count in the no-verdict streak, which escalates at the third', () => {
+  test('three stalls with different reasons and train labels are one error class: streak 3, one escalation', () => {
     const ctx = { stateDir: tmp() };
-    const mk = (n, id) => new Error(`pre-merge: make -k -j2 -O ci on the train T-${id} was stopped as hung: no progress for ${n} minutes (last: process 9 used CPU; 7 process(es) in the tree) (/s/premerge/train-${id}-ab12cd34.log)`);
-    assert.equal(errorClass(mk(25.01, 1)), errorClass(mk(26.4, 2)));
-    assert.deepEqual([1, 2, 3, 4].map((i) => noteNoVerdict(ctx, mk(25, i), 'abc1234').escalate), [false, false, true, false]);
-    clearNoVerdict(ctx);
+    const f = makeFactory();
+    try {
+      const mk = (label, why, minutes, log) => stalledError(f.ctx, `make -k -j2 -O ci on ${label}`, { stallMinutes: minutes, stallNote: `no progress for ${minutes + 0.3} minutes (last progress: ${why}; 7 process(es) in the tree)` }, log);
+      const errs = [
+        mk('the train T-1485, T-1735', 'process 9 used CPU', 60, '/s/premerge/train-T-1485+T-1735-ab12cd34.log'),
+        mk('the train T-1501', 'a container ended', 61, '/s/premerge/T-1501-ee99.log'),
+        mk('T-0007', 'start', 60, '/s/premerge/T-0007-0011.log'),
+      ];
+      assert.equal(new Set(errs.map(errorClass)).size, 1, errs.map(errorClass).join(' | '));
+      assert.deepEqual(errs.map((e) => noteNoVerdict(ctx, e, 'abc1234').escalate), [false, false, true]);
+      assert.equal(noteNoVerdict(ctx, errs[0], 'abc1234').count, 4);
+      clearNoVerdict(ctx);
+    } finally { f.cleanup(); }
   });
 
   test('stalledError names the log and writes an event', () => {
     const f = makeFactory();
     try {
-      const err = stalledError(f.ctx, 'the run', { stallNote: 'no progress for 25 minutes (x)' }, '/l/a.log');
-      assert.match(err.message, /stopped as hung.*no progress for 25 minutes.*\/l\/a\.log/);
+      const err = stalledError(f.ctx, 'the run', { stallMinutes: 25, stallNote: 'no progress for 25.1 minutes (x)' }, '/l/a.log');
+      assert.match(err.message, /^pre-merge: the gate run was stopped as hung \(no progress for 25 minutes\)\. Logs: \/l\/a\.log\. the run: no progress for 25\.1 minutes \(x\)/);
       assert.ok(readRecentEvents(f.ctx, 20).some((e) => /stopped as hung/.test(e.text)));
     } finally { f.cleanup(); }
   });
@@ -308,7 +331,7 @@ describe('the gate', () => {
   test('a hung gate run throws (no verdict, no pass, no refusal), cleans up, and says so in an event', async () => {
     const f = setup({ stall_minutes: 0.01 });
     try {
-      await assert.rejects(runPreMergeGate(f.ctx, await branch(f)), (e) => /-e .* on T-0001 was stopped as hung/.test(e.message) && !/timed out/.test(e.message) && !e.ticketIds);
+      await assert.rejects(runPreMergeGate(f.ctx, await branch(f)), (e) => /^pre-merge: the gate run was stopped as hung[\s\S]*-e .* on T-0001: no progress/.test(e.message) && !/timed out/.test(e.message) && !e.ticketIds);
       assert.equal(git(f.root, 'worktree', 'list').split('\n').filter((l) => l.includes('.premerge')).length, 0, 'scratch worktree removed');
       assert.ok(readRecentEvents(f.ctx, 20).some((e) => /stopped as hung/.test(e.text)));
     } finally { f.cleanup(); }
@@ -318,7 +341,7 @@ describe('the gate', () => {
     const hang = "if (process.cwd().includes('.premerge/base-')) setTimeout(()=>{},60000); else { console.error('x.go:1: P1 (ADR-0002 fitness function): finding'); process.exit(1); }";
     const f = setup({ stall_minutes: 0.01, argv: ['node', '-e', hang] });
     try {
-      await assert.rejects(runPreMergeGate(f.ctx, await branch(f)), /the baseline run on main was stopped as hung/);
+      await assert.rejects(runPreMergeGate(f.ctx, await branch(f)), /stopped as hung[\s\S]*the baseline run on main: no progress/);
     } finally { f.cleanup(); }
   });
 
@@ -335,5 +358,34 @@ describe('the gate', () => {
       const v = await runPreMergeGate(f.ctx, await branch(f));
       assert.equal(v.status, 'pass');
     } finally { f.cleanup(); }
+  });
+});
+
+// ---- the other two wirings: the held-back jobs' run and the failed-job re-run ----------------------------------------------
+
+describe('a hung re-run is no verdict (make fixtures; hangs only in a candidate tree)', () => {
+  const ONCE = (name) => `@case "$$PWD" in *cand-*) if [ ! -e ${name}.marker ]; then touch ${name}.marker; exit 1; fi;; esac`;
+  const gate = async (makefile, expect) => {
+    const f = makeFactory({ config: (c) => { c.dispatcher.pre_merge = { enabled: true, argv: ['make', '-k', 'ci'], timeout_minutes: 5, retry_failed_jobs: true, stall_minutes: 0.04 }; } });
+    initRepo(f.root);
+    fs.writeFileSync(path.join(f.root, 'Makefile'), makefile);
+    commitAll(f.root, 'ci fixture');
+    try {
+      const wt = await ensureWorktree(f.ctx, 'T-9001');
+      fs.writeFileSync(path.join(wt.path, 'w.txt'), 'w\n');
+      commitAll(wt.path, 'work');
+      await assert.rejects(runPreMergeGate(f.ctx, { id: 'T-9001', title: 'work', wt }), (e) => expect.test(e.message) && !e.ticketIds && !/blocked|refus/.test(e.message));
+      assert.equal(git(f.root, 'worktree', 'list').split('\n').filter((l) => l.includes('.premerge')).length, 0, 'scratch worktree removed');
+    } finally { f.cleanup(); }
+  };
+
+  test('the run of the jobs a failed setup job held back', async () => {
+    // install fails once (the full run); the held-back run then starts `tests`, which hangs
+    await gate(`ci: tests\ninstall:\n\t${ONCE('install')}\ntests: install\n\t@case "$$PWD" in *cand-*) sleep 60;; esac\n`, /stopped as hung[\s\S]*the run of the jobs behind install: no progress/);
+  });
+
+  test('the re-run of the failed jobs', async () => {
+    // flaky fails once (the full run); its re-run hangs
+    await gate('ci: stable flaky\nstable:\n\t@true\nflaky:\n\t@case "$$PWD" in *cand-*) if [ ! -e flaky.marker ]; then touch flaky.marker; exit 1; else sleep 60; fi;; esac\n', /stopped as hung[\s\S]*the re-run of the failed jobs: no progress/);
   });
 });
