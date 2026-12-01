@@ -39,6 +39,11 @@ var (
 	// client_encoding is not UTF8: the guard's scanner reads UTF-8 text and cannot tell where a quote
 	// ends once a multibyte client encoding (SJIS, BIG5, GBK, ...) is in force.
 	ErrClientEncoding = fmt.Errorf("%w: the session client_encoding is not UTF8", ErrTxControl)
+
+	// ErrQueryOption is returned by Tx.Exec, Query and QueryRow when the leading arguments include a pgx
+	// per-call option that changes how parameters are sent or results are encoded: QueryExecModeSimpleProtocol
+	// (client-side interpolation, SQL-20), QueryResultFormats or QueryResultFormatsByOID. No SQL has been sent.
+	ErrQueryOption = errors.New("store: this pgx per-call option is not allowed as a statement argument")
 )
 
 // BeforeCommitFunc runs after the body of a transaction and before COMMIT, in the same transaction,
