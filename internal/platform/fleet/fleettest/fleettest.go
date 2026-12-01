@@ -12,6 +12,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
 	"math/big"
 	"net"
 	"sync"
@@ -81,7 +82,9 @@ func (a Authority) ServerCert(t testing.TB) tls.Certificate {
 	return tls.Certificate{Certificate: [][]byte{der, a.Cert.Raw}, PrivateKey: k}
 }
 
-// ClientCert is a connector component certificate for (tid, comp) signed by a.
+// ClientCert is a connector component certificate for (tid, comp) signed by a. It is loaded the way
+// a component loads its persisted leaf (dial.State: tls.X509KeyPair over the PEM leaf and key), so
+// the component presents its leaf alone.
 func (a Authority) ClientCert(t testing.TB, tid tenant.ID, comp string) tls.Certificate {
 	t.Helper()
 	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -89,7 +92,16 @@ func (a Authority) ClientCert(t testing.TB, tid tenant.ID, comp string) tls.Cert
 		URIs:        fleet.URIs(tid, "connector", comp),
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, KeyUsage: x509.KeyUsageDigitalSignature,
 	}, k.Public())
-	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: k}
+	kder, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := tls.X509KeyPair(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kder}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pair
 }
 
 // Methods is the auth class of every method of sd, the generated fleet contract's service
