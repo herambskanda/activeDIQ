@@ -10,6 +10,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tablekind"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -97,8 +98,18 @@ func (SourceAllow) Get(ctx context.Context, tx store.Tx, t tenant.ID) ([]netip.P
 }
 
 // Set replaces the list after validating it; an empty list clears the restriction. A malformed entry
-// refuses the save with ErrBadSourceCIDR and changes nothing.
-func (s SourceAllow) Set(ctx context.Context, tx store.Tx, t tenant.ID, entries []string, by authority.Chain) error {
+// refuses the save with ErrBadSourceCIDR and changes nothing. It is a configuration write (ADR-0005 rule 10),
+// so it takes the step of the Action that authorises it and writes only in that step's transaction; the
+// actor is the step's initiator chain.
+func (s SourceAllow) Set(ctx context.Context, st step.Step, t tenant.ID, entries []string) error {
+	if err := st.Valid(); err != nil {
+		return err
+	}
+	return s.set(ctx, st.Tx(), t, entries, st.Actor())
+}
+
+// set is Set's body, split out so tests can drive it without a runner-minted step.
+func (s SourceAllow) set(ctx context.Context, tx store.Tx, t tenant.ID, entries []string, by authority.Chain) error {
 	list, err := ParseSourceAllow(entries)
 	if err != nil {
 		return err

@@ -52,7 +52,7 @@ func TestAN8SourceAllowList(t *testing.T) {
 	by := authority.Chain{Requester: authority.Principal{ID: "system", Kind: authority.System}}
 	set := func(entries ...string) error {
 		return r.db.WithTenant(ctx, r.ten, func(ctx context.Context, tx store.Tx) error {
-			return SourceAllow{Audit: r.snk, Clock: r.l.Clock}.Set(ctx, tx, r.ten, entries, by)
+			return SourceAllow{Audit: r.snk, Clock: r.l.Clock}.set(ctx, tx, r.ten, entries, by)
 		})
 	}
 	if err := set("198.51.100.0/24"); err != nil {
