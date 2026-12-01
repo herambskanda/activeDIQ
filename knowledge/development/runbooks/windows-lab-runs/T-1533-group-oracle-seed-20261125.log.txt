@@ -1,0 +1,8 @@
+OBS|principals created this run: 0
+OBS|groups ensured: 108
+OBS|FSP member: CN=S-1-5-21-1111111111-2222222222-3333333333-1105,CN=ForeignSecurityPrincipals,DC=win,DC=activediq,DC=test
+OBS|GG-Oracle-Primary member values: 0
+OBS|GG-Oracle-PrimaryOnly member values: 0
+OBS|GG-Oracle-Top member values: 4
+OBS|done
+EXIT|0
