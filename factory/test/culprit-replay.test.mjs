@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { packageDetails, planDrop } from '../lib/culprit.mjs';
 import { newFindings } from '../lib/premerge.mjs';
 
+const BOTH = { adds: () => true }; // both T-1113 and T-1555 add Admin.CreateComputer (confirmed from their diffs by the dispatcher)
 const load = (name) => JSON.parse(fs.readFileSync(fileURLToPath(new URL(`./fixtures/culprit/${name}`, import.meta.url)), 'utf8'));
 const detailsOf = (fx) => packageDetails([fx.log.join('\n')]);
 
@@ -30,7 +31,7 @@ test('2026-12-01 T-1421 train: T-0847 is dropped (certain), the other four are g
 test('2026-11-30 T-1113/T-1555 train: both added Admin.CreateComputer; the later T-1555 goes back with no strike, four are gated again', () => {
   const fx = load('train-labadmin-clash.json');
   // Before: labadmin.go was changed by two members, the package FAIL was owned by two, so the plan was null and 3 more runs were spent.
-  const plan = planDrop(fx.findings, fx.members, detailsOf(fx));
+  const plan = planDrop(fx.findings, fx.members, detailsOf(fx), BOTH);
   assert.equal(plan.drop.size, 0, 'nobody is refused for an interaction');
   assert.deepEqual([...plan.interaction.keys()], ['T-1555']);
   assert.deepEqual(plan.interaction.get('T-1555'), { with: ['T-1113'], file: 'internal/connector/labadmin/labadmin.go', ident: 'Admin.CreateComputer' });
@@ -44,7 +45,7 @@ test('the compiler/fitness warning lines of the same incident (the gate dropped 
   const fx = load('train-labadmin-clash.json');
   const warn = 'fitness-objectid: warning: github.com/skenzeriq/activediq/internal/connector/labadmin: <root>/internal/connector/labadmin/labadmin.go:98:17: method Admin.CreateComputer already declared at <root>/internal/connector/labadmin/labadmin.go:81:17';
   for (const findings of [[warn], [warn, 'FAILED fitness-objectid']]) {
-    const plan = planDrop(findings, fx.members);
+    const plan = planDrop(findings, fx.members, new Map(), BOTH);
     assert.deepEqual([...plan.interaction.keys()], ['T-1555']);
     assert.deepEqual(plan.keep, ['T-1113', 'T-1491', 'T-1527', 'T-1580']);
   }

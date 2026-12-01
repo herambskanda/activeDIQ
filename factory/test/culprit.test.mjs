@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bareFinding, blameFindings, classifyFinding, packageDetails, planDrop } from '../lib/culprit.mjs';
+import { bareFinding, blameFindings, classifyFinding, clashCandidates, diffAddsDeclaration, packageDetails, planDrop } from '../lib/culprit.mjs';
 
 const A = { id: 'T-1', files: ['internal/compose/server/directory.go', 'internal/directory/inventory/a_test.go'] };
 const B = { id: 'T-2', files: ['internal/platform/rbac/catalog.go', 'tools/ci/ci.mk'] };
@@ -129,13 +129,14 @@ test('located findings: fitness warnings, compiler lines and detail lines name t
     { kind: 'path', path: 'internal/connector/labadmin/labadmin.go', clash: 'Admin.CreateComputer' });
   assert.deepEqual(classifyFinding('internal/connector/labadmin/labadmin.go: method Admin.CreateComputer already declared at internal/connector/labadmin/labadmin.go:81:17'),
     { kind: 'path', path: 'internal/connector/labadmin/labadmin.go', clash: 'Admin.CreateComputer' });
-  assert.deepEqual(classifyFinding('internal/x/y.go: undefined: Foo'), { kind: 'path', path: 'internal/x/y.go' });
+  assert.deepEqual(classifyFinding('internal/x/y.go: undefined: Foo'), { kind: 'path', path: 'internal/x/y.go', soft: true });
   assert.deepEqual(classifyFinding('<root>/internal/x/y.go: Foo redeclared in this block'), { kind: 'path', path: 'internal/x/y.go', clash: 'Foo' });
   assert.deepEqual(classifyFinding('callers_test.go: ../../../internal/compose/server/labredial_lab.go:188:28: ReadReplicationStatus referenced outside the reports run path'),
     { kind: 'path', path: 'internal/compose/server/labredial_lab.go' });
   assert.deepEqual(classifyFinding('check_test.go: want no violations; got:'), { kind: 'detail' });
 });
 
+const BOTH = { adds: () => true }; // both members add the declaration
 const PKG = 'github.com/skenzeriq/activediq/internal/connector/replstatus';
 const LOGGED = ['--- FAIL: TestX (0.69s)', '    callers_test.go:58: ../../../internal/compose/server/labredial_lab.go:188:28: referenced outside', 'FAIL', `FAIL\t${PKG}\t0.8s`].join('\n');
 
@@ -183,7 +184,7 @@ test('a failing package is explained by a blamed file: it is that file\'s packag
   const opLog = 'FAIL\tgithub.com/skenzeriq/activediq/tools/fitness/operation\t9s\n';
   const r = blameFindings([clash, 'FAIL github.com/skenzeriq/activediq/internal/connector/labadmin', 'FAIL github.com/skenzeriq/activediq/tools/fitness/operation',
     'FAIL github.com/skenzeriq/activediq/internal/platform/store'], [one, M, two],
-  packageDetails([`    o2_test.go:361: /w/cand/internal/connector/labadmin/labadmin.go:98:17: method X already declared\n${opLog}`]));
+  packageDetails([`    o2_test.go:361: /w/.premerge/cand-x/internal/connector/labadmin/labadmin.go:98:17: method X already declared\n${opLog}`]), BOTH);
   assert.equal(r.explained, 2, 'the culprit file\'s own package (two owners), and a package whose output names the culprit file');
   assert.deepEqual(r.unmapped, ['FAIL github.com/skenzeriq/activediq/internal/platform/store'], 'an unrelated package stays unexplained');
 });
@@ -192,7 +193,7 @@ test('interaction: the same declaration in a file two members changed sends the 
   const a = { id: 'T-1', files: ['internal/connector/labadmin/labadmin.go'] };
   const b = { id: 'T-2', files: ['docs/x.md'] };
   const c = { id: 'T-3', files: ['internal/connector/labadmin/labadmin.go'] };
-  const plan = planDrop(['internal/connector/labadmin/labadmin.go: method Admin.CreateComputer already declared at internal/connector/labadmin/labadmin.go:81:17'], [a, b, c]);
+  const plan = planDrop(['internal/connector/labadmin/labadmin.go: method Admin.CreateComputer already declared at internal/connector/labadmin/labadmin.go:81:17'], [a, b, c], new Map(), BOTH);
   assert.equal(plan.drop.size, 0);
   assert.deepEqual([...plan.interaction.entries()], [['T-3', { with: ['T-1'], file: 'internal/connector/labadmin/labadmin.go', ident: 'Admin.CreateComputer' }]]);
   assert.deepEqual(plan.keep, ['T-1', 'T-2']);
@@ -200,7 +201,7 @@ test('interaction: the same declaration in a file two members changed sends the 
 
 test('a duplicate declaration in a file ONE member changed is that member\'s own fault (certain, refused with a strike)', () => {
   const a = { id: 'T-1', files: ['internal/x/y.go'] };
-  const plan = planDrop(['internal/x/y.go: Foo redeclared in this block'], [a, M]);
+  const plan = planDrop(['internal/x/y.go: Foo redeclared in this block'], [a, M], new Map(), BOTH);
   assert.deepEqual([...plan.drop.keys()], ['T-1']);
   assert.equal(plan.interaction.size, 0);
 });
@@ -214,10 +215,89 @@ test('a plain two-owner finding that is not a declaration clash stays ambiguous'
 test('a ticket with a certain finding and a clash is refused, not sent back for free', () => {
   const a = { id: 'T-1', files: ['internal/x/y.go', 'p/q.go'] };
   const b = { id: 'T-2', files: ['internal/x/y.go'] };
-  const plan = planDrop(['internal/x/y.go: Foo redeclared in this block', 'p/q.go: [x] y'], [a, b]);
+  const plan = planDrop(['internal/x/y.go: Foo redeclared in this block', 'p/q.go: [x] y'], [a, b], new Map(), BOTH);
   assert.deepEqual([...plan.drop.keys()], ['T-1']);
   assert.deepEqual([...plan.interaction.keys()], ['T-2']);
-  const later = planDrop(['internal/x/y.go: Foo redeclared in this block', 'p/q.go: [x] y'], [b, a]);
+  const later = planDrop(['internal/x/y.go: Foo redeclared in this block', 'p/q.go: [x] y'], [b, a], new Map(), BOTH);
   assert.deepEqual([...later.drop.keys()], ['T-1']);
   assert.equal(later.interaction.size, 0, 'the later member is already refused with a strike');
+});
+
+// ---- review fixes (step 2a follow-up) ----
+const CLASH = 'internal/connector/labadmin/labadmin.go: method Admin.CreateComputer already declared at internal/connector/labadmin/labadmin.go:81:17';
+const GOMOD = 'go.mod: F2 (ADR-0001 rule 2): CGO_ENABLED=0 go build ./... fails for linux/amd64:';
+const LAB = (id) => ({ id, files: ['internal/connector/labadmin/labadmin.go'] });
+
+test('H2: go.mod, generated and knowledge files never give certain ownership: the member that changed go.mod is not dropped for a build-failure header', () => {
+  const a = { id: 'T-A', files: ['go.mod', 'go.sum'] };
+  const plan = planDrop([GOMOD, CLASH], [a, LAB('T-B'), LAB('T-C')], new Map(), BOTH);
+  assert.equal(plan.drop.size, 0, 'T-A is not refused');
+  assert.equal(plan.suspect.size, 0);
+  assert.deepEqual([...plan.interaction.keys()], ['T-C']);
+  assert.deepEqual(plan.keep, ['T-A', 'T-B']);
+  assert.deepEqual(plan.residual, [GOMOD], 'the header is unplaced, not blamed');
+  for (const f of ['go.sum', 'Makefile', 'tools/ci/ci.mk', 'tools/ci/proof.sh', 'internal/x/owners.gen.tsv', 'internal/x/modules.gen.go', 'api/v1/foo.gen.go', 'knowledge/a/b.md', 'tools/x/rules.mk']) {
+    assert.equal(planDrop([`${f}: F2 (ADR-0001 rule 2): something`], [{ id: 'T-A', files: [f] }, M]), null, f);
+  }
+});
+
+test('M2: a clash is an interaction only when BOTH members add the declaration', () => {
+  const f = [CLASH];
+  assert.equal(planDrop(f, [LAB('T-1'), LAB('T-2')]), null, 'unknown: no strike-free route and no guess');
+  assert.equal(planDrop(f, [LAB('T-1'), LAB('T-2')], new Map(), { adds: () => false }), null);
+  const onlyLater = planDrop(f, [LAB('T-1'), LAB('T-2')], new Map(), { adds: (id) => id === 'T-2' });
+  assert.deepEqual([...onlyLater.drop.keys()], ['T-2'], 'only T-2 adds it: its own fault, an ordinary strike');
+  assert.equal(onlyLater.interaction.size, 0);
+  assert.equal(planDrop(f, [LAB('T-1'), LAB('T-2')], new Map(), BOTH).interaction.size, 1);
+});
+
+test('diffAddsDeclaration and clashCandidates read the declaration out of a -U0 diff', () => {
+  assert.equal(diffAddsDeclaration('+func (a *Admin) CreateComputer(x int) {\n', 'Admin.CreateComputer'), true);
+  assert.equal(diffAddsDeclaration('+func Dup() {}\n', 'Dup'), true);
+  assert.equal(diffAddsDeclaration('-func (a *Admin) CreateComputer() {\n+\treturn CreateComputerX\n', 'Admin.CreateComputer'), false);
+  assert.equal(diffAddsDeclaration('+// CreateComputer docs\n', 'Admin.CreateComputer'), false);
+  assert.deepEqual(clashCandidates([CLASH, CLASH, 'FAILED x']), [{ file: 'internal/connector/labadmin/labadmin.go', ident: 'Admin.CreateComputer' }]);
+});
+
+test('L1: a hostile 200 KB line is classified and scanned in milliseconds', () => {
+  const evil = `a.go: ${'../'.repeat(70000)}x`;
+  const t0 = performance.now();
+  assert.equal(classifyFinding(evil).kind, 'other');
+  assert.equal(classifyFinding(`x_test.go: ${'../'.repeat(70000)}`).kind, 'other');
+  const d = new Map([['internal/a', [evil, `${'a/'.repeat(100000)}z.go:1`]]]);
+  planDrop([`FAIL github.com/skenzeriq/activediq/internal/a`, 'internal/b/y.go: [x] y'], [{ id: 'T-1', files: ['internal/b/y.go'] }, M], d);
+  assert.ok(performance.now() - t0 < 200, `took ${performance.now() - t0} ms`);
+});
+
+test('M1: a goroutine dump or stack frame with an absolute path that merely ends like a changed file blames nobody', () => {
+  const root = { id: 'T-1', files: ['main.go'] };
+  const dump = ['goroutine 1 [running]:', 'main.main()', '\t/usr/local/src/cmd/foo/main.go:12 +0x1d', `FAIL\t${PKG}\t0.1s`].join('\n');
+  assert.equal(planDrop([`FAIL ${PKG}`], [root, M], packageDetails([dump])), null, 'a root-level main.go is not /x/cmd/foo/main.go');
+  const deep = { id: 'T-1', files: ['cmd/foo/main.go'] };
+  assert.equal(planDrop([`FAIL ${PKG}`], [deep, M], packageDetails([dump])), null, 'a suffix of an absolute path outside the gate scratch tree is not the changed file');
+  const scratch = `    x_test.go:5: /h/.premerge/cand-train-T-1+T-2-1-ab/cmd/foo/main.go:12: bad\nFAIL\t${PKG}\t0.1s`;
+  assert.deepEqual([...planDrop([`FAIL ${PKG}`], [deep, M], packageDetails([scratch])).drop.keys()], ['T-1'], 'the gate\'s own scratch path is exact');
+});
+
+test('M1: an undefined symbol may be another member\'s removal: likely (gated alone, no strike), not certain', () => {
+  const user = { id: 'T-1', files: ['internal/x/use.go'] };
+  const remover = { id: 'T-2', files: ['internal/x/lib.go'] };
+  const plan = planDrop(['internal/x/use.go: undefined: Foo'], [user, remover]);
+  assert.equal(plan.drop.size, 0);
+  assert.deepEqual([...plan.suspect.keys()], ['T-1']);
+  for (const msg of ['cannot use x (variable of type int) as string value', 'a.B has no field or method C', 'not enough arguments in call to f']) {
+    assert.equal(planDrop([`internal/x/use.go: ${msg}`], [user, remover]).drop.size, 0, msg);
+  }
+  const alone = planDrop(['internal/x/use.go: undefined: Foo'], [user, M]);
+  assert.deepEqual([...alone.drop.keys()], ['T-1'], 'nobody else changed Go code: its own fault');
+  // the same through a package's own output
+  const out = `    use_test.go:5: internal/x/use.go:9:2: undefined: Foo\nFAIL\tgithub.com/skenzeriq/activediq/internal/y\t1s`;
+  const viaPkg = planDrop(['FAIL github.com/skenzeriq/activediq/internal/y'], [user, remover], packageDetails([out]));
+  assert.equal(viaPkg, null, 'a soft error through a package roll-up is no certain evidence either');
+});
+
+test('(a) suspects only plus an unplaced finding still returns null: the veto that remains', () => {
+  const pkg = 'FAIL github.com/skenzeriq/activediq/internal/platform/rbac';
+  assert.ok(planDrop([pkg], [A, B, C]));
+  assert.equal(planDrop([pkg, 'some odd finding'], [A, B, C]), null);
 });

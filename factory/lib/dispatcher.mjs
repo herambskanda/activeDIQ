@@ -35,7 +35,7 @@ import { postMergeVerifySettings, readKnownFindings, runPostMergeVerify } from '
 import { git } from './git.mjs';
 import { loadPrescreenPass, savePrescreenPass } from './prescreenpass.mjs';
 import { diskCleanupSettings, lastCleanupMs, runDiskCleanup } from './diskcleanup.mjs';
-import { packageDetails, planDrop } from './culprit.mjs';
+import { clashCandidates, diffAddsDeclaration, packageDetails, planDrop } from './culprit.mjs';
 import { effectiveTrainSize, mustGoAlone } from './trainsize.mjs';
 import { recordShadowSkip, runShadowGate, shadowGateSettings } from './shadowgate.mjs';
 import {
@@ -59,6 +59,7 @@ export { selectCandidates, launchGate } from './candidates.mjs';
 /** At most this many conflicting tickets are reopened in one merge pass, so a long run of them cannot start a burst of reworks. */
 const MAX_PRESCREEN_FAILURES = 3;
 const MAX_CONFLICT_REOPENS_PER_PASS = 5;
+const MAX_INTERACTION_REQUEUES = 2; // holds for a clash with another member before the next one counts as a gate strike
 
 export function diskFreeBytes(dir) {
   try {
@@ -518,7 +519,7 @@ export class Dispatcher {
     const concurrency = gated ? settings.concurrency : 1;
     if (gated && this.gateLanes.length >= concurrency) { await this.guard('pre-screen', () => this.prescreenAhead(settings)); return; }
     const claimed = new Set(this.gateLanes.flatMap((lane) => lane.ids));
-    const done = listEntities(this.ctx, 'tickets').filter((t) => t.status === 'done' && !claimed.has(t.id));
+    const done = this.settleInteractionHolds(listEntities(this.ctx, 'tickets').filter((t) => t.status === 'done' && !claimed.has(t.id)));
     const code = (t) => isCodeType(this.ctx.config, t.type);
     const stranded = done.some((t) => !code(t)) ? await branchesAheadOfMain(this.ctx) : new Map();
     const pending = done.filter((t) => (code(t) ? t.links?.worktree : stranded.has(t.id)));
@@ -609,7 +610,7 @@ export class Dispatcher {
     const { ctx } = this;
     const claimed = new Set(this.gateLanes.flatMap((lane) => lane.ids));
     const all = listEntities(ctx, 'tickets');
-    const done = all.filter((t) => t.status === 'done' && !claimed.has(t.id) && isCodeType(ctx.config, t.type) && t.links?.worktree);
+    const done = all.filter((t) => t.status === 'done' && !claimed.has(t.id) && isCodeType(ctx.config, t.type) && t.links?.worktree && !(t.merge_after ?? []).length);
     const head = this.heldOnMain.size ? await mainSha(ctx) : null;
     let reach = settings.prescreen_lookahead || Math.max(1, effectiveTrainSize(ctx, settings));
     if (settings.train_prescreened_max >= 2) reach = Math.max(reach, settings.train_prescreened_max * 2); // enough screened tickets to fill a train
@@ -979,19 +980,61 @@ export class Dispatcher {
   }
 
   /**
-   * Step 2a: a ticket that clashes with another member of its train (the same declaration added twice) goes back to its
-   * owner WITHOUT a gate strike: it is an interaction, not its own fault, so `gate_failures` is not touched (a
-   * counter of these is kept for the CEO to see). The note names the other ticket and the file.
+   * Step 2a: a ticket that clashes with another member of its train (the same declaration added twice) is nobody's own
+   * fault, so `gate_failures` is not touched. It stays `done` but is held out of the merge queue (`merge_after`) until
+   * the other ticket is merged, cancelled or blocked; only then `settleInteractionHolds` sends it to its owner, once,
+   * with a note to rebase on main. Without the hold it could be gated alone, pass on main without the other ticket,
+   * merge first, and make the other one fail (and take a strike) for a clash it did not cause. After 2 such holds the
+   * next one is an ordinary strike and the CEO gets an action: an interaction that keeps coming back is no accident.
    */
-  requeueInteraction(ticket, clash, verdict) {
+  requeueInteraction(ticket, clash, verdict, settings, main) {
     const { ctx } = this;
     const others = clash.with.join(', ');
-    appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: `${ticket.id} sent back without a gate strike: it clashes with ${others} in ${clash.file} (${clash.ident} is declared by both); not its own fault` });
-    updateEntity(ctx, 'tickets', ticket.id, (t) => { t.interaction_requeues = (t.interaction_requeues ?? 0) + 1; });
-    reopenTicket(ctx, ticket.id, 'dispatcher',
-      `The pre-merge gate refused a merge train because ${ticket.id} and ${others} both declare ${clash.ident} in ${clash.file}, so the code does not compile with both. `
-      + `This is an interaction, not a fault of ${ticket.id} alone: no gate strike was counted. ${others} goes through the gate first and is expected to merge; `
-      + `wait for it, then rebase this branch onto main and resolve the duplicate (reuse or rename ${clash.ident}). Gate log: ${verdict.log ?? 'n/a'}`);
+    const before = ticket.interaction_requeues ?? 0;
+    if (before >= MAX_INTERACTION_REQUEUES) {
+      appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: `${ticket.id} clashed with ${others} in ${clash.file} for the ${before + 1}th time; counted as a gate strike` });
+      try {
+        createAction(ctx, {
+          title: `${ticket.id} keeps clashing with ${others} in ${clash.file}`,
+          detail: `${clash.ident} is declared by both; it was held back ${before} times already. Gate log: ${verdict.log ?? 'n/a'}`,
+          why: 'An interaction that comes back every time needs a person to decide which ticket owns the declaration.',
+          by: 'dispatcher',
+        });
+      } catch { /* the strike below is the signal */ }
+      this.refuseTicket(ticket, { ...verdict, findings: [`${clash.file}: ${clash.ident} already declared (also by ${others})`], summary: `${verdict.summary} (clashes with ${others} again)` }, settings, main);
+      return;
+    }
+    appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: `${ticket.id} held back without a gate strike until ${others} is merged: it clashes with it in ${clash.file} (${clash.ident} is declared by both); not its own fault` });
+    updateEntity(ctx, 'tickets', ticket.id, (t) => {
+      t.interaction_requeues = before + 1;
+      t.merge_after = [...new Set([...(t.merge_after ?? []), ...clash.with])];
+      t.interaction_note = `${ticket.id} and ${others} both declare ${clash.ident} in ${clash.file}`;
+    });
+  }
+
+  /**
+   * Tickets held for an interaction (`merge_after`): still waiting while any named ticket is open (not merged, cancelled
+   * or blocked); released once none is. When the other ticket merged, the held one goes to its owner now, once, to
+   * rebase on main; if it was cancelled or blocked the hold just ends. Returns the tickets that may be gated.
+   */
+  settleInteractionHolds(tickets) {
+    const { ctx } = this;
+    const byId = new Map(listEntities(ctx, 'tickets').map((t) => [t.id, t]));
+    const free = [];
+    for (const t of tickets) {
+      const after = t.merge_after ?? [];
+      if (!after.length) { free.push(t); continue; }
+      if (after.some((id) => { const e = byId.get(id); return e && !e.links?.merged && !['cancelled', 'blocked'].includes(e.status); })) continue;
+      const merged = after.filter((id) => byId.get(id)?.links?.merged);
+      updateEntity(ctx, 'tickets', t.id, (x) => { x.merge_after = null; });
+      if (merged.length) {
+        reopenTicket(ctx, t.id, 'dispatcher',
+          `${t.interaction_note ?? `${t.id} clashes with ${merged.join(', ')}`}; ${merged.join(', ')} is now merged to main. The gate counted no strike for this. Rebase this branch onto main now and resolve the duplicate declaration (reuse or rename it).`);
+        continue;
+      }
+      free.push(t);
+    }
+    return free;
   }
 
   /**
@@ -1013,7 +1056,15 @@ export class Dispatcher {
       for (const file of [verdict.log, verdict.retry?.log, verdict.retry?.log?.replace(/\.log$/, '-go.log')]) {
         try { if (file) texts.push(readLog(file)); } catch { /* absent or unreadable: no detail from it */ }
       }
-      return planDrop(verdict.findings ?? [], withFiles, packageDetails(texts));
+      // A clash is an interaction only when BOTH members' diffs add the declaration: look each one up (git diff -U0 per member and file).
+      const added = new Set();
+      for (const c of clashCandidates(verdict.findings ?? [])) {
+        for (const m of withFiles.filter((w) => w.files.includes(c.file))) {
+          const diff = await git(ctx.root, ['diff', '-U0', `${base}...refs/heads/${branchName(m.id)}`, '--', c.file]);
+          if (diff.code === 0 && diffAddsDeclaration(diff.stdout, c.ident)) added.add(`${m.id}\0${c.file}\0${c.ident}`);
+        }
+      }
+      return planDrop(verdict.findings ?? [], withFiles, packageDetails(texts), { adds: (id, ident, file) => added.has(`${id}\0${file}\0${ident}`) });
     } catch {
       return null; // anything unexpected: halve, as before
     }
@@ -1132,7 +1183,7 @@ export class Dispatcher {
         const clashes = [...plan.interaction.keys()];
         const parts = [
           refuse.length ? `${plan.residual.length ? 'the findings that name a file are' : 'every new finding that names a file is'} in a file only ${refuse.join(', ')} changed, so refusing ${refuse.length > 1 ? 'them' : 'it'}` : null,
-          clashes.length ? `${clashes.map((id) => `${id} declares ${plan.interaction.get(id).ident} in ${plan.interaction.get(id).file} like ${plan.interaction.get(id).with.join(', ')}`).join('; ')}, so ${clashes.join(', ')} ${clashes.length > 1 ? 'go' : 'goes'} back to ${clashes.length > 1 ? 'their owners' : 'its owner'} without a gate strike` : null,
+          clashes.length ? `${clashes.map((id) => `${id} declares ${plan.interaction.get(id).ident} in ${plan.interaction.get(id).file} like ${plan.interaction.get(id).with.join(', ')}`).join('; ')}, so ${clashes.join(', ')} ${clashes.length > 1 ? 'wait' : 'waits'} for ${clashes.length > 1 ? 'the others' : 'the other'} to merge without a gate strike (a third clash is struck)` : null,
           plan.residual.length ? `${plan.residual.length} finding(s) name nobody; the rest is gated again in full and halved then if they are real` : null,
           suspects.length ? `${suspects.join(', ')} changed the failing package and ${suspects.length > 1 ? 'are' : 'is'} gated alone afterwards` : null,
           plan.keep.length ? `gating ${plan.keep.join(', ')} again` : null,
@@ -1142,7 +1193,7 @@ export class Dispatcher {
           const ticket = members.find((t) => t.id === id);
           this.refuseTicket(ticket, { ...verdict, findings: own, summary: `${verdict.summary} (in a train with ${memberIds.filter((m) => m !== id).join(', ')}; these findings are in files only ${id} changed)` }, settings, main);
         }
-        for (const [id, clash] of plan.interaction) this.requeueInteraction(members.find((t) => t.id === id), clash, verdict);
+        for (const [id, clash] of plan.interaction) this.requeueInteraction(members.find((t) => t.id === id), clash, verdict, settings, main);
         const rest = members.filter((t) => plan.keep.includes(t.id));
         if (rest.length && !this.stopping) await this.gateGroup(rest, signal, true);
         for (const id of suspects) {
