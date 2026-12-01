@@ -84,22 +84,12 @@ func (s *Session) SchemaAttributes(ctx context.Context, page func([]SchemaAttrib
 	err = s.pages(ctx, rd.SchemaNamingContext, ldap.ScopeSingleLevel, flt.String(), attrs, s.pageSize, func(es []*Entry) error {
 		out := make([]SchemaAttribute, 0, len(es))
 		for _, e := range es {
-			name := first(e.Strings("lDAPDisplayName"))
-			if name == "" {
-				continue
+			a, ok, perr := schemaAttributeOf(e, s.schema.IsSecret)
+			if perr != nil {
+				return perr
 			}
-			a := SchemaAttribute{Name: name, SyntaxOID: first(e.Strings("attributeSyntax")),
-				SingleValued: eqTrue(e.Strings("isSingleValued")), GC: eqTrue(e.Strings("isMemberOfPartialAttributeSet")),
-				Secret: s.schema.IsSecret(name)}
-			a.OMSyntax = uintOf(e, "oMSyntax")
-			a.SystemFlags = uintOf(e, "systemFlags")
-			a.SearchFlags = uintOf(e, "searchFlags")
-			if v := first(e.Strings("linkID")); v != "" {
-				n, perr := strconv.ParseInt(v, 10, 32)
-				if perr != nil {
-					return fail(CodeProtocol, "linkID malformed", perr)
-				}
-				a.LinkID, a.HasLinkID = int32(n), true
+			if !ok {
+				continue
 			}
 			out = append(out, a)
 		}
@@ -113,6 +103,31 @@ func (s *Session) SchemaAttributes(ctx context.Context, page func([]SchemaAttrib
 		return fail(CodeProtocol, "schema returned no attributes", nil)
 	}
 	return nil
+}
+
+// schemaAttributeOf maps one attributeSchema entry. ok is false for an entry without a
+// lDAPDisplayName. Secret is the session's set OR the live searchFlags bits, so a flag set after
+// bind is never reported as open.
+func schemaAttributeOf(e *Entry, isSecret func(string) bool) (a SchemaAttribute, ok bool, err error) {
+	name := first(e.Strings("lDAPDisplayName"))
+	if name == "" {
+		return a, false, nil
+	}
+	a = SchemaAttribute{Name: name, SyntaxOID: first(e.Strings("attributeSyntax")),
+		SingleValued: eqTrue(e.Strings("isSingleValued")), GC: eqTrue(e.Strings("isMemberOfPartialAttributeSet")),
+		Secret: isSecret(name)}
+	a.OMSyntax = uintOf(e, "oMSyntax")
+	a.SystemFlags = uintOf(e, "systemFlags")
+	a.SearchFlags = uintOf(e, "searchFlags")
+	a.Secret = a.Secret || a.SearchFlags&secretSearchFlags != 0
+	if v := first(e.Strings("linkID")); v != "" {
+		n, perr := strconv.ParseInt(v, 10, 32)
+		if perr != nil {
+			return a, false, fail(CodeProtocol, "linkID malformed", perr)
+		}
+		a.LinkID, a.HasLinkID = int32(n), true
+	}
+	return a, true, nil
 }
 
 func eqTrue(v []string) bool { return len(v) == 1 && (v[0] == "TRUE" || v[0] == "true") }
