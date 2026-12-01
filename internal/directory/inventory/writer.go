@@ -353,18 +353,18 @@ func setEdge(ctx context.Context, tx store.Tx, attr string, connection Connectio
 	_, err := tx.Exec(ctx, `WITH old AS (
 			SELECT state FROM public.links
 			WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid
-			AND source_guid = $2::uuid AND link_attr = $5 AND target_guid = $3::uuid),
+			AND source_guid = $2::uuid AND link_attr = $5 AND target_guid = $4::uuid),
 		edge AS (
 			INSERT INTO public.links (tenant_id, connection_id, source_guid, link_attr, target_guid, state, observed_at)
-			VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2::uuid, $5, $3::uuid, 'active', $4)
+			VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2::uuid, $5, $4::uuid, 'active', $3)
 			ON CONFLICT (tenant_id, connection_id, source_guid, link_attr, target_guid) DO UPDATE SET state = 'active', observed_at = EXCLUDED.observed_at
 			RETURNING tenant_id, connection_id, source_guid),
 		dirty AS (
 			INSERT INTO public.inventory_group_closure_dirty (tenant_id, connection_id, group_guid)
 			SELECT DISTINCT tenant_id, connection_id, source_guid FROM edge ON CONFLICT DO NOTHING),
-		tr AS (SELECT $3::uuid AS member_guid, 'add'::text AS action FROM edge
-			WHERE $5 = 'member' AND NOT EXISTS (SELECT 1 FROM old WHERE old.state = 'active'))`+memberChangeSQL("$1", "$2", "$4"),
-		string(connection), string(group), string(member), observed.UTC(), attr)
+		tr AS (SELECT $4::uuid AS member_guid, 'add'::text AS action FROM edge
+			WHERE $5 = 'member' AND NOT EXISTS (SELECT 1 FROM old WHERE old.state = 'active'))`+memberChangeTail,
+		string(connection), string(group), observed.UTC(), string(member), attr)
 	if err != nil {
 		return writeErr("set "+attr, err)
 	}
@@ -381,18 +381,18 @@ func removeEdge(ctx context.Context, tx store.Tx, attr string, connection Connec
 	_, err := tx.Exec(ctx, `WITH old AS (
 			SELECT state FROM public.links
 			WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid
-			AND source_guid = $2::uuid AND link_attr = $5 AND target_guid = $3::uuid),
+			AND source_guid = $2::uuid AND link_attr = $5 AND target_guid = $4::uuid),
 		edge AS (
-			UPDATE public.links SET state = 'removed', observed_at = $4
+			UPDATE public.links SET state = 'removed', observed_at = $3
 			WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid
-			AND source_guid = $2::uuid AND link_attr = $5 AND target_guid = $3::uuid
+			AND source_guid = $2::uuid AND link_attr = $5 AND target_guid = $4::uuid
 			RETURNING tenant_id, connection_id, source_guid),
 		dirty AS (
 			INSERT INTO public.inventory_group_closure_dirty (tenant_id, connection_id, group_guid)
 			SELECT DISTINCT tenant_id, connection_id, source_guid FROM edge ON CONFLICT DO NOTHING),
-		tr AS (SELECT $3::uuid AS member_guid, 'remove'::text AS action FROM edge
-			WHERE $5 = 'member' AND EXISTS (SELECT 1 FROM old WHERE old.state = 'active'))`+memberChangeSQL("$1", "$2", "$4"),
-		string(connection), string(group), string(member), observed.UTC(), attr)
+		tr AS (SELECT $4::uuid AS member_guid, 'remove'::text AS action FROM edge
+			WHERE $5 = 'member' AND EXISTS (SELECT 1 FROM old WHERE old.state = 'active'))`+memberChangeTail,
+		string(connection), string(group), observed.UTC(), string(member), attr)
 	if err != nil {
 		return writeErr("remove "+attr, err)
 	}
@@ -491,43 +491,46 @@ const (
 			AND entra_connection_id = $1::uuid AND entra_object_guid = $2::uuid AND state <> 'removed' AND cardinality(entra_tier0_bases) = 0`
 )
 
-// memberChangeSQL is the tail of a statement that has a CTE tr (member_guid, action) of the member edges
+// memberChangeTail is the tail of a statement that has a CTE tr (member_guid, action) of the member edges
 // this statement flipped: it records them as member changes against the change row of the group at this
 // observation (T-2591). The change row is the one the object upsert wrote at this observation for an
 // ordinary change that is not automatic-only; when there is none, an 'edited' row naming the attribute
 // member is written, linked to its activeDIQ operation when one wrote the members in the interval.
 // Nothing is recorded for an Entra connection or before the connection's first completed pass (the
-// baseline), the same rule as the object history. conn, grp and obs are parameter placeholders chosen by
-// the caller, never data.
-func memberChangeSQL(conn, grp, obs string) string {
-	t := "NULLIF(current_setting('app.tenant_id', true), '')::uuid"
-	c, g, o := conn+"::uuid", grp+"::uuid", obs+"::timestamptz"
-	return `,
+// baseline), the same rule as the object history. $1 is the connection, $2 the group and $3 the observation time; they are
+// fixed placeholders, never data (a constant so the O3 fitness check can fold it).
+const (
+	mcT = "NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+	mcC = "$1::uuid"
+	mcG = "$2::uuid"
+	mcO = "$3::timestamptz"
+)
+
+const memberChangeTail = `,
 		gate AS (SELECT 1 AS ok WHERE EXISTS (SELECT 1 FROM tr)
-			AND EXISTS (SELECT 1 FROM public.nc_sync_passes p WHERE p.tenant_id = ` + t + ` AND p.connection_id = ` + c + ` AND p.last_pass_at IS NOT NULL)
-			AND EXISTS (SELECT 1 FROM public.connections k WHERE k.tenant_id = ` + t + ` AND k.id = ` + c + ` AND k.kind = 'ad_forest')),
+			AND EXISTS (SELECT 1 FROM public.nc_sync_passes p WHERE p.tenant_id = ` + mcT + ` AND p.connection_id = ` + mcC + ` AND p.last_pass_at IS NOT NULL)
+			AND EXISTS (SELECT 1 FROM public.connections k WHERE k.tenant_id = ` + mcT + ` AND k.id = ` + mcC + ` AND k.kind = 'ad_forest')),
 		ex AS (SELECT x.change_id FROM public.directory_object_changes x, gate
-			WHERE x.tenant_id = ` + t + ` AND x.connection_id = ` + c + ` AND x.object_guid = ` + g + ` AND x.observed_at = ` + o + `
+			WHERE x.tenant_id = ` + mcT + ` AND x.connection_id = ` + mcC + ` AND x.object_guid = ` + mcG + ` AND x.observed_at = ` + mcO + `
 			AND x.change_kind IN ('created', 'edited', 'moved', 'renamed') AND NOT x.automatic_only
 			ORDER BY (x.change_kind = 'edited') DESC, x.change_id LIMIT 1),
 		newchg AS (
 			INSERT INTO public.directory_object_changes (tenant_id, connection_id, object_guid, change_kind, object_kind, attributes_changed,
 				automatic_only, name, sam_account_name, dn, observed_at, operation_id, operation_principal)
-			SELECT ` + t + `, ` + c + `, ` + g + `, 'edited', d.kind, ARRAY['member'], false,
-				COALESCE(NULLIF(d.sam_account_name, ''), NULLIF(d.display_name, ''), d.rdn, ''), COALESCE(d.sam_account_name, ''), COALESCE(d.dn, ''), ` + o + `,
+			SELECT ` + mcT + `, ` + mcC + `, ` + mcG + `, 'edited', d.kind, ARRAY['member'], false,
+				COALESCE(NULLIF(d.sam_account_name, ''), NULLIF(d.display_name, ''), d.rdn, ''), COALESCE(d.sam_account_name, ''), COALESCE(d.dn, ''), ` + mcO + `,
 				op.operation_id, op.principal
-			FROM gate JOIN public.directory_objects d ON d.tenant_id = ` + t + ` AND d.connection_id = ` + c + ` AND d.object_guid = ` + g + `
-			LEFT JOIN LATERAL public.inventory_operation_link(` + c + `, ` + g + `,
-				COALESCE((SELECT max(p.last_pass_at) FROM public.nc_sync_passes p WHERE p.tenant_id = ` + t + ` AND p.connection_id = ` + c + `), '-infinity'::timestamptz),
-				` + o + `, 'edited', ARRAY['member']) op ON true
+			FROM gate JOIN public.directory_objects d ON d.tenant_id = ` + mcT + ` AND d.connection_id = ` + mcC + ` AND d.object_guid = ` + mcG + `
+			LEFT JOIN LATERAL public.inventory_operation_link(` + mcC + `, ` + mcG + `,
+				COALESCE((SELECT max(p.last_pass_at) FROM public.nc_sync_passes p WHERE p.tenant_id = ` + mcT + ` AND p.connection_id = ` + mcC + `), '-infinity'::timestamptz),
+				` + mcO + `, 'edited', ARRAY['member']) op ON true
 			WHERE NOT EXISTS (SELECT 1 FROM ex)
 			RETURNING change_id)
 		INSERT INTO public.directory_object_member_changes (tenant_id, connection_id, change_id, member_guid, action, observed_at)
-		SELECT ` + t + `, ` + c + `, COALESCE((SELECT change_id FROM ex), (SELECT change_id FROM newchg)), tr.member_guid, tr.action, ` + o + `
+		SELECT ` + mcT + `, ` + mcC + `, COALESCE((SELECT change_id FROM ex), (SELECT change_id FROM newchg)), tr.member_guid, tr.action, ` + mcO + `
 		FROM tr, gate
 		WHERE COALESCE((SELECT change_id FROM ex), (SELECT change_id FROM newchg)) IS NOT NULL
 		ON CONFLICT DO NOTHING`
-}
 
 // OperationEffect is one activeDIQ operation's write to one directory object: what the change history
 // needs to say a later observed change was made through activeDIQ (DM-18, T-2591).
