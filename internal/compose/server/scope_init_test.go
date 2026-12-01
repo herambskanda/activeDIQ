@@ -10,7 +10,7 @@ import (
 // Tests that evaluate permissions without booting declare them tenant, as registerScopeClasses does at
 // boot; an unregistered permission is platform and denied.
 func init() {
-	if os.Getenv(unmaskedEnv) != "" {
+	if os.Getenv("DIQ_T2530_UNMASKED") != "" {
 		return // T-2530: the child process of consolerole_scope_test.go runs with the CLI path's empty registry
 	}
 	for _, r := range rbac.BuiltInRoles() {

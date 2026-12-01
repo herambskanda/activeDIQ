@@ -14,18 +14,18 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 )
 
-// unmaskedEnv makes scope_init_test.go's init() skip, so the process starts with the empty scope-class
-// registry `account init-local` has (T-2530).
-const unmaskedEnv = "DIQ_T2530_UNMASKED"
+// DIQ_T2530_UNMASKED makes scope_init_test.go's init() skip, so the process starts with the empty
+// scope-class registry `account init-local` has (T-2530). The name is a literal at each use because the
+// ADR-0002 profiles check only accepts constant names it can resolve in the same file.
 
 // T-2530: `account init-local` does not run the boot-time registerScopeClasses; an unregistered permission
 // is platform-only and CreateRole refused the console role (ErrInvalidGrant), leaving a half-created
 // account. The package's test init() registers those permissions, which would hide the gap, so the real
 // check re-executes this test binary without that init.
 func TestInitLocalAccountHoldsConsoleRolesWithoutBootRegistration(t *testing.T) {
-	if os.Getenv(unmaskedEnv) == "" {
+	if os.Getenv("DIQ_T2530_UNMASKED") == "" {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestInitLocalAccountHoldsConsoleRolesWithoutBootRegistration$", "-test.v")
-		cmd.Env = append(os.Environ(), unmaskedEnv+"=1")
+		cmd.Env = append(os.Environ(), "DIQ_T2530_UNMASKED=1")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("unmasked child failed: %v\n%s", err, out)
