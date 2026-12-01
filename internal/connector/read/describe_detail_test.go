@@ -151,3 +151,32 @@ func TestDescribeUnreachableAndCached(t *testing.T) {
 		}
 	}
 }
+
+// A host that answers with another DC's identity (stale DNS, re-IP) is not the listed DC: it is
+// listed unreachable and none of the answering DC's facts are taken.
+func TestDescribeDCIdentityMismatch(t *testing.T) {
+	d := newDetailing()
+	delete(d.ferr, "dc2.lab.test")
+	d.dcs[1].RODC, d.dcs[1].RODCKnown = false, false
+	d.facts["dc2.lab.test"] = &ad.DCFacts{
+		Identity: ad.DCIdentity{DSAGUID: g(dsaA), InvocationID: g(objGUID), DNSHostName: "evil.lab.test", Site: "X"},
+		PDC:      ad.TriTrue,
+	}
+	resp, err := start(t, d).Describe(context.Background(), describeReq())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := resp.GetDomainControllers()[1]
+	if b.GetReachable() || b.GetError().GetCode() != connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC ||
+		b.GetIsPdcEmulator() == connectorv1.TriState_TRI_STATE_TRUE || b.GetIdentity().GetInvocationId() != nil ||
+		b.GetIdentity().GetSite() == "X" || b.GetIdentity().GetDnsHostname() == "evil.lab.test" {
+		t.Errorf("mismatched dc = %v", b)
+	}
+	// The bound session must report the bound DSA GUID too.
+	d = newDetailing()
+	d.facts[""].Identity.DSAGUID = g(dsaB)
+	resp, err = start(t, d).Describe(context.Background(), describeReq())
+	if err == nil && resp.GetDomainControllers()[0].GetReachable() {
+		t.Errorf("bound dc accepted with a foreign identity: %v", resp.GetDomainControllers()[0])
+	}
+}

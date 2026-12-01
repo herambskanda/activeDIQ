@@ -199,6 +199,12 @@ func (h *Handler) probeDC(ctx context.Context, dd provider.DetailDescriber, dc p
 		info.Error = dcError(classifyFailure(err), info.Identity)
 		return info
 	}
+	// The answering DC must be the listed one: a stale or poisoned name that reaches another DC must
+	// not lend it this entry's reachability, invocation id, site or PDC role (never a silent switch).
+	if f == nil || provider.GUIDToWire(f.Identity.DSAGUID) == nil || !proto.Equal(provider.GUIDToWire(f.Identity.DSAGUID), info.Identity.DsaGuid) {
+		info.Error = dcError(connectorv1.DcFailure_DC_FAILURE_NOT_SUITABLE, info.Identity)
+		return info
+	}
 	received := h.now()
 	info.Reachable = true
 	info.Identity.InvocationId = provider.GUIDToWire(f.Identity.InvocationID)
