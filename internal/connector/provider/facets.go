@@ -131,6 +131,13 @@ type Describer interface {
 	IsSamba(ctx context.Context) (bool, error)
 }
 
+// SchemaDescriber is the optional per-forest schema half of Describe (DescribeSchema). A provider
+// without it answers DescribeSchema, and omits the fingerprint of Describe, as unsupported.
+type SchemaDescriber interface {
+	// SchemaAttributes streams every attribute of the forest's schema, a page at a time.
+	SchemaAttributes(ctx context.Context, page func([]ad.SchemaAttribute) error) error
+}
+
 // SchemaObject is one attribute or class of the forest's schema.
 type SchemaObject struct {
 	Name        string // lDAPDisplayName
