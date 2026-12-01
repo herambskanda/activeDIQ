@@ -16,11 +16,10 @@ import (
 // A failure that no cause fits (a stream cut off, a store error, a protocol breach) is not given the
 // nearest-looking one, because the Health timeline would then state a cause nobody observed.
 //
-// UNREACHABLE_DC fits none, deliberately. H2 ("all DCs unreachable") is a fact about the whole DC set that a
-// reader bound to one DC can never observe, and H1 needs the DC named and proved down. The connector emits
-// the code for a genuine network or LDAP failure, for a cancelled or timed-out call, for a DSA pin mismatch
-// (the DC answered) and for a bound DC whose identity is unavailable; the code alone cannot tell them
-// apart. It maps again when the contract carries those distinctions (T-1307, T-1308).
+// UNREACHABLE_DC maps to H1 only when the connector named the DC that failed (T-1307 split the code from
+// cancelled calls, pin mismatches and unavailable identities, which have codes of their own). It never maps
+// to H2: that is a fact about the whole DC set, which a reader bound to one DC cannot observe. An
+// UNREACHABLE_DC that names no DC fits none.
 func CauseOf(err error) (Cause, bool) {
 	var ce *ConnectorError
 	if !errors.As(err, &ce) {
@@ -33,6 +32,10 @@ func CauseOf(err error) (Cause, bool) {
 		return CauseTLSUntrusted, true
 	case connectorv1.ErrorCode_ERROR_CODE_INSUFFICIENT_RIGHTS:
 		return CauseRightsReadLost, true
+	case connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC:
+		if ce.DC != "" {
+			return CauseOneDCUnreachable, true
+		}
 	}
 	return "", false
 }
@@ -62,9 +65,21 @@ func (e *Engine) recordFailure(ctx context.Context, tid tenant.ID, key Key, kind
 		d.FailureUnrecorded = true
 		return
 	}
+	var obs []DcObservation
+	if c == CauseOneDCUnreachable {
+		// The DC the connector named is the one that failed. A read pinned to another DC would be a
+		// contradiction, not an observation: record nothing rather than blame the wrong DC.
+		var ce *ConnectorError
+		errors.As(cause, &ce)
+		if dsa != "" && ce.DC != dsa {
+			d.FailureUnrecorded = true
+			return
+		}
+		obs = []DcObservation{{DSA: ce.DC, ObservedAt: e.utc(), Reachable: false, Error: CauseOneDCUnreachable}}
+	}
 	err := e.Tenants.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
 		_, err := e.Cycles.Record(ctx, tx, CycleRecord{Key: key, Kind: kind, StartedAt: started, CompletedAt: e.utc(),
-			ObjectsRead: d.Entries, ObjectsChanged: d.Inserted + d.Updated, DC: dsa, Result: ResultFailed, Cause: c})
+			ObjectsRead: d.Entries, ObjectsChanged: d.Inserted + d.Updated, DC: dsa, Result: ResultFailed, Cause: c, Observations: obs})
 		return err
 	})
 	if err != nil {
