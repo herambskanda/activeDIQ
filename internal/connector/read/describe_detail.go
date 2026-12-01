@@ -30,7 +30,7 @@ const (
 )
 
 // withReadRows adds the read-group rows nothing else supplies: Describe itself, the change feed and
-// the per-DC read, each only when the provider has the facet; the schema stream is not served yet.
+// the per-DC read, each only when the provider has the facet, plus the reserved rows.
 func (h *Handler) withReadRows(rows []*connectorv1.OperationSupport) []*connectorv1.OperationSupport {
 	have := map[connectorv1.Operation]bool{}
 	for _, r := range rows {
@@ -51,8 +51,22 @@ func (h *Handler) withReadRows(rows []*connectorv1.OperationSupport) []*connecto
 	add(connectorv1.Operation_OPERATION_DESCRIBE, true, "")
 	add(connectorv1.Operation_OPERATION_CHANGE_FEED, feed, "provider has no feeder facet")
 	add(connectorv1.Operation_OPERATION_READ_PER_DC, perDC, "provider has no per-DC reader facet")
-	add(connectorv1.Operation_OPERATION_DESCRIBE_SCHEMA, false, "the schema stream is not served yet")
+	_, schema := h.prov.(provider.SchemaDescriber)
+	add(connectorv1.Operation_OPERATION_DESCRIBE_SCHEMA, schema, "provider has no schema-describer facet")
+	// Reserved by the contract (§4): named so a caller sees them, never served.
+	for _, op := range []connectorv1.Operation{connectorv1.Operation_OPERATION_READ_SECRET, connectorv1.Operation_OPERATION_VERIFY_USER} {
+		if !have[op] {
+			rows = append(rows, &connectorv1.OperationSupport{Operation: op, State: connectorv1.SupportState_SUPPORT_STATE_RESERVED})
+		}
+	}
 	return rows
+}
+
+func triFromBool(b bool) ad.Tri {
+	if b {
+		return ad.TriTrue
+	}
+	return ad.TriFalse
 }
 
 func triState(t ad.Tri) connectorv1.TriState {
@@ -65,7 +79,7 @@ func triState(t ad.Tri) connectorv1.TriState {
 	return connectorv1.TriState_TRI_STATE_UNKNOWN
 }
 
-// describeDetail fills forest settings, features, the DC list, the schema fingerprint and health.
+// describeDetail fills forest settings, features, the DC list and health.
 func (h *Handler) describeDetail(ctx context.Context, dd provider.DetailDescriber, out *connectorv1.DescribeResponse, bound *connectorv1.DcIdentity, domain *ad.NamingContext) error {
 	fs, err := dd.ForestSettings(ctx)
 	if err != nil {
@@ -77,11 +91,6 @@ func (h *Handler) describeDetail(ctx context.Context, dd provider.DetailDescribe
 		DeletedObjectLifetimeDays: fs.DeletedObjectLifetimeDay,
 		ForestFunctionalLevel:     fs.ForestFunctionality,
 	}
-	fp, err := dd.SchemaFingerprint(ctx)
-	if err != nil {
-		return describeErr(err, bound)
-	}
-	out.SchemaFingerprint = fp
 	out.Features = h.features(fs)
 	out.Limits.MaxMessageBytes = maxMessageBytes
 
@@ -94,7 +103,7 @@ func (h *Handler) describeDetail(ctx context.Context, dd provider.DetailDescribe
 		dcs = h.probeDCs(ctx, dd, list, bound, domain)
 	}
 	out.DomainControllers = dcs
-	out.Health, out.HealthChecks = h.health(dcs, bound, fp != "")
+	out.Health, out.HealthChecks = h.health(dcs, bound, out.GetSchemaFingerprint() != "")
 	return nil
 }
 
@@ -173,7 +182,7 @@ func (h *Handler) probeDC(ctx context.Context, dd provider.DetailDescriber, dc p
 		DomainNcGuid: provider.GUIDToWire(domain.GUID),
 	}
 	if dc.RODCKnown {
-		info.IsRodc = triState(map[bool]ad.Tri{true: ad.TriTrue, false: ad.TriFalse}[dc.RODC])
+		info.IsRodc = triState(triFromBool(dc.RODC))
 	}
 	isBound := proto.Equal(info.Identity.DsaGuid, bound.GetDsaGuid())
 	host := dc.Host

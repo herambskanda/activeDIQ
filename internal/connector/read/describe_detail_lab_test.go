@@ -20,6 +20,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/connector/provider"
 	adprov "github.com/skenzeriq/activediq/internal/connector/provider/ad"
 	"github.com/skenzeriq/activediq/internal/connector/read"
+	"github.com/skenzeriq/activediq/internal/connector/write"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
@@ -73,7 +74,10 @@ func TestLabDescribeSections(t *testing.T) {
 		ForestRootNcGuid: provider.GUIDToWire(forestGUID)}}}
 	prov := adprov.NewADProvider(sess, nil, ident, &memPins{})
 	prov.OpenDC = openAt
-	h, err := read.New(prov)
+	// The production rows: the provider's facets plus the write group's table (service.Capabilities).
+	h, err := read.New(prov, read.WithOperations(func() []*connectorv1.OperationSupport {
+		return append(provider.Supports(prov), write.Capabilities()...)
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +90,36 @@ func TestLabDescribeSections(t *testing.T) {
 	// CC-DESC-01
 	if resp.GetContract() != "activediq.connector.v1" || resp.GetContractMinor() < 1 || resp.GetProviderKind() != connectorv1.ProviderKind_PROVIDER_KIND_AD {
 		t.Errorf("01: contract %q minor %d kind %v", resp.GetContract(), resp.GetContractMinor(), resp.GetProviderKind())
+	}
+	ops := map[connectorv1.Operation]connectorv1.SupportState{}
+	for _, o := range resp.GetOperations() {
+		ops[o.GetOperation()] = o.GetState()
+	}
+	supported, reserved := connectorv1.SupportState_SUPPORT_STATE_SUPPORTED, connectorv1.SupportState_SUPPORT_STATE_RESERVED
+	for op, want := range map[connectorv1.Operation]connectorv1.SupportState{
+		connectorv1.Operation_OPERATION_DESCRIBE: supported, connectorv1.Operation_OPERATION_DESCRIBE_SCHEMA: supported,
+		connectorv1.Operation_OPERATION_READ: supported, connectorv1.Operation_OPERATION_SCOPED_SEARCH: supported,
+		connectorv1.Operation_OPERATION_CHANGE_FEED: supported, connectorv1.Operation_OPERATION_READ_PER_DC: supported,
+		connectorv1.Operation_OPERATION_READ_SECRET: reserved, connectorv1.Operation_OPERATION_VERIFY_USER: reserved,
+		connectorv1.Operation_OPERATION_VERIFY_CONNECTION: supported,
+		connectorv1.Operation_OPERATION_PLAN:              supported, connectorv1.Operation_OPERATION_APPLY: supported,
+	} {
+		if got, ok := ops[op]; !ok || got != want {
+			t.Errorf("01: operation %v = %v (present %v), want %v", op, got, ok, want)
+		}
+	}
+	if dom := read1(labDom, "objectSid"); len(dom.GetRawAttributeValue("objectSid")) == 0 {
+		t.Error("01: lab forest root has no objectSid")
+	} else {
+		found := false
+		for _, nc := range resp.GetNamingContexts() {
+			if nc.GetKind() == connectorv1.NamingContextKind_NAMING_CONTEXT_KIND_DOMAIN && string(nc.GetDomainSid().GetValue()) == string(dom.GetRawAttributeValue("objectSid")) {
+				found = true
+			}
+		}
+		if !found {
+			t.Error("01: no domain NC carries the lab forest root SID")
+		}
 	}
 	if string(resp.GetDirectoryIdentity().GetAdForest().GetForestRootNcGuid().GetValue()) != string(provider.GUIDToWire(forestGUID).GetValue()) {
 		t.Error("01: directory identity is not the lab forest root")

@@ -25,7 +25,7 @@ var (
 )
 
 // DefaultSchema is the built-in allowlist for the attributes the connector's first consumers read
-// (tier-0 classifier, rights check). The full per-forest schema (DescribeSchema) replaces it later;
+// (tier-0 classifier, rights check). DescribeSchema serves the per-forest schema to callers; this list stays the connector's own allowlist;
 // until then an attribute outside this list is refused rather than passed through.
 func DefaultSchema() *ldapfilter.Schema {
 	defaultSchemaOnce.Do(func() {
@@ -87,8 +87,6 @@ func DefaultSchema() *ldapfilter.Schema {
 			// deletion lifetimes on CN=Directory Service.
 			ldapfilter.AttrInfo{Name: "lastKnownParent", Syntax: ldapfilter.SynDN},
 			ldapfilter.AttrInfo{Name: "tombstoneLifetime", Syntax: ldapfilter.SynInt32},
-			// Describe's schema fingerprint (T-2481): the schema NC head's change marker, read as octets.
-			ldapfilter.AttrInfo{Name: "schemaInfo", Syntax: ldapfilter.SynOctet},
 			ldapfilter.AttrInfo{Name: "msDS-DeletedObjectLifetime", Syntax: ldapfilter.SynInt32},
 			ldapfilter.AttrInfo{Name: "servicePrincipalName", OID: "1.2.840.113556.1.4.771", Syntax: s},
 			ldapfilter.AttrInfo{Name: "msDS-AdditionalDnsHostName", OID: "1.2.840.113556.1.4.1717", Syntax: s},

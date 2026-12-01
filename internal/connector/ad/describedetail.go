@@ -2,13 +2,11 @@ package ad
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-ldap/ldap/v3"
-	"time"
 
 	"github.com/skenzeriq/activediq/internal/connector/ad/scope"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
@@ -139,29 +137,6 @@ func (s *Session) ForestSettings(ctx context.Context) (ForestSettings, error) {
 	return out, nil
 }
 
-// SchemaFingerprint is a digest of the schema NC head's schemaInfo, which the DC changes with every
-// schema change; "" when the DC does not expose it.
-func (s *Session) SchemaFingerprint(ctx context.Context) (string, error) {
-	rd, err := s.RootDSE(ctx)
-	if err != nil {
-		return "", err
-	}
-	ref, err := dn.ParseObjectRef(rd.SchemaNamingContext)
-	if err != nil {
-		return "", fail(CodeProtocol, "schema naming context is not a DN", err)
-	}
-	e, err := s.Read(ctx, ref, []string{"schemaInfo"}, ReadOptions{})
-	if err != nil {
-		return "", err
-	}
-	v := e.Raw("schemaInfo")
-	if len(v) == 0 || len(v[0]) == 0 {
-		return "", nil
-	}
-	sum := sha256.Sum256(v[0])
-	return "si1:" + hex.EncodeToString(sum[:16]), nil
-}
-
 // Servers is the configured DC list, in the order it is tried (host or host:port). It names where an
 // unreachable answer's attempts went; it carries no credential.
 func (s *Session) Servers() []string {
@@ -184,15 +159,14 @@ func (s *Session) pdcRole(ctx context.Context, rd *RootDSE, domainHead string) (
 		return TriUnknown, nil
 	}
 	res, err := s.searchOnce(ctx, "", ldap.ScopeBaseObject, objectClassPresent, []string{"validFSMOs"}, nil)
-	switch {
-	case err == nil && len(res.Entries) == 1 && len(res.Entries[0].GetAttributeValues("validFSMOs")) > 0:
-		for _, v := range res.Entries[0].GetAttributeValues("validFSMOs") {
-			if d, perr := dn.Parse(v, dn.Strict); perr == nil && d.Equal(head) {
-				return TriTrue, nil
-			}
-		}
-		return TriFalse, nil
-	case err != nil && CodeOf(err) != CodeProtocol:
+	var valid []string
+	if err == nil && len(res.Entries) == 1 {
+		valid = res.Entries[0].GetAttributeValues("validFSMOs")
+	}
+	switch pdcPath(err, CodeOf(err)) {
+	case pdcByValid:
+		return pdcFromValid(valid, head), nil
+	case pdcFail:
 		return TriUnknown, err
 	}
 	e, err := s.Read(ctx, dn.DNRef(head), []string{"fSMORoleOwner"}, ReadOptions{})
@@ -212,4 +186,36 @@ func (s *Session) pdcRole(ctx context.Context, rd *RootDSE, domainHead string) (
 		return TriUnknown, nil
 	}
 	return triOf(owner.Equal(own)), nil
+}
+
+type pdcRoute int
+
+const (
+	pdcByValid pdcRoute = iota // validFSMOs answered: it alone decides
+	pdcByOwner                 // Samba refused the request: fall back to the DC's fSMORoleOwner copy
+	pdcFail                    // any other error
+)
+
+// pdcPath picks the evidence. The fSMORoleOwner fallback is only for the Samba refusal (a protocol
+// error on the validFSMOs request); an answered request, even an empty one, never consults it: a DC
+// that holds no valid roles must not be reported as PDC from its own stale copy (CC-DESC-09).
+func pdcPath(searchErr error, code Code) pdcRoute {
+	switch {
+	case searchErr == nil:
+		return pdcByValid
+	case code == CodeProtocol:
+		return pdcByOwner
+	}
+	return pdcFail
+}
+
+// pdcFromValid is TRUE when validFSMOs names the domain head, FALSE when it answers without it. An
+// empty answer is FALSE: the DC holds no valid role.
+func pdcFromValid(valid []string, head dn.DN) Tri {
+	for _, v := range valid {
+		if d, perr := dn.Parse(v, dn.Strict); perr == nil && d.Equal(head) {
+			return TriTrue
+		}
+	}
+	return TriFalse
 }

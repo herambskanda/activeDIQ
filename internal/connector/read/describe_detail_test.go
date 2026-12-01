@@ -33,8 +33,8 @@ func (d *detailing) DCFacts(_ context.Context, host, _ string) (*ad.DCFacts, err
 	return d.facts[host], nil
 }
 func (d *detailing) ForestSettings(context.Context) (ad.ForestSettings, error) { return d.fs, nil }
-func (d *detailing) SchemaFingerprint(context.Context) (string, error)         { return "si1:abc", nil }
-func (d *detailing) Servers() []string                                         { return []string{"dc1.lab.test", "dc2.lab.test"} }
+
+func (d *detailing) Servers() []string { return []string{"dc1.lab.test", "dc2.lab.test"} }
 
 func newDetailing() *detailing {
 	top := &ad.Topology{NamingContexts: []ad.NamingContext{
@@ -64,8 +64,8 @@ func TestDescribeDetailSections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.GetContractMinor() < 1 || resp.GetSchemaFingerprint() != "si1:abc" {
-		t.Errorf("minor %d fingerprint %q", resp.GetContractMinor(), resp.GetSchemaFingerprint())
+	if resp.GetContractMinor() < 1 {
+		t.Errorf("minor %d", resp.GetContractMinor())
 	}
 	fs := resp.GetForestSettings()
 	if fs == nil || fs.TombstoneLifetimeDays != nil || fs.GetDeletedObjectLifetimeDays() != 180 || fs.GetRecycleBinEnabled() != connectorv1.TriState_TRI_STATE_FALSE {

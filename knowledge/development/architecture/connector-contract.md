@@ -138,13 +138,16 @@ DC's own domain (rootDSE `domainFunctionality`). `max_page_size` is the DC's `lD
 `MaxPageSize` (the NTDS Settings `queryPolicyObject`, else `Default Query Policy`; AD's documented 1000
 when absent) capped at the session's own page ceiling of 1000, never 0. `operations` carries the
 provider rows, the write group's PLAN and APPLY rows (`write.Capabilities`, SUPPORTED with the wired
-kinds named in `reason`) and the read rows `DESCRIBE`, `CHANGE_FEED`, `READ_PER_DC`;
-`DESCRIBE_SCHEMA` is `UNSUPPORTED` ("not served yet") until its handler lands.
+kinds named in `reason`) and the read rows `DESCRIBE`, `CHANGE_FEED`, `READ_PER_DC`,
+`DESCRIBE_SCHEMA` (each from the provider's facet), plus `READ_SECRET` and `VERIFY_USER` as `RESERVED`.
+`schema_fingerprint` is DescribeSchema's (T-2480), never a second digest.
 
 `domain_controllers[]` is the nTDSDSA list of the DC's own domain; the bound DC is read on the bound
 session and every other one on a short-lived session to that host only (at most four at once, 8 s
 each). `is_pdc_emulator` is `TRUE` only when the DC's own `validFSMOs` names the domain head, `FALSE`
-when it returns `validFSMOs` without it, `UNKNOWN` when it returns none. `is_global_catalog`,
+when it answers `validFSMOs` without it (an empty answer included: the DC holds no valid role, and its
+own `fSMORoleOwner` is not consulted). Only when the DC refuses the `validFSMOs` request (Samba: an
+operations error) does the DC's own copy of the head's `fSMORoleOwner` decide; otherwise `UNKNOWN`. `is_global_catalog`,
 `domain_controller_functionality`, `highest_committed_usn` and `clock_skew_ms` are unset or `UNKNOWN`
 when the rootDSE omits them. A DC that cannot be probed stays in the list with `reachable = false` and an
 `UNREACHABLE_DC` error naming one `DcAttempt` (DNS, TCP connect, timeout, TLS or bind). `forest_settings`

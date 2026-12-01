@@ -132,7 +132,7 @@ type Describer interface {
 }
 
 // DetailDescriber is the optional detail half of Describe: the DC list with per-DC facts, the forest
-// deletion settings and the schema fingerprint. A provider without it answers Describe with the
+// deletion settings. A provider without it answers Describe with the
 // topology only.
 type DetailDescriber interface {
 	// DomainControllerList lists the DCs of the domain NC from the configuration NC, reachable or not.
@@ -141,10 +141,15 @@ type DetailDescriber interface {
 	// on that host only (never another server).
 	DCFacts(ctx context.Context, host, domainHead string) (*ad.DCFacts, error)
 	ForestSettings(ctx context.Context) (ad.ForestSettings, error)
-	// SchemaFingerprint is "" when the DC does not expose one.
-	SchemaFingerprint(ctx context.Context) (string, error)
 	// Servers are the configured DCs, the attempts an unreachable answer names.
 	Servers() []string
+}
+
+// SchemaDescriber is the optional per-forest schema half of Describe (DescribeSchema). A provider
+// without it answers DescribeSchema, and omits the fingerprint of Describe, as unsupported.
+type SchemaDescriber interface {
+	// SchemaAttributes streams every attribute of the forest's schema, a page at a time.
+	SchemaAttributes(ctx context.Context, page func([]ad.SchemaAttribute) error) error
 }
 
 // SchemaObject is one attribute or class of the forest's schema.

@@ -19,6 +19,7 @@ var (
 	_ provider.Searcher        = (*ADProvider)(nil)
 	_ provider.RightsSource    = (*ADProvider)(nil)
 	_ provider.Describer       = (*ADProvider)(nil)
+	_ provider.SchemaDescriber = (*ADProvider)(nil)
 	_ provider.PasswordChanger = (*ADProvider)(nil)
 	_ provider.Feeder          = (*ADProvider)(nil)
 	_ provider.ChangeTimer     = (*ADProvider)(nil)
@@ -91,6 +92,14 @@ func (p *ADProvider) Topology(ctx context.Context) (*adconn.Topology, error) {
 		return nil, provider.ErrNoBoundDC
 	}
 	return p.sess.Topology(ctx)
+}
+
+// SchemaAttributes implements provider.SchemaDescriber.
+func (p *ADProvider) SchemaAttributes(ctx context.Context, page func([]adconn.SchemaAttribute) error) error {
+	if !p.sessionOK() {
+		return provider.ErrNoBoundDC
+	}
+	return p.sess.SchemaAttributes(ctx, page)
 }
 
 // IsSamba reports whether the bound DC's rootDSE names Samba as its vendor; it labels the
@@ -264,14 +273,6 @@ func (p *ADProvider) ForestSettings(ctx context.Context) (adconn.ForestSettings,
 		return adconn.ForestSettings{}, provider.ErrNoBoundDC
 	}
 	return p.sess.ForestSettings(ctx)
-}
-
-// SchemaFingerprint implements provider.DetailDescriber.
-func (p *ADProvider) SchemaFingerprint(ctx context.Context) (string, error) {
-	if !p.sessionOK() {
-		return "", provider.ErrNoBoundDC
-	}
-	return p.sess.SchemaFingerprint(ctx)
 }
 
 // Servers implements provider.DetailDescriber.
