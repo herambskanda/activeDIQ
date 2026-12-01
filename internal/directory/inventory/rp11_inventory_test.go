@@ -273,8 +273,10 @@ func rpUsers(t *testing.T, e *env, reg *reportsql.Registry, c inventory.Connecti
 		}
 	}
 	// direct_reports counts the in-scope report only (the out-of-scope one is not counted, not named)
+	// the group counts (T-1113) count the in-scope groups only: every group of this world is out of scope
 	for g, want := range map[string]string{base1: "1", base2: "0"} {
-		aggregate(t, dsOf(inventory.DatasetUsers), res.rows[strings.ToLower(g)], map[report.ColumnID]string{"direct_reports": want})
+		aggregate(t, dsOf(inventory.DatasetUsers), res.rows[strings.ToLower(g)], map[report.ColumnID]string{"direct_reports": want,
+			"group_count": "0", "group_count_with_primary": "0", "group_count_effective": "0"})
 	}
 	// Named exception (§3.3): in_other_groups is one bit about the user's own memberOf, true when the
 	// only other group is out of scope. It must not widen into a name or a count.
@@ -292,6 +294,14 @@ func rpUsers(t *testing.T, e *env, reg *reportsql.Registry, c inventory.Connecti
 		if got := cellKey(row["password_state"]); got != "e:expired" {
 			t.Errorf("%s password_state = %s, want expired (the PSO's values apply)", g, got)
 		}
+	}
+
+	// positive control for the group counts: with the inner group in scope it counts, the outer one still does not
+	// (base-one: the inner group is its primary group and an explicit one; base-two: explicit only)
+	res = q(base1, base2, hGUID(2, 2))
+	for g, want := range map[string][3]string{base1: {"0", "1", "1"}, base2: {"1", "1", "1"}} {
+		aggregate(t, dsOf(inventory.DatasetUsers), res.rows[strings.ToLower(g)], map[report.ColumnID]string{"direct_reports": map[string]string{base1: "1", base2: "0"}[g],
+			"group_count": want[0], "group_count_with_primary": want[1], "group_count_effective": want[2]})
 	}
 
 	// positive control: the same run with the PSOs in scope names them
@@ -336,6 +346,8 @@ func rpComputers(t *testing.T, e *env, reg *reportsql.Registry, c inventory.Conn
 	if got := cellKey(res.rows[strings.ToLower(base)]["dns_host_name"]); got != "s:base-pc$.example.test" {
 		t.Errorf("dns_host_name = %s", got)
 	}
+	// the duplicate count counts the computers in scope with the name, this one included (T-1113)
+	aggregate(t, dsOf(inventory.DatasetComputers), res.rows[strings.ToLower(base)], map[report.ColumnID]string{"dns_host_name_count": "1"})
 }
 
 // named gives an in-scope object its real DN (with the out-of-scope parent OUs, §3.3 DN disclosure rule)

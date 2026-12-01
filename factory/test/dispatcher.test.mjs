@@ -175,7 +175,10 @@ test('a usage-limit failure backs the whole dispatcher off and does not count ag
 });
 
 test('a connectivity error counts no attempt, escalates nothing, and the ticket is retried after a short back-off', async () => {
-  await withFactory({ config: (c) => { c.dispatcher.connectivity_backoff_minutes = 0.0005; } }, { FAKE_CLAUDE_MODE: 'offline' }, async (f) => {
+  // The back-off is the default (1 minute) and the clock is ours: the test never races a wall-clock timer.
+  await withFactory({}, { FAKE_CLAUDE_MODE: 'offline' }, async (f) => {
+    let skewMs = 0;
+    f.ctx.now = () => new Date(Date.now() + skewMs);
     const t = createTicket(f.ctx, ticketInput({ type: 'docs', owner: 'docs-writer', status: 'ready' }), 'x');
     const d = new Dispatcher(f.ctx);
     await drive(f, d, () => runs(f).length === 1 && runs(f)[0].status === 'failed', 'connectivity-failed run');
@@ -184,7 +187,11 @@ test('a connectivity error counts no attempt, escalates nothing, and the ticket 
     assert.equal(after.status, 'in_progress');
     assert.match(texts(f).join('\n'), /API unreachable \(1 in a row\), no attempt counted/);
     assert.doesNotMatch(texts(f).join('\n'), /api unreachable:/, 'one failure is not an outage');
-    assert.ok(readDispatcherState(f.ctx).backoff_until, 'a back-off is set');
+    const until = readDispatcherState(f.ctx).backoff_until;
+    assert.ok(until && Date.parse(until) > Date.now() + 30_000, `a short back-off is set: ${until}`);
+    await d.tick();
+    assert.equal(runs(f).length, 1, 'nothing launches while backing off');
+    skewMs = 61_000; // the back-off elapses
     await drive(f, d, () => runs(f).length >= 2, 'the retry after the back-off');
     assert.equal(tickets(f)[t.id].attempts, 0);
   });
@@ -522,7 +529,9 @@ test('a handoff continuation is launched first, with the handoff in the prompt',
     createTicket(f.ctx, ticketInput({ type: 'docs', owner: 'docs-writer', status: 'ready', priority: 'P0' }), 'x');
     const d = new Dispatcher(f.ctx);
     await d.tick();
-    await waitFor(() => readArgsLog(log).length >= 1, { what: 'worker start' });
+    // Both tickets launch and each worker writes its own args-log entry; wait for the
+    // continuation's entry specifically, not for "any entry" (the P0 worker may log first).
+    await waitFor(() => readArgsLog(log).some((c) => c.ticket === t.id), { what: `worker start for ${t.id}` });
     const first = readArgsLog(log).find((c) => c.ticket === t.id);
     assert.ok(first, 'the continuation ticket launched despite the P0 ready ticket');
     assert.match(first.args[1], /This is a continuation/);

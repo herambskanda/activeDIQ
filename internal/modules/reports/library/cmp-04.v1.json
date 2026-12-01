@@ -1,0 +1,44 @@
+{
+  "id": "cmp-04",
+  "version": 1,
+  "category": "computers",
+  "title": "Computers with duplicate attributes",
+  "description": "Computers that share a DNS host name with another computer. The duplicate count is the computers with that name in the directories you may read, the listed one included, so a duplicate shows two or more. Duplicates are found within your scope only: a twin outside it is neither listed nor disclosed.",
+  "dataset": "inventory.computers",
+  "columns": [
+    "name",
+    "dns_host_name",
+    "domain",
+    "dn",
+    "dns_host_name_count",
+    "enabled",
+    "when_created"
+  ],
+  "sort": [
+    {
+      "column": "dns_host_name",
+      "dir": "asc"
+    }
+  ],
+  "caveats": [
+    "ou_path_is_dn",
+    "duplicates_in_scope_only"
+  ],
+  "presets": [
+    {
+      "id": "dns_host_name",
+      "names": [
+        "Computers with Duplicate Attributes"
+      ],
+      "where": {
+        "cmp": {
+          "col": "dns_host_name_count",
+          "op": "gt",
+          "value": {
+            "int": 1
+          }
+        }
+      }
+    }
+  ]
+}
