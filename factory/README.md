@@ -395,6 +395,19 @@ claude -p "<rendered templates/worker-prompt.md>" \
   `lib/candidates.mjs`; always at least one remains), so raising `max_parallel` never starves the gate's
   `make ci`. Running workers are not stopped; only new launches wait. `0` turns the reservation off.
 
+### Deferral expiry watch (`lib/deferrals.mjs`)
+
+`tools/fitness/profiles/manifest.json` rows may carry `"command": []` with a dated `deferral` (`ticket`, `expires`, `adr`); `make
+fitness-profiles` fails the day after `expires`. Once an hour, in the background (never blocking a tick), the dispatcher reads that
+file from `main` and files **one open CEO action per deferral per level**: `d21`, `d7` and `d2` (21, 7 and 2 days before expiry; only
+the tightest level reached is filed), `ticket` (at once, when the named ticket is cancelled or missing, or still in backlog with
+fewer than 21 days left), and `expired` (the date has passed and the row still has no command). A ticket that is `done` and merged
+on `main`, or a row that has its command, gives no alert. Days are counted in UTC. The title names the check, the date and the
+ticket; the text says a person must build the check or file a dated ADR-0002 amendment with the reason. The factory never extends a
+deferral and never edits the manifest or the ADR. What was alerted is kept in `state/deferral-watch.json` (keyed by check, date and
+ticket, so an amended date alerts afresh), so a restart does not alert twice. A manifest that is not valid JSON, or a row with a bad
+ticket or date, leaves one `deferral watch:` event (not one per hour); a repo without the manifest is not watched.
+
 ### Shadow gate (`lib/shadowgate.mjs`, `dispatcher.shadow_gate`)
 
 A faster, tiered merge check that runs **beside** the real pre-merge gate and decides nothing. Off by
@@ -539,6 +552,7 @@ Git behaviour (worktrees, merge, conflict) is tested against real repositories i
 | `dispatcher` · `launcher` · `prompt` · `runlog` | the loop · spawning `claude` · worker prompt · incremental `stream-json` parsing |
 | `procgroup` · `harness` | process-group signalling (workers, pre-merge) · removal of orphaned `activediq.harness` docker containers |
 | `singleton` | the dispatcher's exclusive lock file (`state/dispatcher.lock`) |
+| `deferrals` | the deferral expiry watch (pure `parseDeferrals`/`dueAlerts`, one impure `runDeferralWatch`) |
 | `git` · `worktree` | git as argument arrays · worktrees, merge, cleanup |
 | `status` · `doctor` · `format` · `library` · `lifecycle` · `cli` | `status`/`digest` data · `doctor` · terminal output · library listing and path checks · `up`/`down` · the command table |
 

@@ -34,6 +34,7 @@ import { applyMigrationRenumber, blockedNote, preMergeSettings, readLog, runPreM
 import { postMergeVerifySettings, readKnownFindings, runPostMergeVerify } from './postmerge.mjs';
 import { git } from './git.mjs';
 import { loadPrescreenPass, savePrescreenPass } from './prescreenpass.mjs';
+import { WATCH_EVERY_MS, runDeferralWatch } from './deferrals.mjs';
 import { diskCleanupSettings, lastCleanupMs, runDiskCleanup } from './diskcleanup.mjs';
 import { clashCandidates, diffAddsDeclaration, packageDetails, planDrop } from './culprit.mjs';
 import { effectiveTrainSize, mustGoAlone } from './trainsize.mjs';
@@ -167,6 +168,9 @@ export class Dispatcher {
     this.nextVerifyAt = 0; // ms; the cooldown between verify runs
     this.cleanupRun = null; // merge plan 5.9: the disk cleanup in flight
     this.nextLowDiskCleanup = 0; // ms; at most one extra cleanup an hour when free space is low
+    this.deferralRun = null; // the deferral expiry watch in flight (never blocks a tick)
+    this.nextDeferralWatch = 0; // ms; at most one pass an hour
+    this.deferralWatch = runDeferralWatch; // replaceable in tests
     this.diskFree = diskFreeBytes; // (dir) → free bytes; replaceable in tests
     this.execCleanup = undefined; // replaceable in tests
   }
@@ -255,6 +259,7 @@ export class Dispatcher {
       if (!this.stopping) await this.guard('merge', () => this.mergePass());
       if (!this.stopping) await this.guard('post-merge verify', () => this.maybeVerifyMain());
       if (!this.stopping) await this.guard('disk cleanup', () => this.maybeCleanDisk());
+      if (!this.stopping) await this.guard('deferral watch', async () => this.maybeWatchDeferrals());
       if (!this.stopping) await this.guard('launch', () => this.fill());
       if (this.daemon) this.heartbeat();
     } finally {
@@ -742,6 +747,22 @@ export class Dispatcher {
       const freed = r.freedBytes === null ? 'freed an unknown amount' : `free space changed by ${r.freedBytes >= 0 ? '+' : '-'}${gb(Math.abs(r.freedBytes))} GB`;
       appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `disk cleanup (${low && !due ? `free space was ${gb(free)} GB` : 'daily'}): ${freed}${r.failures.length ? `; ${r.failures.length} step(s) failed: ${r.failures.join(' | ')}` : ''}` });
     }).finally(() => { this.cleanupRun = null; });
+  }
+
+  /**
+   * Deferral expiry watch (lib/deferrals.mjs): at most once an hour, in the background, files CEO actions for dated deferrals in the
+   * fitness manifest that are about to expire or have lost their ticket. Never blocks a tick; the pass catches its own errors.
+   */
+  maybeWatchDeferrals() {
+    const now = this.#nowMs();
+    if (this.deferralRun || this.stopping || now < this.nextDeferralWatch) return;
+    this.nextDeferralWatch = now + WATCH_EVERY_MS;
+    this.deferralRun = this.guard('deferral watch', () => this.deferralWatch(this.ctx)).finally(() => { this.deferralRun = null; });
+  }
+
+  /** Wait for a deferral watch pass in flight (tests). */
+  async deferralIdle() {
+    while (this.deferralRun) await this.deferralRun;
   }
 
   /** Wait for a disk cleanup in flight (tests). */
