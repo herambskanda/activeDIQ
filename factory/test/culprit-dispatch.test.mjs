@@ -157,3 +157,48 @@ test('culprit_split on: a failing package is a suspect, gated alone afterwards (
     assert.match(events(f), /changed the failing package and is gated alone afterwards/);
   } finally { f.cleanup(); }
 });
+
+// Step 2a: two members add the same declaration to one file in different places. Each merges cleanly with main, the
+// gate fails on the pair: nobody's own fault. The later one goes back WITHOUT a strike, the rest is gated once more.
+const CLASH_GATE = GATE.replace('let bad = 0;', `let bad = 0;
+const shared = fs.existsSync('shared.go') ? fs.readFileSync('shared.go', 'utf8') : '';
+if ((shared.match(/func Dup\\(\\)/g) ?? []).length > 1) { console.error('shared.go:21:6: Dup already declared at shared.go:2:6'); bad++; }`);
+const SHARED = ['package x', ...Array.from({ length: 18 }, (_, i) => `// line ${i}`), 'var last = 1', ''].join('\n');
+const withDup = (at) => SHARED.split('\n').map((l, i) => (i === at ? 'func Dup() {}' : l)).join('\n');
+
+test('culprit_split on: a declaration clash between two members sends the LATER one back with no strike and gates the rest once', async () => {
+  const f = setup({ split: true, gate: CLASH_GATE, main: { 'shared.go': SHARED } });
+  try {
+    const ts = [];
+    for (let i = 0; i < 4; i++) ts.push(await finished(f, `ticket ${i + 1}`, i === 1 ? { 'shared.go': withDup(1) } : i === 3 ? { 'shared.go': withDup(18) } : {}));
+    await pass(dispatcher(f));
+    const out = byId(f);
+    const [, early, , late] = ts;
+    assert.equal(out[late.id].status, 'in_progress', 'the later member goes back to its owner');
+    assert.equal(out[late.id].gate_failures ?? 0, 0, 'no gate strike for an interaction');
+    assert.equal(out[late.id].interaction_requeues, 1);
+    assert.match(out[late.id].notes.at(-1).text, new RegExp(`${late.id} and ${early.id} both declare Dup in shared\\.go`));
+    assert.match(out[late.id].notes.at(-1).text, /no gate strike was counted/);
+    for (const t of [ts[0], early, ts[2]]) assert.ok(out[t.id].links.merged, `${t.id} merged`);
+    assert.deepEqual(mergedOrder(f), [ts[0].id, early.id, ts[2].id]);
+    assert.equal(f.runs().filter((r) => r.startsWith('cand-')).length, 2, 'the train once, the three kept tickets once');
+    assert.match(events(f), /declares Dup in shared\.go like T-\d+, so T-\d+ goes back to its owner without a gate strike/);
+    assert.doesNotMatch(events(f), /splitting it in halves/);
+  } finally { f.cleanup(); }
+});
+
+test('culprit_split on: a certain culprit plus a finding nobody can be blamed for still drops the culprit and re-gates the rest (it halves then if the finding is real)', async () => {
+  // Only runs that contain the faulty ticket print the stray finding too.
+  const gate = GATE.replace('process.exit(bad', "if (fs.existsSync('violation-t3.txt')) { console.error('internal/zzz/nobody.go:3: [blueprint §2.5] a finding in a file no ticket changed'); bad++; }\nprocess.exit(bad");
+  const f = setup({ split: true, gate });
+  try {
+    const ts = [];
+    for (let i = 0; i < 4; i++) ts.push(await finished(f, `ticket ${i + 1}`, i === 2 ? { 'violation-t3.txt': 'CloudThing3 names a deployment profile\n' } : {}));
+    await pass(dispatcher(f));
+    const out = byId(f);
+    assert.deepEqual([out[ts[2].id].status, out[ts[2].id].gate_failures], ['in_progress', 1]);
+    assert.equal(mergedOrder(f).length, 3);
+    assert.equal(f.runs().filter((r) => r.startsWith('cand-')).length, 2);
+    assert.match(events(f), /1 finding\(s\) name nobody; the rest is gated again in full/);
+  } finally { f.cleanup(); }
+});

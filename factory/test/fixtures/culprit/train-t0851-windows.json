@@ -1,0 +1,56 @@
+{
+  "source": "factory/state/premerge/train-T-2548+T-1365+T-1580+T-0851-58f3f59a9418-1273791-a2877d64-retry*.log (2026-11-30 10:57; the file lists of T-2548, T-1365 and T-1580 are SYNTHETIC)",
+  "members": [
+    {
+      "id": "T-2548",
+      "files": [
+        "web/src/app/users.tsx"
+      ]
+    },
+    {
+      "id": "T-1365",
+      "files": [
+        "internal/platform/rbac/catalog.go"
+      ]
+    },
+    {
+      "id": "T-1580",
+      "files": [
+        "docs/runbook.md"
+      ]
+    },
+    {
+      "id": "T-0851",
+      "files": [
+        "cmd/server/main.go",
+        "internal/platform/dchost/dchost.go",
+        "internal/platform/dchost/probe_other.go",
+        "internal/platform/dchost/probe_windows.go",
+        "internal/platform/dchost/probe_windows_test.go"
+      ]
+    }
+  ],
+  "findings": [
+    "internal/platform/dchost/probe_other.go: F2 (ADR-0001 rule 2): line 1: build constraint names GOOS/GOARCH \"windows\" outside a declared platform-adapter package (manifest exceptions.platformAdapters)",
+    "internal/platform/dchost/probe_windows.go: F2 (ADR-0001 rule 2): filename suffix \"_windows\" names a GOOS or GOARCH outside a declared platform-adapter package; OS-specific Go belongs in a package listed in manifest exceptions.platformAdapters",
+    "internal/platform/dchost/probe_windows.go: F2 (ADR-0001 rule 2): line 1: build constraint names GOOS/GOARCH \"windows\" outside a declared platform-adapter package (manifest exceptions.platformAdapters)",
+    "internal/platform/dchost/probe_windows_test.go: F2 (ADR-0001 rule 2): filename suffix \"_windows\" names a GOOS or GOARCH outside a declared platform-adapter package; OS-specific Go belongs in a package listed in manifest exceptions.platformAdapters",
+    "internal/platform/dchost/probe_windows_test.go: F2 (ADR-0001 rule 2): line 1: build constraint names GOOS/GOARCH \"windows\" outside a declared platform-adapter package (manifest exceptions.platformAdapters)",
+    "FAILED fitness-stack",
+    "check_test.go: want no violations; got:",
+    "FAIL github.com/skenzeriq/activediq/tools/fitness/stack TestTheRealTreeIsGreenWhenGitIsAvailable",
+    "FAIL github.com/skenzeriq/activediq/tools/fitness/stack"
+  ],
+  "log": [
+    "--- FAIL: TestTheRealTreeIsGreenWhenGitIsAvailable (9.15s)",
+    "    check_test.go:873: want no violations; got:",
+    "          internal/platform/dchost/probe_other.go: F2 (ADR-0001 rule 2): line 1: build constraint names GOOS/GOARCH \"windows\" outside a declared platform-adapter package (manifest exceptions.platformAdapters)",
+    "          internal/platform/dchost/probe_windows.go: F2 (ADR-0001 rule 2): filename suffix \"_windows\" names a GOOS or GOARCH outside a declared platform-adapter package; OS-specific Go belongs in a package listed in manifest exceptions.platformAdapters",
+    "          internal/platform/dchost/probe_windows.go: F2 (ADR-0001 rule 2): line 1: build constraint names GOOS/GOARCH \"windows\" outside a declared platform-adapter package (manifest exceptions.platformAdapters)",
+    "          internal/platform/dchost/probe_windows_test.go: F2 (ADR-0001 rule 2): filename suffix \"_windows\" names a GOOS or GOARCH outside a declared platform-adapter package; OS-specific Go belongs in a package listed in manifest exceptions.platformAdapters",
+    "          internal/platform/dchost/probe_windows_test.go: F2 (ADR-0001 rule 2): line 1: build constraint names GOOS/GOARCH \"windows\" outside a declared platform-adapter package (manifest exceptions.platformAdapters)",
+    "FAIL",
+    "FAIL\tgithub.com/skenzeriq/activediq/tools/fitness/stack\t9.159s",
+    "FAIL"
+  ]
+}
