@@ -33,7 +33,6 @@ import { EMBARGO_TAG, PARKED_TAG, mergeHold, orderDoneQueue } from './mergequeue
 import { applyMigrationRenumber, blockedNote, preMergeSettings, runPreMergeTrain, splitTrain, unreadMove } from './premerge.mjs';
 import { postMergeVerifySettings, readKnownFindings, runPostMergeVerify } from './postmerge.mjs';
 import { git } from './git.mjs';
-import { createAction } from './items.mjs';
 import { loadPrescreenPass, savePrescreenPass } from './prescreenpass.mjs';
 import { diskCleanupSettings, lastCleanupMs, runDiskCleanup } from './diskcleanup.mjs';
 import { planDrop } from './culprit.mjs';
@@ -1170,7 +1169,7 @@ export class Dispatcher {
       if (dirty.size) {
         const writes = new Set();
         for (const ticket of members) {
-          const diff = await git(ctx.root, ['diff', '--name-only', `HEAD...${branchName(ticket.id)}`]);
+          const diff = await git(ctx.root, ['diff', '--name-only', '--no-renames', `HEAD...${branchName(ticket.id)}`]);
           if (diff.code !== 0) throw new Error(`git diff for ${ticket.id}: ${diff.stderr.trim()}`);
           for (const f of diff.stdout.split('\n').filter(Boolean)) writes.add(f);
         }

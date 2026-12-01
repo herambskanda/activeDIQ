@@ -53,7 +53,7 @@ export async function factoryChange(ctx, from, to) {
  * @returns {number|null}
  */
 export function scratchOwner(dirName) {
-  const m = /^(?:cand-(?:[A-Za-z]+-\d+|train-[A-Za-z]+-\d+(?:\+[A-Za-z]+-\d+)*)|(?:base|main-numbering|verify)-[0-9a-f]{12})-(\d+)-[0-9a-f]{8}$/.exec(dirName);
+  const m = /^(?:cand-(?:[A-Za-z]+-\d+|train-[A-Za-z]+-\d+(?:\+[A-Za-z]+-\d+)*)|(?:base|main-numbering|verify)-[0-9a-f]{12}|shadow-[A-Za-z]+-\d+)-(\d+)-[0-9a-f]{8}$/.exec(dirName);
   return m ? Number(m[1]) : null;
 }
 

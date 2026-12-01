@@ -126,6 +126,8 @@ test('scratchOwner reads the pid out of a run tag', () => {
   assert.equal(scratchOwner('cand-T-0123-4242-deadbeef'), 4242);
   assert.equal(scratchOwner('base-0123456789ab-77-0a1b2c3d'), 77);
   assert.equal(scratchOwner('cand-T-0001'), null);
+  assert.equal(scratchOwner('shadow-T-0123-4242-deadbeef'), 4242);
+  assert.equal(scratchOwner('shadow-T-0123-deadbeef'), null);
   assert.equal(scratchOwner('cand-T-1555-6b58476e'), null, 'an older name: 1555 is the ticket');
   assert.equal(scratchOwner('cand-train-T-1421+T-2530-3751364-bfce9297'), 3751364);
   assert.equal(scratchOwner('cand-train-T-1176+T-1239-1329477-eaa21586.stopped'), null);
@@ -501,4 +503,84 @@ test('a scratch dir whose owner pid is alive but is not a factory process (a reu
     const found = await stopStaleGateChildren(f.ctx, { graceMs: 0, kill: () => { throw new Error('injected'); } });
     assert.deepEqual(found, [p.pid]);
   } finally { if (p) kill(p); kill(stranger); f.cleanup(); }
+});
+
+// ---- review round 3: a short, renewed drain; renames ----------------------------------------------------------
+
+const gatesFile = (ctx) => path.join(ctx.stateDir, 'dispatcher.json');
+const setGates = (rig, gates) => fs.writeFileSync(gatesFile(rig.f.ctx), JSON.stringify({ pid: rig.dispatcher.pid, merge_gates: gates }));
+
+test('the restart drain is short (10 min), renewed on each poll while waiting, and never renewed or released once somebody else owns the file', { timeout: 30_000 }, async () => {
+  const r = restartRig();
+  try {
+    const seen = {};
+    setTimeout(() => { seen.first = readMergeDrain(r.f.ctx); r.f.clock.advance(5 * 60_000); }, 1300);
+    setTimeout(() => { seen.renewed = readMergeDrain(r.f.ctx); setMergeDrain(r.f.ctx, { on: true, minutes: 90, reason: 'hand merge', by: 'someone' }); seen.theirs = readMergeDrain(r.f.ctx); }, 2600);
+    setTimeout(() => { seen.after = readMergeDrain(r.f.ctx); setGates(r, []); }, 4000);
+    await restart(r.f.ctx, FACTORY_BIN, { signal: r.signal, waitMs: 20_000 });
+    assert.equal(Date.parse(seen.first.until) - r.f.clock.ms + 5 * 60_000, 10 * 60_000, 'a 10 minute window');
+    assert.equal(Date.parse(seen.renewed.until) - r.f.clock.ms, 10 * 60_000, 'pushed out again from the later time');
+    assert.equal(seen.after.until, seen.theirs.until, 'their drain was not renewed');
+    const end = readMergeDrain(r.f.ctx);
+    assert.deepEqual([end.on, end.by, end.reason], [true, 'someone', 'hand merge'], 'and not released');
+  } finally { r.cleanup(); }
+});
+
+function childRestart(rig) {
+  const script = path.join(rig.f.root, 'restart-child.mjs');
+  fs.writeFileSync(script, `
+    import { openStore } from ${JSON.stringify(path.resolve('factory/lib/store.mjs'))};
+    import { restart } from ${JSON.stringify(path.resolve('factory/lib/lifecycle.mjs'))};
+    const ctx = openStore(${JSON.stringify(rig.f.home)});
+    await restart(ctx, 'x', { waitMs: 60000, onWait: () => console.log('WAITING'), signal: () => {} });
+  `);
+  const child = spawn(process.execPath, [script], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const waiting = new Promise((resolve) => { child.stdout.on('data', (d) => { if (String(d).includes('WAITING')) resolve(); }); });
+  const exited = new Promise((resolve) => { child.on('exit', resolve); });
+  return { child, waiting, exited };
+}
+
+test('a restart that dies without cleanup (SIGKILL) frees merging within the short window', { timeout: 30_000 }, async () => {
+  const r = restartRig();
+  try {
+    const c = childRestart(r);
+    await c.waiting;
+    const during = readMergeDrain(r.f.ctx);
+    assert.equal(during.on, true);
+    c.child.kill('SIGKILL');
+    await c.exited;
+    const soon = new Date(Date.now() + 11 * 60_000);
+    assert.equal(readMergeDrain({ ...r.f.ctx, now: () => new Date(Date.now()) }).on, true, 'still on right after the kill');
+    assert.equal(readMergeDrain({ stateDir: r.f.ctx.stateDir, now: () => soon }).on, false, 'expired by itself within 11 minutes');
+  } finally { r.cleanup(); }
+});
+
+test('SIGHUP to a waiting restart releases the drain', { timeout: 30_000 }, async () => {
+  const r = restartRig();
+  try {
+    const c = childRestart(r);
+    await c.waiting;
+    assert.equal(readMergeDrain(r.f.ctx).on, true);
+    c.child.kill('SIGHUP');
+    await c.exited;
+    assert.equal(readMergeDrain({ stateDir: r.f.ctx.stateDir, now: () => new Date() }).on, false);
+  } finally { r.cleanup(); }
+});
+
+test('a branch that renames a dirty file blocks the merge on the old name; the verdict survives', { timeout: 60_000 }, async () => {
+  const { f, d, runs } = dirtyRig();
+  try {
+    const t = await finished(f, 'renames README');
+    const wt = (await ensureWorktree(f.ctx, t.id)).path;
+    git(wt, 'mv', 'README.md', 'DOCS.md');
+    commitAll(wt, 'rename readme');
+    fs.writeFileSync(path.join(f.root, 'README.md'), '# dirty in the shared checkout\n');
+    const done = d.gateGroup([t], undefined);
+    await waitFor(() => events(f.ctx).some((e) => /blocks the merge \(README\.md\)/.test(e)), { what: 'blocked on the old name' });
+    assert.equal(mergedTicket(f, t), false);
+    git(f.root, 'checkout', 'HEAD', '--', 'README.md');
+    await done;
+    assert.equal(mergedTicket(f, t), true);
+    assert.equal(runs(), 1);
+  } finally { f.cleanup(); }
 });

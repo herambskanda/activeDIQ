@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { MERGE_DRAIN_MAX_MINUTES, ensureStateDirs, pidAlive, readJson, readMergeDrain, setMergeDrain, sleepSync } from './store.mjs';
+import { ensureStateDirs, pidAlive, readJson, readMergeDrain, setMergeDrain, sleepSync } from './store.mjs';
 import { liveLockOwner } from './singleton.mjs';
 import { FactoryError } from './errors.mjs';
 
@@ -160,21 +160,22 @@ export async function restart(ctx, binPath, { timeoutMs = 120_000, force = false
     try { gates = readJson(stateFile(ctx, 'dispatcher.json'))?.merge_gates ?? []; } catch { /* being written: look again */ }
     return gates.flatMap((g) => g.tickets ?? []);
   };
-  let release = () => {};
+  let drain = { renew: () => {}, release: () => {} };
   let tickets = force ? [] : inFlight();
+  const interrupted = (sig) => () => { drain.release(); process.kill(process.pid, sig); };
+  const onInt = interrupted('SIGINT');
+  const onTerm = interrupted('SIGTERM');
+  const onHup = interrupted('SIGHUP');
+  if (tickets.length) { process.once('SIGINT', onInt); process.once('SIGTERM', onTerm); process.once('SIGHUP', onHup); }
   if (tickets.length) {
     // A drain keeps the dispatcher from starting the next gate in the gap between two lanes, so the wait can end.
     // It is held through the signal and the handover and released on every way out; a drain somebody else set is left alone.
-    release = takeDrain(ctx, waitMs);
+    drain = takeDrain(ctx);
     onWait(tickets);
   }
-  const interrupted = (sig) => () => { release(); process.kill(process.pid, sig); };
-  const onInt = interrupted('SIGINT');
-  const onTerm = interrupted('SIGTERM');
-  if (tickets.length) { process.once('SIGINT', onInt); process.once('SIGTERM', onTerm); }
   try {
     if (tickets.length) {
-      const idle = await waitUntil(() => { tickets = inFlight(); return !tickets.length || !pidAlive(old); }, waitMs, 1000);
+      const idle = await waitUntil(() => { tickets = inFlight(); drain.renew(); return !tickets.length || !pidAlive(old); }, waitMs, 1000);
       if (!idle) {
         throw new FactoryError(`not restarting: a merge gate is still in flight (${tickets.join(', ')}) after ${Math.round(waitMs / 60_000)} min, and a restart would abort it. Nothing was signalled. Try again later, or use "factory restart --force" to abort the gate.`);
       }
@@ -185,24 +186,34 @@ export async function restart(ctx, binPath, { timeoutMs = 120_000, force = false
   } finally {
     process.off('SIGINT', onInt);
     process.off('SIGTERM', onTerm);
-    release();
+    process.off('SIGHUP', onHup);
+    drain.release();
   }
 }
 
+/** How long the drain of a waiting restart lasts without a renewal: a restart that dies frees merging within this. */
+export const RESTART_DRAIN_MINUTES = 10;
+
 /**
- * Hold a merge drain for the length of a waiting restart, unless one is already on (not ours to release).
- * @returns {() => void} releases it, only if it is still the one this call wrote
+ * Hold a short merge drain for a waiting restart, unless one is already on (not ours to touch). `renew` pushes
+ * its end out again, quietly, and `release` ends it; both act only while the file is still the one this call
+ * last wrote (same `by` and `ts`), so a drain somebody else set meanwhile is never renewed or released.
+ * @returns {{renew: () => void, release: () => void}}
  */
-function takeDrain(ctx, waitMs) {
-  if (readMergeDrain(ctx).on) return () => {};
-  const minutes = Math.min(MERGE_DRAIN_MAX_MINUTES, Math.ceil(waitMs / 60_000) + 5);
-  const mine = setMergeDrain(ctx, { on: true, minutes, reason: 'restart waiting for the gate', by: 'restart' });
+function takeDrain(ctx) {
+  if (readMergeDrain(ctx).on) return { renew: () => {}, release: () => {} };
+  let mine = setMergeDrain(ctx, { on: true, minutes: RESTART_DRAIN_MINUTES, reason: 'restart waiting for the gate', by: 'restart' });
+  const still = () => { const now = readMergeDrain(ctx); return now.on && now.by === mine.by && now.ts === mine.ts; };
   let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    const now = readMergeDrain(ctx);
-    if (now.on && now.by === 'restart' && now.ts === mine.ts) setMergeDrain(ctx, { on: false, by: 'restart' });
+  return {
+    renew: () => {
+      if (!released && still()) mine = setMergeDrain(ctx, { on: true, minutes: RESTART_DRAIN_MINUTES, reason: 'restart waiting for the gate', by: 'restart', quiet: true });
+    },
+    release: () => {
+      if (released) return;
+      released = true;
+      if (still()) setMergeDrain(ctx, { on: false, by: 'restart' });
+    },
   };
 }
 
