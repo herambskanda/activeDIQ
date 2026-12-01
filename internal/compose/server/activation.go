@@ -12,6 +12,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/keys"
+	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	"github.com/skenzeriq/activediq/internal/platform/tenant/provision"
@@ -90,6 +91,11 @@ func bootstrapTenant(ctx context.Context, cfg config.Config, db *store.DB, ch *a
 	res, err := provision.FirstRun(ictx, db, firstRunTenantName, ks.Provision, cp.InitTenant)
 	if err != nil {
 		return tid, fmt.Errorf("server: first-run tenant: %w", err)
+	}
+	// Built-in roles and permissions for every tenant, each in its own tenant context: a fresh install
+	// is usable before anyone claims it, and an upgrade delivers permissions added since (T-2556).
+	if err := provision.EachTenant(ictx, db, rbac.SeedBuiltIns); err != nil {
+		return tid, fmt.Errorf("server: seed built-in roles: %w", err)
 	}
 	return res.Tenant, nil
 }
