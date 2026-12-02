@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { completeBaselineFor, preMergeSettings, runPreMergeGate } from '../lib/premerge.mjs';
 import { writeAffectedState } from '../lib/affectedstate.mjs';
+import { Dispatcher } from '../lib/dispatcher.mjs';
 import { ensureWorktree } from '../lib/worktree.mjs';
 import { commitAll, git, initRepo, makeFactory } from './helpers.mjs';
 
@@ -145,5 +146,26 @@ describe('when the full command runs instead', () => {
   });
   test('affected_only needs the full run of main', () => {
     assert.throws(() => preMergeSettings({ dispatcher: { pre_merge: { affected_only: { train_minutes: 30 } } } }), /post_merge_verify/);
+  });
+});
+
+describe('forming a train', () => {
+  test('the dispatcher gates the tickets the picker names, and the usual train when it cannot', async () => {
+    const { f } = setup();
+    await branch(f, 'T-0001', {});
+    await branch(f, 'T-0002', {});
+    const dispatcher = new Dispatcher(f.ctx);
+    const tickets = [{ id: 'T-0001', type: 'build' }, { id: 'T-0002', type: 'build' }];
+    const settings = preMergeSettings(f.ctx.config);
+    let asked;
+    dispatcher.formTrain = async (q) => { asked = q; return { ids: ['T-0001'], minutes: 7, full: false }; };
+    const picked = await dispatcher.pickAffectedTrain(tickets, () => false, settings);
+    assert.deepEqual([...picked.ids], ['T-0001']);
+    assert.deepEqual(asked.candidates.map((c) => c.id), ['T-0001', 'T-0002']);
+    assert.deepEqual(asked.candidates[0].changes, [{ status: 'A', path: 'work-T-0001.txt' }]);
+    dispatcher.formTrain = async () => { throw new Error('no'); };
+    assert.equal(await dispatcher.pickAffectedTrain(tickets, () => false, settings), null);
+    writeAffectedState(f.ctx, { fallback: { reason: 'red' } });
+    assert.equal(await dispatcher.pickAffectedTrain(tickets, () => false, settings), null);
   });
 });

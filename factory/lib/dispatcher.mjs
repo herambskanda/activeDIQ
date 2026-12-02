@@ -8,6 +8,7 @@ import {
   appendEvent, drainBadFiles, getEntity, listEntities, listRecentRuns, localDate, newRunId, nowIso,
   pidAlive, putEntity, readControl, readDispatcherState, readMergeDrain, readRange, readRateLimitSignal, readTail, reloadConfig,
   updateDispatcherState, updateEntity,
+  readRecentEvents,
 } from './store.mjs';
 import { FactoryError } from './errors.mjs';
 import { loadAgents } from './agents.mjs';
@@ -39,7 +40,9 @@ import { parseDepends, passBroken } from './passcheck.mjs';
 import { WATCH_EVERY_MS, runDeferralWatch } from './deferrals.mjs';
 import { diskCleanupSettings, lastCleanupMs, runDiskCleanup } from './diskcleanup.mjs';
 import { clashCandidates, diffAddsDeclaration, packageDetails, planDrop, scopeTriage } from './culprit.mjs';
-import { effectiveTrainSize, mustGoAlone } from './trainsize.mjs';
+import { chooseTrainSize, effectiveTrainSize, mustGoAlone, verdictHistory } from './trainsize.mjs';
+import { inChild } from './affected.mjs';
+import { readAffectedState, readLearned } from './affectedstate.mjs';
 import { reopenSlots } from './conflicthold.mjs';
 import { recordShadowSkip, runShadowGate, shadowGateSettings } from './shadowgate.mjs';
 import {
@@ -575,6 +578,9 @@ export class Dispatcher {
         : `merge train size is now ${size} (largest allowed ${settings.train_size_max}; it follows the pass rate of the last gate verdicts)` });
       this.lastTrainSize = size;
     }
+    // With affected_only (and no fallback to the full gate) the train is picked by what its tickets affect.
+    const picked = gated && settings.affected_only && !screenedOnly ? await this.pickAffectedTrain(finished, mayNotGo, settings) : null;
+    if (picked) size = picked.size;
     const train = [];
     let stack = this.ctx.config.dispatcher.main_branch; // main plus the train so far (a commit once a ticket is in); null if it cannot be built
     let reopened = 0;
@@ -598,6 +604,7 @@ export class Dispatcher {
       if (screenedOnly) {
         if (filling || (solo ? ticket.id !== solo : !screened.has(ticket.id))) continue; // only tickets with a pass, or the one allowed alone
       } else if (screened.size && !screened.has(ticket.id)) continue; // not pre-screened yet: it waits its turn, the screened ones go first
+      if (picked && !picked.ids.has(ticket.id)) continue; // it affects other things: it waits for a train of its own
       if (size > 1 && !settings.conflict_reopen) { // a ticket that does not merge cleanly with main would take a slot and give nothing back
         if (reopened >= MAX_CONFLICT_REOPENS_PER_PASS) { if (await this.conflictsWithMain(ticket)) continue; }
         else if (await this.reopenIfConflicting(ticket)) { reopened++; continue; }
@@ -638,6 +645,41 @@ export class Dispatcher {
     // Try to fill another lane in this same pass: the selection above already excludes this
     // lane's tickets (`claimed`), so a second call picks a disjoint train, up to `concurrency`.
     if (this.gateLanes.length < concurrency) await this.mergePass();
+  }
+
+  /**
+   * `affected_only.max_tickets`: the tickets the next partial gate takes (`lib/affectedtrain.mjs`), the front one always
+   * among them. Null: the usual train (a fallback to the full gate, one ticket in line, a ticket that must go alone at
+   * the front, or the question could not be answered).
+   */
+  async pickAffectedTrain(finished, mayNotGo, settings) {
+    const { ctx } = this;
+    if (readAffectedState(ctx).fallback) return null;
+    const line = finished.filter((t) => isCodeType(ctx.config, t.type) && !mayNotGo(t)).slice(0, 30);
+    const max = chooseTrainSize(settings.affected_only.max_tickets ?? 5, verdictHistory(readRecentEvents(ctx, 2000)));
+    if (line.length < 2 || max < 2) return null;
+    try {
+      const candidates = [];
+      for (const t of line) {
+        if (await this.mustGateAlone(t)) { if (!candidates.length) return null; continue; }
+        const diff = await git(ctx.root, ['diff', '--name-status', '--no-renames', `${ctx.config.dispatcher.main_branch}...refs/heads/${branchName(t.id)}`]);
+        if (diff.code !== 0) continue;
+        candidates.push({ id: t.id, changes: diff.stdout.split('\n').filter(Boolean).map((l) => ({ status: l[0], path: l.slice(l.indexOf('\t') + 1) })) });
+      }
+      if (candidates.length < 2) return null;
+      const train = await (this.formTrain ?? ((q) => inChild('affected-train', [], JSON.stringify(q))))({
+        repo: ctx.root, argv: settings.argv, learned: readLearned(ctx), candidates, maxTickets: max, maxMinutes: settings.affected_only.train_minutes,
+      });
+      const key = train.ids.join(' ');
+      if (key !== this.lastAffectedTrain) {
+        this.lastAffectedTrain = key;
+        appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `affected-only gate: the next train is ${train.ids.join(', ')} (about ${Math.round(train.minutes)} min${train.full ? ', full gate' : ''}; ${candidates.length - train.ids.length} other(s) in line affect other things)` });
+      }
+      return { ids: new Set(train.ids), size: train.ids.length };
+    } catch (err) {
+      appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `affected-only gate: the train could not be picked by what it affects (${String(err.message).slice(0, 300)}); using the usual train` });
+      return null;
+    }
   }
 
   /** With `affected_only` and `beside_gate: false`, the full run of `main` and a gate run never share the machine. */

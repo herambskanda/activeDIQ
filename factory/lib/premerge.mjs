@@ -32,7 +32,7 @@ import { git } from './git.mjs';
 import { FactoryError } from './errors.mjs';
 import { signalGroup } from './procgroup.mjs';
 import { parseMakeDatabase } from './makedb.mjs';
-import { describePlan, planAffected } from './affected.mjs';
+import { describePlan, planInChild } from './affected.mjs';
 import { readAffectedState, readLearned } from './affectedstate.mjs';
 import { DEFAULT_STALL_MINUTES, StallWatch, procAvailable } from './stallwatch.mjs';
 import { appendEvent } from './store.mjs';
@@ -96,8 +96,8 @@ export const PRE_MERGE_DEFAULTS = Object.freeze({
   train_check_argv: null,
   // ADR-0012 amendment A1 (owner decision 2026-12-02): judge a merge result with only the jobs and Go tests of `argv` that
   // its change can affect (lib/affected.mjs), and leave the rest to the full run of `main` in the background
-  // (`post_merge_verify`, which must be on). `{"train_minutes": n}`: what a train of such tickets may be estimated to
-  // take. While that full run is red or cannot finish, every merge runs all of `argv` again. `null` = off.
+  // (`post_merge_verify`, which must be on). `{"train_minutes": n, "max_tickets": n}`: a train takes only tickets that
+  // add little to it (lib/affectedtrain.mjs), up to `max_tickets` (default 5) and an estimate of `train_minutes`. While that full run is red or cannot finish, every merge runs all of `argv` again. `null` = off.
   affected_only: null,
   // Merge plan 4.4: while a gate run is in flight, run `prescreen_argv` (the cheap checks, about 5 minutes) on the tickets
   // at the front of the line, side by side with it. A ticket that fails is reopened to its owner at once, with no strike,
@@ -186,8 +186,9 @@ export function preMergeSettings(config) {
     throw new FactoryError('dispatcher.pre_merge.train_check_argv must be null (off) or a non-empty array of strings');
   }
   const ao = s.affected_only;
-  if (ao !== null && (typeof ao !== 'object' || !(typeof ao.train_minutes === 'number' && ao.train_minutes > 0))) {
-    throw new FactoryError('dispatcher.pre_merge.affected_only must be null (off) or {"train_minutes": n}');
+  if (ao !== null && (typeof ao !== 'object' || !(typeof ao.train_minutes === 'number' && ao.train_minutes > 0)
+    || (ao.max_tickets !== undefined && !(Number.isInteger(ao.max_tickets) && ao.max_tickets >= 1)))) {
+    throw new FactoryError('dispatcher.pre_merge.affected_only must be null (off) or {"train_minutes": n, "max_tickets": n}');
   }
   if (ao !== null && config.dispatcher?.post_merge_verify?.enabled !== true) {
     throw new FactoryError('dispatcher.pre_merge.affected_only needs dispatcher.post_merge_verify.enabled: the full run of main is what finds what a partial gate leaves out');
@@ -1151,7 +1152,7 @@ async function affectedSettings(ctx, settings, dir, mainSha) {
   if (fallback) return { ...settings, gateNote: `full gate: ${fallback.reason}` };
   let plan;
   try {
-    plan = await (ctx.planAffected ?? planAffected)({ dir, base: mainSha, argv: settings.argv, learned: readLearned(ctx) });
+    plan = await (ctx.planAffected ?? planInChild)({ dir, base: mainSha, argv: settings.argv, learned: readLearned(ctx) });
   } catch (err) {
     return { ...settings, gateNote: `full gate: what the change affects could not be worked out (${String(err.message).split('\n')[0].slice(0, 200)})` };
   }

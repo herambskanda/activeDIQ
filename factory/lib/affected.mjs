@@ -401,6 +401,20 @@ export async function planAffected({ dir, base, argv = ['make', '-k', 'ci'], lea
   return planChanges(await readTree(dir, base), await changesBetween(dir, base), argv, { learned, timings });
 }
 
+/** Run one of this directory's `bin/` planners in a process of its own, so a caller's event loop is not held. */
+export function inChild(bin, args, input, timeoutMs = 300_000) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(process.execPath, [path.join(PLANNER_DIR, '..', 'bin', bin), ...args], { maxBuffer: 1 << 26, timeout: timeoutMs }, (err, stdout, stderr) => {
+      if (err) { reject(new Error(`${bin}: ${(stderr || err.message).trim().split('\n').slice(-3).join(' | ')}`)); return; }
+      try { resolve(JSON.parse(stdout)); } catch { reject(new Error(`${bin} printed no JSON`)); }
+    });
+    child.stdin.end(input);
+  });
+}
+
+/** `planAffected` in a process of its own. */
+export const planInChild = ({ dir, base, argv, learned }) => inChild('affected-plan', ['--repo', dir, '--base', base, '--stdin', '--json'], JSON.stringify({ argv, learned }));
+
 /** One paragraph saying what a plan runs, for logs and verdicts. */
 export function describePlan(plan) {
   if (plan.full) return `full gate: ${plan.reasons.join('; ')}`;
