@@ -1,0 +1,23 @@
+#!/usr/bin/env node
+// What would the affected-only gate run? Usage: factory/bin/affected-plan [--repo DIR] [--base REV] [--json]
+// DIR holds the merge result (default: here), REV is the `main` under it (default: HEAD^1).
+import path from 'node:path';
+import { describePlan, planAffected } from '../lib/affected.mjs';
+
+const args = process.argv.slice(2);
+const opt = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : fallback; };
+const dir = path.resolve(opt('--repo', '.'));
+const base = opt('--base', 'HEAD^1');
+const argv = ['make', '-k', '-j3', '-O', 'ci'];
+const plan = await planAffected({ dir, base, argv });
+if (args.includes('--json')) console.log(JSON.stringify(plan));
+else if (args.includes('--argv0')) process.stdout.write(plan.argv.join('\0') + '\0');
+else {
+  console.log(describePlan(plan));
+  for (const [job, why] of Object.entries(plan.why)) console.log(`  run  ${job}: ${why}`);
+  if (plan.skipped.length) console.log(`  not run (left to the full run of main): ${plan.skipped.join(' ')}`);
+  if (!plan.full) {
+    console.log(`  Go packages: ${plan.goPackages.join(' ') || '(none)'}`);
+    for (const [d, names] of Object.entries(plan.goOnly)) console.log(`  single tests in ${d}: ${names.join(' ')}`);
+  }
+}

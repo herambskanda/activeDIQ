@@ -31,6 +31,7 @@ import { spawn } from 'node:child_process';
 import { git } from './git.mjs';
 import { FactoryError } from './errors.mjs';
 import { signalGroup } from './procgroup.mjs';
+import { parseMakeDatabase } from './makedb.mjs';
 import { DEFAULT_STALL_MINUTES, StallWatch, procAvailable } from './stallwatch.mjs';
 import { appendEvent } from './store.mjs';
 import { branchName } from './worktree.mjs';
@@ -1247,33 +1248,7 @@ async function checkMigrationNumbering(ctx, settings, dir, mainSha, subject, { s
   };
 }
 
-/**
- * `make -p` output as target -> {deps, recipe}. Order-only prerequisites count: make skips on those too.
- * @param {string} text
- * @returns {Map<string, {deps: string[], recipe: string[]}>}
- */
-export function parseMakeDatabase(text) {
-  const out = new Map();
-  let inFiles = false;
-  let skip = false;
-  let current = null;
-  for (const line of text.split('\n')) {
-    if (line === '# Files') { inFiles = true; continue; }
-    if (!inFiles) continue;
-    if (line.startsWith('# files hash-table stats')) break;
-    if (line === '') { current = null; skip = false; continue; }
-    if (line === '# Not a target:') { skip = true; continue; }
-    if (line.startsWith('\t')) { current?.recipe.push(line.slice(1)); continue; }
-    if (line.startsWith('#') || current || skip) continue;
-    const m = /^([^\s:=#][^:=]*?)::?(?!=)(.*)$/.exec(line);
-    if (!m || m[2].includes('=')) continue;
-    const entry = out.get(m[1]) ?? { deps: [], recipe: [] };
-    entry.deps.push(...m[2].split(/\s+/).filter((d) => d && d !== '|'));
-    out.set(m[1], entry);
-    current = entry;
-  }
-  return out;
-}
+export { parseMakeDatabase };
 
 // A recipe that only prints ("make ci: passed") checks nothing, so it is not a job that has to run.
 const ECHO_ONLY = /^@?echo\s[^;&|<>`$]*$/;
