@@ -57,6 +57,30 @@ func TestCreateTempIsOwnerOnlyBeforeWrite(t *testing.T) {
 	}
 }
 
+// T-0845 AC3: a path that is a symlink to the service's OWN 0600 file is refused, and the target is
+// neither opened for append nor changed.
+func TestOpenAppendRefusesSymlinkToOwnFile(t *testing.T) {
+	d := privDir(t)
+	own := filepath.Join(d, "own")
+	if err := os.WriteFile(own, []byte("OWN\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(d, "records.log")
+	if err := os.Symlink(own, link); err != nil {
+		t.Fatal(err)
+	}
+	f, _, err := OpenAppend(link)
+	if !errors.Is(err, ErrNotRegular) || f != nil {
+		if f != nil {
+			f.Close()
+		}
+		t.Fatalf("got %v, want ErrNotRegular and no file", err)
+	}
+	if b, _ := os.ReadFile(own); string(b) != "OWN\n" {
+		t.Fatalf("target changed: %q", b)
+	}
+}
+
 // T-0331 AC2: a baseline with a second hard link is refused and not chmodded.
 func TestHardLinkedBaselineRefused(t *testing.T) {
 	d := privDir(t)
