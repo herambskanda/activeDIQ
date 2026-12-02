@@ -768,10 +768,15 @@ async function treeOf(ctx, rev) {
 async function recordBaseline(ctx, settings, tree, result, name, startedAt) {
   if (!tree) return;
   const file = path.join(cacheDir(ctx), `baseline-tree-${tree.slice(0, 12)}-${argvTag(settings)}.json`);
-  if (fs.existsSync(file)) return;
+  if (isCompleteEntry(file)) return;
   fs.mkdirSync(cacheDir(ctx), { recursive: true });
-  writeWhole(file, { code: result.code, findings: [...result.findings], log: result.log, tree, from: name, parser: FINDINGS_PARSER }, runTag());
+  // `complete`: every job of the command ran on this very tree (a merge result only gets here after a pass that made sure of it).
+  writeWhole(file, { code: result.code, findings: [...result.findings], log: result.log, tree, from: name, parser: FINDINGS_PARSER, complete: true }, runTag());
   dateAt(file, startedAt);
+}
+
+function isCompleteEntry(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')).complete === true; } catch { return false; }
 }
 
 // The daily refresh reads a saved result's file time. A check can depend on the date, so that time is when the run
@@ -805,19 +810,19 @@ async function cachedRuns(ctx, settings) {
 
 /**
  * The findings of a complete gate run (`settings.argv`, e.g. `make ci`) on exactly `sha`'s tree, or null
- * when none was saved (T-2618). Only whole, finished runs are ever saved (a timed-out, stopped or hung
- * baseline is not), so a hit means every check of that run ran on this tree. The post-merge verify uses
- * it to avoid running the same sha twice.
+ * when none was saved (T-2618). Only a result marked `complete` counts: a saved result may also be a red run of
+ * `main` whose failed jobs held others back, or one carried over from another tree and corrected by a check of
+ * a few targets (`checkBaselineOnMain`). The post-merge verify uses it to avoid running the same sha twice.
  * @returns {Promise<{findings: Map<string, number>, log: string, name: string}|null>}
  */
 export async function completeBaselineFor(ctx, settings, sha) {
   const tree = await treeOf(ctx, sha);
   if (!tree) return null;
-  const hit = (await cachedRuns(ctx, settings)).find((e) => e.tree === tree);
+  const hit = (await cachedRuns(ctx, settings)).find((e) => e.tree === tree && e.hit.complete === true);
   return hit ? { findings: new Map(hit.hit.findings), log: hit.hit.log, name: hit.name } : null;
 }
 
-const asBaseline = (e, note, extra = {}) => ({ code: e.hit.code, findings: new Map(e.hit.findings), log: e.hit.log, note, ...extra });
+const asBaseline = (e, note, extra = {}) => ({ code: e.hit.code, findings: new Map(e.hit.findings), log: e.hit.log, note, tree: e.tree, complete: e.hit.complete === true, ...extra });
 
 /** The paths that differ between a cached run's tree and `mainTree`, or null when the tree object is gone (gc). */
 async function changedPaths(ctx, from, to) {
@@ -925,12 +930,23 @@ async function baseline(ctx, settings, mainSha, mainTree, { signal }) {
       if (!findings.size) code = 0;
       note += `; ${killed.join(', ')} was killed by a signal there and was run again`;
     }
-    writeWhole(cache, { code, findings: [...findings], log, tree: mainTree, parser: FINDINGS_PARSER }, run);
+    const complete = ran.code === 0 || settings.argv[0] !== 'make' || await ranEveryJob(ctx, settings, dir, ran.code, log, { signal });
+    writeWhole(cache, { code, findings: [...findings], log, tree: mainTree, parser: FINDINGS_PARSER, complete }, run);
     dateAt(cache, startedAt);
     return { code, findings, log, cached: false, note };
   } finally {
     await dropWorktree(ctx, dir);
   }
+}
+
+/** Whether a red `make -k` run left no job of its goals unrun. Anything that cannot be told counts as no. */
+async function ranEveryJob(ctx, settings, dir, code, log, { signal }) {
+  const text = readLog(log).replace(ANSI, '');
+  const failed = failedByMake(text);
+  if (unfinishedRun(text, code) || !failed.length) return false;
+  const db = await readMakeDatabase(ctx, dir, log, { signal });
+  const goals = settings.argv.slice(1).filter((a) => !a.startsWith('-') && !a.includes('='));
+  return Boolean(db && goals.length && goals.every((g) => db.has(g))) && !skippedJobs(db, failed, goals).length;
 }
 
 // ---- a saved result of main cannot convict unchecked ------------------------------------------------
@@ -999,7 +1015,9 @@ async function checkBaselineOnMain(ctx, settings, { mainSha, mainTree, base, see
     if (corrected) {
       if (base.code === 0) base.code = ran.code;
       const file = path.join(cacheDir(ctx), `baseline-tree-${mainTree.slice(0, 12)}-${argvTag(settings)}.json`);
-      writeWhole(file, { code: base.code, findings: [...base.findings], log, tree: mainTree, from: `check of ${mainSha.slice(0, 12)}`, parser: FINDINGS_PARSER }, run);
+      // Only a few targets ran here: the result is complete only when what it corrects was a complete run of this very tree.
+      const complete = base.complete === true && base.tree === mainTree;
+      writeWhole(file, { code: base.code, findings: [...base.findings], log, tree: mainTree, from: `check of ${mainSha.slice(0, 12)}`, parser: FINDINGS_PARSER, complete }, run);
       dateAt(file, startedAt);
       note += ` and the saved result was corrected (${corrected} finding(s))`;
       appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `pre-merge: the saved result of ${ctx.config.dispatcher.main_branch} ${mainSha.slice(0, 12)} lacked ${corrected} finding(s) that ${targets.join(', ')} show there now; corrected (${log})` });

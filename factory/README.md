@@ -441,7 +441,8 @@ check only posts a board event, which nobody owns.
 
 **When the post-merge check runs (T-2618).** `maybeVerifyMain` checks each `main` sha once, in this order:
 (1) a sha already checked is skipped; (2) if a complete merge-gate run (`pre_merge.argv`, `make ci`) saved a result
-for exactly that tree, nothing is run: that run's findings become the known findings, the same diff and the same
+(marked `complete`: every job ran on that tree; not a run of `main` whose failed jobs held others back, nor a result
+carried from another tree and corrected by the check of `main`) for exactly that tree, nothing is run: that run's findings become the known findings, the same diff and the same
 event/`main-red` ticket apply, and an event says so; (3) inside `cooldown_minutes` (default and live config **60**)
 of the last verify it waits; (4) while any merge gate run is in flight (a train, a per-ticket gate, a baseline or
 a pre-screen) it does not start, says `post-merge: the check of <sha> waits for the merge gate to be idle` once per

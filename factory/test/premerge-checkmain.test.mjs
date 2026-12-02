@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { runPreMergeGate, extractFindings, isGoTestFinding } from '../lib/premerge.mjs';
+import { completeBaselineFor, extractFindings, isGoTestFinding, preMergeSettings, runPreMergeGate } from '../lib/premerge.mjs';
 import { ensureWorktree } from '../lib/worktree.mjs';
-import { commitAll, initRepo, makeFactory } from './helpers.mjs';
+import { commitAll, git, initRepo, makeFactory } from './helpers.mjs';
 
 const read = (n) => fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'killed-job', n), 'utf8');
 const finding = (what) => `internal/a/x.go:10: P1 (ADR-0002 fitness function): ${what}`;
@@ -145,5 +145,42 @@ test('a job held back by a failed one is checked on main too before it refuses',
     const v = await runPreMergeGate(f.ctx, await branch(f, 'T-9001'));
     assert.equal(v.status, 'pass', `${v.summary} ${v.findings.join('|')}`);
     assert.ok(f.onMain().includes('fitness-late'));
+  } finally { f.cleanup(); }
+});
+
+// ---- T-2618 x main check: the post-merge check may only adopt a result that ran every job on that very tree --------
+
+const adoptable = async (f) => completeBaselineFor(f.ctx, preMergeSettings(f.ctx.config), git(f.root, 'rev-parse', 'main'));
+
+test('a corrected result of a run on this very tree stays complete; one corrected from another tree is not adopted', async () => {
+  const f = setup({ 'fitness-x.txt': TWO });
+  try {
+    await savedBaseline(f, without(/second/));
+    await runPreMergeGate(f.ctx, await branch(f, 'T-9001'));
+    assert.ok(await adoptable(f), 'same tree: the run was complete and the check only added to it');
+    fs.mkdirSync(path.join(f.root, 'knowledge'), { recursive: true });
+    fs.writeFileSync(path.join(f.root, 'knowledge', 'note.md'), 'unread by the gate\n');
+    commitAll(f.root, 'move main in an unread path');
+    for (const file of cacheFiles(f)) fs.writeFileSync(file, JSON.stringify(without(/second/)(JSON.parse(fs.readFileSync(file, 'utf8')))));
+    const v = await runPreMergeGate(f.ctx, await branch(f, 'T-9002'));
+    assert.match(v.summary, /saved result was corrected/);
+    assert.equal(await adoptable(f), null, 'the corrected file is under main\'s tree but only one target ran on it');
+  } finally { f.cleanup(); }
+});
+
+test('a run of main whose failed job held others back is not complete, so the post-merge check does not adopt it', async () => {
+  const f = setup({ 'fitness-x.txt': TWO, Makefile: `ci: after\nafter: fitness-x\n\t@test -e gate.mjs || true\n${target('fitness-x')}` }, ['fitness-x']);
+  try {
+    await assert.rejects(runPreMergeGate(f.ctx, await branch(f, 'T-9001')), /may never have run/); // `after` can never run
+    assert.match(keysSaved(f), /second/, 'main was run and saved');
+    assert.equal(await adoptable(f), null);
+  } finally { f.cleanup(); }
+});
+
+test('a complete red run of main is adopted', async () => {
+  const f = setup({ 'fitness-x.txt': TWO });
+  try {
+    await runPreMergeGate(f.ctx, await branch(f, 'T-9001'));
+    assert.deepEqual([...(await adoptable(f)).findings.keys()].filter((k) => /second/.test(k)).length, 1);
   } finally { f.cleanup(); }
 });

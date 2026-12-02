@@ -261,11 +261,11 @@ test('the post-merge check builds with the gate\'s own Go cache, not the shared 
 // ---- T-2618: never next to a gate run; a sha a gate baseline covered is not run twice -----------------------
 
 /** Save a gate baseline of `sha` the way the gate does (`baseline-<sha12>-<argvTag>.json`). */
-function saveBaseline(f, sha, findings = []) {
+function saveBaseline(f, sha, findings = [], complete = true) {
   const settings = preMergeSettings(f.ctx.config);
   fs.mkdirSync(gateDir(f.ctx), { recursive: true });
   fs.writeFileSync(path.join(gateDir(f.ctx), `baseline-${sha.slice(0, 12)}-${argvTag(settings)}.json`),
-    JSON.stringify({ code: findings.length ? 1 : 0, findings, log: '/tmp/gate-baseline.log' }));
+    JSON.stringify({ code: findings.length ? 1 : 0, findings, log: '/tmp/gate-baseline.log', ...(complete === null ? {} : { complete }) }));
   const at = f.ctx.now?.() ?? new Date(); // the daily refresh dates a baseline by its file time
   fs.utimesSync(path.join(gateDir(f.ctx), `baseline-${sha.slice(0, 12)}-${argvTag(settings)}.json`), at, at);
 }
@@ -336,4 +336,17 @@ test('T-2618: a gate baseline of another tree is no cover; the sha is verified',
     assert.equal(readKnownFindings(f.ctx).sha, headSha(f));
     assert.deepEqual([...readKnownFindings(f.ctx).findings.keys()], ['a.go: P1 (ADR-0002 fitness function): bad thing'], 'it ran: the old baseline was not adopted');
   } finally { f.cleanup(); }
+});
+
+test('T-2618: a saved result not marked complete is no cover; the sha is verified', async () => {
+  for (const complete of [false, undefined]) {
+    const f = setup({ gate: { cooldown_minutes: 0 } });
+    try {
+      const d = dispatcher(f);
+      saveBaseline(f, headSha(f), [['a.go: P1 (ADR-0002 fitness function): old thing', 1]], complete ?? null);
+      await verify(d);
+      assert.equal(postEvents(f).some((t) => /already checked by the merge gate/.test(t)), false);
+      assert.deepEqual([...readKnownFindings(f.ctx).findings], [], 'it ran');
+    } finally { f.cleanup(); }
+  }
 });
