@@ -7,6 +7,18 @@ const ADD_AT_MOST_MINUTES = 3; // a ticket that adds this little always pays
 const SHARE = 0.5; // otherwise it must cost at most this part of a gate of its own
 
 /**
+ * The largest train now: `max` while 85 % or more of the recent gate verdicts passed, half of it from 60 %, else 2.
+ * (The pass-rate steps of lib/trainsize.mjs, but never down to 2 at once: with affected sets, small trains of dear
+ * tickets cost the most, and a refusal is usually pinned on one ticket without halving.)
+ * @param {boolean[]} history recent verdicts
+ */
+export function trainCap(max, history) {
+  if (max <= 2 || history.length < 10) return Math.min(max, Math.max(2, Math.ceil(max / 2)));
+  const rate = history.filter(Boolean).length / history.length;
+  return rate >= 0.85 ? max : rate >= 0.6 ? Math.max(2, Math.ceil(max / 2)) : Math.min(2, max);
+}
+
+/**
  * @param {{id: string, changes: object[]}[]} candidates in queue order; the first one always goes
  * @param {(changes: object[]) => {minutes: {total: number}, full: boolean}} planFor
  * @param {{maxTickets: number, maxMinutes: number}} limits

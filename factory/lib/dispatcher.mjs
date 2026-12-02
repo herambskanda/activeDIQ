@@ -40,7 +40,8 @@ import { parseDepends, passBroken } from './passcheck.mjs';
 import { WATCH_EVERY_MS, runDeferralWatch } from './deferrals.mjs';
 import { diskCleanupSettings, lastCleanupMs, runDiskCleanup } from './diskcleanup.mjs';
 import { clashCandidates, diffAddsDeclaration, packageDetails, planDrop, scopeTriage } from './culprit.mjs';
-import { chooseTrainSize, effectiveTrainSize, mustGoAlone, verdictHistory } from './trainsize.mjs';
+import { effectiveTrainSize, mustGoAlone, verdictHistory } from './trainsize.mjs';
+import { trainCap } from './affectedtrain.mjs';
 import { inChild } from './affected.mjs';
 import { readAffectedState, readLearned } from './affectedstate.mjs';
 import { reopenSlots } from './conflicthold.mjs';
@@ -656,7 +657,7 @@ export class Dispatcher {
     const { ctx } = this;
     if (readAffectedState(ctx).fallback) return null;
     const line = finished.filter((t) => isCodeType(ctx.config, t.type) && !mayNotGo(t)).slice(0, 30);
-    const max = chooseTrainSize(settings.affected_only.max_tickets ?? 5, verdictHistory(readRecentEvents(ctx, 2000)));
+    const max = trainCap(settings.affected_only.max_tickets ?? 5, verdictHistory(readRecentEvents(ctx, 2000)));
     if (line.length < 2 || max < 2) return null;
     try {
       const candidates = [];
