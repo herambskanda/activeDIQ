@@ -68,6 +68,10 @@ Each of these has an owner; none is faked.
 | `fitness-api` checks A2-A8, A10-A12 (static, they need operations) and A4, A6, A7, A14 (runtime, they need `apihost.Build`); A9 is T5 in `fitness-tenancy`. Each prints `inactive` until its input exists | the API-contract fitness tickets (follow-ups of T-0011) |
 | Duplication check; npm/web audit; installer and binary signing | later `ops` tickets; key custody is T-0140/T-0141 |
 
+## Amendment 2026-12-02: the gate runs what a change affects
+
+Owner decision, [ADR-0012 amendment A1](../decisions/0012-stacked-branches-dependents-start-on-done-unmerged-dependencies.md#amendment-a1-2026-12-02-the-pre-merge-gate-runs-what-a-change-affects). `make ci` is still the definition of green, but the pre-merge gate runs only the part of it a change can affect, and the whole of it runs on `main` in the background. How it chooses, what falls back to everything and what the background run does: `factory/README.md`, *Affected-only gate*. A new job added to `make ci` runs on every merge until it has a rule in `factory/lib/affected.mjs` (`JOBS`).
+
 ## The pre-merge gate (T-0941)
 
 Until T-0941 nothing ran `make ci` at merge: the dispatcher's merge was a bare `git merge`, and a

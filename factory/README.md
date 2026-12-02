@@ -395,6 +395,38 @@ claude -p "<rendered templates/worker-prompt.md>" \
   `lib/candidates.mjs`; always at least one remains), so raising `max_parallel` never starves the gate's
   `make ci`. Running workers are not stopped; only new launches wait. `0` turns the reservation off.
 
+### Affected-only gate (`pre_merge.affected_only`, ADR-0012 amendment A1)
+
+Owner decision 2026-12-02: before merging, test what the change affects; run the full suite on `main` in the background. **This replaces, wherever this file says a merge passes the whole gate command, that it passes the part of it the change can affect.** Live: `affected_only {train_minutes: 55, max_tickets: 8}`.
+
+**What runs.** `lib/affected.mjs` reads the exact merge tree (`go list`, `make -p`, the sources) and the diff against the `main` under it. `factory/bin/affected-plan [--repo DIR] [--base REV]` prints the choice and why; `factory/bin/affected-gate.sh` runs it by hand.
+
+| Part | Chosen |
+| --- | --- |
+| Go tests | packages whose built code changed and everything importing them; for a `_test.go` or testdata change only that package; plus tests elsewhere that read a changed file (`lib/goinputs.mjs`: path literals, root finding, repository walks, `go`/`git` subprocesses), one test at a time where the source allows; plus reads recorded by the full run of `main` (`state/affected-reads.json`) |
+| Rule checks, lint, proofs, web steps | the rules in `JOBS` (what each reads, plus the paths its own source names). A job of `make ci` without a rule always runs; `secrets-scan` and `fitness-merge-order` always run |
+| Bound tests inside `fitness-search`, `-reports`, `-keys`, `-fleet-ca-scope` | `-static-only` when none of the packages they live in can have changed |
+| Everything | `go.mod`, `go.sum`, a Makefile or `*.mk`, `tools/ci/`, `.gitattributes`, a path of no known class, a file under `cmd/` or `internal/` nothing accounts for, a planning error |
+
+The result is an ordinary `make` command with the package lists as variables, so findings, the re-run of failed jobs, killed and hung jobs, and held-back jobs work as before. When it is red, `main` is judged by a saved full run of its tree if there is one, otherwise by a run of **only the failed jobs and failed tests** on `main`. What a partial run saves is keyed by its own command and marked `partial`; `completeBaselineFor` never returns it. Each gate leaves `<log>.plan.json`. The pre-screen and the train check pass their own command and are not cut down.
+
+**Trains.** `lib/affectedtrain.mjs`: the front ticket always goes; another joins only when it adds at most 3 minutes or half of what a gate of its own would take, up to `max_tickets` (half of it while under 85 % of the last 20 verdicts passed, 2 under 60 %) and an estimate of `train_minutes`. Times come from `factory/affected-timings.json` (`bin/affected-timings <log dir>` rewrites the package times).
+
+**The safety net** (`lib/safetynet.mjs`, `post_merge_verify`; live: all of `make -k -j3 -O ci`, timeout 240, cooldown 15, `beside_gate: true`, `nice: 10`, `max_no_verdict: 2`, `max_unverified_hours: 24`, `raise_ticket: true`). It runs whenever `main` is ahead of the last full run, beside a gate run (pre-screens pause for it), at lower CPU priority. With `beside_gate: false` it waits for an idle gate and, after `max_wait_minutes`, holds new gate runs until it is done.
+
+| Outcome of a full run | Effect |
+| --- | --- |
+| no finding beyond the last green run's | it is the new green run; its result is a full result of that tree; a fallback ends |
+| a new finding that shows again on a re-run of its job | fallback: **every merge runs the whole gate**; one P0 ticket (tag `main-red`) names the merges since the last green run |
+| a new finding that does not show twice | logged, counts as green |
+| timeout, killed job, hung, jobs that never ran, broken tree | no verdict: nothing accepted, nothing blamed, tried again after the cooldown; the second in a row: fallback and a CEO action |
+| stopped by a stop or restart | counts as nothing |
+| no verdict at all for 24 h while `main` is ahead | fallback and a CEO action |
+
+The fallback lives in `state/affected-gate.json` (`fallback`, `green`, `noVerdict`, `unverifiedSince`); an unreadable file is a fallback. A finding accepted as `main`'s must be fixed, or the file removed by hand, for the fallback to end.
+
+**Rollback:** `affected_only: null`; to also restore the earlier flow set `prescreen_ahead: true`, `prescreen_idle: true`, `screened_only: {"unscreened_after_minutes": 360, "retries": 2, "retry_minutes": 30}`, `train_prescreened_max: 8`, `train_fill: {"min": 4, "wait_minutes": 45}`, `train_check_argv: ["bash", "factory/bin/light-filter.sh", "group"]`, and `post_merge_verify` to `make -k ci-full`, 150, 60, `beside_gate: false`.
+
 ### Deferral expiry watch (`lib/deferrals.mjs`)
 
 `tools/fitness/profiles/manifest.json` rows may carry `"command": []` with a dated `deferral` (`ticket`, `expires`, `adr`); `make

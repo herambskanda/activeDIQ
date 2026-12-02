@@ -9,6 +9,7 @@ budget: 120 lines
 Newest first. `date · who · decision · why/source`. CEO decisions also live on the board as D-ids;
 architecture decisions as ADRs in knowledge/development/decisions/. Roll entries older than the
 current milestone into archive/ when this file nears its budget.
+2026-12-02 · CEO (option A) · merge gate tests only what a change affects; the full suite runs on main in the background, P0 + full gate on a new finding; accepted: a bad change can sit on main until found · ADR-0012 amendment A1
 2026-11-28 · CEO · D-0054: T-1466 gate failures → retry with fresh budget, same owner (devops-engineer); fix cause (missing ./tools/fitness/host, replxml fuzz crash corpus), never weaken checks · board
 2026-11-26 · CEO · D-0050: T-1176 gate failures → retry with fresh budget, same owner; 14:31 train shows a real regression (deep-chain upward walk and policy CTE tests on pg16/18), not just host overload; fix code, never weaken those tests, review/QA run both named tests · board
 2026-11-21 · CEO · D-0049: T-1636 gate failures (U4 deferral expired, fitness-profiles) → retry with fresh budget, same owner (directory-engineer); cause is main-side, held on T-2398 · board
