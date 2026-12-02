@@ -195,6 +195,7 @@ var TestSupport = []string{
 	"internal/connector/graph/graphtest",            // fake Graph server with its own trust root and test credentials; a product import would ship them (T-1676)
 	"internal/connector/ad/adtest",                  // keytab preparation for lab tests outside the connector, which may not import the Kerberos library (T-1464)
 	"internal/platform/fleet/fleettest",             // throwaway fleet PKI: test CA, server and component client certificates; a product import would ship test trust roots (T-1465)
+	"internal/connector/conformance",                // the provider conformance suite (connector-contract §9): drives lab connectors and reads the lab as administrator; a product import would link lab credentials and a Docker exec (T-1463)
 }
 
 // Directory client libraries (ADR-0002 P3, blueprint §2.2 rule 3). This is the one list of import-path

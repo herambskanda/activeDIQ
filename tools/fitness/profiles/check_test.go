@@ -551,7 +551,6 @@ func TestActivationSubjectWithoutCheckFails(t *testing.T) {
 		"P2-msi": "packaging/windows/installer.wxs",
 		"P2-oci": "packaging/linux-oci/Dockerfile.server",
 		"P6":     "packaging/linux-oci/Dockerfile.server",
-		"P3":     "internal/connector/ldap/ldap.go",
 		"P5":     "internal/platform/updater/updater.go",
 		"U3":     "proto/skenzeriq/agent/v1/agent.proto",
 	} {
@@ -712,11 +711,16 @@ func deferralRepo(t *testing.T, check, path, deferral string, mutate func(string
 	t.Helper()
 	s := shippedWithoutDeferrals(t)
 	i := strings.Index(s, `"check": "`+check+`"`)
-	j := strings.Index(s[i:], `"command": [],`)
-	if i < 0 || j < 0 {
+	if i < 0 {
 		t.Fatalf("no row for %s", check)
 	}
-	j += i + len(`"command": [],`)
+	// A row that has landed its check carries a command; the deferral fixture is the row before it.
+	loc := regexp.MustCompile(`"command": \[[^\]]*\],`).FindStringIndex(s[i:])
+	if loc == nil {
+		t.Fatalf("no command in the row for %s", check)
+	}
+	s = s[:i+loc[0]] + `"command": [],` + s[i+loc[1]:]
+	j := i + loc[0] + len(`"command": [],`)
 	s = s[:j] + "\n      \"deferral\": " + deferral + "," + s[j:]
 	if mutate != nil {
 		s = mutate(s)
@@ -899,8 +903,8 @@ func TestShippedDeferralsMatchADRTable(t *testing.T) {
 			t.Errorf("%s: %s", a.Check, strings.Join(ps, "; "))
 		}
 	}
-	if n != 3 { // P2-oci (T-1462), P6 (T-1466), U4 (T-2418) and P4 (T-1465) left the table when their checks landed
-		t.Errorf("manifest carries %d deferrals, ADR-0002 lists three", n)
+	if n != 2 { // P2-oci (T-1462), P6 (T-1466), U4 (T-2418), P4 (T-1465) and P3 (T-1463) left the table when their checks landed
+		t.Errorf("manifest carries %d deferrals, ADR-0002 lists two", n)
 	}
 }
 
@@ -1146,6 +1150,60 @@ func TestActivationStaticHalfWaitsForTheSubject(t *testing.T) {
 	for _, r := range rows {
 		if r.Check == "P3" && r.StaticRan {
 			t.Fatal("P3 static half ran with no subject")
+		}
+	}
+}
+
+// The P3 command is `make fitness-p3`, which runs `go test -run <regexp>`; that exits 0 when the regexp
+// matches no test, and a Makefile target that stopped depending on lab-up would skip the lab. So the
+// shipped target must bring the lab up, run both halves, and name test functions that exist (T-1463).
+func TestShippedP3CommandBringsUpTheLabAndNamesRealTests(t *testing.T) {
+	cfg, err := LoadConfig("../../..", defaultManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cmd []string
+	for _, a := range cfg.Activation {
+		if a.Check == "P3" {
+			cmd = a.Command
+			if a.Deferral != nil {
+				t.Error("P3 carries a command and a deferral")
+			}
+			if len(a.Static) == 0 {
+				t.Error("P3 lost its static half")
+			}
+		}
+	}
+	if strings.Join(cmd, " ") != "make fitness-p3" {
+		t.Fatalf("P3 command = %q", cmd)
+	}
+	mk, err := os.ReadFile("../../../lab/lab.mk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^fitness-p3:([^\n]*)\n((?:\t[^\n]*\n)+)`).FindStringSubmatch(string(mk))
+	if m == nil {
+		t.Fatal("lab/lab.mk has no fitness-p3 target")
+	}
+	if !strings.Contains(m[1], "lab-up") {
+		t.Errorf("fitness-p3 does not depend on lab-up: %q", m[1])
+	}
+	for _, want := range []string{"./tools/fitness/safeprim -p3", "-tags lab", "./internal/compose/connector/"} {
+		if !strings.Contains(m[2], want) {
+			t.Errorf("fitness-p3 recipe lacks %q:\n%s", want, m[2])
+		}
+	}
+	src, err := os.ReadFile("../../../internal/compose/connector/conformance_lab_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	re := regexp.MustCompile(`-run '\^TestConformance\(([^)]*)\)\$\$'`).FindStringSubmatch(m[2])
+	if re == nil {
+		t.Fatal("fitness-p3 has no -run '^TestConformance(...)$$' selector")
+	}
+	for _, n := range strings.Split(re[1], "|") {
+		if !strings.Contains(string(src), "func TestConformance"+n+"(t *testing.T)") {
+			t.Errorf("fitness-p3 runs TestConformance%s, which does not exist", n)
 		}
 	}
 }

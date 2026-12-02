@@ -2446,6 +2446,17 @@ lab runs them (ticket in §10). **E** cases need the Entra test tenant. **2dc** 
 lab tiers of T-0049. **FI** cases use a fault-injecting LDAP proxy in front of the lab DC (test-engineer
 owns it): the directory behaviour is real, only the injected fault is synthetic.
 
+**As built (T-1463).** `internal/connector/conformance` holds `Target`, `Run(t, Target)`, `Check` and the
+`Lab` (the administrator's independent direct LDAP view, the per-run keytab identity, a cuttable DC
+proxy). The targets are in `internal/compose/connector/conformance_lab_test.go`: *embedded* is
+`OpenBackend` and `connector/service` behind an in-process gRPC listener; *remote* is the production
+`connector.Run` path dialling out over mTLS (`tunnelclient.Run`) to a real fleet gateway whose `Hub` is
+the client. Only the enrolment load is substituted. Subtests are named `<target>/<case>`, so a failure
+names the target. `make fitness-p3` is the P3 command: it runs `lab-up` first and fails, never skips, when
+the lab is unreachable. Ported: CC-DESC-01..07 and CC-SCH-01; the rest of §9 is ported by T-2602 to T-2611.
+Known remote gap: the tunnel does not carry the `ConnectorError` detail (T-2612), so CC-DESC-04 and 05 are
+checked by gRPC status on that target until it does (`Target.CarriesErrorDetail`).
+
 Seed facts used (ad-lab runbook §2): about 5,000 users, `GG-Big` with 3,000 members, `GG-Cycle-A` to
 `GG-Cycle-C`, a 6-deep nesting chain, specials and Unicode in CNs (commas, `+`, `"`, `*`, `(`, `)`),
 disabled, expired and locked accounts.
