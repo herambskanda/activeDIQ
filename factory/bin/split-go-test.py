@@ -34,7 +34,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 SLOW = 'internal/directory/inventory internal/directory/sync'
 HERE = os.path.dirname(os.path.abspath(__file__))
-BASE = ['go', 'test'] + ([] if os.environ.get('LIGHT_GO_CACHE') == '1' else ['-count=1']) + ['-timeout', '45m']
+READS = os.environ.get('TEST_READS_DIR')  # the full run of main records what each test binary opens (lib/testreads.mjs)
+BASE = (['go', 'test'] + ([] if os.environ.get('LIGHT_GO_CACHE') == '1' else ['-count=1']) + ['-timeout', '45m']
+        + (['-exec', os.path.join(HERE, 'test-reads-exec')] if READS else []))
 NAME = re.compile(r'^(Test|Fuzz|Example)\w*$')
 lock = threading.Lock()
 
@@ -173,8 +175,40 @@ def main(packages, once=False):
     return 124 if unchecked else 0
 
 
+def single_tests(names, packages):
+    """The named top-level tests (comma separated) of `packages`: what the affected-only gate runs outside affected packages."""
+    wanted = [n for n in names.split(',') if n]
+    if not wanted or not packages:
+        return 0
+    if not all(NAME.match(n) for n in wanted):
+        print('usage: --only takes test names', flush=True)
+        return 1
+    print(f'light: {len(wanted)} single test name(s) in {len(packages)} more package(s)', flush=True)
+    return 1 if run(BASE + ['-p', '2', '-run', '^(%s)$' % '|'.join(wanted)] + packages, 'single tests') else 0
+
+
+def cli(argv):
+    only, only_packages, args, once = '', [], [], False
+    for a in argv:
+        if a == '--exactly-once':
+            once = True
+        elif a.startswith('--only='):
+            only = a[len('--only='):]
+        elif a.startswith('--only-packages='):
+            only_packages = a[len('--only-packages='):].split()
+        else:
+            args.append(a)
+    if not args and not any(a.startswith('--only') for a in argv):
+        sys.exit('usage: split-go-test.py [--exactly-once] [--only=Test,… --only-packages="pkg …"] <packages…>')
+    if not args and not only:
+        print('test-go: no package is affected', flush=True)
+        return 0
+    with ThreadPoolExecutor(max_workers=1) as beside:  # not one after the other: the slow packages take longest
+        singles = beside.submit(single_tests, only, only_packages)
+        first = main(args, once) if args else 0
+        second = singles.result()
+    return 1 if 1 in (first, second) else first or second
+
+
 if __name__ == '__main__':
-    args = [a for a in sys.argv[1:] if a != '--exactly-once']
-    if not args:
-        sys.exit('usage: split-go-test.py [--exactly-once] <packages…>')
-    sys.exit(main(args, '--exactly-once' in sys.argv))
+    sys.exit(cli(sys.argv[1:]))

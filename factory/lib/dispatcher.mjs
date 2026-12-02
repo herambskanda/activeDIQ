@@ -8,6 +8,7 @@ import {
   appendEvent, drainBadFiles, getEntity, listEntities, listRecentRuns, localDate, newRunId, nowIso,
   pidAlive, putEntity, readControl, readDispatcherState, readMergeDrain, readRange, readRateLimitSignal, readTail, reloadConfig,
   updateDispatcherState, updateEntity,
+  readRecentEvents,
 } from './store.mjs';
 import { FactoryError } from './errors.mjs';
 import { loadAgents } from './agents.mjs';
@@ -31,7 +32,8 @@ import { candidateKey, launchGate, selectCandidates } from './candidates.mjs';
 import { setting } from './settings.mjs';
 import { EMBARGO_TAG, GATE_FIRST_TAG, PARKED_TAG, mergeHold, orderDoneQueue } from './mergequeue.mjs';
 import { preDoneSettings } from './predone.mjs';
-import { applyMigrationRenumber, blockedNote, completeBaselineFor, extractFindings, lightEnv, outputOfFailedTarget, preMergeSettings, readLog, runPreMergeTrain, splitTrain, unreadMove } from './premerge.mjs';
+import { fullRunJudged, fullRunNoVerdict, guardFor, watchUnverified } from './safetynet.mjs';
+import { applyMigrationRenumber, blockedNote, completeBaselineFor, extractFindings, lightEnv, outputOfFailedTarget, preMergeSettings, readLog, runPreMergeTrain, shownArgv, splitTrain, unreadMove } from './premerge.mjs';
 import { adoptBaseline, postMergeVerifySettings, readKnownFindings, runPostMergeVerify } from './postmerge.mjs';
 import { git } from './git.mjs';
 import { loadPassMeta, loadPrescreenPass, savePrescreenPass } from './prescreenpass.mjs';
@@ -39,7 +41,10 @@ import { parseDepends, passBroken } from './passcheck.mjs';
 import { WATCH_EVERY_MS, runDeferralWatch } from './deferrals.mjs';
 import { diskCleanupSettings, lastCleanupMs, runDiskCleanup } from './diskcleanup.mjs';
 import { clashCandidates, diffAddsDeclaration, packageDetails, planDrop, scopeTriage } from './culprit.mjs';
-import { effectiveTrainSize, mustGoAlone } from './trainsize.mjs';
+import { effectiveTrainSize, mustGoAlone, verdictHistory } from './trainsize.mjs';
+import { trainCap } from './affectedtrain.mjs';
+import { inChild } from './affected.mjs';
+import { readAffectedState, readLearned } from './affectedstate.mjs';
 import { reopenSlots } from './conflicthold.mjs';
 import { recordShadowSkip, runShadowGate, shadowGateSettings } from './shadowgate.mjs';
 import {
@@ -189,6 +194,8 @@ export class Dispatcher {
     this.verifyAbort = null;
     this.verifyDelayedSha = null; // main sha whose check was last reported as waiting for an idle gate (once per sha)
     this.nextVerifyAt = 0; // ms; the cooldown between verify runs
+    this.verifyHold = false; // the full run of main is overdue and may not run beside a gate: no new gate run starts
+    this.reloadWaits = false; // a reload waits for the full run to end: no new one starts
     this.cleanupRun = null; // merge plan 5.9: the disk cleanup in flight
     this.nextLowDiskCleanup = 0; // ms; at most one extra cleanup an hour when free space is low
     this.deferralRun = null; // the deferral expiry watch in flight (never blocks a tick)
@@ -550,6 +557,7 @@ export class Dispatcher {
     if (this.mergeDrained()) return;
     const settings = preMergeSettings(this.ctx.config);
     const gated = settings.enabled;
+    if (gated && this.heldForFullRun(settings)) return;
     const screenedOnly = gated && settings.screened_only && settings.prescreen_ahead;
     const concurrency = gated ? settings.concurrency : 1;
     if (gated && this.gateLanes.length >= concurrency) { await this.guard('pre-screen', () => this.prescreenAhead(settings)); return; }
@@ -586,6 +594,9 @@ export class Dispatcher {
         : `merge train size is now ${size} (largest allowed ${settings.train_size_max}; it follows the pass rate of the last gate verdicts)` });
       this.lastTrainSize = size;
     }
+    // With affected_only (and no fallback to the full gate) the train is picked by what its tickets affect.
+    const picked = gated && settings.affected_only && !screenedOnly ? await this.pickAffectedTrain(finished, mayNotGo, settings) : null;
+    if (picked) size = picked.size;
     const train = [];
     let stack = this.ctx.config.dispatcher.main_branch; // main plus the train so far (a commit once a ticket is in); null if it cannot be built
     let reopened = 0;
@@ -609,6 +620,7 @@ export class Dispatcher {
       if (screenedOnly) {
         if (filling || (solo ? ticket.id !== solo : !screened.has(ticket.id))) continue; // only tickets with a pass, or the one allowed alone
       } else if (screened.size && !screened.has(ticket.id)) continue; // not pre-screened yet: it waits its turn, the screened ones go first
+      if (picked && !picked.ids.has(ticket.id)) continue; // it affects other things: it waits for a train of its own
       if (size > 1 && !settings.conflict_reopen) { // a ticket that does not merge cleanly with main would take a slot and give nothing back
         if (reopened >= MAX_CONFLICT_REOPENS_PER_PASS) { if (await this.conflictsWithMain(ticket)) continue; }
         else if (await this.reopenIfConflicting(ticket)) { reopened++; continue; }
@@ -649,6 +661,47 @@ export class Dispatcher {
     // Try to fill another lane in this same pass: the selection above already excludes this
     // lane's tickets (`claimed`), so a second call picks a disjoint train, up to `concurrency`.
     if (this.gateLanes.length < concurrency) await this.mergePass();
+  }
+
+  /**
+   * `affected_only.max_tickets`: the tickets the next partial gate takes (`lib/affectedtrain.mjs`), the front one always
+   * among them. Null: the usual train (a fallback to the full gate, one ticket in line, a ticket that must go alone at
+   * the front, or the question could not be answered).
+   */
+  async pickAffectedTrain(finished, mayNotGo, settings) {
+    const { ctx } = this;
+    if (readAffectedState(ctx).fallback) return null;
+    const line = finished.filter((t) => isCodeType(ctx.config, t.type) && !mayNotGo(t)).slice(0, 30);
+    const max = trainCap(settings.affected_only.max_tickets ?? 5, verdictHistory(readRecentEvents(ctx, 2000)));
+    if (line.length < 2 || max < 2) return null;
+    try {
+      const candidates = [];
+      for (const t of line) {
+        if (await this.mustGateAlone(t)) { if (!candidates.length) return null; continue; }
+        const diff = await git(ctx.root, ['diff', '--name-status', '--no-renames', `${ctx.config.dispatcher.main_branch}...refs/heads/${branchName(t.id)}`]);
+        if (diff.code !== 0) continue;
+        candidates.push({ id: t.id, changes: diff.stdout.split('\n').filter(Boolean).map((l) => ({ status: l[0], path: l.slice(l.indexOf('\t') + 1) })) });
+      }
+      if (candidates.length < 2) return null;
+      const train = await (this.formTrain ?? ((q) => inChild('affected-train', [], JSON.stringify(q))))({
+        repo: ctx.root, argv: settings.argv, learned: readLearned(ctx), candidates, maxTickets: max, maxMinutes: settings.affected_only.train_minutes,
+      });
+      const key = train.ids.join(' ');
+      if (key !== this.lastAffectedTrain) {
+        this.lastAffectedTrain = key;
+        appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `affected-only gate: the next train is ${train.ids.join(', ')} (about ${Math.round(train.minutes)} min${train.full ? ', full gate' : ''}; ${candidates.length - train.ids.length} other(s) in line affect other things)` });
+      }
+      return { ids: new Set(train.ids), size: train.ids.length };
+    } catch (err) {
+      appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `affected-only gate: the train could not be picked by what it affects (${String(err.message).slice(0, 300)}); using the usual train` });
+      return null;
+    }
+  }
+
+  /** With `affected_only` and `beside_gate: false`, the full run of `main` and a gate run never share the machine. */
+  heldForFullRun(settings) {
+    if (!settings.affected_only || postMergeVerifySettings(this.ctx.config).beside_gate) return false;
+    return Boolean(this.verifyRun) || this.verifyHold;
   }
 
   /**
@@ -746,6 +799,7 @@ export class Dispatcher {
    */
   async prescreenAhead(settings) {
     if (!settings.prescreen_ahead || this.stopping) return;
+    if (settings.affected_only && (this.verifyRun || this.verifyWaiting)) return; // the full run of main takes their place
     // On an idle gate only with prescreen_idle, and never ahead of the post-merge check, which needs the machine quiet.
     if (!this.gateLanes.length && (!settings.prescreen_idle || this.verifyWaiting || this.verifyRun || this.mergeDrained())) return;
     if (this.prescreenRuns.size >= settings.prescreen_parallel) return;
@@ -919,24 +973,32 @@ export class Dispatcher {
     const { ctx } = this;
     const settings = postMergeVerifySettings(ctx.config);
     this.verifyWaiting = false;
-    if (!settings.enabled || this.verifyRun || this.stopping) return;
+    const gateRun = preMergeSettings(ctx.config);
+    // With affected_only this run is the safety net behind the merge gate: lib/safetynet.mjs judges it.
+    const guarded = settings.enabled && gateRun.affected_only !== null;
+    if (!this.verifyRun) this.verifyHold = false;
+    if (!settings.enabled || this.stopping) return;
     const sha = await this.settledMainSha();
     if (!sha) return;
     const known = readKnownFindings(ctx);
-    if (known?.sha === sha) return; // nothing has landed since the last check
+    const overdue = guarded && watchUnverified(ctx, settings, known?.sha !== sha, this.#nowMs());
+    if (this.verifyRun || known?.sha === sha) return; // running, or nothing has landed since the last check
     // A complete gate run on this exact tree already checked it: adopt its findings, run nothing (T-2618).
-    const gateRun = preMergeSettings(ctx.config);
+    const guard = guarded ? guardFor(ctx) : null;
     const base = await completeBaselineFor(ctx, gateRun, sha);
     if (base) {
       const result = adoptBaseline(ctx, sha, base);
       appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `post-merge: ${shortSha(sha)} was already checked by the merge gate's ${gateRun.argv.join(' ')} run (${base.name}); its findings are the known findings and no second run is made` });
-      await this.reportVerify(settings, sha, result, known?.sha ?? null);
+      if (guard) await fullRunJudged(ctx, settings, sha, base, guard, (r, merged) => this.raiseMainRedTicket(sha, r, merged, guard));
+      else await this.reportVerify(settings, sha, result, known?.sha ?? null);
       return;
     }
-    if (this.#nowMs() < this.nextVerifyAt) return;
-    // Never next to a gate run: three heavy runs on one machine timed out tests (2026-12-02). Wait for the lane to be idle.
-    if (this.gateLanes.length || this.prescreenRuns.size) {
+    if (this.#nowMs() < this.nextVerifyAt || (guarded && this.reloadWaits)) return;
+    // Never next to a gate run unless `beside_gate`: three heavy runs on one machine timed out tests (2026-12-02).
+    // Pre-screens always end first, and none starts while this waits or (guarded) runs.
+    if ((this.gateLanes.length && !(guarded && settings.beside_gate)) || this.prescreenRuns.size) {
       this.verifyWaiting = true;
+      this.verifyHold = overdue;
       if (this.verifyDelayedSha !== sha) {
         this.verifyDelayedSha = sha;
         appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `post-merge: the check of ${shortSha(sha)} waits for the merge gate to be idle; it runs as soon as the lane is free (or is skipped if the gate's own run covers this commit)` });
@@ -944,9 +1006,9 @@ export class Dispatcher {
       return;
     }
     this.verifyAbort = new AbortController();
-    this.verifyRun = this.guard('post-merge verify', () => this.runVerify(settings, sha, known?.sha ?? null))
+    this.verifyRun = this.guard('post-merge verify', () => this.runVerify(settings, sha, known?.sha ?? null, guard))
       .finally(() => {
-        this.verifyRun = null; this.verifyAbort = null;
+        this.verifyRun = null; this.verifyAbort = null; this.verifyHold = false;
         this.nextVerifyAt = this.#nowMs() + settings.cooldown_minutes * 60_000;
       });
   }
@@ -1004,10 +1066,22 @@ export class Dispatcher {
    * post one loud, informational event naming the new findings and what landed since the last
    * check. Never blocks a merge, never reverts one — this is a notice, not a gate.
    */
-  async runVerify(settings, sha, previousSha) {
+  async runVerify(settings, sha, previousSha, guard = null) {
     const { ctx } = this;
-    const result = await runPostMergeVerify(ctx, settings, sha, { signal: this.verifyAbort?.signal });
-    await this.reportVerify(settings, sha, result, previousSha);
+    const signal = this.verifyAbort?.signal;
+    if (!guard) {
+      await this.reportVerify(settings, sha, await runPostMergeVerify(ctx, settings, sha, { signal }), previousSha);
+      return;
+    }
+    appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `post-merge: the full run of ${ctx.config.dispatcher.main_branch} ${shortSha(sha)} starts (${shownArgv(settings.argv)})` });
+    let result;
+    try {
+      result = await runPostMergeVerify(ctx, settings, sha, { signal, guard });
+    } catch (err) {
+      if (!signal?.aborted) fullRunNoVerdict(ctx, settings, sha, err, this.#nowMs()); // a stop says nothing about the net
+      throw err;
+    }
+    await fullRunJudged(ctx, settings, sha, result, guard, (r, merged) => this.raiseMainRedTicket(sha, r, merged, guard));
   }
 
   /** One loud event (and, when set, the P0 ticket) for findings the previous check did not have; nothing when there are none. */
@@ -1034,23 +1108,26 @@ export class Dispatcher {
    * line on the board. At most one such ticket is open at a time (tag `main-red`); a second red result
    * while it is open is already covered by it, since it asks for `make ci-full` to pass on main.
    */
-  raiseMainRedTicket(sha, result, mergedSince) {
+  raiseMainRedTicket(sha, result, mergedSince, guard = null) {
     const { ctx } = this;
     const open = listEntities(ctx, 'tickets').find((t) => (t.tags ?? []).includes('main-red') && !['done', 'cancelled'].includes(t.status));
     if (open) {
       appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', ticket: open.id, text: `main is red again at ${shortSha(sha)}; ${open.id} is already open for it, so no second ticket was raised` });
-      return;
+      return open.id;
     }
     const main = ctx.config.dispatcher.main_branch;
     const shown = result.newFindings.slice(0, 20);
     const ticket = createTicket(ctx, {
       title: `${main} is red: ${result.newFindings.length} new finding(s) in the scheduled full check at ${shortSha(sha)}`,
       type: 'bug', owner: 'backend-engineer', priority: 'P0', status: 'ready', tags: ['main-red'],
-      summary: `The post-merge full check (${postMergeVerifySettings(ctx.config).argv.join(' ')}) on ${main} at ${shortSha(sha)} found ${result.newFindings.length} finding(s) it did not have at the previous check. ${main} stays red, so the merge gate keeps refusing tickets for faults that are not theirs, until this is fixed.`,
-      body: `New findings:\n${shown.map((f) => `- ${f}`).join('\n')}${result.newFindings.length > shown.length ? '\n- …' : ''}\n\nLanded since the last check:\n${mergedSince.length ? mergedSince.map((m) => `- ${m}`).join('\n') : '- (not known)'}\n\nLog: ${result.log}`,
+      summary: guard
+        ? `The full run of ${main} at ${shortSha(sha)} shows ${result.newFindings.length} finding(s) the last green full run did not have, twice. A merge that was gated on its affected jobs only let it in. Until a full run of ${main} is green again every merge runs the full gate.`
+        : `The post-merge full check (${postMergeVerifySettings(ctx.config).argv.join(' ')}) on ${main} at ${shortSha(sha)} found ${result.newFindings.length} finding(s) it did not have at the previous check. ${main} stays red, so the merge gate keeps refusing tickets for faults that are not theirs, until this is fixed.`,
+      body: `New findings:\n${shown.map((f) => `- ${f}`).join('\n')}${result.newFindings.length > shown.length ? '\n- …' : ''}\n\nLanded since the last ${guard ? 'green full run' : 'check'}:\n${mergedSince.length ? mergedSince.map((m) => `- ${m}`).join('\n') : '- (not known)'}\n\nLog: ${result.log}`,
       acceptance: [`Each finding above is fixed (or shown to be a false positive and the check corrected), and the full check passes on ${main} with none of them.`, 'The cause is named: the ticket whose merge introduced it, and why the pre-merge gate did not catch it.'],
     }, 'dispatcher');
     appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: `${ticket.id} raised (P0): ${main} is red at ${shortSha(sha)}` });
+    return ticket.id;
   }
 
   /**
@@ -1981,6 +2058,7 @@ export class Dispatcher {
     if (!this.daemon || this.stopping || this.reloaded) return false;
     const restart = this.restartRequested;
     if (!restart && ctx.config.dispatcher.auto_reload === false) return false;
+    this.reloadWaits = Boolean(this.verifyRun) && !restart; // so no further full run of main starts ahead of the reload
     if ((this.gateLanes.length || this.verifyRun) && !restart) return false; // the next tick after it ends looks again
     const target = await mainSha(ctx);
     let reason = 'factory restart requested';

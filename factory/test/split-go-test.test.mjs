@@ -44,3 +44,16 @@ test('gate mode: a failing test prints --- FAIL and the same FAIL <package> line
   assert.match(r.stdout, /^--- FAIL: TestC /m);
   assert.match(r.stdout, /^FAIL\s+example\.com\/m\/slow\b/m);
 });
+
+test('single tests of other packages run beside the affected packages; no package at all is a pass', () => {
+  const dir = fixture(true);
+  const run = (...args) => spawnSync('python3', [script, '--exactly-once', ...args], { cwd: dir, encoding: 'utf8' });
+  const none = run("--only=", "--only-packages=");
+  assert.equal(none.status, 0, none.stdout + none.stderr);
+  assert.match(none.stdout, /no package is affected/);
+  const one = run('--only=TestA,TestB', '--only-packages=./slow');
+  assert.equal(one.status, 0, one.stdout + one.stderr);
+  const bad = run('--only=TestC', '--only-packages=./slow');
+  assert.equal(bad.status, 1, bad.stdout);
+  assert.match(bad.stdout, /^--- FAIL: TestC /m);
+});
