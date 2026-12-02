@@ -16,11 +16,13 @@ import {
 import {
   completeAction, createAction, createEpic, createFeedback, createMilestone, listItems, setEpic, setMilestone, sortById, triageFeedback,
 } from './items.mjs';
-import { unmergedBranches } from './worktree.mjs';
+import { branchName, unmergedBranches } from './worktree.mjs';
+import { git } from './git.mjs';
 import { createHandoff, latestHandoff } from './handoffs.mjs';
 import { consolidateFragments } from './memoryfragments.mjs';
 import { Dispatcher, planDryRun } from './dispatcher.mjs';
 import { blockedNote, runPreMergeGate } from './premerge.mjs';
+import { checkApplies, runPreDone } from './predone.mjs';
 import { pollAdvisories } from './advisories.mjs';
 import { runDoctor } from './doctor.mjs';
 import { buildDigest, buildStatus } from './status.mjs';
@@ -41,6 +43,7 @@ const USAGE = `usage: factory <command>
                                     Waits (default 120 min) until no merge gate is in flight, since a restart aborts one; --force restarts at once and aborts it
   board [--port N]                  run the board in the foreground
   run [--once] [--dry-run]          run the dispatcher in the foreground
+  predone ID                        run the pre-done check for a ticket's branch without advancing it
   premerge ID [-- CMD ARGS…]        dry-run the pre-merge gate for a ticket's branch (changes nothing); CMD overrides dispatcher.pre_merge.argv
 
   ticket new --title T --type TYPE --owner ROLE [--priority P2] [--epic E] [--milestone M]
@@ -168,6 +171,13 @@ const COMMANDS = {
     return undefined;
   } },
 
+  predone: { options: {}, run: async (c) => {
+    const ticket = requireEntity(c.ctx, 'tickets', c.pos[0], 'ticket');
+    const r = await stoppable((signal) => runPreDone(c.ctx, ticket, { signal, say: c.err }));
+    c.print(r, () => r.report);
+    return PRE_DONE_EXIT[r.state];
+  } },
+
   premerge: { options: {}, run: async (c) => {
     const ticket = requireEntity(c.ctx, 'tickets', c.pos[0], 'ticket');
     const argv = c.pos.length > 1 ? c.pos.slice(1) : undefined;
@@ -207,7 +217,7 @@ const COMMANDS = {
     const t = addNote(c.ctx, c.pos[0], who(c.values, c.env), c.pos.slice(1).join(' '));
     c.print(t, () => `noted ${t.id}`);
   } },
-  'ticket advance': { options: { by: str, note: str }, run: (c) => transitionCommand(c, advanceTicket, 'advanced') },
+  'ticket advance': { options: { by: str, note: str }, run: (c) => advanceCommand(c) },
   'ticket reject': { options: { by: str, note: str }, run: (c) => transitionCommand(c, rejectTicket, 'rejected') },
   'ticket block': { options: { by: str, note: str }, run: (c) => transitionCommand(c, blockTicket, 'blocked') },
   'ticket unblock': { options: { by: str, note: str, 'to-ready': bool }, run: async (c) => {
@@ -369,9 +379,45 @@ function transitionCommand(c, fn, past) {
   c.print(t, () => `${t.id} ${past}: now ${t.status}${t.stage_role ? ` (${t.stage_role})` : ''}`);
 }
 
+/** `ticket advance`: a ticket on its way to `done` first passes the pre-done check (lib/predone.mjs). */
+async function advanceCommand(c) {
+  need(c.values, 'note');
+  const by = who(c.values, c.env);
+  const id = c.pos[0];
+  const ticket = requireEntity(c.ctx, 'tickets', id, 'ticket');
+  if (!checkApplies(c.ctx.config, ticket)) return transitionCommand(c, advanceTicket, 'advanced');
+  const r = await stoppable((signal) => runPreDone(c.ctx, ticket, { signal, runId: c.env.FACTORY_RUN_ID ?? null, say: c.err }));
+  if (r.state === 'fail' || r.state === 'incomplete') {
+    c.err(r.report);
+    return PRE_DONE_EXIT[r.state];
+  }
+  const now = requireEntity(c.ctx, 'tickets', id, 'ticket');
+  if (now.status !== ticket.status || now.stage_role !== ticket.stage_role) throw new FactoryError(`${id} moved while its pre-done check ran (now ${now.status}); nothing was changed`);
+  if (r.head && await branchHead(c.ctx, id) !== r.head) throw new FactoryError(`factory/${id} moved while its pre-done check ran; advance again`);
+  c.err(r.report);
+  return transitionCommand(c, advanceTicket, 'advanced');
+}
+
+const branchHead = async (ctx, id) => (await git(ctx.root, ['rev-parse', '-q', '--verify', `refs/heads/${branchName(id)}^{commit}`])).stdout.trim();
+
+const PRE_DONE_EXIT = { pass: 0, skip: 0, fail: 1, incomplete: 3 };
+
+/** Run `body` with a signal that a stop of this command aborts, so the checks it started end with it. */
+async function stoppable(body) {
+  const abort = new AbortController();
+  const stop = () => abort.abort();
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+  for (const s of signals) process.once(s, stop);
+  try {
+    return await body(abort.signal);
+  } finally {
+    for (const s of signals) process.off(s, stop);
+  }
+}
+
 const SUBCOMMAND_GROUPS = new Set(['ticket', 'decision', 'action', 'feedback', 'epic', 'milestone', 'handoff', 'memory']);
 /** Commands whose first positional argument is an entity id. */
-const NEEDS_ID = /^(ticket (show|ready|note|advance|reject|block|unblock|cancel|set)|decision (show|answer|applied|withdraw|ack|veto)|action done|feedback triage|epic (show|set)|milestone (show|set)|handoff (new|latest)|premerge)$/;
+const NEEDS_ID = /^(ticket (show|ready|note|advance|reject|block|unblock|cancel|set)|decision (show|answer|applied|withdraw|ack|veto)|action done|feedback triage|epic (show|set)|milestone (show|set)|handoff (new|latest)|premerge|predone)$/;
 
 function lookup(argv) {
   if (!argv.length || argv[0] === 'help' || argv[0] === '--help' || argv[0] === '-h') return { help: true };
@@ -408,7 +454,7 @@ export async function runCli(argv, io = {}) {
 
     const home = resolveHome({ env, cwd: io.cwd ?? process.cwd(), fallbackHome: FALLBACK_HOME });
     const context = {
-      home, values, pos: positionals, out, env,
+      home, values, pos: positionals, out, err, env,
       print: (data, text) => {
         out(values.json ? JSON.stringify(data, null, 2) : text(data));
       },

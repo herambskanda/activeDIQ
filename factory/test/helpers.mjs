@@ -62,6 +62,7 @@ export function makeFactory({ config, agents = AGENTS } = {}) {
   cfg.ceo.notify.macos = false;
   cfg.dispatcher.worktree_root = '.worktrees';
   cfg.dispatcher.pre_merge = { ...cfg.dispatcher.pre_merge, enabled: false }; // fixture repos have no `make ci`; the gate's own tests switch it on
+  cfg.dispatcher.pre_done = { enabled: false }; // fixture repos have no `make` checks; the pre-done tests switch it on
   cfg.dispatcher.post_merge_verify = { ...cfg.dispatcher.post_merge_verify, enabled: false }; // same reason; the verify's own tests switch it on
   cfg.dispatcher.post_merge_verify.raise_ticket = false; // the live config raises a P0 ticket when main goes red; fixture tests count tickets, and the raise's own tests switch it on
   cfg.dispatcher.hold_ready = false; // the live config holds ready tickets while the merge queue drains; fixtures launch them

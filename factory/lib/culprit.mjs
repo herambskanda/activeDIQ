@@ -229,7 +229,7 @@ export function blameFindings(findings, members, details = new Map(), { adds = (
 const BUILDS_EVERYTHING = /^(?:Makefile|(?:.*\/)?[^/]*\.mk|tools\/ci\/.*)$/;
 const ROLL_UP = new Set(['prescreen', 'ci', 'ci-fast', 'ci-full']); // targets that only run other targets
 const NOT_A_FINDING = /^light-filter\/early-stop: /; // the light filter's own note that it stopped early
-const inScope = (file, scope) => BUILDS_EVERYTHING.test(file) || scope.some((s) => (s.startsWith('*.') ? file.endsWith(s.slice(1))
+export const inScope = (file, scope) => BUILDS_EVERYTHING.test(file) || scope.some((s) => (s.startsWith('*.') ? file.endsWith(s.slice(1))
   : s.endsWith('/') ? file.startsWith(s) : file === s || file.endsWith(`/${s}`)));
 
 /**
