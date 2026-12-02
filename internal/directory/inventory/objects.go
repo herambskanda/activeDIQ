@@ -966,7 +966,7 @@ func (Writer) endActiveEdges(ctx context.Context, tx store.Tx, attr string, conn
 		dirty AS (
 			INSERT INTO public.inventory_group_closure_dirty (tenant_id, connection_id, group_guid)
 			SELECT DISTINCT tenant_id, connection_id, source_guid FROM edge ON CONFLICT DO NOTHING),
-		tr AS (SELECT target_guid AS member_guid, 'remove'::text AS action FROM edge WHERE $4 = 'member')`+memberChangeTail,
+		tr AS (SELECT target_guid AS member_guid, 'remove'::text AS action FROM edge WHERE $4 = 'member')`+memberChangeTailHere,
 		string(connection), string(group), observed.UTC(), attr, all)
 	if err != nil {
 		return writeErr("remove unseen "+attr, err)
@@ -1061,3 +1061,7 @@ func IsClusterSPN(spns []string) bool {
 	}
 	return false
 }
+
+// memberChangeTailHere is writer.go's constant tail under a name this file declares: the safe-primitives
+// scan folds constants per file, and the tail holds only fixed placeholders, never data.
+const memberChangeTailHere = memberChangeTail

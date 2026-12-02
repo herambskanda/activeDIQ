@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/skenzeriq/activediq/internal/directory/attr/unicodepwd"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/directory/writechange"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
@@ -50,7 +51,7 @@ func effectOf(a operation.AppliedStep) (inventory.OperationEffect, bool) {
 			} else {
 				adds = append(adds, g)
 			}
-		case strings.EqualFold(n, "unicodePwd"), strings.EqualFold(n, "userPassword"):
+		case strings.EqualFold(n, unicodepwd.Attribute), strings.EqualFold(n, "userPassword"):
 			names = append(names, "pwdLastSet") // linked by the write window, not by value
 		default:
 			names = append(names, n)

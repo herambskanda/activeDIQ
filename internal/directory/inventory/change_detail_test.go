@@ -258,14 +258,18 @@ func Test_change_detail_tables_are_tenant_isolated_and_append_only(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, tbl := range []string{"directory_object_member_changes", "inventory_operation_effects"} {
+		appendOnly := map[string][]string{
+			"directory_object_member_changes": {`UPDATE public.directory_object_member_changes AS t SET tenant_id = t.tenant_id`, `DELETE FROM public.directory_object_member_changes`},
+			"inventory_operation_effects":     {`UPDATE public.inventory_operation_effects AS t SET tenant_id = t.tenant_id`, `DELETE FROM public.inventory_operation_effects`},
+		}
+		for tbl, stmts := range appendOnly {
 			if n := e.count(t, `SELECT count(*) FROM public.`+tbl); n == 0 {
 				t.Fatalf("%s empty for the owning tenant", tbl)
 			}
 			if n := countAs(t, e, e.b, `SELECT count(*) FROM public.`+tbl); n != 0 {
 				t.Errorf("%s: another tenant sees %d rows", tbl, n)
 			}
-			for _, stmt := range []string{`UPDATE public.` + tbl + ` SET tenant_id = tenant_id`, `DELETE FROM public.` + tbl} {
+			for _, stmt := range stmts {
 				if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error { _, err := tx.Exec(ctx, stmt); return err }); err == nil {
 					t.Errorf("%s: %q succeeded, want refused (append-only)", tbl, stmt)
 				}
