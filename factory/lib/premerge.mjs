@@ -110,6 +110,10 @@ export const PRE_MERGE_DEFAULTS = Object.freeze({
   // it was made. A check that depends on the date (an expiring deferral) can fail on an unchanged tree after
   // midnight; without this the old result keeps being used and every ticket looks like it adds the finding. Off by default.
   baseline_daily_refresh: false,
+  // A finished ticket that conflicts with `main` (`git merge-tree`) is held out of the pre-screen and the merge trains
+  // before any time is spent on it, and sent back to its owner at most `per_hour` times an hour with at most `max_open`
+  // sent-back tickets in work at once (each one starts workers). `null` = send it back as soon as it is seen, as before.
+  conflict_reopen: null,
 });
 
 /**
@@ -165,6 +169,10 @@ export function preMergeSettings(config) {
   }
   if (typeof s.baseline_daily_refresh !== 'boolean') {
     throw new FactoryError('dispatcher.pre_merge.baseline_daily_refresh must be true or false');
+  }
+  const c = s.conflict_reopen;
+  if (c !== null && (typeof c !== 'object' || ![c.per_hour, c.max_open].every((n) => Number.isInteger(n) && n >= 0))) {
+    throw new FactoryError('dispatcher.pre_merge.conflict_reopen must be null or {"per_hour": n, "max_open": n} with whole numbers of 0 or more');
   }
   if (!Number.isInteger(s.reserved_slots) || s.reserved_slots < 0) {
     throw new FactoryError('dispatcher.pre_merge.reserved_slots must be a whole number, 0 or more');

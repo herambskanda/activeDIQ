@@ -38,6 +38,7 @@ import { WATCH_EVERY_MS, runDeferralWatch } from './deferrals.mjs';
 import { diskCleanupSettings, lastCleanupMs, runDiskCleanup } from './diskcleanup.mjs';
 import { clashCandidates, diffAddsDeclaration, packageDetails, planDrop } from './culprit.mjs';
 import { effectiveTrainSize, mustGoAlone } from './trainsize.mjs';
+import { reopenSlots } from './conflicthold.mjs';
 import { recordShadowSkip, runShadowGate, shadowGateSettings } from './shadowgate.mjs';
 import {
   awaitPredecessor, awaitSuccessor, factoryChange, mainSha, shortSha, spawnSuccessor, stopStaleGateChildren,
@@ -172,6 +173,9 @@ export class Dispatcher {
     this.deferralRun = null; // the deferral expiry watch in flight (never blocks a tick)
     this.nextDeferralWatch = 0; // ms; at most one pass an hour
     this.deferralWatch = runDeferralWatch; // replaceable in tests
+    this.conflictSeen = new Map(); // ticket id → {key: main+branch commit, conflicts}: merge-tree runs once per pair
+    this.conflictNote = { held: 0, at: 0 }; // the last report of held conflicting tickets
+    this.pairNoted = new Set(); // `id:branch commit` of tickets reported as clashing inside a forming train
     this.diskFree = diskFreeBytes; // (dir) → free bytes; replaceable in tests
     this.execCleanup = undefined; // replaceable in tests
   }
@@ -532,6 +536,8 @@ export class Dispatcher {
     const pending = done.filter((t) => (code(t) ? t.links?.worktree : stranded.has(t.id)));
     const finished = orderDoneQueue(await this.settleInteractionHolds(await this.settleLanded(pending)), listEntities(this.ctx, 'tickets'));
     const head = this.heldOnMain.size ? await mainSha(this.ctx) : null;
+    // Found before anything is spent on them, and left out of everything below: they take no slot and count as nothing.
+    const conflicting = gated ? await this.sweepConflicts(finished.filter((t) => isCodeType(this.ctx.config, t.type)), settings) : new Set();
     let size = effectiveTrainSize(this.ctx, settings);
     // Merge plan 5.5: with train_prescreened_max set, a train is built only from tickets that passed the pre-screen on their
     // current branch commit, so it is big without being likely to fail. With none of them in line, the usual size applies.
@@ -553,6 +559,7 @@ export class Dispatcher {
     let stack = this.ctx.config.dispatcher.main_branch; // main plus the train so far (a commit once a ticket is in); null if it cannot be built
     let reopened = 0;
     for (const ticket of finished) {
+      if (conflicting.has(ticket.id)) continue;
       if (head && this.heldOnMain.get(ticket.id) === head) continue;
       if (this.stopping) return;
       if (this.holdEmbargoed(ticket)) continue;
@@ -569,7 +576,7 @@ export class Dispatcher {
       // main, and a gate run that took it meanwhile dropped that verdict (T-1199 on 2026-11-27). Others go ahead of it.
       if (this.prescreenRuns.has(ticket.id)) continue;
       if (screened.size && !screened.has(ticket.id)) continue; // not pre-screened yet: it waits its turn, the screened ones go first
-      if (size > 1) { // a ticket that does not merge cleanly with main would take a slot and give nothing back
+      if (size > 1 && !settings.conflict_reopen) { // a ticket that does not merge cleanly with main would take a slot and give nothing back
         if (reopened >= MAX_CONFLICT_REOPENS_PER_PASS) { if (await this.conflictsWithMain(ticket)) continue; }
         else if (await this.reopenIfConflicting(ticket)) { reopened++; continue; }
       }
@@ -581,7 +588,10 @@ export class Dispatcher {
       // Does it fit on top of the tickets already in this train? Two tickets that each merge cleanly with main can still
       // clash with each other (the same generated API files, say): the second would be left out of the run, so the train
       // would be one ticket. Such a ticket stays done and waits; the next clean one takes the slot.
-      if (size > 1 && train.length && stack && (await this.conflictDetail(ticket, stack)) !== null) continue;
+      if (size > 1 && train.length && stack && (await this.conflictDetail(ticket, stack)) !== null) {
+        if (settings.conflict_reopen) await this.noteTrainClash(ticket);
+        continue;
+      }
       train.push(ticket);
       if (train.length >= size) break;
       if (size > 1 && stack) stack = await this.stackOn(stack, ticket);
@@ -624,7 +634,9 @@ export class Dispatcher {
     let reopened = 0;
     // Tickets the pre-screen may never take are left out before the window is cut: with enough of them at the front
     // (13 parked tickets on 2026-11-26) they filled it, and nothing behind them was ever pre-screened.
-    const line = orderDoneQueue(done, all).filter((t) => !mergeHold(t, ctx.config) && (t.prescreen_failures ?? 0) < MAX_PRESCREEN_FAILURES);
+    const ordered = orderDoneQueue(done, all).filter((t) => !mergeHold(t, ctx.config));
+    const conflicting = await this.sweepConflicts(ordered, settings);
+    const line = ordered.filter((t) => !conflicting.has(t.id) && (t.prescreen_failures ?? 0) < MAX_PRESCREEN_FAILURES);
     for (const ticket of line.slice(0, reach)) {
       if (this.prescreenRuns.size >= settings.prescreen_parallel) return;
       if (this.prescreenRuns.has(ticket.id)) continue;
@@ -633,7 +645,7 @@ export class Dispatcher {
       if (!sha || this.prescreened.get(ticket.id) === sha) continue;
       // Merge plan 5.5: a ticket that conflicts with main would take a place in the window and never pass, and with screened
       // tickets in line the train builder skips it. Send it back now, as the train builder does, at most 5 per pass.
-      if (reopened < MAX_CONFLICT_REOPENS_PER_PASS) { if (await this.reopenIfConflicting(ticket)) { reopened++; continue; } }
+      if (!settings.conflict_reopen && reopened < MAX_CONFLICT_REOPENS_PER_PASS) { if (await this.reopenIfConflicting(ticket)) { reopened++; continue; } }
       this.prescreened.set(ticket.id, sha); // set first: a run that throws is not retried every tick
       const abort = new AbortController();
       const promise = this.guard(`pre-screen ${ticket.id}`, () => this.prescreenOne(ticket, settings, abort.signal))
@@ -947,6 +959,67 @@ export class Dispatcher {
     }
   }
 
+  /** Every ticket branch's commit, by ticket id. */
+  async branchHeads() {
+    const r = await git(this.ctx.root, ['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads/factory/']);
+    return new Map(r.stdout.split('\n').filter(Boolean).map((l) => { const [name, sha] = l.split(' '); return [name.slice('factory/'.length), sha]; }));
+  }
+
+  /**
+   * With `pre_merge.conflict_reopen` set: the tickets of `tickets` (queue order) that conflict with `main` right now.
+   * Each pair of commits is merged in memory once (`git merge-tree`). As many as `reopenSlots` allows are sent back,
+   * the front of the line first; the others stay `done` and are held. Returns the ids of all of them, reopened or held.
+   * @returns {Promise<Set<string>>}
+   */
+  async sweepConflicts(tickets, settings) {
+    const out = new Set();
+    if (!settings.conflict_reopen) return out;
+    const { ctx } = this;
+    const main = await this.settledMainSha();
+    if (!main) return out;
+    const heads = await this.branchHeads();
+    let slots = null;
+    let held = 0;
+    for (const ticket of tickets) {
+      if (this.stopping) break;
+      if (mergeHold(ticket, ctx.config)) continue; // it may not merge anyway: sending it back would only start workers
+      const sha = heads.get(ticket.id);
+      if (!sha) continue;
+      const key = `${main}:${sha}`;
+      let seen = this.conflictSeen.get(ticket.id);
+      if (seen?.key !== key) {
+        seen = { key, conflicts: (await this.conflictDetail(ticket, main)) !== null };
+        this.conflictSeen.set(ticket.id, seen);
+      }
+      if (!seen.conflicts) continue;
+      out.add(ticket.id);
+      slots ??= reopenSlots(listEntities(ctx, 'tickets'), this.#nowMs(), settings.conflict_reopen);
+      if (slots > 0 && !this.mergeDrained() && await this.reopenForConflict(ticket)) slots--;
+      else held++;
+    }
+    if (held !== this.conflictNote.held && (!this.conflictNote.at || this.#nowMs() - this.conflictNote.at >= 3_600_000)) {
+      this.conflictNote = { held, at: this.#nowMs() };
+      const { per_hour: perHour, max_open: maxOpen } = settings.conflict_reopen;
+      if (held) appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `${held} finished ticket(s) conflict with ${ctx.config.dispatcher.main_branch} and are held out of the pre-screen and the merge trains, with no strike; they are sent back at most ${perHour} an hour and ${maxOpen} at a time` });
+    }
+    return out;
+  }
+
+  /** Send a conflicting ticket back and note when, for the limit (`reopenSlots`). */
+  async reopenForConflict(ticket) {
+    if (!(await this.reopenIfConflicting(ticket))) return false;
+    updateEntity(this.ctx, 'tickets', ticket.id, (t) => { t.conflict_reopened_at = nowIso(this.ctx); });
+    return true;
+  }
+
+  /** Say once per branch commit that a ticket fits main but not the tickets ahead of it in the train being built. */
+  async noteTrainClash(ticket) {
+    const key = `${ticket.id}:${(await this.branchHeads()).get(ticket.id)}`;
+    if (this.pairNoted.has(key)) return;
+    this.pairNoted.add(key);
+    appendEvent(this.ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: `${ticket.id} clashes with a ticket ahead of it in the forming train; it stays done, with no strike, and is held for a later train` });
+  }
+
   /** True when merging the ticket's branch into main would conflict right now. Read-only: nothing is merged. */
   async conflictsWithMain(ticket) {
     return (await this.conflictDetail(ticket)) !== null;
@@ -1247,6 +1320,10 @@ export class Dispatcher {
     for (const c of conflicts) {
       const ticket = group.find((t) => t.id === c.id);
       if (c.withMain) { // never mergeOne here: no gate has judged this ticket, so nothing may land it
+        if (settings.conflict_reopen && await this.conflictsWithMain(ticket)) {
+          await this.sweepConflicts([ticket], settings); // sent back only within the limit, held otherwise
+          continue;
+        }
         if (!(await this.reopenIfConflicting(ticket))) {
           this.gateRetryAt.set(c.id, this.#nowMs() + 10 * 60_000);
           appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: c.id, text: `${c.id}: the trial merge reported a conflict that a second check does not find on ${main} (${c.detail}); not merged, it is tried again later` });

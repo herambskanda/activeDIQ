@@ -30,6 +30,7 @@
       "keep_unread_moves": true,
       "culprit_split": true,
       "prescreen_ahead": true,
+      "conflict_reopen": { "per_hour": 3, "max_open": 4 },
       "prescreen_argv": ["bash", "factory/bin/light-filter.sh"],
       "prescreen_parallel": 2,
       "prescreen_lookahead": 3,
