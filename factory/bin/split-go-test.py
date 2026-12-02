@@ -34,7 +34,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 SLOW = 'internal/directory/inventory internal/directory/sync'
 HERE = os.path.dirname(os.path.abspath(__file__))
-BASE = ['go', 'test'] + ([] if os.environ.get('LIGHT_GO_CACHE') == '1' else ['-count=1']) + ['-timeout', '45m']
+READS = os.environ.get('TEST_READS_DIR')  # the full run of main records what each test binary opens (lib/testreads.mjs)
+BASE = (['go', 'test'] + ([] if os.environ.get('LIGHT_GO_CACHE') == '1' else ['-count=1']) + ['-timeout', '45m']
+        + (['-exec', os.path.join(HERE, 'test-reads-exec')] if READS else []))
 NAME = re.compile(r'^(Test|Fuzz|Example)\w*$')
 lock = threading.Lock()
 

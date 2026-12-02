@@ -1227,6 +1227,65 @@ function fromFailedJobs(findings, log) {
   return findings.every((f) => seen.has(f.key) || /^FAILED |<root>/.test(f.key));
 }
 
+// ---- the full run of main behind a partial gate -----------------------------------------------------
+
+/**
+ * Finish a run of the full command on `main` (the safety net of the affected-only gate) the way a gate finishes its
+ * own: run the jobs a failed one held back, run what failed once more before believing a finding the last good run did
+ * not have, and save the result as the full result of this tree for later gates. Throws when there is no verdict.
+ *
+ * @param {object} run `{dir, sha, argv, ran: {code}, log, accepted: Map|null, startedAt, signal}`; `accepted`: the
+ *   findings of the last good full run (null: there is none, so nothing is new)
+ * @returns {Promise<{findings: Map<string, number>, fresh: string[], dropped: string[]}>}
+ */
+export async function settleFullRun(ctx, { dir, sha, argv, ran, log, accepted, startedAt, signal }) {
+  const gate = preMergeSettings(ctx.config);
+  const settings = { ...gate, argv, retry_failed_jobs: true };
+  const roots = [fs.realpathSync(dir), dir];
+  let findings = excuseRefFindings(extractFindings(readLog(log), roots), []).kept;
+  let complete = ran.code === 0;
+  if (ran.code !== 0 && argv[0] === 'make') {
+    const text = readLog(log).replace(ANSI, '');
+    const why = unfinishedRun(text, ran.code);
+    if (why) throw new FactoryError(`full run of ${shortRev(sha)}: ${why} (${log})`);
+    const db = await readMakeDatabase(ctx, dir, log, { signal });
+    const goals = argv.slice(1).filter((a) => !a.startsWith('-') && !a.includes('='));
+    if (!db || !goals.every((g) => db.has(g))) throw new FactoryError(`full run of ${shortRev(sha)}: make's database cannot be read to tell which jobs never ran (${log})`);
+    const held = skippedJobs(db, failedByMake(text), goals);
+    complete = !held.length;
+    if (held.length) {
+      const log2 = log.replace(/\.log$/, '-skipped.log');
+      const second = await runLogged(['make', ...makeFlags(argv), ...held], dir, log2, { timeoutMs: gate.timeout_minutes * 60_000, signal, env: gateEnv(ctx), stallMs: stallMs(gate) });
+      if (second.aborted || second.timedOut || second.stalled) throw new FactoryError(`full run of ${shortRev(sha)}: the jobs behind its failed jobs did not finish (${log2})`);
+      assertNotKilled(second, `the jobs behind the failed jobs of the full run of ${shortRev(sha)}`, log2);
+      const text2 = readLog(log2).replace(ANSI, '');
+      const why2 = second.code === 0 ? null : unfinishedRun(text2, second.code, { jobsAreGoals: true });
+      if (why2 || killedJobs(text2).length) throw new FactoryError(`full run of ${shortRev(sha)}: the jobs behind its failed jobs did not run to their end (${log2})`);
+      findings = mergeFindings(findings, excuseRefFindings(extractFindings(text2, roots), []).kept);
+    }
+  }
+  const known = accepted ?? findings;
+  let fresh = newFindings(known, findings);
+  let dropped = [];
+  if (fresh.length) {
+    const again = await retryFailedJobs(ctx, settings, dir, findings, log, [], { signal });
+    if (again) {
+      findings = again.confirmed;
+      dropped = again.dropped;
+      fresh = newFindings(known, findings);
+      complete &&= !again.seenOnce && Boolean(again.confirmed.size || !again.failed);
+    }
+  }
+  // Only a run of exactly the gate's command, with every job run, may stand for it.
+  if (complete && argvTag({ argv }) === argvTag(gate)) {
+    const tree = await treeOf(ctx, sha);
+    await recordBaseline(ctx, gate, tree, { code: findings.size ? ran.code : 0, findings, log }, 'full run of main', startedAt);
+  }
+  return { findings, fresh: fresh.map((f) => f.key), dropped };
+}
+
+const shortRev = (sha) => sha.slice(0, 12);
+
 // ---- migration numbering (T-1067) -----------------------------------------------------------------
 
 const NUMBERED = /^(\d+)(_.+)$/;
