@@ -30,6 +30,7 @@ import {
 import { candidateKey, launchGate, selectCandidates } from './candidates.mjs';
 import { setting } from './settings.mjs';
 import { EMBARGO_TAG, GATE_FIRST_TAG, PARKED_TAG, mergeHold, orderDoneQueue } from './mergequeue.mjs';
+import { preDoneSettings } from './predone.mjs';
 import { applyMigrationRenumber, blockedNote, completeBaselineFor, extractFindings, lightEnv, outputOfFailedTarget, preMergeSettings, readLog, runPreMergeTrain, splitTrain, unreadMove } from './premerge.mjs';
 import { adoptBaseline, postMergeVerifySettings, readKnownFindings, runPostMergeVerify } from './postmerge.mjs';
 import { git } from './git.mjs';
@@ -109,6 +110,18 @@ function madeProgress(snapshot, ticket) {
   return ticket.status !== snapshot.status
     || (ticket.stage_role ?? null) !== (snapshot.stage_role ?? null)
     || (ticket.handoff?.latest ?? null) !== (snapshot.handoff_latest ?? null);
+}
+
+/**
+ * A run that ended without moving its ticket because the pre-done check could not finish (a time limit,
+ * no free slot, infrastructure) is not the ticket's failure: no attempt and no escalation. After
+ * `pre_done.free_incomplete_runs` of them on one branch commit the ticket is blocked, so it cannot loop.
+ */
+function applyUnfinishedCheck(ctx, ticket) {
+  const { free_incomplete_runs: free } = preDoneSettings(ctx.config);
+  if (ticket.pre_done.count <= free) return `; pre-done check could not finish (${ticket.pre_done.count}), no attempt counted`;
+  blockTicket(ctx, ticket.id, 'dispatcher', `the pre-done check could not finish ${ticket.pre_done.count} times on this commit (time limit, no free slot or infrastructure; no strike). Fix the cause named in the factory note, then unblock`);
+  return '; pre-done check could not finish too often → blocked';
 }
 
 const kTokens = (n) => `${Math.round((n ?? 0) / 1000)}k`;
@@ -482,6 +495,8 @@ export class Dispatcher {
       consequence = `; usage limit hit, backing off until ${until}`;
     } else if (unreachable) {
       consequence = this.applyConnectivityError(run);
+    } else if (ticket && kill?.reason !== 'shutdown' && run.snapshot && !madeProgress(run.snapshot, ticket) && ticket.pre_done?.state === 'incomplete' && ticket.pre_done.run === run.id) {
+      consequence = applyUnfinishedCheck(ctx, ticket);
     } else if (ticket && kill?.reason !== 'shutdown' && run.snapshot && !madeProgress(run.snapshot, ticket)) {
       const agent = loadAgents(ctx).get(ticket.stage_role ?? run.role) ?? null;
       consequence = `; no progress → ${applyNoProgress(ctx, ticket.id, agent, run.id).action}`;

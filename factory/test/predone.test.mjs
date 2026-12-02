@@ -5,11 +5,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { runCli } from '../lib/cli.mjs';
+import { Dispatcher } from '../lib/dispatcher.mjs';
 import { preDoneSettings, selectChecks } from '../lib/predone.mjs';
-import { getEntity, updateEntity } from '../lib/store.mjs';
+import { getEntity, listEntities, updateEntity } from '../lib/store.mjs';
 import { advanceTicket, claimTicket, createTicket } from '../lib/tickets.mjs';
 import { ensureWorktree } from '../lib/worktree.mjs';
-import { commitAll, git, initRepo, makeLiveFactory, ticketInput, } from './helpers.mjs';
+import { commitAll, git, initRepo, makeLiveFactory, ticketInput, useFakeClaude, waitFor } from './helpers.mjs';
 
 // Fails with one finding per `bad-*` file in the tree; passes without any.
 const CHECK = `#!/bin/sh
@@ -224,6 +225,38 @@ test('switched off, nothing is run', () => withTicket({ preDone: { enabled: fals
   assert.equal((await f.advance()).code, 0);
   assert.equal(f.runCount(), 0);
 }));
+
+test('a run that ends only because the check could not finish costs no attempt, up to the limit', async () => {
+  const f = makeLiveFactory({
+    config: (c) => {
+      c.dispatcher.persist_seconds = 0;
+      c.dispatcher.poll_seconds = 0.05;
+      c.dispatcher.pre_done = { enabled: true, free_incomplete_runs: 1, checks: CHECKS };
+    },
+  });
+  const restore = useFakeClaude({ FAKE_CLAUDE_MODE: 'noop' });
+  try {
+    const t = createTicket(f.ctx, ticketInput({ type: 'docs', status: 'ready' }), 'project-manager');
+    const d = new Dispatcher(f.ctx, {
+      spawnWorker: (ctx, spec, onExit) => {
+        // The worker asked to advance, the check could not finish, and it gave up.
+        updateEntity(ctx, 'tickets', spec.ticketId, (x) => { x.pre_done = { state: 'incomplete', run: spec.runId, count: (x.pre_done?.count ?? 0) + 1 }; });
+        setImmediate(() => onExit({ code: 0, signal: null }));
+        return { child: { pid: 0, on() {}, unref() {} }, pid: 0 };
+      },
+    });
+    const ticket = () => getEntity(f.ctx, 'tickets', t.id);
+    const ended = () => listEntities(f.ctx, 'runs').filter((r) => r.status !== 'running').length;
+    await waitFor(async () => { await d.tick(); return ended() >= 1; }, { what: 'first run' });
+    assert.equal(ticket().attempts, 0);
+    await waitFor(async () => { await d.tick(); return ticket().status === 'blocked'; }, { what: 'block at the limit' });
+    assert.equal(ticket().escalations ?? 0, 0);
+    assert.match(ticket().notes.at(-1).text, /could not finish/);
+  } finally {
+    restore();
+    f.cleanup();
+  }
+});
 
 // Each check marks itself running and fails when it sees another one running.
 const lone = (name, extra = {}) => ({ name, argv: ['sh', '-c', `echo ${name} > "$RUNS.${name}"; sleep 1; n=$(ls "$RUNS".* | wc -l); sleep 0.5; rm "$RUNS.${name}"; echo "peak ${name} $n" >> "$RUNS"`], paths: ['src/'], minutes: 1, ...extra });
