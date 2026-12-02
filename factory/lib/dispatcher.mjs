@@ -30,14 +30,14 @@ import {
 import { candidateKey, launchGate, selectCandidates } from './candidates.mjs';
 import { setting } from './settings.mjs';
 import { EMBARGO_TAG, GATE_FIRST_TAG, PARKED_TAG, mergeHold, orderDoneQueue } from './mergequeue.mjs';
-import { applyMigrationRenumber, blockedNote, completeBaselineFor, lightEnv, preMergeSettings, readLog, runPreMergeTrain, splitTrain, unreadMove } from './premerge.mjs';
+import { applyMigrationRenumber, blockedNote, completeBaselineFor, extractFindings, lightEnv, outputOfFailedTarget, preMergeSettings, readLog, runPreMergeTrain, splitTrain, unreadMove } from './premerge.mjs';
 import { adoptBaseline, postMergeVerifySettings, readKnownFindings, runPostMergeVerify } from './postmerge.mjs';
 import { git } from './git.mjs';
 import { loadPassMeta, loadPrescreenPass, savePrescreenPass } from './prescreenpass.mjs';
 import { parseDepends, passBroken } from './passcheck.mjs';
 import { WATCH_EVERY_MS, runDeferralWatch } from './deferrals.mjs';
 import { diskCleanupSettings, lastCleanupMs, runDiskCleanup } from './diskcleanup.mjs';
-import { clashCandidates, diffAddsDeclaration, packageDetails, planDrop } from './culprit.mjs';
+import { clashCandidates, diffAddsDeclaration, packageDetails, planDrop, scopeTriage } from './culprit.mjs';
 import { effectiveTrainSize, mustGoAlone } from './trainsize.mjs';
 import { reopenSlots } from './conflicthold.mjs';
 import { recordShadowSkip, runShadowGate, shadowGateSettings } from './shadowgate.mjs';
@@ -822,6 +822,12 @@ export class Dispatcher {
     // Partly checked: no pass, no strike. The next try runs only what did not finish.
     if (verdict.status === 'partial' || verdict.mainBroken) this.noteNoScreen(ticket, sha, settings, verdict.summary);
     if (verdict.status !== 'blocked' || verdict.mainBroken) return;
+    const triage = await this.triageByScope([ticket], verdict, settings);
+    if (triage && !triage.rest.length && triage.impossible.length) {
+      this.reportUnattributed([ticket.id], triage.impossible, verdict, 'is not sent back by the pre-screen');
+      this.noteNoScreen(ticket, sha, settings, `its findings are none the ticket can have caused: ${triage.impossible.slice(0, 4).join(' | ')}`);
+      return;
+    }
     const now = listEntities(ctx, 'tickets').find((t) => t.id === ticket.id);
     if (!now || now.status !== 'done' || this.gateLanes.some((lane) => lane.ids.includes(ticket.id))) return; // it moved on meanwhile
     const failures = (now.prescreen_failures ?? 0) + 1;
@@ -1326,21 +1332,13 @@ export class Dispatcher {
    * Merge plan 4.1: who to refuse and who to gate again after a refused train, or null (halve it). Each
    * member's changed files are read against the main the verdict was judged on.
    */
-  async planCulprits(members, verdict) {
+  async planCulprits(members, verdict, scoped = new Map()) {
     const { ctx } = this;
     const base = verdict.mainSha ?? ctx.config.dispatcher.main_branch;
     try {
-      const withFiles = [];
-      for (const t of members) {
-        const diff = await git(ctx.root, ['diff', '--name-only', `${base}...refs/heads/${branchName(t.id)}`]);
-        if (diff.code !== 0) return null;
-        withFiles.push({ id: t.id, files: diff.stdout.split('\n').filter(Boolean) });
-      }
-      // What each failing package printed: the findings are one line each and lose it. A log that cannot be read just gives no detail.
-      const texts = [];
-      for (const file of [verdict.log, verdict.retry?.log, verdict.retry?.log?.replace(/\.log$/, '-go.log')]) {
-        try { if (file) texts.push(readLog(file)); } catch { /* absent or unreadable: no detail from it */ }
-      }
+      const withFiles = await this.memberFiles(members, base);
+      if (!withFiles) return null;
+      const texts = this.verdictLogs(verdict);
       // A clash is an interaction only when BOTH members' diffs add the declaration: look each one up (git diff -U0 per member and file).
       const added = new Set();
       for (const c of clashCandidates(verdict.findings ?? [])) {
@@ -1349,10 +1347,64 @@ export class Dispatcher {
           if (diff.code === 0 && diffAddsDeclaration(diff.stdout, c.ident)) added.add(`${m.id}\0${c.file}\0${c.ident}`);
         }
       }
-      return planDrop(verdict.findings ?? [], withFiles, packageDetails(texts), { adds: (id, ident, file) => added.has(`${id}\0${file}\0${ident}`) });
+      return planDrop(verdict.findings ?? [], withFiles, packageDetails(texts), { scoped, adds: (id, ident, file) => added.has(`${id}\0${file}\0${ident}`) });
     } catch {
       return null; // anything unexpected: halve, as before
     }
+  }
+
+  /** Each member with the files its branch changes against `base`, or null when one cannot be read. */
+  async memberFiles(members, base) {
+    const out = [];
+    for (const t of members) {
+      const diff = await git(this.ctx.root, ['diff', '--name-only', `${base}...refs/heads/${branchName(t.id)}`]);
+      if (diff.code !== 0) return null;
+      out.push({ id: t.id, files: diff.stdout.split('\n').filter(Boolean) });
+    }
+    return out;
+  }
+
+  /** The logs behind a verdict: the findings are one line each and lose what surrounds them. An unreadable one is left out. */
+  verdictLogs(verdict) {
+    const texts = [];
+    for (const file of [verdict.log, verdict.retry?.log, verdict.retry?.log?.replace(/\.log$/, '-go.log')]) {
+      try { if (file) texts.push(readLog(file)); } catch { /* absent or unreadable: no detail from it */ }
+    }
+    return texts;
+  }
+
+  /**
+   * With `pre_merge.culprit_target_scopes`: which of a refusal's findings no member can have caused, and which member is
+   * likely for a failing target (`scopeTriage`). Null when off or when it cannot be told, so the refusal is handled as before.
+   */
+  async triageByScope(members, verdict, settings) {
+    if (!settings.culprit_target_scopes || !verdict.findings?.length) return null;
+    try {
+      const files = await this.memberFiles(members, verdict.mainSha ?? this.ctx.config.dispatcher.main_branch);
+      if (!files) return null;
+      const texts = this.verdictLogs(verdict).map((t) => t.replace(/\/[^\s'"]*?\/\.premerge\/[^/\s'"]+/g, '<root>'));
+      const outputOf = (target) => new Set(texts.flatMap((t) => [...extractFindings(outputOfFailedTarget(t, target)).keys()]));
+      return scopeTriage(verdict.findings, files, settings.culprit_target_scopes, outputOf);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Say, and file one action per set of findings, that a run failed for something none of its tickets can have caused. */
+  reportUnattributed(ids, findings, verdict, what) {
+    const { ctx } = this;
+    const shown = findings.slice(0, 6).join(' | ').slice(0, 500);
+    appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `no ticket in this run can have caused ${shown}: ${ids.join(', ')} ${what}. Log: ${verdict.log ?? 'n/a'}` });
+    const title = `The merge check fails for something no ticket caused: ${findings[0].slice(0, 120)}`;
+    if (listEntities(ctx, 'actions').some((a) => a.title === title && a.status !== 'done')) return;
+    try {
+      createAction(ctx, {
+        title,
+        detail: `Tickets ${ids.join(', ')} changed nothing the failing check reads. Findings: ${shown}. Log: ${verdict.log ?? 'n/a'}`,
+        why: 'main, the machine or an outside service is at fault; until it is fixed, runs that hit this are held and nothing is blamed',
+        by: 'dispatcher',
+      });
+    } catch { /* the event is the signal */ }
   }
 
   /**
@@ -1449,7 +1501,10 @@ export class Dispatcher {
         text: `fast lane (${fl.argv.join(' ')}) on ${ids.join(', ')} ${result} in ${fl.seconds}s — ${agreement}. Logging only; does not affect this merge. Log: ${fl.log}`,
       });
     }
-    if (!early && !split && group.length > 1 && settings.train_prescreened_max >= 2 && group.every((t) => this.prescreenPass.has(t.id)) && !verdict.mainBroken) {
+    const triage = verdict.status === 'blocked' && !verdict.mainBroken
+      ? await this.triageByScope(group.filter((t) => (verdict.members ?? ids).includes(t.id)), verdict, settings) : null;
+    const nobodys = Boolean(triage && !triage.rest.length && triage.impossible.length);
+    if (!early && !split && !nobodys && group.length > 1 && settings.train_prescreened_max >= 2 && group.every((t) => this.prescreenPass.has(t.id)) && !verdict.mainBroken) {
       const before = this.screenedTrainSize(settings);
       if (verdict.status === 'pass') this.screenedSize = Math.min(settings.train_prescreened_max, before + 1);
       else if (verdict.status === 'blocked') this.screenedSize = Math.max(2, Math.floor(before / 2));
@@ -1477,11 +1532,17 @@ export class Dispatcher {
     const train = members.length > 1 ? ` (train of ${members.length}: ${memberIds.join(', ')})` : '';
     if (verdict.status === 'blocked') {
       if (verdict.mainBroken) { this.holdForBrokenMain(members, verdict); return; }
+      if (nobodys) { // no strike, no halving: halving would only spend runs on a fault that is in none of them
+        const minutes = settings.unattributed_hold_minutes;
+        for (const id of memberIds) this.gateRetryAt.set(id, this.#nowMs() + minutes * 60_000);
+        this.reportUnattributed(memberIds, triage.impossible, verdict, `held, with no strike, and tried again in ${minutes} minutes`);
+        return;
+      }
       if (members.length === 1) {
         this.refuseTicket(members[0], verdict, settings, main);
         return;
       }
-      const plan = settings.culprit_split ? await this.planCulprits(members, verdict) : null;
+      const plan = settings.culprit_split ? await this.planCulprits(members, triage ? { ...verdict, findings: triage.rest } : verdict, triage?.likely) : null;
       if (plan) {
         const refuse = [...plan.drop.keys()];
         const suspects = [...plan.suspect.keys()];

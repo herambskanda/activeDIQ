@@ -133,6 +133,13 @@ export const PRE_MERGE_DEFAULTS = Object.freeze({
   prescreen_go_cache: false,
   // The overall limit of a pre-screen, above the sum of its phases. 0 = `timeout_minutes`.
   prescreen_timeout_minutes: 0,
+  // What each cheap make target reads (`{"lint-web": ["web/"], …}`: `dir/`, `*.ext` or a file name; a Makefile, `*.mk`
+  // or `tools/ci/` change counts for every target). With it a failing target is blamed on the one member that changed
+  // such a path, and a refusal made only of targets no member changed an input of holds the tickets with no strike and no
+  // halving (`culprit.mjs` `scopeTriage`). Only list targets whose inputs are certain. `null` = off.
+  culprit_target_scopes: null,
+  // How long tickets held for such a failure wait before they are tried again.
+  unattributed_hold_minutes: 120,
 });
 
 /**
@@ -205,6 +212,11 @@ export function preMergeSettings(config) {
   }
   if (typeof s.prescreen_go_cache !== 'boolean') throw new FactoryError('dispatcher.pre_merge.prescreen_go_cache must be true or false');
   if (typeof s.prescreen_timeout_minutes !== 'number' || !(s.prescreen_timeout_minutes >= 0)) throw new FactoryError('dispatcher.pre_merge.prescreen_timeout_minutes must be 0 or a number of minutes');
+  const ts = s.culprit_target_scopes;
+  if (ts !== null && (typeof ts !== 'object' || Array.isArray(ts) || Object.values(ts).some((v) => !Array.isArray(v) || !v.length || v.some((p) => typeof p !== 'string' || !p)))) {
+    throw new FactoryError('dispatcher.pre_merge.culprit_target_scopes must be null or {"<make target>": ["<path>", …]}');
+  }
+  if (typeof s.unattributed_hold_minutes !== 'number' || !(s.unattributed_hold_minutes >= 0)) throw new FactoryError('dispatcher.pre_merge.unattributed_hold_minutes must be 0 or a number of minutes');
   if (!Number.isInteger(s.reserved_slots) || s.reserved_slots < 0) {
     throw new FactoryError('dispatcher.pre_merge.reserved_slots must be a whole number, 0 or more');
   }

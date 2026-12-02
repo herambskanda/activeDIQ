@@ -43,7 +43,16 @@
       "retry_failed_jobs": true,
       "baseline_daily_refresh": true,
       "train_prescreened_max": 6,
-      "train_check_argv": ["make", "-k", "prescreen"],
+      "train_check_argv": ["bash", "factory/bin/light-filter.sh", "group"],
+      "culprit_target_scopes": {
+        "lint-web": ["web/"],
+        "lint-go": ["*.go", "go.mod", "go.sum"],
+        "vuln-scan": ["*.go", "go.mod", "go.sum", "tools/vulnscan/"],
+        "workflows-check": [".github/"],
+        "lab-test-unit": ["lab/"],
+        "lab-test-windows-unit": ["lab/"]
+      },
+      "unattributed_hold_minutes": 120,
       "train_size_max": 2,
       "train_size": 1,
       "max_gate_failures": 2,

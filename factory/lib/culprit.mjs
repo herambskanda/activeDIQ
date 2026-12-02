@@ -24,6 +24,9 @@
 //    (not a reason to give up) when it is, or names, the package of a file already blamed;
 //  - an interaction: the same declaration added twice by two members (`already declared at`, `redeclared`) is nobody's
 //    own fault; the LATER member in queue order is sent back without a strike and the rest is gated again once.
+// A failing make target whose inputs are known (`pre_merge.culprit_target_scopes`) is also placed by what it reads
+// (`scopeTriage`): the one member that changed such a path is a likely culprit, and when no member changed one, the
+// failure is nobody's: no strike and no halving.
 // Findings that cannot be placed no longer veto a plan that has a certain culprit or an interaction: the culprit is
 // dropped anyway and the others are gated again once; if the unplaced findings are real they come back in that run
 // and the train is halved then. Without any certain culprit they still veto (halve) as before.
@@ -160,7 +163,8 @@ function ownersOf(path, members) {
  *   `certain` / `likely`: ticket id -> its findings. `interaction`: ticket id (the later of the members that both
  *   changed the file) -> the clash. `unmapped` are the findings nobody can be blamed for.
  */
-export function blameFindings(findings, members, details = new Map(), { adds = () => false } = {}) {
+export function blameFindings(findings, members, details = new Map(), { adds = () => false, scoped = new Map() } = {}) {
+  const claimed = new Map([...scoped].flatMap(([id, lines]) => lines.map((l) => [l, id])));
   const kinds = findings.map((raw) => ({ raw: bareFinding(raw), ...classifyFinding(raw) }));
   const hasPackage = kinds.some((k) => k.kind === 'package');
   const certain = new Map();
@@ -176,6 +180,7 @@ export function blameFindings(findings, members, details = new Map(), { adds = (
   const packages = [];
   const strays = [];
   for (const k of kinds) {
+    if (claimed.has(k.raw)) { add(likely, claimed.get(k.raw), k.raw); continue; } // placed by what its target reads
     if (k.kind === 'aggregate' || (k.kind === 'test' && hasPackage)) { ignored += 1; continue; }
     if (k.kind === 'package') { packages.push(k); continue; }
     if (k.kind === 'detail') { strays.push(k); continue; }
@@ -218,6 +223,57 @@ export function blameFindings(findings, members, details = new Map(), { adds = (
   for (const id of [...certain.keys(), ...interaction.keys()]) likely.delete(id); // a ticket with a certain finding is simply refused
   for (const id of certain.keys()) interaction.delete(id); // refused with a strike already: no second route
   return { certain, likely, interaction, unmapped, ignored, explained };
+}
+
+// A change to one of these can break any target.
+const BUILDS_EVERYTHING = /^(?:Makefile|(?:.*\/)?[^/]*\.mk|tools\/ci\/.*)$/;
+const ROLL_UP = new Set(['prescreen', 'ci', 'ci-fast', 'ci-full']); // targets that only run other targets
+const NOT_A_FINDING = /^light-filter\/early-stop: /; // the light filter's own note that it stopped early
+const inScope = (file, scope) => BUILDS_EVERYTHING.test(file) || scope.some((s) => (s.startsWith('*.') ? file.endsWith(s.slice(1))
+  : s.endsWith('/') ? file.startsWith(s) : file === s || file.endsWith(`/${s}`)));
+
+/**
+ * Sort a refusal's findings by what the failing make targets read.
+ * @param {string[]} findings
+ * @param {{id: string, files: string[]}[]} members
+ * @param {Record<string, string[]>} scopes target -> the paths it reads: `dir/` (prefix), `*.ext`, or a file name
+ * @param {(target: string) => Set<string>} outputOf the finding keys printed by that failing target
+ * @returns {{impossible: string[], rest: string[], likely: Map<string, string[]>}} `impossible`: no member can have
+ *   caused these (a target nobody changed an input of, and what it printed, unless a line names a member's file);
+ *   `likely`: the only member that changed an input of a failing target, with that target's lines.
+ */
+export function scopeTriage(findings, members, scopes, outputOf) {
+  const lines = findings.map(bareFinding).filter((f) => !NOT_A_FINDING.test(f));
+  const failed = lines.map((f) => /^FAILED (\S+)$/.exec(f)?.[1]).filter(Boolean);
+  const parts = failed.filter((t) => !ROLL_UP.has(t));
+  const owners = new Map(parts.filter((t) => Object.hasOwn(scopes, t))
+    .map((t) => [t, members.filter((m) => m.files.some((f) => inScope(f, scopes[t])))]));
+  const nobody = parts.filter((t) => owners.get(t)?.length === 0);
+  const namesMemberFile = (line) => {
+    const k = classifyFinding(line);
+    return k.kind === 'path' && !isSharedFile(k.path) && ownersOf(k.path, members).length > 0;
+  };
+  const possible = new Set(parts.filter((t) => !nobody.includes(t)).flatMap((t) => [...outputOf(t)]));
+  const theirs = new Set(nobody.flatMap((t) => [...outputOf(t)]).filter((k) => !possible.has(k)));
+  // Findings carry positions removed, as the keys do; a line printed with its position is matched without it.
+  const keyed = (line) => line.replace(/^((?:<root>\/)?[\w@.+~/-]+\.\w+)(?::\d+){1,2}: /, '$1: ');
+  const impossible = [];
+  const rest = [];
+  for (const line of lines) {
+    const target = /^FAILED (\S+)$/.exec(line)?.[1];
+    const out = target
+      ? (ROLL_UP.has(target) ? parts.length > 0 && parts.every((t) => nobody.includes(t)) : nobody.includes(target))
+      : theirs.has(keyed(line)) && !namesMemberFile(line);
+    (out ? impossible : rest).push(line);
+  }
+  const likely = new Map();
+  for (const [target, own] of owners) {
+    const printed = outputOf(target);
+    const mine = rest.filter((l) => l === `FAILED ${target}` || printed.has(keyed(l)));
+    if (own.length !== 1 || mine.some(namesMemberFile)) continue; // a named file decides on its own
+    likely.set(own[0].id, [...(likely.get(own[0].id) ?? []), ...mine]);
+  }
+  return { impossible, rest, likely };
 }
 
 /**
