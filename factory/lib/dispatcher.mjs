@@ -29,11 +29,12 @@ import {
 } from './worktree.mjs';
 import { candidateKey, launchGate, selectCandidates } from './candidates.mjs';
 import { setting } from './settings.mjs';
-import { EMBARGO_TAG, PARKED_TAG, mergeHold, orderDoneQueue } from './mergequeue.mjs';
+import { EMBARGO_TAG, GATE_FIRST_TAG, PARKED_TAG, mergeHold, orderDoneQueue } from './mergequeue.mjs';
 import { applyMigrationRenumber, blockedNote, completeBaselineFor, preMergeSettings, readLog, runPreMergeTrain, splitTrain, unreadMove } from './premerge.mjs';
 import { adoptBaseline, postMergeVerifySettings, readKnownFindings, runPostMergeVerify } from './postmerge.mjs';
 import { git } from './git.mjs';
-import { loadPrescreenPass, savePrescreenPass } from './prescreenpass.mjs';
+import { loadPassMeta, loadPrescreenPass, savePrescreenPass } from './prescreenpass.mjs';
+import { parseDepends, passBroken } from './passcheck.mjs';
 import { WATCH_EVERY_MS, runDeferralWatch } from './deferrals.mjs';
 import { diskCleanupSettings, lastCleanupMs, runDiskCleanup } from './diskcleanup.mjs';
 import { clashCandidates, diffAddsDeclaration, packageDetails, planDrop } from './culprit.mjs';
@@ -163,6 +164,11 @@ export class Dispatcher {
     this.prescreenRuns = new Map(); // merge plan 4.4/5.4: ticket id -> {promise, abort} of each pre-screen in flight
     this.prescreenPass = loadPrescreenPass(ctx); // merge plan 5.5/5.7: ticket id → the branch commit that passed the pre-screen (saved across restarts)
     this.prescreened = new Map(this.prescreenPass); // ticket id → the branch commit already pre-screened (a saved pass is not screened again)
+    this.passMeta = loadPassMeta(ctx); // ticket id → {sha, main, files, depends}: what its pass was earned on (prescreen_recheck)
+    this.noVerdict = new Map(); // ticket id → {sha, count, retryAt}: pre-screens that could not judge that branch commit
+    this.unscreenedSince = Date.parse(readDispatcherState(ctx).unscreened_since ?? '') || null; // since when nothing in line holds a pass
+    this.unscreenedSaid = false;
+    this.verifyWaiting = false; // a post-merge check waits for an idle lane: no new pre-screen starts on an idle gate
     this.screenedSize = null; // merge plan 5.5: the size of the next train of pre-screened tickets (pre_merge.train_prescreened_max)
     this.verifyRun = null; // post-merge ci-full check in flight (never blocks a merge)
     this.verifyAbort = null;
@@ -527,6 +533,7 @@ export class Dispatcher {
     if (this.mergeDrained()) return;
     const settings = preMergeSettings(this.ctx.config);
     const gated = settings.enabled;
+    const screenedOnly = gated && settings.screened_only && settings.prescreen_ahead;
     const concurrency = gated ? settings.concurrency : 1;
     if (gated && this.gateLanes.length >= concurrency) { await this.guard('pre-screen', () => this.prescreenAhead(settings)); return; }
     const claimed = new Set(this.gateLanes.flatMap((lane) => lane.ids));
@@ -542,13 +549,19 @@ export class Dispatcher {
     // Merge plan 5.5: with train_prescreened_max set, a train is built only from tickets that passed the pre-screen on their
     // current branch commit, so it is big without being likely to fail. With none of them in line, the usual size applies.
     const screened = new Set();
-    if (gated && settings.train_prescreened_max >= 2) {
-      // Only a ticket that may go now counts: a pass on a held one (parked, embargoed, held until main moves) would leave
-      // every other ticket waiting for a pass and the held one skipped, so no train and, with no run in flight, no pre-screen.
-      const held = (t) => (head && this.heldOnMain.get(t.id) === head) || mergeHold(t, this.ctx.config);
-      for (const t of finished) if (code(t) && !held(t) && await this.passedPrescreen(t)) screened.add(t.id);
-      if (screened.size) size = this.screenedTrainSize(settings);
+    // Only a ticket that may go now counts: a pass on one that may not (parked, embargoed, held until main moves, waiting
+    // to be retried, still in the pre-screen) would leave every other ticket waiting for a pass and that one skipped, so
+    // no train and, with no run in flight, no pre-screen (2026-11-29).
+    const mayNotGo = (t) => conflicting.has(t.id) || (head && this.heldOnMain.get(t.id) === head) || Boolean(mergeHold(t, this.ctx.config))
+      || (this.gateRetryAt.get(t.id) ?? 0) > this.#nowMs() || this.prescreenRuns.has(t.id);
+    const eligible = gated ? finished.filter((t) => isCodeType(this.ctx.config, t.type) && !mayNotGo(t)) : [];
+    if (gated && (settings.train_prescreened_max >= 2 || screenedOnly)) {
+      for (const t of eligible) if (await this.passedPrescreen(t)) screened.add(t.id);
+      if (screened.size && settings.train_prescreened_max >= 2) size = this.screenedTrainSize(settings);
     }
+    // With screened_only: the one unscreened ticket that may go to the full gate now, if any.
+    const solo = screenedOnly ? await this.unscreenedTicket(eligible, screened, settings) : null;
+    if (solo) size = 1;
     if ((settings.train_size_max >= 2 || screened.size) && size !== this.lastTrainSize) {
       appendEvent(this.ctx, { actor: 'dispatcher', kind: 'dispatcher', text: screened.size
         ? `merge train size is now ${size} (largest allowed ${settings.train_prescreened_max}; ${screened.size} pre-screened ticket(s) in line)`
@@ -575,7 +588,9 @@ export class Dispatcher {
       // A ticket still in the pre-screen waits for its verdict: a failing one is reported only after the comparison with
       // main, and a gate run that took it meanwhile dropped that verdict (T-1199 on 2026-11-27). Others go ahead of it.
       if (this.prescreenRuns.has(ticket.id)) continue;
-      if (screened.size && !screened.has(ticket.id)) continue; // not pre-screened yet: it waits its turn, the screened ones go first
+      if (screenedOnly) {
+        if (solo ? ticket.id !== solo : !screened.has(ticket.id)) continue; // only tickets with a pass, or the one allowed alone
+      } else if (screened.size && !screened.has(ticket.id)) continue; // not pre-screened yet: it waits its turn, the screened ones go first
       if (size > 1 && !settings.conflict_reopen) { // a ticket that does not merge cleanly with main would take a slot and give nothing back
         if (reopened >= MAX_CONFLICT_REOPENS_PER_PASS) { if (await this.conflictsWithMain(ticket)) continue; }
         else if (await this.reopenIfConflicting(ticket)) { reopened++; continue; }
@@ -596,7 +611,10 @@ export class Dispatcher {
       if (train.length >= size) break;
       if (size > 1 && stack) stack = await this.stackOn(stack, ticket);
     }
-    if (!train.length) return;
+    if (!train.length) { // nothing to gate: with prescreen_idle the machine screens meanwhile
+      if (gated && settings.prescreen_idle && !this.gateLanes.length) await this.guard('pre-screen', () => this.prescreenAhead(settings));
+      return;
+    }
     const ids = train.map((t) => t.id);
     const lane = { ids, abort: new AbortController(), run: null };
     const announce = () => updateDispatcherState(this.ctx, { merge_gates: this.gateLanes.map((l) => ({ tickets: l.ids, started_at: l.startedAt })) });
@@ -616,13 +634,70 @@ export class Dispatcher {
   }
 
   /**
+   * `pre_merge.screened_only`: which unscreened ticket, if any, may go to the full gate alone now. A `gate-first` ticket
+   * at once. Otherwise only while nothing in line holds a pass: one the pre-screen can no longer judge when no other can
+   * be screened either, and after `unscreened_after_minutes` without a pass the front one, so the line cannot stall.
+   * @returns {Promise<string|null>}
+   */
+  async unscreenedTicket(eligible, screened, settings) {
+    const { ctx } = this;
+    const first = eligible.find((t) => (t.tags ?? []).includes(GATE_FIRST_TAG) && !screened.has(t.id));
+    if (first) return first.id;
+    const waiting = !screened.size && (eligible.length > 0 || this.prescreenRuns.size > 0);
+    const since = waiting ? this.unscreenedSince ?? this.#nowMs() : null;
+    if (since !== this.unscreenedSince) {
+      this.unscreenedSince = since;
+      updateDispatcherState(ctx, { unscreened_since: since === null ? null : new Date(since).toISOString() });
+    }
+    if (!waiting) { this.unscreenedSaid = false; return null; }
+    const minutes = settings.screened_only.unscreened_after_minutes;
+    const say = (text) => appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text });
+    if (eligible.length && this.#nowMs() - since >= minutes * 60_000) {
+      say(`no pre-screen pass for ${minutes} minutes: ${eligible[0].id} goes to the full gate alone`);
+      return eligible[0].id;
+    }
+    const heads = await this.branchHeads();
+    const hopeless = (t) => (t.prescreen_failures ?? 0) >= MAX_PRESCREEN_FAILURES || this.cannotScreen(t.id, heads.get(t.id), settings);
+    if (eligible.length && !this.prescreenRuns.size && eligible.every(hopeless)) {
+      say(`the pre-screen can judge none of the ${eligible.length} ticket(s) in line: ${eligible[0].id} goes to the full gate alone`);
+      return eligible[0].id;
+    }
+    if (!this.unscreenedSaid) {
+      this.unscreenedSaid = true;
+      say(`no finished ticket in line holds a pre-screen pass: screening goes on and no full run starts until one passes (after ${minutes} minutes the front ticket goes alone)`);
+    }
+    return null;
+  }
+
+  /** True when the pre-screen has used up its tries on this branch commit without a verdict. */
+  cannotScreen(id, sha, settings) {
+    const n = this.noVerdict.get(id);
+    return Boolean(n && n.sha === sha && n.count > (settings.screened_only?.retries ?? 0));
+  }
+
+  /**
+   * A pre-screen of this branch commit ended without a verdict. With `screened_only` it is tried again `retry_minutes`
+   * later, up to `retries` times.
+   */
+  noteNoScreen(ticket, sha, settings, why) {
+    const before = this.noVerdict.get(ticket.id);
+    const count = before?.sha === sha ? before.count + 1 : 1;
+    const so = settings.screened_only;
+    const again = Boolean(so) && count <= so.retries;
+    this.noVerdict.set(ticket.id, { sha, count, retryAt: again ? this.#nowMs() + so.retry_minutes * 60_000 : null });
+    appendEvent(this.ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: `${ticket.id}: the pre-screen could not judge it (${count} time(s)), which is no pass and no strike${again ? `; tried again in ${so.retry_minutes} minutes` : ''}: ${why.slice(0, 500)}` });
+  }
+
+  /**
    * Merge plan 4.4: while every gate lane is busy, run the cheap pre-screen (`pre_merge.prescreen_argv`) on the first
    * tickets of the line, one at a time and in the background. A ticket that fails it is reopened to its owner with no
    * strike: the failure costs no gate run. A pass changes nothing, the ticket still gets the full gate. A ticket is
    * pre-screened once per branch commit, and given up on after MAX_PRESCREEN_FAILURES so it cannot loop.
    */
   async prescreenAhead(settings) {
-    if (!settings.prescreen_ahead || this.stopping || !this.gateLanes.length) return;
+    if (!settings.prescreen_ahead || this.stopping) return;
+    // On an idle gate only with prescreen_idle, and never ahead of the post-merge check, which needs the machine quiet.
+    if (!this.gateLanes.length && (!settings.prescreen_idle || this.verifyWaiting || this.verifyRun || this.mergeDrained())) return;
     if (this.prescreenRuns.size >= settings.prescreen_parallel) return;
     const { ctx } = this;
     const claimed = new Set(this.gateLanes.flatMap((lane) => lane.ids));
@@ -637,18 +712,36 @@ export class Dispatcher {
     const ordered = orderDoneQueue(done, all).filter((t) => !mergeHold(t, ctx.config));
     const conflicting = await this.sweepConflicts(ordered, settings);
     const line = ordered.filter((t) => !conflicting.has(t.id) && (t.prescreen_failures ?? 0) < MAX_PRESCREEN_FAILURES);
-    for (const ticket of line.slice(0, reach)) {
+    // With screened_only the walk goes down the line until `reach` tickets hold a pass or are being screened, so tickets
+    // that failed to be judged at the front never close the window on the ones behind them.
+    let covered = 0;
+    for (const ticket of settings.screened_only ? line : line.slice(0, reach)) {
       if (this.prescreenRuns.size >= settings.prescreen_parallel) return;
-      if (this.prescreenRuns.has(ticket.id)) continue;
+      if (settings.screened_only && covered >= reach) return;
+      if (this.prescreenRuns.has(ticket.id)) { covered++; continue; }
       if (head && this.heldOnMain.get(ticket.id) === head) continue;
+      if (this.prescreenPass.has(ticket.id) && await this.passedPrescreen(ticket)) { covered++; continue; } // a void pass is earned again
       const sha = (await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${branchName(ticket.id)}`])).stdout.trim();
-      if (!sha || this.prescreened.get(ticket.id) === sha) continue;
+      if (!sha) continue;
+      if (this.prescreened.get(ticket.id) === sha) {
+        const n = this.noVerdict.get(ticket.id);
+        if (!(n?.sha === sha && n.retryAt !== null && n.retryAt <= this.#nowMs())) continue;
+      }
       // Merge plan 5.5: a ticket that conflicts with main would take a place in the window and never pass, and with screened
       // tickets in line the train builder skips it. Send it back now, as the train builder does, at most 5 per pass.
       if (!settings.conflict_reopen && reopened < MAX_CONFLICT_REOPENS_PER_PASS) { if (await this.reopenIfConflicting(ticket)) { reopened++; continue; } }
       this.prescreened.set(ticket.id, sha); // set first: a run that throws is not retried every tick
       const abort = new AbortController();
-      const promise = this.guard(`pre-screen ${ticket.id}`, () => this.prescreenOne(ticket, settings, abort.signal))
+      covered++;
+      const promise = this.guard(`pre-screen ${ticket.id}`, async () => {
+        try {
+          await this.prescreenOne(ticket, settings, abort.signal);
+        } catch (err) {
+          if (abort.signal.aborted) this.prescreened.delete(ticket.id); // stopped by us: not a try
+          else this.noteNoScreen(ticket, sha, settings, err.message);
+          throw err;
+        }
+      })
         .finally(() => { this.prescreenRuns.delete(ticket.id); this.requestTick = true; this.wake?.(); });
       this.prescreenRuns.set(ticket.id, { promise, abort });
     }
@@ -659,15 +752,53 @@ export class Dispatcher {
     return this.withMergeLock(() => mainSha(this.ctx));
   }
 
-  /** True when the ticket's branch is at the commit that passed the pre-screen (a worker adding commits voids it). */
+  /**
+   * True when the ticket's branch is at the commit that passed the pre-screen (a worker adding commits voids it) and,
+   * with `prescreen_recheck`, `main` has changed nothing it depends on since (`lib/passcheck.mjs`). A void pass is
+   * dropped, and the ticket is screened again.
+   */
   async passedPrescreen(ticket) {
     const sha = this.prescreenPass.get(ticket.id);
     if (!sha) return false;
-    const now = (await git(this.ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${branchName(ticket.id)}`])).stdout.trim();
-    if (now === sha) return true;
-    this.prescreenPass.delete(ticket.id);
-    savePrescreenPass(this.ctx, this.prescreenPass);
+    const { ctx } = this;
+    const now = (await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${branchName(ticket.id)}`])).stdout.trim();
+    if (now !== sha) return this.dropPass(ticket.id);
+    if (!preMergeSettings(ctx.config).prescreen_recheck) return true;
+    const meta = this.passMeta.get(ticket.id);
+    if (meta?.sha !== sha) return this.dropPass(ticket.id, 'there is no record of the main it was earned on');
+    const main = await this.settledMainSha();
+    if (meta.main === main) return true;
+    const diff = await git(ctx.root, ['diff', '--name-only', '--no-renames', meta.main, main]);
+    const broke = diff.code === 0 ? passBroken(diff.stdout.split('\n').filter(Boolean), meta) : '(unreadable history)';
+    if (broke) return this.dropPass(ticket.id, `main changed ${broke}, which it depends on`);
+    meta.main = main; // what changed up to here leaves the pass; only later changes need a look
+    savePrescreenPass(ctx, this.prescreenPass, this.passMeta);
+    return true;
+  }
+
+  /** Forget a pass; with `why`, say so and let the ticket be screened again. Returns false. */
+  dropPass(id, why) {
+    this.prescreenPass.delete(id);
+    this.passMeta.delete(id);
+    savePrescreenPass(this.ctx, this.prescreenPass, this.passMeta);
+    if (why) {
+      this.prescreened.delete(id);
+      appendEvent(this.ctx, { actor: 'dispatcher', kind: 'ticket', ticket: id, text: `${id}: its pre-screen pass no longer holds, ${why}; it is screened again` });
+    }
     return false;
+  }
+
+  /** Remember a pass and what it was earned on: the branch commit, the main commit and the dependencies the run listed. */
+  async recordPass(ticket, sha, mainSha, verdict, settings) {
+    this.prescreenPass.set(ticket.id, sha);
+    this.noVerdict.delete(ticket.id);
+    if (settings.prescreen_recheck) {
+      const diff = await git(this.ctx.root, ['diff', '--name-only', '--no-renames', `${mainSha}...${sha}`]);
+      let depends = null;
+      try { depends = parseDepends(readLog(verdict.log), settings.prescreen_recheck); } catch { /* no log: unknown */ }
+      if (diff.code === 0) this.passMeta.set(ticket.id, { sha, main: mainSha, files: diff.stdout.split('\n').filter(Boolean), depends });
+    }
+    savePrescreenPass(this.ctx, this.prescreenPass, this.passMeta);
   }
 
   /** The size of the next train of pre-screened tickets: starts at 4, grows by one per clean train, halves per refused one. */
@@ -685,8 +816,10 @@ export class Dispatcher {
   async prescreenOne(ticket, settings, signal) {
     const { ctx } = this;
     const sha = this.prescreened.get(ticket.id);
-    const verdict = await this.runGate(ctx, [ticket], { signal, argv: settings.prescreen_argv, mainSha: await this.settledMainSha() });
-    if (verdict.status === 'pass' && sha) { this.prescreenPass.set(ticket.id, sha); savePrescreenPass(ctx, this.prescreenPass); }
+    const mainSha = await this.settledMainSha();
+    const verdict = await this.runGate(ctx, [ticket], { signal, argv: settings.prescreen_argv, mainSha });
+    if (verdict.status === 'pass' && sha) await this.recordPass(ticket, sha, mainSha, verdict, settings);
+    if (verdict.mainBroken) this.noteNoScreen(ticket, sha, settings, verdict.summary);
     if (verdict.status !== 'blocked' || verdict.mainBroken) return;
     const now = listEntities(ctx, 'tickets').find((t) => t.id === ticket.id);
     if (!now || now.status !== 'done' || this.gateLanes.some((lane) => lane.ids.includes(ticket.id))) return; // it moved on meanwhile
@@ -728,6 +861,7 @@ export class Dispatcher {
   async maybeVerifyMain() {
     const { ctx } = this;
     const settings = postMergeVerifySettings(ctx.config);
+    this.verifyWaiting = false;
     if (!settings.enabled || this.verifyRun || this.stopping) return;
     const sha = await this.settledMainSha();
     if (!sha) return;
@@ -745,6 +879,7 @@ export class Dispatcher {
     if (this.#nowMs() < this.nextVerifyAt) return;
     // Never next to a gate run: three heavy runs on one machine timed out tests (2026-12-02). Wait for the lane to be idle.
     if (this.gateLanes.length || this.prescreenRuns.size) {
+      this.verifyWaiting = true;
       if (this.verifyDelayedSha !== sha) {
         this.verifyDelayedSha = sha;
         appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `post-merge: the check of ${shortSha(sha)} waits for the merge gate to be idle; it runs as soon as the lane is free (or is skipped if the gate's own run covers this commit)` });

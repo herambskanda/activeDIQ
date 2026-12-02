@@ -56,6 +56,7 @@ if merge_result; then
   base=$(git rev-parse HEAD^1)
   pk=$(python3 "$HERE/affected-packages.py" "$base")
   echo "light: affected packages: $(echo "$pk" | wc -w)"
+  python3 "$HERE/affected-packages.py" --depends "$base"   # what this run's pass depends on (lib/passcheck.mjs)
   [ "$pk" = ALL ] && pk="./..."
   if [ -n "$pk" ]; then
     python3 "$HERE/split-go-test.py" $pk > light-tests.log 2>&1; trc=$?   # the slow packages in side-by-side parts

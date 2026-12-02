@@ -114,6 +114,16 @@ export const PRE_MERGE_DEFAULTS = Object.freeze({
   // before any time is spent on it, and sent back to its owner at most `per_hour` times an hour with at most `max_open`
   // sent-back tickets in work at once (each one starts workers). `null` = send it back as soon as it is seen, as before.
   conflict_reopen: null,
+  // Trains hold only tickets with a pre-screen pass (needs `prescreen_ahead`). The line cannot stall: a `gate-first`
+  // ticket does not wait; a ticket the pre-screen could not judge `retries` + 1 times (retried `retry_minutes` apart), or
+  // that failed it too often, may go to the full gate alone when nothing is screened; and after
+  // `unscreened_after_minutes` without any pass the front ticket does. `null` = off.
+  screened_only: null,
+  // Run pre-screens while the gate is idle too, not only beside a gate run.
+  prescreen_idle: false,
+  // Check a pre-screen pass again once `main` changes something the ticket depends on (`lib/passcheck.mjs`):
+  // 'affected' (everything the tested packages import), 'changed' (only what the ticket's own packages import), null = never.
+  prescreen_recheck: null,
 });
 
 /**
@@ -174,6 +184,12 @@ export function preMergeSettings(config) {
   if (c !== null && (typeof c !== 'object' || ![c.per_hour, c.max_open].every((n) => Number.isInteger(n) && n >= 0))) {
     throw new FactoryError('dispatcher.pre_merge.conflict_reopen must be null or {"per_hour": n, "max_open": n} with whole numbers of 0 or more');
   }
+  const so = s.screened_only;
+  if (so !== null && (typeof so !== 'object' || ![so.unscreened_after_minutes, so.retries, so.retry_minutes].every((n) => Number.isInteger(n) && n >= 0))) {
+    throw new FactoryError('dispatcher.pre_merge.screened_only must be null or {"unscreened_after_minutes": n, "retries": n, "retry_minutes": n} with whole numbers of 0 or more');
+  }
+  if (typeof s.prescreen_idle !== 'boolean') throw new FactoryError('dispatcher.pre_merge.prescreen_idle must be true or false');
+  if (![null, 'affected', 'changed'].includes(s.prescreen_recheck)) throw new FactoryError('dispatcher.pre_merge.prescreen_recheck must be null, "affected" or "changed"');
   if (!Number.isInteger(s.reserved_slots) || s.reserved_slots < 0) {
     throw new FactoryError('dispatcher.pre_merge.reserved_slots must be a whole number, 0 or more');
   }
