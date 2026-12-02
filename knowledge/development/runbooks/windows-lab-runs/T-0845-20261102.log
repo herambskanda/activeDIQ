@@ -1,0 +1,21 @@
+dc1 lock held by pid 3086799, waited 0s
+commit 857ac12e6  run TestWindowsReadFileRefusesLinkToOwnRestrictedFile|TestWindowsOpenAppendRefusesLinkToOwnRestrictedFile|TestFileBaselineStoreLoadRefusesLinkToOwnBaseline
+Microsoft Windows NT 10.0.26100.0
+winlab\administrator
+
+SeCreateSymbolicLinkPrivilege             Create symbolic links                                              Enabled
+--- internal_platform_ownerfile.test.exe sha256 6018d5921208a26ff1b43947fc35e1c24799d65cb8d209b360b8266c52e42803
+=== RUN   TestWindowsReadFileRefusesLinkToOwnRestrictedFile
+--- PASS: TestWindowsReadFileRefusesLinkToOwnRestrictedFile (0.04s)
+=== RUN   TestWindowsOpenAppendRefusesLinkToOwnRestrictedFile
+--- PASS: TestWindowsOpenAppendRefusesLinkToOwnRestrictedFile (0.00s)
+PASS
+
+exit=0
+--- internal_connector_rights.test.exe sha256 0d9b1940075582b85345553330690c270e00d1f8fdda38439b98876729d2d440
+=== RUN   TestFileBaselineStoreLoadRefusesLinkToOwnBaseline
+--- PASS: TestFileBaselineStoreLoadRefusesLinkToOwnBaseline (0.02s)
+PASS
+
+exit=0
+cleanup: removed internal_platform_ownerfile.test.exe, internal_connector_rights.test.exe from C:\lab\build

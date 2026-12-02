@@ -126,19 +126,35 @@ func TestWindowsReadFileCases(t *testing.T) {
 		t.Fatalf("swap after Check: got %q, %v", b, err)
 	}
 
-	// A link to the service's OWN restricted file: only the reparse-point refusal catches it (T-0845).
-	ownLink := filepath.Join(d, "ownlink.json")
-	if err := os.Symlink(p2, ownLink); err == nil {
-		if b, err := ReadFile(ownLink); !errors.Is(err, ErrUnsafe) || len(b) != 0 {
-			t.Fatalf("link to own file: got %q, %v", b, err)
-		}
-	}
-
 	jn := filepath.Join(d, "junction.json")
 	if out, err := exec.Command("cmd", "/c", "mklink", "/J", jn, t.TempDir()).CombinedOutput(); err != nil {
 		t.Skipf("mklink /J: %v %s", err, out)
 	}
 	if b, err := ReadFile(jn); err == nil || len(b) != 0 {
 		t.Fatalf("junction: got %q, %v", b, err)
+	}
+}
+
+// T-0845 AC2: a file symlink to a file with the restricted service-identity + SYSTEM DACL passes
+// every owner and DACL check on its target; only the reparse-point refusal (FILE_FLAG_OPEN_REPARSE_POINT
+// + FILE_ATTRIBUTE_REPARSE_POINT check in verifyHandle) catches it. Run on the Windows lab (dc1);
+// the test name is the evidence in the run log.
+func TestWindowsReadFileRefusesLinkToOwnRestrictedFile(t *testing.T) {
+	d := filepath.Join(t.TempDir(), "state")
+	if err := EnsureDir(d); err != nil {
+		t.Fatal(err)
+	}
+	own := filepath.Join(d, "own.json")
+	writeOwned(t, own, "STALE")
+	if b, err := ReadFile(own); err != nil || string(b) != "STALE" { // the target alone is acceptable
+		t.Fatalf("target must read on its own: %q, %v", b, err)
+	}
+	link := filepath.Join(d, "baseline.json")
+	if err := os.Symlink(own, link); err != nil {
+		t.Skipf("symlink needs Developer Mode or SeCreateSymbolicLinkPrivilege: %v", err)
+	}
+	b, err := ReadFile(link)
+	if !errors.Is(err, ErrUnsafe) || !errors.Is(err, ErrNotRegular) || len(b) != 0 {
+		t.Fatalf("link to own restricted file: got %q, %v; want ErrUnsafe+ErrNotRegular and no bytes", b, err)
 	}
 }

@@ -1,0 +1,17 @@
+dc1 lock held by pid 3096287, waited 0s
+commit 857ac12e6  run TestWindowsReadFileRefusesLinkToOwnRestrictedFile|TestWindowsOpenAppendRefusesLinkToOwnRestrictedFile
+Microsoft Windows NT 10.0.26100.0
+winlab\administrator
+
+SeCreateSymbolicLinkPrivilege             Create symbolic links                                              Enabled
+--- internal_platform_ownerfile.test.exe sha256 1b779cbb832b913ba2fb8f53401af985537c9890dd9e090df4dd284fe927941d
+=== RUN   TestWindowsReadFileRefusesLinkToOwnRestrictedFile
+    ownerfile_read_windows_test.go:158: link to own restricted file: got "STALE", <nil>; want ErrUnsafe+ErrNotRegular and no bytes
+--- FAIL: TestWindowsReadFileRefusesLinkToOwnRestrictedFile (0.01s)
+=== RUN   TestWindowsOpenAppendRefusesLinkToOwnRestrictedFile
+--- PASS: TestWindowsOpenAppendRefusesLinkToOwnRestrictedFile (0.00s)
+FAIL
+
+exit=1
+cleanup: removed internal_platform_ownerfile.test.exe from C:\lab\build
+NOTE: this run used a working tree with FILE_FLAG_OPEN_REPARSE_POINT removed from openNoFollow (uncommitted mutation; the commit above is the base). Expected and observed: TestWindowsReadFileRefusesLinkToOwnRestrictedFile FAILS. OpenAppend's refusal comes from apply()'s GetFileAttributes check, not openNoFollow, so its test is unaffected by this mutation.
