@@ -11,6 +11,15 @@ export type Problem = components["schemas"]["Problem"];
 /** The API's base path: the contract's one server. */
 export const API_BASE_URL = "/api/v1";
 
+/**
+ * The address a browser downloads a finished report export from (an authenticated GET by export id;
+ * the server resolves the id to the blob). Built here, beside the base URL, so screens never spell an
+ * API path; it is the "server-built SafeLink" shape that FF-SP3 W2 allows as an href.
+ */
+export function reportExportFileLink(exportId: string): { readonly href: string } {
+  return { href: `${API_BASE_URL}/reports/exports/${encodeURIComponent(exportId)}/file` };
+}
+
 const CSRF_HEADER = "X-CSRF-Token";
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 

@@ -1,6 +1,6 @@
 // The reports module's whole contact with the API: the generated client, typed. Nothing else in the
 // module calls it, and nothing here invents data (ADR-0004 rule 12).
-import { ApiError, type createApiClient, type Problem, unwrap } from "../../api/client";
+import { ApiError, type createApiClient, type Problem, problemOf, unwrap } from "../../api/client";
 import type { components } from "../../api/schema.gen";
 import { t } from "./messages";
 
@@ -19,6 +19,14 @@ export type Filter = S["ReportFilter"];
 export type FilterView = S["ReportFilterView"];
 export type Value = S["ReportValue"];
 export type RunParameters = S["ReportRunParameters"];
+export type ExportRecord = S["ReportExport"];
+export type ExportFormat = S["ReportExportFormat"];
+export type Schedule = S["ReportSchedule"];
+export type ScheduleWrite = S["ReportScheduleWrite"];
+export type Recipient = S["ReportRecipient"];
+export type RecipientView = S["ReportRecipientView"];
+export type Recurrence = S["ReportRecurrence"];
+export type Preview = S["OperationPreview"];
 export type RowDetail = S["ReportRowDetail"];
 export type RowDetailMembership = S["ReportRowDetailMembership"];
 export type DetailTime = S["ReportDetailTime"];
@@ -167,6 +175,8 @@ export type FailureKind =
   | "scope-changed" // 409 scope_changed_rerun: the role's scope changed since the run
   | "not-ready" // 409 run_not_ready / run_failed
   | "too-many-jobs" // 429 too_many_report_jobs
+  | "row-cap" // 422: the result is over the format's row cap; nothing was created
+  | "step-up" // 401 step-up-required: a fresh second-factor check is needed
   | "rate-limited"
   | "invalid"
   | "unreachable"
@@ -197,6 +207,14 @@ export function failureOf(error: unknown): Failure {
   const code = problemCode(error.problem);
   switch (error.status) {
     case 401:
+      if (error.problem.type.endsWith("/step-up-required")) {
+        return {
+          kind: "step-up",
+          title: t("stepUpTitle"),
+          detail: t("stepUpDetail"),
+          ...withId,
+        };
+      }
       return {
         kind: "unauthenticated",
         title: t("unauthTitle"),
@@ -254,6 +272,13 @@ export function failureOf(error: unknown): Failure {
         detail: t("rateDetail"),
         ...withId,
       };
+    case 422:
+      return {
+        kind: "row-cap",
+        title: t("rowCapTitle"),
+        detail: error.problem.detail ?? error.problem.title,
+        ...withId,
+      };
     case 400:
       return {
         kind: "invalid",
@@ -269,4 +294,137 @@ export function failureOf(error: unknown): Failure {
         ...withId,
       };
   }
+}
+
+// ---- exports (spec 8.3) ------------------------------------------------------------------
+
+/** Starts the export job of a run's stored result. 202: poll `getExport` until it ends. */
+export function createExport(client: ApiClient, runId: string, format: ExportFormat) {
+  return unwrap(
+    client.POST("/reports/runs/{runId}/exports", {
+      params: { path: { runId } },
+      body: { format },
+    }),
+  );
+}
+
+export function getExport(client: ApiClient, exportId: string, signal?: AbortSignal) {
+  return unwrap(
+    client.GET("/reports/exports/{exportId}", {
+      params: { path: { exportId } },
+      ...(signal ? { signal } : {}),
+    }),
+  );
+}
+
+/** Deletes the stored file before it expires (FR-20). */
+export async function deleteExport(client: ApiClient, exportId: string): Promise<void> {
+  await unwrap(client.DELETE("/reports/exports/{exportId}", { params: { path: { exportId } } }));
+}
+
+// ---- the caller's permissions (display only; the API decides) ---------------------------------
+
+export async function getPermissions(client: ApiClient, signal?: AbortSignal): Promise<string[]> {
+  const info = await unwrap(client.GET("/auth/session", { ...(signal ? { signal } : {}) }));
+  return info.permissions;
+}
+
+/** Re-verifies the second factor of this console session (TOTP) so a step-up write can go through. */
+export async function reverifyStepUp(client: ApiClient, code: string): Promise<void> {
+  await unwrap(client.POST("/auth/step-up", { body: { code } }));
+}
+
+// ---- schedules (spec 8.4) ------------------------------------------------------------------
+
+export function listSchedules(
+  client: ApiClient,
+  query: { owner: "me" | "any"; cursor?: string },
+  signal?: AbortSignal,
+) {
+  return unwrap(
+    client.GET("/reports/schedules", {
+      params: {
+        query: {
+          owner: query.owner,
+          limit: 100,
+          ...(query.cursor ? { cursor: query.cursor } : {}),
+        },
+      },
+      ...(signal ? { signal } : {}),
+    }),
+  );
+}
+
+export function getSchedule(client: ApiClient, scheduleId: string, signal?: AbortSignal) {
+  return unwrap(
+    client.GET("/reports/schedules/{scheduleId}", {
+      params: { path: { scheduleId } },
+      ...(signal ? { signal } : {}),
+    }),
+  );
+}
+
+/** What saving would do: the diff and the confirmations it needs. Nothing is written. */
+export function previewCreateSchedule(
+  client: ApiClient,
+  body: ScheduleWrite,
+  signal?: AbortSignal,
+): Promise<Preview> {
+  return unwrap(
+    client.POST("/reports/schedules/previews/create", {
+      body,
+      ...(signal ? { signal } : {}),
+    }),
+  );
+}
+
+/** Creates the schedule (the Action reports.schedule.create). `operationId` is the undo handle. */
+export async function createSchedule(
+  client: ApiClient,
+  body: ScheduleWrite,
+): Promise<{ schedule: Schedule | null; held: boolean; operationId: string | null }> {
+  const { data, error, response } = await client.POST("/reports/schedules", { body });
+  if (!response.ok || data === undefined) {
+    throw new ApiError(problemOf(error, response), response.status);
+  }
+  const operationId = response.headers.get("ActiveDIQ-Operation-Id");
+  // 202: the write waits for an approval; there is no schedule yet.
+  if (response.status === 202) return { schedule: null, held: true, operationId };
+  return { schedule: data as Schedule, held: false, operationId };
+}
+
+/** Undoes a schedule Action by its operation id. */
+export async function undoScheduleOperation(client: ApiClient, operationId: string) {
+  await unwrap(
+    client.POST("/reports/schedules/operations/{operationId}/undo", {
+      params: { path: { operationId } },
+      body: { confirmations: [] },
+    }),
+  );
+}
+
+/** Pauses a schedule. 202 means the write is held for an approval; 200 is done. */
+export async function pauseSchedule(
+  client: ApiClient,
+  scheduleId: string,
+): Promise<"done" | "held"> {
+  const { error, response } = await client.POST("/reports/schedules/{scheduleId}/pause", {
+    params: { path: { scheduleId } },
+  });
+  if (!response.ok) throw new ApiError(problemOf(error, response), response.status);
+  return response.status === 202 ? "held" : "done";
+}
+
+/** Resumes a schedule, confirming every external recipient as classified now (R5). */
+export async function resumeSchedule(
+  client: ApiClient,
+  scheduleId: string,
+  confirmedExternal: string[],
+): Promise<"done" | "held"> {
+  const { error, response } = await client.POST("/reports/schedules/{scheduleId}/resume", {
+    params: { path: { scheduleId } },
+    body: { confirmedExternal },
+  });
+  if (!response.ok) throw new ApiError(problemOf(error, response), response.status);
+  return response.status === 202 ? "held" : "done";
 }

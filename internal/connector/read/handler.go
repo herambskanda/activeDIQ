@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -43,6 +44,9 @@ type Handler struct {
 	ops func() []*connectorv1.OperationSupport
 	// perDC and perDomain are the ReadPerDC caps, shared by every call of the handler.
 	perDC, perDomain *limiter
+	// lastDescribe is the last successful Describe answer, the fallback of CC-DESC-05.
+	descMu       sync.Mutex
+	lastDescribe *connectorv1.DescribeResponse
 }
 
 // Option configures a Handler.
