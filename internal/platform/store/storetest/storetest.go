@@ -35,7 +35,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -59,9 +58,15 @@ var images = map[string]string{
 	"18": "postgres:18@sha256:5a5a84b19854a9ffaa54082c166ff4ec27473a361e496e5ea167f298f2da9722",
 }
 
+// readyTimeout bounds how long a new container may take to answer. A variable so a test can expire it.
+var readyTimeout = harnessdocker.ReadyTimeout
+
 var (
-	mu      sync.Mutex
+	mu sync.Mutex
+	// servers holds only fully provisioned servers; failed holds why a version's start failed, so that
+	// later tests report that error at once instead of paying for (or using) another half-built server.
 	servers = map[string]*Server{}
+	failed  = map[string]error{}
 )
 
 // Main runs the package's tests and then removes every container the tests started.
@@ -125,6 +130,9 @@ func start(t *testing.T, version string) *Server {
 	if s := servers[version]; s != nil {
 		return s
 	}
+	if err := failed[version]; err != nil {
+		t.Fatalf("storetest: %v", err)
+	}
 	if _, err := exec.LookPath("docker"); err != nil {
 		unavailable(t, "docker not found")
 	}
@@ -139,27 +147,48 @@ func start(t *testing.T, version string) *Server {
 		t.Fatalf("storetest: no PostgreSQL image known for major version %q (known: 16, 18)", version)
 	}
 	s := &Server{Version: version, Image: image, adminPass: randHex(12), ownerPass: randHex(12), appPass: randHex(12)}
-	harnessdocker.Reap() // containers a killed earlier run left behind
-	runArgs := append([]string{"run", "-d", "--rm"}, harnessdocker.RunArgs()...)
-	runArgs = append(runArgs, "-e", "POSTGRES_PASSWORD="+s.adminPass, "-p", "127.0.0.1::5432", image,
-		"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off")
-	out, err := exec.Command("docker", runArgs...).CombinedOutput()
-	if err != nil {
-		t.Fatalf("storetest: docker run %s: %s", image, strings.TrimSpace(string(out)))
+	if err := s.provision(context.Background()); err != nil {
+		s.stop()
+		failed[version] = err
+		t.Fatalf("storetest: %v", err)
 	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	s.id = strings.TrimSpace(lines[len(lines)-1])
 	servers[version] = s
-	out, err = exec.Command("docker", "port", s.id, "5432/tcp").CombinedOutput()
+	return s
+}
+
+// provision starts the container, waits for PostgreSQL and creates the roles. On error the caller stops s.
+func (s *Server) provision(ctx context.Context) error {
+	harnessdocker.Reap() // containers a killed earlier run left behind
+	// No --rm: a container that exits must stay long enough for its log to reach the error. stop removes it.
+	runArgs := append([]string{"run", "-d"}, harnessdocker.RunArgs()...)
+	runArgs = append(runArgs, harnessdocker.InitArgs()...)
+	runArgs = append(runArgs, "-e", "POSTGRES_PASSWORD="+s.adminPass, "-p", "127.0.0.1::5432", s.Image,
+		"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off")
+	out, err := exec.CommandContext(ctx, "docker", runArgs...).Output()
 	if err != nil {
-		t.Fatalf("storetest: docker port: %s", strings.TrimSpace(string(out)))
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			out = exit.Stderr
+		}
+		return fmt.Errorf("docker run %s: %v: %s", s.Image, err, strings.TrimSpace(string(out)))
 	}
+	s.id = strings.TrimSpace(string(out))
+	out, err = exec.CommandContext(ctx, "docker", "port", s.id, "5432/tcp").CombinedOutput()
 	addr := strings.TrimSpace(strings.Split(string(out), "\n")[0])
 	i := strings.LastIndex(addr, ":")
+	if err != nil || i < 0 {
+		return fmt.Errorf("docker port: %s; container log: %s", addr, harnessdocker.Logs(ctx, s.id))
+	}
 	s.addr = strings.Trim(addr[:i], "[]") + ":" + addr[i+1:]
-	s.waitReady(t)
-	s.createRoles(t)
-	return s
+	if err := s.waitReady(ctx); err != nil {
+		return fmt.Errorf("PostgreSQL %s did not become ready: %w", s.Version, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, readyTimeout)
+	defer cancel()
+	if err := s.createRoles(ctx); err != nil {
+		return fmt.Errorf("PostgreSQL %s: %w", s.Version, err)
+	}
+	return nil
 }
 
 func unavailable(t *testing.T, why string) {
@@ -190,35 +219,24 @@ func (s *Server) connect(ctx context.Context, user, pass, db string) (*pgx.Conn,
 	return pgx.ConnectConfig(ctx, cfg)
 }
 
-func (s *Server) waitReady(t *testing.T) {
-	t.Helper()
-	ctx := context.Background()
-	deadline := time.Now().Add(90 * time.Second)
-	var last error
-	for time.Now().Before(deadline) {
+func (s *Server) waitReady(ctx context.Context) error {
+	return harnessdocker.WaitReady(ctx, s.id, readyTimeout, func(ctx context.Context) error {
 		// The image's entrypoint first runs a temporary server that listens on a socket only, so a TCP
 		// connection that answers is the real server.
 		c, err := s.connect(ctx, "postgres", s.adminPass, "postgres")
-		if err == nil {
-			var one int
-			err = c.QueryRow(ctx, "SELECT 1").Scan(&one)
-			_ = c.Close(ctx)
-			if err == nil {
-				return
-			}
+		if err != nil {
+			return err
 		}
-		last = err
-		time.Sleep(300 * time.Millisecond)
-	}
-	t.Fatalf("storetest: PostgreSQL %s did not become ready: %v", s.Version, last)
+		defer c.Close(ctx)
+		var one int
+		return c.QueryRow(ctx, "SELECT 1").Scan(&one)
+	})
 }
 
-func (s *Server) createRoles(t *testing.T) {
-	t.Helper()
-	ctx := context.Background()
+func (s *Server) createRoles(ctx context.Context) error {
 	c, err := s.connect(ctx, "postgres", s.adminPass, "postgres")
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	defer c.Close(ctx)
 	for _, r := range []struct{ name, pass string }{{OwnerRole, s.ownerPass}, {RuntimeRole, s.appPass}} {
@@ -226,26 +244,27 @@ func (s *Server) createRoles(t *testing.T) {
 		var stmt string
 		if err := c.QueryRow(ctx, `SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD %L', $1::text, $2::text)`,
 			r.name, r.pass).Scan(&stmt); err != nil {
-			t.Fatal(err)
+			return err
 		}
 		if _, err := c.Exec(ctx, stmt); err != nil {
-			t.Fatalf("storetest: create role %s: %v", r.name, err)
+			return fmt.Errorf("create role %s: %w", r.name, err)
 		}
 	}
 	// Created before the first migration, like the installer: NOLOGIN, no password, the owner its only member.
 	var stmt string
 	if err := c.QueryRow(ctx, `SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS', $1::text)`, CatrustRole).Scan(&stmt); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	if _, err := c.Exec(ctx, stmt); err != nil {
-		t.Fatalf("storetest: create role %s: %v", CatrustRole, err)
+		return fmt.Errorf("create role %s: %w", CatrustRole, err)
 	}
 	if err := c.QueryRow(ctx, `SELECT format('GRANT %I TO %I', $1::text, $2::text)`, CatrustRole, OwnerRole).Scan(&stmt); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	if _, err := c.Exec(ctx, stmt); err != nil {
-		t.Fatalf("storetest: grant %s to %s: %v", CatrustRole, OwnerRole, err)
+		return fmt.Errorf("grant %s to %s: %w", CatrustRole, OwnerRole, err)
 	}
+	return nil
 }
 
 // Database is one empty database owned by the owner role. Nothing is in it until Migrate.
