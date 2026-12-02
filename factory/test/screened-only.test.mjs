@@ -118,6 +118,25 @@ test('a ticket the pre-screen cannot judge is retried once, then may go to the f
   } finally { f.cleanup(); }
 });
 
+test('a ticket the pre-screen gave up on is not starved by a line that keeps passing: after the wait it goes alone', async () => {
+  const f = setup({ prescreen_idle: false });
+  try {
+    const stuck = await finished(f, 'stuck'); const ok = await finished(f, 'ok');
+    at(f, 1);
+    const d = dispatcher(f);
+    const sha = (t) => git(f.root, 'rev-parse', `refs/heads/factory/${t.id}`).trim();
+    d.noVerdict.set(stuck.id, { sha: sha(stuck), count: 5, retryAt: null });
+    d.prescreenPass.set(ok.id, sha(ok));
+    d.passMeta.set(ok.id, { sha: sha(ok), main: git(f.root, 'rev-parse', 'main').trim(), files: [], depends: [] });
+    const trains = [];
+    d.runGate = async (_c, ts) => { trains.push(ts.map((t) => t.id)); return { status: 'conflict', findings: [], summary: 'x', members: [], conflicts: [] }; };
+    await d.mergePass(); await d.gateIdle();
+    at(f, 62);
+    await d.mergePass(); await d.gateIdle();
+    assert.deepEqual(trains, [[ok.id], [stuck.id]]);
+  } finally { f.cleanup(); }
+});
+
 test('a gate-first ticket does not wait for the pre-screen', async () => {
   const f = setup({ prescreen_idle: false });
   try {

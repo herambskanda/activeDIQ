@@ -168,6 +168,7 @@ export class Dispatcher {
     this.noVerdict = new Map(); // ticket id → {sha, count, retryAt}: pre-screens that could not judge that branch commit
     this.unscreenedSince = Date.parse(readDispatcherState(ctx).unscreened_since ?? '') || null; // since when nothing in line holds a pass
     this.unscreenedSaid = false;
+    this.hopelessSince = new Map(); // ticket id → since when the pre-screen has given up on it
     this.fillSince = null; // since when the idle gate has waited for screening to fill a batch (train_fill)
     this.verifyWaiting = false; // a post-merge check waits for an idle lane: no new pre-screen starts on an idle gate
     this.screenedSize = null; // merge plan 5.5: the size of the next train of pre-screened tickets (pre_merge.train_prescreened_max)
@@ -645,6 +646,21 @@ export class Dispatcher {
     const { ctx } = this;
     const first = eligible.find((t) => (t.tags ?? []).includes(GATE_FIRST_TAG) && !screened.has(t.id));
     if (first) return first.id;
+    const minutes = settings.screened_only.unscreened_after_minutes;
+    const say = (text) => appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text });
+    const heads = await this.branchHeads();
+    const hopeless = (t) => (t.prescreen_failures ?? 0) >= MAX_PRESCREEN_FAILURES || this.cannotScreen(t.id, heads.get(t.id), settings);
+    // A ticket the pre-screen gave up on can never join a train: it must not wait for the line to run dry.
+    for (const t of eligible) {
+      if (screened.has(t.id) || !hopeless(t)) { this.hopelessSince.delete(t.id); continue; }
+      const gaveUp = this.hopelessSince.get(t.id) ?? this.#nowMs();
+      this.hopelessSince.set(t.id, gaveUp);
+      if (screened.size && this.#nowMs() - gaveUp >= minutes * 60_000) {
+        this.hopelessSince.delete(t.id);
+        say(`the pre-screen has been unable to judge ${t.id} for ${minutes} minutes: it goes to the full gate alone`);
+        return t.id;
+      }
+    }
     const waiting = !screened.size && (eligible.length > 0 || this.prescreenRuns.size > 0);
     const since = waiting ? this.unscreenedSince ?? this.#nowMs() : null;
     if (since !== this.unscreenedSince) {
@@ -652,14 +668,10 @@ export class Dispatcher {
       updateDispatcherState(ctx, { unscreened_since: since === null ? null : new Date(since).toISOString() });
     }
     if (!waiting) { this.unscreenedSaid = false; return null; }
-    const minutes = settings.screened_only.unscreened_after_minutes;
-    const say = (text) => appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text });
     if (eligible.length && this.#nowMs() - since >= minutes * 60_000) {
       say(`no pre-screen pass for ${minutes} minutes: ${eligible[0].id} goes to the full gate alone`);
       return eligible[0].id;
     }
-    const heads = await this.branchHeads();
-    const hopeless = (t) => (t.prescreen_failures ?? 0) >= MAX_PRESCREEN_FAILURES || this.cannotScreen(t.id, heads.get(t.id), settings);
     if (eligible.length && !this.prescreenRuns.size && eligible.every(hopeless)) {
       say(`the pre-screen can judge none of the ${eligible.length} ticket(s) in line: ${eligible[0].id} goes to the full gate alone`);
       return eligible[0].id;
