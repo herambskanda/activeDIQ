@@ -276,6 +276,40 @@ describe("a report opens and runs without a Generate step", () => {
   });
 });
 
+describe("the change-history row detail pane is hidden until T-2551", () => {
+  const history = { ...definition, dataset: "inventory.object_changes" };
+  const serve = () => {
+    respond = ({ url, method }) =>
+      url.pathname.endsWith("/reports/definitions/usr-03") && method === "GET"
+        ? json(200, history)
+        : undefined;
+  };
+
+  it("shows the first column as plain text, with no link to ?row= and no row-detail request", async () => {
+    serve();
+    await mount("/reports/usr-03?preset=recent", "report");
+    expect(container.querySelectorAll("tbody tr[data-row]").length).toBeGreaterThan(5);
+    expect(container.querySelector('tbody a[href*="row="]')).toBeNull();
+    expect(container.querySelector("tbody a")).toBeNull();
+    expect(calls.filter((c) => c.url.pathname.includes("/detail"))).toHaveLength(0);
+  });
+
+  it("shows the grid, no pane and no error for a URL that carries ?row=, and drops it on the next navigation", async () => {
+    serve();
+    await mount("/reports/usr-03?preset=recent&row=r1", "report");
+    expect(container.querySelectorAll("tbody tr[data-row]").length).toBeGreaterThan(5);
+    expect(container.querySelector("aside, [role=complementary]")).toBeNull();
+    expect(text()).not.toContain("The request failed");
+    expect(calls.filter((c) => c.url.pathname.includes("/detail"))).toHaveLength(0);
+    const header = [...container.querySelectorAll("th")].find((t) =>
+      t.textContent?.startsWith("Days since"),
+    );
+    await click(header!);
+    expect(window.location.search).toContain("sort=days_since");
+    expect(window.location.search).not.toContain("row=");
+  });
+});
+
 describe("states", () => {
   it("names the cause when the scope grants nothing", async () => {
     respond = ({ method, url }) =>
