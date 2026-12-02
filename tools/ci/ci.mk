@@ -70,8 +70,8 @@ fmt: ## Format Go and web sources in place
 
 test: test-go test-web ## Go and web unit tests
 
-test-go: web-install ## Go tests; package parallelism bounded (-p 3) because PG-backed packages each start an embedded PostgreSQL and starve under full parallelism (T-0550). 45m per package: inventory passes in 22-28 min and hit the old 30m on a loaded machine
-	go test -count=1 -p 3 -timeout 45m ./...
+test-go: web-install ## Go tests; package parallelism bounded (-p 3) because PG-backed packages each start an embedded PostgreSQL and starve under full parallelism (T-0550). 45m per part or package (unchanged). T-2619: internal/directory/inventory and internal/directory/sync run as 3 parts each (factory/bin/split-go-test.py --exactly-once; names from `go test -list` on this tree, the run fails if a test started zero or two times), at most 3 parts at once beside -p 3 for the other packages (6 go test processes at the very most)
+	python3 factory/bin/split-go-test.py --exactly-once ./...
 
 SCALE_TIMEOUT ?= 45m
 
