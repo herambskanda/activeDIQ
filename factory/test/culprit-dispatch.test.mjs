@@ -11,7 +11,7 @@ import { preMergeSettings, splitTrain } from '../lib/premerge.mjs';
 import { advanceTicket, claimTicket, createTicket, setTicketLinks, unblockTicket } from '../lib/tickets.mjs';
 import { ensureWorktree, landedCommit } from '../lib/worktree.mjs';
 import { buildMergeQueue } from '../lib/mergequeue.mjs';
-import { listEntities, readRecentEvents } from '../lib/store.mjs';
+import { listEntities, readRecentEvents, updateEntity } from '../lib/store.mjs';
 import { commitAll, git, initRepo, makeFactory, ticketInput } from './helpers.mjs';
 
 // Like mergetrain.test.mjs, but each finding names the file the faulty ticket changed
@@ -155,5 +155,148 @@ test('culprit_split on: a failing package is a suspect, gated alone afterwards (
     assert.equal(gated.length, 3, `the train, the three others, then the suspect alone (${gated.join(', ')})`);
     assert.equal(gated[2], `cand-${bad.id}`);
     assert.match(events(f), /changed the failing package and is gated alone afterwards/);
+  } finally { f.cleanup(); }
+});
+
+// Step 2a: two members add the same declaration to one file in different places. Each merges cleanly with main, the
+// gate fails on the pair: nobody's own fault. The later one goes back WITHOUT a strike, the rest is gated once more.
+const CLASH_GATE = GATE.replace('let bad = 0;', `let bad = 0;
+const shared = fs.existsSync('shared.go') ? fs.readFileSync('shared.go', 'utf8') : '';
+if ((shared.match(/func Dup\\(\\)/g) ?? []).length > 1) { console.error('shared.go:21:6: Dup already declared at shared.go:2:6'); bad++; }`);
+const SHARED = ['package x', ...Array.from({ length: 18 }, (_, i) => `// line ${i}`), 'var last = 1', ''].join('\n');
+const withDup = (at) => SHARED.split('\n').map((l, i) => (i === at ? 'func Dup() {}' : l)).join('\n');
+
+test('culprit_split on: a declaration clash holds the LATER member (no strike) until the earlier one merged, then sends it to its owner once', async () => {
+  const f = setup({ split: true, gate: CLASH_GATE, main: { 'shared.go': SHARED } });
+  try {
+    const ts = [];
+    for (let i = 0; i < 4; i++) ts.push(await finished(f, `ticket ${i + 1}`, i === 1 ? { 'shared.go': withDup(1) } : i === 3 ? { 'shared.go': withDup(18) } : {}));
+    const d = dispatcher(f);
+    await pass(d);
+    let out = byId(f);
+    const [, early, , late] = ts;
+    assert.equal(out[late.id].status, 'done', 'it is not handed to a worker yet: that would race the other ticket');
+    assert.deepEqual(out[late.id].merge_after, [early.id]);
+    assert.equal(out[late.id].gate_failures ?? 0, 0, 'no gate strike for an interaction');
+    assert.equal(out[late.id].interaction_requeues, 1);
+    for (const t of [ts[0], early, ts[2]]) assert.ok(out[t.id].links.merged, `${t.id} merged`);
+    assert.ok(!out[late.id].links.merged);
+    assert.deepEqual(mergedOrder(f), [ts[0].id, early.id, ts[2].id]);
+    assert.equal(f.runs().filter((r) => r.startsWith('cand-')).length, 2, 'the train once, the three kept tickets once');
+    assert.match(events(f), /declares Dup in shared\.go like T-\d+, so T-\d+ waits for the other to merge without a gate strike/);
+    assert.doesNotMatch(events(f), /splitting it in halves/);
+    await pass(d); // the other ticket is on main now: the held one goes to its owner, once, with a note to rebase
+    out = byId(f);
+    assert.equal(out[late.id].status, 'in_progress');
+    assert.equal(out[late.id].merge_after, null);
+    assert.equal(out[late.id].gate_failures ?? 0, 0);
+    assert.match(out[late.id].notes.at(-1).text, new RegExp(`${late.id} and ${early.id} both declare Dup in shared\\.go`));
+    assert.match(out[late.id].notes.at(-1).text, /Rebase this branch onto main now/);
+    assert.equal(f.runs().filter((r) => r.startsWith('cand-')).length, 2, 'the held ticket was never gated');
+  } finally { f.cleanup(); }
+});
+
+test('a held ticket is not gated while the ticket it waits for is open, and is released when that one is cancelled', async () => {
+  const f = setup({ split: true, gate: CLASH_GATE });
+  try {
+    const e = await finished(f, 'earlier');
+    const l = await finished(f, 'later');
+    updateEntity(f.ctx, 'tickets', l.id, (t) => { t.merge_after = [e.id]; });
+    updateEntity(f.ctx, 'tickets', e.id, (t) => { t.tags = ['embargoed']; }); // keeps the earlier one from merging
+    const d = dispatcher(f);
+    await pass(d);
+    assert.deepEqual(f.runs().filter((r) => r.startsWith('cand-')), [], 'neither is gated: the earlier is embargoed, the later waits for it');
+    assert.equal(byId(f)[l.id].status, 'done');
+    updateEntity(f.ctx, 'tickets', e.id, (t) => { t.status = 'cancelled'; });
+    await pass(d);
+    assert.equal(byId(f)[l.id].merge_after, null);
+    assert.ok(byId(f)[l.id].links.merged, 'nothing to wait for any more: it is gated and merged');
+  } finally { f.cleanup(); }
+});
+
+test('the third clash of one ticket counts as a gate strike and tells the CEO', async () => {
+  const f = setup({ split: true, gate: CLASH_GATE, main: { 'shared.go': SHARED } });
+  try {
+    const ts = [];
+    for (let i = 0; i < 2; i++) ts.push(await finished(f, `ticket ${i + 1}`, { 'shared.go': withDup(i ? 18 : 1) }));
+    updateEntity(f.ctx, 'tickets', ts[1].id, (t) => { t.interaction_requeues = 2; });
+    await pass(dispatcher(f));
+    const t = byId(f)[ts[1].id];
+    assert.deepEqual([t.status, t.gate_failures, t.merge_after ?? null], ['in_progress', 1, null]);
+    assert.ok(listEntities(f.ctx, 'actions').some((a) => /keeps clashing/.test(a.title)));
+  } finally { f.cleanup(); }
+});
+
+test('culprit_split on: a certain culprit plus a finding nobody can be blamed for still drops the culprit and re-gates the rest (it halves then if the finding is real)', async () => {
+  // Only runs that contain the faulty ticket print the stray finding too.
+  const gate = GATE.replace('process.exit(bad', "if (fs.existsSync('violation-t3.txt')) { console.error('internal/zzz/nobody.go:3: [blueprint §2.5] a finding in a file no ticket changed'); bad++; }\nprocess.exit(bad");
+  const f = setup({ split: true, gate });
+  try {
+    const ts = [];
+    for (let i = 0; i < 4; i++) ts.push(await finished(f, `ticket ${i + 1}`, i === 2 ? { 'violation-t3.txt': 'CloudThing3 names a deployment profile\n' } : {}));
+    await pass(dispatcher(f));
+    const out = byId(f);
+    assert.deepEqual([out[ts[2].id].status, out[ts[2].id].gate_failures], ['in_progress', 1]);
+    assert.equal(mergedOrder(f).length, 3);
+    assert.equal(f.runs().filter((r) => r.startsWith('cand-')).length, 2);
+    assert.match(events(f), /1 finding\(s\) name nobody; the rest is gated again in full/);
+  } finally { f.cleanup(); }
+});
+
+// F2: the earlier ticket counts as merged when git says so (hand merge, branch deleted); a held ticket already on main is not reopened.
+async function heldPair(f) {
+  const e = await finished(f, 'earlier');
+  const l = await finished(f, 'later');
+  updateEntity(f.ctx, 'tickets', l.id, (t) => { t.merge_after = [e.id]; t.merge_after_since = f.ctx.now().toISOString(); t.interaction_note = `${l.id} and ${e.id} both declare Dup in shared.go`; });
+  updateEntity(f.ctx, 'tickets', e.id, (t) => { t.tags = ['embargoed']; });
+  return { e, l };
+}
+
+test('F2: the earlier ticket hand-merged with its branch deleted releases the held one to its owner (once)', async () => {
+  const f = setup({ split: true, gate: CLASH_GATE });
+  try {
+    const { e, l } = await heldPair(f);
+    const d = dispatcher(f);
+    await pass(d);
+    assert.equal(byId(f)[l.id].status, 'done', 'still held while the earlier ticket is open');
+    git(f.root, 'merge', '--no-ff', '-m', 'hand merge', `factory/${e.id}`);
+    git(f.root, 'worktree', 'remove', '--force', byId(f)[e.id].links.worktree);
+    git(f.root, 'branch', '-D', `factory/${e.id}`);
+    await pass(d);
+    const out = byId(f)[l.id];
+    assert.equal(out.status, 'in_progress');
+    assert.equal(out.merge_after, null);
+    assert.match(out.notes.at(-1).text, /Rebase this branch onto main now/);
+  } finally { f.cleanup(); }
+});
+
+test('F2: a held ticket that was hand-merged meanwhile is recorded as merged, not reopened', async () => {
+  const f = setup({ split: true, gate: CLASH_GATE });
+  try {
+    const { e, l } = await heldPair(f);
+    git(f.root, 'merge', '--no-ff', '-m', 'hand merge e', `factory/${e.id}`);
+    git(f.root, 'merge', '--no-ff', '-m', 'hand merge l', `factory/${l.id}`);
+    await pass(dispatcher(f));
+    const out = byId(f)[l.id];
+    assert.equal(out.status, 'done');
+    assert.ok(out.links.merged, 'recorded as merged');
+  } finally { f.cleanup(); }
+});
+
+test('F1: after 12 hours a hold ends with one action for the CEO and the ticket goes to the gate', async () => {
+  const f = setup({ split: true, gate: CLASH_GATE });
+  try {
+    const { e, l } = await heldPair(f);
+    const d = dispatcher(f);
+    await pass(d);
+    assert.equal(byId(f)[l.id].merge_after.length, 1, 'held inside the 12 hours');
+    const t0 = f.ctx.now().getTime();
+    f.ctx.now = () => new Date(t0 + 13 * 3_600_000);
+    await pass(d);
+    await pass(d);
+    const out = byId(f)[l.id];
+    assert.equal(out.merge_after, null);
+    assert.ok(out.links.merged, 'gated and merged after the release');
+    assert.equal(listEntities(f.ctx, 'actions').filter((a) => a.title.includes(`${l.id} was held 12 h for ${e.id}`)).length, 1, 'exactly one action');
   } finally { f.cleanup(); }
 });

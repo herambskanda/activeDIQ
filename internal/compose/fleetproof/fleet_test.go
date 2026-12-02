@@ -8,7 +8,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,62 +22,18 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/fleet"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/dial"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/fleetsql"
+	"github.com/skenzeriq/activediq/internal/platform/fleet/fleettest"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/gateway"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	fleetv1 "github.com/skenzeriq/activediq/internal/proto/activediq/fleet/v1"
 )
 
-// classes is the auth class of every method of the generated contract: Enroll public, everything
-// else a client certificate. It is derived from the descriptor, so an RPC added to fleet.proto is
-// covered by every test below without being listed.
-func classes() map[string]gateway.AuthClass {
-	m := map[string]gateway.AuthClass{}
-	for _, md := range fleetv1.Fleet_ServiceDesc.Methods {
-		m["/"+fleetv1.Fleet_ServiceDesc.ServiceName+"/"+md.MethodName] = gateway.ClassClientCert
-	}
-	for _, sd := range fleetv1.Fleet_ServiceDesc.Streams {
-		m["/"+fleetv1.Fleet_ServiceDesc.ServiceName+"/"+sd.StreamName] = gateway.ClassClientCert
-	}
-	m[gateway.EnrollMethod] = gateway.ClassPublic
-	return m
-}
-
-type cas map[tenant.ID][]*x509.Certificate
-
-func (c cas) TenantCAs(_ context.Context, tid tenant.ID) ([]*x509.Certificate, error) {
-	return c[tid], nil
-}
-
-type comps struct {
-	mu      sync.Mutex
-	revoked map[string]bool
-}
-
-func (c *comps) revoke(id string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.revoked == nil {
-		c.revoked = map[string]bool{}
-	}
-	c.revoked[id] = true
-}
-
-func (c *comps) Usable(_ context.Context, id fleet.Identity) (bool, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return !c.revoked[id.ComponentID], nil
-}
-
-func (c *comps) Current(ctx context.Context, id fleet.Identity) (bool, error) {
-	return c.Usable(ctx, id)
-}
-
 // server is the fleet service the gateway fronts. Enroll signs the CSR for (tid, compID) with ca the
 // way the real Enroller does; Tunnel holds the stream open until its context ends.
 type server struct {
 	fleetv1.UnimplementedFleetServer
-	ca      authority // the tenant client CA
-	srvCA   authority // the installation server CA: the pin, and the CA of the presented chain
+	ca      fleettest.Authority // the tenant client CA
+	srvCA   fleettest.Authority // the installation server CA: the pin, and the CA of the presented chain
 	tid     tenant.ID
 	enroll  atomic.Int32
 	tunnel  atomic.Int32
@@ -91,12 +46,12 @@ func (s *server) Enroll(_ context.Context, r *fleetv1.EnrollRequest) (*fleetv1.E
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "csr")
 	}
-	der := s.ca.sign(nil2t, &x509.Certificate{
+	der := s.ca.Sign(nil2t, &x509.Certificate{
 		URIs:        fleet.URIs(s.tid, "connector", compID),
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, KeyUsage: x509.KeyUsageDigitalSignature,
 	}, csr.PublicKey)
 	return &fleetv1.EnrollResponse{
-		LeafCertificateDer: der, CaBundlePem: append(pemOf(s.srvCA.cert), pemOf(s.ca.cert)...),
+		LeafCertificateDer: der, CaBundlePem: append(pemOf(s.srvCA.Cert), pemOf(s.ca.Cert)...),
 		Endpoints:    []*fleetv1.Endpoint{{Host: "fleet.example", Port: 8443}},
 		LeafNotAfter: timestamppb.New(time.Now().Add(time.Hour)),
 	}, nil
@@ -116,10 +71,10 @@ var nil2t *testing.T
 type rig struct {
 	addr  string
 	srv   *server
-	comps *comps
+	comps *fleettest.Components
 	gw    *gateway.Gateway
-	ca    authority // tenant client CA
-	srvCA authority // installation server CA (ADR-0008)
+	ca    fleettest.Authority // tenant client CA
+	srvCA fleettest.Authority // installation server CA (ADR-0008)
 	tid   tenant.ID
 	grpc  *grpc.Server
 }
@@ -127,19 +82,19 @@ type rig struct {
 func start(t *testing.T) *rig {
 	t.Helper()
 	nil2t = t
-	ca := newAuthority(t, "tenant client CA")
-	srvCA := newAuthority(t, "installation server CA")
+	ca := fleettest.NewAuthority(t, "tenant client CA")
+	srvCA := fleettest.NewAuthority(t, "installation server CA")
 	tid := tenant.New()
-	cm := &comps{}
+	cm := &fleettest.Components{}
 	gw, err := gateway.NewGateway(gateway.Config{
-		Methods: classes(), CAs: cas{tid: {ca.cert}}, Components: cm, Recheck: 50 * time.Millisecond,
+		Methods: fleettest.Methods(fleetv1.Fleet_ServiceDesc), CAs: fleettest.CAs{tid: {ca.Cert}}, Components: cm, Recheck: 50 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool := gateway.NewCAIndex([]*x509.Certificate{ca.cert})
+	pool := gateway.NewCAIndex([]*x509.Certificate{ca.Cert})
 	s := &server{ca: ca, srvCA: srvCA, tid: tid}
-	gs, err := gw.NewServer(srvCA.serverCert(t), func() *gateway.CAIndex { return pool }, func(r grpc.ServiceRegistrar) {
+	gs, err := gw.NewServer(srvCA.ServerCert(t), func() *gateway.CAIndex { return pool }, func(r grpc.ServiceRegistrar) {
 		fleetv1.RegisterFleetServer(r, s)
 	})
 	if err != nil {
@@ -157,7 +112,7 @@ func start(t *testing.T) *rig {
 func (r *rig) conn(t *testing.T, client *tls.Certificate) *grpc.ClientConn {
 	t.Helper()
 	roots := x509.NewCertPool()
-	roots.AddCert(r.srvCA.cert)
+	roots.AddCert(r.srvCA.Cert)
 	conf := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: "localhost"}
 	if client != nil {
 		conf.Certificates = []tls.Certificate{*client}
@@ -190,7 +145,7 @@ func TestOnlyEnrollWorksWithoutAClientCertificate(t *testing.T) {
 		t.Fatal("the Enroll handler did not run")
 	}
 
-	for name, class := range classes() {
+	for name, class := range fleettest.Methods(fleetv1.Fleet_ServiceDesc) {
 		if class == gateway.ClassPublic {
 			continue
 		}
@@ -223,8 +178,8 @@ func TestOnlyEnrollWorksWithoutAClientCertificate(t *testing.T) {
 // tenant's own CA's.
 func TestCertificateFromAnotherCAOrTenantIsRefused(t *testing.T) {
 	r := start(t)
-	rogue := newAuthority(t, "rogue CA")
-	c := rogue.clientCert(t, r.tid, compID)
+	rogue := fleettest.NewAuthority(t, "rogue CA")
+	c := rogue.ClientCert(t, r.tid, compID)
 	cc := r.conn(t, &c)
 	s, err := cc.NewStream(ctx5(t), &grpc.StreamDesc{ClientStreams: true, ServerStreams: true}, "/activediq.fleet.v1.Fleet/Tunnel")
 	if err == nil {
@@ -237,19 +192,19 @@ func TestCertificateFromAnotherCAOrTenantIsRefused(t *testing.T) {
 
 // TestGatewayRefusesToStartWithAPublicMethodOtherThanEnroll: deny by default is a startup rule.
 func TestGatewayRefusesToStartWithAPublicMethodOtherThanEnroll(t *testing.T) {
-	m := classes()
+	m := fleettest.Methods(fleetv1.Fleet_ServiceDesc)
 	m["/activediq.fleet.v1.Fleet/Tunnel"] = gateway.ClassPublic
-	if _, err := gateway.NewGateway(gateway.Config{Methods: m, CAs: cas{}, Components: &comps{}}); !errors.Is(err, gateway.ErrPublicMethod) {
+	if _, err := gateway.NewGateway(gateway.Config{Methods: m, CAs: fleettest.CAs{}, Components: &fleettest.Components{}}); !errors.Is(err, gateway.ErrPublicMethod) {
 		t.Fatalf("public Tunnel: %v", err)
 	}
-	m = classes()
+	m = fleettest.Methods(fleetv1.Fleet_ServiceDesc)
 	delete(m, "/activediq.fleet.v1.Fleet/Tunnel")
-	g, err := gateway.NewGateway(gateway.Config{Methods: m, CAs: cas{}, Components: &comps{}})
+	g, err := gateway.NewGateway(gateway.Config{Methods: m, CAs: fleettest.CAs{}, Components: &fleettest.Components{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ca := newAuthority(t, "ca")
-	if _, err := g.NewServer(ca.serverCert(t), func() *gateway.CAIndex { return gateway.NewCAIndex(nil) }, func(r grpc.ServiceRegistrar) {
+	ca := fleettest.NewAuthority(t, "ca")
+	if _, err := g.NewServer(ca.ServerCert(t), func() *gateway.CAIndex { return gateway.NewCAIndex(nil) }, func(r grpc.ServiceRegistrar) {
 		fleetv1.RegisterFleetServer(r, &server{})
 	}); !errors.Is(err, gateway.ErrUnclassified) {
 		t.Fatalf("unclassified Tunnel mounted: %v", err)
@@ -279,7 +234,7 @@ func exchange(ctx context.Context, creds credentials.TransportCredentials, addr,
 // new one.
 func TestEnrollEndToEndThenRevocationKillsTheStream(t *testing.T) {
 	r := start(t)
-	mat := dial.Material{Address: r.addr, Token: "tok", Pin: fleetsql.PinOf(r.srvCA.cert)}
+	mat := dial.Material{Address: r.addr, Token: "tok", Pin: fleetsql.PinOf(r.srvCA.Cert)}
 	st, err := dial.Enroll(ctx5(t), mat, filepath.Join(tempParent(t), "state"), exchange)
 	if err != nil {
 		t.Fatalf("enrol with the right pin: %v", err)
@@ -322,7 +277,7 @@ func TestEnrollEndToEndThenRevocationKillsTheStream(t *testing.T) {
 	// Revoked through this instance: closed at once.
 	_, done := open()
 	waitOpen(1)
-	r.comps.revoke(compID)
+	r.comps.Revoke(compID)
 	if n := r.gw.CloseComponent(r.tid, compID); n != 1 {
 		t.Fatalf("CloseComponent closed %d streams, want 1", n)
 	}
@@ -343,7 +298,7 @@ func TestEnrollEndToEndThenRevocationKillsTheStream(t *testing.T) {
 // made the revocation); the periodic check still ends the stream.
 func TestRevocationElsewhereEndsTheStreamAtTheNextRecheck(t *testing.T) {
 	r := start(t)
-	c := r.ca.clientCert(t, r.tid, compID)
+	c := r.ca.ClientCert(t, r.tid, compID)
 	cc := r.conn(t, &c)
 	s, err := cc.NewStream(context.Background(), &grpc.StreamDesc{ClientStreams: true, ServerStreams: true}, "/activediq.fleet.v1.Fleet/Tunnel")
 	if err != nil {
@@ -358,7 +313,7 @@ func TestRevocationElsewhereEndsTheStreamAtTheNextRecheck(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	r.comps.revoke(compID)
+	r.comps.Revoke(compID)
 	select {
 	case err := <-done:
 		if status.Code(err) != codes.Unauthenticated {
@@ -384,7 +339,7 @@ func TestComponentRefusesUnpinnedServers(t *testing.T) {
 
 	// The imposter has a certificate chain that verifies against its own CA but not the pin.
 	dir := filepath.Join(tempParent(t), "state")
-	mat := dial.Material{Address: imposter.addr, Token: "secret-token", Pin: fleetsql.PinOf(good.srvCA.cert)}
+	mat := dial.Material{Address: imposter.addr, Token: "secret-token", Pin: fleetsql.PinOf(good.srvCA.Cert)}
 	_, err := dial.Enroll(ctx5(t), mat, dir, exchange)
 	if !errors.Is(err, dial.ErrUntrustedServer) {
 		t.Fatalf("enrol against an unpinned server: %v, want ErrUntrustedServer", err)
@@ -407,7 +362,7 @@ func TestComponentRefusesUnpinnedServers(t *testing.T) {
 	}
 
 	// After enrolment the connector dials out only to the installation CA's servers.
-	st, err := dial.Enroll(ctx5(t), dial.Material{Address: good.addr, Token: "tok", Pin: fleetsql.PinOf(good.srvCA.cert)}, filepath.Join(tempParent(t), "ok"), exchange)
+	st, err := dial.Enroll(ctx5(t), dial.Material{Address: good.addr, Token: "tok", Pin: fleetsql.PinOf(good.srvCA.Cert)}, filepath.Join(tempParent(t), "ok"), exchange)
 	if err != nil {
 		t.Fatal(err)
 	}

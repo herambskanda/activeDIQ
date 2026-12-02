@@ -24,7 +24,7 @@
     "main_branch": "main",
     "pre_merge": {
       "enabled": true,
-      "argv": ["make", "-k", "-j2", "-O", "ci"],
+      "argv": ["make", "-k", "-j3", "-O", "ci"],
       "timeout_minutes": 180,
       "reserved_slots": 2,
       "keep_unread_moves": true,
