@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createApiClient, unwrap } from "../api/client";
 import type { components } from "../api/schema.gen";
 
-type DirectoryUser = components["schemas"]["DirectoryUser"];
+type DirectorySearchHit = components["schemas"]["DirectorySearchHit"];
 
 // openapi-fetch maps a response through `Readable<T>`, which used to rebuild the open-enum member
 // `(string & {})` as a copy of `String`. Assigning the data to the declared type is the compile-time
@@ -11,7 +11,9 @@ type DirectoryUser = components["schemas"]["DirectoryUser"];
 describe("open enums in responses", () => {
   it("reach the declared type without a cast, known value or not", async () => {
     const wire = {
-      items: [user("matched"), user("a-state-from-a-newer-server")],
+      groups: [{ type: "users", items: [hit("exact"), hit("a-class-from-a-newer-server")] }],
+      refine: false,
+      asOf: "2026-11-01T10:00:00Z",
     };
     const client = createApiClient({
       baseUrl: "http://localhost/api/v1",
@@ -24,20 +26,24 @@ describe("open enums in responses", () => {
         ),
     });
 
-    const list = await unwrap(client.GET("/directory/users", { params: { query: { q: "a" } } }));
-    const users: readonly DirectoryUser[] = list.items;
+    const answer = await unwrap(client.POST("/directory/search", { body: { q: "a" } }));
+    const hits: readonly DirectorySearchHit[] = answer.groups.flatMap((g) => g.items);
 
-    expect(users.map((u) => u.hybrid.state)).toEqual(["matched", "a-state-from-a-newer-server"]);
+    expect(hits.map((h) => h.matchClass)).toEqual(["exact", "a-class-from-a-newer-server"]);
   });
 });
 
-function user(state: string) {
+function hit(matchClass: string) {
   return {
-    objectGuid: "00000000-0000-0000-0000-000000000001",
+    objectId: "00000000-0000-0000-0000-000000000001",
+    type: "users",
+    displayName: "Ada",
+    distinguishedName: "CN=Ada,DC=example,DC=test",
+    domain: "",
     samAccountName: "ada",
     userPrincipalName: "ada@example.test",
-    displayName: "Ada",
-    enabled: true,
-    hybrid: { state, carriesAuthority: false },
+    matchClass,
+    highlights: [],
+    status: [],
   };
 }

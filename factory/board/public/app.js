@@ -695,6 +695,7 @@ function computeStatus() {
 function mergeQueueText(q) {
   if (!q) return '';
   const parts = [`Merge queue: ${q.waiting.length} waiting`];
+  if ((q.held ?? []).length) parts.push(`${q.held.map((h) => `${h.id} held for ${h.after.join(', ')}`).join('; ')}`);
   const gates = q.in_gates ?? (q.in_gate ? [q.in_gate] : []);
   for (const g of gates) parts.push(`in gate ${(g.ids?.length ? g.ids : [g.id]).join(', ')}`);
   const last = ts(q.last_merged_at);

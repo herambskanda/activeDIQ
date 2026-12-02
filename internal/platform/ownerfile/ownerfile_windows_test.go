@@ -145,6 +145,35 @@ func TestWindowsReparsePointRefused(t *testing.T) {
 	}
 }
 
+// T-0845 AC3: OpenAppend on a file symlink to the service's own restricted file (the target passes the
+// owner and DACL checks) is refused with ErrNotRegular and the target is not touched. Run on the
+// Windows lab (dc1).
+func TestWindowsOpenAppendRefusesLinkToOwnRestrictedFile(t *testing.T) {
+	d := t.TempDir()
+	own := filepath.Join(d, "own.log")
+	f, _, err := OpenAppend(own) // created with the restricted, protected DACL
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("OWN\n")
+	_ = f.Close()
+	assertOwnerOnly(t, own)
+	link := filepath.Join(d, "records.log")
+	if err := os.Symlink(own, link); err != nil {
+		t.Skipf("symlink needs Developer Mode or SeCreateSymbolicLinkPrivilege: %v", err)
+	}
+	lf, _, err := OpenAppend(link)
+	if !errors.Is(err, ErrNotRegular) || lf != nil {
+		if lf != nil {
+			lf.Close()
+		}
+		t.Fatalf("got %v, want ErrNotRegular and no file", err)
+	}
+	if b, _ := os.ReadFile(own); string(b) != "OWN\n" {
+		t.Fatalf("target changed: %q", b)
+	}
+}
+
 // T-0331 AC2: a baseline with a second hard link is refused (OpenAppend and ReadFile), and the DACL
 // shared by both names is not rewritten.
 func TestWindowsHardLinkedBaselineRefused(t *testing.T) {

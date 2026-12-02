@@ -44,6 +44,11 @@ func (s *Server) Describe(ctx context.Context, req *connectorv1.DescribeRequest)
 	return s.h.Describe(ctx, req)
 }
 
+// DescribeSchema implements connectorv1.ConnectorServer.
+func (s *Server) DescribeSchema(req *connectorv1.DescribeSchemaRequest, st grpc.ServerStreamingServer[connectorv1.DescribeSchemaResponse]) error {
+	return s.h.DescribeSchema(st.Context(), req, st)
+}
+
 // Register mounts the read group on a gRPC server.
 func Register(s grpc.ServiceRegistrar, h *Handler) {
 	connectorv1.RegisterConnectorServer(s, NewServer(h))

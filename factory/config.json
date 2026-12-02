@@ -24,7 +24,7 @@
     "main_branch": "main",
     "pre_merge": {
       "enabled": true,
-      "argv": ["make", "-k", "-j2", "-O", "ci"],
+      "argv": ["make", "-k", "-j3", "-O", "ci"],
       "timeout_minutes": 180,
       "reserved_slots": 2,
       "keep_unread_moves": true,
@@ -55,7 +55,7 @@
       "enabled": true,
       "argv": ["make", "-k", "ci-full"],
       "timeout_minutes": 150,
-      "cooldown_minutes": 15,
+      "cooldown_minutes": 240,
       "raise_ticket": true
     },
     "permission_mode": "auto",
@@ -83,9 +83,6 @@
       "sonnet": [
         "medium",
         "high"
-      ],
-      "opus": [
-        "medium"
       ]
     },
     "escalation_only": {
@@ -100,9 +97,6 @@
       "sonnet": [
         "medium",
         "high"
-      ],
-      "opus": [
-        "medium"
       ]
     }
   },

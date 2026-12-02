@@ -253,6 +253,8 @@ const roleRisk = `SELECT x.rolname, CASE
 		WHEN has_database_privilege(x.oid, current_database(), 'TEMPORARY') THEN 'has TEMPORARY on the database'
 		WHEN EXISTS (SELECT 1 FROM pg_proc p WHERE ` + largeObjectFunction + ` AND has_function_privilege(x.oid, p.oid, 'EXECUTE'))
 			THEN 'role that can EXECUTE a large-object function (the installer must REVOKE EXECUTE on the pg_catalog lo_* functions, loread and lowrite FROM PUBLIC)'
+		WHEN EXISTS (SELECT 1 FROM pg_proc p WHERE ` + sharedChannelFunction + ` AND has_function_privilege(x.oid, p.oid, 'EXECUTE'))
+			THEN 'role that can EXECUTE a cross-tenant channel function (the installer must REVOKE EXECUTE on pg_notify, pg_logical_emit_message and the session-level pg_advisory_lock family FROM PUBLIC, T-2558)'
 	END AS risk
 	FROM pg_roles x
 	WHERE pg_has_role(session_user, x.oid, 'MEMBER')
@@ -267,6 +269,17 @@ const roleSwitched = `SELECT session_user::text, current_user::text, session_use
 // rest of the family. A pattern, not a list, so a function a later PostgreSQL adds is covered. The
 // pattern is a literal: nothing here is built from input.
 const largeObjectFunction = `p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE 'lo\_%' OR p.proname IN ('loread', 'lowrite'))`
+
+// sharedChannelFunction selects, as alias p over pg_proc, the functions through which a tenant transaction can reach
+// every other tenant over a channel row-level security does not cover (T-2558): pg_notify (a message every
+// session listening on that channel receives, whatever its tenant), pg_logical_emit_message (a record in the WAL
+// that every logical-decoding consumer reads) and the SESSION-level advisory locks pg_advisory_lock,
+// pg_advisory_lock_shared, pg_try_advisory_lock and pg_try_advisory_lock_shared (a lock that outlives the
+// transaction in a namespace shared by all tenants and by the migration runner). The transaction-level
+// pg_advisory_xact_lock family is NOT matched: it ends with the transaction and our triggers use it. A literal:
+// nothing here is built from input. Keep in step with tools/fitness/tenancy/roles.go, storetest and pgharness.
+const sharedChannelFunction = `p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname IN ('pg_notify', 'pg_logical_emit_message')
+	OR p.proname ~ '^pg_(try_)?advisory_lock(_shared)?$')`
 
 const productSchema = `n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%'`
 
@@ -637,6 +650,8 @@ func guardSQL(sql string) error {
 		return ErrTxControl
 	case isRoleSettingChange(sql):
 		return ErrServerSettings
+	case isChannelStatement(sql):
+		return ErrSharedChannel
 	}
 	return nil
 }
