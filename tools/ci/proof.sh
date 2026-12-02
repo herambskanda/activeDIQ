@@ -1377,7 +1377,10 @@ fresh_pf_tree; manifest_edit "$DROP_DEFERRALS"; mkdir -p "$pf/packaging/linux-oc
 must_fail_with "fitness-profiles activation: an image without its P2-oci check" 'ACT .*packaging/linux-oci activates P2-oci, but its command .*cannot run' profiles -checks ACT
 must_fail_with "fitness-profiles activation: an image without its P6 check" 'ACT .*packaging/linux-oci activates P6, but its command .*cannot run' profiles -checks ACT
 fresh_pf_tree; manifest_edit "$DROP_DEFERRALS"; mkdir -p "$pf/internal/connector/ldap"
-must_fail_with "fitness-profiles activation: a connector without its P3 check" 'ACT .*internal/connector/ldap exists, which activates P3.*not implemented' profiles -checks ACT
+# P3 is implemented (T-1463): both halves run the moment a connector package exists, so on a tree without
+# safeprim or a fitness-p3 target the static half cannot run and the command fails.
+must_fail_with "fitness-profiles activation: a connector without its P3 static half" 'ACT .*internal/connector/ldap activates P3, but its static half command .*cannot run' profiles -checks ACT
+must_fail_with "fitness-profiles activation: a connector without its P3 check" 'ACT .*internal/connector/ldap activates P3 and its check "make fitness-p3" fails' profiles -checks ACT
 # A deferral listed in ADR-0002's Activation deferrals table (check, ticket, expiry) turns the violation into ACTIVE, DEFERRED.
 fresh_pf_tree; mkdir -p "$pf/packaging/windows"; : >"$pf/packaging/windows/product.wxs"
 must_pass "fitness-profiles activation: a deferral the ADR table approves" bash -c "go run ./tools/fitness/profiles -root '$pf' -checks ACT | grep -q 'P2-msi *ACTIVE, DEFERRED (T-0928 until 2027-01-30)'"
