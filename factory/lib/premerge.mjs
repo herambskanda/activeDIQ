@@ -32,6 +32,8 @@ import { git } from './git.mjs';
 import { FactoryError } from './errors.mjs';
 import { signalGroup } from './procgroup.mjs';
 import { parseMakeDatabase } from './makedb.mjs';
+import { describePlan, planAffected } from './affected.mjs';
+import { readAffectedState, readLearned } from './affectedstate.mjs';
 import { DEFAULT_STALL_MINUTES, StallWatch, procAvailable } from './stallwatch.mjs';
 import { appendEvent } from './store.mjs';
 import { branchName } from './worktree.mjs';
@@ -92,6 +94,11 @@ export const PRE_MERGE_DEFAULTS = Object.freeze({
   // `bash factory/bin/light-filter.sh group`). A new finding there refuses or splits the train after minutes instead of
   // after a full run. It can only refuse: a pass changes nothing, the full gate still runs. `null` = off.
   train_check_argv: null,
+  // ADR-0012 amendment A1 (owner decision 2026-12-02): judge a merge result with only the jobs and Go tests of `argv` that
+  // its change can affect (lib/affected.mjs), and leave the rest to the full run of `main` in the background
+  // (`post_merge_verify`, which must be on). `{"train_minutes": n}`: what a train of such tickets may be estimated to
+  // take. While that full run is red or cannot finish, every merge runs all of `argv` again. `null` = off.
+  affected_only: null,
   // Merge plan 4.4: while a gate run is in flight, run `prescreen_argv` (the cheap checks, about 5 minutes) on the tickets
   // at the front of the line, side by side with it. A ticket that fails is reopened to its owner at once, with no strike,
   // so the failure costs no gate run. A pass changes nothing: the ticket still gets the full gate. Off by default.
@@ -177,6 +184,13 @@ export function preMergeSettings(config) {
   }
   if (s.train_check_argv !== null && (!Array.isArray(s.train_check_argv) || !s.train_check_argv.length || s.train_check_argv.some((a) => typeof a !== 'string'))) {
     throw new FactoryError('dispatcher.pre_merge.train_check_argv must be null (off) or a non-empty array of strings');
+  }
+  const ao = s.affected_only;
+  if (ao !== null && (typeof ao !== 'object' || !(typeof ao.train_minutes === 'number' && ao.train_minutes > 0))) {
+    throw new FactoryError('dispatcher.pre_merge.affected_only must be null (off) or {"train_minutes": n}');
+  }
+  if (ao !== null && config.dispatcher?.post_merge_verify?.enabled !== true) {
+    throw new FactoryError('dispatcher.pre_merge.affected_only needs dispatcher.post_merge_verify.enabled: the full run of main is what finds what a partial gate leaves out');
   }
   if (!Number.isInteger(s.train_size_max) || s.train_size_max < 0) {
     throw new FactoryError('dispatcher.pre_merge.train_size_max must be a whole number, 0 (off) or more');
@@ -777,6 +791,12 @@ export async function dropWorktree(ctx, dir) {
 
 // KEY_VERSION is part of the tag: a cached baseline holds finding keys, so a change to how a line is
 // keyed must not be compared with keys made the old way (that would read every old finding as new).
+/** A command for a sentence: long variable values (package lists) are counted, not printed. */
+export const shownArgv = (argv) => argv.map((a) => {
+  const m = /^([A-Z_]+)=(.{60,})$/s.exec(a);
+  return m ? `${m[1]}=<${m[2].split(/[\s,]+/).filter(Boolean).length} entries>` : a;
+}).join(' ');
+
 export const argvTag = (settings) => crypto.createHash('sha256').update(JSON.stringify([KEY_VERSION, settings.argv])).digest('hex').slice(0, 10);
 const MAX_REUSE_CANDIDATES = 20;
 
@@ -856,7 +876,7 @@ async function recordBaseline(ctx, settings, tree, result, name, startedAt) {
   if (isCompleteEntry(file)) return;
   fs.mkdirSync(cacheDir(ctx), { recursive: true });
   // `complete`: every job of the command ran on this very tree (a merge result only gets here after a pass that made sure of it).
-  writeWhole(file, { code: result.code, findings: [...result.findings], log: result.log, tree, from: name, parser: FINDINGS_PARSER, complete: true }, runTag());
+  writeWhole(file, { code: result.code, findings: [...result.findings], log: result.log, tree, from: name, parser: FINDINGS_PARSER, complete: true, ...(settings.partial ? { partial: true } : {}) }, runTag());
   dateAt(file, startedAt);
 }
 
@@ -903,7 +923,7 @@ async function cachedRuns(ctx, settings) {
 export async function completeBaselineFor(ctx, settings, sha) {
   const tree = await treeOf(ctx, sha);
   if (!tree) return null;
-  const hit = (await cachedRuns(ctx, settings)).find((e) => e.tree === tree && e.hit.complete === true);
+  const hit = (await cachedRuns(ctx, settings)).find((e) => e.tree === tree && e.hit.complete === true && !e.hit.partial);
   return hit ? { findings: new Map(hit.hit.findings), log: hit.hit.log, name: hit.name } : null;
 }
 
@@ -1018,7 +1038,7 @@ async function baseline(ctx, settings, mainSha, mainTree, { signal }) {
       note += `; ${killed.join(', ')} was killed by a signal there and was run again`;
     }
     const complete = ran.code === 0 || settings.argv[0] !== 'make' || await ranEveryJob(ctx, settings, dir, ran.code, log, { signal });
-    writeWhole(cache, { code, findings: [...findings], log, tree: mainTree, parser: FINDINGS_PARSER, complete }, run);
+    writeWhole(cache, { code, findings: [...findings], log, tree: mainTree, parser: FINDINGS_PARSER, complete, ...(settings.partial ? { partial: true } : {}) }, run);
     dateAt(cache, startedAt);
     return { code, findings, log, cached: false, note };
   } finally {
@@ -1030,7 +1050,7 @@ async function baseline(ctx, settings, mainSha, mainTree, { signal }) {
 async function ranEveryJob(ctx, settings, dir, code, log, { signal }) {
   const text = readLog(log).replace(ANSI, '');
   const failed = failedByMake(text);
-  if (unfinishedRun(text, code) || !failed.length) return false;
+  if (unfinishedRun(text, code, { jobsAreGoals: Boolean(settings.partial) }) || !failed.length) return false;
   const db = await readMakeDatabase(ctx, dir, log, { signal });
   const goals = settings.argv.slice(1).filter((a) => !a.startsWith('-') && !a.includes('='));
   return Boolean(db && goals.length && goals.every((g) => db.has(g))) && !skippedJobs(db, failed, goals).length;
@@ -1072,7 +1092,7 @@ async function checkBaselineOnMain(ctx, settings, { mainSha, mainTree, base, see
     const db = await readMakeDatabase(ctx, dir, log, { signal });
     if (db) targets = targets.filter((t) => db.has(t)); // a target the branch adds is not on main
     if (!targets.length) return fresh;
-    const argv = ['make', ...settings.argv.slice(1).filter((a) => a.startsWith('-')), ...targets];
+    const argv = ['make', ...makeFlags(settings.argv), ...targets];
     const what = `the check of ${targets.join(', ')} on main ${mainSha.slice(0, 12)} before a refusal`;
     const startedAt = new Date();
     const ran = await runLogged(argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true, stallMs: stallMs(settings), onHalfWindow: halfWindowNote(ctx, what) });
@@ -1104,7 +1124,7 @@ async function checkBaselineOnMain(ctx, settings, { mainSha, mainTree, base, see
       const file = path.join(cacheDir(ctx), `baseline-tree-${mainTree.slice(0, 12)}-${argvTag(settings)}.json`);
       // Only a few targets ran here: the result is complete only when what it corrects was a complete run of this very tree.
       const complete = base.complete === true && base.tree === mainTree;
-      writeWhole(file, { code: base.code, findings: [...base.findings], log, tree: mainTree, from: `check of ${mainSha.slice(0, 12)}`, parser: FINDINGS_PARSER, complete }, run);
+      writeWhole(file, { code: base.code, findings: [...base.findings], log, tree: mainTree, from: `check of ${mainSha.slice(0, 12)}`, parser: FINDINGS_PARSER, complete, ...(settings.partial ? { partial: true } : {}) }, run);
       dateAt(file, startedAt);
       note += ` and the saved result was corrected (${corrected} finding(s))`;
       appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `pre-merge: the saved result of ${ctx.config.dispatcher.main_branch} ${mainSha.slice(0, 12)} lacked ${corrected} finding(s) that ${targets.join(', ')} show there now; corrected (${log})` });
@@ -1114,6 +1134,97 @@ async function checkBaselineOnMain(ctx, settings, { mainSha, mainTree, base, see
   } finally {
     await dropWorktree(ctx, dir);
   }
+}
+
+// ---- a partial gate (ADR-0012 amendment A1) --------------------------------------------------------
+
+/** make's flags and variable settings: what a re-run of some of the jobs has to keep to run the same thing. */
+const makeFlags = (argv) => argv.slice(1).filter((a) => a.startsWith('-') || a.includes('='));
+
+/**
+ * The settings a merge result in `dir` is judged with: those given, or a copy whose command runs only what the change
+ * can affect. `partial` then holds the plan and the full command. Anything unclear, and a red or unfinished full run of
+ * `main` (`state/affected-gate.json`), leaves the full command.
+ */
+async function affectedSettings(ctx, settings, dir, mainSha) {
+  const { fallback } = readAffectedState(ctx);
+  if (fallback) return { ...settings, gateNote: `full gate: ${fallback.reason}` };
+  let plan;
+  try {
+    plan = await (ctx.planAffected ?? planAffected)({ dir, base: mainSha, argv: settings.argv, learned: readLearned(ctx) });
+  } catch (err) {
+    return { ...settings, gateNote: `full gate: what the change affects could not be worked out (${String(err.message).split('\n')[0].slice(0, 200)})` };
+  }
+  if (plan.full) return { ...settings, gateNote: describePlan(plan) };
+  return { ...settings, argv: plan.argv, partial: { plan, fullArgv: settings.argv }, gateNote: describePlan(plan) };
+}
+
+/** Whether main's Makefiles at `sha` have a rule for `target` (a job the branch adds cannot be run there). */
+async function hasTarget(ctx, sha, target) {
+  const r = await git(ctx.root, ['grep', '-q', '-E', `^([A-Za-z0-9_%-]+ )*${target.replace(/[^\w-]/g, '')}( [A-Za-z0-9_%-]+)*:`, sha, '--', 'Makefile', '*.mk']);
+  return r.code === 0;
+}
+
+/**
+ * The narrowed command for `main` when a partial gate fails: the jobs that failed (and those they held back), and of
+ * `test-go` only the tests that failed. Null when that cannot be read from the log. `{argv: null}`: main has none of it.
+ */
+export async function mainArgvFor(ctx, settings, dir, mainSha, log, { signal } = {}) {
+  const text = readLog(log).replace(ANSI, '');
+  const failed = killedJobs(text).length ? [] : topFailedJobs(text);
+  if (!failed.length || unfinishedRun(text, 2, { jobsAreGoals: true })) return null;
+  const db = await readMakeDatabase(ctx, dir, log, { signal });
+  if (!db) return null;
+  const goals = settings.argv.slice(1).filter((a) => !a.startsWith('-') && !a.includes('='));
+  const wanted = [...failed, ...skippedJobs(db, failed, goals)];
+  if (wanted.some((t) => !goals.includes(t))) return null;
+  const targets = [];
+  for (const t of goals) if (wanted.includes(t) && await hasTarget(ctx, mainSha, t)) targets.push(t);
+  let vars = settings.argv.slice(1).filter((a) => a.includes('=') && !a.startsWith('GO_TEST_'));
+  if (targets.includes(GO_TEST_TARGET)) {
+    const tests = failedGoTests(outputOfFailedTarget(text, GO_TEST_TARGET));
+    const module = /^module\s+(\S+)/m.exec((await git(ctx.root, ['show', `${mainSha}:go.mod`])).stdout)?.[1];
+    if (!tests.size || !module) return null;
+    const whole = [];
+    const some = [];
+    const names = new Set();
+    for (const [pkg, failedNames] of tests) {
+      if (!GO_PKG.test(pkg) || !pkg.startsWith(`${module}/`)) return null;
+      const rel = pkg.slice(module.length + 1);
+      const there = await git(ctx.root, ['ls-tree', '--name-only', mainSha, `${rel}/`]);
+      if (!there.stdout.split('\n').some((f) => f.endsWith('_test.go'))) continue; // new with the branch
+      if (!failedNames.size) { whole.push(`./${rel}`); continue; }
+      if ([...failedNames].some((n) => !GO_TEST_NAME.test(n))) return null;
+      some.push(`./${rel}`);
+      for (const n of failedNames) names.add(n);
+    }
+    if (whole.length || some.length) vars = [...vars, `GO_TEST_PKGS=${whole.sort().join(' ')}`, `GO_TEST_ONLY=${[...names].sort().join(',')}`, `GO_TEST_ONLY_PKGS=${some.sort().join(' ')}`];
+    else targets.splice(targets.indexOf(GO_TEST_TARGET), 1);
+  }
+  if (!targets.length) return { argv: null };
+  return { argv: ['make', ...settings.argv.slice(1).filter((a) => a.startsWith('-')), ...vars, ...targets] };
+}
+
+/**
+ * What `main` shows, for a partial gate: a saved run of the full command that stands for main's tree (it ran everything
+ * this one did), or main run on the failed jobs only. `narrow`: so the second.
+ */
+async function partialBaseline(ctx, settings, dir, mainSha, mainTree, log, { signal }) {
+  const full = { ...settings, argv: settings.partial.fullArgv };
+  const saved = await reusableBaseline(ctx, full, mainTree, await cachedRuns(ctx, full));
+  if (saved) return { ...saved, cached: true };
+  const narrow = await mainArgvFor(ctx, settings, dir, mainSha, log, { signal });
+  if (!narrow) return baseline(ctx, settings, mainSha, mainTree, { signal });
+  if (!narrow.argv) return { code: 0, findings: new Map(), log, cached: false, note: 'main has none of the jobs and tests that failed', narrow: true, tree: mainTree };
+  const result = await baseline(ctx, { ...settings, argv: narrow.argv }, mainSha, mainTree, { signal });
+  return { ...result, narrow: true, note: `${result.note} (only what failed: ${shownArgv(narrow.argv)})` };
+}
+
+/** Whether every one of these findings is a line some failed job of the log printed (so the narrowed run of main covers it). */
+function fromFailedJobs(findings, log) {
+  const text = readLog(log).replace(ANSI, '');
+  const seen = new Set(topFailedJobs(text).flatMap((t) => [`FAILED ${t}`, ...extractFindings(outputOfFailedTarget(text, t)).keys()]));
+  return findings.every((f) => seen.has(f.key) || /^FAILED |<root>/.test(f.key));
 }
 
 // ---- migration numbering (T-1067) -----------------------------------------------------------------
@@ -1364,7 +1475,8 @@ function unfinishedRun(text, code, { jobsAreGoals = false } = {}) {
 async function completeRun(ctx, settings, dir, identity, code, log, { signal, base, members, main, mainSha, mainTree }) {
   const complete = { findings: new Map(), ran: null, unsaveable: false, retry: null };
   const text = readLog(log).replace(ANSI, '');
-  const why = unfinishedRun(text, code);
+  // A partial gate names the jobs themselves as goals, so make has no goal to report as "not remade".
+  const why = unfinishedRun(text, code, { jobsAreGoals: Boolean(settings.partial) });
   if (why) return { why };
   const failed = failedByMake(text);
   // Exit 2 with no failed target to read (another locale, an unusual format) shows nothing about what was skipped.
@@ -1461,7 +1573,7 @@ async function retryFailedJobs(ctx, settings, dir, head, log, members, { signal 
   /** @type {{argv: string[], log: string, scopedGo?: boolean, alone?: boolean}[]} */
   const runs = [];
   const log2 = log.replace(/\.log$/, '-retry.log');
-  const flags = settings.argv.slice(1).filter((a) => a.startsWith('-'));
+  const flags = makeFlags(settings.argv);
   if (isMake) {
     let targets = failedTargets.filter((t) => !killed.includes(t));
     if (!targets.length && !killed.length) return null;
@@ -1673,7 +1785,7 @@ export async function runPreMergeGate(ctx, ticket, opts = {}) {
  */
 export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pinned, timeoutMinutes } = {}) {
   if (!tickets.length) throw new FactoryError('pre-merge: a train needs at least one ticket');
-  const settings = preMergeSettings(ctx.config);
+  let settings = preMergeSettings(ctx.config);
   if (argv) settings.argv = argv;
   if (timeoutMinutes) settings.timeout_minutes = timeoutMinutes;
   const main = ctx.config.dispatcher.main_branch;
@@ -1728,33 +1840,46 @@ export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pi
     // really merge.
     const withRenumber = (verdict) => ({ ...verdict, mainSha, ...(renumber ? { renumber } : {}) });
     const withTiming = (text) => (numberingSeconds === null ? text : `${text}; migration numbering checked in ${numberingSeconds} s`);
+    const said = () => (settings.gateNote ? ` [${settings.gateNote}]` : ''); // which gate judged: the affected jobs, or all of them and why
+    // Only the gate proper is cut down: a caller that names its own command (pre-screen, train check) gets it whole.
+    if (settings.affected_only && !argv) settings = await affectedSettings(ctx, settings, dir, mainSha);
+    if (settings.gateNote) fs.mkdirSync(path.dirname(log), { recursive: true }), fs.writeFileSync(`${log}.plan.json`, JSON.stringify({ note: settings.gateNote, argv: settings.argv, plan: settings.partial?.plan ?? null }));
+    if (settings.partial) outcome.affected = { jobs: settings.partial.plan.jobs, minutes: Math.round(settings.partial.plan.minutes.total) };
     const startedAt = new Date();
-    const ran = await runLogged(settings.argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true, stallMs: stallMs(settings), onHalfWindow: halfWindowNote(ctx, `${settings.argv.join(' ')} on ${label}`) });
-    if (ran.stalled) throw stalledError(ctx, `${settings.argv.join(' ')} on ${label}`, ran, log);
-    if (ran.timedOut) throw new FactoryError(`pre-merge: ${settings.argv.join(' ')} on ${label} timed out after ${settings.timeout_minutes} minutes (${log})`);
+    const ran = await runLogged(settings.argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true, stallMs: stallMs(settings), onHalfWindow: halfWindowNote(ctx, `${shownArgv(settings.argv)} on ${label}`) });
+    if (ran.stalled) throw stalledError(ctx, `${shownArgv(settings.argv)} on ${label}`, ran, log);
+    if (ran.timedOut) throw new FactoryError(`pre-merge: ${shownArgv(settings.argv)} on ${label} timed out after ${settings.timeout_minutes} minutes (${log})`);
     if (ran.aborted) throw new FactoryError(`pre-merge: the run for ${label} was stopped (${log})`);
     assertTreeIntact(dir, identity, log);
-    assertNotKilled(ran, `${settings.argv.join(' ')} on ${label}`, log);
+    assertNotKilled(ran, `${shownArgv(settings.argv)} on ${label}`, log);
     const headTree = (await git(dir, ['rev-parse', '--verify', '-q', 'HEAD^{tree}'])).stdout.trim() || null;
     // A run that did not check everything can refuse for what it did see, and can never pass.
     const missing = notChecked(readLog(log));
     const partial = () => ({
       status: 'partial', findings: [], notChecked: missing, log, ...outcome,
-      summary: `${settings.argv.join(' ')} on ${label} found nothing new in what finished, but not checked: ${missing.join('; ')}`,
+      summary: `${shownArgv(settings.argv)} on ${label} found nothing new in what finished, but not checked: ${missing.join('; ')}`,
     });
     if (ran.code === 0 && missing.length) return partial();
     if (ran.code === 0) {
       await recordBaseline(ctx, settings, headTree, { code: 0, findings: new Map(), log }, name, startedAt);
-      return withRenumber({ status: 'pass', mode: 'green', findings: [], summary: withTiming(`${settings.argv.join(' ')} passed on the merge result`), log, ...outcome });
+      return withRenumber({ status: 'pass', mode: 'green', findings: [], summary: withTiming(`${shownArgv(settings.argv)} passed on the merge result${said()}`), log, ...outcome });
     }
 
     const { kept: head, excused, ownKeys } = excuseRefFindings(extractFindings(readLog(log), [fs.realpathSync(dir), dir]), members.map(branchName));
     const onlyExcused = excused.length > 0 && !head.size; // red solely because of other sessions' branches
     if (missing.length && !head.size) return partial(); // nothing to compare: main need not run
-    const base = await baseline(ctx, settings, mainSha, mainTree, { signal });
+    let base = settings.partial
+      ? await partialBaseline(ctx, settings, dir, mainSha, mainTree, log, { signal })
+      : await baseline(ctx, settings, mainSha, mainTree, { signal });
+    if (base.narrow && !base.stale) {
+      // The narrowed run of main shows what its failed jobs print. A new-looking line from elsewhere needs the whole selection.
+      const unmatched = newFindings(base.code === 0 ? new Map() : base.findings, head);
+      if (unmatched.length && !fromFailedJobs(unmatched, log)) base = await baseline(ctx, settings, mainSha, mainTree, { signal });
+    }
+    assertTreeIntact(dir, identity, log);
     base.findings = new Map(base.findings);
     for (const key of ownKeys) base.findings.delete(key); // the candidate's own branch is its violation, whoever listed it first
-    let reuse = `; baseline: ${base.note}${excused.length ? `; not counted, they come from the repository's refs and not the candidate (P7): branch ${excused.join(', ')}` : ''}`;
+    let reuse = `${said()}; baseline: ${base.note}${excused.length ? `; not counted, they come from the repository's refs and not the candidate (P7): branch ${excused.join(', ')}` : ''}`;
     if (base.stale) { // the baseline is an older tree: it can clear the merge result, never convict it
       const fresh = base.code === 0 ? [...head.keys()] : newFindings(base.findings, head).map((f) => f.key);
       if ((!head.size && !onlyExcused) || fresh.length) {
@@ -1773,14 +1898,14 @@ export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pi
     }
     fresh = await checkBaselineOnMain(ctx, settings, { mainSha, mainTree, base, seen: retried ? retried.confirmed : head, fresh, signal });
     const killedNote = killed.length ? `; ${killed.join(', ')} was killed by a signal in the first run, so its findings come from the re-run alone` : '';
-    const retryNote = retried ? (retried.dropped.length ? `; re-ran ${retried.argv.join(' ')} once: ${retried.dropped.length} finding(s) did not reproduce and are not counted (${retried.dropped.slice(0, 3).join(' | ').slice(0, 220)})${killedNote}` : `; re-ran ${retried.argv.join(' ')} once: the findings reproduced${killedNote}`) : '';
+    const retryNote = retried ? (retried.dropped.length ? `; re-ran ${shownArgv(retried.argv)} once: ${retried.dropped.length} finding(s) did not reproduce and are not counted (${retried.dropped.slice(0, 3).join(' | ').slice(0, 220)})${killedNote}` : `; re-ran ${shownArgv(retried.argv)} once: the findings reproduced${killedNote}`) : '';
     reuse += base.checkNote ?? '';
     if (missing.length && !retried?.seenOnce) { // (a complete re-run is the first full result, and is judged as one below)
       if (!fresh.length) return partial();
       reuse += `; not checked: ${missing.join('; ')}`;
       return {
         status: 'blocked', mode: 'new-findings', findings: findingLines(fresh, main), log, baseLog: base.log, ...(retried ? { retry: { argv: retried.argv, log: retried.log, dropped: retried.dropped } } : {}), ...outcome,
-        summary: `${settings.argv.join(' ')} on ${label} shows ${fresh.length} finding(s) ${main} does not have${reuse}${retryNote}`,
+        summary: `${shownArgv(settings.argv)} on ${label} shows ${fresh.length} finding(s) ${main} does not have${reuse}${retryNote}`,
       };
     }
     const checkedBefore = base.checkNote ?? '';
@@ -1790,13 +1915,13 @@ export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pi
     if (base.code === 0 && !onlyExcused && !flakyCleared) {
       return {
         status: 'blocked', mode: 'main-green', findings: lines, log, baseLog: base.log, ...outcome,
-        summary: `${main} is green and ${settings.argv.join(' ')} fails on the merge result${lines.length ? '' : ' with no recognisable finding line; read the log'}${reuse}${retryNote}`,
+        summary: `${main} is green and ${shownArgv(settings.argv)} fails on the merge result${lines.length ? '' : ' with no recognisable finding line; read the log'}${reuse}${retryNote}`,
       };
     }
     if (!head.size && !onlyExcused) {
       return {
         status: 'blocked', mode: 'unrecognised', findings: [], log, baseLog: base.log, ...outcome,
-        summary: `${settings.argv.join(' ')} fails on the merge result and the log has no recognisable finding line, so it cannot be compared with the red ${main}; read the log${reuse}${retryNote}`,
+        summary: `${shownArgv(settings.argv)} fails on the merge result and the log has no recognisable finding line, so it cannot be compared with the red ${main}; read the log${reuse}${retryNote}`,
       };
     }
     if (fresh.length) {
