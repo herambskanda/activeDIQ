@@ -125,17 +125,41 @@ only if `Describe` reports a provider for the connection's kind. It returns:
   not `Describe`: it is slower, it streams findings that are access-restricted (DM-24.I5), and its
   result is the connector's write gate.
 
-**Served so far (T-1258):** `read.Server.Describe` answers the topology half only: `contract`,
-`provider_kind`, `directory_identity`, `described_at`, `naming_contexts[]` and `limits.max_page_size` /
-`max_value_range`. The partitions are read live (no cache) from the `crossRef` objects in
+**Served so far (T-1258, T-2481):** `read.Handler.Describe` answers `contract`, `contract_minor` (4),
+`provider_kind`, `directory_identity`, `described_at`, `operations[]`, `features[]` (each with its
+`source`; `FEED_DELETIONS` `UNVERIFIED`, `FEED_FULL_START` `UNSUPPORTED`, `RECYCLE_BIN` `PROBED` from the
+Recycle Bin optional feature), `naming_contexts[]`, `forest_settings`, `domain_controllers[]`,
+`limits`, `health` with `health_checks[]`, and `schema_fingerprint` (a digest of the schema NC's
+`schemaInfo`; empty when the DC does not expose it). The partitions are read live from the `crossRef` objects in
 `CN=Partitions` with the extended-DN control, so a domain this DC does not hold is listed with its GUID
 and SID; the kind is the configuration/schema NC by DN, a domain by `systemFlags & 2`, else
 application; a `crossRef` with `enabled = FALSE` is not listed; `functional_level` is set only for the
 DC's own domain (rootDSE `domainFunctionality`). `max_page_size` is the DC's `lDAPAdminLimits`
 `MaxPageSize` (the NTDS Settings `queryPolicyObject`, else `Default Query Policy`; AD's documented 1000
-when absent) capped at the session's own page ceiling of 1000, never 0. `operations` carries the write group's PLAN and APPLY rows (`write.Capabilities`, SUPPORTED with the
-wired kinds named in `reason`, since `OperationSupport` has no per-kind field); the read rows, features,
-DC list, forest settings and health sections are still unset (CC-DESC-01, 03, 05, 06 stay open).
+when absent) capped at the session's own page ceiling of 1000, never 0. `operations` carries the
+provider rows, the write group's PLAN and APPLY rows (`write.Capabilities`, SUPPORTED with the wired
+kinds named in `reason`) and the read rows `DESCRIBE`, `CHANGE_FEED`, `READ_PER_DC`,
+`DESCRIBE_SCHEMA` (each from the provider's facet), plus `READ_SECRET` and `VERIFY_USER` as `RESERVED`.
+`schema_fingerprint` is DescribeSchema's (T-2480), never a second digest.
+
+`domain_controllers[]` is the nTDSDSA list of the DC's own domain; the bound DC is read on the bound
+session and every other one on a short-lived session to that host only (at most four at once, 8 s
+each). `is_pdc_emulator` is `TRUE` only when the DC's own `validFSMOs` names the domain head, `FALSE`
+when it answers `validFSMOs` without it (an empty answer included: the DC holds no valid role, and its
+own `fSMORoleOwner` is not consulted). Only when the DC refuses the `validFSMOs` request (Samba: an
+operations error) does the DC's own copy of the head's `fSMORoleOwner` decide; otherwise `UNKNOWN`. `is_global_catalog`,
+`domain_controller_functionality`, `highest_committed_usn` and `clock_skew_ms` are unset or `UNKNOWN`
+when the rootDSE omits them. A DC that cannot be probed stays in the list with `reachable = false` and an
+`UNREACHABLE_DC` error naming one `DcAttempt` (DNS, TCP connect, timeout, TLS or bind). `forest_settings`
+leaves an absent `tombstoneLifetime` / `msDS-DeletedObjectLifetime` unset. Health is `OK`, or `DEGRADED`
+when a DC is unreachable or the bound DC's clock is more than five minutes off.
+
+**No DC reachable (CC-DESC-05).** The connector keeps the last successful answer in memory only for
+this case. When the bound session is unreachable, `Describe` returns that answer with `health =
+UNAVAILABLE`, every DC `reachable = false` with its error, and `described_at` unchanged (so its age is
+visible). With no earlier answer it is `UNREACHABLE_DC` carrying `UnreachableDetails` with one attempt
+per configured server and per DC of the last answer, each probed on its own session where the provider
+can open one. `refresh` changes nothing: every answer is read live first.
 
 `DescribeSchema` streams the schema the server-side filter builder needs for its allowlist
 (safe-primitives §3.3 rule 1): per attribute its syntax, value kind, single or multi, constructed,
@@ -2941,19 +2965,9 @@ Cost: one extra Read per user per full read, sequential in the main pass. A boun
 follow-up. Samba proves the mechanics and the decode of what it stores; the Windows ACE shape and ACL
 ordering remain a Windows-lab test (T-1484).
 
-## User search path (T-0669, walking skeleton 2/4)
+## User search path (retired)
 
-`GET /api/v1/directory/users` (`internal/modules/directory`) -> `client.UserSearch` -> gRPC
-`Connector.ScopedSearch` -> `read.Handler.ScopedSearch` (`internal/connector/read/search.go`) ->
-`ad.Session.ScopedSearch` over LDAPS. The server sends a typed `Filter` tree (the user's text is only
-a `Substring.Any` value); the connector validates it with `ldapfilter.ParseFilterAST` and renders it
-with RFC 4515 escaping. Root is the forest-root NC GUID of the connection; attributes are the closed
-list displayName, sAMAccountName, userPrincipalName, userAccountControl. Before searching, the handler
-refuses (503 `directory_unavailable`, fixed reason text) a connection whose newest rights check is not a
-clean pass, is stale, or reports `tier0_group_membership` / a Tier-0 installation. The server reads at
-most `MaxSearchMatches` (1000), sorts, and truncates to `limit`. Transport is the `ConnectorSource` seam
-(tunnel in production; the in-process lab connector of the lab bootstrap, T-0684, in lab builds).
-The connector serves Read and ScopedSearch on the tunnel (T-0683).
+The live-LDAP user search (`GET /api/v1/directory/users` -> `client.UserSearch` -> `ScopedSearch`) was retired by T-1474 (ADR-0011 rule 2): search answers from the inventory only. `ScopedSearch` stays: duplicate checks, operation planning and the sync engine use it.
 
 ## Lab fixture seam: `internal/connector/labadmin` (T-0519)
 
