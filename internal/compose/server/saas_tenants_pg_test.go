@@ -33,6 +33,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/compose/profile"
 	"github.com/skenzeriq/activediq/internal/compose/server"
 	"github.com/skenzeriq/activediq/internal/compose/tunnelbind"
+	"github.com/skenzeriq/activediq/internal/compose/tunnelserve"
 	"github.com/skenzeriq/activediq/internal/connector/ad"
 	"github.com/skenzeriq/activediq/internal/connector/graph"
 	"github.com/skenzeriq/activediq/internal/connector/graph/graphtest"
@@ -321,12 +322,12 @@ func newSaasCell(ctx context.Context, t *testing.T, srv *storetest.Server) *saas
 		t.Fatal(err)
 	}
 	// The fleet listener of the cell: one gateway, each tenant's own CA, the one service over the one hub.
-	bd, err := server.FleetBindings()
+	bd, err := tunnelserve.FleetBindings()
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc, err := server.NewFleetService(&fleetsql.Enroller{},
-		server.TunnelDeps{Hub: c.hub, Bindings: bd, Reporter: &fleetsql.TunnelReporter{DB: db, Audit: &saasSink{}}})
+		tunnelserve.TunnelDeps{Hub: c.hub, Bindings: bd, Reporter: &fleetsql.TunnelReporter{DB: db, Audit: &saasSink{}}})
 	if err != nil {
 		t.Fatal(err)
 	}

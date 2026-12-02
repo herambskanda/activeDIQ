@@ -1,4 +1,11 @@
-package server
+// Package tunnelserve is the server side of the activediq.fleet.v1 tunnel binding: the Fleet.Tunnel
+// adapter that runs one Mux per accepted stream, the TunnelFrame <-> fleet.Frame conversion and the
+// contract each component kind is bound to. The platform root never imports internal/proto/activediq/…,
+// so compose carries the translation (blueprint §2.2 rule 1; the component side is compose/tunnelbind).
+// It lives in this shared package, not in a role package, so the connector role's tests can serve the
+// production tunnel adapter without importing the server role (T-1463). It imports kernel packages and
+// protos only, and the DC agent does not link it (it would pull the connector contract into the agent).
+package tunnelserve
 
 import (
 	"errors"

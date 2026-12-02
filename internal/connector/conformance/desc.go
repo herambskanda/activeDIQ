@@ -15,7 +15,7 @@ import (
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
 
-func (c *Case) describe(ctx context.Context, cl connectorv1.ConnectorClient) (*connectorv1.DescribeResponse, error) {
+func (c *Case) describe(ctx context.Context, cl Connector) (*connectorv1.DescribeResponse, error) {
 	return cl.Describe(ctx, &connectorv1.DescribeRequest{Connection: c.Conn()})
 }
 

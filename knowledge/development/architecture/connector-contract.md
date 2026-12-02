@@ -2448,10 +2448,13 @@ owns it): the directory behaviour is real, only the injected fault is synthetic.
 
 **As built (T-1463).** `internal/connector/conformance` holds `Target`, `Run(t, Target)`, `Check` and the
 `Lab` (the administrator's independent direct LDAP view, the per-run keytab identity, a cuttable DC
-proxy). The targets are in `internal/compose/connector/conformance_lab_test.go`: *embedded* is
+proxy). A case calls a connector only through the read-only `conformance.Connector` port (`Describe`,
+`DescribeSchema`), not the generated client, whose `Plan` and `Apply` only `directory/client` may hold
+(ADR-0005 rule 2, O2); a section that ports another read RPC adds it to the port. The targets are in
+`internal/compose/connector/conformance_lab_test.go`: *embedded* is
 `OpenBackend` and `connector/service` behind an in-process gRPC listener; *remote* is the production
 `connector.Run` path dialling out over mTLS (`tunnelclient.Run`) to a real fleet gateway whose `Hub` is
-the client. Only the enrolment load is substituted. Subtests are named `<target>/<case>`, so a failure
+the client; the gateway serves the server's production tunnel adapter (`compose/tunnelserve`). Only the enrolment load is substituted. Subtests are named `<target>/<case>`, so a failure
 names the target. `make fitness-p3` is the P3 command: it runs `lab-up` first and fails, never skips, when
 the lab is unreachable. Ported: CC-DESC-01..07 and CC-SCH-01; the rest of §9 is ported by T-2602 to T-2611.
 Known remote gap: the tunnel does not carry the `ConnectorError` detail (T-2612), so CC-DESC-04 and 05 are

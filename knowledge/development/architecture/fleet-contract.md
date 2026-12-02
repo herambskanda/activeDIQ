@@ -79,7 +79,7 @@ The generated stubs live in `internal/proto/activediq/fleet/v1`. `internal/platf
 (T-0125's gateway ticket) and will implement the `Fleet` service from outside the platform root, or
 declare its own transport-level types; that wiring, and where the `Enroll` handler is registered, is
 the gateway ticket's decision. This ticket adds only the contract. Nothing under `internal/platform`
-imports the generated package. Bindings: server side `compose/server/fleettunnel.go`; component side
+imports the generated package. Bindings: server side `compose/tunnelserve`; component side
 `compose/tunnelbind` (frame conversion and the `Tunnel` stream, shared by `compose/agent` and
 `compose/connector`), passed to the generic `platform/fleet/tunnelclient` as `Config.Open` (T-0946).
 `fitness-modules` rule 2.1 does flag such an import; it went unseen because that job is the recipe of
@@ -363,7 +363,7 @@ the generated stubs: the compose adapter that serves `Fleet.Tunnel` translates `
 - **Late frames.** A frame for an id this side certainly used (its own below `nextID`, the peer's at or
   below the highest open seen) that has aged out of the tombstone window is dropped like a tombstone's;
   its data is returned to the tunnel window. A peer id it skipped is indistinguishable, so it is also dropped.
-- **Compose adapter (T-0287).** `internal/compose/server/fleettunnel.go`: `ServeTunnel(TunnelDeps, stream)`
+- **Compose adapter (T-0287).** `internal/compose/tunnelserve` (moved out of `compose/server` by T-1463): `ServeTunnel(TunnelDeps, stream)`
   translates `TunnelFrame` to `fleet.Frame`, resolves `Bindings.For(identity)` (only `connector` is bound,
   server opens every `Connector` method), builds a server-role `Mux`, `Hub.Attach`es it and runs
   `Mux.Run(stream.Context())` on the gateway's derived context, so `CloseComponent` or the re-check fails
