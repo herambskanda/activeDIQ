@@ -53,6 +53,7 @@ type Server struct {
 	Image   string
 
 	id        string
+	slot      bool   // this server holds a harnessdocker PostgreSQL slot until Stop
 	addr      string // host:port on the loopback interface
 	adminPass string
 	ownerRole string
@@ -96,7 +97,9 @@ func StartServer(ctx context.Context, version string, extraBootstrap []string) (
 		ownerRole: DefaultOwnerRole, appRole: DefaultRuntimeRole, extraBoot: extraBootstrap,
 	}
 	// fsync and friends off: the container is thrown away, and the probes write thousands of rows.
-	harnessdocker.Reap() // containers a killed earlier run left behind
+	harnessdocker.Reap()    // containers a killed earlier run left behind
+	harnessdocker.Acquire() // host-wide cap on processes running these containers; Stop gives it back
+	s.slot = true
 	// No --rm: a container that exits must stay long enough for its log to reach the error. Stop removes it.
 	runArgs := append([]string{"run", "-d"}, harnessdocker.RunArgs()...)
 	runArgs = append(runArgs, harnessdocker.InitArgs()...)
@@ -108,6 +111,7 @@ func StartServer(ctx context.Context, version string, extraBootstrap []string) (
 		if errors.As(err, &exit) {
 			out = exit.Stderr
 		}
+		s.Stop()
 		return nil, fmt.Errorf("docker run %s: %v: %s", image, err, strings.TrimSpace(string(out)))
 	}
 	s.id = strings.TrimSpace(string(out))
@@ -134,11 +138,14 @@ func (s *Server) ID() string { return s.id }
 
 // Stop removes the container and its anonymous volume (docker rm -f -v).
 func (s *Server) Stop() {
-	if s.id == "" {
-		return
+	if s.id != "" {
+		harnessdocker.Remove(s.id)
+		s.id = ""
 	}
-	harnessdocker.Remove(s.id)
-	s.id = ""
+	if s.slot {
+		harnessdocker.Release()
+		s.slot = false
+	}
 }
 
 func (s *Server) dsn(user, pass, db string) string {
