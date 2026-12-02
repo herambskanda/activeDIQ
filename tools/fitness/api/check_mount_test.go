@@ -85,3 +85,37 @@ func TestMountAllowList(t *testing.T) {
 		}
 	}
 }
+
+// registryFixture mounts users only the way the generated module list does: the compose root
+// imports the module and the module's Register hands api.Bind to the Registrar.
+func registryFixture(register string) map[string]string {
+	f := mountBase()
+	f["internal/compose/server/modules.gen.go"] = "package server\n\nimport \"github.com/skenzeriq/activediq/internal/modules/users\"\n\nvar entries = []any{users.New()}\n"
+	f["internal/modules/users/module.go"] = "package users\n\nimport \"github.com/skenzeriq/activediq/internal/modules/users/api\"\n\ntype M struct{}\n\nfunc New() *M { return &M{} }\n\nfunc (m *M) Register(r R) error {\n" + register + "\n}\n"
+	return f
+}
+
+func TestMountedThroughModuleRegistryPasses(t *testing.T) {
+	if ms := mountMsgs(t, registryFixture("\treturn r.API(api.Bind(nil))")); len(ms) != 0 {
+		t.Fatalf("a module the compose root lists and that registers api.Bind must pass: %v", ms)
+	}
+}
+
+func TestModuleRegistryWithoutAPIRegistrationFails(t *testing.T) {
+	if ms := mountMsgs(t, registryFixture("\t_ = api.Bind\n\treturn nil")); len(ms) != 1 || !strings.Contains(ms[0], `tag "users"`) {
+		t.Fatalf("a listed module that never hands api.Bind to r.API must fail: %v", ms)
+	}
+	f := registryFixture("\treturn r.API(api.Bind(nil))")
+	delete(f, "internal/compose/server/modules.gen.go")
+	if ms := mountMsgs(t, f); len(ms) != 1 {
+		t.Fatalf("a module no compose root lists must fail even if it registers api.Bind: %v", ms)
+	}
+}
+
+func TestMountAPIImportWithoutBindDoesNotCount(t *testing.T) {
+	f := mountBase()
+	f["internal/compose/server/users.go"] = "package server\n\nimport \"github.com/skenzeriq/activediq/internal/modules/users/api\"\n\nvar _ api.ServerInterface\n"
+	if ms := mountMsgs(t, f); len(ms) != 1 {
+		t.Fatalf("importing the api package without referencing Bind must not count: %v", ms)
+	}
+}

@@ -36,13 +36,19 @@ before `make gen-api` to get the rule and the line. The status table it prints l
 inactive; see `ci-and-build.md`.
 
 **Mount ratchet (T-1010, A4).** A tag with operations in the contract and a generated `api` package
-must be bound by a non-test file under `internal/compose` or `cmd` (it imports the `api` package, or
-imports the owning package and calls `.Bind(`). Otherwise `fitness-api` fails naming the tag: the
-routes would be in the contract and served by nothing. A tag that genuinely cannot be mounted yet goes
-in `tools/fitness/api/unmounted-allowlist.txt` as `tag | expires YYYY-MM-DD | T-NNNN | reason`; an
-expired entry, or one for a tag that is now mounted, fails too, so the list only shrinks. It is empty
-today. The import-plus-`.Bind(` rule is source-level (no type information), so a file that imports the
-owning package and binds some other handler can satisfy it; the A4 route-set check is the backstop.
+must be mounted by a compose root. A non-test file under `internal/compose` or `cmd` counts when it
+(a) imports the `api` package and references its `Bind`, (b) imports the owning package and calls a
+`.Bind(` method, or (c) imports the owning package (as the generated module list
+`compose/server/modules.gen.go` does) and a non-test file of that package hands the `api` package's
+`Bind` to the Registrar: `r.API(api.Bind(…))`, the ADR-0003 extension point. If none of these holds,
+`fitness-api` fails naming the tag, because the routes would be in the contract and served by nothing.
+A tag that really cannot be mounted yet goes in `tools/fitness/api/unmounted-allowlist.txt` as
+`tag | expires YYYY-MM-DD | T-NNNN | reason`. An expired entry, or one for a tag that is now mounted,
+fails too, so the list only shrinks. Today it holds `objects` (T-2599) and `uiprefs` (T-2082): neither
+has a `module.go` or an entry in the module list. The rules are source-level, with no type
+information. A file can satisfy (b) by binding some other handler, and (c) counts a module whose
+`r.API` call is conditional (connections registers its routes only when an attestation app is
+configured). The A4 route-set check is the backstop.
 
 ## Changing the generator
 

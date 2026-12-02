@@ -1,12 +1,7 @@
 # fitness-api A4 mount ratchet (T-1010): a contract tag whose generated api package exists must be
-# bound by a non-test file under internal/compose or cmd. A tag that cannot be yet goes here:
+# mounted by a compose root (internal/compose or cmd, non-test files), directly or through the
+# generated module list plus r.API(api.Bind(…)) in the module. A tag that cannot be yet goes here:
 #   tag | expires YYYY-MM-DD | owning ticket T-NNNN | reason
 # An entry past its expiry, or for a tag that is now mounted, fails the job: the list only shrinks.
-# Seeded 2026-12-02 with the tags found unmounted on main when the ratchet landed; each entry has an owning mount ticket.
-connections | 2027-03-31 | T-2596 | api package generated, no compose root binds it yet; mount ticket T-2596
-directory | 2027-03-31 | T-2596 | api package generated, no compose root binds it yet; mount ticket T-2596
-objects | 2027-03-31 | T-2596 | api package generated, no compose root binds it yet; mount ticket T-2596
-helpdesk | 2027-03-31 | T-2597 | api package generated, no compose root binds it yet; mount ticket T-2597
-notify | 2027-03-31 | T-2597 | api package generated, no compose root binds it yet; mount ticket T-2597
-reports | 2027-03-31 | T-2598 | api package generated, no compose root binds it yet; mount ticket T-2598
-uiprefs | 2027-03-31 | T-2598 | api package generated, no compose root binds it yet; mount ticket T-2598
+objects | 2027-03-31 | T-2599 | module has no module.go and is not in the generated module list; T-2599 registers it
+uiprefs | 2027-03-31 | T-2082 | module has no module.go and is not in the generated module list; T-2082 registers it

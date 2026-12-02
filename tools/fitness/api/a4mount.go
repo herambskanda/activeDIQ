@@ -33,26 +33,97 @@ func tagAPIDir(tag string) string {
 	return "internal/modules/" + tag + "/api"
 }
 
-// mountedAPIDirs returns the api package directories some non-test file under internal/compose or
-// cmd binds: it imports the api package itself (api.Bind), or imports the package that owns it (or
-// one of its sub-packages) and calls a Bind method.
+// importAlias is the name a file uses for an import: its explicit name, or the last path element.
+func importAlias(im *ast.ImportSpec) string {
+	if im.Name != nil {
+		return im.Name.Name
+	}
+	p := strings.Trim(im.Path.Value, "\"`")
+	return p[strings.LastIndex(p, "/")+1:]
+}
+
+// bindRefs reports whether a file calls any Bind method, and the identifiers X it uses as X.Bind
+// (called or passed as a value).
+func bindRefs(f *ast.File) (calls bool, recv map[string]bool) {
+	recv = map[string]bool{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.CallExpr:
+			if s, ok := x.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "Bind" {
+				calls = true
+			}
+		case *ast.SelectorExpr:
+			if id, ok := x.X.(*ast.Ident); ok && x.Sel.Name == "Bind" {
+				recv[id.Name] = true
+			}
+		}
+		return true
+	})
+	return calls, recv
+}
+
+// registersAPI reports whether a non-test file directly in dir hands its api package's Bind to the
+// module Registrar: it imports apiDir and calls X.API(<api>.Bind(…)) (ADR-0003 extension point).
+func registersAPI(root, dir, apiDir string) bool {
+	fset := token.NewFileSet()
+	for _, rel := range goFiles(root, dir) {
+		if filepath.ToSlash(filepath.Dir(rel)) != dir {
+			continue
+		}
+		f, err := parser.ParseFile(fset, filepath.Join(root, filepath.FromSlash(rel)), nil, parser.SkipObjectResolution)
+		if err != nil {
+			continue
+		}
+		alias := ""
+		for _, im := range f.Imports {
+			if strings.Trim(im.Path.Value, "\"`") == modPath+apiDir {
+				alias = importAlias(im)
+			}
+		}
+		if alias == "" || alias == "_" {
+			continue
+		}
+		found := false
+		ast.Inspect(f, func(n ast.Node) bool {
+			c, ok := n.(*ast.CallExpr)
+			if !ok || found {
+				return !found
+			}
+			if s, ok := c.Fun.(*ast.SelectorExpr); !ok || s.Sel.Name != "API" || len(c.Args) != 1 {
+				return true
+			}
+			if b, ok := c.Args[0].(*ast.CallExpr); ok {
+				if s, ok := b.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "Bind" {
+					if id, ok := s.X.(*ast.Ident); ok && id.Name == alias {
+						found = true
+					}
+				}
+			}
+			return !found
+		})
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
+// mountedAPIDirs returns the api package directories a compose root mounts. A non-test file under
+// internal/compose or cmd mounts an api package when it
+//   - imports the api package and references its Bind, or
+//   - imports the package that owns it (or one of its sub-packages) and calls a Bind method, or
+//   - imports the owning package (the generated module list does) and that package registers
+//     the api package through the Registrar: r.API(api.Bind(…)) (ADR-0003 rule 3).
 func mountedAPIDirs(root string, apiDirs map[string]bool) map[string]bool {
 	mounted := map[string]bool{}
+	registered := map[string]bool{} // owning package dirs a compose root imports without binding
 	fset := token.NewFileSet()
 	for _, rel := range goFiles(root, "internal/compose", "cmd") {
 		f, err := parser.ParseFile(fset, filepath.Join(root, filepath.FromSlash(rel)), nil, parser.SkipObjectResolution)
 		if err != nil {
 			continue
 		}
-		binds := false
-		ast.Inspect(f, func(n ast.Node) bool {
-			if c, ok := n.(*ast.CallExpr); ok {
-				if s, ok := c.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "Bind" {
-					binds = true
-				}
-			}
-			return !binds
-		})
+		binds, recv := bindRefs(f)
 		for _, im := range f.Imports {
 			p, ok := strings.CutPrefix(strings.Trim(im.Path.Value, "\"`"), modPath)
 			if !ok {
@@ -60,10 +131,22 @@ func mountedAPIDirs(root string, apiDirs map[string]bool) map[string]bool {
 			}
 			for d := range apiDirs {
 				parent := filepath.ToSlash(filepath.Dir(d))
-				if p == d || (binds && (p == parent || strings.HasPrefix(p, parent+"/"))) {
+				switch {
+				case p == d && recv[importAlias(im)]:
 					mounted[d] = true
+				case p == parent || strings.HasPrefix(p, parent+"/"):
+					if binds {
+						mounted[d] = true
+					} else if p == parent && importAlias(im) != "_" {
+						registered[d] = true
+					}
 				}
 			}
+		}
+	}
+	for d := range registered {
+		if !mounted[d] && registersAPI(root, filepath.ToSlash(filepath.Dir(d)), d) {
+			mounted[d] = true
 		}
 	}
 	return mounted
@@ -140,7 +223,7 @@ func checkMounted(t *tree) []Violation {
 		a, ok := allow[tag]
 		switch {
 		case !ok:
-			add(tagAPIDir(tag), "tag %q has operations in the contract and a generated api package, but no non-test file under internal/compose or cmd binds it: its routes are not served. Mount it, or list it in %s with an expiry and an owning ticket (ADR-0004 A4)", tag, unmountedAllowlistRel)
+			add(tagAPIDir(tag), "tag %q has operations in the contract and a generated api package, but no compose root mounts it (no non-test file under internal/compose or cmd binds it, directly or through a listed module that calls r.API(api.Bind(…))): its routes are not served. Mount it, or list it in %s with an expiry and an owning ticket (ADR-0004 A4)", tag, unmountedAllowlistRel)
 		case today().After(a.expires.AddDate(0, 0, 1)):
 			add(fmt.Sprintf("%s:%d", unmountedAllowlistRel, a.line), "tag %q is still mounted by no compose root and its allow-list entry expired on %s (ADR-0004 A4)", tag, a.expires.Format("2006-01-02"))
 		}
