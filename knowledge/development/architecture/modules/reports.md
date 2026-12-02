@@ -952,7 +952,7 @@ replicated-logon thresholds (spec §6.4) is `Min: 30` on USR-03's `days` paramet
   start-up.
 
 **As built (T-0960, row B5): `internal/modules/reports/library`.**
-- **Files.** `usr-01.v1.json`, `usr-02.v1.json`, `usr-03.v1.json`, `usr-05.v1.json` (lower case, one file per
+- **Files.** `usr-01.v1.json`, `usr-02.v1.json`, `usr-03.v1.json`, `usr-05.v1.json`, plus the T-1478 v2 files (usr-03 is v3: main's v2 from T-1485 is immutable and keeps dn) (lower case, one file per
   (ID, version)); `LOCK` (sha256sum lines, RP7 checks it in CI); `crosswalk.tsv` (all 54 ME names of spec §6.2:
   name, report ID, title, preset, pending note). `Load(fsys, Options{Datasets, Registry})` is strict (unknown
   member, bad operator, file name not `<id>.v<n>.json`, a hash that differs, a file not in `LOCK`, a listed file
@@ -961,8 +961,8 @@ replicated-logon thresholds (spec §6.4) is `Min: 30` on USR-03's `days` paramet
   method that changes a definition.
 - **Search.** `Resolve(name)` is an exact ME name (case, hyphen and spacing do not matter: "Locked-Out Users");
   `Search(q, n)` ranks exact name, name prefix, every word in a name, then report title or ID. A name whose
-  report or preset is not shipped answers with `Available=false`; "Users Without Managers" is pending on
-  T-1041 (the `manager` attribute is not collected). The crosswalk and the presets must agree both ways at load.
+  report or preset is not shipped answers with `Available=false`; "Users Without Managers" ships as USR-01 v2
+  preset `without_manager` (T-1478). The crosswalk and the presets must agree both ways at load.
 - **Locked hidden groups.** `HiddenGroup.Locked` is a narrowing the admin cannot undo: the rows are counted in the
   run header and `ShowHidden` naming it is refused (`unknown_parameter`). USR-03 uses it for `sync_off`
   (AC-16): rows of a domain with `msDS-LogonTimeSyncInterval = 0` (dataset column `logon_sync_interval_days`) are
@@ -974,8 +974,10 @@ replicated-logon thresholds (spec §6.4) is `Min: 30` on USR-03's `days` paramet
   (`service_accounts`, showable, reason column in the grid).
 - **Dataset columns added to `inventory.users`** (`logon_recorded`, `days_since_logon`, `days_to_account_expiry`,
   `logon_sync_interval_days`; `directory/inventory/datasets*.go`): RP11 still passes, they hold ints and enums only.
-- **Deviations from spec §6.2, each closed by T-1041 (a v2 file then):** "OU path" is the `dn` column (allowed by
-  the DN disclosure rule); no "Manager" column and no "Users Without Managers" preset; USR-03 shows one more
+- **v2 (T-1478).** `usr-01/02/03/05.v2.json` swap `dn` for the scope-masked `ou_path` column (the `ou_path_is_dn`
+  caveat is gone from them); USR-01 v2 adds `manager_name` and the `without_manager` preset (`has_manager = false`
+  and `manager_read_state = not_observed`, so a user whose manager was never read is not listed as lacking one).
+  The v1 files stay and are in `LOCK`. Remaining deviation from spec §6.2: USR-03 shows one more
   column (`probable_service_account_reason`). Not done: the per-domain threshold floor
   `max(30, interval)` (the floor is 30 for every domain).
 - **Served by the API (T-1105): `modules/reports/definitions.go`.** `Handlers.Library` (an interface over `List`, `Search`,
