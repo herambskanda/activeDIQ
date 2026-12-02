@@ -10,6 +10,10 @@
 //    multiset keyed by a position-independent text, so an old finding that moves a line does not
 //    count and a new one in a red job cannot hide behind the old ones.
 //
+//  - A make job that a signal ended (a stray `pkill`, the OOM killer) counts as not run (2026-12-02): its findings come
+//    from a complete run of it alone. If that run is killed too, there is no verdict, and no result with such a job in it
+//    is ever saved as a baseline.
+//
 //  - Findings derived from the repository's refs, not the tree (P7 branch names), never count as new
 //    (T-1422, `excuseRefFindings`): the scratch worktree shares the main repo's refs, so another
 //    session's branch would otherwise refuse every candidate. The candidate's own branch still does.
@@ -890,10 +894,22 @@ async function baseline(ctx, settings, mainSha, mainTree, { signal }) {
       return asBaseline(near.e, `${why}; the nearest cached run ${near.e.name} (${near.changed} path(s) differ) stands in, so the merge result can pass but not be refused`, { cached: true, stale: true, staleOf: near.e.name });
     }
     assertTreeIntact(dir, identity, log);
-    const findings = extractFindings(readLog(log), [fs.realpathSync(dir), dir]);
-    writeWhole(cache, { code: ran.code, findings: [...findings], log, tree: mainTree, parser: FINDINGS_PARSER }, run);
+    assertNotKilled(ran, `the baseline run on main ${mainSha.slice(0, 12)}`, log);
+    let code = ran.code;
+    let findings = extractFindings(readLog(log), [fs.realpathSync(dir), dir]);
+    let note = `ran a fresh baseline on ${mainSha.slice(0, 12)}`;
+    const killed = killedJobs(readLog(log));
+    if (killed.length) { // run the failed jobs again: a baseline is never built from a job that did not finish
+      const again = await retryFailedJobs(ctx, settings, dir, findings, log, [], { signal });
+      assertTreeIntact(dir, identity, again.log);
+      findings = again.confirmed;
+      if (!findings.size && again.failed) throw killedError(`the re-run of ${killed.join(', ')} on main failed with nothing readable`, again.log);
+      if (!findings.size) code = 0;
+      note += `; ${killed.join(', ')} was killed by a signal there and was run again`;
+    }
+    writeWhole(cache, { code, findings: [...findings], log, tree: mainTree, parser: FINDINGS_PARSER }, run);
     dateAt(cache, startedAt);
-    return { code: ran.code, findings, log, cached: false, note: `ran a fresh baseline on ${mainSha.slice(0, 12)}` };
+    return { code, findings, log, cached: false, note };
   } finally {
     await dropWorktree(ctx, dir);
   }
@@ -982,6 +998,7 @@ async function checkMigrationNumbering(ctx, settings, dir, mainSha, subject, { s
   let ran = await runLogged(cfg.argv, dir, log, { timeoutMs: cfg.timeout_seconds * 1000, signal, env: gateEnv(ctx) });
   if (ran.timedOut) throw new FactoryError(`pre-merge: the migration-numbering check on ${subject.label} timed out after ${cfg.timeout_seconds} s (${log})`);
   if (ran.aborted) throw new FactoryError(`pre-merge: the run for ${subject.label} was stopped (${log})`);
+  assertNotKilled(ran, `the migration-numbering check on ${subject.label}`, log);
 
   const names = async (ref) => (await git(dir, ['ls-tree', '--name-only', ref, `${cfg.dir}/`])).stdout.split('\n').map((l) => path.basename(l.trim())).filter((n) => n.endsWith('.sql'));
   const added = async () => (await git(dir, ['diff', '--name-only', '--diff-filter=A', mainSha, 'HEAD', '--', `${cfg.dir}/`])).stdout
@@ -999,6 +1016,7 @@ async function checkMigrationNumbering(ctx, settings, dir, mainSha, subject, { s
         ran = await runLogged(cfg.argv, dir, retryLog, { timeoutMs: cfg.timeout_seconds * 1000, signal, env: gateEnv(ctx) });
         if (ran.timedOut) throw new FactoryError(`pre-merge: the migration-numbering check on ${subject.label} timed out after ${cfg.timeout_seconds} s (${retryLog})`);
         if (ran.aborted) throw new FactoryError(`pre-merge: the run for ${subject.label} was stopped (${retryLog})`);
+        assertNotKilled(ran, `the migration-numbering check on ${subject.label}`, retryLog);
         fs.appendFileSync(log, `\n# migration-numbering check failed; auto-renumbered ${plan.map((r) => `${r.from} -> ${r.to}`).join(', ')} and retried (${retryLog}, exit ${ran.code})\n`);
         if (ran.code === 0) renumbered = plan;
       }
@@ -1087,6 +1105,68 @@ const MAKE_FAILURE = /make(?:\[\d+\])?: \*\*\* \[(?:[^\]\n]*: )?([^\]\s:]+)\] /g
 const NO_RULE = /make(?:\[\d+\])?: \*\*\* No rule to make target/;
 const failedByMake = (text) => [...new Set([...text.replace(ANSI, '').matchAll(MAKE_FAILURE)].map((m) => m[1]))];
 
+// ---- jobs a signal ended --------------------------------------------------------------------------
+
+// The same report with the make level and what became of the target. Nothing may follow the reason on the line.
+const MAKE_END = /make(?:\[(\d+)\])?: \*\*\* \[(?:[^\]\n]*: )?([^\]\s:]+)\] (.*)$/;
+const BY_SIGNAL = /^(?:Terminated|Killed|Interrupt|Hangup|Error (?:137|143))(?: \(core dumped\))?\s*$/;
+// Exit codes of a command a signal ended: -1 is how `runLogged` reports a child that did not exit by itself.
+const SIGNAL_EXITS = new Set([-1, 137, 143]);
+
+/** make's reports of failed targets, in order. An indented line is output a job quotes (tools/ci/proof.sh), not a report. */
+function makeFailures(text) {
+  const out = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(ANSI, '').replace(/\r$/, '');
+    if (/^\s/.test(line)) continue;
+    const m = MAKE_END.exec(line);
+    if (m) out.push({ level: Number(m[1] ?? 0), target: m[2], signalled: BY_SIGNAL.test(m[3]) });
+  }
+  return out;
+}
+
+const topLevel = (failures) => Math.min(...failures.map((f) => f.level));
+
+/** The targets the outermost make in the log reports as failed. */
+function topFailedJobs(text) {
+  const all = makeFailures(text);
+  const top = topLevel(all);
+  return [...new Set(all.filter((f) => f.level === top).map((f) => f.target))];
+}
+
+/**
+ * The jobs in a make log that a signal ended: their output stops wherever they were, so they count as not run. A job a
+ * nested make reports marks the job of the outermost make that ran it (with `-O` its report comes after the nested one).
+ * @param {string} text
+ * @returns {string[]} sorted target names
+ */
+export function killedJobs(text) {
+  const all = makeFailures(text);
+  const top = topLevel(all);
+  const out = new Set();
+  let nested = []; // killed jobs of nested makes that no outer report has covered yet
+  for (const f of all) {
+    if (f.level !== top) { if (f.signalled) nested.push(f.target); continue; }
+    if (f.signalled || nested.length) out.add(f.target);
+    nested = [];
+  }
+  for (const t of nested) out.add(t);
+  return [...out].sort();
+}
+
+/**
+ * The error for a run that a signal kept from finishing. Like a timeout it is no verdict: nothing merges, nothing is
+ * refused, nothing is saved. The text up to ". Logs: " is the error class of the no-verdict streak (gatestreak.mjs).
+ */
+function killedError(detail, log) {
+  return new FactoryError(`pre-merge: a command or job was killed by a signal and did not finish, so there is no verdict. Logs: ${log}. ${detail}`);
+}
+
+/** Throw when the command as a whole was ended by a signal. */
+export function assertNotKilled(ran, what, log) {
+  if (SIGNAL_EXITS.has(ran.code)) throw killedError(`${what} ended with exit ${ran.code}`, log);
+}
+
 /**
  * Why a red `make` log does not show a run that ended as `make -k` ends, or null. Exit 2 is make's own end; a killed
  * make has another code. The "not remade" line appears only when a goal waited for a failed job, so a run whose goals
@@ -1142,7 +1222,7 @@ async function completeRun(ctx, settings, dir, identity, code, log, { signal, ba
   let fresh = newFindings(known, kept);
   let retry = null;
   let seen = kept;
-  if (fresh.length && settings.retry_failed_jobs) {
+  if (killedJobs(text2).length || (fresh.length && settings.retry_failed_jobs)) {
     retry = await retryFailedJobs(ctx, settings, dir, kept, log2, members, { signal });
     if (retry) { seen = retry.confirmed; fresh = newFindings(known, seen); }
   }
@@ -1190,61 +1270,86 @@ async function readMakeDatabase(ctx, dir, log, { signal } = {}) {
  * Merge plan 5.1: run the jobs that failed once more in the candidate tree and keep only the findings that appear in
  * both runs. `make`: just the failed targets (`FAILED <target>` keys, same flags); any other command: the whole command.
  * Returns null when it cannot be scoped or the re-run could not finish (the first run's findings then stand).
+ *
+ * A job a signal ended in the first run (`killedJobs`) counts as not run: it is run again on its own and everything
+ * that run shows counts, whatever the first run printed. The first run's findings cannot stand then, so wherever null
+ * would be returned this throws (no verdict). A re-run in which a job is killed throws too, whatever the first run did.
  * `failed`: a re-run command exited non-zero. `seenOnce`: `confirmed` is the re-run alone, not what both runs showed.
- * @returns {Promise<{argv: string[], log: string, confirmed: Map<string, number>, dropped: string[], failed: boolean}|null>}
+ * @returns {Promise<{argv: string[], log: string, confirmed: Map<string, number>, dropped: string[], failed: boolean, killed: string[]}|null>}
  */
 async function retryFailedJobs(ctx, settings, dir, head, log, members, { signal } = {}) {
   let argv = settings.argv;
-  /** @type {{argv: string[], log: string}[]} */
+  const isMake = settings.argv[0] === 'make';
+  const killed = killedJobs(readLog(log));
+  const failedTargets = [...new Set([...head.keys()].map((k) => /^FAILED (\S+)$/.exec(k)?.[1]).filter(Boolean))];
+  /** @type {{argv: string[], log: string, scopedGo?: boolean, alone?: boolean}[]} */
   const runs = [];
   const log2 = log.replace(/\.log$/, '-retry.log');
-  if (settings.argv[0] === 'make') {
-    let targets = [...new Set([...head.keys()].map((k) => /^FAILED (\S+)$/.exec(k)?.[1]).filter(Boolean))];
-    if (!targets.length) return null;
+  const flags = settings.argv.slice(1).filter((a) => a.startsWith('-'));
+  if (isMake) {
+    let targets = failedTargets.filter((t) => !killed.includes(t));
+    if (!targets.length && !killed.length) return null;
+    // The killed jobs first and on their own, so all of that run's output is theirs: if they die again, stop at once.
+    if (killed.length) runs.push({ argv: ['make', ...flags, ...killed], log: log.replace(/\.log$/, '-retry-killed.log'), alone: true });
     // `test-go` is about 50 minutes: re-run only the Go tests that failed, in their own packages (a few minutes at most).
     const scoped = targets.includes(GO_TEST_TARGET) ? scopedGoRetry(readLog(log), targets) : null;
     if (scoped) {
       targets = targets.filter((t) => t !== GO_TEST_TARGET);
       runs.push({ argv: scoped, log: targets.length ? log2.replace(/\.log$/, '-go.log') : log2, scopedGo: true });
     }
-    if (targets.length) runs.push({ argv: ['make', ...settings.argv.slice(1).filter((a) => a.startsWith('-')), ...targets], log: log2 });
+    if (targets.length) runs.push({ argv: ['make', ...flags, ...targets], log: log2 });
     argv = runs.flatMap((r, i) => (i ? ['&&', ...r.argv] : r.argv));
   } else {
-    runs.push({ argv, log: log2 });
+    runs.push({ argv, log: log2, alone: killed.length > 0 });
   }
-  const head2 = new Map();
-  const asked = settings.argv[0] === 'make' ? new Set([...head.keys()].map((k) => /^FAILED (\S+)$/.exec(k)?.[1]).filter(Boolean)) : null;
+  const head2 = new Map(); // what the re-runs of jobs that had finished show
+  const alone = new Map(); // what the runs of the killed jobs show: all of it counts
+  const asked = isMake ? new Set([...failedTargets, ...killed]) : null;
   let failed = false;
+  // A re-run that clears nothing: the first run's findings stand, unless it holds a job that never finished.
+  const unusable = (why, runLog) => { if (killed.length) throw killedError(`${killed.join(', ')} was killed in the first run and ${why}`, runLog); return null; };
   for (const r of runs) {
     const ran = await runLogged(r.argv, dir, r.log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: false, stallMs: stallMs(settings), onHalfWindow: halfWindowNote(ctx, 'the re-run of the failed jobs') });
     if (ran.aborted) throw new FactoryError(`pre-merge: the re-run of the failed jobs was stopped (${r.log})`);
     if (ran.stalled) throw stalledError(ctx, 'the re-run of the failed jobs', ran, r.log);
-    if (ran.timedOut) return null;
+    if (ran.timedOut) return unusable('its re-run timed out', r.log);
+    assertNotKilled(ran, 'the re-run of the failed jobs', r.log);
+    const text = readLog(r.log);
+    const again = killedJobs(text);
+    if (again.length) throw killedError(`${again.join(', ')} was killed in the re-run`, r.log);
     if (ran.code !== 0) failed = true;
     if (asked && !r.scopedGo && ran.code !== 0) {
-      // A job that failed only now (a prerequisite, say) kept the asked-for jobs from running; a killed or unreadable
-      // re-run shows nothing. Either way it can clear nothing, and the first run's findings stand.
-      const now = failedByMake(readLog(r.log));
-      if (ran.code !== 2 || !now.length || now.some((t) => !asked.has(t)) || NO_RULE.test(readLog(r.log))) return null;
+      // A job that failed only now (a prerequisite, say) kept the asked-for jobs from running; an unreadable re-run
+      // shows nothing. For a killed job only the outer make's jobs are held to that: what a nested make inside it
+      // reports may well be new, since the first run never got that far.
+      const now = r.alone ? topFailedJobs(text) : failedByMake(text);
+      const wanted = r.alone ? new Set(killed) : asked;
+      if (ran.code !== 2 || !now.length || now.some((t) => !wanted.has(t)) || NO_RULE.test(text)) return unusable('its re-run did not show that it ran to its end', r.log);
     }
-    const { kept } = excuseRefFindings(extractFindings(readLog(r.log), [fs.realpathSync(dir), dir]), members.map(branchName));
-    for (const [k, c] of kept) head2.set(k, (head2.get(k) ?? 0) + c);
+    const { kept } = excuseRefFindings(extractFindings(text, [fs.realpathSync(dir), dir]), members.map(branchName));
+    if (r.alone && !isMake && ran.code !== 0 && !kept.size) return unusable('its re-run failed with nothing readable', r.log);
+    const into = r.alone ? alone : head2;
+    for (const [k, c] of kept) into.set(k, (into.get(k) ?? 0) + c);
     // A direct `go test` prints no `make: *** [... test-go]` line, so a red re-run stands in for it.
-    if (r.scopedGo && ran.code !== 0) head2.set(`FAILED ${GO_TEST_TARGET}`, Math.max(1, head2.get(`FAILED ${GO_TEST_TARGET}`) ?? 0));
+    if (r.scopedGo && ran.code !== 0) into.set(`FAILED ${GO_TEST_TARGET}`, Math.max(1, into.get(`FAILED ${GO_TEST_TARGET}`) ?? 0));
   }
+  const last = runs[runs.length - 1].log;
   // A first run that stopped early (merge plan 5.11) did not run every check, so "seen in both runs" cannot be asked of it:
   // when the re-run got further (no early stop), it is the first complete run, and all its findings count.
   const early = (m) => [...m.keys()].some((k) => k.startsWith(EARLY_STOP));
-  if (early(head) && !early(head2) && failed && !head2.size) return null; // a red full run nobody can read clears nothing
-  if (early(head) && !early(head2)) return { argv, log: runs[runs.length - 1].log, confirmed: new Map(head2), dropped: [...head.keys()].filter((k) => !head2.has(k)), failed, seenOnce: true };
-  const confirmed = new Map();
-  const dropped = [];
-  for (const [key, count] of head) {
-    const again = Math.min(count, head2.get(key) ?? 0);
-    if (again > 0) confirmed.set(key, again);
-    if (again < count) dropped.push(key);
+  if (early(head) && !early(head2) && failed && !head2.size && !alone.size) return unusable('a red re-run shows nothing readable', last);
+  let confirmed = new Map();
+  const seenOnce = early(head) && !early(head2);
+  if (seenOnce) confirmed = new Map(head2);
+  else {
+    for (const [key, count] of head) {
+      const both = Math.min(count, head2.get(key) ?? 0);
+      if (both > 0) confirmed.set(key, both);
+    }
   }
-  return { argv, log: runs[runs.length - 1].log, confirmed, dropped, failed };
+  confirmed = mergeFindings(confirmed, alone);
+  const dropped = [...head.keys()].filter((k) => (seenOnce ? !confirmed.has(k) : (confirmed.get(k) ?? 0) < head.get(k)));
+  return { argv, log: last, confirmed, dropped, failed, killed, ...(seenOnce ? { seenOnce: true } : {}) };
 }
 
 /**
@@ -1331,6 +1436,7 @@ async function mainFailsNumbering(ctx, settings, mainSha, { signal, run }) {
   try {
     const ran = await runLogged(cfg.argv, dir, log, { timeoutMs: cfg.timeout_seconds * 1000, signal });
     if (ran.timedOut || ran.aborted) throw new FactoryError(`pre-merge: the migration-numbering check on ${mainSha.slice(0, 12)} alone did not finish (${log})`);
+    assertNotKilled(ran, `the migration-numbering check on ${mainSha.slice(0, 12)} alone`, log);
     if (mainNumbering.size > 64) mainNumbering.clear();
     mainNumbering.set(mainSha, ran.code !== 0);
     return ran.code !== 0;
@@ -1448,6 +1554,7 @@ export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pi
     if (ran.timedOut) throw new FactoryError(`pre-merge: ${settings.argv.join(' ')} on ${label} timed out after ${settings.timeout_minutes} minutes (${log})`);
     if (ran.aborted) throw new FactoryError(`pre-merge: the run for ${label} was stopped (${log})`);
     assertTreeIntact(dir, identity, log);
+    assertNotKilled(ran, `${settings.argv.join(' ')} on ${label}`, log);
     const headTree = (await git(dir, ['rev-parse', '--verify', '-q', 'HEAD^{tree}'])).stdout.trim() || null;
     if (ran.code === 0) {
       await recordBaseline(ctx, settings, headTree, { code: 0, findings: new Map(), log }, name, startedAt);
@@ -1469,11 +1576,15 @@ export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pi
     }
     let fresh = newFindings(base.code === 0 ? new Map() : base.findings, head);
     let retried = null;
-    if (settings.retry_failed_jobs && fresh.length) { // about to refuse: does it reproduce?
+    const killed = killedJobs(readLog(log));
+    // About to refuse: does it reproduce? And a killed job has to run again whatever the findings and settings say.
+    if (killed.length || (settings.retry_failed_jobs && fresh.length)) {
       retried = await retryFailedJobs(ctx, settings, dir, head, log, members, { signal });
       if (retried) fresh = newFindings(base.code === 0 ? new Map() : base.findings, retried.confirmed);
+      if (base.stale && fresh.length) throw new FactoryError(`pre-merge: ${base.note}; the re-run shows ${fresh.length} finding(s) it does not have, so the gate cannot tell whether ${main} or the branch adds them. Logs: ${retried.log}`);
     }
-    const retryNote = retried ? (retried.dropped.length ? `; re-ran ${retried.argv.join(' ')} once: ${retried.dropped.length} finding(s) did not reproduce and are not counted (${retried.dropped.slice(0, 3).join(' | ').slice(0, 220)})` : `; re-ran ${retried.argv.join(' ')} once: the findings reproduced`) : '';
+    const killedNote = killed.length ? `; ${killed.join(', ')} was killed by a signal in the first run, so its findings come from the re-run alone` : '';
+    const retryNote = retried ? (retried.dropped.length ? `; re-ran ${retried.argv.join(' ')} once: ${retried.dropped.length} finding(s) did not reproduce and are not counted (${retried.dropped.slice(0, 3).join(' | ').slice(0, 220)})${killedNote}` : `; re-ran ${retried.argv.join(' ')} once: the findings reproduced${killedNote}`) : '';
     const total = (m) => [...m.values()].reduce((a, b) => a + b, 0);
     const lines = findingLines(fresh, main);
     const flakyCleared = Boolean(retried) && fresh.length === 0; // every new finding failed to reproduce on the re-run

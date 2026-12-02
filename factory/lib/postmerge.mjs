@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { FactoryError } from './errors.mjs';
 import {
-  addDetached, assertTreeIntact, dropWorktree, extractFindings, gateDir, gateEnv, newFindings, readLog, runLogged, runTag, scratchRoot,
+  addDetached, assertNotKilled, assertTreeIntact, dropWorktree, extractFindings, gateDir, gateEnv, killedJobs, newFindings, readLog, runLogged, runTag, scratchRoot,
 } from './premerge.mjs';
 
 export const POST_MERGE_VERIFY_DEFAULTS = Object.freeze({
@@ -97,6 +97,10 @@ export async function runPostMergeVerify(ctx, settings, mainSha, { signal } = {}
     if (ran.aborted) throw new FactoryError(`post-merge verify: the run on ${mainSha.slice(0, 12)} was stopped (${log})`);
     if (ran.timedOut) throw new FactoryError(`post-merge verify: ${settings.argv.join(' ')} on ${mainSha.slice(0, 12)} timed out after ${settings.timeout_minutes} minutes (${log})`);
     assertTreeIntact(dir, identity, log);
+    assertNotKilled(ran, `post-merge verify on ${mainSha.slice(0, 12)}`, log);
+    const killed = killedJobs(readLog(log));
+    // Recording a run with an unfinished job would report its findings as new the next time (and raise a ticket).
+    if (killed.length) throw new FactoryError(`post-merge verify: ${killed.join(', ')} was killed by a signal on ${mainSha.slice(0, 12)}, so the run is not recorded (${log})`);
     const head = extractFindings(readLog(log), [fs.realpathSync(dir), dir]);
     const known = readKnownFindings(ctx);
     const fresh = known ? newFindings(known.findings, head).map((f) => f.key) : [];

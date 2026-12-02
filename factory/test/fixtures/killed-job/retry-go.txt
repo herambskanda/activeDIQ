@@ -1,0 +1,6 @@
+ok  	github.com/skenzeriq/activediq/internal/directory/sync	161.017s
+ok  	github.com/skenzeriq/activediq/internal/modules/reports/schedule	99.586s
+ok  	github.com/skenzeriq/activediq/internal/platform/audit/read	54.174s
+ok  	github.com/skenzeriq/activediq/internal/platform/authn	632.136s
+ok  	github.com/skenzeriq/activediq/internal/platform/store	275.079s
+ok  	github.com/skenzeriq/activediq/internal/platform/store/storetest	15.782s
