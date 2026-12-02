@@ -1225,7 +1225,7 @@ async function partialBaseline(ctx, settings, dir, mainSha, mainTree, log, { sig
 function fromFailedJobs(findings, log) {
   const text = readLog(log).replace(ANSI, '');
   const seen = new Set(topFailedJobs(text).flatMap((t) => [`FAILED ${t}`, ...extractFindings(outputOfFailedTarget(text, t)).keys()]));
-  return findings.every((f) => seen.has(f.key) || /^FAILED |<root>/.test(f.key));
+  return findings.every((f) => seen.has(f.key) || f.key.startsWith('FAILED '));
 }
 
 // ---- the full run of main behind a partial gate -----------------------------------------------------
