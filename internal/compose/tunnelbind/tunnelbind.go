@@ -2,7 +2,7 @@
 // wire: the TunnelFrame <-> fleet.Frame conversion, the generated bidi stream and the Fleet.Tunnel
 // call. The platform root never imports internal/proto/activediq/…, so this one package, shared by
 // compose/agent and compose/connector, carries the client side of that binding (blueprint §2.2 rule 1;
-// the server side is compose/server/fleettunnel.go).
+// the server side is compose/tunnelserve).
 package tunnelbind
 
 import (

@@ -22,7 +22,7 @@ var ErrMount = errors.New("connector: mount needs a connector server")
 // binding asked to serve an identity that is not a connector of a tenant registers nothing, so
 // every call to it is refused. The handlers themselves refuse a request whose directory identity is
 // not the connector's own. Its contract is built from the same descriptor as
-// compose/server.FleetBindings. A nil server refuses construction. It lives in this shared package, not in a role package, so
+// compose/tunnelserve.FleetBindings. A nil server refuses construction. It lives in this shared package, not in a role package, so
 // the server role's tests can mount the production binding without importing another role.
 func TunnelBinding(srv connectorv1.ConnectorServer) (fleet.Binding, error) {
 	if srv == nil {

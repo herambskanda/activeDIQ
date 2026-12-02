@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/skenzeriq/activediq/internal/compose/tunnelserve"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/fleetsql"
 	fleetv1 "github.com/skenzeriq/activediq/internal/proto/activediq/fleet/v1"
 )
@@ -36,13 +37,13 @@ type enrollBackend interface {
 type fleetEnrollService struct {
 	fleetv1.UnimplementedFleetServer
 	backend enrollBackend
-	tunnel  *TunnelDeps // nil: Tunnel answers UNIMPLEMENTED
+	tunnel  *tunnelserve.TunnelDeps // nil: Tunnel answers UNIMPLEMENTED
 }
 
 // NewFleetService builds the Fleet service the gateway mounts: Enroll over enroll and Tunnel over the
 // multiplexer. Both are required; a missing one is a composition error, not a service that answers
 // UNIMPLEMENTED. The gateway listener in server.Run registers the result (follow-up).
-func NewFleetService(enroll *fleetsql.Enroller, tunnel TunnelDeps) (fleetv1.FleetServer, error) {
+func NewFleetService(enroll *fleetsql.Enroller, tunnel tunnelserve.TunnelDeps) (fleetv1.FleetServer, error) {
 	if enroll == nil || tunnel.Hub == nil || tunnel.Reporter == nil || len(tunnel.Bindings) == 0 {
 		return nil, errors.New("server: fleet service needs an enroller, a hub, bindings and a reporter")
 	}
@@ -54,7 +55,7 @@ func (s *fleetEnrollService) Tunnel(st grpc.BidiStreamingServer[fleetv1.TunnelFr
 	if s.tunnel == nil {
 		return s.UnimplementedFleetServer.Tunnel(st)
 	}
-	return ServeTunnel(*s.tunnel, st)
+	return tunnelserve.ServeTunnel(*s.tunnel, st)
 }
 
 // The fixed answers. Nothing here repeats the request, the token or an internal error.
