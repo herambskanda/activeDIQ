@@ -46,7 +46,6 @@ violation (`stale-exception`): whoever removes the cause deletes the entry in th
 
 | File | Rule | Who deletes it |
 | --- | --- | --- |
-| `internal/directory/client/usersearch.go` | SE1 `scope-members` (Admits/SearchRoots) | T-1127 (retires the live-LDAP user search) |
 | `internal/compose/server/localaccount.go` | SE1 `rbac-table-sql` (counts `authz_roles`) | T-1138 (moves the count into `rbac`) |
 | `internal/directory/inventory/closure.go` | SE2 `pattern-operator` (`~` regex on the privileged SID) | T-1322 |
 | `tools/fitness/tenancy/probes.go` | SE2 `set-config-persistent` (SQL-14 probe passes `$2` on purpose) | permanent, printed as a note |

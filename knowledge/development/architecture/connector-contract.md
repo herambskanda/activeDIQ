@@ -2965,19 +2965,9 @@ Cost: one extra Read per user per full read, sequential in the main pass. A boun
 follow-up. Samba proves the mechanics and the decode of what it stores; the Windows ACE shape and ACL
 ordering remain a Windows-lab test (T-1484).
 
-## User search path (T-0669, walking skeleton 2/4)
+## User search path (retired)
 
-`GET /api/v1/directory/users` (`internal/modules/directory`) -> `client.UserSearch` -> gRPC
-`Connector.ScopedSearch` -> `read.Handler.ScopedSearch` (`internal/connector/read/search.go`) ->
-`ad.Session.ScopedSearch` over LDAPS. The server sends a typed `Filter` tree (the user's text is only
-a `Substring.Any` value); the connector validates it with `ldapfilter.ParseFilterAST` and renders it
-with RFC 4515 escaping. Root is the forest-root NC GUID of the connection; attributes are the closed
-list displayName, sAMAccountName, userPrincipalName, userAccountControl. Before searching, the handler
-refuses (503 `directory_unavailable`, fixed reason text) a connection whose newest rights check is not a
-clean pass, is stale, or reports `tier0_group_membership` / a Tier-0 installation. The server reads at
-most `MaxSearchMatches` (1000), sorts, and truncates to `limit`. Transport is the `ConnectorSource` seam
-(tunnel in production; the in-process lab connector of the lab bootstrap, T-0684, in lab builds).
-The connector serves Read and ScopedSearch on the tunnel (T-0683).
+The live-LDAP user search (`GET /api/v1/directory/users` -> `client.UserSearch` -> `ScopedSearch`) was retired by T-1474 (ADR-0011 rule 2): search answers from the inventory only. `ScopedSearch` stays: duplicate checks, operation planning and the sync engine use it.
 
 ## Lab fixture seam: `internal/connector/labadmin` (T-0519)
 

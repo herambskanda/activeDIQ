@@ -250,6 +250,12 @@ func P6(ctx context.Context, o P6Options) *P6Error {
 	if o.FixtureDial != "" {
 		env = append(env, "P6_FIXTURE_DIAL="+o.FixtureDial)
 	}
+	// The object is created before the server starts: universal search answers from the inventory (ADR-0011
+	// rule 2), which the server fills by the sync it queues at start-up, so the read below proves the whole path.
+	sam := "p6u" + randomHex(4)
+	if out, err := docker(ctx, nil, "exec", dc, "samba-tool", "user", "create", sam, "--random-password", "--userou=OU=Managed"); err != nil {
+		return fail(P6Read, fmt.Errorf("creating %s on the lab DC: %v %s", sam, err, out))
+	}
 	c, err := runServerOn(ctx, "container:"+holder, tag, env, common...)
 	if err != nil {
 		return fail(P6Boot, err)
@@ -286,15 +292,11 @@ func P6(ctx context.Context, o P6Options) *P6Error {
 	okf(P6SignIn, "local administrator %q created by `account init-local` (TOTP enrolled) and signed in: password step 204, second factor 204, session cookie issued", user)
 
 	// ---- one directory read through the embedded connector, for an object created on the DC just now.
-	sam := "p6u" + randomHex(4)
-	if out, err := docker(ctx, nil, "exec", dc, "samba-tool", "user", "create", sam, "--random-password", "--userou=OU=Managed"); err != nil {
-		return fail(P6Read, fmt.Errorf("creating %s on the lab DC: %v %s", sam, err, out))
-	}
 	n, err := directoryRead(cl, "https://"+addr, session, sam)
 	if err != nil {
 		return fail(P6Read, fmt.Errorf("%v\n%s", err, redact(combinedLogs(ctx, c), svcPW)))
 	}
-	okf(P6Read, "GET /api/v1/directory/users?q=%s answered %d item(s), including the user created on the DC a moment ago", sam, n)
+	okf(P6Read, "POST /api/v1/directory/search q=%s answered %d item(s), including the user created on the DC a moment ago", sam, n)
 
 	// ---- the verdict on the network.
 	time.Sleep(time.Second)
@@ -637,13 +639,34 @@ func signIn(cl *http.Client, base, user, pw, seed string) (string, error) {
 	return "", fmt.Errorf("the second-factor step answered %d without a session cookie", r.StatusCode)
 }
 
-// directoryRead searches the directory as the signed-in administrator and returns the number of items, which
-// must include sam.
+// directoryRead runs the universal search as the signed-in administrator and returns the number of user hits,
+// which must include sam. The inventory fills by the start-up sync, so the read is retried for a while.
 func directoryRead(cl *http.Client, base, session, sam string) (int, error) {
-	req, _ := http.NewRequest(http.MethodGet, base+"/api/v1/directory/users?q="+sam, nil)
-	req.Header.Set("Cookie", session)
+	payload, _ := json.Marshal(map[string]any{"q": sam, "type": "users"})
+	creq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/auth/csrf", nil)
+	creq.Header.Set("Cookie", session)
+	cr, err := cl.Do(creq)
+	if err != nil {
+		return 0, err
+	}
+	cbody, _ := io.ReadAll(io.LimitReader(cr.Body, 1<<16))
+	_ = cr.Body.Close()
+	if cr.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("the CSRF value request answered %d: %s", cr.StatusCode, strings.TrimSpace(string(cbody)))
+	}
+	var csrf struct {
+		Header string `json:"header"`
+		Value  string `json:"value"`
+	}
+	if err := json.Unmarshal(cbody, &csrf); err != nil || csrf.Header == "" || csrf.Value == "" {
+		return 0, fmt.Errorf("the CSRF value answer is not {header,value}")
+	}
 	var body []byte
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(time.Second) {
+	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(2 * time.Second) {
+		req, _ := http.NewRequest(http.MethodPost, base+"/api/v1/directory/search", bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Cookie", session)
+		req.Header.Set(csrf.Header, csrf.Value)
 		r, err := cl.Do(req)
 		if err != nil {
 			return 0, err
@@ -654,13 +677,19 @@ func directoryRead(cl *http.Client, base, session, sam string) (int, error) {
 			return 0, fmt.Errorf("the directory read answered %d: %s", r.StatusCode, strings.TrimSpace(string(body)))
 		}
 		var v struct {
-			Items []json.RawMessage `json:"items"`
+			Groups []struct {
+				Items []json.RawMessage `json:"items"`
+			} `json:"groups"`
 		}
 		if err := json.Unmarshal(body, &v); err != nil {
-			return 0, fmt.Errorf("the directory read answered a body that is not {items:[…]}: %v", err)
+			return 0, fmt.Errorf("the directory read answered a body that is not {groups:[…]}: %v", err)
 		}
-		if len(v.Items) > 0 && strings.Contains(string(body), sam) {
-			return len(v.Items), nil
+		n := 0
+		for _, g := range v.Groups {
+			n += len(g.Items)
+		}
+		if n > 0 && strings.Contains(string(body), sam) {
+			return n, nil
 		}
 		if time.Now().After(deadline) {
 			return 0, fmt.Errorf("the directory read did not list %s: %s", sam, strings.TrimSpace(string(body)))

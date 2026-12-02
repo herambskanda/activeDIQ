@@ -1010,7 +1010,7 @@ replicated-logon thresholds (spec §6.4) is `Min: 30` on USR-03's `days` paramet
   start-up.
 
 **As built (T-0960, row B5): `internal/modules/reports/library`.**
-- **Files.** `usr-01.v1.json`, `usr-02.v1.json`, `usr-03.v1.json`, `usr-05.v1.json` (lower case, one file per
+- **Files.** `usr-01.v1.json`, `usr-02.v1.json`, `usr-03.v1.json`, `usr-05.v1.json`, plus the T-1478 v2 files (usr-03 is v3: main's v2 from T-1485 is immutable and keeps dn) (lower case, one file per
   (ID, version)); `LOCK` (sha256sum lines, RP7 checks it in CI); `crosswalk.tsv` (all 54 ME names of spec §6.2:
   name, report ID, title, preset, pending note). `Load(fsys, Options{Datasets, Registry})` is strict (unknown
   member, bad operator, file name not `<id>.v<n>.json`, a hash that differs, a file not in `LOCK`, a listed file
@@ -1019,8 +1019,8 @@ replicated-logon thresholds (spec §6.4) is `Min: 30` on USR-03's `days` paramet
   method that changes a definition.
 - **Search.** `Resolve(name)` is an exact ME name (case, hyphen and spacing do not matter: "Locked-Out Users");
   `Search(q, n)` ranks exact name, name prefix, every word in a name, then report title or ID. A name whose
-  report or preset is not shipped answers with `Available=false`; "Users Without Managers" is pending on
-  T-1041 (the `manager` attribute is not collected). The crosswalk and the presets must agree both ways at load.
+  report or preset is not shipped answers with `Available=false`; "Users Without Managers" ships as USR-01 v2
+  preset `without_manager` (T-1478). The crosswalk and the presets must agree both ways at load.
 - **Locked hidden groups.** `HiddenGroup.Locked` is a narrowing the admin cannot undo: the rows are counted in the
   run header and `ShowHidden` naming it is refused (`unknown_parameter`). USR-03 uses it for `sync_off`
   (AC-16): rows of a domain with `msDS-LogonTimeSyncInterval = 0` (dataset column `logon_sync_interval_days`) are
@@ -1032,8 +1032,10 @@ replicated-logon thresholds (spec §6.4) is `Min: 30` on USR-03's `days` paramet
   (`service_accounts`, showable, reason column in the grid).
 - **Dataset columns added to `inventory.users`** (`logon_recorded`, `days_since_logon`, `days_to_account_expiry`,
   `logon_sync_interval_days`; `directory/inventory/datasets*.go`): RP11 still passes, they hold ints and enums only.
-- **Deviations from spec §6.2, each closed by T-1041 (a v2 file then):** "OU path" is the `dn` column (allowed by
-  the DN disclosure rule); no "Manager" column and no "Users Without Managers" preset; USR-03 shows one more
+- **v2 (T-1478).** `usr-01/02/03/05.v2.json` swap `dn` for the scope-masked `ou_path` column (the `ou_path_is_dn`
+  caveat is gone from them); USR-01 v2 adds `manager_name` and the `without_manager` preset (`has_manager = false`
+  and `manager_read_state = not_observed`, so a user whose manager was never read is not listed as lacking one).
+  The v1 files stay and are in `LOCK`. Remaining deviation from spec §6.2: USR-03 shows one more
   column (`probable_service_account_reason`). Not done: the per-domain threshold floor
   `max(30, interval)` (the floor is 30 for every domain).
 - **Served by the API (T-1105): `modules/reports/definitions.go`.** `Handlers.Library` (an interface over `List`, `Search`,
@@ -1283,36 +1285,10 @@ and `Via` grants contribute nothing. A target is built from the inventory row wi
 
 ### 4.7 Search consumes the same scope (T-0875, m2-plan decision 4)
 
-> **2026-10-31, ADR-0011 (`proposed`, T-1093):** universal search moves to the inventory. It is one statement
-> compiled by `reportsql.CompileSearch`, trimmed by the `scopeSQL` of §4.3 in that statement, and it uses no
-> `Admits`. The live path below stays only until T-1127 deletes it, together with `SearchRoots` and `Admits`.
-
-`GET /directory/users` (`modules/directory`) trims to the caller's `ReadScope` for `directory.read`. The
-design choice (directory-engineer): **push the include roots to the directory, then decide each result
-in memory** rather than filter through inventory.
-
-- **Producer.** `directory.ReadScopes` is a one-method port (`ReadScope(ctx, tenant, chain, perm)`); the
-  composition root implements it over `rbac.ReadScopes.For` and a transaction (T-0916). The handler
-  names the chain from the console session only: a token principal does not carry its token, so it is
-  refused (403) rather than read with its owner's wider scope. No producer, `ErrOwnerDead`,
-  `ErrTokenRefused`, `ErrUnsupportedChain` and `ErrDenied` are 403 and search nothing.
-- **Roots.** `ReadScope.SearchRoots(connection)` gives the include roots of the grants that can admit
-  anything (naming context and subtree become `SUBTREE`, one-level `ONE_LEVEL`). `client.UserSearch`
-  sends them as the `ScopedSearch` roots, so the directory returns nothing outside every include. A
-  scope with no roots in the connection answers empty without a directory call.
-- **Decision.** Excludes, the token layer and chain completeness are not roots. `ReadScope.Admits(ObjectView)`
-  decides each result from its live parent chain (the entry's `parent_guid`, then one container read per
-  distinct parent per search, memoised, budget 2000 reads). Chains come from the directory, never from
-  inventory ancestry, which is stale until P2. An incomplete chain, a loop, a vanished parent or a spent
-  budget is not admitted. `Admits` is a second renderer of the terms (beside the SQL one) and lives in
-  `authz`, the only package besides `reportsql` that may read `Terms`/`Token` (RP2); the rbac property test
-  `Test_ReadScope_matches_read_oracle` holds it to `AuthorizeRead` for every object.
-- **Counts after trimming (LF-39).** The 1,000-match cap and the limit count admitted users only; the
-  response has no count and no truncation mark.
-- **Known limits.** An OU root is sent with the forest root as `nc_guid` (a scope term carries no NC), so
-  a child-domain OU root relies on the connector resolving the GUID on the bound DC. The token layer is
-  applied after the query, not pushed into the roots, so a narrow token on a broad grant reads more
-  candidates than it returns.
+> **ADR-0011, T-1474:** universal search is one statement compiled by `reportsql.CompileSearch` and trimmed by
+> the `scopeSQL` of §4.3 in that statement. The live-LDAP user search (`GET /directory/users`, `client.UserSearch`)
+> and its in-memory scope decision (`ReadScope.SearchRoots` and `ReadScope.Admits`, with `ObjectView`) were
+> deleted by T-1474; `reportsql` is the only package that renders a scope (RP2, SE1).
 
 ### 4.7a As built (T-1095): the search index, the statement and the port
 
@@ -2135,7 +2111,7 @@ Every check has a failing fixture.
 | ID | Kind | Fails when | Enforces |
 | --- | --- | --- | --- |
 | RP1 | static (FF-SP2 `sqlconst`) | a conversion to `reportsql.CompiledSQL`, or a composite literal of `reportsql.Query`, appears outside `store/reportsql`; or `report.SQL` is called with a non-constant argument | P5 rule 3; §3.3 |
-| RP2 | static | `(authz.ReadScope).Terms` or `.Token` is called outside `authz` and `store/reportsql`, or `authz.NewReadScope` outside `rbac` and `authz` (non-test files) | one producer, one renderer (§4) |
+| RP2 | static | `(authz.ReadScope).Terms` or `.Token` is called outside `store/reportsql` (T-1474), or `authz.NewReadScope` outside `rbac` and `authz` (non-test files) | one producer, one renderer (§4) |
 | RP3 | static | under `internal/modules/reports/**`, a package other than `…/reports/run` calls `reportsql.Compile`, `CompileCount` or `Exec` | ADR-0010 rule 4 |
 | RP4 | test (B4) | `Test_expired_run_is_not_served`; also: the row trigger refuses an insert or update once the run is `succeeded`, and the state trigger refuses every edge not in §6.2 | ADR-0010 rules 2 and 5; §6.2 |
 | RP5 | test (B9) | `Test_export_digest_equals_run_digest` | ADR-0010 rule 4, AC-50 |

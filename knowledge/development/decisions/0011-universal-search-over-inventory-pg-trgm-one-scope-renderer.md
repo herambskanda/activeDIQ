@@ -1048,8 +1048,7 @@ in the nightly job. Each static check has a failing self-test fixture (T-1126).
   - **Who may use `Connections()`.** Outside `authz` and `reportsql`, `ReadScope.Connections()` is
     allowed only in `internal/modules/reports/run`, `internal/directory/search` and
     `internal/directory/inventory` (E3), where it labels freshness.
-  - **`Admits` and `SearchRoots`** are called nowhere outside `authz`. Until T-1127 deletes them,
-    `internal/directory/client/usersearch.go` is the one listed exception, reported as `pending`.
+  - **`Admits` and `SearchRoots`** were deleted by T-1474 (with `client.UserSearch`); the `scope-members` rule stays as a guard against their return.
   - **`reportsql.CompileSearch` and `reportsql.CompileTree`** (E3) are called only from
     `internal/directory/inventory`. The set of exported `reportsql` functions reaching `planScope`/`scopeSQL` equals exactly
     those four entries (go/types); `planScope` and `scopeSQL` are each defined exactly once, in
