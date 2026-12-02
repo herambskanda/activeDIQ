@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/skenzeriq/activediq/tools/analyzers/policy"
 )
 
 const (
@@ -361,6 +363,21 @@ func TestO2TypedOnTheRepository(t *testing.T) {
 	for _, v := range vs {
 		if v.Check == "O2" {
 			t.Errorf("O2 type-aware on the repository: %v", v)
+		}
+	}
+}
+
+// TestProtocolImportsCoverPolicy keeps O2 from drifting from the shared library list.
+func TestProtocolImportsCoverPolicy(t *testing.T) {
+	have := map[string]bool{}
+	for _, p := range protocolImports {
+		have[p] = true
+	}
+	for _, l := range [][]string{policy.LDAPLibraries, policy.KerberosLibraries, policy.GraphLibraries} {
+		for _, p := range l {
+			if !have[p] {
+				t.Errorf("O2 protocolImports lacks policy library %q", p)
+			}
 		}
 	}
 }

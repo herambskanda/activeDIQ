@@ -1,0 +1,28 @@
+=== RUN   TestLabGroupDatasetsMatchLDAPAndTokenGroupsWindows
+    lab_groups_winlab_test.go:78: [windows] read 6255 principals + ranged member lists over LDAPS in 1.23s
+=== RUN   TestLabGroupDatasetsMatchLDAPAndTokenGroupsWindows/pg16
+    lab_groups_test.go:288: [windows] 6094 accounts, 161 groups; 0 member DNs without a principal in the NC (FSPs on Samba)
+    lab_groups_test.go:311: [windows] TIMING populate of 6255 objects (edges + closure refresh): 1m47.944s
+    lab_groups_test.go:317: [windows] TIMING inventory.groups (161 rows, both counts): 2.703s
+    lab_groups_test.go:320: [windows] TIMING inventory.group_members (17873 rows): 2.92s
+    lab_groups_test.go:352: [windows] tokenGroups oracle: 6089 accounts read in 7.018s
+    lab_groups_test.go:400: [windows] 108 groups under OU=Managed,DC=win,DC=activediq,DC=test compared (10 distribution groups against the LDAP walk, the rest against tokenGroups; 10149 account memberships)
+    lab_groups_test.go:464: [windows] TIMING reference ranged ldapsearch of GG-Oracle-1501: 95ms
+    lab_groups_test.go:464: [windows] TIMING reference ranged ldapsearch of GG-Oracle-6000: 194ms
+    lab_groups_test.go:494: seed: GG-Oracle-PrimaryOnly has 1 member values; it must be primary-group-only
+=== RUN   TestLabGroupDatasetsMatchLDAPAndTokenGroupsWindows/pg18
+    lab_groups_test.go:288: [windows] 6094 accounts, 161 groups; 0 member DNs without a principal in the NC (FSPs on Samba)
+    lab_groups_test.go:311: [windows] TIMING populate of 6255 objects (edges + closure refresh): 1m28.555s
+    lab_groups_test.go:317: [windows] TIMING inventory.groups (161 rows, both counts): 1.977s
+    lab_groups_test.go:320: [windows] TIMING inventory.group_members (17873 rows): 2.341s
+    lab_groups_test.go:352: [windows] tokenGroups oracle: 6089 accounts read in 6.686s
+    lab_groups_test.go:400: [windows] 108 groups under OU=Managed,DC=win,DC=activediq,DC=test compared (10 distribution groups against the LDAP walk, the rest against tokenGroups; 10149 account memberships)
+    lab_groups_test.go:464: [windows] TIMING reference ranged ldapsearch of GG-Oracle-1501: 87ms
+    lab_groups_test.go:464: [windows] TIMING reference ranged ldapsearch of GG-Oracle-6000: 210ms
+    lab_groups_test.go:494: seed: GG-Oracle-PrimaryOnly has 1 member values; it must be primary-group-only
+--- FAIL: TestLabGroupDatasetsMatchLDAPAndTokenGroupsWindows (276.72s)
+    --- FAIL: TestLabGroupDatasetsMatchLDAPAndTokenGroupsWindows/pg16 (146.10s)
+    --- FAIL: TestLabGroupDatasetsMatchLDAPAndTokenGroupsWindows/pg18 (129.34s)
+FAIL
+FAIL	github.com/skenzeriq/activediq/internal/compose/server	314.696s
+FAIL

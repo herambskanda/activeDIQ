@@ -12,7 +12,7 @@ import (
 )
 
 func TestSymlinkAndNonRegularRefused(t *testing.T) {
-	d := t.TempDir()
+	d := privDir(t)
 	target := filepath.Join(d, "target")
 	if err := os.WriteFile(target, []byte("t"), 0o666); err != nil {
 		t.Fatal(err)
@@ -33,7 +33,7 @@ func TestSymlinkAndNonRegularRefused(t *testing.T) {
 }
 
 func TestOwnedBy(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "f")
+	p := filepath.Join(privDir(t), "f")
 	if err := os.WriteFile(p, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestOwnedBy(t *testing.T) {
 }
 
 func TestCreateTempIsOwnerOnlyBeforeWrite(t *testing.T) {
-	f, err := CreateTemp(t.TempDir(), ".baseline-*")
+	f, err := CreateTemp(privDir(t), ".baseline-*")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestOpenAppendRefusesSymlinkToOwnFile(t *testing.T) {
 
 // T-0331 AC2: a baseline with a second hard link is refused and not chmodded.
 func TestHardLinkedBaselineRefused(t *testing.T) {
-	d := t.TempDir()
+	d := privDir(t)
 	other := filepath.Join(d, "other")
 	if err := os.WriteFile(other, []byte("o"), 0o644); err != nil {
 		t.Fatal(err)
@@ -110,7 +110,7 @@ func TestHardLinkedBaselineRefused(t *testing.T) {
 // victim after the open and before the checks; the correction must land on the opened file, and the
 // victim must be left alone.
 func TestSwapAfterOpenCorrectsOpenedFileNotPath(t *testing.T) {
-	d := t.TempDir()
+	d := privDir(t)
 	p := filepath.Join(d, "b.jsonl")
 	if err := os.WriteFile(p, []byte("old\n"), 0o666); err != nil {
 		t.Fatal(err)
@@ -159,7 +159,7 @@ func TestSwapAfterOpenCorrectsOpenedFileNotPath(t *testing.T) {
 
 // A dangling symlink at the path must not be followed to create its target.
 func TestDanglingSymlinkNotFollowedOnCreate(t *testing.T) {
-	d := t.TempDir()
+	d := privDir(t)
 	target := filepath.Join(d, "target")
 	p := filepath.Join(d, "b.jsonl")
 	if err := os.Symlink(target, p); err != nil {
@@ -175,7 +175,7 @@ func TestDanglingSymlinkNotFollowedOnCreate(t *testing.T) {
 
 // A FIFO at the path neither blocks the open nor is accepted.
 func TestFIFORefusedWithoutBlocking(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "b.jsonl")
+	p := filepath.Join(privDir(t), "b.jsonl")
 	if err := syscall.Mkfifo(p, 0o600); err != nil {
 		t.Skipf("mkfifo: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestFIFORefusedWithoutBlocking(t *testing.T) {
 
 // Our own file with the owner write bit removed is narrower than 0600: still corrected, as before.
 func TestOwnerReadOnlyFileCorrected(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "b.jsonl")
+	p := filepath.Join(privDir(t), "b.jsonl")
 	if err := os.WriteFile(p, []byte("old\n"), 0o400); err != nil {
 		t.Fatal(err)
 	}

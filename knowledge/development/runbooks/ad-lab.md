@@ -130,7 +130,7 @@ tier (50k users) and a second DC (`2dc`) are not built yet — see §8.
   (security groups; distribution groups are never in a token, so they use (2)), (2) an independent walk over
   the LDAP `member` values plus `primaryGroupID`, (3) `ldapsearch` run inside the DC container with explicit
   `member;range=` pages. The Windows twin is `TestLabGroupDatasetsMatchLDAPAndTokenGroupsWindows` (tags
-  `lab,windowslab`; needs the same OU seeded on dc1 plus an FSP in `GG-Oracle-Top`). Measured times are logged
+  `lab,windowslab`; seeded on dc1 by `lab/windows/bin/group-oracle-seed`, windows-lab.md §28; run 2026-11-25 passes). Measured times are logged
   as `TIMING` lines. Samba reference run: populate of 6,761 objects incl. closure 1m46s (pg16) / 2m16s (pg18);
   `inventory.groups` 2.5-3.2 s; `inventory.group_members` (40,219 rows) 3.0-3.4 s; reference ranged
   ldapsearch 0.3-0.7 s; tokenGroups of 6,562 accounts 24 s.
@@ -306,3 +306,24 @@ Entra arm then also needs a Graph fake. Open gaps: T-0830
 `make fitness-operation` (T-0393) runs every manifest test on each invocation (Docker needed) and fails if one is
 missing, failed or skipped; add `-o8-lab` (`go run ./tools/fitness/operation -o8-lab`, lab up) to run the Samba
 arm too. See ci-and-build.md, `fitness-operation`.
+
+## 11. FullCycle on the lab (T-1243)
+
+`make lab-test-fullcycle` (Samba, standard tier, ~5 min per PostgreSQL version) runs the real `sync.full` job through the
+real connector (in-process, real gRPC hop, LDAPS) and compares the inventory with ground truth read by a **separate**
+LDAPS session: `internal/compose/server/fullcycle_lab_test.go`. Pinned: the object set (GUID for GUID, 7,045 listed + 14 delivered
+with an unlisted parent); each object's parent, nearest-first ancestry and `ancestry_complete`; the `inventory_ancestors`
+edge count; the stored DN of every object (7 special-character and 7 non-ASCII DNs); `enabled`, account expiry and lockout of
+every user and computer; the member edges of every group from the ranged read (GG-Big 3,000, GG-Oracle-1501/6000, nested and
+`GG-Cycle-*`); primary-group edges (group → user) from `primaryGroupID`.
+
+| Case | Samba | Windows (`windowslab` tag, `TestLabFullCycleGroundTruthWindows`) |
+| --- | --- | --- |
+| objects, ancestry, DN, account state, member and primary-group counts | asserted | same oracle; needs `make windows-lab-up`, `gssapi-lab keytab`, `OU=GroupOracle` seeded (>1,500-member group) |
+| ranged member retrieval | Samba returns all values of an unranged read, so the connector's own paging is proven by the 6,000-member group via explicit ranges | Windows ranges by itself (MaxValRange); the same group proves the connector follows the range |
+| foreign security principals as members | their S-1-5-x objects are not delivered; the edge is kept, target undelivered | FSP rows delivered (T-1070 seed adds one to GG-Oracle-Top) |
+| deleted objects (Recycle Bin) | not in the full read by design | not in the full read; DirSync tombstones are T-1193's |
+| bind | simple bind over verified LDAPS | GSSAPI + channel binding from the keytab |
+
+The Windows arm is written and vet-clean but **not run here**: no Windows lab is up in this environment, so it is PENDING
+until `make windows-lab-up` is available; it fails (never skips) when the lab, keytab or seed is missing.

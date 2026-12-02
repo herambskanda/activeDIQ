@@ -1,0 +1,14 @@
+    fullcycle_lab_test.go:478: [samba] ground truth: 7089 entries, 7059 deliverable
+    fullcycle_lab_test.go:478: [samba] seed teeth: biggest group 6000 members, 7 special-char DNs, 7 non-ASCII DNs, 196 disabled, 150 expiry set, 25 locked
+    fullcycle_lab_test.go:310: [samba] inventory: 7059 objects (7059 live)
+    fullcycle_lab_test.go:382: [samba] ancestry edges: inventory 28112, directory 28112 (14 objects with an unlisted parent, ancestry_complete false); bad ancestry 0, bad DN 0, bad account state 0
+    fullcycle_lab_test.go:425: [samba] member edges over 195 groups: inventory 18578, directory 18578 (largest group 6000)
+    fullcycle_lab_test.go:450: [samba] primary-group edges: inventory 6562 of directory 6562
+    fullcycle_lab_test.go:310: [samba] inventory: 7059 objects (7059 live)
+    fullcycle_lab_test.go:382: [samba] ancestry edges: inventory 28112, directory 28112 (14 objects with an unlisted parent, ancestry_complete false); bad ancestry 0, bad DN 0, bad account state 0
+    fullcycle_lab_test.go:425: [samba] member edges over 195 groups: inventory 18578, directory 18578 (largest group 6000)
+    fullcycle_lab_test.go:450: [samba] primary-group edges: inventory 6562 of directory 6562
+--- PASS: TestLabFullCycleGroundTruthSamba (469.52s)
+    --- PASS: TestLabFullCycleGroundTruthSamba/pg16 (252.71s)
+    --- PASS: TestLabFullCycleGroundTruthSamba/pg18 (212.78s)
+ok  	github.com/skenzeriq/activediq/internal/compose/server	522.700s

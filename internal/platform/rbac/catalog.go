@@ -2,6 +2,7 @@ package rbac
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -70,6 +71,9 @@ func ValidateRoles(rs []Role) error {
 	return nil
 }
 
+// ErrBuiltInConflict means a role row holds a built-in role's name but is not that built-in role.
+var ErrBuiltInConflict = errors.New("rbac: a non-built-in role holds a built-in role name; rename or remove it")
+
 // SeedBuiltIns inserts the built-in roles for a tenant, idempotently. Existing rows are left as they are.
 func SeedBuiltIns(ctx context.Context, tx store.Tx, t tenant.ID) error {
 	rs := BuiltInRoles()
@@ -78,10 +82,17 @@ func SeedBuiltIns(ctx context.Context, tx store.Tx, t tenant.ID) error {
 	}
 	for _, r := range rs {
 		var id string
+		var builtIn bool
+		var tier int
 		err := tx.QueryRow(ctx, `INSERT INTO public.authz_roles (tenant_id, role_name, built_in, tier) VALUES ($1::uuid, $2, true, $3)
-ON CONFLICT (tenant_id, role_name) DO UPDATE SET role_name = EXCLUDED.role_name RETURNING id::text`, t.String(), r.Name, int(r.Tier)).Scan(&id)
+ON CONFLICT (tenant_id, role_name) DO UPDATE SET role_name = EXCLUDED.role_name RETURNING id::text, built_in, tier`, t.String(), r.Name, int(r.Tier)).Scan(&id, &builtIn, &tier)
 		if err != nil {
 			return fmt.Errorf("rbac: seeding role %q: %w", r.Name, err)
+		}
+		// A same-named custom role (or one at another tier) must never be adopted: it would receive the
+		// built-in's permissions, possibly Tier-0 ones, without any operator action.
+		if !builtIn || tier != int(r.Tier) {
+			return fmt.Errorf("rbac: seeding role %q: %w", r.Name, ErrBuiltInConflict)
 		}
 		for _, p := range r.Permissions {
 			if _, err := tx.Exec(ctx, `INSERT INTO public.authz_role_permissions (tenant_id, role_id, permission) VALUES ($1::uuid, $2::uuid, $3)

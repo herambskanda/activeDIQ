@@ -10,7 +10,7 @@ import { preMergeSettings, splitTrain } from '../lib/premerge.mjs';
 import { advanceTicket, claimTicket, createTicket, setTicketLinks, unblockTicket } from '../lib/tickets.mjs';
 import { ensureWorktree, landedCommit } from '../lib/worktree.mjs';
 import { buildMergeQueue } from '../lib/mergequeue.mjs';
-import { appendEvent, listEntities, readRecentEvents } from '../lib/store.mjs';
+import { appendEvent, listEntities, readRecentEvents, updateEntity } from '../lib/store.mjs';
 import { commitAll, git, initRepo, makeFactory, ticketInput } from './helpers.mjs';
 
 // Like mergetrain.test.mjs, but each finding names the file the faulty ticket changed
@@ -135,5 +135,21 @@ test('only the tickets that fit the next train are screened, and tickets already
     await screen(d, f);
     assert.equal(byId(f)[b.id].status, 'in_progress', 'b was screened and failed');
     assert.equal(byId(f)[a.id].status, 'done');
+  } finally { f.cleanup(); }
+});
+
+test('F3: a ticket held for an interaction (merge_after) is never pre-screened', async () => {
+  const f = setup();
+  try {
+    const held = await finished(f, 'held');
+    updateEntity(f.ctx, 'tickets', held.id, (t) => { t.merge_after = ['T-9998']; });
+    const d = dispatcher(f);
+    busy(d);
+    await screen(d, f);
+    assert.deepEqual(f.runs(), [], 'no pre-screen run for the held ticket');
+    assert.equal(byId(f)[held.id].status, 'done');
+    updateEntity(f.ctx, 'tickets', held.id, (t) => { t.merge_after = null; });
+    await screen(d, f);
+    assert.ok(f.runs().length > 0, 'the same ticket without the hold is pre-screened');
   } finally { f.cleanup(); }
 });

@@ -50,6 +50,12 @@ func testStorePoolReset(t *testing.T, withPrepare bool) {
 		if err := e.d.ExecOwner(ctx, `GRANT TEMPORARY ON DATABASE `+pgx.Identifier{e.d.Name}.Sanitize()+` TO activediq_app`); err != nil {
 			t.Fatal(err)
 		}
+		// The installer withholds the session-level advisory locks from the runtime role (T-2558); this test is
+		// about the reset, so it hands one back after Open to prove the reset releases it.
+		e.d.Break(t, storetest.Breach{
+			Setup:    []string{`GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO activediq_app`},
+			Teardown: []string{`REVOKE EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) FROM activediq_app`},
+		})
 		var base sessionView
 		if err := e.db.WithTenant(ctx, e.b, func(ctx context.Context, tx Tx) (err error) { base, err = readSession(ctx, tx); return }); err != nil {
 			t.Fatal(err)

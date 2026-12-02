@@ -24,7 +24,7 @@
     "main_branch": "main",
     "pre_merge": {
       "enabled": true,
-      "argv": ["make", "-k", "-j2", "-O", "ci"],
+      "argv": ["make", "-k", "-j3", "-O", "ci"],
       "timeout_minutes": 180,
       "reserved_slots": 2,
       "keep_unread_moves": true,
@@ -36,7 +36,7 @@
       "retry_failed_jobs": true,
       "baseline_daily_refresh": true,
       "train_prescreened_max": 6,
-      "train_check_argv": null,
+      "train_check_argv": ["make", "-k", "prescreen"],
       "train_size_max": 2,
       "train_size": 1,
       "max_gate_failures": 2,
@@ -55,7 +55,7 @@
       "enabled": true,
       "argv": ["make", "-k", "ci-full"],
       "timeout_minutes": 150,
-      "cooldown_minutes": 15,
+      "cooldown_minutes": 240,
       "raise_ticket": true
     },
     "permission_mode": "auto",
@@ -83,6 +83,9 @@
       "sonnet": [
         "medium",
         "high"
+      ],
+      "opus": [
+        "medium"
       ]
     },
     "escalation_only": {
@@ -97,6 +100,9 @@
       "sonnet": [
         "medium",
         "high"
+      ],
+      "opus": [
+        "medium"
       ]
     }
   },
