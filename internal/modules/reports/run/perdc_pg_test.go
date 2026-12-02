@@ -436,3 +436,22 @@ func TestPerDCRunWithoutAReaderFailsConnectionUnavailable(t *testing.T) {
 }
 
 var _ = fmt.Sprintf
+
+// T-2552: a domain that counts 0 DCs in scope fails the run closed, before any DC is asked; it is never an
+// estimate of 0 reads that slips under the cap.
+func TestPerDCRunWithNoDCInScopeFailsClosed(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setupWith(t, s, &pdConf{n: 10})
+		f := &fakeDCs{}
+		e.perDC(f)
+		r := e.create(alice, pdColumns)
+		e.work()
+		got := e.get(r.ID)
+		if got.State != run.StateFailed || got.Failure != run.FailConnectionUnavailable {
+			t.Fatalf("run = %s / %s", got.State, got.Failure)
+		}
+		if reads, objs, _, _ := f.snapshot(); reads != 0 || objs != 0 {
+			t.Fatalf("DC reads made for a domain with no DC: %d calls, %d objects", reads, objs)
+		}
+	})
+}
