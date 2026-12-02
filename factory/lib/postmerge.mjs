@@ -13,6 +13,8 @@ import {
 } from './premerge.mjs';
 import { learnReads } from './testreads.mjs';
 
+const besidePgSlots = () => ({ ACTIVEDIQ_TEST_PG_POOL: 'main', ACTIVEDIQ_TEST_PG_MAX: process.env.ACTIVEDIQ_MAIN_PG_MAX || '6' });
+
 export const POST_MERGE_VERIFY_DEFAULTS = Object.freeze({
   enabled: false,
   argv: ['make', '-k', 'ci-full'],
@@ -115,7 +117,10 @@ function writeKnownFindings(ctx, sha, findings) {
  * @param {{signal?: AbortSignal}} [opts]
  * @returns {Promise<{sha: string, previousSha: string|null, code: number, newFindings: string[], log: string}>}
  */
-export async function runPostMergeVerify(ctx, settings, mainSha, { signal, guard = null } = {}) {
+export async function runPostMergeVerify(base, settings, mainSha, { signal, guard = null } = {}) {
+  // Beside a gate run, every command of this run (re-runs included) waits for PostgreSQL test slots of its own, fewer
+  // than the gate's: the gate never queues behind it.
+  const ctx = guard && settings.beside_gate ? { ...base, gateExtraEnv: { ...besidePgSlots(), ...base.gateExtraEnv } } : base;
   const run = runTag();
   const dir = path.join(scratchRoot(ctx), `verify-${mainSha.slice(0, 12)}-${run}`);
   const log = path.join(gateDir(ctx), `verify-${mainSha.slice(0, 12)}-${run}.log`);

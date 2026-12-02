@@ -57,3 +57,10 @@ test('single tests of other packages run beside the affected packages; no packag
   assert.equal(bad.status, 1, bad.stdout);
   assert.match(bad.stdout, /^--- FAIL: TestC /m);
 });
+
+test('single tests cut off by a time limit are not a pass', () => {
+  const dir = fixture(false);
+  const r = spawnSync('python3', [script, '--exactly-once', '--only=TestA', '--only-packages=./slow'], { cwd: dir, encoding: 'utf8', env: { ...process.env, LIGHT_MINUTES_GO: '0.000001' } });
+  assert.equal(r.status, 124, r.stdout + r.stderr);
+  assert.match(r.stdout, /^light-incomplete go .*single tests/m);
+});

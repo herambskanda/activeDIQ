@@ -739,6 +739,9 @@ export function gateEnv(ctx) {
   };
 }
 
+/** What workers, quick checks and the pre-done check take: the unnamed slot pool with the harness's defaults, never the gate's. */
+export const WORKER_PG_SLOTS = Object.freeze({ ACTIVEDIQ_TEST_PG_POOL: '', ACTIVEDIQ_TEST_PG_MAX: '' });
+
 const PHASES = ['quick', 'fitness', 'go', 'main'];
 
 /**
@@ -748,8 +751,7 @@ const PHASES = ['quick', 'fitness', 'go', 'main'];
  */
 export function lightEnv(ctx) {
   const s = preMergeSettings(ctx.config);
-  // Quick checks share the unnamed slot pool with the workers (empty = the harness's defaults), never the gate's.
-  const out = { ACTIVEDIQ_TEST_PG_POOL: '', ACTIVEDIQ_TEST_PG_MAX: '' };
+  const out = { ...WORKER_PG_SLOTS };
   if (s.prescreen_phase_minutes) {
     for (const k of PHASES) out[`LIGHT_MINUTES_${k.toUpperCase()}`] = String(s.prescreen_phase_minutes[k]);
     out.LIGHT_STATE = path.join(ctx.stateDir, 'lightfilter');

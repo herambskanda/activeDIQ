@@ -224,6 +224,35 @@ describe('this repository', () => {
   });
 });
 
+describe('the files the repair of main added', () => {
+  let real;
+  before(async () => { real = await readTree(path.join(REAL_FACTORY, '..')); });
+  const plan = (f) => planChanges(real, [{ status: 'M', path: f }], ARGV);
+  const runs = (f, ...jobs) => { const p = plan(f); assert.ok(p.full || jobs.every((j) => p.jobs.includes(j)), `${f} must run ${jobs.join(', ')}: ${p.jobs.join(' ')}`); return p; };
+  const tests = (f, pkg) => { const p = runs(f, 'test-go'); assert.ok(p.full || p.goPackages.includes(pkg), `${f} must run the tests of ${pkg}: ${p.goPackages.join(' ')}`); };
+
+  test('a golden descriptor runs the proto check, its tests and the proofs', () => {
+    const f = 'tools/fitness/proto/golden/activediq.connector.v1.json';
+    runs(f, 'fitness-proto', 'ci-proof');
+    tests(f, 'tools/fitness/proto');
+  });
+  test('the tunnel server runs its tests and those of the server that mounts it', () => {
+    tests('internal/compose/tunnelserve/tunnelserve.go', 'internal/compose/tunnelserve');
+    tests('internal/compose/tunnelserve/tunnelserve.go', 'internal/compose/server');
+  });
+  test('the template database and the slot pool run the packages that use them', () => {
+    for (const f of ['internal/platform/store/storetest/storetest.go', 'internal/testlab/harnessdocker/slots.go']) tests(f, 'internal/platform/jobs');
+    runs('tools/fitness/pgharness/pgharness.go', 'fitness-tenancy', 'fitness-domain-keys');
+  });
+  test('the Samba lab runs the profile check, whose connector conformance row boots it', () => {
+    for (const f of ['lab/docker-compose.yml', 'lab/samba/entrypoint.sh', 'lab/seed/synth-candidates.sql', 'lab/bin/lab-env']) {
+      assert.ok(real.allFiles.includes(f), f);
+      runs(f, 'fitness-profiles');
+    }
+  });
+  test('the lab make file runs everything', () => assert.equal(plan('lab/lab.mk').full, true));
+});
+
 test('source is split into declarations without being misled by strings and comments', () => {
   const d = declarations('package x\n\n// func no()\nconst s = `\nfunc alsoNot() {}\n`\n\nfunc F() { _ = "a//b" }\n');
   assert.deepEqual(d.map((x) => x.kind), ['head', 'const', 'func']);

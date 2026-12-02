@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Dispatcher } from '../lib/dispatcher.mjs';
 import { readAffectedState } from '../lib/affectedstate.mjs';
-import { completeBaselineFor, preMergeSettings } from '../lib/premerge.mjs';
+import { completeBaselineFor, gateEnv, preMergeSettings } from '../lib/premerge.mjs';
 import { postMergeVerifySettings } from '../lib/postmerge.mjs';
 import { listEntities, readRecentEvents } from '../lib/store.mjs';
 import { commitAll, git, initRepo, makeFactory } from './helpers.mjs';
@@ -124,6 +124,17 @@ describe('the full run of main', () => {
       await dispatcher.maybeVerifyMain();
       assert.equal(dispatcher.heldForFullRun(settings), true);
     }
+  });
+
+  test('beside a gate it has PostgreSQL test slots of its own, so the gate never queues behind it', async () => {
+    const { f, run } = setup({ verify: { beside_gate: true } });
+    const out = path.join(f.root, '.git', 'pool.txt');
+    const sha = commit(f, { Makefile: `ci: check other\n\t@echo "make ci: passed"\ncheck other:\n\t@echo "$@ $$ACTIVEDIQ_TEST_PG_POOL $$ACTIVEDIQ_TEST_PG_MAX" >> ${out}\n` }, 'record the pool');
+    await run();
+    assert.equal(readAffectedState(f.ctx).green.sha, sha);
+    const lines = fs.readFileSync(out, 'utf8').trim().split('\n').sort();
+    assert.deepEqual(lines, ['check main 6', 'other main 6']);
+    assert.equal(gateEnv(f.ctx).ACTIVEDIQ_TEST_PG_POOL, 'gate', 'the gate keeps its own');
   });
 
   test('settings', () => {

@@ -448,6 +448,8 @@ The result is an ordinary `make` command with the package lists as variables, so
 
 **Trains.** `lib/affectedtrain.mjs`: the front ticket always goes; another joins only when it adds at most 3 minutes or half of what a gate of its own would take, up to `max_tickets` (half of it while under 85 % of the last 20 verdicts passed, 2 under 60 %) and an estimate of `train_minutes`. Times come from `factory/affected-timings.json` (`bin/affected-timings <log dir>` rewrites the package times).
 
+**PostgreSQL test slots.** The gate, affected-only or full, uses the pool `gate` (12, `ACTIVEDIQ_GATE_PG_MAX`). A full run of `main` beside it uses the pool `main` (6, `ACTIVEDIQ_MAIN_PG_MAX`), so the gate never queues behind it. Pre-screens and the pre-done check share the workers' unnamed pool.
+
 **The safety net** (`lib/safetynet.mjs`, `post_merge_verify`; live: all of `make -k -j3 -O ci`, timeout 240, cooldown 15, `beside_gate: true`, `nice: 10`, `max_no_verdict: 2`, `max_unverified_hours: 24`, `raise_ticket: true`). It runs whenever `main` is ahead of the last full run, beside a gate run (pre-screens pause for it), at lower CPU priority. With `beside_gate: false` it waits for an idle gate and, after `max_wait_minutes`, holds new gate runs until it is done.
 
 | Outcome of a full run | Effect |

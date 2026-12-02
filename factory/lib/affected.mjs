@@ -54,7 +54,8 @@ export const JOBS = Object.freeze({
   'fitness-stack': { tool: 'tools/fitness/stack', go: true, added: true, paths: ['sidecars/', 'web/package.json', 'web/package-lock.json', 'knowledge/business/licensing/', ADR, 'proto/'] },
   'fitness-tenancy': { tool: 'tools/fitness/tenancy', go: true, paths: ['migrations/'] },
   'fitness-domain-keys': { tool: 'tools/fitness/domainkeys', go: true, paths: ['migrations/', 'knowledge/development/domain/'] },
-  'fitness-profiles': { tool: 'tools/fitness/profiles', go: true, added: true, paths: ['packaging/', 'proto/', 'sidecars/', 'migrations/', `${ADR}0002-deployment-model.md`, 'web/package.json'] },
+  // Its activation row P3 boots the Samba lab (`make fitness-p3`) and runs the connector conformance suite against it.
+  'fitness-profiles': { tool: 'tools/fitness/profiles', go: true, added: true, paths: ['packaging/', 'proto/', 'sidecars/', 'migrations/', `${ADR}0002-deployment-model.md`, 'web/package.json', 'lab/docker-compose.yml', 'lab/samba/', 'lab/seed/', 'lab/bin/'] },
   'fitness-proto': { tool: 'tools/fitness/proto', go: true, paths: ['proto/'] },
   'fitness-safeprim': { tool: 'tools/fitness/safeprim', go: true, added: true, paths: ['sidecars/', 'web/package.json', 'testdata/safe-primitives/'] },
   'fitness-corpus': { tool: 'tools/fitness/corpus', go: true, paths: ['testdata/safe-primitives/'] },

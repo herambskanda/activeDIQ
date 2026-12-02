@@ -400,3 +400,14 @@ test('logs and cached results of main older than a week are removed', () => with
   assert.equal((await f.advance()).code, 0);
   assert.deepEqual([fs.existsSync(old), fs.existsSync(recent)], [false, true]);
 }));
+
+test('its checks wait for the PostgreSQL test slots of the workers, never for those of the merge gate', async () => {
+  const f = await setup({ checks: [{ name: 'env', argv: ['sh', '-c', 'echo "pool=[$ACTIVEDIQ_TEST_PG_POOL] max=[$ACTIVEDIQ_TEST_PG_MAX]" >> "$RUNS"'], paths: ['src/'], minutes: 1 }] });
+  try {
+    f.write('src/b');
+    f.toReview();
+    const r = await f.advance();
+    assert.equal(r.code, 0, r.text);
+    assert.match(fs.readFileSync(f.runs, 'utf8'), /^pool=\[\] max=\[\]$/m);
+  } finally { f.cleanup(); }
+});

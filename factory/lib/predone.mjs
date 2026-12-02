@@ -21,7 +21,7 @@ import { branchName, worktreePath } from './worktree.mjs';
 import { inScope } from './culprit.mjs';
 import {
   addDetached, applyMigrationRenumber, assertTreeIntact, dropWorktree, excuseRefFindings, extractFindings,
-  gateEnv, killedJobs, newFindings, planRenumber, preMergeSettings, readLog, runLogged, runTag,
+  gateEnv, killedJobs, newFindings, planRenumber, preMergeSettings, readLog, runLogged, runTag, WORKER_PG_SLOTS,
 } from './premerge.mjs';
 
 export const PRE_DONE_DEFAULTS = Object.freeze({
@@ -169,7 +169,7 @@ async function runCheck(run, check, dir, side) {
   const started = Date.now();
   let ran;
   try {
-    ran = await runLogged(check.argv, dir, log, { timeoutMs: limit, signal, env: { ...gateEnv(ctx), ...settings.env } });
+    ran = await runLogged(check.argv, dir, log, { timeoutMs: limit, signal, env: { ...gateEnv(ctx), ...WORKER_PG_SLOTS, ...ctx.gateExtraEnv, ...settings.env } });
   } catch (err) {
     return { state: 'incomplete', why: err.message, log };
   }

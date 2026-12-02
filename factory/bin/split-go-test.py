@@ -184,7 +184,12 @@ def single_tests(names, packages):
         print('usage: --only takes test names', flush=True)
         return 1
     print(f'light: {len(wanted)} single test name(s) in {len(packages)} more package(s)', flush=True)
-    return 1 if run(BASE + ['-p', '2', '-run', '^(%s)$' % '|'.join(wanted)] + packages, 'single tests') else 0
+    if run(BASE + ['-p', '2', '-run', '^(%s)$' % '|'.join(wanted)] + packages, 'single tests'):
+        return 1
+    if 'single tests' not in unchecked:
+        return 0
+    print('light-incomplete go the single tests did not finish within %g minutes' % LIMIT, flush=True)
+    return 124
 
 
 def cli(argv):
