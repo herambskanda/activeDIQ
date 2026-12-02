@@ -425,6 +425,8 @@ The result is an ordinary `make` command with the package lists as variables, so
 
 The fallback lives in `state/affected-gate.json` (`fallback`, `green`, `noVerdict`, `unverifiedSince`); an unreadable file is a fallback. A finding accepted as `main`'s must be fixed, or the file removed by hand, for the fallback to end.
 
+**Measured before switching on (2026-12-02, 24 cores, other agents' runs beside most of these).** Gate runs on past tickets: a web-only change 1.9 min; a 31-job change with 11 Go packages 39.5 min (33 candidate, 6 for `fitness-profiles` again on the red `main`); an 85-package change with `ci-proof` 62.6 min (46 candidate, 16 for `fitness-profiles` and `ci-proof` on the red `main`). A full run of `make -k -j3 -O ci`: 41.8 min, every Go test included. That run recorded one package reading files the source analysis had not connected to it (`tools/fitness/agenthost`).
+
 **Rollback:** `affected_only: null`; to also restore the earlier flow set `prescreen_ahead: true`, `prescreen_idle: true`, `screened_only: {"unscreened_after_minutes": 360, "retries": 2, "retry_minutes": 30}`, `train_prescreened_max: 8`, `train_fill: {"min": 4, "wait_minutes": 45}`, `train_check_argv: ["bash", "factory/bin/light-filter.sh", "group"]`, and `post_merge_verify` to `make -k ci-full`, 150, 60, `beside_gate: false`.
 
 ### Deferral expiry watch (`lib/deferrals.mjs`)
