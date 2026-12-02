@@ -17,13 +17,14 @@ import (
 
 func TestMain(m *testing.M) { os.Exit(storetest.Main(m)) }
 
-// rows answers the three preflight queries in order from canned values: no database, so the branches that
+// rows answers the preflight queries in order from canned values: no database, so the branches that
 // a real server cannot be put into (a superuser-only extension) are still pinned.
 type rows struct {
 	version                           int
 	available, installed, creatable   bool
 	super                             bool
 	encoding, provider, ctype, locale string
+	loRole, loFunc                    string
 	exposed                           string // channel functions the runtime role can execute
 	cannotLock                        bool   // the migration role cannot execute pg_advisory_lock(bigint)
 }
@@ -52,6 +53,8 @@ func (f rows) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
 		return row{[]any{f.version}}
 	case strings.Contains(sql, "pg_available_extensions"):
 		return row{[]any{f.available, f.installed, f.creatable, f.super}}
+	case strings.Contains(sql, "has_function_privilege"):
+		return row{[]any{f.loRole, f.loFunc}}
 	default:
 		return row{[]any{f.encoding, f.provider, f.ctype, f.locale}}
 	}
@@ -157,6 +160,23 @@ func TestCheckBranches(t *testing.T) {
 			t.Fatalf("codes = %v", c)
 		}
 	})
+	t.Run("a runtime role that can EXECUTE a large-object function is refused with the revoke", func(t *testing.T) {
+		f := good()
+		f.loRole, f.loFunc = preflight.RuntimeRole, "pg_catalog.lo_create(oid)"
+		_, err := preflight.Check(ctx, f)
+		if c := refusalCodes(t, err); len(c) != 1 || c[0] != preflight.CodeLargeObjects {
+			t.Fatalf("codes = %v (%v)", c, err)
+		}
+		for _, want := range []string{"lo_create(oid)", "superuser", preflight.RevokeLargeObjectsSQL, "Nothing has been changed"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("message lacks %q: %v", want, err)
+			}
+		}
+		f.loRole = "some_group"
+		if _, err := preflight.Check(ctx, f); err == nil || !strings.Contains(err.Error(), "membership in some_group") {
+			t.Fatalf("a grant through a membership must name the role: %v", err)
+		}
+	})
 	t.Run("C and POSIX ctype warn, never refuse", func(t *testing.T) {
 		for _, c := range []struct{ provider, ctype, locale string }{{"c", "C", ""}, {"c", "POSIX", ""}, {"b", "C.UTF-8", "C"}} {
 			f := good()
@@ -197,6 +217,17 @@ func objectCount(t *testing.T, db *storetest.Database) string {
 	return got[0]
 }
 
+// The runbook's SQL is what an administrator pastes, so it must be the statement the tests prove.
+func TestUpgradeRunbookQuotesTheRevoke(t *testing.T) {
+	b, err := os.ReadFile("../../../../knowledge/development/runbooks/upgrade.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), preflight.RevokeLargeObjectsSQL) {
+		t.Fatal("runbooks/upgrade.md does not quote preflight.RevokeLargeObjectsSQL")
+	}
+}
+
 func TestRealServers(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		ctx := context.Background()
@@ -235,6 +266,74 @@ func TestRealServers(t *testing.T) {
 			}
 			if after := objectCount(t, db); after != before {
 				t.Fatalf("database changed: %s -> %s", before, after)
+			}
+		})
+	})
+}
+
+func adminExec(t *testing.T, db *storetest.Database, stmts ...string) {
+	t.Helper()
+	ctx := context.Background()
+	c, err := db.Admin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+	for _, s := range stmts {
+		if _, err := c.Exec(ctx, s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+}
+
+// T-1352 on upgrade: an install migrated before the revoke existed has 0001 recorded, so only the preflight
+// can stop the run before 0002.. apply and the server then refuses to start.
+func TestLargeObjectGrantRefusedBeforeMigrating(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		ctx := context.Background()
+		check := func(t *testing.T, db *storetest.Database) error {
+			t.Helper()
+			c, err := db.Owner(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close(ctx)
+			_, err = preflight.Check(ctx, c)
+			return err
+		}
+		t.Run("stock PUBLIC grant is refused, and the documented revoke clears it", func(t *testing.T) {
+			db := s.NewDatabase(t)
+			adminExec(t, db, `GRANT EXECUTE ON FUNCTION pg_catalog.lo_create(oid) TO PUBLIC`)
+			before := objectCount(t, db)
+			err := db.Apply(ctx, migrations.FS)
+			if cs := refusalCodes(t, err); len(cs) != 1 || cs[0] != preflight.CodeLargeObjects {
+				t.Fatalf("err = %v", err)
+			}
+			if !strings.Contains(err.Error(), "lo_create(oid)") {
+				t.Errorf("refusal does not name the function: %v", err)
+			}
+			if after := objectCount(t, db); after != before {
+				t.Fatalf("a refused Apply changed the database: %s -> %s", before, after)
+			}
+			adminExec(t, db, preflight.RevokeLargeObjectsSQL)
+			if err := check(t, db); err != nil {
+				t.Fatalf("after the documented revoke: %v", err)
+			}
+		})
+		t.Run("a grant through a membership WITH INHERIT FALSE is refused and names the role", func(t *testing.T) {
+			db := s.NewDatabase(t)
+			adminExec(t, db, `CREATE ROLE adq_pf_lo NOLOGIN`,
+				`GRANT EXECUTE ON FUNCTION pg_catalog.lowrite(integer, bytea) TO adq_pf_lo`,
+				`GRANT adq_pf_lo TO `+preflight.RuntimeRole+` WITH INHERIT FALSE`)
+			t.Cleanup(func() {
+				adminExec(t, db, `REVOKE EXECUTE ON FUNCTION pg_catalog.lowrite(integer, bytea) FROM adq_pf_lo`, `DROP ROLE adq_pf_lo`)
+			})
+			err := check(t, db)
+			if cs := refusalCodes(t, err); len(cs) != 1 || cs[0] != preflight.CodeLargeObjects {
+				t.Fatalf("err = %v", err)
+			}
+			if !strings.Contains(err.Error(), "adq_pf_lo") {
+				t.Errorf("refusal does not name the role: %v", err)
 			}
 		})
 	})
