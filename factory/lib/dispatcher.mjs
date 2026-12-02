@@ -1123,11 +1123,22 @@ export class Dispatcher {
     }
   }
 
+  /**
+   * True when `factory drain` stops a further gate run of `ids`: the run in flight finishes and lands, but no other one
+   * starts, neither the full run after a train check nor a part of a split or culprit plan. The tickets stay done.
+   */
+  drainStopsRun(ids) {
+    if (!this.mergeDrained()) return false;
+    appendEvent(this.ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `merge drain: no gate run is started for ${ids.join(', ')}; ${ids.length > 1 ? 'they stay' : 'it stays'} done, with no strike` });
+    return true;
+  }
+
   async gateGroup(group, signal, split = false) {
     const { ctx } = this;
     const main = ctx.config.dispatcher.main_branch;
     const settings = preMergeSettings(ctx.config);
     const ids = group.map((t) => t.id);
+    if (this.drainStopsRun(ids)) return;
     let verdict;
     // What the real gate is about to judge, so the shadow gate can replay exactly that merge later.
     const shadowBase = group.length === 1 && shadowGateSettings(ctx.config).enabled ? await this.shadowBase(group[0]) : null;
@@ -1137,6 +1148,7 @@ export class Dispatcher {
       mainSha = await this.settledMainSha();
       verdict = await this.checkTrain(group, split, settings, mainSha, signal);
       early = verdict !== null;
+      if (!early && settings.train_check_argv && this.drainStopsRun(ids)) return; // set while the train check ran
       verdict ??= await this.runGate(ctx, group, { signal, mainSha });
     } catch (err) {
       // The gate could not judge (timeout, stop, worktree failure): never merge on that. Retry later.
