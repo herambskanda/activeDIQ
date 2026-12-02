@@ -168,7 +168,7 @@ func descDCFacts(ctx context.Context, c *Case) error {
 	} else if int(dc.GetDomainControllerFunctionality()) != n {
 		v.Errorf("domain_controller_functionality = %d, directory says %d", dc.GetDomainControllerFunctionality(), n)
 	}
-	// The USN moves between reads, so a present value must not exceed a read taken afterwards and must be non-zero.
+	// The USN moves between reads, so equality is not asserted: a present value must be non-zero.
 	if n, _ := strconv.ParseUint(root.GetAttributeValue("highestCommittedUSN"), 10, 64); n == 0 {
 		if dc.HighestCommittedUsn != nil {
 			v.Errorf("highest_committed_usn = %d though the directory exposes none", dc.GetHighestCommittedUsn())
