@@ -1,0 +1,209 @@
+{
+  "format": 1,
+  "package": "activediq.fleet.v1",
+  "messages": [
+    {
+      "name": "activediq.fleet.v1.CallCancel"
+    },
+    {
+      "name": "activediq.fleet.v1.CallClose",
+      "fields": [
+        {
+          "number": 1,
+          "name": "status_code",
+          "type": "int32",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "status_message",
+          "type": "string",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.fleet.v1.CallData",
+      "fields": [
+        {
+          "number": 1,
+          "name": "payload",
+          "type": "bytes",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.fleet.v1.CallHalfClose"
+    },
+    {
+      "name": "activediq.fleet.v1.CallOpen",
+      "fields": [
+        {
+          "number": 1,
+          "name": "method",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "timeout_ms",
+          "type": "uint32",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.fleet.v1.Endpoint",
+      "fields": [
+        {
+          "number": 1,
+          "name": "host",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "port",
+          "type": "uint32",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.fleet.v1.EnrollRequest",
+      "fields": [
+        {
+          "number": 1,
+          "name": "enrollment_token",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "csr_der",
+          "type": "bytes",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "component_version",
+          "type": "string",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.fleet.v1.EnrollResponse",
+      "fields": [
+        {
+          "number": 1,
+          "name": "leaf_certificate_der",
+          "type": "bytes",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "ca_bundle_pem",
+          "type": "bytes",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "endpoints",
+          "type": "message activediq.fleet.v1.Endpoint",
+          "card": "repeated"
+        },
+        {
+          "number": 4,
+          "name": "leaf_not_after",
+          "type": "message google.protobuf.Timestamp",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.fleet.v1.FlowCredit",
+      "fields": [
+        {
+          "number": 1,
+          "name": "messages",
+          "type": "uint32",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.fleet.v1.TunnelFrame",
+      "fields": [
+        {
+          "number": 1,
+          "name": "call_id",
+          "type": "uint64",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "open",
+          "type": "message activediq.fleet.v1.CallOpen",
+          "card": "singular",
+          "oneof": "body"
+        },
+        {
+          "number": 3,
+          "name": "data",
+          "type": "message activediq.fleet.v1.CallData",
+          "card": "singular",
+          "oneof": "body"
+        },
+        {
+          "number": 4,
+          "name": "half_close",
+          "type": "message activediq.fleet.v1.CallHalfClose",
+          "card": "singular",
+          "oneof": "body"
+        },
+        {
+          "number": 5,
+          "name": "close",
+          "type": "message activediq.fleet.v1.CallClose",
+          "card": "singular",
+          "oneof": "body"
+        },
+        {
+          "number": 6,
+          "name": "cancel",
+          "type": "message activediq.fleet.v1.CallCancel",
+          "card": "singular",
+          "oneof": "body"
+        },
+        {
+          "number": 7,
+          "name": "credit",
+          "type": "message activediq.fleet.v1.FlowCredit",
+          "card": "singular",
+          "oneof": "body"
+        }
+      ]
+    }
+  ],
+  "services": [
+    {
+      "name": "activediq.fleet.v1.Fleet",
+      "methods": [
+        {
+          "name": "Enroll",
+          "input": "activediq.fleet.v1.EnrollRequest",
+          "output": "activediq.fleet.v1.EnrollResponse"
+        },
+        {
+          "name": "Tunnel",
+          "input": "activediq.fleet.v1.TunnelFrame",
+          "output": "activediq.fleet.v1.TunnelFrame",
+          "clientStream": true,
+          "serverStream": true
+        }
+      ]
+    }
+  ]
+}

@@ -552,7 +552,6 @@ func TestActivationSubjectWithoutCheckFails(t *testing.T) {
 		"P2-oci": "packaging/linux-oci/Dockerfile.server",
 		"P6":     "packaging/linux-oci/Dockerfile.server",
 		"P5":     "internal/platform/updater/updater.go",
-		"U3":     "proto/skenzeriq/agent/v1/agent.proto",
 	} {
 		t.Run(check, func(t *testing.T) {
 			vs := run(t, repo(t, map[string]string{path: "package x\n"}), "ACT")
@@ -628,36 +627,66 @@ func withCommand(t *testing.T, check string, command string) map[string]string {
 	t.Helper()
 	s := shippedWithoutDeferrals(t)
 	i := strings.Index(s, `"check": "`+check+`"`)
-	j := strings.Index(s[i:], `"command": []`)
-	if i < 0 || j < 0 {
+	if i < 0 {
 		t.Fatalf("no row for %s", check)
 	}
-	s = s[:i+j] + `"command": ` + command + s[i+j+len(`"command": []`):]
+	const key = `"command": [`
+	j := strings.Index(s[i:], key)
+	if j < 0 {
+		t.Fatalf("no command in row %s", check)
+	}
+	start := i + j + len(`"command": `)
+	end := start + strings.Index(s[start:], `]`) + 1
+	s = s[:start] + command + s[end:]
 	return map[string]string{"tools/fitness/profiles/manifest.json": s}
 }
 
 func TestActivationImplementedCheckMustPass(t *testing.T) {
-	extra := withCommand(t, "U3", `["go", "version"]`)
+	extra := withCommand(t, "U4", `["go", "version"]`)
 	extra["proto/skenzeriq/agent/v1/agent.proto"] = "syntax = \"proto3\";\n"
 	extra["proto/skenzeriq/agent/v1/x.txt"] = "x"
-	// U3 passes now; U4 (same subject) has its shipped command, which the fixture repo does not contain.
+	// U4 passes now. U3 (same subject) has its shipped command, which a throw-away tree cannot run
+	// because it has no tools/fitness/proto: the row is judged, not skipped.
 	vs := run(t, repo(t, extra), "ACT")
-	expect(t, vs, "ACT", "activation table U4", "cannot run")
+	expect(t, vs, "ACT", "activation table U3", "./tools/fitness/proto does not exist")
 	for _, v := range vs {
-		if strings.Contains(v.Pos, "U3") {
-			t.Errorf("U3 has an implemented, passing check: %s", v)
+		if strings.Contains(v.Pos, "U4") {
+			t.Errorf("U4 has an implemented, passing check: %s", v)
 		}
 	}
 
-	extra = withCommand(t, "U3", `["go", "tool", "no-such-tool-xyz"]`)
+	extra = withCommand(t, "U4", `["go", "tool", "no-such-tool-xyz"]`)
 	extra["proto/skenzeriq/agent/v1/agent.proto"] = "syntax = \"proto3\";\n"
 	vs = run(t, repo(t, extra), "ACT")
-	expect(t, vs, "ACT", "activation table U3", "fails")
+	expect(t, vs, "ACT", "activation table U4", "fails")
 
-	extra = withCommand(t, "U3", `["go", "run", "./tools/fitness/u3"]`)
+	extra = withCommand(t, "U4", `["go", "run", "./tools/fitness/u4"]`)
 	extra["proto/skenzeriq/agent/v1/agent.proto"] = "syntax = \"proto3\";\n"
 	vs = run(t, repo(t, extra), "ACT")
-	expect(t, vs, "ACT", "activation table U3", "./tools/fitness/u3 does not exist")
+	expect(t, vs, "ACT", "activation table U4", "./tools/fitness/u4 does not exist")
+}
+
+// U3 is implemented (T-1467): the shipped row has a command and no deferral, and the command is
+// the proto fitness function with the golden descriptors.
+func TestShippedU3HasItsCommandAndNoDeferral(t *testing.T) {
+	cfg, err := LoadConfig("../../..", defaultManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range cfg.Activation {
+		if a.Check != "U3" {
+			continue
+		}
+		if a.Deferral != nil {
+			t.Errorf("U3 still carries a deferral: %+v", a.Deferral)
+		}
+		got := strings.Join(a.Command, " ")
+		if want := "go run ./tools/fitness/proto -golden tools/fitness/proto/golden proto"; got != want {
+			t.Errorf("U3 command = %q, want %q", got, want)
+		}
+		return
+	}
+	t.Fatal("no U3 row")
 }
 
 func TestActivationRowCannotBeDeleted(t *testing.T) {
@@ -903,8 +932,8 @@ func TestShippedDeferralsMatchADRTable(t *testing.T) {
 			t.Errorf("%s: %s", a.Check, strings.Join(ps, "; "))
 		}
 	}
-	if n != 2 { // P2-oci (T-1462), P6 (T-1466), U4 (T-2418), P4 (T-1465) and P3 (T-1463) left the table when their checks landed
-		t.Errorf("manifest carries %d deferrals, ADR-0002 lists two", n)
+	if n != 1 { // P2-oci (T-1462), P6 (T-1466), U4 (T-2418), P4 (T-1465), P3 (T-1463) and U3 (T-1467) left the table when their checks landed
+		t.Errorf("manifest carries %d deferrals, ADR-0002 lists one", n)
 	}
 }
 
