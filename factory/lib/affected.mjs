@@ -89,6 +89,10 @@ export const JOBS = Object.freeze({
   'ci-proof': { paths: ['tools/', '.github/workflows/', 'SECURITY.md', 'packaging/'], match: WEB_CONFIG, proofFiles: true },
 });
 
+// Reads the source does not show, found by recording a full run (lib/testreads.mjs): this test opens every file of the
+// repository to find installer sources.
+const SEEN_READS = Object.freeze({ 'tools/fitness/agenthost': ['*'] });
+
 /** Goals of the full command: the word list after make's flags and variables. */
 export const goalsOf = (argv) => argv.slice(1).filter((a) => !a.startsWith('-') && !a.includes('='));
 
@@ -236,7 +240,7 @@ export function affectedTests({ packages, changes, read, index, learned = {}, in
   for (const p of packages) {
     const i = inputs.get(p.dir);
     if (!i) continue;
-    const extra = new Set([...i.whole, ...(learned[p.dir] ?? [])]);
+    const extra = new Set([...i.whole, ...(SEEN_READS[p.dir] ?? []), ...(learned[p.dir] ?? [])]);
     const hit = reads(extra, files);
     if (hit) { full.add(p); note(p, hit); }
     for (const f of files) {

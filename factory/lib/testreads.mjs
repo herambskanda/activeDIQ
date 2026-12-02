@@ -9,6 +9,8 @@ import { affectedTests, readTree } from './affected.mjs';
 import { learnedFile, readLearned } from './affectedstate.mjs';
 
 const posix = path.posix;
+// A package seen reading more than this many files nothing connects it to reads the repository: any change counts.
+const MANY = 50;
 
 /** `{package directory: Set<repository file>}` from the logs in `readsDir`, one `<n>.reads` per test binary. */
 export function parseReadLogs(readsDir, repo) {
@@ -35,7 +37,7 @@ export function parseReadLogs(readsDir, repo) {
 }
 
 /** The reads of each package that no change to those files would have selected it for. */
-export function unknownReads(tree, observed) {
+export function unknownReads(tree, observed, learned = {}) {
   const tracked = new Set(tree.allFiles);
   const out = {};
   const selects = new Map(); // file → what changing it selects
@@ -43,7 +45,7 @@ export function unknownReads(tree, observed) {
     for (const f of files) {
       if (!tracked.has(f) || f.startsWith(`${pkg}/`) || /(^|\/)(go\.(mod|sum)|Makefile)$|\.mk$|^tools\/ci\//.test(f)) continue;
       if (!selects.has(f)) {
-        const t = affectedTests({ packages: tree.packages, changes: [{ status: 'M', path: f }], read: tree.read, index: tree.index, inputs: tree.inputs });
+        const t = affectedTests({ packages: tree.packages, changes: [{ status: 'M', path: f }], read: tree.read, index: tree.index, inputs: tree.inputs, learned });
         selects.set(f, { all: new Set(t.built), only: t.only, orphan: t.orphans.length > 0 });
       }
       const s = selects.get(f);
@@ -62,10 +64,14 @@ export async function learnReads(ctx, repo, readsDir) {
   tree.inputs = inputsFor(tree.packages, tree.read, tree.index);
   const missed = unknownReads(tree, observed);
   const before = readLearned(ctx);
-  const fresh = Object.entries(missed).flatMap(([p, files]) => files.filter((f) => !before[p]?.includes(f)).map((f) => `${p} reads ${f}`));
+  const fresh = Object.entries(missed).filter(([p]) => !before[p]?.includes('*'))
+    .flatMap(([p, files]) => files.filter((f) => !before[p]?.includes(f)).map((f) => `${p} reads ${f}`));
   // A package that did not run this time (the run was of fewer packages) keeps what it had.
   const next = { ...before };
-  for (const pkg of observed.keys()) { if (missed[pkg]) next[pkg] = [...new Set(missed[pkg].map((f) => posix.normalize(f)))].sort(); else delete next[pkg]; }
+  for (const pkg of observed.keys()) {
+    const files = [...new Set((missed[pkg] ?? []).map((f) => posix.normalize(f)))].sort();
+    if (files.length) next[pkg] = files.length > MANY ? ['*'] : files; else delete next[pkg];
+  }
   const file = learnedFile(ctx);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(next, null, 1)}\n`);
