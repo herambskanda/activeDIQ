@@ -206,6 +206,7 @@ with a one-line message; usage errors exit 2.
 up | down | status [--json] | pause [--reason …] | resume | doctor [--fix]
 board [--port N]                     run the board in the foreground
 run [--once] [--dry-run]             run the dispatcher in the foreground
+predone ID                           run the pre-done check on a ticket's branch without advancing it
 premerge ID [-- CMD ARGS…]           dry-run the pre-merge gate on a ticket's branch (changes nothing; CMD overrides pre_merge.argv)
 
 ticket new --title T --type TYPE --owner ROLE [--priority P2] [--epic E] [--milestone M]
@@ -395,6 +396,39 @@ claude -p "<rendered templates/worker-prompt.md>" \
   `lib/candidates.mjs`; always at least one remains), so raising `max_parallel` never starves the gate's
   `make ci`. Running workers are not stopped; only new launches wait. `0` turns the reservation off.
 
+### Pre-done check (`lib/predone.mjs`, `dispatcher.pre_done`)
+
+A refusal at the merge gate arrives hours or days after the worker has gone. So `ticket advance` into
+`done` (and, with `on_leaving_implement`, out of `in_progress`) first makes the factory itself merge
+`factory/<id>` with the current main branch in a scratch worktree (`<worktree_root>/.predone/`),
+renumbering colliding migrations as the gate does, and run every entry of `checks` whose `paths` the
+merge result changes (`dir/`, `*.ext` or a file name; a Makefile, `*.mk` or `tools/ci/` change
+selects all), `parallel` at a time (checks naming the same `lock` never together; checks with a `fix`
+first and alone). The caller waits and sees one of three outcomes:
+
+- **pass** (exit 0): the ticket advances.
+- **fail** (exit 1): a conflict with main (named files, no check is run), or a finding main does not
+  show. The ticket stays where it is; the output is also a `factory` note on the ticket.
+- **incomplete** (exit 3): a check passed its `minutes`, the call passed `budget_minutes`, no slot
+  was free (`max_concurrent` calls run at once, across all workers), a signal ended a job, or the log
+  matches one of `infra_patterns`. Never a pass and never a strike: a run that ends because of it
+  costs no attempt, `free_incomplete_runs` times per branch commit, then the ticket is blocked.
+  Checks that passed are not repeated, and for `resume_minutes` the same main commit is used.
+
+A red check is compared with the same check on main (cached by tree for 6 h), so a red main is not
+sent back to a worker. `confirm: true` runs a failing check once more and keeps only what shows
+twice. With `auto_fix`, a check with a `fix` command (a generator) has it run on the merge result;
+if it changed only the `fix.paths` and the check then passes, the factory commits that to the ticket
+branch (a merge of main when main had moved, then the regeneration) by fast-forwarding the ticket
+worktree, which git refuses over uncommitted work. The gate judges that commit like any other, so
+its exact-tree rule is unchanged.
+
+The check does not replace the gate or the pre-screen: it runs no package tests, and main moves while
+a ticket waits. `ticket advance` started in a worktree is handed to `$FACTORY_HOME/bin/factory`, so
+the main checkout's code runs (a branch cut before this existed has no hand-over until it merges
+main). `ticket unblock` back to `done` is not checked. Logs and state: `state/predone/`.
+Dry run: `factory predone <id>`. Off: `dispatcher.pre_done.enabled: false`. Test: `factory/test/predone.test.mjs`.
+
 ### Deferral expiry watch (`lib/deferrals.mjs`)
 
 `tools/fitness/profiles/manifest.json` rows may carry `"command": []` with a dated `deferral` (`ticket`, `expires`, `adr`); `make
@@ -564,6 +598,7 @@ Git behaviour (worktrees, merge, conflict) is tested against real repositories i
 | `singleton` | the dispatcher's exclusive lock file (`state/dispatcher.lock`) |
 | `deferrals` | the deferral expiry watch (pure `parseDeferrals`/`dueAlerts`, one impure `runDeferralWatch`) |
 | `git` · `worktree` | git as argument arrays · worktrees, merge, cleanup |
+| `predone` · `homebin` | the pre-done check · handing a worktree's `ticket advance` to the factory it records in |
 | `status` · `doctor` · `format` · `library` · `lifecycle` · `cli` | `status`/`digest` data · `doctor` · terminal output · library listing and path checks · `up`/`down` · the command table |
 
 `board/server.mjs` is the HTTP server. `bin/factory` only calls `lib/cli.mjs`.
