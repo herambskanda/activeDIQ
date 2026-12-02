@@ -23,6 +23,7 @@ lint-web:
 fit:
 \t@echo fitness >> $$TRACE
 \t@if [ -e fit-bad.txt ]; then cat fit-bad.txt; exit 1; fi
+\t@if [ -e fit-flaky.txt ] && [ ! -e $$TRACE.flaked ]; then touch $$TRACE.flaked; cat fit-flaky.txt; exit 1; fi
 fit-slow:
 \t@if [ -e fit-slow-on ]; then sleep 60; fi
 `;
@@ -32,7 +33,8 @@ if [ "$1" = list ]; then echo "example.com/m/quick|$PWD/quick|||"; echo "example
 echo "$*" >> $TRACE.args
 for last; do :; done
 case "$last" in
-  */slow) if [ -e go-slow ]; then sleep 60; fi; printf 'ok  \\t%s\\t0.1s\\n' "$last";;
+  */slow) if [ -e go-slow ]; then sleep 60; fi;
+    if [ -e go-late ]; then if [ ! -e $TRACE.late ]; then touch $TRACE.late; sleep 60; fi; printf -- '--- FAIL: TestLate (0.1s)\\nFAIL\\t%s\\t0.1s\\n' "$last"; exit 1; fi; printf 'ok  \\t%s\\t0.1s\\n' "$last";;
   */quick) if [ -e go-bad.txt ]; then printf -- '--- FAIL: TestReal (0.1s)\\nFAIL\\t%s\\t0.1s\\n' "$last"; exit 1; fi; printf 'ok  \\t%s\\t0.1s\\n' "$last";;
 esac
 `;
@@ -97,6 +99,16 @@ test('a new Go failure of a finished package refuses although another package ra
     const v = await f.run();
     assert.equal(v.status, 'blocked', v.summary);
     assert.ok(v.findings.includes('FAIL TestReal'), v.findings.join('|'));
+  } finally { f.cleanup(); }
+});
+
+test('a failure that only the re-check got far enough to see is not dropped when the first run was partial', async () => {
+  const f = setup({ branch: { 'go-late': 'x\n', 'fit-flaky.txt': BAD }, pm: { retry_failed_jobs: true } });
+  try {
+    const v = await f.run();
+    assert.equal(v.status, 'blocked', v.summary);
+    assert.ok(v.findings.includes('FAIL TestLate'), v.findings.join('|'));
+    assert.ok(!v.findings.some((l) => /bad thing/.test(l)), 'what did not happen again is not counted');
   } finally { f.cleanup(); }
 });
 

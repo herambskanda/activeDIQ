@@ -1539,10 +1539,11 @@ async function retryFailedJobs(ctx, settings, dir, head, log, members, { signal 
   const last = runs[runs.length - 1].log;
   // A first run that stopped early (merge plan 5.11) did not run every check, so "seen in both runs" cannot be asked of it:
   // when the re-run got further (no early stop), it is the first complete run, and all its findings count.
+  // The same for a first run that a phase limit cut short (`light-incomplete`); a re-run that was cut short never gets here.
   const early = (m) => [...m.keys()].some((k) => k.startsWith(EARLY_STOP));
-  if (early(head) && !early(head2) && failed && !head2.size && !alone.size) return unusable('a red re-run shows nothing readable', last);
+  const seenOnce = (early(head) && !early(head2)) || notChecked(readLog(log)).length > 0;
+  if (seenOnce && failed && !head2.size && !alone.size) return unusable('a red re-run shows nothing readable', last);
   let confirmed = new Map();
-  const seenOnce = early(head) && !early(head2);
   if (seenOnce) confirmed = new Map(head2);
   else {
     for (const [key, count] of head) {
@@ -1799,7 +1800,7 @@ export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pi
     const killedNote = killed.length ? `; ${killed.join(', ')} was killed by a signal in the first run, so its findings come from the re-run alone` : '';
     const retryNote = retried ? (retried.dropped.length ? `; re-ran ${retried.argv.join(' ')} once: ${retried.dropped.length} finding(s) did not reproduce and are not counted (${retried.dropped.slice(0, 3).join(' | ').slice(0, 220)})${killedNote}` : `; re-ran ${retried.argv.join(' ')} once: the findings reproduced${killedNote}`) : '';
     reuse += base.checkNote ?? '';
-    if (missing.length) {
+    if (missing.length && !retried?.seenOnce) { // (a complete re-run is the first full result, and is judged as one below)
       if (!fresh.length) return partial();
       reuse += `; not checked: ${missing.join('; ')}`;
       return {
