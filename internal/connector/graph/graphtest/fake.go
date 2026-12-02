@@ -91,6 +91,7 @@ type Server struct {
 	mu         sync.Mutex
 	tokens     map[string]bool
 	Assertions []string // every accepted assertion, for tests to inspect
+	presented  []string // x5t#S256 of every assertion presented to the token endpoint, accepted or not
 	TokenCalls int
 	GraphCalls int
 	Failures   []Failure // consumed in order by Graph calls
@@ -202,6 +203,7 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = r.ParseForm()
+	s.presented = append(s.presented, assertionThumbprint(r.Form.Get("client_assertion")))
 	if r.Form.Get("grant_type") != "client_credentials" || r.Form.Get("client_id") != s.T.ClientID ||
 		r.Form.Get("client_assertion_type") != "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" {
 		oauthErr(w, "bad request")
@@ -221,6 +223,35 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	tok := b64.EncodeToString(hdr) + "." + b64.EncodeToString(cl) + "." + s.AccessToken
 	s.tokens[tok] = true
 	_ = json.MarshalWrite(w, map[string]any{"token_type": "Bearer", "expires_in": 3599, "access_token": tok}, json.Deterministic(true))
+}
+
+// Presented returns the certificate thumbprint (x5t#S256, base64url of the SHA-256 of the DER) of every
+// client assertion the token endpoint was shown, in order and whether or not it was accepted. A test that
+// must prove which certificate authenticated a call reads it here; an assertion with no readable header
+// is recorded as the empty string.
+func (s *Server) Presented() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.presented...)
+}
+
+// assertionThumbprint reads the x5t#S256 header of a client assertion without verifying it.
+func assertionThumbprint(a string) string {
+	parts := strings.Split(a, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	raw, err := b64.DecodeString(parts[0])
+	if err != nil {
+		return ""
+	}
+	var hdr struct {
+		X5t string `json:"x5t#S256"`
+	}
+	if json.Unmarshal(raw, &hdr) != nil {
+		return ""
+	}
+	return hdr.X5t
 }
 
 func (s *Server) verifyAssertion(a, aud string) error {
