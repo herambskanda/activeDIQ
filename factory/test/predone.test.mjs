@@ -275,7 +275,7 @@ test('up to `parallel` checks run at once, and never two that share a lock', asy
 
 // One call has time for the run on the branch or the run on main, not both.
 test('a slow red check is still judged: its branch result is kept for the call that runs it on main', () => withTicket({
-  preDone: { budget_minutes: 0.035, checks: [{ name: 'slowred', argv: ['sh', '-c', 'echo ran >> "$RUNS"; sleep 1.4; [ ! -e src/b ] || { echo "src/b: not allowed"; exit 1; }'], paths: ['src/'], minutes: 1 }] },
+  preDone: { budget_minutes: 0.1, checks: [{ name: 'slowred', argv: ['sh', '-c', 'echo ran >> "$RUNS"; sleep 3.5; [ ! -e src/b ] || { echo "src/b: not allowed"; exit 1; }'], paths: ['src/'], minutes: 1 }] },
 }, async (f) => {
   f.write('src/b');
   f.toReview();
