@@ -60,7 +60,7 @@ func TestCreateTempIsOwnerOnlyBeforeWrite(t *testing.T) {
 // T-0845 AC3: a path that is a symlink to the service's OWN 0600 file is refused, and the target is
 // neither opened for append nor changed.
 func TestOpenAppendRefusesSymlinkToOwnFile(t *testing.T) {
-	d := t.TempDir()
+	d := privDir(t)
 	own := filepath.Join(d, "own")
 	if err := os.WriteFile(own, []byte("OWN\n"), 0o600); err != nil {
 		t.Fatal(err)

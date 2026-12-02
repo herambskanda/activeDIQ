@@ -61,7 +61,7 @@ func TestEpochStateTreatsUnsafeBaselineAsMissing(t *testing.T) {
 // (O_NOFOLLOW / FILE_FLAG_OPEN_REPARSE_POINT) refuses it. Adopting it would roll the Tier-0 baseline
 // back to a stale copy. Removing the flag from ownerfile's readFile makes this test fail.
 func TestFileBaselineStoreLoadRefusesLinkToOwnBaseline(t *testing.T) {
-	d := t.TempDir()
+	d := privDir(t)
 	stale := FileBaselineStore{filepath.Join(d, "stale.json")}
 	if err := stale.Save(&Baseline{VerificationID: "STALE"}); err != nil {
 		t.Fatal(err)
