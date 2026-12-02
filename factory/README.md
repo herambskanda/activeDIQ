@@ -503,7 +503,7 @@ Live / 1h / 6h / Today (`#agents/<window>`); polls every 4 s while the tab is vi
 | --- | --- | --- |
 | `SessionStart` | `session-start.mjs` | Registers the session; injects a compact factory brief (worker: ticket + latest handoff; CEO session: what needs the CEO). On `compact`: re-injects the latest handoff. |
 | `PostToolUse` | `post-tool.mjs` | Context guard (reads usage from the transcript — or the subagent transcript when `agent_id` is present — and injects 70/85/95 % warnings once per threshold); updates `state/sessions/`; logs notable tool activity to the event feed; warns when a memory file exceeds its budget. |
-| `PreToolUse` | `guard.mjs` | Blocks destructive shell commands, secret-shaped writes, direct edits of `factory/state/`, and edits outside the repository. |
+| `PreToolUse` | `guard.mjs` | Blocks destructive shell commands, secret-shaped writes, direct edits of `factory/state/`, and edits outside the repository. For workers it also blocks `pkill`, `killall` and `kill` of a process their run did not start (`kill-guard.mjs`): it reads the command text, so a signal sent from inside a script, test or program is not caught. |
 | `PreCompact` | `pre-compact.mjs` | Writes a mechanical snapshot (ticket, git status, recent notes, files touched) next to the handoffs. |
 | `Stop` | `stop-guard.mjs` | Workers: refuses to stop until the ticket was advanced, rejected, blocked, noted, or a handoff was written in this session. |
 | `SubagentStop`, `SessionEnd`, `Notification`, `StopFailure` | `events.mjs` | Activity feed; macOS notification when a CEO session needs input; rate-limit signal for the dispatcher. |

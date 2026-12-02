@@ -6,6 +6,7 @@
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { readInput, safely, who, repoRoot, appendEvent, short, readJson, stateDir, loadConfig } from './_common.mjs';
+import { killReason } from './kill-guard.mjs';
 
 const SECRET_PATTERNS = [
   [/-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----/, 'a private key'],
@@ -54,6 +55,11 @@ function checkBash(cmd, me, input) {
   // Workers never push: merging is the dispatcher's job; publishing is a CEO-level act.
   if (me.kind === 'worker' && /\bgit\s+push\b/.test(c)) {
     return 'workers do not push. Commit on your ticket branch; the dispatcher merges after QA.';
+  }
+  // Workers stop only their own run's processes: the merge gate runs beside them under the same names (kill-guard.mjs).
+  if (me.kind === 'worker') {
+    const why = killReason(cmd, me.run);
+    if (why) return `this would stop processes you did not start (${why}). Keep the pid of what you start (\`cmd & pid=$!\`, then \`kill "$pid"\` in the same command), use \`kill %1\`, or kill a numeric pid of a process this run started.`;
   }
   // Code tickets commit only on their ticket branch. Non-code tickets (specs, docs, research)
   // work in the main checkout and commit their own files there, so code worktrees can see them.
