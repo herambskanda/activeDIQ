@@ -46,8 +46,7 @@ func (e *env) svc(allow, fresh bool, lim fleetsql.FailureLimiter) *fleetsql.Enro
 
 func setup(t *testing.T, s *storetest.Server) *env {
 	t.Helper()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	a := tenanttest.Seed(t, d.ExecOwner, "A")
 	b := tenanttest.Seed(t, d.ExecOwner, "B")
 	db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})

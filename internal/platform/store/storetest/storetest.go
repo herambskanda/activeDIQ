@@ -9,8 +9,7 @@
 //
 //	func TestX(t *testing.T) {
 //		storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-//			db := s.NewDatabase(t)
-//			db.Migrate(t) // the product's own migrations, as the owner role
+//			db := s.NewMigratedDatabase(t) // empty database plus the product's own migrations, cloned from a template
 //			...
 //		})
 //	}
@@ -113,6 +112,9 @@ type Server struct {
 	adminPass string
 	ownerPass string
 	appPass   string
+
+	tmplMu sync.Mutex
+	tmpl   string // the migrated template database, "" until the first NewMigratedDatabase
 }
 
 func randHex(n int) string {
@@ -288,46 +290,138 @@ func (s *Server) NewLatin1Database(t testing.TB) *Database {
 func (s *Server) newDatabase(t testing.TB, encoding string) *Database {
 	t.Helper()
 	ctx := context.Background()
-	name := "t_" + randHex(6)
-	a, err := s.connect(ctx, "postgres", s.adminPass, "postgres")
+	d, err := s.createDatabase(ctx, "t_"+randHex(6), encoding)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("storetest: %v", err)
 	}
-	defer a.Close(ctx)
-	var stmt string
+	t.Cleanup(func() { d.drop(ctx) })
+	return d
+}
+
+// createDatabase creates an empty database owned by the owner role and runs the installer's per-database
+// steps on it.
+func (s *Server) createDatabase(ctx context.Context, name, encoding string) (*Database, error) {
+	var err error
 	if encoding == "" {
-		if err := a.QueryRow(ctx, `SELECT format('CREATE DATABASE %I OWNER %I', $1::text, $2::text)`, name, OwnerRole).Scan(&stmt); err != nil {
-			t.Fatal(err)
-		}
+		err = s.maintenance(ctx, `SELECT format('CREATE DATABASE %I OWNER %I', $1::text, $2::text)`, name, OwnerRole)
 	} else {
 		// A non-default encoding needs template0 and a locale that suits it: C works for every encoding.
-		if err := a.QueryRow(ctx, `SELECT format('CREATE DATABASE %I OWNER %I TEMPLATE template0 ENCODING %L LOCALE_PROVIDER libc LC_COLLATE %L LC_CTYPE %L', $1::text, $2::text, $3::text, 'C', 'C')`,
-			name, OwnerRole, encoding).Scan(&stmt); err != nil {
-			t.Fatal(err)
-		}
+		err = s.maintenance(ctx, `SELECT format('CREATE DATABASE %I OWNER %I TEMPLATE template0 ENCODING %L LOCALE_PROVIDER libc LC_COLLATE %L LC_CTYPE %L', $1::text, $2::text, $3::text, 'C', 'C')`,
+			name, OwnerRole, encoding)
 	}
-	if _, err := a.Exec(ctx, stmt); err != nil {
-		t.Fatalf("storetest: create database: %v", err)
+	if err != nil {
+		return nil, fmt.Errorf("create database: %w", err)
 	}
 	d := &Database{Name: name, s: s}
 	if err := d.revokeLargeObjects(ctx); err != nil {
-		t.Fatalf("storetest: %v", err)
+		return nil, err
 	}
 	if err := d.revokeSharedChannels(ctx); err != nil {
-		t.Fatalf("storetest: %v", err)
+		return nil, err
 	}
-	t.Cleanup(func() {
-		c, err := s.connect(ctx, "postgres", s.adminPass, "postgres")
-		if err != nil {
-			return
-		}
-		defer c.Close(ctx)
-		var drop string
-		if c.QueryRow(ctx, `SELECT format('DROP DATABASE IF EXISTS %I WITH (FORCE)', $1::text)`, name).Scan(&drop) == nil {
-			_, _ = c.Exec(ctx, drop)
-		}
-	})
+	return d, nil
+}
+
+// maintenance runs, as the superuser on the maintenance database, the one statement that the format query
+// builds: database and role names cannot be bind parameters, so they are quoted server-side.
+func (s *Server) maintenance(ctx context.Context, format string, args ...any) error {
+	c, err := s.connect(ctx, "postgres", s.adminPass, "postgres")
+	if err != nil {
+		return err
+	}
+	defer c.Close(ctx)
+	var stmt string
+	if err := c.QueryRow(ctx, format, args...).Scan(&stmt); err != nil {
+		return err
+	}
+	_, err = c.Exec(ctx, stmt)
+	return err
+}
+
+func (d *Database) drop(ctx context.Context) {
+	_ = d.s.maintenance(ctx, `SELECT format('DROP DATABASE IF EXISTS %I WITH (FORCE)', $1::text)`, d.Name)
+}
+
+// NewMigratedDatabase is NewDatabase followed by Migrate for the price of a file copy: the first call on a
+// server migrates one template database by that same path, and every call clones it. The database is dropped
+// when the test ends. TestClonedDatabaseEqualsMigrated holds the clone to the catalog of a migrated one.
+//
+// A test about the migrations or about installing (it applies some files only, expects Migrate to refuse, or
+// changes the database or the cluster before migrating) must keep NewDatabase and Migrate or Apply.
+func (s *Server) NewMigratedDatabase(t testing.TB) *Database {
+	t.Helper()
+	ctx := context.Background()
+	tmpl, err := s.template(ctx)
+	if err != nil {
+		t.Fatalf("storetest: migrated template: %v", err)
+	}
+	d, err := s.clone(ctx, tmpl)
+	if d != nil {
+		t.Cleanup(func() { d.drop(ctx) })
+	}
+	if err != nil {
+		t.Fatalf("storetest: clone the migrated template: %v", err)
+	}
 	return d
+}
+
+// template returns the server's migrated template database, building it on first use. A failed build is not
+// remembered: the next caller tries again and reports its own error.
+func (s *Server) template(ctx context.Context) (string, error) {
+	s.tmplMu.Lock()
+	defer s.tmplMu.Unlock()
+	if s.tmpl != "" {
+		return s.tmpl, nil
+	}
+	d, err := s.createDatabase(ctx, "tmpl_"+randHex(6), "")
+	if err != nil {
+		return "", err
+	}
+	if err := d.Apply(ctx, migrations.FS); err != nil {
+		d.drop(ctx)
+		return "", err
+	}
+	// No session may be connected to a database while it is copied, and none may change it afterwards.
+	if err := s.maintenance(ctx, `SELECT format('ALTER DATABASE %I ALLOW_CONNECTIONS false', $1::text)`, d.Name); err != nil {
+		d.drop(ctx)
+		return "", err
+	}
+	s.tmpl = d.Name
+	return s.tmpl, nil
+}
+
+// clone copies the template. CREATE DATABASE ... TEMPLATE copies everything inside the database (objects,
+// owners, grants, default privileges, the revokes on pg_catalog functions, data, statistics) but not what
+// belongs to the pg_database entry itself: its owner is named here, and its privileges start at the default
+// again, so what the installer or a migration changes there is repeated. It returns the database whenever it
+// was created, also with an error.
+func (s *Server) clone(ctx context.Context, tmpl string) (*Database, error) {
+	d, err := s.copyDatabase(ctx, tmpl)
+	if err != nil {
+		return nil, err
+	}
+	// Migration 0001: PUBLIC has TEMPORARY on a new database by default. The owner revokes it, as there.
+	c, err := d.Owner(ctx)
+	if err != nil {
+		return d, err
+	}
+	defer c.Close(ctx)
+	var revoke string
+	if err := c.QueryRow(ctx, `SELECT format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database())`).Scan(&revoke); err != nil {
+		return d, err
+	}
+	if _, err := c.Exec(ctx, revoke); err != nil {
+		return d, fmt.Errorf("revoke temporary: %w", err)
+	}
+	return d, nil
+}
+
+func (s *Server) copyDatabase(ctx context.Context, tmpl string) (*Database, error) {
+	name := "t_" + randHex(6)
+	if err := s.maintenance(ctx, `SELECT format('CREATE DATABASE %I OWNER %I TEMPLATE %I', $1::text, $2::text, $3::text)`, name, OwnerRole, tmpl); err != nil {
+		return nil, fmt.Errorf("create database: %w", err)
+	}
+	return &Database{Name: name, s: s}, nil
 }
 
 // revokeSharedChannels is the installer's second per-database step (T-2558): pg_notify, pg_logical_emit_message and
