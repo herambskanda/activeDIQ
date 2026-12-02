@@ -427,7 +427,8 @@ The check does not replace the gate or the pre-screen: it runs no package tests,
 a ticket waits. `ticket advance` started in a worktree is handed to `$FACTORY_HOME/bin/factory`, so
 the main checkout's code runs (a branch cut before this existed has no hand-over until it merges
 main). `ticket unblock` back to `done` is not checked. Logs and state: `state/predone/`.
-Dry run: `factory predone <id>`. Off: `dispatcher.pre_done.enabled: false`. Test: `factory/test/predone.test.mjs`.
+Without advancing: `factory predone <id>` (it records the outcome and, with `auto_fix`, still
+commits a regeneration). Off: `dispatcher.pre_done.enabled: false`. Test: `factory/test/predone.test.mjs`.
 
 ### Deferral expiry watch (`lib/deferrals.mjs`)
 

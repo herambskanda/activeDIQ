@@ -387,3 +387,16 @@ test('a generated path may be named by its ending', () => withTicket({
   assert.equal((await f.advance()).code, 0);
   assert.equal(git(f.wt, 'show', 'HEAD:gen/list.txt'), 'a\nb');
 }));
+
+test('logs and cached results of main older than a week are removed', () => withTicket({}, async (f) => {
+  const old = path.join(f.ctx.stateDir, 'predone', 'logs', 'old.log');
+  const recent = path.join(path.dirname(old), 'recent.log');
+  fs.mkdirSync(path.dirname(old), { recursive: true });
+  for (const file of [old, recent]) fs.writeFileSync(file, 'x');
+  const then = new Date(Date.now() - 8 * 86_400_000);
+  fs.utimesSync(old, then, then);
+  f.write('src/b');
+  f.toReview();
+  assert.equal((await f.advance()).code, 0);
+  assert.deepEqual([fs.existsSync(old), fs.existsSync(recent)], [false, true]);
+}));

@@ -138,6 +138,21 @@ function writeJson(file, value) {
   fs.renameSync(tmp, file);
 }
 
+const KEEP_MS = 7 * 86_400_000;
+
+/** Remove logs and cached results of main that are too old to be read again. */
+function prune(ctx) {
+  for (const sub of ['logs', 'main']) {
+    const dir = path.join(dirOf(ctx), sub);
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch { continue; }
+    for (const name of names) {
+      const file = path.join(dir, name);
+      try { if (Date.now() - fs.statSync(file).mtimeMs > KEEP_MS) fs.rmSync(file, { force: true }); } catch { /* gone */ }
+    }
+  }
+}
+
 const ONLY_FAILED = /^FAILED \S+$/;
 
 /**
@@ -356,6 +371,7 @@ export async function runPreDone(ctx, ticket, { signal, runId = null, say = () =
     return { state: 'skip', head, report: `pre-done check: ${branch} has nothing ${mainName} lacks` };
   }
 
+  prune(ctx);
   const ledgerFile = path.join(dirOf(ctx), `${ticket.id}.json`);
   const ledger = readJson(ledgerFile) ?? {};
   const resume = ledger.state === 'incomplete' && ledger.head === head
