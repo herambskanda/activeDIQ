@@ -23,6 +23,7 @@ authn_saml_replay	authn	system
 authn_sessions	authn	system
 authn_signin_pepper	authn	system
 authn_signin_throttle	authn	system
+authn_source_allow	authn	config
 authn_sso_transactions	authn	system
 authn_totp_failures	authn	system
 authn_webauthn_challenges	authn	system

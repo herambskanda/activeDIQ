@@ -478,7 +478,11 @@ major upgrade, `agentsetup` refusals, `CheckDataDir`, `EvtLogOldestRecordNumber`
 ```bash
 pip install pywinrm requests-ntlm                      # operator tooling; licence register row
 export WIN_LAB_ENV=<path to the main checkout's lab/windows/.win-lab.env>   # gitignored
-export WIN_LAB_DC_ADDR=<dc ip>                         # REQUIRED unless it is set in that env file; no default
+# dc1's address is not fixed in docs: `PVE_HOST=… PVE_USER=… PVE_PASSWORD=… PVE_CERT_SHA256=… lab/windows/bin/dc1-addr --write`
+# reads it from Proxmox (VM 119 guest agent) and updates WIN_LAB_DC_ADDR in the env file; the PVE password stays in the
+# environment (never committed). PVE_CERT_SHA256 (the API cert pin, as in lab/proxmox) or PVE_CA is required; with neither,
+# or on a mismatch, it sends nothing. Offline test: python3 -m unittest lab/windows/tests/test_dc1_addr.py
+export WIN_LAB_DC_ADDR=<dc ip>                         # REQUIRED unless set in that env file (dc1-addr --write sets it); no default
 lab/windows/bin/agent-verify --log knowledge/development/runbooks/windows-lab-runs/T-0648-agent-<date>.log
 ```
 
@@ -848,3 +852,19 @@ WIN_LAB_ENV=$M/.win-lab.env WIN_LAB_CA=$M/.win-lab-ca.pem WIN_LAB_DC_ADDR=<dc1 i
 ```
 
 About 25 s once the lock is held. Result and evidence: `windows-lab-runs/T-0446-read-handler-20261101.md`.
+
+## 28. Group-dataset oracle seed on dc1 (T-1533, T-1070 AC-1 Windows half)
+
+`lab/windows/bin/group-oracle-seed seed|remove [--log f]` (WinRM, takes the dc1 lock; `WIN_LAB_ENV=<main checkout>/lab/windows/.win-lab.env`)
+runs `lab/windows/guest/group-oracle-seed.ps1`: `OU=GroupOracle` (the T-1070 oracle groups of `lab/seed/generate.py`) and `OU=GroupFiller`
+(1,500 users, 4,500 computers, 100 filler groups of which 10 are distribution, `GG-Empty`) under `OU=Managed`, so the test's standard-tier
+thresholds (≥ 100 groups, ≥ 5,000 memberships, a 6,000-member group) hold. Idempotent; `remove` deletes both OUs and the FSP. ~6,100 objects: run `remove`
+when the lab must be minimal. Differences from Samba, each forced by Windows:
+
+- **FSP:** `GG-Oracle-Top/Mid/Low` are **domain-local** (Samba: universal). AD refuses a foreign principal in a universal group and refuses to create an FSP for an unknown domain by direct add; a domain-local group accepts `<SID=S-1-5-21-1111111111-2222222222-3333333333-1105>`, and AD creates the FSP, which stays unresolved.
+- **Primary group:** Windows, like Samba, drops the explicit `member` value when `primaryGroupID` is switched (and refuses to re-add or remove it, ADException 1374/1320), so the seed switches only users not yet switched.
+- Pool users: `go-u0001..1500` (the first 50 enabled), computers `GOC0001..4500$`.
+
+Run (host needs `ldapsearch`, `WIN_LAB_CA`, `WIN_LAB_DC_ADDR`, and the name `dc1.win.activediq.test` resolvable; without root use an `LD_PRELOAD` `getaddrinfo` shim for that one name):
+`lab/windows/bin/with-dc1-lock -- go test -count=1 -tags 'lab windowslab' -run TestLabGroupDatasetsMatchLDAPAndTokenGroupsWindows -v ./internal/compose/server/`.
+2026-11-25: PASS on pg16 and pg18, 6,094 accounts, 108 groups compared against tokenGroups / the LDAP walk, 10,149 memberships; `inventory.group_members` 17,873 rows in ~4 s. Logs: `windows-lab-runs/T-1533-group-oracle-windows-20261125.log.txt` (pass), `…-broken-…` (go-u0033's primaryGroupID reset to 513: fails), `…-seed-…` (seed output).
