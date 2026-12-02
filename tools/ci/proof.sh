@@ -1842,8 +1842,10 @@ fresh_kc; mkdir -p "$kct/packaging"; printf 'ARG P=passphrase\nENV ACTIVEDIQ_KEK
 must_fail_with "fitness-keys FF-KEY-3 on a Dockerfile ARG/ENV-indirected ACTIVEDIQ_KEK_PROVIDER (T-1650)" 'packaging/Dockerfile.server:2 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging"; printf 'p=passphrase; export ACTIVEDIQ_KEK_PROVIDER="$p"\n' >"$kct/packaging/run.sh"
 must_fail_with "fitness-keys FF-KEY-3 on a shell-variable ACTIVEDIQ_KEK_PROVIDER (T-1650)" 'packaging/run.sh:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
-fresh_kc; mkdir -p "$kct/packaging"; printf 'environment:\n  ACTIVEDIQ_KEK_PROVIDER: ${KP:?must choose}\n' >"$kct/packaging/compose.yaml"
+fresh_kc; mkdir -p "$kct/packaging"; printf 'environment:\n  ACTIVEDIQ_KEK_PROVIDER: ${ACTIVEDIQ_KEK_PROVIDER:?must choose}\n' >"$kct/packaging/compose.yaml"
 must_pass "fitness-keys accepts a required-without-default ACTIVEDIQ_KEK_PROVIDER" "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf 'environment:\n  ACTIVEDIQ_KEK_PROVIDER: ${KP:?must choose}\n' >"$kct/packaging/compose.yaml"; printf 'KP=passphrase\n' >"$kct/packaging/.env"
+must_fail_with "fitness-keys FF-KEY-3 on a required form of another VAR that a shipped .env defaults (T-2585)" 'packaging/compose.yaml:2 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging"; printf ': "${ACTIVEDIQ_KEK_PROVIDER:?must choose}"\n' >"$kct/packaging/run.sh"
 must_pass "fitness-keys accepts a shell guard requiring ACTIVEDIQ_KEK_PROVIDER (T-1650)" "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging"; printf 'export ACTIVEDIQ_KEK_PROVIDER="${ACTIVEDIQ_KEK_PROVIDER:-passphrase}"\n' >"$kct/packaging/run.sh"

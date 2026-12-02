@@ -13,7 +13,7 @@ import (
 //
 // Allowlist, judged per occurrence of the name (case-insensitive: Windows variable names are):
 //  1. a line carrying `fitness-allow(FF-KEY-3): T-<id>` (a reviewed exception; the ticket id is the review);
-//  2. an empty value (NAME=, NAME: "", "NAME": "") or only the required form ${VAR:?msg} / ${VAR?msg};
+//  2. an empty value (NAME=, NAME: "", "NAME": "") or only the required form ${ACTIVEDIQ_KEK_PROVIDER:?msg} / ${ACTIVEDIQ_KEK_PROVIDER?msg} (VAR must be the provider name itself);
 //  3. a compose pass-through `- NAME` or a Dockerfile `ARG NAME` with no value;
 //  4. a read: ${NAME:?msg}, ${NAME?msg}, ${NAME:-} (empty default), GetEnvironmentVariable("NAME"[, scope]),
 //     os.getenv/os.environ.get/LookupEnv("NAME") with no default, Test-Path Env:NAME, or $env:NAME not on the
@@ -27,7 +27,9 @@ var (
 	identChar    = regexp.MustCompile(`[A-Za-z0-9_]`)
 	allowMarker  = regexp.MustCompile(`fitness-allow\(FF-KEY-3\):\s*T-\d+`)
 
-	requiredForm = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*:?\?[^}]*\}`)
+	// requiredForm admits only the provider's own name as VAR (T-2585): compose interpolates any other VAR from the
+	// project's shipped .env, so ${KP:?x} plus a shipped `KP=passphrase` would default the provider unnoticed.
+	requiredForm = regexp.MustCompile(`\$\{(?i:` + kekPrefix + `PROVIDER):?\?[^}]*\}`)
 	assignSep    = regexp.MustCompile(`^["']?\s*[=:]\s*`)
 	// valueEnd ends one assigned value: end of line, another statement, a closing brace or a comment.
 	valueEnd    = `\s*(?:$|[;,}#]|&&|\|\|)`
