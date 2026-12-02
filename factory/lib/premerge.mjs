@@ -14,6 +14,10 @@
 //    from a complete run of it alone. If that run is killed too, there is no verdict, and no result with such a job in it
 //    is ever saved as a baseline.
 //
+//  - A saved result of `main` cannot convict unchecked: before a refusal, the cheap deterministic make targets are run
+//    on `main`'s own tree, what `main` shows too is excused and the saved result is corrected (`checkBaselineOnMain`).
+//    Go test findings are never excused this way.
+//
 //  - Findings derived from the repository's refs, not the tree (P7 branch names), never count as new
 //    (T-1422, `excuseRefFindings`): the scratch worktree shares the main repo's refs, so another
 //    session's branch would otherwise refuse every candidate. The candidate's own branch still does.
@@ -915,6 +919,84 @@ async function baseline(ctx, settings, mainSha, mainTree, { signal }) {
   }
 }
 
+// ---- a saved result of main cannot convict unchecked ------------------------------------------------
+
+// Make targets cheap and deterministic enough to run again on `main` before a refusal. No test, fuzz or lab target.
+const CHECKABLE_TARGET = /^(?:fitness-(?![\w-]*(?:fuzz|nightly))[\w-]+|ci-proof|gen(?:-[\w-]+)?-check|lint-[\w-]+|workflows-check)$/;
+
+/**
+ * Whether a finding is a Go test's, or quotes one (a bound test inside a fitness check). Such a finding can be flaky,
+ * so one run of `main` that shows it too proves nothing.
+ * @param {string} key
+ */
+export function isGoTestFinding(key) {
+  return /^FAILED (?:test|test-go|prescreen-gotests)$/.test(key)
+    || /^FAIL [^\s:]+(?: [^\s:]+)?$/.test(key) // `FAIL pkg`, `FAIL pkg TestX`; a fitness block is `FAIL A4: …`
+    || /_test\.go: |^panic: |^fuzz(?:-target)?: |\bgo test\b|\bTest[A-Z_]\w*/.test(key);
+}
+
+/**
+ * About to refuse on the strength of a saved result of `main`: run the checkable targets that failed on the merge
+ * result on `main`'s own tree. A finding `main` shows at least as often is excused, and the saved result is corrected
+ * (`base` is updated and written for `mainTree`). Returns the findings that are still new; `base.checkNote` says what was
+ * done. A check that cannot finish throws: nobody is refused on an unchecked result.
+ * @returns {Promise<{key: string, extra: number, known: number}[]>}
+ */
+async function checkBaselineOnMain(ctx, settings, { mainSha, mainTree, base, seen, fresh, signal }) {
+  if (!base.cached || base.stale || settings.argv[0] !== 'make') return fresh; // a run made just now needs no second one
+  const suspects = fresh.filter((f) => !isGoTestFinding(f.key));
+  let targets = [...seen.keys()].map((k) => /^FAILED (\S+)$/.exec(k)?.[1]).filter((t) => t && CHECKABLE_TARGET.test(t));
+  if (!suspects.length || !targets.length) return fresh;
+  const run = runTag();
+  const dir = path.join(scratchRoot(ctx), `check-${mainSha.slice(0, 12)}-${run}`);
+  const log = path.join(gateDir(ctx), `main-check-${mainSha.slice(0, 12)}-${run}.log`);
+  const identity = await addDetached(ctx, dir, mainSha);
+  try {
+    const db = await readMakeDatabase(ctx, dir, log, { signal });
+    if (db) targets = targets.filter((t) => db.has(t)); // a target the branch adds is not on main
+    if (!targets.length) return fresh;
+    const argv = ['make', ...settings.argv.slice(1).filter((a) => a.startsWith('-')), ...targets];
+    const what = `the check of ${targets.join(', ')} on main ${mainSha.slice(0, 12)} before a refusal`;
+    const startedAt = new Date();
+    const ran = await runLogged(argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true, stallMs: stallMs(settings), onHalfWindow: halfWindowNote(ctx, what) });
+    if (ran.aborted) throw new FactoryError(`pre-merge: ${what} was stopped (${log})`);
+    if (ran.stalled) throw stalledError(ctx, what, ran, log);
+    if (ran.timedOut) throw new FactoryError(`pre-merge: a check of main before a refusal timed out, so there is no verdict. Logs: ${log}. ${what}`);
+    assertTreeIntact(dir, identity, log);
+    assertNotKilled(ran, what, log);
+    const text = readLog(log);
+    const killed = killedJobs(text);
+    if (killed.length) throw killedError(`${killed.join(', ')} was killed in ${what}`, log);
+    if (ran.code !== 0) {
+      const failed = topFailedJobs(text);
+      if (ran.code !== 2 || !failed.length || failed.some((t) => !targets.includes(t)) || NO_RULE.test(text)) {
+        throw new FactoryError(`pre-merge: a check of main before a refusal did not run to its end, so there is no verdict. Logs: ${log}. ${what}`);
+      }
+    }
+    const { kept: shown } = excuseRefFindings(extractFindings(text, [fs.realpathSync(dir), dir]), []);
+    const excused = new Set(suspects.filter((f) => (shown.get(f.key) ?? 0) >= f.known + f.extra).map((f) => f.key));
+    let corrected = 0;
+    for (const [key, count] of shown) {
+      if (isGoTestFinding(key) || count <= (base.findings.get(key) ?? 0)) continue;
+      base.findings.set(key, count);
+      corrected++;
+    }
+    let note = `; checked ${targets.join(', ')} on ${ctx.config.dispatcher.main_branch}: ${excused.size} of the finding(s) are there too`;
+    if (corrected) {
+      if (base.code === 0) base.code = ran.code;
+      const file = path.join(cacheDir(ctx), `baseline-tree-${mainTree.slice(0, 12)}-${argvTag(settings)}.json`);
+      writeWhole(file, { code: base.code, findings: [...base.findings], log, tree: mainTree, from: `check of ${mainSha.slice(0, 12)}`, parser: FINDINGS_PARSER }, run);
+      dateAt(file, startedAt);
+      note += ` and the saved result was corrected (${corrected} finding(s))`;
+      appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `pre-merge: the saved result of ${ctx.config.dispatcher.main_branch} ${mainSha.slice(0, 12)} lacked ${corrected} finding(s) that ${targets.join(', ')} show there now; corrected (${log})` });
+    }
+    base.checkNote = `${base.checkNote ?? ''}${note}`;
+    return fresh.filter((f) => !excused.has(f.key));
+  } finally {
+    await dropWorktree(ctx, dir);
+  }
+}
+
 // ---- migration numbering (T-1067) -----------------------------------------------------------------
 
 const NUMBERED = /^(\d+)(_.+)$/;
@@ -1186,7 +1268,7 @@ function unfinishedRun(text, code, { jobsAreGoals = false } = {}) {
  * `findings` of a complete result: what the skipped jobs showed that main already has (part of this tree's result).
  * @returns {Promise<{why: string}|{blocked: {lines: string[], log: string, retry: object|null}}|{findings: Map<string, number>, ran: {argv: string[], log: string, jobs: string[]}|null, unsaveable: boolean, retry: object|null}>}
  */
-async function completeRun(ctx, settings, dir, identity, code, log, { signal, base, members, main }) {
+async function completeRun(ctx, settings, dir, identity, code, log, { signal, base, members, main, mainSha, mainTree }) {
   const complete = { findings: new Map(), ran: null, unsaveable: false, retry: null };
   const text = readLog(log).replace(ANSI, '');
   const why = unfinishedRun(text, code);
@@ -1218,14 +1300,15 @@ async function completeRun(ctx, settings, dir, identity, code, log, { signal, ba
   const still = skippedJobs(db, failed2, jobs);
   if (!failed2.length || still.length) return { why: `${failed.join(', ')} failed, and ${failed2.length ? `${failed2.join(', ')} failed again, so ${still.join(', ')} may never have run` : 'the run of the jobs behind it failed with no failed job named'}` };
   const { kept } = excuseRefFindings(extractFindings(readLog(log2), [fs.realpathSync(dir), dir]), members.map(branchName));
-  const known = base.code === 0 ? new Map() : base.findings;
-  let fresh = newFindings(known, kept);
+  const against = () => (base.code === 0 ? new Map() : base.findings);
+  let fresh = newFindings(against(), kept);
   let retry = null;
   let seen = kept;
   if (killedJobs(text2).length || (fresh.length && settings.retry_failed_jobs)) {
     retry = await retryFailedJobs(ctx, settings, dir, kept, log2, members, { signal });
-    if (retry) { seen = retry.confirmed; fresh = newFindings(known, seen); }
+    if (retry) { seen = retry.confirmed; fresh = newFindings(against(), seen); }
   }
+  fresh = await checkBaselineOnMain(ctx, settings, { mainSha, mainTree, base, seen, fresh, signal });
   const info = retry ? { argv: retry.argv, log: retry.log, dropped: retry.dropped } : null;
   if (fresh.length) return { blocked: { lines: findingLines(fresh, main), log: log2, retry: info } };
   // A re-run that saw nothing readable or stopped early shows these findings in one run only, so no result is saved.
@@ -1566,7 +1649,7 @@ export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pi
     const base = await baseline(ctx, settings, mainSha, mainTree, { signal });
     base.findings = new Map(base.findings);
     for (const key of ownKeys) base.findings.delete(key); // the candidate's own branch is its violation, whoever listed it first
-    const reuse = `; baseline: ${base.note}${excused.length ? `; not counted, they come from the repository's refs and not the candidate (P7): branch ${excused.join(', ')}` : ''}`;
+    let reuse = `; baseline: ${base.note}${excused.length ? `; not counted, they come from the repository's refs and not the candidate (P7): branch ${excused.join(', ')}` : ''}`;
     if (base.stale) { // the baseline is an older tree: it can clear the merge result, never convict it
       const fresh = base.code === 0 ? [...head.keys()] : newFindings(base.findings, head).map((f) => f.key);
       if ((!head.size && !onlyExcused) || fresh.length) {
@@ -1583,8 +1666,11 @@ export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pi
       if (retried) fresh = newFindings(base.code === 0 ? new Map() : base.findings, retried.confirmed);
       if (base.stale && fresh.length) throw new FactoryError(`pre-merge: ${base.note}; the re-run shows ${fresh.length} finding(s) it does not have, so the gate cannot tell whether ${main} or the branch adds them. Logs: ${retried.log}`);
     }
+    fresh = await checkBaselineOnMain(ctx, settings, { mainSha, mainTree, base, seen: retried ? retried.confirmed : head, fresh, signal });
     const killedNote = killed.length ? `; ${killed.join(', ')} was killed by a signal in the first run, so its findings come from the re-run alone` : '';
     const retryNote = retried ? (retried.dropped.length ? `; re-ran ${retried.argv.join(' ')} once: ${retried.dropped.length} finding(s) did not reproduce and are not counted (${retried.dropped.slice(0, 3).join(' | ').slice(0, 220)})${killedNote}` : `; re-ran ${retried.argv.join(' ')} once: the findings reproduced${killedNote}`) : '';
+    reuse += base.checkNote ?? '';
+    const checkedBefore = base.checkNote ?? '';
     const total = (m) => [...m.values()].reduce((a, b) => a + b, 0);
     const lines = findingLines(fresh, main);
     const flakyCleared = Boolean(retried) && fresh.length === 0; // every new finding failed to reproduce on the re-run
@@ -1611,7 +1697,8 @@ export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pi
     // this is no verdict: nothing merges and the whole gate runs again later.
     let skipped = { findings: new Map(), ran: null, unsaveable: false, retry: null };
     if (settings.argv[0] === 'make') {
-      const done = await completeRun(ctx, settings, dir, identity, ran.code, log, { signal, base, members, main });
+      const done = await completeRun(ctx, settings, dir, identity, ran.code, log, { signal, base, members, main, mainSha, mainTree });
+      reuse += (base.checkNote ?? '').slice(checkedBefore.length);
       if (done.why) throw new FactoryError(`pre-merge: ${done.why}; the gate cannot pass the merge result. Logs: ${log}`);
       if (done.blocked) {
         return {
