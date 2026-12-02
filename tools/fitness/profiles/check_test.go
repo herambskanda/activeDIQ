@@ -1149,3 +1149,80 @@ func TestActivationStaticHalfWaitsForTheSubject(t *testing.T) {
 		}
 	}
 }
+
+// --- Deferral expiry warning (T-2593) -----------------------------------------------------------
+
+// The warning sits on the 14-day line: 15 days before the expiry nothing is printed, 14 days before
+// and on the expiry day a warning names the check, the ticket and the days left while the job still
+// passes, and the day after the deferral fails the job exactly as before, with no warning.
+func TestDeferralWarningAroundTheFourteenDayLine(t *testing.T) {
+	root := deferralRepo(t, "P2-oci", "packaging/linux-oci/Dockerfile.server", d2oci, nil) // expires 2026-12-15
+	at := func(y int, m time.Month, d, h int) ([]Violation, []string) {
+		t.Helper()
+		vs, rows, err := Run(root, defaultManifest, []string{"ACT"}, Options{Branches: onlyMain.Branches, Now: time.Date(y, m, d, h, 0, 0, 0, time.UTC)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return only(vs, "P2-oci"), Warnings(rows)
+	}
+	if vs, ws := at(2026, 11, 30, 23); len(vs) != 0 || len(ws) != 0 {
+		t.Fatalf("15 days before: want no violation and no warning, got %s / %q", dump(vs), ws)
+	}
+	vs, ws := at(2026, 12, 1, 0)
+	if len(vs) != 0 || len(ws) != 1 {
+		t.Fatalf("14 days before: want one warning and no violation, got %s / %q", dump(vs), ws)
+	}
+	for _, f := range []string{"P2-oci", "T-0927", "in 14 day(s)", "2026-12-15", "14-day warning", "dated amendment"} {
+		if !strings.Contains(ws[0], f) {
+			t.Errorf("warning %q lacks %q", ws[0], f)
+		}
+	}
+	vs, ws = at(2026, 12, 15, 23)
+	if len(vs) != 0 || len(ws) != 1 || !strings.Contains(ws[0], "expires today") {
+		t.Fatalf("expiry day: want a passing job and an 'expires today' warning, got %s / %q", dump(vs), ws)
+	}
+	vs, ws = at(2026, 12, 16, 0)
+	if len(ws) != 0 {
+		t.Errorf("expired: the warning gives way to the violation, got %q", ws)
+	}
+	expect(t, vs, "ACT", "activation table P2-oci", "deferral", "expired on 2026-12-15")
+}
+
+// deferralWarnDays moves the line and 0 switches the warning off; a negative value is refused.
+// None of it changes whether a deferral passes or fails.
+func TestDeferralWarnDaysSetting(t *testing.T) {
+	setDays := func(n string) func(string) string {
+		return func(s string) string {
+			return strings.Replace(s, `"activation": [`, `"deferralWarnDays": `+n+`,`+"\n  "+`"activation": [`, 1)
+		}
+	}
+	day := Options{Branches: onlyMain.Branches, Now: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)} // 5 days left
+	for _, c := range []struct {
+		days string
+		want int
+	}{{"0", 0}, {"4", 0}, {"5", 1}, {"30", 1}} {
+		root := deferralRepo(t, "P2-oci", "packaging/linux-oci/Dockerfile.server", d2oci, setDays(c.days))
+		vs, rows, err := Run(root, defaultManifest, []string{"ACT"}, day)
+		if err != nil || len(only(vs, "P2-oci")) != 0 {
+			t.Fatalf("deferralWarnDays %s: err=%v\n%s", c.days, err, dump(vs))
+		}
+		if got := len(Warnings(rows)); got != c.want {
+			t.Errorf("deferralWarnDays %s, 5 days left: %d warning(s), want %d", c.days, got, c.want)
+		}
+	}
+	root := deferralRepo(t, "P2-oci", "packaging/linux-oci/Dockerfile.server", d2oci, setDays("-1"))
+	if _, _, err := Run(root, defaultManifest, []string{"ACT"}, day); err == nil || !strings.Contains(err.Error(), "deferralWarnDays") {
+		t.Fatalf("a negative deferralWarnDays must be refused, got %v", err)
+	}
+}
+
+// The shipped manifest sets the window the factory documents (factory/README.md, deferral watch).
+func TestShippedDeferralWarnDaysIsFourteen(t *testing.T) {
+	cfg, err := LoadConfig("../../..", defaultManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DeferralWarnDays == nil || *cfg.DeferralWarnDays != 14 {
+		t.Fatalf("manifest deferralWarnDays = %v, want an explicit 14", cfg.DeferralWarnDays)
+	}
+}

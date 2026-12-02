@@ -26,6 +26,11 @@ type Row struct {
 	Deferred    bool     // the subject exists, the check does not, and a valid deferral covers the gap
 	StaticRan   bool     // the row's static half ran
 	StaticPass  bool     // ... and passed
+	// DaysLeft is the number of whole UTC days until the deferral's expiry date (0 on the expiry
+	// day, which is still inside the deferral); -1 when there is no deferral, it cannot be parsed
+	// or it has expired.
+	DaysLeft int
+	Warning  string // set when a deferral expires within the warning window; never a violation
 }
 
 // State renders the row for the printed table.
@@ -80,7 +85,7 @@ func (c *Ctx) checkActivation() ([]Row, []Violation) {
 			add(a.Check, "the check has two rows")
 		}
 		seen[a.Check] = true
-		r := Row{Activation: a}
+		r := Row{Activation: a, DaysLeft: -1}
 		if len(a.Paths) == 0 {
 			add(a.Check, "the row names no activating path, so the check could never become mandatory")
 		}
@@ -93,6 +98,7 @@ func (c *Ctx) checkActivation() ([]Row, []Violation) {
 				add(a.Check, "deferral "+why)
 				dok = false
 			}
+			r.DaysLeft, r.Warning = c.deferralWarning(a)
 		}
 		rows = append(rows, r)
 		last := len(rows) - 1
@@ -144,6 +150,41 @@ func (c *Ctx) runCheck(a Activation, argv []string, subject, what string, add fu
 		return false
 	}
 	return true
+}
+
+// deferralWarning reports how many days a deferral has left and, when that is within the manifest's
+// warning window, the warning to print. It only informs: an expired deferral is a violation of
+// deferralProblems, exactly as before, and nothing here can make a deferral valid or extend it.
+func (c *Ctx) deferralWarning(a Activation) (int, string) {
+	exp, err := time.Parse("2006-01-02", a.Deferral.Expires)
+	if err != nil {
+		return -1, ""
+	}
+	today, _ := time.Parse("2006-01-02", c.Now.UTC().Format("2006-01-02"))
+	left := int(exp.Sub(today).Hours() / 24)
+	if left < 0 {
+		return -1, ""
+	}
+	window := c.Cfg.WarnDays()
+	if window == 0 || left > window {
+		return left, ""
+	}
+	when := fmt.Sprintf("in %d day(s), on %s", left, a.Deferral.Expires)
+	if left == 0 {
+		when = "today, " + a.Deferral.Expires + " (it fails the job from tomorrow, UTC)"
+	}
+	return left, fmt.Sprintf("deferral of %s (ticket %s) expires %s; %d-day warning. Implement %s and remove the deferral, or file a dated amendment line in %s. Only the ADR extends a deferral.", a.Check, a.Deferral.Ticket, when, window, a.Check, a.Deferral.ADR)
+}
+
+// Warnings lists the deferral warnings of an evaluated table, in table order.
+func Warnings(rows []Row) []string {
+	var out []string
+	for _, r := range rows {
+		if r.Warning != "" {
+			out = append(out, r.Warning)
+		}
+	}
+	return out
 }
 
 var ticketRe = regexp.MustCompile(`^T-[0-9]{4,}$`)

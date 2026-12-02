@@ -22,6 +22,7 @@ import { consolidateFragments } from './memoryfragments.mjs';
 import { Dispatcher, planDryRun } from './dispatcher.mjs';
 import { blockedNote, runPreMergeGate } from './premerge.mjs';
 import { pollAdvisories } from './advisories.mjs';
+import { deferralWatchSettings, runDeferralWatch } from './deferralwatch.mjs';
 import { runDoctor } from './doctor.mjs';
 import { buildDigest, buildStatus } from './status.mjs';
 import { down, restart, up } from './lifecycle.mjs';
@@ -63,6 +64,7 @@ const USAGE = `usage: factory <command>
   milestone new --name N [--goal G] [--target D] | list | show ID | set ID status=…
   handoff new ID --by ROLE | latest ID
   event --actor A --kind K [--ticket T] "text"
+  deferrals watch                   run the ADR-0002 deferral expiry watch now (warn; raise one P0 ticket + notice per stalled deferral)
   security poll [--repo OWNER/NAME]  open an embargoed ticket per new private advisory (needs the security-manager role)
   digest [--json]
 
@@ -270,6 +272,15 @@ const COMMANDS = {
     c.print(d, () => `${d.id} withdrawn`);
   } },
 
+  'deferrals watch': { options: { by: str }, run: (c) => {
+    const r = runDeferralWatch(c.ctx, { manifest: deferralWatchSettings(c.ctx.config).manifest, by: c.values.by ?? c.env.FACTORY_ROLE ?? 'cli' });
+    c.print(r, () => [
+      r.warnDays === 0 ? 'deferral watch: off (deferralWarnDays is 0 in the manifest)' : `deferral watch: ${r.warnings.length} deferral(s) within ${r.warnDays} days of expiry`,
+      ...r.warnings.map((w) => `  WARNING ${w}`),
+      ...r.filed.map((f) => `  raised ${f.ticket} and notice ${f.notice} for ${f.key}`),
+      ...r.skipped.map((s) => `  nothing filed: ${s}`),
+    ].join('\n'));
+  } },
   'security poll': { options: { repo: str }, run: async (c) => {
     const cfg = c.ctx.config.security_intake ?? {};
     const r = await pollAdvisories(c.ctx, { repo: c.values.repo ?? cfg.repo });
@@ -369,7 +380,7 @@ function transitionCommand(c, fn, past) {
   c.print(t, () => `${t.id} ${past}: now ${t.status}${t.stage_role ? ` (${t.stage_role})` : ''}`);
 }
 
-const SUBCOMMAND_GROUPS = new Set(['ticket', 'decision', 'action', 'feedback', 'epic', 'milestone', 'handoff', 'memory']);
+const SUBCOMMAND_GROUPS = new Set(['deferrals', 'ticket', 'decision', 'action', 'feedback', 'epic', 'milestone', 'handoff', 'memory']);
 /** Commands whose first positional argument is an entity id. */
 const NEEDS_ID = /^(ticket (show|ready|note|advance|reject|block|unblock|cancel|set)|decision (show|answer|applied|withdraw|ack|veto)|action done|feedback triage|epic (show|set)|milestone (show|set)|handoff (new|latest)|premerge)$/;
 

@@ -69,6 +69,7 @@ export function makeFactory({ config, agents = AGENTS } = {}) {
   delete cfg.dispatcher.park_max_parallel; // the live setting may hold parked work at 0; tests use the default
   cfg.dispatcher.digest_hour_local = 24; // never due: otherwise every run after the live hour adds a digest run to the fixture
   delete cfg.dispatcher.disk_cleanup; // no fixture dispatcher may clean the real build caches
+  delete cfg.dispatcher.deferral_watch; // fixture repos have no profiles manifest; the watch's own tests switch it on
   delete cfg.dispatcher.pre_merge?.train_check_argv; // tests that want the train check set it themselves
   cfg.dispatcher.shadow_gate = { ...cfg.dispatcher.shadow_gate, enabled: false }; // fixture repos have no `make fitness`; the shadow gate's own tests switch it on
   cfg.dispatcher.only_milestone = null; // the live milestone lock must not gate fixture tickets, which carry no milestone
