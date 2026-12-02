@@ -57,6 +57,7 @@ func TestSlotsZeroMeansNoLimit(t *testing.T) {
 func TestAcquireNestsPerProcess(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(SlotDirEnv, dir)
+	t.Setenv(PoolEnv, "") // the merge gate runs this with a pool of its own, which would move the slots
 	t.Setenv(MaxEnv, "1")
 
 	Acquire(t.Context())
@@ -116,12 +117,10 @@ func TestNamedPoolHasSlotsOfItsOwn(t *testing.T) {
 	}
 }
 
-const slotChild = "ACTIVEDIQ_SLOT_TEST_CHILD"
-
 // A process that holds the only slot and runs another process which wants one must not wait for itself, also
 // through a process in between (go run, go test). The child may wait an hour, so only sharing can end it.
 func TestChildOfASlotHolderDoesNotWait(t *testing.T) {
-	if os.Getenv(slotChild) != "" {
+	if os.Getenv("ACTIVEDIQ_SLOT_TEST_CHILD") != "" {
 		Acquire(context.Background())
 		Release()
 		return
@@ -139,7 +138,7 @@ func TestChildOfASlotHolderDoesNotWait(t *testing.T) {
 	} {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-		cmd.Env = append(os.Environ(), slotChild+"=1")
+		cmd.Env = append(os.Environ(), "ACTIVEDIQ_SLOT_TEST_CHILD=1")
 		cmd.WaitDelay = time.Second
 		out, err := cmd.CombinedOutput()
 		cancel()

@@ -12,8 +12,6 @@ import (
 	"github.com/skenzeriq/activediq/internal/testlab/harnessdocker"
 )
 
-const startFailChild = "ACTIVEDIQ_STORETEST_STARTFAIL_CHILD"
-
 // A version key of its own, so the child never shares a cached server with another test.
 const startFailVersion = "startfail"
 
@@ -21,7 +19,7 @@ const startFailVersion = "startfail"
 // then fail on a missing role instead of on the start error. start fails its *testing.T, so the two calls
 // run in a child test process and this test reads what each of them said.
 func TestFailedStartIsRememberedAndLeavesNoContainer(t *testing.T) {
-	if os.Getenv(startFailChild) != "" {
+	if os.Getenv("ACTIVEDIQ_STORETEST_STARTFAIL_CHILD") != "" {
 		failedStartChild(t)
 		return
 	}
@@ -38,7 +36,8 @@ func TestFailedStartIsRememberedAndLeavesNoContainer(t *testing.T) {
 		image = images[v]
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=5m")
-	cmd.Env = append(os.Environ(), startFailChild+"=1", "ACTIVEDIQ_TEST_PG_IMAGE_"+startFailVersion+"="+image)
+	t.Setenv("ACTIVEDIQ_TEST_PG_IMAGE_"+startFailVersion, image) // the child inherits it
+	cmd.Env = append(os.Environ(), "ACTIVEDIQ_STORETEST_STARTFAIL_CHILD=1")
 	b, err := cmd.CombinedOutput()
 	out := string(b)
 	if err == nil {
