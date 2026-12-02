@@ -2455,7 +2455,7 @@ the client. Only the enrolment load is substituted. Subtests are named `<target>
 names the target. `make fitness-p3` is the P3 command: it runs `lab-up` first and fails, never skips, when
 the lab is unreachable. Ported: CC-DESC-01..07 and CC-SCH-01; the rest of §9 is ported by T-2602 to T-2611.
 Known remote gap: the tunnel does not carry the `ConnectorError` detail (T-2612), so CC-DESC-04 and 05 are
-checked by gRPC status on that target until it does (`Target.CarriesErrorDetail`). CC-DESC-04 on both targets is held to gRPC `InvalidArgument`, what the connector answers today; §7 says `FAILED_PRECONDITION` (T-2613, tripwire `TestConformanceRemoteIdentityMismatchStatus`). Every §9.1 clause of CC-DESC-01..07 and CC-SCH-01 is asserted, except where the lab cannot: the stale-owner `validFSMOs` cross-check (Samba refuses it, CC-DESC-09, Windows) and `VERIFY_CONNECTION` is asserted `SUPPORTED` now that it is wired.
+checked by gRPC status on that target until it does (`Target.CarriesErrorDetail`). CC-DESC-04 on both targets is held to gRPC `InvalidArgument`, what the connector answers today; §7 says `FAILED_PRECONDITION` (T-2613, tripwire `TestConformanceRemoteIdentityMismatchStatus`). Every §9.1 clause of CC-DESC-01..07 and CC-SCH-01 is asserted, except where the lab cannot: the stale-owner `validFSMOs` cross-check (Samba refuses it, CC-DESC-09, Windows). Separately, `VERIFY_CONNECTION` is asserted `SUPPORTED` now that it is wired.
 
 Seed facts used (ad-lab runbook §2): about 5,000 users, `GG-Big` with 3,000 members, `GG-Cycle-A` to
 `GG-Cycle-C`, a 6-deep nesting chain, specials and Unicode in CNs (commas, `+`, `"`, `*`, `(`, `)`),

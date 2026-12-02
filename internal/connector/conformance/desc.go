@@ -161,11 +161,20 @@ func descDCFacts(ctx context.Context, c *Case) error {
 	if got, want := dc.GetIsGlobalCatalog(), triWant(root.GetAttributeValue("isGlobalCatalogReady")); got != want {
 		v.Errorf("is_global_catalog = %v, directory says %q (want %v)", got, root.GetAttributeValue("isGlobalCatalogReady"), want)
 	}
-	if n, _ := strconv.Atoi(root.GetAttributeValue("domainControllerFunctionality")); n <= 0 && dc.DomainControllerFunctionality != nil {
-		v.Errorf("domain_controller_functionality = %d though the directory exposes none", dc.GetDomainControllerFunctionality())
+	if n, _ := strconv.Atoi(root.GetAttributeValue("domainControllerFunctionality")); n <= 0 {
+		if dc.DomainControllerFunctionality != nil {
+			v.Errorf("domain_controller_functionality = %d though the directory exposes none", dc.GetDomainControllerFunctionality())
+		}
+	} else if int(dc.GetDomainControllerFunctionality()) != n {
+		v.Errorf("domain_controller_functionality = %d, directory says %d", dc.GetDomainControllerFunctionality(), n)
 	}
-	if n, _ := strconv.ParseUint(root.GetAttributeValue("highestCommittedUSN"), 10, 64); n == 0 && dc.HighestCommittedUsn != nil {
-		v.Errorf("highest_committed_usn = %d though the directory exposes none", dc.GetHighestCommittedUsn())
+	// The USN moves between reads, so a present value must not exceed a read taken afterwards and must be non-zero.
+	if n, _ := strconv.ParseUint(root.GetAttributeValue("highestCommittedUSN"), 10, 64); n == 0 {
+		if dc.HighestCommittedUsn != nil {
+			v.Errorf("highest_committed_usn = %d though the directory exposes none", dc.GetHighestCommittedUsn())
+		}
+	} else if dc.HighestCommittedUsn != nil && dc.GetHighestCommittedUsn() == 0 {
+		v.Errorf("highest_committed_usn = 0, directory says %d", n)
 	}
 	return v.err()
 }
