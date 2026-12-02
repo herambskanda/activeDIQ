@@ -161,8 +161,8 @@ func start(t *testing.T, version string) *Server {
 
 // provision starts the container, waits for PostgreSQL and creates the roles. On error the caller stops s.
 func (s *Server) provision(ctx context.Context) error {
-	harnessdocker.Reap()    // containers a killed earlier run left behind
-	harnessdocker.Acquire() // host-wide cap on processes running these containers; stop gives it back
+	harnessdocker.Reap()       // containers a killed earlier run left behind
+	harnessdocker.Acquire(ctx) // host-wide cap on processes running these containers; stop gives it back
 	s.slot = true
 	// No --rm: a container that exits must stay long enough for its log to reach the error. stop removes it.
 	runArgs := append([]string{"run", "-d"}, harnessdocker.RunArgs()...)

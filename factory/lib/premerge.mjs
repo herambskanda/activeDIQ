@@ -642,7 +642,16 @@ export function gateDir(ctx) { return path.join(ctx.stateDir, 'premerge'); }
  * and an entry vanishing from it mid-run fails the run with "could not import ... no such file", which
  * the gate then judges as real findings (T-0977: 343 phantom findings).
  */
-export function gateEnv(ctx) { return { ...process.env, GOCACHE: path.join(ctx.stateDir, 'gocache') }; }
+export function gateEnv(ctx) {
+  return {
+    ...process.env,
+    GOCACHE: path.join(ctx.stateDir, 'gocache'),
+    // The gate's own pool of PostgreSQL test slots (internal/testlab/harnessdocker): it never queues behind
+    // workers and quick checks. 12 is above what `make -j3 ci` runs at once with the split packages.
+    ACTIVEDIQ_TEST_PG_POOL: 'gate',
+    ACTIVEDIQ_TEST_PG_MAX: process.env.ACTIVEDIQ_GATE_PG_MAX || '12',
+  };
+}
 export function scratchRoot(ctx) { return path.resolve(ctx.root, ctx.config.dispatcher.worktree_root, '.premerge'); }
 
 /**

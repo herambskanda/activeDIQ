@@ -3,6 +3,10 @@
 package harnessdocker
 
 import (
+	"context"
+	"os"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 )
@@ -12,11 +16,11 @@ import (
 
 func TestSlotsCapHoldersAndFreeOnRelease(t *testing.T) {
 	dir := t.TempDir()
-	a := acquireSlot(dir, 2, 10*time.Millisecond)
-	b := acquireSlot(dir, 2, 10*time.Millisecond)
+	a := acquireSlot(t.Context(), dir, 2, 10*time.Millisecond, time.Hour)
+	b := acquireSlot(t.Context(), dir, 2, 10*time.Millisecond, time.Hour)
 
 	got := make(chan func(), 1)
-	go func() { got <- acquireSlot(dir, 2, 10*time.Millisecond) }()
+	go func() { got <- acquireSlot(t.Context(), dir, 2, 10*time.Millisecond, time.Hour) }()
 	select {
 	case <-got:
 		t.Fatal("a third holder got a slot while both of 2 were taken")
@@ -37,7 +41,7 @@ func TestSlotsZeroMeansNoLimit(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		for i := 0; i < 5; i++ {
-			acquireSlot(dir, 0, time.Hour)
+			acquireSlot(t.Context(), dir, 0, time.Hour, time.Hour)
 		}
 		close(done)
 	}()
@@ -55,11 +59,11 @@ func TestAcquireNestsPerProcess(t *testing.T) {
 	t.Setenv(SlotDirEnv, dir)
 	t.Setenv(MaxEnv, "1")
 
-	Acquire()
-	Acquire() // the second container of the same process: must not block on the first
+	Acquire(t.Context())
+	Acquire(t.Context()) // the second container of the same process: must not block on the first
 	Release()
 	other := make(chan func(), 1)
-	go func() { other <- acquireSlot(dir, 1, 10*time.Millisecond) }()
+	go func() { other <- acquireSlot(t.Context(), dir, 1, 10*time.Millisecond, time.Hour) }()
 	select {
 	case <-other:
 		t.Fatal("the slot was given back while the process still had a container")
@@ -80,6 +84,67 @@ func TestMaxSlotsFromEnv(t *testing.T) {
 		t.Setenv(MaxEnv, v)
 		if got := maxSlots(); got != want {
 			t.Errorf("%s=%q: got %d, want %d", MaxEnv, v, got, want)
+		}
+	}
+}
+
+func TestSlotWaitIsBounded(t *testing.T) {
+	dir := t.TempDir()
+	held := acquireSlot(t.Context(), dir, 1, 10*time.Millisecond, time.Hour)
+	defer held()
+	start := time.Now()
+	acquireSlot(t.Context(), dir, 1, 10*time.Millisecond, 300*time.Millisecond)()
+	if d := time.Since(start); d < 300*time.Millisecond || d > 10*time.Second {
+		t.Fatalf("waited %s for a taken slot with a bound of 300ms", d)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	start = time.Now()
+	acquireSlot(ctx, dir, 1, 10*time.Millisecond, time.Hour)()
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("waited %s past the end of the context", d)
+	}
+}
+
+func TestNamedPoolHasSlotsOfItsOwn(t *testing.T) {
+	t.Setenv(SlotDirEnv, "/x/slots")
+	for pool, want := range map[string]string{"": "/x/slots", "gate": "/x/slots-gate", "../up": "/x/slots"} {
+		t.Setenv(PoolEnv, pool)
+		if got := slotDir(); got != want {
+			t.Errorf("%s=%q: %q, want %q", PoolEnv, pool, got, want)
+		}
+	}
+}
+
+const slotChild = "ACTIVEDIQ_SLOT_TEST_CHILD"
+
+// A process that holds the only slot and runs another process which wants one must not wait for itself, also
+// through a process in between (go run, go test). The child may wait an hour, so only sharing can end it.
+func TestChildOfASlotHolderDoesNotWait(t *testing.T) {
+	if os.Getenv(slotChild) != "" {
+		Acquire(context.Background())
+		Release()
+		return
+	}
+	dir := t.TempDir()
+	t.Setenv(SlotDirEnv, dir)
+	t.Setenv(PoolEnv, "")
+	t.Setenv(MaxEnv, "1")
+	t.Setenv(WaitEnv, "1h")
+	Acquire(t.Context())
+	defer Release()
+	for name, argv := range map[string][]string{
+		"child":      {os.Args[0], "-test.run=^" + t.Name() + "$"},
+		"grandchild": {"/bin/sh", "-c", `"$0" -test.run="^$1\$"; exit $?`, os.Args[0], t.Name()},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Env = append(os.Environ(), slotChild+"=1")
+		cmd.WaitDelay = time.Second
+		out, err := cmd.CombinedOutput()
+		cancel()
+		if err != nil || strings.Contains(string(out), "without a PostgreSQL slot") || strings.Contains(string(out), "no tests to run") {
+			t.Errorf("%s of the holder: %v\n%s", name, err, out)
 		}
 	}
 }

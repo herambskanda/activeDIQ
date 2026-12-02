@@ -97,8 +97,8 @@ func StartServer(ctx context.Context, version string, extraBootstrap []string) (
 		ownerRole: DefaultOwnerRole, appRole: DefaultRuntimeRole, extraBoot: extraBootstrap,
 	}
 	// fsync and friends off: the container is thrown away, and the probes write thousands of rows.
-	harnessdocker.Reap()    // containers a killed earlier run left behind
-	harnessdocker.Acquire() // host-wide cap on processes running these containers; Stop gives it back
+	harnessdocker.Reap()       // containers a killed earlier run left behind
+	harnessdocker.Acquire(ctx) // host-wide cap on processes running these containers; Stop gives it back
 	s.slot = true
 	// No --rm: a container that exits must stay long enough for its log to reach the error. Stop removes it.
 	runArgs := append([]string{"run", "-d"}, harnessdocker.RunArgs()...)
