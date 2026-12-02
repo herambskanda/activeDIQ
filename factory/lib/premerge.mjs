@@ -684,7 +684,7 @@ export async function dropWorktree(ctx, dir) {
 
 // KEY_VERSION is part of the tag: a cached baseline holds finding keys, so a change to how a line is
 // keyed must not be compared with keys made the old way (that would read every old finding as new).
-const argvTag = (settings) => crypto.createHash('sha256').update(JSON.stringify([KEY_VERSION, settings.argv])).digest('hex').slice(0, 10);
+export const argvTag = (settings) => crypto.createHash('sha256').update(JSON.stringify([KEY_VERSION, settings.argv])).digest('hex').slice(0, 10);
 const MAX_REUSE_CANDIDATES = 20;
 
 /**
@@ -793,6 +793,20 @@ async function cachedRuns(ctx, settings) {
     } catch { /* unreadable cache entry */ }
   }
   return entries.sort((a, b) => b.mtime - a.mtime);
+}
+
+/**
+ * The findings of a complete gate run (`settings.argv`, e.g. `make ci`) on exactly `sha`'s tree, or null
+ * when none was saved (T-2618). Only whole, finished runs are ever saved (a timed-out, stopped or hung
+ * baseline is not), so a hit means every check of that run ran on this tree. The post-merge verify uses
+ * it to avoid running the same sha twice.
+ * @returns {Promise<{findings: Map<string, number>, log: string, name: string}|null>}
+ */
+export async function completeBaselineFor(ctx, settings, sha) {
+  const tree = await treeOf(ctx, sha);
+  if (!tree) return null;
+  const hit = (await cachedRuns(ctx, settings)).find((e) => e.tree === tree);
+  return hit ? { findings: new Map(hit.hit.findings), log: hit.hit.log, name: hit.name } : null;
 }
 
 const asBaseline = (e, note, extra = {}) => ({ code: e.hit.code, findings: new Map(e.hit.findings), log: e.hit.log, note, ...extra });

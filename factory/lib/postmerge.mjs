@@ -17,7 +17,8 @@ export const POST_MERGE_VERIFY_DEFAULTS = Object.freeze({
   timeout_minutes: 150,
   // How long to wait after one verify run ends before the next one may start, even if main moved
   // again in the meantime — a merge burst should not queue up a verify run per merge.
-  cooldown_minutes: 15,
+  // (T-2618: a verify only starts when no gate run is in flight and the sha has no gate baseline.)
+  cooldown_minutes: 60,
   // A finding `main` did not have before is a regression nobody owns until someone is told. When on, the
   // dispatcher also opens one P0 ticket for it (never more than one open at a time); the board event
   // is posted either way. Off = the original notice-only behaviour.
@@ -59,6 +60,18 @@ export function readKnownFindings(ctx) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Adopt a gate baseline of `sha` as its findings (T-2618): no run is made. Returns what a run would:
+ * the findings the previous known set did not have.
+ * @returns {{sha: string, previousSha: string|null, code: null, newFindings: string[], log: string}}
+ */
+export function adoptBaseline(ctx, sha, baseline) {
+  const known = readKnownFindings(ctx);
+  const fresh = known ? newFindings(known.findings, baseline.findings).map((f) => f.key) : [];
+  writeKnownFindings(ctx, sha, baseline.findings);
+  return { sha, previousSha: known?.sha ?? null, code: null, newFindings: fresh, log: baseline.log };
 }
 
 function writeKnownFindings(ctx, sha, findings) {
