@@ -354,7 +354,9 @@ func (d *Database) drop(ctx context.Context) {
 // when the test ends. TestClonedDatabaseEqualsMigrated holds the clone to the catalog of a migrated one.
 //
 // A test about the migrations or about installing (it applies some files only, expects Migrate to refuse, or
-// changes the database or the cluster before migrating) must keep NewDatabase and Migrate or Apply.
+// changes the database or the cluster before migrating) must keep NewDatabase and Migrate or Apply. So must
+// every test of a package that counts rows of a shared catalog (pg_shdepend, pg_database) across the whole
+// cluster: the template is one more migrated database in it.
 func (s *Server) NewMigratedDatabase(t testing.TB) *Database {
 	t.Helper()
 	ctx := context.Background()
