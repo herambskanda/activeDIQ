@@ -30,8 +30,8 @@ import {
 import { candidateKey, launchGate, selectCandidates } from './candidates.mjs';
 import { setting } from './settings.mjs';
 import { EMBARGO_TAG, PARKED_TAG, mergeHold, orderDoneQueue } from './mergequeue.mjs';
-import { applyMigrationRenumber, blockedNote, preMergeSettings, readLog, runPreMergeTrain, splitTrain, unreadMove } from './premerge.mjs';
-import { postMergeVerifySettings, readKnownFindings, runPostMergeVerify } from './postmerge.mjs';
+import { applyMigrationRenumber, blockedNote, completeBaselineFor, preMergeSettings, readLog, runPreMergeTrain, splitTrain, unreadMove } from './premerge.mjs';
+import { adoptBaseline, postMergeVerifySettings, readKnownFindings, runPostMergeVerify } from './postmerge.mjs';
 import { git } from './git.mjs';
 import { loadPrescreenPass, savePrescreenPass } from './prescreenpass.mjs';
 import { diskCleanupSettings, lastCleanupMs, runDiskCleanup } from './diskcleanup.mjs';
@@ -164,6 +164,7 @@ export class Dispatcher {
     this.screenedSize = null; // merge plan 5.5: the size of the next train of pre-screened tickets (pre_merge.train_prescreened_max)
     this.verifyRun = null; // post-merge ci-full check in flight (never blocks a merge)
     this.verifyAbort = null;
+    this.verifyDelayedSha = null; // main sha whose check was last reported as waiting for an idle gate (once per sha)
     this.nextVerifyAt = 0; // ms; the cooldown between verify runs
     this.cleanupRun = null; // merge plan 5.9: the disk cleanup in flight
     this.nextLowDiskCleanup = 0; // ms; at most one extra cleanup an hour when free space is low
@@ -702,18 +703,37 @@ export class Dispatcher {
 
   /**
    * Start a post-merge `ci-full` check when `main` has moved since the last one and none is already
-   * running — never more than one at a time, and never while this dispatcher is stopping. It does
+   * running — never more than one at a time, never while this dispatcher is stopping, never while a merge gate
+   * run is in flight (T-2618: it waits for the lane to be idle and says so once per sha), and not at all for a sha
+   * a complete gate run already covered (that run's findings become the known ones). It does
    * not wait for the result: `tick` keeps merging and launching while it runs in the background.
    */
   async maybeVerifyMain() {
     const { ctx } = this;
     const settings = postMergeVerifySettings(ctx.config);
     if (!settings.enabled || this.verifyRun || this.stopping) return;
-    if (this.#nowMs() < this.nextVerifyAt) return;
     const sha = await this.settledMainSha();
     if (!sha) return;
     const known = readKnownFindings(ctx);
     if (known?.sha === sha) return; // nothing has landed since the last check
+    // A complete gate run on this exact tree already checked it: adopt its findings, run nothing (T-2618).
+    const gateRun = preMergeSettings(ctx.config);
+    const base = await completeBaselineFor(ctx, gateRun, sha);
+    if (base) {
+      const result = adoptBaseline(ctx, sha, base);
+      appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `post-merge: ${shortSha(sha)} was already checked by the merge gate's ${gateRun.argv.join(' ')} run (${base.name}); its findings are the known findings and no second run is made` });
+      await this.reportVerify(settings, sha, result, known?.sha ?? null);
+      return;
+    }
+    if (this.#nowMs() < this.nextVerifyAt) return;
+    // Never next to a gate run: three heavy runs on one machine timed out tests (2026-12-02). Wait for the lane to be idle.
+    if (this.gateLanes.length || this.prescreenRuns.size) {
+      if (this.verifyDelayedSha !== sha) {
+        this.verifyDelayedSha = sha;
+        appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `post-merge: the check of ${shortSha(sha)} waits for the merge gate to be idle; it runs as soon as the lane is free (or is skipped if the gate's own run covers this commit)` });
+      }
+      return;
+    }
     this.verifyAbort = new AbortController();
     this.verifyRun = this.guard('post-merge verify', () => this.runVerify(settings, sha, known?.sha ?? null))
       .finally(() => {
@@ -762,6 +782,12 @@ export class Dispatcher {
   async runVerify(settings, sha, previousSha) {
     const { ctx } = this;
     const result = await runPostMergeVerify(ctx, settings, sha, { signal: this.verifyAbort?.signal });
+    await this.reportVerify(settings, sha, result, previousSha);
+  }
+
+  /** One loud event (and, when set, the P0 ticket) for findings the previous check did not have; nothing when there are none. */
+  async reportVerify(settings, sha, result, previousSha) {
+    const { ctx } = this;
     if (!result.newFindings.length) return;
     let mergedSince = [];
     if (previousSha) {

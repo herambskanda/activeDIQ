@@ -426,6 +426,15 @@ opens one `ready` P0 bug tagged `main-red` (findings, what landed since, the log
 ticket is open at a time; a further red run while it is open only adds an event. Without it the
 check only posts a board event, which nobody owns.
 
+**When the post-merge check runs (T-2618).** `maybeVerifyMain` checks each `main` sha once, in this order:
+(1) a sha already checked is skipped; (2) if a complete merge-gate run (`pre_merge.argv`, `make ci`) saved a result
+for exactly that tree, nothing is run: that run's findings become the known findings, the same diff and the same
+event/`main-red` ticket apply, and an event says so; (3) inside `cooldown_minutes` (default and live config **60**)
+of the last verify it waits; (4) while any merge gate run is in flight (a train, a per-ticket gate, a baseline or
+a pre-screen) it does not start, says `post-merge: the check of <sha> waits for the merge gate to be idle` once per
+sha, and starts on the first tick where the lane is idle. No check is removed or weakened and `ci-full` is
+unchanged. Test: `factory/test/postmerge.test.mjs`.
+
 ## Board (`factory/board/`)
 
 `server.mjs` — Node `http`, bound to `127.0.0.1` only. Reads state on each request (cheap).

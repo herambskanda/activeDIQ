@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { postMergeVerifySettings, readKnownFindings, runPostMergeVerify } from '../lib/postmerge.mjs';
 import { Dispatcher } from '../lib/dispatcher.mjs';
-import { gateEnv } from '../lib/premerge.mjs';
+import { argvTag, gateDir, gateEnv, preMergeSettings } from '../lib/premerge.mjs';
 import { listEntities, readRecentEvents } from '../lib/store.mjs';
 import { commitAll, git, initRepo, makeFactory } from './helpers.mjs';
 
@@ -42,6 +42,7 @@ function writeViolations(f, violations) {
 
 test('settings validation', () => {
   assert.equal(postMergeVerifySettings({ dispatcher: {} }).enabled, false, 'off by default');
+  assert.equal(postMergeVerifySettings({ dispatcher: {} }).cooldown_minutes, 60, 'T-2618: a verify only runs on an idle lane, so 60 minutes');
   assert.deepEqual(postMergeVerifySettings({ dispatcher: {} }).argv, ['make', '-k', 'ci-full']);
   assert.throws(() => postMergeVerifySettings({ dispatcher: { post_merge_verify: { argv: [] } } }), /argv must be a non-empty array/);
   assert.throws(() => postMergeVerifySettings({ dispatcher: { post_merge_verify: { argv: [1] } } }), /argv must be a non-empty array/);
@@ -254,5 +255,85 @@ test('the post-merge check builds with the gate\'s own Go cache, not the shared 
     const text = fs.readFileSync(result.log, 'utf8');
     assert.ok(text.includes(`GOCACHE=${gateEnv(f.ctx).GOCACHE}`), text);
     assert.doesNotMatch(text, /\/shared\/go-build/);
+  } finally { f.cleanup(); }
+});
+
+// ---- T-2618: never next to a gate run; a sha a gate baseline covered is not run twice -----------------------
+
+/** Save a gate baseline of `sha` the way the gate does (`baseline-<sha12>-<argvTag>.json`). */
+function saveBaseline(f, sha, findings = []) {
+  const settings = preMergeSettings(f.ctx.config);
+  fs.mkdirSync(gateDir(f.ctx), { recursive: true });
+  fs.writeFileSync(path.join(gateDir(f.ctx), `baseline-${sha.slice(0, 12)}-${argvTag(settings)}.json`),
+    JSON.stringify({ code: findings.length ? 1 : 0, findings, log: '/tmp/gate-baseline.log' }));
+  const at = f.ctx.now?.() ?? new Date(); // the daily refresh dates a baseline by its file time
+  fs.utimesSync(path.join(gateDir(f.ctx), `baseline-${sha.slice(0, 12)}-${argvTag(settings)}.json`), at, at);
+}
+const postEvents = (f) => events(f).filter((t) => t.includes('post-merge'));
+
+test('T-2618: no verify starts while a gate run is in flight; one event per sha; it runs once the lane is idle', async () => {
+  const f = setup({ gate: { cooldown_minutes: 0 } });
+  try {
+    const d = dispatcher(f);
+    d.gateLanes.push({ ids: ['T-0001'], abort: new AbortController(), run: Promise.resolve() });
+    await verify(d);
+    await verify(d);
+    assert.equal(readKnownFindings(f.ctx), null, 'nothing ran next to the gate');
+    const delayed = postEvents(f).filter((t) => t.includes('waits for the merge gate'));
+    assert.equal(delayed.length, 1, 'said once for this sha, not on every tick');
+    assert.match(delayed[0], new RegExp(headSha(f).slice(0, 7)));
+
+    d.gateLanes.length = 0; // the lane is idle
+    await verify(d);
+    assert.equal(readKnownFindings(f.ctx).sha, headSha(f), 'the sha is checked as soon as the lane is idle');
+
+    // a pre-screen is a gate run too
+    writeViolations(f, []); commitAll(f.root, 'next');
+    d.prescreenRuns.set('T-0002', { promise: Promise.resolve(), abort: new AbortController() });
+    await verify(d);
+    assert.notEqual(readKnownFindings(f.ctx).sha, headSha(f), 'not while a pre-screen runs');
+    d.prescreenRuns.clear();
+    await verify(d);
+    assert.equal(readKnownFindings(f.ctx).sha, headSha(f));
+  } finally { f.cleanup(); }
+});
+
+test('T-2618: a sha with a complete gate baseline is not run again; its findings become the known findings', async () => {
+  const f = setup({ gate: { argv: ['node', '-e', 'process.exit(9)'], cooldown_minutes: 0 } }); // a run would fail loudly
+  try {
+    const d = dispatcher(f);
+    saveBaseline(f, headSha(f), [['a.go: P1 (ADR-0002 fitness function): old thing', 1]]);
+    await verify(d);
+    const known = readKnownFindings(f.ctx);
+    assert.equal(known.sha, headSha(f));
+    assert.deepEqual([...known.findings], [['a.go: P1 (ADR-0002 fitness function): old thing', 1]]);
+    assert.ok(postEvents(f).some((t) => /already checked by the merge gate/.test(t)));
+    assert.equal(fs.readdirSync(gateDir(f.ctx)).filter((n) => n.startsWith('verify-')).length, 0, 'no verify run was made');
+  } finally { f.cleanup(); }
+});
+
+test('T-2618: a gate baseline that has a finding the last check did not have is reported like a verify would', async () => {
+  const f = setup({ gate: { cooldown_minutes: 0 } });
+  try {
+    const d = dispatcher(f);
+    await verify(d); // clean known set
+    writeViolations(f, []); commitAll(f.root, 'next');
+    saveBaseline(f, headSha(f), [['b.go: P1 (ADR-0002 fitness function): fresh', 1]]);
+    await verify(d);
+    assert.ok(postEvents(f).some((t) => /found 1 finding\(s\) it did not have.*b\.go/.test(t)));
+  } finally { f.cleanup(); }
+});
+
+test('T-2618: a gate baseline of another tree is no cover; the sha is verified', async () => {
+  const f = setup({ gate: { cooldown_minutes: 0 } });
+  try {
+    const d = dispatcher(f);
+    const old = headSha(f);
+    writeViolations(f, [V('a.go', 1, 'bad thing')]); commitAll(f.root, 'moved');
+    saveBaseline(f, old, []);
+    await verify(d);
+    assert.match(postEvents(f).join('\n'), /did not have|^$/s);
+    assert.equal(readKnownFindings(f.ctx).sha, headSha(f));
+    assert.deepEqual([...readKnownFindings(f.ctx).findings.keys()], ['a.go: P1 (ADR-0002 fitness function): bad thing'], 'it ran: the old baseline was not adopted');
   } finally { f.cleanup(); }
 });
