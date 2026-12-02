@@ -168,6 +168,7 @@ export class Dispatcher {
     this.noVerdict = new Map(); // ticket id → {sha, count, retryAt}: pre-screens that could not judge that branch commit
     this.unscreenedSince = Date.parse(readDispatcherState(ctx).unscreened_since ?? '') || null; // since when nothing in line holds a pass
     this.unscreenedSaid = false;
+    this.fillSince = null; // since when the idle gate has waited for screening to fill a batch (train_fill)
     this.verifyWaiting = false; // a post-merge check waits for an idle lane: no new pre-screen starts on an idle gate
     this.screenedSize = null; // merge plan 5.5: the size of the next train of pre-screened tickets (pre_merge.train_prescreened_max)
     this.verifyRun = null; // post-merge ci-full check in flight (never blocks a merge)
@@ -562,6 +563,7 @@ export class Dispatcher {
     // With screened_only: the one unscreened ticket that may go to the full gate now, if any.
     const solo = screenedOnly ? await this.unscreenedTicket(eligible, screened, settings) : null;
     if (solo) size = 1;
+    const filling = screenedOnly && !solo && await this.waitsToFill(eligible, screened, size, settings);
     if ((settings.train_size_max >= 2 || screened.size) && size !== this.lastTrainSize) {
       appendEvent(this.ctx, { actor: 'dispatcher', kind: 'dispatcher', text: screened.size
         ? `merge train size is now ${size} (largest allowed ${settings.train_prescreened_max}; ${screened.size} pre-screened ticket(s) in line)`
@@ -589,7 +591,7 @@ export class Dispatcher {
       // main, and a gate run that took it meanwhile dropped that verdict (T-1199 on 2026-11-27). Others go ahead of it.
       if (this.prescreenRuns.has(ticket.id)) continue;
       if (screenedOnly) {
-        if (solo ? ticket.id !== solo : !screened.has(ticket.id)) continue; // only tickets with a pass, or the one allowed alone
+        if (filling || (solo ? ticket.id !== solo : !screened.has(ticket.id))) continue; // only tickets with a pass, or the one allowed alone
       } else if (screened.size && !screened.has(ticket.id)) continue; // not pre-screened yet: it waits its turn, the screened ones go first
       if (size > 1 && !settings.conflict_reopen) { // a ticket that does not merge cleanly with main would take a slot and give nothing back
         if (reopened >= MAX_CONFLICT_REOPENS_PER_PASS) { if (await this.conflictsWithMain(ticket)) continue; }
@@ -667,6 +669,27 @@ export class Dispatcher {
       say(`no finished ticket in line holds a pre-screen pass: screening goes on and no full run starts until one passes (after ${minutes} minutes the front ticket goes alone)`);
     }
     return null;
+  }
+
+  /**
+   * `pre_merge.train_fill`: should the idle gate wait a little instead of starting a batch smaller than `min`? Only
+   * while screening can still add a ticket, and never longer than `wait_minutes`.
+   */
+  async waitsToFill(eligible, screened, size, settings) {
+    const fill = settings.train_fill;
+    const want = Math.min(fill?.min ?? 0, size);
+    let more = false;
+    if (fill && settings.prescreen_idle && !this.gateLanes.length && screened.size && screened.size < want) {
+      const heads = await this.branchHeads();
+      more = this.prescreenRuns.size > 0 || (!this.verifyRun && !this.verifyWaiting && eligible.some((t) => !screened.has(t.id)
+        && (t.prescreen_failures ?? 0) < MAX_PRESCREEN_FAILURES && this.prescreened.get(t.id) !== heads.get(t.id)));
+    }
+    if (!more) { this.fillSince = null; return false; }
+    if (this.fillSince === null) {
+      this.fillSince = this.#nowMs();
+      appendEvent(this.ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `${screened.size} pre-screened ticket(s) in line: the idle gate waits up to ${fill.wait_minutes} minutes for screening to fill the batch (${want} or more)` });
+    }
+    return this.#nowMs() - this.fillSince < fill.wait_minutes * 60_000;
   }
 
   /** True when the pre-screen has used up its tries on this branch commit without a verdict. */
@@ -801,10 +824,10 @@ export class Dispatcher {
     savePrescreenPass(this.ctx, this.prescreenPass, this.passMeta);
   }
 
-  /** The size of the next train of pre-screened tickets: starts at 4, grows by one per clean train, halves per refused one. */
+  /** The size of the next train of pre-screened tickets: starts at `train_prescreened_start`, grows by one per clean train, halves per refused one. */
   screenedTrainSize(settings) {
     const max = settings.train_prescreened_max;
-    this.screenedSize = Math.min(max, Math.max(2, this.screenedSize ?? Math.min(4, max)));
+    this.screenedSize = Math.min(max, Math.max(2, this.screenedSize ?? Math.min(settings.train_prescreened_start, max)));
     return this.screenedSize;
   }
 

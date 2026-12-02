@@ -140,6 +140,11 @@ export const PRE_MERGE_DEFAULTS = Object.freeze({
   culprit_target_scopes: null,
   // How long tickets held for such a failure wait before they are tried again.
   unattributed_hold_minutes: 120,
+  // The size of the first train of pre-screened tickets (it grows by one per clean train up to `train_prescreened_max`).
+  train_prescreened_start: 4,
+  // With `screened_only` and `prescreen_idle`: an idle gate that would start fewer than `min` screened tickets while
+  // screening can still add some waits up to `wait_minutes` for them. `null` = start at once.
+  train_fill: null,
 });
 
 /**
@@ -217,6 +222,11 @@ export function preMergeSettings(config) {
     throw new FactoryError('dispatcher.pre_merge.culprit_target_scopes must be null or {"<make target>": ["<path>", …]}');
   }
   if (typeof s.unattributed_hold_minutes !== 'number' || !(s.unattributed_hold_minutes >= 0)) throw new FactoryError('dispatcher.pre_merge.unattributed_hold_minutes must be 0 or a number of minutes');
+  if (!Number.isInteger(s.train_prescreened_start) || s.train_prescreened_start < 2) throw new FactoryError('dispatcher.pre_merge.train_prescreened_start must be a whole number of 2 or more');
+  const fill = s.train_fill;
+  if (fill !== null && (typeof fill !== 'object' || !(Number.isInteger(fill.min) && fill.min >= 1) || !(Number.isInteger(fill.wait_minutes) && fill.wait_minutes >= 0))) {
+    throw new FactoryError('dispatcher.pre_merge.train_fill must be null or {"min": n, "wait_minutes": n}');
+  }
   if (!Number.isInteger(s.reserved_slots) || s.reserved_slots < 0) {
     throw new FactoryError('dispatcher.pre_merge.reserved_slots must be a whole number, 0 or more');
   }
