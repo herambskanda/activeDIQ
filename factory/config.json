@@ -83,9 +83,6 @@
       "sonnet": [
         "medium",
         "high"
-      ],
-      "opus": [
-        "medium"
       ]
     },
     "escalation_only": {
@@ -100,9 +97,6 @@
       "sonnet": [
         "medium",
         "high"
-      ],
-      "opus": [
-        "medium"
       ]
     }
   },

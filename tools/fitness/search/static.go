@@ -50,8 +50,6 @@ type exception struct {
 
 func defaultExceptions() []*exception {
 	return []*exception{
-		{Check: "SE1", Rule: "scope-members", File: "internal/directory/client/usersearch.go", Pending: true,
-			Why: "T-1127 deletes the live-LDAP user search and with it ReadScope.Admits and .SearchRoots"},
 		{Check: "SE1", Rule: "rbac-table-sql", File: "internal/compose/server/localaccount.go", Pending: true,
 			Why: "T-1138 moves its authz_roles count into rbac"},
 		{Check: "SE2", Rule: "pattern-operator", File: "internal/directory/inventory/closure.go", Pending: true,

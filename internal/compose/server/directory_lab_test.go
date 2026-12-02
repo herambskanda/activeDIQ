@@ -5,14 +5,8 @@ package server
 import (
 	"bytes"
 	"context"
-	"encoding/base32"
-	"encoding/json"
-	"errors"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,10 +14,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/connector/labadmin"
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
-	"github.com/skenzeriq/activediq/internal/platform/apihost"
-	"github.com/skenzeriq/activediq/internal/platform/apihost/apitest"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
-	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/keys"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
@@ -33,35 +24,8 @@ import (
 	"github.com/skenzeriq/activediq/internal/testlab"
 )
 
-// labPorts authenticates every request as one session principal of the install's tenant and allows it.
-// The principal is the console account `account init-local` created after the lab seed (set by
-// labDirectory.seed); before that there is none and every request is a 401.
-type labPorts struct {
-	tenant  string
-	account *atomic.Pointer[string]
-}
-
-func (p labPorts) Authenticate(*http.Request) (apihost.Principal, error) {
-	id := p.account.Load()
-	if id == nil {
-		return apihost.Principal{}, errors.New("no console account yet")
-	}
-	return apihost.Principal{ID: *id, Tenant: p.tenant, Kind: apihost.KindSession, SessionID: "s"}, nil
-}
-func (labPorts) CheckCSRF(*http.Request, apihost.Principal) error { return nil }
-func (labPorts) Allow(context.Context, apihost.Principal, string, string) (bool, error) {
-	return true, nil
-}
-func (labPorts) AllowPrincipal(context.Context, string, apihost.Principal) (apihost.Decision, error) {
-	return apihost.Decision{Allowed: true}, nil
-}
-func (labPorts) AllowIP(context.Context, string, string) (apihost.Decision, error) {
-	return apihost.Decision{Allowed: true}, nil
-}
-func (labPorts) Fresh(context.Context, apihost.Principal) (bool, error) { return true, nil }
-
-// labDirectory is one booted lab server's directory surface: the real apihost pipeline over the real
-// connection registry, served by the in-process connector against the Samba lab.
+// labDirectory is one booted lab server's connection surface: the real connection registry and service,
+// served by the in-process connector against the Samba lab.
 type labDirectory struct {
 	admin   *labadmin.Admin
 	conns   *connection.Registry
@@ -70,7 +34,6 @@ type labDirectory struct {
 	pw      string
 	logs    *syncBuf
 	seed    func(context.Context) error
-	get     func(q string) *httptest.ResponseRecorder
 	started context.Context
 }
 
@@ -121,119 +84,8 @@ func newLabDirectory(t *testing.T, s *storetest.Server) *labDirectory {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reads, err := directoryReads(conns, src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The producer the composed server uses (T-0916): rbac.ReadScopes over the authorizer and the booted
-	// modules' evaluators, behind a tenant transaction, bound after Boot. Nothing here is granted by the test.
-	az, err := rbacAuthorizer(db, noFacts{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	tags := bootDirectoryRoutes(ctx, t, db, conns, src, reads, az)
-	doc, err := apihost.LoadDocument()
-	if err != nil {
-		t.Fatal(err)
-	}
-	pol, err := apihost.LoadPolicy()
-	if err != nil {
-		t.Fatal(err)
-	}
-	account := &atomic.Pointer[string]{}
-	lp := labPorts{tenant: tid.String(), account: account}
-	srv, err := apihost.Build(doc, tags, pol, apitest.Catalogue(doc),
-		apihost.Ports{Authn: lp, Authz: lp, Limits: lp, StepUp: lp})
-	if err != nil {
-		t.Fatal(err)
-	}
 	return &labDirectory{admin: admin, conns: conns, svc: svc, tid: tid, pw: pw, logs: logs, started: ctx,
-		seed: func(ctx context.Context) error {
-			if err := seed(ctx, conns, svc, tid); err != nil {
-				return err
-			}
-			// What an operator does next on a lab server: `account init-local`. The account gets the
-			// console-directory-reader role and, for the connection the seed just activated, its
-			// naming_context assignment; the tests then search as that account.
-			deps := localAccountDeps{DB: db, Sink: ch, Keys: keys.NewStore(kek).KeySource()}
-			la, err := createLocalAccount(ctx, deps, LocalAccountSpec{Username: "lab.console", Password: secret.FromBytes([]byte("lab-console-password-0987"))})
-			if err != nil {
-				return err
-			}
-			var seedText string
-			la.Seed.Expose(func(b []byte) { seedText = string(b) })
-			raw, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ToUpper(seedText))
-			if err != nil {
-				return err
-			}
-			if err := confirmTOTP(ctx, deps, la, totpCode(raw, time.Now())); err != nil {
-				return err
-			}
-			id := la.ID
-			account.Store(&id)
-			return nil
-		},
-		get: func(q string) *httptest.ResponseRecorder {
-			r := httptest.NewRequest("GET", "/api/v1/directory/users?q="+q, nil)
-			r.RemoteAddr = "203.0.113.7:4444"
-			w := httptest.NewRecorder()
-			srv.ServeHTTP(w, r)
-			return w
-		}}
-}
-
-// T-0669 acceptance 1 and 4 against the Samba lab, through the whole server path: a booted lab server's
-// connection (seeded and verified by the lab bootstrap) -> GET /api/v1/directory/users through the real
-// apihost pipeline -> client.UserSearch -> in-process connector -> LDAPS as svc-activediq (never a Domain
-// Admin; the verified connection's rights check gates the search). The user is returned with only the
-// allowed fields, filter metacharacters are refused, and the service password is in no log line or body.
-// The Windows lab (VM 119, signing + channel binding on dc1) takes the same path with WIN_LAB_* (T-0671).
-func TestLabDirectoryUsersSearchEndToEnd(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		l := newLabDirectory(t, s)
-		const sam = "t0669-lab-user-01"
-		l.admin.CreateUser(sam, "CN=Users,"+labDom)
-		if err := l.seed(l.started); err != nil {
-			t.Fatalf("seed: %v", err)
-		}
-		get := l.get
-
-		w := get(sam)
-		if w.Code != 200 {
-			t.Fatalf("search %q = %d %s", sam, w.Code, w.Body)
-		}
-		var body struct {
-			Items []map[string]any `json:"items"`
-		}
-		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
-			t.Fatal(err)
-		}
-		if len(body.Items) != 1 || body.Items[0]["samAccountName"] != sam {
-			t.Fatalf("items = %v, want exactly the %s user", body.Items, sam)
-		}
-		allowed := map[string]bool{"objectGuid": true, "displayName": true, "samAccountName": true, "userPrincipalName": true, "enabled": true,
-			// Computed server-side from stored correlation (DM-20), not read from the directory (hybrid.go).
-			"hybrid": true}
-		for k := range body.Items[0] {
-			if !allowed[k] {
-				t.Errorf("response carries field %q outside the allowed set", k)
-			}
-		}
-
-		// Filter metacharacters are refused by the contract's pattern before any directory query exists
-		// (the filter builder's own escaping is covered by the client and connector tests).
-		if inj := get("%2A%29%28objectClass%3D%2A"); inj.Code != 400 || strings.Contains(inj.Body.String(), `"objectGuid"`) {
-			t.Errorf("injection text answered %d %s, want 400", inj.Code, inj.Body)
-		}
-		// Text that is valid for the contract but matches nobody answers an empty list, not an error.
-		if none := get("t0669-no-such-user-zz"); none.Code != 200 || strings.Contains(none.Body.String(), `"objectGuid"`) {
-			t.Errorf("no-match search answered %d %s, want 200 and no user", none.Code, none.Body)
-		}
-
-		if l.pw == "" || strings.Contains(l.logs.String(), l.pw) || strings.Contains(w.Body.String(), l.pw) {
-			t.Errorf("service password empty or present in logs or the response")
-		}
-	})
+		seed: func(ctx context.Context) error { return seed(ctx, conns, svc, tid) }}
 }
 
 // T-0669 acceptance 2 against the Samba lab, with the real connector's findings (no synthetic Health):
@@ -242,7 +94,7 @@ func TestLabDirectoryUsersSearchEndToEnd(t *testing.T) {
 //     protocol violation: the connector's Tier-0 findings must complete the verification run (each
 //     carries its DM-24.I4 fingerprint, none repeated).
 //   - A connection that was clean when it activated and is re-verified after the account is added
-//     stores the Tier-0 finding, and GET /directory/users answers 503 naming the Tier-0 membership.
+//     stores the Tier-0 finding.
 func TestLabTier0ServiceAccountIsRefusedWithTheReason(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		t.Run("boot", func(t *testing.T) {
@@ -258,31 +110,6 @@ func TestLabTier0ServiceAccountIsRefusedWithTheReason(t *testing.T) {
 			}
 			if strings.Contains(msg+l.logs.String(), l.pw) {
 				t.Errorf("service password present in the refusal or the logs")
-			}
-		})
-		t.Run("search", func(t *testing.T) {
-			l := newLabDirectory(t, s)
-			if err := l.seed(l.started); err != nil {
-				t.Fatalf("clean seed: %v", err)
-			}
-			if w := l.get("t0669-lab-user"); w.Code != 200 {
-				t.Fatalf("clean search = %d %s", w.Code, w.Body)
-			}
-			l.admin.AddMember("CN=Domain Admins,CN=Users,"+labDom, "svc-activediq")
-			cs, err := l.conns.List(l.started, l.tid, false)
-			if err != nil || len(cs) != 1 {
-				t.Fatalf("connections = %d, %v", len(cs), err)
-			}
-			actor := authority.Chain{Requester: authority.Principal{ID: "lab-test", Kind: authority.System}}
-			if _, err := l.svc.Verify(l.started, l.tid, cs[0].ID, connection.KindManual, actor); err != nil {
-				t.Fatalf("re-verify: %v", err)
-			}
-			w := l.get("t0669-lab-user")
-			if w.Code != 503 || !strings.Contains(strings.ToLower(w.Body.String()), "tier-0") {
-				t.Errorf("search after the account joined Domain Admins = %d %s, want 503 naming Tier-0", w.Code, w.Body)
-			}
-			if strings.Contains(w.Body.String()+l.logs.String(), l.pw) {
-				t.Errorf("service password present in the response or the logs")
 			}
 		})
 	})

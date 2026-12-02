@@ -19,8 +19,10 @@ async function signedIn(page: Page, permissions: string[] | "fail") {
         })
       : route.fulfill({ json: { permissions } }),
   );
-  await page.route("**/api/v1/directory/users?*", (route) =>
-    route.fulfill({ json: { items: [] } }),
+  await page.route("**/api/v1/directory/search", (route) =>
+    route.fulfill({
+      json: { groups: [{ type: "users", items: [] }], refine: false, asOf: "2026-11-01T10:00:00Z" },
+    }),
   );
   await page.route(/\/api\/v1\/reports\//, (route) =>
     route.fulfill({ json: { items: [], page: { nextCursor: null } } }),

@@ -9,10 +9,10 @@ every import against the importing file, so it bars `src/app` and `src/ds` from 
 and bars one module from importing another at any folder depth. Only `src/app/modules.gen.ts` names a
 module (edited by hand until `tools/gen/modules` exists).
 
-| Module      | Routes                        | Palette                                   | Reads                                                                                                                                                                 |
-| ----------- | ----------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `directory` | `/directory/users`, `/search` | `directory.search-users` ("Search users") | `searchDirectory` (`POST /directory/search`) for both routes (T-1473 repointed `/directory/users` from `searchDirectoryUsers`; the old operation stays until T-1127b) |
-| `reports`   | `/reports`, `/reports/*`      | none (its own `/` search)                 | `listReportDefinitions`, `getReportDefinition`, `createReportRun`, `getReportRun`, `cancelReportRun`, `retryReportRun`, `listReportRunRows`, `getReportRunRowDetail`  |
+| Module      | Routes                        | Palette                                   | Reads                                                                                                                                                                |
+| ----------- | ----------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `directory` | `/directory/users`, `/search` | `directory.search-users` ("Search users") | `searchDirectory` (`POST /directory/search`) for both routes (the old `searchDirectoryUsers` is deleted, T-1474)                                                     |
+| `reports`   | `/reports`, `/reports/*`      | none (its own `/` search)                 | `listReportDefinitions`, `getReportDefinition`, `createReportRun`, `getReportRun`, `cancelReportRun`, `retryReportRun`, `listReportRunRows`, `getReportRunRowDetail` |
 
 Routes end in `/*` for a prefix match (`matchRoute` in `src/app/modules.ts`: an exact path wins, then
 the longest prefix). Screens move between routes with `navigate()` and read the URL with
@@ -20,7 +20,9 @@ the longest prefix). Screens move between routes with `navigate()` and read the 
 forward work); every report view (preset, period, columns, filters, sort, hidden-account choice) is in
 the URL: `/reports/<id>?preset=&days=&cols=&f=col:op:value&svc=1&sort=&order=&row=`. `row` is the open
 row of a change-history report (dataset `inventory.object_changes`: USR-06, GRP-05, CMP-03, CTC-02,
-OU-02): it opens the docked `RowDetailPane` (`row-detail.tsx`) and is not part of the run key.
+OU-02): it opens the docked `RowDetailPane` (`row-detail.tsx`) and is not part of the run key. The pane is
+switched off by `ROW_DETAIL_ENABLED` in `reports/model.ts` until T-2551 ships the row-detail read: while off,
+the first column is plain text and `?row=` is ignored and dropped on the next navigation.
 
 ## Text and localisation (ADM-007)
 

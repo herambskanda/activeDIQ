@@ -85,13 +85,18 @@ test("hand-run demo: sign in with the lab passkey, find the real user", async ({
   await expect(box).toBeVisible();
   await page.screenshot({ path: `${evidence}/2-console.png` });
   const answered = page.waitForResponse(
-    (r) => r.url().includes("/api/v1/directory/users?") && r.url().includes(`q=${sam}`),
+    (r) =>
+      r.request().method() === "POST" &&
+      new URL(r.url()).pathname.endsWith("/api/v1/directory/search") &&
+      (r.request().postDataJSON() as { q?: string }).q === sam,
   );
   await box.fill(sam);
   const res = await answered;
   expect(res.status()).toBe(200);
-  const body = (await res.json()) as { items: { samAccountName?: string; objectGuid?: string }[] };
-  const hit = body.items.filter((u) => u.samAccountName === sam);
+  const body = (await res.json()) as {
+    groups: { items: { samAccountName?: string; objectGuid?: string }[] }[];
+  };
+  const hit = body.groups.flatMap((g) => g.items).filter((u) => u.samAccountName === sam);
   expect(hit).toHaveLength(1);
   const row = page.getByRole("row", { name: new RegExp(sam) });
   await expect(row).toBeVisible();
