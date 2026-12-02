@@ -7,25 +7,30 @@ package main
 //	NS1 a file in a `skenzeriq.*` package imports an `activediq/…` proto, or any field, RPC type
 //	    or extension in it names an `activediq.*` type. The shared contract must compile on its
 //	    own, because UEM compiles it without ours.
-//	BC1 a message, enum, service or whole package recorded in the golden descriptor is gone.
+//	BC1 a message, enum, service, extension or whole package recorded in the golden descriptor is gone.
 //	BC2 a field or enum value is removed or renumbered (a field is found by its number; the same
 //	    name on another number is a renumber, another name on the same number is a rename).
-//	BC3 a field's type or cardinality changed, or it moved into or out of a oneof.
+//	BC3 a field's type, cardinality or explicit JSON name changed, or it moved into or out of a oneof.
 //	BC4 an RPC was removed, or its request type, response type or streaming shape changed.
 //	BC5 a number or name that the golden reserves is used by a field or value, or the reservation
 //	    was dropped (which would allow reuse later).
 //	BC6 a `skenzeriq.*`/`activediq.*` package has no golden descriptor: a contract with no
 //	    baseline cannot be checked, so recording one is part of adding the package.
+//	BC7 the golden is stale: the tree holds something its package's golden does not record (a new
+//	    field, value, message, enum, service, RPC, extension or reservation). What is not recorded has
+//	    no baseline, so changing it again would pass BC1 to BC5; recording it is part of adding it.
 //
 // The baseline is a golden descriptor per package (`golden/<package>.json`), written from the
 // compiled descriptors by this tool (`-update-golden`) with the pure-Go toolchain Compile already
 // uses: no buf, no protoc, no new module. Adding fields, messages, enums, values, services and RPCs
-// is allowed and needs no refresh. A package whose version suffix changed (a.b.v1 gone, a.b.v2
-// present) is not compared with its predecessor: that is what the suffix is for. Refreshing a golden
-// is a reviewed change; the diff the tool prints on refresh (and the git diff of the JSON) shows
-// every removal and every addition it accepts.
+// is allowed, with the golden refreshed in the same change (BC7). A package whose version suffix
+// changed (a.b.v1 gone, a.b.v2 present) is not compared with its predecessor: that is what the suffix
+// is for. Refreshing a golden is a reviewed change; the diff the tool prints on refresh (and the git
+// diff of the JSON) shows every removal and every addition it accepts. Options other than an explicit
+// json_name are not recorded.
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -131,6 +136,16 @@ type goldenPkg struct {
 	Messages []goldenMsg `json:"messages,omitempty"`
 	Enums    []goldenEnu `json:"enums,omitempty"`
 	Services []goldenSvc `json:"services,omitempty"`
+	// Extensions are the extension fields the package declares, whatever message they extend.
+	Extensions []goldenExt `json:"extensions,omitempty"`
+}
+
+type goldenExt struct {
+	Name     string `json:"name"`
+	Extendee string `json:"extendee"`
+	Number   int32  `json:"number"`
+	Type     string `json:"type"`
+	Card     string `json:"card"`
 }
 
 type goldenMsg struct {
@@ -146,6 +161,8 @@ type goldenField struct {
 	Type   string `json:"type"`
 	Card   string `json:"card"`
 	Oneof  string `json:"oneof,omitempty"`
+	// JSONName is set only when it differs from the name derived from Name.
+	JSONName string `json:"jsonName,omitempty"`
 }
 
 type goldenEnu struct {
@@ -203,6 +220,28 @@ func describeCard(fd protoreflect.FieldDescriptor) string {
 	return "singular"
 }
 
+// explicitJSONName is the field's JSON name when it is not the lowerCamel form protobuf derives.
+func explicitJSONName(fd protoreflect.FieldDescriptor) string {
+	var b strings.Builder
+	up := false
+	for _, r := range string(fd.Name()) {
+		switch {
+		case r == '_':
+			up = true
+		case up && r >= 'a' && r <= 'z':
+			b.WriteRune(r - 'a' + 'A')
+			up = false
+		default:
+			b.WriteRune(r)
+			up = false
+		}
+	}
+	if fd.JSONName() == b.String() {
+		return ""
+	}
+	return fd.JSONName()
+}
+
 func messageRanges(r protoreflect.FieldRanges) [][2]int32 {
 	var out [][2]int32
 	for i := 0; i < r.Len(); i++ {
@@ -252,7 +291,7 @@ func buildGolden(files linker.Files) map[string]*goldenPkg {
 			gm := goldenMsg{Name: string(m.FullName()), ReservedRanges: messageRanges(m.ReservedRanges()), ReservedNames: names(m.ReservedNames())}
 			for i := 0; i < m.Fields().Len(); i++ {
 				fd := m.Fields().Get(i)
-				gf := goldenField{Number: int32(fd.Number()), Name: string(fd.Name()), Type: describeType(fd), Card: describeCard(fd)}
+				gf := goldenField{Number: int32(fd.Number()), Name: string(fd.Name()), Type: describeType(fd), Card: describeCard(fd), JSONName: explicitJSONName(fd)}
 				if o := fd.ContainingOneof(); o != nil && !o.IsSynthetic() {
 					gf.Oneof = string(o.Name())
 				}
@@ -285,11 +324,17 @@ func buildGolden(files linker.Files) map[string]*goldenPkg {
 			}
 			g.Services = append(g.Services, gs)
 		}
+		var exts []protoreflect.ExtensionDescriptor
+		collectExtensions(f, &exts)
+		for _, x := range exts {
+			g.Extensions = append(g.Extensions, goldenExt{Name: string(x.FullName()), Extendee: string(x.ContainingMessage().FullName()), Number: int32(x.Number()), Type: describeType(x), Card: describeCard(x)})
+		}
 	}
 	for _, g := range out {
 		sort.Slice(g.Messages, func(i, j int) bool { return g.Messages[i].Name < g.Messages[j].Name })
 		sort.Slice(g.Enums, func(i, j int) bool { return g.Enums[i].Name < g.Enums[j].Name })
 		sort.Slice(g.Services, func(i, j int) bool { return g.Services[i].Name < g.Services[j].Name })
+		sort.Slice(g.Extensions, func(i, j int) bool { return g.Extensions[i].Name < g.Extensions[j].Name })
 	}
 	return out
 }
@@ -353,6 +398,9 @@ func diffGolden(old, cur *goldenPkg) (breaking []Violation, added []string) {
 			}
 			if cf.Card != of.Card {
 				br("BC3", pos, fmt.Sprintf("field cardinality changed: %s -> %s", of.Card, cf.Card))
+			}
+			if cf.JSONName != of.JSONName {
+				br("BC3", pos, fmt.Sprintf("field JSON name changed: %q -> %q", of.JSONName, cf.JSONName))
 			}
 			if cf.Oneof != of.Oneof {
 				br("BC3", pos, fmt.Sprintf("field moved between oneofs: %q -> %q", of.Oneof, cf.Oneof))
@@ -501,6 +549,37 @@ func diffGolden(old, cur *goldenPkg) (breaking []Violation, added []string) {
 			added = append(added, "service "+s.Name)
 		}
 	}
+
+	curExt := map[string]goldenExt{}
+	for _, x := range cur.Extensions {
+		curExt[x.Name] = x
+	}
+	oldExt := map[string]bool{}
+	for _, ox := range old.Extensions {
+		oldExt[ox.Name] = true
+		cx, ok := curExt[ox.Name]
+		if !ok {
+			br("BC1", ox.Name, "extension was removed")
+			continue
+		}
+		if cx.Number != ox.Number {
+			br("BC2", ox.Name, fmt.Sprintf("extension was renumbered: %d -> %d", ox.Number, cx.Number))
+		}
+		if cx.Type != ox.Type {
+			br("BC3", ox.Name, fmt.Sprintf("extension type changed: %s -> %s", ox.Type, cx.Type))
+		}
+		if cx.Card != ox.Card {
+			br("BC3", ox.Name, fmt.Sprintf("extension cardinality changed: %s -> %s", ox.Card, cx.Card))
+		}
+		if cx.Extendee != ox.Extendee {
+			br("BC3", ox.Name, fmt.Sprintf("extension extends another message: %s -> %s", ox.Extendee, cx.Extendee))
+		}
+	}
+	for _, x := range cur.Extensions {
+		if !oldExt[x.Name] {
+			added = append(added, "extension "+x.Name)
+		}
+	}
 	return breaking, added
 }
 
@@ -571,13 +650,29 @@ func loadGolden(dir string) (map[string]*goldenPkg, error) {
 	return out, nil
 }
 
+// sameRecord reports whether the two descriptions record the same contract. RPCs are kept in
+// declaration order in the file, which is not part of the contract.
+func sameRecord(a, b *goldenPkg) bool {
+	canon := func(g *goldenPkg) []byte {
+		c := *g
+		c.Services = append([]goldenSvc(nil), g.Services...)
+		for i := range c.Services {
+			m := append([]goldenRPC(nil), c.Services[i].Methods...)
+			sort.Slice(m, func(x, y int) bool { return m[x].Name < m[y].Name })
+			c.Services[i].Methods = m
+		}
+		return marshalGolden(&c)
+	}
+	return bytes.Equal(canon(a), canon(b))
+}
+
 func marshalGolden(g *goldenPkg) []byte {
 	b, _ := json.MarshalIndent(g, "", "  ")
 	return append(b, '\n')
 }
 
-// CheckBreaking compares the compiled tree with the golden descriptors in dir (BC1 to BC6) and
-// returns the violations, plus the allowed additions and version successions as notes.
+// CheckBreaking compares the compiled tree with the golden descriptors in dir (BC1 to BC7) and
+// returns the violations, plus version successions as notes.
 func CheckBreaking(files linker.Files, dir string) (vs []Violation, notes []string, err error) {
 	golden, err := loadGolden(dir)
 	if err != nil {
@@ -608,8 +703,14 @@ func CheckBreaking(files linker.Files, dir string) (vs []Violation, notes []stri
 		}
 		b, added := diffGolden(golden[p], c)
 		vs = append(vs, b...)
-		for _, a := range added {
-			notes = append(notes, p+": new, not in the golden yet: "+a)
+		// BC7 only for a package with nothing breaking, so the refresh it asks for accepts no break.
+		if len(b) == 0 && !sameRecord(golden[p], c) {
+			if len(added) == 0 {
+				added = []string{"a change that breaks nothing, such as a new reservation"}
+			}
+			for _, a := range added {
+				vs = append(vs, Violation{"BC7", p, "the golden is stale, it does not record " + a + "; refresh it in this change: go run ./tools/fitness/proto -golden " + dir + " -update-golden proto"})
+			}
 		}
 	}
 	var missing []string

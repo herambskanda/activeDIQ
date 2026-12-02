@@ -330,7 +330,13 @@ must_pass "fitness-proto -update-golden" go run ./tools/fitness/proto -optional-
 must_pass "fitness-proto against its own golden" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
 ag="$ns/skenzeriq/agent/v1/agent.proto"
 printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; int64 size = 2; repeated string tags = 3; string added = 4; reserved 9; }\nmessage R {}\nmessage Fresh {}\nservice Host { rpc GetStatus(R) returns (S); rpc AckEvents(R) returns (R); }\n' >"$ag"
-must_pass "fitness-proto breaking check on added field, message and RPC" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+# An addition needs its golden record: without one, changing it again would pass BC1-BC5.
+must_fail_with "fitness-proto on additions the golden does not record" "\\[BC7\\].*field skenzeriq.agent.v1.S.added = 4" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+rm -rf "$gd.added"; cp -r "$gd" "$gd.added"
+must_pass "fitness-proto -update-golden after the additions" go run ./tools/fitness/proto -optional-fleet -golden "$gd.added" -update-golden "$ns"
+must_pass "fitness-proto breaking check on recorded additions" go run ./tools/fitness/proto -optional-fleet -golden "$gd.added" "$ns"
+sed -i 's/string added = 4;/int64 added = 4;/' "$ag"
+must_fail_with "fitness-proto on a type change of a recorded addition" "\\[BC3\\].*string -> int64" go run ./tools/fitness/proto -optional-fleet -golden "$gd.added" "$ns"
 printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; int64 size = 12; repeated string tags = 3; reserved 9; }\nmessage R {}\nservice Host { rpc GetStatus(R) returns (S); }\n' >"$ag"
 must_fail_with "fitness-proto on a renumbered field" "renumbered: 2 -> 12" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
 printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; string size = 2; repeated string tags = 3; reserved 9; }\nmessage R {}\nservice Host { rpc GetStatus(R) returns (S); }\n' >"$ag"
@@ -1377,10 +1383,23 @@ fresh_pf_tree; manifest_edit "$DROP_DEFERRALS"; mkdir -p "$pf/packaging/linux-oc
 must_fail_with "fitness-profiles activation: an image without its P2-oci check" 'ACT .*packaging/linux-oci activates P2-oci, but its command .*cannot run' profiles -checks ACT
 must_fail_with "fitness-profiles activation: an image without its P6 check" 'ACT .*packaging/linux-oci activates P6, but its command .*cannot run' profiles -checks ACT
 fresh_pf_tree; manifest_edit "$DROP_DEFERRALS"; mkdir -p "$pf/internal/connector/ldap"
-# P3 is implemented (T-1463): both halves run the moment a connector package exists, so on a tree without
-# safeprim or a fitness-p3 target the static half cannot run and the command fails.
+# P3 is implemented (T-1463): both halves run the moment a connector package exists. This tree has
+# neither safeprim nor a fitness-p3 target, so these two prove only that each half's failure reaches
+# the row; what the real command refuses is proved below and in the "P3 static" cases above.
 must_fail_with "fitness-profiles activation: a connector without its P3 static half" 'ACT .*internal/connector/ldap activates P3, but its static half command .*cannot run' profiles -checks ACT
-must_fail_with "fitness-profiles activation: a connector without its P3 check" 'ACT .*internal/connector/ldap activates P3 and its check "make fitness-p3" fails' profiles -checks ACT
+must_fail_with "fitness-profiles activation: a failing P3 command fails the row" 'ACT .*internal/connector/ldap activates P3 and its check "make fitness-p3" fails' profiles -checks ACT
+# The real command: it brings the lab up and runs both halves, and its conformance half fails, never
+# skips, where there is no lab (a copy of the test binary run in a tree that has no lab/.lab.env).
+p3_recipe() {
+  local r; r=$(make -n fitness-p3) || return 1
+  grep -q 'lab-up finished' <<<"$r" && grep -q 'tools/fitness/safeprim -p3' <<<"$r" && grep -q 'TestConformance(Embedded|Remote|' <<<"$r"
+}
+must_pass "make fitness-p3 brings the lab up and runs both halves" p3_recipe
+nolab="$tmp/nolab"; mkdir -p "$nolab/lab"; : >"$nolab/lab/docker-compose.yml"
+must_pass "building the P3 conformance tests" go test -c -tags lab -o "$nolab/conformance.test" ./internal/compose/connector/
+for tg in Embedded Remote; do
+  must_fail_with "P3 conformance ($tg) with no lab" 'lab not up' bash -c "cd '$nolab' && ./conformance.test -test.run '^TestConformance$tg\$'"
+done
 # A deferral listed in ADR-0002's Activation deferrals table (check, ticket, expiry) turns the violation into ACTIVE, DEFERRED.
 fresh_pf_tree; mkdir -p "$pf/packaging/windows"; : >"$pf/packaging/windows/product.wxs"
 must_pass "fitness-profiles activation: a deferral the ADR table approves" bash -c "go run ./tools/fitness/profiles -root '$pf' -checks ACT | grep -q 'P2-msi *ACTIVE, DEFERRED (T-0928 until 2027-01-30)'"

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -206,7 +207,9 @@ func TestBreakingChangesFailNamingTheChange(t *testing.T) {
 	}
 }
 
-func TestAdditiveChangesPass(t *testing.T) {
+// An addition is allowed, but only once the golden records it: an unrecorded one has no baseline, so
+// changing it again would pass BC1-BC5 (ADR-0002 U3).
+func TestAdditionsMustBeRecordedAndThenPass(t *testing.T) {
 	added := strings.NewReplacer(
 		"string id = 1;\n  int64 size", "string id = 1;\n  string extra = 6;\n  int64 size", // a field
 		"message Other { string id = 1; }\n", "message Other { string id = 1; }\nmessage Fresh { Kind k = 1; }\nenum Mode { MODE_UNSPECIFIED = 0; }\n", // messages, an enum
@@ -216,14 +219,86 @@ func TestAdditiveChangesPass(t *testing.T) {
 	if added == bcBase {
 		t.Fatal("fixture bug")
 	}
-	vs, notes := checkAgainst(t, added)
-	if len(vs) != 0 {
-		t.Fatalf("additions must pass, got %v", vs)
+	vs, _ := checkAgainst(t, added)
+	if len(vs) != ruleCount(vs, "BC7") || len(vs) == 0 {
+		t.Fatalf("unrecorded additions must fail BC7 and nothing else, got %v", vs)
 	}
-	joined := strings.Join(notes, "\n")
-	for _, want := range []string{"field activediq.bc.v1.Item.extra = 6", "message activediq.bc.v1.Fresh", "enum activediq.bc.v1.Mode", "enum value activediq.bc.v1.Kind.KIND_C = 3", "RPC activediq.bc.v1.Svc.List", "service activediq.bc.v1.Svc2"} {
+	joined := fmt.Sprint(vs)
+	for _, want := range []string{"field activediq.bc.v1.Item.extra = 6", "message activediq.bc.v1.Fresh", "enum activediq.bc.v1.Mode", "enum value activediq.bc.v1.Kind.KIND_C = 3", "RPC activediq.bc.v1.Svc.List", "service activediq.bc.v1.Svc2", "-update-golden"} {
 		if !strings.Contains(joined, want) {
-			t.Errorf("notes do not list the addition %q:\n%s", want, joined)
+			t.Errorf("BC7 does not name %q:\n%s", want, joined)
+		}
+	}
+	gdir := t.TempDir()
+	files := writeTree(t, map[string]string{"bc.proto": added})
+	if _, err := UpdateGolden(files, gdir); err != nil {
+		t.Fatal(err)
+	}
+	if vs, notes, err := CheckBreaking(files, gdir); err != nil || len(vs) != 0 || len(notes) != 0 {
+		t.Fatalf("recorded additions must pass: %v %v %v", vs, notes, err)
+	}
+}
+
+// The two steps of the gap: add, then change what was added. The first step cannot land without its
+// golden record, and with the record the second step is a breaking change.
+func TestBreakingChangeToAnAdditionFails(t *testing.T) {
+	cases := []struct{ name, from, add, change, rule string }{
+		{"field", "  string id = 1;\n  int64 size", "  string id = 1;\n  int64 n = 6;\n  int64 size", "  string id = 1;\n  string n = 6;\n  int64 size", "BC3"},
+		{"enum value", "KIND_B = 2;", "KIND_B = 2; KIND_C = 3;", "KIND_B = 2; KIND_C = 4;", "BC2"},
+		{"RPC", "rpc Watch(Req) returns (stream Res);\n", "rpc Watch(Req) returns (stream Res);\n  rpc List(Req) returns (Res);\n", "rpc Watch(Req) returns (stream Res);\n  rpc List(Other) returns (Res);\n", "BC4"},
+		{"message", "message Other { string id = 1; }\n", "message Other { string id = 1; }\nmessage Fresh { string a = 1; }\n", "message Other { string id = 1; }\n", "BC1"},
+		{"reservation", "reserved 7, 20 to 29;", "reserved 7, 20 to 29, 40;", "reserved 7, 20 to 29;", "BC5"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			step1 := strings.Replace(bcBase, c.from, c.add, 1)
+			step2 := strings.Replace(bcBase, c.from, c.change, 1)
+			if step1 == bcBase || step1 == step2 {
+				t.Fatal("fixture bug")
+			}
+			vs, _ := checkAgainst(t, step1)
+			if ruleCount(vs, "BC7") == 0 {
+				t.Fatalf("step 1 without a golden record must fail BC7, got %v", vs)
+			}
+			gdir := t.TempDir()
+			if _, err := UpdateGolden(writeTree(t, map[string]string{"bc.proto": step1}), gdir); err != nil {
+				t.Fatal(err)
+			}
+			vs, _, err := CheckBreaking(writeTree(t, map[string]string{"bc.proto": step2}), gdir)
+			if err != nil || ruleCount(vs, c.rule) == 0 {
+				t.Fatalf("step 2 must fail %s: %v %v", c.rule, vs, err)
+			}
+		})
+	}
+}
+
+// Extensions and explicit JSON names are part of the contract and of the golden.
+func TestExtensionsAndJSONNamesAreRecorded(t *testing.T) {
+	const base = `syntax = "proto3";
+package activediq.ext.v1;
+import "google/protobuf/descriptor.proto";
+extend google.protobuf.FieldOptions { string tag = 50001; }
+message M { string id = 1 [json_name = "ID"]; }
+`
+	gdir := t.TempDir()
+	files := writeTree(t, map[string]string{"e.proto": base})
+	if _, err := UpdateGolden(files, gdir); err != nil {
+		t.Fatal(err)
+	}
+	if vs, _, err := CheckBreaking(files, gdir); err != nil || len(vs) != 0 {
+		t.Fatalf("unchanged: %v %v", vs, err)
+	}
+	cases := []struct{ name, from, to, rule, want string }{
+		{"removed extension", "extend google.protobuf.FieldOptions { string tag = 50001; }\n", "", "BC1", "extension was removed"},
+		{"renumbered extension", "tag = 50001", "tag = 50002", "BC2", "renumbered: 50001 -> 50002"},
+		{"retyped extension", "string tag", "int64 tag", "BC3", "string -> int64"},
+		{"changed JSON name", `"ID"`, `"Id2"`, "BC3", "JSON name"},
+		{"new extension", "string tag = 50001; }", "string tag = 50001; string more = 50003; }", "BC7", "extension activediq.ext.v1.more"},
+	}
+	for _, c := range cases {
+		vs, _, err := CheckBreaking(writeTree(t, map[string]string{"e.proto": strings.Replace(base, c.from, c.to, 1)}), gdir)
+		if err != nil || !strings.Contains(fmt.Sprint(vs), c.want) || ruleCount(vs, c.rule) == 0 {
+			t.Errorf("%s: want %s %q, got %v %v", c.name, c.rule, c.want, vs, err)
 		}
 	}
 }

@@ -376,9 +376,9 @@ func main() {
 		}
 		fmt.Println("fitness-proto: NS1 (skenzeriq.* references no activediq.* type): ok")
 		if goldenDir == "" {
-			fmt.Println("fitness-proto: BC1-BC6 inactive (no -golden directory given)")
+			fmt.Println("fitness-proto: BC1-BC7 inactive (no -golden directory given)")
 		} else {
-			fmt.Printf("fitness-proto: BC1-BC6 against %s: ok\n", goldenDir)
+			fmt.Printf("fitness-proto: BC1-BC7 against %s: ok\n", goldenDir)
 		}
 		for _, n := range notes {
 			fmt.Println("fitness-proto: note:", n)
