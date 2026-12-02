@@ -2752,7 +2752,7 @@ export interface paths {
         };
         /**
          * Read the detail of one change-history row of a run
-         * @description The docked detail of one row of a change-history run (USR-06, GRP-05, CMP-03, CTC-02, OU-02: spec reports-2-second-slice 4.1, design 2). The rows read carries no per-row detail; this read does, for the row whose rowKey (the object GUID) is given. The body is exactly one of five kinds, chosen by kind: edited, membership, credential, permissions, removed (the Deleted presets). Every kind carries when, object and actor; the fields beyond those are the kind's own and no kind carries a field of another. A value the history does not hold (no originating time because the change was only observed, a replication version that was not recorded, a restore status the connection account cannot read) is a typed unknown, never an empty string, 0 or a guess (FR-09). Names only: no kind carries an old or new value, a password or a security descriptor (spec rule 3). actor is notRecorded for a native change (spec rule 6, DM-18.I3) and activediq, with the principal and the operation, only for a change made through activeDIQ. Scope: the object is shown only when its recorded ancestry is in the caller's read scope, otherwise 404 (the existence of an object outside scope is not disclosed). For a membership row the member names are paged and trimmed to the caller's scope: membership.names is one page of the side chosen by side (added by default), and addedCount, removedCount, addedOutOfScope and removedOutOfScope are totals over the whole change, never over the page; members outside scope are counted, never named. The cursor is bound to this run, row and side. The run-read gate is that of listReportRunRows, in the same order: runner equals the caller, otherwise 404; not expired, otherwise 410 report-result-expired; scope fingerprint unchanged, otherwise 409 with errors[].code scope_changed_rerun; succeeded, otherwise 409 with errors[].code run_not_ready or run_failed. A rowKey that is not a row of the run, or whose run is not a change-history report, is a 404. The result is stored and frozen with the run (ADR-0010 rule 3). Read-only; the detail offers no restore (restore is 2b, ADM-098).
+         * @description The docked detail of one row of a change-history run (USR-06, GRP-05, CMP-03, CTC-02, OU-02: spec reports-2-second-slice 4.1, design 2). The rows read carries no per-row detail; this read does, for the row whose rowKey (the change id, for a change-history run) is given. The body is exactly one of five kinds, chosen by kind: edited, membership, credential, permissions, removed (the Deleted presets). Every kind carries when, object and actor; the fields beyond those are the kind's own and no kind carries a field of another. A value the history does not hold (no originating time because the change was only observed, a replication version that was not recorded, a restore status the connection account cannot read) is a typed unknown, never an empty string, 0 or a guess (FR-09). Names only: no kind carries an old or new value, a password or a security descriptor (spec rule 3). actor is notRecorded for a native change (spec rule 6, DM-18.I3) and activediq, with the principal and the operation, only for a change made through activeDIQ. Scope: the object is shown only when its recorded ancestry is in the caller's read scope, otherwise 404 (the existence of an object outside scope is not disclosed). For a membership row the member names are paged and trimmed to the caller's scope: membership.names is one page of the side chosen by side (added by default), and addedCount, removedCount, addedOutOfScope and removedOutOfScope are totals over the whole change, never over the page; members outside scope are counted, never named. The cursor is bound to this run, row and side. The run-read gate is that of listReportRunRows, in the same order: runner equals the caller, otherwise 404; not expired, otherwise 410 report-result-expired; scope fingerprint unchanged, otherwise 409 with errors[].code scope_changed_rerun; succeeded, otherwise 409 with errors[].code run_not_ready or run_failed. A rowKey that is not a row of the run, or whose run is not a change-history report, is a 404. The result is stored and frozen with the run (ADR-0010 rule 3). Read-only; the detail offers no restore (restore is 2b, ADM-098).
          */
         get: operations["getReportRunRowDetail"];
         put?: never;
@@ -4901,7 +4901,7 @@ export interface components {
          * @enum {string}
          */
         ReportRestoreUnknownReasonValue: "deleted_objects_not_readable" | (string & {});
-        /** @description One row of a stored result. rowKey is the object GUID or edge key; cells follow the page's columns. */
+        /** @description One row of a stored result. rowKey is the object GUID, edge key or, for a change-history run, the change id; cells follow the page's columns. */
         ReportRow: {
             cells: components["schemas"]["ReportCell"][];
             rowKey: string;
@@ -6259,7 +6259,7 @@ export interface components {
         RequiredIdempotencyKey: string;
         /** @description The ETag of the version being changed (a schedule, or the replication thresholds). A stale value answers precondition-failed; an absent one precondition-required. */
         RequiredIfMatch: string;
-        /** @description The rowKey of a row of the run; for a change-history run, the object's GUID. */
+        /** @description The rowKey of a row of the run; for a change-history run, the change id (one row per change, not per object). */
         RowKey: string;
         /** @description Only runs of this report definition. */
         RunDefinitionFilter: string;
@@ -12263,7 +12263,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The rowKey of a row of the run; for a change-history run, the object's GUID. */
+                /** @description The rowKey of a row of the run; for a change-history run, the change id (one row per change, not per object). */
                 rowKey: components["parameters"]["RowKey"];
                 /** @description The run. */
                 runId: components["parameters"]["RunId"];

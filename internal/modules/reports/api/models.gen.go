@@ -11272,7 +11272,7 @@ func (v ReportRestoreUnknownReasonValue) Valid() bool {
 	return false
 }
 
-// ReportRow: One row of a stored result. rowKey is the object GUID or edge key; cells follow the page's columns.
+// ReportRow: One row of a stored result. rowKey is the object GUID, edge key or, for a change-history run, the change id; cells follow the page's columns.
 type ReportRow struct {
 	Cells  []ReportCell `json:"cells"`
 	RowKey string       `json:"rowKey"`
