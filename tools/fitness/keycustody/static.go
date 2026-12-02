@@ -158,7 +158,6 @@ var (
 	secretNameRE = regexp.MustCompile(`(?i)^(passphrase|kek|kekvalue|kekbytes|kekpassphrase|kekpass|rawkek|kekmaterial)$`)
 	secretFlagRE = regexp.MustCompile(`(?i)(passphrase|kek)`)
 	secretColRE  = regexp.MustCompile(`(?im)^\s*(passphrase|kek_value|kek_secret|raw_kek|kek_bytes|kek_passphrase)\s+(text|bytea|varchar|character)`)
-	providerDef  = regexp.MustCompile(kekPrefix + `PROVIDER["']?\s*[=:]\s*["']?[A-Za-z0-9]`)
 )
 
 // checkFFKey3 is "config only in the root": the KEK settings are named only by the composition root (its
@@ -205,6 +204,29 @@ func checkFFKey3(root string, files []goFile) ([]Violation, error) {
 			return true
 		})
 	}
+	// Every file under packaging/ (one MSI can span several WiX sources, a bundle, custom-action sources): the
+	// WiX required-property form of FF-KEY-3 must hold across all of them, not only in the file that names the
+	// provider.
+	pack := map[string]packFile{}
+	if err := filepath.WalkDir(filepath.Join(root, "packaging"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return filepath.SkipDir
+			}
+			return err
+		}
+		if !d.IsDir() {
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			ext := strings.ToLower(filepath.Ext(p))
+			pack[p] = packFile{string(b), ext == ".wxs" || ext == ".wxi"}
+		}
+		return nil
+	}); err != nil {
+		return vs, err
+	}
 	// Non-Go files: migrations (columns) and shipped config (defaults for the provider).
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -220,7 +242,9 @@ func checkFFKey3(root string, files []goFile) ([]Violation, error) {
 		}
 		top := strings.SplitN(rel, "/", 2)[0]
 		inMig := top == "migrations" && strings.HasSuffix(rel, ".sql")
-		inShip := top == "packaging" || top == "helm.yaml" || top == "lab" || strings.HasPrefix(d.Name(), ".env") || strings.HasPrefix(d.Name(), "Dockerfile") || strings.HasSuffix(d.Name(), ".env")
+		// lab/ is not shipped: the lab scripts write per-run config for a throw-away server and name the provider
+		// they exercise explicitly; the scan covers what customers receive.
+		inShip := top == "packaging" || top == "helm.yaml" || strings.HasPrefix(d.Name(), ".env") || strings.HasPrefix(d.Name(), "Dockerfile") || strings.HasSuffix(d.Name(), ".env")
 		if !inMig && !inShip {
 			return nil
 		}
@@ -228,13 +252,22 @@ func checkFFKey3(root string, files []goFile) ([]Violation, error) {
 		if err != nil {
 			return err
 		}
-		for i, ln := range strings.Split(string(b), "\n") {
-			at := rel + ":" + strconv.Itoa(i+1)
-			if inMig && secretColRE.MatchString(ln) {
-				vs = append(vs, Violation{"FF-KEY-3", "secret-column", at, "a database column would hold a passphrase/KEK value"})
+		if inShip {
+			var others []packFile
+			for wp, ws := range pack {
+				if wp != p {
+					others = append(others, ws)
+				}
 			}
-			if inShip && providerDef.MatchString(ln) {
-				vs = append(vs, Violation{"FF-KEY-3", "provider-default", at, "the KEK provider setting is given a value in shipped config; there is no default custody model"})
+			for _, n := range providerViolations(string(b), others) {
+				vs = append(vs, Violation{"FF-KEY-3", "provider-default", rel + ":" + strconv.Itoa(n), "the KEK provider setting is named in shipped config in a form that is not on the allowlist (empty, required-without-default, pass-through, a read, a WiX required property, or a reviewed allow comment); there is no default custody model"})
+			}
+		}
+		if inMig {
+			for i, ln := range strings.Split(string(b), "\n") {
+				if secretColRE.MatchString(ln) {
+					vs = append(vs, Violation{"FF-KEY-3", "secret-column", rel + ":" + strconv.Itoa(i+1), "a database column would hold a passphrase/KEK value"})
+				}
 			}
 		}
 		return nil

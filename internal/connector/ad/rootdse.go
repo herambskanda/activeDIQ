@@ -3,6 +3,8 @@ package ad
 import (
 	"context"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/go-ldap/ldap/v3"
 )
@@ -25,6 +27,13 @@ type RootDSE struct {
 	HighestCommittedUSN           int64
 	IsSynchronized                bool
 	IsGlobalCatalogReady          bool
+	// VendorName is set by Samba ("Samba Team (https://www.samba.org)") and not by Windows [UNVERIFIED:
+	// confirm on the Windows lab]; it only labels a capability, nothing is gated on it.
+	VendorName string
+	// CurrentTime is the DC's clock (rootDSE currentTime); zero when absent or unparseable.
+	CurrentTime time.Time
+	// HasGCReady is true when the DC returned isGlobalCatalogReady at all (Samba may not).
+	HasGCReady bool
 }
 
 // SupportsControl reports whether the DC advertises the control OID.
@@ -42,6 +51,7 @@ var rootDSEAttrs = []string{
 	"configurationNamingContext", "schemaNamingContext", "namingContexts", "supportedControl",
 	"supportedCapabilities", "domainFunctionality", "forestFunctionality",
 	"domainControllerFunctionality", "highestCommittedUSN", "isSynchronized", "isGlobalCatalogReady",
+	"vendorName", "currentTime",
 }
 
 // RootDSE reads the rootDSE of the bound DC (anonymous-readable, but read on the bound session so
@@ -75,5 +85,21 @@ func (s *Session) RootDSE(ctx context.Context) (*RootDSE, error) {
 		HighestCommittedUSN:           usn,
 		IsSynchronized:                one("isSynchronized") == "TRUE",
 		IsGlobalCatalogReady:          one("isGlobalCatalogReady") == "TRUE",
+		VendorName:                    one("vendorName"),
+		CurrentTime:                   parseGeneralized(one("currentTime")),
+		HasGCReady:                    one("isGlobalCatalogReady") != "",
 	}, nil
+}
+
+// IsSamba reports whether the rootDSE names Samba as its vendor.
+func (r RootDSE) IsSamba() bool { return strings.Contains(strings.ToLower(r.VendorName), "samba") }
+
+// parseGeneralized reads a rootDSE currentTime ("20261201101500.0Z"); zero when it is not one.
+func parseGeneralized(v string) time.Time {
+	for _, layout := range []string{"20060102150405.0Z", "20060102150405Z", "20060102150405.000000Z"} {
+		if t, err := time.Parse(layout, v); err == nil {
+			return t.UTC()
+		}
+	}
+	return time.Time{}
 }

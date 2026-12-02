@@ -24,6 +24,9 @@
 //	    package's CorrelationStatement type (one statement per touched object). No write can be
 //	    expressed without the per-object Tier-0 context the connector evaluates fail-closed
 //	    (contract §8.3 F1).
+//	P9  SecretValue is referenced by exactly one field, ApplyRequest.secret_input; its only field is
+//	    `bytes material`; no other request (PlanRequest) and no response reaches it (secretvalue.go,
+//	    contract §8.10.5).
 //
 // The fleet gateway's contract (package activediq.fleet.v1, T-0152) is not an operation contract: it has
 // no Operation enum, one bidirectional stream and no write group, so P4, P5, P6 and P8 do not
@@ -53,6 +56,8 @@
 //	    EnrollRequest is the input or output of no RPC other than Enroll (T-0185).
 //	F11 the repository's proto tree must define package activediq.fleet.v1 (RequireFleet, on by
 //	    default in the CLI; `-optional-fleet` is for throw-away trees in the CI proof).
+//	RX5 (replication.go, connector-contract v1.3): the ReadReplicationStatus request stays closed, the
+//	    attribute enum, OPERATION_READ_REPLICATION_STATUS = 9, server streaming and ten RPCs hold.
 //	F7  no map fields anywhere in the fleet contract or reachable from an Enroll or Tunnel input or
 //	    output: a map is an unchecked free-form side channel.
 package main
@@ -134,12 +139,14 @@ func RequireFleet(files linker.Files) []Violation {
 	return []Violation{{"F11", "proto", "the proto tree has no package activediq.fleet.v1; the fleet contract must exist (its rules F1-F10 would otherwise pass vacuously)"}}
 }
 
-// Lint applies P2 to P8, F1 to F10 and AG1 to AG8 to compiled files.
+// Lint applies P2 to P9, F1 to F10, AG1 to AG8 and RX5 (replication.go) to compiled files.
 func Lint(files linker.Files) []Violation {
 	var vs []Violation
 	requests := map[protoreflect.FullName]protoreflect.MessageDescriptor{}
 	vs = append(vs, lintFleet(files)...)
 	vs = append(vs, lintAgent(files)...)
+	vs = append(vs, lintSecretValue(files)...)
+	vs = append(vs, lintReplication(files)...)
 	for _, f := range files {
 		svcs := f.Services()
 		for i := 0; i < svcs.Len(); i++ {
@@ -319,6 +326,7 @@ func main() {
 	vs := Lint(files)
 	if !optionalFleet {
 		vs = append(vs, RequireFleet(files)...)
+		vs = append(vs, RequireReplication(files)...)
 	}
 	if len(vs) == 0 {
 		fmt.Printf("fitness-proto: ok (%d files)\n", len(files))
