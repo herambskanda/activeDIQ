@@ -121,8 +121,7 @@ type rig struct {
 func newRig(t *testing.T, srv *storetest.Server) *rig {
 	t.Helper()
 	ctx := context.Background()
-	d := srv.NewDatabase(t)
-	d.Migrate(t)
+	d := srv.NewMigratedDatabase(t)
 	if err := d.ExecOwner(ctx, objectsDDL); err != nil {
 		t.Fatal(err)
 	}

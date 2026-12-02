@@ -40,8 +40,7 @@ func TestNewTenantRejectsBadInput(t *testing.T) {
 // tenant's own transaction, and FirstRun's tenant is untouched.
 func TestNewTenantProvisionsIdempotently(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		db := open(t, d)
 		ctx := context.Background()
 		var sawTenant []string
@@ -80,8 +79,7 @@ func TestNewTenantProvisionsIdempotently(t *testing.T) {
 
 func TestNewTenantConcurrentSameKeyCreatesOne(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		db := open(t, d)
 		var wg sync.WaitGroup
 		results := make([]Result, 8)
@@ -115,8 +113,7 @@ func TestNewTenantConcurrentSameKeyCreatesOne(t *testing.T) {
 // A failed initialiser leaves the tenant; the same call completes it.
 func TestNewTenantRetryCompletesInitialisation(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		db := open(t, d)
 		boom := errors.New("init failed")
 		r1, err := NewTenant(context.Background(), withCap, db, "Acme", "k", func(context.Context, store.Tx, tenant.ID) error { return boom })

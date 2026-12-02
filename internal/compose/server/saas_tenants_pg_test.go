@@ -305,8 +305,7 @@ func rowsOf(ctx context.Context, t *testing.T, db *store.DB, tid tenant.ID) stri
 
 func newSaasCell(ctx context.Context, t *testing.T, srv *storetest.Server) *saasCell {
 	t.Helper()
-	d := srv.NewDatabase(t)
-	d.Migrate(t)
+	d := srv.NewMigratedDatabase(t)
 	db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 	if err != nil {
 		t.Fatal(err)

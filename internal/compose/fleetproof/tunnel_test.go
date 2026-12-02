@@ -56,8 +56,7 @@ func (s *recSink) got() []audit.Event {
 // the real TunnelReporter over a seeded tenant database.
 func startTunnel(t *testing.T, srv *storetest.Server) (*rig, *gateway.Hub, *recSink) {
 	t.Helper()
-	d := srv.NewDatabase(t)
-	d.Migrate(t)
+	d := srv.NewMigratedDatabase(t)
 	tid := tenanttest.Seed(t, d.ExecOwner, "A")
 	db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 	if err != nil {

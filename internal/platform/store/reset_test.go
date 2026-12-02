@@ -225,8 +225,7 @@ func TestPoolDestroysConnectionWithForgedStatementCacheName(t *testing.T) {
 // activediq_catrust (migration 0055), which makes that switch possible today.
 func TestPoolResetUndoesSetRole(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		ctx := context.Background()
 		a := tenanttest.Seed(t, d.ExecOwner, "A")
 		db, err := OpenMaintenance(ctx, Config{DSN: d.OwnerDSN(), MaxConns: 1})
