@@ -4,13 +4,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { runCli } from '../lib/cli.mjs';
 import { Dispatcher } from '../lib/dispatcher.mjs';
+import { homeBin } from '../lib/homebin.mjs';
+import { buildPrompt } from '../lib/prompt.mjs';
 import { preDoneSettings, selectChecks } from '../lib/predone.mjs';
 import { getEntity, listEntities, updateEntity } from '../lib/store.mjs';
 import { advanceTicket, claimTicket, createTicket } from '../lib/tickets.mjs';
 import { ensureWorktree } from '../lib/worktree.mjs';
-import { commitAll, git, initRepo, makeLiveFactory, ticketInput, useFakeClaude, waitFor } from './helpers.mjs';
+import { FACTORY_BIN, commitAll, git, initRepo, makeLiveFactory, ticketInput, useFakeClaude, waitFor } from './helpers.mjs';
 
 // Fails with one finding per `bad-*` file in the tree; passes without any.
 const CHECK = `#!/bin/sh
@@ -303,6 +306,37 @@ test('a run that ends only because the check could not finish costs no attempt, 
   } finally {
     restore();
     f.cleanup();
+  }
+});
+
+test('a worktree\'s `factory ticket advance` is handed to the factory it records in', async () => {
+  const f = makeLiveFactory();
+  try {
+    const home = path.join(f.home, 'bin', 'factory');
+    fs.mkdirSync(path.dirname(home), { recursive: true });
+    fs.writeFileSync(home, '#!/usr/bin/env node\nconsole.log(`home bin ${process.argv.slice(2).join(" ")} ${process.env.FACTORY_DELEGATED}`);\nprocess.exitCode = 3;\n');
+    const env = { FACTORY_HOME: f.home };
+    assert.equal(homeBin(['ticket', 'advance', 'T-0001'], env, FACTORY_BIN), fs.realpathSync(home));
+    assert.equal(homeBin(['ticket', 'note', 'T-0001'], env, FACTORY_BIN), null);
+    assert.equal(homeBin(['ticket', 'advance', 'T-0001'], env, home), null);
+    assert.equal(homeBin(['ticket', 'advance', 'T-0001'], { ...env, FACTORY_DELEGATED: '1' }, FACTORY_BIN), null);
+    const r = spawnSync(process.execPath, [FACTORY_BIN, 'ticket', 'advance', 'T-0001'], { env: { ...process.env, ...env, FACTORY_DELEGATED: '' }, encoding: 'utf8' });
+    assert.deepEqual([r.status, r.stdout.trim()], [3, 'home bin ticket advance T-0001 1']);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('the worker prompt explains the check only when it is on', () => {
+  for (const enabled of [true, false]) {
+    const f = makeLiveFactory({ config: (c) => { c.dispatcher.pre_done = { enabled }; } });
+    try {
+      const t = createTicket(f.ctx, ticketInput(), 'project-manager');
+      const prompt = buildPrompt(f.ctx, { ticket: t, role: 'backend-engineer', stage: 'in_progress', continuation: false, isolated: true });
+      assert.equal(/Bash timeout of 600000/.test(prompt), enabled);
+    } finally {
+      f.cleanup();
+    }
   }
 });
 
