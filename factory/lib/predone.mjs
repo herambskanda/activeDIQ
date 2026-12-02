@@ -8,7 +8,8 @@
 //  - incomplete: a time limit, no free slot, or an infrastructure failure. The ticket does not
 //    advance, and the run that ends because of it costs no attempt (up to a limit).
 //
-// Nothing here is a verdict the merge gate relies on: the gate still judges the merge result.
+// Nothing here is a verdict the merge gate relies on: the gate still judges the merge result. The one
+// write it makes is `auto_fix`: output of a check's own generator, committed to the ticket branch.
 import fs from 'node:fs';
 import path from 'node:path';
 import { git } from './git.mjs';
@@ -38,6 +39,8 @@ export const PRE_DONE_DEFAULTS = Object.freeze({
   resume_minutes: 60,
   // How many unfinished calls on one branch commit may end a run without costing an attempt; then the ticket is blocked.
   free_incomplete_runs: 3,
+  // Run a check's `fix` command and commit what it regenerates to the ticket branch.
+  auto_fix: true,
   env: {},
   // Output that means the check could not judge: matched only in a failed check's log.
   infra_patterns: [
@@ -52,7 +55,7 @@ export const PRE_DONE_DEFAULTS = Object.freeze({
     'npm error (?:code )?(?:ETIMEDOUT|ECONNRESET|EAI_AGAIN|ENOTFOUND)',
     'vuln-scan: .*(?:dial tcp|i/o timeout|vulnerability database)',
   ],
-  // {name, argv, paths, minutes, confirm?, lock?}, started in this order.
+  // {name, argv, paths, minutes, confirm?, lock?, fix?: {argv, paths}}, started in this order.
   checks: [],
 });
 
@@ -63,7 +66,7 @@ const isPaths = (p) => Array.isArray(p) && p.length > 0 && p.every((x) => typeof
 export function preDoneSettings(config) {
   const s = { ...PRE_DONE_DEFAULTS, ...(config.dispatcher?.pre_done ?? {}) };
   const bad = (what) => { throw new FactoryError(`dispatcher.pre_done.${what}`); };
-  for (const k of ['enabled', 'on_leaving_implement']) if (typeof s[k] !== 'boolean') bad(`${k} must be true or false`);
+  for (const k of ['enabled', 'on_leaving_implement', 'auto_fix']) if (typeof s[k] !== 'boolean') bad(`${k} must be true or false`);
   if (!(s.budget_minutes > 0)) bad('budget_minutes must be a number of minutes above 0');
   if (!(s.resume_minutes >= 0)) bad('resume_minutes must be 0 or a number of minutes');
   if (!Number.isInteger(s.max_concurrent) || s.max_concurrent < 1) bad('max_concurrent must be a whole number of at least 1');
@@ -77,6 +80,7 @@ export function preDoneSettings(config) {
     if (!isPaths(c.paths)) bad(`checks.${c.name}: "paths" must be a non-empty array of strings`);
     if (!(c.minutes > 0)) bad(`checks.${c.name}: "minutes" must be a number above 0`);
     if (c.lock !== undefined && typeof c.lock !== 'string') bad(`checks.${c.name}: "lock" must be a string`);
+    if (c.fix !== undefined && !(isArgv(c.fix?.argv) && isPaths(c.fix?.paths))) bad(`checks.${c.name}: "fix" needs "argv" and "paths"`);
   }
   return s;
 }
@@ -231,6 +235,51 @@ async function judge(run, check) {
   return { state: 'fail', findings: fresh.map((f) => f.key), text: first.text, log: first.log, seconds: first.seconds };
 }
 
+/**
+ * Run a check's generator on the candidate and, when it changes only its own paths and the check then
+ * passes, commit the result to the ticket branch (fast-forward in the ticket's worktree, so git itself
+ * refuses to overwrite anything uncommitted). Returns the new branch commit, or the reason it was not.
+ */
+async function autoFix(run, check) {
+  const { ctx } = run;
+  if (run.renumbered) return { why: 'a migration was renumbered for this run, so the candidate is not what the branch would hold' };
+  const at = await revParse(run.cand, 'HEAD');
+  const undo = async () => { await git(run.cand, ['reset', '--hard', '-q', at]); await git(run.cand, ['clean', '-fdq']); };
+  const made = await runCheck(run, { ...check, argv: check.fix.argv }, run.cand, 'fix');
+  if (made.state !== 'pass') { await undo(); return { why: `${check.fix.argv.join(' ')} did not succeed (${made.log})` }; }
+  const status = await git(run.cand, ['status', '--porcelain', '--no-renames', '-uall']);
+  const changed = status.stdout.split('\n').filter(Boolean).map((l) => l.slice(3));
+  const generated = (f) => check.fix.paths.some((p) => (p.startsWith('*.') ? f.endsWith(p.slice(1)) : p.endsWith('/') ? f.startsWith(p) : f === p));
+  const outside = changed.filter((f) => !generated(f));
+  if (!changed.length || outside.length) {
+    await undo();
+    return { why: changed.length ? `${check.fix.argv.join(' ')} also changed ${outside.join(', ')}` : `${check.fix.argv.join(' ')} changed nothing` };
+  }
+  const again = await runCheck(run, check, run.cand, 'branch-fixed');
+  if (again.state !== 'pass') { await undo(); return { why: `the check still does not pass after ${check.fix.argv.join(' ')}` }; }
+  const worktree = getEntity(ctx, 'tickets', run.ticket)?.links?.worktree ?? worktreePath(ctx, run.ticket);
+  if (!fs.existsSync(worktree) || (await revParse(worktree, 'HEAD')) !== run.head) { await undo(); return { why: `the ticket worktree is not at ${run.head.slice(0, 12)}` }; }
+  const dirty = await git(worktree, ['status', '--porcelain', '--untracked-files=no']);
+  if (dirty.stdout.trim()) { await undo(); return { why: 'the ticket worktree has uncommitted changes' }; }
+  await git(run.cand, ['add', '--', ...changed]);
+  // The branch gets: the merge with main (when main had moved), then one commit with the generated files.
+  const behind = (await git(run.cand, ['merge-base', '--is-ancestor', run.mainSha, run.head])).code !== 0;
+  let parent = run.head;
+  if (behind) {
+    const m = await git(run.cand, ['commit-tree', `${at}^{tree}`, '-p', run.head, '-p', run.mainSha, '-m', `Merge ${run.mainName} into ${run.branch}`]);
+    if (m.code !== 0) { await undo(); return { why: `git commit-tree failed: ${m.stderr.trim()}` }; }
+    parent = m.stdout.trim();
+  }
+  const tree = (await git(run.cand, ['write-tree'])).stdout.trim();
+  const c = await git(run.cand, ['commit-tree', tree, '-p', parent, '-m', `chore: regenerate ${changed.join(', ')} (${check.fix.argv.join(' ')}, pre-done check)`]);
+  if (c.code !== 0) { await undo(); return { why: `git commit-tree failed: ${c.stderr.trim()}` }; }
+  const commit = c.stdout.trim();
+  const moved = await git(worktree, ['merge', '--ff-only', '-q', commit]);
+  if (moved.code !== 0) { await undo(); return { why: `the ticket worktree could not be fast-forwarded: ${moved.stderr.trim().split('\n')[0]}` }; }
+  await git(run.cand, ['reset', '--hard', '-q', commit]);
+  return { commit, changed };
+}
+
 /** The merge result of the branch and main, built as the gate builds it (colliding migrations renumbered). */
 async function buildCandidate(run) {
   const dir = await run.scratch('cand', run.mainSha);
@@ -265,6 +314,7 @@ function describe(run, result) {
   if (result.conflict) {
     out.push(`${run.branch} conflicts with ${run.mainName} in: ${result.conflict.join(', ')}`, `Merge ${run.mainName} into the branch, resolve, commit, and advance again.`);
   }
+  for (const f of run.fixed) out.push(`regenerated and committed to ${run.branch}: ${f.changed.join(', ')} (${f.argv.join(' ')}, commit ${f.commit.slice(0, 12)})`);
   if (run.renumbered) out.push(`migrations renumbered for this run, as the merge gate would: ${run.renumbered.map((r) => `${r.from} -> ${r.to}`).join(', ')}`);
   for (const c of result.checks) {
     const time = c.seconds === undefined ? '' : ` (${c.seconds} s)`;
@@ -275,6 +325,7 @@ function describe(run, result) {
       for (const f of c.findings.slice(0, 40)) out.push(`          ${f}`);
       if (c.findings.length > 40) out.push(`          … ${c.findings.length - 40} more`);
       if (!c.findings.some((f) => !ONLY_FAILED.test(f))) out.push(tail(c.text ?? '', 40));
+      if (c.fixWhy) out.push(`          not fixed automatically: ${c.fixWhy}`);
     }
   }
   if (result.why) out.push(result.why);
@@ -312,7 +363,7 @@ export async function runPreDone(ctx, ticket, { signal, runId = null, say = () =
     && await revParse(ctx.root, `${ledger.main}^{commit}`);
   const run = {
     ctx, settings, deadline, signal, ticket: ticket.id, id: `${ticket.id}-${runTag()}`, branch, head, mainName,
-    mainSha: resume ? ledger.main : current, renumbered: null, identities: new Map(), red: {},
+    mainSha: resume ? ledger.main : current, fixed: [], renumbered: null, identities: new Map(), red: {},
   };
   run.mainTree = await revParse(ctx.root, `${run.mainSha}^{tree}`);
   const worktree = ticket.links?.worktree;
@@ -362,7 +413,23 @@ export async function runPreDone(ctx, ticket, { signal, runId = null, say = () =
           done.set(check.name, { name: check.name, argv: check.argv, ...r });
           if (r.state === 'pass' && !passed.includes(check.name)) passed.push(check.name);
         };
-        await sideBySide(selected, settings.parallel, async (check) => note(check, await one(check)));
+        // A fix changes the tree every other check reads, so the checks that have one go first, alone.
+        for (const check of selected.filter((c) => c.fix)) {
+          let r = await one(check);
+          if (r.state === 'fail' && settings.auto_fix) {
+            const fix = await autoFix(run, check);
+            if (fix.commit) {
+              run.head = fix.commit;
+              run.fixed.push({ ...fix, argv: check.fix.argv });
+              tree = await revParse(run.cand, 'HEAD^{tree}');
+              passed = [];
+              run.red = {};
+              r = { state: 'pass', note: 'after regenerating', seconds: r.seconds };
+            } else r.fixWhy = fix.why;
+          }
+          note(check, r);
+        }
+        await sideBySide(selected.filter((c) => !c.fix), settings.parallel, async (check) => note(check, await one(check)));
         result.checks = selected.map((c) => done.get(c.name));
         if (result.checks.some((c) => c.state === 'fail')) result.state = 'fail';
         else if (result.checks.some((c) => c.state === 'incomplete')) result.state = 'incomplete';

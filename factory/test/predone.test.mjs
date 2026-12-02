@@ -22,7 +22,18 @@ for f in src/bad-*; do [ -e "$f" ] && { echo "$f: this file is not allowed"; rc=
 echo ran >> "$RUNS"
 exit $rc
 `;
+// A generated file: gen/list.txt must name every file under src/.
+const GEN_CHECK = `#!/bin/sh
+[ "$(ls src)" = "$(cat gen/list.txt)" ] || { echo "gen/list.txt: is stale; run gen"; exit 1; }
+`;
+const GEN = `#!/bin/sh
+ls src > gen/list.txt
+[ -e src/rogue ] && echo changed >> README.md
+exit 0
+`;
+
 const CHECKS = [{ name: 'files', argv: ['sh', 'check.sh'], paths: ['src/'], minutes: 1 }];
+const GEN_CHECKS = [{ name: 'gen', argv: ['sh', 'gencheck.sh'], paths: ['src/', 'gen/'], minutes: 1, fix: { argv: ['sh', 'gen.sh'], paths: ['gen/'] } }];
 
 async function setup(preDone = {}, { type = 'test' } = {}) {
   const f = makeLiveFactory({
@@ -33,8 +44,12 @@ async function setup(preDone = {}, { type = 'test' } = {}) {
   f.runs = path.join(f.root, '..', `${path.basename(f.root)}.runs`);
   initRepo(f.root);
   fs.mkdirSync(path.join(f.root, 'src'));
+  fs.mkdirSync(path.join(f.root, 'gen'));
   fs.writeFileSync(path.join(f.root, 'src', 'a'), 'a\n');
+  fs.writeFileSync(path.join(f.root, 'gen', 'list.txt'), 'a\n');
   fs.writeFileSync(path.join(f.root, 'check.sh'), CHECK);
+  fs.writeFileSync(path.join(f.root, 'gencheck.sh'), GEN_CHECK);
+  fs.writeFileSync(path.join(f.root, 'gen.sh'), GEN);
   commitAll(f.root, 'fixture');
   f.ctx.gateExtraEnv = { RUNS: f.runs };
   const t = createTicket(f.ctx, ticketInput({ type, status: 'ready' }), 'project-manager');
@@ -197,6 +212,39 @@ test('the number of checks running at once is bounded; a dead holder frees its s
   assert.deepEqual(fs.readdirSync(slots), []);
 }));
 
+test('a stale generated file is regenerated, committed to the branch and checked again', () => withTicket({ preDone: { checks: GEN_CHECKS } }, async (f) => {
+  f.write('src/b');
+  f.toReview();
+  f.write('docs/x', 'x\n', f.root);
+  const r = await f.advance();
+  assert.equal(r.code, 0, r.text);
+  assert.equal(git(f.wt, 'show', 'HEAD:gen/list.txt'), 'a\nb');
+  assert.equal(git(f.wt, 'status', '--porcelain'), '');
+  assert.equal(git(f.root, 'merge-base', '--is-ancestor', 'main', `factory/${f.id}`), '');
+  assert.equal(f.ticket().pre_done.head, git(f.wt, 'rev-parse', 'HEAD'));
+  assert.match(r.text, /regenerated/);
+}));
+
+test('a fix that touches anything but its generated paths is not applied', () => withTicket({ preDone: { checks: GEN_CHECKS } }, async (f) => {
+  f.write('src/rogue');
+  f.toReview();
+  const head = git(f.wt, 'rev-parse', 'HEAD');
+  const r = await f.advance();
+  assert.equal(r.code, 1);
+  assert.match(r.text, /gen\/list.txt: is stale/);
+  assert.equal(git(f.wt, 'rev-parse', 'HEAD'), head);
+}));
+
+test('a fix is not applied over uncommitted work in the ticket worktree', () => withTicket({ preDone: { checks: GEN_CHECKS } }, async (f) => {
+  f.write('src/b');
+  f.toReview();
+  fs.writeFileSync(path.join(f.wt, 'gen', 'list.txt'), 'half-done\n');
+  const r = await f.advance();
+  assert.equal(r.code, 1);
+  assert.equal(fs.readFileSync(path.join(f.wt, 'gen', 'list.txt'), 'utf8'), 'half-done\n');
+  assert.match(r.text, /uncommitted/);
+}));
+
 test('only the advance into done is checked, unless leaving implementation is switched on', () => withTicket({}, async (f) => {
   f.write('src/bad-one');
   const first = await f.advance();
@@ -295,3 +343,11 @@ test('scratch trees are named by the slot, so a build cache keyed by path stays 
   assert.equal(fs.readFileSync(f.runs, 'utf8').trim(), 'cand-slot0');
 }));
 
+test('a generated path may be named by its ending', () => withTicket({
+  preDone: { checks: [{ ...GEN_CHECKS[0], fix: { ...GEN_CHECKS[0].fix, paths: ['*.txt'] } }] },
+}, async (f) => {
+  f.write('src/b');
+  f.toReview();
+  assert.equal((await f.advance()).code, 0);
+  assert.equal(git(f.wt, 'show', 'HEAD:gen/list.txt'), 'a\nb');
+}));
