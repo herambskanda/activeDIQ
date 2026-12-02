@@ -30,7 +30,7 @@ import {
 import { candidateKey, launchGate, selectCandidates } from './candidates.mjs';
 import { setting } from './settings.mjs';
 import { EMBARGO_TAG, GATE_FIRST_TAG, PARKED_TAG, mergeHold, orderDoneQueue } from './mergequeue.mjs';
-import { applyMigrationRenumber, blockedNote, completeBaselineFor, preMergeSettings, readLog, runPreMergeTrain, splitTrain, unreadMove } from './premerge.mjs';
+import { applyMigrationRenumber, blockedNote, completeBaselineFor, lightEnv, preMergeSettings, readLog, runPreMergeTrain, splitTrain, unreadMove } from './premerge.mjs';
 import { adoptBaseline, postMergeVerifySettings, readKnownFindings, runPostMergeVerify } from './postmerge.mjs';
 import { git } from './git.mjs';
 import { loadPassMeta, loadPrescreenPass, savePrescreenPass } from './prescreenpass.mjs';
@@ -817,9 +817,10 @@ export class Dispatcher {
     const { ctx } = this;
     const sha = this.prescreened.get(ticket.id);
     const mainSha = await this.settledMainSha();
-    const verdict = await this.runGate(ctx, [ticket], { signal, argv: settings.prescreen_argv, mainSha });
+    const verdict = await this.runGate({ ...ctx, gateExtraEnv: lightEnv(ctx) }, [ticket], { signal, argv: settings.prescreen_argv, mainSha, timeoutMinutes: settings.prescreen_timeout_minutes });
     if (verdict.status === 'pass' && sha) await this.recordPass(ticket, sha, mainSha, verdict, settings);
-    if (verdict.mainBroken) this.noteNoScreen(ticket, sha, settings, verdict.summary);
+    // Partly checked: no pass, no strike. The next try runs only what did not finish.
+    if (verdict.status === 'partial' || verdict.mainBroken) this.noteNoScreen(ticket, sha, settings, verdict.summary);
     if (verdict.status !== 'blocked' || verdict.mainBroken) return;
     const now = listEntities(ctx, 'tickets').find((t) => t.id === ticket.id);
     if (!now || now.status !== 'done' || this.gateLanes.some((lane) => lane.ids.includes(ticket.id))) return; // it moved on meanwhile
@@ -1364,7 +1365,11 @@ export class Dispatcher {
     const label = group.map((t) => t.id).join(', ');
     const say = (text) => appendEvent(this.ctx, { actor: 'dispatcher', kind: 'dispatcher', text });
     try {
-      const verdict = await this.runGate(this.ctx, group, { signal, mainSha, argv: settings.train_check_argv });
+      const verdict = await this.runGate({ ...this.ctx, gateExtraEnv: lightEnv(this.ctx) }, group, { signal, mainSha, argv: settings.train_check_argv });
+      if (verdict.status === 'partial') {
+        say(`train check on ${label} could not judge (${String(verdict.summary).slice(0, 400)}); running the full gate`);
+        return null;
+      }
       if (verdict.status !== 'blocked') {
         say(`train check on ${label} found nothing new; running the full gate`);
         return null;

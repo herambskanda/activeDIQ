@@ -8,6 +8,11 @@ together as one `go test`, as before. Each process's output is printed in one pi
 
 Environment: LIGHT_SPLIT (package path endings to split; empty = split nothing), LIGHT_SPLIT_PARTS (default 3),
 LIGHT_SPLIT_WORKERS (parts running at once, default 3), beside `-p LIGHT_REST_P` (default 2) for the other packages.
+
+LIGHT_GO_CACHE=1 lets Go's own test cache answer: a package that passed and whose inputs did not change is not run again.
+LIGHT_MINUTES_GO (a number of minutes above 0) limits the whole run: every package is then its own `go test` (so each
+one that ends is known), what is still running at the limit is stopped and not judged, and one line
+`light-incomplete go …` names it. Exit 1 when anything failed, else 124 when something was not checked.
 """
 import os
 import re
@@ -15,10 +20,12 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 SLOW = 'internal/directory/inventory internal/directory/sync'
-BASE = ['go', 'test', '-count=1', '-timeout', '45m']
+HERE = os.path.dirname(os.path.abspath(__file__))
+BASE = ['go', 'test'] + ([] if os.environ.get('LIGHT_GO_CACHE') == '1' else ['-count=1']) + ['-timeout', '45m']
 NAME = re.compile(r'^(Test|Fuzz|Example)\w*$')
 lock = threading.Lock()
 
@@ -28,9 +35,30 @@ def number(name, default):
     return int(value) if value.isdigit() and int(value) > 0 else default
 
 
-def run(argv):
+def minutes():
+    try:
+        return max(0.0, float(os.environ.get('LIGHT_MINUTES_GO') or 0))
+    except ValueError:
+        return 0.0
+
+
+LIMIT = minutes()
+DEADLINE = time.monotonic() + LIMIT * 60
+unchecked = []
+
+
+def run(argv, what=None):
+    if LIMIT:
+        left = (DEADLINE - time.monotonic()) / 60
+        if left <= 0:
+            unchecked.append(what)
+            return 0
+        argv = ['node', os.path.join(HERE, 'light-phase.mjs'), '%.4f' % left, '--'] + argv
     with tempfile.TemporaryFile() as out:
         code = subprocess.run(argv, stdout=out, stderr=subprocess.STDOUT).returncode
+        if LIMIT and code == 124:
+            unchecked.append(what)  # cut off: its output is not a result
+            return 0
         out.seek(0)
         text = out.read()
     with lock:
@@ -56,17 +84,27 @@ def main(packages):
             split.append((package, [names[i::parts] for i in range(min(parts, len(names)))]))
         else:
             rest.append(package)
-    if not split:
+    if not split and not LIMIT:
         return 1 if run(BASE + ['-p', '3'] + rest) else 0
     for package, cut in split:
         print(f'light: {package}: {sum(map(len, cut))} tests in {len(cut)} parts', flush=True)
         jobs += [BASE + ['-run', '^(%s)$' % '|'.join(part), package] for part in cut]
-    with ThreadPoolExecutor(max_workers=1) as aside, ThreadPoolExecutor(max_workers=workers) as pool:
-        others = aside.submit(run, BASE + ['-p', str(number('LIGHT_REST_P', 2))] + rest) if rest else None
-        codes = list(pool.map(run, jobs))
-        if others:
-            codes.append(others.result())
-    return 1 if any(codes) else 0
+    if LIMIT:
+        alone = [(BASE + [package], package) for package in rest]
+        with ThreadPoolExecutor(max_workers=workers) as pool, ThreadPoolExecutor(max_workers=number('LIGHT_REST_P', 2) if split else 3) as aside:
+            futures = [pool.submit(run, job, job[-1] + ' (a part)') for job in jobs] + [aside.submit(run, *a) for a in alone]
+            codes = [f.result() for f in futures]
+    else:
+        with ThreadPoolExecutor(max_workers=1) as aside, ThreadPoolExecutor(max_workers=workers) as pool:
+            others = aside.submit(run, BASE + ['-p', str(number('LIGHT_REST_P', 2))] + rest) if rest else None
+            codes = list(pool.map(run, jobs))
+            if others:
+                codes.append(others.result())
+    if unchecked:
+        print('light-incomplete go %d package run(s) did not finish within %g minutes: %s' % (len(unchecked), LIMIT, ' '.join(sorted(unchecked))), flush=True)
+    if any(codes):
+        return 1
+    return 124 if unchecked else 0
 
 
 if __name__ == '__main__':

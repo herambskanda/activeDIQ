@@ -124,6 +124,15 @@ export const PRE_MERGE_DEFAULTS = Object.freeze({
   // Check a pre-screen pass again once `main` changes something the ticket depends on (`lib/passcheck.mjs`):
   // 'affected' (everything the tested packages import), 'changed' (only what the ticket's own packages import), null = never.
   prescreen_recheck: null,
+  // Time limits in minutes for the phases of the light filter (`{quick, fitness, go, main}`, see `bin/light-filter.sh`).
+  // A phase that runs out leaves a partial result: findings of what finished still refuse, a run without any is no pass
+  // and no refusal, and finished work is not run again (a ledger under `state/lightfilter`). `null` = no limits.
+  prescreen_phase_minutes: null,
+  // Let the pre-screen's Go tests use Go's test cache, so a retry or re-check runs only what changed or did not finish.
+  // The full gate always runs every test.
+  prescreen_go_cache: false,
+  // The overall limit of a pre-screen, above the sum of its phases. 0 = `timeout_minutes`.
+  prescreen_timeout_minutes: 0,
 });
 
 /**
@@ -190,6 +199,12 @@ export function preMergeSettings(config) {
   }
   if (typeof s.prescreen_idle !== 'boolean') throw new FactoryError('dispatcher.pre_merge.prescreen_idle must be true or false');
   if (![null, 'affected', 'changed'].includes(s.prescreen_recheck)) throw new FactoryError('dispatcher.pre_merge.prescreen_recheck must be null, "affected" or "changed"');
+  const pp = s.prescreen_phase_minutes;
+  if (pp !== null && (typeof pp !== 'object' || !PHASES.every((k) => typeof pp[k] === 'number' && pp[k] >= 0) || Object.keys(pp).some((k) => !PHASES.includes(k)))) {
+    throw new FactoryError(`dispatcher.pre_merge.prescreen_phase_minutes must be null or {${PHASES.join(', ')}} in minutes (0 = no limit)`);
+  }
+  if (typeof s.prescreen_go_cache !== 'boolean') throw new FactoryError('dispatcher.pre_merge.prescreen_go_cache must be true or false');
+  if (typeof s.prescreen_timeout_minutes !== 'number' || !(s.prescreen_timeout_minutes >= 0)) throw new FactoryError('dispatcher.pre_merge.prescreen_timeout_minutes must be 0 or a number of minutes');
   if (!Number.isInteger(s.reserved_slots) || s.reserved_slots < 0) {
     throw new FactoryError('dispatcher.pre_merge.reserved_slots must be a whole number, 0 or more');
   }
@@ -674,7 +689,30 @@ export function gateDir(ctx) { return path.join(ctx.stateDir, 'premerge'); }
  * and an entry vanishing from it mid-run fails the run with "could not import ... no such file", which
  * the gate then judges as real findings (T-0977: 343 phantom findings).
  */
-export function gateEnv(ctx) { return { ...process.env, GOCACHE: path.join(ctx.stateDir, 'gocache') }; }
+export function gateEnv(ctx) { return { ...process.env, GOCACHE: path.join(ctx.stateDir, 'gocache'), ...ctx.gateExtraEnv }; }
+
+const PHASES = ['quick', 'fitness', 'go', 'main'];
+
+/**
+ * The extra environment of a run of the light filter (the pre-screen and the train check): its phase limits, where it
+ * notes finished phases and whether it may use Go's test cache. Never part of the full gate: put it on a copy of the
+ * context (`gateExtraEnv`) for those runs only.
+ */
+export function lightEnv(ctx) {
+  const s = preMergeSettings(ctx.config);
+  const out = {};
+  if (s.prescreen_phase_minutes) {
+    for (const k of PHASES) out[`LIGHT_MINUTES_${k.toUpperCase()}`] = String(s.prescreen_phase_minutes[k]);
+    out.LIGHT_STATE = path.join(ctx.stateDir, 'lightfilter');
+  }
+  if (s.prescreen_go_cache) out.LIGHT_GO_CACHE = '1';
+  return out;
+}
+
+/** What a run's log says was not checked (`light-incomplete …` lines): a run with any of them is never a pass. */
+export function notChecked(text) {
+  return [...text.matchAll(/^light-incomplete (.*)$/gm)].map((m) => m[1]);
+}
 export function scratchRoot(ctx) { return path.resolve(ctx.root, ctx.config.dispatcher.worktree_root, '.premerge'); }
 
 /**
@@ -942,6 +980,8 @@ async function baseline(ctx, settings, mainSha, mainTree, { signal }) {
     }
     assertTreeIntact(dir, identity, log);
     assertNotKilled(ran, `the baseline run on main ${mainSha.slice(0, 12)}`, log);
+    const missing = notChecked(readLog(log));
+    if (missing.length) throw new FactoryError(`pre-merge: the run on main did not check everything, so there is no baseline and no verdict. Logs: ${log}. ${missing.join('; ')}`);
     let code = ran.code;
     let findings = extractFindings(readLog(log), [fs.realpathSync(dir), dir]);
     let note = `ran a fresh baseline on ${mainSha.slice(0, 12)}`;
@@ -1456,6 +1496,8 @@ async function retryFailedJobs(ctx, settings, dir, head, log, members, { signal 
     const text = readLog(r.log);
     const again = killedJobs(text);
     if (again.length) throw killedError(`${again.join(', ')} was killed in the re-run`, r.log);
+    // A re-run that did not check everything cannot clear a finding it may never have reached.
+    if (notChecked(text).length) return unusable('its re-run did not check everything', r.log);
     if (ran.code !== 0) failed = true;
     if (asked && !r.scopedGo && ran.code !== 0) {
       // A job that failed only now (a prerequisite, say) kept the asked-for jobs from running; an unreadable re-run
@@ -1631,10 +1673,11 @@ export async function runPreMergeGate(ctx, ticket, opts = {}) {
  * @returns {Promise<{status: 'pass'|'blocked'|'conflict', mode?: string, findings: string[], summary: string, log?: string, baseLog?: string,
  *   members: string[], conflicts: {id: string, detail: string, withMain: boolean}[], mainSha?: string, renumber?: {from: string, to: string}[]}>}
  */
-export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pinned } = {}) {
+export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pinned, timeoutMinutes } = {}) {
   if (!tickets.length) throw new FactoryError('pre-merge: a train needs at least one ticket');
   const settings = preMergeSettings(ctx.config);
   if (argv) settings.argv = argv;
+  if (timeoutMinutes) settings.timeout_minutes = timeoutMinutes;
   const main = ctx.config.dispatcher.main_branch;
   const mainSha = pinned || (await git(ctx.root, ['rev-parse', '--verify', '-q', `refs/heads/${main}`])).stdout.trim();
   if (!mainSha) throw new FactoryError(`pre-merge: branch "${main}" not found`);
@@ -1695,6 +1738,13 @@ export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pi
     assertTreeIntact(dir, identity, log);
     assertNotKilled(ran, `${settings.argv.join(' ')} on ${label}`, log);
     const headTree = (await git(dir, ['rev-parse', '--verify', '-q', 'HEAD^{tree}'])).stdout.trim() || null;
+    // A run that did not check everything can refuse for what it did see, and can never pass.
+    const missing = notChecked(readLog(log));
+    const partial = () => ({
+      status: 'partial', findings: [], notChecked: missing, log, ...outcome,
+      summary: `${settings.argv.join(' ')} on ${label} found nothing new in what finished, but not checked: ${missing.join('; ')}`,
+    });
+    if (ran.code === 0 && missing.length) return partial();
     if (ran.code === 0) {
       await recordBaseline(ctx, settings, headTree, { code: 0, findings: new Map(), log }, name, startedAt);
       return withRenumber({ status: 'pass', mode: 'green', findings: [], summary: withTiming(`${settings.argv.join(' ')} passed on the merge result`), log, ...outcome });
@@ -1702,6 +1752,7 @@ export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pi
 
     const { kept: head, excused, ownKeys } = excuseRefFindings(extractFindings(readLog(log), [fs.realpathSync(dir), dir]), members.map(branchName));
     const onlyExcused = excused.length > 0 && !head.size; // red solely because of other sessions' branches
+    if (missing.length && !head.size) return partial(); // nothing to compare: main need not run
     const base = await baseline(ctx, settings, mainSha, mainTree, { signal });
     base.findings = new Map(base.findings);
     for (const key of ownKeys) base.findings.delete(key); // the candidate's own branch is its violation, whoever listed it first
@@ -1726,6 +1777,14 @@ export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pi
     const killedNote = killed.length ? `; ${killed.join(', ')} was killed by a signal in the first run, so its findings come from the re-run alone` : '';
     const retryNote = retried ? (retried.dropped.length ? `; re-ran ${retried.argv.join(' ')} once: ${retried.dropped.length} finding(s) did not reproduce and are not counted (${retried.dropped.slice(0, 3).join(' | ').slice(0, 220)})${killedNote}` : `; re-ran ${retried.argv.join(' ')} once: the findings reproduced${killedNote}`) : '';
     reuse += base.checkNote ?? '';
+    if (missing.length) {
+      if (!fresh.length) return partial();
+      reuse += `; not checked: ${missing.join('; ')}`;
+      return {
+        status: 'blocked', mode: 'new-findings', findings: findingLines(fresh, main), log, baseLog: base.log, ...(retried ? { retry: { argv: retried.argv, log: retried.log, dropped: retried.dropped } } : {}), ...outcome,
+        summary: `${settings.argv.join(' ')} on ${label} shows ${fresh.length} finding(s) ${main} does not have${reuse}${retryNote}`,
+      };
+    }
     const checkedBefore = base.checkNote ?? '';
     const total = (m) => [...m.values()].reduce((a, b) => a + b, 0);
     const lines = findingLines(fresh, main);
