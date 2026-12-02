@@ -184,7 +184,7 @@ def single_tests(names, packages):
         print('usage: --only takes test names', flush=True)
         return 1
     print(f'light: {len(wanted)} single test name(s) in {len(packages)} more package(s)', flush=True)
-    return 1 if run(BASE + ['-p', '3', '-run', '^(%s)$' % '|'.join(wanted)] + packages, 'single tests') else 0
+    return 1 if run(BASE + ['-p', '2', '-run', '^(%s)$' % '|'.join(wanted)] + packages, 'single tests') else 0
 
 
 def cli(argv):
@@ -203,8 +203,10 @@ def cli(argv):
     if not args and not only:
         print('test-go: no package is affected', flush=True)
         return 0
-    first = main(args, once) if args else 0
-    second = single_tests(only, only_packages)
+    with ThreadPoolExecutor(max_workers=1) as beside:  # not one after the other: the slow packages take longest
+        singles = beside.submit(single_tests, only, only_packages)
+        first = main(args, once) if args else 0
+        second = singles.result()
     return 1 if 1 in (first, second) else first or second
 
 
