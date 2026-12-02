@@ -70,6 +70,7 @@ export function makeFactory({ config, agents = AGENTS } = {}) {
   cfg.dispatcher.digest_hour_local = 24; // never due: otherwise every run after the live hour adds a digest run to the fixture
   delete cfg.dispatcher.disk_cleanup; // no fixture dispatcher may clean the real build caches
   delete cfg.dispatcher.pre_merge?.train_check_argv; // tests that want the train check set it themselves
+  delete cfg.dispatcher.pre_merge?.affected_only; // the affected-only gate and its safety net are switched on by their own tests
   cfg.dispatcher.shadow_gate = { ...cfg.dispatcher.shadow_gate, enabled: false }; // fixture repos have no `make fitness`; the shadow gate's own tests switch it on
   cfg.dispatcher.only_milestone = null; // the live milestone lock must not gate fixture tickets, which carry no milestone
   cfg.dispatcher.min_free_disk_gb = 0; // the host's free disk must not gate fixture launches
