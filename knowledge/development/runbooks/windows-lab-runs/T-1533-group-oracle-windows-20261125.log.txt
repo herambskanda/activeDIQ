@@ -1,0 +1,26 @@
+with-dc1-lock: holding dc1 lock /tmp/claude-1000/activediq-dc1.lock (pid 4008619, waited 0s)
+=== RUN   TestLabGroupDatasetsMatchLDAPAndTokenGroupsWindows
+    lab_groups_winlab_test.go:78: [windows] read 6255 principals + ranged member lists over LDAPS in 9.938s
+=== RUN   TestLabGroupDatasetsMatchLDAPAndTokenGroupsWindows/pg16
+    lab_groups_test.go:288: [windows] 6094 accounts, 161 groups; 0 member DNs without a principal in the NC (FSPs on Samba)
+    lab_groups_test.go:311: [windows] TIMING populate of 6255 objects (edges + closure refresh): 1m50.569s
+    lab_groups_test.go:317: [windows] TIMING inventory.groups (161 rows, both counts): 2.052s
+    lab_groups_test.go:320: [windows] TIMING inventory.group_members (17873 rows): 4.323s
+    lab_groups_test.go:352: [windows] tokenGroups oracle: 6089 accounts read in 7.464s
+    lab_groups_test.go:400: [windows] 108 groups under OU=Managed,DC=win,DC=activediq,DC=test compared (10 distribution groups against the LDAP walk, the rest against tokenGroups; 10149 account memberships)
+    lab_groups_test.go:464: [windows] TIMING reference ranged ldapsearch of GG-Oracle-1501: 69ms
+    lab_groups_test.go:464: [windows] TIMING reference ranged ldapsearch of GG-Oracle-6000: 197ms
+=== RUN   TestLabGroupDatasetsMatchLDAPAndTokenGroupsWindows/pg18
+    lab_groups_test.go:288: [windows] 6094 accounts, 161 groups; 0 member DNs without a principal in the NC (FSPs on Samba)
+    lab_groups_test.go:311: [windows] TIMING populate of 6255 objects (edges + closure refresh): 1m29.937s
+    lab_groups_test.go:317: [windows] TIMING inventory.groups (161 rows, both counts): 2.409s
+    lab_groups_test.go:320: [windows] TIMING inventory.group_members (17873 rows): 4.075s
+    lab_groups_test.go:352: [windows] tokenGroups oracle: 6089 accounts read in 6.597s
+    lab_groups_test.go:400: [windows] 108 groups under OU=Managed,DC=win,DC=activediq,DC=test compared (10 distribution groups against the LDAP walk, the rest against tokenGroups; 10149 account memberships)
+    lab_groups_test.go:464: [windows] TIMING reference ranged ldapsearch of GG-Oracle-1501: 70ms
+    lab_groups_test.go:464: [windows] TIMING reference ranged ldapsearch of GG-Oracle-6000: 195ms
+--- PASS: TestLabGroupDatasetsMatchLDAPAndTokenGroupsWindows (295.95s)
+    --- PASS: TestLabGroupDatasetsMatchLDAPAndTokenGroupsWindows/pg16 (146.98s)
+    --- PASS: TestLabGroupDatasetsMatchLDAPAndTokenGroupsWindows/pg18 (138.51s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/compose/server	330.925s

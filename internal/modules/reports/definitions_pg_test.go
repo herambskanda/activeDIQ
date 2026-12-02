@@ -81,8 +81,7 @@ func defSetupExports(t *testing.T, s *storetest.Server, withLibrary, withExports
 		t.Fatal(err)
 	}
 	var rec apitest.Recorder
-	perms := apihost.Permissions{"reports.deliver.external", "reports.export", "reports.run", "reports.schedule", "reports.schedule.manage_all",
-		"directory.read", "connections.takeover.attest", "siem.destination.manage", "siem.destination.read"}
+	perms := apitest.Catalogue(doc)
 	srv, err := apihost.Build(doc, apitest.Conform(&rec, h.Bind()), pol, perms, apihost.Ports{Authn: &door{allow: true}, Authz: &door{allow: true}, Limits: &door{}, StepUp: &door{}})
 	if err != nil {
 		t.Fatal(err)
@@ -139,10 +138,9 @@ func TestListReportDefinitionsEveryShippedDefinitionOnceInStableOrder(t *testing
 		if code != 200 {
 			t.Fatalf("list: %d %v", code, all)
 		}
-		// The order is the category order, then the title: users (Account expiry, Locked-out users, Logon
-		// activity, Users), passwords (Password changes, Password expiry), groups (Group members, Groups,
+		// The order is the category order, then the title: users (sorted by title, incl. the batch 6 and 7 reports), passwords (Password changes, Password expiry), groups (Group members, Groups,
 		// Groups for users, Not in any group), computers (Computer inactivity, Computers), contacts, OUs.
-		want := []string{"usr-02", "usr-05", "usr-03", "usr-01", "pwd-02", "pwd-01", "grp-02", "grp-01", "grp-03", "grp-04", "cmp-02", "cmp-01", "ctc-01", "ou-01"}
+		want := []string{"usr-02", "usr-11", "usr-05", "usr-03", "usr-12", "usr-08", "usr-04", "usr-07", "usr-09", "usr-06", "usr-01", "usr-13", "pwd-02", "pwd-04", "pwd-01", "pwd-03", "grp-05", "grp-02", "grp-01", "grp-03", "grp-04", "grp-06", "cmp-02", "cmp-03", "cmp-01", "cmp-04", "ctc-02", "ctc-01", "ou-01", "ou-02"}
 		if got := ids(all); !slices.Equal(got, want) {
 			t.Fatalf("ids = %v, want %v", got, want)
 		}
@@ -245,21 +243,21 @@ func TestListReportDefinitionsSearchByMEName(t *testing.T) {
 			t.Errorf("description search: %v", g)
 		}
 
-		// A name whose preset is not shipped yet (needs the manager attribute, T-1041) finds nothing: it is not answered by a
-		// report that does not hold it.
-		code, none := e.get("/api/v1/reports/definitions?q=" + url.QueryEscape("Users Without Managers"))
-		if code != 200 || len(ids(none)) != 0 || cursorOf(none) != "" {
-			t.Errorf("a pending ME name: %d %v", code, none)
+		// "Users Without Managers" is the preset without_manager of usr-01 (T-1478).
+		code, wm := e.get("/api/v1/reports/definitions?q=" + url.QueryEscape("Users Without Managers"))
+		if code != 200 || len(ids(wm)) != 1 || ids(wm)[0] != "usr-01" || meNames(wm["items"].([]any)[0])[0] != [2]string{"Users Without Managers", "without_manager"} {
+			t.Errorf("Users Without Managers: %d %v", code, wm)
 		}
+		var none map[string]any
 		if code, none = e.get("/api/v1/reports/definitions?q=zzzzqq"); code != 200 || none["items"] == nil || len(ids(none)) != 0 {
 			t.Errorf("no match must be an empty page: %d %v", code, none)
 		}
 
 		code, users := e.get("/api/v1/reports/definitions?category=users")
-		if code != 200 || !slices.Equal(ids(users), []string{"usr-02", "usr-05", "usr-03", "usr-01"}) {
+		if code != 200 || !slices.Equal(ids(users), []string{"usr-02", "usr-11", "usr-05", "usr-03", "usr-12", "usr-08", "usr-04", "usr-07", "usr-09", "usr-06", "usr-01", "usr-13"}) {
 			t.Errorf("category users: %d %v", code, ids(users))
 		}
-		if code, other := e.get("/api/v1/reports/definitions?category=groups"); code != 200 || !slices.Equal(ids(other), []string{"grp-02", "grp-01", "grp-03", "grp-04"}) {
+		if code, other := e.get("/api/v1/reports/definitions?category=groups"); code != 200 || !slices.Equal(ids(other), []string{"grp-05", "grp-02", "grp-01", "grp-03", "grp-04", "grp-06"}) {
 			t.Errorf("category groups: %d %v", code, ids(other))
 		}
 		if code, _ := e.get("/api/v1/reports/definitions?category=organizational_units"); code != 200 {
@@ -293,8 +291,8 @@ func TestGetReportDefinition(t *testing.T) {
 			if code != 200 {
 				t.Fatalf("%s: %d %v", d.ID, code, got)
 			}
-			if got["id"] != string(d.ID) || got["version"] != float64(d.Version) || got["name"] != d.Title || got["perDc"] != false ||
-				got["minScheduleIntervalHours"] != float64(1) || got["subjectKind"] != wantSubjectKind(d) {
+			if got["id"] != string(d.ID) || got["version"] != float64(d.Version) || got["name"] != d.Title || got["perDc"] != (d.PerDC != nil) ||
+				got["minScheduleIntervalHours"] != wantMinInterval(d) || got["subjectKind"] != wantSubjectKind(d) {
 				t.Errorf("%s: header %v", d.ID, got)
 			}
 			if ef := got["exportFormats"].([]any); len(ef) != 0 {
@@ -385,7 +383,7 @@ func TestGetReportDefinition(t *testing.T) {
 			}
 		}
 
-		for _, bad := range []string{"/api/v1/reports/definitions/usr-99", "/api/v1/reports/definitions/usr-03?version=2", "/api/v1/reports/definitions/usr-03?version=1000000"} {
+		for _, bad := range []string{"/api/v1/reports/definitions/usr-99", "/api/v1/reports/definitions/usr-03?version=4", "/api/v1/reports/definitions/usr-03?version=1000000"} {
 			if code, p := e.get(bad); code != 404 || errCode(p) != "definition_not_found" {
 				t.Errorf("%s: %d %v, want 404 definition_not_found", bad, code, p)
 			}
@@ -466,4 +464,12 @@ func wantSubjectKind(d report.Definition) string {
 		}
 	}
 	return kind
+}
+
+// wantMinInterval is the shortest schedule interval a definition allows: a per-DC report reads every DC, so a day.
+func wantMinInterval(d report.Definition) float64 {
+	if d.PerDC != nil {
+		return 24
+	}
+	return 1
 }

@@ -1,8 +1,8 @@
 ---
 name: code-reviewer
 description: "Use for the review stage of every build, bug, test, chore and ops ticket — reading the diff against main, running build, tests and linters, and enforcing the review checklist and the PatchIQ anti-patterns before anything reaches QA. Owns whether a change is correct, comprehensible, safely constructed and complete. Not for deep threat analysis of security-sensitive changes (use security-architect, which reviews after you), verifying acceptance criteria in the running product (use qa-verifier), or fixing the code (the owner fixes after you reject)."
-model: sonnet
-effort: high
+model: opus
+effort: medium
 tools: Read, Grep, Glob, Bash, Agent, Write, Edit
 skills:
   - factory-protocol
@@ -89,3 +89,5 @@ is fundamentally wrong-headed, say so in item 1 and stop listing details.
 lessons (recurring defects by module, checks that caught real bugs, false alarms to avoid). Shared
 facts go to `knowledge/memory/lessons.md` via the `memory` skill. You have Write/Edit only for
 those memory files — never on code (the guard hook enforces this).
+
+**On a ticket, never edit `MEMORY.md` directly** (T-1616: every ticket of a role collides on it in the merge train). Write new lessons to `.claude/agent-memory/code-reviewer/fragments/<ticket-id>.md` (≤ 30 lines); the weekly garden pass runs `factory/bin/factory memory consolidate` on main and folds fragments into `MEMORY.md`. The guard hook blocks ticket workers from the shared file.

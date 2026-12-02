@@ -17,13 +17,7 @@
 import { createHash, randomBytes, X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-import {
-  type BrowserContext,
-  type CDPSession,
-  expect,
-  type Page,
-  test as playwrightTest,
-} from "@playwright/test";
+import { type BrowserContext, expect, type Page, test as playwrightTest } from "@playwright/test";
 
 import {
   addPasskey,
@@ -33,11 +27,13 @@ import {
   newPasskey,
   type Passkey,
 } from "./support/lab-server";
+import { holdCredential, virtualAuthenticator } from "./support/virtual-authenticator";
 
 const base = process.env["ADIQ_BASE_URL"];
 const caPath = process.env["ADIQ_E2E_CA"];
 const evidenceDir = process.env["ADIQ_E2E_EVIDENCE_DIR"];
 const SESSION_COOKIE = "__Host-adiq_session";
+const rpId = new URL(base ?? "https://localhost").hostname; // the relying party the credentials are held for
 
 const test = playwrightTest.extend<{ networkWatch: undefined }>({
   // Chromium aborts in-flight requests with net::ERR_NETWORK_CHANGED whenever the host's network interfaces
@@ -85,46 +81,6 @@ test.use({ launchOptions: { args: pinnedSpki() } });
 // Each test makes its own accounts and keys, so none depends on another or on run order.
 const unique = () => `e2e-${randomBytes(4).toString("hex")}`;
 
-async function virtualAuthenticator(
-  context: BrowserContext,
-  page: Page,
-  opts: { isUserVerified: boolean },
-): Promise<{ cdp: CDPSession; authenticatorId: string }> {
-  const cdp = await context.newCDPSession(page);
-  await cdp.send("WebAuthn.enable");
-  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2",
-      transport: "internal",
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: opts.isUserVerified,
-      automaticPresenceSimulation: true,
-    },
-  });
-  return { cdp, authenticatorId };
-}
-
-/** Puts the key's private half into the authenticator, as a registered credential for the relying party. */
-async function holdCredential(
-  cdp: CDPSession,
-  authenticatorId: string,
-  key: Passkey,
-  privateKey = key.privateKey,
-) {
-  await cdp.send("WebAuthn.addCredential", {
-    authenticatorId,
-    credential: {
-      credentialId: key.credentialId.toString("base64"),
-      isResidentCredential: true,
-      rpId: new URL(base ?? "").hostname,
-      privateKey: privateKey.export({ type: "pkcs8", format: "der" }).toString("base64"),
-      userHandle: key.userHandle.toString("base64"),
-      signCount: 0,
-    },
-  });
-}
-
 /** An active account with TOTP and, when `key` is given, that passkey registered on the server. */
 async function account(key?: Passkey): Promise<LocalAccount> {
   const a = await createLocalAccount(unique());
@@ -168,7 +124,7 @@ test("a registered security key signs in: session cookie set by the server, CSRF
   const { cdp, authenticatorId } = await virtualAuthenticator(context, page, {
     isUserVerified: true,
   });
-  await holdCredential(cdp, authenticatorId, key);
+  await holdCredential(cdp, authenticatorId, key, rpId);
 
   await passwordStep(page, a);
   const csrf = page.waitForResponse(
@@ -256,7 +212,7 @@ test("an authenticator that fails user verification cannot sign in", async ({ pa
   const { cdp, authenticatorId } = await virtualAuthenticator(context, page, {
     isUserVerified: false,
   });
-  await holdCredential(cdp, authenticatorId, key); // the right credential, but the user is not verified
+  await holdCredential(cdp, authenticatorId, key, rpId); // the right credential, but the user is not verified
   await passwordStep(page, a);
 
   await page.getByRole("button", { name: "Use a security key" }).click();
@@ -277,7 +233,7 @@ test("the registered credential ID with a different private key is refused by th
   const { cdp, authenticatorId } = await virtualAuthenticator(context, page, {
     isUserVerified: true,
   });
-  await holdCredential(cdp, authenticatorId, key, impostor.privateKey);
+  await holdCredential(cdp, authenticatorId, key, rpId, impostor.privateKey);
   await passwordStep(page, a);
 
   const verify = page.waitForResponse(

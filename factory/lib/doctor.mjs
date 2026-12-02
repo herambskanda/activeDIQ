@@ -8,6 +8,7 @@ import { checkAgentPolicy } from './policy.mjs';
 import { claudeBinary } from './launcher.mjs';
 import { git } from './git.mjs';
 import { isOpen } from './tickets.mjs';
+import { reapHarnessContainers } from './harness.mjs';
 
 const REQUIRED_SECTIONS = ['board', 'dispatcher', 'context', 'models', 'ceo', 'flows', 'library'];
 /** Roles the dispatcher itself assigns work to. */
@@ -62,9 +63,10 @@ export function duplicateTopLevelKeys(text) {
 /**
  * Run every check.
  * @param {string} home FACTORY_HOME
+ * @param {{fix?: boolean}} [opts] fix: remove orphaned harness containers instead of only reporting them
  * @returns {Promise<{checks: Array<{level: 'PASS'|'WARN'|'FAIL', name: string, detail: string}>, failed: boolean}>}
  */
-export async function runDoctor(home) {
+export async function runDoctor(home, { fix = false } = {}) {
   const checks = [];
   const add = (level, name, detail = '') => checks.push({ level, name, detail });
   const finish = () => ({ checks, failed: checks.some((c) => c.level === 'FAIL') });
@@ -162,6 +164,14 @@ export async function runDoctor(home) {
     const email = await git(ctx.root, ['config', 'user.email']);
     const name = await git(ctx.root, ['config', 'user.name']);
     if (email.code !== 0 || name.code !== 0) add('WARN', 'git identity', 'user.name / user.email are not set: merges and worker commits will fail');
+  }
+
+  // orphaned test-harness containers (T-1286): owner pid dead = a killed run's leftovers
+  const harness = await reapHarnessContainers({ dryRun: !fix });
+  if (harness.available) {
+    if (!harness.orphans.length) add('PASS', 'harness containers', 'no orphans');
+    else if (fix) add(harness.removed.length === harness.orphans.length ? 'PASS' : 'WARN', 'harness containers', `removed ${harness.removed.length} of ${harness.orphans.length} orphan(s): ${harness.removed.join(' ')}`);
+    else add('WARN', 'harness containers', `${harness.orphans.length} orphan(s) whose owner pid is dead: ${harness.orphans.join(' ')} (run \`factory doctor --fix\` to remove)`);
   }
   return finish();
 }

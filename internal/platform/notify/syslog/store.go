@@ -129,9 +129,8 @@ func (s *Store) write(ctx context.Context, t tenant.ID, id string, sp Spec, by a
 		if !creating {
 			// A key that already recorded an update must never change the row again: the audit chain
 			// treats a repeated event as a retry and would skip it, leaving a change with no event.
-			var seen bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.audit_event WHERE tenant_id = $1::uuid AND event_id = $2)`,
-				t.String(), "siem.destination."+id+".updated."+requestID).Scan(&seen); err != nil {
+			seen, err := audit.Recorded(ctx, tx, t, "siem.destination."+id+".updated."+requestID)
+			if err != nil {
 				return err
 			}
 			if seen {
