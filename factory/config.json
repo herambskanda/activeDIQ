@@ -9,7 +9,7 @@
   },
   "dispatcher": {
     "tick_seconds": 20,
-    "max_parallel": 2,
+    "max_parallel": 6,
     "hold_ready": true,
     "hold_ready_exempt_tags": ["main-red", "gate-first", "m1-go"],
     "park_new_work": false,
