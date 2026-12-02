@@ -1,4 +1,4 @@
--- 0117_inventory_change_detail: the data behind the change-history row detail read (T-2591 for T-2551;
+-- 0118_inventory_change_detail: the data behind the change-history row detail read (T-2591 for T-2551;
 -- reports module doc §3.3b). Owner: internal/directory/inventory.
 --
 --  * directory_object_changes.change_kind gains credential, permissions and unknown. A credential or
