@@ -10,7 +10,7 @@ import (
 )
 
 func TestFileBaselineStoreSaveThenLoadRoundTrip(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "baseline.json")
+	p := filepath.Join(privDir(t), "baseline.json")
 	s := FileBaselineStore{p}
 	if err := s.Save(&Baseline{VerificationID: "v1"}); err != nil {
 		t.Fatal(err)
@@ -23,7 +23,7 @@ func TestFileBaselineStoreSaveThenLoadRoundTrip(t *testing.T) {
 
 // Acceptance 2 (T-0537): a baseline another principal could read or write is refused with a typed error.
 func TestFileBaselineStoreLoadRefusesWiderAccess(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "baseline.json")
+	p := filepath.Join(privDir(t), "baseline.json")
 	s := FileBaselineStore{p}
 	if err := s.Save(&Baseline{VerificationID: "v1"}); err != nil {
 		t.Fatal(err)
@@ -36,7 +36,7 @@ func TestFileBaselineStoreLoadRefusesWiderAccess(t *testing.T) {
 
 // A widened baseline is reported as tier0_baseline_missing with reason unsafe_acl, never adopted.
 func TestEpochStateTreatsUnsafeBaselineAsMissing(t *testing.T) {
-	d := t.TempDir()
+	d := privDir(t)
 	bp, rp := filepath.Join(d, "baseline.json"), filepath.Join(d, "records.log")
 	s := FileBaselineStore{bp}
 	if err := s.Save(&Baseline{VerificationID: "v1", Entries: []ReportedEntry{{GUID: "00000000-0000-0000-0000-000000000001", Source: SourceRunInput}}}); err != nil {

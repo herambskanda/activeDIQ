@@ -2,6 +2,7 @@ package apihost
 
 import (
 	"html/template"
+	"io"
 	"log/slog"
 	"net/http"
 
@@ -25,6 +26,9 @@ type NonAPIResult struct {
 	// follows it, because the chain began cross-site; the navigation the page makes is same-site, so the
 	// SameSite=Strict session cookie goes with it (console-sso.md section 3).
 	Handoff string
+	// JSON, when set with no Problem, Redirect or Handoff, answers 200 application/json with this body
+	// (a status probe). It is a fixed server-chosen document, never request data.
+	JSON string
 	// Status, with no Problem and no Redirect, answers a bodyless status (for example 431).
 	Status int
 	// Cookies are added as Set-Cookie lines.
@@ -55,6 +59,15 @@ func ServeNonAPI(log *slog.Logger, fn func(*http.Request) NonAPIResult) http.Han
 			http.Redirect(w, r, res.Redirect, http.StatusSeeOther)
 		case res.Handoff != "":
 			writeHandoff(w, res.Handoff)
+		case res.JSON != "":
+			h := w.Header()
+			h.Set("Content-Type", "application/json")
+			h.Set("Cache-Control", "no-store")
+			h.Set("X-Content-Type-Options", "nosniff")
+			w.WriteHeader(http.StatusOK)
+			if r.Method != http.MethodHead {
+				_, _ = io.WriteString(w, res.JSON)
+			}
 		default:
 			w.Header().Set("Cache-Control", "no-store")
 			if res.Allow != "" {

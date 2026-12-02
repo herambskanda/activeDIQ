@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Seed (or remove) OU=GroupOracle + OU=GroupFiller on the Windows lab DC (T-1533, T-1070 AC-1 Windows half).
+
+Uploads lab/windows/guest/group-oracle-seed.ps1 to dc1 over WinRM (HTTP/5985, NTLM, lab network only, runbook
+windows-lab.md section 10), runs it with Mode=seed|remove and writes its OBS lines to --log. Idempotent. Holds the
+dc1 lock. Credentials come from the gitignored lab env file (WIN_LAB_ENV) and are never printed.
+Needs: pip install pywinrm requests-ntlm.
+"""
+import argparse, base64, os, sys
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+import dc1winrm  # noqa: E402
+ENV, ENV_PATH, DC_ADDR = dc1winrm.load_env("group-oracle-seed")  # the address gate runs before the lock or any connection (T-1279)
+if not os.environ.get("DIQ_DC1_LOCK_HELD"):
+    os.execv(os.path.join(REPO, "lab", "windows", "bin", "with-dc1-lock"),
+             ["with-dc1-lock", "--", sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
+from winrm.protocol import Protocol  # noqa: E402
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("mode", choices=["seed", "remove"])
+    ap.add_argument("--log")
+    a = ap.parse_args()
+    script = f"$Mode = '{a.mode}'\n" + open(os.path.join(REPO, "lab", "windows", "guest", "group-oracle-seed.ps1")).read()
+    p = Protocol(endpoint=f"http://{DC_ADDR}:5985/wsman", transport="ntlm", username="Administrator",
+                 password=ENV["WIN_LAB_ADMIN_PASSWORD"], read_timeout_sec=3000, operation_timeout_sec=2900)
+
+    def run_ps(cmd_args, stdin=None):
+        sh = p.open_shell()
+        cid = p.run_command(sh, "powershell", ["-NoProfile", "-NonInteractive", *cmd_args])
+        if stdin is not None:
+            for i in range(0, len(stdin), 32000):
+                p.send_command_input(sh, cid, stdin[i:i + 32000])
+            p.send_command_input(sh, cid, b"", end=True)
+        o, e, r = p.get_command_output(sh, cid)
+        p.cleanup_command(sh, cid)
+        p.close_shell(sh)
+        return o, e, r
+
+    dst = r"C:\Windows\Temp\t1533-group-oracle-seed.ps1"
+    up = (f"$o=[IO.File]::Create('{dst}');$i=[Console]::OpenStandardInput();$b=New-Object byte[] 65536;"
+          "while(($n=$i.Read($b,0,$b.Length)) -gt 0){$o.Write($b,0,$n)};$o.Close()")
+    run_ps(["-EncodedCommand", base64.b64encode(up.encode("utf-16le")).decode()], stdin=script.encode("utf-8-sig"))
+    try:
+        out, err, rc = run_ps(["-ExecutionPolicy", "Bypass", "-File", dst])
+    finally:
+        run_ps(["-Command", f"Remove-Item '{dst}' -ErrorAction SilentlyContinue"])
+    lines = [l.rstrip("\r") for l in out.decode(errors="replace").splitlines() if l.startswith(("OBS|", "NOTE|"))]
+    errtxt = dc1winrm.strip(err.decode(errors="replace"))
+    lines.append(f"EXIT|{rc}")
+    if rc != 0:
+        lines.append("STDERR|" + errtxt[:3000].replace("\n", " "))
+    print("\n".join(lines))
+    if a.log:
+        open(a.log, "w").write("\n".join(lines) + "\n")
+    return 0 if rc == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

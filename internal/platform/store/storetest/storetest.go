@@ -291,6 +291,12 @@ func (s *Server) newDatabase(t testing.TB, encoding string) *Database {
 		t.Fatalf("storetest: create database: %v", err)
 	}
 	d := &Database{Name: name, s: s}
+	if err := d.revokeLargeObjects(ctx); err != nil {
+		t.Fatalf("storetest: %v", err)
+	}
+	if err := d.revokeSharedChannels(ctx); err != nil {
+		t.Fatalf("storetest: %v", err)
+	}
 	t.Cleanup(func() {
 		c, err := s.connect(ctx, "postgres", s.adminPass, "postgres")
 		if err != nil {
@@ -305,6 +311,67 @@ func (s *Server) newDatabase(t testing.TB, encoding string) *Database {
 	return d
 }
 
+// revokeLargeObjects is the installer's per-database step (T-1352): lo_create and the rest of the client-side
+// large-object API are executable by PUBLIC, and only the bootstrap superuser (their owner) can revoke
+// that, so the migration role cannot. Run as the superuser, connected to the product database.
+const revokeLargeObjects = `DO $lo$
+DECLARE f record;
+BEGIN
+  FOR f IN SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args FROM pg_proc p
+    WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE 'lo\_%' OR p.proname IN ('loread', 'lowrite'))
+  LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION pg_catalog.%I(%s) FROM PUBLIC', f.proname, f.args);
+  END LOOP;
+END
+$lo$`
+
+// revokeSharedChannels is the installer's second per-database step (T-2558): pg_notify, pg_logical_emit_message and
+// the session-level advisory-lock functions are executable by PUBLIC, and only their owner (the bootstrap
+// superuser) can revoke that. The migration role gets the one session lock the migration runner takes back.
+// Run as the superuser, connected to the product database.
+const revokeSharedChannels = `DO $ch$
+DECLARE f record;
+BEGIN
+  FOR f IN SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args FROM pg_proc p
+    WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname IN ('pg_notify', 'pg_logical_emit_message')
+      OR p.proname ~ '^pg_(try_)?advisory_lock(_shared)?$')
+  LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION pg_catalog.%I(%s) FROM PUBLIC', f.proname, f.args);
+  END LOOP;
+END
+$ch$`
+
+func (d *Database) revokeSharedChannels(ctx context.Context) error {
+	c, err := d.Admin(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close(ctx)
+	if _, err := c.Exec(ctx, revokeSharedChannels); err != nil {
+		return fmt.Errorf("revoke cross-tenant channel functions from PUBLIC: %w", err)
+	}
+	var grant string
+	if err := c.QueryRow(ctx, `SELECT format('GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO %I', $1::text)`, OwnerRole).Scan(&grant); err != nil {
+		return err
+	}
+	if _, err := c.Exec(ctx, grant); err != nil {
+		return fmt.Errorf("grant the migration runner its session lock: %w", err)
+	}
+	return nil
+}
+
+func (d *Database) revokeLargeObjects(ctx context.Context) error {
+	c, err := d.Admin(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close(ctx)
+	if _, err := c.Exec(ctx, revokeLargeObjects); err != nil {
+		return fmt.Errorf("revoke large-object functions from PUBLIC: %w", err)
+	}
+	return nil
+}
+
 // AppDSN connects as the runtime role. OwnerDSN connects as the migration role. AdminDSN connects as the
 // superuser, for tests that must break the rules on purpose.
 func (d *Database) AppDSN() string   { return d.s.dsn(RuntimeRole, d.s.appPass, d.Name) }
@@ -317,6 +384,17 @@ func (d *Database) LoginDSN(user, pass string) string { return d.s.dsn(user, pas
 // Owner, App and Admin open a single connection as that role. The caller closes it.
 func (d *Database) Owner(ctx context.Context) (*pgx.Conn, error) {
 	return d.s.connect(ctx, OwnerRole, d.s.ownerPass, d.Name)
+}
+
+// OwnerForTenant opens an owner connection whose app.tenant_id is a start-up parameter, so that a bulk fixture
+// load can pass FORCE RLS for one tenant without a statement timeout. The caller closes it.
+func (d *Database) OwnerForTenant(ctx context.Context, tenantID string) (*pgx.Conn, error) {
+	cfg, err := pgx.ParseConfig(d.OwnerDSN())
+	if err != nil {
+		return nil, err
+	}
+	cfg.RuntimeParams["app.tenant_id"] = tenantID
+	return pgx.ConnectConfig(ctx, cfg)
 }
 
 func (d *Database) App(ctx context.Context) (*pgx.Conn, error) {
@@ -361,6 +439,11 @@ func (d *Database) Apply(ctx context.Context, fsys fs.FS) error {
 		// statements. The file is repository content, not input.
 		if _, err := c.Exec(ctx, string(b)); err != nil {
 			return fmt.Errorf("migration %s: %w", n, err)
+		}
+		for _, stmt := range migrations.After(string(b)) {
+			if _, err := c.Exec(ctx, stmt); err != nil {
+				return fmt.Errorf("migration %s (after): %w", n, err)
+			}
 		}
 	}
 	return nil
@@ -431,6 +514,12 @@ func Breaches() []Breach {
 			Teardown: []string{`REVOKE activediq_catrust FROM activediq_app`}, Want: "activediq_catrust"},
 		{Name: "owns the database", Setup: []string{`ALTER DATABASE {db} OWNER TO activediq_app`},
 			Teardown: []string{`ALTER DATABASE {db} OWNER TO activediq_owner`}, Want: "database"},
+		{Name: "can execute lo_create through PUBLIC", Setup: []string{`GRANT EXECUTE ON FUNCTION pg_catalog.lo_create(oid) TO PUBLIC`},
+			Teardown: []string{`REVOKE EXECUTE ON FUNCTION pg_catalog.lo_create(oid) FROM PUBLIC`}, Want: "large-object"},
+		{Name: "can execute lo_from_bytea directly", Setup: []string{`GRANT EXECUTE ON FUNCTION pg_catalog.lo_from_bytea(oid, bytea) TO activediq_app`},
+			Teardown: []string{`REVOKE EXECUTE ON FUNCTION pg_catalog.lo_from_bytea(oid, bytea) FROM activediq_app`}, Want: "large-object"},
+		{Name: "member of a role that can execute lowrite WITH INHERIT FALSE", Setup: []string{`CREATE ROLE adq_breach_lo NOLOGIN`, `GRANT EXECUTE ON FUNCTION pg_catalog.lowrite(integer, bytea) TO adq_breach_lo`, `GRANT adq_breach_lo TO activediq_app WITH INHERIT FALSE`},
+			Teardown: []string{`REVOKE EXECUTE ON FUNCTION pg_catalog.lowrite(integer, bytea) FROM adq_breach_lo`, `DROP ROLE adq_breach_lo`}, Want: "large-object"},
 		{Name: "has CREATE on public", Setup: []string{`GRANT CREATE ON SCHEMA public TO activediq_app`},
 			Teardown: []string{`REVOKE CREATE ON SCHEMA public FROM activediq_app`}, Want: "CREATE"},
 		{Name: "has TEMPORARY on the database", Setup: []string{`GRANT TEMPORARY ON DATABASE {db} TO activediq_app`},
@@ -441,6 +530,35 @@ func Breaches() []Breach {
 			Teardown: []string{`REVOKE pg_read_server_files FROM activediq_app`}, Want: "predefined"},
 		{Name: "member of pg_write_server_files WITH INHERIT FALSE", Setup: []string{`GRANT pg_write_server_files TO activediq_app WITH INHERIT FALSE`},
 			Teardown: []string{`REVOKE pg_write_server_files FROM activediq_app`}, Want: "predefined"},
+	}
+}
+
+// overloads is one DO statement that applies verb (GRANT EXECUTE ... TO / REVOKE EXECUTE ... FROM) to every
+// overload of the pg_catalog function fn, so a fixture does not depend on a signature a PostgreSQL release
+// changes (pg_logical_emit_message gained a flush argument in 17). fn and who are fixture literals.
+func overloads(verb, preposition, fn, who string) string {
+	return `DO $o$ DECLARE f record; BEGIN FOR f IN SELECT p.oid::regprocedure::text AS sig FROM pg_proc p WHERE p.pronamespace = 'pg_catalog'::regnamespace AND p.proname = '` + fn +
+		`' LOOP EXECUTE format('` + verb + ` EXECUTE ON FUNCTION %s ` + preposition + ` ` + who + `', f.sig); END LOOP; END $o$`
+}
+
+// ChannelBreaches lists the ways the runtime role can still reach a cross-tenant channel function (T-2558):
+// pg_notify, pg_logical_emit_message and the session-level advisory locks, through PUBLIC, directly, or through
+// a role it is a member of without inheriting. store.Open and the install preflight must refuse every one. They
+// are not in Breaches because migration 0001 (applied on installed systems, never edited) predates the check.
+func ChannelBreaches() []Breach {
+	return []Breach{
+		{Name: "can execute pg_notify through PUBLIC", Setup: []string{`GRANT EXECUTE ON FUNCTION pg_catalog.pg_notify(text, text) TO PUBLIC`},
+			Teardown: []string{`REVOKE EXECUTE ON FUNCTION pg_catalog.pg_notify(text, text) FROM PUBLIC`}, Want: "channel"},
+		{Name: "can execute pg_logical_emit_message through PUBLIC", Setup: []string{overloads("GRANT", "TO", "pg_logical_emit_message", "PUBLIC")},
+			Teardown: []string{overloads("REVOKE", "FROM", "pg_logical_emit_message", "PUBLIC")}, Want: "channel"},
+		{Name: "can execute pg_logical_emit_message directly", Setup: []string{overloads("GRANT", "TO", "pg_logical_emit_message", "activediq_app")},
+			Teardown: []string{overloads("REVOKE", "FROM", "pg_logical_emit_message", "activediq_app")}, Want: "channel"},
+		{Name: "can execute pg_advisory_lock through PUBLIC", Setup: []string{`GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO PUBLIC`},
+			Teardown: []string{`REVOKE EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) FROM PUBLIC`}, Want: "channel"},
+		{Name: "can execute pg_try_advisory_lock_shared (two keys) directly", Setup: []string{`GRANT EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_lock_shared(integer, integer) TO activediq_app`},
+			Teardown: []string{`REVOKE EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_lock_shared(integer, integer) FROM activediq_app`}, Want: "channel"},
+		{Name: "member of a role that can execute pg_notify WITH INHERIT FALSE", Setup: []string{`CREATE ROLE adq_breach_nt NOLOGIN`, `GRANT EXECUTE ON FUNCTION pg_catalog.pg_notify(text, text) TO adq_breach_nt`, `GRANT adq_breach_nt TO activediq_app WITH INHERIT FALSE`},
+			Teardown: []string{`REVOKE EXECUTE ON FUNCTION pg_catalog.pg_notify(text, text) FROM adq_breach_nt`, `DROP ROLE adq_breach_nt`}, Want: "channel"},
 	}
 }
 
@@ -515,4 +633,18 @@ func (d *Database) ProbeAsRole(ctx context.Context, role string, stmts ...string
 		}
 	}
 	return out, nil
+}
+
+// One returns a server of the newest configured PostgreSQL version, for a test that is not a per-version
+// matrix (a spec test that runs the real handler once). It skips, or fails under CI, like EachVersion.
+func One(t *testing.T) *Server {
+	t.Helper()
+	v := Versions()
+	return start(t, v[len(v)-1])
+}
+
+// GrantChannelFunction undoes the installer's revoke of every overload of one pg_catalog function (fn, a fixture
+// literal) from PUBLIC for the rest of the test: the premise a test records before showing the protection.
+func GrantChannelFunction(fn string) Breach {
+	return Breach{Setup: []string{overloads("GRANT", "TO", fn, "PUBLIC")}, Teardown: []string{overloads("REVOKE", "FROM", fn, "PUBLIC")}}
 }

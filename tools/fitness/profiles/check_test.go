@@ -138,7 +138,47 @@ func shippedWithoutDeferrals(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return deferralLine.ReplaceAllString(string(b), "")
+	// P2-oci's check is implemented now (T-1462); the cases below model a row whose check is missing, so
+	// they blank its command as well. TestShippedP2OCIRowHasCommandAndNoDeferral pins the shipped row.
+	out := deferralLine.ReplaceAllString(string(b), "")
+	// P6's check is implemented too (T-1466), blanked the same way.
+	out = strings.Replace(out, `"command": ["go", "run", "./tools/fitness/host", "p2-oci"],`, `"command": [],`, 1)
+	return strings.Replace(out, `"command": ["go", "run", "./tools/fitness/host", "p6"],`, `"command": [],`, 1)
+}
+
+// The shipped P2-oci row names its command and carries no deferral: the check is implemented, so ADR-0002
+// E-3 no longer excuses it (T-1462).
+func TestShippedP2OCIRowHasCommandAndNoDeferral(t *testing.T) {
+	shippedRowHasCommandAndNoDeferral(t, "P2-oci", "go run ./tools/fitness/host p2-oci")
+}
+
+// The shipped P6 row names its command and carries no deferral (T-1466, ADR-0002 E-4).
+func TestShippedP6RowHasCommandAndNoDeferral(t *testing.T) {
+	shippedRowHasCommandAndNoDeferral(t, "P6", "go run ./tools/fitness/host p6")
+}
+
+func shippedRowHasCommandAndNoDeferral(t *testing.T, check, command string) {
+	t.Helper()
+	b, err := os.ReadFile("manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Activation []Activation `json:"activation"`
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range m.Activation {
+		if a.Check != check {
+			continue
+		}
+		if strings.Join(a.Command, " ") != command || a.Deferral != nil {
+			t.Fatalf("%s row: command %v deferral %v", check, a.Command, a.Deferral)
+		}
+		return
+	}
+	t.Fatalf("no %s row", check)
 }
 
 // copyReal brings in the real manifest and denylist, so the tests exercise what `make ci` runs.
@@ -512,15 +552,68 @@ func TestActivationSubjectWithoutCheckFails(t *testing.T) {
 		"P2-oci": "packaging/linux-oci/Dockerfile.server",
 		"P6":     "packaging/linux-oci/Dockerfile.server",
 		"P3":     "internal/connector/ldap/ldap.go",
-		"P4":     "internal/connector/ldap/ldap.go",
 		"P5":     "internal/platform/updater/updater.go",
 		"U3":     "proto/skenzeriq/agent/v1/agent.proto",
-		"U4":     "proto/skenzeriq/agent/v1/agent.proto",
 	} {
 		t.Run(check, func(t *testing.T) {
 			vs := run(t, repo(t, map[string]string{path: "package x\n"}), "ACT")
 			expect(t, vs, "ACT", "activation table "+check, "exists", "not implemented")
 		})
+	}
+}
+
+// P4 is implemented (T-1465): a connector package in a tree without the composed-cell test is not
+// "unimplemented", it is a registered command that cannot run, and the row fails either way.
+func TestActivationP4WithoutItsTestsFails(t *testing.T) {
+	vs := run(t, repo(t, map[string]string{"internal/connector/ldap/ldap.go": "package x\n"}), "ACT")
+	expect(t, vs, "ACT", "activation table P4", "activates P4", "cannot run", "./internal/compose/server/")
+}
+
+// The P4 command is `go test -run <regexp>`, which exits 0 when the regexp matches no test. So the
+// names in the shipped command must exist as test functions, or the row would be green by typo.
+func TestShippedP4CommandNamesRealTests(t *testing.T) {
+	cfg, err := LoadConfig("../../..", defaultManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cmd []string
+	for _, a := range cfg.Activation {
+		if a.Check == "P4" {
+			cmd = a.Command
+		}
+	}
+	if len(cmd) == 0 || cmd[0] != "go" || cmd[1] != "test" {
+		t.Fatalf("P4 command = %v, want a go test command", cmd)
+	}
+	var run, pkg string
+	for i, a := range cmd {
+		if a == "-run" && i+1 < len(cmd) {
+			run = cmd[i+1]
+		}
+		if strings.HasPrefix(a, "./") {
+			pkg = a
+		}
+	}
+	m := regexp.MustCompile(`^\^\(([A-Za-z0-9_|]+)\)\$$`).FindStringSubmatch(run)
+	if m == nil || pkg == "" {
+		t.Fatalf("P4 command -run %q, package %q: want ^(TestA|TestB)$ and a package", run, pkg)
+	}
+	files, err := filepath.Glob(filepath.Join("../../..", filepath.FromSlash(pkg), "*_test.go"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no test files in %s", pkg)
+	}
+	var src strings.Builder
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src.Write(b)
+	}
+	for _, name := range strings.Split(m[1], "|") {
+		if !strings.Contains(src.String(), "\nfunc "+name+"(t *testing.T)") {
+			t.Errorf("P4 command names %s, which is not a test function in %s", name, pkg)
+		}
 	}
 }
 
@@ -548,9 +641,9 @@ func TestActivationImplementedCheckMustPass(t *testing.T) {
 	extra := withCommand(t, "U3", `["go", "version"]`)
 	extra["proto/skenzeriq/agent/v1/agent.proto"] = "syntax = \"proto3\";\n"
 	extra["proto/skenzeriq/agent/v1/x.txt"] = "x"
-	// U3 passes now; U4 (same subject) is still unimplemented.
+	// U3 passes now; U4 (same subject) has its shipped command, which the fixture repo does not contain.
 	vs := run(t, repo(t, extra), "ACT")
-	expect(t, vs, "ACT", "activation table U4", "not implemented")
+	expect(t, vs, "ACT", "activation table U4", "cannot run")
 	for _, v := range vs {
 		if strings.Contains(v.Pos, "U3") {
 			t.Errorf("U3 has an implemented, passing check: %s", v)
@@ -806,8 +899,8 @@ func TestShippedDeferralsMatchADRTable(t *testing.T) {
 			t.Errorf("%s: %s", a.Check, strings.Join(ps, "; "))
 		}
 	}
-	if n != 7 {
-		t.Errorf("manifest carries %d deferrals, ADR-0002 lists seven", n)
+	if n != 3 { // P2-oci (T-1462), P6 (T-1466), U4 (T-2418) and P4 (T-1465) left the table when their checks landed
+		t.Errorf("manifest carries %d deferrals, ADR-0002 lists three", n)
 	}
 }
 
@@ -962,5 +1055,97 @@ func TestP1EnvironInConfigLoaderAndToolsIsExempt(t *testing.T) {
 	})
 	if vs := run(t, root, "P1"); len(vs) != 0 {
 		t.Fatalf("the config loader and tools may read the environment:\n%s", dump(vs))
+	}
+}
+
+// --- The static half of a row (T-1464, ADR-0002 P3 bullets 2 and 3) ---------------------------
+
+const d3 = `{"ticket": "T-0929", "expires": "2026-11-30", "adr": "0002-deployment-model.md"}`
+
+// p3StaticRepo is a repository whose P3 row carries the deferral and the given static command.
+func p3StaticRepo(t *testing.T, static string) string {
+	t.Helper()
+	return deferralRepo(t, "P3", "internal/connector/ldap/README.md", d3, func(s string) string {
+		i := strings.Index(s, `"check": "P3"`)
+		j := strings.Index(s[i:], `"static": [`)
+		k := strings.Index(s[i+j:], "]")
+		if j < 0 || k < 0 {
+			t.Fatal("the shipped P3 row has no static command")
+		}
+		return s[:i+j] + `"static": ` + static + s[i+j+k+1:]
+	})
+}
+
+var p3Day = Options{Branches: onlyMain.Branches, Now: time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)}
+
+// The shipped P3 row registers the P3 static command of safeprim, so the row is never green on the
+// conformance half alone.
+func TestShippedP3RowRunsTheStaticHalf(t *testing.T) {
+	b, err := os.ReadFile("manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Activation []Activation `json:"activation"`
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range m.Activation {
+		if a.Check == "P3" {
+			if got := strings.Join(a.Static, " "); got != "go run ./tools/fitness/safeprim -p3" {
+				t.Fatalf("P3 static command = %q", got)
+			}
+			return
+		}
+	}
+	t.Fatal("no P3 row")
+}
+
+// A passing static half runs while the conformance half is deferred, and the table says so.
+func TestActivationStaticHalfPassesUnderDeferral(t *testing.T) {
+	root := p3StaticRepo(t, `["go", "version"]`)
+	vs, rows, err := Run(root, defaultManifest, []string{"ACT"}, p3Day)
+	if err != nil || len(only(vs, "P3")) != 0 {
+		t.Fatalf("err=%v\n%s", err, dump(vs))
+	}
+	var b strings.Builder
+	PrintTable(&b, rows)
+	if !strings.Contains(b.String(), "ACTIVE, DEFERRED (T-0929 until 2026-11-30), static half passing") {
+		t.Errorf("table does not show the static half:\n%s", b.String())
+	}
+}
+
+// A failing static half is a violation although the row is deferred: the deferral covers the
+// conformance half only.
+func TestActivationStaticHalfFailsUnderDeferral(t *testing.T) {
+	root := p3StaticRepo(t, `["go", "tool", "no-such-tool-xyz"]`)
+	vs, rows, err := Run(root, defaultManifest, []string{"ACT"}, p3Day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, vs, "ACT", "activation table P3", "static half", "fails")
+	var b strings.Builder
+	PrintTable(&b, rows)
+	if !strings.Contains(b.String(), "STATIC HALF FAILING") {
+		t.Errorf("table does not flag the failing static half:\n%s", b.String())
+	}
+	// A static command that does not exist is a violation too, not a skip.
+	root = p3StaticRepo(t, `["go", "run", "./tools/fitness/no-such-check"]`)
+	vs, _, _ = Run(root, defaultManifest, []string{"ACT"}, p3Day)
+	expect(t, vs, "ACT", "activation table P3", "static half", "does not exist")
+}
+
+// The static half does not run before the subject exists.
+func TestActivationStaticHalfWaitsForTheSubject(t *testing.T) {
+	root := repo(t, nil)
+	_, rows, err := Run(root, defaultManifest, []string{"ACT"}, p3Day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.Check == "P3" && r.StaticRan {
+			t.Fatal("P3 static half ran with no subject")
+		}
 	}
 }

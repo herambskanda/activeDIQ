@@ -405,6 +405,80 @@ func TestTenantTransactionCannotCreateTempTable(t *testing.T) {
 	})
 }
 
+// T-1352: lo_create and the rest of the large-object API are executable by PUBLIC on a stock cluster. A
+// body that created one would leave a large object the runtime role owns (Open then refuses to start for
+// every tenant) and that has no tenant_id and no RLS, so any tenant could read, overwrite or delete it.
+// The installer revokes the functions from PUBLIC; a body calling any of them is refused, nothing is
+// created, and the store still opens.
+func TestTenantTransactionCannotCreateLargeObjects(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s, Config{MaxConns: 1})
+		ctx := context.Background()
+		for _, stmt := range []string{
+			`SELECT lo_create(0)`,
+			`SELECT lo_creat(-1)`,
+			`SELECT lo_from_bytea(0, '\x00'::bytea)`,
+			`SELECT lo_import('/etc/hostname')`,
+			`SELECT lo_open(lo_create(0), 131072)`,
+			`SELECT lo_unlink(1)`,
+			`SELECT lo_get(1)`,
+			`SELECT lo_put(1, 0, '\x00'::bytea)`,
+			`SELECT loread(0, 1)`,
+			`SELECT lowrite(0, '\x00'::bytea)`,
+		} {
+			err := e.db.WithTenant(ctx, e.a, func(ctx context.Context, tx Tx) error {
+				_, err := tx.Exec(ctx, stmt)
+				return err
+			})
+			var pe *pgconn.PgError
+			if !errors.As(err, &pe) || pe.Code != "42501" {
+				t.Errorf("%s in a tenant transaction = %v; want SQLSTATE 42501 (insufficient_privilege)", stmt, err)
+			}
+		}
+		admin, err := e.d.Admin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer admin.Close(ctx)
+		var n int
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM pg_largeobject_metadata`).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("large objects after the refused calls = %d (%v); want 0", n, err)
+		}
+		db, err := Open(ctx, Config{DSN: e.d.AppDSN()})
+		if err != nil {
+			t.Fatalf("Open after the refused calls: %v", err)
+		}
+		db.Close()
+	})
+}
+
+// The premise of the test above: on a database where the grant to PUBLIC was left in place, a tenant body
+// does create a large object, and the store then refuses to start. If PostgreSQL ever stops granting
+// lo_create to PUBLIC, this test says so and the guard can be reconsidered.
+func TestLargeObjectPremise(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s, Config{MaxConns: 1})
+		ctx := context.Background()
+		e.d.Break(t, storetest.Breach{
+			Setup:    []string{`GRANT EXECUTE ON FUNCTION pg_catalog.lo_create(oid) TO PUBLIC`},
+			Teardown: []string{`REVOKE EXECUTE ON FUNCTION pg_catalog.lo_create(oid) FROM PUBLIC`},
+		})
+		if err := e.db.WithTenant(ctx, e.a, func(ctx context.Context, tx Tx) error {
+			_, err := tx.Exec(ctx, `SELECT lo_create(0)`)
+			return err
+		}); err != nil {
+			t.Fatalf("lo_create(0) with the grant to PUBLIC in place = %v; want success (the premise)", err)
+		}
+		db, err := Open(ctx, Config{DSN: e.d.AppDSN()})
+		if err == nil {
+			db.Close()
+		}
+		if !errors.Is(err, ErrPrivilegedRole) {
+			t.Fatalf("Open after a body created a large object = %v; want ErrPrivilegedRole", err)
+		}
+	})
+}
+
 // SQL-22: both entry points set a per-transaction statement_timeout that does not outlive the
 // transaction.
 func TestStatementTimeoutIsPerTransaction(t *testing.T) {
@@ -716,4 +790,18 @@ func TestSetTrigramThresholdOnColdConnection(t *testing.T) {
 			t.Fatalf("after restore = %q; want pg_trgm's default 0.6", after)
 		}
 	})
+}
+
+func TestConnectOwnerRefusesUnverifiedRemoteTransportBeforeDialling(t *testing.T) {
+	_, err := ConnectOwner(context.Background(), "host=db.example.invalid user=o password=hunter2 dbname=d sslmode=disable", false)
+	var te *TransportError
+	if !errors.As(err, &te) {
+		t.Fatalf("err = %v, want a *TransportError", err)
+	}
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("the error leaks the password: %v", err)
+	}
+	if _, err := ConnectOwner(context.Background(), "postgres://u:hunter2@[bad", false); err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("err = %v", err)
+	}
 }

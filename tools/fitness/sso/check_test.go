@@ -62,7 +62,7 @@ func TestRealSpecChecks(t *testing.T) {
 
 func TestFenceBoundaries(t *testing.T) {
 	root := t.TempDir()
-	write(t, root, "go.mod", "module m\n\ngo 1.27.3\n")
+	write(t, root, "go.mod", "module m\n\ngo 1.27.4\n")
 	// inside the fence, including the test IdP subpackage: allowed
 	write(t, root, samlDir+"/a.go", "package saml\nimport _ \"github.com/beevik/etree\"\nimport _ \"encoding/xml\"\n")
 	write(t, root, samlDir+"/samltest/b.go", "package samltest\nimport _ \"github.com/russellhaering/goxmldsig\"\n")
@@ -105,7 +105,7 @@ func TestFloors(t *testing.T) {
 	}
 	for _, c := range cases {
 		root := t.TempDir()
-		write(t, root, "go.mod", "module m\n\ngo 1.27.3\n"+c.mod)
+		write(t, root, "go.mod", "module m\n\ngo 1.27.4\n"+c.mod)
 		got, err := CheckModule(root)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)

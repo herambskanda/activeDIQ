@@ -6,11 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestSymlinkAndNonRegularRefused(t *testing.T) {
-	d := t.TempDir()
+	d := privDir(t)
 	target := filepath.Join(d, "target")
 	if err := os.WriteFile(target, []byte("t"), 0o666); err != nil {
 		t.Fatal(err)
@@ -31,7 +33,7 @@ func TestSymlinkAndNonRegularRefused(t *testing.T) {
 }
 
 func TestOwnedBy(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "f")
+	p := filepath.Join(privDir(t), "f")
 	if err := os.WriteFile(p, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -45,12 +47,141 @@ func TestOwnedBy(t *testing.T) {
 }
 
 func TestCreateTempIsOwnerOnlyBeforeWrite(t *testing.T) {
-	f, err := CreateTemp(t.TempDir(), ".baseline-*")
+	f, err := CreateTemp(privDir(t), ".baseline-*")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
 	if st, _ := f.Stat(); st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", st.Mode())
+	}
+}
+
+// T-0331 AC2: a baseline with a second hard link is refused and not chmodded.
+func TestHardLinkedBaselineRefused(t *testing.T) {
+	d := privDir(t)
+	other := filepath.Join(d, "other")
+	if err := os.WriteFile(other, []byte("o"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(other, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(d, "b.jsonl")
+	if err := os.Link(other, p); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	if _, _, err := OpenAppend(p); !errors.Is(err, ErrNotRegular) {
+		t.Fatalf("want ErrNotRegular, got %v", err)
+	}
+	if st, _ := os.Stat(other); st.Mode().Perm() != 0o644 {
+		t.Fatalf("the other name was chmodded: %v", st.Mode())
+	}
+	if _, err := ReadFile(p); !errors.Is(err, ErrNotRegular) {
+		t.Fatalf("ReadFile: want ErrNotRegular, got %v", err)
+	}
+}
+
+// T-0331 AC1: after the single open, nothing touches the path. The path is swapped for a symlink to a
+// victim after the open and before the checks; the correction must land on the opened file, and the
+// victim must be left alone.
+func TestSwapAfterOpenCorrectsOpenedFileNotPath(t *testing.T) {
+	d := privDir(t)
+	p := filepath.Join(d, "b.jsonl")
+	if err := os.WriteFile(p, []byte("old\n"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(p, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(d, "victim")
+	if err := os.WriteFile(victim, []byte("v"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(victim, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(d, "moved")
+	afterOpenHook = func() {
+		if err := os.Rename(p, moved); err != nil {
+			t.Error(err)
+		}
+		if err := os.Symlink(victim, p); err != nil {
+			t.Error(err)
+		}
+	}
+	defer func() { afterOpenHook = nil }()
+	f, corrected, err := OpenAppend(p)
+	if err != nil || !corrected {
+		t.Fatal(corrected, err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString("new\n"); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Stat(victim); st.Mode().Perm() != 0o644 {
+		t.Fatalf("victim chmodded: %v", st.Mode())
+	}
+	if st, _ := os.Stat(moved); st.Mode().Perm() != 0o600 {
+		t.Fatalf("opened file not corrected: %v", st.Mode())
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "v" {
+		t.Fatalf("victim written: %q", b)
+	}
+	if b, _ := os.ReadFile(moved); string(b) != "old\nnew\n" {
+		t.Fatalf("content %q", b)
+	}
+}
+
+// A dangling symlink at the path must not be followed to create its target.
+func TestDanglingSymlinkNotFollowedOnCreate(t *testing.T) {
+	d := privDir(t)
+	target := filepath.Join(d, "target")
+	p := filepath.Join(d, "b.jsonl")
+	if err := os.Symlink(target, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := OpenAppend(p); !errors.Is(err, ErrNotRegular) {
+		t.Fatalf("want ErrNotRegular, got %v", err)
+	}
+	if _, err := os.Lstat(target); err == nil {
+		t.Fatal("target was created through the link")
+	}
+}
+
+// A FIFO at the path neither blocks the open nor is accepted.
+func TestFIFORefusedWithoutBlocking(t *testing.T) {
+	p := filepath.Join(privDir(t), "b.jsonl")
+	if err := syscall.Mkfifo(p, 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { _, _, err := OpenAppend(p); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrNotRegular) {
+			t.Fatalf("want ErrNotRegular, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("OpenAppend blocked on a FIFO")
+	}
+}
+
+// Our own file with the owner write bit removed is narrower than 0600: still corrected, as before.
+func TestOwnerReadOnlyFileCorrected(t *testing.T) {
+	p := filepath.Join(privDir(t), "b.jsonl")
+	if err := os.WriteFile(p, []byte("old\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses the mode check")
+	}
+	f, corrected, err := OpenAppend(p)
+	if err != nil || !corrected {
+		t.Fatal(corrected, err)
+	}
+	_ = f.Close()
+	if st, _ := os.Stat(p); st.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", st.Mode())
 	}
 }

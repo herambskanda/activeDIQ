@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/skenzeriq/activediq/tools/analyzers/policy"
 )
 
 // O2 (ADR-0005 rule 2, write surface). Syntactic, no build needed. It fails when:
@@ -37,12 +39,15 @@ const (
 	connectorPkg = "/internal/proto/activediq/connector/v1"
 )
 
-var protocolImports = []string{
-	"github.com/go-ldap/ldap",
-	"github.com/microsoftgraph/",
-	"github.com/Azure/azure-sdk-for-go/sdk/azidentity",
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore",
-}
+// protocolImports is the shared LDAP, Kerberos and Graph list from tools/analyzers/policy plus the Azure
+// core SDK, which only O2 bans (azcore is the transport under Graph and Entra clients).
+var protocolImports = func() []string {
+	var out []string
+	out = append(out, policy.LDAPLibraries...)
+	out = append(out, policy.KerberosLibraries...)
+	out = append(out, policy.GraphLibraries...)
+	return append(out, "github.com/Azure/azure-sdk-for-go/sdk/azcore")
+}()
 
 var generatedClientNames = map[string]bool{"ConnectorClient": true, "NewConnectorClient": true}
 
