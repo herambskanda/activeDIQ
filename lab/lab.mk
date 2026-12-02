@@ -104,4 +104,4 @@ entra-lab-verify: ## Check the handover: certificate token acquired, consented G
 # skips) when the lab DC is unreachable, so a run without a lab is red.
 fitness-p3: lab-up ## P3: import/unseal fences + connector conformance (embedded and remote) on the Samba lab
 	go run ./tools/fitness/safeprim -p3
-	go test -tags lab -count=1 -v -timeout 30m -run '^TestConformance(Embedded|Remote|NamesTheFailingTarget|RemoteTunnelDropsTheErrorDetail)$$' ./internal/compose/connector/
+	go test -tags lab -count=1 -v -timeout 30m -run '^TestConformance(Embedded|Remote|NamesTheFailingTarget|RemoteTunnelDropsTheErrorDetail|RemoteIdentityMismatchStatus)$$' ./internal/compose/connector/

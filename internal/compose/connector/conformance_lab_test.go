@@ -218,3 +218,19 @@ func TestConformanceRemoteTunnelDropsTheErrorDetail(t *testing.T) {
 		t.Fatalf("the tunnel now carries error details (%v): set remoteTarget.CarriesErrorDetail to true", status.Convert(err).Details())
 	}
 }
+
+// TestConformanceRemoteIdentityMismatchStatus pins T-2613: the connector answers a foreign directory
+// identity with InvalidArgument where contract §7 says FailedPrecondition, and CC-DESC-04 holds the
+// status to what the connector does today. When the mapping is fixed this fails: hold CC-DESC-04
+// (desc.go descWrongIdentity) to FailedPrecondition and delete this test.
+func TestConformanceRemoteIdentityMismatchStatus(t *testing.T) {
+	lab := conformance.LoadLab(t)
+	cl := remoteTarget{}.Start(t, lab.Endpoint(t, lab.Servers()))
+	other := &v1.DirectoryIdentity{Identity: &v1.DirectoryIdentity_AdForest{AdForest: &v1.AdForestIdentity{ForestRootNcGuid: &v1.Guid{Value: []byte("fedcba9876543210")}}}}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	_, err := cl.Describe(ctx, &v1.DescribeRequest{Connection: &v1.ConnectionRef{ConnectionId: "p3-conformance", DirectoryIdentity: other}})
+	if got := status.Code(err); got != codes.InvalidArgument {
+		t.Fatalf("status %v: T-2613 looks fixed; hold CC-DESC-04 to the contract code and delete this test", got)
+	}
+}

@@ -135,14 +135,37 @@ func descDCFacts(ctx context.Context, c *Case) error {
 		v.Errorf("dc = %v", dc)
 	}
 	// Samba refuses a validFSMOs request, so the fSMORoleOwner of the domain head is the evidence; the
-	// stale-owner cross-check is the Windows case CC-DESC-09.
-	owner := c.Lab.Read(c.tb, LabDomainDN, "fSMORoleOwner").GetAttributeValue("fSMORoleOwner")
-	want := connectorv1.TriState_TRI_STATE_FALSE
-	if strings.EqualFold(owner, ntds) {
-		want = connectorv1.TriState_TRI_STATE_TRUE
+	// stale-owner cross-check is the Windows case CC-DESC-09. The lab has one DC, so it holds the role.
+	if owner := c.Lab.Read(c.tb, LabDomainDN, "fSMORoleOwner").GetAttributeValue("fSMORoleOwner"); !strings.EqualFold(owner, ntds) {
+		v.Errorf("the lab's one DC is not the fSMORoleOwner (%q): fixture broken", owner)
 	}
-	if dc.GetIsPdcEmulator() != want {
-		v.Errorf("is_pdc_emulator = %v, directory says %v", dc.GetIsPdcEmulator(), want)
+	if dc.GetIsPdcEmulator() != connectorv1.TriState_TRI_STATE_TRUE {
+		v.Errorf("is_pdc_emulator = %v, want TRUE", dc.GetIsPdcEmulator())
+	}
+	// Every fact the directory does not expose is UNKNOWN or unset, never FALSE or 0; one it does expose
+	// equals what the directory says.
+	rodc := c.Lab.Read(c.tb, ntds, "msDS-isRODC").GetAttributeValue("msDS-isRODC")
+	root := c.Lab.Read(c.tb, "", "isGlobalCatalogReady", "domainControllerFunctionality", "highestCommittedUSN")
+	triWant := func(s string) connectorv1.TriState {
+		switch strings.ToUpper(s) {
+		case "TRUE":
+			return connectorv1.TriState_TRI_STATE_TRUE
+		case "FALSE":
+			return connectorv1.TriState_TRI_STATE_FALSE
+		}
+		return connectorv1.TriState_TRI_STATE_UNKNOWN
+	}
+	if got, want := dc.GetIsRodc(), triWant(rodc); got != want {
+		v.Errorf("is_rodc = %v, directory says %q (want %v)", got, rodc, want)
+	}
+	if got, want := dc.GetIsGlobalCatalog(), triWant(root.GetAttributeValue("isGlobalCatalogReady")); got != want {
+		v.Errorf("is_global_catalog = %v, directory says %q (want %v)", got, root.GetAttributeValue("isGlobalCatalogReady"), want)
+	}
+	if n, _ := strconv.Atoi(root.GetAttributeValue("domainControllerFunctionality")); n <= 0 && dc.DomainControllerFunctionality != nil {
+		v.Errorf("domain_controller_functionality = %d though the directory exposes none", dc.GetDomainControllerFunctionality())
+	}
+	if n, _ := strconv.ParseUint(root.GetAttributeValue("highestCommittedUSN"), 10, 64); n == 0 && dc.HighestCommittedUsn != nil {
+		v.Errorf("highest_committed_usn = %d though the directory exposes none", dc.GetHighestCommittedUsn())
 	}
 	return v.err()
 }
@@ -151,16 +174,30 @@ func descDCFacts(ctx context.Context, c *Case) error {
 func descWrongIdentity(ctx context.Context, c *Case) error {
 	other := &connectorv1.DirectoryIdentity{Identity: &connectorv1.DirectoryIdentity_AdForest{AdForest: &connectorv1.AdForestIdentity{
 		ForestRootNcGuid: &connectorv1.Guid{Value: []byte("fedcba9876543210")}}}}
-	_, err := c.Main().Describe(ctx, &connectorv1.DescribeRequest{Connection: &connectorv1.ConnectionRef{ConnectionId: labConnID, DirectoryIdentity: other}})
+	// A connector of its own behind a proxy: after one answered Describe it is settled, and the proxy
+	// then shows whether the refused request touched the DC.
+	px := c.Lab.NewProxy(c.tb)
+	cl := c.Fresh([]string{px.Addr()})
+	if _, err := c.describe(ctx, cl); err != nil {
+		return &mismatch{"the Describe before the foreign identity", err}
+	}
+	before := px.Bytes()
+	_, err := cl.Describe(ctx, &connectorv1.DescribeRequest{Connection: &connectorv1.ConnectionRef{ConnectionId: labConnID, DirectoryIdentity: other}})
+	// grpcWant is InvalidArgument, which is what the refusal package maps this code to today; contract
+	// §7 says FailedPrecondition. That deviation is T-2613, pinned by TestConformanceRemoteIdentityMismatchStatus,
+	// which fails when the mapping changes so this case is moved to the contract code.
 	if !c.refusedAs(err, connectorv1.ErrorCode_ERROR_CODE_DIRECTORY_IDENTITY_MISMATCH, codes.InvalidArgument) {
 		return &mismatch{"a foreign directory identity", err}
+	}
+	if after := px.Bytes(); after != before {
+		return &mismatch{"the refusal issued a read: traffic to the DC", status.Errorf(codes.Internal, "%d bytes crossed the proxy", after-before)}
 	}
 	return nil
 }
 
 // refusedAs reports whether err is the refusal of the contract code want. A transport that carries the
 // ConnectorError detail must deliver exactly that code. One that does not (Target.CarriesErrorDetail)
-// is held to the gRPC status the code maps to, and the case logs the weaker check.
+// is held to the gRPC status the refusal package maps the code to today (grpcWant), and the case logs the weaker check.
 func (c *Case) refusedAs(err error, want connectorv1.ErrorCode, grpcWant codes.Code) bool {
 	if err == nil {
 		return false
@@ -214,6 +251,12 @@ func descNoDCReachable(ctx context.Context, c *Case) error {
 		v.Errorf("first Describe with no DC = %v, want UNREACHABLE_DC", err)
 	} else if c.Target.CarriesErrorDetail() && len(connectorError(err).GetUnreachable().GetAttempts()) == 0 {
 		v.Errorf("UNREACHABLE_DC names no attempt per DC")
+	} else if c.Target.CarriesErrorDetail() {
+		for _, a := range connectorError(err).GetUnreachable().GetAttempts() {
+			if a.GetFailure() == 0 || a.GetDnsHostname() == "" {
+				v.Errorf("attempt %v names no DC or no cause", a)
+			}
+		}
 	}
 
 	// Previously described: the cache answers, unavailable, with the DC's error.

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
@@ -61,7 +61,7 @@ func LoadLab(tb testing.TB) *Lab {
 		tb.Fatalf("forest root objectGUID: %v", err)
 	}
 	l.ForestGUID = g
-	l.makeKeytab(tb)
+	l.keytab = adtest.LabServiceKeytab(tb, env.Container, labAccount, labRealm, LabDomainDN, l.workDir)
 	return l
 }
 
@@ -104,49 +104,13 @@ func (l *Lab) Endpoint(tb testing.TB, servers []string) Endpoint {
 		KDCs: []string{"localhost:" + l.Env.Values["LAB_KRB_PORT"]}, WorkDir: dir}
 }
 
-// makeKeytab creates the connector's service account in the lab and writes its AES-only keytab. The
-// script is constant; nothing from the caller reaches the shell.
-func (l *Lab) makeKeytab(tb testing.TB) {
-	tb.Helper()
-	ctr := l.Env.Container
-	script := `set -eu
-P="$(head -c 24 /dev/urandom | base64 | tr -d "=+/")Aa1!"
-samba-tool user delete ` + labAccount + ` >/dev/null 2>&1 || true
-samba-tool user create ` + labAccount + ` "$P" >/dev/null 2>&1
-ldbmodify -H /var/lib/samba/private/sam.ldb >/dev/null <<LDIF
-dn: CN=` + labAccount + `,CN=Users,` + LabDomainDN + `
-changetype: modify
-replace: msDS-SupportedEncryptionTypes
-msDS-SupportedEncryptionTypes: 24
-LDIF
-samba-tool user setpassword ` + labAccount + ` --newpassword="$P" >/dev/null 2>&1
-rm -f /tmp/p3conf.keytab
-samba-tool domain exportkeytab /tmp/p3conf.keytab --principal=` + labAccount + `@` + labRealm + ` >/dev/null 2>&1`
-	if out, err := exec.Command("docker", "exec", ctr, "sh", "-c", script).CombinedOutput(); err != nil {
-		tb.Fatalf("create the connector service account: %v\n%s", err, out)
-	}
-	tb.Cleanup(func() { _ = exec.Command("docker", "exec", ctr, "samba-tool", "user", "delete", labAccount).Run() })
-	full := filepath.Join(l.workDir, "full.keytab")
-	if out, err := exec.Command("docker", "cp", ctr+":/tmp/p3conf.keytab", full).CombinedOutput(); err != nil {
-		tb.Fatalf("docker cp keytab: %v\n%s", err, out)
-	}
-	_ = exec.Command("docker", "exec", ctr, "rm", "-f", "/tmp/p3conf.keytab").Run()
-	b, err := adtest.AESOnlyKeytab(full)
-	if err != nil {
-		tb.Fatalf("keytab: %v", err)
-	}
-	l.keytab = filepath.Join(l.workDir, "svc.keytab")
-	if err := os.WriteFile(l.keytab, b, 0o600); err != nil {
-		tb.Fatal(err)
-	}
-}
-
 // Proxy is a TCP relay in front of the lab DC that a case can cut: the listener closes and every
 // relayed connection drops, so the DC is genuinely unreachable at that address (a closed port).
 type Proxy struct {
 	ln    net.Listener
 	mu    sync.Mutex
 	conns []net.Conn
+	bytes atomic.Int64
 }
 
 // NewProxy relays 127.0.0.1:<new port> to the lab DC's LDAPS port.
@@ -172,19 +136,20 @@ func (l *Lab) NewProxy(tb testing.TB) *Proxy {
 			p.mu.Lock()
 			p.conns = append(p.conns, c, u)
 			p.mu.Unlock()
-			go pipe(c, u)
-			go pipe(u, c)
+			go p.pipe(c, u)
+			go p.pipe(u, c)
 		}
 	}()
 	tb.Cleanup(p.Cut)
 	return p
 }
 
-func pipe(dst, src net.Conn) {
+func (p *Proxy) pipe(dst, src net.Conn) {
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := src.Read(buf)
 		if n > 0 {
+			p.bytes.Add(int64(n))
 			if _, werr := dst.Write(buf[:n]); werr != nil {
 				break
 			}
@@ -196,6 +161,10 @@ func pipe(dst, src net.Conn) {
 	_ = dst.Close()
 	_ = src.Close()
 }
+
+// Bytes is how much has crossed the proxy in both directions: a quiet proxy means the connector
+// issued no request to the DC.
+func (p *Proxy) Bytes() int64 { return p.bytes.Load() }
 
 // Addr is the proxy's host:port.
 func (p *Proxy) Addr() string { return p.ln.Addr().String() }
