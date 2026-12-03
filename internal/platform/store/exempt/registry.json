@@ -1266,6 +1266,16 @@
       "column": "public.migration_proposals.class",
       "value": "exact",
       "reason": "CHECK: a proposal exists only for exact or changed items."
+    },
+    {
+      "column": "public.directory_object_member_changes.action",
+      "value": "add",
+      "reason": "CHECK: action is add or remove; the probe row carries add."
+    },
+    {
+      "column": "public.inventory_operation_effects.attributes",
+      "value": "{description}",
+      "reason": "CHECK: attributes is a non-empty array of attribute names; the probe row carries one."
     }
   ]
 }

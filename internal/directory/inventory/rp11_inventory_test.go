@@ -198,6 +198,8 @@ func rp11World(t *testing.T, s *storetest.Server, e *env, src report.Dataset) {
 		rpPrincipals(t, e, reg, c, cols, now, at)
 	case inventory.DatasetObjectChanges:
 		rpObjectChanges(t, e, reg, c, cols, now, at)
+	case inventory.DatasetObjectChangeMembers:
+		rpObjectChangeMembers(t, e, reg, c, cols, now, at)
 	case inventory.DatasetPrinters:
 		rpPrinters(t, e, reg, c, cols, now, at)
 	default:

@@ -838,7 +838,7 @@ Each is in review under §3.3's own rule ("a dataset that needs another function
   `removed` (Deleted presets: `deletedAt` on or before, `state` `removed_restore_unknown`, `restorableUntil` always
   typed unknown with its reason). Every kind carries `when`, `object` (logon name, domain, OU path, DN as attributes)
   and `actor` (`notRecorded`, or `activediq` with principal and `operationId`). Unknowns are typed cells, never
-  empty or zero. The read behind it is T-2117; until then it answers 501 (`pending.go`).
+  empty or zero. The read behind it is T-2117 (data: T-2591, §3.3b); until then it answers 501 (`pending.go`).
 - A PSO row's own name is its own identity (row anchor `dom` makes the row visible); a PSO is **not** a
   `MaskAnchor` identity here because the row is the PSO. The `policy_source` masking of `inventory.users`
   (§3.3) is unchanged.
@@ -856,6 +856,64 @@ build ticket, `devops-engineer` wires it):
 
 RP11 runs for the three affected datasets with the worlds named above. RP16 is what makes "no AST
 node outside §3.2" a check and not a sentence.
+
+### 3.3b Change-history runs: row key, what a run freezes, and the data behind the row detail (T-2591, for T-2551)
+
+**Row key.** A run of `inventory.object_changes` has one row per *change*, so its `report_run_rows.row_key` is
+`change_id` (canonical lower-case UUID, from `directory_object_changes`), not the object GUID: an object
+changed ten times is ten rows, and the key must be unique per run (PK `(tenant_id, run_id, row_key)`). The
+contract's `rowKey` (`format: uuid`) therefore carries the change id for change-history runs; the object is
+addressed inside the detail by `object.objectGuid`. A client never derives anything from `rowKey` beyond
+passing it back. The member dataset `inventory.object_change_members` (rows are `(change, member, side)`) is
+not a run dataset of its own: a run reads it, under its scope, to freeze member references (below).
+
+**What a run freezes (ADR-0010 rule 3).** The detail of every kind except the names of a membership change
+is served from the stored row cells alone, so it never re-queries a dataset: `change_kind`, `observed_at`,
+`object_guid`, `name`/`sam_account_name`/`dn` (snapshots at the change), `attributes_changed` (names only),
+`actor` (`not_recorded` | `activediq`), `operation_id`, `operation_principal`, and the four member counts
+`members_added`, `members_removed`, `members_added_out_of_scope`, `members_removed_out_of_scope`, all computed
+once under the run's scope at run time. A member outside the scope is **counted, never named**.
+The names of a membership change are **not** in the stored row. A page that compiled a query over
+`inventory.object_change_members` would break ADR-0010 rules 3 and 4 and would bypass the personal-value
+rule (amendment 1: names are `PersonalRef`s resolved by `personal.Resolve`). So the decision is: T-2551
+freezes the in-scope member GUIDs of each membership change at run time as stored references (never cell
+text), and the names page pages those and resolves names through `personal.Resolve`, never through a
+dataset query; exports carry no member names. The dataset `inventory.object_change_members` is what the run
+reads while it is `running` to build those references. Counts stay as frozen. Review (reporting-engineer,
+T-2591): row key agreed; the live names read refused, hence this rule.
+
+**Kinds.** `change_kind` is `created | edited | moved | renamed | deleted | credential | permissions | unknown`.
+`credential` is a change to `pwdLastSet` (a password change or reset; no value is ever stored) or another
+credential attribute, `permissions` a change to the security descriptor, `unknown` a change the history
+cannot classify (for example `pwdLastSet` when the earlier or the later read never read it). One observation
+of one object is one row per class: the ordinary row (kind of the change, ordinary attributes) plus a
+credential, permissions or unknown row when such an attribute changed. Membership is not a kind: member
+changes are always the group's own `edited` row with the attribute `member` (one per observation), never
+attached to another row of the observation, so its operation link is decided from `member` alone (a native
+member change beside an activeDIQ attribute edit is not credited to the operation, and the reverse); and the detail kind `membership` is chosen by the read when the
+change has member rows. No security descriptor is stored today, so `permissions` rows start when the sync
+stores one; until then the detail's `descriptorRead` is `false` (contract).
+
+**Actor.** `operation_id` and `operation_principal` are set only when activeDIQ wrote the change: the
+operation runner's `OnApplied` hook records what each applied directory step wrote
+(`inventory_operation_effects`: attribute names, the non-secret values written, the member GUIDs added or
+removed, and the step's write window) and the sync links an observed change to an effect on the same object,
+written inside the observation interval, only when **what was observed matches what the operation wrote**
+(T-2591, security review): every attribute of the change is named by the effect and its observed value equals
+the written value; a password reset (`pwdLastSet`, no value stored) matches only when the observed time lies
+in the step's write window plus 60 s of clock skew; a member change matches only for a member GUID the effect
+added or removed, on the same side, and each member is linked on its own, so one observation can yield an
+activeDIQ `[member]` row and a native one. Attributes the sync does not store as comparable values
+(`lockoutTime`, `accountExpires`, `lastLogonTimestamp`, SPN presence) are never linked by value. A change not so matched,
+a native change, a create (no GUID until the sync sees it) and any change before this ticket have both NULL:
+the actor is `notRecorded`, never a guessed user. This is a heuristic with a fail-safe direction (a native
+overwrite is never credited to activeDIQ; an activeDIQ change may stay `notRecorded`); a native change that
+writes the same value as the operation inside the interval is indistinguishable and is linked. Origin time and replication version are not recorded in
+v1 (no replication metadata is delivered): `when.basis` is `observed` and attribute `originAt` / `version`
+are typed unknown until a source exists.
+
+**Scope of member rows.** `inventory.object_change_members` carries the changed group's GUID and anchors on
+both the group and the member: a row exists only when the group AND the member are in the viewer's scope.
 
 ### 3.4 Definitions, presets and the AST a run executes
 
