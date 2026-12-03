@@ -99,6 +99,9 @@ export const PRE_MERGE_DEFAULTS = Object.freeze({
   // (`post_merge_verify`, which must be on). `{"train_minutes": n, "max_tickets": n}`: a train takes only tickets that
   // add little to it (lib/affectedtrain.mjs), up to `max_tickets` (default 5) and an estimate of `train_minutes`. While that full run is red or cannot finish, every merge runs all of `argv` again. `null` = off.
   affected_only: null,
+  // Before a finished ticket may join a train, run a few of the pre-done checks on its branch merged with `main`, in the
+  // background (lib/admission.mjs holds the settings and their defaults). `null` = off.
+  admission: null,
   // Merge plan 4.4: while a gate run is in flight, run `prescreen_argv` (the cheap checks, about 5 minutes) on the tickets
   // at the front of the line, side by side with it. A ticket that fails is reopened to its owner at once, with no strike,
   // so the failure costs no gate run. A pass changes nothing: the ticket still gets the full gate. Off by default.

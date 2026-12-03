@@ -432,6 +432,26 @@ main). `ticket unblock` back to `done` is not checked. Logs and state: `state/pr
 Without advancing: `factory predone <id>` (it records the outcome and, with `auto_fix`, still
 commits a regeneration). Off: `dispatcher.pre_done.enabled: false`. Test: `factory/test/predone.test.mjs`.
 
+### Admission check (`pre_merge.admission`)
+
+A finished code ticket joins a merge train only after a few pre-done checks passed on its branch merged with
+current `main`. It covers tickets finished before the pre-done check existed or long before `main` reached its
+present state: on 2026-12-03 one that no longer compiled cost a train of eight its run. Code:
+`lib/admission.mjs` (the pre-done machinery with state, slots and scratch worktrees of its own under
+`state/admission/` and `<worktree_root>/.admission/`); test: `test/admission.test.mjs`.
+
+| Matter | Rule (live values) |
+| --- | --- |
+| what runs | the `checks` named from `pre_done.checks` (`gen-check`, `gen-modules-check`, `lint-go`, `lab-test-windows-unit`) that the merge result's changed paths select, one after another, at `nice` 15; a red check is compared with `main`; nothing is committed |
+| how much | `parallel` 2 tickets at once, down the line until `lookahead` 16 are admitted or being checked, `budget_minutes` 9 each; also during a gate run, a full run of `main` and a drain |
+| verdict | holds for that branch commit for `max_age_hours` 12, while `main` changes none of the ticket's files, their directories or a build file; a pre-done pass of the same commit counts |
+| refused | sent back to the owner with the findings, no strike, at most `reopen.per_hour` 4 and `max_open` 6 at once; others stay `done`, in no train |
+| no verdict | retried `retries` 2 times, `retry_minutes` 30 apart, then the ticket may go to the gate alone |
+| the gate | `gate-first` tickets go without a check; an idle gate with fewer than `fill` 8 admitted waits up to `fill_wait_minutes` 10 while checks run |
+
+Limit: a verdict is not voided by a change elsewhere in `main` (a new caller of something the ticket changed,
+landed after its check); the merge gate still judges every train. Off: `admission: null`.
+
 ### Affected-only gate (`pre_merge.affected_only`, ADR-0012 amendment A1)
 
 Owner decision 2026-12-02: before merging, test what the change affects; run the full suite on `main` in the background. **This replaces, wherever this file says a merge passes the whole gate command, that it passes the part of it the change can affect.** Live: `affected_only {train_minutes: 55, max_tickets: 8}`.
