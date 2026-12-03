@@ -16,6 +16,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/skenzeriq/activediq/internal/connector/ad"
+	adprov "github.com/skenzeriq/activediq/internal/connector/provider/ad"
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
@@ -102,7 +103,7 @@ func newWinObj(t *testing.T) *labObj {
 	run := passRun(nil)
 	run.CompletedAt = time.Now()
 	book.Complete(connID, run)
-	prov := NewADProvider(sess, nil, adIdentity(), &memPins{})
+	prov := adprov.NewADProvider(sess, nil, adIdentity(), &memPins{})
 	prov.Self = dn.DNRef(mustParseDN(t, "CN=Administrator,CN=Users,"+winDom))
 	prov.Dynamic = &stubGuard{}
 	dc, err := prov.BoundDC(ctx)
