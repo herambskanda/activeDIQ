@@ -1,0 +1,4 @@
+gotest: shared PostgreSQL 16, 18 started; one database per test
+gotest: go test -count=1 -p 4 -timeout 45m ./internal/directory/connection ./internal/directory/client
+ok  	github.com/skenzeriq/activediq/internal/directory/connection	65.588s
+ok  	github.com/skenzeriq/activediq/internal/directory/client	0.243s
