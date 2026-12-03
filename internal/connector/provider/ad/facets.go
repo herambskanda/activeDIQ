@@ -19,11 +19,13 @@ var (
 	_ provider.Searcher        = (*ADProvider)(nil)
 	_ provider.RightsSource    = (*ADProvider)(nil)
 	_ provider.Describer       = (*ADProvider)(nil)
+	_ provider.SchemaDescriber = (*ADProvider)(nil)
 	_ provider.PasswordChanger = (*ADProvider)(nil)
 	_ provider.Feeder          = (*ADProvider)(nil)
 	_ provider.ChangeTimer     = (*ADProvider)(nil)
 	_ provider.SignInResolver  = (*ADProvider)(nil)
 	_ provider.PerDCReader     = (*ADProvider)(nil)
+	_ provider.DetailDescriber = (*ADProvider)(nil)
 )
 
 // sessionOK is true only when the provider's directory and bound-DC binder are still both over the
@@ -92,6 +94,14 @@ func (p *ADProvider) Topology(ctx context.Context) (*adconn.Topology, error) {
 	return p.sess.Topology(ctx)
 }
 
+// SchemaAttributes implements provider.SchemaDescriber.
+func (p *ADProvider) SchemaAttributes(ctx context.Context, page func([]adconn.SchemaAttribute) error) error {
+	if !p.sessionOK() {
+		return provider.ErrNoBoundDC
+	}
+	return p.sess.SchemaAttributes(ctx, page)
+}
+
 // IsSamba reports whether the bound DC's rootDSE names Samba as its vendor; it labels the
 // ReadReplicationStatus capability and gates nothing.
 func (p *ADProvider) IsSamba(ctx context.Context) (bool, error) {
@@ -135,6 +145,11 @@ func (p *ADProvider) DomainDCs(ctx context.Context, nc guid.GUID) ([]provider.DC
 	if p == nil || p.OpenDC == nil {
 		return nil, provider.ErrPerDCUnavailable
 	}
+	return p.DomainControllerList(ctx, nc)
+}
+
+// DomainControllerList implements provider.DetailDescriber; it needs no per-DC opener.
+func (p *ADProvider) DomainControllerList(ctx context.Context, nc guid.GUID) ([]provider.DC, error) {
 	if !p.sessionOK() {
 		return nil, provider.ErrNoBoundDC
 	}
@@ -226,4 +241,44 @@ func (p *ADProvider) DirSyncCycle(ctx context.Context, req adconn.DirSyncRequest
 		return adconn.DirSyncPage{}, provider.ErrNoBoundDC
 	}
 	return p.sess.DirSyncCycle(ctx, req, fn)
+}
+
+// DCFacts implements provider.DetailDescriber.
+func (p *ADProvider) DCFacts(ctx context.Context, host, domainHead string) (*adconn.DCFacts, error) {
+	if !p.sessionOK() {
+		return nil, provider.ErrNoBoundDC
+	}
+	sess := p.sess
+	if host != "" {
+		if p.OpenDC == nil {
+			return nil, provider.ErrPerDCUnavailable
+		}
+		s, err := p.OpenDC(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		defer s.Close()
+		sess = s
+	}
+	f, err := sess.DCFacts(ctx, domainHead)
+	if err != nil {
+		return nil, err
+	}
+	return &f, nil
+}
+
+// ForestSettings implements provider.DetailDescriber.
+func (p *ADProvider) ForestSettings(ctx context.Context) (adconn.ForestSettings, error) {
+	if !p.sessionOK() {
+		return adconn.ForestSettings{}, provider.ErrNoBoundDC
+	}
+	return p.sess.ForestSettings(ctx)
+}
+
+// Servers implements provider.DetailDescriber.
+func (p *ADProvider) Servers() []string {
+	if !p.sessionOK() {
+		return nil
+	}
+	return p.sess.Servers()
 }

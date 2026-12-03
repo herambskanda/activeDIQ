@@ -22,6 +22,7 @@ let calls: { path: string; method: string; csrf: string | null; body: string }[]
 let container: HTMLElement;
 let root: Root;
 let totpOk: boolean;
+let permissions: string[] | "fail";
 let searchHandler: (q: string) => Response | Promise<Response>;
 
 const client = () =>
@@ -39,6 +40,11 @@ const client = () =>
         return hasSession
           ? json(200, { header: "X-CSRF-Token", value: "csrf-1" })
           : json(401, { type: "/problems/unauthenticated", title: "Unauthenticated", status: 401 });
+      }
+      if (path === "/auth/session") {
+        return permissions === "fail"
+          ? json(500, { type: "about:blank", title: "boom", status: 500 })
+          : json(200, { permissions });
       }
       if (path === "/auth/break-glass/password") {
         const ok = JSON.parse(await req.clone().text()).password === "right";
@@ -82,6 +88,9 @@ const modules: WebModule[] = [
     id: "other",
     register: (r) => {
       r.route({ path: "/other", component: () => <p>Other screen</p> });
+      r.route({ path: "/secret", component: () => <p>Secret screen</p> });
+      r.nav({ id: "other.secret", label: "Secret", route: "/secret", requires: "secret.view" });
+      r.nav({ id: "other.home", label: "Other", route: "/other" });
     },
   },
 ];
@@ -132,6 +141,7 @@ async function mount() {
 
 beforeEach(() => {
   hasSession = false;
+  permissions = [];
   totpOk = true;
   calls = [];
   searchHandler = (q: string) =>
@@ -169,6 +179,47 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.useRealTimers();
+});
+
+const navLabels = () =>
+  [...container.querySelectorAll('nav[aria-label="Main"] a')].map((a) => a.textContent);
+
+describe("Shell navigation", () => {
+  it("shows a permission-gated entry only when the session holds the permission", async () => {
+    hasSession = true;
+    permissions = ["secret.view"];
+    await mount();
+    expect(navLabels()).toEqual(["Secret", "Other"]);
+  });
+
+  it("hides the gated entry without the permission, and keeps ungated entries", async () => {
+    hasSession = true;
+    permissions = ["something.else"];
+    await mount();
+    expect(navLabels()).toEqual(["Other"]);
+  });
+
+  it("hides gated entries when the permissions cannot be read", async () => {
+    hasSession = true;
+    permissions = "fail";
+    await mount();
+    expect(navLabels()).toEqual(["Other"]);
+  });
+
+  it("opens the entry's route without a page load and marks it current", async () => {
+    hasSession = true;
+    permissions = ["secret.view"];
+    await mount();
+    const link = [...container.querySelectorAll<HTMLAnchorElement>("nav a")].find(
+      (a) => a.textContent === "Secret",
+    );
+    await act(async () =>
+      link?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 })),
+    );
+    expect(window.location.pathname).toBe("/secret");
+    expect(text()).toContain("Secret screen");
+    expect(container.querySelector('nav a[aria-current="page"]')?.textContent).toBe("Secret");
+  });
 });
 
 describe("Shell session gate", () => {

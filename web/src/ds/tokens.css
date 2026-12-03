@@ -1,13 +1,13 @@
 /*
  * activeDIQ design tokens — the source of truth for the admin console and every product-facing
- * surface (T-0043, direction A "Ledger", D-0012). activeDIQ is a separate brand from skenzeriq (D-0005):
+ * surface (T-0043, Harbor Teal, supersedes D-0012 (Ledger); see brand-guidelines.md). activeDIQ is a separate brand from skenzeriq (D-0005):
  * nothing here comes from skenzeriq's design system, and the Factory Board keeps its own tokens.
  *
  * Rules (knowledge/product/design-system/brand-guidelines.md):
  *   - Components use `var(--diq-…)` only. A literal colour, font size, spacing or duration is a review blocker.
  *   - Two themes, both WCAG 2.2 AA (web/src/ds/tokens.test.ts checks every pair): light is the base;
  *     dark follows the OS unless <html data-theme="light|dark"> says otherwise.
- *   - One signal colour (cobalt), one job per view. Status colours never appear without a word and a glyph.
+ *   - One signal colour (teal), one job per view. Status colours never appear without a word and a glyph.
  *   - Density: <html data-density="comfortable"> switches the row height from 32 px to 40 px.
  *
  * Fonts: IBM Plex Sans and IBM Plex Mono, SIL OFL 1.1, unmodified Latin and Latin Extended `.woff2`
@@ -154,14 +154,14 @@
   --diq-space-9: 96px;
   --diq-space-10: 128px;
 
-  /* ---- Shape: flat hairlines, 2 px radii, no shadows -------------------- */
-  --diq-radius-1: 2px; /* chips, checkboxes, key caps */
-  --diq-radius-2: 2px; /* buttons, inputs, menus, panels */
-  --diq-radius-3: 4px; /* sheets, popovers, dialogs */
+  /* ---- Shape: soft cards, hairline borders, one light shadow (Harbor Teal) --- */
+  --diq-radius-1: 4px; /* chips, checkboxes, key caps */
+  --diq-radius-2: 8px; /* buttons, inputs, menus, panels */
+  --diq-radius-3: 12px; /* sheets, popovers, dialogs */
   --diq-radius-round: 50%; /* status dots and avatars only */
   --diq-border: 1px;
-  --diq-shadow-1: none;
-  --diq-shadow-2: none;
+  --diq-shadow-1: 0 1px 3px rgba(15, 23, 42, 0.06); /* cards and the masthead */
+  --diq-shadow-2: 0 8px 24px rgba(15, 23, 42, 0.12); /* sheets, popovers, dialogs */
   --diq-focus-width: 2px;
   --diq-focus-offset: 2px;
 
@@ -169,7 +169,7 @@
   --diq-row-compact: 32px;
   --diq-row-comfortable: 40px;
   --diq-row: var(--diq-row-compact);
-  --diq-control: 28px;
+  --diq-control: 32px;
   --diq-topbar-h: 48px;
   --diq-nav-w: 232px;
   --diq-sheet-w: 520px;
@@ -190,96 +190,96 @@
   --diq-dur-fast: 120ms; /* hover, press */
   --diq-dur: 200ms; /* sheets, reveals */
 
-  /* ---- Colour: light, warm paper (base theme) -------------------------- */
+  /* ---- Colour: light, cool slate (base theme, Harbor Teal) -------------- */
   color-scheme: light;
-  /* neutrals */
-  --diq-bg: #f5f4f0;
+  /* neutrals — cool slate */
+  --diq-bg: #ffffff;
   --diq-surface: #ffffff;
-  --diq-surface-2: #eceae4;
-  --diq-line: #dad7ce;
-  --diq-line-strong: #85817a;
-  --diq-text: #1b1a17;
-  --diq-text-2: #4f4c45;
-  --diq-text-3: #625f57;
-  /* signal — Ledger Cobalt (one job per view) */
-  --diq-signal: #0a5cb0;
+  --diq-surface-2: #f1f5f9;
+  --diq-line: #e2e8f0;
+  --diq-line-strong: #7c8ba1;
+  --diq-text: #0f172a;
+  --diq-text-2: #334155;
+  --diq-text-3: #5f6e83;
+  /* signal — Harbor Teal (one job per view) */
+  --diq-signal: #0f766e;
   --diq-signal-ink: #ffffff;
-  --diq-signal-text: #0a5cb0;
-  --diq-signal-soft: #e1ecf8;
-  --diq-signal-hover: #084b90;
-  --diq-signal-active: #063d77;
-  --diq-focus: #0a5cb0;
+  --diq-signal-text: #0f766e;
+  --diq-signal-soft: #f0fdfa;
+  --diq-signal-hover: #115e59;
+  --diq-signal-active: #134e4a;
+  --diq-focus: #0f766e;
   /* status — always paired with text + glyph */
-  --diq-ok: #17663a;
-  --diq-ok-bg: #e1f1e7;
-  --diq-warn: #7f4b00;
-  --diq-warn-bg: #faebcb;
-  --diq-crit: #ae241c;
-  --diq-crit-bg: #fbe3e0;
-  --diq-muted: #56534c;
-  --diq-muted-bg: #e7e5de;
+  --diq-ok: #047857;
+  --diq-ok-bg: #ecfdf5;
+  --diq-warn: #b45309;
+  --diq-warn-bg: #fffbeb;
+  --diq-crit: #b91c1c;
+  --diq-crit-bg: #fef2f2;
+  --diq-muted: #475569;
+  --diq-muted-bg: #f1f5f9;
 }
 
-/* ---- Colour: dark, warm ink -------------------------------------------- */
+/* ---- Colour: dark, cool slate ink (Harbor Teal) ------------------------- */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  /* neutrals — warm ink, the same hue family as the paper theme */
-  --diq-bg: #151411;
-  --diq-surface: #1e1d19;
-  --diq-surface-2: #292721;
-  --diq-line: #3a3832;
-  --diq-line-strong: #86837a;
-  --diq-text: #f1efe9;
-  --diq-text-2: #c9c6bd;
-  --diq-text-3: #a7a49a;
-  /* signal — Ledger Cobalt, lifted for dark grounds */
-  --diq-signal: #2a72cf;
-  --diq-signal-ink: #ffffff;
-  --diq-signal-text: #7db4f5;
-  --diq-signal-soft: #1b2b42;
-  --diq-signal-hover: #2468bf;
-  --diq-signal-active: #1d5aa8;
-  --diq-focus: #7db4f5;
+  /* neutrals — cool slate ink */
+  --diq-bg: #0b1220;
+  --diq-surface: #111a2b;
+  --diq-surface-2: #1a2438;
+  --diq-line: #27334a;
+  --diq-line-strong: #74839b;
+  --diq-text: #f1f5f9;
+  --diq-text-2: #cbd5e1;
+  --diq-text-3: #a0aec0;
+  /* signal — Harbor Teal, lifted for dark grounds */
+  --diq-signal: #14b8a6;
+  --diq-signal-ink: #04201d;
+  --diq-signal-text: #5eead4;
+  --diq-signal-soft: #0f2e2b;
+  --diq-signal-hover: #2dd4bf;
+  --diq-signal-active: #5eead4;
+  --diq-focus: #5eead4;
   /* status — always paired with text + glyph */
-  --diq-ok: #6ad598;
-  --diq-ok-bg: #123221;
-  --diq-warn: #f2b955;
-  --diq-warn-bg: #382a0b;
-  --diq-crit: #ff9088;
-  --diq-crit-bg: #421813;
-  --diq-muted: #b8b5ab;
-  --diq-muted-bg: #2d2b25;
+  --diq-ok: #6ee7b7;
+  --diq-ok-bg: #0f2e22;
+  --diq-warn: #fbbf24;
+  --diq-warn-bg: #3a2a0a;
+  --diq-crit: #fca5a5;
+  --diq-crit-bg: #451a1a;
+  --diq-muted: #cbd5e1;
+  --diq-muted-bg: #1e293b;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    /* neutrals — warm ink, the same hue family as the paper theme */
-    --diq-bg: #151411;
-    --diq-surface: #1e1d19;
-    --diq-surface-2: #292721;
-    --diq-line: #3a3832;
-    --diq-line-strong: #86837a;
-    --diq-text: #f1efe9;
-    --diq-text-2: #c9c6bd;
-    --diq-text-3: #a7a49a;
-    /* signal — Ledger Cobalt, lifted for dark grounds */
-    --diq-signal: #2a72cf;
-    --diq-signal-ink: #ffffff;
-    --diq-signal-text: #7db4f5;
-    --diq-signal-soft: #1b2b42;
-    --diq-signal-hover: #2468bf;
-    --diq-signal-active: #1d5aa8;
-    --diq-focus: #7db4f5;
+    /* neutrals — cool slate ink */
+    --diq-bg: #0b1220;
+    --diq-surface: #111a2b;
+    --diq-surface-2: #1a2438;
+    --diq-line: #27334a;
+    --diq-line-strong: #74839b;
+    --diq-text: #f1f5f9;
+    --diq-text-2: #cbd5e1;
+    --diq-text-3: #a0aec0;
+    /* signal — Harbor Teal, lifted for dark grounds */
+    --diq-signal: #14b8a6;
+    --diq-signal-ink: #04201d;
+    --diq-signal-text: #5eead4;
+    --diq-signal-soft: #0f2e2b;
+    --diq-signal-hover: #2dd4bf;
+    --diq-signal-active: #5eead4;
+    --diq-focus: #5eead4;
     /* status — always paired with text + glyph */
-    --diq-ok: #6ad598;
-    --diq-ok-bg: #123221;
-    --diq-warn: #f2b955;
-    --diq-warn-bg: #382a0b;
-    --diq-crit: #ff9088;
-    --diq-crit-bg: #421813;
-    --diq-muted: #b8b5ab;
-    --diq-muted-bg: #2d2b25;
+    --diq-ok: #6ee7b7;
+    --diq-ok-bg: #0f2e22;
+    --diq-warn: #fbbf24;
+    --diq-warn-bg: #3a2a0a;
+    --diq-crit: #fca5a5;
+    --diq-crit-bg: #451a1a;
+    --diq-muted: #cbd5e1;
+    --diq-muted-bg: #1e293b;
   }
 }
 

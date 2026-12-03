@@ -68,3 +68,14 @@ func SetStatementTimeout(ctx context.Context, tx Tx, d time.Duration) error {
 	}
 	return nil
 }
+
+// DisableJIT turns PostgreSQL's JIT off for the rest of tx (transaction-local, so it ends with it). A
+// wide generated report query crosses the JIT cost threshold and pays seconds of compile it never
+// recovers (T-1882, RP12). Like SetStatementTimeout it is a set_config kept inside this package
+// (ADR-0002 T5); the value is a bound parameter.
+func DisableJIT(ctx context.Context, tx Tx) error {
+	if _, err := tx.Exec(ctx, `SELECT set_config('jit', $1, true)`, "off"); err != nil {
+		return fmt.Errorf("store: disable jit: %w", err)
+	}
+	return nil
+}

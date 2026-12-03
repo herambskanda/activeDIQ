@@ -1,6 +1,6 @@
 // Package connections is the server module for directory connections (blueprint §5.4, ADR-0003). It
 // contributes the configuration Actions that change a connection: the Tier-0 override of
-// TM-D1 and the confirm, declare and remove of a HybridLink (DM-21.I2). It owns no table (F1): it writes DM-10, DM-24 and DM-25 through directory/connection's Go
+// TM-D1, the acknowledgement of a reconcile mass-delete refusal (T-1298) and the confirm, declare and remove of a HybridLink (DM-21.I2). It owns no table (F1): it writes DM-10, DM-24 and DM-25 through directory/connection's Go
 // API inside its Actions' transactions.
 package connections
 
@@ -58,6 +58,13 @@ func (m *Module) Register(r *module.Registrar) error {
 		return err
 	}
 	if err := r.Action(a); err != nil {
+		return err
+	}
+	md, err := MassDeleteAcknowledge()
+	if err != nil {
+		return err
+	}
+	if err := r.Action(md); err != nil {
 		return err
 	}
 	rc, err := ReconfirmCorrelation(rbac.Owners{})
