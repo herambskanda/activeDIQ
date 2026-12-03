@@ -8,6 +8,7 @@ import { git } from './git.mjs';
 import { pidAlive, readDispatcherState, readJson } from './store.mjs';
 import { scratchRoot } from './premerge.mjs';
 import { spawnDetached } from './lifecycle.mjs';
+import { isFactoryProcess } from './singleton.mjs';
 
 /** Directories under factory/ whose code a running process has loaded. */
 export const RELOAD_DIRS = ['lib', 'bin', 'board'];
@@ -44,15 +45,30 @@ export async function factoryChange(ctx, from, to) {
 }
 
 /**
+ * The pid of the process that made a scratch dir, from its name when it has the tagged form of `runTag`
+ * (`cand-T-1-<pid>-<8 hex>`, `cand-train-T-1+T-2-<pid>-<8 hex>`, `base-<sha12>-<pid>-<8 hex>`,
+ * `main-numbering-<sha12>-<pid>-<8 hex>`); null for any other name. An older name such as
+ * `cand-T-1555-6b58476e` carries no pid: the ticket number in it must not be read as one.
+ * @param {string} dirName
+ * @returns {number|null}
+ */
+export function scratchOwner(dirName) {
+  const m = /^(?:cand-(?:[A-Za-z]+-\d+|train-[A-Za-z]+-\d+(?:\+[A-Za-z]+-\d+)*)|(?:base|main-numbering|verify)-[0-9a-f]{12}|shadow-[A-Za-z]+-\d+)-(\d+)-[0-9a-f]{8}$/.exec(dirName);
+  return m ? Number(m[1]) : null;
+}
+
+/**
  * Stop processes left running under the pre-merge scratch root (`worktree_root/.premerge`): a gate's
- * `make` that outlived the process that started it. Only called when no gate of this process is in
- * flight, so anything found there is stale. Linux only (reads /proc); elsewhere it finds nothing.
- * SIGTERM to the process group (gate commands run as group leaders), SIGKILL after `graceMs`.
+ * `make` that outlived the process that started it. Only processes whose scratch dir belongs to a dead
+ * process (or to this one, whose own gates are already aborted, or carries no owner tag) are stopped:
+ * the dir of another live dispatcher or `factory premerge` is its gate at work and is never touched.
+ * Linux only (reads /proc); elsewhere it finds nothing. SIGTERM to the process group (gate commands run
+ * as group leaders), SIGKILL after `graceMs`.
  * @param {object} ctx
- * @param {{graceMs?: number}} [opts]
+ * @param {{graceMs?: number, kill?: (pid: number, signal: string) => void, alive?: (pid: number) => boolean, owns?: (pid: number) => boolean}} [opts] kill, alive and owns (is this pid a live factory process) are injectable for tests
  * @returns {Promise<number[]>} pids found
  */
-export async function stopStaleGateChildren(ctx, { graceMs = 3000 } = {}) {
+export async function stopStaleGateChildren(ctx, { graceMs = 3000, kill = (pid, signal) => process.kill(pid, signal), alive = pidAlive, owns = isFactoryProcess } = {}) {
   const scratch = scratchRoot(ctx);
   let names;
   try {
@@ -65,19 +81,22 @@ export async function stopStaleGateChildren(ctx, { graceMs = 3000 } = {}) {
     if (!/^\d+$/.test(name) || Number(name) === process.pid) continue;
     try {
       const cwd = fs.readlinkSync(`/proc/${name}/cwd`);
-      if (cwd === scratch || cwd.startsWith(scratch + path.sep)) found.push(Number(name));
+      if (cwd !== scratch && !cwd.startsWith(scratch + path.sep)) continue;
+      const owner = scratchOwner(cwd.slice(scratch.length + 1).split(path.sep)[0]);
+      if (owner !== null && owner !== process.pid && owns(owner)) continue; // another live process's gate
+      found.push(Number(name));
     } catch {
       // gone, or not ours to inspect
     }
   }
   const send = (pid, signal) => {
-    try { process.kill(-pid, signal); return; } catch { /* not a group leader */ }
-    try { process.kill(pid, signal); } catch { /* already gone */ }
+    try { kill(-pid, signal); return; } catch { /* not a group leader */ }
+    try { kill(pid, signal); } catch { /* already gone */ }
   };
   for (const pid of found) send(pid, 'SIGTERM');
   const deadline = Date.now() + graceMs;
-  while (found.some((pid) => pidAlive(pid)) && Date.now() < deadline) await delay(50);
-  for (const pid of found) if (pidAlive(pid)) send(pid, 'SIGKILL');
+  while (found.some((pid) => alive(pid)) && Date.now() < deadline) await delay(50);
+  for (const pid of found) if (alive(pid)) send(pid, 'SIGKILL');
   return found;
 }
 

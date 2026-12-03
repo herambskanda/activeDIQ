@@ -1,0 +1,26 @@
+=== RUN   TestLabDirectoryReadsOverTheSharedFleetHub
+=== RUN   TestLabDirectoryReadsOverTheSharedFleetHub/pg16
+2026/11/29 11:17:01 INFO tenant created by first-run bootstrap tenant_id=daebddee-6dca-41db-b63b-37661355509f
+2026/11/29 11:17:01 INFO fleet: component closed a call component=7f1e0c52-3a9d-4b6e-8c41-2d5a9b0e6f13 method=/activediq.connector.v1.Connector/Describe code=3 component_reported="invalid argument"
+=== RUN   TestLabDirectoryReadsOverTheSharedFleetHub/pg16/AC1_facts_come_from_the_connector,_not_ErrNoReads
+2026/11/29 11:17:04 INFO fleet: component closed a call component=7f1e0c52-3a9d-4b6e-8c41-2d5a9b0e6f13 method=/activediq.connector.v1.Connector/Read code=5 component_reported="not found"
+=== RUN   TestLabDirectoryReadsOverTheSharedFleetHub/pg16/AC2_a_ComponentID_bound_to_another_tenant_is_refused_and_nothing_is_read
+=== RUN   TestLabDirectoryReadsOverTheSharedFleetHub/pg16/a_connection_with_no_component_binding_fails_closed
+=== RUN   TestLabDirectoryReadsOverTheSharedFleetHub/pg18
+2026/11/29 11:17:09 INFO tenant created by first-run bootstrap tenant_id=d74b1886-338f-4bc6-a405-df5a2ac7bbc3
+2026/11/29 11:17:09 INFO fleet: component closed a call component=7f1e0c52-3a9d-4b6e-8c41-2d5a9b0e6f13 method=/activediq.connector.v1.Connector/Describe code=3 component_reported="invalid argument"
+=== RUN   TestLabDirectoryReadsOverTheSharedFleetHub/pg18/AC1_facts_come_from_the_connector,_not_ErrNoReads
+2026/11/29 11:17:10 INFO fleet: component closed a call component=7f1e0c52-3a9d-4b6e-8c41-2d5a9b0e6f13 method=/activediq.connector.v1.Connector/Read code=5 component_reported="not found"
+=== RUN   TestLabDirectoryReadsOverTheSharedFleetHub/pg18/AC2_a_ComponentID_bound_to_another_tenant_is_refused_and_nothing_is_read
+=== RUN   TestLabDirectoryReadsOverTheSharedFleetHub/pg18/a_connection_with_no_component_binding_fails_closed
+--- PASS: TestLabDirectoryReadsOverTheSharedFleetHub (17.58s)
+    --- PASS: TestLabDirectoryReadsOverTheSharedFleetHub/pg16 (11.35s)
+        --- PASS: TestLabDirectoryReadsOverTheSharedFleetHub/pg16/AC1_facts_come_from_the_connector,_not_ErrNoReads (0.48s)
+        --- PASS: TestLabDirectoryReadsOverTheSharedFleetHub/pg16/AC2_a_ComponentID_bound_to_another_tenant_is_refused_and_nothing_is_read (0.02s)
+        --- PASS: TestLabDirectoryReadsOverTheSharedFleetHub/pg16/a_connection_with_no_component_binding_fails_closed (0.01s)
+    --- PASS: TestLabDirectoryReadsOverTheSharedFleetHub/pg18 (6.23s)
+        --- PASS: TestLabDirectoryReadsOverTheSharedFleetHub/pg18/AC1_facts_come_from_the_connector,_not_ErrNoReads (0.53s)
+        --- PASS: TestLabDirectoryReadsOverTheSharedFleetHub/pg18/AC2_a_ComponentID_bound_to_another_tenant_is_refused_and_nothing_is_read (0.02s)
+        --- PASS: TestLabDirectoryReadsOverTheSharedFleetHub/pg18/a_connection_with_no_component_binding_fails_closed (0.01s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/compose/server	19.562s

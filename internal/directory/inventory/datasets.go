@@ -23,7 +23,38 @@ func SecretKey(key string) bool { return secretKey(key) }
 // Datasets returns the datasets this package registers. compose/server hands them to report.NewHost
 // with the owner key "inventory" (boot refuses them until the table-owner map lists their tables).
 func Datasets() []report.Dataset {
-	return []report.Dataset{usersDataset(), computersDataset(), groupsDataset(), groupMembersDataset(), ousDataset(), contactsDataset(), principalsDataset(), objectChangesDataset(), printersDataset()}
+	ds := []report.Dataset{usersDataset(), computersDataset(), groupsDataset(), groupMembersDataset(), ousDataset(), contactsDataset(), principalsDataset(), objectChangesDataset(), printersDataset()}
+	for i := range ds {
+		ds[i].Columns = flagGrouping(ds[i].Columns)
+	}
+	return ds
+}
+
+// groupableText are the text columns that make a useful group key: a small closed set of values, none of
+// them the name of a directory object. Every other text column is an identifier and is not Groupable.
+var groupableText = map[report.ColumnID]bool{"policy_source": true, "operating_system": true, "operating_system_version": true, "company": true}
+
+// flagGrouping sets the grouping flags of reports.md §3.2 in one reviewable place. A bool, an enum, a time
+// (always bucketed) and the text columns above are Groupable; an int is Numeric. A column that is filled
+// after the query (per-DC), that can be unknown (UnknownWhen) or that counts other objects in a group
+// is never Groupable, and an unknown-able int is never Numeric (a sum would include cells that read Unknown).
+func flagGrouping(cols []report.Column) []report.Column {
+	out := make([]report.Column, len(cols))
+	for i, c := range cols {
+		_, perDC := c.Source.(report.PerDC)
+		if !perDC && c.UnknownWhen == "" {
+			switch c.Type {
+			case report.TypeBool, report.TypeEnum, report.TypeTime:
+				c.Groupable = !c.Count
+			case report.TypeText:
+				c.Groupable = groupableText[c.ID]
+			case report.TypeInt:
+				c.Numeric = true
+			}
+		}
+		out[i] = c
+	}
+	return out
 }
 
 func idents(s ...string) []report.Ident {
@@ -153,8 +184,13 @@ func usersDataset() report.Dataset {
 		state("logon_recorded", "Replicated logon recorded", report.SQL(logonRecordedSQL), "recorded", "none_recorded", report.UnknownInputMissing),
 		withUnknown(derived("days_since_logon", "Days since last logon (replicated)", report.TypeInt, report.SQL(daysSinceLogonSQL), opsInt), "logon_recorded"),
 		counted("direct_reports", "Direct reports", report.SQL(directReportsSQL)),
+		counted("group_count", "Groups (primary group not counted)", report.SQL(groupsExplicitSQL)),
+		counted("group_count_with_primary", "Groups (primary group counted)", report.SQL(groupsWithPrimarySQL)),
+		counted("group_count_effective", "Groups (nested and primary group counted; empty while the group closure is being rebuilt)", report.SQL(groupsEffectiveSQL)),
+		derived("only_primary_group", "Member of no group but its primary group", report.TypeBool, report.SQL(onlyPrimaryGroupSQL), opsBool),
 		withUnknown(derived("days_to_account_expiry", "Days to account expiry (negative: since)", report.TypeInt, report.SQL(daysToExpirySQL), opsInt), "account_expired"),
 		derived("logon_sync_interval_days", "Domain logon time sync interval (days)", report.TypeInt, report.SQL(logonSyncSQL), opsInt),
+		derived("logon_floor_days", "Logon-activity threshold floor (days): max(30, domain sync interval)", report.TypeInt, report.SQL(logonFloorSQL), opsInt),
 		derived("manager_guid", "Manager (object GUID)", report.TypeGUID, report.SQL(managerGUIDSQL), opsGUID),
 		derived("manager_name", "Manager (display name)", report.TypeText, report.SQL(managerNameSQL), opsText),
 		derived("has_manager", "Manager is set", report.TypeBool, report.SQL(hasManagerUserSQL), opsBool),
@@ -178,7 +214,9 @@ func usersDataset() report.Dataset {
 			{ID: "mgr", Table: "directory_objects", Mode: report.MaskAnchor, Project: idents("connection_id", "object_guid", "dn_key", "state"),
 				Identity:   idents("display_name", "rdn"),
 				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"},
-			{ID: "rep", Table: "directory_objects", Mode: report.FilterAnchor, Project: idents("connection_id", "attributes", "state"),
+			{ID: "mgrp", Table: "directory_objects", Mode: report.FilterAnchor, Project: idents("connection_id", "object_guid", "state"),
+				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"},
+			{ID: "rep", Table: "directory_objects", Mode: report.FilterAnchor, Project: idents("connection_id", "manager_key", "state"),
 				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"}},
 		Rels: []report.Rel{
 			{ID: "memb", Kind: report.RelEdge, Table: "links", Project: idents("connection_id", "source_guid", "target_guid", "link_attr"),
@@ -238,6 +276,7 @@ func computersDataset() report.Dataset {
 		withUnknown(derived("days_since_activity", "Days since last activity", report.TypeInt, report.SQL(daysSinceActivitySQL), opsInt), "activity_source"),
 		attr("cluster_object", "Failover cluster object (by servicePrincipalName)", report.TypeBool, "cluster_spn", opsBool, false),
 		jsonText("dns_host_name", "DNS host name", "dNSHostName"),
+		counted("dns_host_name_count", "Duplicate count (computers in your scope with this DNS host name, this one included)", report.SQL(dnsTwinsSQL)),
 		jsonText("managed_by", "Managed by", "managedBy"),
 		jsonText("description", "Description", "description"),
 		jsonText("operating_system", "Operating system", "operatingSystem"),
@@ -252,10 +291,13 @@ func computersDataset() report.Dataset {
 			"none", "pwd_last_set_not_read", "last_logon_not_read", "activity_inputs_not_read"),
 	)
 	return report.Dataset{
-		ID:      DatasetComputers,
-		Base:    report.Relation{Table: "directory_objects", Where: report.SQL("{t}.kind IN ('computer', 'gmsa') AND {t}.state = 'live'")},
-		RowKey:  report.SQL("{t}.object_guid"),
-		Anchors: []report.Anchor{rowAnchorT(), pgroupAnchor(), ancAnchor()},
+		ID:     DatasetComputers,
+		Base:   report.Relation{Table: "directory_objects", Where: report.SQL("{t}.kind IN ('computer', 'gmsa') AND {t}.state = 'live'")},
+		RowKey: report.SQL("{t}.object_guid"),
+		Anchors: []report.Anchor{rowAnchorT(), pgroupAnchor(), ancAnchor(),
+			// The computers that may share a name with this one: only those in the runner's scope exist for the count (T-1113).
+			{ID: "twin", Table: "directory_objects", Mode: report.FilterAnchor, Project: idents("connection_id", "object_guid", "dns_key", "state", "kind"),
+				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"}},
 		Rels: []report.Rel{{ID: "memb", Kind: report.RelEdge, Table: "links", Project: idents("connection_id", "source_guid", "target_guid", "link_attr"),
 			Where: report.SQL("state = 'active'")}},
 		Columns:   cols,

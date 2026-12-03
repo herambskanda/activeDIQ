@@ -8,6 +8,7 @@ import { checkAgentPolicy } from './policy.mjs';
 import { claudeBinary } from './launcher.mjs';
 import { git } from './git.mjs';
 import { isOpen } from './tickets.mjs';
+import { reapHarnessContainers } from './harness.mjs';
 
 const REQUIRED_SECTIONS = ['board', 'dispatcher', 'context', 'models', 'ceo', 'flows', 'library'];
 /** Roles the dispatcher itself assigns work to. */
@@ -59,12 +60,55 @@ export function duplicateTopLevelKeys(text) {
   return [...dupes];
 }
 
+const GATE_WINDOW_MS = 24 * 3600_000;
+const MERGE_EVENT = /^(T-\d+) merged into \S+ \(([0-9a-f]{7,40})\)/;
+
+/**
+ * Dispatcher merges of the last 24 h that no pre-merge gate preceded (T-1496). A merge event
+ * ("T-n merged into main (sha)") needs a `state/premerge/` log for that ticket (alone or in a
+ * `train-…` name) written no later than the merge, or a "hand-landed" event for the ticket. The
+ * dispatcher that missed T-0941 ran no gate for a day and nothing showed it.
+ * @param {object} ctx
+ * @param {number} nowMs
+ * @returns {{ticket: string, commit: string, ts: string}[]}
+ */
+export function ungatedMerges(ctx, nowMs) {
+  const events = [];
+  let names = [];
+  try { names = fs.readdirSync(ctx.dir('events')).filter((n) => n.endsWith('.jsonl')).sort().slice(-3); } catch { return []; }
+  for (const n of names) {
+    for (const line of fs.readFileSync(path.join(ctx.dir('events'), n), 'utf8').split('\n')) {
+      if (!line) continue;
+      try { events.push(JSON.parse(line)); } catch { /* torn line */ }
+    }
+  }
+  const logs = [];
+  try {
+    const dir = path.join(ctx.stateDir, 'premerge');
+    for (const n of fs.readdirSync(dir)) {
+      if (n.endsWith('.log') && !n.startsWith('baseline-') && !n.endsWith('-numbering.log')) logs.push({ n, mtime: fs.statSync(path.join(dir, n)).mtimeMs });
+    }
+  } catch { /* no gate ever ran */ }
+  const handLanded = new Set(events.filter((e) => /hand-landed/.test(e.text ?? '')).map((e) => e.ticket));
+  const out = [];
+  for (const e of events) {
+    const m = e.actor === 'dispatcher' && MERGE_EVENT.exec(e.text ?? '');
+    const at = Date.parse(e.ts);
+    if (!m || !(at >= nowMs - GATE_WINDOW_MS) || handLanded.has(m[1])) continue;
+    const id = new RegExp(`(?:^|train-|\\+)${m[1]}(?=[-+])`);
+    if (logs.some((l) => id.test(l.n) && l.mtime <= at + 5000)) continue;
+    out.push({ ticket: m[1], commit: m[2], ts: e.ts });
+  }
+  return out;
+}
+
 /**
  * Run every check.
  * @param {string} home FACTORY_HOME
+ * @param {{fix?: boolean}} [opts] fix: remove orphaned harness containers instead of only reporting them
  * @returns {Promise<{checks: Array<{level: 'PASS'|'WARN'|'FAIL', name: string, detail: string}>, failed: boolean}>}
  */
-export async function runDoctor(home) {
+export async function runDoctor(home, { fix = false } = {}) {
   const checks = [];
   const add = (level, name, detail = '') => checks.push({ level, name, detail });
   const finish = () => ({ checks, failed: checks.some((c) => c.level === 'FAIL') });
@@ -159,9 +203,22 @@ export async function runDoctor(home) {
       const has = (await git(ctx.root, ['show-ref', '--verify', '--quiet', `refs/heads/${main}`])).code === 0;
       add(has ? 'PASS' : 'FAIL', 'git branch', has ? `main branch "${main}" exists` : `main branch "${main}" does not exist`);
     }
+    if (config.dispatcher.pre_merge?.enabled) {
+      const bad = ungatedMerges(ctx, ctx.now().getTime());
+      if (bad.length) add('FAIL', 'pre-merge gate', `the gate did not run for ${bad.length} merge(s) in the last 24 h (no state/premerge log): ${bad.map((b) => `${b.ticket} ${b.commit} at ${b.ts}`).join('; ')}. Restart the dispatcher; log a "hand-landed" event for merges made by hand`);
+      else add('PASS', 'pre-merge gate', 'every dispatcher merge of the last 24 h has a gate log');
+    }
     const email = await git(ctx.root, ['config', 'user.email']);
     const name = await git(ctx.root, ['config', 'user.name']);
     if (email.code !== 0 || name.code !== 0) add('WARN', 'git identity', 'user.name / user.email are not set: merges and worker commits will fail');
+  }
+
+  // orphaned test-harness containers (T-1286): owner pid dead = a killed run's leftovers
+  const harness = await reapHarnessContainers({ dryRun: !fix });
+  if (harness.available) {
+    if (!harness.orphans.length) add('PASS', 'harness containers', 'no orphans');
+    else if (fix) add(harness.removed.length === harness.orphans.length ? 'PASS' : 'WARN', 'harness containers', `removed ${harness.removed.length} of ${harness.orphans.length} orphan(s): ${harness.removed.join(' ')}`);
+    else add('WARN', 'harness containers', `${harness.orphans.length} orphan(s) whose owner pid is dead: ${harness.orphans.join(' ')} (run \`factory doctor --fix\` to remove)`);
   }
   return finish();
 }

@@ -20,15 +20,6 @@ const MaxBatch = 10000
 
 const cursorName = "reportsql_cur"
 
-// noJIT turns off JIT compilation for the rest of tx. A compiled report query carries many correlated
-// subselects, so its estimated cost is far above jit_above_cost and the server compiles it, at 1.5 to 6
-// seconds a statement on the 4,000-user seed, to speed up an expression that touches a few thousand rows
-// (T-1181: PWD-01 6 s -> 30 ms, GRP-02 1.8 s -> 50 ms). SET LOCAL ends with the transaction.
-func noJIT(ctx context.Context, tx store.Tx) error {
-	_, err := tx.Exec(ctx, "SET LOCAL jit = off")
-	return wrapErr(ctx, err)
-}
-
 // Exec runs q through a cursor inside tx and hands the rows to fn in batches of at most batch, so a
 // 500k-row run holds one batch in memory (contract §5). It returns the number of rows delivered. A
 // batch is read completely before fn is called, so fn may use tx. The cursor lives in tx's
@@ -86,6 +77,17 @@ func Count(ctx context.Context, tx store.Tx, q Query) (int64, error) {
 		return 0, wrapErr(ctx, err)
 	}
 	return n, nil
+}
+
+// noJIT turns PostgreSQL's JIT off for the rest of tx. A report query is a wide generated expression (a
+// subselect per duplicate column, one CASE per derived column) over a plan whose cost estimate crosses
+// the JIT threshold, and compiling it cost 2.5 to 3 s on a 200,000-row first page that executes in 1.2 s
+// (T-1882, RP12): the compile is paid per run and never recovered, so a report run does without it.
+func noJIT(ctx context.Context, tx store.Tx) error {
+	if err := store.DisableJIT(ctx, tx); err != nil {
+		return wrapErr(ctx, err)
+	}
+	return nil
 }
 
 // wrapErr maps the statement timeout (57014) to ErrQueryTimeout when the caller's context is still
@@ -212,6 +214,10 @@ func scanRow(rs pgx.Rows, q Query) (report.Row, error) {
 	for i := range hidden {
 		ptrs = append(ptrs, &hidden[i])
 	}
+	var total int64
+	if q.grouped != nil {
+		ptrs = append(ptrs, &total)
+	}
 	if err := rs.Scan(ptrs...); err != nil {
 		return report.Row{}, err
 	}
@@ -231,6 +237,13 @@ func scanRow(rs pgx.Rows, q Query) (report.Row, error) {
 	row := report.Row{Key: key, Cells: cells[:q.nReq], Hidden: hidden}
 	if q.nHidden == 0 {
 		row.Hidden = nil
+	}
+	if q.grouped != nil {
+		row.GroupTotal = total
+		row.KeyNone = make([]bool, q.grouped.nKeys)
+		for i := range row.KeyNone {
+			row.KeyNone[i] = cells[i].Kind() == report.CellAbsent
+		}
 	}
 	return row, nil
 }

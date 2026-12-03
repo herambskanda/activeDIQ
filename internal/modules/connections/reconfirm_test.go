@@ -62,8 +62,7 @@ type rcEnv struct {
 
 func newRCEnv(t *testing.T, s *storetest.Server) *rcEnv {
 	t.Helper()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	tid := tenanttest.Seed(t, d.ExecOwner, "A")
 	db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 	if err != nil {
