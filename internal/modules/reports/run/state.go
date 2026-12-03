@@ -10,6 +10,7 @@ import (
 var (
 	_ = tablekind.Declare(tablekind.Table{Name: "public.report_runs", Entity: "DM-72", Kind: tablekind.Tenant})
 	_ = tablekind.Declare(tablekind.Table{Name: "public.report_run_rows", Entity: "DM-72", Kind: tablekind.Tenant})
+	_ = tablekind.Declare(tablekind.Table{Name: "public.report_settings", Entity: "DM-72", Kind: tablekind.Tenant})
 )
 
 // State is where a run is (§6.2). The set equals the CHECK list of report_runs.state.

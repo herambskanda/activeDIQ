@@ -6,7 +6,10 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
+	"github.com/skenzeriq/activediq/internal/connector/provider"
+	adprov "github.com/skenzeriq/activediq/internal/connector/provider/ad"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,14 +20,14 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/skenzeriq/activediq/internal/connector/ad"
-	"github.com/skenzeriq/activediq/internal/connector/read"
-	"github.com/skenzeriq/activediq/internal/connector/write"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
+	"github.com/skenzeriq/activediq/internal/directory/client"
+	"github.com/skenzeriq/activediq/internal/directory/ldapfilter"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
 
-// T-0695: the ScopedSearch RPC (read.Handler over read.NewADSource over a real Samba session, served
+// T-0695: the ScopedSearch RPC (read.Handler over the AD provider over a real Samba session, served
 // on a bufconn gRPC server) against an admin LDAP query of the same tree.
 // `make lab-up && go test -tags lab ./internal/connector/read -run TestLabScopedSearch`.
 // Samba does not range `member` (MaxValRange is a Windows behaviour): here the handler's own 1500
@@ -41,9 +44,13 @@ type searchLab struct {
 	client connectorv1.ConnectorClient
 	ident  *connectorv1.DirectoryIdentity
 	stamp  string
+	src    *adprov.ADProvider
 }
 
-func newSearchLab(t *testing.T) *searchLab {
+func newSearchLab(t *testing.T) *searchLab { return newSearchLabSchema(t, nil) }
+
+// newSearchLabSchema opens the lab with the connector's default allowlist plus extra attributes.
+func newSearchLabSchema(t *testing.T, extra []ldapfilter.AttrInfo) *searchLab {
 	t.Helper()
 	env := labEnv(t)
 	pem, err := os.ReadFile(filepath.Join("..", "..", "..", "lab", ".lab-ca.pem"))
@@ -55,7 +62,7 @@ func newSearchLab(t *testing.T) *searchLab {
 	port := env["LAB_LDAPS_PORT"]
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
-	sess, err := ad.Open(ctx, ad.Config{Servers: []string{"localhost:" + port}, RootCAs: pool, PageSize: searchPage,
+	sess, err := ad.Open(ctx, ad.Config{Servers: []string{"localhost:" + port}, RootCAs: pool, PageSize: searchPage, Schema: ad.DefaultSchema().With(extra...),
 		Credential: ad.Credential{BindName: "svc-activediq@lab.activediq.test", Password: secret.FromBytes([]byte(env["LAB_SVC_PASSWORD"]))}})
 	if err != nil {
 		t.Fatal(err)
@@ -72,12 +79,9 @@ func newSearchLab(t *testing.T) *searchLab {
 	l := &searchLab{adm: adm, stamp: fmt.Sprint(time.Now().UnixNano() % 100_000_000)}
 	l.ident = &connectorv1.DirectoryIdentity{Identity: &connectorv1.DirectoryIdentity_AdForest{AdForest: &connectorv1.AdForestIdentity{
 		ForestRootNcGuid: l.guid(t, labDom)}}}
-	prov := write.NewADProvider(sess, nil, l.ident, &memPins{})
-	src, err := read.NewADSource(sess, prov)
-	if err != nil {
-		t.Fatal(err)
-	}
-	l.client = start(t, src)
+	prov := adprov.NewADProvider(sess, nil, l.ident, &memPins{})
+	l.src = prov
+	l.client = start(t, prov)
 	return l
 }
 
@@ -91,7 +95,7 @@ func (l *searchLab) guid(t *testing.T, dn string) *connectorv1.Guid {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return write.GUIDToWire(g)
+	return provider.GUIDToWire(g)
 }
 
 func (l *searchLab) add(t *testing.T, dn string, attrs map[string][]string) {
@@ -168,7 +172,7 @@ func (l *searchLab) adminGUIDs(t *testing.T, base string, scope int, class strin
 		if err != nil {
 			t.Fatal(err)
 		}
-		out[string(write.GUIDToWire(g).GetValue())] = e.DN
+		out[string(provider.GUIDToWire(g).GetValue())] = e.DN
 	}
 	return out
 }
@@ -365,5 +369,56 @@ func TestLabScopedSearchDeletedRootIsDelegationRootGone(t *testing.T) {
 		if done {
 			t.Errorf("%s: stream ended in SearchCompleted after a gone root", name)
 		}
+	}
+}
+
+// closingSource closes the session between the connector's identity check and the search, so the
+// session answers the way it does when its DC has gone: the search fails with a DC failure while the
+// bound DC's identity is known (CC-SRCH-16).
+type closingSource struct {
+	*adprov.ADProvider
+	sess *ad.Session
+}
+
+func (c closingSource) ScopedSearch(ctx context.Context, req ad.ScopedRequest, fn func(*ad.Entry) error) (ad.ScopedResult, error) {
+	c.sess.Close()
+	return c.ADProvider.ScopedSearch(ctx, req, fn)
+}
+
+// T-1307: a bound DC that fails during a search is UNREACHABLE_DC and names the DC by its DSA GUID;
+// it is neither a pin mismatch nor a cancellation.
+func TestLabScopedSearchUnreachableBoundDCCarriesItsDSAGUID(t *testing.T) {
+	env := labEnv(t)
+	pem, err := os.ReadFile(filepath.Join("..", "..", "..", "lab", ".lab-ca.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(pem)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	sess, err := ad.Open(ctx, ad.Config{Servers: []string{"localhost:" + env["LAB_LDAPS_PORT"]}, RootCAs: pool, PageSize: searchPage,
+		Credential: ad.Credential{BindName: "svc-activediq@lab.activediq.test", Password: secret.FromBytes([]byte(env["LAB_SVC_PASSWORD"]))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sess.Close() })
+	l := newSearchLab(t)
+	src := adprov.NewADProvider(sess, nil, l.ident, &memPins{})
+	dc, err := src.BoundDC(ctx)
+	if err != nil || dc.GetDsaGuid() == nil {
+		t.Fatalf("bound DC: %v %v", dc, err)
+	}
+	cl := start(t, closingSource{ADProvider: src, sess: sess})
+	_, done, err := rpc(t, cl, l.request(l.guid(t, labDom), connectorv1.SearchDepth_SEARCH_DEPTH_SUBTREE, "user", "cn"))
+	if done {
+		t.Fatal("stream ended in SearchCompleted")
+	}
+	var re *client.RemoteError
+	if !errors.As(client.FromStatus(err), &re) || re.Err.GetCode() != connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC {
+		t.Fatalf("want UNREACHABLE_DC, got %v", err)
+	}
+	if !proto3Eq(re.Err.GetDc().GetDsaGuid(), dc.GetDsaGuid()) {
+		t.Fatalf("error does not carry the bound DC's DSA GUID: %v", re.Err.GetDc())
 	}
 }

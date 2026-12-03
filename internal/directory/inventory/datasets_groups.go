@@ -56,7 +56,73 @@ const (
 		" WHEN EXISTS (SELECT 1 FROM {rel.mgr} WHERE mgr.connection_id = {t}.connection_id AND mgr.state = 'live'" +
 		" AND lower(mgr.dn) = lower({t}.attributes ->> 'managedBy')) THEN {t}.attributes ->> 'managedBy'" +
 		" ELSE '(manager outside your scope)' END"
+	// Direct reports of a user: the live, in-scope objects of the same connection whose manager is this
+	// user's DN (what directReports is the backlink of). A report outside the scope is not counted (RP11).
+	// The keys are the generated md5 uuids of the lower-cased DNs (migration 0094), so the match is an equality on a
+	// leakproof type and the index directory_objects_by_manager_key (0116) serves it under row-level security; a
+	// lower() pair is not leakproof and was a sequential scan per user.
+	directReportsSQL = "(SELECT count(*) FROM {rel.rep} WHERE rep.connection_id = {t}.connection_id AND rep.state = 'live'" +
+		" AND rep.manager_key = {t}.dn_key)"
+	// USR-13 (T-1113). The groups a user is a member of, counted as distinct live in-scope groups so an
+	// out-of-scope group is neither counted nor named (RP11). The primary group is an edge of its own
+	// (link_attr 'primary_group'), so it is counted once even when the user is also an explicit member.
+	// groupsWithPrimarySQL counts the explicit groups and the primary group; the explicit count is that
+	// minus the primary group when it is in scope. The effective count walks the closure (nested groups and
+	// the primary group's own nesting included) and is unknown while the connection's closure is stale or cut.
+	groupsWithPrimarySQL = "(SELECT count(DISTINCT memb.source_guid) FROM {rel.memb} JOIN {rel.mgrp} ON mgrp.connection_id = memb.connection_id" +
+		" AND mgrp.object_guid = memb.source_guid WHERE memb.connection_id = {t}.connection_id AND memb.target_guid = {t}.object_guid" +
+		" AND memb.link_attr IN ('member', 'primary_group') AND mgrp.state = 'live')"
+	groupsExplicitSQL = "(" + groupsWithPrimarySQL + " - (SELECT count(*) FROM {rel.memb} JOIN {rel.mgrp} ON mgrp.connection_id = memb.connection_id" +
+		" AND mgrp.object_guid = memb.source_guid WHERE memb.connection_id = {t}.connection_id AND memb.target_guid = {t}.object_guid" +
+		" AND memb.link_attr = 'primary_group' AND mgrp.state = 'live'))"
+	groupsEffectiveSQL = "CASE WHEN {t}.connection_id IN (SELECT dirty.connection_id FROM {rel.dirty} UNION ALL SELECT clo.connection_id FROM {rel.clo} WHERE clo.cut" +
+		" UNION ALL SELECT clo.connection_id FROM {rel.clo} WHERE clo.edge_kind = 'over_budget') THEN NULL ELSE" +
+		" (SELECT count(DISTINCT clo.group_guid) FROM {rel.clo} JOIN {rel.mgrp} ON mgrp.connection_id = clo.connection_id AND mgrp.object_guid = clo.group_guid" +
+		" WHERE clo.connection_id = {t}.connection_id AND clo.member_guid = {t}.object_guid AND clo.edge_kind IN ('direct', 'primary_group', 'nested')" +
+		" AND mgrp.state = 'live') END"
+
+	// GRP-06 (T-1113). True when the user is in exactly one group in all and that group is the primary group:
+	// the user's one link to a group is the primary_group edge, whether or not an explicit membership of the same
+	// group repeats it. Callers read it with primary_group_id = 513 (the primary group is Domain Users, RID 513,
+	// of the user's own domain). One bit about the user's own memberOf, in or out of scope, as in_other_groups:
+	// a group outside the scope still takes the user out of the report.
+	onlyPrimaryGroupSQL = "COALESCE((SELECT count(DISTINCT memb.source_guid) = 1 AND max(CASE WHEN memb.link_attr = 'primary_group' THEN 1 ELSE 0 END) = 1 FROM {rel.memb}" +
+		" WHERE memb.connection_id = {t}.connection_id AND memb.target_guid = {t}.object_guid AND memb.link_attr IN ('member', 'primary_group')), false)"
+
+	// CMP-04 (T-1113). Computers in the runner's scope with the same DNS host name (a DNS name is case-insensitive),
+	// this computer included, so a duplicate has a count of two or more. A computer with no name counts none.
+	// Matched on dns_key (the generated md5 uuid of the lower-cased name, migration 0116) and served by
+	// directory_objects_by_dns_key. The twin is matched across connections: a name two domains both claim is still
+	// a duplicate.
+	dnsTwinsSQL = "CASE WHEN {t}.dns_key IS NULL THEN NULL ELSE" +
+		" (SELECT count(*) FROM {rel.twin} WHERE twin.state = 'live' AND twin.kind IN ('computer', 'gmsa') AND twin.dns_key = {t}.dns_key) END"
 	hasManagerSQL = "COALESCE(jsonb_typeof({t}.attributes -> 'managedBy') = 'string', false)" // a missing key is false, not NULL
+
+	// T-1477. A user's manager: manager holds the manager's DN. The GUID is the manager's identity key and is
+	// shown whatever the scope (a GUID names nothing readable); the display name only when the manager is in
+	// the caller's scope. A DN with no inventory row on the same connection is its own text, never a guess.
+	managerGUIDSQL = "CASE WHEN jsonb_typeof({t}.attributes -> 'manager') IS DISTINCT FROM 'string' THEN NULL ELSE" +
+		" (SELECT mgr.object_guid FROM {rel.mgr} WHERE mgr.connection_id = {t}.connection_id AND mgr.state = 'live'" +
+		" AND mgr.dn_key = {t}.manager_key LIMIT 1) END"
+	managerNameSQL = "CASE WHEN jsonb_typeof({t}.attributes -> 'manager') IS DISTINCT FROM 'string' THEN NULL ELSE COALESCE((" +
+		"SELECT CASE WHEN {in_scope.mgr} THEN COALESCE(NULLIF(mgr.display_name, ''), substring(mgr.rdn from position('=' in mgr.rdn) + 1))" +
+		" ELSE '(manager outside your scope)' END FROM {rel.mgr} WHERE mgr.connection_id = {t}.connection_id AND mgr.state = 'live'" +
+		" AND mgr.dn_key = {t}.manager_key LIMIT 1), '(manager not in inventory)') END"
+	hasManagerUserSQL = "COALESCE(jsonb_typeof({t}.attributes -> 'manager') = 'string', false)"
+
+	// T-1477. The OU path is the chain of organizational units and containers above the object, the domain
+	// root first, walked up the parent links the sync keeps (DM-16.I10) and bounded at the 128-level ancestry
+	// limit. A name outside the caller's scope is masked; an incomplete ancestry is unknown, never a short
+	// path. A domain-root object has an empty path. The names are joined with '/' as they are: the exact chain
+	// is the dn column.
+	ouName    = "CASE WHEN {in_scope.anc} THEN substring(anc.rdn from position('=' in anc.rdn) + 1) ELSE '(outside your scope)' END"
+	ouPathSQL = "CASE WHEN NOT {t}.ancestry_complete THEN NULL ELSE COALESCE((WITH RECURSIVE p(up, path, depth) AS (" +
+		"SELECT anc.parent_guid, " + ouName + ", 1 FROM {rel.anc} WHERE anc.connection_id = {t}.connection_id AND anc.object_guid = {t}.parent_guid" +
+		" AND anc.kind IN ('ou', 'container')" +
+		" UNION ALL " +
+		"SELECT anc.parent_guid, " + ouName + " || '/' || p.path, p.depth + 1 FROM p JOIN {rel.anc} ON anc.connection_id = {t}.connection_id" +
+		" AND anc.object_guid = p.up AND anc.kind IN ('ou', 'container') WHERE p.depth < 128" +
+		") SELECT p.path FROM p ORDER BY p.depth DESC LIMIT 1), '') END"
 
 	// A group whose nesting is deeper than the closure follows: some effective members are not listed.
 	nestingCutSQL = "EXISTS (SELECT 1 FROM {rel.clo} WHERE clo.connection_id = {t}.connection_id AND clo.group_guid = {t}.object_guid AND clo.cut)"
@@ -198,6 +264,9 @@ func groupMembersDataset() report.Dataset {
 		Anchors: []report.Anchor{rowAnchor("grp"), rowAnchor("mbr"),
 			{ID: "via", Table: "directory_objects", Mode: report.MaskAnchor, Project: idents("connection_id", "object_guid"), Identity: idents("sam_account_name"),
 				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"}},
+		Rels: []report.Rel{
+			{ID: "clo", Kind: report.RelEdge, Table: "inventory_group_members", Project: idents("connection_id", "group_guid", "member_guid", "parent_guid")},
+		},
 		Columns:   cols,
 		Freshness: report.FreshNCWatermark,
 		Tables:    []string{"directory_objects", "inventory_group_members"},
@@ -250,18 +319,25 @@ func contactsDataset() report.Dataset {
 	}
 }
 
-// viaHopSQL names the group at position idx (1-based) of the row's via array.
-func viaHopSQL(idx string) string {
-	return "COALESCE((SELECT CASE WHEN {in_scope.via} THEN via.sam_account_name ELSE " + outsideGroup + " END FROM {rel.via}" +
-		" WHERE via.connection_id = {t}.connection_id AND via.object_guid = {t}.via[" + idx + "]), " + outsideGroup + ")"
-}
+// The path between group and member is not stored (T-1176): the member row keeps its holder (parent_guid)
+// and each holder's own row under the same group keeps its own, so the path is rebuilt by walking up one row
+// per hop, prepending each name, until the row at depth 1 (no parent). It has depth - 1 hops. A hop outside
+// the scope is named only as such. A fragment may not call unnest or string_agg, so the walk is recursive,
+// and report.SQL takes a compile-time constant, so the name lookup is spelled out around each of its two
+// positions rather than built by a function.
+const (
+	viaNamePre = "COALESCE((SELECT CASE WHEN {in_scope.via} THEN via.sam_account_name ELSE " + outsideGroup + " END FROM {rel.via}" +
+		" WHERE via.connection_id = {t}.connection_id AND via.object_guid = "
+	viaNamePost = "), " + outsideGroup + ")"
 
-var (
-	// The hops between group and member, by name: a hop outside the scope is named only as such. A fragment
-	// may not call unnest or string_agg, so the path is built by a recursive walk down the via array.
-	viaPathSQL = "(WITH RECURSIVE hop(i, path) AS (SELECT 1, " + viaHopSQL("1") + " WHERE cardinality({t}.via) > 0" +
-		" UNION ALL SELECT hop.i + 1, hop.path || ' → ' || " + viaHopSQL("hop.i + 1") + " FROM hop WHERE hop.i < cardinality({t}.via))" +
-		" SELECT hop.path FROM hop WHERE hop.i = cardinality({t}.via))"
+	// hop(g, i, below): g is the group at step i up from the holder, below the names of the groups between g and the
+	// member (NULL for the holder). The next group is read by a scalar subselect, since a fragment's FROM holds one item.
+	viaPathSQL = "(WITH RECURSIVE hop(g, i, below) AS (SELECT {t}.parent_guid, 0, CAST(NULL AS text) WHERE {t}.parent_guid IS NOT NULL" +
+		" UNION ALL SELECT (SELECT clo.parent_guid FROM {rel.clo} WHERE clo.connection_id = {t}.connection_id" +
+		" AND clo.group_guid = {t}.group_guid AND clo.member_guid = hop.g), hop.i + 1," +
+		" " + viaNamePre + "hop.g" + viaNamePost + " || COALESCE(' → ' || hop.below, '')" +
+		" FROM hop WHERE hop.i < {t}.depth - 2)" +
+		" SELECT " + viaNamePre + "hop.g" + viaNamePost + " || COALESCE(' → ' || hop.below, '') FROM hop WHERE hop.i = {t}.depth - 2)"
 	findingSQL = "CASE WHEN {t}.edge_kind = 'cycle' THEN 'Circular nesting: ' || {rel.grp}.sam_account_name || COALESCE(' → ' || (" + viaPathSQL + "), '') || ' → ' || {rel.grp}.sam_account_name" +
 		" WHEN {t}.edge_kind = 'over_budget' THEN 'Membership too large to list: the members of ' || {rel.grp}.sam_account_name || ' are not expanded'" +
 		" WHEN {t}.cut THEN 'Nesting deeper than 128 levels: members of ' || {rel.mbr}.sam_account_name || ' and below are not listed' END"

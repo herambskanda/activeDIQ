@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { FactoryError, UsageError } from './errors.mjs';
 import {
-  EVENT_KINDS, appendEvent, ensureStateDirs, getEntity, listEntities, listRecentRuns, openStore, requireEntity, resolveHome, setControl,
+  EVENT_KINDS, appendEvent, ensureStateDirs, getEntity, listEntities, listRecentRuns, openStore, readMergeDrain, requireEntity, resolveHome, setControl, setMergeDrain,
 } from './store.mjs';
 import {
   addNote, advanceTicket, blockTicket, cancelTicket, createTicket, markReady, rejectTicket, setTicketFields, unblockTicket,
@@ -18,9 +18,11 @@ import {
 } from './items.mjs';
 import { unmergedBranches } from './worktree.mjs';
 import { createHandoff, latestHandoff } from './handoffs.mjs';
+import { consolidateFragments } from './memoryfragments.mjs';
 import { Dispatcher, planDryRun } from './dispatcher.mjs';
 import { blockedNote, runPreMergeGate } from './premerge.mjs';
 import { pollAdvisories } from './advisories.mjs';
+import { deferralWatchSettings, runDeferralWatch } from './deferralwatch.mjs';
 import { runDoctor } from './doctor.mjs';
 import { buildDigest, buildStatus } from './status.mjs';
 import { down, restart, up } from './lifecycle.mjs';
@@ -34,8 +36,10 @@ const BIN_PATH = path.join(FALLBACK_HOME, 'bin', 'factory');
 
 const USAGE = `usage: factory <command>
 
-  up | down | status [--json] | pause [--reason R] | resume | doctor
-  restart                           reload the dispatcher and board on the code now on disk; running workers are kept and adopted
+  up | down | status [--json] | pause [--reason R] | resume | doctor [--fix]
+  drain [--minutes N] [--reason R] | undrain   hold all merging so a hand merge to main wastes no gate run (ends by itself, default 30 min, max 120)
+  restart [--force] [--wait-minutes N]  reload the dispatcher and board on the code now on disk; running workers are kept and adopted.
+                                    Waits (default 120 min) until no merge gate is in flight, since a restart aborts one; --force restarts at once and aborts it
   board [--port N]                  run the board in the foreground
   run [--once] [--dry-run]          run the dispatcher in the foreground
   premerge ID [-- CMD ARGS…]        dry-run the pre-merge gate for a ticket's branch (changes nothing); CMD overrides dispatcher.pre_merge.argv
@@ -60,6 +64,7 @@ const USAGE = `usage: factory <command>
   milestone new --name N [--goal G] [--target D] | list | show ID | set ID status=…
   handoff new ID --by ROLE | latest ID
   event --actor A --kind K [--ticket T] "text"
+  deferrals watch                   run the ADR-0002 deferral expiry watch now (warn; raise one P0 ticket + notice per stalled deferral)
   security poll [--repo OWNER/NAME]  open an embargoed ticket per new private advisory (needs the security-manager role)
   digest [--json]
 
@@ -107,8 +112,14 @@ const COMMANDS = {
     c.out(`board       ${stopped.board ? `stopping (pid ${stopped.board})` : 'was not running'}`);
     c.out(`dispatcher  ${stopped.dispatcher ? `stopping (pid ${stopped.dispatcher}); running workers get up to 2 minutes to finish` : 'was not running'}`);
   } },
-  restart: { options: {}, run: async (c) => {
-    const r = await restart(c.ctx, BIN_PATH);
+  restart: { options: { force: bool, 'wait-minutes': str }, run: async (c) => {
+    const wait = c.values['wait-minutes'];
+    if (wait !== undefined && !(Number(wait) > 0)) throw new FactoryError(`--wait-minutes must be a positive number, got "${wait}"`);
+    const r = await restart(c.ctx, BIN_PATH, {
+      force: Boolean(c.values.force),
+      ...(wait === undefined ? {} : { waitMs: Number(wait) * 60_000 }),
+      onWait: (tickets) => c.out(`waiting for the merge gate on ${tickets.join(', ')} to finish before restarting (a restart would abort it; --force restarts now)`),
+    });
     c.out(r.dispatcher
       ? `dispatcher  restarted${r.legacy ? ' (the old one predates self-reload and was stopped by the signal)' : ''}: pid ${r.dispatcher.old} → ${r.dispatcher.pid}; running workers kept`
       : 'dispatcher  was not running (factory up starts it)');
@@ -126,8 +137,19 @@ const COMMANDS = {
     setControl(c.ctx, { paused: false, by: c.values.by ?? 'cli' });
     c.out('resumed');
   } },
-  doctor: { options: {}, standalone: true, run: async (c) => {
-    const { checks, failed } = await runDoctor(c.home);
+  drain: { options: { minutes: str, reason: str, by: str }, run: (c) => {
+    const minutes = c.values.minutes === undefined ? undefined : Number(c.values.minutes);
+    const d = setMergeDrain(c.ctx, { on: true, ...(minutes === undefined ? {} : { minutes }), reason: c.values.reason ?? null, by: c.values.by ?? 'cli' });
+    c.out(`merge drain on until ${d.until}: no new gate run or automatic merge starts`);
+    c.out('a gate run already in flight finishes and lands; hand-merge to main only once `factory status` shows no gate in flight, then run `factory undrain`');
+  } },
+  undrain: { options: { by: str }, run: (c) => {
+    const was = readMergeDrain(c.ctx);
+    setMergeDrain(c.ctx, { on: false, by: c.values.by ?? 'cli' });
+    c.out(was.on ? 'merge drain off: merging resumes' : 'no merge drain was on');
+  } },
+  doctor: { options: { fix: bool }, standalone: true, run: async (c) => {
+    const { checks, failed } = await runDoctor(c.home, { fix: c.values.fix });
     c.print(checks, () => formatDoctor(checks));
     return failed ? 1 : 0;
   } },
@@ -250,6 +272,15 @@ const COMMANDS = {
     c.print(d, () => `${d.id} withdrawn`);
   } },
 
+  'deferrals watch': { options: { by: str }, run: (c) => {
+    const r = runDeferralWatch(c.ctx, { manifest: deferralWatchSettings(c.ctx.config).manifest, by: c.values.by ?? c.env.FACTORY_ROLE ?? 'cli' });
+    c.print(r, () => [
+      r.warnDays === 0 ? 'deferral watch: off (deferralWarnDays is 0 in the manifest)' : `deferral watch: ${r.warnings.length} deferral(s) within ${r.warnDays} days of expiry`,
+      ...r.warnings.map((w) => `  WARNING ${w}`),
+      ...r.filed.map((f) => `  raised ${f.ticket} and notice ${f.notice} for ${f.key}`),
+      ...r.skipped.map((s) => `  nothing filed: ${s}`),
+    ].join('\n'));
+  } },
   'security poll': { options: { repo: str }, run: async (c) => {
     const cfg = c.ctx.config.security_intake ?? {};
     const r = await pollAdvisories(c.ctx, { repo: c.values.repo ?? cfg.repo });
@@ -331,6 +362,12 @@ const COMMANDS = {
     const e = appendEvent(c.ctx, { actor: c.values.actor, kind: c.values.kind, ticket: c.values.ticket ?? null, text: c.pos.join(' ') });
     c.print(e, () => 'event recorded');
   } },
+  'memory consolidate': { options: { 'dry-run': bool }, run: (c) => {
+    const res = consolidateFragments(c.ctx.root, { dryRun: Boolean(c.values['dry-run']) });
+    c.print(res, () => (res.length
+      ? res.map((r) => `${r.role}: folded ${r.fragments.length} fragment(s) → ${r.lines} lines${r.overLimit ? ' — OVER 60, compress it' : ''}`).join('\n')
+      : 'no fragments to consolidate'));
+  } },
   digest: { options: {}, run: (c) => {
     const digest = buildDigest(c.ctx);
     c.print(digest, () => formatDigest(digest));
@@ -343,7 +380,7 @@ function transitionCommand(c, fn, past) {
   c.print(t, () => `${t.id} ${past}: now ${t.status}${t.stage_role ? ` (${t.stage_role})` : ''}`);
 }
 
-const SUBCOMMAND_GROUPS = new Set(['ticket', 'decision', 'action', 'feedback', 'epic', 'milestone', 'handoff']);
+const SUBCOMMAND_GROUPS = new Set(['deferrals', 'ticket', 'decision', 'action', 'feedback', 'epic', 'milestone', 'handoff', 'memory']);
 /** Commands whose first positional argument is an entity id. */
 const NEEDS_ID = /^(ticket (show|ready|note|advance|reject|block|unblock|cancel|set)|decision (show|answer|applied|withdraw|ack|veto)|action done|feedback triage|epic (show|set)|milestone (show|set)|handoff (new|latest)|premerge)$/;
 

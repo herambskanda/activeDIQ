@@ -5,7 +5,10 @@ package server
 import (
 	"bytes"
 	"context"
+	"github.com/skenzeriq/activediq/internal/connector/provider"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -13,14 +16,15 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
 	"github.com/skenzeriq/activediq/internal/connector/labadmin"
-	"github.com/skenzeriq/activediq/internal/connector/write"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/keys"
+	"github.com/skenzeriq/activediq/internal/platform/report"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
@@ -40,8 +44,12 @@ func TestLabSpecsNoEnvSeedsNothing(t *testing.T) {
 
 // T-0684 acceptance 1 and 2 (config half): both labs are read from their variables.
 func TestLabSpecsReadBothLabs(t *testing.T) {
+	kt := filepath.Join(t.TempDir(), "svc.keytab")
+	if err := os.WriteFile(kt, []byte{5, 2, 0}, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	sp, err := labSpecs(envOf(map[string]string{
-		"WIN_LAB_DC_ADDR": "10.0.0.5", "WIN_LAB_SVC_PASSWORD": "pw1", "WIN_LAB_CA": "/ca1",
+		"WIN_LAB_DC_ADDR": "10.0.0.5", "WIN_LAB_SVC_KEYTAB": kt, "WIN_LAB_CA": "/ca1",
 		"LAB_LDAPS_PORT": "6361", "LAB_SVC_PASSWORD": "pw2", "LAB_CA": "/ca2"}))
 	if err != nil || len(sp) != 2 {
 		t.Fatalf("labSpecs = %v, %v", sp, err)
@@ -49,16 +57,31 @@ func TestLabSpecsReadBothLabs(t *testing.T) {
 	if sp[0].Name != "win" || sp[0].Server != "10.0.0.5:636" || sp[0].ServerName != winLabTLS {
 		t.Errorf("windows spec = %+v", sp[0])
 	}
+	if k := sp[0].Kerberos; k == nil || k.Principal != winLabPrinc || k.Realm != winLabRealm || len(k.KDCs) != 1 || k.KDCs[0] != "10.0.0.5" {
+		t.Errorf("windows spec has no keytab identity: %+v", sp[0])
+	}
+	if !sp[0].Password.IsEmpty() {
+		t.Error("windows spec carries a password credential")
+	}
 	if sp[1].Name != "samba" || sp[1].Server != "localhost:6361" {
 		t.Errorf("samba spec = %+v", sp[1])
+	}
+}
+
+// T-1466 (P6): the server runs in a container, so the DC is dialled by address and verified by name.
+func TestLabSpecsSambaHostAndTLSName(t *testing.T) {
+	sp, err := labSpecs(envOf(map[string]string{"LAB_LDAPS_PORT": "636", "LAB_SVC_PASSWORD": "pw", "LAB_CA": "/ca",
+		"LAB_LDAPS_HOST": "192.0.2.7", "LAB_TLS_NAME": "dc1.lab.activediq.test"}))
+	if err != nil || len(sp) != 1 || sp[0].Server != "192.0.2.7:636" || sp[0].ServerName != "dc1.lab.activediq.test" {
+		t.Fatalf("labSpecs = %+v, %v", sp, err)
 	}
 }
 
 // A partly configured lab fails closed and the error names the variable, never a value.
 func TestLabSpecsPartialConfigFailsWithoutLeaking(t *testing.T) {
 	_, err := labSpecs(envOf(map[string]string{"WIN_LAB_DC_ADDR": "10.0.0.5", "WIN_LAB_CA": "/ca"}))
-	if err == nil || !strings.Contains(err.Error(), "WIN_LAB_SVC_PASSWORD") {
-		t.Fatalf("err = %v, want one naming WIN_LAB_SVC_PASSWORD", err)
+	if err == nil || !strings.Contains(err.Error(), "WIN_LAB_SVC_KEYTAB") {
+		t.Fatalf("err = %v, want one naming WIN_LAB_SVC_KEYTAB", err)
 	}
 	_, err = labSpecs(envOf(map[string]string{"LAB_LDAPS_PORT": "6361", "LAB_SVC_PASSWORD": "hunter2"}))
 	if err == nil || !strings.Contains(err.Error(), "LAB_CA") || strings.Contains(err.Error(), "hunter2") {
@@ -154,7 +177,7 @@ func TestLabBootstrapSeedsActiveConnectionAndServesReads(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		head := uuidText(write.GUIDToWire(g).GetValue())
+		head := uuidText(provider.GUIDToWire(g).GetValue())
 		if string(conn.DirectoryIdentity) != head {
 			t.Fatalf("connection identity %s != domain head %s", conn.DirectoryIdentity, head)
 		}
@@ -174,6 +197,34 @@ func TestLabBootstrapSeedsActiveConnectionAndServesReads(t *testing.T) {
 		if !got.Exists || got.Parent != "" {
 			t.Errorf("domain head read = %+v, want an existing naming-context head", got)
 		}
+
+		// T-2553: the per-DC read of USR-04 and PWD-03 is served too. Without ADProvider.OpenDC the connector
+		// answers CAPABILITY_UNSUPPORTED and the run fails connection_unavailable. A DC the host cannot dial is a
+		// per-DC result, not a failed read, so this asserts only that the call is served and names a DC.
+		ptr, err := client.NewGRPCPerDCTransport(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		perDC, err := client.NewConnectorPerDC(conns, ptr, client.PerDCConfig{Describe: src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		connID, err := authz.ParseObjectID(string(conn.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		headID, err := authz.ParseObjectID(head)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, sum, err := perDC.Read(rctx, connID, headID, []authz.ObjectID{headID}, []report.PerDCAttr{report.PerDCLastLogon}, report.ScopeAll)
+		if err != nil {
+			t.Fatalf("per-DC read through the lab connector: %v", err)
+		}
+		if sum.DCsInScope < 1 {
+			t.Errorf("per-DC summary = %+v, want at least one DC in scope", sum)
+		}
+		t.Logf("per-DC summary: %+v", sum)
 
 		// A second boot reuses the connection rather than adding another.
 		src2, seed2, close2, err := labBootstrap(ctx, env, next)

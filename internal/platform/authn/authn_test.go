@@ -135,8 +135,7 @@ func TestStubsAnswerNotImplemented(t *testing.T) {
 	_, e2 := h.CreateWebAuthnSignInChallenge(ctx, api.CreateWebAuthnSignInChallengeInput{})
 	_, e3 := h.VerifyWebAuthnSignIn(ctx, api.VerifyWebAuthnSignInInput{})
 	_, e4 := h.VerifyTOTPSignIn(ctx, api.VerifyTOTPSignInInput{}) // unwired: no SecondFactor
-	_, e5 := h.SignOut(ctx, api.SignOutInput{})
-	for i, err := range []error{e1, e2, e3, e4, e5} {
+	for i, err := range []error{e1, e2, e3, e4} {
 		var p *apitypes.Problem
 		if !errors.As(err, &p) || p.Status != 501 || p.Type != apitypes.ProblemTypeNotImplemented || p.Detail != nil {
 			t.Errorf("stub %d: %v", i, err)
@@ -154,5 +153,25 @@ func TestGetCSRFTokenWithoutAPrincipalIs401(t *testing.T) {
 	var p *apitypes.Problem
 	if !errors.As(err, &p) || p.Status != 401 {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// GET /auth/session without a principal in the context is a 401 and never a list. (The 200 path needs the
+// chain to put the principal in the context: TestGetSessionListsHeldPermissions in compose/server.)
+func TestGetSessionWithoutAPrincipalIs401(t *testing.T) {
+	_, err := Handlers{Permissions: nil}.GetSession(context.Background(), api.GetSessionInput{})
+	var p *apitypes.Problem
+	if !errors.As(err, &p) || p.Status != 401 {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// Without a session principal sign-out is the same 401 as a missing session. (The 204 and CSRF paths need
+// the chain to put the principal in the context: compose/server TestSignOut*.)
+func TestSignOutWithoutAPrincipalIs401(t *testing.T) {
+	_, err := Handlers{}.SignOut(context.Background(), api.SignOutInput{})
+	var p *apitypes.Problem
+	if !errors.As(err, &p) || p.Status != 401 {
+		t.Fatalf("err = %v, want 401", err)
 	}
 }

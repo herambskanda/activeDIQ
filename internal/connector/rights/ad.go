@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/skenzeriq/activediq/internal/connector/provider"
 	"sort"
 	"strings"
 
@@ -56,6 +57,7 @@ const (
 	CodeDelegProto          = "over.delegation_protocol_transition"
 	CodeDelegRBCD           = "over.delegation_rbcd"
 	CodeMissingRead         = "missing.read_domain"
+	CodeMissingReports      = "missing.read_reports"
 	CodeMissingFamily       = "missing.family_right"
 	CodeUnverifiedAD        = "unverified.ad"
 )
@@ -125,6 +127,9 @@ type ADResult struct {
 	// C13Groups are the C13 group GUIDs this snapshot found. The caller pins them at first discovery
 	// (TM-D26 rule 10), so a rename between onboarding and the first write cannot lose them.
 	C13Groups []adguid.GUID
+	// Tokens is the access-token SID set this check evaluated (T-1741). StreamAD records it in the
+	// EpochState only when the verdict is PASS.
+	Tokens TokenSet
 }
 
 // Blocking reports whether any finding has block severity.
@@ -144,7 +149,7 @@ type member struct {
 
 type adCheck struct {
 	ctx context.Context
-	d   ADDirectory
+	d   provider.RightsDirectory
 	in  ADInput
 	nm  tier0.Naming
 
@@ -156,39 +161,41 @@ type adCheck struct {
 	// the universal ones every authenticated principal holds, so a right is blamed on the identity's
 	// own delegation and not on a baseline ACE that grants everyone.
 	tokens, own map[string]bool
+	// tokenSet is the exported form of tokens (T-1741), set once the identity is read.
+	tokenSet TokenSet
 
 	set     map[string]*member
 	out     []Finding
 	seenFP  map[string]bool // DM-24.I4 fingerprints already in out
 	errs    map[v1.VerificationCheck]error
 	famSet  map[v1.RightsFamily]bool
-	schName map[string]*SchemaObject // by lower-case name+kind; nil = not found
-	schID   map[adguid.GUID]*SchemaObject
+	schName map[string]*provider.SchemaObject // by lower-case name+kind; nil = not found
+	schID   map[adguid.GUID]*provider.SchemaObject
 }
 
 // snapshotHook replaces the tier0 classifier for tests of StreamAD, which builds its own ADInput.
 var snapshotHook func(ctx context.Context) (*tier0.ADSet, error)
 
 // snapshotWith is the production snapshot; tests replace it to see the pins and designations it is given.
-var snapshotWith = func(ctx context.Context, d ADDirectory, pinned, designated []adguid.GUID) (*tier0.ADSet, error) {
+var snapshotWith = func(ctx context.Context, d provider.RightsDirectory, pinned, designated []adguid.GUID) (*tier0.ADSet, error) {
 	return tier0.NewAD(d).SnapshotWith(ctx, pinned, designated)
 }
 
 var errNoIdentity = errors.New("rights: the connector identity could not be read")
 
 // VerifyAD runs V7 (steps 1, 2, 3, 5), V8 and V9 as the connector identity.
-func VerifyAD(ctx context.Context, d ADDirectory, in ADInput) (*ADResult, error) {
+func VerifyAD(ctx context.Context, d provider.RightsDirectory, in ADInput) (*ADResult, error) {
 	nm, err := d.Naming(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("naming contexts: %w", err)
 	}
 	c := &adCheck{ctx: ctx, d: d, in: in, nm: nm, errs: map[v1.VerificationCheck]error{},
 		set: map[string]*member{}, famSet: map[v1.RightsFamily]bool{},
-		schName: map[string]*SchemaObject{}, schID: map[adguid.GUID]*SchemaObject{}}
+		schName: map[string]*provider.SchemaObject{}, schID: map[adguid.GUID]*provider.SchemaObject{}}
 	for _, f := range in.EnabledFamilies {
 		c.famSet[f] = true
 	}
-	id, err := d.Read(ctx, in.Identity, []string{"objectSid", "tokenGroups", "userAccountControl", attrAllowedToDelegateTo, "primaryGroupID", "memberOf"}, ad.ReadOptions{})
+	id, err := d.Read(ctx, in.Identity, []string{"objectSid", "tokenGroups", "userAccountControl", attrAllowedToDelegateTo, "primaryGroupID", "memberOf", "sIDHistory"}, ad.ReadOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errNoIdentity, err)
 	}
@@ -216,8 +223,18 @@ func VerifyAD(ctx context.Context, d ADDirectory, in ADInput) (*ADResult, error)
 	for _, s := range implicitNetworkLogonSIDs {
 		c.tokens[s] = true
 	}
+	// The access token also holds the identity's sIDHistory (it is read in the same identity read).
+	// A value that does not decode leaves the exported TokenSet incomplete rather than failing the run.
+	hist, herr := id.SIDs("sIDHistory")
+	for _, h := range hist {
+		c.tokens[h.String()] = true
+		if !universalSID(h) {
+			c.own[h.String()] = true
+		}
+	}
+	c.tokenSet = c.exportTokens(groups, hist, herr == nil)
 
-	res := &ADResult{Identity: &v1.AdObservedIdentity{ObjectGuid: pbGuid(c.idGUID), ObjectSid: &v1.Sid{Value: c.idSID.Bytes()}}}
+	res := &ADResult{Tokens: c.tokenSet.Clone(), Identity: &v1.AdObservedIdentity{ObjectGuid: pbGuid(c.idGUID), ObjectSid: &v1.Sid{Value: c.idSID.Bytes()}}}
 
 	snap := in.Snapshot
 	if snap == nil {
@@ -254,6 +271,7 @@ func VerifyAD(ctx context.Context, d ADDirectory, in ADInput) (*ADResult, error)
 	c.step5(id)
 	c.v8()
 	c.v9()
+	c.r15b()
 
 	res.Findings = c.out
 	sort.SliceStable(res.Findings, func(i, j int) bool {
@@ -286,6 +304,19 @@ func objKey(f *v1.RightsFinding) string {
 		return ""
 	}
 	return string(f.Object.Value)
+}
+
+// exportTokens builds the exported TokenSet from what the identity read returned. Complete needs a
+// domain SID, a non-empty tokenGroups and a sIDHistory that decoded.
+func (c *adCheck) exportTokens(groups, hist []sid.SID, histOK bool) TokenSet {
+	all := append([]sid.SID{c.idSID}, groups...)
+	all = append(all, hist...)
+	for _, s := range implicitNetworkLogonSIDs {
+		if v, err := sid.Parse(s); err == nil {
+			all = append(all, v)
+		}
+	}
+	return newTokenSet(c.idGUID, c.domSID, all, c.hasDom && len(groups) > 0 && histOK)
 }
 
 func (c *adCheck) sortedSet() []*member {
@@ -400,10 +431,14 @@ func notFound(err error) bool { return ad.CodeOf(err) == ad.CodeObjectNotFound }
 
 // ---- schema -------------------------------------------------------------------------------
 
-func (c *adCheck) attrByName(name string) (*SchemaObject, error)  { return c.byName(name, false) }
-func (c *adCheck) classByName(name string) (*SchemaObject, error) { return c.byName(name, true) }
+func (c *adCheck) attrByName(name string) (*provider.SchemaObject, error) {
+	return c.byName(name, false)
+}
+func (c *adCheck) classByName(name string) (*provider.SchemaObject, error) {
+	return c.byName(name, true)
+}
 
-func (c *adCheck) byName(name string, class bool) (*SchemaObject, error) {
+func (c *adCheck) byName(name string, class bool) (*provider.SchemaObject, error) {
 	key := fmt.Sprintf("%v|%s", class, strings.ToLower(name))
 	if o, ok := c.schName[key]; ok {
 		return o, nil
@@ -412,7 +447,7 @@ func (c *adCheck) byName(name string, class bool) (*SchemaObject, error) {
 	if err != nil {
 		return nil, err
 	}
-	var p *SchemaObject
+	var p *provider.SchemaObject
 	if found {
 		p = &o
 		c.schID[o.ID] = p
@@ -421,7 +456,7 @@ func (c *adCheck) byName(name string, class bool) (*SchemaObject, error) {
 	return p, nil
 }
 
-func (c *adCheck) byID(id adguid.GUID) (*SchemaObject, error) {
+func (c *adCheck) byID(id adguid.GUID) (*provider.SchemaObject, error) {
 	if o, ok := c.schID[id]; ok {
 		return o, nil
 	}
@@ -429,7 +464,7 @@ func (c *adCheck) byID(id adguid.GUID) (*SchemaObject, error) {
 	if err != nil {
 		return nil, err
 	}
-	var p *SchemaObject
+	var p *provider.SchemaObject
 	if found {
 		p = &o
 	}

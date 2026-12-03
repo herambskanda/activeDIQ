@@ -4,12 +4,17 @@ import { describe, expect, it } from "vitest";
 import type { ColumnInfo, DefinitionSummary, FilterView, Preset } from "./api";
 import {
   ageText,
+  basisText,
   buildRunBody,
   cellText,
+  detailIntegerText,
+  detailTimeText,
   EMPTY_VIEW,
   filterProblem,
   filtersTest,
+  gapText,
   hitHref,
+  isChangeHistory,
   operatorsFor,
   parseView,
   runKey,
@@ -42,10 +47,10 @@ const col = (id: string, type: string, extra: Partial<ColumnInfo> = {}): ColumnI
   ...extra,
 });
 const svc: FilterView = {
-  kind: "ReportFilterConditionView",
+  kind: "condition",
   column: "probable_service_account",
   operator: "equals",
-  values: [{ kind: "ReportValueBoolean", value: false }],
+  values: [{ kind: "boolean", value: false }],
 };
 
 describe("searchHits", () => {
@@ -99,6 +104,14 @@ describe("view in the address bar", () => {
 });
 
 describe("buildRunBody", () => {
+  it("sends the viewer's IANA time zone", () => {
+    const body = buildRunBody({ id: "usr-03", columns }, undefined, EMPTY_VIEW, "Europe/Berlin");
+    expect(body.timeZone).toBe("Europe/Berlin");
+    expect(buildRunBody({ id: "usr-03", columns }, undefined, EMPTY_VIEW, null)).not.toHaveProperty(
+      "timeZone",
+    );
+  });
+
   const columns = [col("name", "text"), col("days_since", "integer")];
   const preset = {
     id: "inactive",
@@ -110,7 +123,7 @@ describe("buildRunBody", () => {
   } as Preset;
   it("sends only the preset for an unchanged view", () => {
     expect(
-      buildRunBody({ id: "usr-03", columns }, preset, { ...EMPTY_VIEW, preset: "inactive" }),
+      buildRunBody({ id: "usr-03", columns }, preset, { ...EMPTY_VIEW, preset: "inactive" }, null),
     ).toEqual({
       definitionId: "usr-03",
       presetId: "inactive",
@@ -123,8 +136,8 @@ describe("buildRunBody", () => {
     });
     expect(body.parameters?.filters).toHaveLength(2);
     expect(body.parameters?.filters?.[1]).toMatchObject({
-      kind: "ReportFilterCompare",
-      value: { kind: "ReportValueInteger", value: 10 },
+      kind: "compare",
+      value: { kind: "integer", value: 10 },
     });
   });
   it("drops only the service-account test when they are shown", () => {
@@ -141,7 +154,7 @@ describe("buildRunBody", () => {
       columns: ["name"],
     });
     expect(body.parameters).toEqual({
-      period: { kind: "ReportPeriodLastDays", days: 30 },
+      period: { kind: "last_days", days: 30 },
       columns: ["name"],
     });
   });
@@ -149,7 +162,7 @@ describe("buildRunBody", () => {
 
 describe("filters", () => {
   it("finds and removes a test of one column, even inside a group", () => {
-    const group: FilterView = { kind: "ReportFilterGroupView", match: "all", filters: [svc] };
+    const group: FilterView = { kind: "group", match: "all", filters: [svc] };
     expect(filtersTest([group], "probable_service_account")).toBe(true);
     expect(withoutColumn([group], "probable_service_account")).toEqual([]);
     expect(filtersTest([], "probable_service_account")).toBe(false);
@@ -165,7 +178,7 @@ describe("filters", () => {
     expect(
       toFilter({ column: "n", operator: "within_last", value: "7" }, [col("n", "time")]),
     ).toMatchObject({
-      kind: "ReportFilterRelative",
+      kind: "relative_time",
       days: 7,
     });
   });
@@ -174,13 +187,13 @@ describe("filters", () => {
 describe("cells", () => {
   const c = col("status", "enum", { choices: [{ id: "on", label: "Enabled" }] });
   it("renders every kind as plain text", () => {
-    expect(cellText({ kind: "ReportCellText", value: "<b>x</b>" }, undefined)).toBe("<b>x</b>");
-    expect(cellText({ kind: "ReportValueEnum", value: "on" }, c)).toBe("Enabled");
-    expect(cellText({ kind: "ReportCellTextList", value: ["a", "b"] }, undefined)).toBe("a; b");
-    expect(cellText({ kind: "ReportCellNever" }, undefined)).toBe("Never");
-    expect(cellText({ kind: "ReportCellAbsent" }, undefined)).toBe("—");
-    expect(cellText({ kind: "ReportCellUnknown" }, undefined)).toBe("Unknown (input missing)");
-    expect(cellText({ kind: "ReportValueBoolean", value: true }, undefined)).toBe("Yes");
+    expect(cellText({ kind: "text", value: "<b>x</b>" }, undefined)).toBe("<b>x</b>");
+    expect(cellText({ kind: "enum", value: "on" }, c)).toBe("Enabled");
+    expect(cellText({ kind: "textList", value: ["a", "b"] }, undefined)).toBe("a; b");
+    expect(cellText({ kind: "never" }, undefined)).toBe("Never");
+    expect(cellText({ kind: "absent" }, undefined)).toBe("—");
+    expect(cellText({ kind: "unknown" }, undefined)).toBe("Unknown (input missing)");
+    expect(cellText({ kind: "boolean", value: true }, undefined)).toBe("Yes");
   });
 });
 
@@ -191,5 +204,28 @@ describe("ageText", () => {
     expect(ageText(new Date("2026-10-31T11:15:00Z"), now)).toBe("45 min ago");
     expect(ageText(new Date("2026-10-31T09:00:00Z"), now)).toBe("3 h ago");
     expect(ageText(new Date("2026-10-28T12:00:00Z"), now)).toBe("3 days ago");
+  });
+});
+
+describe("the open row is in the address bar but is not part of the run", () => {
+  it("round-trips ?row= and leaves the run key alone", () => {
+    const v = parseView(new URLSearchParams("preset=modified&row=abc&sort=name"));
+    expect(v.row).toBe("abc");
+    expect(viewToSearch(v)).toContain("row=abc");
+    expect(runKey(v)).toBe(runKey({ ...v, row: null }));
+    expect(runKey(v)).not.toContain("row");
+  });
+});
+
+describe("detail text never turns an unknown into blank or zero", () => {
+  it("says what is missing", () => {
+    expect(detailTimeText({ kind: "unknown", reason: "x" } as never)).toBe("Not recorded");
+    expect(detailIntegerText({ kind: "unknown", reason: "x" } as never)).toBe("Not recorded");
+    expect(detailIntegerText({ kind: "integer", value: "0" })).toBe("0");
+    expect(gapText({ kind: "unknown", reason: "x" } as never)).toMatch(/No earlier observation/);
+    expect(gapText({ kind: "integer", value: "23" })).toBe("23 min between change and observation");
+    expect(basisText("origin")).toBe("DC time, originating");
+    expect(isChangeHistory({ dataset: "inventory.object_changes" })).toBe(true);
+    expect(isChangeHistory({ dataset: "inventory.users" })).toBe(false);
   });
 });

@@ -20,6 +20,7 @@ import (
 
 	tunnelserver "github.com/skenzeriq/activediq/internal/compose/server"
 	"github.com/skenzeriq/activediq/internal/platform/fleet"
+	"github.com/skenzeriq/activediq/internal/platform/fleet/fleettest"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/gateway"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
@@ -62,10 +63,10 @@ func startTunnel(t *testing.T, srv *storetest.Server) (*rig, *gateway.Hub, *recS
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	ca := newAuthority(t, "tenant client CA")
-	srvCA := newAuthority(t, "installation server CA")
-	cm := &comps{}
-	gw, err := gateway.NewGateway(gateway.Config{Methods: classes(), CAs: cas{tid: {ca.cert}}, Components: cm, Recheck: 50 * time.Millisecond})
+	ca := fleettest.NewAuthority(t, "tenant client CA")
+	srvCA := fleettest.NewAuthority(t, "installation server CA")
+	cm := &fleettest.Components{}
+	gw, err := gateway.NewGateway(gateway.Config{Methods: fleettest.Methods(fleetv1.Fleet_ServiceDesc), CAs: fleettest.CAs{tid: {ca.Cert}}, Components: cm, Recheck: 50 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,8 +80,8 @@ func startTunnel(t *testing.T, srv *storetest.Server) (*rig, *gateway.Hub, *recS
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool := gateway.NewCAIndex([]*x509.Certificate{ca.cert})
-	gs, err := gw.NewServer(srvCA.serverCert(t), func() *gateway.CAIndex { return pool }, func(r grpc.ServiceRegistrar) {
+	pool := gateway.NewCAIndex([]*x509.Certificate{ca.Cert})
+	gs, err := gw.NewServer(srvCA.ServerCert(t), func() *gateway.CAIndex { return pool }, func(r grpc.ServiceRegistrar) {
 		fleetv1.RegisterFleetServer(r, svc)
 	})
 	if err != nil {
@@ -98,7 +99,7 @@ func startTunnel(t *testing.T, srv *storetest.Server) (*rig, *gateway.Hub, *recS
 // openTunnel dials as comp and returns the stream and a channel of the frames the server sends.
 func openTunnel(t *testing.T, r *rig, comp string) (grpc.BidiStreamingClient[fleetv1.TunnelFrame, fleetv1.TunnelFrame], <-chan *fleetv1.TunnelFrame) {
 	t.Helper()
-	c := r.ca.clientCert(t, r.tid, comp)
+	c := r.ca.ClientCert(t, r.tid, comp)
 	s, err := fleetv1.NewFleetClient(r.conn(t, &c)).Tunnel(context.Background())
 	if err != nil {
 		t.Fatal(err)

@@ -42,6 +42,10 @@ type Cycle struct {
 	// each as a successful pass as of Observed (D6), whether or not the pass observed anything: a quiet
 	// domain returns no changes and is still fresh. A pass that failed or is incomplete is not listed.
 	PassNCs []GUID
+	// Refusals are the entries each completed pass refused as malformed, recorded with the pass as the
+	// naming context's refusal finding. A pass in PassNCs with no item here refused nothing, which
+	// clears its finding. Each NC must be in PassNCs.
+	Refusals []PassRefusals
 }
 
 // Ingested is the outcome of Ingest.
@@ -73,6 +77,10 @@ const (
 	maxCandidate = 3
 )
 
+// IngestBatchSize is how many observations one ingest batch holds: a cycle driver hands Ingest at most this
+// many at a time, one tenant transaction per batch.
+const IngestBatchSize = ingestBatch
+
 // Ingest populates the cycle's observations, then re-evaluates the gate for each Entra tenant the
 // connection feeds or is: an Entra cycle re-judges its own users and groups, an AD cycle re-judges the
 // tenants its domains are linked to (the AD side of a pair changed). Per Entra object it judges every
@@ -101,6 +109,16 @@ func (g Ingester) Ingest(ctx context.Context, tx store.Tx, c Cycle) (Ingested, e
 	}
 	for _, nc := range c.PassNCs {
 		if err := (Writer{}).RecordPass(ctx, tx, c.Connection, nc, c.Observed); err != nil {
+			return out, err
+		}
+		var pr PassRefusals
+		for _, r := range c.Refusals {
+			if r.NC == nc {
+				pr = r
+			}
+		}
+		pr.NC = nc
+		if err := (Writer{}).RecordRefusals(ctx, tx, c.Connection, pr, c.Observed); err != nil {
 			return out, err
 		}
 	}
