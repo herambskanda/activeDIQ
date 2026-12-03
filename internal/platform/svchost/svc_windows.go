@@ -6,10 +6,9 @@ import (
 	"context"
 	"fmt"
 	"time"
-	"unsafe"
 
-	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/eventlog"
 )
 
 // Event IDs written to the Application log by source EventSource (documented in the server runbook). They
@@ -26,49 +25,35 @@ const (
 // rather than killed by the SCM with no log line.
 const stopGrace = 25 * time.Second
 
-var (
-	advapi             = windows.NewLazySystemDLL("advapi32.dll")
-	procRegisterSource = advapi.NewProc("RegisterEventSourceW")
-	procDeregisterSrc  = advapi.NewProc("DeregisterEventSource")
-	procReportEvent    = advapi.NewProc("ReportEventW")
-)
-
-const (
-	evError = 1
-	evInfo  = 4
-)
-
-// eventLog writes to the Application log. Contract:
+// eventLog writes to the Application log through x/sys/windows/svc/eventlog (RegisterEventSource and
+// ReportEvent; no unsafe in our code). Contract:
 // https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-reporteventw
-type eventLog struct{ h uintptr }
+type eventLog struct{ l *eventlog.Log }
 
 func openEventLog(source string) *eventLog {
-	p, err := windows.UTF16PtrFromString(source)
+	l, err := eventlog.Open(source)
 	if err != nil {
-		return nil
-	}
-	h, _, _ := procRegisterSource.Call(0, uintptr(unsafe.Pointer(p)))
-	if h == 0 {
 		return nil // best effort: a missing source must not stop the service
 	}
-	return &eventLog{h: h}
+	return &eventLog{l: l}
 }
 
 func (l *eventLog) close() {
 	if l != nil {
-		_, _, _ = procDeregisterSrc.Call(l.h)
+		_ = l.l.Close()
 	}
 }
 
-func (l *eventLog) report(kind uintptr, id uint32, msg string) {
-	if l == nil {
-		return
+func (l *eventLog) info(id uint32, msg string) {
+	if l != nil {
+		_ = l.l.Info(id, msg)
 	}
-	s, err := windows.UTF16PtrFromString(msg)
-	if err != nil {
-		return
+}
+
+func (l *eventLog) failure(id uint32, msg string) {
+	if l != nil {
+		_ = l.l.Error(id, msg)
 	}
-	_, _, _ = procReportEvent.Call(l.h, kind, 0, uintptr(id), 0, 1, 0, uintptr(unsafe.Pointer(&s)), 0)
 }
 
 // IsService reports whether the process was started by the SCM.
@@ -100,17 +85,17 @@ func (h *handler) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- sv
 	res := make(chan error, 1)
 	go func() { res <- Serve(h.role, stop, stopGrace) }()
 	st <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
-	h.log.report(evInfo, EventStarted, "activeDIQ server started")
+	h.log.info(EventStarted, "activeDIQ server started")
 	stopping := false
 	for {
 		select {
 		case err := <-res:
 			if err != nil {
-				h.log.report(evError, EventFailed, fmt.Sprintf("activeDIQ server stopped: %v", err))
+				h.log.failure(EventFailed, fmt.Sprintf("activeDIQ server stopped: %v", err))
 				return true, 1
 			}
 			if stopping {
-				h.log.report(evInfo, EventStopped, "activeDIQ server stopped on request")
+				h.log.info(EventStopped, "activeDIQ server stopped on request")
 			}
 			return false, 0
 		case c := <-req:
