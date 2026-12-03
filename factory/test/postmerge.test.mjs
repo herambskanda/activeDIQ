@@ -193,7 +193,7 @@ async function goRed(f, d, violations, minute) {
   await verify(d);
 }
 
-test('raise_ticket: a new finding on main opens one ready P0 bug naming it; a second red run while it is open adds none', async () => {
+test('raise_ticket: a new finding on main opens one ready P0 bug naming it; the same finding again adds none, another one does', async () => {
   const f = setup({ gate: { cooldown_minutes: 0, raise_ticket: true } });
   try {
     const d = dispatcher(f);
@@ -207,9 +207,12 @@ test('raise_ticket: a new finding on main opens one ready P0 bug naming it; a se
     assert.match(t.body, /violations 1/, 'names what landed since the last check');
     assert.ok(events(f).some((x) => x.includes(`${t.id} raised (P0)`)));
 
-    await goRed(f, d, [V('a.go', 1, 'bad thing'), V('b.go', 2, 'worse thing')], 2);
-    assert.equal(mainRed(f).length, 1, 'one open ticket covers it');
+    await goRed(f, d, [], 2);
+    await goRed(f, d, [V('a.go', 1, 'bad thing')], 3);
+    assert.equal(mainRed(f).length, 1, 'the open ticket lists it');
     assert.ok(events(f).some((x) => /already open for it, so no second ticket/.test(x)));
+    await goRed(f, d, [V('a.go', 1, 'bad thing'), V('b.go', 2, 'worse thing')], 4);
+    assert.equal(mainRed(f).length, 2, 'a finding the open ticket does not list gets its own');
   } finally { f.cleanup(); }
 });
 

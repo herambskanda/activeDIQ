@@ -33,7 +33,8 @@ import { candidateKey, launchGate, selectCandidates } from './candidates.mjs';
 import { setting } from './settings.mjs';
 import { EMBARGO_TAG, GATE_FIRST_TAG, PARKED_TAG, mergeHold, orderDoneQueue } from './mergequeue.mjs';
 import { preDoneSettings } from './predone.mjs';
-import { fullRunJudged, fullRunNoVerdict, guardFor, watchUnverified } from './safetynet.mjs';
+import { fullRunJudged, fullRunNoVerdict, guardFor, redRerunDue, watchUnverified } from './safetynet.mjs';
+import { mainRedCoverage } from './mainred.mjs';
 import { applyMigrationRenumber, blockedNote, completeBaselineFor, extractFindings, lightEnv, outputOfFailedTarget, preMergeSettings, readLog, runPreMergeTrain, shownArgv, splitTrain, unreadMove } from './premerge.mjs';
 import { adoptBaseline, postMergeVerifySettings, readKnownFindings, runPostMergeVerify } from './postmerge.mjs';
 import { git } from './git.mjs';
@@ -979,10 +980,14 @@ export class Dispatcher {
     if (!sha) return;
     const known = readKnownFindings(ctx);
     const overdue = guarded && watchUnverified(ctx, settings, known?.sha !== sha, this.#nowMs());
-    if (this.verifyRun || known?.sha === sha) return; // running, or nothing has landed since the last check
-    // A complete gate run on this exact tree already checked it: adopt its findings, run nothing (T-2618).
-    const guard = guarded ? guardFor(ctx) : null;
-    const base = await completeBaselineFor(ctx, gateRun, sha);
+    // A red full run of a commit `main` still sits on is run again (`red_reruns`): one flaky run must not keep the
+    // affected-only gate off until something else merges, which with the full gate back on can take hours.
+    const again = guarded && known?.sha === sha && redRerunDue(ctx, settings, sha);
+    if (this.verifyRun || (known?.sha === sha && !again)) return; // running, or nothing has landed since the last check
+    const guard = guarded ? { ...guardFor(ctx), replace: again } : null;
+    // A complete gate run on this exact tree already checked it: adopt its findings, run nothing (T-2618). Not for a
+    // second run: the saved result of this tree is the red one.
+    const base = again ? null : await completeBaselineFor(ctx, gateRun, sha);
     if (base) {
       const result = adoptBaseline(ctx, sha, base);
       appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `post-merge: ${shortSha(sha)} was already checked by the merge gate's ${gateRun.argv.join(' ')} run (${base.name}); its findings are the known findings and no second run is made` });
@@ -1071,7 +1076,7 @@ export class Dispatcher {
       await this.reportVerify(settings, sha, await runPostMergeVerify(ctx, settings, sha, { signal }), previousSha);
       return;
     }
-    appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `post-merge: the full run of ${ctx.config.dispatcher.main_branch} ${shortSha(sha)} starts (${shownArgv(settings.argv)})` });
+    appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `post-merge: the full run of ${ctx.config.dispatcher.main_branch} ${shortSha(sha)} starts (${shownArgv(settings.argv)})${guard.replace ? '; this commit was red, so it is run once more' : ''}` });
     let result;
     try {
       result = await runPostMergeVerify(ctx, settings, sha, { signal, guard });
@@ -1098,30 +1103,46 @@ export class Dispatcher {
         + (mergedSince.length ? ` Landed since the last check: ${mergedSince.join(' | ')}.` : '')
         + ` Logging only — no auto-revert, nothing is blocked. Log: ${result.log}`,
     });
-    if (settings.raise_ticket) this.raiseMainRedTicket(sha, result, mergedSince);
+    if (settings.raise_ticket) await this.raiseMainRedTicket(sha, result, mergedSince);
   }
 
   /**
-   * `main` went red after merges landed: open one P0 bug so the regression has an owner instead of a
-   * line on the board. At most one such ticket is open at a time (tag `main-red`); a second red result
-   * while it is open is already covered by it, since it asks for `make ci-full` to pass on main.
+   * `main` went red after merges landed: open one P0 bug so the regression has an owner instead of a line on the board.
+   * No ticket is opened for findings an open `main-red` ticket lists and can be worked (`lib/mainred.mjs`); findings
+   * only stuck tickets list get a new one, at most two per finding, after which the CEO is told.
+   * @returns {Promise<string>} the ticket that stands for the findings
    */
-  raiseMainRedTicket(sha, result, mergedSince, guard = null) {
+  async raiseMainRedTicket(sha, result, mergedSince, guard = null) {
     const { ctx } = this;
-    const open = listEntities(ctx, 'tickets').find((t) => (t.tags ?? []).includes('main-red') && !['done', 'cancelled'].includes(t.status));
-    if (open) {
-      appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', ticket: open.id, text: `main is red again at ${shortSha(sha)}; ${open.id} is already open for it, so no second ticket was raised` });
-      return open.id;
+    const found = await mainRedCoverage(ctx, result.newFindings, sha);
+    if (!found.uncovered.length) {
+      appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', ticket: found.by[0], text: `main is red again at ${shortSha(sha)}; ${found.by.join(', ')} ${found.by.length > 1 ? 'are' : 'is'} already open for it, so no second ticket was raised` });
+      return found.by[0];
     }
+    const cannot = found.stuck.map((t) => `${t.id} lists some of these but cannot be worked: ${t.why}.`).join('\n');
+    if (found.hopeless) {
+      const title = `main is red and nobody can work the tickets for it: ${found.stuck.map((t) => t.id).join(', ')}`;
+      appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', ticket: found.stuck[0].id, text: `main is red again at ${shortSha(sha)}; ${cannot.replace(/\n/g, ' ')} No further ticket is raised` });
+      if (!listEntities(ctx, 'actions').some((a) => a.title === title && a.status !== 'done')) {
+        createAction(ctx, { title, detail: `${cannot}\nFindings: ${found.uncovered.slice(0, 10).join(' | ')}. Log: ${result.log}`, why: 'Two tickets already list these findings and neither can be worked; until one is unblocked, nobody is fixing main.', by: 'dispatcher' });
+      }
+      return found.stuck[0].id;
+    }
+    const news = found.uncovered;
+    const also = [
+      found.by.length ? `Also red, already listed by ${found.by.join(', ')}: ${result.newFindings.length - news.length} finding(s).` : null,
+      cannot || null,
+    ].filter(Boolean).join('\n');
     const main = ctx.config.dispatcher.main_branch;
-    const shown = result.newFindings.slice(0, 20);
+    const shown = news.slice(0, 20);
     const ticket = createTicket(ctx, {
-      title: `${main} is red: ${result.newFindings.length} new finding(s) in the scheduled full check at ${shortSha(sha)}`,
+      title: `${main} is red: ${news.length} new finding(s) in the scheduled full check at ${shortSha(sha)}`,
       type: 'bug', owner: 'backend-engineer', priority: 'P0', status: 'ready', tags: ['main-red'],
       summary: guard
-        ? `The full run of ${main} at ${shortSha(sha)} shows ${result.newFindings.length} finding(s) the last green full run did not have, twice. A merge that was gated on its affected jobs only let it in. Until a full run of ${main} is green again every merge runs the full gate.`
-        : `The post-merge full check (${postMergeVerifySettings(ctx.config).argv.join(' ')}) on ${main} at ${shortSha(sha)} found ${result.newFindings.length} finding(s) it did not have at the previous check. ${main} stays red, so the merge gate keeps refusing tickets for faults that are not theirs, until this is fixed.`,
-      body: `New findings:\n${shown.map((f) => `- ${f}`).join('\n')}${result.newFindings.length > shown.length ? '\n- …' : ''}\n\nLanded since the last ${guard ? 'green full run' : 'check'}:\n${mergedSince.length ? mergedSince.map((m) => `- ${m}`).join('\n') : '- (not known)'}\n\nLog: ${result.log}`,
+        ? `The full run of ${main} at ${shortSha(sha)} shows ${news.length} finding(s) the last green full run did not have, twice. A merge that was gated on its affected jobs only let it in. Until a full run of ${main} is green again every merge runs the full gate.`
+        : `The post-merge full check (${postMergeVerifySettings(ctx.config).argv.join(' ')}) on ${main} at ${shortSha(sha)} found ${news.length} finding(s) it did not have at the previous check. ${main} stays red, so the merge gate keeps refusing tickets for faults that are not theirs, until this is fixed.`,
+      body: `New findings:\n${shown.map((f) => `- ${f}`).join('\n')}${news.length > shown.length ? '\n- …' : ''}\n\nLanded since the last ${guard ? 'green full run' : 'check'}:\n${mergedSince.length ? mergedSince.map((m) => `- ${m}`).join('\n') : '- (not known)'}${also ? `\n\n${also}` : ''}\n\nLog: ${result.log}`,
+      meta: { kind: 'main-red', sha, findings: news },
       acceptance: [`Each finding above is fixed (or shown to be a false positive and the check corrected), and the full check passes on ${main} with none of them.`, 'The cause is named: the ticket whose merge introduced it, and why the pre-merge gate did not catch it.'],
     }, 'dispatcher');
     appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: `${ticket.id} raised (P0): ${main} is red at ${shortSha(sha)}` });

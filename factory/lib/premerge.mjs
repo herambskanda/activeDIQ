@@ -885,10 +885,10 @@ async function treeOf(ctx, rev) {
  * next `main` when the merge lands as gated, so the next gate (the second half of a split train, the
  * next train) does not run it again.
  */
-async function recordBaseline(ctx, settings, tree, result, name, startedAt) {
+async function recordBaseline(ctx, settings, tree, result, name, startedAt, { replace = false } = {}) {
   if (!tree) return;
   const file = path.join(cacheDir(ctx), `baseline-tree-${tree.slice(0, 12)}-${argvTag(settings)}.json`);
-  if (isCompleteEntry(file)) return;
+  if (!replace && isCompleteEntry(file)) return;
   fs.mkdirSync(cacheDir(ctx), { recursive: true });
   // `complete`: every job of the command ran on this very tree (a merge result only gets here after a pass that made sure of it).
   writeWhole(file, { code: result.code, findings: [...result.findings], log: result.log, tree, from: name, parser: FINDINGS_PARSER, complete: true, ...(settings.partial ? { partial: true } : {}) }, runTag());
@@ -1250,10 +1250,11 @@ function fromFailedJobs(findings, log) {
  * not have, and save the result as the full result of this tree for later gates. Throws when there is no verdict.
  *
  * @param {object} run `{dir, sha, argv, ran: {code}, log, accepted: Map|null, startedAt, signal}`; `accepted`: the
- *   findings of the last good full run (null: there is none, so nothing is new)
+ *   findings of the last good full run (null: there is none, so nothing is new); `replace`: this is a second run of a red
+ *   commit, and its result takes the place of the saved one
  * @returns {Promise<{findings: Map<string, number>, fresh: string[], dropped: string[]}>}
  */
-export async function settleFullRun(ctx, { dir, sha, argv, ran, log, accepted, startedAt, signal }) {
+export async function settleFullRun(ctx, { dir, sha, argv, ran, log, accepted, replace = false, startedAt, signal }) {
   const gate = preMergeSettings(ctx.config);
   const settings = { ...gate, argv, retry_failed_jobs: true };
   const roots = [fs.realpathSync(dir), dir];
@@ -1294,7 +1295,7 @@ export async function settleFullRun(ctx, { dir, sha, argv, ran, log, accepted, s
   // Only a run of exactly the gate's command, with every job run, may stand for it.
   if (complete && argvTag({ argv }) === argvTag(gate)) {
     const tree = await treeOf(ctx, sha);
-    await recordBaseline(ctx, gate, tree, { code: findings.size ? ran.code : 0, findings, log }, 'full run of main', startedAt);
+    await recordBaseline(ctx, gate, tree, { code: findings.size ? ran.code : 0, findings, log }, 'full run of main', startedAt, { replace });
   }
   return { findings, fresh: fresh.map((f) => f.key), dropped };
 }

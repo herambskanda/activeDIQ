@@ -456,11 +456,13 @@ The result is an ordinary `make` command with the package lists as variables, so
 | Outcome of a full run | Effect |
 | --- | --- |
 | no finding beyond the last green run's | it is the new green run; its result is a full result of that tree; a fallback ends |
-| a new finding that shows again on a re-run of its job | fallback: **every merge runs the whole gate**; one P0 ticket (tag `main-red`) names the merges since the last green run |
+| a new finding that shows again on a re-run of its job | fallback: **every merge runs the whole gate**; a P0 ticket (tag `main-red`, see below) names the merges since the last green run; while `main` stays on that commit it is run `red_reruns` (live: 1) more times |
 | a new finding that does not show twice | logged, counts as green |
 | timeout, killed job, hung, jobs that never ran, broken tree | no verdict: nothing accepted, nothing blamed, tried again after the cooldown; the second in a row: fallback and a CEO action |
 | stopped by a stop or restart | counts as nothing |
 | no verdict at all for 24 h while `main` is ahead | fallback and a CEO action |
+
+**When it comes back:** with the first full run of `main` that shows nothing beyond the last green one: of a later commit (a full gate run of exactly that tree counts), or the second run of the red commit itself, made after the cooldown so that one flaky run does not keep the fallback until something else merges. A second run replaces the saved red result of the tree. A commit red `red_reruns` + 1 times is not run again.
 
 The fallback lives in `state/affected-gate.json` (`fallback`, `green`, `noVerdict`, `unverifiedSince`); an unreadable file is a fallback. A finding accepted as `main`'s must be fixed, or the file removed by hand, for the fallback to end.
 
@@ -521,9 +523,15 @@ Test: `factory/test/shadowgate.test.mjs`.
 
 `dispatcher.post_merge_verify.raise_ticket` (default `false`, on in the live config): when the scheduled
 `make -k ci-full` on `main` finds something it did not have at the previous check, the dispatcher also
-opens one `ready` P0 bug tagged `main-red` (findings, what landed since, the log). At most one such
-ticket is open at a time; a further red run while it is open only adds an event. Without it the
-check only posts a board event, which nobody owns.
+opens a `ready` P0 bug tagged `main-red` (findings, what landed since, the log). It opens none when
+every finding is listed by an open `main-red` ticket that can be worked: one in progress, review or QA; a
+`ready` one with no open decision whose unfinished dependencies are all being worked on; or a `done` one
+whose branch is not yet in the tested commit. A blocked or backlog ticket, one waiting on work nobody
+has, and one whose fix the tested commit holds stand for nothing, so the findings get a new ticket (only
+those no workable ticket lists). A Go test counts as one finding whichever subtest failed; random ids in
+a line do not count. When two stuck tickets already list every such finding no third is raised and the
+CEO gets an action (`lib/mainred.mjs`). Without `raise_ticket` the check only posts a board event, which
+nobody owns.
 
 **When the post-merge check runs (T-2618).** `maybeVerifyMain` checks each `main` sha once, in this order:
 (1) a sha already checked is skipped; (2) if a complete merge-gate run (`pre_merge.argv`, `make ci`) saved a result

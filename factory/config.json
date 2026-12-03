@@ -115,6 +115,7 @@
       "max_wait_minutes": 240,
       "max_no_verdict": 2,
       "max_unverified_hours": 24,
+      "red_reruns": 1,
       "nice": 10
     },
     "permission_mode": "auto",
