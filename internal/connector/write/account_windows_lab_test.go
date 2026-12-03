@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/skenzeriq/activediq/internal/connector/ad"
+	adprov "github.com/skenzeriq/activediq/internal/connector/provider/ad"
 	"github.com/skenzeriq/activediq/internal/connector/tier0"
 	"github.com/skenzeriq/activediq/internal/directory/accountkind"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
@@ -126,7 +127,7 @@ func newWLRig(t *testing.T) *wlRig {
 	if err := admin.Bind("Administrator@"+wlUPN, env["WIN_LAB_ADMIN_PASSWORD"]); err != nil {
 		t.Fatal(err)
 	}
-	prov := NewADProvider(sess, nil, adIdentity(), &memPins{})
+	prov := adprov.NewADProvider(sess, nil, adIdentity(), &memPins{})
 	prov.Dynamic = &stubGuard{}
 	dc, err := prov.BoundDC(ctx)
 	if err != nil {
@@ -324,15 +325,6 @@ func wantOutcome(t *testing.T, what string, resp *connectorv1.ApplyResponse, err
 	if len(resp.GetReadBack().GetAttributes()) == 0 {
 		t.Fatalf("%s: no read-back", what)
 	}
-}
-
-func wantCode(t *testing.T, what string, err error, want connectorv1.ErrorCode) *connectorv1.ConnectorError {
-	t.Helper()
-	ce := connErr(t, err)
-	if ce.GetCode() != want {
-		t.Fatalf("%s: code %s, want %s", what, ce.GetCode(), want)
-	}
-	return ce
 }
 
 const (
