@@ -316,26 +316,26 @@ const insertClosureSQL = `WITH fresh AS (
 		     WHEN l.link_attr = 'primary_group' THEN 'primary_group'
 		     ELSE 'direct' END AS edge_kind,
 		r.depth + 1 AS depth,
-		CASE WHEN r.depth > 0 THEN r.via || r.grp ELSE '{}'::uuid[] END AS via
-	FROM jsonb_to_recordset($2::jsonb) AS r(root uuid, grp uuid, depth int, via uuid[])
+		CASE WHEN r.depth > 0 THEN r.grp END AS parent_guid
+	FROM jsonb_to_recordset($2::jsonb) AS r(root uuid, grp uuid, depth int)
 	JOIN public.links l ON l.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND l.connection_id = $1::uuid
 		AND l.source_guid = r.grp AND l.link_attr IN ('member', 'primary_group') AND l.state = 'active'
 	ORDER BY r.root, l.target_guid, r.depth, r.grp, (l.link_attr = 'primary_group')
 ), written AS (
-	INSERT INTO public.inventory_group_members AS m (tenant_id, connection_id, group_guid, member_guid, edge_kind, depth, via)
-	SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, group_guid, member_guid, edge_kind, depth, via FROM fresh
+	INSERT INTO public.inventory_group_members AS m (tenant_id, connection_id, group_guid, member_guid, edge_kind, depth, parent_guid)
+	SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, group_guid, member_guid, edge_kind, depth, parent_guid FROM fresh
 	ON CONFLICT (tenant_id, connection_id, group_guid, member_guid) DO UPDATE
-		SET edge_kind = EXCLUDED.edge_kind, depth = EXCLUDED.depth, via = EXCLUDED.via, cut = false
-		WHERE (m.edge_kind, m.depth, m.via, m.cut) IS DISTINCT FROM (EXCLUDED.edge_kind, EXCLUDED.depth, EXCLUDED.via, false)
+		SET edge_kind = EXCLUDED.edge_kind, depth = EXCLUDED.depth, parent_guid = EXCLUDED.parent_guid, cut = false
+		WHERE (m.edge_kind, m.depth, m.parent_guid, m.cut) IS DISTINCT FROM (EXCLUDED.edge_kind, EXCLUDED.depth, EXCLUDED.parent_guid, false)
 )
 SELECT group_guid::text, member_guid::text FROM fresh`
 
 // markOverBudgetSQL gives each group left unexpanded its one marker row (group = member).
-const markOverBudgetSQL = `INSERT INTO public.inventory_group_members (tenant_id, connection_id, group_guid, member_guid, edge_kind, depth, via)
-	SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, g, g, 'over_budget', 1, '{}'::uuid[]
+const markOverBudgetSQL = `INSERT INTO public.inventory_group_members (tenant_id, connection_id, group_guid, member_guid, edge_kind, depth, parent_guid)
+	SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, g, g, 'over_budget', 1, NULL
 	FROM unnest($2::uuid[]) AS g
 	ON CONFLICT (tenant_id, connection_id, group_guid, member_guid) DO UPDATE
-		SET edge_kind = EXCLUDED.edge_kind, depth = EXCLUDED.depth, via = EXCLUDED.via, cut = false
+		SET edge_kind = EXCLUDED.edge_kind, depth = EXCLUDED.depth, parent_guid = EXCLUDED.parent_guid, cut = false
 	RETURNING group_guid::text, member_guid::text`
 
 type liveSet struct {
@@ -567,10 +567,9 @@ const markCutSQL = `UPDATE public.inventory_group_members m SET cut = true
 		AND l.source_guid = c.grp AND l.link_attr IN ('member', 'primary_group') AND l.state = 'active')`
 
 type reachRow struct {
-	Root  string   `json:"root"`
-	Grp   string   `json:"grp"`
-	Depth int      `json:"depth"`
-	Via   []string `json:"via"`
+	Root  string `json:"root"`
+	Grp   string `json:"grp"`
+	Depth int    `json:"depth"`
 }
 
 // nestingEdges returns, for every live group of the connection, its live group members:
@@ -604,24 +603,21 @@ func nestingEdges(ctx context.Context, tx store.Tx, connection ConnectionID) (ma
 }
 
 // reachFrom walks the nesting edges breadth first from root and returns every group it reaches,
-// root first at depth 0, each with its shortest chain of intermediate groups (nearest the root first).
+// root first at depth 0. The path to a group is not stored per row: a member row keeps its holder (parent_guid) and the
+// holder's own row keeps its own, so the path is rebuilt at read time (T-1176).
 // A group at the depth cap is not descended into; it is returned in the second result (Root, Grp) so its
 // member row is flagged. A group is visited once, so cycles end. Level by level and in GUID order, the parent of a group is the
 // lowest-GUID group of the previous level that holds it, which makes the chain deterministic.
 func reachFrom(root string, edges map[string][]string) (reached, cut []reachRow) {
-	type node struct {
-		depth int
-		via   []string
-	}
-	seen := map[string]node{root: {}}
-	out := []reachRow{{Root: root, Grp: root, Depth: 0, Via: []string{}}}
+	seen := map[string]bool{root: true}
+	out := []reachRow{{Root: root, Grp: root, Depth: 0}}
 	cutSeen := map[string]bool{}
 	frontier := []string{root}
 	for depth := 1; len(frontier) > 0; depth++ {
 		var next []string
 		for _, g := range frontier {
 			for _, c := range edges[g] {
-				if _, ok := seen[c]; ok {
+				if seen[c] {
 					continue
 				}
 				if depth >= maxClosureDepth {
@@ -631,15 +627,9 @@ func reachFrom(root string, edges map[string][]string) (reached, cut []reachRow)
 					}
 					continue
 				}
-				n := node{depth: depth}
-				if depth > 1 {
-					n.via = append(append(make([]string, 0, depth), seen[g].via...), g)
-				} else {
-					n.via = []string{}
-				}
-				seen[c] = n
+				seen[c] = true
 				next = append(next, c)
-				out = append(out, reachRow{Root: root, Grp: c, Depth: depth, Via: n.via})
+				out = append(out, reachRow{Root: root, Grp: c, Depth: depth})
 			}
 		}
 		sort.Strings(next)

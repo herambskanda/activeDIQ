@@ -364,8 +364,7 @@ type rigOpt struct {
 
 func newPRig(t *testing.T, s *storetest.Server, o rigOpt) *prig {
 	t.Helper()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	ctx := context.Background()
 	db, err := store.Open(ctx, store.Config{DSN: d.AppDSN()})
 	if err != nil {

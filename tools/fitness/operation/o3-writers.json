@@ -604,7 +604,9 @@
       "ticket": "T-1221",
       "callers": [
         "internal/compose/server.firstOwners.CreateFirstOwner",
-        "internal/compose/server.createLocalAccount"
+        "internal/compose/server.createLocalAccount",
+        "internal/compose/server.bootstrapTenant",
+        "internal/compose/server.provisionTenant"
       ],
       "reason": "Idempotent seed of the built-in roles of a new tenant, in the tenant's bootstrap transaction. Built-in roles are not edited by principals. Widens only in the sense that the roles exist; it assigns them to no one."
     },
@@ -861,6 +863,30 @@
       "disposition": "convert",
       "ticket": "T-2386",
       "reason": "AN-5 self-enrolment (T-0205) writes the authenticator enrolment table and calls the system writers Service.Enroll, Service.Activate and Service.Verify from a caller not in their rows. It is a widening path (ADR-0005 rule 10 item 10, category enduser-enrolment). T-2386 makes it Step-taking or amends the enduser-enrolment rows with security-architect review, and deletes this row."
+    },
+    {
+      "package": "internal/directory/sync",
+      "function": "MassDeleteStore.Refused",
+      "tables": [
+        "sync_mass_delete_refusals"
+      ],
+      "disposition": "system",
+      "category": "sync",
+      "ticket": "T-1298",
+      "callers": [],
+      "reason": "Records that the reconcile refused a mass delete (a new open row, or the counts of the open one refreshed) and lapses an expired acknowledgement. It can only record a refusal or withdraw an allowance, never grant one: the grant is MassDeleteStore.Acknowledge, which takes a step.Step. Reached from the sync engine's noteRefusal through the MassDeleteGate interface, so callers is empty (T-1298)."
+    },
+    {
+      "package": "internal/directory/sync",
+      "function": "MassDeleteStore.Spend",
+      "tables": [
+        "sync_mass_delete_refusals"
+      ],
+      "disposition": "system",
+      "category": "sync",
+      "ticket": "T-1298",
+      "callers": [],
+      "reason": "Marks an acknowledged allowance consumed after the reconcile that used it. It only withdraws authority, never grants it. Reached from the sync engine through the MassDeleteGate interface, so callers is empty (T-1298)."
     }
   ]
 }

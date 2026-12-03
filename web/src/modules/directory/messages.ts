@@ -5,6 +5,7 @@ import { defineCatalogue, translator } from "../../app/i18n";
 export const catalogue = defineCatalogue("directory", {
   paletteSearchUsers: "Search users",
   pageTitle: "Users",
+  navUsers: "Users",
   searchLabel: "Search users",
   clear: "Clear",
   resultsHeading: "Results",

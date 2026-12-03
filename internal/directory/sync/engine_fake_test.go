@@ -61,14 +61,24 @@ type fakeConnector struct {
 	extraNCs map[string]connectorv1.NamingContextKind // configuration/schema NCs Describe also reports
 	maxPage  uint32
 	dsa      uint64
+	// peers are other DCs of the same forest by DSA id: a request pinned to one is served from its domains
+	// (its replication state), and a pin that names none of them, nor this fake's own dsa, is unavailable.
+	peers map[uint64]map[string]*fdom
+	// ignorePin answers from this fake's own dsa whatever the request pinned.
+	ignorePin bool
+	// served is the DSA that answered each search, in order.
+	served []uint64
 
 	// Faults, applied to the main pass of the named domain (the one asking for more than two attributes).
 	cutAfter map[string]int // end the stream after n entries with no completion marker
 	errAfter map[string]int // fail the stream after n entries with an error whose message holds a value
 	// typedErr fails the main pass of the named domain, after typedAfter entries, with the contract's
 	// ErrorCode in the status details (the way the connector refuses); describeErr fails Describe the same way.
-	typedErr    map[string]connectorv1.ErrorCode
-	typedAfter  int
+	typedErr   map[string]connectorv1.ErrorCode
+	typedAfter int
+	// typedDC, when set, is the DSA GUID the typed refusal names as the DC that failed (a connector Refusal's
+	// Err.Dc); zero names none.
+	typedDC     uint64
 	describeErr connectorv1.ErrorCode
 	// skew is how far ahead of the connector's clock the DC's rootDSE time reads in the completion marker.
 	skew time.Duration
@@ -114,7 +124,7 @@ func (f *fakeConnector) Describe(_ context.Context, _ *connectorv1.DescribeReque
 	defer f.mu.Unlock()
 	f.describe++
 	if f.describeErr != connectorv1.ErrorCode_ERROR_CODE_UNSPECIFIED {
-		return nil, typedStatus(f.describeErr)
+		return nil, typedStatus(f.describeErr, 0)
 	}
 	out := &connectorv1.DescribeResponse{Limits: &connectorv1.Limits{MaxPageSize: f.maxPage}}
 	for _, d := range f.doms {
@@ -152,11 +162,30 @@ func (f *fakeConnector) ScopedSearch(_ context.Context, req *connectorv1.ScopedS
 		return nil, status.Error(codes.InvalidArgument, "roots")
 	}
 	rec.nc = rec.roots[0]
-	d := f.doms[rec.nc]
+	doms, dsa := f.doms, f.dsa
+	if p := rec.pin; p != "" && !f.ignorePin {
+		switch {
+		case p == gtext(f.dsa):
+		default:
+			found := false
+			for id, pd := range f.peers {
+				if p == gtext(id) {
+					doms, dsa, found = pd, id, true
+				}
+			}
+			if !found {
+				return nil, status.Error(codes.Unavailable, "pinned dc unreachable")
+			}
+		}
+	}
+	f.mu.Lock()
+	f.served = append(f.served, dsa)
+	f.mu.Unlock()
+	d := doms[rec.nc]
 	if d == nil {
 		return nil, status.Error(codes.NotFound, "no such root")
 	}
-	s := &fstream{f: f, d: d, rec: rec, want: map[string]bool{}}
+	s := &fstream{f: f, d: d, dsa: dsa, rec: rec, want: map[string]bool{}}
 	for _, a := range rec.attrs {
 		s.want[strings.ToLower(a)] = true
 	}
@@ -176,7 +205,7 @@ func (f *fakeConnector) ScopedSearch(_ context.Context, req *connectorv1.ScopedS
 			s.limit, s.mode = n, "err"
 		}
 		if code, ok := f.typedErr[rec.nc]; ok {
-			s.limit, s.mode, s.code = f.typedAfter, "typed", code
+			s.limit, s.mode, s.code, s.dc = f.typedAfter, "typed", code, f.typedDC
 		}
 	}
 	return s, nil
@@ -194,6 +223,7 @@ type fstream struct {
 	grpc.ClientStream
 	f     *fakeConnector
 	d     *fdom
+	dsa   uint64
 	rec   searchRec
 	want  map[string]bool
 	pos   int
@@ -201,13 +231,18 @@ type fstream struct {
 	limit int
 	mode  string
 	code  connectorv1.ErrorCode
+	dc    uint64
 }
 
 // typedStatus is a connector refusal as the wire carries it: a gRPC status whose details hold the
 // contract's ConnectorError, with a message that holds a directory value the engine must never keep.
-func typedStatus(code connectorv1.ErrorCode) error {
+func typedStatus(code connectorv1.ErrorCode, dc uint64) error {
 	st := status.New(codes.Unavailable, "refused: "+leakSentinel)
-	d, err := st.WithDetails(&connectorv1.ConnectorError{Code: code, Message: leakSentinel})
+	ce := &connectorv1.ConnectorError{Code: code, Message: leakSentinel}
+	if dc != 0 {
+		ce.Dc = &connectorv1.DcIdentity{DsaGuid: gid(dc)}
+	}
+	d, err := st.WithDetails(ce)
 	if err != nil {
 		panic(err)
 	}
@@ -228,7 +263,7 @@ func (s *fstream) Recv() (*connectorv1.ScopedSearchResponse, error) {
 				return nil, io.EOF
 			}
 			if s.mode == "typed" {
-				return nil, typedStatus(s.code)
+				return nil, typedStatus(s.code, s.dc)
 			}
 			if s.mode == "err" {
 				return nil, status.Error(codes.Unavailable, "dc down: "+leakSentinel)
@@ -251,7 +286,7 @@ func (s *fstream) Recv() (*connectorv1.ScopedSearchResponse, error) {
 		s.stage = 3
 		recv := time.Now().UTC().Truncate(time.Millisecond)
 		return &connectorv1.ScopedSearchResponse{Event: &connectorv1.ScopedSearchResponse_Completed{Completed: &connectorv1.SearchCompleted{
-			Observed: &connectorv1.Observation{Dc: &connectorv1.DcIdentity{DsaGuid: gid(s.f.dsa)},
+			Observed: &connectorv1.Observation{Dc: &connectorv1.DcIdentity{DsaGuid: gid(s.dsa)},
 				ReceivedAt: timestamppb.New(recv), DcTime: timestamppb.New(recv.Add(s.f.skew))}}}}, nil
 	}
 	return nil, io.EOF

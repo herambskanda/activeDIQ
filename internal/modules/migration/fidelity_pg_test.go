@@ -195,7 +195,7 @@ func TestFidelity(t *testing.T) {
 				t.Errorf("no neutraliser before =cmd: %q", out)
 			}
 			// Deny by default.
-			if _, err := e.svc.ExportFidelityCSV(ctx, e.tid, chain("bob"), job, &buf); !errors.Is(err, migration.ErrDenied) {
+			if _, err := e.svc.ExportFidelityCSV(ctx, e.tid, chain("mallory"), job, &buf); !errors.Is(err, migration.ErrDenied) {
 				t.Errorf("export without permission: %v", err)
 			}
 		})
@@ -229,7 +229,7 @@ func TestFidelity(t *testing.T) {
 			if _, err := e.svc.RecordFidelity(ctx, e.tid, chain("ann"), one); !errors.Is(err, migration.ErrJobNotRunning) {
 				t.Errorf("quarantined job: %v", err)
 			}
-			if _, err := e.svc.RecordFidelity(ctx, e.tid, chain("bob"), migration.RecordFidelityInput{JobID: "33333333-3333-4333-8333-333333333333"}); err == nil {
+			if _, err := e.svc.RecordFidelity(ctx, e.tid, chain("mallory"), migration.RecordFidelityInput{JobID: "33333333-3333-4333-8333-333333333333"}); err == nil {
 				t.Error("unknown job accepted")
 			}
 			e.release(t, j.ID)

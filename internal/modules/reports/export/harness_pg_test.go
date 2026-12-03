@@ -185,8 +185,7 @@ func dataset() report.Dataset {
 func setup(t *testing.T, s *storetest.Server) *env {
 	t.Helper()
 	ctx := context.Background()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	if err := d.ExecOwner(ctx, ddl); err != nil {
 		t.Fatal(err)
 	}

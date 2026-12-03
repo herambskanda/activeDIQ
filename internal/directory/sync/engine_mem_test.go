@@ -43,13 +43,14 @@ func (memCursors) Claim(_ context.Context, _ store.Tx, k dsync.Key, _ jobs.Lease
 	return dsync.Cursor{Key: k, State: dsync.StateInitialSync}, nil
 }
 
-func (memCursors) CompleteScan(_ context.Context, _ store.Tx, k dsync.Key, _ jobs.Lease, at time.Time) (dsync.Cursor, error) {
+func (memCursors) CompleteScan(_ context.Context, _ store.Tx, k dsync.Key, _ jobs.Lease, at time.Time, _ string) (dsync.Cursor, error) {
 	return dsync.Cursor{Key: k, State: dsync.StateIncremental, LastFullSync: at}, nil
 }
 
 type countingIngest struct {
 	batches, objects, biggest, lastMore int
 	passes                              int
+	overBudget                          int
 }
 
 func (c *countingIngest) Ingest(_ context.Context, _ store.Tx, cy inventory.Cycle) (inventory.Ingested, error) {
@@ -59,7 +60,7 @@ func (c *countingIngest) Ingest(_ context.Context, _ store.Tx, cy inventory.Cycl
 	if !cy.MoreBatches {
 		c.passes += len(cy.PassNCs)
 	}
-	return inventory.Ingested{}, nil
+	return inventory.Ingested{Populated: inventory.Populated{AncestryOverBudget: c.overBudget}}, nil
 }
 
 // flatDomain generates n objects in stream order, children before parents: n-2 users under one OU, then the
@@ -160,6 +161,19 @@ type recordingPolicies struct {
 
 func (r *recordingPolicies) SetDomainPolicy(_ context.Context, _ store.Tx, c inventory.ConnectionID, nc inventory.GUID, p inventory.DomainPolicy, at time.Time) error {
 	r.calls = append(r.calls, policyCall{nc: nc, conn: c, p: p, observed: at})
+	return r.err
+}
+
+func (r *recordingPolicies) SetPSO(context.Context, store.Tx, inventory.ConnectionID, inventory.GUID, inventory.GUID, inventory.PSO, time.Time) error {
+	return r.err
+}
+func (r *recordingPolicies) SetPSOApplies(context.Context, store.Tx, inventory.ConnectionID, inventory.GUID, inventory.GUID, time.Time) error {
+	return r.err
+}
+func (r *recordingPolicies) RemovePSOApplies(context.Context, store.Tx, inventory.ConnectionID, inventory.GUID, inventory.GUID, time.Time) error {
+	return r.err
+}
+func (r *recordingPolicies) SetPSOAppliesRead(context.Context, store.Tx, inventory.ConnectionID, inventory.GUID, int) error {
 	return r.err
 }
 
