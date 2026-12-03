@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 
@@ -38,8 +39,7 @@ func countTenants(t *testing.T, d *storetest.Database) (n int, ids []string) {
 // UUID.
 func TestFirstRunCreatesExactlyOneTenant(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		db := open(t, d)
 		ctx := context.Background()
 
@@ -71,8 +71,7 @@ func TestFirstRunTenantIDIsRandomPerInstall(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		seen := map[tenant.ID]bool{}
 		for range 3 {
-			d := s.NewDatabase(t)
-			d.Migrate(t)
+			d := s.NewMigratedDatabase(t)
 			res, err := FirstRun(context.Background(), open(t, d), "Acme")
 			if err != nil {
 				t.Fatal(err)
@@ -88,8 +87,7 @@ func TestFirstRunTenantIDIsRandomPerInstall(t *testing.T) {
 // Several nodes starting together create one tenant.
 func TestFirstRunConcurrentStartsCreateOneTenant(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		db := open(t, d)
 		var wg sync.WaitGroup
 		results := make(chan Result, 8)
@@ -130,8 +128,7 @@ func TestFirstRunConcurrentStartsCreateOneTenant(t *testing.T) {
 
 func TestFirstRunRefusesAMultiTenantDatabase(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		tenanttest.Seed(t, d.ExecOwner, "one")
 		tenanttest.Seed(t, d.ExecOwner, "two")
 		if _, err := FirstRun(context.Background(), open(t, d), "Acme"); !errors.Is(err, ErrNotSingleTenant) {
@@ -159,8 +156,7 @@ func TestFirstRunRejectsBadNames(t *testing.T) {
 // row commits, on every run; a failed initialiser leaves the tenant, and the next run completes it.
 func TestFirstRunInitialisers(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		db := open(t, d)
 		ctx := context.Background()
 		var ranFor []tenant.ID
@@ -189,6 +185,46 @@ func TestFirstRunInitialisers(t *testing.T) {
 		}
 		if len(ranFor) != 1 || ranFor[0] != res.Tenant || sawTenant[0] != res.Tenant.String() {
 			t.Fatalf("initialiser ran for %v in contexts %v; want once, as tenant %s", ranFor, sawTenant, res.Tenant)
+		}
+	})
+}
+
+// T-2556: EachTenant runs the initialisers once per tenant in that tenant's own context, and the first
+// failure stops the walk with an error naming the tenant.
+func TestEachTenant(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		d := s.NewMigratedDatabase(t)
+		db := open(t, d)
+		ctx := context.Background()
+		var want []string
+		for _, k := range []string{"a", "b", "c"} {
+			r, err := NewTenant(ctx, withCap, db, "T "+k, k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want = append(want, r.Tenant.String())
+		}
+		seen := map[string]string{}
+		err := EachTenant(ctx, db, func(ctx context.Context, tx store.Tx, id tenant.ID) error {
+			var got string
+			if err := tx.QueryRow(ctx, `SELECT current_setting('app.tenant_id', true)`).Scan(&got); err != nil {
+				return err
+			}
+			seen[id.String()] = got
+			return nil
+		})
+		if err != nil || len(seen) != 3 {
+			t.Fatalf("EachTenant = %v, saw %d tenants; want 3", err, len(seen))
+		}
+		for _, id := range want {
+			if seen[id] != id {
+				t.Errorf("tenant %s initialised in context %q", id, seen[id])
+			}
+		}
+		boom := errors.New("seed failed")
+		err = EachTenant(ctx, db, func(context.Context, store.Tx, tenant.ID) error { return boom })
+		if !errors.Is(err, boom) || !strings.Contains(err.Error(), "initialise tenant") {
+			t.Fatalf("failing initialiser = %v; want the error wrapped with the tenant", err)
 		}
 	})
 }

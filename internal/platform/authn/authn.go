@@ -47,7 +47,16 @@ type Handlers struct {
 	Profiles ProfileStore
 	// Permissions answers GET /auth/session. While nil the operation answers 501.
 	Permissions PermissionLister
-	Log         *slog.Logger
+	// Sessions ends the caller's session on sign-out, with ClearSessionCookie giving the Set-Cookie line
+	// that drops the cookie (authnhttp.ClearCookie). While either is nil SignOut answers 501.
+	Sessions           SessionRevoker
+	ClearSessionCookie func() string
+	Log                *slog.Logger
+}
+
+// SessionRevoker ends one session by its handle; *Store satisfies it.
+type SessionRevoker interface {
+	Revoke(ctx context.Context, t tenant.ID, sessionID string, why Reason, by authority.Chain) (bool, error)
 }
 
 // PermissionLister names the permissions a session principal holds. compose implements it over the same
@@ -175,8 +184,30 @@ func (h Handlers) VerifyTOTPSignIn(ctx context.Context, in api.VerifyTOTPSignInI
 	return api.VerifyTOTPSignIn204{SetCookie: lines}, nil
 }
 
-func (Handlers) SignOut(context.Context, api.SignOutInput) (api.SignOutOutput, error) {
-	return nil, apitypes.NotImplemented("")
+// SignOut is POST /auth/logout. It ends the calling session only: the handle comes from the authenticated
+// principal, never from the request, so no caller can name another session. The CSRF header is enforced
+// by the host before this runs. A session that is already ended is the ordinary 401. Success clears the
+// session cookie.
+func (h Handlers) SignOut(ctx context.Context, _ api.SignOutInput) (api.SignOutOutput, error) {
+	p, ok := apihost.PrincipalFrom(ctx)
+	if !ok || p.Kind != apihost.KindSession || p.SessionID == "" || p.ID == "" {
+		return nil, apitypes.Unauthenticated("")
+	}
+	if h.Sessions == nil || h.ClearSessionCookie == nil {
+		return nil, apitypes.NotImplemented("")
+	}
+	t, err := tenant.Parse(p.Tenant)
+	if err != nil {
+		return nil, apitypes.Unauthenticated("")
+	}
+	ended, err := h.Sessions.Revoke(ctx, t, p.SessionID, ReasonLogout, accountChain(p.ID))
+	if err != nil {
+		return nil, err // an infrastructure fault: the chain answers 500 without detail
+	}
+	if !ended {
+		return nil, apitypes.Unauthenticated("")
+	}
+	return api.SignOut204{SetCookie: h.ClearSessionCookie()}, nil
 }
 
 // CSRFHeader is the request header the console sends the CSRF value in; it names the header in the

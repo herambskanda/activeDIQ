@@ -131,6 +131,27 @@ type Describer interface {
 	IsSamba(ctx context.Context) (bool, error)
 }
 
+// DetailDescriber is the optional detail half of Describe: the DC list with per-DC facts, the forest
+// deletion settings. A provider without it answers Describe with the
+// topology only.
+type DetailDescriber interface {
+	// DomainControllerList lists the DCs of the domain NC from the configuration NC, reachable or not.
+	DomainControllerList(ctx context.Context, domainNC adguid.GUID) ([]DC, error)
+	// DCFacts reads one DC's own facts: the bound DC when host is empty, else a short-lived session
+	// on that host only (never another server).
+	DCFacts(ctx context.Context, host, domainHead string) (*ad.DCFacts, error)
+	ForestSettings(ctx context.Context) (ad.ForestSettings, error)
+	// Servers are the configured DCs, the attempts an unreachable answer names.
+	Servers() []string
+}
+
+// SchemaDescriber is the optional per-forest schema half of Describe (DescribeSchema). A provider
+// without it answers DescribeSchema, and omits the fingerprint of Describe, as unsupported.
+type SchemaDescriber interface {
+	// SchemaAttributes streams every attribute of the forest's schema, a page at a time.
+	SchemaAttributes(ctx context.Context, page func([]ad.SchemaAttribute) error) error
+}
+
 // SchemaObject is one attribute or class of the forest's schema.
 type SchemaObject struct {
 	Name        string // lDAPDisplayName
@@ -153,6 +174,11 @@ type RightsDirectory interface {
 	SchemaByName(ctx context.Context, name string, class bool) (obj SchemaObject, found bool, err error)
 	// SchemaByID resolves an attribute or class by schemaIDGUID.
 	SchemaByID(ctx context.Context, id adguid.GUID) (obj SchemaObject, found bool, err error)
+	// ReadDeletedObjectsDescriptor is TM-F-RIGHTS function (b2), the one container-descriptor read of
+	// CN=Deleted Objects of the domain whose head is given: owner and DACL only, base scope. Only the R15
+	// (b) findings of the rights check call it (TM-D33 rule 5). A descriptor the identity may not read is
+	// ad.CodeInsufficientRights or ad.CodeObjectNotFound, never an empty descriptor.
+	ReadDeletedObjectsDescriptor(ctx context.Context, head dn.ObjectRef) (sd.Raw, error)
 }
 
 // RightsSource is the facet behind VerifyConnection: the directory the rights check reads through,

@@ -21,8 +21,10 @@ type binding struct {
 	// PerDataset makes the job require one passing subtest per report.Dataset literal in the tree,
 	// named by the dataset ID.
 	PerDataset bool
-	Landed     bool
-	Owner      string
+	// Grouped also requires the subtest "<dataset ID>/grouped" for every dataset (T-2130).
+	Grouped bool
+	Landed  bool
+	Owner   string
 }
 
 var defaultBindings = []binding{
@@ -38,8 +40,8 @@ var defaultBindings = []binding{
 		What: "a run read is bound to the runner and the scope that produced it (reports contract §6.6; FR-07, FR-30)"},
 	{Check: "RP10", Name: "Test_delivery_link_authorised_by_delivery_row", Pkg: "./internal/modules/reports/export", Landed: true, Owner: "B11",
 		What: "a delivery link is authorised by its Delivery row (reports contract §7.2; FR-24, AC-47)"},
-	{Check: "RP11", Name: "Test_dataset_reveals_nothing_outside_scope", PerDataset: true, Landed: true, Owner: "B3, B6",
-		What: "a dataset reveals no name, GUID or aggregate from outside the read scope, once per registered dataset (reports contract §3.3; LF-39, FR-07)"},
+	{Check: "RP11", Name: "Test_dataset_reveals_nothing_outside_scope", PerDataset: true, Grouped: true, Landed: true, Owner: "B3, B6",
+		What: "a dataset reveals no name, GUID or aggregate from outside the read scope, once per registered dataset, and again as grouped runs in the subtest <dataset>/grouped (reports contract §3.3 items 1-4; LF-39, FR-07, EB-5)"},
 }
 
 // runBindings runs the landed bindings and lists the others as pending.
@@ -73,6 +75,12 @@ func runBindings(ctx context.Context, root string, bs []binding, datasets []stri
 			}
 			t.Pkgs = pkgs
 			t.Subtests = datasets
+			if b.Grouped {
+				// reports.md §3.3 RP11 item 4 (T-2130): each dataset also has a grouped subtest.
+				for _, d := range datasets {
+					t.Subtests = append(t.Subtests, d+"/grouped")
+				}
+			}
 		} else {
 			t.Pkgs = []string{b.Pkg}
 		}
