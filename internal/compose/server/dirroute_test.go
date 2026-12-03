@@ -9,7 +9,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
-// usersRoute stands in for the directory module's GET /directory/users in the sign-in tests. Those tests
+// usersRoute stands in for the directory module's GET /directory/explorer/roots in the sign-in tests (any directory.read route would do). Those tests
 // prove the session, its grant of directory.read and the tenant the request runs under; the module's own
 // handler is proved in internal/modules/directory (compose/server names no module, ADR-0013 decision 4).
 // It answers one user and records the tenant the authenticated principal carried.
@@ -65,7 +65,7 @@ func (s *searchInput) Validate(*apitypes.Errors)                      {}
 func (s *searchInput) DestroySecrets()                                {}
 
 // directoryTag is the directory tag as the contract declares it (every operation), with users as the
-// handler of GET /directory/users; universal search and the Explorer reads are not the subject of these
+// handler of GET /directory/explorer/roots; universal search and the Explorer reads are not the subject of these
 // tests and answer 404.
 func directoryTag(users func(context.Context, apihost.Input) (apihost.Response, error)) apihost.TagHandlers {
 	notFound := func(context.Context, apihost.Input) (apihost.Response, error) { return nil, apitypes.NotFound("") }
@@ -79,18 +79,16 @@ func directoryTag(users func(context.Context, apihost.Input) (apihost.Response, 
 	return apihost.NewTagHandlers("directory",
 		explorer("getExplorerNode", "/directory/explorer/nodes/{objectGuid}"),
 		explorer("listExplorerChildren", "/directory/explorer/nodes/{objectGuid}/children"),
-		explorer("listExplorerRoots", "/directory/explorer/roots"),
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "listExplorerRoots", Tag: "directory", Method: "GET", Path: "/directory/explorer/roots",
+			Permission: "directory.read", Scope: "tenant", Stability: "preview",
+			Class: "read", Body: apihost.BodyNone,
+		}, func() apihost.Input { return usersInput{} }, users),
 		apihost.NewRoute(apihost.RouteMeta{
 			OperationID: "searchDirectory", Tag: "directory", Method: "POST", Path: "/directory/search",
 			Permission: "directory.read", Scope: "tenant", Stability: "preview",
 			Class: "read", MaxBody: 4096, Body: apihost.BodyJSON, MediaType: "application/json",
 		},
 			func() apihost.Input { return &searchInput{} },
-			func(context.Context, apihost.Input) (apihost.Response, error) { return nil, apitypes.NotFound("") }),
-		apihost.NewRoute(apihost.RouteMeta{
-			OperationID: "searchDirectoryUsers", Tag: "directory", Method: "GET", Path: "/directory/users",
-			Permission: "directory.read", Scope: "tenant", Stability: "preview",
-			Class: "read", Body: apihost.BodyNone,
-		},
-			func() apihost.Input { return usersInput{} }, users))
+			func(context.Context, apihost.Input) (apihost.Response, error) { return nil, apitypes.NotFound("") }))
 }

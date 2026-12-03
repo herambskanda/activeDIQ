@@ -8,7 +8,7 @@ func TestIsPlainAttrName(t *testing.T) {
 			t.Errorf("%q refused", ok)
 		}
 	}
-	for _, bad := range []string{"", "1.2.840.113556.1.4.90", "OID.1.2", "mail;binary", " mail", "mail ", "mail\x00", "9mail", "-mail", "a.b"} {
+	for _, bad := range []string{"", "1.2.840.113556.1.4.90", "OID.1.2", "mail;binary", " mail", "mail ", "mail\x00", "9mail", "-mail", "a.b", "member;range=0-1499", "unicodePwd\n", "uni\u00e7odePwd", "unicodeP\u200b"} {
 		if IsPlainAttrName(bad) {
 			t.Errorf("%q accepted", bad)
 		}

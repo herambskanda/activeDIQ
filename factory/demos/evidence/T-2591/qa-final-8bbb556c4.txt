@@ -1,0 +1,66 @@
+=== RUN   Test_member_changes_by_guid_and_scope
+=== RUN   Test_member_changes_by_guid_and_scope/pg16
+=== RUN   Test_member_changes_by_guid_and_scope/pg18
+--- PASS: Test_member_changes_by_guid_and_scope (27.27s)
+    --- PASS: Test_member_changes_by_guid_and_scope/pg16 (13.98s)
+    --- PASS: Test_member_changes_by_guid_and_scope/pg18 (13.29s)
+=== RUN   Test_member_change_alone_is_an_edited_row_and_noise_row_is_not_reused
+=== RUN   Test_member_change_alone_is_an_edited_row_and_noise_row_is_not_reused/pg16
+=== RUN   Test_member_change_alone_is_an_edited_row_and_noise_row_is_not_reused/pg18
+--- PASS: Test_member_change_alone_is_an_edited_row_and_noise_row_is_not_reused (2.15s)
+    --- PASS: Test_member_change_alone_is_an_edited_row_and_noise_row_is_not_reused/pg16 (1.19s)
+    --- PASS: Test_member_change_alone_is_an_edited_row_and_noise_row_is_not_reused/pg18 (0.97s)
+=== RUN   Test_credential_permissions_and_unknown_kinds
+=== RUN   Test_credential_permissions_and_unknown_kinds/pg16
+=== RUN   Test_credential_permissions_and_unknown_kinds/pg18
+--- PASS: Test_credential_permissions_and_unknown_kinds (2.94s)
+    --- PASS: Test_credential_permissions_and_unknown_kinds/pg16 (1.10s)
+    --- PASS: Test_credential_permissions_and_unknown_kinds/pg18 (1.84s)
+=== RUN   Test_change_links_to_the_activediq_operation
+=== RUN   Test_change_links_to_the_activediq_operation/pg16
+=== RUN   Test_change_links_to_the_activediq_operation/pg18
+--- PASS: Test_change_links_to_the_activediq_operation (3.21s)
+    --- PASS: Test_change_links_to_the_activediq_operation/pg16 (2.38s)
+    --- PASS: Test_change_links_to_the_activediq_operation/pg18 (0.84s)
+=== RUN   Test_change_detail_tables_are_tenant_isolated_and_append_only
+=== RUN   Test_change_detail_tables_are_tenant_isolated_and_append_only/pg16
+=== RUN   Test_change_detail_tables_are_tenant_isolated_and_append_only/pg18
+--- PASS: Test_change_detail_tables_are_tenant_isolated_and_append_only (2.02s)
+    --- PASS: Test_change_detail_tables_are_tenant_isolated_and_append_only/pg16 (1.45s)
+    --- PASS: Test_change_detail_tables_are_tenant_isolated_and_append_only/pg18 (0.57s)
+=== RUN   Test_member_change_link_is_decided_apart_from_other_attributes
+=== RUN   Test_member_change_link_is_decided_apart_from_other_attributes/activeDIQ_attribute_edit,_native_member_add
+=== RUN   Test_member_change_link_is_decided_apart_from_other_attributes/activeDIQ_attribute_edit,_native_member_add/pg16
+=== RUN   Test_member_change_link_is_decided_apart_from_other_attributes/activeDIQ_attribute_edit,_native_member_add/pg18
+=== RUN   Test_member_change_link_is_decided_apart_from_other_attributes/activeDIQ_member_add,_native_attribute_edit
+=== RUN   Test_member_change_link_is_decided_apart_from_other_attributes/activeDIQ_member_add,_native_attribute_edit/pg16
+=== RUN   Test_member_change_link_is_decided_apart_from_other_attributes/activeDIQ_member_add,_native_attribute_edit/pg18
+--- PASS: Test_member_change_link_is_decided_apart_from_other_attributes (4.05s)
+    --- PASS: Test_member_change_link_is_decided_apart_from_other_attributes/activeDIQ_attribute_edit,_native_member_add (1.45s)
+        --- PASS: Test_member_change_link_is_decided_apart_from_other_attributes/activeDIQ_attribute_edit,_native_member_add/pg16 (0.89s)
+        --- PASS: Test_member_change_link_is_decided_apart_from_other_attributes/activeDIQ_attribute_edit,_native_member_add/pg18 (0.56s)
+    --- PASS: Test_member_change_link_is_decided_apart_from_other_attributes/activeDIQ_member_add,_native_attribute_edit (2.60s)
+        --- PASS: Test_member_change_link_is_decided_apart_from_other_attributes/activeDIQ_member_add,_native_attribute_edit/pg16 (1.24s)
+        --- PASS: Test_member_change_link_is_decided_apart_from_other_attributes/activeDIQ_member_add,_native_attribute_edit/pg18 (1.36s)
+=== RUN   Test_native_change_beside_an_operation_is_not_credited
+=== RUN   Test_native_change_beside_an_operation_is_not_credited/member:_activeDIQ_adds_carol,_native_adds_bob
+=== RUN   Test_native_change_beside_an_operation_is_not_credited/member:_activeDIQ_adds_carol,_native_adds_bob/pg16
+=== RUN   Test_native_change_beside_an_operation_is_not_credited/member:_activeDIQ_adds_carol,_native_adds_bob/pg18
+=== RUN   Test_native_change_beside_an_operation_is_not_credited/attribute:_activeDIQ_writes_description,_native_overwrites_it
+=== RUN   Test_native_change_beside_an_operation_is_not_credited/attribute:_activeDIQ_writes_description,_native_overwrites_it/pg16
+=== RUN   Test_native_change_beside_an_operation_is_not_credited/attribute:_activeDIQ_writes_description,_native_overwrites_it/pg18
+=== RUN   Test_native_change_beside_an_operation_is_not_credited/credential:_activeDIQ_resets_a_password,_native_reset_after_the_window
+=== RUN   Test_native_change_beside_an_operation_is_not_credited/credential:_activeDIQ_resets_a_password,_native_reset_after_the_window/inside_the_window
+=== RUN   Test_native_change_beside_an_operation_is_not_credited/credential:_activeDIQ_resets_a_password,_native_reset_after_the_window/inside_the_window/pg16
+=== RUN   Test_native_change_beside_an_operation_is_not_credited/credential:_activeDIQ_resets_a_password,_native_reset_after_the_window/inside_the_window/pg18
+=== RUN   Test_native_change_beside_an_operation_is_not_credited/credential:_activeDIQ_resets_a_password,_native_reset_after_the_window/after_the_window
+=== RUN   Test_native_change_beside_an_operation_is_not_credited/credential:_activeDIQ_resets_a_password,_native_reset_after_the_window/after_the_window/pg16
+=== RUN   Test_native_change_beside_an_operation_is_not_credited/credential:_activeDIQ_resets_a_password,_native_reset_after_the_window/after_the_window/pg18
+--- PASS: Test_native_change_beside_an_operation_is_not_credited (8.87s)
+    --- PASS: Test_native_change_beside_an_operation_is_not_credited/member:_activeDIQ_adds_carol,_native_adds_bob (2.49s)
+--- PASS: Test_group_closure_no_displacement (78.31s)
+    --- PASS: Test_group_closure_no_displacement/pg16 (46.63s)
+    --- PASS: Test_group_closure_no_displacement/pg18 (31.68s)
+ok  	github.com/skenzeriq/activediq/internal/directory/inventory	99.909s
+ok  	github.com/skenzeriq/activediq/internal/platform/operation	49.431s
+ok  	github.com/skenzeriq/activediq/internal/compose/server	0.038s [no tests to run]

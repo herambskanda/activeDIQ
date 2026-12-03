@@ -1,0 +1,26 @@
+go run ./tools/fitness/profiles
+fitness-profiles: activation table (a check becomes mandatory the moment its path exists)
+  P2-oci ACTIVE, FAILING                            EXISTS: packaging/linux-oci                          multi-arch (amd64, arm64) OCI server images and the boot smoke of lin...
+  P2-msi ACTIVE, DEFERRED (T-0928 until 2027-01-30) EXISTS: packaging/windows                            MSI build, install, upgrade and uninstall of every MSI on the Windows...
+  P3     ACTIVE, DEFERRED (T-0929 until 2026-11-30) EXISTS: internal/connector/ad, internal/connector/graph, internal/connector/labadmin, internal/connector/read, internal/connector/replstatus, internal/connector/rights, internal/connector/tier0, internal/connector/write connector conformance under the embedded and the remote transport aga...
+  P4     ACTIVE, DEFERRED (T-0931 until 2026-11-30) EXISTS: internal/connector/ad, internal/connector/graph, internal/connector/labadmin, internal/connector/read, internal/connector/replstatus, internal/connector/rights, internal/connector/tier0, internal/connector/write multi-tenant saas composition: tenant A's connector certificate and E...
+  P5     pending                                    internal/platform/update/ | internal/platform/updater/ | internal/updater/ | cmd/updater/ | packaging/update/ offline bundle round trip in a --network none container through the s...
+  P6     active, passing                            EXISTS: packaging/linux-oci                          self-hosted boot smoke with outbound traffic denied (except lab DC an...
+  U3     ACTIVE, DEFERRED (T-0933 until 2026-11-30) EXISTS: proto/skenzeriq                              agent contract namespace: skenzeriq.agent.v1 references no activediq....
+  U4     ACTIVE, DEFERRED (T-0934 until 2026-11-20) EXISTS: proto/skenzeriq/agent                        contract-freeze gate: skenzeriq/agent/v1 is not frozen while agent-co...
+activation table P2-oci: ACT (ADR-0002 fitness function): packaging/linux-oci activates P2-oci and its check "go run ./tools/fitness/host p2-oci" fails: exit status 1
+P2-oci FAIL profile=linux-oci step=migrations: cannot list the migrations in migrations: <nil> [{0072_objects_templates_naming.sql number 0072 is also used by 0072_inventory_password_change.sql} {0073_inventory_search_trigrams.sql number 0073 is also used by 0073_authn_ad_attempts.sql} {0073_reports_per_dc_row_delete.sql number 0073 is also used by 0073_inventory_search_trigrams.sql}] (found 76)
+P2-oci FAIL profile=saas step=migrations: cannot list the migrations in migrations: <nil> [{0072_objects_templates_naming.sql number 0072 is also used by 0072_inventory_password_change.sql} {0073_inventory_search_trigrams.sql number 0073 is also used by 0073_authn_ad_attempts.sql} {0073_reports_per_dc_row_delete.sql number 0073 is also used by 0073_inventory_search_trigrams.sql}] (found 76)
+fitness-host p2-oci: FAIL (2 legs)
+  P2-oci FAIL profile=linux-oci step=migrations: cannot list the migrations in migrations: <nil> [{0072_objects_templates_naming.sql number 0072 is also used by 0072_inventory_password_change.sql} {0073_inventory_search_trigrams.sql number 0073 is also used by 0073_authn_ad_attempts.sql} {0073_reports_per_dc_row_delete.sql number 0073 is also used by 0073_inventory_search_trigrams.sql}] (found 76)
+  P2-oci FAIL profile=saas step=migrations: cannot list the migrations in migrations: <nil> [{0072_objects_templates_naming.sql number 0072 is also used by 0072_inventory_password_change.sql} {0073_inventory_search_trigrams.sql number 0073 is also used by 0073_authn_ad_attempts.sql} {0073_reports_per_dc_row_delete.sql number 0073 is also used by 0073_inventory_search_trigrams.sql}] (found 76)
+exit status 1
+internal/compose/server/syncjob.go:121: P4 (ADR-0002 fitness function): log line in run, which works for a tenant, does not carry "tenant_id"; pass the attribute or log through a logger built with With("tenant_id", ...) (ADR-0002 Logs, metrics, caches; TM-TB17-T8)
+internal/compose/server/syncjob.go:123: P4 (ADR-0002 fitness function): log line in run, which works for a tenant, does not carry "tenant_id"; pass the attribute or log through a logger built with With("tenant_id", ...) (ADR-0002 Logs, metrics, caches; TM-TB17-T8)
+branch backup/T-1764-pre-squash: P7 (ADR-0002 fitness function): branch "backup/T-1764-pre-squash" is not main or factory/T-NNNN; one codebase, no long-lived variant branches (ADR-0002 rule 1). Delete it, or rename the ticket branch
+branch ci-fast-gate: P7 (ADR-0002 fitness function): branch "ci-fast-gate" is not main or factory/T-NNNN; one codebase, no long-lived variant branches (ADR-0002 rule 1). Delete it, or rename the ticket branch
+branch factory/ceo-m2a-only: P7 (ADR-0002 fitness function): branch "factory/ceo-m2a-only" is not main or factory/T-NNNN; one codebase, no long-lived variant branches (ADR-0002 rule 1). Delete it, or rename the ticket branch
+branch m2c-plan: P7 (ADR-0002 fitness function): branch "m2c-plan" is not main or factory/T-NNNN; one codebase, no long-lived variant branches (ADR-0002 rule 1). Delete it, or rename the ticket branch
+fitness-profiles: 7 violation(s); rules: knowledge/development/decisions/0002-deployment-model.md (Fitness function)
+exit status 1
+make: *** [tools/ci/ci.mk:93: fitness-profiles] Error 1

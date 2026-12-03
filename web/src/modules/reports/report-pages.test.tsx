@@ -276,6 +276,40 @@ describe("a report opens and runs without a Generate step", () => {
   });
 });
 
+describe("the change-history row detail pane is hidden until T-2551", () => {
+  const history = { ...definition, dataset: "inventory.object_changes" };
+  const serve = () => {
+    respond = ({ url, method }) =>
+      url.pathname.endsWith("/reports/definitions/usr-03") && method === "GET"
+        ? json(200, history)
+        : undefined;
+  };
+
+  it("shows the first column as plain text, with no link to ?row= and no row-detail request", async () => {
+    serve();
+    await mount("/reports/usr-03?preset=recent", "report");
+    expect(container.querySelectorAll("tbody tr[data-row]").length).toBeGreaterThan(5);
+    expect(container.querySelector('tbody a[href*="row="]')).toBeNull();
+    expect(container.querySelector("tbody a")).toBeNull();
+    expect(calls.filter((c) => c.url.pathname.includes("/detail"))).toHaveLength(0);
+  });
+
+  it("shows the grid, no pane and no error for a URL that carries ?row=, and drops it on the next navigation", async () => {
+    serve();
+    await mount("/reports/usr-03?preset=recent&row=r1", "report");
+    expect(container.querySelectorAll("tbody tr[data-row]").length).toBeGreaterThan(5);
+    expect(container.querySelector("aside, [role=complementary]")).toBeNull();
+    expect(text()).not.toContain("The request failed");
+    expect(calls.filter((c) => c.url.pathname.includes("/detail"))).toHaveLength(0);
+    const header = [...container.querySelectorAll("th")].find((t) =>
+      t.textContent?.startsWith("Days since"),
+    );
+    await click(header!);
+    expect(window.location.search).toContain("sort=days_since");
+    expect(window.location.search).not.toContain("row=");
+  });
+});
+
 describe("states", () => {
   it("names the cause when the scope grants nothing", async () => {
     respond = ({ method, url }) =>
@@ -338,6 +372,44 @@ describe("states", () => {
     expect(t).toContain("because it is waiting for a full resync");
     expect(t).toContain("apac.corp.example was 2 h ago");
     expect(t).toContain("because its last sync is older than the 1 h staleness limit");
+  });
+
+  it("shows 2 of 3 DCs, names the unreachable DC with its error and the (at least) header", async () => {
+    respond = ({ method, url }) => {
+      if (method === "POST" && url.pathname.endsWith("/runs"))
+        return json(
+          202,
+          run({
+            freshness: {
+              state: "per_dc_read",
+              label: "Read from DCs",
+              stale: [],
+              thresholdSeconds: 3600,
+            },
+            coverage: {
+              dcsInScope: 3,
+              dcsAnswered: 2,
+              complete: false,
+              label: "Read from 2 of 3 DCs · 1 unreachable: dc2.lab.test: timeout",
+              unreachable: [{ dc: "dc2.lab.test", error: "timeout" }],
+            },
+          }),
+        );
+      if (url.pathname.endsWith("/rows"))
+        return json(200, {
+          ...page(3),
+          columns: [
+            column("name", "Name"),
+            column("days_since", "Last logon (at least)", "integer"),
+          ],
+        });
+      return undefined;
+    };
+    await mount("/reports/usr-03?preset=recent", "report");
+    const t = text();
+    expect(t).toContain("Read from 2 of 3 DCs");
+    expect(t).toContain("dc2.lab.test: timeout");
+    expect(t).toContain("Last logon (at least)");
   });
 
   it("falls back to the API label when a stale run names no source", async () => {

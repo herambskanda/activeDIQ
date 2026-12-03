@@ -1,0 +1,5 @@
+=== RUN   TestQA
+    zz_qa_test.go:42: ReadFile: ownerfile: file is not restricted to the service identity: ownerfile: path is not a regular file: hl.log
+--- PASS: TestQA (0.00s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/platform/ownerfile	1.037s
