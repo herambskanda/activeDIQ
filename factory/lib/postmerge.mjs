@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { FactoryError } from './errors.mjs';
 import {
-  addDetached, assertNotKilled, assertTreeIntact, dropWorktree, extractFindings, gateDir, gateEnv, killedJobs, newFindings, readLog, runLogged, runTag, scratchRoot,
-  settleFullRun,
+  addDetached, assertNotKilled, assertTreeIntact, dropWorktree, extractFindings, gateDir, gateEnv, halfWindowNote, killedJobs, newFindings, preMergeSettings, readLog,
+  runLogged, runTag, scratchRoot, settleFullRun, stallMs,
 } from './premerge.mjs';
 import { learnReads } from './testreads.mjs';
 
@@ -127,6 +127,11 @@ export async function runPostMergeVerify(base, settings, mainSha, { signal, guar
   const dir = path.join(scratchRoot(ctx), `verify-${mainSha.slice(0, 12)}-${run}`);
   const log = path.join(gateDir(ctx), `verify-${mainSha.slice(0, 12)}-${run}.log`);
   const identity = await addDetached(ctx, dir, mainSha);
+  // `timeout_minutes` bounds the whole run, its re-runs included: with `beside_gate: false` merging waits for it.
+  const limit = AbortSignal.timeout(Math.ceil(settings.timeout_minutes * 60_000));
+  const until = signal ? AbortSignal.any([signal, limit]) : limit;
+  const outOfTime = () => limit.aborted && !signal?.aborted;
+  const timedOut = () => `post-merge verify: ${settings.argv.join(' ')} on ${mainSha.slice(0, 12)} timed out after ${settings.timeout_minutes} minutes`;
   try {
     // The gate's own Go build cache (T-2225): an entry evicted from the shared one mid-run would be reported
     // as a new finding on main, and `raise_ticket` turns that into a P0.
@@ -134,16 +139,20 @@ export async function runPostMergeVerify(base, settings, mainSha, { signal, guar
     const readsDir = guard ? `${dir}-reads` : null;
     if (readsDir) fs.mkdirSync(readsDir, { recursive: true });
     const argv = settings.nice ? ['nice', '-n', String(settings.nice), ...settings.argv] : settings.argv;
-    const ran = await runLogged(argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: { ...gateEnv(ctx), ...(readsDir ? { TEST_READS_DIR: readsDir } : {}) }, timing: true });
+    const ran = await runLogged(argv, dir, log, {
+      timeoutMs: settings.timeout_minutes * 60_000, signal: until, env: { ...gateEnv(ctx), ...(readsDir ? { TEST_READS_DIR: readsDir } : {}) }, timing: true,
+      stallMs: stallMs(preMergeSettings(base.config)), onHalfWindow: halfWindowNote(ctx, 'the full run of main'),
+    });
+    if (ran.timedOut || (ran.aborted && outOfTime())) throw new FactoryError(`${timedOut()} (${log})`);
     if (ran.aborted) throw new FactoryError(`post-merge verify: the run on ${mainSha.slice(0, 12)} was stopped (${log})`);
-    if (ran.timedOut) throw new FactoryError(`post-merge verify: ${settings.argv.join(' ')} on ${mainSha.slice(0, 12)} timed out after ${settings.timeout_minutes} minutes (${log})`);
+    if (ran.stalled) throw new FactoryError(`post-merge verify: the run on ${mainSha.slice(0, 12)} was stopped as hung: ${ran.stallNote} (${log})`);
     assertTreeIntact(dir, identity, log);
     assertNotKilled(ran, `post-merge verify on ${mainSha.slice(0, 12)}`, log);
     const killed = killedJobs(readLog(log));
     // Recording a run with an unfinished job would report its findings as new the next time (and raise a ticket).
     if (killed.length) throw new FactoryError(`post-merge verify: ${killed.join(', ')} was killed by a signal on ${mainSha.slice(0, 12)}, so the run is not recorded (${log})`);
     if (guard) {
-      const settled = await settleFullRun(ctx, { dir, sha: mainSha, argv: settings.argv, ran, log, accepted: guard.accepted, replace: guard.replace, startedAt, signal });
+      const settled = await settleFullRun(ctx, { dir, sha: mainSha, argv: settings.argv, ran, log, accepted: guard.accepted, replace: guard.replace, startedAt, signal: until });
       const missed = await learnReads(ctx, dir, readsDir).catch((err) => [`(could not be recorded: ${err.message})`]);
       const previousSha = readKnownFindings(ctx)?.sha ?? null;
       writeKnownFindings(ctx, mainSha, settled.findings);
@@ -154,6 +163,9 @@ export async function runPostMergeVerify(base, settings, mainSha, { signal, guar
     const fresh = known ? newFindings(known.findings, head).map((f) => f.key) : [];
     writeKnownFindings(ctx, mainSha, head);
     return { sha: mainSha, previousSha: known?.sha ?? null, code: ran.code, newFindings: fresh, log };
+  } catch (err) {
+    if (outOfTime() && !err.message.startsWith(timedOut())) throw new FactoryError(`${timedOut()} in all, re-runs included: ${err.message}`);
+    throw err;
   } finally {
     await dropWorktree(ctx, dir);
     if (guard) fs.rmSync(`${dir}-reads`, { recursive: true, force: true });
