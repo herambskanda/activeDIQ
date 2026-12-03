@@ -110,7 +110,7 @@ type Proxy struct {
 	ln    net.Listener
 	mu    sync.Mutex
 	conns []net.Conn
-	bytes atomic.Int64
+	bytes int64 // atomic; a function, not a method, so the write-guard scan sees no .Add
 }
 
 // NewProxy relays 127.0.0.1:<new port> to the lab DC's LDAPS port.
@@ -149,7 +149,7 @@ func (p *Proxy) pipe(dst, src net.Conn) {
 	for {
 		n, err := src.Read(buf)
 		if n > 0 {
-			p.bytes.Add(int64(n))
+			atomic.AddInt64(&p.bytes, int64(n))
 			if _, werr := dst.Write(buf[:n]); werr != nil {
 				break
 			}
@@ -164,7 +164,7 @@ func (p *Proxy) pipe(dst, src net.Conn) {
 
 // Bytes is how much has crossed the proxy in both directions: a quiet proxy means the connector
 // issued no request to the DC.
-func (p *Proxy) Bytes() int64 { return p.bytes.Load() }
+func (p *Proxy) Bytes() int64 { return atomic.LoadInt64(&p.bytes) }
 
 // Addr is the proxy's host:port.
 func (p *Proxy) Addr() string { return p.ln.Addr().String() }

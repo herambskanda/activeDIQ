@@ -15,6 +15,7 @@ package conformance
 import (
 	"context"
 	"fmt"
+	"google.golang.org/grpc"
 	"slices"
 	"strings"
 	"testing"
@@ -37,13 +38,51 @@ type Endpoint struct {
 	WorkDir      string // a fresh directory for the connector's enrolment and data
 }
 
+// Client is the read half of the Connector service that the suite calls. It is narrower than the
+// generated client on purpose: the suite never plans or applies a write, so it holds no type that can.
+type Client interface {
+	Describe(ctx context.Context, in *connectorv1.DescribeRequest, opts ...grpc.CallOption) (*connectorv1.DescribeResponse, error)
+	DescribeSchema(ctx context.Context, in *connectorv1.DescribeSchemaRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[connectorv1.DescribeSchemaResponse], error)
+}
+
+// NewClient is the Client over a connection to a Connector service. It calls the two read methods
+// by their full names and does not use the generated client, which carries the write RPCs.
+func NewClient(cc grpc.ClientConnInterface) Client { return readClient{cc} }
+
+type readClient struct{ cc grpc.ClientConnInterface }
+
+func (r readClient) Describe(ctx context.Context, in *connectorv1.DescribeRequest, opts ...grpc.CallOption) (*connectorv1.DescribeResponse, error) {
+	out := new(connectorv1.DescribeResponse)
+	if err := r.cc.Invoke(ctx, connectorv1.Connector_Describe_FullMethodName, in, out, append([]grpc.CallOption{grpc.StaticMethod()}, opts...)...); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+var describeSchemaStream = &grpc.StreamDesc{StreamName: "DescribeSchema", ServerStreams: true}
+
+func (r readClient) DescribeSchema(ctx context.Context, in *connectorv1.DescribeSchemaRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[connectorv1.DescribeSchemaResponse], error) {
+	stream, err := r.cc.NewStream(ctx, describeSchemaStream, connectorv1.Connector_DescribeSchema_FullMethodName, append([]grpc.CallOption{grpc.StaticMethod()}, opts...)...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[connectorv1.DescribeSchemaRequest, connectorv1.DescribeSchemaResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
 // Target is one connector under one transport.
 type Target interface {
 	// Name is the transport's name in test output: "embedded" or "remote".
 	Name() string
 	// Start boots a connector for ep and returns the client of its Connector service. It registers
 	// its own cleanup on t and fails t when the connector does not come up.
-	Start(t testing.TB, ep Endpoint) connectorv1.ConnectorClient
+	Start(t testing.TB, ep Endpoint) Client
 	// CarriesErrorDetail reports whether the transport delivers the ConnectorError detail of a failed
 	// call (contract §7, CC-ERR-01). When it does not, a case classifies the failure on the gRPC code
 	// that the contract's table maps the error to, and says so in its output. A target must answer true
@@ -76,12 +115,12 @@ type Case struct {
 	Lab    *Lab
 	Target Target
 	tb     testing.TB
-	main   connectorv1.ConnectorClient
+	main   Client
 }
 
 // Main is the target's connector over the intact lab, started once per run and shared by the cases
 // that do not need to change the directory's reachability.
-func (c *Case) Main() connectorv1.ConnectorClient {
+func (c *Case) Main() Client {
 	if c.main == nil {
 		c.main = c.Target.Start(c.tb, c.Lab.Endpoint(c.tb, c.Lab.Servers()))
 	}
@@ -89,7 +128,7 @@ func (c *Case) Main() connectorv1.ConnectorClient {
 }
 
 // Fresh starts one more connector of the target over servers (a proxy the case controls).
-func (c *Case) Fresh(servers []string) connectorv1.ConnectorClient {
+func (c *Case) Fresh(servers []string) Client {
 	return c.Target.Start(c.tb, c.Lab.Endpoint(c.tb, servers))
 }
 
