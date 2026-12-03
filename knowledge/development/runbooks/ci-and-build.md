@@ -186,6 +186,10 @@ If `make ci` fails on a fresh clone, that is a bug in the scaffold; file an `ops
     check, ticket and expiry. Editing the date in the manifest extends nothing: extend by an
     amendment line and a new table row in the ADR. When the check lands, add its `command` **and
     remove the deferral** in the same change, or the job calls the deferral stale.
+  - Deferral warning (T-2593): from `deferralWarnDays` (14, in the manifest) days before its expiry a
+    valid deferral prints `fitness-profiles: WARNING: deferral of <check> (ticket <T>) expires …` and
+    the job still passes; the factory's daily deferral watch raises a P0 ticket when the deferral's
+    ticket is not moving (`factory/README.md`, "Deferral expiry watch"). `0` switches the warning off.
   - Lab runs the table cannot do yet (P2-msi on a `windows-2025` runner, P3 against the Samba lab, P6
     with egress denied) are the registered commands' job; the lab and runner must be documented
     in a runbook by the ticket that registers them.

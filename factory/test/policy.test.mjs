@@ -18,9 +18,7 @@ const aboveCeiling = (effort) => RUNGS.indexOf(effort) > RUNGS.indexOf(CEILING) 
 
 test('live policy: no model family allows an effort above high, and high is escalation-only', () => {
   const { allowed, escalation_only: only, effort_ladder: ladder } = config.models;
-  // CEO decision 2026-12-01 (supersedes "Sonnet only"): Opus at medium effort only, for four roles, to cut repair loops while the merge queue is stuck. Never Haiku.
-  assert.deepEqual(Object.keys(allowed).sort(), ['opus', 'sonnet']);
-  assert.deepEqual(allowed.opus, ['medium']);
+  assert.deepEqual(Object.keys(allowed).sort(), ['sonnet']); // CEO decision: Sonnet only, no Opus, never Haiku
   for (const [family, efforts] of Object.entries(allowed)) {
     assert.ok(efforts.length > 0, `${family} allows at least one effort`);
     assert.deepEqual(efforts.filter(aboveCeiling), [], `${family} allowed efforts must not exceed ${CEILING}`);

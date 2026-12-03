@@ -52,6 +52,21 @@ type Config struct {
 
 	// Activation table.
 	Activation []Activation `json:"activation"`
+	// DeferralWarnDays is how many days before its expiry a valid deferral prints a warning (T-2593).
+	// The warning never fails the job and never extends anything; 0 switches it off. Absent means
+	// DefaultDeferralWarnDays. The factory's daily deferral watch reads the same field.
+	DeferralWarnDays *int `json:"deferralWarnDays,omitempty"`
+}
+
+// DefaultDeferralWarnDays is the warning window when the manifest does not set deferralWarnDays.
+const DefaultDeferralWarnDays = 14
+
+// WarnDays is the deferral warning window in days; 0 means off.
+func (c *Config) WarnDays() int {
+	if c.DeferralWarnDays == nil {
+		return DefaultDeferralWarnDays
+	}
+	return *c.DeferralWarnDays
 }
 
 // ExternalTerm is one registered external term: an exact Microsoft Graph property or segment name,
@@ -124,6 +139,9 @@ func LoadConfig(root, rel string) (*Config, error) {
 	}
 	if _, err := regexp.Compile(c.ProfileEnvRegexp); err != nil {
 		return nil, fmt.Errorf("%s: profileEnvRegexp: %w", rel, err)
+	}
+	if c.DeferralWarnDays != nil && *c.DeferralWarnDays < 0 {
+		return nil, fmt.Errorf("%s: deferralWarnDays must be 0 (off) or more", rel)
 	}
 	for _, p := range c.BranchAllow {
 		if _, err := regexp.Compile(p); err != nil {

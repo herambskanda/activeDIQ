@@ -311,20 +311,6 @@ func (s *Server) newDatabase(t testing.TB, encoding string) *Database {
 	return d
 }
 
-// revokeLargeObjects is the installer's per-database step (T-1352): lo_create and the rest of the client-side
-// large-object API are executable by PUBLIC, and only the bootstrap superuser (their owner) can revoke
-// that, so the migration role cannot. Run as the superuser, connected to the product database.
-const revokeLargeObjects = `DO $lo$
-DECLARE f record;
-BEGIN
-  FOR f IN SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args FROM pg_proc p
-    WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE 'lo\_%' OR p.proname IN ('loread', 'lowrite'))
-  LOOP
-    EXECUTE format('REVOKE ALL ON FUNCTION pg_catalog.%I(%s) FROM PUBLIC', f.proname, f.args);
-  END LOOP;
-END
-$lo$`
-
 // revokeSharedChannels is the installer's second per-database step (T-2558): pg_notify, pg_logical_emit_message and
 // the session-level advisory-lock functions are executable by PUBLIC, and only their owner (the bootstrap
 // superuser) can revoke that. The migration role gets the one session lock the migration runner takes back.
@@ -366,7 +352,7 @@ func (d *Database) revokeLargeObjects(ctx context.Context) error {
 		return err
 	}
 	defer c.Close(ctx)
-	if _, err := c.Exec(ctx, revokeLargeObjects); err != nil {
+	if _, err := c.Exec(ctx, preflight.RevokeLargeObjectsSQL); err != nil {
 		return fmt.Errorf("revoke large-object functions from PUBLIC: %w", err)
 	}
 	return nil

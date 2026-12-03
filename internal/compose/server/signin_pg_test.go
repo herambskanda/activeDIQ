@@ -147,7 +147,7 @@ func TestLocalAccountSignInThroughTheMountedRoutes(t *testing.T) {
 			}
 			pending := w.Result().Cookies()[0]
 			// The pending cookie is not a session.
-			r := httptest.NewRequest(http.MethodGet, "/api/v1/directory/users?q=a", nil)
+			r := httptest.NewRequest(http.MethodGet, "/api/v1/directory/explorer/roots", nil)
 			r.AddCookie(pending)
 			r.RemoteAddr = "203.0.113.7:1"
 			rec := httptest.NewRecorder()
@@ -167,7 +167,7 @@ func TestLocalAccountSignInThroughTheMountedRoutes(t *testing.T) {
 				t.Fatalf("totp step: %d %s %v", w.Code, w.Body, w.Result().Cookies())
 			}
 
-			r = httptest.NewRequest(http.MethodGet, "/api/v1/directory/users?q=a", nil)
+			r = httptest.NewRequest(http.MethodGet, "/api/v1/directory/explorer/roots", nil)
 			r.AddCookie(session)
 			r.RemoteAddr = "203.0.113.7:1"
 			rec = httptest.NewRecorder()
