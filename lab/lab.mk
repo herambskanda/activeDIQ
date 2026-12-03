@@ -17,7 +17,7 @@ export LAB_TIER
 # project network, so lab-destroy cannot remove it (T-1858). Remove them by compose labels.
 LAB_RUN_CLEAN = docker ps -aq --filter label=com.docker.compose.project=$(LAB_PROJECT) --filter label=com.docker.compose.oneoff=True | xargs -r docker rm -f >/dev/null
 
-.PHONY: lab-up lab-reset lab-rebuild lab-down lab-destroy lab-status lab-logs lab-shell lab-test lab-test-unit lab-test-live lab-test-connector lab-test-account-state lab-test-sync lab-test-groups entra-lab-bootstrap entra-lab-verify
+.PHONY: fitness-p3 lab-up lab-reset lab-rebuild lab-down lab-destroy lab-status lab-logs lab-shell lab-test lab-test-unit lab-test-live lab-test-connector lab-test-account-state lab-test-sync lab-test-groups lab-test-fullcycle entra-lab-bootstrap entra-lab-verify
 
 lab-up: ## Start the AD lab (provision + seed on first run, ~3-4 min); prints connection details
 	@set -e; t0=$$(date +%s); \
@@ -86,6 +86,9 @@ lab-test-groups: ## T-1070: inventory group datasets vs LDAP ground truth and to
 lab-test-sync: ## sync mapper bounds vs the lab schema's rangeUpper (T-1250)
 	go test -count=1 -tags lab -run Test_lab_mapper_bounds ./internal/directory/sync/
 
+lab-test-fullcycle: ## T-1243: sync.full through the real connector vs LDAP ground truth (objects, ancestry, ranged members, account state; standard tier, ~minutes)
+	go test -count=1 -timeout 30m -tags lab -run TestLabFullCycleGroundTruthSamba -v ./internal/compose/server/
+
 lab-test: lab-test-unit lab-test-live ## All lab tests
 
 # Entra lab (T-0183, D-0001): a Microsoft 365 Developer sandbox. DEV TENANT ONLY. Runbook: ad-lab.md §5.
@@ -94,3 +97,11 @@ entra-lab-bootstrap: ## CEO, once per (re)created sandbox: device-code sign-in a
 
 entra-lab-verify: ## Check the handover: certificate token acquired, consented Graph permissions == lab/entra/permissions.txt, no role, no secret
 	$(LAB_DIR)/bin/entra-lab-verify
+
+# Fitness profile P3 (ADR-0002): both halves. The static half is the import and unseal fences; the
+# conformance half is the connector-contract section 9 suite under the embedded and the remote transport
+# against the Samba lab. lab-up fails when Docker or the lab is missing, and the suite itself fails (never
+# skips) when the lab DC is unreachable, so a run without a lab is red.
+fitness-p3: lab-up ## P3: import/unseal fences + connector conformance (embedded and remote) on the Samba lab
+	go run ./tools/fitness/safeprim -p3
+	go test -tags lab -count=1 -v -timeout 30m -run '^TestConformance(Embedded|Remote|NamesTheFailingTarget|RemoteTunnelDropsTheErrorDetail|RemoteIdentityMismatchStatus)$$' ./internal/compose/connector/
