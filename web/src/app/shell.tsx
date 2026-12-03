@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import "./shell.css";
 import { api, type Problem } from "../api/client";
 import {
   Button,
   CommandPalette,
   usePaletteShortcut,
+  Kbd,
   Skeleton,
   StatePanel,
   type PaletteGroup,
@@ -12,10 +14,10 @@ import {
   type PaletteNotice,
   type PaletteStatus,
 } from "../ds/components";
-import { AppShell } from "./app-shell";
 import { collectContributions, matchRoute, type WebModule } from "./modules";
 import {
   applyAccountLocale,
+  loadPermissions,
   loadSession,
   SIGN_IN_PATH,
   type SessionClient,
@@ -35,6 +37,9 @@ import {
   SEARCH_DEBOUNCE_MS,
   showAllHref,
 } from "./palette-wiring";
+
+/** Where the console opens when the address names no screen. */
+const HOME_PATH = "/directory/users";
 
 function currentPath(): string {
   return window.location.pathname.replace(/\/+$/, "") || "/";
@@ -62,10 +67,9 @@ export function Shell({
     nav,
     palette: registeredPalette,
   } = useMemo(() => collectContributions(modules), [modules]);
-  /** Where the console opens when the address names no screen: the first nav entry. */
-  const homePath = nav[0]?.path ?? "/";
   const [path, setPath] = useState(currentPath);
   const [session, setSession] = useState<Session>("checking");
+  const [permissions, setPermissions] = useState<ReadonlySet<string>>(new Set());
 
   // Command palette state
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -91,6 +95,18 @@ export function Shell({
 
   useEffect(check, [check]);
 
+  // Which permissions the session holds, to show only the navigation it can use.
+  useEffect(() => {
+    if (session !== "active") return;
+    let live = true;
+    loadPermissions(client).then((p) => {
+      if (live) setPermissions(p);
+    });
+    return () => {
+      live = false;
+    };
+  }, [session, client]);
+
   // The saved account language drives locale resolution once there is an account to ask.
   useEffect(() => {
     if (session === "active") void applyAccountLocale(client);
@@ -105,18 +121,18 @@ export function Shell({
   // No session: move to the sign-in screen, remembering the requested address.
   useEffect(() => {
     if (session !== "none" || path === SIGN_IN_PATH) return;
-    const target = path === "/" ? homePath : window.location.pathname + window.location.search;
+    const target = path === "/" ? HOME_PATH : window.location.pathname + window.location.search;
     window.history.replaceState(null, "", `${SIGN_IN_PATH}?next=${encodeURIComponent(target)}`);
     setPath(SIGN_IN_PATH);
-  }, [session, path, homePath]);
+  }, [session, path]);
 
   // Signed in but on the sign-in address: go on to the requested page.
   useEffect(() => {
     if (session !== "active" || path !== SIGN_IN_PATH) return;
-    const next = safeNext(new URLSearchParams(window.location.search).get("next"), homePath);
+    const next = safeNext(new URLSearchParams(window.location.search).get("next"), HOME_PATH);
     window.history.replaceState(null, "", next);
     setPath(currentPath());
-  }, [session, path, homePath]);
+  }, [session, path]);
 
   // The palette's open state is mirrored in a ref so the key handler decides outside any state
   // updater (updaters must be pure; StrictMode runs them twice).
@@ -333,7 +349,7 @@ export function Shell({
       <SignInPage
         client={client}
         onSignedIn={() => {
-          const next = safeNext(new URLSearchParams(window.location.search).get("next"), homePath);
+          const next = safeNext(new URLSearchParams(window.location.search).get("next"), HOME_PATH);
           window.history.pushState(null, "", next);
           setPath(currentPath());
           setSession("active");
@@ -344,49 +360,92 @@ export function Shell({
 
   if (path === SIGN_IN_PATH) return null; // signed in already: the effect above moves on
   if (routes.length === 0) return null;
-  const route = matchRoute(routes, path === "/" ? homePath : path);
+  const route = matchRoute(routes, path === "/" ? HOME_PATH : path);
 
   const footer = asOf ? (
     <span className="diq-hint">index as of {formatTime(asOf)}</span>
   ) : undefined;
 
   return (
-    <AppShell
-      onOpenSearch={openPalette}
-      nav={nav}
-      homePath={homePath}
-      client={client}
-      onSignedOut={() => setSession("none")}
-      palette={
-        <>
-          <CommandPalette
-            open={paletteOpen}
-            onClose={closePalette}
-            query={query}
-            onQueryChange={handleQueryChange}
-            status={status}
-            groups={groups}
-            placeholder="Search people, groups, computers and pages"
-            onSelect={handleSelect}
-            onShowAll={handleShowAll}
-            {...(isRefusedQuery(query) ? {} : { onRetry: handleRetry })}
-            {...(notice ? { notice } : {})}
-            {...(footer ? { footer } : {})}
-          />
-        </>
-      }
-    >
-      {!route ? (
-        <div style={{ padding: "var(--diq-space-5)" }}>
-          <h1>Page not found</h1>
-          <p>
-            {/* eslint-disable-next-line safe-primitives/safe-url-attributes -- homePath is a module-registered route, not user input */}
-            <a href={homePath}>Go to home</a>
-          </p>
+    <div className="diq-shell">
+      <header className="diq-shell__header" role="banner">
+        <div className="diq-shell__brand">
+          <span className="diq-wordmark">
+            <span className="diq-wordmark-a">active</span>
+            <span className="diq-wordmark-b">DIQ</span>
+          </span>
         </div>
-      ) : (
-        <route.component />
-      )}
-    </AppShell>
+        <button
+          type="button"
+          className="diq-shell__search"
+          data-testid="top-bar-search"
+          onClick={openPalette}
+        >
+          <span className="diq-shell__search-placeholder">
+            Search people, groups, computers and pages
+          </span>
+          <span className="diq-shell__search-kbd">
+            <Kbd>Ctrl</Kbd> <Kbd>K</Kbd>
+          </span>
+        </button>
+      </header>
+
+      <div className="diq-shell__body">
+        <nav className="diq-shell__nav" aria-label="Main">
+          <ul>
+            {nav
+              .filter((n) => n.requires === undefined || permissions.has(n.requires))
+              .map((n) => {
+                const current = path === n.route || path.startsWith(`${n.route}/`);
+                return (
+                  <li key={n.id}>
+                    <a
+                      // eslint-disable-next-line safe-primitives/safe-url-attributes -- a route a module registered (checked at start-up), not a user-editable URL
+                      href={n.route}
+                      className="diq-shell__nav-link"
+                      {...(current ? { "aria-current": "page" as const } : {})}
+                      onClick={(e) => {
+                        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+                          return;
+                        e.preventDefault();
+                        navigate(n.route);
+                      }}
+                    >
+                      {n.label}
+                    </a>
+                  </li>
+                );
+              })}
+          </ul>
+        </nav>
+        <main className="diq-shell__content">
+          {!route ? (
+            <div style={{ padding: "var(--diq-space-5)" }}>
+              <h1>Page not found</h1>
+              <p>
+                <a href="/directory/users">Go to Users</a>
+              </p>
+            </div>
+          ) : (
+            <route.component />
+          )}
+        </main>
+      </div>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={closePalette}
+        query={query}
+        onQueryChange={handleQueryChange}
+        status={status}
+        groups={groups}
+        placeholder="Search people, groups, computers and pages"
+        onSelect={handleSelect}
+        onShowAll={handleShowAll}
+        {...(isRefusedQuery(query) ? {} : { onRetry: handleRetry })}
+        {...(notice ? { notice } : {})}
+        {...(footer ? { footer } : {})}
+      />
+    </div>
   );
 }

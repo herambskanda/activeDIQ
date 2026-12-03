@@ -121,8 +121,7 @@ type rig struct {
 func newRig(t *testing.T, srv *storetest.Server) *rig {
 	t.Helper()
 	ctx := context.Background()
-	d := srv.NewDatabase(t)
-	d.Migrate(t)
+	d := srv.NewMigratedDatabase(t)
 	if err := d.ExecOwner(ctx, objectsDDL); err != nil {
 		t.Fatal(err)
 	}
@@ -323,6 +322,16 @@ func TestEveryActionHasPreviewAuditAndUndo(t *testing.T) {
 		}
 		if c := blocked(g.preview(admin, schedule.ResumeID, in(schedule.ResumeInput{ScheduleID: w.ScheduleID, ConfirmedExternal: w.ConfirmedExternal}))); c != schedule.CodeNotOwner {
 			t.Fatalf("manage_all resume = %s", c)
+		}
+		// a manage_all holder cannot undo another owner's pause: the inverse is a resume, which is owner-only
+		var refused *operation.NotUndoableError
+		if _, err := g.r.UndoStore(ctx, operation.UndoRequest{Tenant: g.tn, Actor: human(admin), Family: "reports.schedule", Base: "reports.schedule",
+			Original: pause.Operation, Operation: opID(), FreshStepUp: true,
+			Confirmed: []operation.Confirmation{{Kind: schedule.ConfirmExternal, Items: w.ConfirmedExternal}}}); !errors.As(err, &refused) || refused.Code != operation.UndoPlanRefused {
+			t.Fatalf("manage_all undo of another owner's pause = %v", err)
+		}
+		if g.get(w.ScheduleID).State != schedule.Paused {
+			t.Fatal("refused undo changed the schedule")
 		}
 		// undo of pause = active again (the owner), then pause again to continue
 		if _, err := g.r.UndoStore(ctx, operation.UndoRequest{Tenant: g.tn, Actor: human(owner), Family: "reports.schedule", Base: "reports.schedule",

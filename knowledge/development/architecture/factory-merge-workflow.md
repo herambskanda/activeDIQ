@@ -1,7 +1,7 @@
 ---
 title: "Factory merge workflow: stacked branches, merge order, stale handling"
 date: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-02
 status: draft
 owner: heramb
 ticket: T-1709
@@ -16,7 +16,8 @@ Architecture-map entry for [ADR-0012](../decisions/0012-stacked-branches-depende
 
 | Guarantee | Enforced at | Changed by ADR-0012? |
 | --- | --- | --- |
-| `main` gains only code that passed the gate, on the exact tree it becomes | merge time: `mergePass` / `gateGroup` / `mergeTicket` (`factory/lib/premerge.mjs`, `make -k ci` on the merge result) | No |
+| `main` gains only code that passed the gate on the exact tree it becomes; since 2026-12-02 ([ADR-0012 amendment A1](../decisions/0012-stacked-branches-dependents-start-on-done-unmerged-dependencies.md#amendment-a1-2026-12-02-the-pre-merge-gate-runs-what-a-change-affects)) the gate runs the jobs and tests the change can affect | merge time: `mergePass` / `gateGroup` / `mergeTicket` (`factory/lib/premerge.mjs`, `factory/lib/affected.mjs`) | Narrowed by A1 |
+| The whole of `make ci` passes on `main` | after merges: the full run in the background (`factory/lib/safetynet.mjs`); red or unable to finish brings the full pre-merge gate back | New in A1 |
 | A worker builds only on gated code | claim time: `claimBlockers` (`factory/lib/tickets.mjs`) | **Relaxed** for stacked tickets |
 | A ticket reaches `main` only after all its dependencies | merge time (new) | Added |
 

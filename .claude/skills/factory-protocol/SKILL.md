@@ -67,6 +67,11 @@ factory/bin/factory ticket reject  <id> --by <role> --note "1. <must change> 2. 
 factory/bin/factory ticket block   <id> --by <role> --note "<blocker> · <what would unblock it> · <who>"
 ```
 
+On the way to `done`, `advance` first runs the factory's checks on your branch merged with main
+(up to 10 minutes: use a Bash timeout of 600000 ms; commit first). Exit 1: fix what it lists and
+advance again. Exit 3: it could not finish; run the same command again, and hand off if it keeps
+ending so.
+
 The advance note on the final build stage is the ticket's **two-line summary** (what changed,
 why). End your final message with exactly one line:
 

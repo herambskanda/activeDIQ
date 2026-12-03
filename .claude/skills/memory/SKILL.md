@@ -15,7 +15,7 @@ it should save a future session time or stop it from asking the CEO again.
 | Constitution | `CLAUDE.md` | Always | ≤ 150 lines |
 | Hot memory | `knowledge/memory/*.md` | Index always; files by relevance | ≤ 120 lines per file |
 | Knowledge base | `knowledge/**` | Never preloaded; targeted reads or `Explore` | Unbounded |
-| Agent craft | `.claude/agent-memory/<agent>/MEMORY.md` (roles with `memory` enabled) | By that agent | ≤ 60 lines |
+| Agent craft | `.claude/agent-memory/<agent>/MEMORY.md` (roles with `memory` enabled) | By that agent — on a ticket via `fragments/<ticket>.md`, never MEMORY.md directly | ≤ 60 lines (fragments ≤ 30) |
 
 Working state (tickets, runs, handoffs) is not memory. It lives behind the `factory` CLI.
 
@@ -86,6 +86,9 @@ new entry:
    (lint, hook, checklist item), then shrink the lesson to one line pointing at the rule.
 6. Agent memory: every line must be role craft (how this role does its job better), within
    60 lines. Move project facts into hot memory and delete stale lines.
+6b. Run `factory/bin/factory memory consolidate` on main (not in a ticket branch): it folds every
+   `.claude/agent-memory/<agent>/fragments/*.md` into that role's `MEMORY.md` and deletes the
+   fragments. Compress any role it reports over 60 lines.
 7. Commit the memory files by path: `docs(memory): weekly gardening (T-…)`.
 8. `factory/bin/factory event --actor factory-director --kind memory "gardened: <n> merged, <n> archived, <n> added"`,
    then advance the ticket.
@@ -95,3 +98,6 @@ new entry:
 `.claude/agent-memory/<agent>/MEMORY.md` holds **role craft lessons only**: how a
 `code-reviewer` spots clone-and-adapt, or which Playwright waits are flaky for `qa-verifier`.
 Facts about the product, the CEO or decisions go to hot memory, where every agent can see them.
+
+Ticket workers append role lessons to `.claude/agent-memory/<agent>/fragments/<ticket-id>.md`, never to
+`MEMORY.md` (a shared file collides in the merge train: 28 conflicts in 3 days, T-1616).

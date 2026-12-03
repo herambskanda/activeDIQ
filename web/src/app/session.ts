@@ -21,12 +21,18 @@ export async function loadSession(client: SessionClient): Promise<boolean> {
   return true;
 }
 
-/** Ends the session on the server and clears the client's CSRF value, whether or not the call succeeds. */
-export async function signOut(client: SessionClient): Promise<void> {
+/**
+ * The permission names the session holds (GET /auth/session), for showing navigation the session
+ * can use. Display only: the API authorises every request itself. Any failure answers an empty set,
+ * so a gated entry stays hidden rather than being guessed.
+ */
+export async function loadPermissions(client: SessionClient): Promise<ReadonlySet<string>> {
   try {
-    await client.POST("/auth/logout");
-  } finally {
-    setCsrfToken(undefined);
+    const { data, response } = await client.GET("/auth/session");
+    if (!response.ok || data === undefined) return new Set();
+    return new Set(data.permissions);
+  } catch {
+    return new Set();
   }
 }
 

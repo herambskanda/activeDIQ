@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { collectContributions, matchRoute, type PaletteEntry, type WebModule } from "./modules";
+import {
+  collectContributions,
+  matchRoute,
+  type PaletteEntry,
+  type Registrar,
+  type WebModule,
+} from "./modules";
 
 const Screen = () => null;
 const mod = (id: string, ...paths: string[]): WebModule => ({
@@ -151,45 +157,22 @@ describe("matchRoute", () => {
 });
 
 describe("nav entries", () => {
-  const withNav = (
-    id: string,
-    paths: string[],
-    ...nav: { label: string; path: string; order: number }[]
-  ): WebModule => ({
-    id,
-    register: (r) => {
-      for (const path of paths) r.route({ path, component: Screen });
-      for (const n of nav) r.nav(n);
-    },
-  });
-
-  it("orders entries across modules by order", () => {
-    const c = collectContributions([
-      withNav("b", ["/b"], { label: "B", path: "/b", order: 20 }),
-      withNav("a", ["/a"], { label: "A", path: "/a", order: 10 }),
+  const mod = (id: string, reg: (r: Registrar) => void): WebModule => ({ id, register: reg });
+  const Dummy = Screen;
+  it("collects entries in order and rejects a duplicate id or an unregistered route", () => {
+    const ok = mod("a", (r) => {
+      r.route({ path: "/a", component: Dummy });
+      r.nav({ id: "a.one", label: "A", route: "/a", requires: "a.run" });
+    });
+    expect(collectContributions([ok]).nav).toEqual([
+      { id: "a.one", label: "A", route: "/a", requires: "a.run" },
     ]);
-    expect(c.nav.map((n) => n.label)).toEqual(["A", "B"]);
-  });
-
-  it("rejects a nav entry whose route nobody registered", () => {
-    expect(() =>
-      collectContributions([withNav("a", [], { label: "A", path: "/a", order: 1 })]),
-    ).toThrow(/no module registered/);
-  });
-
-  it("rejects a duplicate nav path and an empty label", () => {
-    expect(() =>
-      collectContributions([
-        withNav(
-          "a",
-          ["/a"],
-          { label: "A", path: "/a", order: 1 },
-          { label: "A2", path: "/a", order: 2 },
-        ),
-      ]),
-    ).toThrow(/already registered/);
-    expect(() =>
-      collectContributions([withNav("a", ["/a"], { label: " ", path: "/a", order: 1 })]),
-    ).toThrow(/needs a label/);
+    const dup = mod("b", (r) => {
+      r.route({ path: "/b", component: Dummy });
+      r.nav({ id: "a.one", label: "B", route: "/b" });
+    });
+    expect(() => collectContributions([ok, dup])).toThrow(/already registered/);
+    const dead = mod("c", (r) => r.nav({ id: "c.x", label: "C", route: "/nowhere" }));
+    expect(() => collectContributions([dead])).toThrow(/no module registered/);
   });
 });
