@@ -20,6 +20,7 @@ const importSuffix = "internal/platform/authn/tenantref"
 // query (the unauthenticated attestation callback is a registry-listed mint instead).
 var permitted = map[string]string{
 	"internal/compose/server/authzaudit.go":          "p.Tenant (authenticated principal handed to Authorizer.Allow by the apihost chain)",
+	"internal/connector/credential/credential.go":    "authority context set by the runner (job tenant; no argument can name one; security-reviewed in T-1493)",
 	"internal/compose/server/console.go":             "p.Tenant (authenticated session)",
 	"internal/platform/authn/authn.go":               "p.Tenant (authenticated session principal from apihost.PrincipalFrom; token principals refused)",
 	"internal/compose/server/tier0.go":               "authority.TenantFrom (set by the runner)",

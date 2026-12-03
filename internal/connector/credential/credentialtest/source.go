@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/skenzeriq/activediq/internal/connector/credential"
+	"github.com/skenzeriq/activediq/internal/connector/graph"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
@@ -40,4 +41,26 @@ func (s *Source) Entra(_ context.Context, tid tenant.ID, id credential.ID) (cred
 		return credential.Entra{}, credential.ErrNotFound
 	}
 	return m, nil
+}
+
+// rowID is the DM-11 row every test tenant's Entra application is stored under.
+const rowID credential.ID = "entra-cert"
+
+// GraphFor returns what a job of a tenant calls to get its Graph client: the product
+// credential.Resolver over a Source holding one Entra row per tenant, built from each tenant's fake
+// Graph configuration (tenant and application ids, certificate and key). Only the fake's endpoint and
+// trust are taken from the configuration as transport; every identity field comes from the Source.
+// It exists so that tests outside internal/connector can drive the product resolver without naming a
+// credential type (ADR-0002 P3, FF-SP2).
+func GraphFor(apps map[tenant.ID]graph.Config) func(context.Context) (*graph.Client, error) {
+	src := &Source{}
+	for tid, c := range apps {
+		src.Put(rowID, credential.Entra{Tenant: tid, EntraTID: c.TenantID, ClientID: c.ClientID, Cert: c.Credential.Cert, Key: c.Credential.Key})
+	}
+	res := credential.Resolver{Source: src, Transport: func(tid tenant.ID) graph.Config {
+		c := apps[tid]
+		c.TenantID, c.ClientID, c.Credential = "", "", graph.Credential{}
+		return c
+	}}
+	return func(ctx context.Context) (*graph.Client, error) { return res.Graph(ctx, rowID) }
 }

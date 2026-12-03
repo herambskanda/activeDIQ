@@ -34,7 +34,6 @@ import (
 	"github.com/skenzeriq/activediq/internal/compose/server"
 	"github.com/skenzeriq/activediq/internal/compose/tunnelbind"
 	"github.com/skenzeriq/activediq/internal/connector/ad"
-	"github.com/skenzeriq/activediq/internal/connector/credential"
 	"github.com/skenzeriq/activediq/internal/connector/credential/credentialtest"
 	"github.com/skenzeriq/activediq/internal/connector/graph"
 	"github.com/skenzeriq/activediq/internal/connector/graph/graphtest"
@@ -730,13 +729,10 @@ func newSaasEntra(t *testing.T, tenantID, clientID, spID string) saasEntra {
 	return saasEntra{cred: cred, srv: graphtest.New(t, tn, cred)}
 }
 
-// entraCredID is the DM-11 row each tenant's Entra connection uses in this test.
-const entraCredID credential.ID = "entra-cert"
-
 // entraJob is a tenant's job that calls Graph: it takes the tenant from its context, never from its
 // arguments, gets its client from the product resolver and reads its own service principal.
-func entraJob(ctx context.Context, res credential.Resolver) error {
-	g, err := res.Graph(ctx, entraCredID)
+func entraJob(ctx context.Context, graphFor func(context.Context) (*graph.Client, error)) error {
+	g, err := graphFor(ctx)
 	if err != nil {
 		return err
 	}
@@ -762,18 +758,13 @@ func TestSaaSEntraJobAuthenticatesWithItsOwnTenantsCertificate(t *testing.T) {
 	if entraA.thumbprint() == entraB.thumbprint() {
 		t.Fatal("the two tenants share a certificate")
 	}
-	src := &credentialtest.Source{}
 	apps := map[tenant.ID]saasEntra{tidA: entraA, tidB: entraB}
+	cfgs := map[tenant.ID]graph.Config{}
 	for tid, app := range apps {
-		c := app.srv.Config(app.cred)
-		src.Put(entraCredID, credential.Entra{Tenant: tid, EntraTID: c.TenantID, ClientID: c.ClientID, Cert: app.cred.Cert, Key: app.cred.Key})
+		cfgs[tid] = app.srv.Config(app.cred)
 	}
-	// The resolver is the product one; only the fake's URL and trust (transport) come from the test.
-	creds := credential.Resolver{Source: src, Transport: func(tid tenant.ID) graph.Config {
-		c := apps[tid].srv.Config(apps[tid].cred)
-		c.TenantID, c.ClientID, c.Credential = "", "", graph.Credential{}
-		return c
-	}}
+	// The product resolver over an in-memory source; only the fake's URL and trust come from the test.
+	creds := credentialtest.GraphFor(cfgs)
 	ctx := context.Background()
 
 	// A's job authenticates with A's certificate; B's endpoint is never contacted.
