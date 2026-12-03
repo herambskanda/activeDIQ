@@ -210,6 +210,15 @@ func (l *lateLibrary) Definition(id string, version int) (run.Definition, bool) 
 	return run.Definition{}, false
 }
 
+func (l *lateLibrary) DatasetOf(id report.DatasetID) (report.Dataset, reportsql.Dataset, bool) {
+	if lib := l.lib.Load(); lib != nil {
+		return lib.DatasetOf(id)
+	}
+	return report.Dataset{}, reportsql.Dataset{}, false
+}
+
+var _ run.DatasetCatalog = (*lateLibrary)(nil)
+
 // inventoryFreshness reads the sync watermarks of the connections a result covers from the inventory
 // reader (D6) and hands the run path the label and the threshold it used.
 type inventoryFreshness struct{ r *inventory.Reader }

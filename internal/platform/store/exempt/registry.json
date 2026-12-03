@@ -1168,6 +1168,11 @@
       "reason": "CHECK: report_exports_chain_check requires a JSON object; the probe row carries a valid placeholder."
     },
     {
+      "column": "public.report_run_row_members.side",
+      "value": "add",
+      "reason": "CHECK: side is add or remove; the probe row carries add."
+    },
+    {
       "column": "public.report_run_rows.sort_keys",
       "value": "{}",
       "reason": "CHECK: report_run_rows_sort_keys_check requires a JSON object; the probe row carries a valid placeholder."

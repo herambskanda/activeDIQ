@@ -47,6 +47,8 @@ type entry struct {
 // immutable after Load: there is no method that adds, changes or removes a definition (FR-03).
 type Library struct {
 	byID  map[report.DefinitionID][]entry // versions ascending
+	sets  map[report.DatasetID]report.Dataset
+	reg   *reportsql.Registry
 	order []report.DefinitionID
 	cross []crossRow
 }
@@ -113,7 +115,7 @@ func Load(fsys fs.FS, o Options) (*Library, error) {
 	for _, d := range o.Datasets {
 		datasets[d.ID] = d
 	}
-	l := &Library{byID: map[report.DefinitionID][]entry{}}
+	l := &Library{byID: map[report.DefinitionID][]entry{}, sets: datasets, reg: o.Registry}
 	for _, f := range files {
 		raw, err := fs.ReadFile(fsys, f)
 		if err != nil {
@@ -207,7 +209,21 @@ func (l *Library) Definition(id string, version int) (run.Definition, bool) {
 	return run.Definition{Def: e.def, SHA256: e.sha, Dataset: e.ds, SQL: e.sql}, true
 }
 
-var _ run.Catalog = (*Library)(nil)
+// DatasetOf implements run.DatasetCatalog: a registered dataset in both forms, for the reads a run makes
+// beyond its own definition (the members frozen with a change-history run).
+func (l *Library) DatasetOf(id report.DatasetID) (report.Dataset, reportsql.Dataset, bool) {
+	ds, ok := l.sets[id]
+	if !ok {
+		return report.Dataset{}, reportsql.Dataset{}, false
+	}
+	sqlDS, ok := l.reg.Dataset(id)
+	return ds, sqlDS, ok
+}
+
+var (
+	_ run.Catalog        = (*Library)(nil)
+	_ run.DatasetCatalog = (*Library)(nil)
+)
 
 // Item is one library listing row: the newest version of a report.
 type Item struct {
