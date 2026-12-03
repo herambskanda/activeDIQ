@@ -223,10 +223,12 @@ fitness-oracles-windows: ## T-0034: FF-SP6 on the Windows runner/lab (nightly): 
 	go run ./tools/fitness/oracles winids -unit attr.sid -engine powershell -source auto -reports $(SAFEPRIM_REPORTS) -if-present -verify-as windows -out $(SAFEPRIM_REPORTS)/windows-sid.json
 	go run ./tools/fitness/oracles winids -unit attr.guid -engine powershell -source auto -reports $(SAFEPRIM_REPORTS) -if-present -verify-as windows -out $(SAFEPRIM_REPORTS)/windows-guid.json
 
-fitness-oracles-lab: lab-up ## T-0034: FF-SP6 Samba lab row for P1 (nightly): the DC must accept every rendered filter; passing records get "verified": samba in the corpus (commit the change)
-	go run ./tools/fitness/corpus -report-dir $(SAFEPRIM_REPORTS)
-	go run ./tools/fitness/oracles lab -source auto -reports $(SAFEPRIM_REPORTS) -if-present -verify-as samba -out $(SAFEPRIM_REPORTS)/samba.json
-	@test ! -f $(SAFEPRIM_REPORTS)/samba.json || go run ./tools/fitness/corpus -set-verified $(SAFEPRIM_REPORTS)/samba.json
+fitness-oracles-lab: ## T-0034: FF-SP6 Samba lab row for P1 (nightly), on a lab booted for this run: the DC must accept every rendered filter; passing records get "verified": samba in the corpus (commit the change)
+	@set -e; . $(LAB_DIR)/bin/lab-for-run.sh; lab_for_run $(LAB_PROJECT); \
+	( $(LAB_BOOT) ); \
+	go run ./tools/fitness/corpus -report-dir $(SAFEPRIM_REPORTS); \
+	go run ./tools/fitness/oracles lab -source auto -reports $(SAFEPRIM_REPORTS) -if-present -verify-as samba -out $(SAFEPRIM_REPORTS)/samba.json; \
+	test ! -f $(SAFEPRIM_REPORTS)/samba.json || go run ./tools/fitness/corpus -set-verified $(SAFEPRIM_REPORTS)/samba.json
 
 fitness-fuzz-nightly: ## T-0034: FF-SP5 nightly: every declared fuzz target for 10 minutes (go test -fuzz); 4 at a time; log in $(SAFEPRIM_REPORTS)/fuzz.log. A crasher is written under testdata/fuzz/ of its package: commit it
 	@mkdir -p $(SAFEPRIM_REPORTS)

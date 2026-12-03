@@ -9,7 +9,7 @@
   },
   "dispatcher": {
     "tick_seconds": 20,
-    "max_parallel": 6,
+    "max_parallel": 2,
     "hold_ready": true,
     "hold_ready_exempt_tags": ["main-red", "gate-first", "m1-go", "deferral-expiry"],
     "park_new_work": false,
@@ -112,12 +112,12 @@
       "timeout_minutes": 240,
       "cooldown_minutes": 15,
       "raise_ticket": true,
-      "beside_gate": true,
+      "beside_gate": false,
       "max_wait_minutes": 240,
       "max_no_verdict": 2,
       "max_unverified_hours": 24,
       "red_reruns": 1,
-      "nice": 10
+      "nice": 0
     },
     "permission_mode": "auto",
     "rate_limit_backoff_minutes": 15,

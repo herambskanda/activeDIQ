@@ -28,6 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { removeScratchLab } from './scratchlab.mjs';
 import { git } from './git.mjs';
 import { FactoryError } from './errors.mjs';
 import { signalGroup } from './procgroup.mjs';
@@ -690,6 +691,7 @@ export function runLogged(argv, cwd, logFile, { timeoutMs, signal, env = process
       watchdog.unref();
     }
     signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) onAbort(); // stopped between two commands of a run: this one must not run its full length
     child.on('error', (err) => {
       stopTiming(); clearTimeout(timer); clearInterval(watchdog); signal?.removeEventListener('abort', onAbort); fs.closeSync(fd);
       reject(new FactoryError(`could not start ${argv[0]}: ${err.message}`));
@@ -804,6 +806,7 @@ export function assertTreeIntact(dir, identity, log) {
 }
 
 export async function dropWorktree(ctx, dir) {
+  await removeScratchLab(ctx, dir);
   await git(ctx.root, ['worktree', 'remove', '--force', dir]);
   fs.rmSync(dir, { recursive: true, force: true });
   await git(ctx.root, ['worktree', 'prune']);

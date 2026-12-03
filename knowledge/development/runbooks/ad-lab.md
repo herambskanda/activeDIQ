@@ -32,6 +32,12 @@ make lab-rebuild   # destroy, then provision and seed from scratch
 make lab-status    # health + connection details       make lab-shell    # shell in the DC container
 ```
 
+A check that needs the lab boots it for its own run and takes it down again, pass or fail
+(`make fitness-p3`, `make fitness-oracles-lab`; `lab/bin/lab-for-run.sh`): containers and network, and for a lab
+that did not exist before also its volumes, image tag and credentials. A lab you brought up with `make lab-up`
+stays, also when you ran `make lab-up` while such a check was going; one you had stopped is stopped again with
+its state kept.
+
 `make lab-up` ends by printing the connection details. Credentials are random per lab, written to
 `lab/.lab.env` (gitignored, mode 0600), and never printed. The DC's CA certificate is exported to
 `lab/.lab-ca.pem`.
