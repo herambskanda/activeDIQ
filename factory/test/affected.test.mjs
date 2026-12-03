@@ -236,9 +236,12 @@ describe('the files the repair of main added', () => {
     runs(f, 'fitness-proto', 'ci-proof');
     tests(f, 'tools/fitness/proto');
   });
-  test('the tunnel server runs its tests and those of the server that mounts it', () => {
-    tests('internal/compose/tunnelserve/tunnelserve.go', 'internal/compose/tunnelserve');
-    tests('internal/compose/tunnelserve/tunnelserve.go', 'internal/compose/server');
+  test('the tunnel server runs its tests', () => tests('internal/compose/server/fleettunnel.go', 'internal/compose/server'));
+  test('the conformance suite and the server half of its remote target run the profile check, whose P3 row runs them', () => {
+    for (const f of ['internal/compose/conformancehost/host.go', 'internal/connector/conformance/conformance.go', 'internal/compose/connector/conformance_lab_test.go']) {
+      assert.ok(real.allFiles.includes(f), f);
+      runs(f, 'fitness-profiles');
+    }
   });
   test('the template database and the slot pool run the packages that use them', () => {
     for (const f of ['internal/platform/store/storetest/storetest.go', 'internal/testlab/harnessdocker/slots.go']) tests(f, 'internal/platform/jobs');
