@@ -216,7 +216,11 @@ func (t *Tx) RecycleBinEnabled() (bool, error) {
 			return false, fail(CodeProtocol, "recycle bin feature DN", err)
 		}
 	}
-	res, err = t.s.searchOnceLocked(t.ctx, d.String(), ldap.ScopeBaseObject, objectClassPresent, []string{"msDS-EnabledFeatureBL"}, nil)
+	base, err := dn.DNRef(d).ForRequest()
+	if err != nil {
+		return false, fail(CodeProtocol, "recycle bin feature DN not requestable", err)
+	}
+	res, err = t.s.searchOnceLocked(t.ctx, base, ldap.ScopeBaseObject, objectClassPresent, []string{"msDS-EnabledFeatureBL"}, nil)
 	if err != nil {
 		if CodeOf(err) == CodeObjectNotFound || CodeOf(err) == CodeInvalidArgument {
 			return false, nil
