@@ -7,7 +7,9 @@
 //     one server but never data, and no package pays for its own container start.
 //
 // Usage: go run ./tools/ci/gotest [go test arguments...]   (default: ./...)
-//        go run ./tools/ci/gotest -- command args...       (wrapped runner; LIGHT_REST_P = -p)
+//
+//	go run ./tools/ci/gotest -- command args...       (wrapped runner; LIGHT_REST_P = -p)
+//
 // -p, -count and -timeout may be passed explicitly; -p given on the command line wins.
 package main
 
