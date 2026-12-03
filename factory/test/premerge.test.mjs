@@ -191,6 +191,7 @@ test('gate commands get a Go build cache of their own, not the shared one', asyn
     const env = gateEnv(f.ctx);
     assert.equal(env.GOCACHE, path.join(f.ctx.stateDir, 'gocache'));
     assert.equal(env.PATH, process.env.PATH, 'the rest of the environment passes through');
+    assert.equal(env.ACTIVEDIQ_TEST_PG_POOL, 'gate', 'the gate has PostgreSQL test slots of its own');
     // The command the gate actually spawns sees it (baseline and candidate runs both write a log).
     const t = await branchWith(f, 'T-0001', [], { 'cache.mjs': "console.log('GOCACHE=' + process.env.GOCACHE);\n" });
     const prev = process.env.GOCACHE; process.env.GOCACHE = '/shared/go-build';
@@ -503,6 +504,11 @@ const JOBS = {
     line: 'internal/directory/x/y.go:12:9: conversion to authz.ObjectID is forbidden',
     moved: 'internal/directory/x/y.go:30:9: conversion to authz.ObjectID is forbidden',
     other: 'internal/directory/x/z.go:3:2: conversion to authz.ObjectID is forbidden',
+  },
+  'fitness-search': {
+    line: 'internal/modules/reports/export/e.go:5 SE1 [scope-renderer]: ReadScope.Terms is called outside authz and store/reportsql',
+    moved: 'internal/modules/reports/export/e.go:9 SE1 [scope-renderer]: ReadScope.Terms is called outside authz and store/reportsql',
+    other: 'internal/modules/users/u.go:6 SE1 [scope-renderer]: Admits is called outside authz',
   },
   'fitness-grantbootstrap': {
     line: 'internal/modules/rbac/grant.go:55:4: reference to GrantBootstrap',

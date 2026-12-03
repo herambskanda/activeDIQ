@@ -61,8 +61,7 @@ func (f *flakySink) Append(ctx context.Context, tx store.Tx, ev audit.Event) err
 
 func eachAcct(t *testing.T, fn func(t *testing.T, e *acctEnv)) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		ten := tenanttest.Seed(t, d.ExecOwner, "t1")
 		db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 		if err != nil {

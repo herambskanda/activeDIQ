@@ -9,8 +9,7 @@
 //
 //	func TestX(t *testing.T) {
 //		storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-//			db := s.NewDatabase(t)
-//			db.Migrate(t) // the product's own migrations, as the owner role
+//			db := s.NewMigratedDatabase(t) // empty database plus the product's own migrations, cloned from a template
 //			...
 //		})
 //	}
@@ -35,7 +34,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -59,9 +57,15 @@ var images = map[string]string{
 	"18": "postgres:18@sha256:5a5a84b19854a9ffaa54082c166ff4ec27473a361e496e5ea167f298f2da9722",
 }
 
+// readyTimeout bounds how long a new container may take to answer. A variable so a test can expire it.
+var readyTimeout = harnessdocker.ReadyTimeout
+
 var (
-	mu      sync.Mutex
+	mu sync.Mutex
+	// servers holds only fully provisioned servers; failed holds why a version's start failed, so that
+	// later tests report that error at once instead of paying for (or using) another half-built server.
 	servers = map[string]*Server{}
+	failed  = map[string]error{}
 )
 
 // Main runs the package's tests and then removes every container the tests started.
@@ -105,9 +109,13 @@ type Server struct {
 	Image   string
 
 	id, addr  string
+	slot      bool // this server holds a harnessdocker PostgreSQL slot until stop
 	adminPass string
 	ownerPass string
 	appPass   string
+
+	tmplMu sync.Mutex
+	tmpl   string // the migrated template database, "" until the first NewMigratedDatabase
 }
 
 func randHex(n int) string {
@@ -125,6 +133,9 @@ func start(t *testing.T, version string) *Server {
 	if s := servers[version]; s != nil {
 		return s
 	}
+	if err := failed[version]; err != nil {
+		t.Fatalf("storetest: %v", err)
+	}
 	if _, err := exec.LookPath("docker"); err != nil {
 		unavailable(t, "docker not found")
 	}
@@ -139,27 +150,50 @@ func start(t *testing.T, version string) *Server {
 		t.Fatalf("storetest: no PostgreSQL image known for major version %q (known: 16, 18)", version)
 	}
 	s := &Server{Version: version, Image: image, adminPass: randHex(12), ownerPass: randHex(12), appPass: randHex(12)}
-	harnessdocker.Reap() // containers a killed earlier run left behind
-	runArgs := append([]string{"run", "-d", "--rm"}, harnessdocker.RunArgs()...)
-	runArgs = append(runArgs, "-e", "POSTGRES_PASSWORD="+s.adminPass, "-p", "127.0.0.1::5432", image,
-		"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off")
-	out, err := exec.Command("docker", runArgs...).CombinedOutput()
-	if err != nil {
-		t.Fatalf("storetest: docker run %s: %s", image, strings.TrimSpace(string(out)))
+	if err := s.provision(context.Background()); err != nil {
+		s.stop()
+		failed[version] = err
+		t.Fatalf("storetest: %v", err)
 	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	s.id = strings.TrimSpace(lines[len(lines)-1])
 	servers[version] = s
-	out, err = exec.Command("docker", "port", s.id, "5432/tcp").CombinedOutput()
+	return s
+}
+
+// provision starts the container, waits for PostgreSQL and creates the roles. On error the caller stops s.
+func (s *Server) provision(ctx context.Context) error {
+	harnessdocker.Reap()       // containers a killed earlier run left behind
+	harnessdocker.Acquire(ctx) // host-wide cap on processes running these containers; stop gives it back
+	s.slot = true
+	// No --rm: a container that exits must stay long enough for its log to reach the error. stop removes it.
+	runArgs := append([]string{"run", "-d"}, harnessdocker.RunArgs()...)
+	runArgs = append(runArgs, harnessdocker.InitArgs()...)
+	runArgs = append(runArgs, "-e", "POSTGRES_PASSWORD="+s.adminPass, "-p", "127.0.0.1::5432", s.Image,
+		"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off")
+	out, err := exec.CommandContext(ctx, "docker", runArgs...).Output()
 	if err != nil {
-		t.Fatalf("storetest: docker port: %s", strings.TrimSpace(string(out)))
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			out = exit.Stderr
+		}
+		return fmt.Errorf("docker run %s: %v: %s", s.Image, err, strings.TrimSpace(string(out)))
 	}
+	s.id = strings.TrimSpace(string(out))
+	out, err = exec.CommandContext(ctx, "docker", "port", s.id, "5432/tcp").CombinedOutput()
 	addr := strings.TrimSpace(strings.Split(string(out), "\n")[0])
 	i := strings.LastIndex(addr, ":")
+	if err != nil || i < 0 {
+		return fmt.Errorf("docker port: %s; container log: %s", addr, harnessdocker.Logs(ctx, s.id))
+	}
 	s.addr = strings.Trim(addr[:i], "[]") + ":" + addr[i+1:]
-	s.waitReady(t)
-	s.createRoles(t)
-	return s
+	if err := s.waitReady(ctx); err != nil {
+		return fmt.Errorf("PostgreSQL %s did not become ready: %w", s.Version, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, readyTimeout)
+	defer cancel()
+	if err := s.createRoles(ctx); err != nil {
+		return fmt.Errorf("PostgreSQL %s: %w", s.Version, err)
+	}
+	return nil
 }
 
 func unavailable(t *testing.T, why string) {
@@ -174,6 +208,10 @@ func (s *Server) stop() {
 	if s.id != "" {
 		harnessdocker.Remove(s.id) // rm -f -v: the image's anonymous data volume goes too
 		s.id = ""
+	}
+	if s.slot {
+		harnessdocker.Release()
+		s.slot = false
 	}
 }
 
@@ -190,35 +228,24 @@ func (s *Server) connect(ctx context.Context, user, pass, db string) (*pgx.Conn,
 	return pgx.ConnectConfig(ctx, cfg)
 }
 
-func (s *Server) waitReady(t *testing.T) {
-	t.Helper()
-	ctx := context.Background()
-	deadline := time.Now().Add(90 * time.Second)
-	var last error
-	for time.Now().Before(deadline) {
+func (s *Server) waitReady(ctx context.Context) error {
+	return harnessdocker.WaitReady(ctx, s.id, readyTimeout, func(ctx context.Context) error {
 		// The image's entrypoint first runs a temporary server that listens on a socket only, so a TCP
 		// connection that answers is the real server.
 		c, err := s.connect(ctx, "postgres", s.adminPass, "postgres")
-		if err == nil {
-			var one int
-			err = c.QueryRow(ctx, "SELECT 1").Scan(&one)
-			_ = c.Close(ctx)
-			if err == nil {
-				return
-			}
+		if err != nil {
+			return err
 		}
-		last = err
-		time.Sleep(300 * time.Millisecond)
-	}
-	t.Fatalf("storetest: PostgreSQL %s did not become ready: %v", s.Version, last)
+		defer c.Close(ctx)
+		var one int
+		return c.QueryRow(ctx, "SELECT 1").Scan(&one)
+	})
 }
 
-func (s *Server) createRoles(t *testing.T) {
-	t.Helper()
-	ctx := context.Background()
+func (s *Server) createRoles(ctx context.Context) error {
 	c, err := s.connect(ctx, "postgres", s.adminPass, "postgres")
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	defer c.Close(ctx)
 	for _, r := range []struct{ name, pass string }{{OwnerRole, s.ownerPass}, {RuntimeRole, s.appPass}} {
@@ -226,26 +253,27 @@ func (s *Server) createRoles(t *testing.T) {
 		var stmt string
 		if err := c.QueryRow(ctx, `SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD %L', $1::text, $2::text)`,
 			r.name, r.pass).Scan(&stmt); err != nil {
-			t.Fatal(err)
+			return err
 		}
 		if _, err := c.Exec(ctx, stmt); err != nil {
-			t.Fatalf("storetest: create role %s: %v", r.name, err)
+			return fmt.Errorf("create role %s: %w", r.name, err)
 		}
 	}
 	// Created before the first migration, like the installer: NOLOGIN, no password, the owner its only member.
 	var stmt string
 	if err := c.QueryRow(ctx, `SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS', $1::text)`, CatrustRole).Scan(&stmt); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	if _, err := c.Exec(ctx, stmt); err != nil {
-		t.Fatalf("storetest: create role %s: %v", CatrustRole, err)
+		return fmt.Errorf("create role %s: %w", CatrustRole, err)
 	}
 	if err := c.QueryRow(ctx, `SELECT format('GRANT %I TO %I', $1::text, $2::text)`, CatrustRole, OwnerRole).Scan(&stmt); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	if _, err := c.Exec(ctx, stmt); err != nil {
-		t.Fatalf("storetest: grant %s to %s: %v", CatrustRole, OwnerRole, err)
+		return fmt.Errorf("grant %s to %s: %w", CatrustRole, OwnerRole, err)
 	}
+	return nil
 }
 
 // Database is one empty database owned by the owner role. Nothing is in it until Migrate.
@@ -269,58 +297,176 @@ func (s *Server) NewLatin1Database(t testing.TB) *Database {
 func (s *Server) newDatabase(t testing.TB, encoding string) *Database {
 	t.Helper()
 	ctx := context.Background()
-	name := "t_" + randHex(6)
-	a, err := s.connect(ctx, "postgres", s.adminPass, "postgres")
+	d, err := s.createDatabase(ctx, "t_"+randHex(6), encoding)
 	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close(ctx)
-	var stmt string
-	if encoding == "" {
-		if err := a.QueryRow(ctx, `SELECT format('CREATE DATABASE %I OWNER %I', $1::text, $2::text)`, name, OwnerRole).Scan(&stmt); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		// A non-default encoding needs template0 and a locale that suits it: C works for every encoding.
-		if err := a.QueryRow(ctx, `SELECT format('CREATE DATABASE %I OWNER %I TEMPLATE template0 ENCODING %L LOCALE_PROVIDER libc LC_COLLATE %L LC_CTYPE %L', $1::text, $2::text, $3::text, 'C', 'C')`,
-			name, OwnerRole, encoding).Scan(&stmt); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := a.Exec(ctx, stmt); err != nil {
-		t.Fatalf("storetest: create database: %v", err)
-	}
-	d := &Database{Name: name, s: s}
-	if err := d.revokeLargeObjects(ctx); err != nil {
 		t.Fatalf("storetest: %v", err)
 	}
-	t.Cleanup(func() {
-		c, err := s.connect(ctx, "postgres", s.adminPass, "postgres")
-		if err != nil {
-			return
-		}
-		defer c.Close(ctx)
-		var drop string
-		if c.QueryRow(ctx, `SELECT format('DROP DATABASE IF EXISTS %I WITH (FORCE)', $1::text)`, name).Scan(&drop) == nil {
-			_, _ = c.Exec(ctx, drop)
-		}
-	})
+	t.Cleanup(func() { d.drop(ctx) })
 	return d
 }
 
-// revokeLargeObjects is the installer's per-database step (T-1352): lo_create and the rest of the client-side
-// large-object API are executable by PUBLIC, and only the bootstrap superuser (their owner) can revoke
-// that, so the migration role cannot. Run as the superuser, connected to the product database.
-const revokeLargeObjects = `DO $lo$
+// createDatabase creates an empty database owned by the owner role and runs the installer's per-database
+// steps on it.
+func (s *Server) createDatabase(ctx context.Context, name, encoding string) (*Database, error) {
+	var err error
+	if encoding == "" {
+		err = s.maintenance(ctx, `SELECT format('CREATE DATABASE %I OWNER %I', $1::text, $2::text)`, name, OwnerRole)
+	} else {
+		// A non-default encoding needs template0 and a locale that suits it: C works for every encoding.
+		err = s.maintenance(ctx, `SELECT format('CREATE DATABASE %I OWNER %I TEMPLATE template0 ENCODING %L LOCALE_PROVIDER libc LC_COLLATE %L LC_CTYPE %L', $1::text, $2::text, $3::text, 'C', 'C')`,
+			name, OwnerRole, encoding)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("create database: %w", err)
+	}
+	d := &Database{Name: name, s: s}
+	if err := d.revokeLargeObjects(ctx); err != nil {
+		return nil, err
+	}
+	if err := d.revokeSharedChannels(ctx); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// maintenance runs, as the superuser on the maintenance database, the one statement that the format query
+// builds: database and role names cannot be bind parameters, so they are quoted server-side.
+func (s *Server) maintenance(ctx context.Context, format string, args ...any) error {
+	c, err := s.connect(ctx, "postgres", s.adminPass, "postgres")
+	if err != nil {
+		return err
+	}
+	defer c.Close(ctx)
+	var stmt string
+	if err := c.QueryRow(ctx, format, args...).Scan(&stmt); err != nil {
+		return err
+	}
+	_, err = c.Exec(ctx, stmt)
+	return err
+}
+
+func (d *Database) drop(ctx context.Context) {
+	_ = d.s.maintenance(ctx, `SELECT format('DROP DATABASE IF EXISTS %I WITH (FORCE)', $1::text)`, d.Name)
+}
+
+// NewMigratedDatabase is NewDatabase followed by Migrate for the price of a file copy: the first call on a
+// server migrates one template database by that same path, and every call clones it. The database is dropped
+// when the test ends. TestClonedDatabaseEqualsMigrated holds the clone to the catalog of a migrated one.
+//
+// A test about the migrations or about installing (it applies some files only, expects Migrate to refuse, or
+// changes the database or the cluster before migrating) must keep NewDatabase and Migrate or Apply. So must
+// every test of a package that counts rows of a shared catalog (pg_shdepend, pg_database) across the whole
+// cluster: the template is one more migrated database in it.
+func (s *Server) NewMigratedDatabase(t testing.TB) *Database {
+	t.Helper()
+	ctx := context.Background()
+	tmpl, err := s.template(ctx)
+	if err != nil {
+		t.Fatalf("storetest: migrated template: %v", err)
+	}
+	d, err := s.clone(ctx, tmpl)
+	if d != nil {
+		t.Cleanup(func() { d.drop(ctx) })
+	}
+	if err != nil {
+		t.Fatalf("storetest: clone the migrated template: %v", err)
+	}
+	return d
+}
+
+// template returns the server's migrated template database, building it on first use. A failed build is not
+// remembered: the next caller tries again and reports its own error.
+func (s *Server) template(ctx context.Context) (string, error) {
+	s.tmplMu.Lock()
+	defer s.tmplMu.Unlock()
+	if s.tmpl != "" {
+		return s.tmpl, nil
+	}
+	d, err := s.createDatabase(ctx, "tmpl_"+randHex(6), "")
+	if err != nil {
+		return "", err
+	}
+	if err := d.Apply(ctx, migrations.FS); err != nil {
+		d.drop(ctx)
+		return "", err
+	}
+	// No session may be connected to a database while it is copied, and none may change it afterwards.
+	if err := s.maintenance(ctx, `SELECT format('ALTER DATABASE %I ALLOW_CONNECTIONS false', $1::text)`, d.Name); err != nil {
+		d.drop(ctx)
+		return "", err
+	}
+	s.tmpl = d.Name
+	return s.tmpl, nil
+}
+
+// clone copies the template. CREATE DATABASE ... TEMPLATE copies everything inside the database (objects,
+// owners, grants, default privileges, the revokes on pg_catalog functions, data, statistics) but not what
+// belongs to the pg_database entry itself: its owner is named here, and its privileges start at the default
+// again, so what the installer or a migration changes there is repeated. It returns the database whenever it
+// was created, also with an error.
+func (s *Server) clone(ctx context.Context, tmpl string) (*Database, error) {
+	d, err := s.copyDatabase(ctx, tmpl)
+	if err != nil {
+		return nil, err
+	}
+	// Migration 0001: PUBLIC has TEMPORARY on a new database by default. The owner revokes it, as there.
+	c, err := d.Owner(ctx)
+	if err != nil {
+		return d, err
+	}
+	defer c.Close(ctx)
+	var revoke string
+	if err := c.QueryRow(ctx, `SELECT format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database())`).Scan(&revoke); err != nil {
+		return d, err
+	}
+	if _, err := c.Exec(ctx, revoke); err != nil {
+		return d, fmt.Errorf("revoke temporary: %w", err)
+	}
+	return d, nil
+}
+
+func (s *Server) copyDatabase(ctx context.Context, tmpl string) (*Database, error) {
+	name := "t_" + randHex(6)
+	if err := s.maintenance(ctx, `SELECT format('CREATE DATABASE %I OWNER %I TEMPLATE %I', $1::text, $2::text, $3::text)`, name, OwnerRole, tmpl); err != nil {
+		return nil, fmt.Errorf("create database: %w", err)
+	}
+	return &Database{Name: name, s: s}, nil
+}
+
+// revokeSharedChannels is the installer's second per-database step (T-2558): pg_notify, pg_logical_emit_message and
+// the session-level advisory-lock functions are executable by PUBLIC, and only their owner (the bootstrap
+// superuser) can revoke that. The migration role gets the one session lock the migration runner takes back.
+// Run as the superuser, connected to the product database.
+const revokeSharedChannels = `DO $ch$
 DECLARE f record;
 BEGIN
   FOR f IN SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args FROM pg_proc p
-    WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE 'lo\_%' OR p.proname IN ('loread', 'lowrite'))
+    WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname IN ('pg_notify', 'pg_logical_emit_message')
+      OR p.proname ~ '^pg_(try_)?advisory_lock(_shared)?$')
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION pg_catalog.%I(%s) FROM PUBLIC', f.proname, f.args);
   END LOOP;
 END
-$lo$`
+$ch$`
+
+func (d *Database) revokeSharedChannels(ctx context.Context) error {
+	c, err := d.Admin(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close(ctx)
+	if _, err := c.Exec(ctx, revokeSharedChannels); err != nil {
+		return fmt.Errorf("revoke cross-tenant channel functions from PUBLIC: %w", err)
+	}
+	var grant string
+	if err := c.QueryRow(ctx, `SELECT format('GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO %I', $1::text)`, OwnerRole).Scan(&grant); err != nil {
+		return err
+	}
+	if _, err := c.Exec(ctx, grant); err != nil {
+		return fmt.Errorf("grant the migration runner its session lock: %w", err)
+	}
+	return nil
+}
 
 func (d *Database) revokeLargeObjects(ctx context.Context) error {
 	c, err := d.Admin(ctx)
@@ -328,7 +474,7 @@ func (d *Database) revokeLargeObjects(ctx context.Context) error {
 		return err
 	}
 	defer c.Close(ctx)
-	if _, err := c.Exec(ctx, revokeLargeObjects); err != nil {
+	if _, err := c.Exec(ctx, preflight.RevokeLargeObjectsSQL); err != nil {
 		return fmt.Errorf("revoke large-object functions from PUBLIC: %w", err)
 	}
 	return nil
@@ -495,6 +641,35 @@ func Breaches() []Breach {
 	}
 }
 
+// overloads is one DO statement that applies verb (GRANT EXECUTE ... TO / REVOKE EXECUTE ... FROM) to every
+// overload of the pg_catalog function fn, so a fixture does not depend on a signature a PostgreSQL release
+// changes (pg_logical_emit_message gained a flush argument in 17). fn and who are fixture literals.
+func overloads(verb, preposition, fn, who string) string {
+	return `DO $o$ DECLARE f record; BEGIN FOR f IN SELECT p.oid::regprocedure::text AS sig FROM pg_proc p WHERE p.pronamespace = 'pg_catalog'::regnamespace AND p.proname = '` + fn +
+		`' LOOP EXECUTE format('` + verb + ` EXECUTE ON FUNCTION %s ` + preposition + ` ` + who + `', f.sig); END LOOP; END $o$`
+}
+
+// ChannelBreaches lists the ways the runtime role can still reach a cross-tenant channel function (T-2558):
+// pg_notify, pg_logical_emit_message and the session-level advisory locks, through PUBLIC, directly, or through
+// a role it is a member of without inheriting. store.Open and the install preflight must refuse every one. They
+// are not in Breaches because migration 0001 (applied on installed systems, never edited) predates the check.
+func ChannelBreaches() []Breach {
+	return []Breach{
+		{Name: "can execute pg_notify through PUBLIC", Setup: []string{`GRANT EXECUTE ON FUNCTION pg_catalog.pg_notify(text, text) TO PUBLIC`},
+			Teardown: []string{`REVOKE EXECUTE ON FUNCTION pg_catalog.pg_notify(text, text) FROM PUBLIC`}, Want: "channel"},
+		{Name: "can execute pg_logical_emit_message through PUBLIC", Setup: []string{overloads("GRANT", "TO", "pg_logical_emit_message", "PUBLIC")},
+			Teardown: []string{overloads("REVOKE", "FROM", "pg_logical_emit_message", "PUBLIC")}, Want: "channel"},
+		{Name: "can execute pg_logical_emit_message directly", Setup: []string{overloads("GRANT", "TO", "pg_logical_emit_message", "activediq_app")},
+			Teardown: []string{overloads("REVOKE", "FROM", "pg_logical_emit_message", "activediq_app")}, Want: "channel"},
+		{Name: "can execute pg_advisory_lock through PUBLIC", Setup: []string{`GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO PUBLIC`},
+			Teardown: []string{`REVOKE EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) FROM PUBLIC`}, Want: "channel"},
+		{Name: "can execute pg_try_advisory_lock_shared (two keys) directly", Setup: []string{`GRANT EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_lock_shared(integer, integer) TO activediq_app`},
+			Teardown: []string{`REVOKE EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_lock_shared(integer, integer) FROM activediq_app`}, Want: "channel"},
+		{Name: "member of a role that can execute pg_notify WITH INHERIT FALSE", Setup: []string{`CREATE ROLE adq_breach_nt NOLOGIN`, `GRANT EXECUTE ON FUNCTION pg_catalog.pg_notify(text, text) TO adq_breach_nt`, `GRANT adq_breach_nt TO activediq_app WITH INHERIT FALSE`},
+			Teardown: []string{`REVOKE EXECUTE ON FUNCTION pg_catalog.pg_notify(text, text) FROM adq_breach_nt`, `DROP ROLE adq_breach_nt`}, Want: "channel"},
+	}
+}
+
 // Break applies the breach as the superuser and registers its teardown for the end of the test, so the
 // cluster-level roles and grants it touches never leak into the next test.
 func (d *Database) Break(t testing.TB, b Breach) {
@@ -574,4 +749,10 @@ func One(t *testing.T) *Server {
 	t.Helper()
 	v := Versions()
 	return start(t, v[len(v)-1])
+}
+
+// GrantChannelFunction undoes the installer's revoke of every overload of one pg_catalog function (fn, a fixture
+// literal) from PUBLIC for the rest of the test: the premise a test records before showing the protection.
+func GrantChannelFunction(fn string) Breach {
+	return Breach{Setup: []string{overloads("GRANT", "TO", fn, "PUBLIC")}, Teardown: []string{overloads("REVOKE", "FROM", fn, "PUBLIC")}}
 }

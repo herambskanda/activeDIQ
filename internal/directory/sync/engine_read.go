@@ -383,6 +383,7 @@ func (r *readJob) flush(ctx context.Context, obs []inventory.Observation, last b
 	r.rep.Stale += res.Stale
 	r.rep.Members += res.Members
 	r.rep.PrimaryGroups += res.PrimaryGroups
+	r.rep.AncestryOverBudget += res.AncestryOverBudget
 	return nil
 }
 

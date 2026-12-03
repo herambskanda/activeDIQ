@@ -105,8 +105,7 @@ func refusedDraft(t *testing.T, s *storetest.Server) *env {
 // non-nil; seed runs against the tenant before the runner is built.
 func refusedDraftWith(t *testing.T, s *storetest.Server, mk func(*testing.T, *store.DB, tenant.ID) operation.Authorizer, facts operation.LiveFacts) *env {
 	t.Helper()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	tid := tenanttest.Seed(t, d.ExecOwner, "A")
 	db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 	if err != nil {

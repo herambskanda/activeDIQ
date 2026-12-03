@@ -16,7 +16,7 @@ Enforces [ADR-0010](../decisions/0010-report-results-stored-as-rows-in-postgres.
 | Check | Where it runs | What fails |
 | --- | --- | --- |
 | RP1 | `tools/analyzers/sqlconst` (FF-SP2) | outside `internal/platform/store/reportsql`: a conversion to `reportsql.CompiledSQL`, the address of a `CompiledSQL` (an unmarshal target), a `reportsql.Query` literal; anywhere: `report.SQL` called with a non-constant. Tests and tier L are not judged. |
-| RP2 | `tools/fitness/reports`, type-checked | `ReadScope.Terms`/`.Token` outside `authz` and `store/reportsql`; `authz.NewReadScope` outside `rbac`, `authz`, `authz/authztest`; non-test code importing `authz/authztest` |
+| RP2 | `tools/fitness/reports`, type-checked | `ReadScope.Terms`/`.Token` outside `store/reportsql`; `authz.NewReadScope` outside `rbac`, `authz`, `authz/authztest`; non-test code importing `authz/authztest` |
 | RP3 | same | a package under `internal/modules/reports/**` other than `…/reports/run` referencing `Compile`, `CompileCount` or `Exec` of `reportsql` (call, method value or method expression), or an interface there declaring one of them over reportsql types |
 | RP7 | same, `library/LOCK` | see below |
 | RP4–RP6, RP8–RP11 | same, `go test -json` | the bound test is absent, failed, skipped (a skipped subtest counts), or declared while its binding is not `Landed` |

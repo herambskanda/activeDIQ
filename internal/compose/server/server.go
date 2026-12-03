@@ -313,6 +313,10 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err := startThrottlePurge(ctx, db, jreg, console.Local, tid); err != nil {
 		return err
 	}
+	// The sync_cycles retention window (T-1304, DM-26 I4), daily for the install tenant, next to sync.full.
+	if err := startSyncRetention(ctx, db, jreg, tid); err != nil {
+		return err
+	}
 	// The AN-8 owner alert is drained to the tenant-owners on a cadence (T-1544, RULING AN8-A1).
 	if _, _, err := startAN8Alert(ctx, db, jreg, ok.Chainer, tid); err != nil {
 		return err

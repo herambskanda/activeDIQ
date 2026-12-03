@@ -62,6 +62,7 @@ export function makeFactory({ config, agents = AGENTS } = {}) {
   cfg.ceo.notify.macos = false;
   cfg.dispatcher.worktree_root = '.worktrees';
   cfg.dispatcher.pre_merge = { ...cfg.dispatcher.pre_merge, enabled: false }; // fixture repos have no `make ci`; the gate's own tests switch it on
+  cfg.dispatcher.pre_done = { enabled: false }; // fixture repos have no `make` checks; the pre-done tests switch it on
   cfg.dispatcher.post_merge_verify = { ...cfg.dispatcher.post_merge_verify, enabled: false }; // same reason; the verify's own tests switch it on
   cfg.dispatcher.post_merge_verify.raise_ticket = false; // the live config raises a P0 ticket when main goes red; fixture tests count tickets, and the raise's own tests switch it on
   cfg.dispatcher.hold_ready = false; // the live config holds ready tickets while the merge queue drains; fixtures launch them
@@ -69,7 +70,9 @@ export function makeFactory({ config, agents = AGENTS } = {}) {
   delete cfg.dispatcher.park_max_parallel; // the live setting may hold parked work at 0; tests use the default
   cfg.dispatcher.digest_hour_local = 24; // never due: otherwise every run after the live hour adds a digest run to the fixture
   delete cfg.dispatcher.disk_cleanup; // no fixture dispatcher may clean the real build caches
+  delete cfg.dispatcher.deferral_watch; // fixture repos have no profiles manifest; the watch's own tests switch it on
   delete cfg.dispatcher.pre_merge?.train_check_argv; // tests that want the train check set it themselves
+  delete cfg.dispatcher.pre_merge?.affected_only; // the affected-only gate and its safety net are switched on by their own tests
   cfg.dispatcher.shadow_gate = { ...cfg.dispatcher.shadow_gate, enabled: false }; // fixture repos have no `make fitness`; the shadow gate's own tests switch it on
   cfg.dispatcher.only_milestone = null; // the live milestone lock must not gate fixture tickets, which carry no milestone
   cfg.dispatcher.min_free_disk_gb = 0; // the host's free disk must not gate fixture launches

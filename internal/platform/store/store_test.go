@@ -43,8 +43,7 @@ type env struct {
 
 func setup(t *testing.T, s *storetest.Server, cfg Config) *env {
 	t.Helper()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	ctx := context.Background()
 	if err := d.ExecOwner(ctx, testTable); err != nil {
 		t.Fatal(err)
@@ -311,8 +310,7 @@ func TestInvalidDSNDoesNotEchoPassword(t *testing.T) {
 // ADR-0002 rule 4: the runtime refuses to start as a role that bypasses RLS or owns the schema objects.
 func TestOpenRefusesPrivilegedRoles(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		for name, dsn := range map[string]string{"superuser": d.AdminDSN(), "migration role": d.OwnerDSN()} {
 			if db, err := Open(context.Background(), Config{DSN: dsn}); !errors.Is(err, ErrPrivilegedRole) {
 				if db != nil {
@@ -336,8 +334,7 @@ func TestOpenRefusesRoleThatCanEscapeRLS(t *testing.T) {
 	for _, b := range storetest.Breaches() {
 		t.Run(b.Name, func(t *testing.T) {
 			storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-				d := s.NewDatabase(t)
-				d.Migrate(t)
+				d := s.NewMigratedDatabase(t)
 				d.Break(t, b)
 				db, err := Open(context.Background(), Config{DSN: d.AppDSN()})
 				if err == nil {
@@ -355,8 +352,7 @@ func TestOpenRefusesRoleThatCanEscapeRLS(t *testing.T) {
 // session as the runtime role (a startup option or ALTER ROLE ... SET role) can SET ROLE back.
 func TestOpenRefusesPrivilegedLoginRunningAsRuntimeRole(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		t.Run("superuser login with options role", func(t *testing.T) {
 			db, err := Open(context.Background(), Config{DSN: d.AdminDSN() + " options='-c role=activediq_app'"})
 			if err == nil {

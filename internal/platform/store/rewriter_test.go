@@ -28,6 +28,11 @@ func (e embedsNamed) RewriteQuery(_ context.Context, _ *pgx.Conn, sql string, ar
 	return sql, args, nil
 }
 
+// isRefusal: the statement was refused for its leading arguments, as a rewriter or as a per-call option.
+func isRefusal(err error) bool {
+	return errors.Is(err, ErrQueryRewriter) || errors.Is(err, ErrQueryOption)
+}
+
 // T-1334: a first argument that is a QueryRewriter other than the two named-argument types is refused
 // before any SQL is sent. The Tx has no pgx.Tx behind it, so any call that got past the check would panic.
 func TestRefuseRewriterUnit(t *testing.T) {
@@ -53,13 +58,13 @@ func TestRefuseRewriterUnit(t *testing.T) {
 	}
 	for name, args := range refused {
 		t.Run(name, func(t *testing.T) {
-			if _, err := x.Exec(context.Background(), "SELECT 1", args...); !errors.Is(err, ErrQueryRewriter) {
+			if _, err := x.Exec(context.Background(), "SELECT 1", args...); !isRefusal(err) {
 				t.Errorf("Exec = %v; want ErrQueryRewriter", err)
 			}
-			if rows, err := x.Query(context.Background(), "SELECT 1", args...); !errors.Is(err, ErrQueryRewriter) || rows != nil {
+			if rows, err := x.Query(context.Background(), "SELECT 1", args...); !isRefusal(err) || rows != nil {
 				t.Errorf("Query = %v, %v; want nil, ErrQueryRewriter", rows, err)
 			}
-			if err := x.QueryRow(context.Background(), "SELECT 1", args...).Scan(); !errors.Is(err, ErrQueryRewriter) {
+			if err := x.QueryRow(context.Background(), "SELECT 1", args...).Scan(); !isRefusal(err) {
 				t.Errorf("QueryRow = %v; want ErrQueryRewriter", err)
 			}
 		})
@@ -72,7 +77,6 @@ func TestRefuseRewriterUnit(t *testing.T) {
 		"rewriter not first":      {1, spyRewriter{&called}},
 		"named then values":       {pgx.NamedArgs{"a": 1}, 1, 2},
 		"execmode then named":     {pgx.QueryExecModeExec, pgx.NamedArgs{"a": 1}},
-		"formats then plain":      {pgx.QueryResultFormats{1}, 1},
 		"spy after a plain value": {1, pgx.NamedArgs{}, spyRewriter{&called}},
 	} {
 		if err := refuseRewriter(args); err != nil {
@@ -88,14 +92,14 @@ func TestRewriterRefusedInTransaction(t *testing.T) {
 		e := setup(t, s, Config{})
 		var called bool
 		err := e.db.WithTenant(context.Background(), e.a, func(ctx context.Context, tx Tx) error {
-			if _, err := tx.Exec(ctx, `SELECT 7`, spyRewriter{&called}); !errors.Is(err, ErrQueryRewriter) {
+			if _, err := tx.Exec(ctx, `SELECT 7`, spyRewriter{&called}); !isRefusal(err) {
 				t.Errorf("Exec = %v; want ErrQueryRewriter", err)
 			}
-			if _, err := tx.Query(ctx, `SELECT 7`, spyRewriter{&called}); !errors.Is(err, ErrQueryRewriter) {
+			if _, err := tx.Query(ctx, `SELECT 7`, spyRewriter{&called}); !isRefusal(err) {
 				t.Errorf("Query = %v; want ErrQueryRewriter", err)
 			}
 			var n int
-			if err := tx.QueryRow(ctx, `SELECT 7`, spyRewriter{&called}).Scan(&n); !errors.Is(err, ErrQueryRewriter) {
+			if err := tx.QueryRow(ctx, `SELECT 7`, spyRewriter{&called}).Scan(&n); !isRefusal(err) {
 				t.Errorf("QueryRow = %v; want ErrQueryRewriter", err)
 			}
 			for _, args := range [][]any{
@@ -105,10 +109,10 @@ func TestRewriterRefusedInTransaction(t *testing.T) {
 				{pgx.QueryResultFormats{}, spyRewriter{&called}},
 				{pgx.QueryExecModeExec, pgx.QueryResultFormats{}, spyRewriter{&called}},
 			} {
-				if _, err := tx.Query(ctx, `SELECT 7`, args...); !errors.Is(err, ErrQueryRewriter) {
+				if _, err := tx.Query(ctx, `SELECT 7`, args...); !isRefusal(err) {
 					t.Errorf("Query with %v = %v; want ErrQueryRewriter", args, err)
 				}
-				if _, err := tx.Exec(ctx, `SELECT 7`, args...); !errors.Is(err, ErrQueryRewriter) {
+				if _, err := tx.Exec(ctx, `SELECT 7`, args...); !isRefusal(err) {
 					t.Errorf("Exec with %v = %v; want ErrQueryRewriter", args, err)
 				}
 			}

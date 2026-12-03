@@ -69,11 +69,14 @@ func setup(t *testing.T, s *storetest.Server) *env { return setupFS(t, s, nil) }
 // database before a migration (a backfill over existing rows) applies the earlier files only.
 func setupFS(t *testing.T, s *storetest.Server, fsys fs.FS) *env {
 	t.Helper()
-	d := s.NewDatabase(t)
+	var d *storetest.Database
 	if fsys == nil {
-		d.Migrate(t)
-	} else if err := d.Apply(context.Background(), fsys); err != nil {
-		t.Fatal(err)
+		d = s.NewMigratedDatabase(t)
+	} else {
+		d = s.NewDatabase(t)
+		if err := d.Apply(context.Background(), fsys); err != nil {
+			t.Fatal(err)
+		}
 	}
 	e := &env{d: d, groups: inventory.NewFake()}
 	e.a = tenanttest.Seed(t, d.ExecOwner, "A")

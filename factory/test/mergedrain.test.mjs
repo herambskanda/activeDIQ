@@ -89,6 +89,82 @@ test('a gate run already in flight finishes and lands even when the drain starts
   } finally { f.cleanup(); }
 });
 
+/** Two finished tickets in one train; `d.runGate` is the test's. */
+async function train(extra = {}) {
+  const f = makeFactory({ config: (c) => { c.dispatcher.pre_merge = { enabled: true, argv: ['true'], timeout_minutes: 5, train_size: 2, ...extra }; } });
+  initRepo(f.root);
+  const ts = [await finished(f, 'first of the train'), await finished(f, 'second of the train')];
+  const d = new Dispatcher(f.ctx);
+  d.shared = false;
+  const now = () => ts.map((t) => listEntities(f.ctx, 'tickets').find((x) => x.id === t.id));
+  return { f, ts, d, now };
+}
+const refused = (tickets) => ({ status: 'blocked', mode: 'new-findings', findings: ['x: bad'], summary: 'stubbed refusal', log: 'x.log', members: tickets.map((t) => t.id), conflicts: [] });
+const waiting = (t) => [t.status, t.gate_failures ?? 0, t.links.merged ?? null];
+
+test('a drain set while a train is gated stops the split: no further gate run, no strike', async () => {
+  const { f, d, now } = await train();
+  try {
+    const runs = [];
+    d.runGate = async (ctx, tickets) => { runs.push(tickets.length); setMergeDrain(f.ctx, { on: true, minutes: 30 }); return refused(tickets); };
+    await d.mergePass(); await d.gateIdle();
+    assert.deepEqual(runs, [2], 'only the run that was in flight');
+    for (const t of now()) assert.deepEqual(waiting(t), ['done', 0, null]);
+    assert.ok(events(f).some((x) => /merge drain: no gate run is started for/.test(x)), events(f).join('\n'));
+    setMergeDrain(f.ctx, { on: false });
+    d.runGate = stubGate([]);
+    await d.mergePass(); await d.gateIdle();
+    assert.ok(now().every((t) => t.links.merged), 'gated again after the drain');
+  } finally { f.cleanup(); }
+});
+
+test('a drain set during the first half of a split lands that half and gates nothing more', async () => {
+  const { f, d, now } = await train();
+  try {
+    const runs = [];
+    d.runGate = async (ctx, tickets) => {
+      runs.push(tickets.length);
+      if (tickets.length === 2) return refused(tickets);
+      setMergeDrain(f.ctx, { on: true, minutes: 30 });
+      return { status: 'pass', mode: 'stub', summary: 'stubbed', members: tickets.map((t) => t.id), conflicts: [] };
+    };
+    await d.mergePass(); await d.gateIdle();
+    assert.deepEqual(runs, [2, 1]);
+    const [first, second] = now();
+    assert.ok(first.links.merged, 'the run in flight landed');
+    assert.deepEqual(waiting(second), ['done', 0, null]);
+  } finally { f.cleanup(); }
+});
+
+test('a drain set while the culprits are refused gates the others no further', async () => {
+  const { f, ts, d, now } = await train({ culprit_split: true });
+  try {
+    const runs = [];
+    d.runGate = async (ctx, tickets) => { runs.push(tickets.length); setMergeDrain(f.ctx, { on: true, minutes: 30 }); return refused(tickets); };
+    d.planCulprits = async () => ({ drop: new Map([[ts[0].id, ['x: bad']]]), suspect: new Map(), interaction: new Map(), residual: [], keep: [ts[1].id] });
+    await d.mergePass(); await d.gateIdle();
+    assert.deepEqual(runs, [2]);
+    const [culprit, other] = now();
+    assert.equal(culprit.gate_failures, 1, 'the verdict of the run in flight still stands');
+    assert.deepEqual(waiting(other), ['done', 0, null]);
+  } finally { f.cleanup(); }
+});
+
+test('a drain set during the train check starts no full gate run', async () => {
+  const { f, d, now } = await train({ train_check_argv: ['cheap'] });
+  try {
+    const runs = [];
+    d.runGate = async (ctx, tickets, opts) => {
+      runs.push(opts.argv?.[0] ?? 'full');
+      setMergeDrain(f.ctx, { on: true, minutes: 30 });
+      return { status: 'pass', mode: 'stub', summary: 'stubbed', members: tickets.map((t) => t.id), conflicts: [] };
+    };
+    await d.mergePass(); await d.gateIdle();
+    assert.deepEqual(runs, ['cheap']);
+    for (const t of now()) assert.deepEqual(waiting(t), ['done', 0, null]);
+  } finally { f.cleanup(); }
+});
+
 test('the drain ends by itself, and its start and end are each reported once', async () => {
   const f = setup();
   try {

@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build unix
 
 package ownerfile
 
@@ -7,9 +7,12 @@ import (
 	"io/fs"
 	"os"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
-// os.CreateTemp creates with 0600 and O_EXCL.
+// os.CreateTemp creates with 0600 and O_EXCL. The directory is the caller's: Save checks it with
+// EnsureDir at startup and renames within it.
 func createTemp(dir, pattern string) (*os.File, error) { return os.CreateTemp(dir, pattern) }
 
 // openAttempts bounds the open/create loop: each lap is lost only to a concurrent create or delete.
@@ -20,9 +23,19 @@ const openAttempts = 8
 const appendFlags = os.O_WRONLY | os.O_APPEND | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
 
 func openAppend(path string) (*os.File, bool, error) {
+	// Check the parent once, on its handle, and open every entry relative to that handle (T-1218).
+	dir, base, err := splitPath(path)
+	if err != nil {
+		return nil, false, err
+	}
+	dirfd, err := openDirChecked(dir)
+	if err != nil {
+		return nil, false, err
+	}
+	defer unix.Close(dirfd)
 	repaired := false // set when the mode was repaired before the writable open could succeed
 	for i := 0; i < openAttempts; i++ {
-		f, created, fixed, err := openOrCreate(path)
+		f, created, fixed, err := openOrCreate(dirfd, base, path)
 		repaired = repaired || fixed
 		switch {
 		case err == nil:
@@ -48,13 +61,13 @@ var errRetry = errors.New("retry")
 
 // openOrCreate opens the existing file, or creates it with O_EXCL (0600, subject to a umask that
 // only narrows). It returns errRetry when it lost a race and the loop should look again.
-func openOrCreate(path string) (f *os.File, created, fixed bool, err error) {
-	f, err = os.OpenFile(path, appendFlags, 0)
+func openOrCreate(dirfd int, base, path string) (f *os.File, created, fixed bool, err error) {
+	f, err = openAt(dirfd, base, path, appendFlags, 0)
 	switch {
 	case err == nil:
 		return f, false, false, nil
 	case errors.Is(err, fs.ErrNotExist):
-		f, err = os.OpenFile(path, appendFlags|os.O_CREATE|os.O_EXCL, 0o600)
+		f, err = openAt(dirfd, base, path, appendFlags|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, fs.ErrExist) {
 			return nil, false, false, errRetry
 		}
@@ -64,7 +77,7 @@ func openOrCreate(path string) (f *os.File, created, fixed bool, err error) {
 	case errors.Is(err, fs.ErrPermission):
 		// Our own file with owner write removed (e.g. 0400) is narrower than 0600 and was always
 		// corrected. Make it writable through a read-only handle, verified as ours, then try again.
-		if err := makeOwnerWritable(path); err != nil {
+		if err := makeOwnerWritable(dirfd, base, path); err != nil {
 			return nil, false, false, err
 		}
 		return nil, false, true, errRetry
@@ -74,8 +87,8 @@ func openOrCreate(path string) (f *os.File, created, fixed bool, err error) {
 
 // makeOwnerWritable opens path read-only without following a link, requires a regular file owned by
 // the service identity with a single link, and fchmods that handle to 0600.
-func makeOwnerWritable(path string) error {
-	r, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+func makeOwnerWritable(dirfd int, base, path string) error {
+	r, err := openAt(dirfd, base, path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
 			return ErrNotRegular

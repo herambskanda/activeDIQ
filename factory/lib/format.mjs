@@ -67,7 +67,7 @@ export function formatStatus(s, nowMs) {
 
   if (s.merge_queue) {
     const g = s.merge_queue.in_gates;
-    lines.push(`merge gate   ${g.length ? `in flight: ${g.map((x) => `${x.ids.join('+')} since ${x.started_at}`).join(' · ')}` : paint('dim', 'no gate run in flight')} · ${s.merge_queue.waiting} waiting`);
+    lines.push(`merge gate   ${g.length ? `in flight: ${g.map((x) => `${x.ids.join('+')} since ${x.started_at}`).join(' · ')}` : paint('dim', 'no gate run in flight')} · ${s.merge_queue.waiting} waiting${s.merge_queue.held ? ` · ${s.merge_queue.held} held for another ticket` : ''}`);
   }
   lines.push(`active runs  ${s.active_runs.length ? `(${s.active_runs.length})` : paint('dim', 'none')}`);
   if (s.active_runs.length) {

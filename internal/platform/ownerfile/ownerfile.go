@@ -36,11 +36,23 @@ var (
 // check and correction is made on that open handle (POSIX: O_NOFOLLOW + fstat/fchmod; Windows:
 // FILE_FLAG_OPEN_REPARSE_POINT + GetSecurityInfo/SetSecurityInfo). The path is never used again, so a
 // principal who swaps it afterwards cannot redirect the check, the correction or the writes.
+//
+// POSIX only, hard links (T-1218; connector-contract §8.3a): a link count read from a handle is a point-in-time fact, so the
+// guarantee that the file is not another file's second name rests on the parent directory. It is
+// opened once (O_DIRECTORY|O_NOFOLLOW) and checked on that handle: owned by the effective uid, no
+// group or other access, else an error wrapping ErrDirUnsafe and nothing is opened or created. The
+// file is then opened with openat relative to that handle. Only the service identity and root can
+// add or remove entries in such a directory, so nobody else can link a sibling in and out under the
+// path. The same-euid and root cases are not defended (they can rewrite the baseline anyway).
 func OpenAppend(path string) (f *os.File, corrected bool, err error) { return openAppend(path) }
 
 // afterOpenHook is nil in production. Tests set it to swap the path between the open and the checks
 // to prove that nothing is done by path after the single open.
 var afterOpenHook func()
+
+// afterDirCheckHook is nil in production. Tests set it to rename or replace the parent directory
+// between the check of its handle and the openat, to prove the file is opened in the checked one.
+var afterDirCheckHook func()
 
 // CreateTemp creates a new, uniquely named, write-only file in dir that is owner-only from the
 // instant it exists (no window with an inherited ACL), for write-then-rename. pattern is as for

@@ -71,8 +71,7 @@ type world struct {
 func newWorld(t *testing.T, s *storetest.Server, seed *Seed) *world {
 	t.Helper()
 	ctx := context.Background()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	w := &world{t: t, s: s, d: d, seed: seed, byID: map[string]int{}}
 	w.tid = tenanttest.Seed(t, d.ExecOwner, "A")
 	db, err := store.Open(ctx, store.Config{DSN: d.AppDSN()})

@@ -24,6 +24,7 @@ import {
   type Run,
 } from "./api";
 import { Controls } from "./controls";
+import { ReportActions } from "./report-actions";
 import { t } from "./messages";
 import { ReportsFrame } from "./frame";
 import { RowDetailPane } from "./row-detail";
@@ -34,7 +35,9 @@ import {
   failureText,
   filtersTest,
   formatCount,
+  hasRowDetail,
   isChangeHistory,
+  ROW_DETAIL_ENABLED,
   formatTime,
   freshnessTone,
   operatorLabel,
@@ -344,7 +347,7 @@ function Grid({
   readonly onRow: (rowKey: string | null, mode: "open" | "step") => void;
 }) {
   const s = rows.state;
-  const hasDetail = isChangeHistory(definition);
+  const hasDetail = hasRowDetail(definition);
   const pathBase = `/reports/${encodeURIComponent(definition.id)}`;
   const columns = useMemo<DataGridColumn<Row>[]>(
     () =>
@@ -653,7 +656,8 @@ export function ReportPage({ client = api }: { readonly client?: ApiClient }) {
   const change = (next: Partial<View>, options: { readonly replace?: boolean } = {}) => {
     const merged = { ...view, ...next };
     // A different run has different rows: the open row does not carry over to it.
-    const row = "row" in next || runKey(merged) === runKey(view) ? merged.row : null;
+    const row =
+      ROW_DETAIL_ENABLED && ("row" in next || runKey(merged) === runKey(view)) ? merged.row : null;
     navigate(`/reports/${encodeURIComponent(id)}${viewToSearch({ ...merged, row })}`, options);
   };
 
@@ -672,6 +676,7 @@ export function ReportPage({ client = api }: { readonly client?: ApiClient }) {
         <h2 className="rp-title">{d.name}</h2>
         {alias !== undefined && <p className="diq-hint">{t("alsoKnownAs", { name: alias })}</p>}
         {run !== null && <RunStrip run={run} />}
+        {run !== null && <ReportActions client={client} definition={d} run={run} view={view} />}
         {needsSubjects(d) && (
           <SubjectPicker
             client={client}
