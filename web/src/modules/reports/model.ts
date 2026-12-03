@@ -435,6 +435,17 @@ export const CHANGE_HISTORY_DATASET = "inventory.object_changes";
 export const isChangeHistory = (d: Pick<Definition, "dataset">) =>
   d.dataset === CHANGE_HISTORY_DATASET;
 
+/**
+ * The one switch for the change-history row detail pane. Off because GetReportRunRowDetail answers
+ * 501 until T-2551 ships, so every opened row would show "The request failed". When T-2551 is
+ * merged, set this to true: the pane, its link, keyboard stepping and `?row=` all come back.
+ */
+export const ROW_DETAIL_ENABLED = false;
+
+/** Whether this report's rows open the detail pane: the right dataset, and the switch on. */
+export const hasRowDetail = (d: Pick<Definition, "dataset">) =>
+  ROW_DETAIL_ENABLED && isChangeHistory(d);
+
 /** A time the history holds, or the words for one it does not (FR-09: never blank, never a guess). */
 export function detailTimeText(d: DetailTime): string {
   return d.kind === "time" ? formatTime(d.value) : t("detailNotRecorded");

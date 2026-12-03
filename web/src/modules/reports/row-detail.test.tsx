@@ -2,10 +2,22 @@
 /* eslint-disable @typescript-eslint/no-non-null-assertion -- tests assert on fixtures they just built */
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import type * as Model from "./model";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API_BASE_URL, createApiClient } from "../../api/client";
 import { ReportPage } from "./report-page";
+
+// The pane is switched off in the app until T-2551 (ROW_DETAIL_ENABLED); these tests exercise it with the switch on.
+// The pane being absent while it is off is covered in report-pages.test.tsx.
+vi.mock("./model", async (importOriginal) => {
+  const m = await importOriginal<typeof Model>();
+  return {
+    ...m,
+    ROW_DETAIL_ENABLED: true,
+    hasRowDetail: (d: Parameters<typeof m.isChangeHistory>[0]) => m.isChangeHistory(d),
+  };
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

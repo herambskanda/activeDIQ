@@ -8,6 +8,9 @@
 //     allow-listed), or already installed in this database, and the migration role may create it;
 //   - the database encoding is UTF8 (anything else is refused);
 //   - the database ctype is not C/POSIX (only a warning: fuzzy matching degrades for non-Latin keys);
+//   - the runtime role cannot EXECUTE a pg_catalog large-object function (T-1352). Migration 0001 checks
+//     that on a new install, but an install migrated before T-1352 has 0001 recorded already, so without
+//     this check an upgrade applied every migration and then the server refused to start (store.Open).
 //   - the runtime role cannot execute the cross-tenant channel functions (pg_notify, pg_logical_emit_message,
 //     session-level advisory locks) and the migration role can take its session lock (T-2558).
 //
@@ -37,10 +40,27 @@ const (
 	CodeExtensionNotCreatable Code = "extension-not-creatable"
 	// CodeEncoding: the database encoding is not UTF8.
 	CodeEncoding Code = "encoding-not-utf8"
+	// CodeLargeObjects: the runtime role, directly, through PUBLIC or through a role it is a member of,
+	// can EXECUTE a pg_catalog large-object function (T-1352).
+	CodeLargeObjects Code = "runtime-large-object"
 	// CodeSharedChannels: the runtime role can still EXECUTE pg_notify, pg_logical_emit_message or a session-level
 	// advisory-lock function (T-2558), or the migration role cannot take the migration runner's session lock.
 	CodeSharedChannels Code = "shared-channels-open"
 )
+
+// RevokeLargeObjectsSQL is the installer's per-database step (T-1352); storetest runs this constant on every
+// test database, so the refusal, the upgrade runbook and the tests share one statement. It must run as a superuser (the owner of the pg_catalog functions), connected
+// to the activeDIQ database. The refusal and the upgrade runbook quote it.
+const RevokeLargeObjectsSQL = `DO $lo$
+DECLARE f record;
+BEGIN
+  FOR f IN SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args FROM pg_proc p
+    WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE 'lo\_%' OR p.proname IN ('loread', 'lowrite'))
+  LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION pg_catalog.%I(%s) FROM PUBLIC', f.proname, f.args);
+  END LOOP;
+END
+$lo$;`
 
 // Refusal is one reason the server will not migrate. Detail says what was found; Fix says what to do.
 // Neither carries connection strings or credentials.
@@ -89,6 +109,20 @@ const (
 	databaseSQL = `SELECT pg_encoding_to_char(d.encoding),
   COALESCE(to_jsonb(d)->>'datlocprovider', ''), d.datctype, COALESCE(to_jsonb(d)->>'datlocale', '')
   FROM pg_database d WHERE d.datname = current_database()`
+
+	// One row: the first role through which the runtime role can EXECUTE a large-object function, and
+	// which function, or two empty strings. Same predicate as store.roleRisk and migrations/0001: every
+	// role the runtime role is a MEMBER of (itself, PUBLIC through has_function_privilege, and memberships
+	// WITH INHERIT FALSE, which SET ROLE still reaches). A missing runtime role makes the oid NULL, the
+	// strict pg_has_role returns NULL and nothing is reported: migration 0001 names that problem itself.
+	largeObjectSQL = `SELECT COALESCE(r.rolname, ''), COALESCE(r.fn, '') FROM (SELECT 1) one LEFT JOIN LATERAL (
+  SELECT x.rolname::text AS rolname, 'pg_catalog.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS fn
+    FROM pg_roles x CROSS JOIN pg_proc p
+   WHERE pg_has_role(to_regrole($1::text), x.oid, 'MEMBER')
+     AND p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE 'lo\_%' OR p.proname IN ('loread', 'lowrite'))
+     AND has_function_privilege(x.oid, p.oid, 'EXECUTE')
+   ORDER BY (x.rolname = $1::text) DESC, x.rolname, p.proname
+   LIMIT 1) r ON true`
 )
 
 // Provider codes of pg_database.datlocprovider.
@@ -174,6 +208,27 @@ func Check(ctx context.Context, q Querier) (Report, error) {
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf(
 			"the database character classification is %s: fuzzy search still works for Latin text, "+
 				"but not for Cyrillic, Greek or CJK names. Create the database with a UTF-8 locale (for example en_US.UTF-8 or C.UTF-8) to fix that.", weak))
+	}
+
+	var loRole, loFunc string
+	if err := q.QueryRow(ctx, largeObjectSQL, RuntimeRole).Scan(&loRole, &loFunc); err != nil {
+		return rep, errors.Join(append(refusals, fmt.Errorf("preflight: read the large-object privileges: %w", err))...)
+	}
+	if loFunc != "" {
+		via := ""
+		if loRole != RuntimeRole {
+			via = " through its membership in " + loRole
+		}
+		refusals = append(refusals, &Refusal{
+			Code: CodeLargeObjects,
+			Detail: fmt.Sprintf("the runtime role %s can EXECUTE %s%s. PostgreSQL grants the large-object functions to PUBLIC by default; "+
+				"large objects have no row-level security, so activeDIQ will not start while its runtime role can create them (T-1352).",
+				RuntimeRole, loFunc, via),
+			Fix: "Connect to the activeDIQ database as a PostgreSQL superuser (the migration role cannot: it does not own these functions) and run:\n" +
+				RevokeLargeObjectsSQL + "\n" +
+				"If the role was granted EXECUTE directly or through another role, revoke that grant too. " +
+				"Nothing has been changed; run the migration again afterwards.",
+		})
 	}
 
 	var exposed, canLock string

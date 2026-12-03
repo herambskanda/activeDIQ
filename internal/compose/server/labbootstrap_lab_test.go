@@ -21,8 +21,10 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/keys"
+	"github.com/skenzeriq/activediq/internal/platform/report"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
@@ -195,6 +197,34 @@ func TestLabBootstrapSeedsActiveConnectionAndServesReads(t *testing.T) {
 		if !got.Exists || got.Parent != "" {
 			t.Errorf("domain head read = %+v, want an existing naming-context head", got)
 		}
+
+		// T-2553: the per-DC read of USR-04 and PWD-03 is served too. Without ADProvider.OpenDC the connector
+		// answers CAPABILITY_UNSUPPORTED and the run fails connection_unavailable. A DC the host cannot dial is a
+		// per-DC result, not a failed read, so this asserts only that the call is served and names a DC.
+		ptr, err := client.NewGRPCPerDCTransport(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		perDC, err := client.NewConnectorPerDC(conns, ptr, client.PerDCConfig{Describe: src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		connID, err := authz.ParseObjectID(string(conn.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		headID, err := authz.ParseObjectID(head)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, sum, err := perDC.Read(rctx, connID, headID, []authz.ObjectID{headID}, []report.PerDCAttr{report.PerDCLastLogon}, report.ScopeAll)
+		if err != nil {
+			t.Fatalf("per-DC read through the lab connector: %v", err)
+		}
+		if sum.DCsInScope < 1 {
+			t.Errorf("per-DC summary = %+v, want at least one DC in scope", sum)
+		}
+		t.Logf("per-DC summary: %+v", sum)
 
 		// A second boot reuses the connection rather than adding another.
 		src2, seed2, close2, err := labBootstrap(ctx, env, next)

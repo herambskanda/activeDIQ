@@ -60,6 +60,48 @@ export function duplicateTopLevelKeys(text) {
   return [...dupes];
 }
 
+const GATE_WINDOW_MS = 24 * 3600_000;
+const MERGE_EVENT = /^(T-\d+) merged into \S+ \(([0-9a-f]{7,40})\)/;
+
+/**
+ * Dispatcher merges of the last 24 h that no pre-merge gate preceded (T-1496). A merge event
+ * ("T-n merged into main (sha)") needs a `state/premerge/` log for that ticket (alone or in a
+ * `train-…` name) written no later than the merge, or a "hand-landed" event for the ticket. The
+ * dispatcher that missed T-0941 ran no gate for a day and nothing showed it.
+ * @param {object} ctx
+ * @param {number} nowMs
+ * @returns {{ticket: string, commit: string, ts: string}[]}
+ */
+export function ungatedMerges(ctx, nowMs) {
+  const events = [];
+  let names = [];
+  try { names = fs.readdirSync(ctx.dir('events')).filter((n) => n.endsWith('.jsonl')).sort().slice(-3); } catch { return []; }
+  for (const n of names) {
+    for (const line of fs.readFileSync(path.join(ctx.dir('events'), n), 'utf8').split('\n')) {
+      if (!line) continue;
+      try { events.push(JSON.parse(line)); } catch { /* torn line */ }
+    }
+  }
+  const logs = [];
+  try {
+    const dir = path.join(ctx.stateDir, 'premerge');
+    for (const n of fs.readdirSync(dir)) {
+      if (n.endsWith('.log') && !n.startsWith('baseline-') && !n.endsWith('-numbering.log')) logs.push({ n, mtime: fs.statSync(path.join(dir, n)).mtimeMs });
+    }
+  } catch { /* no gate ever ran */ }
+  const handLanded = new Set(events.filter((e) => /hand-landed/.test(e.text ?? '')).map((e) => e.ticket));
+  const out = [];
+  for (const e of events) {
+    const m = e.actor === 'dispatcher' && MERGE_EVENT.exec(e.text ?? '');
+    const at = Date.parse(e.ts);
+    if (!m || !(at >= nowMs - GATE_WINDOW_MS) || handLanded.has(m[1])) continue;
+    const id = new RegExp(`(?:^|train-|\\+)${m[1]}(?=[-+])`);
+    if (logs.some((l) => id.test(l.n) && l.mtime <= at + 5000)) continue;
+    out.push({ ticket: m[1], commit: m[2], ts: e.ts });
+  }
+  return out;
+}
+
 /**
  * Run every check.
  * @param {string} home FACTORY_HOME
@@ -160,6 +202,11 @@ export async function runDoctor(home, { fix = false } = {}) {
       add('PASS', 'git commits', 'repository has commits');
       const has = (await git(ctx.root, ['show-ref', '--verify', '--quiet', `refs/heads/${main}`])).code === 0;
       add(has ? 'PASS' : 'FAIL', 'git branch', has ? `main branch "${main}" exists` : `main branch "${main}" does not exist`);
+    }
+    if (config.dispatcher.pre_merge?.enabled) {
+      const bad = ungatedMerges(ctx, ctx.now().getTime());
+      if (bad.length) add('FAIL', 'pre-merge gate', `the gate did not run for ${bad.length} merge(s) in the last 24 h (no state/premerge log): ${bad.map((b) => `${b.ticket} ${b.commit} at ${b.ts}`).join('; ')}. Restart the dispatcher; log a "hand-landed" event for merges made by hand`);
+      else add('PASS', 'pre-merge gate', 'every dispatcher merge of the last 24 h has a gate log');
     }
     const email = await git(ctx.root, ['config', 'user.email']);
     const name = await git(ctx.root, ['config', 'user.name']);
