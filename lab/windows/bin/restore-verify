@@ -16,12 +16,12 @@ import base64, os, ssl, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "lib"))
 import dc1winrm
+
+REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+env, path, addr = dc1winrm.load_env("restore-verify")  # the address gate runs before any heavy import or connection (T-1279)
 import ldap3
 from ldap3 import Connection, MODIFY_REPLACE, Server, Tls
 from ldap3.protocol.microsoft import security_descriptor_control
-
-REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
-env, path, addr = dc1winrm.load_env("restore-verify")
 ps = dc1winrm.make_ps(env, addr)
 DOM, BASE = "win.activediq.test", "DC=win,DC=activediq,DC=test"
 CONT = "CN=Deleted Objects," + BASE
