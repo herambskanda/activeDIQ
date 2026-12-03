@@ -686,6 +686,7 @@ export function runLogged(argv, cwd, logFile, { timeoutMs, signal, env = process
       watchdog.unref();
     }
     signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) onAbort(); // stopped between two commands of a run: this one must not run its full length
     child.on('error', (err) => {
       stopTiming(); clearTimeout(timer); clearInterval(watchdog); signal?.removeEventListener('abort', onAbort); fs.closeSync(fd);
       reject(new FactoryError(`could not start ${argv[0]}: ${err.message}`));

@@ -469,9 +469,23 @@ The result is an ordinary `make` command with the package lists as variables, so
 
 **Trains.** `lib/affectedtrain.mjs`: the front ticket always goes; another joins only when it adds at most 3 minutes or half of what a gate of its own would take, up to `max_tickets` (half of it while under 85 % of the last 20 verdicts passed, 2 under 60 %) and an estimate of `train_minutes`. Times come from `factory/affected-timings.json` (`bin/affected-timings <log dir>` rewrites the package times).
 
-**PostgreSQL test slots.** The gate, affected-only or full, uses the pool `gate` (12, `ACTIVEDIQ_GATE_PG_MAX`). A full run of `main` beside it uses the pool `main` (6, `ACTIVEDIQ_MAIN_PG_MAX`), so the gate never queues behind it. Pre-screens and the pre-done check share the workers' unnamed pool.
+**PostgreSQL test slots.** The gate, affected-only or full, uses the pool `gate` (12, `ACTIVEDIQ_GATE_PG_MAX`). With `beside_gate: true` a full run of `main` beside it uses the pool `main` (6, `ACTIVEDIQ_MAIN_PG_MAX`), so the gate never queues behind it; taking turns (live), it is alone and uses the pool `gate`. Pre-screens and the pre-done check share the workers' unnamed pool.
 
-**The safety net** (`lib/safetynet.mjs`, `post_merge_verify`; live: all of `make -k -j3 -O ci`, timeout 240, cooldown 15, `beside_gate: true`, `nice: 10`, `max_no_verdict: 2`, `max_unverified_hours: 24`, `raise_ticket: true`). It runs whenever `main` is ahead of the last full run, beside a gate run (pre-screens pause for it), at lower CPU priority. With `beside_gate: false` it waits for an idle gate and, after `max_wait_minutes`, holds new gate runs until it is done.
+**The safety net** (`lib/safetynet.mjs`, `post_merge_verify`; live: all of `make -k -j3 -O ci`, timeout 240, cooldown 15, `beside_gate: false`, `max_wait_minutes: 240`, `nice: 0`, `max_no_verdict: 2`, `max_unverified_hours: 24`, `raise_ticket: true`).
+
+**The full run and the gate take turns** (`beside_gate: false`, live since the two side by side took over 90 minutes each on 2026-12-03). The two never run at the same time.
+
+| When | Who has the machine |
+| --- | --- |
+| `main` has been ahead of the last full run for less than `max_wait_minutes` | the gate, run after run. The full run starts only if the gate is idle with nothing on the way (no admission check running, no batch filling), or merging is drained |
+| it has been that long | the full run claims the next turn: the gate run in flight finishes and lands (a refused train goes on being cut up), no new one starts, then the full run. So it starts at most `max_wait_minutes` plus one gate lane after `main` first moved |
+| it has been twice that long | no further part of a refused train is gated; the tickets stay done, with no strike |
+| the full run is going | the full run; no gate run and no automatic merge starts. `timeout_minutes` bounds it, re-runs included, and the hung-run detector (`pre_merge.stall_minutes`) stops it earlier if nothing moves |
+| it ended | the gate, at least until `cooldown_minutes` is over (keep that above `pre_merge.admission.fill_wait_minutes`) |
+| a commit was red and `main` still sits on it | after the cooldown the second run claims the next turn |
+| `max_no_verdict` runs in a row ended without a result | the full gate is on; the full run claims a turn only `max_wait_minutes` after the last attempt ended |
+
+A full gate run that lands exactly the tree it judged is itself a full run of the new `main`: while the fallback is on this usually restarts the clock, and no separate run is needed. A dispatcher that just started, or a cooldown that just ran out, may let one more gate run start before the claim is noted. Admission and pre-done checks go on beside either run. With `affected_only: null` nothing holds a gate run back for the full run: they can then overlap again. With `beside_gate: true` the full run starts beside a gate run (pre-screens pause for it), with PostgreSQL slots of its own.
 
 | Outcome of a full run | Effect |
 | --- | --- |
@@ -488,7 +502,7 @@ The fallback lives in `state/affected-gate.json` (`fallback`, `green`, `noVerdic
 
 **Measured before switching on (2026-12-02, 24 cores, other agents' runs beside most of these).** Gate runs on past tickets: a web-only change 1.9 min; a 31-job change with 11 Go packages 39.5 min (33 candidate, 6 for `fitness-profiles` again on the red `main`); an 85-package change with `ci-proof` 62.6 min (46 candidate, 16 for `fitness-profiles` and `ci-proof` on the red `main`). A full run of `make -k -j3 -O ci`: 41.8 min, every Go test included. That run recorded one package reading files the source analysis had not connected to it (`tools/fitness/agenthost`).
 
-**Rollback:** `affected_only: null`; to also restore the earlier flow set `prescreen_ahead: true`, `prescreen_idle: true`, `screened_only: {"unscreened_after_minutes": 360, "retries": 2, "retry_minutes": 30}`, `train_prescreened_max: 8`, `train_fill: {"min": 4, "wait_minutes": 45}`, `train_check_argv: ["bash", "factory/bin/light-filter.sh", "group"]`, and `post_merge_verify` to `make -k ci-full`, 150, 60, `beside_gate: false`.
+**Rollback:** `affected_only: null`; to also restore the earlier flow set `prescreen_ahead: true`, `prescreen_idle: true`, `screened_only: {"unscreened_after_minutes": 360, "retries": 2, "retry_minutes": 30}`, `train_prescreened_max: 8`, `train_fill: {"min": 4, "wait_minutes": 45}`, `train_check_argv: ["bash", "factory/bin/light-filter.sh", "group"]`, and `post_merge_verify` to `make -k ci-full`, 150, 60, `beside_gate: false`. To run the two side by side again: `post_merge_verify.beside_gate: true` (and `nice: 10`); read on the next tick, no restart.
 
 ### Deferral expiry watch (`lib/deferralwatch.mjs`, `dispatcher.deferral_watch`)
 
