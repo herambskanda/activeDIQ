@@ -1,4 +1,4 @@
-package tunnelserve
+package server
 
 import (
 	"testing"

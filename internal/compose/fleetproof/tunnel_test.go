@@ -19,7 +19,6 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/tenant/tenanttest"
 
 	tunnelserver "github.com/skenzeriq/activediq/internal/compose/server"
-	"github.com/skenzeriq/activediq/internal/compose/tunnelserve"
 	"github.com/skenzeriq/activediq/internal/platform/fleet"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/fleettest"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/gateway"
@@ -70,13 +69,13 @@ func startTunnel(t *testing.T, srv *storetest.Server) (*rig, *gateway.Hub, *recS
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := tunnelserve.FleetBindings()
+	b, err := tunnelserver.FleetBindings()
 	if err != nil {
 		t.Fatal(err)
 	}
 	hub, sink := gateway.NewHub(), &recSink{}
 	svc, err := tunnelserver.NewFleetService(&fleetsql.Enroller{},
-		tunnelserve.TunnelDeps{Hub: hub, Bindings: b, Reporter: &fleetsql.TunnelReporter{DB: db, Audit: sink}})
+		tunnelserver.TunnelDeps{Hub: hub, Bindings: b, Reporter: &fleetsql.TunnelReporter{DB: db, Audit: sink}})
 	if err != nil {
 		t.Fatal(err)
 	}

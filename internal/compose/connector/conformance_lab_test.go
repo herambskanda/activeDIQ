@@ -21,10 +21,9 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
+	"github.com/skenzeriq/activediq/internal/compose/conformancehost"
 	"github.com/skenzeriq/activediq/internal/compose/connector"
-	"github.com/skenzeriq/activediq/internal/compose/tunnelserve"
 	"github.com/skenzeriq/activediq/internal/connector/conformance"
-	"github.com/skenzeriq/activediq/internal/platform/fleet"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/dial"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/fleettest"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/gateway"
@@ -37,8 +36,8 @@ import (
 // T-1463 (fitness profile P3, transport half): the provider conformance suite of connector-contract §9
 // against the Samba lab, under both transports. The embedded target is the production assembly
 // (OpenBackend, then connector/service) behind an in-process gRPC listener; the remote target is the
-// production Run path of cmd/connector dialling out over mTLS to a real fleet gateway serving the
-// server's production tunnel adapter (compose/tunnelserve), with its Hub as the client. Only the enrolment load is substituted (the state is built, not enrolled).
+// production Run path of cmd/connector dialling out over mTLS to a real fleet gateway, with the server's
+// Hub as the client. Only the enrolment load is substituted (the state is built, not enrolled).
 
 func localFor(t testing.TB, ep conformance.Endpoint) connector.Local {
 	t.Helper()
@@ -53,7 +52,7 @@ func (embeddedTarget) Name() string { return "embedded" }
 
 func (embeddedTarget) CarriesErrorDetail() bool { return true }
 
-func (embeddedTarget) Start(t testing.TB, ep conformance.Endpoint) conformance.Connector {
+func (embeddedTarget) Start(t testing.TB, ep conformance.Endpoint) conformance.Client {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -71,22 +70,7 @@ func (embeddedTarget) Start(t testing.TB, ep conformance.Endpoint) conformance.C
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close(); srv.Stop(); be.Close() })
-	return v1.NewConnectorClient(conn)
-}
-
-type nopReporter struct{}
-
-func (nopReporter) ProtocolError(context.Context, fleet.Identity, fleet.Violation) error { return nil }
-
-// tunnelService is the Fleet service of the remote target: Tunnel is the server's production adapter,
-// exactly what compose/server's Fleet service runs; Enroll stays unimplemented, the state is built.
-type tunnelService struct {
-	fleetv1.UnimplementedFleetServer
-	deps tunnelserve.TunnelDeps
-}
-
-func (s tunnelService) Tunnel(st grpc.BidiStreamingServer[fleetv1.TunnelFrame, fleetv1.TunnelFrame]) error {
-	return tunnelserve.ServeTunnel(s.deps, st)
+	return conformance.NewClient(conn)
 }
 
 type remoteTarget struct{}
@@ -99,7 +83,7 @@ func (remoteTarget) Name() string { return "remote" }
 // require it, and TestConformanceRemoteTunnelDropsTheErrorDetail below fails to say so.
 func (remoteTarget) CarriesErrorDetail() bool { return false }
 
-func (remoteTarget) Start(t testing.TB, ep conformance.Endpoint) conformance.Connector {
+func (remoteTarget) Start(t testing.TB, ep conformance.Endpoint) conformance.Client {
 	t.Helper()
 	tid, comp := tenant.New(), "11111111-2222-4333-8444-555555555555"
 	clientCA, serverCA := fleettest.NewAuthority(t, "tenant client CA"), fleettest.NewAuthority(t, "installation server CA")
@@ -108,12 +92,11 @@ func (remoteTarget) Start(t testing.TB, ep conformance.Endpoint) conformance.Con
 	if err != nil {
 		t.Fatal(err)
 	}
-	bindings, err := tunnelserve.FleetBindings()
+	hub := gateway.NewHub()
+	svc, err := conformancehost.FleetService(hub)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub := gateway.NewHub()
-	svc := tunnelService{deps: tunnelserve.TunnelDeps{Hub: hub, Bindings: bindings, Reporter: nopReporter{}}}
 	pool := gateway.NewCAIndex([]*x509.Certificate{clientCA.Cert})
 	gs, err := gw.NewServer(serverCA.ServerCert(t), func() *gateway.CAIndex { return pool }, func(r grpc.ServiceRegistrar) { fleetv1.RegisterFleetServer(r, svc) })
 	if err != nil {
@@ -145,7 +128,7 @@ func (remoteTarget) Start(t testing.TB, ep conformance.Endpoint) conformance.Con
 	}()
 	t.Cleanup(func() { stop(); wg.Wait(); gs.Stop() })
 
-	cl := v1.NewConnectorClient(hub.Conn(tid, comp))
+	cl := conformance.NewClient(hub.Conn(tid, comp))
 	// The connector opens its AD session first, then dials; wait for the tunnel to attach. An empty
 	// Describe is refused by the handler (InvalidArgument), which proves the tunnel carries calls.
 	deadline := time.Now().Add(3 * time.Minute)
@@ -178,14 +161,14 @@ type brokenRemote struct{ remoteTarget }
 
 func (b brokenRemote) CarriesErrorDetail() bool { return false }
 
-func (b brokenRemote) Start(t testing.TB, ep conformance.Endpoint) conformance.Connector {
+func (b brokenRemote) Start(t testing.TB, ep conformance.Endpoint) conformance.Client {
 	return stripContract{b.remoteTarget.Start(t, ep)}
 }
 
-type stripContract struct{ conformance.Connector }
+type stripContract struct{ conformance.Client }
 
 func (s stripContract) Describe(ctx context.Context, in *v1.DescribeRequest, opts ...grpc.CallOption) (*v1.DescribeResponse, error) {
-	r, err := s.Connector.Describe(ctx, in, opts...)
+	r, err := s.Client.Describe(ctx, in, opts...)
 	if r != nil {
 		r.Contract = ""
 	}
