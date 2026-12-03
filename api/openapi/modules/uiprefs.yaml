@@ -1,0 +1,160 @@
+# The caller's own console preferences (T-2081; spec home-report-widgets.md 2.2, W3 and W5; ADR-0004 contract first).
+# One row per account per key, in module uiprefs. The key set is closed (UiPreferenceKey); the first key is home.widgets.
+# Session principals only: every operation overrides the document security to the console session (cookie + CSRF), so an API
+# token is refused (403) and the contract advertises no bearer scheme here. There is no account, tenant or user parameter on any
+# operation: the account comes from the session and the tenant from the principal (ADR-0002 T5), so one account can neither
+# read nor write another's preference. Permission uiprefs.self is held by every built-in role. Bookkeeping class, not audited (W5).
+paths:
+  /me/preferences/{key}:
+    get:
+      tags: [uiprefs]
+      operationId: getUiPreference
+      summary: Read one of my preferences
+      description: >-
+        Answers the caller's own preference for the key, with the revision to send as ifRevision when changing it. 404 when the preference was
+        never set (or was reset): the client then uses its default (for home.widgets, no widgets). The server never invents a value.
+        Session principals only: an API token is refused with 403. Needs uiprefs.self.
+      x-permission: uiprefs.self
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-002]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: modules/uiprefs.yaml#/components/parameters/Key
+      responses:
+        "200":
+          description: The preference
+          content:
+            application/json:
+              schema:
+                $ref: shared/uiprefs.yaml#/components/schemas/UiPreference
+              examples:
+                homeWidgets:
+                  summary: A Home layout with one count widget
+                  value:
+                    key: home.widgets
+                    schemaVersion: 1
+                    revision: 3
+                    value:
+                      widgets:
+                        - id: 6f1d2c4a-8b3e-4f57-9a10-2d5c7e8b9a01
+                          definitionId: Stale-users
+                          presetId: default
+                          view: count
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+    put:
+      tags: [uiprefs]
+      operationId: putUiPreference
+      summary: Set one of my preferences
+      description: >-
+        Creates or replaces the caller's own preference for the key. The body carries ifRevision, the revision the client read: 0 creates, and
+        any other value must equal the stored revision. A mismatch is 409 /problems/preference-revision-conflict with errors[].code
+        preference_revision_conflict, and the body carries current, the stored preference, so two tabs never silently overwrite each other and
+        the loser can merge. The value is validated against the key's schema: 400 with a per-field errors[] entry for a value that does not
+        fit, and a key outside the closed registry is 400. Every write increments revision. No Idempotency-Key: ifRevision already makes a
+        retry of the same write safe (a retry after success is a 409 that carries the value just written).
+        Session principals only: an API token is refused with 403. Needs uiprefs.self. Bookkeeping class: not audited, no step-up.
+      x-permission: uiprefs.self
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 16384
+      x-activediq-parity: [ADM-002]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: modules/uiprefs.yaml#/components/parameters/Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: shared/uiprefs.yaml#/components/schemas/UiPreferencePut
+            examples:
+              create:
+                summary: First write (ifRevision 0); the server mints the widget id
+                value:
+                  ifRevision: 0
+                  value:
+                    widgets:
+                      - definitionId: Stale-users
+                        presetId: default
+                        view: count
+      responses:
+        "200":
+          description: The stored preference, with its new revision
+          content:
+            application/json:
+              schema:
+                $ref: shared/uiprefs.yaml#/components/schemas/UiPreference
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "409":
+          $ref: shared/problems.yaml#/components/responses/PreferenceRevisionConflict
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "415":
+          $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+    delete:
+      tags: [uiprefs]
+      operationId: deleteUiPreference
+      summary: Reset one of my preferences to its default
+      description: >-
+        Deletes the caller's own preference, so the client uses its default again. Idempotent: 204 whether or not a value was stored, and a
+        later read is 404. It takes no ifRevision (a reset is a deliberate overwrite of whatever is stored). A later first write starts again
+        at ifRevision 0. Session principals only: an API token is refused with 403. Needs uiprefs.self. Bookkeeping class: not audited.
+      x-permission: uiprefs.self
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+      x-activediq-parity: [ADM-002]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: modules/uiprefs.yaml#/components/parameters/Key
+      responses:
+        "204":
+          description: The preference is not stored
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+components:
+  parameters:
+    Key:
+      name: key
+      in: path
+      required: true
+      description: The preference key. A closed registry; a key outside it is 400.
+      schema:
+        $ref: shared/uiprefs.yaml#/components/schemas/UiPreferenceKey

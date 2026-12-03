@@ -2,6 +2,7 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 import safePrimitives from "./eslint/safe-primitives.js";
 import moduleBoundary from "./eslint/module-boundary.js";
+import i18nLiterals from "./eslint/i18n-literals.js";
 
 // Tier W implements no security primitive (blueprint §6): React escapes by default and the console
 // never sets raw HTML.
@@ -126,6 +127,14 @@ export default tseslint.config(
         },
       ],
     },
+  },
+  {
+    // ADM-007: module code carries no user-visible literal; text comes from the module's catalogue.
+    // Tests and stories state expected text on purpose.
+    files: ["src/modules/**/*.{ts,tsx}"],
+    ignores: ["**/*.test.{ts,tsx}", "**/*.stories.{ts,tsx}", "**/messages.ts"],
+    plugins: { i18n: i18nLiterals },
+    rules: { "i18n/no-literal-text": "error" },
   },
   {
     // The generated module list names every module by design.

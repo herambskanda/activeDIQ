@@ -40,7 +40,9 @@ enum ErrorCode {
   // The connection's directory identity differs from the directory the connector is bound to.
   ERROR_CODE_DIRECTORY_IDENTITY_MISMATCH = 6;
 
-  // No DC (or the pinned/issuing DC) could be reached or served. Details list each attempt.
+  // No DC (or the pinned/issuing DC) could be reached or served. Details list each attempt; `dc`
+  // carries the bound DC's identity (DSA GUID) when one was known. A pin mismatch, an unavailable
+  // identity and a cancellation are NOT this code (17, 18, 19).
   ERROR_CODE_UNREACHABLE_DC = 10;
   // TLS or channel setup failed (certificate, hostname, signing, channel binding). Never
   // downgraded, never retried with validation off.
@@ -56,6 +58,17 @@ enum ErrorCode {
   ERROR_CODE_THROTTLED = 15;
   // A connector limit was hit (value range cap, message size, filter size, outstanding operations).
   ERROR_CODE_LIMIT_EXCEEDED = 16;
+  // The DC that answered is not the DC the call was bound to: the caller's pinned DSA GUID names
+  // another DC, or the DC changed between the start and the end of one read (ADR-0005 rule 5,
+  // DM-15.I3). The DC did answer, so this is not UNREACHABLE_DC. `dc` names the DC observed. Never a
+  // silent switch; the caller re-plans on the DC it wants (v1.3).
+  ERROR_CODE_DC_PIN_MISMATCH = 17;
+  // The connector could not establish which DC it is bound to (rootDSE identity unreadable), so a
+  // pin or a DC switch cannot be checked. Not a statement that the DC is down (v1.3).
+  ERROR_CODE_DC_IDENTITY_UNAVAILABLE = 18;
+  // The call was cancelled by the caller or its deadline passed. Nothing is wrong with the DC and
+  // the caller must not count it as a DC failure (v1.3).
+  ERROR_CODE_CANCELLED = 19;
 
   // The bound identity lacks the right (insufficientAccessRights, Graph 403). For a read of one
   // object AD often answers noSuchObject instead, so callers must not tell the two apart for a

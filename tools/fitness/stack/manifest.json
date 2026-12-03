@@ -289,6 +289,11 @@
   "exceptions": {
     "platformAdapters": [
       {
+        "path": "tools/fitness/host/egress",
+        "adr": "0002-deployment-model.md",
+        "reason": "P6 egress witness reads raw packets with AF_PACKET, which exists only on Linux: sniff_linux.go with a sniff_other.go stub that returns a typed unsupported error; the OCI lab runs on Linux hosts only"
+      },
+      {
         "path": "cmd/agent",
         "adr": "0001-technology-stack.md",
         "reason": "Windows service wrapper (run_windows.go, SCM) versus a console stub elsewhere (run_other.go); the SCM API has no portable form"
@@ -299,6 +304,11 @@
         "reason": "MSI custom actions that edit the event-log channel ACE and the data-dir DACL through typed Windows ACL APIs (run_windows.go); run_other.go is the non-Windows stub"
       },
       {
+        "path": "internal/connector/ad",
+        "adr": "0001-technology-stack.md",
+        "reason": "Windows-hosted server binds through the Windows SSPI client (gMSA has no keytab; ADR-0001 consequences): kerberos_integrated_windows.go and sspi/client_windows.go, with *_other.go stubs returning a typed unsupported error (T-1020)"
+      },
+      {
         "path": "internal/platform/agent",
         "adr": "0001-technology-stack.md",
         "reason": "agent token/privilege pin, job-object confinement, event-log writer and data-dir DACL (*_windows.go) with *_other.go stubs; Windows-only OS APIs with no portable form"
@@ -307,6 +317,11 @@
         "path": "internal/platform/updateverify",
         "adr": "0001-technology-stack.md",
         "reason": "quarantine directory-ownership checks differ by OS: quarantine_unix.go (unix, syscall owner/mode) and quarantine_other.go (!unix, no portable owner check; returns a typed unsupported error) (T-0645)"
+      },
+      {
+        "path": "internal/platform/dchost",
+        "adr": "0001-technology-stack.md",
+        "reason": "server refuses to start on a domain controller (TM-TB16-T1, T-0851): probe_windows.go reads the product type with RtlGetVersion (a local call, no portable form) and probe_other.go is the non-Windows stub that reports a member server; Check and Enforce in dchost.go carry no OS-specific code"
       },
       {
         "path": "internal/platform/apitls",
@@ -375,6 +390,16 @@
     ],
     "thirdParty": [],
     "buildScripts": [
+      {
+        "path": "internal/platform/export/pdf/tools/subset_kr.py",
+        "adr": "0001-technology-stack.md",
+        "reason": "build-time font subsetter that produced the committed Noto subset in fonts/ (T-1154); run by hand when the glyph set changes, never shipped"
+      },
+      {
+        "path": "internal/platform/export/pdf/tools/subset_sc.py",
+        "adr": "0001-technology-stack.md",
+        "reason": "build-time font subsetter that produced the committed Noto subset in fonts/ (T-1154); run by hand when the glyph set changes, never shipped"
+      },
       {
         "path": ".githooks/pre-commit",
         "adr": "0001-technology-stack.md",

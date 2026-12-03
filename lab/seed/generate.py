@@ -371,6 +371,7 @@ def generate(tier: str, seed: int, now: int, user_pw: str, svc_pw: str) -> tuple
 
     # ---- computers --------------------------------------------------------------------------
     comp_state = {"stale": 0, "disabled": 0}
+    comp_dns: list[str] = []
     for i in range(cfg["computers"]):
         dept = DEPARTMENTS[rng.choices(range(len(DEPARTMENTS)), weights=[d[1] for d in DEPARTMENTS])[0]][0]
         name = f"WS-{dept[:4].upper()}-{i + 1:04d}"
@@ -380,6 +381,7 @@ def generate(tier: str, seed: int, now: int, user_pw: str, svc_pw: str) -> tuple
             uac, comp_state["disabled"] = UAC_WORKSTATION | 2, comp_state["disabled"] + 1
         elif kind < 0.13:
             age, comp_state["stale"] = step(120, 700, 20), comp_state["stale"] + 1
+        comp_dns.append(f"CN={name},{dept_ous[dept]['computers']}")
         aged_writer(age).entry(f"CN={name},{dept_ous[dept]['computers']}", [
             ("objectClass", "top"), ("objectClass", "person"), ("objectClass", "organizationalPerson"),
             ("objectClass", "user"), ("objectClass", "computer"), ("cn", name),
@@ -392,16 +394,41 @@ def generate(tier: str, seed: int, now: int, user_pw: str, svc_pw: str) -> tuple
                           "replace: lastLogonTimestamp", ldif_value("lastLogonTimestamp", filetime(now - age * day)), ""]
         counts["computers"] += 1
     server_names: list[str] = []
+    printer_specs: list[tuple[str, int, str, list[tuple[str, object]]]] = []   # (server DN, age, queue name, attrs)
     for i in range(cfg["servers"]):
         name = f"SRV-{['APP', 'DB', 'FILE', 'WEB'][i % 4]}-{i + 1:03d}"
         server_names.append(name)
-        aged_writer(rng.randint(1, 20)).entry(f"CN={name},{servers_ou}", [
+        srv_age = rng.randint(1, 20)
+        if i < 2:
+            printer_specs.append((f"CN={name},{servers_ou}", srv_age, name, []))
+        aged_writer(srv_age).entry(f"CN={name},{servers_ou}", [
             ("objectClass", "top"), ("objectClass", "person"), ("objectClass", "organizationalPerson"),
             ("objectClass", "user"), ("objectClass", "computer"), ("cn", name),
             ("sAMAccountName", name + "$"), ("dNSHostName", f"{name.lower()}.{UPN_SUFFIX}"),
             ("operatingSystem", "Windows Server 2022 Standard"), ("userAccountControl", UAC_WORKSTATION),
         ])
         counts["computers"] += 1
+
+    # ---- published printers (T-1719, D13): printQueue objects are children of their server's computer object.
+    # Deterministic (no rng draw, so every later object keeps its place) and loaded in the server's own
+    # bucket, after it. SRV-APP-001 gets a fully described queue and one whose name needs DN escaping and
+    # carries non-ASCII; SRV-DB-002 gets a bare queue with only the mandatory attributes.
+    manifest["printers"] = []
+    for srv_dn, srv_age, srv, _ in printer_specs:
+        host = f"{srv.lower()}.{UPN_SUFFIX}"
+        queues = ([("Floor 2, Ünï Colour", True), ("Floor1-Mono", True)] if srv.endswith("001") else [("bare-queue", False)])
+        for qname, described in queues:
+            attrs: list[tuple[str, object]] = [
+                ("objectClass", "top"), ("objectClass", "leaf"), ("objectClass", "connectionPoint"), ("objectClass", "printQueue"),
+                ("cn", f"{srv}-{qname}"), ("printerName", qname), ("serverName", host), ("shortServerName", srv),
+                ("uNCName", "\\\\" + host + "\\" + qname.replace(", ", "-").replace(" ", "-")), ("versionNumber", 4)]
+            if described:
+                attrs += [("printShareName", qname.replace(", ", "-").replace(" ", "-")), ("location", "HQ/2/East"),
+                          ("description", f"lab printer {qname}"), ("driverName", "HP Universal Printing PCL 6"),
+                          ("printColor", "TRUE" if "Colour" in qname else "FALSE"), ("printDuplexSupported", "TRUE")]
+            dn = f"CN={esc_dn(srv + '-' + qname)},{srv_dn}"
+            aged_writer(srv_age).entry(dn, attrs)
+            manifest["printers"].append({"dn": dn, "server_dn": srv_dn, "printerName": qname, "described": described})
 
     # `manager` is a linked attribute: its target must exist, so it is set after the add pass
     for u in users:
@@ -477,6 +504,42 @@ def generate(tier: str, seed: int, now: int, user_pw: str, svc_pw: str) -> tuple
     g_comp = add_group("GG-Servers", org_groups_ou, GT_GLOBAL_SECURITY, "Server computer accounts")
     mems.modify_add(g_comp, "member", [f"CN={n},{servers_ou}" for n in server_names])
 
+    # ---- T-1070: group-dataset oracle groups (inventory.groups / group_members vs LDAP + tokenGroups) -------
+    # Names are fixed; counts are recorded in the manifest.oracle block. Deterministic: picks are by index,
+    # no rng draw, so adding this block does not move any other object. Foreign security principals and the
+    # primaryGroupID switch are protocol-level (Samba cannot add an FSP; primaryGroupID needs the user to be
+    # a member first) -> post-start.sh reads manifest.oracle.primary and applies it.
+    oracle_ou = add_ou("GroupOracle", managed)
+    disabled_users = [u for u in users if u["state"] == "disabled"]
+    live_users = [u for u in users if u["state"] == "normal"]
+    top = add_group("GG-Oracle-Top", oracle_ou, GT_UNIVERSAL_SECURITY, "T-1070 three-level nesting with a cycle (top)")
+    mid = add_group("GG-Oracle-Mid", oracle_ou, GT_UNIVERSAL_SECURITY, "T-1070 nesting level 2")
+    low = add_group("GG-Oracle-Low", oracle_ou, GT_UNIVERSAL_SECURITY, "T-1070 nesting level 3, loops back to Top")
+    mems.modify_add(top, "member", [mid, live_users[20]["dn"]])
+    mems.modify_add(mid, "member", [low, disabled_users[0]["dn"], comp_dns[0]])
+    mems.modify_add(low, "member", [top, live_users[21]["dn"], disabled_users[1]["dn"]])
+    # one user in two branches: must appear once in Top's effective members
+    mems.modify_add(top, "member", [live_users[21]["dn"]])
+    m1501 = add_group("GG-Oracle-1501", oracle_ou, GT_GLOBAL_SECURITY, "T-1070 1501 members: one past the first range page")
+    m6000 = add_group("GG-Oracle-6000", oracle_ou, GT_GLOBAL_SECURITY, "T-1070 6000 members: users then computers")
+    pool = [u["dn"] for u in users] + comp_dns
+    n1501, n6000 = min(1501, len(pool)), min(6000, len(pool))
+    mems.modify_add(m1501, "member", pool[:n1501])
+    mems.modify_add(m6000, "member", pool[:n6000])
+    # primary group: two groups, three users (2 + 1). After post-start no user has a `member` value for its
+    # primary group (the directory removes it), so PrimaryOnly has no member values at all.
+    g_prim = add_group("GG-Oracle-Primary", oracle_ou, GT_GLOBAL_SECURITY, "T-1070 primary group of two users")
+    g_only = add_group("GG-Oracle-PrimaryOnly", oracle_ou, GT_GLOBAL_SECURITY, "T-1070 one member, only through primaryGroupID")
+    manifest["oracle"] = {
+        "ou": oracle_ou, "top": top, "mid": mid, "low": low, "g1501": m1501, "g6000": m6000,
+        "n1501": n1501, "n6000": n6000, "disabled_members": [disabled_users[0]["sam"], disabled_users[1]["sam"]],
+        "primary": [
+            {"group": g_prim, "user": live_users[30]["dn"]},
+            {"group": g_prim, "user": live_users[31]["dn"]},
+            {"group": g_only, "user": live_users[32]["dn"]},
+        ],
+    }
+
     samples: dict[str, list[dict]] = {}
     for u in users:
         lst = samples.setdefault(u["state"], [])
@@ -488,6 +551,7 @@ def generate(tier: str, seed: int, now: int, user_pw: str, svc_pw: str) -> tuple
         "generated_users": cfg["users"],
         "edge_users": len(edge_specs),
         "computers": counts["computers"],
+        "printers": len(manifest["printers"]),
         "groups": counts["groups"],
         "ous": counts["ous"],
         "user_states": state_counts,

@@ -30,11 +30,22 @@ type Violation struct {
 	Rule string // for example "2.1"
 	Pos  string // file:line, relative to the repository root
 	Msg  string
+	// Target is the local import path that caused an import-rule violation ("" otherwise). With Rule and
+	// the file of Pos it is the key a waiver (waivers.go) matches.
+	Target string
 }
 
 func (v Violation) String() string {
-	if strings.HasPrefix(v.Rule, "M") {
+	switch {
+	case strings.HasPrefix(v.Rule, "M3a"):
+		return fmt.Sprintf("%s: [ADR-0015 D3 M3a] %s", v.Pos, v.Msg)
+	case strings.HasPrefix(v.Rule, "TG"), strings.HasPrefix(v.Rule, "OW"):
+		return fmt.Sprintf("%s: [ADR-0015 %s] %s", v.Pos, v.Rule, v.Msg)
+	case strings.HasPrefix(v.Rule, "M"):
 		return fmt.Sprintf("%s: [ADR-0003 %s] %s", v.Pos, v.Rule, v.Msg)
+	}
+	if v.Rule == "W1" {
+		return fmt.Sprintf("%s: [ADR-0017 W1] %s", v.Pos, v.Msg)
 	}
 	return fmt.Sprintf("%s: [blueprint §%s] %s", v.Pos, v.Rule, v.Msg)
 }
@@ -64,7 +75,7 @@ func Check(root string) ([]Violation, error) {
 		return nil, err
 	}
 	var vs []Violation
-	vs = append(vs, checkImportRules(pkgs, modPath)...)
+	vs = append(vs, applyWaivers(checkImportRules(pkgs, modPath), activeWaivers)...)
 	vs = append(vs, checkBinaryHygiene(pkgs, modPath)...)
 	web, err := checkWeb(root)
 	if err != nil {
@@ -76,6 +87,16 @@ func Check(root string) ([]Violation, error) {
 		return nil, err
 	}
 	vs = append(vs, cat...)
+	m3a, err := checkM3a(root, modPath)
+	if err != nil {
+		return nil, err
+	}
+	vs = append(vs, m3a...)
+	ex, err := checkExemptions(root)
+	if err != nil {
+		return nil, err
+	}
+	vs = append(vs, ex...)
 	sort.Slice(vs, func(i, j int) bool {
 		if vs[i].Pos != vs[j].Pos {
 			return vs[i].Pos < vs[j].Pos
@@ -186,7 +207,7 @@ func isRolePkg(dir string) (string, bool) {
 func checkImportRules(pkgs map[string]*pkgImports, modPath string) []Violation {
 	var vs []Violation
 	add := func(rule string, i imp, format string, args ...any) {
-		vs = append(vs, Violation{Rule: rule, Pos: i.pos, Msg: fmt.Sprintf(format, args...)})
+		vs = append(vs, Violation{Rule: rule, Pos: i.pos, Msg: fmt.Sprintf(format, args...), Target: local(i.path, modPath)})
 	}
 	for _, pk := range pkgs {
 		for _, i := range pk.imports {
@@ -248,7 +269,7 @@ func checkImportRules(pkgs map[string]*pkgImports, modPath string) []Violation {
 				own := under(from, "internal/modules") || under(from, "internal/agentmodules")
 				generated := i.file == "modules.gen.go" && (from == "internal/compose/server" || from == "internal/compose/agent")
 				if !own && !generated {
-					add("2.5", i, "%s imports %s; only the generated modules.gen.go of compose/server and compose/agent may name a module", from, to)
+					add("M3a", i, "%s imports %s; only the generated modules.gen.go of compose/server and compose/agent may name a module", from, to)
 				}
 			}
 			// Composition root: nothing outside it (and cmd/) imports it; role packages never import each other.
@@ -376,7 +397,9 @@ func checkWeb(root string) ([]Violation, error) {
 					target = path.Clean(path.Join(path.Dir(rel), spec))
 				}
 				toModules := under(target, "web/src/modules") || strings.HasPrefix(target, "src/modules") || strings.HasPrefix(target, "@/modules")
-				if toModules && !(layer == "app" && path.Base(target) == "modules.gen") {
+				// The generated list itself is the one file that names web modules (rule 5, rule 8).
+				generated := rel == "web/src/app/modules.gen.ts"
+				if toModules && !generated && !(layer == "app" && path.Base(target) == "modules.gen") {
 					vs = append(vs, Violation{Rule: "2.8", Pos: fmt.Sprintf("%s:%d", rel, n+1), Msg: fmt.Sprintf("web/src/%s imports %q; app and ds never import web/src/modules (only app may import the generated modules.gen)", layer, spec)})
 				}
 			}

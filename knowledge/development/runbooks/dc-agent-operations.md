@@ -31,6 +31,16 @@ Design: [ADR-0006](../decisions/0006-dc-agent-runs-as-a-virtual-service-account.
 | 102 | Warning | The Security channel cannot be read | a GPO may have reset channel access: re-run `agentsetup grant-channel`; the server shows `channel_unreadable` |
 | 105 | Error | The 5 % hard CPU cap is lifted only for a connection set-up, at most 5 s per window even if the connection attempt is still stalled; the cap then goes back on by itself. This event means the cap could not be put back. The service retries at once (3 times), then every 2 s, and writes this once per episode. If the cap is still not back after 30 s the service writes it again with the text `exiting` and the process exits non-zero, so the SCM recovery action restarts it with the cap re-applied (if the cap cannot be applied at start, the service stops and the server shows the agent offline) | none: the service restarts itself; if it keeps stopping, send the support bundle. A 105 without `exiting` that is followed by a 106 needs no action |
 | 106 | Info | The CPU limit was restored by a retry after a 105 | none |
+| 110 | Warning | The tunnel to the server ended: **server unreachable** (refused, timed out, network or firewall) | check the route and firewall to the enrolment endpoint; the agent keeps retrying with backoff |
+| 111 | Warning | The server's host name **does not resolve** | check DNS on the DC for the enrolment endpoint's name |
+| 112 | Warning | The server's certificate **was not accepted** (not the pinned CA, wrong name, expired) | a changed server certificate or a name mismatch: re-run `agent enroll` with the current pin |
+| 113 | Warning | **TLS failed** for another reason, including the server refusing the agent's certificate | check the agent's certificate has not been revoked/expired on the server; re-enrol if so |
+| 114 | Warning | The server **rejected the agent's identity** | the agent was removed or revoked in the console; re-enrol |
+| 115 | Warning | The server broke the tunnel protocol | version skew or a proxy in the path that rewrites TLS; collect support data |
+| 116 | Warning | The tunnel ended for another transport reason | persistent: collect support data |
+| 118 / 119 | Warning / Error | Any other warning / error the agent logged (a fixed message, no data) | the message names the condition (for example `installed policy could not be activated`) |
+
+Events 110–119 carry a fixed text (the class and, for 118/119, a code-literal message) and never an address, error string, token or key. Each class writes **at most one event per 15 minutes**; the next one says "(N more since the last report)". A tunnel that comes back and later fails again therefore stays quiet until the interval has passed. Detail (addresses, error text) is on stderr only, which the SCM discards; run `agent.exe` in the foreground to see it.
 
 ## Enrolment state and who may read it
 
@@ -39,10 +49,10 @@ Design: [ADR-0006](../decisions/0006-dc-agent-runs-as-a-virtual-service-account.
 ## Building the MSI
 
 ```
-wix build Agent.wxs -ext WixToolset.Util.wixext -arch x64 -wx -sw1149 -d Version=<x.y.z> -d AgentExe=<path>\activediq-agent.exe -d SetupExe=<path>\agentsetup.exe -o activediq-agent-<x.y.z>.msi
+wix build Agent.wxs -arch x64 -wx -sw1149 -d Version=<x.y.z> -d AgentExe=<path>\activediq-agent.exe -d SetupExe=<path>\agentsetup.exe -o activediq-agent-<x.y.z>.msi
 ```
 
-WiX 5.0.2. `-wx` turns every warning into an error, so the build fails on any warning not suppressed on purpose. The one suppression is `-sw1149`: WIX1149 is raised by the **core** `ServiceConfig` itself, the only element that can set `ServiceSid="restricted"` and `RequiredPrivilege` (`util:ServiceConfig` has neither; ADR-0006 A2 needs both; T-0648 read back on a DC that it applies them). The recovery actions (restart x3, 30 s, reset 1 day) are on `util:ServiceConfig`, the only element that has them (the core one has no failure-action attributes: WIX0004); `sc qfailure activeDIQAgent` reads them back (T-0833). The release pipeline (devops-engineer) must use the same flags; `agent-unenrolled-verify` checks both fixtures.
+WiX 5.0.2. `-wx` turns every warning into an error, so the build fails on any warning not suppressed on purpose. The one suppression is `-sw1149`: WIX1149 is raised by the **core** `ServiceConfig` itself, the only element that can set `ServiceSid="restricted"` and `RequiredPrivilege` (T-0648 read back on a DC that it applies them). No WiX extension is used: the recovery actions (restart x3, 30 s, reset 1 day) and the `activeDIQ Agent` event source are set by `agentsetup configure-service` (T-0724), because WiX 5.0.2's core `ServiceConfigFailureActions` writes names where Windows Installer wants integers (error 1939) and the util extension adds a DLL custom action and HKLM\SYSTEM rows that `fitness-built-msi` refuses; `sc qfailure activeDIQAgent` reads them back (lab case A6). The release pipeline (devops-engineer) must use the same flags; `agent-unenrolled-verify` checks both fixtures.
 
 ## Install order
 

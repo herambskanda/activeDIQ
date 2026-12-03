@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
-	"github.com/skenzeriq/activediq/internal/modules/directory"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/keys"
 	"github.com/skenzeriq/activediq/internal/platform/keys/keystest"
@@ -38,8 +37,7 @@ func (r *auditRec) Append(_ context.Context, _ store.Tx, e audit.Event) error {
 func hardeningDB(t *testing.T, s *storetest.Server, maxConns int32) (*store.DB, tenant.ID, *keys.Store) {
 	t.Helper()
 	ctx := context.Background()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	db, err := store.Open(ctx, store.Config{DSN: d.AppDSN(), MaxConns: maxConns})
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +67,7 @@ func hardeningHandler(t *testing.T, db *store.DB, ten tenant.ID, ks *keys.Store)
 		t.Fatal(err)
 	}
 	cfg := config.Config{APIBodyBudget: config.DefaultAPIBodyBudget, PublicURL: chainOrigin}
-	h, err := buildAPIPorts(cfg, permissionCatalogue(), console.ports(testLimiter(t), az, permissionCatalogue()), console.Tags(), directory.Handlers{Connections: activeConns{}, Search: &oneUser{}, Scopes: consoleScopes{}}.Bind())
+	h, err := buildAPIPorts(cfg, bootedCatalogue(), console.ports(testLimiter(t), az, bootedCatalogue()), console.Tags(), (&usersRoute{}).Bind())
 	if err != nil {
 		t.Fatal(err)
 	}

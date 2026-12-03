@@ -106,6 +106,8 @@ safely(() => {
       limit = loadConfig().memory?.max_lines_per_file || 120;
     } else if (/^\.claude\/agent-memory\/[^/]+\/MEMORY\.md$/.test(rel)) {
       limit = 60;
+    } else if (/^\.claude\/agent-memory\/[^/]+\/fragments\/[^/]+\.md$/.test(rel)) {
+      limit = 30;
     }
     if (limit) {
       try {

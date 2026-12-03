@@ -29,6 +29,10 @@ const (
 	poolSearchPath = "search_path=pg_catalog,pg_temp"
 )
 
+// trustColumns are the only columns of fleet_ca the reader may SELECT, and fleet_ca is the only relation it
+// may read at all (the migration's column-level GRANT; anything else is a widening).
+var trustColumns = []string{"tenant_id", "id", "state", "cert_der", "spki_sha256", "not_after"}
+
 // secretColumns are the fleet_ca columns the reader must never touch.
 var secretColumns = []string{"sealed_key", "key_version", "created_at"}
 
@@ -182,6 +186,73 @@ func checkPool(ctx context.Context, d *Database, reg *registry.Registry) ([]Viol
 		return nil, err
 	}
 
+	// SELECT scope, stated directly (T2 also makes a policy-less read empty, but the privilege surface is
+	// pinned here): any column of any relation the reader can SELECT, other than the six trust columns of
+	// fleet_ca, is a violation. has_column_privilege is true for a table-wide grant too; a relation without
+	// columns is caught at table level.
+	rows, err = c.Query(ctx, `SELECT n.nspname || '.' || c.relname || COALESCE('.' || a.attname, '')
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+		WHERE `+productSchema+` AND c.relkind IN ('r','p','v','m','f','S')
+		AND NOT (n.nspname || '.' || c.relname = $2 AND a.attname = ANY($3::name[]))
+		AND CASE WHEN a.attname IS NULL THEN has_table_privilege($1::oid, c.oid, 'SELECT')
+			ELSE has_column_privilege($1::oid, c.oid, a.attnum, 'SELECT') END ORDER BY 1`, oid, poolTable, trustColumns)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var o string
+		if err := rows.Scan(&o); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		add("pool-select-scope", o, "the trust-anchor reader can SELECT "+o+": it may read only "+strings.Join(trustColumns, ", ")+" of "+poolTable)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Complete by construction from the ACLs, independent of the rules above: every privilege type the
+	// reader (or PUBLIC) holds on a relation or column other than SELECT is a violation (so MAINTAIN on
+	// PG17+, sequence USAGE/UPDATE and any privilege a later PostgreSQL adds are caught without a version
+	// dependent list), and so is SELECT held WITH GRANT OPTION. Writes on tables are therefore reported
+	// twice, by pool-write-privilege and here; the rule must not depend on another rule's relkind filter.
+	// The relation ACL and the column ACLs are exploded as two separate sets: a relation that carries column
+	// ACLs (fleet_ca always does) still has its table-level ACL examined.
+	rows, err = c.Query(ctx, `SELECT o, privilege_type, is_grantable FROM (
+			SELECT n.nspname || '.' || c.relname AS o, x.privilege_type, x.grantee, x.is_grantable
+			FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+			CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault((CASE WHEN c.relkind = 'S' THEN 's' ELSE 'r' END)::"char", c.relowner))) x
+			WHERE `+productSchema+` AND c.relkind IN ('r','p','v','m','f','S')
+			UNION ALL
+			SELECT n.nspname || '.' || c.relname || '.' || a.attname, x.privilege_type, x.grantee, x.is_grantable
+			FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+			JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attacl IS NOT NULL
+			CROSS JOIN LATERAL aclexplode(a.attacl) x
+			WHERE `+productSchema+` AND c.relkind IN ('r','p','v','m','f','S')
+		) q WHERE grantee IN ($1::oid, 0)
+		AND (privilege_type <> 'SELECT' OR is_grantable) ORDER BY 1, 2`, oid)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var o, priv string
+		var grantable bool
+		if err := rows.Scan(&o, &priv, &grantable); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if grantable {
+			priv += " WITH GRANT OPTION"
+		}
+		add("pool-extra-privilege", o, "the trust-anchor reader holds "+priv+" on "+o+": it may hold only SELECT (without grant option) on the six trust columns of "+poolTable)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
 	// Objects owned: none before the function exists, exactly the function after.
 	var fn struct {
 		oid       uint32
@@ -242,7 +313,7 @@ func checkPool(ctx context.Context, d *Database, reg *registry.Registry) ([]Viol
 	}
 	nSite := 0
 	for _, p := range reg.PlatformPaths {
-		if p.Package == poolSQLDir && p.WithPlatform {
+		if p.Package == poolSQLDir && p.Function == poolCaller && p.WithPlatform {
 			nSite++
 		}
 	}
@@ -306,6 +377,10 @@ func checkPool(ctx context.Context, d *Database, reg *registry.Registry) ([]Viol
 
 // poolSQLDir is the one package allowed to name the function in SQL and to call it under WithPlatform.
 const poolSQLDir = "internal/platform/fleet/fleetsql"
+
+// poolCaller is the registry name of the one function that calls the pool function. Other platform-scope
+// callers in the same package (Enroller.SignServerLeaf, installation server CA) do not touch it.
+const poolCaller = "TrustAnchors.Load"
 
 // poolBehaviour runs the probes of F-POOL-4 and returns (rule, where, message) triples.
 func poolBehaviour(ctx context.Context, d *Database, owner, role, app string) ([][3]string, error) {

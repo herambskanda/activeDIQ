@@ -1,0 +1,32 @@
+FE.F
+======================================================================
+ERROR: test_err (test_x.T.test_err)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/ws/ut/test_x.py", line 5, in test_err
+    def test_err(self): raise ValueError("x")
+                        ^^^^^^^^^^^^^^^^^^^^^
+ValueError: x
+
+======================================================================
+FAIL: test_bad (test_x.T.test_bad)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/ws/ut/test_x.py", line 4, in test_bad
+    def test_bad(self): self.assertEqual(1, 2)
+                        ^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 2
+
+======================================================================
+FAIL: test_sub (test_x.T.test_sub) (case='a')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/ws/ut/test_x.py", line 7, in test_sub
+    with self.subTest(case="a"): self.assertTrue(False)
+                                 ^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.001s
+
+FAILED (failures=2, errors=1)

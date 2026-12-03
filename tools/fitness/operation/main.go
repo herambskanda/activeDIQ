@@ -50,6 +50,29 @@ func main() {
 		os.Exit(2)
 	}
 	rep.Violations = append(rep.Violations, o4...)
+	o3, o3rep, err := CheckO3(*root, *adr)
+	if err != nil {
+		// Fail closed, as for the type-aware half of O1: a tree O3 cannot load or type-check never
+		// passes. When other checks already found violations (an import cycle is itself an O9
+		// violation, a banned import an O2 one) report them, with the reason O3 could not run.
+		if len(rep.Violations) == 0 {
+			fmt.Fprintln(os.Stderr, "fitness-operation:", err)
+			os.Exit(2)
+		}
+		fmt.Fprintln(os.Stderr, "fitness-operation: O3 did not run:", err)
+	} else {
+		rep.Violations = append(rep.Violations, o3...)
+		fmt.Printf("fitness-operation O3: %d SQL write site(s) to configuration tables, %d (root, table) pair(s): %d guarded by a step.Step or a system row, %d pending under %d convert rows (not passes); %d system rows checked\n", o3rep.Sites, o3rep.Roots, o3rep.Guarded, o3rep.PendingPairs, len(o3rep.Pending), o3rep.System)
+		for _, p := range o3rep.Pending {
+			fmt.Printf("  pending   O3     %s (not yet converted to a step.Step writer, not a pass)\n", p)
+		}
+	}
+	i2, err := CheckI2(*root)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fitness-operation:", err)
+		os.Exit(2)
+	}
+	rep.Violations = append(rep.Violations, i2...)
 	o8, o8rep, err := CheckO8(ctx, *root, *o8Lab, GoTestRunner)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fitness-operation:", err)
@@ -79,19 +102,18 @@ func main() {
 		fmt.Printf("  pending   %-6s %s (owner %s; not yet checked, not a pass)\n", p.id, p.what, p.ticket)
 	}
 	if len(rep.Violations) == 0 {
-		fmt.Println("fitness-operation: ok (O1, O2, O4 SQL half, O8, O9; pending checks listed above)")
+		fmt.Println("fitness-operation: ok (O1, O2, O3, I2, O4 SQL half, O8, O9; pending checks listed above)")
 		return
 	}
 	for _, v := range rep.Violations {
 		fmt.Fprintln(os.Stderr, v)
 	}
-	fmt.Fprintf(os.Stderr, "fitness-operation: %d violation(s); rules: %s (O1/O2 rule 2, O4 rule 3, O8 pipeline behaviour, O9 rule 13)\n", len(rep.Violations), rep.ADR)
+	fmt.Fprintf(os.Stderr, "fitness-operation: %d violation(s); rules: %s (O1/O2 rule 2, O3 rule 10, O4 rule 3, O8 pipeline behaviour, O9 rule 13)\n", len(rep.Violations), rep.ADR)
 	os.Exit(1)
 }
 
 // pendingChecks are the ADR-0005 checks whose guarded code has not landed. They are listed on every
 // run, never skipped silently; the owning ticket removes its line when it lands the check.
 var pendingChecks = []struct{ id, what, ticket string }{
-	{"O3", "configuration writes (write-class column and step.Step config writers)", "T-0391"},
 	{"O5-O7", "registry completeness, contract coverage, contract behaviour (operationtest.Contract)", "T-0392"},
 }
