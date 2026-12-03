@@ -7,6 +7,7 @@
 //     one server but never data, and no package pays for its own container start.
 //
 // Usage: go run ./tools/ci/gotest [go test arguments...]   (default: ./...)
+//        go run ./tools/ci/gotest -- command args...       (wrapped runner; LIGHT_REST_P = -p)
 // -p, -count and -timeout may be passed explicitly; -p given on the command line wins.
 package main
 
@@ -97,9 +98,17 @@ func run(user []string) int {
 			fmt.Fprintln(os.Stderr, "gotest: no shared PostgreSQL:", err)
 		}
 	}
-	args := buildArgs(user, p)
-	fmt.Fprintf(os.Stderr, "gotest: go %s\n", strings.Join(args, " "))
-	cmd := exec.Command("go", args...)
+	name, args := "go", buildArgs(user, p)
+	if len(user) > 0 && user[0] == "--" && len(user) > 1 {
+		// A wrapped runner (make test-go: factory/bin/split-go-test.py) takes the package parallelism from
+		// LIGHT_REST_P; an explicit value in the caller's environment wins, like an explicit -p.
+		name, args = user[1], user[2:]
+		if os.Getenv("LIGHT_REST_P") == "" {
+			env = append(env, "LIGHT_REST_P="+strconv.Itoa(p))
+		}
+	}
+	fmt.Fprintf(os.Stderr, "gotest: %s %s\n", name, strings.Join(args, " "))
+	cmd := exec.Command(name, args...)
 	cmd.Env, cmd.Stdout, cmd.Stderr, cmd.Stdin = env, os.Stdout, os.Stderr, os.Stdin
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)

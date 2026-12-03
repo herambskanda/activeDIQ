@@ -108,8 +108,7 @@ const reportRunKind = "reports.run"
 func TestReportsCatalogServesShippedLibrary(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		ctx := context.Background()
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		tid := tenanttest.Seed(t, d.ExecOwner, "A")
 		db, err := store.Open(ctx, store.Config{DSN: d.AppDSN()})
 		if err != nil {

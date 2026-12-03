@@ -87,8 +87,7 @@ func (e *sessEnv) seedAccount(t *testing.T, ten tenant.ID, id, state string) {
 
 func each(t *testing.T, fn func(t *testing.T, e *sessEnv)) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		fn(t, &sessEnv{d: d, ten: tenanttest.Seed(t, d.ExecOwner, "t1"), clk: &fakeClock{t: time.Now().UTC().Truncate(time.Millisecond)}, sink: &recSink{}})
 	})
 }

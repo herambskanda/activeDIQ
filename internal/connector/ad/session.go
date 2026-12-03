@@ -52,6 +52,15 @@ type Config struct {
 	SecretAudit func(SecretReadEvent) error
 }
 
+// ForDC returns c for a session with one named DC, for the per-DC read: it dials that host only, so it
+// never falls back to another DC, and the TLS name and the Kerberos SPN are that host's own (ServerName
+// cleared), never the configured DC's. The credential, trust roots and KDCs are unchanged; c is not.
+func (c Config) ForDC(host string) Config {
+	c.Servers = []string{host}
+	c.ServerName = ""
+	return c
+}
+
 // Limits.
 const (
 	DefaultPageSize = 500

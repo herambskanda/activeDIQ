@@ -53,6 +53,9 @@ type ApplyReport struct {
 	EdgesRemoved int
 	// Rounds is how many writes the batch took (more than one only when it named an object twice).
 	Rounds int
+	// AncestryOverBudget sums the moved containers left fail-closed over every write of the batch (Ingested keeps
+	// only the last write's counts).
+	AncestryOverBudget int
 	inventory.Ingested
 }
 
@@ -116,6 +119,7 @@ func (a *Applier) Apply(ctx context.Context, tx store.Tx, b *connectorv1.ChangeB
 			rep.EdgesRemoved += res.EdgesRemoved
 			rep.NeedsRead = append(rep.NeedsRead, res.NeedsRead...)
 			rep.Ingested = res.Ingested
+			rep.AncestryOverBudget += res.Ingested.AncestryOverBudget
 			if err != nil {
 				return rep, err
 			}

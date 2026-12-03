@@ -1,6 +1,6 @@
 # `src/ds`: design system
 
-activeDIQ's own design system (a separate brand from skenzeriq, D-0005; direction A "Ledger", D-0012).
+activeDIQ's own design system (a separate brand from skenzeriq, D-0005; Harbor Teal, supersedes D-0012 (Ledger); see brand-guidelines.md).
 Brand rules: [`knowledge/product/design-system/brand-guidelines.md`](../../../knowledge/product/design-system/brand-guidelines.md).
 Craft rules and patterns: the `design-system` skill. It never imports `src/modules` (blueprint §2 rule 8,
 enforced by `make fitness`).

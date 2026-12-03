@@ -1,0 +1,1 @@
+internal/directory/hardening/doc.go:5:// (internal/directory/sd); there is no SDDL text and no dsacls command line anywhere in a plan.

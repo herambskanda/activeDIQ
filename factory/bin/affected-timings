@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""Rewrite factory/affected-timings.json: Go package seconds from the `ok <package> <n>s` lines of the newest gate and
+post-merge logs (the slowest of the last runs counts; the parts of a split package add up). Job minutes are kept.
+Usage: factory/bin/affected-timings <directory of gate logs> [logs to read, default 60]"""
+import glob, json, os, re, sys
+
+here = os.path.dirname(os.path.abspath(__file__))
+target = os.path.join(here, '..', 'affected-timings.json')
+logs = sorted((f for f in glob.glob(os.path.join(sys.argv[1], '*.log')) if re.search(r'/(T-|train-|baseline-|verify-)[^/]*$', f)), key=os.path.getmtime)
+data = json.load(open(target)) if os.path.exists(target) else {'jobs': {}, 'static': {}, 'packages': {}}
+seen = {}
+used = 0
+for f in reversed(logs):
+    if used >= (int(sys.argv[2]) if len(sys.argv) > 2 else 60):
+        break
+    text = open(f, errors='ignore').read()
+    start = re.search(r'^(go test .*-timeout 45m \./\.\.\.|python3 factory/bin/split-go-test\.py --exactly-once.*\./\.\.\.)', text, re.M)
+    if not start:   # only the Go tests of (nearly) everything say what a package costs
+        continue
+    parts = {}
+    for m in re.finditer(r'^ok\s+github\.com/skenzeriq/activediq/(\S+)\t([\d.]+)s(?!.*no tests)', text[start.start():], re.M):
+        parts.setdefault(m[1], []).append(float(m[2]))
+    # The parts of a split package add up; elsewhere a later line is another job's run of a few of its tests.
+    mine = {d: sum(sorted(v)[-3:]) if d.endswith(('directory/inventory', 'directory/sync')) and 'split-go-test' in start[0] else max(v) for d, v in parts.items()}
+    if len(mine) < 100:
+        continue
+    used += 1
+    for d, s in mine.items():
+        seen.setdefault(d, []).append(s)
+data['packages'] = {d: round(sorted(v)[len(v) // 2], 1) for d, v in sorted(seen.items())}
+data['logs'] = used
+with open(target, 'w') as out:
+    json.dump(data, out, indent=1)
+    out.write('\n')
+print(f'{len(data["packages"])} packages from {used} full runs')

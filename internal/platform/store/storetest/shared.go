@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -65,7 +66,7 @@ func attachShared(version string) (*Server, error) {
 		return nil, fmt.Errorf("storetest: %s%s is malformed", sharedEnvPrefix, version)
 	}
 	s := &Server{Version: version, addr: p[0], adminPass: p[1], ownerPass: p[2], appPass: p[3]}
-	if err := s.waitReady(); err != nil {
+	if err := s.waitReady(context.Background()); err != nil {
 		return nil, err
 	}
 	return s, nil

@@ -46,8 +46,7 @@ var other tenant.ID
 
 func each(t *testing.T, fn func(t *testing.T, s *Store, ten tenant.ID, snk *sink, db *store.DB)) {
 	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
-		d := srv.NewDatabase(t)
-		d.Migrate(t)
+		d := srv.NewMigratedDatabase(t)
 		ten := tenanttest.Seed(t, d.ExecOwner, "t1")
 		other = tenanttest.Seed(t, d.ExecOwner, "t2")
 		db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
@@ -177,8 +176,7 @@ func TestTLSHostChangeIsAudited(t *testing.T) {
 // With the real chain: envelope checks pass and the rows carry kind and target.
 func TestRealChainerRecordsEvents(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
-		d := srv.NewDatabase(t)
-		d.Migrate(t)
+		d := srv.NewMigratedDatabase(t)
 		ctx := context.Background()
 		ten := tenanttest.Seed(t, d.ExecOwner, "t1")
 		db, err := store.Open(ctx, store.Config{DSN: d.AppDSN()})
@@ -290,8 +288,7 @@ func TestTenantIsolation(t *testing.T) {
 // own audit event.
 func TestReplayedUpdateCannotChangeRowWithoutAuditEvent(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
-		d := srv.NewDatabase(t)
-		d.Migrate(t)
+		d := srv.NewMigratedDatabase(t)
 		ctx := context.Background()
 		ten := tenanttest.Seed(t, d.ExecOwner, "t1")
 		db, err := store.Open(ctx, store.Config{DSN: d.AppDSN()})

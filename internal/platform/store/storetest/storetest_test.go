@@ -30,6 +30,7 @@ func TestStopRemovesContainerAndAnonymousVolume(t *testing.T) {
 	}
 	vols := f[1:]
 	s.stop()
+	delete(servers, s.Version) // a later test of this package must not get the stopped server
 	if out, _ := exec.Command("docker", "ps", "-aq", "--filter", "id="+id).Output(); strings.TrimSpace(string(out)) != "" {
 		t.Fatalf("container %s still present", id)
 	}

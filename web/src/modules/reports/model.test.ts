@@ -4,12 +4,17 @@ import { describe, expect, it } from "vitest";
 import type { ColumnInfo, DefinitionSummary, FilterView, Preset } from "./api";
 import {
   ageText,
+  basisText,
   buildRunBody,
   cellText,
+  detailIntegerText,
+  detailTimeText,
   EMPTY_VIEW,
   filterProblem,
   filtersTest,
+  gapText,
   hitHref,
+  isChangeHistory,
   operatorsFor,
   parseView,
   runKey,
@@ -199,5 +204,28 @@ describe("ageText", () => {
     expect(ageText(new Date("2026-10-31T11:15:00Z"), now)).toBe("45 min ago");
     expect(ageText(new Date("2026-10-31T09:00:00Z"), now)).toBe("3 h ago");
     expect(ageText(new Date("2026-10-28T12:00:00Z"), now)).toBe("3 days ago");
+  });
+});
+
+describe("the open row is in the address bar but is not part of the run", () => {
+  it("round-trips ?row= and leaves the run key alone", () => {
+    const v = parseView(new URLSearchParams("preset=modified&row=abc&sort=name"));
+    expect(v.row).toBe("abc");
+    expect(viewToSearch(v)).toContain("row=abc");
+    expect(runKey(v)).toBe(runKey({ ...v, row: null }));
+    expect(runKey(v)).not.toContain("row");
+  });
+});
+
+describe("detail text never turns an unknown into blank or zero", () => {
+  it("says what is missing", () => {
+    expect(detailTimeText({ kind: "unknown", reason: "x" } as never)).toBe("Not recorded");
+    expect(detailIntegerText({ kind: "unknown", reason: "x" } as never)).toBe("Not recorded");
+    expect(detailIntegerText({ kind: "integer", value: "0" })).toBe("0");
+    expect(gapText({ kind: "unknown", reason: "x" } as never)).toMatch(/No earlier observation/);
+    expect(gapText({ kind: "integer", value: "23" })).toBe("23 min between change and observation");
+    expect(basisText("origin")).toBe("DC time, originating");
+    expect(isChangeHistory({ dataset: "inventory.object_changes" })).toBe(true);
+    expect(isChangeHistory({ dataset: "inventory.users" })).toBe(false);
   });
 });

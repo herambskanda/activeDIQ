@@ -40,6 +40,10 @@ type MassDeleteError struct {
 	// Considered).
 	Gone, Considered int
 	Share            float64
+	// Needed is the smallest share that would let this whole diff through: the largest ratio of gone to
+	// live objects over the forest and every naming context. An operator's acknowledgement is sized by it,
+	// not by the check that happened to refuse first.
+	Needed float64
 }
 
 func (e *MassDeleteError) Error() string {
@@ -164,15 +168,22 @@ func (g Ingester) Reconcile(ctx context.Context, tx store.Tx, in Reconciliation)
 	if err != nil {
 		return out, err
 	}
+	var refusal *MassDeleteError
+	needed := ratio(len(gone), out.Considered)
 	if float64(len(gone)) > share*float64(out.Considered) {
-		return Reconciled{}, &MassDeleteError{Gone: len(gone), Considered: out.Considered, Share: share}
+		refusal = &MassDeleteError{Gone: len(gone), Considered: out.Considered, Share: share}
 	}
 	// Each naming context on its own: a small domain wiped by a bad listing is under the forest-wide share.
 	for _, l := range in.Listings {
 		nc := l.NC
-		if float64(perNC.gone[nc]) > share*float64(perNC.considered[nc]) {
-			return Reconciled{}, &MassDeleteError{NC: nc, Gone: perNC.gone[nc], Considered: perNC.considered[nc], Share: share}
+		needed = max(needed, ratio(perNC.gone[nc], perNC.considered[nc]))
+		if refusal == nil && float64(perNC.gone[nc]) > share*float64(perNC.considered[nc]) {
+			refusal = &MassDeleteError{NC: nc, Gone: perNC.gone[nc], Considered: perNC.considered[nc], Share: share}
 		}
+	}
+	if refusal != nil {
+		refusal.Needed = needed
+		return Reconciled{}, refusal
 	}
 
 	for _, ch := range chunks(gone, reconcileChunk) {
@@ -237,6 +248,13 @@ const removeEdgesSQL = `WITH edge AS (
 		ON CONFLICT DO NOTHING
 		RETURNING 1)
 	SELECT (SELECT count(*) FROM edge)`
+
+func ratio(gone, considered int) float64 {
+	if considered <= 0 {
+		return 0
+	}
+	return float64(gone) / float64(considered)
+}
 
 func (in Reconciliation) validate() (share float64, err error) {
 	if _, ok := canon(string(in.Connection)); !ok || string(in.Connection) != lower(string(in.Connection)) || in.AsOf.IsZero() || in.Now.IsZero() {
