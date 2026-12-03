@@ -33,7 +33,9 @@ import { candidateKey, launchGate, selectCandidates } from './candidates.mjs';
 import { setting } from './settings.mjs';
 import { EMBARGO_TAG, GATE_FIRST_TAG, PARKED_TAG, mergeHold, orderDoneQueue } from './mergequeue.mjs';
 import { preDoneSettings } from './predone.mjs';
-import { fullRunJudged, fullRunNoVerdict, guardFor, watchUnverified } from './safetynet.mjs';
+import { fullRunJudged, fullRunNoVerdict, guardFor, redRerunDue, watchUnverified } from './safetynet.mjs';
+import { mainRedCoverage } from './mainred.mjs';
+import { admissionSettings, admissionStatus, bypassesAdmission, recordAdmission, runAdmission } from './admission.mjs';
 import { applyMigrationRenumber, blockedNote, completeBaselineFor, extractFindings, lightEnv, outputOfFailedTarget, preMergeSettings, readLog, runPreMergeTrain, shownArgv, splitTrain, unreadMove } from './premerge.mjs';
 import { adoptBaseline, postMergeVerifySettings, readKnownFindings, runPostMergeVerify } from './postmerge.mjs';
 import { git } from './git.mjs';
@@ -190,6 +192,9 @@ export class Dispatcher {
     this.fillSince = null; // since when the idle gate has waited for screening to fill a batch (train_fill)
     this.verifyWaiting = false; // a post-merge check waits for an idle lane: no new pre-screen starts on an idle gate
     this.screenedSize = null; // merge plan 5.5: the size of the next train of pre-screened tickets (pre_merge.train_prescreened_max)
+    this.admissionRuns = new Map(); // ticket id → {promise, abort}: admission checks in flight (`pre_merge.admission`)
+    this.checkAdmission = runAdmission; // replaceable in tests
+    this.admissionSince = null; // ms since an idle gate began to wait for more admitted tickets
     this.verifyRun = null; // post-merge ci-full check in flight (never blocks a merge)
     this.verifyAbort = null;
     this.verifyDelayedSha = null; // main sha whose check was last reported as waiting for an idle gate (once per sha)
@@ -286,6 +291,7 @@ export class Dispatcher {
         this.shared = usesSharedCheckout(this.ctx, await repoState(this.ctx));
       });
       await this.guard('security advisory poll', () => this.advisoryPoll());
+      if (!this.stopping) await this.guard('admission', () => this.admitAhead());
       if (!this.stopping) await this.guard('merge', () => this.mergePass());
       if (!this.stopping) await this.guard('post-merge verify', () => this.maybeVerifyMain());
       if (!this.stopping) await this.guard('disk cleanup', () => this.maybeCleanDisk());
@@ -574,8 +580,17 @@ export class Dispatcher {
     // Only a ticket that may go now counts: a pass on one that may not (parked, embargoed, held until main moves, waiting
     // to be retried, still in the pre-screen) would leave every other ticket waiting for a pass and that one skipped, so
     // no train and, with no run in flight, no pre-screen (2026-11-29).
-    const mayNotGo = (t) => conflicting.has(t.id) || (head && this.heldOnMain.get(t.id) === head) || Boolean(mergeHold(t, this.ctx.config))
+    const held = (t) => conflicting.has(t.id) || (head && this.heldOnMain.get(t.id) === head) || Boolean(mergeHold(t, this.ctx.config))
       || (this.gateRetryAt.get(t.id) ?? 0) > this.#nowMs() || this.prescreenRuns.has(t.id);
+    // With `admission`, only a ticket that passed the check joins a train; one the check cannot judge goes alone once it
+    // is at the front of those that may go.
+    const admission = gated ? admissionSettings(this.ctx.config) : null;
+    const admitted = admission ? await this.admissionView(finished.filter((t) => isCodeType(this.ctx.config, t.type) && !held(t)), admission) : null;
+    const goers = admitted ? finished.filter((t) => ['admitted', 'solo'].includes(admitted.get(t.id))) : [];
+    const loner = admitted?.get(goers[0]?.id) === 'solo' ? goers[0].id : null;
+    const kept = (t) => Boolean(admitted) && (loner ? t.id !== loner : admitted.get(t.id) !== 'admitted');
+    const awaiting = Boolean(admitted) && !loner && this.waitsForAdmission(goers.filter((t) => admitted.get(t.id) === 'admitted').length, admission);
+    const mayNotGo = (t) => held(t) || kept(t);
     const eligible = gated ? finished.filter((t) => isCodeType(this.ctx.config, t.type) && !mayNotGo(t)) : [];
     if (gated && (settings.train_prescreened_max >= 2 || screenedOnly)) {
       for (const t of eligible) if (await this.passedPrescreen(t)) screened.add(t.id);
@@ -611,6 +626,7 @@ export class Dispatcher {
         continue;
       }
       if ((this.gateRetryAt.get(ticket.id) ?? 0) > this.#nowMs()) continue;
+      if (awaiting || kept(ticket)) continue; // not admitted (yet), or the batch is still filling
       // A ticket still in the pre-screen waits for its verdict: a failing one is reported only after the comparison with
       // main, and a gate run that took it meanwhile dropped that verdict (T-1199 on 2026-11-27). Others go ahead of it.
       if (this.prescreenRuns.has(ticket.id)) continue;
@@ -848,6 +864,100 @@ export class Dispatcher {
     }
   }
 
+  // ---- the admission check (`pre_merge.admission`, lib/admission.mjs) ----------------------
+
+  /** Where each of these tickets stands: `admitted`, `solo`, `running`, `refused`, `wait` or `due`. */
+  async admissionView(tickets, admission) {
+    const main = await this.settledMainSha();
+    const heads = await this.branchHeads();
+    const out = new Map();
+    for (const t of tickets) {
+      if (bypassesAdmission(t)) out.set(t.id, 'admitted');
+      else if (this.admissionRuns.has(t.id)) out.set(t.id, 'running');
+      else out.set(t.id, (await admissionStatus(this.ctx, admission, t, heads.get(t.id), main)).state);
+    }
+    return out;
+  }
+
+  /** Whether an idle gate should wait a little for more admitted tickets before it starts a small batch. */
+  waitsForAdmission(ready, admission) {
+    if (this.gateLanes.length || !ready || ready >= admission.fill || !this.admissionRuns.size) { this.admissionSince = null; return false; }
+    if (this.admissionSince === null) {
+      this.admissionSince = this.#nowMs();
+      appendEvent(this.ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `admission: ${ready} ticket(s) admitted; the idle gate waits up to ${admission.fill_wait_minutes} minutes for more (${admission.fill} or more)` });
+    }
+    return this.#nowMs() - this.admissionSince < admission.fill_wait_minutes * 60_000;
+  }
+
+  /**
+   * Check the finished tickets at the front of the line in the background, `parallel` at a time, until `lookahead` of
+   * them are admitted or being checked. A refused ticket is sent back to its owner with no strike, only so fast
+   * (`reopen`); beyond that it stays done and out of every train.
+   */
+  async admitAhead() {
+    const { ctx } = this;
+    const settings = preMergeSettings(ctx.config);
+    const admission = settings.enabled ? admissionSettings(ctx.config) : null;
+    if (!admission || this.shared || this.stopping) return;
+    const claimed = new Set(this.gateLanes.flatMap((lane) => lane.ids));
+    const all = listEntities(ctx, 'tickets');
+    const done = all.filter((t) => t.status === 'done' && !claimed.has(t.id) && isCodeType(ctx.config, t.type) && t.links?.worktree && !(t.merge_after ?? []).length);
+    const line = orderDoneQueue(done, all).filter((t) => !mergeHold(t, ctx.config) && !bypassesAdmission(t));
+    const main = await this.settledMainSha();
+    const heads = await this.branchHeads();
+    let covered = 0;
+    for (const ticket of line) {
+      if (covered >= admission.lookahead || this.stopping) return;
+      if (this.admissionRuns.has(ticket.id)) { covered++; continue; }
+      const head = heads.get(ticket.id);
+      if (!head || (settings.conflict_reopen && await this.conflictsWithMain(ticket))) continue; // conflicts have their own way back
+      const status = await admissionStatus(ctx, admission, ticket, head, main);
+      if (status.state === 'admitted') covered++;
+      else if (status.state === 'refused') this.sendBackRefused(ticket, status.entry, admission);
+      else if (status.state === 'due') {
+        if (this.admissionRuns.size >= admission.parallel) return;
+        this.startAdmission(ticket, head, main, admission);
+        covered++;
+      }
+    }
+  }
+
+  startAdmission(ticket, head, main, admission) {
+    const abort = new AbortController();
+    const promise = this.guard(`admission ${ticket.id}`, async () => {
+      let result;
+      try {
+        result = await this.checkAdmission(this.ctx, ticket, admission, { signal: abort.signal });
+      } catch (err) {
+        result = { state: 'incomplete', report: `the admission check could not run: ${err.message}` };
+      }
+      if (abort.signal.aborted) return; // stopped by us: not a try
+      const entry = recordAdmission(this.ctx, ticket.id, { head: result.head ?? head, main: result.main ?? main }, result);
+      if (entry.state === 'pass') appendEvent(this.ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: `${ticket.id} passed the admission check` });
+      else appendEvent(this.ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: entry.state === 'fail'
+        ? `${ticket.id} failed the admission check: it joins no merge train until that is fixed`
+        : `${ticket.id}: the admission check could not judge it (${entry.count} time(s)); ${entry.count > admission.retries ? 'it goes to the gate alone' : `tried again in ${admission.retry_minutes} minutes`}` });
+    }).finally(() => { this.admissionRuns.delete(ticket.id); this.requestTick = true; this.wake?.(); });
+    this.admissionRuns.set(ticket.id, { promise, abort });
+  }
+
+  /** Reopen a refused ticket, with no strike, if the limit on how many go back at once allows it. */
+  sendBackRefused(ticket, entry, admission) {
+    const { ctx } = this;
+    if (!reopenSlots(listEntities(ctx, 'tickets'), this.#nowMs(), admission.reopen, 'admission_reopened_at')) return;
+    const now = getEntity(ctx, 'tickets', ticket.id);
+    if (now?.status !== 'done' || this.gateLanes.some((lane) => lane.ids.includes(ticket.id))) return;
+    const main = ctx.config.dispatcher.main_branch;
+    const report = (entry.report ?? '').split('\n').filter((l) => !l.startsWith('pre-done check ')).join('\n'); // its first line speaks of an advance
+    reopenTicket(ctx, ticket.id, 'dispatcher', `Sent back by the admission check before the merge gate, with no strike: the branch merged with ${main} fails. Merge ${main} into the branch and fix it.\n${report}`.slice(0, 6000));
+    updateEntity(ctx, 'tickets', ticket.id, (t) => { t.admission_reopened_at = nowIso(ctx); });
+  }
+
+  /** Wait for every admission check in flight (tests, shutdown). */
+  async admissionIdle() {
+    while (this.admissionRuns.size) await Promise.all([...this.admissionRuns.values()].map((r) => r.promise));
+  }
+
   /** `main`'s commit with no landing in progress: never the state between a merge and its renumber commit. */
   settledMainSha() {
     return this.withMergeLock(() => mainSha(this.ctx));
@@ -979,10 +1089,14 @@ export class Dispatcher {
     if (!sha) return;
     const known = readKnownFindings(ctx);
     const overdue = guarded && watchUnverified(ctx, settings, known?.sha !== sha, this.#nowMs());
-    if (this.verifyRun || known?.sha === sha) return; // running, or nothing has landed since the last check
-    // A complete gate run on this exact tree already checked it: adopt its findings, run nothing (T-2618).
-    const guard = guarded ? guardFor(ctx) : null;
-    const base = await completeBaselineFor(ctx, gateRun, sha);
+    // A red full run of a commit `main` still sits on is run again (`red_reruns`): one flaky run must not keep the
+    // affected-only gate off until something else merges, which with the full gate back on can take hours.
+    const again = guarded && known?.sha === sha && redRerunDue(ctx, settings, sha);
+    if (this.verifyRun || (known?.sha === sha && !again)) return; // running, or nothing has landed since the last check
+    const guard = guarded ? { ...guardFor(ctx), replace: again } : null;
+    // A complete gate run on this exact tree already checked it: adopt its findings, run nothing (T-2618). Not for a
+    // second run: the saved result of this tree is the red one.
+    const base = again ? null : await completeBaselineFor(ctx, gateRun, sha);
     if (base) {
       const result = adoptBaseline(ctx, sha, base);
       appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `post-merge: ${shortSha(sha)} was already checked by the merge gate's ${gateRun.argv.join(' ')} run (${base.name}); its findings are the known findings and no second run is made` });
@@ -1071,7 +1185,7 @@ export class Dispatcher {
       await this.reportVerify(settings, sha, await runPostMergeVerify(ctx, settings, sha, { signal }), previousSha);
       return;
     }
-    appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `post-merge: the full run of ${ctx.config.dispatcher.main_branch} ${shortSha(sha)} starts (${shownArgv(settings.argv)})` });
+    appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `post-merge: the full run of ${ctx.config.dispatcher.main_branch} ${shortSha(sha)} starts (${shownArgv(settings.argv)})${guard.replace ? '; this commit was red, so it is run once more' : ''}` });
     let result;
     try {
       result = await runPostMergeVerify(ctx, settings, sha, { signal, guard });
@@ -1098,30 +1212,46 @@ export class Dispatcher {
         + (mergedSince.length ? ` Landed since the last check: ${mergedSince.join(' | ')}.` : '')
         + ` Logging only — no auto-revert, nothing is blocked. Log: ${result.log}`,
     });
-    if (settings.raise_ticket) this.raiseMainRedTicket(sha, result, mergedSince);
+    if (settings.raise_ticket) await this.raiseMainRedTicket(sha, result, mergedSince);
   }
 
   /**
-   * `main` went red after merges landed: open one P0 bug so the regression has an owner instead of a
-   * line on the board. At most one such ticket is open at a time (tag `main-red`); a second red result
-   * while it is open is already covered by it, since it asks for `make ci-full` to pass on main.
+   * `main` went red after merges landed: open one P0 bug so the regression has an owner instead of a line on the board.
+   * No ticket is opened for findings an open `main-red` ticket lists and can be worked (`lib/mainred.mjs`); findings
+   * only stuck tickets list get a new one, at most two per finding, after which the CEO is told.
+   * @returns {Promise<string>} the ticket that stands for the findings
    */
-  raiseMainRedTicket(sha, result, mergedSince, guard = null) {
+  async raiseMainRedTicket(sha, result, mergedSince, guard = null) {
     const { ctx } = this;
-    const open = listEntities(ctx, 'tickets').find((t) => (t.tags ?? []).includes('main-red') && !['done', 'cancelled'].includes(t.status));
-    if (open) {
-      appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', ticket: open.id, text: `main is red again at ${shortSha(sha)}; ${open.id} is already open for it, so no second ticket was raised` });
-      return open.id;
+    const found = await mainRedCoverage(ctx, result.newFindings, sha);
+    if (!found.uncovered.length) {
+      appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', ticket: found.by[0], text: `main is red again at ${shortSha(sha)}; ${found.by.join(', ')} ${found.by.length > 1 ? 'are' : 'is'} already open for it, so no second ticket was raised` });
+      return found.by[0];
     }
+    const cannot = found.stuck.map((t) => `${t.id} lists some of these but cannot be worked: ${t.why}.`).join('\n');
+    if (found.hopeless) {
+      const title = `main is red and nobody can work the tickets for it: ${found.stuck.map((t) => t.id).join(', ')}`;
+      appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', ticket: found.stuck[0].id, text: `main is red again at ${shortSha(sha)}; ${cannot.replace(/\n/g, ' ')} No further ticket is raised` });
+      if (!listEntities(ctx, 'actions').some((a) => a.title === title && a.status !== 'done')) {
+        createAction(ctx, { title, detail: `${cannot}\nFindings: ${found.uncovered.slice(0, 10).join(' | ')}. Log: ${result.log}`, why: 'Two tickets already list these findings and neither can be worked; until one is unblocked, nobody is fixing main.', by: 'dispatcher' });
+      }
+      return found.stuck[0].id;
+    }
+    const news = found.uncovered;
+    const also = [
+      found.by.length ? `Also red, already listed by ${found.by.join(', ')}: ${result.newFindings.length - news.length} finding(s).` : null,
+      cannot || null,
+    ].filter(Boolean).join('\n');
     const main = ctx.config.dispatcher.main_branch;
-    const shown = result.newFindings.slice(0, 20);
+    const shown = news.slice(0, 20);
     const ticket = createTicket(ctx, {
-      title: `${main} is red: ${result.newFindings.length} new finding(s) in the scheduled full check at ${shortSha(sha)}`,
+      title: `${main} is red: ${news.length} new finding(s) in the scheduled full check at ${shortSha(sha)}`,
       type: 'bug', owner: 'backend-engineer', priority: 'P0', status: 'ready', tags: ['main-red'],
       summary: guard
-        ? `The full run of ${main} at ${shortSha(sha)} shows ${result.newFindings.length} finding(s) the last green full run did not have, twice. A merge that was gated on its affected jobs only let it in. Until a full run of ${main} is green again every merge runs the full gate.`
-        : `The post-merge full check (${postMergeVerifySettings(ctx.config).argv.join(' ')}) on ${main} at ${shortSha(sha)} found ${result.newFindings.length} finding(s) it did not have at the previous check. ${main} stays red, so the merge gate keeps refusing tickets for faults that are not theirs, until this is fixed.`,
-      body: `New findings:\n${shown.map((f) => `- ${f}`).join('\n')}${result.newFindings.length > shown.length ? '\n- …' : ''}\n\nLanded since the last ${guard ? 'green full run' : 'check'}:\n${mergedSince.length ? mergedSince.map((m) => `- ${m}`).join('\n') : '- (not known)'}\n\nLog: ${result.log}`,
+        ? `The full run of ${main} at ${shortSha(sha)} shows ${news.length} finding(s) the last green full run did not have, twice. A merge that was gated on its affected jobs only let it in. Until a full run of ${main} is green again every merge runs the full gate.`
+        : `The post-merge full check (${postMergeVerifySettings(ctx.config).argv.join(' ')}) on ${main} at ${shortSha(sha)} found ${news.length} finding(s) it did not have at the previous check. ${main} stays red, so the merge gate keeps refusing tickets for faults that are not theirs, until this is fixed.`,
+      body: `New findings:\n${shown.map((f) => `- ${f}`).join('\n')}${news.length > shown.length ? '\n- …' : ''}\n\nLanded since the last ${guard ? 'green full run' : 'check'}:\n${mergedSince.length ? mergedSince.map((m) => `- ${m}`).join('\n') : '- (not known)'}${also ? `\n\n${also}` : ''}\n\nLog: ${result.log}`,
+      meta: { kind: 'main-red', sha, findings: news },
       acceptance: [`Each finding above is fixed (or shown to be a false positive and the check corrected), and the full check passes on ${main} with none of them.`, 'The cause is named: the ticket whose merge introduced it, and why the pre-merge gate did not catch it.'],
     }, 'dispatcher');
     appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: `${ticket.id} raised (P0): ${main} is red at ${shortSha(sha)}` });
@@ -2084,6 +2214,10 @@ export class Dispatcher {
       for (const r of this.prescreenRuns.values()) r.abort.abort();
       await this.prescreenIdle();
     }
+    if (this.admissionRuns.size) { // they belong to this process too; a check stopped here is made again
+      for (const r of this.admissionRuns.values()) r.abort.abort();
+      await this.admissionIdle();
+    }
     if (this.verifyRun) { // restart only; a verify belongs to this process the same way a gate does
       this.verifyAbort?.abort();
       await this.verifyIdle();
@@ -2131,6 +2265,7 @@ export class Dispatcher {
     this.verifyAbort?.abort();
     this.shadowAbort?.abort();
     for (const r of this.prescreenRuns.values()) r.abort.abort();
+    for (const r of this.admissionRuns.values()) r.abort.abort();
     this.wake?.();
   }
 
@@ -2233,6 +2368,7 @@ export class Dispatcher {
     }
     for (const run of [...this.active.values()]) await this.reap(run, { code: null, signal: 'SIGKILL' });
     await this.gateIdle();
+    await this.admissionIdle();
     await this.verifyIdle();
   }
 }

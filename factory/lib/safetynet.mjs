@@ -3,7 +3,8 @@
 // not have, every merge runs the full command again.
 //
 //   green        no finding beyond the accepted ones: they are the accepted ones from now on; a fallback ends
-//   new finding  seen twice: fallback, and one P0 ticket naming the merges since the last green run
+//   new finding  seen twice: fallback, and a P0 ticket naming the merges since the last green run; while `main` stays
+//                on that commit it is run `red_reruns` more times, so a flaky run does not keep the fallback
 //   no verdict   timeout, killed job, hung, broken run: nothing is accepted or blamed; after `max_no_verdict` in a row,
 //                or `max_unverified_hours` without any verdict while main moves: fallback, and an action for the CEO
 //
@@ -17,6 +18,15 @@ import { newFindings } from './premerge.mjs';
 
 const say = (ctx, text) => appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text });
 const short = (sha) => sha.slice(0, 12);
+// A fallback for a red run (it names a ticket, or null) of this very commit. One saved before `redRuns` was counts as 1.
+const sameRed = (fallback, sha) => Boolean(sha) && fallback?.sha === sha && 'ticket' in fallback;
+const redRunsOf = (fallback, sha) => (sameRed(fallback, sha) ? fallback.redRuns ?? 1 : 0);
+
+/** Whether `main` at `sha` was red and is to be run once more (`post_merge_verify.red_reruns`). */
+export function redRerunDue(ctx, settings, sha) {
+  const runs = redRunsOf(readAffectedState(ctx).fallback, sha);
+  return runs > 0 && runs <= settings.red_reruns;
+}
 
 /**
  * What a full run is judged against: the findings of the last green one. The first time, those the post-merge check
@@ -33,7 +43,8 @@ export function guardFor(ctx) {
 
 function fallBack(ctx, reason, extra = {}) {
   const was = readAffectedState(ctx).fallback;
-  updateAffectedState(ctx, (s) => { s.fallback = { since: was?.since ?? ctx.now().toISOString(), reason, ...extra }; });
+  const kept = sameRed(was, extra.sha) ? { ticket: was.ticket, redRuns: was.redRuns } : {};
+  updateAffectedState(ctx, (s) => { s.fallback = { since: was?.since ?? ctx.now().toISOString(), reason, ...kept, ...extra }; });
   if (!was) say(ctx, `affected-only gate off: every merge now runs the full gate, because ${reason}. It comes back when a full run of ${ctx.config.dispatcher.main_branch} is green.`);
 }
 
@@ -65,9 +76,13 @@ export async function fullRunJudged(ctx, settings, sha, result, guard, raise) {
     if (log.code === 0) merged = log.stdout.trim().split('\n').filter(Boolean);
   }
   say(ctx, `⚠ post-merge: the full run of ${short(sha)} shows ${fresh.length} new finding(s), twice: ${fresh.slice(0, 8).join('; ')}. Landed since the last green run: ${merged.join(' | ') || '(not known)'}. Log: ${result.log}`);
-  const ticket = settings.raise_ticket ? raise({ ...result, newFindings: fresh }, merged) : undefined;
+  const ticket = settings.raise_ticket ? await raise({ ...result, newFindings: fresh }, merged) : undefined;
+  const redRuns = redRunsOf(readAffectedState(ctx).fallback, sha) + 1;
   updateAffectedState(ctx, (s) => { s.noVerdict = 0; s.unverifiedSince = null; });
-  fallBack(ctx, `the full run of main at ${short(sha)} shows ${fresh.length} new finding(s)${ticket ? ` (${ticket})` : ''}`, { sha, ticket: ticket ?? null });
+  fallBack(ctx, `the full run of main at ${short(sha)} shows ${fresh.length} new finding(s)${ticket ? ` (${ticket})` : ''}`, { sha, ticket: ticket ?? null, redRuns });
+  say(ctx, redRuns <= settings.red_reruns
+    ? `post-merge: ${short(sha)} was red ${redRuns} time(s); one more full run of this commit follows after the cooldown, in case it was flaky`
+    : `post-merge: ${short(sha)} was red ${redRuns} time(s); no further full run of this commit. The affected-only gate comes back with a green full run of a later commit on ${ctx.config.dispatcher.main_branch}`);
 }
 
 /** A full run ended without a result. */

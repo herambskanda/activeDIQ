@@ -99,6 +99,9 @@ export const PRE_MERGE_DEFAULTS = Object.freeze({
   // (`post_merge_verify`, which must be on). `{"train_minutes": n, "max_tickets": n}`: a train takes only tickets that
   // add little to it (lib/affectedtrain.mjs), up to `max_tickets` (default 5) and an estimate of `train_minutes`. While that full run is red or cannot finish, every merge runs all of `argv` again. `null` = off.
   affected_only: null,
+  // Before a finished ticket may join a train, run a few of the pre-done checks on its branch merged with `main`, in the
+  // background (lib/admission.mjs holds the settings and their defaults). `null` = off.
+  admission: null,
   // Merge plan 4.4: while a gate run is in flight, run `prescreen_argv` (the cheap checks, about 5 minutes) on the tickets
   // at the front of the line, side by side with it. A ticket that fails is reopened to its owner at once, with no strike,
   // so the failure costs no gate run. A pass changes nothing: the ticket still gets the full gate. Off by default.
@@ -885,10 +888,10 @@ async function treeOf(ctx, rev) {
  * next `main` when the merge lands as gated, so the next gate (the second half of a split train, the
  * next train) does not run it again.
  */
-async function recordBaseline(ctx, settings, tree, result, name, startedAt) {
+async function recordBaseline(ctx, settings, tree, result, name, startedAt, { replace = false } = {}) {
   if (!tree) return;
   const file = path.join(cacheDir(ctx), `baseline-tree-${tree.slice(0, 12)}-${argvTag(settings)}.json`);
-  if (isCompleteEntry(file)) return;
+  if (!replace && isCompleteEntry(file)) return;
   fs.mkdirSync(cacheDir(ctx), { recursive: true });
   // `complete`: every job of the command ran on this very tree (a merge result only gets here after a pass that made sure of it).
   writeWhole(file, { code: result.code, findings: [...result.findings], log: result.log, tree, from: name, parser: FINDINGS_PARSER, complete: true, ...(settings.partial ? { partial: true } : {}) }, runTag());
@@ -1235,10 +1238,18 @@ async function partialBaseline(ctx, settings, dir, mainSha, mainTree, log, { sig
   return { ...result, narrow: true, note: `${result.note} (only what failed: ${shownArgv(narrow.argv)})` };
 }
 
-/** Whether every one of these findings is a line some failed job of the log printed (so the narrowed run of main covers it). */
-function fromFailedJobs(findings, log) {
-  const text = readLog(log).replace(ANSI, '');
-  const seen = new Set(topFailedJobs(text).flatMap((t) => [`FAILED ${t}`, ...extractFindings(outputOfFailedTarget(text, t)).keys()]));
+/**
+ * Whether every one of these findings is a line some failed job of the log printed (so the narrowed run of main covers
+ * it). `roots` are the paths of the scratch tree, taken out of the lines as they are out of the findings. What counts is
+ * everything printed up to the last failure the outer make reports: a job's block can hold the failure of a make it ran
+ * itself, and what it printed before that is its own (2026-12-03: both cost a second, whole run of main).
+ */
+function fromFailedJobs(findings, log, roots) {
+  const lines = readLog(log).replace(ANSI, '').split('\n');
+  const reports = lines.map((line, at) => ({ at, f: makeFailures(line)[0] })).filter((r) => r.f);
+  const top = topLevel(reports.map((r) => r.f));
+  const last = reports.filter((r) => r.f.level === top).at(-1)?.at ?? 0;
+  const seen = extractFindings(lines.slice(0, last).join('\n'), roots);
   return findings.every((f) => seen.has(f.key) || f.key.startsWith('FAILED '));
 }
 
@@ -1250,10 +1261,11 @@ function fromFailedJobs(findings, log) {
  * not have, and save the result as the full result of this tree for later gates. Throws when there is no verdict.
  *
  * @param {object} run `{dir, sha, argv, ran: {code}, log, accepted: Map|null, startedAt, signal}`; `accepted`: the
- *   findings of the last good full run (null: there is none, so nothing is new)
+ *   findings of the last good full run (null: there is none, so nothing is new); `replace`: this is a second run of a red
+ *   commit, and its result takes the place of the saved one
  * @returns {Promise<{findings: Map<string, number>, fresh: string[], dropped: string[]}>}
  */
-export async function settleFullRun(ctx, { dir, sha, argv, ran, log, accepted, startedAt, signal }) {
+export async function settleFullRun(ctx, { dir, sha, argv, ran, log, accepted, replace = false, startedAt, signal }) {
   const gate = preMergeSettings(ctx.config);
   const settings = { ...gate, argv, retry_failed_jobs: true };
   const roots = [fs.realpathSync(dir), dir];
@@ -1294,7 +1306,7 @@ export async function settleFullRun(ctx, { dir, sha, argv, ran, log, accepted, s
   // Only a run of exactly the gate's command, with every job run, may stand for it.
   if (complete && argvTag({ argv }) === argvTag(gate)) {
     const tree = await treeOf(ctx, sha);
-    await recordBaseline(ctx, gate, tree, { code: findings.size ? ran.code : 0, findings, log }, 'full run of main', startedAt);
+    await recordBaseline(ctx, gate, tree, { code: findings.size ? ran.code : 0, findings, log }, 'full run of main', startedAt, { replace });
   }
   return { findings, fresh: fresh.map((f) => f.key), dropped };
 }
@@ -1948,7 +1960,7 @@ export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pi
     if (base.narrow && !base.stale) {
       // The narrowed run of main shows what its failed jobs print. A new-looking line from elsewhere needs the whole selection.
       const unmatched = newFindings(base.code === 0 ? new Map() : base.findings, head);
-      if (unmatched.length && !fromFailedJobs(unmatched, log)) base = await baseline(ctx, settings, mainSha, mainTree, { signal });
+      if (unmatched.length && !fromFailedJobs(unmatched, log, [fs.realpathSync(dir), dir])) base = await baseline(ctx, settings, mainSha, mainTree, { signal });
     }
     assertTreeIntact(dir, identity, log);
     base.findings = new Map(base.findings);

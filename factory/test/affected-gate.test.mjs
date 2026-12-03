@@ -82,6 +82,26 @@ describe('a partial gate', () => {
     assert.deepEqual(ran.jobs('base'), ['lint']);
   });
 
+  test('a line that names the scratch tree, printed ahead of a nested make failure, is still its failed job\'s', async () => {
+    const { f, ran } = setup({ main: { lint: finding('a', 'old') } });
+    const makefile = fs.readFileSync(path.join(f.root, 'Makefile'), 'utf8').replace('lint unit extra:', 'unit extra:');
+    // `lint` prints its findings with the tree's absolute path, then fails in a make of its own.
+    const recipe = [
+      'lint:',
+      '\t@echo "$@ $$(basename "$$PWD")" >> "$(RAN)"',
+      '\t@sed "s|^|$(CURDIR)/|" lint.txt >&2; $(MAKE) --no-print-directory inner',
+      'inner:',
+      '\t@false',
+      '',
+    ].join('\n');
+    fs.writeFileSync(path.join(f.root, 'Makefile'), makefile + recipe);
+    commitAll(f.root, 'a lint that calls make');
+    const ticket = await branch(f, 'T-0001', { 'lint.txt': finding('a', 'old') + finding('b', 'new') });
+    const verdict = await runPreMergeGate(f.ctx, ticket);
+    assert.equal(verdict.status, 'blocked', verdict.summary);
+    assert.deepEqual(ran.jobs('base'), ['lint'], 'main runs the failed job only, once');
+  });
+
   test('a new finding refuses', async () => {
     const { f, ran } = setup({ main: { lint: finding('a', 'old') } });
     const verdict = await runPreMergeGate(f.ctx, await branch(f, 'T-0001', { 'unit.txt': finding('b', 'new') }));

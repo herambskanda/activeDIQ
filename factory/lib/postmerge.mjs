@@ -35,6 +35,8 @@ export const POST_MERGE_VERIFY_DEFAULTS = Object.freeze({
   // This many runs in a row without a verdict (timeout, killed job, hung), or this long without one while main moves:
   // the safety net cannot be relied on, so every merge runs the full command again until a run is green.
   max_no_verdict: 2,
+  // A red run of a commit `main` still sits on is made this many more times (0: judged once).
+  red_reruns: 1,
   max_unverified_hours: 24,
   // Run it at this lower CPU priority (0 = as everything else).
   nice: 0,
@@ -56,7 +58,7 @@ export function postMergeVerifySettings(config) {
     throw new FactoryError('dispatcher.post_merge_verify.cooldown_minutes must be a whole number of at least 0');
   }
   if (typeof s.beside_gate !== 'boolean') throw new FactoryError('dispatcher.post_merge_verify.beside_gate must be true or false');
-  for (const k of ['max_wait_minutes', 'max_no_verdict', 'max_unverified_hours', 'nice']) {
+  for (const k of ['max_wait_minutes', 'max_no_verdict', 'max_unverified_hours', 'nice', 'red_reruns']) {
     if (!Number.isInteger(s[k]) || s[k] < (k === 'max_no_verdict' ? 1 : 0)) throw new FactoryError(`dispatcher.post_merge_verify.${k} must be a whole number${k === 'max_no_verdict' ? ' of at least 1' : ', 0 or more'}`);
   }
   if (typeof s.raise_ticket !== 'boolean') {
@@ -141,7 +143,7 @@ export async function runPostMergeVerify(base, settings, mainSha, { signal, guar
     // Recording a run with an unfinished job would report its findings as new the next time (and raise a ticket).
     if (killed.length) throw new FactoryError(`post-merge verify: ${killed.join(', ')} was killed by a signal on ${mainSha.slice(0, 12)}, so the run is not recorded (${log})`);
     if (guard) {
-      const settled = await settleFullRun(ctx, { dir, sha: mainSha, argv: settings.argv, ran, log, accepted: guard.accepted, startedAt, signal });
+      const settled = await settleFullRun(ctx, { dir, sha: mainSha, argv: settings.argv, ran, log, accepted: guard.accepted, replace: guard.replace, startedAt, signal });
       const missed = await learnReads(ctx, dir, readsDir).catch((err) => [`(could not be recorded: ${err.message})`]);
       const previousSha = readKnownFindings(ctx)?.sha ?? null;
       writeKnownFindings(ctx, mainSha, settled.findings);
