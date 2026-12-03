@@ -90,6 +90,7 @@ export function buildPrompt(ctx, { ticket, role, stage, continuation, isolated }
     role, stage,
     ticket_id: ticket.id, ticket_title: ticket.title, ticket_type: ticket.type, ticket_priority: ticket.priority,
     continuation, handoff_path: ticket.handoff?.latest ?? '',
+    pre_done: Boolean(ctx.config.dispatcher.pre_done?.enabled) && ticket.type !== 'meta',
     stage_instructions: stageInstructions({ config: ctx.config, ticket, stage, role, isolated }),
   });
 }

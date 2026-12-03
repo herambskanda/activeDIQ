@@ -130,6 +130,10 @@ func (s *server) Describe(ctx context.Context, req *connectorv1.DescribeRequest)
 	return s.read.Describe(ctx, req)
 }
 
+func (s *server) DescribeSchema(req *connectorv1.DescribeSchemaRequest, st grpc.ServerStreamingServer[connectorv1.DescribeSchemaResponse]) error {
+	return s.read.DescribeSchema(req, st)
+}
+
 func (s *server) Plan(ctx context.Context, req *connectorv1.PlanRequest) (*connectorv1.PlanResponse, error) {
 	return s.write.Plan(ctx, req)
 }

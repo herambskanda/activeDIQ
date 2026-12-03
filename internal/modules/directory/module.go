@@ -6,7 +6,6 @@ import (
 	"time"
 
 	dirsvc "github.com/skenzeriq/activediq/internal/directory"
-	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/directory/search"
 	"github.com/skenzeriq/activediq/internal/modules/directory/api"
@@ -63,11 +62,9 @@ func (m *Module) Register(r *module.Registrar) error {
 	return r.API(api.Bind(h))
 }
 
-// handlers builds the service behind the routes: the registry (active connection and the
-// service-account gate), the user search over the connector source, and universal search over the
-// inventory (T-1096).
+// handlers builds the service behind the routes: universal search over the inventory (T-1096, ADR-0011).
 //
-// Both searches are trimmed to Deps.ReadScopes (rbac.ReadScopes behind a transaction, T-0916); until the
+// Search is trimmed to Deps.ReadScopes (rbac.ReadScopes behind a transaction, T-0916); until the
 // composition root binds it every search is refused (fail closed), never unscoped.
 func (m *Module) handlers() (Handlers, error) {
 	if m.dir.Connection == nil || m.deps.DB == nil || m.deps.ReadScopes == nil {
@@ -77,19 +74,12 @@ func (m *Module) handlers() (Handlers, error) {
 	if m.deps.Keys == nil {
 		return Handlers{}, fmt.Errorf("directory: universal search needs key custody for the cursor key")
 	}
-	us, err := client.NewUserSearch(m.dir.Connection, m.dir.Source, m.dir.Reads)
-	if err != nil {
-		return Handlers{}, fmt.Errorf("directory: user search: %w", err)
-	}
 	scopes := txScopes{db: m.deps.DB, rs: m.deps.ReadScopes}
 	ss, err := buildSearch(m.deps.DB, scopes, m.deps.Keys)
 	if err != nil {
 		return Handlers{}, err
 	}
-	// The TM-D17 classification of each hybrid-synced user: the stored correlation (DM-20) and the
-	// Entra connection's takeover protection (DM-10.I7), read live per request.
-	hy := Classifier{Corr: inventory.NewReader(m.deps.DB, nil), Takeovers: m.dir.Connection}
-	return Handlers{Connections: m.dir.Connection, Search: us, Scopes: scopes, Hybrid: hy, Searcher: ss}, nil
+	return Handlers{Searcher: ss}, nil
 }
 
 // txScopes adapts the shared read-scope producer, which reads in a caller's transaction, to the

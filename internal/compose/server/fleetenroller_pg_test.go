@@ -34,8 +34,7 @@ func (failKeys) DEK(context.Context, store.Tx, tenant.ID, uint32) (keys.DEK, err
 
 func enrollerEnv(t *testing.T, s *storetest.Server) (*store.DB, *keys.Store) {
 	t.Helper()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 	if err != nil {
 		t.Fatal(err)

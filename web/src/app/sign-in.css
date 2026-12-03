@@ -1,0 +1,44 @@
+/* The sign-in screen: a centred auth card with the wordmark lockup above the heading. Tokens only. */
+.diq-auth {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: var(--diq-space-6) var(--diq-space-4);
+  background: var(--diq-bg);
+}
+.diq-auth__panel {
+  width: 100%;
+  max-width: 360px;
+  padding: var(--diq-space-7) var(--diq-space-6);
+  background: var(--diq-surface);
+  border: var(--diq-border) solid var(--diq-line);
+  border-radius: var(--diq-radius-2);
+}
+.diq-auth__brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--diq-space-2);
+  margin-bottom: var(--diq-space-6);
+}
+.diq-auth__icon {
+  display: block;
+  border-radius: var(--diq-radius-1);
+}
+.diq-auth__panel .diq-page__title {
+  margin: 0 0 var(--diq-space-5);
+  text-align: center;
+  font-size: var(--diq-text-section);
+}
+.diq-auth__fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--diq-space-4);
+}
+.diq-auth__panel form > p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-2);
+  margin: var(--diq-space-5) 0 0;
+}

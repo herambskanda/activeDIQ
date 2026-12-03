@@ -39,6 +39,10 @@ const (
 
 var base = time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
 
+// testTimeout bounds one search in these tests. They assert what a search answers, not how fast: the product's
+// DefaultTimeout turns a loaded machine into "search: unavailable".
+const testTimeout = time.Minute
+
 func guid(class byte, i int) string { return fmt.Sprintf("%02x000000-0000-4000-8000-%012x", class, i) }
 
 func sidBytes(rid uint32) []byte {
@@ -59,8 +63,7 @@ type world struct {
 
 func newWorld(t *testing.T, s *storetest.Server, opts ...inventory.SearcherOption) *world {
 	t.Helper()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	w := &world{}
 	w.tid = tenanttest.Seed(t, d.ExecOwner, "A")
 	db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
@@ -128,7 +131,12 @@ func (w *world) service(t *testing.T, sc authz.ReadScope) (*search.Service, *byt
 	t.Helper()
 	cur := searchtest.New(1)
 	logs := &bytes.Buffer{}
-	return &search.Service{DB: w.db, Scopes: &fakeScopes{scope: sc}, Index: w.ix, Cursors: cur, Log: slog.New(slog.NewTextHandler(logs, nil))}, logs
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("search service log:\n%s", logs)
+		}
+	})
+	return &search.Service{DB: w.db, Scopes: &fakeScopes{scope: sc}, Index: w.ix, Cursors: cur, Log: slog.New(slog.NewTextHandler(logs, nil)), Timeout: testTimeout}, logs
 }
 
 func (w *world) ask(t *testing.T, svc *search.Service, text string) search.Result {
