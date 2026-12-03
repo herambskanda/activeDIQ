@@ -256,7 +256,7 @@ func compile(q report.Query, ds Dataset, scope authz.ReadScope, in Inputs, count
 	}
 
 	if q.Group != nil {
-		return b.compileGrouped(q, in, count, from.String()+b.rollupJoins(), where)
+		return b.compileGrouped(q, in, count, from.String(), where)
 	}
 	ord := ""
 	if !count {
