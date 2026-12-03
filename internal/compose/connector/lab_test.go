@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/json/v2"
 	"errors"
+	"github.com/skenzeriq/activediq/internal/connector/provider"
 	"io"
 	"log/slog"
 	"os"
@@ -15,15 +16,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-krb5/krb5/iana/etypeID"
-	"github.com/go-krb5/krb5/keytab"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
 	"github.com/skenzeriq/activediq/internal/compose/connector"
 	"github.com/skenzeriq/activediq/internal/connector/ad"
-	"github.com/skenzeriq/activediq/internal/connector/write"
+	"github.com/skenzeriq/activediq/internal/connector/ad/adtest"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
 	"github.com/skenzeriq/activediq/internal/platform/fleet"
@@ -67,20 +66,9 @@ samba-tool domain exportkeytab /tmp/t0703.keytab --principal=` + labAccount + `@
 		t.Fatalf("docker cp: %v\n%s", err, out)
 	}
 	_ = exec.Command("docker", "exec", ctr, "rm", "-f", "/tmp/t0703.keytab").Run()
-	kt, err := keytab.Load(full)
+	b, err := adtest.AESOnlyKeytab(full)
 	if err != nil {
-		t.Fatal(err)
-	}
-	kept := kt.Entries[:0]
-	for _, e := range kt.Entries {
-		if e.Key.KeyType == etypeID.AES128_CTS_HMAC_SHA1_96 || e.Key.KeyType == etypeID.AES256_CTS_HMAC_SHA1_96 {
-			kept = append(kept, e)
-		}
-	}
-	kt.Entries = kept
-	b, err := kt.Marshal()
-	if err != nil || len(kept) == 0 {
-		t.Fatalf("keytab: %v (%d AES entries)", err, len(kept))
+		t.Fatalf("keytab: %v", err)
 	}
 	return b
 }
@@ -136,7 +124,7 @@ func TestLabRunServesVerifyAndReadOverTunnel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ident := &v1.DirectoryIdentity{Identity: &v1.DirectoryIdentity_AdForest{AdForest: &v1.AdForestIdentity{ForestRootNcGuid: write.GUIDToWire(rg)}}}
+	ident := &v1.DirectoryIdentity{Identity: &v1.DirectoryIdentity_AdForest{AdForest: &v1.AdForestIdentity{ForestRootNcGuid: provider.GUIDToWire(rg)}}}
 	conn := &v1.ConnectionRef{ConnectionId: "lab-conn-1", DirectoryIdentity: ident}
 
 	// Boot through the real run path: only the enrolment load and the dial-out are substituted; the AD
@@ -182,7 +170,7 @@ func labExercise(t *testing.T, got tunnelclient.Config, conn *v1.ConnectionRef, 
 	}
 
 	// Read over the tunnel returns the forest root with the tier-0 verdict of the connector's classifier.
-	rs, err := c.Read(tctx, &v1.ReadRequest{Connection: conn, Guid: write.GUIDToWire(rg), Attributes: []string{"distinguishedName"}, IncludeTier0: true})
+	rs, err := c.Read(tctx, &v1.ReadRequest{Connection: conn, Guid: provider.GUIDToWire(rg), Attributes: []string{"distinguishedName"}, IncludeTier0: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -290,7 +290,8 @@
       "ticket": "T-1221",
       "callers": [
         "internal/compose/server.firstOwners.CreateFirstOwner",
-        "internal/compose/server.createLocalAccount"
+        "internal/compose/server.createLocalAccount",
+        "internal/platform/authn.Accounts.Create"
       ],
       "reason": "Creates the first owner at the setup-secret claim and the break-glass local account from the host CLI. An administrator creating an account is an authn.account.* Action (T-0096) and does not use this function. Widens: it creates an account that will hold tenant-owner. Bounded by the one-time setup secret (first run) or by host access (init-local), with no principal and so no Step yet."
     },
@@ -313,10 +314,20 @@
       "disposition": "system",
       "category": "signin",
       "ticket": "T-1221",
-      "callers": [
-        "internal/platform/authn/sso/signin.Service.applyAnchor"
+      "callers": [],
+      "reason": "Binds the signing-in SSO account to its directory anchor during the sign-in callback (system actor). It is reached only through the Accounts interface of internal/platform/authn/sso/signin (Service.applyAnchor), so it has no static caller to list (ADR-0005 rule 10, Residuals); fitness-modules' import rules bound who can wire the concrete value."
+    },
+    {
+      "package": "internal/platform/authn",
+      "function": "Accounts.SetLanguage",
+      "tables": [
+        "authn_accounts"
       ],
-      "reason": "Binds the signing-in SSO account to its directory anchor during the sign-in callback (system actor)."
+      "disposition": "system",
+      "category": "signin",
+      "ticket": "T-2051",
+      "callers": [],
+      "reason": "Sets or clears the signed-in console account's own display language (a BCP 47 tag, canonicalised and bounded by a check constraint). The account and tenant come from the session, never the request, and the change is audited in the same transaction (authn.account.language_changed). It is a preference with no authority effect: it cannot widen access, grant a role or touch a credential. It is reached only through the ProfileStore interface of the profile handlers (Handlers.writeLanguage), so it has no static caller to list (ADR-0005 rule 10, Residuals)."
     },
     {
       "package": "internal/platform/authn",
@@ -456,9 +467,10 @@
       "category": "bootstrap",
       "ticket": "T-1221",
       "callers": [
-        "internal/compose/server.createLocalAccount"
+        "internal/compose/server.createLocalAccount",
+        "internal/platform/authn.SelfEnrolment.Start"
       ],
-      "reason": "Creates the pending TOTP enrolment of the break-glass local account that the host CLI (`account init-local`) is creating. Widens: it issues a factor seed, a credential. Bounded by host access, and the enrolment is pending (it verifies nothing) until confirmTOTP activates it. Any other enrolment (the end-user page, item 10; a console account adding a factor, T-1230) must not call it through this row."
+      "reason": "Creates the pending TOTP enrolment of the break-glass local account that the host CLI (`account init-local`) is creating. Widens: it issues a factor seed, a credential. Bounded by host access, and the enrolment is pending (it verifies nothing) until confirmTOTP activates it. Any other enrolment (the end-user page, item 10; a console account adding a factor, T-1230) must not call it through this row. PROVISIONAL (T-0391 merge of main, T-0205): AN-5 SelfEnrolment is a new caller; this widening-category amendment needs security-architect confirmation, and T-2386 decides the final shape."
     },
     {
       "package": "internal/platform/authn",
@@ -470,9 +482,10 @@
       "category": "bootstrap",
       "ticket": "T-1221",
       "callers": [
-        "internal/compose/server.confirmTOTP"
+        "internal/compose/server.confirmTOTP",
+        "internal/platform/authn.SelfEnrolment.Confirm"
       ],
-      "reason": "Moves the CLI-created pending TOTP enrolment to active on the first valid code (through check), in confirmTOTP of `account init-local`. Widens: the factor becomes usable. Bounded by host access and possession of the seed the operator was just shown; a wrong code only charges attempts and pauses."
+      "reason": "Moves the CLI-created pending TOTP enrolment to active on the first valid code (through check), in confirmTOTP of `account init-local`. Widens: the factor becomes usable. Bounded by host access and possession of the seed the operator was just shown; a wrong code only charges attempts and pauses. PROVISIONAL (T-0391 merge of main, T-0205): AN-5 SelfEnrolment is a new caller; this widening-category amendment needs security-architect confirmation, and T-2386 decides the final shape."
     },
     {
       "package": "internal/platform/authn",
@@ -485,9 +498,23 @@
       "ticket": "T-1221",
       "callers": [
         "internal/platform/authn.SecondFactor.VerifyTOTP",
-        "internal/platform/authn.StepUp.matchTOTP"
+        "internal/platform/authn.StepUp.matchTOTP",
+        "internal/platform/authn.SelfEnrolment.Start",
+        "internal/platform/authn.CallerTOTP.Check"
       ],
       "reason": "Checks a code against an active enrolment at sign-in (AN-10) and step-up (through check, charge, pause and settleFailure). It spends the time step, counts attempts, pauses and expires: values derived from the verified code and the clock, or narrowing only. It cannot activate a pending enrolment (it checks state active)."
+    },
+    {
+      "package": "internal/platform/authn",
+      "function": "CallerTOTP.Check",
+      "tables": [
+        "authn_authenticator_enrollments"
+      ],
+      "disposition": "system",
+      "category": "signin",
+      "ticket": "T-1221",
+      "callers": [],
+      "reason": "The help desk caller-verification gate (ENH-09, T-2345): checks a code against the user's usable active TOTP enrolment through Service.Verify. Listed because it re-exports a system writer from the owning package (the closure rule); it spends the time step, counts attempts and pauses, narrowing only, and it cannot activate a pending enrolment. Called from the helpdesk Verifier through an interface field, which is not a static reference, so callers is empty. Reviewed row added at the T-0391 merge of main; security-architect to confirm."
     },
     {
       "package": "internal/platform/authn",
@@ -577,7 +604,9 @@
       "ticket": "T-1221",
       "callers": [
         "internal/compose/server.firstOwners.CreateFirstOwner",
-        "internal/compose/server.createLocalAccount"
+        "internal/compose/server.createLocalAccount",
+        "internal/compose/server.bootstrapTenant",
+        "internal/compose/server.provisionTenant"
       ],
       "reason": "Idempotent seed of the built-in roles of a new tenant, in the tenant's bootstrap transaction. Built-in roles are not edited by principals. Widens only in the sense that the roles exist; it assigns them to no one."
     },
@@ -590,7 +619,7 @@
       ],
       "disposition": "convert",
       "ticket": "T-1228",
-      "reason": "Reached from the delegation.role.create Action's Apply and from the host CLI (grantDirectoryReader). Take the step.Step; the CLI gets a narrow bootstrap twin that T-1228 adds here under category bootstrap with callers [internal/compose/server.grantDirectoryReader] (pre-authorised by the T-1221 amendment), as GrantBootstrap already is."
+      "reason": "Reached from the delegation.role.create Action's Apply and from the host CLI (grantConsoleRole). Take the step.Step; the CLI gets a narrow bootstrap twin that T-1228 adds here under category bootstrap with callers [internal/compose/server.grantConsoleRole] (pre-authorised by the T-1221 amendment), as GrantBootstrap already is."
     },
     {
       "package": "internal/platform/rbac",
@@ -607,7 +636,9 @@
       "function": "Grants.Grant",
       "tables": [
         "authz_assignments",
-        "authz_assignment_roots"
+        "authz_assignment_roots",
+        "authz_assignment_templates",
+        "authz_assignment_sites"
       ],
       "disposition": "convert",
       "ticket": "T-1228",
@@ -618,15 +649,17 @@
       "function": "Grants.GrantBootstrap",
       "tables": [
         "authz_assignments",
-        "authz_assignment_roots"
+        "authz_assignment_roots",
+        "authz_assignment_templates",
+        "authz_assignment_sites"
       ],
       "disposition": "system",
       "category": "bootstrap",
       "ticket": "T-1221",
       "callers": [
-        "internal/compose/server.grantDirectoryReader"
+        "internal/compose/server.grantConsoleRole"
       ],
-      "reason": "The host CLI's grant path that skips the grantor-holds-it check, accepted only for principal cli-account-init-local (T-0808; fitness-grantbootstrap already restricts its mentions to localaccount.go). Widens: it grants directory-reader to the CLI's local account. Bounded by host access and the single principal it accepts."
+      "reason": "The host CLI's grant path that skips the grantor-holds-it check, accepted only for principal cli-account-init-local (T-0808; fitness-grantbootstrap already restricts its mentions to localaccount.go). Widens: it grants directory-reader and console-report-runner (reports.run only, same roots) to the CLI's local account (T-1928 amendment, 2026-11-13). Bounded by host access and the single principal it accepts. Its shared grant helper also writes the assignment's template and site constraint rows (insertConstraints, narrowing the grant's reach); the tables were added to this row for security-architect to confirm."
     },
     {
       "package": "internal/platform/rbac",
@@ -650,7 +683,8 @@
       "ticket": "T-1221",
       "callers": [
         "internal/compose/server.firstOwners.CreateFirstOwner",
-        "internal/compose/server.createLocalAccount"
+        "internal/compose/server.createLocalAccount",
+        "internal/platform/rbac.OwnerAssignments.Grant"
       ],
       "reason": "Grants tenant-owner to the first owner at the setup-secret claim, and to the CLI's local account only when the tenant has no owner. Widens: tenant-owner. Bounded by the setup secret, or by host access only while the tenant has no owner."
     },
@@ -674,6 +708,185 @@
       "disposition": "convert",
       "ticket": "T-1228",
       "reason": "Removing a tenant owner is a principal's authz.* change. No product caller yet; delete it or make it Step-taking."
+    },
+    {
+      "package": "internal/modules/objects",
+      "function": "templateSQL.insert",
+      "tables": [
+        "objects_templates"
+      ],
+      "disposition": "convert",
+      "ticket": "T-1982",
+      "reason": "Backend of versioned[T] (T-1582): saveDraft/transition take a step.Step and write in its Tx, but this method is reached through the versioned[T].b interface with a store.Tx, which O3 cannot follow statically. T-1982 makes the writer statically guarded and deletes this row."
+    },
+    {
+      "package": "internal/modules/objects",
+      "function": "templateSQL.update",
+      "tables": [
+        "objects_templates"
+      ],
+      "disposition": "convert",
+      "ticket": "T-1982",
+      "reason": "Backend of versioned[T] (T-1582): saveDraft/transition take a step.Step and write in its Tx, but this method is reached through the versioned[T].b interface with a store.Tx, which O3 cannot follow statically. T-1982 makes the writer statically guarded and deletes this row."
+    },
+    {
+      "package": "internal/modules/objects",
+      "function": "templateSQL.move",
+      "tables": [
+        "objects_templates"
+      ],
+      "disposition": "convert",
+      "ticket": "T-1982",
+      "reason": "Backend of versioned[T] (T-1582): saveDraft/transition take a step.Step and write in its Tx, but this method is reached through the versioned[T].b interface with a store.Tx, which O3 cannot follow statically. T-1982 makes the writer statically guarded and deletes this row."
+    },
+    {
+      "package": "internal/modules/objects",
+      "function": "namingSQL.insert",
+      "tables": [
+        "objects_naming_formats"
+      ],
+      "disposition": "convert",
+      "ticket": "T-1982",
+      "reason": "Backend of versioned[T] (T-1582): saveDraft/transition take a step.Step and write in its Tx, but this method is reached through the versioned[T].b interface with a store.Tx, which O3 cannot follow statically. T-1982 makes the writer statically guarded and deletes this row."
+    },
+    {
+      "package": "internal/modules/objects",
+      "function": "namingSQL.update",
+      "tables": [
+        "objects_naming_formats"
+      ],
+      "disposition": "convert",
+      "ticket": "T-1982",
+      "reason": "Backend of versioned[T] (T-1582): saveDraft/transition take a step.Step and write in its Tx, but this method is reached through the versioned[T].b interface with a store.Tx, which O3 cannot follow statically. T-1982 makes the writer statically guarded and deletes this row."
+    },
+    {
+      "package": "internal/modules/objects",
+      "function": "namingSQL.move",
+      "tables": [
+        "objects_naming_formats"
+      ],
+      "disposition": "convert",
+      "ticket": "T-1982",
+      "reason": "Backend of versioned[T] (T-1582): saveDraft/transition take a step.Step and write in its Tx, but this method is reached through the versioned[T].b interface with a store.Tx, which O3 cannot follow statically. T-1982 makes the writer statically guarded and deletes this row."
+    },
+    {
+      "package": "internal/modules/reports/schedule",
+      "function": "Store.Create",
+      "tables": [
+        "report_schedules",
+        "report_schedule_versions",
+        "report_schedule_recipients"
+      ],
+      "disposition": "convert",
+      "ticket": "T-2384",
+      "reason": "Report-schedule configuration: a principal's change. Take a step.Step and write in its Tx; T-2384 converts it and deletes this row."
+    },
+    {
+      "package": "internal/modules/reports/schedule",
+      "function": "Store.Replace",
+      "tables": [
+        "report_schedules",
+        "report_schedule_versions",
+        "report_schedule_recipients"
+      ],
+      "disposition": "convert",
+      "ticket": "T-2384",
+      "reason": "Report-schedule configuration: a principal's change. Take a step.Step and write in its Tx; T-2384 converts it and deletes this row."
+    },
+    {
+      "package": "internal/modules/reports/schedule",
+      "function": "Fire.tickJob",
+      "tables": [
+        "report_schedules"
+      ],
+      "disposition": "convert",
+      "ticket": "T-2384",
+      "reason": "The scheduler's own bookkeeping on a schedule row (next-run advance); T-2384 decides whether it is a reviewed system row (item 4) or takes a Step, and deletes this row."
+    },
+    {
+      "package": "internal/modules/migration",
+      "function": "CreateProject",
+      "tables": [
+        "migration_projects"
+      ],
+      "disposition": "convert",
+      "ticket": "T-2385",
+      "reason": "Migration-module configuration write reached without a step.Step; T-2385 takes the Step (or adds a reviewed system row) and deletes this row."
+    },
+    {
+      "package": "internal/modules/migration",
+      "function": "SubmitJob",
+      "tables": [
+        "migration_jobs"
+      ],
+      "disposition": "convert",
+      "ticket": "T-2385",
+      "reason": "Migration-module configuration write reached without a step.Step; T-2385 takes the Step (or adds a reviewed system row) and deletes this row."
+    },
+    {
+      "package": "internal/modules/migration",
+      "function": "RecordFidelity",
+      "tables": [
+        "migration_fidelity",
+        "migration_proposals"
+      ],
+      "disposition": "convert",
+      "ticket": "T-2385",
+      "reason": "Migration-module configuration write reached without a step.Step; T-2385 takes the Step (or adds a reviewed system row) and deletes this row."
+    },
+    {
+      "package": "internal/platform/authn",
+      "function": "SelfEnrolment.Start",
+      "tables": [
+        "authn_authenticator_enrollments"
+      ],
+      "disposition": "convert",
+      "ticket": "T-2386",
+      "reason": "AN-5 self-enrolment (T-0205) writes the authenticator enrolment table and calls the system writers Service.Enroll, Service.Activate and Service.Verify from a caller not in their rows. It is a widening path (ADR-0005 rule 10 item 10, category enduser-enrolment). T-2386 makes it Step-taking or amends the enduser-enrolment rows with security-architect review, and deletes this row."
+    },
+    {
+      "package": "internal/platform/authn",
+      "function": "SelfEnrolment.Confirm",
+      "tables": [
+        "authn_authenticator_enrollments"
+      ],
+      "disposition": "convert",
+      "ticket": "T-2386",
+      "reason": "AN-5 self-enrolment (T-0205) writes the authenticator enrolment table and calls the system writers Service.Enroll, Service.Activate and Service.Verify from a caller not in their rows. It is a widening path (ADR-0005 rule 10 item 10, category enduser-enrolment). T-2386 makes it Step-taking or amends the enduser-enrolment rows with security-architect review, and deletes this row."
+    },
+    {
+      "package": "internal/platform/authn",
+      "function": "SelfEnrolment.RetryNotices",
+      "tables": [
+        "authn_authenticator_enrollments"
+      ],
+      "disposition": "convert",
+      "ticket": "T-2386",
+      "reason": "AN-5 self-enrolment (T-0205) writes the authenticator enrolment table and calls the system writers Service.Enroll, Service.Activate and Service.Verify from a caller not in their rows. It is a widening path (ADR-0005 rule 10 item 10, category enduser-enrolment). T-2386 makes it Step-taking or amends the enduser-enrolment rows with security-architect review, and deletes this row."
+    },
+    {
+      "package": "internal/directory/sync",
+      "function": "MassDeleteStore.Refused",
+      "tables": [
+        "sync_mass_delete_refusals"
+      ],
+      "disposition": "system",
+      "category": "sync",
+      "ticket": "T-1298",
+      "callers": [],
+      "reason": "Records that the reconcile refused a mass delete (a new open row, or the counts of the open one refreshed) and lapses an expired acknowledgement. It can only record a refusal or withdraw an allowance, never grant one: the grant is MassDeleteStore.Acknowledge, which takes a step.Step. Reached from the sync engine's noteRefusal through the MassDeleteGate interface, so callers is empty (T-1298)."
+    },
+    {
+      "package": "internal/directory/sync",
+      "function": "MassDeleteStore.Spend",
+      "tables": [
+        "sync_mass_delete_refusals"
+      ],
+      "disposition": "system",
+      "category": "sync",
+      "ticket": "T-1298",
+      "callers": [],
+      "reason": "Marks an acknowledged allowance consumed after the reconcile that used it. It only withdraws authority, never grants it. Reached from the sync engine through the MassDeleteGate interface, so callers is empty (T-1298)."
     }
   ]
 }

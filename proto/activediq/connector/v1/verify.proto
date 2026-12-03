@@ -170,6 +170,8 @@ enum AdRightKind {
   AD_RIGHT_KIND_GENERIC_WRITE = 12;
   // sDRightsEffective reports the identity may write the SACL (SACL_SECURITY_INFORMATION).
   AD_RIGHT_KIND_WRITE_SACL = 13;
+  // List Contents (0x4): the R15 (b) grant on CN=Deleted Objects (TM-D33, contract §8.4).
+  AD_RIGHT_KIND_LIST_CONTENTS = 14;
 }
 
 message AdRight {

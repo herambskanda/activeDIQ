@@ -53,13 +53,13 @@ func (Writer) RecordPass(ctx context.Context, tx store.Tx, connection Connection
 	if future {
 		return fmt.Errorf("%w: pass as-of is in the future", ErrInvalid)
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO public.nc_sync_passes AS p (tenant_id, connection_id, nc_guid, last_pass_at, state)
-		VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2::uuid, $3, 'ok')
+	tag, err := tx.Exec(ctx, `INSERT INTO public.nc_sync_passes AS p (tenant_id, connection_id, nc_guid, last_pass_at, state, sync_set_version)
+		VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2::uuid, $3, 'ok', $4::integer)
 		ON CONFLICT (tenant_id, connection_id, nc_guid) DO UPDATE
-		SET last_pass_at = EXCLUDED.last_pass_at, state = 'ok',
+		SET last_pass_at = EXCLUDED.last_pass_at, state = 'ok', sync_set_version = EXCLUDED.sync_set_version,
 		    state_changed_at = CASE WHEN p.state = 'ok' THEN p.state_changed_at ELSE now() END
 		WHERE p.last_pass_at IS NULL OR p.last_pass_at <= EXCLUDED.last_pass_at`,
-		string(connection), string(nc), asOf.UTC())
+		string(connection), string(nc), asOf.UTC(), syncSetVersion)
 	if err != nil {
 		return writeErr("record pass", err)
 	}

@@ -67,6 +67,436 @@ func (v *GUIDRef) Validate(at jsontext.Pointer, errs *Errors) {
 	}
 }
 
+// HomeWidget: One pinned report as stored. id is the server-minted identity of the widget.
+type HomeWidget struct {
+	DefinitionID string            `json:"definitionId"`
+	ID           UUID              `json:"id"`
+	PresetID     string            `json:"presetId"`
+	View         HomeWidgetViewOut `json:"view"`
+
+	p Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *HomeWidget) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = HomeWidget{}
+	v.p.Begin()
+	if err := ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "definitionId":
+			null, err := TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.DefinitionID); err != nil {
+				return err
+			}
+		case "id":
+			null, err := TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ID); err != nil {
+				return err
+			}
+		case "presetId":
+			null, err := TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.PresetID); err != nil {
+				return err
+			}
+		case "view":
+			null, err := TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.View); err != nil {
+				return err
+			}
+		default:
+			return UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *HomeWidget) Validate(at jsontext.Pointer, errs *Errors) {
+	// definitionId
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "definitionId")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "definitionId")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		CheckLen(errs, InBody, at.AppendToken("definitionId"), string(v.DefinitionID), 2, 64)
+	}
+	// id
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "id")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "id")
+		}
+	}
+	// presetId
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "presetId")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "presetId")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
+		CheckLen(errs, InBody, at.AppendToken("presetId"), string(v.PresetID), 1, 64)
+	}
+	// view
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "view")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "view")
+		}
+	}
+}
+
+// HomeWidgetIn: One pinned report in a write. definitionId and presetId are references checked for shape only on write; whether the report still exists and is visible is decided on read. id is minted by the server: omit it for a new widget, send it back to keep an existing one.
+type HomeWidgetIn struct {
+	DefinitionID string         `json:"definitionId"`
+	ID           *UUID          `json:"id,omitzero"`
+	PresetID     string         `json:"presetId"`
+	View         HomeWidgetView `json:"view"`
+
+	p Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *HomeWidgetIn) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = HomeWidgetIn{}
+	v.p.Begin()
+	if err := ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "definitionId":
+			null, err := TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.DefinitionID); err != nil {
+				return err
+			}
+		case "id":
+			null, err := TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ID); err != nil {
+				return err
+			}
+		case "presetId":
+			null, err := TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.PresetID); err != nil {
+				return err
+			}
+		case "view":
+			null, err := TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.View); err != nil {
+				return err
+			}
+		default:
+			return UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *HomeWidgetIn) Validate(at jsontext.Pointer, errs *Errors) {
+	// definitionId
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "definitionId")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "definitionId")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		CheckLen(errs, InBody, at.AppendToken("definitionId"), string(v.DefinitionID), 2, 64)
+		if !pattern1.MatchString(string(v.DefinitionID)) {
+			errs.Add(InBody, at.AppendToken("definitionId"), CodePattern, "value does not match the required pattern")
+		}
+	}
+	// id
+	if v.p.Decoded() && v.p.IsNull(1) {
+		errs.NullNotAllowed(at, "id")
+	}
+	// presetId
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "presetId")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "presetId")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
+		CheckLen(errs, InBody, at.AppendToken("presetId"), string(v.PresetID), 1, 64)
+		if !pattern2.MatchString(string(v.PresetID)) {
+			errs.Add(InBody, at.AppendToken("presetId"), CodePattern, "value does not match the required pattern")
+		}
+	}
+	// view
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "view")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "view")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(3) && !v.p.IsNull(3)) {
+		if !v.View.Valid() {
+			errs.Add(InBody, at.AppendToken("view"), CodeEnum, "value is not one of the allowed values")
+		}
+	}
+}
+
+// HomeWidgetView: How a pinned report is drawn (spec 3.1), as a request accepts it.
+type HomeWidgetView string
+
+const (
+	HomeWidgetViewCount HomeWidgetView = "count"
+	HomeWidgetViewTable HomeWidgetView = "table"
+	HomeWidgetViewTrend HomeWidgetView = "trend"
+)
+
+// Valid reports whether v is one of the closed set of values.
+func (v HomeWidgetView) Valid() bool {
+	switch v {
+	case HomeWidgetViewCount, HomeWidgetViewTable, HomeWidgetViewTrend:
+		return true
+	}
+	return false
+}
+
+// Validate records a violation when v is not in the set.
+func (v HomeWidgetView) Validate(at jsontext.Pointer, errs *Errors) {
+	if !v.Valid() {
+		errs.AddBody(at, CodeEnum, "value is not one of the allowed values")
+	}
+}
+
+// HomeWidgetViewOut: How a pinned report is drawn. Clients accept views they do not know.
+type HomeWidgetViewOut string
+
+const (
+	HomeWidgetViewOutCount HomeWidgetViewOut = "count"
+	HomeWidgetViewOutTable HomeWidgetViewOut = "table"
+	HomeWidgetViewOutTrend HomeWidgetViewOut = "trend"
+)
+
+// Valid reports whether v is a value this build knows. Clients and responses may carry others
+// (the enum is open), so no generated code rejects an unknown value.
+func (v HomeWidgetViewOut) Valid() bool {
+	switch v {
+	case HomeWidgetViewOutCount, HomeWidgetViewOutTable, HomeWidgetViewOutTrend:
+		return true
+	}
+	return false
+}
+
+// HomeWidgetsValue: Value of home.widgets (schemaVersion 1) as stored. Array order is the order on screen.
+type HomeWidgetsValue struct {
+	Widgets []HomeWidget `json:"widgets"`
+
+	p Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *HomeWidgetsValue) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = HomeWidgetsValue{}
+	v.p.Begin()
+	if err := ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "widgets":
+			null, err := TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := DecodeArray(d, &v.Widgets); err != nil {
+				return err
+			}
+		default:
+			return UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *HomeWidgetsValue) Validate(at jsontext.Pointer, errs *Errors) {
+	// widgets
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "widgets")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "widgets")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		CheckCount(errs, InBody, at.AppendToken("widgets"), len(v.Widgets), 0, 12, CodeMaxItems)
+		for i := range v.Widgets {
+			v.Widgets[i].Validate(Index(at.AppendToken("widgets"), i), errs)
+		}
+	}
+}
+
+// HomeWidgetsValueIn: Value of home.widgets (schemaVersion 1) in a write. Array order is the order on screen; at most 12; a duplicate (definitionId, presetId, view) triple is 400. No layout coordinates and no run parameters.
+type HomeWidgetsValueIn struct {
+	Widgets []HomeWidgetIn `json:"widgets"`
+
+	p Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *HomeWidgetsValueIn) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = HomeWidgetsValueIn{}
+	v.p.Begin()
+	if err := ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "widgets":
+			null, err := TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := DecodeArray(d, &v.Widgets); err != nil {
+				return err
+			}
+		default:
+			return UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *HomeWidgetsValueIn) Validate(at jsontext.Pointer, errs *Errors) {
+	// widgets
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "widgets")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "widgets")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		CheckCount(errs, InBody, at.AppendToken("widgets"), len(v.Widgets), 0, 12, CodeMaxItems)
+		for i := range v.Widgets {
+			v.Widgets[i].Validate(Index(at.AppendToken("widgets"), i), errs)
+		}
+	}
+}
+
 // Job: A long operation (bulk change). It reports progress and per-item results, and is resumable after a restart.
 type Job struct {
 	CreatedAt  Timestamp   `json:"createdAt"`
@@ -802,7 +1232,7 @@ func (v *OperationBlocked) Validate(at jsontext.Pointer, errs *Errors) {
 	}
 	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
 		CheckLen(errs, InBody, at.AppendToken("code"), string(v.Code), 0, 64)
-		if !pattern1.MatchString(string(v.Code)) {
+		if !pattern3.MatchString(string(v.Code)) {
 			errs.Add(InBody, at.AppendToken("code"), CodePattern, "value does not match the required pattern")
 		}
 	}
@@ -926,7 +1356,7 @@ func (v *OperationChange) Validate(at jsontext.Pointer, errs *Errors) {
 	}
 	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
 		CheckLen(errs, InBody, at.AppendToken("field"), string(v.Field), 1, 128)
-		if !pattern2.MatchString(string(v.Field)) {
+		if !pattern4.MatchString(string(v.Field)) {
 			errs.Add(InBody, at.AppendToken("field"), CodePattern, "value does not match the required pattern")
 		}
 	}
@@ -1269,7 +1699,7 @@ func (v *OperationPreview) Validate(at jsontext.Pointer, errs *Errors) {
 	}
 	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
 		CheckLen(errs, InBody, at.AppendToken("action"), string(v.Action), 0, 128)
-		if !pattern3.MatchString(string(v.Action)) {
+		if !pattern5.MatchString(string(v.Action)) {
 			errs.Add(InBody, at.AppendToken("action"), CodePattern, "value does not match the required pattern")
 		}
 	}
@@ -1329,7 +1759,7 @@ func (v *OperationPreview) Validate(at jsontext.Pointer, errs *Errors) {
 	}
 	if !v.p.Decoded() || (v.p.Has(5) && !v.p.IsNull(5)) {
 		CheckLen(errs, InBody, at.AppendToken("planHash"), string(v.PlanHash), 64, 64)
-		if !pattern4.MatchString(string(v.PlanHash)) {
+		if !pattern6.MatchString(string(v.PlanHash)) {
 			errs.Add(InBody, at.AppendToken("planHash"), CodePattern, "value does not match the required pattern")
 		}
 	}
@@ -1516,7 +1946,7 @@ func (v *OperationRef) Validate(at jsontext.Pointer, errs *Errors) {
 	}
 	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
 		CheckLen(errs, InBody, at.AppendToken("action"), string(v.Action), 0, 128)
-		if !pattern3.MatchString(string(v.Action)) {
+		if !pattern5.MatchString(string(v.Action)) {
 			errs.Add(InBody, at.AppendToken("action"), CodePattern, "value does not match the required pattern")
 		}
 	}
@@ -2083,7 +2513,7 @@ func (v *OperationTargetStore) Validate(at jsontext.Pointer, errs *Errors) {
 	}
 	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
 		CheckLen(errs, InBody, at.AppendToken("resource"), string(v.Resource), 0, 128)
-		if !pattern5.MatchString(string(v.Resource)) {
+		if !pattern7.MatchString(string(v.Resource)) {
 			errs.Add(InBody, at.AppendToken("resource"), CodePattern, "value does not match the required pattern")
 		}
 	}
@@ -3012,7 +3442,9 @@ func (v *PageInfo) Validate(at jsontext.Pointer, errs *Errors) {
 
 // Problem: An RFC 9457 problem. type is a relative reference, /problems/<slug>, from a closed catalogue.
 type Problem struct {
-	Code      *string           `json:"code,omitzero"`
+	Code *string `json:"code,omitzero"`
+	// On a 409 preference-revision-conflict only: the stored preference (the UiPreference shape of getUiPreference), so the client can merge without a second call. Absent when the preference was reset in between.
+	Current   *UiPreference     `json:"current,omitzero"`
 	Detail    *string           `json:"detail,omitzero"`
 	Directory *ProblemDirectory `json:"directory,omitzero"`
 	Errors    []ProblemError    `json:"errors,omitzero"`
@@ -3054,12 +3486,24 @@ func (v *Problem) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err := json.UnmarshalDecode(d, &v.Code); err != nil {
 				return err
 			}
-		case "detail":
+		case "current":
 			null, err := TakeNull(d)
 			if err != nil {
 				return err
 			}
 			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Current); err != nil {
+				return err
+			}
+		case "detail":
+			null, err := TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
 			if null {
 				continue
 			}
@@ -3071,7 +3515,7 @@ func (v *Problem) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(2, null)
+			v.p.Mark(3, null)
 			if null {
 				continue
 			}
@@ -3083,7 +3527,7 @@ func (v *Problem) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(3, null)
+			v.p.Mark(4, null)
 			if null {
 				continue
 			}
@@ -3095,7 +3539,7 @@ func (v *Problem) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(4, null)
+			v.p.Mark(5, null)
 			if null {
 				continue
 			}
@@ -3107,7 +3551,7 @@ func (v *Problem) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(5, null)
+			v.p.Mark(6, null)
 			if null {
 				continue
 			}
@@ -3119,7 +3563,7 @@ func (v *Problem) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(6, null)
+			v.p.Mark(7, null)
 			if null {
 				continue
 			}
@@ -3131,7 +3575,7 @@ func (v *Problem) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(7, null)
+			v.p.Mark(8, null)
 			if null {
 				continue
 			}
@@ -3143,7 +3587,7 @@ func (v *Problem) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(8, null)
+			v.p.Mark(9, null)
 			if null {
 				continue
 			}
@@ -3166,22 +3610,29 @@ func (v *Problem) Validate(at jsontext.Pointer, errs *Errors) {
 	if v.Code != nil {
 		CheckLen(errs, InBody, at.AppendToken("code"), string((*v.Code)), 0, 100)
 	}
-	// detail
+	// current
 	if v.p.Decoded() && v.p.IsNull(1) {
+		errs.NullNotAllowed(at, "current")
+	}
+	if v.Current != nil {
+		(*v.Current).Validate(at.AppendToken("current"), errs)
+	}
+	// detail
+	if v.p.Decoded() && v.p.IsNull(2) {
 		errs.NullNotAllowed(at, "detail")
 	}
 	if v.Detail != nil {
 		CheckLen(errs, InBody, at.AppendToken("detail"), string((*v.Detail)), 0, 2048)
 	}
 	// directory
-	if v.p.Decoded() && v.p.IsNull(2) {
+	if v.p.Decoded() && v.p.IsNull(3) {
 		errs.NullNotAllowed(at, "directory")
 	}
 	if v.Directory != nil {
 		(*v.Directory).Validate(at.AppendToken("directory"), errs)
 	}
 	// errors
-	if v.p.Decoded() && v.p.IsNull(3) {
+	if v.p.Decoded() && v.p.IsNull(4) {
 		errs.NullNotAllowed(at, "errors")
 	}
 	if v.Errors != nil {
@@ -3191,7 +3642,7 @@ func (v *Problem) Validate(at jsontext.Pointer, errs *Errors) {
 		}
 	}
 	// instance
-	if v.p.Decoded() && v.p.IsNull(4) {
+	if v.p.Decoded() && v.p.IsNull(5) {
 		errs.NullNotAllowed(at, "instance")
 	}
 	if v.Instance != nil {
@@ -3199,30 +3650,30 @@ func (v *Problem) Validate(at jsontext.Pointer, errs *Errors) {
 	}
 	// status
 	if v.p.Decoded() {
-		if !v.p.Has(5) {
+		if !v.p.Has(6) {
 			errs.Required(at, "status")
 		}
-		if v.p.IsNull(5) {
+		if v.p.IsNull(6) {
 			errs.NullNotAllowed(at, "status")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(5) && !v.p.IsNull(5)) {
+	if !v.p.Decoded() || (v.p.Has(6) && !v.p.IsNull(6)) {
 		CheckInt(errs, InBody, at.AppendToken("status"), int64(v.Status), 400, 599)
 	}
 	// title
 	if v.p.Decoded() {
-		if !v.p.Has(6) {
+		if !v.p.Has(7) {
 			errs.Required(at, "title")
 		}
-		if v.p.IsNull(6) {
+		if v.p.IsNull(7) {
 			errs.NullNotAllowed(at, "title")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(6) && !v.p.IsNull(6)) {
+	if !v.p.Decoded() || (v.p.Has(7) && !v.p.IsNull(7)) {
 		CheckLen(errs, InBody, at.AppendToken("title"), string(v.Title), 0, 200)
 	}
 	// traceId
-	if v.p.Decoded() && v.p.IsNull(7) {
+	if v.p.Decoded() && v.p.IsNull(8) {
 		errs.NullNotAllowed(at, "traceId")
 	}
 	if v.TraceID != nil {
@@ -3230,16 +3681,16 @@ func (v *Problem) Validate(at jsontext.Pointer, errs *Errors) {
 	}
 	// type
 	if v.p.Decoded() {
-		if !v.p.Has(8) {
+		if !v.p.Has(9) {
 			errs.Required(at, "type")
 		}
-		if v.p.IsNull(8) {
+		if v.p.IsNull(9) {
 			errs.NullNotAllowed(at, "type")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(8) && !v.p.IsNull(8)) {
+	if !v.p.Decoded() || (v.p.Has(9) && !v.p.IsNull(9)) {
 		CheckLen(errs, InBody, at.AppendToken("type"), string(v.Type), 0, 100)
-		if !pattern6.MatchString(string(v.Type)) {
+		if !pattern8.MatchString(string(v.Type)) {
 			errs.Add(InBody, at.AppendToken("type"), CodePattern, "value does not match the required pattern")
 		}
 	}
@@ -3585,11 +4036,271 @@ func (v *Rdn) Validate(at jsontext.Pointer, errs *Errors) {
 	}
 }
 
+// UiPreference: One stored preference of the caller's own account. value is shaped by key (today only home.widgets); a later key adds its own value schema.
+type UiPreference struct {
+	Key UiPreferenceKeyOut `json:"key"`
+	// Increments on every write. Send it back as ifRevision.
+	Revision int64 `json:"revision"`
+	// The version of the key's value schema the stored value was written with.
+	SchemaVersion int64            `json:"schemaVersion"`
+	Value         HomeWidgetsValue `json:"value"`
+
+	p Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *UiPreference) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = UiPreference{}
+	v.p.Begin()
+	if err := ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "key":
+			null, err := TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Key); err != nil {
+				return err
+			}
+		case "revision":
+			null, err := TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Revision); err != nil {
+				return err
+			}
+		case "schemaVersion":
+			null, err := TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.SchemaVersion); err != nil {
+				return err
+			}
+		case "value":
+			null, err := TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Value); err != nil {
+				return err
+			}
+		default:
+			return UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *UiPreference) Validate(at jsontext.Pointer, errs *Errors) {
+	// key
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "key")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "key")
+		}
+	}
+	// revision
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "revision")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "revision")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		CheckInt(errs, InBody, at.AppendToken("revision"), int64(v.Revision), 1, 9007199254740991)
+	}
+	// schemaVersion
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "schemaVersion")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "schemaVersion")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
+		CheckInt(errs, InBody, at.AppendToken("schemaVersion"), int64(v.SchemaVersion), 1, 1000)
+	}
+	// value
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "value")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "value")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(3) && !v.p.IsNull(3)) {
+		v.Value.Validate(at.AppendToken("value"), errs)
+	}
+}
+
+// UiPreferenceKey: The registered preference keys, as a request accepts them. Closed; a key outside it is 400. Later keys are additive.
+type UiPreferenceKey string
+
+const (
+	UiPreferenceKeyHomeWidgets UiPreferenceKey = "home.widgets"
+)
+
+// Valid reports whether v is one of the closed set of values.
+func (v UiPreferenceKey) Valid() bool {
+	switch v {
+	case UiPreferenceKeyHomeWidgets:
+		return true
+	}
+	return false
+}
+
+// Validate records a violation when v is not in the set.
+func (v UiPreferenceKey) Validate(at jsontext.Pointer, errs *Errors) {
+	if !v.Valid() {
+		errs.AddBody(at, CodeEnum, "value is not one of the allowed values")
+	}
+}
+
+// UiPreferenceKeyOut: The key of a stored preference. Clients accept keys they do not know.
+type UiPreferenceKeyOut string
+
+const (
+	UiPreferenceKeyOutHomeWidgets UiPreferenceKeyOut = "home.widgets"
+)
+
+// Valid reports whether v is a value this build knows. Clients and responses may carry others
+// (the enum is open), so no generated code rejects an unknown value.
+func (v UiPreferenceKeyOut) Valid() bool {
+	switch v {
+	case UiPreferenceKeyOutHomeWidgets:
+		return true
+	}
+	return false
+}
+
+// UiPreferencePut: A write of the caller's own preference. The value is validated against the key in the path.
+type UiPreferencePut struct {
+	// The revision read, or 0 to create. Anything else must equal the stored revision.
+	IfRevision int64              `json:"ifRevision"`
+	Value      HomeWidgetsValueIn `json:"value"`
+
+	p Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *UiPreferencePut) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = UiPreferencePut{}
+	v.p.Begin()
+	if err := ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "ifRevision":
+			null, err := TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.IfRevision); err != nil {
+				return err
+			}
+		case "value":
+			null, err := TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Value); err != nil {
+				return err
+			}
+		default:
+			return UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *UiPreferencePut) Validate(at jsontext.Pointer, errs *Errors) {
+	// ifRevision
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "ifRevision")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "ifRevision")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		CheckInt(errs, InBody, at.AppendToken("ifRevision"), int64(v.IfRevision), 0, 9007199254740991)
+	}
+	// value
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "value")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "value")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		v.Value.Validate(at.AppendToken("value"), errs)
+	}
+}
+
 var (
-	pattern1 = regexp.MustCompile("^[a-z][a-z0-9_]*$")
-	pattern2 = regexp.MustCompile("^[a-z][A-Za-z0-9]*(\\.[a-z][A-Za-z0-9]*)*$")
-	pattern3 = regexp.MustCompile("^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_]*){2,4}$")
-	pattern4 = regexp.MustCompile("^[0-9a-f]{64}$")
-	pattern5 = regexp.MustCompile("^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_]*)+$")
-	pattern6 = regexp.MustCompile("^/problems/[a-z][a-z0-9-]*$")
+	pattern1 = regexp.MustCompile("^[A-Za-z][A-Za-z0-9-]{1,63}$")
+	pattern2 = regexp.MustCompile("^[a-z][a-z0-9_]{0,63}$")
+	pattern3 = regexp.MustCompile("^[a-z][a-z0-9_]*$")
+	pattern4 = regexp.MustCompile("^[a-z][A-Za-z0-9]*(\\.[a-z][A-Za-z0-9]*)*$")
+	pattern5 = regexp.MustCompile("^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_]*){2,4}$")
+	pattern6 = regexp.MustCompile("^[0-9a-f]{64}$")
+	pattern7 = regexp.MustCompile("^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_]*)+$")
+	pattern8 = regexp.MustCompile("^/problems/[a-z][a-z0-9-]*$")
 )
