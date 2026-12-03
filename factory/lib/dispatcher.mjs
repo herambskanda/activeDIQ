@@ -193,6 +193,7 @@ export class Dispatcher {
     this.verifyWaiting = false; // a post-merge check waits for an idle lane: no new pre-screen starts on an idle gate
     this.screenedSize = null; // merge plan 5.5: the size of the next train of pre-screened tickets (pre_merge.train_prescreened_max)
     this.admissionRuns = new Map(); // ticket id → {promise, abort}: admission checks in flight (`pre_merge.admission`)
+    this.checkAdmission = runAdmission; // replaceable in tests
     this.admissionSince = null; // ms since an idle gate began to wait for more admitted tickets
     this.verifyRun = null; // post-merge ci-full check in flight (never blocks a merge)
     this.verifyAbort = null;
@@ -926,7 +927,7 @@ export class Dispatcher {
     const promise = this.guard(`admission ${ticket.id}`, async () => {
       let result;
       try {
-        result = await runAdmission(this.ctx, ticket, admission, { signal: abort.signal });
+        result = await this.checkAdmission(this.ctx, ticket, admission, { signal: abort.signal });
       } catch (err) {
         result = { state: 'incomplete', report: `the admission check could not run: ${err.message}` };
       }

@@ -1,12 +1,13 @@
 // The merge pipeline as the live config runs it, with the parts that were built side by side switched on together: the
 // affected-only gate (ADR-0012 amendment A1) without pre-screen, screened-only trains or train check; conflicting
-// tickets held first; the merge drain; the pre-done check; and the killed-job rule on a partial gate.
+// tickets held first; the merge drain; the pre-done and admission checks; and the killed-job rule on a partial gate.
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { Dispatcher } from '../lib/dispatcher.mjs';
+import { admissionSettings } from '../lib/admission.mjs';
 import { writeAffectedState } from '../lib/affectedstate.mjs';
 import { parseMakeDatabase } from '../lib/makedb.mjs';
 import { postMergeVerifySettings } from '../lib/postmerge.mjs';
@@ -37,11 +38,18 @@ function live() {
   // makeFactory switches the gate and the affected-only parts off; this test wants exactly what is live.
   f.ctx.config.dispatcher.pre_merge = structuredClone(LIVE.dispatcher.pre_merge);
   f.ctx.config.dispatcher.post_merge_verify = structuredClone(LIVE.dispatcher.post_merge_verify);
+  f.ctx.config.dispatcher.pre_done = { ...structuredClone(LIVE.dispatcher.pre_done), enabled: false }; // the admission check names its checks
   initRepo(f.root);
   const d = new Dispatcher(f.ctx);
   d.shared = false;
-  const seen = { gates: [], screens: [] };
+  const seen = { gates: [], screens: [], admissions: [] };
   d.prescreenOne = async (t) => { seen.screens.push(t.id); };
+  d.checkAdmission = async (ctx, t) => { seen.admissions.push(t.id); return { state: 'pass', report: 'stubbed' }; };
+  /** The admission check (stubbed) for everything in line, then a merge pass. */
+  d.admitAndMerge = async () => {
+    for (let i = 0; i < 3; i++) { await d.admitAhead(); await d.admissionIdle(); }
+    await d.mergePass(); await d.gateIdle();
+  };
   d.formTrain = async (q) => { const ids = q.candidates.slice(0, q.maxTickets).map((c) => c.id); return { ids, minutes: 5, full: false }; };
   d.runGate = async (ctx, tickets, opts) => {
     seen.gates.push({ ids: tickets.map((t) => t.id), argv: opts.argv });
@@ -57,6 +65,7 @@ describe('the live settings together', () => {
     assert.deepEqual([gate.prescreen_ahead, gate.prescreen_idle, gate.screened_only, gate.train_check_argv, gate.train_fill, gate.train_prescreened_max], [false, false, null, null, null, 0]);
     assert.equal(postMergeVerifySettings(LIVE).enabled, true);
     assert.equal(preDoneSettings(LIVE).enabled, true);
+    assert.ok(admissionSettings(LIVE), 'the admission check is on');
   });
 
   test('every make target the pre-done check names exists in this tree', () => {
@@ -68,7 +77,7 @@ describe('the live settings together', () => {
     assert.deepEqual(named.filter((t) => !targets.has(t)), []);
   });
 
-  test('tickets without a pre-screen pass are gated at once; a conflicting one is held out; nothing is pre-screened', async () => {
+  test('admitted tickets are gated at once without a pre-screen pass; a conflicting one is held out; nothing is pre-screened', async () => {
     const { f, d, seen } = live();
     try {
       const a = await finished(f, 'first', { 'a.txt': 'a\n' });
@@ -78,7 +87,7 @@ describe('the live settings together', () => {
       commitAll(f.root, 'main moves');
       // What screened-only trains left behind before the switch must not hold anything back.
       updateDispatcherState(f.ctx, { unscreened_since: new Date(0).toISOString() });
-      await d.mergePass(); await d.gateIdle();
+      await d.admitAndMerge();
       assert.equal(seen.gates.length, 1, readRecentEvents(f.ctx, 50).map((e) => e.text).join('\n'));
       assert.deepEqual(seen.gates[0].ids.sort(), [a.id, b.id].sort());
       assert.equal(seen.gates[0].argv, undefined, 'the gate chooses its own, affected-only command');
@@ -87,6 +96,7 @@ describe('the live settings together', () => {
       assert.notEqual(get(f, clash).status, 'done', 'sent back at once, within the limit');
       assert.equal(get(f, clash).gate_failures ?? 0, 0);
       assert.deepEqual(seen.screens, []);
+      assert.deepEqual(seen.admissions.sort(), [a.id, b.id].sort(), 'the conflicting one is not checked');
     } finally { f.cleanup(); }
   });
 
@@ -96,7 +106,7 @@ describe('the live settings together', () => {
       writeAffectedState(f.ctx, { fallback: { reason: 'main is red' } });
       const a = await finished(f, 'first');
       await finished(f, 'second');
-      await d.mergePass(); await d.gateIdle();
+      await d.admitAndMerge();
       assert.ok(seen.gates.length >= 1);
       assert.ok(get(f, a).links.merged);
       assert.deepEqual(seen.screens, []);
@@ -113,7 +123,7 @@ describe('the live settings together', () => {
         setMergeDrain(f.ctx, { on: true, minutes: 30 });
         return { status: 'blocked', mode: 'new-findings', findings: ['x: bad'], summary: 'stubbed refusal', log: 'x.log', members: tickets.map((t) => t.id), conflicts: [] };
       };
-      await d.mergePass(); await d.gateIdle();
+      await d.admitAndMerge();
       assert.deepEqual(runs, [2]);
       for (const t of ts) assert.deepEqual([get(f, t).status, get(f, t).gate_failures ?? 0, get(f, t).links.merged ?? null], ['done', 0, null]);
     } finally { f.cleanup(); }
