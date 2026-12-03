@@ -11,6 +11,7 @@ import { createPortal } from "react-dom";
 
 import { Button } from "./button";
 import { Chip, type ChipTone } from "./chip";
+import { Highlight } from "./highlight";
 import { Kbd } from "./kbd";
 import { useModalLayer } from "./modal-layer";
 import { tabbables } from "./popover";
@@ -495,21 +496,10 @@ function Palette({
 }
 
 function Highlighted({ text, query }: { readonly text: string; readonly query: string }) {
-  const ranges = highlightRanges(text, query);
-  if (ranges.length === 0) return <>{text}</>;
-  const parts: ReactNode[] = [];
-  let at = 0;
-  ranges.forEach(([s, e], i) => {
-    if (s > at) parts.push(text.slice(at, s));
-    parts.push(
-      <mark key={i} className="diq-pal__mark">
-        {text.slice(s, e)}
-      </mark>,
-    );
-    at = e;
-  });
-  if (at < text.length) parts.push(text.slice(at));
-  return <>{parts}</>;
+  // highlightRanges counts UTF-16 units; Highlight counts code points.
+  const toPoint = (unit: number) => Array.from(text.slice(0, unit)).length;
+  const ranges = highlightRanges(text, query).map(([s, e]) => [toPoint(s), toPoint(e)] as const);
+  return <Highlight text={text} ranges={ranges} />;
 }
 
 function Option({

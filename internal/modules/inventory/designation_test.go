@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/skenzeriq/activediq/internal/directory/attr/secretattr"
 	"os"
 	"sync"
 	"testing"
@@ -89,8 +90,7 @@ type env struct {
 
 func setup(t *testing.T, s *storetest.Server) *env {
 	t.Helper()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	tid := tenanttest.Seed(t, d.ExecOwner, "A")
 	db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 	if err != nil {
@@ -111,7 +111,7 @@ func setup(t *testing.T, s *storetest.Server) *env {
 		t.Fatal(err)
 	}
 	rec := &recorder{}
-	runner, err := operation.NewRunner(operation.Config{DB: db, Audit: rec, Authz: holders{"owner": true}, Facts: tier0Facts{}, Registry: reg, Now: time.Now})
+	runner, err := operation.NewRunner(operation.Config{SecretAttr: secretattr.IsStatic, DB: db, Audit: rec, Authz: holders{"owner": true}, Facts: tier0Facts{}, Registry: reg, Now: time.Now})
 	if err != nil {
 		t.Fatal(err)
 	}

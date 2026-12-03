@@ -67,6 +67,8 @@ cd web && ADIQ_E2E_EVIDENCE_DIR=../factory/demos/evidence/<ticket> npx playwrigh
 cd .. && lab/e2e/boot-lab-server.sh down "$dir"     # stops the server and removes the container
 ```
 
+**Stale console pitfall:** `boot-lab-server.sh` builds the embedded console only when `internal/webui/dist` is empty. After changing `web/src` (or merging a console fix), run `make web-embed` first, or the server serves the old console and hides the change (T-1077: a stale dist hid the T-2226 fix).
+
 What the boot recipe does: builds `go build -tags lab ./cmd/server`; starts a throwaway PostgreSQL container
 with the install's roles (`activediq_owner`, `activediq_app`, `activediq_catrust`) and applies `migrations/*.sql`
 as the owner; `kek init` with a random passphrase file; starts the server with `ACTIVEDIQ_API_TLS_DIR` (a

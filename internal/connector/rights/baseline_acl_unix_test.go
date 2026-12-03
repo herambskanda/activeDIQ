@@ -19,7 +19,7 @@ func widenForTest(t *testing.T, p string) {
 // T-0577 AC2 (Unix): a baseline path that is a symlink to a foreign file is refused by Load and the
 // foreign contents are never returned.
 func TestFileBaselineStoreLoadRefusesSymlinkSwap(t *testing.T) {
-	d := t.TempDir()
+	d := privDir(t)
 	s := FileBaselineStore{filepath.Join(d, "baseline.json")}
 	if err := s.Save(&Baseline{VerificationID: "v1"}); err != nil {
 		t.Fatal(err)

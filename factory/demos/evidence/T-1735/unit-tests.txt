@@ -1,0 +1,39 @@
+=== RUN   TestR15bMissingWhenRestoreEnabledAndUnreadable
+--- PASS: TestR15bMissingWhenRestoreEnabledAndUnreadable (0.00s)
+=== RUN   TestR15bProvenGrantIsQuiet
+--- PASS: TestR15bProvenGrantIsQuiet (0.00s)
+=== RUN   TestR15bInheritOnlyAndDeniedGrantsAreNotProof
+--- PASS: TestR15bInheritOnlyAndDeniedGrantsAreNotProof (0.00s)
+=== RUN   TestR15bGrantPresentWhileRestoreOff
+--- PASS: TestR15bGrantPresentWhileRestoreOff (0.00s)
+=== RUN   TestR15bBeyondListContentsAndOwnership
+--- PASS: TestR15bBeyondListContentsAndOwnership (0.00s)
+=== RUN   TestR15bBroadPrincipalsAndOwner
+--- PASS: TestR15bBroadPrincipalsAndOwner (0.00s)
+=== RUN   TestR15bBroadPrincipalsOfOtherDomains
+--- PASS: TestR15bBroadPrincipalsOfOtherDomains (0.00s)
+=== RUN   TestR15bUnexpectedErrorsCouldNotVerify
+--- PASS: TestR15bUnexpectedErrorsCouldNotVerify (0.00s)
+=== RUN   TestR15bFingerprintsDifferByExposure
+--- PASS: TestR15bFingerprintsDifferByExposure (0.00s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/connector/rights	1.098s
+=== RUN   TestRestoreGrantIsExactlyOneLCRCACEAndSystemOwner
+--- PASS: TestRestoreGrantIsExactlyOneLCRCACEAndSystemOwner (0.00s)
+=== RUN   TestRestoreRemovalDropsOnlyTheGrantAndResetsOwner
+--- PASS: TestRestoreRemovalDropsOnlyTheGrantAndResetsOwner (0.00s)
+=== RUN   TestPlansKeepTheProtectedDACLFlag
+--- PASS: TestPlansKeepTheProtectedDACLFlag (0.00s)
+=== RUN   TestRestorePlansRefuse
+--- PASS: TestRestorePlansRefuse (0.00s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/directory/hardening	1.031s
+testing: warning: no tests to run
+PASS
+ok  	github.com/skenzeriq/activediq/internal/directory/sd	1.030s [no tests to run]
+=== RUN   TestDeletedObjectsDescriptorReadShape
+--- PASS: TestDeletedObjectsDescriptorReadShape (0.00s)
+=== RUN   TestShowDeletedIsCriticalWithoutValue
+--- PASS: TestShowDeletedIsCriticalWithoutValue (0.00s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/connector/ad/scope	1.031s

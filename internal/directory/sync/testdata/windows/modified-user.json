@@ -1,0 +1,20 @@
+{
+  "objectGuid": {
+    "value": "yQKwB7BMSFS+OLjZcejiSA=="
+  },
+  "state": "OBJECT_STATE_LIVE",
+  "dn": {
+    "displayDn": "CN=mod843502,OU=t1320-843502,DC=win,DC=activediq,DC=test"
+  },
+  "attributes": [
+    {
+      "name": "description",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "text": "t1320 changed"
+        }
+      ]
+    }
+  ]
+}

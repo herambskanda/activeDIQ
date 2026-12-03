@@ -21,7 +21,7 @@ type SearchRef struct{ Connection, Object string }
 
 // SearchMeta is what a hit row shows beyond the statement's own columns: display snapshots of the stored
 // row (DM-16.I2), never keys. Mail, Title, Office and Department are string attributes of the stored row; an
-// attribute the sync never read is "" (T-1129 syncs title, office and department; until then they are "").
+// attribute the sync never read is "" (T-1129 syncs title, office and department).
 type SearchMeta struct {
 	DN, SAMAccountName, UserPrincipalName, Mail string
 	Title, Office, Department                   string
@@ -41,8 +41,10 @@ type SearchStatus struct {
 	PasswordExpiresInDays *int64
 	// AccountExpires is accountExpires when the account has an expiry (past or future); zero for never or unread.
 	AccountExpires time.Time
-	// Tier0 is a stored tier0 fact: an active designation, or a correlation whose own side is tier0 with an
-	// as-of. An object with no stored fact is not marked; the live classifier is the authority at write time.
+	// Tier0 is a stored tier0 fact: an active designation, the connector's per-object verdict from the last
+	// completed verification run (protected groups and members, DCs, nested closure; tier0_verdicts, with its
+	// as-of), or a correlation whose own side is tier0 with an as-of. An object with no stored fact is not
+	// marked; the live classifier is the authority at write time.
 	Tier0 bool
 	// CloudOnly: an Entra user or group the sync read as not synced from on-premises (ad-expert, T-1097).
 	CloudOnly bool
@@ -97,7 +99,7 @@ func (s *Searcher) SearchMetadata(ctx context.Context, tx store.Tx, tid tenant.I
 		return nil, ErrTooMany
 	}
 	conns, objs := make([]string, 0, len(hits)), make([]string, 0, len(hits))
-	var userGUIDs []authz.ObjectID
+	var userGUIDs, userConns []authz.ObjectID
 	for _, h := range hits {
 		c, okc := canon(h.Connection)
 		o, oko := canon(h.Object)
@@ -110,7 +112,11 @@ func (s *Searcher) SearchMetadata(ctx context.Context, tx store.Tx, tid tenant.I
 			if err != nil {
 				return nil, ErrInvalid
 			}
-			userGUIDs = append(userGUIDs, id)
+			cid, err := authz.ParseObjectID(c)
+			if err != nil {
+				return nil, ErrInvalid
+			}
+			userGUIDs, userConns = append(userGUIDs, id), append(userConns, cid)
 		}
 	}
 	rows, err := tx.Query(ctx, `SELECT o.connection_id::text, o.object_guid::text, o.dn, o.sam_account_name, o.upn,
@@ -120,6 +126,8 @@ func (s *Searcher) SearchMetadata(ctx context.Context, tx store.Tx, tid tenant.I
 			CASE WHEN jsonb_typeof(o.attributes -> 'department') = 'string' THEN o.attributes ->> 'department' ELSE '' END,
 			(EXISTS (SELECT 1 FROM public.tier0_designations d
 				WHERE d.tenant_id = o.tenant_id AND d.connection_id = o.connection_id AND d.object_guid = o.object_guid AND d.removed_at IS NULL)
+			 OR EXISTS (SELECT 1 FROM public.tier0_verdicts v
+				WHERE v.tenant_id = o.tenant_id AND v.connection_id = o.connection_id AND v.object_guid = o.object_guid)
 			 OR EXISTS (SELECT 1 FROM public.correlations c
 				WHERE c.tenant_id = o.tenant_id AND c.state <> 'removed' AND c.facts_as_of IS NOT NULL
 				AND ((c.ad_connection_id = o.connection_id AND c.ad_object_guid = o.object_guid AND c.ad_tier0)
@@ -151,28 +159,42 @@ func (s *Searcher) SearchMetadata(ctx context.Context, tx store.Tx, tid tenant.I
 	if len(userGUIDs) == 0 {
 		return out, nil
 	}
-	return out, s.userStates(ctx, tx, scope, now, userGUIDs, out)
+	return out, s.userStates(ctx, tx, scope, now, userConns, userGUIDs, out)
 }
 
 // userStates reads the locked-out, password and account-expiry states of the user hits through the
 // inventory.users report dataset: the same compiled derivation the user and password reports run, with the
 // caller's scope and the same now. An input the sync did not read comes back Unknown and leaves the status empty.
-func (s *Searcher) userStates(ctx context.Context, tx store.Tx, scope authz.ReadScope, now time.Time, guids []authz.ObjectID, out map[SearchRef]SearchMeta) error {
-	vals := make([]report.Value, len(guids))
+func (s *Searcher) userStates(ctx context.Context, tx store.Tx, scope authz.ReadScope, now time.Time, conns, guids []authz.ObjectID, out map[SearchRef]SearchMeta) error {
+	// Filter on both columns: a GUID alone can match the same object on another in-scope connection, which
+	// would take a row slot and push the admitted hit's row out. The result is the cross product of the two
+	// distinct sets, so the row cap is its size; extra rows are discarded by the (connection, GUID) lookup below.
+	gset, cset := map[authz.ObjectID]bool{}, map[authz.ObjectID]bool{}
+	var vals, cvals []report.Value
 	for i, g := range guids {
-		vals[i] = report.GUIDV(g)
+		if !gset[g] {
+			gset[g] = true
+			vals = append(vals, report.GUIDV(g))
+		}
+		if c := conns[i]; !cset[c] {
+			cset[c] = true
+			cvals = append(cvals, report.GUIDV(c))
+		}
 	}
+	maxRows := len(vals) * len(cvals)
 	def := report.Definition{ID: "search-status", Version: 1, Category: report.CategoryUsers, Title: "Search status", Dataset: DatasetUsers,
-		Columns: statusCols, Presets: []report.Preset{{ID: "all", Where: report.Cmp{Column: colGUID, Op: report.OpIn, Values: vals}}}}
+		Columns: statusCols, Presets: []report.Preset{{ID: "all", Where: report.And{Terms: []report.Expr{
+			report.Cmp{Column: colGUID, Op: report.OpIn, Values: vals},
+			report.Cmp{Column: colConn, Op: report.OpIn, Values: cvals}}}}}}
 	rq, err := report.Resolve(def, "all", report.RunParams{}, s.usersSrc)
 	if err != nil {
 		return fmt.Errorf("inventory: search status: %w", err)
 	}
-	cq, err := reportsql.Compile(rq, s.users, scope, reportsql.Inputs{Now: now, Limit: len(guids)})
+	cq, err := reportsql.Compile(rq, s.users, scope, reportsql.Inputs{Now: now, Limit: maxRows})
 	if err != nil {
 		return fmt.Errorf("inventory: search status: %w", err)
 	}
-	rows, err := reportsql.ExecAll(ctx, tx, cq, len(guids))
+	rows, err := reportsql.ExecAll(ctx, tx, cq, maxRows)
 	if err != nil {
 		return fmt.Errorf("inventory: search status: %w", err)
 	}

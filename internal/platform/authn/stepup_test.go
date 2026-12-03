@@ -2,13 +2,16 @@ package authn
 
 import (
 	"context"
+	"encoding/base32"
 	"errors"
 	"net/netip"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
+	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
@@ -224,6 +227,107 @@ func Test_stepup_fresh_without_totp_factor(t *testing.T) {
 		}
 		if ok, err := (&StepUp{}).FreshSession(context.Background(), e.ten, e.res.Session.ID); ok || err == nil {
 			t.Fatalf("StepUp with no store = %v, %v", ok, err)
+		}
+	})
+}
+
+// T-1489: ReverifySession is Reverify for a caller that only holds the session's tenant, handle and
+// account (the HTTP endpoint via apihost.Principal; the session token itself never reaches a handler).
+// It must behave like Reverify, and a claimed account that does not own the session must fail closed
+// the same as a session that does not exist, never a distinct error a caller could use to probe another
+// account's session by guessing its handle.
+func Test_reverify_session_matches_reverify_and_pins_the_account(t *testing.T) {
+	eachStepUp(t, func(t *testing.T, e *stepEnv) {
+		ctx := context.Background()
+		if _, err := e.su.ReverifySession(ctx, e.ten, e.res.Session.ID, "not-"+e.account, e.good()); !errors.Is(err, ErrSessionNotFound) {
+			t.Fatalf("wrong claimed account: %v, want ErrSessionNotFound", err)
+		}
+		sess, err := e.su.ReverifySession(ctx, e.ten, e.res.Session.ID, e.account, e.good())
+		if err != nil {
+			t.Fatalf("ReverifySession: %v", err)
+		}
+		if sess.Account != e.account || sess.MFAAt == nil {
+			t.Fatalf("session = %+v", sess)
+		}
+	})
+}
+
+// T-1489 AC3 (T-0199 requirement 4): matchTOTP tries every active TOTP enrolment of the account, so a
+// guess is tested against N seeds. The account is held to MaxActiveTOTPPerAccount (2, migration 0105)
+// enrolments: a third cannot activate, and every wrong Reverify charges exactly that many per-enrolment
+// budgets. guess_budget_not_multiplied_by_enrolments counts those charges and the attempts that fit in
+// one window until a correct code is refused as paused.
+func Test_reverify_guess_budget_not_multiplied_by_enrolments(t *testing.T) {
+	eachStepUp(t, func(t *testing.T, e *stepEnv) {
+		ctx := context.Background()
+		type enr struct {
+			id   string
+			seed []byte
+		}
+		create := func() enr {
+			var r enr
+			if err := e.tx(t, e.ten, func(ctx context.Context, tx store.Tx) error {
+				p, err := e.svc.Enroll(ctx, tx, e.ten, Subject{AccountID: e.account}, "extra")
+				if err != nil {
+					return err
+				}
+				r.id = p.ID
+				p.Seed.Expose(func(b []byte) { r.seed, err = base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(string(b)) })
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return r
+		}
+		activate := func(r enr) error {
+			return e.tx(t, e.ten, func(ctx context.Context, tx store.Tx) error {
+				return e.svc.Activate(ctx, tx, e.ten, r.id, hotp(r.seed, stepAt(e.now)))
+			})
+		}
+		// eachPending already activated one; fill the account to the cap.
+		for i := 1; i < MaxActiveTOTPPerAccount; i++ {
+			if err := activate(create()); err != nil {
+				t.Fatalf("activate #%d: %v", i+1, err)
+			}
+		}
+		if MaxActiveTOTPPerAccount > 2 {
+			t.Fatalf("MaxActiveTOTPPerAccount = %d; T-0199 allows at most 2 console TOTP enrolments per account", MaxActiveTOTPPerAccount)
+		}
+		if err := activate(create()); !errors.Is(err, ErrActiveCap) {
+			t.Fatalf("activating past the cap = %v, want ErrActiveCap", err)
+		}
+		count := func(q string) int {
+			r := e.query(t, q)
+			n, _ := strconv.Atoi(r[0])
+			return n
+		}
+		const charges = `SELECT count(*) FROM public.authn_totp_failures`
+		base := count(charges)
+		attempts := 0
+		for ; attempts < 3*MaxFailuresPerHour; attempts++ {
+			before := count(charges)
+			if _, err := e.su.Reverify(ctx, e.res.Token, e.bad()); !errors.Is(err, ErrStepUpRefused) {
+				t.Fatalf("wrong code: %v", err)
+			}
+			got := count(charges) - before
+			if got == 0 {
+				break // every enrolment is paused: no verification is evaluated or charged any more
+			}
+			if got > MaxActiveTOTPPerAccount {
+				t.Fatalf("one Reverify charged %d enrolment budgets, cap is %d", got, MaxActiveTOTPPerAccount)
+			}
+			e.now = e.now.Add(time.Second)
+		}
+		// The guesses that fit in a window equal one enrolment's budget, not N times it.
+		if attempts != MaxFailuresPerHour {
+			t.Fatalf("wrong guesses allowed per window = %d, want %d (one enrolment's budget)", attempts, MaxFailuresPerHour)
+		}
+		if total := count(charges) - base; total != MaxFailuresPerHour*MaxActiveTOTPPerAccount {
+			t.Fatalf("total charges = %d, want %d", total, MaxFailuresPerHour*MaxActiveTOTPPerAccount)
+		}
+		// Paused: even the correct code is refused, uniformly.
+		if _, err := e.su.Reverify(ctx, e.res.Token, e.good()); !errors.Is(err, ErrStepUpRefused) {
+			t.Fatalf("correct code while paused = %v, want ErrStepUpRefused", err)
 		}
 	})
 }

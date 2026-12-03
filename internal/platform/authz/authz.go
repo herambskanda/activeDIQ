@@ -205,7 +205,7 @@ type Role struct {
 }
 
 // has: the tenant-owner role holds every permission (DM-34.I1); its reach is still its scope's.
-// A platform-only permission (platformOnly) is never held by a Role: not by listing, not by the
+// A platform-only permission (platform scope class, scopeclass.go) is never held by a Role: not by listing, not by the
 // tenant-owner role. Platform scope is not a delegation scope, so no tenant or delegation assignment
 // reaches it (TM-D1, T-0250).
 func (r Role) has(p Permission) bool {
@@ -218,14 +218,6 @@ func (r Role) has(p Permission) bool {
 // Holds reports whether the role grants p, with the same rules Authorize applies: the tenant-owner
 // role holds every permission except a platform-only one, which no role holds.
 func (r Role) Holds(p Permission) bool { return r.has(p) }
-
-// platformOnly lists the permissions exercised at platform scope only (installation operator, ADR-0002
-// "Configuration scope"). Delegation and tenant scopes cannot hold them, so no role listing one can
-// be granted and the tenant-owner role does not imply them.
-var platformOnly = []Permission{"connections.tier0_override.acknowledge"}
-
-// IsPlatformOnly reports whether p is a platform-scope-only permission.
-func IsPlatformOnly(p Permission) bool { return slices.Contains(platformOnly, p) }
 
 // Assignment is role × scope for one principal.
 type Assignment struct {

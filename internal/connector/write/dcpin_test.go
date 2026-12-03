@@ -1,11 +1,9 @@
 package write
 
 import (
-	"errors"
+	adprov "github.com/skenzeriq/activediq/internal/connector/provider/ad"
 
 	"context"
-	"github.com/skenzeriq/activediq/internal/connector/ad"
-	"github.com/skenzeriq/activediq/internal/connector/tier0"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -54,7 +52,7 @@ func TestPlanRefusedWhenBoundDCUnreadableOrProviderCannotSay(t *testing.T) {
 		t.Fatalf("unreadable: %v", c)
 	}
 	// An AD provider with no Bound configured fails closed too.
-	h, err := New(&ADProvider{ID: adIdentity()}, r.gate)
+	h, err := New(&adprov.ADProvider{ID: adIdentity()}, r.gate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +132,7 @@ func TestPlanPreconditionDCEqualsThePin(t *testing.T) {
 	rec := withTestOp(r)
 	id := mk(10)
 	q := planReq(id, ctxFor(id))
-	q.Kind = 1
+	q.Kind, q.Change = 1, testChange()
 	resp, err := r.h.Plan(context.Background(), q)
 	if err != nil {
 		t.Fatal(err)
@@ -143,11 +141,11 @@ func TestPlanPreconditionDCEqualsThePin(t *testing.T) {
 		t.Fatalf("plans %d precondition.dc = %v, pin %v", rec.plan, resp.GetPrecondition().GetDc(), q.GetDc())
 	}
 	// A kind that answers with another DC is refused, not corrected silently.
-	op := r.h.ops[1]
+	op := r.h.ops[adKey(1)]
 	op.Plan = func(context.Context, Authorised, *connectorv1.PlanRequest) (*connectorv1.PlanResponse, error) {
 		return &connectorv1.PlanResponse{Precondition: &connectorv1.TargetPrecondition{Dc: &connectorv1.DcIdentity{DsaGuid: toWire(mk(98))}}}, nil
 	}
-	r.h.ops[1] = op
+	r.h.ops[adKey(1)] = op
 	_, err = r.h.Plan(context.Background(), q)
 	if c := connErr(t, err).GetCode(); c != connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC {
 		t.Fatalf("op answered another DC: %v", c)
@@ -175,22 +173,21 @@ func TestApplyRefusedWhenPreconditionDCIsNotTheBoundOne(t *testing.T) {
 	}
 }
 
-// T-0401 AC2: the production constructor builds Dir and Bound over the one session, and a provider
-// whose binder sits on another session refuses to name a DC.
-func TestADProviderShareOneSession(t *testing.T) {
-	s1, s2 := &ad.Session{}, &ad.Session{}
-	p := NewADProvider(s1, nil, adIdentity(), &memPins{})
-	if p.Dir.(tier0.SessionDirectory).S != s1 || p.Bound.(SessionDC).S != s1 {
-		t.Fatal("constructor did not share the session")
+// The secret material on an Apply request is wiped even when the call is refused early.
+func TestApplyWipesSecretOnEarlyRefusal(t *testing.T) {
+	run := passRun(nil)
+	r := newRig(t, &run)
+	id := mk(10)
+	q := applyReq(id, ctxFor(id))
+	q.Precondition.Dc = nil // refused at the DC check
+	mat := []byte("Sup3r-secret-pw")
+	q.SecretInput = &connectorv1.SecretValue{Material: mat}
+	if _, err := r.h.Apply(context.Background(), q); err == nil {
+		t.Fatal("expected refusal")
 	}
-	if !p.sameSession() {
-		t.Fatal("constructed provider reports a session mismatch")
-	}
-	p.Bound = SessionDC{S: s2}
-	if p.sameSession() {
-		t.Fatal("mismatch undetected")
-	}
-	if _, err := p.BoundDC(context.Background()); !errors.Is(err, ErrNoBoundDC) {
-		t.Fatalf("mismatched binder answered: %v", err)
+	for i, b := range mat {
+		if b != 0 {
+			t.Fatalf("secret byte %d not wiped", i)
+		}
 	}
 }
