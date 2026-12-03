@@ -210,11 +210,11 @@ func (l *lateLibrary) Definition(id string, version int) (run.Definition, bool) 
 	return run.Definition{}, false
 }
 
-func (l *lateLibrary) DatasetOf(id report.DatasetID) (report.Dataset, reportsql.Dataset, bool) {
+func (l *lateLibrary) DatasetOf(id report.DatasetID) (ds report.Dataset, sqlDS reportsql.Dataset, ok bool) {
 	if lib := l.lib.Load(); lib != nil {
 		return lib.DatasetOf(id)
 	}
-	return report.Dataset{}, reportsql.Dataset{}, false
+	return ds, sqlDS, false
 }
 
 var _ run.DatasetCatalog = (*lateLibrary)(nil)

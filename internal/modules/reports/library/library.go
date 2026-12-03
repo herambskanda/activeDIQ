@@ -211,12 +211,12 @@ func (l *Library) Definition(id string, version int) (run.Definition, bool) {
 
 // DatasetOf implements run.DatasetCatalog: a registered dataset in both forms, for the reads a run makes
 // beyond its own definition (the members frozen with a change-history run).
-func (l *Library) DatasetOf(id report.DatasetID) (report.Dataset, reportsql.Dataset, bool) {
-	ds, ok := l.sets[id]
+func (l *Library) DatasetOf(id report.DatasetID) (ds report.Dataset, sqlDS reportsql.Dataset, ok bool) {
+	ds, ok = l.sets[id]
 	if !ok {
-		return report.Dataset{}, reportsql.Dataset{}, false
+		return ds, sqlDS, false
 	}
-	sqlDS, ok := l.reg.Dataset(id)
+	sqlDS, ok = l.reg.Dataset(id)
 	return ds, sqlDS, ok
 }
 
