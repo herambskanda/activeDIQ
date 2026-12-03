@@ -12,7 +12,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
 	"github.com/skenzeriq/activediq/internal/connector/labadmin"
-	"github.com/skenzeriq/activediq/internal/connector/write"
+	"github.com/skenzeriq/activediq/internal/connector/provider"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
@@ -51,8 +51,7 @@ func feedCall(t *testing.T, c connectorv1.ConnectorClient, r *connectorv1.Change
 func TestLabServerServesChangeFeed(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		le := testlab.Load(t)
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 		if err != nil {
 			t.Fatal(err)
@@ -100,7 +99,7 @@ func TestLabServerServesChangeFeed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		wire := write.GUIDToWire(g)
+		wire := provider.GUIDToWire(g)
 		cc, err := src.Connector(ctx, string(conn.ID))
 		if err != nil {
 			t.Fatal(err)

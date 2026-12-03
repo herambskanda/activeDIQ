@@ -8,6 +8,7 @@
    ============================================================ */
 
 import { createAgentsView, AG_WINDOWS, AG_DEFAULT_WINDOW } from './agents.js';
+import { createMilestonesView } from './milestones.js';
 
 /* ---------- constants ---------- */
 const POLL_MS = 4000;
@@ -17,7 +18,7 @@ const FIXTURE = (() => {
   const v = new URLSearchParams(location.search).get('fixture');
   return v !== null && v !== '0' && v !== 'false';
 })();
-const TABS = ['overview', 'agents', 'board', 'decisions', 'library', 'demos'];
+const TABS = ['overview', 'milestones', 'agents', 'board', 'decisions', 'library', 'demos'];
 const STATUSES = [
   ['backlog', 'Backlog'], ['ready', 'Ready'], ['in_progress', 'In progress'],
   ['review', 'Review'], ['qa', 'QA'], ['blocked', 'Blocked'], ['done', 'Done'],
@@ -105,6 +106,7 @@ const ui = {
   drawerPushed: false,
   fb: null,                   // { target, label }
   agWindow: AG_DEFAULT_WINDOW,
+  msId: '',
   route: { tab: 'overview', arg: '', t: '' },
   routed: false,
 };
@@ -693,6 +695,7 @@ function computeStatus() {
 function mergeQueueText(q) {
   if (!q) return '';
   const parts = [`Merge queue: ${q.waiting.length} waiting`];
+  if ((q.held ?? []).length) parts.push(`${q.held.map((h) => `${h.id} held for ${h.after.join(', ')}`).join('; ')}`);
   const gates = q.in_gates ?? (q.in_gate ? [q.in_gate] : []);
   for (const g of gates) parts.push(`in gate ${(g.ids?.length ? g.ids : [g.id]).join(', ')}`);
   const last = ts(q.last_merged_at);
@@ -761,9 +764,10 @@ function parseHash() {
 function buildHash(tab, arg = '', t = '') {
   return `${tab}${arg ? `/${encodeURI(arg).replace(/[?#]/g, enc)}` : ''}${t ? `?t=${enc(t)}` : ''}`;
 }
-const tkHref = (id) => `#${buildHash(ui.tab, ui.tab === 'library' ? ui.libPath : '', id)}`;
+const tkHref = (id) => `#${buildHash(ui.tab, ui.tab === 'library' ? ui.libPath : ui.tab === 'milestones' ? ui.msId : '', id)}`;
 function tabHash(tab) {
   if (tab === 'agents') return buildHash(tab, ui.agWindow === AG_DEFAULT_WINDOW ? '' : ui.agWindow);
+  if (tab === 'milestones') return buildHash(tab, ui.msId);
   return buildHash(tab, tab === 'library' ? ui.libPath : '');
 }
 
@@ -780,6 +784,7 @@ function route() {
   if (r.t && !ui.route.t) ui.drawerPushed = ui.routed; // opened by a click (history entry) vs deep link
   if (!r.t) ui.drawerPushed = false;
   if (r.tab === 'agents' && AG_WINDOWS.some(([k]) => k === r.arg)) ui.agWindow = r.arg;
+  if (r.tab === 'milestones') ui.msId = r.arg;
   ui.route = r;
   ui.routed = true;
   applyTabs();
@@ -805,6 +810,22 @@ function syncAgents() {
 }
 
 /* ============================================================
+   Milestones tab: features and modules, from /api/milestone-scope while visible
+   ============================================================ */
+let milestoneView = null;
+function renderMilestoneTab() {
+  milestoneView ??= createMilestonesView({
+    http, esc, mdi, reconcile, tkHref, fixture: FIXTURE,
+    libHref: (file) => `#${buildHash('library', file)}`,
+    pickHref: (id) => `#${buildHash('milestones', id)}`,
+    activeId: () => activeMilestone()?.id,
+    milestones: () => D().milestones,
+    visible: () => ui.tab === 'milestones',
+  });
+  milestoneView.render(ui.msId);
+}
+
+/* ============================================================
    Rendering orchestration
    ============================================================ */
 function renderAll() {
@@ -815,7 +836,7 @@ function renderAll() {
 }
 function renderActive() {
   if (!S.data) return;
-  const fn = { overview: renderOverview, agents: () => {}, board: renderBoard, decisions: renderDecisions, library: renderLibrary, demos: renderDemos }[ui.tab];
+  const fn = { overview: renderOverview, milestones: renderMilestoneTab, agents: () => {}, board: renderBoard, decisions: renderDecisions, library: renderLibrary, demos: renderDemos }[ui.tab];
   safe(fn, `render ${ui.tab}`);
 }
 
@@ -1069,7 +1090,7 @@ function milestoneCard(m) {
   const label = segs.map((k) => `${st.counts[k]} ${(STATUS_LABEL[k] || k).toLowerCase()}`).join(', ') || 'no tickets';
   const tgt = ts(m.target);
   return `<article class="ms">
-    <div class="ms-top"><h3 class="ms-name">${esc(m.id)} · ${esc(m.name)}</h3><span class="ms-pct mono">${st.pct}<small>%</small></span></div>
+    <div class="ms-top"><h3 class="ms-name"><a href="#milestones/${esc(m.id)}">${esc(m.id)} · ${esc(m.name)}</a></h3><span class="ms-pct mono">${st.pct}<small>%</small></span></div>
     <p class="ms-goal">${mdi(m.goal || '')}</p>
     <div class="seg" role="img" aria-label="${esc(label)}">${segs.map((k) => `<span class="s-${k}" data-flex="${st.counts[k]}" title="${esc(`${st.counts[k]} ${STATUS_LABEL[k]}`)}"></span>`).join('')}</div>
     <div class="seg-legend">${segs.map((k) => `<span><i class="s-${k}"></i>${st.counts[k]} ${esc((STATUS_LABEL[k] || k).toLowerCase())}</span>`).join('') || '<span>No tickets yet</span>'}</div>

@@ -381,7 +381,7 @@ func TestAuditDownloadDenialAndExpiry(t *testing.T) {
 			t.Fatalf("missing: %v", err)
 		}
 		den := e.sink.of(export.KindDownloadDenied)
-		if len(den) != 2 || den[0].Reason != "creator" || den[1].Reason != "exists" || string(den[0].Actor.Requester.ID) != bob {
+		if len(den) != 2 || den[0].Reason != "delivery" || den[1].Reason != "exists" || string(den[0].Actor.Requester.ID) != bob {
 			t.Fatalf("denied events: %+v", den)
 		}
 		if _, err := e.exp.Get(context.Background(), e.tid, chainOf(bob), x.ID); !errors.Is(err, export.ErrExportNotFound) {
@@ -821,6 +821,35 @@ func TestFormatsForWideTables(t *testing.T) {
 	if got := export.FormatsFor(25); !slices.Equal(got, []export.Format{export.CSV, export.XLSX, export.HTML}) {
 		t.Errorf("25 columns: %v", got)
 	}
+}
+
+// T-1085: an export of an expired source refused by the open-job limit leaves no rerun run behind.
+func TestRerunRefusedByJobLimitLeavesNoRun(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		ctx := context.Background()
+		r := e.finishedRun(alice)
+		for i := 0; i < run.OpenRunLimit-1; i++ { // one slot left: a rerun needs two (run + export)
+			if _, err := e.exp.Create(ctx, e.tid, chainOf(alice), r.ID, export.CSV); err != nil {
+				t.Fatalf("export %d: %v", i, err)
+			}
+		}
+		*e.clock = e.clock.Add(run.ResultRetention + time.Hour)
+		if _, err := e.runs.Retention(ctx, e.tid, *e.clock); err != nil {
+			t.Fatal(err)
+		}
+		runs, exports := `SELECT count(*) FROM public.report_runs`, `SELECT count(*) FROM public.report_exports`
+		baseRuns, baseExports := e.count(runs), e.count(exports)
+		if _, err := e.exp.Create(ctx, e.tid, chainOf(alice), r.ID, export.CSV); !errors.Is(err, run.ErrTooManyJobs) {
+			t.Fatalf("over the limit: %v", err)
+		}
+		if n := e.count(runs); n != baseRuns {
+			t.Errorf("report_runs %d, was %d: orphan rerun", n, baseRuns)
+		}
+		if n := e.count(exports); n != baseExports {
+			t.Errorf("report_exports %d, was %d", n, baseExports)
+		}
+	})
 }
 
 // T-1153 (reports-2a §8.3): PDF and HTML show Time cells in the zone the runner asked for, with its

@@ -1,0 +1,34 @@
+{
+  "objectGuid": {
+    "value": "hAiJEgMoSyy86dK6OkCUAA=="
+  },
+  "state": "OBJECT_STATE_DELETED",
+  "dn": {
+    "displayDn": "CN=del843502\\0ADEL:84088912-0328-4b2c-bce9-d2ba3a409400,CN=Deleted Objects,DC=win,DC=activediq,DC=test"
+  },
+  "parentGuid": {
+    "value": "QVtEsXl9TwK44JPwsrvkAQ=="
+  },
+  "attributes": [
+    {
+      "name": "lastknownparent",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "dn": {
+            "displayDn": "OU=t1320-843502,DC=win,DC=activediq,DC=test"
+          }
+        }
+      ]
+    },
+    {
+      "name": "name",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "text": "del843502\nDEL:84088912-0328-4b2c-bce9-d2ba3a409400"
+        }
+      ]
+    }
+  ]
+}

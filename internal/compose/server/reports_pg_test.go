@@ -18,6 +18,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/platform"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
+	"github.com/skenzeriq/activediq/internal/platform/apihost/apitest"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
@@ -107,8 +108,7 @@ const reportRunKind = "reports.run"
 func TestReportsCatalogServesShippedLibrary(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		ctx := context.Background()
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		tid := tenanttest.Seed(t, d.ExecOwner, "A")
 		db, err := store.Open(ctx, store.Config{DSN: d.AppDSN()})
 		if err != nil {
@@ -165,8 +165,7 @@ func TestReportsCatalogServesShippedLibrary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		perms := apihost.Permissions{"reports.run", "reports.export", "reports.schedule", "reports.schedule.manage_all",
-			"reports.deliver.external", "directory.read", "connections.read", "connections.takeover.attest", "siem.destination.manage", "siem.destination.read"}
+		perms := apitest.Catalogue(doc)
 		door := rptDoor{}
 		srv, err := apihost.Build(doc, []apihost.TagHandlers{tag}, pol, perms, apihost.Ports{Authn: door, Authz: door, Limits: door, StepUp: door})
 		if err != nil {

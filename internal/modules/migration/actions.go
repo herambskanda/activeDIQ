@@ -59,7 +59,7 @@ func tenantOf(ctx context.Context, pc operation.PlanContext) (string, error) {
 func CreateProject() (operation.Action, error) {
 	return operation.Define(operation.Typed[CreateProjectInput, projectPayload, ProjectOutcome]{
 		Descriptor: operation.Descriptor{
-			ID: CreateProjectActionID, Version: 1, Permission: PermImport,
+			ID: CreateProjectActionID, Version: 1, Permission: PermImport, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/MigrationProjectCreate",
 			Target: operation.TargetStore, TargetClass: TargetClassProject,
 			Reversibility: operation.Irreversible, AuditKind: AuditProjectCreated,
@@ -127,7 +127,7 @@ type JobOutcome struct {
 func SubmitJob() (operation.Action, error) {
 	return operation.Define(operation.Typed[SubmitJobInput, jobPayload, JobOutcome]{
 		Descriptor: operation.Descriptor{
-			ID: SubmitJobActionID, Version: 1, Permission: PermImport,
+			ID: SubmitJobActionID, Version: 1, Permission: PermImport, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/MigrationJobSubmit",
 			Target: operation.TargetStore, TargetClass: TargetClassProject,
 			Reversibility: operation.Irreversible, AuditKind: AuditJobSubmitted,

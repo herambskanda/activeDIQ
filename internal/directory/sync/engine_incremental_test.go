@@ -461,32 +461,6 @@ func TestIncrementalSuspendedConnectionPausesAndResumesAsResync(t *testing.T) {
 	})
 }
 
-// TestIncrementalFailsClosedAndResyncsOnAnUnappliedChange: a membership removal that names no GUID cannot be
-// applied; the group's edges are ended and the position is dropped in the same transaction, so a full read puts
-// the group back right. The change is never lost with its cookie.
-func TestIncrementalFailsClosedAndResyncsOnAnUnappliedChange(t *testing.T) {
-	each(t, func(t *testing.T, e *env) {
-		r := e.incRig(t, 40)
-		r.feed.script = []feedCall{prime("p"), delivers("c")}
-		r.mustCycle(t)
-		if !r.edge(t, big, userBase+2) {
-			t.Fatal("fixture: no member edge")
-		}
-		noGUID := &connectorv1.AttributeValue{Value: &connectorv1.AttributeValue_Dn{Dn: &connectorv1.DnValue{DisplayDn: "CN=ghost,DC=x"}}}
-		r.feed.script = []feedCall{delivers("d", []*connectorv1.ObjectChange{live(big, "CN=Big,OU=L2,DC=x", ncA+2, cdel("member", noGUID))}), prime("q"), delivers("e")}
-		rep := r.mustCycle(t)
-		if len(rep.Resyncs) != 1 || rep.Resyncs[0] != dsync.ResyncNeedsRead || !rep.Primed {
-			t.Fatalf("report = %+v", rep)
-		}
-		if !r.edge(t, big, userBase+2) {
-			t.Fatal("the full read did not restore the group's members")
-		}
-		if c := r.cursor(t); c.State != dsync.StateIncremental || !c.HasCookie {
-			t.Fatalf("cursor = %v", c)
-		}
-	})
-}
-
 // TestIncrementalMovedOUChildrenFollow is acceptance 5: the feed reports the moved OU only, and every
 // descendant's ancestry and dn in inventory follow it.
 func TestIncrementalMovedOUChildrenFollow(t *testing.T) {

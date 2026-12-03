@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -10,8 +11,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"google.golang.org/grpc/status"
 
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
@@ -101,8 +100,18 @@ func (e *Engine) FullCycle(ctx context.Context, tid tenant.ID, id connection.ID,
 		return rep, nil
 	}
 
+	started := e.utc()
 	cc, pageSize, err := e.connect(ctx, id, ref, domains)
 	if err != nil {
+		var ce *ConnectorError
+		if errors.As(err, &ce) {
+			// No domain was read: every domain this cycle meant to read failed with the same cause.
+			for i, t := range targets {
+				if !t.skip {
+					e.recordFailure(ctx, tid, t.key, t.kind, started, &rep.Domains[i], "", ce)
+				}
+			}
+		}
 		return rep, err
 	}
 
@@ -111,14 +120,17 @@ func (e *Engine) FullCycle(ctx context.Context, tid tenant.ID, id connection.ID,
 		if t.skip {
 			continue
 		}
-		r := &readJob{e: e, tid: tid, conn: id, ref: ref, cc: cc, key: t.key, lease: t.lease, nc: t.d.NC, pageSize: pageSize, rep: &rep.Domains[i]}
+		r := &readJob{e: e, tid: tid, conn: id, ref: ref, cc: cc, key: t.key, lease: t.lease, nc: t.d.NC, pageSize: pageSize, rep: &rep.Domains[i],
+			kind: t.kind, started: e.utc()}
 		err := r.run(ctx)
 		e.logDomain(rep.Domains[i], err)
+		e.healthAncestryOverBudget(id, rep.Domains[i].NC, rep.Domains[i].AncestryOverBudget)
 		if err == nil {
 			continue
 		}
 		var de *DomainError
 		if errors.As(err, &de) && !errors.Is(err, ErrFenced) && ctx.Err() == nil {
+			e.recordFailure(ctx, tid, t.key, t.kind, r.started, &rep.Domains[i], r.dsa, err)
 			failed = append(failed, err)
 			continue
 		}
@@ -139,7 +151,7 @@ func (e *Engine) connect(ctx context.Context, id connection.ID, ref *connectorv1
 		if ctx.Err() != nil {
 			return nil, 0, ctx.Err()
 		}
-		return nil, 0, &ConnectorError{Code: status.Code(err)}
+		return nil, 0, connectorFailure(err)
 	}
 	if err := confirmDomains(desc, domains); err != nil {
 		return nil, 0, err
@@ -153,6 +165,9 @@ type claim struct {
 	key   Key
 	lease jobs.Lease
 	state State
+	// fullReadDSA is the DC the partition's last full read used (empty when none recorded one).
+	fullReadDSA string
+	kind        CycleKind
 }
 
 // claimAll claims the cursor of every domain under its lease, in order, before anything is read from the
@@ -184,7 +199,11 @@ func (e *Engine) claimAll(ctx context.Context, tid tenant.ID, id connection.ID, 
 		if cur.State == StatePaused {
 			return nil, fmt.Errorf("%w", ErrPaused)
 		}
-		out = append(out, claim{d: d, key: key, lease: l, state: cur.State})
+		kind := CycleInitial
+		if cur.State == StateResyncRequired {
+			kind = CycleFull
+		}
+		out = append(out, claim{d: d, key: key, lease: l, state: cur.State, kind: kind, fullReadDSA: cur.FullReadDSA})
 	}
 	return out, nil
 }
@@ -321,6 +340,8 @@ type searchSpec struct {
 	attrs    []string
 	pageSize uint32
 	pin      *connectorv1.Guid
+	// filter narrows the search; nil asks for every object of the domain (objectClass present).
+	filter *connectorv1.Filter
 }
 
 // stream runs one ScopedSearch of the whole domain (a subtree search rooted at the NC head) and calls onEntry
@@ -343,7 +364,7 @@ func (r *readJob) stream(ctx context.Context, spec searchSpec, onEntry func(*con
 		Connection: r.ref,
 		Roots:      roots,
 		Depth:      connectorv1.SearchDepth_SEARCH_DEPTH_SUBTREE,
-		Filter:     &connectorv1.Filter{Node: &connectorv1.Filter_Present{Present: "objectClass"}},
+		Filter:     cmp.Or(spec.filter, &connectorv1.Filter{Node: &connectorv1.Filter_Present{Present: "objectClass"}}),
 		Attributes: spec.attrs,
 		PageSize:   min(spec.pageSize, maxPageSize),
 	}
@@ -396,7 +417,7 @@ func (r *readJob) connErr(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return &ConnectorError{Code: status.Code(err)}
+	return connectorFailure(err)
 }
 
 // errClass is the phase and the class of a failure of a domain read, both from a fixed vocabulary: the
@@ -421,6 +442,8 @@ func errClass(err error) (phase, class string) {
 		return phase, "fenced"
 	case errors.Is(err, ErrPaused):
 		return phase, "paused"
+	case errors.Is(err, ErrPinUnverified):
+		return phase, "pin_unverified"
 	case errors.Is(err, ErrIncomplete):
 		return phase, "incomplete"
 	case errors.Is(err, ErrProtocol):

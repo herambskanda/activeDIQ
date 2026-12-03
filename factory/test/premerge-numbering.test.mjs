@@ -13,7 +13,7 @@ import { blockedNote, planRenumber, preMergeSettings, runPreMergeGate } from '..
 import { advanceTicket, claimTicket, createTicket, setTicketLinks } from '../lib/tickets.mjs';
 import { ensureWorktree } from '../lib/worktree.mjs';
 import { listEntities, readRecentEvents } from '../lib/store.mjs';
-import { commitAll, initRepo, makeFactory, ticketInput } from './helpers.mjs';
+import { commitAll, git, initRepo, makeFactory, ticketInput } from './helpers.mjs';
 
 const NUMBERING = `import fs from 'node:fs';
 const names = fs.readdirSync('migrations').filter((n) => n.endsWith('.sql')).sort();
@@ -253,4 +253,32 @@ test('the reopen note for a numbering refusal carries the commands, not the CI w
   const note = blockedNote({ mode: 'migration-numbering', summary: 'clash', renumber: [{ from: '0061_x.sql', to: '0062_x.sql' }], log: '/l' }, 'main');
   assert.match(note, /Renumber to 0062: git mv migrations\/0061_x\.sql migrations\/0062_x\.sql/);
   assert.doesNotMatch(note, /never weaken, skip or edit the check/);
+});
+
+// Merge plan 5.10: between a merge and its renumber commit `main` holds two migrations with one number. The post-merge
+// check once read that state and raised a false "main is red". Readers of main must wait for the whole landing.
+test('a reader that asks for main in the middle of a landing gets the renumbered commit, never the duplicate', async () => {
+  const f = setup();
+  try {
+    await finishedWith(f, 'first adds 0004', ['0004_first.sql']);
+    await finishedWith(f, 'second adds 0004', ['0004_second.sql']);
+    const d = new Dispatcher(f.ctx);
+    d.shared = false;
+    const readers = [];
+    const merge = d.mergeOne.bind(d);
+    d.mergeOne = async (ticket) => {
+      const done = await merge(ticket);
+      // asked while `main` is merged but not yet renumbered
+      readers.push(d.settledMainSha());
+      return done;
+    };
+    await d.mergePass(); await d.gateIdle();
+    assert.equal(readers.length, 2, 'both members of the train merged');
+    for (const reader of readers) {
+      const sha = await reader;
+      const numbers = git(f.root, 'ls-tree', '--name-only', sha, 'migrations/').trim().split('\n').map((p) => p.slice('migrations/'.length, 'migrations/'.length + 4));
+      assert.deepEqual(numbers, ['0001', '0002', '0003', '0004', '0005'], 'no duplicate in what the reader saw');
+      assert.equal(sha, git(f.root, 'rev-parse', 'main').trim());
+    }
+  } finally { f.cleanup(); }
 });

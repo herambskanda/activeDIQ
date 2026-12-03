@@ -6,7 +6,7 @@ status: review
 owner: heramb
 author: directory-engineer
 ticket: T-0064
-amended_by: T-0236 (§8.1 C17/C18 live rows, CC-WRITE-15, author solution-architect), T-0091 (v1.1, author solution-architect), T-0122 (v1.2, author solution-architect: TM-D23 rules 7-11), T-0230 (§8.9, author security-architect: TM-D25 rule 7 guard input), T-0240 (§8.9, author security-architect: group-based licensing, canonical keys), T-1124 (v1.3, author solution-architect: §5.6 `ReadReplicationStatus`, §5.7 replication-metadata decoder, §9.4a), T-1581 (v1.4, author solution-architect: §8.10 the first ten `WriteKind` values, `SecretValue`, CC-WK-01..31), T-1621 (§8.9 `DELETE` op, §8.10.9 security review, author security-architect), T-1567 (v1.5, author solution-architect: §5.9 `attr/tsprops` read-only `userParameters` decoder and `TsPropertiesValue`, wire-value identity gate, `NOT_CONFIRMED` readability proof, `not_filterable` schema flag, §8.10.4 OID-resolved deny-list and `AllowedAttr`, §9.4b CC-TS-01..10, fitness TS1-TS8; rounds 2 and 3 after review: shared `wirevalue` builder, as-built T-1623 deny-list and its delta, rights-check token set), T-1643 (§8.1 basis C20, §8.10.3 kinds 7/9/10, CC-WK-27/28/36-40, TM-D34, author security-architect), T-1730 (§8.10.3 kind 6 step-7 read mechanics, §8.10.9 R2 conflict resolved, §8.4 R15 (b) findings, CC-WK-32..35, author security-architect), T-1751 (§8.10.3 kind 6 step 4a, §8.10.9 R2 amendment, CC-WK-41..44, author security-architect), T-1632 (§8.10.9 DELETE as built; security review: delete of a manager also checked as CLEAR_MANAGER; author directory-engineer), T-1899 (v1.6, author solution-architect: §8.10 kinds 11-13 `GROUP_MEMBER_ADD`, `GROUP_MEMBER_REMOVE`, `COMPUTER_ACCOUNT_RESET`, CC-WK-45..62, §5.3a `ReadHeader.child_count` for OU delete, fitness GM1-GM4), T-1909 (§5.9.1 `Millis`, T7 Windows findings: ANSI/`W` twin rule, little-endian, inherit precedence, missing `CtxCfgFlags1`; author solution-architect)
+amended_by: T-0236 (§8.1 C17/C18 live rows, CC-WRITE-15, author solution-architect), T-0091 (v1.1, author solution-architect), T-0122 (v1.2, author solution-architect: TM-D23 rules 7-11), T-0230 (§8.9, author security-architect: TM-D25 rule 7 guard input), T-0240 (§8.9, author security-architect: group-based licensing, canonical keys), T-1124 (v1.3, author solution-architect: §5.6 `ReadReplicationStatus`, §5.7 replication-metadata decoder, §9.4a), T-1581 (v1.4, author solution-architect: §8.10 the first ten `WriteKind` values, `SecretValue`, CC-WK-01..31), T-1621 (§8.9 `DELETE` op, §8.10.9 security review, author security-architect), T-1567 (v1.5, author solution-architect: §5.9 `attr/tsprops` read-only `userParameters` decoder and `TsPropertiesValue`, wire-value identity gate, `NOT_CONFIRMED` readability proof, `not_filterable` schema flag, §8.10.4 OID-resolved deny-list and `AllowedAttr`, §9.4b CC-TS-01..10, fitness TS1-TS8; rounds 2 and 3 after review: shared `wirevalue` builder, as-built T-1623 deny-list and its delta, rights-check token set), T-1643 (§8.1 basis C20, §8.10.3 kinds 7/9/10, CC-WK-27/28/36-40, TM-D34, author security-architect), T-1730 (§8.10.3 kind 6 step-7 read mechanics, §8.10.9 R2 conflict resolved, §8.4 R15 (b) findings, CC-WK-32..35, author security-architect), T-1751 (§8.10.3 kind 6 step 4a, §8.10.9 R2 amendment, CC-WK-41..44, author security-architect), T-1632 (§8.10.9 DELETE as built; security review: delete of a manager also checked as CLEAR_MANAGER; author directory-engineer), T-1899 (v1.6, author solution-architect: §8.10 kinds 11-13 `GROUP_MEMBER_ADD`, `GROUP_MEMBER_REMOVE`, `COMPUTER_ACCOUNT_RESET`, CC-WK-45..62, §5.3a `ReadHeader.child_count` for OU delete, fitness GM1-GM4), T-1909 (§5.9.1 `Millis`, T7 Windows findings: ANSI/`W` twin rule, little-endian, inherit precedence, missing `CtxCfgFlags1`; author solution-architect), T-1735 (§8.4 R15 (b) rows as built: codes, `AD_RIGHT_KIND_LIST_CONTENTS`, author directory-engineer)
 binding_sources: blueprint §7.1-7.2, safe-primitives §3.6-3.7, domain-model DM-10, DM-13..DM-20, DM-24, DM-25, threat-model §6.2-§6.6 (TM-D1, TM-D2, TM-D4, TM-D5, TM-D23), §16.1 TM-R14..R17, §6.3 R1/R2 and TM-TB3-*, ADR-0005 rules 2, 4, 5, 7
 ---
 
@@ -125,17 +125,41 @@ only if `Describe` reports a provider for the connection's kind. It returns:
   not `Describe`: it is slower, it streams findings that are access-restricted (DM-24.I5), and its
   result is the connector's write gate.
 
-**Served so far (T-1258):** `read.Server.Describe` answers the topology half only: `contract`,
-`provider_kind`, `directory_identity`, `described_at`, `naming_contexts[]` and `limits.max_page_size` /
-`max_value_range`. The partitions are read live (no cache) from the `crossRef` objects in
+**Served so far (T-1258, T-2481):** `read.Handler.Describe` answers `contract`, `contract_minor` (4),
+`provider_kind`, `directory_identity`, `described_at`, `operations[]`, `features[]` (each with its
+`source`; `FEED_DELETIONS` `UNVERIFIED`, `FEED_FULL_START` `UNSUPPORTED`, `RECYCLE_BIN` `PROBED` from the
+Recycle Bin optional feature), `naming_contexts[]`, `forest_settings`, `domain_controllers[]`,
+`limits`, `health` with `health_checks[]`, and `schema_fingerprint` (a digest of the schema NC's
+`schemaInfo`; empty when the DC does not expose it). The partitions are read live from the `crossRef` objects in
 `CN=Partitions` with the extended-DN control, so a domain this DC does not hold is listed with its GUID
 and SID; the kind is the configuration/schema NC by DN, a domain by `systemFlags & 2`, else
 application; a `crossRef` with `enabled = FALSE` is not listed; `functional_level` is set only for the
 DC's own domain (rootDSE `domainFunctionality`). `max_page_size` is the DC's `lDAPAdminLimits`
 `MaxPageSize` (the NTDS Settings `queryPolicyObject`, else `Default Query Policy`; AD's documented 1000
-when absent) capped at the session's own page ceiling of 1000, never 0. `operations` carries the write group's PLAN and APPLY rows (`write.Capabilities`, SUPPORTED with the
-wired kinds named in `reason`, since `OperationSupport` has no per-kind field); the read rows, features,
-DC list, forest settings and health sections are still unset (CC-DESC-01, 03, 05, 06 stay open).
+when absent) capped at the session's own page ceiling of 1000, never 0. `operations` carries the
+provider rows, the write group's PLAN and APPLY rows (`write.Capabilities`, SUPPORTED with the wired
+kinds named in `reason`) and the read rows `DESCRIBE`, `CHANGE_FEED`, `READ_PER_DC`,
+`DESCRIBE_SCHEMA` (each from the provider's facet), plus `READ_SECRET` and `VERIFY_USER` as `RESERVED`.
+`schema_fingerprint` is DescribeSchema's (T-2480), never a second digest.
+
+`domain_controllers[]` is the nTDSDSA list of the DC's own domain; the bound DC is read on the bound
+session and every other one on a short-lived session to that host only (at most four at once, 8 s
+each). `is_pdc_emulator` is `TRUE` only when the DC's own `validFSMOs` names the domain head, `FALSE`
+when it answers `validFSMOs` without it (an empty answer included: the DC holds no valid role, and its
+own `fSMORoleOwner` is not consulted). Only when the DC refuses the `validFSMOs` request (Samba: an
+operations error) does the DC's own copy of the head's `fSMORoleOwner` decide; otherwise `UNKNOWN`. `is_global_catalog`,
+`domain_controller_functionality`, `highest_committed_usn` and `clock_skew_ms` are unset or `UNKNOWN`
+when the rootDSE omits them. A DC that cannot be probed stays in the list with `reachable = false` and an
+`UNREACHABLE_DC` error naming one `DcAttempt` (DNS, TCP connect, timeout, TLS or bind). `forest_settings`
+leaves an absent `tombstoneLifetime` / `msDS-DeletedObjectLifetime` unset. Health is `OK`, or `DEGRADED`
+when a DC is unreachable or the bound DC's clock is more than five minutes off.
+
+**No DC reachable (CC-DESC-05).** The connector keeps the last successful answer in memory only for
+this case. When the bound session is unreachable, `Describe` returns that answer with `health =
+UNAVAILABLE`, every DC `reachable = false` with its error, and `described_at` unchanged (so its age is
+visible). With no earlier answer it is `UNREACHABLE_DC` carrying `UnreachableDetails` with one attempt
+per configured server and per DC of the last answer, each probed on its own session where the provider
+can open one. `refresh` changes nothing: every answer is read live first.
 
 `DescribeSchema` streams the schema the server-side filter builder needs for its allowlist
 (safe-primitives §3.3 rule 1): per attribute its syntax, value kind, single or multi, constructed,
@@ -193,7 +217,7 @@ again. The fingerprint in `Describe` tells a caller when to re-fetch.
   field), loads the enrolled mTLS leaf (`dial.Load`; it must carry a `connector` component identity),
   opens the AD session (Kerberos GSSAPI over LDAPS with channel binding, trusting only the customer CA),
   reloads the durable baseline, then dials out with `platform/fleet/tunnelclient` (contract-agnostic; the `activediq.fleet.v1` stream and frame binding is `compose/tunnelbind`, passed as `Config.Open`) and serves ONE composite
-  `ConnectorServer` (`compose/connector.TunnelBinding`) on the RoleComponent mux. `rights.Register` and
+  `ConnectorServer` (`compose/connectorbind.TunnelBinding`) on the RoleComponent mux. `rights.Register` and
   `write.Register` each register the whole Connector service, so the composite is registered once per
   tunnel registrar. It serves `VerifyConnection`, `Read`, `ScopedSearch`, `ChangeFeed` (T-1194), `Plan` and `Apply`; every
   other method is Unimplemented until its group is mounted, and a golden-list test pins the served set.
@@ -246,9 +270,10 @@ with 50,000 members is 34 chunks, never one 4 MiB message.
   connector's computed set only: server-held designations and cross-directory correlation (§8.3)
   only add to it. `directory/client.ConnectorReads` reads it from the header and refuses a header
   that names another DC than the pin; the separate `Tier0Verdicts` port is gone. Implemented in
-  `internal/connector/read` (Handler, gRPC Server, `ADSource` over `ad.Session` + `write.ADProvider`; `NewADSource` refuses a provider whose
-  directory and DC binder are not over the reading session, so the pin, the read and the verdict
-  cannot come from different DCs).
+  `internal/connector/read` (Handler, gRPC Server) over the `ObjectReader` and `DCBound` facets of
+  `provider/ad`, whose one constructor builds the reads, the classification and the DC identity over
+  one session (a provider whose directory or binder is replaced fails every facet closed), so the pin,
+  the read and the verdict cannot come from different DCs).
 - **Parent.** `parent_guid` is empty only for a naming-context head, which the connector reads from
   the object's `instanceType` (`IT_NC_HEAD`; also `CN=Configuration`). Any other object whose parent
   cannot be read or decoded fails the call (`INSUFFICIENT_RIGHTS` / `PROVIDER_FAILURE`): consumers
@@ -285,6 +310,34 @@ reserved for the SD flags) asks for `ReadHeader.child_count`, a `ChildCount{coun
   Deleting a non-empty OU is a different, later kind (subtree delete, every descendant a touched object),
   not a bigger count here.
 
+**As built (T-1586).** `read.ChildCounter` is an optional half of `Source` (`ADSource.CountChildren`); a
+Source without it answers `CAPABILITY_UNSUPPORTED`. `client.ConnectorReads.ObjectWithChildCount` treats a
+count that is present when not asked, or absent when asked, as `ErrReadProtocol`. The Action
+(`ad.ou.delete`, `modules/ad.md`) turns children into a Plan refusal naming the count; cascade is refused.
+Kinds 11-13 themselves are T-1913's (`kinds_group.go`, `writechange`); the module digests kinds 11/12
+with the group as target class `group` and the member GUID and class as `~member`/`~memberClass`. The
+Plan-time `member` write-property probe and the C20 refusals are not built; kind 13's cluster-object
+refusal is proven on Windows only (CC-WK-59).
+
+**As built (T-2343).** Two more optional halves of `Source`, both Go-level only (no RPC or proto surface yet; the
+`authn` adapters are a later ticket).
+
+- `read.ChangeTimer` (`ADSource.AttrChangeTimes` over `ad.Session.AttrChangeTimes`) reads the constructed,
+  read-only `msDS-ReplAttributeMetaData` of one object and decodes it with `replxml`. Per attribute it answers
+  `AttrChange{Known, At}`: `At` is the **originating** change time (when the value was written on the originating DC,
+  not when this DC received it). Missing metadata, an undecodable entry, or a FILETIME of 0 is `Known=false`, never a
+  zero time, so the caller (HeldContacts 24h rule, spec 11 Q1) applies its tenant fallback. `mail`, `mobile` and
+  `otherMobile` are each read independently; `otherMobile` and the metadata attribute are in `DefaultSchema`.
+  The decode is proven offline (synthetic MS-DRSR-shaped XML; no captured value yet). **Samba 4.22 does not serve
+  `msDS-ReplAttributeMetaData` over LDAP** (only `replPropertyMetaData`), so the lab test skips there with a reason; real
+  originating-time behaviour needs a Windows DC (follow-up T-2346, which should also capture a fixture).
+- `read.SignInResolver` (`ADSource.ResolveSignInName` over `ad.Session.ResolveSignInName`) resolves an exact
+  `sAMAccountName` or UPN through the filter builder (the two-match abort is unit-tested through a search seam; Samba
+  cannot build an ambiguous pair). Empty names, `*` and control characters are rejected before any
+  search; zero or more than one match is `OBJECT_NOT_FOUND` (no ambiguity leak). The match carries `Disabled`,
+  `Expired` and `MustChange`, decoded from `userAccountControl`, `accountExpires` and `pwdLastSet`; an unreadable flag
+  attribute refuses the answer rather than reporting the user as fine.
+
 ### 5.4 Typed values
 
 The connector's codecs (P3) decode, so no caller sees raw bytes of a known syntax.
@@ -315,6 +368,13 @@ error, with `Observation`), then a `PerDcSummary{dcs_in_scope, dcs_answered, cov
   it served and is not a feed source.
 - Reads run concurrently under the connector's per-DC and per-domain caps (TM-TB3-T8). `lastLogon`
   is not in the GC partial attribute set, so no GC shortcut exists `[UNVERIFIED]`.
+- **Implementation (T-1143, `internal/connector/read/perdc.go`).** The DC list is the nTDSDSA objects under
+  `CN=Sites` whose `msDS-HasDomainNCs` names the domain NC (`nc_guid` must be a domain NC head, else
+  `OBJECT_NOT_FOUND`); `msDS-isRODC` absent = unknown, in scope for both scopes. One short-lived session per DC
+  read, opened by the connection's opener (the Session never holds the credential); the answering DC's DSA GUID must
+  equal the listed one or the result is `UNREACHABLE_DC`. Caps live on the handler and are shared by all calls:
+  1 read per DC, 8 per domain, `max_concurrency` only lowers; more than 100 DCs is `LIMIT_EXCEEDED`. An absent
+  `lastLogon`/count is `ZERO`/0 (never logged on). A cancelled call ends without a summary.
 
 ### 5.6 `ReadReplicationStatus` (v1.3, T-1124; spec reports-2-second-slice §7.3, D14)
 
@@ -620,6 +680,10 @@ as Basis *Default*. That breaks rule 10. So:
      A forest that puts `userParameters` in the filtered set (`searchFlags` 0x200) already makes it a
      SecretAttr (§3.7, `internal/connector/ad/secrets.go`). This condition covers a schema snapshot
      older than the RODC's set.
+- **Lab record (T-1762, Samba AD 4.x):** a live `sIDHistory` on the identity is in `TokenSet` (`TestLabADTokenSetSIDHistory`).
+  Samba's `tokenGroups` does **not** hold the `sIDHistory` of a group the user belongs to, and the exported set
+  does not either. Windows result for the same case, and `tokenGroups` vs the real access token, is **not yet
+  recorded** `[LAB: Windows]` (follow-up ticket); T-1763 item 2 must not treat Samba as proof for Windows.
 - **The answer maps to a state:**
   - `Yes`, not `Incomplete` and not `Anomalous`: `NOT_CONFIGURED`, `blob_reason: absent`.
   - `No`: `NOT_CONFIRMED`, `read_denied`.
@@ -630,7 +694,7 @@ as Basis *Default*. That breaks rule 10. So:
   (`internal/directory/sd/grants.go`). Authenticated Users read `userParameters` through its
   property set by default (spec §5, `attributeSecurityGuid` 4c164200-20c0-11d0-a768-00aa006e0529
   `[UNVERIFIED]` `[LAB: Windows]`). Without the fix every absent blob would be `NOT_CONFIRMED`.
-  T-1731 extends the primitive to evaluate the **object-type tree the DC's access check builds**
+  T-1731 (built: `sd.Right.Tree`, `sd.ObjectTree`) extends the primitive to evaluate the **object-type tree the DC's access check builds**
   ([MS-ADTS 5.1.3.3.3 Checking Object-Specific Access](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/3da5080d-de25-4ac8-9f2b-982709253dfb)).
   The **object's class `schemaIDGUID`** is at the root, the property set (`attributeSecurityGuid`) is
   below it, and the attribute's `schemaIDGUID` is a leaf. All three come from the schema snapshot,
@@ -850,6 +914,22 @@ observation.
 - A removed member whose target was deleted may not appear as `VALUES_REMOVED` on Samba (the entry is
   skipped when the target no longer resolves). Membership removal is derived by the caller from the
   member's `DELETED` and by the reconcile; both are idempotent.
+- **As captured on a Windows DC (T-1320, dc1, Server 2025, Recycle Bin on, 2026-11-14; goldens in
+  `internal/directory/sync/testdata/windows/`, pinned by `windows_golden_test.go`).** These replace the
+  `[UNVERIFIED Windows]` marks on the points below.
+  - A `DELETED` change has the tombstone DN (`CN=x\0ADEL:<guid>,CN=Deleted Objects,…`), a `parent_guid` that is
+    the **Deleted Objects container** (not the old parent: the mapper must not move the object there), and only
+    `name` and `lastKnownParent`. **`objectClass` is not returned for a tombstone**, whatever the request names; the
+    mandatory set is therefore a request, not a promise. `cn` is never sent (the RDN is `name`).
+  - An object created and deleted between two polls arrives **once**, `DELETED`, with the full attribute set
+    (class, SID, account name, `whenCreated`): the inventory's first sight of it is its tombstone.
+  - A `RECYCLED` change keeps the tombstone DN and carries only what recycling leaves (`accountExpires`,
+    `primaryGroupID`, `pwdLastSet` on a user): no class, SID or account name. `isDeleted`/`isRecycled` arrive as
+    `state`, never as attributes. The state is reached by garbage collection after `msDS-DeletedObjectLifetime`.
+  - A `member` delta names its values **by DN only, with no GUID**, in one `VALUES_ADDED` or `VALUES_REMOVED`
+    attribute. 1600 values (above MaxValRange 1500) arrive in one attribute with no `;range=` suffix. With the
+    mapper's rule an add of DN-only members is not applied and a removal ends the group's edges and asks for a
+    read, so on Windows membership is in practice kept by the group read, not by deltas (bug T-2038).
 
 ### 6.5 What the feed cannot promise, and what the caller must do
 
@@ -862,6 +942,12 @@ therefore states, the following; every `[UNVERIFIED]` needs a Windows lab case (
    `CN=Deleted Objects` ([KB 892806](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/non-administrators-view-deleted-object-container)),
    and the deleted object's own security descriptor, not the container's, may be the one evaluated
    `[UNVERIFIED Windows]`. `FEED_DELETIONS` is therefore `UNVERIFIED` in `Describe`.
+   **Windows lab, T-1257 (dc1, WS2025, Recycle Bin on, 2026-11-14):** the delegated connector identity
+   (`svc-activediq`, rights on `OU=Managed` only, not an administrator) *did* receive the tombstone of a user
+   deleted after a prime, as `DELETED` with an empty entry DN (use the GUID; `ObjectChange.DN` is display only).
+   That is one identity on one default-ACL DC, not a guarantee: customer ACLs on the deleted object and on
+   `CN=Deleted Objects` vary, so `FEED_DELETIONS` **stays `UNVERIFIED`** (this keeps CC-DESC-06 true) and the
+   reconcile pass stays mandatory. Run: `windows-lab-runs/T-1257-dirsync-20261114.log.txt`.
 2. **Gaining or losing visibility is silent.** An ACL change that makes an object unreadable gives
    no "lost access" entry and no delete-like entry; the object just stops appearing, or returns
    with fewer attributes. Gaining access is not replayed: the object appears only at its next
@@ -880,6 +966,15 @@ therefore states, the following; every `[UNVERIFIED]` needs a Windows lab case (
    maximum of one `MaxPageSize` of objects, so small batches cannot be forced there either.
    `cookie_after` at every response boundary is nevertheless defined, and mid-cycle cookies are
    tested on Windows (CC-FEED-21).
+6. **A batch is bounded at 3 MiB on the wire (T-1283).** The client's gRPC receive limit is the
+   4 MiB default. A batch cannot be split: `cookie_after` is valid only after every change in it,
+   and a `SET` value list has no range form, so a newly visible 50,000-member group arrives whole.
+   The connector measures each `ChangeBatch` before sending it and, over the bound, refuses the
+   call with `LIMIT_EXCEEDED`, `LimitDetails{limit: "batch_bytes", value: <size>}` and
+   `RETRY_ADVICE_NEVER` (a retry rebuilds the same batch). Batches already sent stand and their
+   cookie is committed. The caller treats it as a resync for that partition: a `ScopedSearch` with
+   `ValueChunk` ranges reads the group, which the feed cannot. Splitting a batch or range-chunking
+   `AttributeChange` is a contract amendment, not made here.
 
 ### 6.6 Entra
 
@@ -900,7 +995,10 @@ credentials, filter text, attribute values, cookies or a raw LDAP response (CC-E
 
 | Code | Meaning (typical source) | Retry advice | gRPC status | Details |
 | --- | --- | --- | --- | --- |
-| `UNREACHABLE_DC` | No DC, or the pinned or issuing DC, could be reached or served | same DC after backoff, or other DC (not for a resume) | `UNAVAILABLE` | `unreachable` (each attempt and cause) |
+| `UNREACHABLE_DC` | No DC, or the pinned or issuing DC, could not be reached or served. `dc` carries the bound DC's identity (DSA GUID) when one was established. A pin mismatch, an unavailable identity and a cancellation are **not** this code | same DC after backoff, or other DC (not for a resume) | `UNAVAILABLE` | `unreachable` (each attempt and cause) |
+| `DC_PIN_MISMATCH` (v1.3) | The DC answered, but it is not the DC the call was bound to: the caller's `pinned_dsa_guid` names another DC, or the DC changed between the start and the end of one read. `dc` names the DC observed. Never a silent switch (ADR-0005 rule 5) | after re-plan | `FAILED_PRECONDITION` | none |
+| `DC_IDENTITY_UNAVAILABLE` (v1.3) | The connector could not establish which DC it is bound to (rootDSE identity unreadable), so no pin or DC-switch check was possible | same DC after backoff | `UNAVAILABLE` | none |
+| `CANCELLED` (v1.3) | The call was cancelled or its deadline passed (including a cancel seen by a session call). Says nothing about the DC; callers must not count it as a DC failure | never | `CANCELLED` | none |
 | `UNEXPECTED_REFERRAL` | A referral or continuation reference (LF-32) | never | `FAILED_PRECONDITION` | `referral` (count only) |
 | `STALE_COOKIE` | The feed cookie cannot continue (§6.3) | after resync | `FAILED_PRECONDITION` | `stale_cookie` (reason, issuer, observed) |
 | `INSUFFICIENT_RIGHTS` | `insufficientAccessRights`, Graph 403 | operator action | `PERMISSION_DENIED` | `insufficient_rights` (`Operation`, object) |
@@ -923,8 +1021,13 @@ credentials, filter text, attribute values, cookies or a raw LDAP response (CC-E
 | `LOCAL_RECORD_FAILED` (v1.2) | `VerifyConnection`: the connector could not make the `tier0_set_shrink` record or the shrink baseline durable on its host (disk full, permission, Windows event-log error, §8.3a). Sent in place of `completed`; the run starts no epoch and the write gate closes with `LOCAL_RECORD_FAILED` | operator action | `INTERNAL` | none |
 | `TARGET_CHANGED` (v1.1) | `Apply`: the target no longer matches the `TargetPrecondition` from `Plan`. Nothing was written. The pipeline records the step `stale_state` (DM-42.I2) | after re-plan | `ABORTED` | `target_changed` (object) |
 
-Cancellation and deadline use the gRPC statuses `CANCELLED` and `DEADLINE_EXCEEDED` with no
-`ConnectorError`; the connector releases its DC resources in both cases (CC-TR-03, CC-TR-04).
+A cancellation or deadline seen by the transport uses the gRPC statuses `CANCELLED` and
+`DEADLINE_EXCEEDED` with no `ConnectorError`; one the connector itself observes in a session call
+(embedded transport included) is `CANCELLED` with a `ConnectorError`, so both transports classify
+alike (CC-ERR-01). v1.3 adds `DC_PIN_MISMATCH`, `DC_IDENTITY_UNAVAILABLE` and `CANCELLED`: additive
+enum values, so a caller that does not know them sees an unknown code and must treat it as a failure
+of the call. Read group only in v1.3; the write group still answers a pin mismatch with
+`UNREACHABLE_DC` (follow-up ticket). The connector releases its DC resources in both cases (CC-TR-03, CC-TR-04).
 `UNREACHABLE_DC`, `STALE_COOKIE`, `UNEXPECTED_REFERRAL` and `INSUFFICIENT_RIGHTS` are the four
 typed failures of the ticket's acceptance criterion; they are the ones every caller must handle.
 Write-group callers (`directory/client`) must also handle `TIER0_REFUSED`,
@@ -1229,7 +1332,14 @@ T-0577):**
   or reparse point) **owned by the service identity** (Windows: or SYSTEM or
   `BUILTIN\Administrators`; POSIX: the effective uid), because an owner can rewrite its own DACL
   at will. A file owned by anyone else is **refused**, never corrected in place:
-  `LOCAL_RECORD_FAILED`, and the operator removes it. A trusted-owner file with a wider DACL is
+  `LOCAL_RECORD_FAILED`, and the operator removes it. A file with more than one hard link is
+  refused as not regular (`ErrNotRegular`). **Check-and-open is one handle (T-0331):**
+  `OpenAppend` opens the path once (POSIX `O_NOFOLLOW`; Windows
+  `FILE_FLAG_OPEN_REPARSE_POINT`, no `FILE_SHARE_DELETE`), and kind, link count, owner, access and
+  every correction run on that handle (`fstat`/`fchmod`; `GetFileInformationByHandle`/
+  `GetSecurityInfo`/`SetSecurityInfo`) and the same handle is returned. The path is never used
+  again, so a swap after the open cannot redirect the check, the correction (which can no longer
+  rewrite the DACL of a link's target) or the appends. A trusted-owner file with a wider DACL is
   **corrected** at open and the correction is **recorded** (`baseline_acl_corrected`): its content
   may have been written by someone else. A failure to correct or to record is
   `LOCAL_RECORD_FAILED`. The recorder is a required part of the baseline
@@ -1238,6 +1348,29 @@ T-0577):**
   narrowing the file first. The connector composition wires the slog recorder (local log). The
   Windows event-log sink for this event is **not yet implemented** (T-0837), so only the local-log
   half runs today.
+
+  **POSIX hard-link guarantee and what it depends on (T-1218).** A link count read from a file
+  handle is a point-in-time fact. A principal who can add and remove entries in the parent could
+  link another euid-owned file (same filesystem) at the path, let `OpenAppend` open it (`Nlink` 2),
+  and unlink the path name before the `fstat` (`Nlink` back to 1): every check passes and the
+  `fchmod` and the appends land in the other file (shown against the T-0331 build with a
+  link/unlink loop). So the `Nlink` refusal is defence in depth only, and the guarantee rests on
+  the **checked parent directory**. `OpenAppend` and `ReadFile` open the parent once
+  (`O_DIRECTORY|O_NOFOLLOW`; a symlinked parent is refused) and check it on that handle: owned by
+  the effective uid, no group or other access (on Linux a POSIX.1e ACL entry shows in the group
+  bits as the mask, so it is refused too). Otherwise the error wraps `ErrDirUnsafe` (for `ReadFile` also `ErrUnsafe`) and nothing is
+  opened or created. The file is then opened with `openat(2)` relative to that handle, so the
+  entry is looked up in the directory that was checked even if its path is renamed or replaced
+  afterwards, and nothing but the service identity and root can add or remove an entry under the
+  path. **Residual:** a process running as the same euid, or root, can still do this, and can also
+  simply rewrite the baseline; neither is defended here. **Platform scope:** the mode-bit check is complete only where ACLs map
+  onto the mode bits (Linux POSIX.1e). macOS extended ACLs and FreeBSD/NFSv4 ACLs can grant
+  `add_file` on a `0700` directory without any mode bit changing, so on those platforms an extended
+  ACL on the state directory is a residual this check does not see; the Linux server is the supported
+  target for the connector and EnsureDir creates the directory without ACLs. The Windows handle has no
+  `FILE_SHARE_DELETE`, so no other name of the open file can be removed while it is held and this
+  window does not exist there. Callers must therefore pass a path inside the state directory made
+  by `EnsureDir` (T-0596); a 0755 directory, such as the default of a test temp dir, is refused.
 - **The persisted reported set** (`baseline.json`, the file compared after a restart): its writes go
   through `ownerfile.CreateTemp` (owner-only from creation, no window under an inherited ACL) and a
   rename. **`Load` goes through `ownerfile.ReadFile` (T-0577):** it opens the path without following
@@ -1255,9 +1388,21 @@ T-0577):**
   identity and a PROTECTED, inheritable DACL of the service identity and SYSTEM only (the
   ProgramData default would let `BUILTIN\Users` create files in it, so a local user could pre-create
   `baseline.json` or `records.log` and switch the shrink audit off). A directory that is wider, a
-  link, or owned by anyone else is `ErrDirUnsafe` and the connector refuses to start. The parent must
-  exist and be installer- or root-owned. The startup wiring is T-0596; until it lands nothing calls
-  `EnsureDir`, so the refusal is proven at function level only.
+  link, or owned by anyone else is `ErrDirUnsafe` and the connector refuses to start. `EnsureDir`
+  creates only the last path element, and `C:\ProgramData` lets `BUILTIN\Users` create subfolders,
+  so a local user could pre-create or rename the state directory (stale-baseline rollback).
+  **Chosen (T-0596, security review of T-0577): startup runs `EnsureDir` on the parent of `data_dir`
+  and then on `data_dir` itself**, before `dial.Load`, the AD bind or the tunnel dial-out
+  (`compose/connector.ensureStateDir`). The parent is therefore the connector's own state root
+  (for example `C:\ProgramData\skenzeriq\connector` holding `data`), not a shared directory such
+  as `/var/lib` or `C:\ProgramData`; if it is missing the connector creates it protected, and a
+  pre-existing one that is wider, linked or owned by anyone else is refused. The installer may
+  create it first, but only with the service identity and SYSTEM (no Administrators ACE, which
+  the check also refuses). A `data_dir` with no parent of its own (a filesystem root) is refused.
+  Any failure exits non-zero with `ErrStateDirUnsafe`, naming the directory, before any state is
+  read or written. Proven by unit tests on real directories (Unix modes: wider, symlink, foreign
+  owner, missing parent) and by the T-0577 Windows evidence for the DACL cases; a start on a
+  Windows host with the real service identity is a Windows-lab check (T-1208).
 - **The shrink-record file** (`records.log`, `rights.FileRecordSink`) is opened through
   `ownerfile.OpenAppend`, so it is owner-only from creation; a trusted-owner file that was wider is
   corrected and a `records_acl_corrected` line is written before the record.
@@ -1360,8 +1505,8 @@ has the same DM-24 shape and fingerprint. **The "refused flag"** is `verdict = R
 | TM §6.5 / T-0237 | 3 DACL evaluation, broad principal: a dangerous right on a `tier0` object held by Everyone, Authenticated Users, Domain Users or another broad principal (the customer's own ACL, not the identity's right). Code `exposure.tier0_broad_principal` | V7, `EXCESSIVE_RIGHT`, **warn** | the `tier0` object | `ad`: the right found | `ace`: the broad trustee | the V7 outcome is `WARN` and the verdict stays `PASS`; the server activates and opens the write gate on it, and Health shows the count (T-1245) |
 | TM §6.5 | 4 Excess in managed OUs | V9, `EXCESSIVE_RIGHT`, warn | the managed OU | `ad`: `GENERIC_ALL`, `GENERIC_WRITE`, `WRITE_DAC`, `WRITE_OWNER`, `DELETE_TREE`, or `WRITE_PROPERTY` on the R3/R7 never-delegate list | `ace` | `family` the mask is measured against |
 | TM §6.5 | 5 Delegation configured on the identity | V7, `DELEGATION_CONFIGURED`, block | the identity, or the DC whose RBCD attribute lists it | `delegation`: `UNCONSTRAINED`, `CONSTRAINED`, `PROTOCOL_TRANSITION`, `RESOURCE_BASED` | `identity_attribute`, an `IdentityAttribute` enum: `USER_ACCOUNT_CONTROL`, `MS_DS_ALLOWED_TO_DELEGATE_TO`, `MS_DS_ALLOWED_TO_ACT_ON_BEHALF_OF_OTHER_IDENTITY` | |
-| TM-D1 / §6.3 | Missing rights: R1 and R2 on each managed domain NC (V8, block); missing rights of enabled write families (V9, warn) | V8 or V9, `MISSING_RIGHT` | the domain NC head or managed OU | `ad` with the expected right | `expected_by` the family | `family` |
-| TM §6.3 R15 (b), TM-D33 rule 5 (T-1730) | `CN=Deleted Objects` of each managed domain, owner and DACL read with SD_FLAGS 0x5 through the typed primitive by the shared container-descriptor function of kind 6 step 7 (TM-F-RIGHTS (b2): base scope, `nTSecurityDescriptor` only; never inferred from a read): restore enabled and List Contents not proven for the identity; the grant present while restore is disabled; the identity holding anything on the container beyond List Contents and Read Control (Read Property, any write, create/delete child, generic rights, WRITE_DAC, WRITE_OWNER, ownership); Everyone, Authenticated Users, Domain Users, Domain Computers or Pre-Windows 2000 Compatible Access holding List Contents (code `exposure.deleted_objects_broad_principal`, the customer's own ACL); the owner not SYSTEM | V9, `MISSING_RIGHT` for the first, `EXCESSIVE_RIGHT` for the rest; all **warn** | the container | `ad`: `LIST_CONTENTS` (0x4) expected, or the excess mask | `ace`, or `expected_by` restore | `family` restore |
+| TM-D1 / §6.3 | Missing rights: R1 and R2 on each managed domain NC (V8, block); Read Property on `directReports` and `manager` for `user`, `contact` and `computer` in the managed scope (V8, block, `missing.read_reports`, T-1749); missing rights of enabled write families (V9, warn) | V8 or V9, `MISSING_RIGHT` | the domain NC head or managed OU | `ad` with the expected right | `expected_by` the family | `family` |
+| TM §6.3 R15 (b), TM-D33 rule 5 (T-1730) | `CN=Deleted Objects` of each managed domain, owner and DACL read with SD_FLAGS 0x5 through the typed primitive by the shared container-descriptor function of kind 6 step 7 (TM-F-RIGHTS (b2): base scope, `nTSecurityDescriptor` only; never inferred from a read): restore enabled and List Contents not proven for the identity; the grant present while restore is disabled; the identity holding anything on the container beyond List Contents and Read Control (Read Property, any write, create/delete child, generic rights, WRITE_DAC, WRITE_OWNER, ownership); Everyone, Authenticated Users, Domain Users, Domain Computers or Pre-Windows 2000 Compatible Access holding List Contents (code `exposure.deleted_objects_broad_principal`, the customer's own ACL); the owner not SYSTEM | V9, `MISSING_RIGHT` for the first (`missing.family_right`, qualifier `deleted_objects`), `EXCESSIVE_RIGHT` for the rest; all **warn**. Codes (T-1735, as built in `rights/ad_deleted.go`): grant present while restore is off `over.deleted_objects_grant_unused`; more than List Contents and Read Control, or ownership, `over.deleted_objects_beyond_list_contents`; broad principal `exposure.deleted_objects_broad_principal` (Pre-Windows 2000 Compatible Access included); owner not SYSTEM `over.deleted_objects_owner_not_system`. Qualifiers `trustee:<SID>` / `owner:<SID>`. Restore off and the descriptor unreadable is the default posture and yields no finding; an unreadable descriptor with restore on is the first row; any other read or decode failure is `COULD_NOT_VERIFY`. Inherit-only ACEs and denies never prove List Contents | the domain NC head the container belongs to: the (b2) read requests `nTSecurityDescriptor` alone, so the container's own `objectGUID` is not available to it | `ad`: `LIST_CONTENTS` (`AD_RIGHT_KIND_LIST_CONTENTS` = 14, 0x4) expected, or the excess mask | `ace`, or `expected_by` restore | `family` restore |
 | FR-11 | An answer that could not be computed (unreadable object, unreachable domain or GC, ACL not returned) | V7, `COULD_NOT_VERIFY`, block | the object not decided | unset | unset | the check's outcome is `COULD_NOT_VERIFY`, never `PASS` |
 | TM §6.6, TM-D5a | Deny-list application permission, matched on `value` on **any** resource (includes `full_access_as_app`, `Exchange.ManageAsApp`, `Sites.FullControl.All`, and the tenant-wide Graph mail, files and sites write permissions; implementation T-0302, T-0369) | EV3, `ENTRA_DENY_LIST_PERMISSION`, block | the service principal | `entra.app_permission` (`app_role_id`, `value`, `resource_app_id`) | `entra_assignment` (the appRoleAssignment id) | |
 | TM §6.6 | Any directory role, active or PIM-eligible, held directly or through a role-assignable group the service principal belongs to (membership read; `[UNVERIFIED — lab G6]` that an SP member receives the role, so the conservative reading refuses) | EV3, `ENTRA_DIRECTORY_ROLE`, block | the service principal | `entra.directory_role` (`role_definition_id`, `ACTIVE` or `ELIGIBLE`, `directory_scope_id`) | `entra_assignment` | |
@@ -2266,7 +2411,7 @@ keys, attribute names `set:`, `add:`, `del:`, `clr:` and the typed value prefixe
   fetches `directReports` (any value, a ranged first page included) and `deleteRecheck` asks the guard for
   `{AD, USER, CLEAR_MANAGER}` whatever the class. A read error refuses. If the bound identity lacks Read on
   `directReports` the DC omits it and the check sees no reports, so the connector's account needs that
-  Read right (a V8 read-sufficiency concern, as for the other constructed reads). The refusal carries its audit record like step 4's:
+  Read right, which V8 verifies (T-1749): for each managed root (the domain NC heads when none), the root's DACL must hold an allow for the identity's token that is inheritable to `user`, `contact` and `computer` and covers `directReports` and `manager` (all properties, the attribute, or its property set) with no applicable deny, else `MISSING_RIGHT` `missing.read_reports` naming the attribute (block); an unreadable DACL is `COULD_NOT_VERIFY`. The delegated Read right is "Read all properties" (or Read `directReports`, `manager`) on the managed OUs, applied to descendant user, contact and computer objects. The default Authenticated Users read-all inherited from the domain head already grants it; a deny ACE or a broken inheritance removes it. The refusal carries its audit record like step 4's:
   `Reason` (`designated_dynamic_rule`, or `property_guard_unavailable` at stage `LIVE_REREAD`), the
   declared kind and op. CC-WRITE-30 pins this: tier0 `TestCCWrite30DeleteGroupUnderMemberOfAndRefuseAll`,
   the declaration, recheck, body (`TestKind3BodiesRecheckBeforeAnyDelete`, a fake session, no lab) and
@@ -2300,6 +2445,17 @@ calls `connector/service` in-process; the remote target dials a `cmd/connector` 
 lab runs them (ticket in §10). **E** cases need the Entra test tenant. **2dc** and **scale** need the
 lab tiers of T-0049. **FI** cases use a fault-injecting LDAP proxy in front of the lab DC (test-engineer
 owns it): the directory behaviour is real, only the injected fault is synthetic.
+
+**As built (T-1463).** `internal/connector/conformance` holds `Target`, `Run(t, Target)`, `Check` and the
+`Lab` (the administrator's independent direct LDAP view, the per-run keytab identity, a cuttable DC
+proxy). The targets are in `internal/compose/connector/conformance_lab_test.go`: *embedded* is
+`OpenBackend` and `connector/service` behind an in-process gRPC listener; *remote* is the production
+`connector.Run` path dialling out over mTLS (`tunnelclient.Run`) to a real fleet gateway whose `Hub` is
+the client. Only the enrolment load is substituted. Subtests are named `<target>/<case>`, so a failure
+names the target. `make fitness-p3` is the P3 command: it runs `lab-up` first and fails, never skips, when
+the lab is unreachable. Ported: CC-DESC-01..07 and CC-SCH-01; the rest of §9 is ported by T-2602 to T-2611.
+Known remote gap: the tunnel does not carry the `ConnectorError` detail (T-2612), so CC-DESC-04 and 05 are
+checked by gRPC status on that target until it does (`Target.CarriesErrorDetail`). CC-DESC-04 on both targets is held to gRPC `InvalidArgument`, what the connector answers today; §7 says `FAILED_PRECONDITION` (T-2613, tripwire `TestConformanceRemoteIdentityMismatchStatus`). Every §9.1 clause of CC-DESC-01..07 and CC-SCH-01 is asserted, except where the lab cannot: the stale-owner `validFSMOs` cross-check (Samba refuses it, CC-DESC-09, Windows). Separately, `VERIFY_CONNECTION` is asserted `SUPPORTED` now that it is wired.
 
 Seed facts used (ad-lab runbook §2): about 5,000 users, `GG-Big` with 3,000 members, `GG-Cycle-A` to
 `GG-Cycle-C`, a 6-deep nesting chain, specials and Unicode in CNs (commas, `+`, `"`, `*`, `(`, `)`),
@@ -2339,11 +2495,11 @@ disabled, expired and locked accounts.
 | CC-SRCH-10 | Referral | an injected continuation reference ends the stream with `UNEXPECTED_REFERRAL`, a count and no URL; no `SearchCompleted`; no page returned as complete (LF-32) | FI |
 | CC-SRCH-11 | Global Catalog | a connection bound to port 3268 or 3269: `GLOBAL_CATALOG_NOT_ALLOWED` (LF-33) | S |
 | CC-SRCH-12 | Typed decoding | for the seeded accounts: `accountExpires` ZERO, `MAX` and a timestamp; `pwdLastSet` ZERO; `lastLogonTimestamp` and `whenCreated` timestamps; `groupType` negative for security groups; `userAccountControl` flags; `objectGUID` and `objectSid` equal the canonical text from `ldbsearch` (rule 9) | S |
-| CC-SRCH-13 | Pinned DC that does not exist | `UNREACHABLE_DC`, no silent switch to another DC | S |
+| CC-SRCH-13 | Pinned DC that answers with another DSA GUID (or a pin naming no DC of the forest) | `DC_PIN_MISMATCH` (`dc` names the DC observed), not `UNREACHABLE_DC`; no silent switch to another DC | S |
 | CC-SRCH-14 | Cancel after the first batch | the connector releases the LDAP search and its pinned connection within 2 s; a second search succeeds; the open-operations gauge returns to 0 | S |
 | CC-SRCH-18 | Page-size normalisation | `page_size` 0 pages at `Limits.max_page_size`; `page_size` 1,000,000 is clamped to it; neither returns an error and both return every seeded user exactly once | S |
 | CC-SRCH-15 | Memory bound | reading 5,000 and 50,000 users with `objectGUID` only, peak heap growth does not depend on the result size (streaming, no buffering) | S, scale |
-| CC-SRCH-16 | DC dies mid-stream | `UNREACHABLE_DC`, no `SearchCompleted` | S |
+| CC-SRCH-16 | DC dies mid-stream | `UNREACHABLE_DC` with `dc.dsa_guid` set to the bound DC's, no `SearchCompleted`; a cancelled call is `CANCELLED` instead | S |
 | CC-SRCH-17 | Unreadable root | a root under a deny ACE: `INSUFFICIENT_RIGHTS` or `OBJECT_NOT_FOUND`, and the harness's caller-side mapping treats both the same (LF-36) | S (needs seed addition); W for the exact DC behaviour |
 | CC-SRCH-18 | `nTSecurityDescriptor` in the attribute list | `CAPABILITY_UNSUPPORTED` until T-0118 | S |
 | CC-SRCH-19 | Failover to a second DC | with the pinned DC stopped and no pin, the search restarts on the other DC from the start of the unfinished root, with no duplicate entries in the final set | 2dc |
@@ -2421,7 +2577,7 @@ properties. AC-TS07 runs end to end as TS8 (T-1733). These are the contract-leve
 | CC-FEED-01 | `prime` | exactly one batch, `cycle_complete`, zero changes; the cookie's issuer equals the DC from `Describe` (`dsa_guid`, `invocation_id`); `highest_committed_usn_before` and `issued_at` set; no object data on the wire | S |
 | CC-FEED-02 | Create, modify, rename, move, delete a user after a prime, then `resume` | the changes arrive with the right `state` (`LIVE`, then `DELETED` for the delete); the delete carries the tombstone DN and the GUID; applying them to a reference inventory gives the directory's state | S |
 | CC-FEED-03 | `resume` with nothing changed; the same cookie resumed twice | an empty batch with `cycle_complete` and a newer `issued_at`; the same cookie yields the same changes (replay-safe) | S |
-| CC-FEED-04 | One member added to and removed from `GG-Big` | one `VALUES_ADDED` of that single value and later one `VALUES_REMOVED`, never a 3,000-value `SET`; the decoder is not the range loop | S (the Samba `0-0` removal form); W |
+| CC-FEED-04 | One member added to and removed from `GG-Big` | one `VALUES_ADDED` of that single value and later one `VALUES_REMOVED`, never a 3,000-value `SET`; the decoder is not the range loop | S (the Samba `0-0` removal form); W (T-1257: Windows sends the same `member;range=0-0` removal and `;range=1-1` addition; `decodeIncrementalName` accepts both unchanged; removing two members in one cycle gives one `VALUES_REMOVED` of two values) |
 | CC-FEED-05 | Password reset after a prime | `pwdLastSet` changes; no `unicodePwd`, `ntPwdHistory`, `lmPwdHistory`, `supplementalCredentials` or `dBCSPwd` appears in any batch under any name; `secret_attributes_dropped` is reported | S |
 | CC-FEED-06 | The bind account lacks Get-Changes | the feed works (object-security mode); the harness proves the account holds no replication right | S |
 | CC-FEED-07 | Edited `issuer.invocation_id` | `STALE_COOKIE` `INVOCATION_ID_CHANGED` before any batch | S (synthetic cookie edit on a real DC) |
@@ -2436,11 +2592,11 @@ properties. AC-TS07 runs end to end as TS8 (T-1733). These are the contract-leve
 | CC-FEED-16 | Apply order | shuffling the apply order of the changes in a cycle gives the same final inventory | S |
 | CC-FEED-17 | `start = full` on AD | `CAPABILITY_UNSUPPORTED` | S |
 | CC-FEED-18 | `attributes = ["*"]` | `INVALID_ARGUMENT`; the mandatory set is present on every change | S |
-| CC-FEED-19 | Restore the DC from a backup | `INVOCATION_ID_CHANGED` on the next call | W |
-| CC-FEED-20 | A non-administrator identity: does the feed show tombstones? | the observed answer is recorded, and `Describe`'s `FEED_DELETIONS` state is made consistent with it; a missing delete is caught by the reconcile in the harness's reference loop | W |
-| CC-FEED-21 | A cycle with `MoreResults` and the byte limit | a mid-cycle `cookie_after` resumes correctly; batch boundaries hold | W |
-| CC-FEED-22 | ACL change that hides, then re-exposes, an object; an inheritable-ACE change on a parent | the feed's behaviour is recorded; the reconcile finds the difference (§6.5) | W |
-| CC-FEED-23 | DirSync request on the wire | the control is sent critical with flags exactly `0x1 \| 0x80000000`, base is the NC root, show-deleted is attached, and no other control is (captured by the proxy) | FI |
+| CC-FEED-19 | Restore the DC from a backup | `INVOCATION_ID_CHANGED` on the next call | W (**not yet run**: needs a snapshot rollback of the shared dc1; the primitive does not read `invocationId` yet, T-1257 follow-up) |
+| CC-FEED-20 | A non-administrator identity: does the feed show tombstones? | the observed answer is recorded (Samba, T-2056: invisible without read on `CN=Deleted Objects`, visible with `LCRPRC` there; that read right is the one the account is documented to need, alongside Replicating Directory Changes on Windows `[UNVERIFIED]`, T-2185), and `Describe`'s `FEED_DELETIONS` state is made consistent with it; a missing delete is caught by the reconcile in the harness's reference loop | W |
+| CC-FEED-21 | A cycle with `MoreResults` and the byte limit | a mid-cycle `cookie_after` resumes correctly; batch boundaries hold | W (T-1257: 2,500 changes with 900-byte descriptions arrived in 6 pages, `More` set on page 1; resuming from the page-1 cookie returns the same set) |
+| CC-FEED-22 | ACL change that hides, then re-exposes, an object; an inheritable-ACE change on a parent | the feed's behaviour is recorded; the reconcile finds the difference (§6.5) | W (T-1257: a deny ACE for the connector identity, on the object or inherited from the parent, stops all changes to it reaching the feed, with no delete-like entry; removing the ACE does **not** replay the changes made while hidden or announce the object, so only the reconcile recovers them, as §6.5 item 2 says; a control modify before each deny was seen) |
+| CC-FEED-23 | DirSync request on the wire | the DirSync control is sent critical with flags exactly `0x1 \| 0x80000000`, base is the NC root, show-deleted is attached, and the extended-DN control (flag 0, so link-value DNs carry `<GUID=…>`; **non-critical**, T-2056) is the only other control (captured by the proxy). The decoder takes the plain DN from the extended form (`plainDN`) and the member target GUID from it, so an add/remove patch can name its edge without a resync | FI |
 | CC-FEED-24 | Entra delta | `prime` and `full` work; `@removed` gives `DELETED`; `members@delta` gives added and removed; an expired token and `410` give `DELTA_TOKEN_EXPIRED`; a 429 gives `THROTTLED` with `retry_after` | E |
 | CC-FEED-25 | Secret named in a feed request | `unicodePwd`, the seeded `0x200`-only attribute and a LAPS attribute each fail the call with `SECRET_ATTRIBUTE` before any DirSync call (the harness's DC-side operation counter shows none); the same request without them succeeds | S (needs seed addition, §10) |
 
@@ -2740,6 +2896,8 @@ Job `fitness-connector-repl` (owner `devops-engineer`, follow-up ticket below). 
 | RX5 | proto (`fitness-proto` P9) | `ReadReplicationStatusRequest` has a `string`, `bytes` or `Dn` field, an `Any`, a `bool` named like a binary or raw switch, or `ReplicationAttribute` loses a value or reuses a number; the RPC is not server-streaming; `OPERATION_READ_REPLICATION_STATUS` is not 9; `reserved_test.go` RPC count is not ten | §5.6 rules 3, 9; contract rules 1, 2, 4, 5 |
 | RX6 | test | `TestReadReplicationStatus_no_repsFrom`: the attribute names the LDAP layer may request for this call are exactly the four in `ReplicationAttribute`; `repsFrom` and `repsTo` appear in no non-test file of `internal/connector/**` | §5.6 rule 3 |
 
+**RX1 allow-list (T-1724).** `tools/fitness/connectorrepl/xmlusers.txt` currently names two files outside `replxml` that import `encoding/xml`, neither of which reads an `msDS-Repl*` value: `internal/agentmodules/addc/render.go` (Windows event XML from `EvtRender` on the agent host) and `internal/platform/authn/sso/saml/document.go` (SAML assertions, FIT-SSO-1). RX1 fails when a file is listed there but not named on this page, when a file outside the list imports `encoding/xml`, and when a listed file no longer does. The job also runs RX2 to RX4 and RX6 statically and through bound tests; RX5 is in `fitness-proto` (rule `RX5`). `make fitness-connector-repl` is part of `make fitness`; `make fitness-connector-repl-fuzz` (60 s per target) is part of `make ci`; `make fitness-connector-repl-nightly` (10 min per target) runs in `.github/workflows/fitness-nightly.yml`.
+
 
 ## Fitness functions added in v1.5 (T-1567)
 
@@ -2818,19 +2976,9 @@ Cost: one extra Read per user per full read, sequential in the main pass. A boun
 follow-up. Samba proves the mechanics and the decode of what it stores; the Windows ACE shape and ACL
 ordering remain a Windows-lab test (T-1484).
 
-## User search path (T-0669, walking skeleton 2/4)
+## User search path (retired)
 
-`GET /api/v1/directory/users` (`internal/modules/directory`) -> `client.UserSearch` -> gRPC
-`Connector.ScopedSearch` -> `read.Handler.ScopedSearch` (`internal/connector/read/search.go`) ->
-`ad.Session.ScopedSearch` over LDAPS. The server sends a typed `Filter` tree (the user's text is only
-a `Substring.Any` value); the connector validates it with `ldapfilter.ParseFilterAST` and renders it
-with RFC 4515 escaping. Root is the forest-root NC GUID of the connection; attributes are the closed
-list displayName, sAMAccountName, userPrincipalName, userAccountControl. Before searching, the handler
-refuses (503 `directory_unavailable`, fixed reason text) a connection whose newest rights check is not a
-clean pass, is stale, or reports `tier0_group_membership` / a Tier-0 installation. The server reads at
-most `MaxSearchMatches` (1000), sorts, and truncates to `limit`. Transport is the `ConnectorSource` seam
-(tunnel in production; the in-process lab connector of the lab bootstrap, T-0684, in lab builds).
-The connector serves Read and ScopedSearch on the tunnel (T-0683).
+The live-LDAP user search (`GET /api/v1/directory/users` -> `client.UserSearch` -> `ScopedSearch`) was retired by T-1474 (ADR-0011 rule 2): search answers from the inventory only. `ScopedSearch` stays: duplicate checks, operation planning and the sync engine use it.
 
 ## Lab fixture seam: `internal/connector/labadmin` (T-0519)
 

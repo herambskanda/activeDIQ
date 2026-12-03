@@ -144,8 +144,12 @@ func (d *Doc) AssertNoActions(t testing.TB) {
 	}
 }
 
-// FontMap maps a code in a font resource to the text a reader extracts for it.
-type FontMap map[byte]string
+// FontMap maps a code in a font resource to the text a reader extracts for it. Wide fonts (Type0,
+// Identity-H) show two-byte codes; the others one byte.
+type FontMap struct {
+	Wide bool
+	M    map[uint16]string
+}
 
 // Fonts maps each font resource name to the text a reader extracts per code.
 func (d *Doc) Fonts(t testing.TB) map[string]FontMap {
@@ -159,14 +163,24 @@ func (d *Doc) Fonts(t testing.TB) map[string]FontMap {
 	for _, m := range re.FindAllStringSubmatch(res.Dict, -1) {
 		id, _ := strconv.Atoi(m[2])
 		fo := d.Objs[id]
-		fm := FontMap{}
+		fm := FontMap{M: map[uint16]string{}}
+		if strings.Contains(fo.Dict, "/Type0") {
+			fm.Wide = true
+			if !strings.Contains(fo.Dict, "/Identity-H") {
+				t.Fatalf("font %s: Type0 without Identity-H", m[1])
+			}
+		}
 		if strings.Contains(fo.Dict, "/ToUnicode") {
 			tu := d.Objs[refs(fo.Dict[strings.Index(fo.Dict, "/ToUnicode"):])[0]]
 			for _, l := range strings.Split(string(tu.Stream), "\n") {
 				var code, u string
-				if _, err := fmt.Sscanf(l, "<%2s> <%s", &code, &u); err == nil && strings.HasSuffix(u, ">") {
-					c, _ := strconv.ParseUint(code, 16, 8)
-					fm[byte(c)] = UTF16Text(strings.TrimSuffix(u, ">"))
+				format := "<%2s> <%s"
+				if fm.Wide {
+					format = "<%4s> <%s"
+				}
+				if _, err := fmt.Sscanf(l, format, &code, &u); err == nil && strings.HasSuffix(u, ">") {
+					c, _ := strconv.ParseUint(code, 16, 16)
+					fm.M[uint16(c)] = UTF16Text(strings.TrimSuffix(u, ">"))
 				}
 			}
 		} else {
@@ -174,7 +188,7 @@ func (d *Doc) Fonts(t testing.TB) map[string]FontMap {
 				t.Fatalf("font %s: no WinAnsiEncoding and no ToUnicode", m[1])
 			}
 			for c := 0; c < 256; c++ {
-				fm[byte(c)] = string(charmap.Windows1252.DecodeByte(byte(c)))
+				fm.M[uint16(c)] = string(charmap.Windows1252.DecodeByte(byte(c)))
 			}
 		}
 		out[m[1]] = fm
@@ -254,11 +268,15 @@ func (d *Doc) TextLines(t testing.TB, page *Object, fonts map[string]FontMap) []
 				continue
 			}
 			h := rest[tj[2]:tj[3]]
-			for i := 0; i+2 <= len(h); i += 2 {
-				c, _ := strconv.ParseUint(h[i:i+2], 16, 8)
-				txt, ok := fonts[font][byte(c)]
+			step := 2
+			if fonts[font].Wide {
+				step = 4
+			}
+			for i := 0; i+step <= len(h); i += step {
+				c, _ := strconv.ParseUint(h[i:i+step], 16, 16)
+				txt, ok := fonts[font].M[uint16(c)]
 				if !ok {
-					t.Fatalf("font %s has no mapping for code %02X", font, c)
+					t.Fatalf("font %s has no mapping for code %0*X", font, step, c)
 				}
 				sb.WriteString(txt)
 			}

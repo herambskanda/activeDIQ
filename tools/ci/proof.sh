@@ -93,6 +93,20 @@ must_fail_with "fitness-modules M7 on a platform package whose only row is in §
 bpdoc "$(bprow '`other` (+`kernel`)')" "$(bprow '`directory`')" >"$bp/blueprint.md"
 must_fail_with "fitness-modules M7 does not count a (+sub) mention" 'internal/platform/kernel has no row in blueprint §5.1' go run ./tools/fitness/modules -root "$fit"
 bpdoc "$(bprow '`kernel`')" "$(bprow '`directory`')" >"$bp/blueprint.md"
+# M3a (ADR-0015 D3): module lists and module pages, end to end through the CLI.
+mkdir -p "$fit/internal/modules/foo" "$fit/internal/compose/server" "$bp/modules" "$fit/migrations" "$fit/internal/platform/store/owners"
+printf 'package foo\n\nconst ModuleID = "foo"\n' >"$fit/internal/modules/foo/id.go"
+must_fail_with "fitness-modules M3a on a module with no generated list" "the module list is missing" go run ./tools/fitness/modules -root "$fit"
+go run ./tools/gen/modules -root "$fit" >/dev/null 2>&1 || true
+must_fail_with "fitness-modules M3a on a module with no architecture page" "has no architecture page" go run ./tools/fitness/modules -root "$fit"
+printf '# foo\n' >"$bp/modules/foo.md"
+must_pass "fitness-modules M3a on a module with a list and a page" go run ./tools/fitness/modules -root "$fit"
+printf '// edited\n' >>"$fit/internal/compose/server/modules.gen.go"
+must_fail_with "fitness-modules M3a on a hand-edited module list" "stale or hand-edited" go run ./tools/fitness/modules -root "$fit"
+go run ./tools/gen/modules -root "$fit" >/dev/null 2>&1 || true
+printf '# ghost\n' >"$bp/modules/ghost.md"
+must_fail_with "fitness-modules M3a on a page with no module" "has no module" go run ./tools/fitness/modules -root "$fit"
+rm -f "$bp/modules/ghost.md"
 
 # --- fitness-api (ADR-0004 A1, A3, A5, A7 static, A8, A10, A11, A12, A13, self-test, inactive reporting), the real CLI
 # The per-rule proofs are the tool's own tests (go test ./tools/fitness/api); this is the command line.
@@ -203,7 +217,16 @@ printf 'module op.test\n\ngo 1.27.0\n' >"$opt/go.mod"
 # 'on the repository itself' case below and by tools/fitness/operation's own tests.
 mkdir -p "$opt/internal/platform/operation"
 printf 'package operation\n\ntype o8Clause struct{ ID, Rule, Gap string }\n\nvar o8Manifest = []o8Clause{{ID: "O8.proof-tree", Rule: "throw-away tree", Gap: "T-0393 the proof tree holds no pipeline"}}\n' >"$opt/internal/platform/operation/o8_manifest_test.go"
-cp "$adr" "$opt/$adr"
+# O3 reads the allow-list and the ADR's o3-widening block of the tree it is given. The throw-away tree has no
+# configuration writers, so op_adr copies the real ADR with that block reduced to its categories (`<category> -`)
+# and the tree carries an allow-list with no rows and the same widening categories; the real allow-list and
+# block are reconciled by 'on the repository itself' below and by tools/fitness/operation's own tests.
+op_adr() {
+	mkdir -p "$opt/tools/fitness/operation"
+	awk '/^```o3-widening/{print; inb=1; next} inb && /^```[[:space:]]*$/{inb=0; for (c in cat) print c " -"; print; next} inb{cat[$1]=1; next} {print}' "$adr" >"$opt/$adr"
+	printf '{"about":"proof tree","adr":"%s","categories":{"bootstrap":"proof","attestation":"proof","enduser-enrolment":"proof"},"widening_categories":["bootstrap","attestation","enduser-enrolment"],"writers":[]}\n' "$adr" >"$opt/tools/fitness/operation/o3-writers.json"
+}
+op_adr
 op_put() { printf 'package p\n\nimport _ "op.test/internal/platform/%s"\n' "$2" >"$opt/internal/platform/$1/p.go"; }
 printf 'package p\n' >"$opt/internal/platform/tenant/p.go"; printf 'package p\n' >"$opt/internal/platform/audit/p.go"; printf 'package p\n' >"$opt/internal/platform/audit/chain/p.go"
 op_put store audit
@@ -227,7 +250,7 @@ must_fail_with "fitness-operation O1 on var m step.Minter outside platform/opera
 printf 'package a\n\nimport "op.test/internal/platform/operation/step"\n\nfunc f() { _ = new(step.Minter) }\n' >"$opt/internal/modules/a/a.go"
 must_fail_with "fitness-operation O1 on new(step.Minter) outside platform/operation" 'step.Minter is referenced outside internal/platform/operation' "$opbin" -root "$opt"
 # O1 type-aware half (tools/analyzers/stepescape): closure capture and a Step passed to a non-step function.
-cp "$adr" "$opt/$adr"; printf 'package p\n' >"$opt/internal/platform/store/p.go"
+op_adr; printf 'package p\n' >"$opt/internal/platform/store/p.go"
 printf 'package a\n\nimport "op.test/internal/platform/operation/step"\n\nfunc f(s step.Step) {\n\tgo func() { _ = s.Valid() }()\n}\n' >"$opt/internal/modules/a/a.go"
 must_fail_with "fitness-operation O1 on a step.Step captured by a closure" 'internal/modules/a/a.go:6: O1 \[rule 2\] a step.Step \(s\) is captured by a closure' "$opbin" -root "$opt"
 printf 'package a\n\nimport (\n\t"fmt"\n\n\t"op.test/internal/platform/operation/step"\n)\n\nfunc f(s step.Step) {\n\tfmt.Println(s)\n}\n' >"$opt/internal/modules/a/a.go"
@@ -295,6 +318,36 @@ must_fail_with "fitness-proto on an addc RPC off the golden list" "\\[AG1\\]" go
 printf 'syntax = "proto3";\npackage activediq.fileserver.v1;\nmessage R { string root_id = 1; string path = 2; }\nmessage O {}\nservice Fileserver { rpc ReadAcl(R) returns (O); }\n' >"$pr/t.proto"
 must_fail_with "fitness-proto on a fileserver request carrying an absolute path" "\\[AG4\\]" go run ./tools/fitness/proto -optional-fleet "$pr"
 
+# ADR-0002 U3 (T-1467): namespace purity and the golden-descriptor breaking-change check, the real
+# CLI on a throw-away tree and a throw-away golden directory.
+ns="$tmp/ns" ; gd="$tmp/golden" ; rm -rf "$ns" "$gd" ; mkdir -p "$ns/activediq/x/v1" "$ns/skenzeriq/agent/v1"
+printf 'syntax = "proto3";\npackage activediq.x.v1;\nmessage Thing { string id = 1; }\n' >"$ns/activediq/x/v1/x.proto"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nimport "activediq/x/v1/x.proto";\nmessage S { activediq.x.v1.Thing t = 1; }\n' >"$ns/skenzeriq/agent/v1/agent.proto"
+must_fail_with "fitness-proto on a skenzeriq agent file importing an activediq proto" "\\[NS1\\]" go run ./tools/fitness/proto -optional-fleet "$ns"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; int64 size = 2; repeated string tags = 3; reserved 9; }\nmessage R {}\nservice Host { rpc GetStatus(R) returns (S); }\n' >"$ns/skenzeriq/agent/v1/agent.proto"
+must_fail_with "fitness-proto on a tree with no golden descriptors" "no such file|BC6" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+must_pass "fitness-proto -update-golden" go run ./tools/fitness/proto -optional-fleet -golden "$gd" -update-golden "$ns"
+must_pass "fitness-proto against its own golden" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+ag="$ns/skenzeriq/agent/v1/agent.proto"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; int64 size = 2; repeated string tags = 3; string added = 4; reserved 9; }\nmessage R {}\nmessage Fresh {}\nservice Host { rpc GetStatus(R) returns (S); rpc AckEvents(R) returns (R); }\n' >"$ag"
+# An addition needs its golden record: without one, changing it again would pass BC1-BC5.
+must_fail_with "fitness-proto on additions the golden does not record" "\\[BC7\\].*field skenzeriq.agent.v1.S.added = 4" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+rm -rf "$gd.added"; cp -r "$gd" "$gd.added"
+must_pass "fitness-proto -update-golden after the additions" go run ./tools/fitness/proto -optional-fleet -golden "$gd.added" -update-golden "$ns"
+must_pass "fitness-proto breaking check on recorded additions" go run ./tools/fitness/proto -optional-fleet -golden "$gd.added" "$ns"
+sed -i 's/string added = 4;/int64 added = 4;/' "$ag"
+must_fail_with "fitness-proto on a type change of a recorded addition" "\\[BC3\\].*string -> int64" go run ./tools/fitness/proto -optional-fleet -golden "$gd.added" "$ns"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; int64 size = 12; repeated string tags = 3; reserved 9; }\nmessage R {}\nservice Host { rpc GetStatus(R) returns (S); }\n' >"$ag"
+must_fail_with "fitness-proto on a renumbered field" "renumbered: 2 -> 12" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; string size = 2; repeated string tags = 3; reserved 9; }\nmessage R {}\nservice Host { rpc GetStatus(R) returns (S); }\n' >"$ag"
+must_fail_with "fitness-proto on a changed field type" "\\[BC3\\].*int64 -> string" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; int64 size = 2; repeated string tags = 3; reserved 9; }\nmessage R {}\nservice Host { }\n' >"$ag"
+must_fail_with "fitness-proto on a removed RPC" "\\[BC4\\].*RPC was removed" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; int64 size = 2; repeated string tags = 3; string revived = 9; }\nmessage R {}\nservice Host { rpc GetStatus(R) returns (S); }\n' >"$ag"
+must_fail_with "fitness-proto on a reused reserved number" "\\[BC5\\].*uses number 9" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+sed -i 's/package skenzeriq.agent.v1;/package skenzeriq.agent.v2;/' "$ag"
+must_fail_with "fitness-proto on a bumped package without a golden of its own" "\\[BC6\\] package has no golden descriptor" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+
 # --- gen-check (T-0157): generated connector code must match a fresh generation ------------------
 # Generate into a throw-away tree, then stale / orphan / delete a file and require the real
 # `-check` mode to refuse each; the untouched tree passes.
@@ -308,12 +361,32 @@ touch "$gp/activediq/connector/v1/removed.pb.go"
 must_fail_with "gen-check on an orphaned generated file" "orphaned" go run ./tools/gen/proto -out "$gp" -check
 rm "$gp/activediq/connector/v1/removed.pb.go" "$gp/activediq/connector/v1/read.pb.go"
 must_fail_with "gen-check on a missing generated file" "missing" go run ./tools/gen/proto -out "$gp" -check
+go run ./tools/gen/proto -out "$gp" || fails=$((fails + 1))
+# T-1425: a hand-written file the generator does not own is invisible to both O2 halves (they
+# exempt internal/proto), so -check must refuse it; a _test.go file stays allowed.
+mkdir -p "$gp/evil"
+printf 'package evil\n' >"$gp/evil/w_test.go"
+must_pass "gen-check with a hand-written _test.go file" go run ./tools/gen/proto -out "$gp" -check
+printf 'package evil\n' >"$gp/evil/w.go"
+must_fail_with "gen-check on a hand-written non-test .go file" "evil/w.go: hand-written" go run ./tools/gen/proto -out "$gp" -check
+rm -r "$gp/evil"
+# Security review: a symlinked directory (WalkDir does not follow it), a symlinked *.pb.go and a foreign file type are refused too.
+mkdir -p "$tmp/gpelse"
+printf 'package evil\n' >"$tmp/gpelse/w.go"
+ln -s "$tmp/gpelse" "$gp/evil"
+must_fail_with "gen-check on a symlinked directory under the generated tree" "evil: symbolic link" go run ./tools/gen/proto -out "$gp" -check
+rm "$gp/evil"
+mkdir -p "$gp/evil"
+: >"$gp/evil/x.s"
+must_fail_with "gen-check on a non-Go source file under the generated tree" "evil/x.s: hand-written" go run ./tools/gen/proto -out "$gp" -check
+rm -r "$gp/evil"
 
 # --- gen-modules -check (T-0997): the table ownership map must match the migrations ---------------
 # The real generator on a throw-away repository layout: a missing, hand-edited and stale map and a
 # table with no write class are each refused; the regenerated map passes. -root points at the tree.
 gm="$tmp/genmodules"
 mkdir -p "$gm/migrations" "$gm/internal/platform/store/owners"
+printf 'module gm.test\n\ngo 1.27.0\n' >"$gm/go.mod"
 printf -- '-- write-class: tenants system\nCREATE TABLE public.tenants (id uuid PRIMARY KEY);\n' >"$gm/migrations/0001_tenant_tenants.sql"
 must_fail_with "gen-modules -check on a missing owners.gen.tsv" "is missing" go run ./tools/gen/modules -root "$gm" -check
 go run ./tools/gen/modules -root "$gm" || fails=$((fails + 1))
@@ -522,6 +595,53 @@ import "github.com/skenzeriq/activediq/internal/connector/ad"
 var _ = ad.MintSecretReadGrant
 GO
 must_pass "fitness-safeprim: authz may mint a SecretReadGrant" safeprim -no-analyzers
+# P3 static half (ADR-0002 P3 bullets 2 and 3, T-1464): the same fixtures fail through `-p3` outside
+# internal/connector and pass inside it.
+p3lib() { # <rule> <import path>
+  fresh_sp_tree; sp_put internal/modules/users/u.go <<GO
+package users
+
+import _ "$2"
+GO
+  must_fail_with "P3 static: $2 imported outside the connector" "internal/modules/users/u.go:3: FF-SP1 \\[$1\\]" safeprim -p3
+  fresh_sp_tree; sp_put internal/connector/ad/a.go <<GO
+package ad
+
+import _ "$2"
+GO
+  must_pass "P3 static: $2 inside the connector" safeprim -p3
+}
+p3lib ldap-library github.com/go-ldap/ldap/v3
+p3lib kerberos-library github.com/go-krb5/krb5/client
+p3lib kerberos-library github.com/jcmturner/gokrb5/v8/client
+p3lib graph-library github.com/microsoftgraph/msgraph-sdk-go
+p3lib graph-library github.com/Azure/azure-sdk-for-go/sdk/azidentity
+p3cred() { # <dir of the offending file> <body>
+  fresh_sp_tree
+  sp_put internal/connector/credential/credential.go <<'GO'
+package credential
+
+type Keytab struct{ b []byte }
+
+type Source interface{ Describe() string }
+GO
+  sp_put "$1/c.go" <<GO
+package c
+
+import "github.com/skenzeriq/activediq/internal/connector/credential"
+
+$2
+GO
+}
+p3cred internal/modules/users 'type S struct{ k credential.Keytab }'
+must_fail_with "P3 static: a directory-credential type held as a field outside the connector" 'internal/modules/users/c.go:[0-9]+: FF-SP2 \[directory-credential-type\]' safeprim -p3
+p3cred internal/compose/server 'func f(s credential.Source) { s.Unseal() }'
+must_fail_with "P3 static: an unseal call in the server composition root" 'internal/compose/server/c.go:[0-9]+: FF-SP2 \[directory-credential-unseal\]' safeprim -p3
+p3cred internal/connector/ad 'type S struct{ k credential.Keytab }
+func f(s credential.Source) { s.Unseal() }'
+must_pass "P3 static: the same credential use inside the connector" safeprim -p3
+p3cred internal/compose/server 'func f(s credential.Source) credential.Source { return s }'
+must_pass "P3 static: the server root handing the source over as a value" safeprim -p3
 fresh_sp_tree
 sp_put internal/connector/ldap/c.go <<'GO'
 package ldap
@@ -743,6 +863,7 @@ type ReadScope struct{ n int }
 
 func NewReadScope(n int) ReadScope { return ReadScope{n} }
 func (s ReadScope) Terms() []int   { return nil }
+func (s ReadScope) Granting(p int, tw bool) ReadScope { return s }
 GO
   rp_put internal/platform/store/reportsql/r.go <<'GO'
 package reportsql
@@ -791,6 +912,14 @@ import "rp.test/internal/platform/authz"
 var s = authz.NewReadScope(1)
 GO
 must_fail_with "fitness-reports RP2 on authz.NewReadScope outside rbac" 'internal/modules/reports/run/mint.go:5 RP2 \[scope-producer\]' "$rpbin" -root "$rp" -static-only
+fresh_rp; rp_put internal/modules/reports/run/grant.go <<'GO'
+package run
+
+import "rp.test/internal/platform/authz"
+
+func Grant(s authz.ReadScope) authz.ReadScope { return s.Granting(1, true) }
+GO
+must_fail_with "fitness-reports RP2 on ReadScope.Granting outside rbac" 'internal/modules/reports/run/grant.go:5 RP2 \[scope-producer\]' "$rpbin" -root "$rp" -static-only
 fresh_rp; printf '{"id":"USR-01","version":1,"edited":true}\n' >"$rp/internal/modules/reports/library/USR-01.v1.json"
 must_fail_with "fitness-reports RP7 on a changed byte in a locked definition" 'USR-01.v1.json RP7 \[locked-file-changed\]' "$rpbin" -root "$rp" -static-only
 fresh_rp; rp_put internal/modules/reports/library/USR-02.v1.json <<'GO'
@@ -852,14 +981,7 @@ import "sr.test/internal/platform/store/reportsql"
 
 func Compile(s reportsql.Search) string { return s.CompileSearch() }
 GO
-  # the four listed exceptions (the real files exist on main); a stale one fails the job
-  sr_put internal/directory/client/usersearch.go <<'GO'
-package client
-
-import "sr.test/internal/platform/authz"
-
-func Live(s authz.ReadScope) bool { return s.Admits(1) }
-GO
+  # the three listed exceptions (the real files exist on main); a stale one fails the job
   sr_put internal/compose/server/localaccount.go <<'GO'
 package server
 
@@ -901,12 +1023,12 @@ import "sr.test/internal/platform/authz"
 func Mine(s authz.ReadScope) bool { return s.Admits(7) }
 GO
 must_fail_with "fitness-search SE1 on ReadScope.Admits outside authz (the second renderer)" 'internal/modules/users/u.go:5 SE1 \[scope-members\]' "$srbin" -root "$sr" -static-only
-fresh_sr; sr_put internal/modules/search/s.go <<'GO'
+fresh_sr; sr_put internal/directory/search/s.go <<'GO'
 package search
 
 const q = "SELECT guid FROM inventory_objects WHERE sam ILIKE $1"
 GO
-must_fail_with "fitness-search SE2 on an ILIKE pattern in search SQL" 'internal/modules/search/s.go:3 SE2 \[pattern' "$srbin" -root "$sr" -static-only
+must_fail_with "fitness-search SE2 on an ILIKE pattern in search SQL" 'internal/directory/search/s.go:3 SE2 \[pattern' "$srbin" -root "$sr" -static-only
 fresh_sr; sr_put migrations/0002_trgm.sql <<'SQL'
 CREATE VIEW public.near AS SELECT a.key FROM public.inventory_search_keys a WHERE a.key % 'abc';
 SQL
@@ -917,8 +1039,8 @@ package x
 const q = "SELECT set_config('pg_trgm.word_similarity_threshold', $1, false)"
 GO
 must_fail_with "fitness-search SE2 on a persistent set_config" 'internal/modules/x/x.go:3 SE2 \[set-config-persistent\]' "$srbin" -root "$sr" -static-only
-fresh_sr; rm "$sr/internal/directory/client/usersearch.go"
-must_fail_with "fitness-search on a listed exception that no longer matches anything (the list cannot rot)" 'usersearch.go:1 SE1 \[stale-exception\]' "$srbin" -root "$sr" -static-only
+fresh_sr; rm "$sr/internal/compose/server/localaccount.go"
+must_fail_with "fitness-search on a listed exception that no longer matches anything (the list cannot rot)" 'localaccount.go:1 SE1 \[stale-exception\]' "$srbin" -root "$sr" -static-only
 
 fresh_sp_tree; sp_put internal/modules/users/u.go <<'GO'
 package users
@@ -1257,9 +1379,27 @@ DROP_DEFERRALS='for r in m["activation"]: r.pop("deferral", None)'
 fresh_pf_tree; manifest_edit "$DROP_DEFERRALS"; mkdir -p "$pf/packaging/windows"; : >"$pf/packaging/windows/product.wxs"
 must_fail_with "fitness-profiles activation: an installer without its P2-msi check" 'ACT .*packaging/windows exists, which activates P2-msi.*not implemented' profiles -checks ACT
 fresh_pf_tree; manifest_edit "$DROP_DEFERRALS"; mkdir -p "$pf/packaging/linux-oci"; : >"$pf/packaging/linux-oci/Dockerfile"
-must_fail_with "fitness-profiles activation: an image without its P2-oci and P6 checks" 'ACT .*packaging/linux-oci exists, which activates P2-oci.*not implemented' profiles -checks ACT
+# P2-oci and P6 are implemented (tools/fitness/host), so on a tree without that tool each fails because the command cannot run.
+must_fail_with "fitness-profiles activation: an image without its P2-oci check" 'ACT .*packaging/linux-oci activates P2-oci, but its command .*cannot run' profiles -checks ACT
+must_fail_with "fitness-profiles activation: an image without its P6 check" 'ACT .*packaging/linux-oci activates P6, but its command .*cannot run' profiles -checks ACT
 fresh_pf_tree; manifest_edit "$DROP_DEFERRALS"; mkdir -p "$pf/internal/connector/ldap"
-must_fail_with "fitness-profiles activation: a connector without its P3 check" 'ACT .*internal/connector/ldap exists, which activates P3.*not implemented' profiles -checks ACT
+# P3 is implemented (T-1463): both halves run the moment a connector package exists. This tree has
+# neither safeprim nor a fitness-p3 target, so these two prove only that each half's failure reaches
+# the row; what the real command refuses is proved below and in the "P3 static" cases above.
+must_fail_with "fitness-profiles activation: a connector without its P3 static half" 'ACT .*internal/connector/ldap activates P3, but its static half command .*cannot run' profiles -checks ACT
+must_fail_with "fitness-profiles activation: a failing P3 command fails the row" 'ACT .*internal/connector/ldap activates P3 and its check "make fitness-p3" fails' profiles -checks ACT
+# The real command: it brings the lab up and runs both halves, and its conformance half fails, never
+# skips, where there is no lab (a copy of the test binary run in a tree that has no lab/.lab.env).
+p3_recipe() {
+  local r; r=$(make -n fitness-p3) || return 1
+  grep -q 'lab-up finished' <<<"$r" && grep -q 'tools/fitness/safeprim -p3' <<<"$r" && grep -q 'TestConformance(Embedded|Remote|' <<<"$r"
+}
+must_pass "make fitness-p3 brings the lab up and runs both halves" p3_recipe
+nolab="$tmp/nolab"; mkdir -p "$nolab/lab"; : >"$nolab/lab/docker-compose.yml"
+must_pass "building the P3 conformance tests" go test -c -tags lab -o "$nolab/conformance.test" ./internal/compose/connector/
+for tg in Embedded Remote; do
+  must_fail_with "P3 conformance ($tg) with no lab" 'lab not up' bash -c "cd '$nolab' && ./conformance.test -test.run '^TestConformance$tg\$'"
+done
 # A deferral listed in ADR-0002's Activation deferrals table (check, ticket, expiry) turns the violation into ACTIVE, DEFERRED.
 fresh_pf_tree; mkdir -p "$pf/packaging/windows"; : >"$pf/packaging/windows/product.wxs"
 must_pass "fitness-profiles activation: a deferral the ADR table approves" bash -c "go run ./tools/fitness/profiles -root '$pf' -checks ACT | grep -q 'P2-msi *ACTIVE, DEFERRED (T-0928 until 2027-01-30)'"
@@ -1268,7 +1408,7 @@ fresh_pf_tree; manifest_edit 'for r in m["activation"]:
     if r["check"] == "P2-msi": r["deferral"]["expires"] = "2027-06-30"'
 must_fail_with "fitness-profiles activation: a deferral only the manifest approves" 'P2-msi: ACT .*deferral \(P2-msi, T-0928, 2027-06-30\) has no row in the "Activation deferrals" table' profiles -checks ACT
 fresh_pf_tree
-must_pass "fitness-profiles prints the pending table" bash -c "go run ./tools/fitness/profiles -root '$pf' -checks ACT | grep -q 'P2-oci .*pending'"
+must_pass "fitness-profiles prints the pending table" bash -c "go run ./tools/fitness/profiles -root '$pf' -checks ACT | grep -q 'P5 .*pending'"
 
 # --- vuln-scan (T-0010) -----------------------------------------------------------------------
 # A throw-away module that calls golang.org/x/text/language.ParseAcceptLanguage at v0.3.7
@@ -1345,6 +1485,16 @@ else
   echo "SKIP: fitness-host p2-oci proof needs Docker (the gate itself, make fitness-profiles, fails without it)"
 fi
 
+# --- fitness-host p6 (T-1466, ADR-0002 P6) ---------------------------------------------------------
+# A server build that dials an outside address while it boots must fail the run at step=egress and print the
+# destination (TEST-NET-3, never routable). Needs Docker; the full boot/sign-in/read runs first (about 4 min).
+if docker info >/dev/null 2>&1; then
+  must_fail_with "fitness-host p6 on a fixture build that dials an outside address" 'P6 REFUSED outbound connection from the server: tcp 203\.0\.113\.9:443' \
+    go run ./tools/fitness/host p6 -repo "$root" -fixture-dial 203.0.113.9:443
+else
+  echo "SKIP: fitness-host p6 proof needs Docker (the gate itself, make fitness-profiles, fails without it)"
+fi
+
 # --- release tooling and workflows (T-0261) -----------------------------------------------------
 rt="$tmp/release"; mkdir -p "$rt"
 printf 'Contact: https://example.test/r\nExpires: 2020-01-01T00:00:00Z\n' >"$rt/security.txt"
@@ -1371,12 +1521,27 @@ cp "$root/.github/workflows/release.yml" "$wf/"; sed -i -E 's/(uses: actions\/ch
 must_fail_with "workflows-check on an unpinned action" 'not pinned' tools/ci/workflows-check.sh "$wf"
 cp "$root/.github/workflows/release.yml" "$wf/"; sed -i 's/sign verify/sign noop/' "$wf/release.yml"
 must_fail_with "workflows-check on a release that does not verify" 'without verifying' tools/ci/workflows-check.sh "$wf"
+cp "$root/.github/workflows/release.yml" "$wf/"; sed -i 's|builtmsi -require|builtmsi|' "$wf/release.yml"
+must_fail_with "workflows-check on a release whose built-MSI gate dropped -require (T-0724)" 'built-MSI gate would be inactive' tools/ci/workflows-check.sh "$wf"
+cp "$root/.github/workflows/release.yml" "$wf/"; sed -i 's|name: agent-msi|name: agent-msi-x|' "$wf/release.yml"
+must_fail_with "workflows-check on a built-MSI gate with no agent-msi download before it (T-0724)" 'agent-msi artefact is not downloaded' tools/ci/workflows-check.sh "$wf"
+cp "$root/.github/workflows/release.yml" "$wf/"; sed -i 's|download-artifact@|upload-artifact@|' "$wf/release.yml"
+must_fail_with "workflows-check on a release that only uploads agent-msi, never downloads it (T-0724)" 'agent-msi artefact is not downloaded' tools/ci/workflows-check.sh "$wf"
+cp "$root/.github/workflows/release.yml" "$wf/"
+sed -i '0,/contents: read/s//contents: write/' "$wf/release.yml"
+must_fail_with "workflows-check on a release with write permissions at the top level (T-0724)" 'top-level permissions grant contents: write' tools/ci/workflows-check.sh "$wf"
+cp "$root/.github/workflows/release.yml" "$wf/"; sed -i '/runs-on: windows-2022/{n;n;s/contents: read/contents: write/}' "$wf/release.yml"
+must_fail_with "workflows-check on a build job that can write contents (T-0724)" 'job build-msi requests contents: write' tools/ci/workflows-check.sh "$wf"
+cp "$root/.github/workflows/release.yml" "$wf/"; sed -i '0,/persist-credentials: false/{/persist-credentials: false/d}' "$wf/release.yml"
+must_fail_with "workflows-check on a checkout that keeps the token (T-0724)" 'has no persist-credentials: false' tools/ci/workflows-check.sh "$wf"
+cp "$root/.github/workflows/release.yml" "$wf/"
 
 # --- fitness-agent-host (T-0554) ----------------------------------------------------------------
 # The Go-test half (P1-P8, F1) is judged from `go test -json`; judgeTests' cases fail on a failed,
 # skipped or deleted test (tools/fitness/agenthost/check_test.go). The CLI cases below use -skip-tests.
-ah="$tmp/agenthost"; mkdir -p "$ah/proto/skenzeriq/agent/v1" "$ah/proto/activediq/addc/v1" "$ah/proto/activediq/fleet/v1"
+ah="$tmp/agenthost"; mkdir -p "$ah/proto/skenzeriq/agent/v1" "$ah/proto/activediq/addc/v1" "$ah/proto/activediq/fleet/v1" "$ah/proto/activediq/connector/v1"
 cp "$root/proto/activediq/fleet/v1/fleet.proto" "$ah/proto/activediq/fleet/v1/"
+cp "$root"/proto/activediq/connector/v1/*.proto "$ah/proto/activediq/connector/v1/"
 cat >"$ah/proto/skenzeriq/agent/v1/agent.proto" <<'PROTO'
 syntax = "proto3";
 package skenzeriq.agent.v1;
@@ -1717,6 +1882,58 @@ fresh_kc; printf 'package a\n\nvar e = "ACTIVEDIQ_KEK_DIR"\n' >"$kct/internal/a/
 must_fail_with "fitness-keys FF-KEY-3 on ACTIVEDIQ_KEK_* read outside the composition root" 'FF-KEY-3 \[env-owner\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging"; printf 'environment:\n  ACTIVEDIQ_KEK_PROVIDER: passphrase\n' >"$kct/packaging/compose.yaml"
 must_fail_with "fitness-keys FF-KEY-3 on a default ACTIVEDIQ_KEK_PROVIDER" 'FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf 'environment:\n  ACTIVEDIQ_KEK_PROVIDER: ${KP:-passphrase}\n' >"$kct/packaging/compose.yaml"
+must_fail_with "fitness-keys FF-KEY-3 on a \${KP:-passphrase} default ACTIVEDIQ_KEK_PROVIDER (T-1650)" 'packaging/compose.yaml:2 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf 'ARG P=passphrase\nENV ACTIVEDIQ_KEK_PROVIDER=${P}\n' >"$kct/packaging/Dockerfile.server"
+must_fail_with "fitness-keys FF-KEY-3 on a Dockerfile ARG/ENV-indirected ACTIVEDIQ_KEK_PROVIDER (T-1650)" 'packaging/Dockerfile.server:2 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf 'p=passphrase; export ACTIVEDIQ_KEK_PROVIDER="$p"\n' >"$kct/packaging/run.sh"
+must_fail_with "fitness-keys FF-KEY-3 on a shell-variable ACTIVEDIQ_KEK_PROVIDER (T-1650)" 'packaging/run.sh:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf 'environment:\n  ACTIVEDIQ_KEK_PROVIDER: ${KP:?must choose}\n' >"$kct/packaging/compose.yaml"
+must_pass "fitness-keys accepts a required-without-default ACTIVEDIQ_KEK_PROVIDER" "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf ': "${ACTIVEDIQ_KEK_PROVIDER:?must choose}"\n' >"$kct/packaging/run.sh"
+must_pass "fitness-keys accepts a shell guard requiring ACTIVEDIQ_KEK_PROVIDER (T-1650)" "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf 'export ACTIVEDIQ_KEK_PROVIDER="${ACTIVEDIQ_KEK_PROVIDER:-passphrase}"\n' >"$kct/packaging/run.sh"
+must_fail_with "fitness-keys FF-KEY-3 on a shell self-reference default (T-1650)" 'packaging/run.sh:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf 'ACTIVEDIQ_KEK_PROVIDER=${KP:?x}; ACTIVEDIQ_KEK_PROVIDER=passphrase\n' >"$kct/packaging/run.sh"
+must_fail_with "fitness-keys FF-KEY-3 on a default assigned after a compliant assignment on the same line (T-1650)" 'packaging/run.sh:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '<Wix><Component>\n  <Environment Id="e" Name="ACTIVEDIQ_KEK_PROVIDER" Value="passphrase" Action="set" />\n</Component></Wix>\n' >"$kct/packaging/windows/msi/Server.wxs"
+must_fail_with "fitness-keys FF-KEY-3 on a WiX <Environment Name=.. Value=..> ACTIVEDIQ_KEK_PROVIDER (T-1764)" 'packaging/windows/msi/Server.wxs:2 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows"; printf '[Environment]::SetEnvironmentVariable("ACTIVEDIQ_KEK_PROVIDER", "passphrase", "Machine")\n' >"$kct/packaging/windows/Set-Env.ps1"
+must_fail_with "fitness-keys FF-KEY-3 on SetEnvironmentVariable(name, value) for ACTIVEDIQ_KEK_PROVIDER (T-1764)" 'packaging/windows/Set-Env.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '<Wix><Environment Name="ACTIVEDIQ_KEK_PROVIDER" Value="" /></Wix>\n' >"$kct/packaging/windows/msi/Server.wxs"
+must_pass "fitness-keys accepts a WiX ACTIVEDIQ_KEK_PROVIDER with an empty Value" "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows"; printf 'Set-ItemProperty -Path $k -Name ACTIVEDIQ_KEK_PROVIDER `\n  -Value passphrase\n' >"$kct/packaging/windows/Set-Env.ps1"
+must_fail_with "fitness-keys FF-KEY-3 on a backtick-continued Set-ItemProperty -Name/-Value (T-1764)" 'packaging/windows/Set-Env.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows"; printf "New-Item -Path Env:\\\\ACTIVEDIQ_KEK_PROVIDER -Value 'passphrase'\n" >"$kct/packaging/windows/Set-Env.ps1"
+must_fail_with "fitness-keys FF-KEY-3 on New-Item -Path Env:\\NAME -Value (T-1764)" 'packaging/windows/Set-Env.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows"; printf '$required = @("ACTIVEDIQ_KEK_PROVIDER", "ACTIVEDIQ_KEK_DIR")\n' >"$kct/packaging/windows/Test-Env.ps1"
+must_fail_with "fitness-keys FF-KEY-3 fails closed on a preflight list that names ACTIVEDIQ_KEK_PROVIDER (T-1767: deny by default)" 'packaging/windows/Test-Env.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows"; printf '$required = @("ACTIVEDIQ_KEK_PROVIDER", "ACTIVEDIQ_KEK_DIR") # fitness-allow(FF-KEY-3): T-1767\n' >"$kct/packaging/windows/Test-Env.ps1"
+must_pass "fitness-keys accepts a name list carrying a reviewed allow comment with a ticket id (T-1767)" "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows"; printf '$a = @{Name='"'"'ACTIVEDIQ_KEK_PROVIDER'"'"';Value='"'"'x'"'"'}\nSet-ItemProperty @a\n' >"$kct/packaging/windows/Set-Env.ps1"
+must_fail_with "fitness-keys FF-KEY-3 on an unlisted setter, a PowerShell splat (T-1767)" 'packaging/windows/Set-Env.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf 'environment:\n  ACTIVEDIQ_KEK_PROVIDER:\n    passphrase\n' >"$kct/packaging/compose.yaml"
+must_fail_with "fitness-keys FF-KEY-3 on a YAML value continued on the next line (T-1767)" 'packaging/compose.yaml:2 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows"; printf '$env:ACTIVEDIQ_KEK_PROVIDER `\n  = "x"\n' >"$kct/packaging/windows/Set-Env.ps1"
+must_fail_with "fitness-keys FF-KEY-3 on a backtick-continued \$env: assignment (T-1767)" 'packaging/windows/Set-Env.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows"; printf 'ni Env:ACTIVEDIQ_KEK_PROVIDER -Value v\n' >"$kct/packaging/windows/Set-Env.ps1"
+must_fail_with "fitness-keys FF-KEY-3 on the ni alias (T-1767)" 'packaging/windows/Set-Env.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '<Wix><Package><Property Id="KEKPROVIDER" Secure="yes" />\n<Launch Condition="Installed OR KEKPROVIDER" Message="Choose a provider." />\n<Environment Name="ACTIVEDIQ_KEK_PROVIDER" Value="[KEKPROVIDER]" Action="set" /></Package></Wix>\n' >"$kct/packaging/windows/msi/Server.wxs"
+must_pass "fitness-keys accepts the WiX required-property form of ACTIVEDIQ_KEK_PROVIDER (T-1767)" "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '<Wix><Package><Property Id="KEKPROVIDER" Secure="yes" />\n<SetProperty Id="KEKPROVIDER" Value="passphrase" Before="LaunchConditions" Condition="NOT KEKPROVIDER" />\n<Launch Condition="Installed OR KEKPROVIDER" Message="Choose a provider." />\n<Environment Name="ACTIVEDIQ_KEK_PROVIDER" Value="[KEKPROVIDER]" Action="set" /></Package></Wix>\n' >"$kct/packaging/windows/msi/Server.wxs"
+must_fail_with "fitness-keys FF-KEY-3 on a WiX required property that a SetProperty gives a default (T-1767)" 'packaging/windows/msi/Server.wxs:4 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '<Wix><Package><Property Id="KEKPROVIDER" Secure="yes" />\n<Launch Condition="Installed OR KEKPROVIDER" Message="Choose a provider." />\n<Environment Name="ACTIVEDIQ_KEK_PROVIDER" Value="[KEKPROVIDER]" Action="set" /></Package></Wix>\n' >"$kct/packaging/windows/msi/Server.wxs"; printf '<Wix><Fragment><UI><Publish Dialog="d" Control="Next" Property="KEKPROVIDER" Value="passphrase" /></UI></Fragment></Wix>\n' >"$kct/packaging/windows/msi/UI.wxs"
+must_fail_with "fitness-keys FF-KEY-3 on a WiX required property that another .wxs of the MSI publishes a default for (T-1767)" 'packaging/windows/msi/Server.wxs:3 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '<Wix><Package><Property Id="KEKPROVIDER" Secure="yes" />\n<SetProperty Id="&#75;EKPROVIDER" Value="passphrase" Before="LaunchConditions" />\n<Launch Condition="Installed OR KEKPROVIDER" Message="Choose a provider." />\n<Environment Name="ACTIVEDIQ_KEK_PROVIDER" Value="[KEKPROVIDER]" Action="set" /></Package></Wix>\n' >"$kct/packaging/windows/msi/Server.wxs"
+must_fail_with "fitness-keys FF-KEY-3 on a WiX SetProperty whose Id is a character reference (T-1767)" 'packaging/windows/msi/Server.wxs:4 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '<Wix><Package><Property Id="KEKPROVIDER" Secure="yes" />\n<Launch Condition="Installed OR KEKPROVIDER" Message="Choose a provider." />\n<Environment Name="ACTIVEDIQ_KEK_PROVIDER" Value="[KEKPROVIDER]" Action="set" /></Package></Wix>\n' >"$kct/packaging/windows/msi/Server.wxs"; mkdir -p "$kct/packaging/windows/bundle"; printf '<Wix><Bundle><Chain><MsiPackage SourceFile="Server.msi"><MsiProperty Name="KEKPROVIDER" Value="passphrase" /></MsiPackage></Chain></Bundle></Wix>\n' >"$kct/packaging/windows/bundle/Bundle.wxs"
+must_fail_with "fitness-keys FF-KEY-3 on a WiX required property that a Burn bundle MsiProperty passes a default for (T-1767)" 'packaging/windows/msi/Server.wxs:3 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '<Wix><Package><Property Id="KEKPROVIDER" Secure="yes" />\n<Launch Condition="Installed OR KEKPROVIDER" Message="Choose a provider." />\n<Environment Name="ACTIVEDIQ_KEK_PROVIDER" Value="[KEKPROVIDER]" Action="set" /></Package></Wix>\n' >"$kct/packaging/windows/msi/Server.wxs"; mkdir -p "$kct/packaging/windows/ca"; printf 'session["KEKPROVIDER"] = "passphrase";\n' >"$kct/packaging/windows/ca/CustomActions.cs"
+must_fail_with "fitness-keys FF-KEY-3 on a WiX required property that a custom-action source sets (T-1767)" 'packaging/windows/msi/Server.wxs:3 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '<Wix><Property Id="ACTIVEDIQ_KEK_PROVIDER">passphrase</Property></Wix>\n' >"$kct/packaging/windows/msi/Server.wxs"
+must_fail_with "fitness-keys FF-KEY-3 on an XML element whose text content sets ACTIVEDIQ_KEK_PROVIDER (T-1767)" 'packaging/windows/msi/Server.wxs:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '<Wix><Package><Property Id="KEKPROVIDER" Secure="yes" />\n<Environment Name="ACTIVEDIQ_KEK_PROVIDER" Value="[KEKPROVIDER]" Action="set" /></Package></Wix>\n' >"$kct/packaging/windows/msi/Server.wxs"
+must_fail_with "fitness-keys FF-KEY-3 on a WiX property ref with no launch condition requiring it (T-1767)" 'packaging/windows/msi/Server.wxs:2 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; printf 'package keys\n\nfunc (k *KeySource) Lazy() { _ = `insert into tenant_keys (a) values (1)` }\n' >"$kct/internal/platform/keys/lazy.go"
 must_fail_with "fitness-keys FF-KEY-5 on an INSERT reachable from the KeySource" 'FF-KEY-5 \[insert-site\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; printf 'package keys\n\nvar _ = tablekind.Declare(tablekind.Table{Name: "public.tenant_keys", Entity: "DM-02", Kind: tablekind.Tenant})\n\nfunc Provision() { _ = `INSERT INTO tenant_keys` }\n' >"$kct/internal/platform/keys/store.go"
@@ -1763,7 +1980,7 @@ mk_msi() {
   mkdir -p "$d/obj"
   ( cd "$d" && printf '<?xml version="1.0"?>\n<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"><Product Id="*" Name="x" Language="1033" Version="1.0.0" Manufacturer="m" UpgradeCode="11111111-2222-3333-4444-555555555555"><Package Compressed="yes" InstallerVersion="500"/><Media Id="1" Cabinet="a.cab" EmbedCab="yes"/><Directory Id="TARGETDIR" Name="SourceDir"><Directory Id="AgentDir" Name="agent"><Component Id="C1" Guid="11111111-2222-3333-4444-555555555556"><File Id="F1" Source="obj/gen.wxs" KeyPath="yes"/><ServiceInstall Id="Svc" Name="activeDIQAgent" Type="ownProcess" Start="auto" ErrorControl="normal" Account="%s"/></Component></Directory></Directory><Feature Id="F" Level="1"><ComponentRef Id="C1"/></Feature></Product></Wix>\n' "$acct" >obj/gen.wxs \
     && wixl -o "$n.msi" obj/gen.wxs \
-    && printf 'MsiServiceConfig\tName\tEvent\tConfigType\tArgument\tComponent_\r\ns72\ts255\ti2\ti2\tL255\ts72\r\nMsiServiceConfig\tMsiServiceConfig\r\nc1\tactiveDIQAgent\t1\t3\t%s\tC1\r\nc2\tactiveDIQAgent\t1\t4\t%s\tC1\r\n' "$sid" "$privs" >MsiServiceConfig.idt \
+    && printf 'MsiServiceConfig\tName\tEvent\tConfigType\tArgument\tComponent_\r\ns72\ts255\ti2\ti2\tL255\ts72\r\nMsiServiceConfig\tMsiServiceConfig\r\nc1\tactiveDIQAgent\t1\t5\t%s\tC1\r\nc2\tactiveDIQAgent\t1\t6\t%s\tC1\r\n' "$sid" "$privs" >MsiServiceConfig.idt \
     && msibuild "$n.msi" -i MsiServiceConfig.idt ) >"$d/build.log" 2>&1 || { echo "PROOF FAILED: building $n.msi"; cat "$d/build.log"; fails=$((fails + 1)); }
   if [ -n "$ca" ]; then
     ( cd "$d" && printf 'Action\tType\tSource\tTarget\r\ns72\ti2\tS64\tS255\r\nCustomAction\tAction\r\n%s\r\n' "$ca" >CustomAction.idt && msibuild "$n.msi" -i CustomAction.idt ) >>"$d/build.log" 2>&1 || { echo "PROOF FAILED: adding a CustomAction to $n.msi"; fails=$((fails + 1)); }
@@ -1785,7 +2002,7 @@ mk_msi action 'NT SERVICE\activeDIQAgent' 3 SeChangeNotifyPrivilege "$(printf 'S
 mk_msi dacl 'NT SERVICE\activeDIQAgent' 3 SeChangeNotifyPrivilege
 add_idt dacl MsiLockPermissionsEx 'MsiLockPermissionsEx\tLockObject\tTable\tSDDLText\r\ns72\ts72\ts32\tL0\r\nMsiLockPermissionsEx\tMsiLockPermissionsEx\r\nL1\tSvc\tServiceInstall\tD:(A;;GA;;;WD)\r\n'
 mk_msi neverapplies 'NT SERVICE\activeDIQAgent' 3 SeChangeNotifyPrivilege
-add_idt neverapplies MsiServiceConfig 'MsiServiceConfig\tName\tEvent\tConfigType\tArgument\tComponent_\r\ns72\ts255\ti2\ti2\tL255\ts72\r\nMsiServiceConfig\tMsiServiceConfig\r\nc1\tactiveDIQAgent\t2\t3\t3\tC1\r\nc2\tactiveDIQAgent\t2\t4\tSeChangeNotifyPrivilege\tC1\r\n'
+add_idt neverapplies MsiServiceConfig 'MsiServiceConfig\tName\tEvent\tConfigType\tArgument\tComponent_\r\ns72\ts255\ti2\ti2\tL255\ts72\r\nMsiServiceConfig\tMsiServiceConfig\r\nc1\tactiveDIQAgent\t2\t5\t3\tC1\r\nc2\tactiveDIQAgent\t2\t6\tSeChangeNotifyPrivilege\tC1\r\n'
 mk_msi selfreg 'NT SERVICE\activeDIQAgent' 3 SeChangeNotifyPrivilege
 add_idt selfreg SelfReg 'File_\tCost\r\ns72\tI2\r\nSelfReg\tFile_\r\nF1\t0\r\n'
 mk_msi critical 'NT SERVICE\activeDIQAgent' 3 SeChangeNotifyPrivilege
@@ -1799,7 +2016,7 @@ must_fail_with "fitness-built-msi on a DACL row keyed to the service (service-co
 must_fail_with "fitness-built-msi on settings that only apply on uninstall" 'does not apply on install' builtmsi -glob "$bm/neverapplies/neverapplies.msi"
 must_fail_with "fitness-built-msi on a SelfReg row (code run at install)" 'SelfReg row "F1"' builtmsi -glob "$bm/selfreg/selfreg.msi"
 must_fail_with "fitness-built-msi on a critical ErrorControl" 'ErrorControl' builtmsi -glob "$bm/critical/critical.msi"
-must_fail_with "fitness-built-msi when no MSI exists and one is required (release job)" 'no built MSI found' builtmsi -require -glob "$bm/none/*.msi"
+must_fail_with "fitness-built-msi when no MSI exists and one is required (release job)" 'no built MSI found \(-require\)' builtmsi -require -glob "$bm/none/*.msi"
 must_pass "fitness-built-msi prints inactive, not a pass, when no MSI exists" bash -c "go run ./tools/fitness/builtmsi -glob '$bm/none/*.msi' | grep -q '^fitness-built-msi: inactive'"
 
 # --- fitness-sso (T-0211, console-sso.md §13 FIT-SSO-1/2), the real CLI on throw-away trees ---------
@@ -1888,6 +2105,65 @@ sed -i 's/"S-5"/"S-6"/' "$ss/b/internal/platform/authn/sso/saml/c_test.go"
 must_fail_with "fitness-sso on a corpus record with no subtest" 'subtest-missing.*S-5' sso -root "$ss/b"
 sed -i 's/"S-6"/"S-5"/; s/t.Run(id, func(t \*testing.T) {})/t.Run(id, func(t *testing.T) { if id == "S-3" { t.Skip("x") } })/' "$ss/b/internal/platform/authn/sso/saml/c_test.go"
 must_fail_with "fitness-sso on a skipped corpus subtest" 'TestCorpus/S-3 .*subtest-skip' sso -root "$ss/b"
+
+# --- fitness-connector-repl (connector-contract v1.3 RX1-RX6, T-1724), the real CLI on throw-away trees ----
+crbin="$tmp/connectorrepl"
+go build -o "$crbin" ./tools/fitness/connectorrepl || fails=$((fails + 1))
+mk_repl() { # mk_repl <dir>: a clean module with the decoder package, its tests, the allow-list and the contract page
+  local d=$1 r=$1/internal/connector/ad/replxml
+  mkdir -p "$r" "$d/internal/agent" "$d/internal/connector/ad" "$d/internal/proto/activediq/connector/v1" "$d/tools/fitness/connectorrepl" "$d/knowledge/development/architecture"
+  printf 'module cr.test\n\ngo 1.22\n' >"$d/go.mod"
+  printf 'package replxml\n\nimport (\n\t"bytes"\n\t"encoding/xml"\n)\n\nvar errDirective error\n\nfunc parse(b []byte) error {\n\td := xml.NewDecoder(bytes.NewReader(b))\n\td.Strict = true\n\tfor {\n\t\ttok, err := d.Token()\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t\tswitch tok.(type) {\n\t\tcase xml.Directive:\n\t\t\treturn errDirective\n\t\t}\n\t}\n}\n' >"$r/parse.go"
+  { printf 'package replxml\n\nimport "testing"\n\n'
+    for t in Neighbors PendingOps Failures AttrMetaData ValueMetaData; do printf 'func FuzzDecode%s(f *testing.F) { f.Add([]byte("a")); f.Fuzz(func(t *testing.T, b []byte) {}) }\n' "$t"; done
+    printf 'func Test_replxml_hostile_corpus(t *testing.T) {}\n'; } >"$r/fuzz_test.go"
+  printf 'package ad\n\nimport "testing"\n\nfunc TestReadReplicationStatus_no_repsFrom(t *testing.T) {}\n' >"$d/internal/connector/ad/r_test.go"
+  printf 'package connectorv1\n\nimport "testing"\n\nfunc TestServiceRPCs(t *testing.T) {}\nfunc TestOperationNumbersAreStable(t *testing.T) {}\n' >"$d/internal/proto/activediq/connector/v1/reserved_test.go"
+  printf 'package agent\n\nimport _ "encoding/xml"\n' >"$d/internal/agent/render.go"
+  printf 'internal/agent/render.go | event XML from the agent host\n' >"$d/tools/fitness/connectorrepl/xmlusers.txt"
+  printf 'RX1 allow-list: internal/agent/render.go\n' >"$d/knowledge/development/architecture/connector-contract.md"
+}
+cr() { "$crbin" -root "$cr_root" "$@"; }
+cr_root="$tmp/cr0"; mk_repl "$cr_root"
+must_pass "fitness-connector-repl on a clean tree (static, bound tests)" cr
+printf 'package replstatus\n\nimport "encoding/xml"\n\nvar _ xml.Name\n' >"$cr_root/internal/agent/other.go"
+must_fail_with "fitness-connector-repl RX1 on encoding/xml outside replxml" 'internal/agent/other.go: \[RX1\]' cr -static-only
+printf 'internal/agent/render.go | a\ninternal/agent/other.go | b\n' >"$cr_root/tools/fitness/connectorrepl/xmlusers.txt"
+must_fail_with "fitness-connector-repl RX1 on an allow-list entry the contract page does not name" '\[RX1\].*does not name it' cr -static-only
+rm "$cr_root/internal/agent/other.go"; printf 'internal/agent/render.go | event XML from the agent host\n' >"$cr_root/tools/fitness/connectorrepl/xmlusers.txt"
+sed -i 's/d.Strict = true/d.Strict = false/' "$cr_root/internal/connector/ad/replxml/parse.go"
+must_fail_with "fitness-connector-repl RX2 on a non-strict decoder" '\[RX2\].*Strict' cr -static-only
+sed -i 's/d.Strict = false/d.Strict = true/; s/return errDirective/_ = errDirective/' "$cr_root/internal/connector/ad/replxml/parse.go"
+must_fail_with "fitness-connector-repl RX2 on a Directive case that does not return" '\[RX2\].*xml.Directive' cr -static-only
+sed -i 's/_ = errDirective/return errDirective/; s#"encoding/xml"#"encoding/xml"\n\t_ "os"#' "$cr_root/internal/connector/ad/replxml/parse.go"
+must_fail_with "fitness-connector-repl RX2 on a forbidden import" '\[RX2\].*deny list' cr -static-only
+sed -i '/_ "os"/d' "$cr_root/internal/connector/ad/replxml/parse.go"
+sed -i 's/func Test_replxml_hostile_corpus(t \*testing.T) {}/func Test_replxml_hostile_corpus(t *testing.T) { t.Fatal("corpus file not refused") }/' "$cr_root/internal/connector/ad/replxml/fuzz_test.go"
+must_fail_with "fitness-connector-repl RX3 on a failing hostile corpus test" '\[RX3\]' cr
+sed -i 's/t.Fatal("corpus file not refused")//' "$cr_root/internal/connector/ad/replxml/fuzz_test.go"
+sed -i 's/^func FuzzDecodeFailures/func NotFuzzDecodeFailures/' "$cr_root/internal/connector/ad/replxml/fuzz_test.go"
+must_fail_with "fitness-connector-repl RX4 on a missing fuzz target" '\[RX4\].*FuzzDecodeFailures is missing' cr -static-only
+sed -i 's/^func NotFuzzDecodeFailures/func FuzzDecodeFailures/' "$cr_root/internal/connector/ad/replxml/fuzz_test.go"
+sed -i 's/f.Fuzz(func(t \*testing.T, b \[\]byte) {})/f.Fuzz(func(t *testing.T, b []byte) { if len(b) > 0 \&\& b[0] != 0x61 { t.Fatal("seeded crash") } })/' "$cr_root/internal/connector/ad/replxml/fuzz_test.go"
+must_fail_with "fitness-connector-repl RX4 nightly-style fuzz run names the crash input" '\[RX4\].*testdata/fuzz/FuzzDecodeNeighbors/.*commit it' cr -fuzz -fuzz-time 5s
+rm -rf "$cr_root/internal/connector/ad/replxml/testdata"
+sed -i 's/ if len(b) > 0 && b\[0\] != 0x61 { t.Fatal("seeded crash") }//' "$cr_root/internal/connector/ad/replxml/fuzz_test.go"
+printf 'package ad\n\nvar a = "msDS-ReplRepsFrom"\n' >"$cr_root/internal/connector/ad/a.go"
+must_fail_with "fitness-connector-repl RX6 on repsFrom in a non-test connector file" 'a.go:3: \[RX6\]' cr -static-only
+rm "$cr_root/internal/connector/ad/a.go"
+sed -i 's/func TestReadReplicationStatus_no_repsFrom(t \*testing.T) {}/func TestReadReplicationStatus_no_repsFrom(t *testing.T) { t.Skip("x") }/' "$cr_root/internal/connector/ad/r_test.go"
+must_fail_with "fitness-connector-repl RX6 on a skipped no_repsFrom test" '\[RX6\].*skip' cr
+sed -i 's/ t.Skip("x")//' "$cr_root/internal/connector/ad/r_test.go"
+rm "$cr_root/internal/proto/activediq/connector/v1/reserved_test.go"
+must_fail_with "fitness-connector-repl RX5 on a missing reserved_test.go count test" '\[RX5\]' cr
+# RX5, the proto half: the real contract with one edit, judged by fitness-proto
+rx5="$tmp/rx5"; mkdir -p "$rx5"; cp -r proto/. "$rx5/"
+must_pass "fitness-proto RX5 on the real contract" go run ./tools/fitness/proto "$rx5"
+sed -i 's/  uint32 max_concurrency = 5;/  uint32 max_concurrency = 5;\n  bytes raw_xml = 6;/' "$rx5/activediq/connector/v1/replication.proto"
+must_fail_with "fitness-proto RX5 on a bytes field in the ReadReplicationStatus request" '\[RX5\]' go run ./tools/fitness/proto "$rx5"
+cp proto/activediq/connector/v1/replication.proto "$rx5/activediq/connector/v1/replication.proto"
+sed -i 's/OPERATION_READ_REPLICATION_STATUS = 9;/OPERATION_READ_REPLICATION_STATUS = 19;/' "$rx5/activediq/connector/v1/common.proto"
+must_fail_with "fitness-proto RX5 on OPERATION_READ_REPLICATION_STATUS renumbered" '\[RX5\].*must exist and be 9' go run ./tools/fitness/proto "$rx5"
 
 # --- fitness-group-member (connector-contract §8.10.8 GM1-GM4, T-1916), the real CLI on throw-away trees ----
 gmbin="$tmp/fitness-group-member"; go build -o "$gmbin" ./tools/fitness/groupmember

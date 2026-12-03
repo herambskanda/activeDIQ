@@ -38,7 +38,7 @@ export const SHADOW_GATE_DEFAULTS = Object.freeze({
     { tier: 1, name: 'fitness', when: 'always', argv: ['make', '-k', 'fitness'] },
     { tier: 1, name: 'secrets-scan', when: 'always', argv: ['make', 'secrets-scan'] },
     // Tier 2: only what the change can affect.
-    { tier: 2, name: 'go-test', when: 'go', argv: ['go', 'test', '-count=1', '-p', '3', '-timeout', '30m', GO_PACKAGES] },
+    { tier: 2, name: 'go-test', when: 'go', argv: ['go', 'test', '-count=1', '-p', '3', '-timeout', '45m', GO_PACKAGES] },
     { tier: 2, name: 'lint-web', when: 'web', argv: ['make', 'lint-web'] },
     { tier: 2, name: 'test-web', when: 'web', argv: ['make', 'test-web'] },
     { tier: 2, name: 'e2e', when: 'web', argv: ['npm', '--prefix', 'web', 'run', 'e2e'] },

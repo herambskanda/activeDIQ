@@ -162,6 +162,8 @@ type LocalCredentials struct {
 	Pending  *PendingStore
 	Keys     KeySource
 	Audit    audit.Sink // bound to DB (audit.NewChainer)
+	// Sources is the console source-CIDR allow-list AN-8 honours (rule 4); the zero value reads it from DB.
+	Sources SourceAllow
 	// Tenant is the install's tenant, or false while it is not ready. The sign-in request names none.
 	Tenant func() (tenant.ID, bool)
 	// MaxKeys caps the throttle key table (DefaultThrottleKeys when 0). LatencyFloor is the least time
@@ -325,6 +327,13 @@ func (l *LocalCredentials) begin(ctx context.Context, username string, password 
 	if !ok {
 		return PendingHandle{}, errors.New("authn: the install's tenant is not ready")
 	}
+	// Rule 4: the console source-CIDR allow-list is decided by the source address alone, before any
+	// name-dependent work: no key, no throttle row, no evaluation.
+	if refused, err := l.refuseSource(ctx, t, from); err != nil {
+		return PendingHandle{}, err
+	} else if refused {
+		return PendingHandle{}, ErrSignInRefused
+	}
 	name, nameOK := NormaliseUsername(username)
 	if !nameOK { // still one key and one verification: an unusable name is just a name that never matches
 		name = strings.TrimSpace(username)
@@ -402,13 +411,20 @@ WHERE c.tenant_id = $1::uuid AND c.username_norm = $2`, t.String(), name).Scan(&
 			if err := l.resetThrottle(ctx, tx, t, key); err != nil {
 				return err
 			}
-			return l.record(ctx, tx, t, KindSignInPasswordSucceeded, key, acct, from, now)
+			if err := l.record(ctx, tx, t, KindSignInPasswordSucceeded, key, acct, from, now); err != nil {
+				return err
+			}
+			// The owner alert is written with the outcome and nothing waits on it (RULING AN8-A1).
+			return l.recordUsed(ctx, tx, t, acct, from, now)
 		}
 		who := ""
 		if matched {
 			who = acct // the name matched an account: only then may the log name it (rule 2g)
 		}
-		return l.record(ctx, tx, t, KindSignInPasswordFailed, key, who, from, now)
+		if err := l.record(ctx, tx, t, KindSignInPasswordFailed, key, who, from, now); err != nil {
+			return err
+		}
+		return l.countFailure(ctx, tx, t, from, now)
 	})
 	if err != nil {
 		return PendingHandle{}, err

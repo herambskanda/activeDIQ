@@ -9,6 +9,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -82,6 +83,10 @@ func (l *incLab) cycle(t *testing.T) dsync.IncrementalReport {
 	t.Helper()
 	rep, err := l.eng.IncrementalCycle(l.ctx, l.tid, connection.ID(l.cid), l.nc, l.lease)
 	if err != nil {
+		var fe *dsync.FeedError
+		if errors.As(err, &fe) {
+			t.Fatalf("IncrementalCycle: %v (cause %v) (report %+v)", err, fe.Err, rep)
+		}
 		t.Fatalf("IncrementalCycle: %v (report %+v)", err, rep)
 	}
 	return rep
@@ -101,7 +106,7 @@ func newIncLab(t *testing.T, s *storetest.Server) *incLab {
 	}
 	nc := inventory.GUID(strings.ToLower(string(all[0].DirectoryIdentity)))
 	eng := &dsync.Engine{Tenants: r.db, Conns: r.conns, Domains: connectionDomains{conns: r.conns}, Source: rsrc,
-		Ingester: dsync.NewIngester(), Cursors: dsync.Store{}, Reconciler: dsync.NewIngester(), FeedCursors: dsync.Store{}, Passes: inventory.Writer{}}
+		Ingester: dsync.NewIngester(), Cursors: dsync.Store{}, Cycles: dsync.Cycles{}, Reconciler: dsync.NewIngester(), FeedCursors: dsync.Store{}, Passes: inventory.Writer{}}
 	feed, err := client.NewChangeFeedReader(r.conns, r.src, allManaged{})
 	if err != nil {
 		t.Fatal(err)
@@ -236,13 +241,20 @@ func TestLabIncrementalCycle(t *testing.T) {
 		if dn, st, ok := l.row(t, renG); !ok || st != "live" || !strings.EqualFold(dn, renamedDN) {
 			t.Errorf("renamed user: %q %q %v, directory %q", dn, st, ok, renamedDN)
 		}
-		// Samba's DirSync shows a tombstone (and a removed link) only to an administrator, and the lab service
-		// account must not be one (V7 refuses it): the deletion reaches inventory by the resync below. The
-		// delivered-deletion path is the fake-feed engine test and T-1282 on Windows.
-		// The feed's member values carry no GUID (the DirSync request has no extended-DN control), so the
-		// patch cannot name the added member and does not apply it (T-1197, fail closed): the group edge
-		// arrives with the resync below. Delivering it incrementally is T-2056.
-		t.Logf("group edge for the added member after the incremental cycle: %v", l.activeMembers(t, grpG)[newG])
+		// Acceptance 2 (T-2056): the lab service account (not an administrator, V7) has read on CN=Deleted
+		// Objects (lab/seed/post-start.sh), which is the right Samba needs to hand it a tombstone. The
+		// deletion and the removed member arrive through the feed, with no resync.
+		if _, st, ok := l.row(t, delG); !ok || st == "live" {
+			t.Errorf("deleted user after the incremental cycle: state %q found %v, want not live (T-2056)", st, ok)
+		}
+		if l.activeMembers(t, grpG)[delG] {
+			t.Error("the deleted user is still an active member after the incremental cycle (T-2056)")
+		}
+		// Acceptance 1 (T-2056): the DirSync request carries the extended-DN control, so the added member
+		// arrives with its GUID and the patch names it: the active edge exists without a resync.
+		if !l.activeMembers(t, grpG)[newG] {
+			t.Error("no active group edge for the added member after the incremental cycle (T-2056)")
+		}
 		_, after := l.passAt(t)
 		if !after.After(before) {
 			t.Errorf("pass watermark did not move: %s -> %s", before, after)

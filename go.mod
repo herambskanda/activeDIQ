@@ -3,6 +3,7 @@ module github.com/skenzeriq/activediq
 go 1.27.4
 
 require (
+	github.com/alexbrainman/sspi v0.0.0-20250919150558-7d374ff0d59e
 	github.com/beevik/etree v1.7.0
 	github.com/bufbuild/protocompile v0.14.1
 	github.com/go-asn1-ber/asn1-ber v1.5.8-0.20250403174932-29230038a667

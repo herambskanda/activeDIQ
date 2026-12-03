@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -310,5 +311,29 @@ func TestVerifyConnectionSendsPinsAndFoldsC13Groups(t *testing.T) {
 	bad.PinnedC13 = []string{"not-a-guid"}
 	if _, err := cl.VerifyConnection(context.Background(), bad); !errors.Is(err, ErrVerifyInput) || fv.got != nil {
 		t.Fatalf("malformed pin: %v", err)
+	}
+}
+
+func TestVerifyConnectionFoldsTheWholeTier0Set(t *testing.T) {
+	set := &connectorv1.VerifyConnectionResponse{Event: &connectorv1.VerifyConnectionResponse_Tier0Set{
+		Tier0Set: &connectorv1.Tier0SetChunk{Members: []*connectorv1.Tier0Member{
+			{Object: g16(0x34), Basis: []connectorv1.Tier0Basis{connectorv1.Tier0Basis_TIER0_BASIS_C2_PROTECTED_GROUP_MEMBER}},
+			{Object: g16(0x35), Basis: []connectorv1.Tier0Basis{connectorv1.Tier0Basis_TIER0_BASIS_C5_DOMAIN_CONTROLLER, connectorv1.Tier0Basis_TIER0_BASIS_C15_DC_SITE}},
+			{Object: g16(0x36)}, // no basis: not tier0, not kept
+		}}}}
+	st := &fakeStream{msgs: []*connectorv1.VerifyConnectionResponse{header(), set,
+		completed(connectorv1.VerificationVerdict_VERIFICATION_VERDICT_PASS, 0, 3,
+			chk(connectorv1.VerificationCheck_VERIFICATION_CHECK_V5_IDENTITY, connectorv1.CheckOutcome_CHECK_OUTCOME_PASS))}}
+	cl, _ := newVerifyClient(st, fixedScope{})
+	res, err := cl.VerifyConnection(context.Background(), vreq())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []connection.Tier0Member{
+		{Object: "01020304-0506-0708-090a-0b0c0d0e0f34", Bases: []string{"C2"}},
+		{Object: "01020304-0506-0708-090a-0b0c0d0e0f35", Bases: []string{"C5", "C15"}},
+	}
+	if !reflect.DeepEqual(res.Tier0Set, want) {
+		t.Fatalf("Tier0Set = %v, want %v", res.Tier0Set, want)
 	}
 }

@@ -37,7 +37,7 @@ We will let a dependent start on a **stacked branch**, and keep every merge-time
 5. **After the dependency merges**, `dep_tip` is an ancestor of main; the dependent is no longer stale-able, `links.stack` is cleared, and its merge into main (`--no-ff`) brings in only its own commits.
 6. **Dependency rejected for good** (cancelled/superseded): dependents are marked stale with reason `dependency-cancelled` and handed to factory-director triage; nothing is auto-merged.
 
-**Traded away, stated plainly.** We give up *"every worker builds only on gated code"*. A stacked worker's tests, and anything its author learns about the dependency, run against code that may still be refused by the gate. We keep *"main only gains code that passed the gate, on the exact tree it will become"* and add *"a ticket reaches main only after all its dependencies"*. The cost of the trade is bounded wasted work (one rebase, or one rework, per failed dependency, capped by depth 2), measured by the metric in Consequences.
+**Traded away, stated plainly.** We give up *"every worker builds only on gated code"*. A stacked worker's tests, and anything its author learns about the dependency, run against code that may still be refused by the gate. We keep *"main only gains code that passed the gate, on the exact tree it will become"* (narrowed on 2026-12-02 by [amendment A1](#amendment-a1-2026-12-02-the-pre-merge-gate-runs-what-a-change-affects)) and add *"a ticket reaches main only after all its dependencies"*. The cost of the trade is bounded wasted work (one rebase, or one rework, per failed dependency, capped by depth 2), measured by the metric in Consequences.
 
 ## Alternatives considered
 
@@ -71,3 +71,26 @@ CI job `fitness-merge-order` in `make ci` (node tests under `factory/test/` plus
 - **Same-train case is forbidden.** A dependency that lands in the same train as its dependent does not count as "merged to main" (rule 3). M1 asserts this explicitly at `train_size` > 1: the dependent is excluded from the train until the dependency's merge commit exists, and M5 (a) requires the dependency's merge to be an *earlier* ancestor, never the same one.
 
 The ADR is `accepted` only when M1–M5 are green in `make ci` on `main`.
+
+## Amendment A1 (2026-12-02): the pre-merge gate runs what a change affects
+
+**Decided by** heramb (CEO), "option A", 2026-12-02. This replaces, for the factory's merge gate, the rule that every merge passes the whole of `make ci` on the exact tree it becomes (this ADR's *"main only gains code that passed the gate, on the exact tree it will become"*, and the first row of [factory-merge-workflow](../architecture/factory-merge-workflow.md)). M1-M5 and merge order are unchanged.
+
+**Why.** A merge took 85-140 minutes of gate time. Over the last 98 merges one ticket needed a median 9 % of the Go test work; the rest re-proved code that had not changed.
+
+**Rule now.**
+
+1. *Before a merge*, on the exact merge tree: the jobs of `make ci` and the Go tests that the change can affect (`factory/lib/affected.mjs`). Anything the planner does not understand runs everything: `go.mod`/`go.sum`, a Makefile or `*.mk`, `tools/ci/`, a path of no known class, a file under `cmd/` or `internal/` that no package or test accounts for, a job without a rule, a planning error.
+2. *After merges*, in the background: the whole of `make ci` on `main` (`dispatcher.post_merge_verify`). A finding that the last green full run did not have, seen twice, raises one P0 ticket naming the merges since that run, and every merge runs the whole of `make ci` again until a full run is green.
+3. *Fail closed.* A full run that times out, is killed or hangs gives no verdict and accepts nothing. Two in a row, or 24 hours without any verdict while `main` moves, also bring back the full pre-merge gate and open a CEO action. An unreadable state file does the same.
+4. A partial result is never saved or reused as the result of the full command for a tree.
+
+**Trade accepted by the owner.** A bad change can sit on `main` until the background run finds it, and later merges can build on it. What can slip: a read the planner's source analysis misses (a path assembled from non-literals, or read by a subprocess), a check judged by something outside the tree (the date, a vulnerability database, a container image, git refs), a gate proof (`ci-proof`) whose outcome depends on product code compiled into a gate tool, and an interaction between two changes gated separately.
+
+**Rollback.** `dispatcher.pre_merge.affected_only: null` (the gate runs all of `make ci` again at once).
+
+## Recorded waivers
+
+Waivers live in `KNOWN_EXCEPTIONS` in `factory/lib/fitness-merge-order.mjs`, exact per (merge commit, dependency), each with a ticket.
+
+- **2026-11-13 — T-1946:** `Merge T-1101` (`1514a36ef`) landed 2026-11-12 while its dependency T-1100 was still blocked and unmerged. Merge history cannot be rewritten, so M5 would stay red forever. Waives that one pair only; any other pair, or another merge of T-1101, still fails. Approved by principal-engineer; the CEO is informed by notice because it relaxes a gate.

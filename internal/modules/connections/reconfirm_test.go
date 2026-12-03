@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/skenzeriq/activediq/internal/directory/attr/secretattr"
 	"testing"
 	"time"
 
@@ -61,8 +62,7 @@ type rcEnv struct {
 
 func newRCEnv(t *testing.T, s *storetest.Server) *rcEnv {
 	t.Helper()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	tid := tenanttest.Seed(t, d.ExecOwner, "A")
 	db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 	if err != nil {
@@ -88,7 +88,7 @@ func newRCEnv(t *testing.T, s *storetest.Server) *rcEnv {
 		t.Fatal(err)
 	}
 	rec := &recorder{}
-	runner, err := operation.NewRunner(operation.Config{DB: db, Audit: rec, Registry: r, Now: time.Now,
+	runner, err := operation.NewRunner(operation.Config{SecretAttr: secretattr.IsStatic, DB: db, Audit: rec, Registry: r, Now: time.Now,
 		Authz: grantAll{ownerHex: true, helperHex: true}})
 	if err != nil {
 		t.Fatal(err)
