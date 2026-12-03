@@ -218,6 +218,11 @@ func (g *Grants) CreateRole(ctx context.Context, tx store.Tx, by authority.Chain
 	if err != nil {
 		return err
 	}
+	for _, b := range BuiltInRoles() {
+		if b.Name == name {
+			return ErrExists
+		}
+	}
 	var n int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM public.authz_roles WHERE tenant_id = $1::uuid AND (id = $2::uuid OR role_name = $3)`, tn.String(), id, name).Scan(&n); err != nil {
 		return fmt.Errorf("rbac: reading roles: %w", err)

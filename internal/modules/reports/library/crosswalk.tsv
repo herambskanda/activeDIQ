@@ -5,7 +5,7 @@
 All Users	usr-01	Users	all	
 Enabled Users	usr-01	Users	enabled	
 Disabled Users	usr-01	Users	disabled	
-Users Without Managers	usr-01	Users	-	needs the manager attribute (T-1041)
+Users Without Managers	usr-01	Users	without_manager	
 Recently Created Users	usr-01	Users	recently_created	
 Account Expired Users	usr-02	Account expiry	expired	
 Recently Account Expired Users	usr-02	Account expiry	recently_expired	
@@ -66,3 +66,19 @@ Recently Deleted Computers	cmp-03	Computer changes	deleted
 Recently Modified Contacts	ctc-02	Contact changes	modified	
 Recently Deleted Contacts	ctc-02	Contact changes	deleted	
 Recently Modified OUs	ou-02	OU changes	modified	
+Dial-in Allow Access	usr-07	Sign-in and access settings	dialin_allow	
+Dial-in Deny Access	usr-07	Sign-in and access settings	dialin_deny	
+Smart Card Enabled Users	usr-07	Sign-in and access settings	smartcard	
+Logon Hour Based Report	usr-07	Sign-in and access settings	logon_hours	
+Photo Based Reports	usr-08	Profile settings	photo_with	
+Users With Logon Script	usr-08	Profile settings	script_with	
+Users Without Logon Script	usr-08	Profile settings	script_without	
+Skype for Business/Lync Enabled Users	usr-09	Skype for Business / Lync	enabled	
+Skype for Business/Lync Disabled Users	usr-09	Skype for Business / Lync	disabled	
+Users With Empty Attributes	usr-11	Attribute completeness	empty_mail	
+Users With Duplicate Attributes	usr-11	Attribute completeness	-	needs a duplicate-count column in the engine (T-2205)
+All Managers	usr-12	Managers	all_managers	
+Manager Based Users	usr-12	Managers	manager_based	
+Users in More than One Group	usr-13	Users in more than one group	more_than_one	
+Users Only Members of Domain Users Group	grp-06	Users only in Domain Users	only_domain_users	
+Computers with Duplicate Attributes	cmp-04	Computers with duplicate attributes	dns_host_name	

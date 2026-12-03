@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -21,13 +22,27 @@ var stepUpActions = map[string]bool{
 	"ad.user.unlock":        true,
 }
 
+// enrolmentResetActions are the Actions that revoke a user's authenticator enrolment (ENH-09 §6.4). The ID is
+// reserved for the technician-reset ticket; it is not in stepUpActions yet. A TOTP may never verify the caller
+// for the reset of that same TOTP (AC-ENR-7), so Authorise refuses the pair whatever stepUpActions later holds.
+var enrolmentResetActions = map[string]bool{
+	"authn.enrolment.reset": true,
+}
+
+// factorMayAuthorise is the rule that the factor being reset cannot vouch for its own reset.
+func factorMayAuthorise(f Factor, action string) bool {
+	return !(f == FactorTOTP && enrolmentResetActions[action])
+}
+
 // Grant is a spent, verified challenge. Only Authorise builds one, so holding a Grant is the proof that a
-// caller was verified for this technician, target, Action and operation.
+// caller was verified for this technician, target, operation and the fixed set of Actions that operation
+// runs. The help desk's "Reset & unlock" is one operation of two Actions (ADM-136, ENH-09 4.16): one
+// challenge, spent once, covers exactly those Actions under that operation ID and nothing else.
 type Grant struct {
 	tenant     tenant.ID
 	technician string
 	target     Target
-	action     string
+	actions    []string // sorted, de-duplicated, each in stepUpActions
 	operation  step.OperationID
 	factor     Factor
 	challenge  string
@@ -39,13 +54,17 @@ func (g Grant) Factor() Factor { return g.factor }
 // ChallengeID names the challenge the Grant came from.
 func (g Grant) ChallengeID() string { return g.challenge }
 
-// Bind returns req with its step-up satisfied by the verified caller. It refuses a request that is not the
-// exact one the challenge was spent on: another tenant, requester, Action, operation or target.
+// Actions are the Actions the Grant covers, for the audit trail.
+func (g Grant) Actions() []string { return append([]string(nil), g.actions...) }
+
+// Bind returns req with its step-up satisfied by the verified caller. It refuses a request that is not one
+// the challenge was spent on: another tenant, requester, operation or target, or an Action outside the set
+// the Grant was issued for.
 func (g Grant) Bind(req operation.Request) (operation.Request, error) {
 	if g.challenge == "" {
 		return req, ErrRefused
 	}
-	if req.Tenant != g.tenant || string(req.Actor.Requester.ID) != g.technician || string(req.Action) != g.action || req.Operation != g.operation {
+	if req.Tenant != g.tenant || string(req.Actor.Requester.ID) != g.technician || !slices.Contains(g.actions, string(req.Action)) || req.Operation != g.operation {
 		return req, ErrRefused
 	}
 	var in struct {

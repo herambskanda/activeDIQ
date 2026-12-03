@@ -6,6 +6,7 @@
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { readInput, safely, who, repoRoot, appendEvent, short, readJson, stateDir, loadConfig } from './_common.mjs';
+import { killReason } from './kill-guard.mjs';
 
 const SECRET_PATTERNS = [
   [/-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----/, 'a private key'],
@@ -54,6 +55,11 @@ function checkBash(cmd, me, input) {
   // Workers never push: merging is the dispatcher's job; publishing is a CEO-level act.
   if (me.kind === 'worker' && /\bgit\s+push\b/.test(c)) {
     return 'workers do not push. Commit on your ticket branch; the dispatcher merges after QA.';
+  }
+  // Workers stop only their own run's processes: the merge gate runs beside them under the same names (kill-guard.mjs).
+  if (me.kind === 'worker') {
+    const why = killReason(cmd, me.run);
+    if (why) return `this would stop processes you did not start (${why}). Keep the pid of what you start (\`cmd & pid=$!\`, then \`kill "$pid"\` in the same command), use \`kill %1\`, or kill a numeric pid of a process this run started.`;
   }
   // Code tickets commit only on their ticket branch. Non-code tickets (specs, docs, research)
   // work in the main checkout and commit their own files there, so code worktrees can see them.
@@ -111,6 +117,11 @@ function checkWrite(t, me, input) {
       return `workers may only write inside the repository or their worktree (attempted ${abs}).`;
     }
   }
+  // Code tickets never edit a role's shared MEMORY.md (T-1616): it collides in the merge train.
+  if (me.kind === 'worker' && isCodeTicket(me.ticket)) {
+    const why = sharedMemoryWriteReason(rel, me.ticket) || sharedMemoryWriteReason(path.relative(input.cwd || process.cwd(), abs), me.ticket);
+    if (why) return why;
+  }
   // Verifier roles never modify product code: only their memory, shared memory and QA evidence.
   const role = input.agent_id ? input.agent_type : (process.env.FACTORY_ROLE || input.agent_type);
   if (VERIFIER_WRITE_ALLOW[role]) {
@@ -125,6 +136,13 @@ function checkWrite(t, me, input) {
     if (re.test(content)) return `the content looks like ${what}. Secrets never go into files in the repository.`;
   }
   return null;
+}
+
+/** Block reason for a ticket worker writing a role's shared MEMORY.md (mirrors factory/lib/memoryfragments.mjs; hooks stay standalone). */
+function sharedMemoryWriteReason(rel, ticket) {
+  const m = /^\.claude\/agent-memory\/([^/]+)\/MEMORY\.md$/.exec(rel.split(path.sep).join('/'));
+  if (!m || !ticket) return null;
+  return `do not edit ${rel} on a ticket branch: every ticket of the role collides on it in the merge train. Write .claude/agent-memory/${m[1]}/fragments/${ticket}.md instead; the garden pass consolidates fragments into MEMORY.md on main.`;
 }
 
 /** True when the ticket's type is code-bearing (config.dispatcher.code_types). Unknown → true. */

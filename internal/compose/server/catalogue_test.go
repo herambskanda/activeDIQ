@@ -16,7 +16,7 @@ import (
 // Every permission a built-in role holds and every module-declared one is in the catalogue, sorted and unique.
 func TestPermissionCatalogueIsComplete(t *testing.T) {
 	c := bootedCatalogue()
-	for _, p := range append([]string{"directory.read", "siem.destination.read", "operation.approve", "objects.user.delete"}, "connections.takeover.attest", "reports.run", "reports.export", "reports.schedule", "reports.schedule.manage_all", "reports.deliver.external") {
+	for _, p := range append([]string{"directory.read", "siem.destination.read", "operation.approve", "objects.user.delete"}, "connections.takeover.attest", "reports.run", "reports.export", "reports.schedule", "reports.schedule.manage_all", "reports.deliver.external", "bitlocker.key.read") {
 		if !c.Has(p) {
 			t.Errorf("catalogue lacks %q", p)
 		}
@@ -47,7 +47,7 @@ func TestBuildRefusesOperationWithPermissionMissingFromCatalogue(t *testing.T) {
 			cat = append(cat, s)
 		}
 	}
-	_, err = buildAPIPortsWith(cfg, p, cat, failClosedPorts(testLimiter(t)))
+	_, err = buildAPIPortsWith(cfg, p, cat, failClosedPorts(testLimiter(t)), nil)
 	if err == nil || !strings.Contains(err.Error(), "directory.read") {
 		t.Fatalf("want a build error naming directory.read, got %v", err)
 	}

@@ -27,8 +27,8 @@ import (
 // the member's side (memberOf and primaryGroupID), so a 50,000-member group costs the same as an empty one.
 
 func init() {
-	operations[connectorv1.WriteKind_WRITE_KIND_GROUP_MEMBER_ADD] = groupOp(true)
-	operations[connectorv1.WriteKind_WRITE_KIND_GROUP_MEMBER_REMOVE] = groupOp(false)
+	operations[opKey{connectorv1.ProviderKind_PROVIDER_KIND_AD, connectorv1.WriteKind_WRITE_KIND_GROUP_MEMBER_ADD}] = groupOp(true)
+	operations[opKey{connectorv1.ProviderKind_PROVIDER_KIND_AD, connectorv1.WriteKind_WRITE_KIND_GROUP_MEMBER_REMOVE}] = groupOp(false)
 }
 
 func groupOp(add bool) WriteOp {
@@ -322,7 +322,11 @@ func applyGroupMemberIn(tx groupTx, pre *connectorv1.TargetPrecondition, add boo
 	if terr != nil {
 		return nil, invalid("5", "TargetRequired", "target.object")
 	}
-	change := ops.Change{Add: add, Name: "member", Values: []string{string(mdn.Render())}}
+	mval, verr := dn.DNRef(mdn).ForRequest() // the member value is a request DN: NotRequestable and MaxDNLen enforced
+	if verr != nil {
+		return nil, invalid("5", "TargetRequired", "member")
+	}
+	change := ops.Change{Add: add, Name: "member", Values: []string{mval}}
 	if err := tx.Send(func(c ad.WriteConn) error { return ops.ModifyObject(c, target, []ops.Change{change}) }); err != nil {
 		switch ad.CodeOf(err) {
 		case ad.CodeConflict:
