@@ -392,6 +392,11 @@ claude -p "<rendered templates/worker-prompt.md>" \
   pre-merge gate itself is untouched. Test: `factory/test/dep-merge.test.mjs`.
 - If the repository has no commits, or `isolation` is `none`, workers run in the main checkout and
   `max_parallel` is forced to 1 for code-bearing types.
+  **Leftovers of a run.** A check takes down the lab it booted (`lab/bin/lab-for-run.sh`); when a scratch worktree is
+  dropped and a lab of it is still there (a run killed outright), `lib/scratchlab.mjs` removes its containers, network,
+  volumes and image tag by the compose project derived from that directory. `host p6` removes its own networks when told
+  to stop, and the next run removes those of runs that were killed outright. A scratch worktree abandoned by a dead
+  dispatcher is not dropped, so its lab stays until removed by hand.
   **Gate headroom (T-1617):** while a gate run is in flight (`merge_gates` in dispatcher state, one per gate lane) the dispatcher
   holds `pre_merge.reserved_slots` (default 2) of the `max_parallel` worker slots back (`workerSlots` in
   `lib/candidates.mjs`; always at least one remains), so raising `max_parallel` never starves the gate's

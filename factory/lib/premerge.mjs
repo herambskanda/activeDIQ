@@ -28,6 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { removeScratchLab } from './scratchlab.mjs';
 import { git } from './git.mjs';
 import { FactoryError } from './errors.mjs';
 import { signalGroup } from './procgroup.mjs';
@@ -801,6 +802,7 @@ export function assertTreeIntact(dir, identity, log) {
 }
 
 export async function dropWorktree(ctx, dir) {
+  await removeScratchLab(ctx, dir);
   await git(ctx.root, ['worktree', 'remove', '--force', dir]);
   fs.rmSync(dir, { recursive: true, force: true });
   await git(ctx.root, ['worktree', 'prune']);
