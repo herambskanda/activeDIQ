@@ -64,6 +64,7 @@ type Operation string
 const (
 	OpGet          Operation = "get"
 	OpPage         Operation = "page"
+	OpRowDetail    Operation = "row_detail"
 	OpCancel       Operation = "cancel"
 	OpRetry        Operation = "retry"
 	OpExportCreate Operation = "export_create"

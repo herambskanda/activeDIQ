@@ -92,6 +92,7 @@ personal_value	personal	system
 platform_leases	jobs	system
 platform_rate_buckets	limiter	system
 report_exports	reports	system
+report_run_row_members	reports	system
 report_run_rows	reports	system
 report_runs	reports	system
 report_schedule_fires	report	system

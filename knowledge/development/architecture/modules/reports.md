@@ -838,7 +838,8 @@ Each is in review under §3.3's own rule ("a dataset that needs another function
   `removed` (Deleted presets: `deletedAt` on or before, `state` `removed_restore_unknown`, `restorableUntil` always
   typed unknown with its reason). Every kind carries `when`, `object` (logon name, domain, OU path, DN as attributes)
   and `actor` (`notRecorded`, or `activediq` with principal and `operationId`). Unknowns are typed cells, never
-  empty or zero. The read behind it is T-2117 (data: T-2591, §3.3b); until then it answers 501 (`pending.go`).
+  empty or zero. The read behind it is implemented (T-2551; data: T-2591, §3.3b): `run.Service.RowDetail`, gated like `listReportRunRows` (`OpRowDetail`); an unknown row or a non-change-history run answers 404 `row_not_found`.
+  Detail is frozen with the run in `report_run_rows.detail`; in-scope membership names in `report_run_row_members` (migration 0119, purged with the run). The names are a stored snapshot (a deviation from "never cell text": inventory has no personal-value producer for directory names; same treatment as names in cells). `gapMinutes` is always typed unknown (no previous-observation source); change kind `unknown` renders as `edited`.
 - A PSO row's own name is its own identity (row anchor `dom` makes the row visible); a PSO is **not** a
   `MaskAnchor` identity here because the row is the PSO. The `policy_source` masking of `inventory.users`
   (§3.3) is unchanged.
