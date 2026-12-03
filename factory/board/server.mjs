@@ -15,6 +15,7 @@ import { doneDependencies, indexById, summarizeTicket } from '../lib/tickets.mjs
 import { unmergedBranches } from '../lib/worktree.mjs';
 import { dispatcherInfo, latestDigest } from '../lib/status.mjs';
 import { buildMergeQueue } from '../lib/mergequeue.mjs';
+import { buildScope } from '../lib/scope.mjs';
 import { listHandoffs } from '../lib/handoffs.mjs';
 import { FILE_TYPES, createLibraryLister, resolveLibraryPath } from '../lib/library.mjs';
 import { readableLines } from '../lib/runlog.mjs';
@@ -254,6 +255,7 @@ export function createBoardServer(ctx) {
 
       let m;
       if (pathname === '/api/state') return sendJson(res, 200, await buildState(ctx, listLibrary));
+      if (pathname === '/api/milestone-scope') return sendJson(res, 200, await buildScope(ctx));
       if (pathname === '/api/graph') return sendJson(res, 200, graphPayload(ctx, url.searchParams.get('window')));
       if ((m = /^\/api\/ticket\/([^/]+)$/.exec(pathname))) return sendJson(res, 200, ticketDetail(ctx, decode(m[1])));
       if ((m = /^\/api\/run\/([^/]+)\/tail$/.exec(pathname))) return sendJson(res, 200, runTail(ctx, decode(m[1]), url.searchParams.get('lines')));

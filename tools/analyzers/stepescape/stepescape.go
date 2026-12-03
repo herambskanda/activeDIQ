@@ -50,12 +50,14 @@ func isStep(t types.Type) bool {
 const allowDirective = "//fitness:allow-step-escape "
 
 func allowed(pass *analysis.Pass, pos token.Pos) bool {
-	p := pass.Fset.Position(pos)
+	// Unadjusted positions: a //line directive renames a file, and a non-test file must not be able to
+	// call itself x_test.go to earn the exemption.
+	p := pass.Fset.PositionFor(pos, false)
 	if !strings.HasSuffix(p.Filename, "_test.go") {
 		return false
 	}
 	for _, f := range pass.Files {
-		if pass.Fset.Position(f.Pos()).Filename != p.Filename {
+		if pass.Fset.PositionFor(f.Pos(), false).Filename != p.Filename {
 			continue
 		}
 		for _, cg := range f.Comments {
@@ -64,7 +66,7 @@ func allowed(pass *analysis.Pass, pos token.Pos) bool {
 				if !ok || strings.TrimSpace(rest) == "" {
 					continue
 				}
-				if l := pass.Fset.Position(c.Pos()).Line; l == p.Line || l == p.Line-1 {
+				if l := pass.Fset.PositionFor(c.Pos(), false).Line; l == p.Line || l == p.Line-1 {
 					return true
 				}
 			}

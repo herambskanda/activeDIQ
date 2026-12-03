@@ -1,0 +1,4 @@
+=== RUN   TestUnknownKindRefusedBeforeTransport
+--- PASS: TestUnknownKindRefusedBeforeTransport (0.00s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/directory/client	1.076s
