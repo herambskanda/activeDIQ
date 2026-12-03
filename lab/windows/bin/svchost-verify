@@ -20,6 +20,11 @@ Holds the dc1 lock for the whole run (T-0839), restores dc1 (service, event sour
 import argparse, datetime, os, subprocess, sys, tempfile, time
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+sys.path.insert(0, os.path.join(REPO, "lab", "windows", "lib"))
+from labaddr import require_dc_addr  # noqa: E402
+
+# No default DC address (T-1279): fail before the dc1 lock, the build and any connection.
+require_dc_addr("svchost-verify", REPO)
 if not os.environ.get("DIQ_DC1_LOCK_HELD"):
     os.execv(os.path.join(REPO, "lab", "windows", "bin", "with-dc1-lock"),
              ["with-dc1-lock", "--", sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
