@@ -237,6 +237,7 @@ epic set ID field=value … [--by ROLE]  title, goal, milestone, parity_refs=A,B
 handoff new ID --by ROLE             create factory/handoffs/<ID>/<ts>.md from the template; print path; set handoff.pending
 handoff latest ID                    print the latest handoff path for a ticket (or session id)
 event --actor A --kind K [--ticket T] "text"
+deferrals watch                      run the ADR-0002 deferral expiry watch now (see "Deferral expiry watch")
 security poll [--repo O/N]           open an embargoed security-architect ticket per new private advisory
                                      (needs the security-manager role; fails loudly otherwise; config `security_intake`;
                                      runbook security-advisory-poll.md)
@@ -467,18 +468,31 @@ The fallback lives in `state/affected-gate.json` (`fallback`, `green`, `noVerdic
 
 **Rollback:** `affected_only: null`; to also restore the earlier flow set `prescreen_ahead: true`, `prescreen_idle: true`, `screened_only: {"unscreened_after_minutes": 360, "retries": 2, "retry_minutes": 30}`, `train_prescreened_max: 8`, `train_fill: {"min": 4, "wait_minutes": 45}`, `train_check_argv: ["bash", "factory/bin/light-filter.sh", "group"]`, and `post_merge_verify` to `make -k ci-full`, 150, 60, `beside_gate: false`.
 
-### Deferral expiry watch (`lib/deferrals.mjs`)
+### Deferral expiry watch (`lib/deferralwatch.mjs`, `dispatcher.deferral_watch`)
 
-`tools/fitness/profiles/manifest.json` rows may carry `"command": []` with a dated `deferral` (`ticket`, `expires`, `adr`); `make
-fitness-profiles` fails the day after `expires`. Once an hour, in the background (never blocking a tick), the dispatcher reads that
-file from `main` and files **one open CEO action per deferral per level**: `d21`, `d7` and `d2` (21, 7 and 2 days before expiry; only
-the tightest level reached is filed), `ticket` (at once, when the named ticket is cancelled or missing, or still in backlog with
-fewer than 21 days left), and `expired` (the date has passed and the row still has no command). A ticket that is `done` and merged
-on `main`, or a row that has its command, gives no alert. Days are counted in UTC. The title names the check, the date and the
-ticket; the text says a person must build the check or file a dated ADR-0002 amendment with the reason. The factory never extends a
-deferral and never edits the manifest or the ADR. What was alerted is kept in `state/deferral-watch.json` (keyed by check, date and
-ticket, so an amended date alerts afresh), so a restart does not alert twice. A manifest that is not valid JSON, or a row with a bad
-ticket or date, leaves one `deferral watch:` event (not one per hour); a repo without the manifest is not watched.
+ADR-0002 erratum E-3 lets a row of the `fitness-profiles` activation table carry a time-boxed deferral
+(`deferral` in `tools/fitness/profiles/manifest.json`, approved by the ADR's "Activation deferrals" table). The
+day after the expiry the job fails on `main`. On 2026-11-30 three deferrals expired while their tickets were
+blocked and nothing warned anyone (T-2593). The watch has two halves:
+
+- **At `fitness-profiles` time.** A valid deferral that expires within `deferralWarnDays` days prints
+  `fitness-profiles: WARNING: deferral of <check> (ticket <T>) expires in <n> day(s) …` (or "expires today")
+  after the activation table, and the job still exits 0. An expired deferral fails the job exactly as before.
+  Test: `tools/fitness/profiles/check_test.go` `TestDeferralWarning*`.
+- **Daily, in the dispatcher.** Once per UTC day (`state/dispatcher.json` `deferral_watch_day`) the dispatcher
+  logs the same warning as an event for each deferral inside the window. When the deferral's ticket is not
+  `in_progress`, `review`, `qa` or `done`, it raises **one** P0 `build` ticket, tagged `deferral-expiry` (exempt
+  from `hold_ready`), for the first role the ADR table's Producer column names (the factory director if none
+  is readable), plus one notice for the CEO. The ticket carries `meta.deferral_watch.key` = `check|ticket|expiry`;
+  any ticket with that key, whatever its status, means "already filed", so the watch never files twice for the
+  same deferral. A dated amendment that moves the expiry makes a new key, so the new date is watched afresh.
+  `factory deferrals watch` runs one pass now. Test: `factory/test/deferralwatch.test.mjs`.
+
+**The 14-day setting** is `deferralWarnDays` in `tools/fitness/profiles/manifest.json` (14; absent also means 14),
+read by both halves. **To switch it off**: set `dispatcher.deferral_watch.enabled` to `false` in `config.json`
+to stop the daily pass (no tickets, no notices), or set `deferralWarnDays` to `0` to silence both halves.
+Neither changes a check. The watch never edits the manifest or the ADR, never extends a deferral and never skips a
+check: only a dated amendment line in ADR-0002 extends a deferral.
 
 ### Shadow gate (`lib/shadowgate.mjs`, `dispatcher.shadow_gate`)
 
@@ -637,6 +651,7 @@ Git behaviour (worktrees, merge, conflict) is tested against real repositories i
 | `deferrals` | the deferral expiry watch (pure `parseDeferrals`/`dueAlerts`, one impure `runDeferralWatch`) |
 | `git` · `worktree` | git as argument arrays · worktrees, merge, cleanup |
 | `predone` · `homebin` | the pre-done check · handing a worktree's `ticket advance` to the factory it records in |
+| `deferralwatch` | the daily ADR-0002 deferral expiry watch: warning events, one P0 ticket and notice per stalled deferral |
 | `status` · `doctor` · `format` · `library` · `lifecycle` · `cli` | `status`/`digest` data · `doctor` · terminal output · library listing and path checks · `up`/`down` · the command table |
 
 `board/server.mjs` is the HTTP server. `bin/factory` only calls `lib/cli.mjs`.
@@ -657,10 +672,11 @@ Git behaviour (worktrees, merge, conflict) is tested against real repositories i
 | `api_unreachable_threshold` | 3 | consecutive connectivity failures (any tickets) that count as an outage |
 | `blocked_retriage_hours` | 6 | a blocked ticket is offered to triage again after this long |
 | `hold_ready` | false | `true` starts no new work: ready tickets that were never started and grooming are held (a ready ticket that already reached review, qa or done still runs), while review, qa, rework, continuations, triage and the digest still run (needs `factory restart`) |
-| `hold_ready_exempt_tags` | `["main-red","gate-first"]` | with `hold_ready`, tickets carrying one of these tags, and tickets that depend on one (not yet done), are not held, so a red `main` can still be fixed |
+| `hold_ready_exempt_tags` | `["main-red","gate-first"]` (live: also `m1-go`, `deferral-expiry`) | with `hold_ready`, tickets carrying one of these tags, and tickets that depend on one (not yet done), are not held, so a red `main` can still be fixed |
 | `park_new_work` | false | with `hold_ready`, never-started ready tickets may still start; each is tagged `parked` when it starts and, once finished, waits outside the merge queue (the board shows "merge held"). Switching this off releases every parked ticket into the queue at once. Tickets that depend on a parked one wait for its merge, as for any unmerged dependency; grooming stays held |
 | `park_max_parallel` | 2 | with `park_new_work`, the most workers on parked tickets at once (starts, review, qa and rework together) |
 | `disk_cleanup` | `{"enabled": false}` | a daily disk cleanup (merge plan 5.9). With `enabled: true` the dispatcher removes Go build cache files not used for `go_cache_days` (2) days from the gate's `state/gocache` and the default Go cache (or the absolute paths in `go_cache_dirs`), and, when `docker` is true, Docker build cache older than `docker_cache_hours` (24). It runs every `every_hours` (24) and again, at most hourly, when free space is below `trigger_free_gb` (30); `timeout_minutes` (20) bounds each command. Only these caches are touched: never a volume, image, container or worktree. Each run leaves one event with the change in free space |
+| `deferral_watch` | `{"enabled": false}` | the daily deferral expiry watch (T-2593, "Deferral expiry watch" above); the live config sets `enabled: true`. `manifest` (`tools/fitness/profiles/manifest.json`) is where the deferrals and `deferralWarnDays` are read |
 | `auto_reload` | true | `false` switches off the automatic reload when factory code lands on `main` (`factory restart` still works) |
 
 ### Fields and files beyond the reference above

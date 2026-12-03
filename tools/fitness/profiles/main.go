@@ -48,6 +48,9 @@ func main() {
 	}
 	if rows != nil {
 		PrintTable(os.Stdout, rows)
+		for _, w := range Warnings(rows) {
+			fmt.Println("fitness-profiles: WARNING:", w)
+		}
 	}
 	if len(vs) == 0 {
 		fmt.Println("fitness-profiles: ok (" + *checks + ")")

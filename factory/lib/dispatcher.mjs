@@ -15,6 +15,7 @@ import { loadAgents } from './agents.mjs';
 import { checkLaunchPolicy } from './policy.mjs';
 import { isCodeType } from './flows.mjs';
 import { LogScanner, detectConnectivityError, detectRateLimit, resultKeyword } from './runlog.mjs';
+import { deferralWatchSettings, runDeferralWatch } from './deferralwatch.mjs';
 import { claimTicket, createTicket, doneDependencies, indexById, blockTicket, holdForDecision, reopenTicket, setTicketLinks } from './tickets.mjs';
 import { createAction } from './items.mjs';
 import { NO_VERDICT_ESCALATE_AT, clearNoVerdict, noteNoVerdict } from './gatestreak.mjs';
@@ -38,7 +39,6 @@ import { adoptBaseline, postMergeVerifySettings, readKnownFindings, runPostMerge
 import { git } from './git.mjs';
 import { loadPassMeta, loadPrescreenPass, savePrescreenPass } from './prescreenpass.mjs';
 import { parseDepends, passBroken } from './passcheck.mjs';
-import { WATCH_EVERY_MS, runDeferralWatch } from './deferrals.mjs';
 import { diskCleanupSettings, lastCleanupMs, runDiskCleanup } from './diskcleanup.mjs';
 import { clashCandidates, diffAddsDeclaration, packageDetails, planDrop, scopeTriage } from './culprit.mjs';
 import { effectiveTrainSize, mustGoAlone, verdictHistory } from './trainsize.mjs';
@@ -198,9 +198,6 @@ export class Dispatcher {
     this.reloadWaits = false; // a reload waits for the full run to end: no new one starts
     this.cleanupRun = null; // merge plan 5.9: the disk cleanup in flight
     this.nextLowDiskCleanup = 0; // ms; at most one extra cleanup an hour when free space is low
-    this.deferralRun = null; // the deferral expiry watch in flight (never blocks a tick)
-    this.nextDeferralWatch = 0; // ms; at most one pass an hour
-    this.deferralWatch = runDeferralWatch; // replaceable in tests
     this.conflictSeen = new Map(); // ticket id → {key: main+branch commit, conflicts}: merge-tree runs once per pair
     this.conflictNote = { held: 0, at: 0 }; // the last report of held conflicting tickets
     this.pairNoted = new Set(); // `id:branch commit` of tickets reported as clashing inside a forming train
@@ -1036,19 +1033,20 @@ export class Dispatcher {
   }
 
   /**
-   * Deferral expiry watch (lib/deferrals.mjs): at most once an hour, in the background, files CEO actions for dated deferrals in the
-   * fitness manifest that are about to expire or have lost their ticket. Never blocks a tick; the pass catches its own errors.
+  /**
+   * T-2593: once per UTC day, warn about ADR-0002 activation deferrals that expire within the manifest's
+   * `deferralWarnDays` and raise one P0 ticket (plus a notice) for each whose ticket is not moving. The day is
+   * recorded before the pass, so a pass that throws is reported by the guard and tried again tomorrow, not every tick.
    */
   maybeWatchDeferrals() {
-    const now = this.#nowMs();
-    if (this.deferralRun || this.stopping || now < this.nextDeferralWatch) return;
-    this.nextDeferralWatch = now + WATCH_EVERY_MS;
-    this.deferralRun = this.guard('deferral watch', () => this.deferralWatch(this.ctx)).finally(() => { this.deferralRun = null; });
-  }
-
-  /** Wait for a deferral watch pass in flight (tests). */
-  async deferralIdle() {
-    while (this.deferralRun) await this.deferralRun;
+    const { ctx } = this;
+    const settings = deferralWatchSettings(ctx.config);
+    if (!settings.enabled) return;
+    const day = ctx.now().toISOString().slice(0, 10);
+    if (readDispatcherState(ctx).deferral_watch_day === day) return;
+    updateDispatcherState(ctx, { deferral_watch_day: day });
+    const r = runDeferralWatch(ctx, { manifest: settings.manifest });
+    if (r.filed.length) this.requestTick = true;
   }
 
   /** Wait for a disk cleanup in flight (tests). */
