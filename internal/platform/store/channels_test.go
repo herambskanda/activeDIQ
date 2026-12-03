@@ -263,8 +263,7 @@ func TestOpenRefusesRuntimeRoleWithChannelFunctions(t *testing.T) {
 	for _, b := range storetest.ChannelBreaches() {
 		t.Run(b.Name, func(t *testing.T) {
 			storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-				d := s.NewDatabase(t)
-				d.Migrate(t)
+				d := s.NewMigratedDatabase(t)
 				d.Break(t, b)
 				db, err := Open(context.Background(), Config{DSN: d.AppDSN()})
 				if err == nil {

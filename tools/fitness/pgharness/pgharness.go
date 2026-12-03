@@ -18,7 +18,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -54,6 +53,7 @@ type Server struct {
 	Image   string
 
 	id        string
+	slot      bool   // this server holds a harnessdocker PostgreSQL slot until Stop
 	addr      string // host:port on the loopback interface
 	adminPass string
 	ownerRole string
@@ -97,22 +97,31 @@ func StartServer(ctx context.Context, version string, extraBootstrap []string) (
 		ownerRole: DefaultOwnerRole, appRole: DefaultRuntimeRole, extraBoot: extraBootstrap,
 	}
 	// fsync and friends off: the container is thrown away, and the probes write thousands of rows.
-	harnessdocker.Reap() // containers a killed earlier run left behind
-	runArgs := append([]string{"run", "-d", "--rm"}, harnessdocker.RunArgs()...)
+	harnessdocker.Reap()       // containers a killed earlier run left behind
+	harnessdocker.Acquire(ctx) // host-wide cap on processes running these containers; Stop gives it back
+	s.slot = true
+	// No --rm: a container that exits must stay long enough for its log to reach the error. Stop removes it.
+	runArgs := append([]string{"run", "-d"}, harnessdocker.RunArgs()...)
+	runArgs = append(runArgs, harnessdocker.InitArgs()...)
 	runArgs = append(runArgs, "-e", "POSTGRES_PASSWORD="+s.adminPass, "-p", "127.0.0.1::5432", image,
 		"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off")
-	out, err := exec.CommandContext(ctx, "docker", runArgs...).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "docker", runArgs...).Output()
 	if err != nil {
-		return nil, fmt.Errorf("docker run %s: %s", image, strings.TrimSpace(string(out)))
-	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	s.id = strings.TrimSpace(lines[len(lines)-1])
-	out, err = exec.CommandContext(ctx, "docker", "port", s.id, "5432/tcp").CombinedOutput()
-	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			out = exit.Stderr
+		}
 		s.Stop()
-		return nil, fmt.Errorf("docker port: %s", strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("docker run %s: %v: %s", image, err, strings.TrimSpace(string(out)))
 	}
+	s.id = strings.TrimSpace(string(out))
+	out, err = exec.CommandContext(ctx, "docker", "port", s.id, "5432/tcp").CombinedOutput()
 	s.addr = strings.TrimSpace(strings.Split(string(out), "\n")[0])
+	if err != nil || !strings.Contains(s.addr, ":") {
+		err = fmt.Errorf("docker port: %s; container log: %s", s.addr, harnessdocker.Logs(ctx, s.id))
+		s.Stop()
+		return nil, err
+	}
 	if err := s.waitReady(ctx); err != nil {
 		s.Stop()
 		return nil, err
@@ -129,11 +138,14 @@ func (s *Server) ID() string { return s.id }
 
 // Stop removes the container and its anonymous volume (docker rm -f -v).
 func (s *Server) Stop() {
-	if s.id == "" {
-		return
+	if s.id != "" {
+		harnessdocker.Remove(s.id)
+		s.id = ""
 	}
-	harnessdocker.Remove(s.id)
-	s.id = ""
+	if s.slot {
+		harnessdocker.Release()
+		s.slot = false
+	}
 }
 
 func (s *Server) dsn(user, pass, db string) string {
@@ -154,28 +166,21 @@ func (s *Server) connect(ctx context.Context, user, pass, db string) (*pgx.Conn,
 }
 
 func (s *Server) waitReady(ctx context.Context) error {
-	deadline := time.Now().Add(90 * time.Second)
-	var last error
-	for time.Now().Before(deadline) {
+	err := harnessdocker.WaitReady(ctx, s.id, harnessdocker.ReadyTimeout, func(ctx context.Context) error {
 		// The image's entrypoint first runs a temporary server that listens on a socket only, so a
 		// TCP connection that answers is the real, final server.
 		c, err := s.connect(ctx, "postgres", s.adminPass, "postgres")
-		if err == nil {
-			var one int
-			err = c.QueryRow(ctx, "SELECT 1").Scan(&one)
-			_ = c.Close(ctx)
-			if err == nil {
-				return nil
-			}
+		if err != nil {
+			return err
 		}
-		last = err
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(300 * time.Millisecond):
-		}
+		defer c.Close(ctx)
+		var one int
+		return c.QueryRow(ctx, "SELECT 1").Scan(&one)
+	})
+	if err != nil {
+		return fmt.Errorf("PostgreSQL %s did not become ready: %w", s.Version, err)
 	}
-	return fmt.Errorf("PostgreSQL %s did not become ready: %v", s.Version, last)
+	return nil
 }
 
 func (s *Server) createRoles(ctx context.Context) error {

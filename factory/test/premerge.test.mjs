@@ -191,6 +191,7 @@ test('gate commands get a Go build cache of their own, not the shared one', asyn
     const env = gateEnv(f.ctx);
     assert.equal(env.GOCACHE, path.join(f.ctx.stateDir, 'gocache'));
     assert.equal(env.PATH, process.env.PATH, 'the rest of the environment passes through');
+    assert.equal(env.ACTIVEDIQ_TEST_PG_POOL, 'gate', 'the gate has PostgreSQL test slots of its own');
     // The command the gate actually spawns sees it (baseline and candidate runs both write a log).
     const t = await branchWith(f, 'T-0001', [], { 'cache.mjs': "console.log('GOCACHE=' + process.env.GOCACHE);\n" });
     const prev = process.env.GOCACHE; process.env.GOCACHE = '/shared/go-build';

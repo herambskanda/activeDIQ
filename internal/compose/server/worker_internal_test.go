@@ -29,8 +29,7 @@ type wenv struct {
 
 func setup(t *testing.T, s *storetest.Server) *wenv {
 	t.Helper()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	ten := tenanttest.Seed(t, d.ExecOwner, "A")
 	db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 	if err != nil {

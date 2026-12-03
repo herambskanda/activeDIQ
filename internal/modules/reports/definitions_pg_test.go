@@ -42,8 +42,7 @@ func defSetup(t *testing.T, s *storetest.Server, withLibrary bool) *defEnv {
 func defSetupExports(t *testing.T, s *storetest.Server, withLibrary, withExports bool) *defEnv {
 	t.Helper()
 	ctx := context.Background()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	tid := tenanttest.Seed(t, d.ExecOwner, "t")
 	db, err := store.Open(ctx, store.Config{DSN: d.AppDSN()})
 	if err != nil {

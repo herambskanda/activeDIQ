@@ -8,8 +8,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { FactoryError } from './errors.mjs';
 import {
-  addDetached, assertTreeIntact, dropWorktree, extractFindings, gateDir, gateEnv, newFindings, readLog, runLogged, runTag, scratchRoot,
+  addDetached, assertNotKilled, assertTreeIntact, dropWorktree, extractFindings, gateDir, gateEnv, killedJobs, newFindings, readLog, runLogged, runTag, scratchRoot,
+  settleFullRun,
 } from './premerge.mjs';
+import { learnReads } from './testreads.mjs';
+
+const besidePgSlots = () => ({ ACTIVEDIQ_TEST_PG_POOL: 'main', ACTIVEDIQ_TEST_PG_MAX: process.env.ACTIVEDIQ_MAIN_PG_MAX || '6' });
 
 export const POST_MERGE_VERIFY_DEFAULTS = Object.freeze({
   enabled: false,
@@ -17,11 +21,23 @@ export const POST_MERGE_VERIFY_DEFAULTS = Object.freeze({
   timeout_minutes: 150,
   // How long to wait after one verify run ends before the next one may start, even if main moved
   // again in the meantime — a merge burst should not queue up a verify run per merge.
-  cooldown_minutes: 15,
+  // (T-2618: a verify only starts when no gate run is in flight and the sha has no gate baseline.)
+  cooldown_minutes: 60,
   // A finding `main` did not have before is a regression nobody owns until someone is told. When on, the
   // dispatcher also opens one P0 ticket for it (never more than one open at a time); the board event
   // is posted either way. Off = the original notice-only behaviour.
   raise_ticket: false,
+  // The rest matters while `pre_merge.affected_only` is on and this run is the safety net behind a partial gate.
+  // Start it beside a gate run too (pre-screens pause while it runs). false: it waits for an idle gate, and once it has
+  // waited `max_wait_minutes` no new gate run starts until it is done.
+  beside_gate: false,
+  max_wait_minutes: 240,
+  // This many runs in a row without a verdict (timeout, killed job, hung), or this long without one while main moves:
+  // the safety net cannot be relied on, so every merge runs the full command again until a run is green.
+  max_no_verdict: 2,
+  max_unverified_hours: 24,
+  // Run it at this lower CPU priority (0 = as everything else).
+  nice: 0,
 });
 
 /**
@@ -38,6 +54,10 @@ export function postMergeVerifySettings(config) {
   }
   if (!Number.isInteger(s.cooldown_minutes) || s.cooldown_minutes < 0) {
     throw new FactoryError('dispatcher.post_merge_verify.cooldown_minutes must be a whole number of at least 0');
+  }
+  if (typeof s.beside_gate !== 'boolean') throw new FactoryError('dispatcher.post_merge_verify.beside_gate must be true or false');
+  for (const k of ['max_wait_minutes', 'max_no_verdict', 'max_unverified_hours', 'nice']) {
+    if (!Number.isInteger(s[k]) || s[k] < (k === 'max_no_verdict' ? 1 : 0)) throw new FactoryError(`dispatcher.post_merge_verify.${k} must be a whole number${k === 'max_no_verdict' ? ' of at least 1' : ', 0 or more'}`);
   }
   if (typeof s.raise_ticket !== 'boolean') {
     throw new FactoryError('dispatcher.post_merge_verify.raise_ticket must be true or false');
@@ -59,6 +79,18 @@ export function readKnownFindings(ctx) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Adopt a gate baseline of `sha` as its findings (T-2618): no run is made. Returns what a run would:
+ * the findings the previous known set did not have.
+ * @returns {{sha: string, previousSha: string|null, code: null, newFindings: string[], log: string}}
+ */
+export function adoptBaseline(ctx, sha, baseline) {
+  const known = readKnownFindings(ctx);
+  const fresh = known ? newFindings(known.findings, baseline.findings).map((f) => f.key) : [];
+  writeKnownFindings(ctx, sha, baseline.findings);
+  return { sha, previousSha: known?.sha ?? null, code: null, newFindings: fresh, log: baseline.log };
 }
 
 function writeKnownFindings(ctx, sha, findings) {
@@ -85,7 +117,10 @@ function writeKnownFindings(ctx, sha, findings) {
  * @param {{signal?: AbortSignal}} [opts]
  * @returns {Promise<{sha: string, previousSha: string|null, code: number, newFindings: string[], log: string}>}
  */
-export async function runPostMergeVerify(ctx, settings, mainSha, { signal } = {}) {
+export async function runPostMergeVerify(base, settings, mainSha, { signal, guard = null } = {}) {
+  // Beside a gate run, every command of this run (re-runs included) waits for PostgreSQL test slots of its own, fewer
+  // than the gate's: the gate never queues behind it.
+  const ctx = guard && settings.beside_gate ? { ...base, gateExtraEnv: { ...besidePgSlots(), ...base.gateExtraEnv } } : base;
   const run = runTag();
   const dir = path.join(scratchRoot(ctx), `verify-${mainSha.slice(0, 12)}-${run}`);
   const log = path.join(gateDir(ctx), `verify-${mainSha.slice(0, 12)}-${run}.log`);
@@ -93,10 +128,25 @@ export async function runPostMergeVerify(ctx, settings, mainSha, { signal } = {}
   try {
     // The gate's own Go build cache (T-2225): an entry evicted from the shared one mid-run would be reported
     // as a new finding on main, and `raise_ticket` turns that into a P0.
-    const ran = await runLogged(settings.argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: gateEnv(ctx), timing: true });
+    const startedAt = new Date();
+    const readsDir = guard ? `${dir}-reads` : null;
+    if (readsDir) fs.mkdirSync(readsDir, { recursive: true });
+    const argv = settings.nice ? ['nice', '-n', String(settings.nice), ...settings.argv] : settings.argv;
+    const ran = await runLogged(argv, dir, log, { timeoutMs: settings.timeout_minutes * 60_000, signal, env: { ...gateEnv(ctx), ...(readsDir ? { TEST_READS_DIR: readsDir } : {}) }, timing: true });
     if (ran.aborted) throw new FactoryError(`post-merge verify: the run on ${mainSha.slice(0, 12)} was stopped (${log})`);
     if (ran.timedOut) throw new FactoryError(`post-merge verify: ${settings.argv.join(' ')} on ${mainSha.slice(0, 12)} timed out after ${settings.timeout_minutes} minutes (${log})`);
     assertTreeIntact(dir, identity, log);
+    assertNotKilled(ran, `post-merge verify on ${mainSha.slice(0, 12)}`, log);
+    const killed = killedJobs(readLog(log));
+    // Recording a run with an unfinished job would report its findings as new the next time (and raise a ticket).
+    if (killed.length) throw new FactoryError(`post-merge verify: ${killed.join(', ')} was killed by a signal on ${mainSha.slice(0, 12)}, so the run is not recorded (${log})`);
+    if (guard) {
+      const settled = await settleFullRun(ctx, { dir, sha: mainSha, argv: settings.argv, ran, log, accepted: guard.accepted, startedAt, signal });
+      const missed = await learnReads(ctx, dir, readsDir).catch((err) => [`(could not be recorded: ${err.message})`]);
+      const previousSha = readKnownFindings(ctx)?.sha ?? null;
+      writeKnownFindings(ctx, mainSha, settled.findings);
+      return { sha: mainSha, previousSha, code: ran.code, newFindings: settled.fresh, findings: settled.findings, dropped: settled.dropped, missed, log };
+    }
     const head = extractFindings(readLog(log), [fs.realpathSync(dir), dir]);
     const known = readKnownFindings(ctx);
     const fresh = known ? newFindings(known.findings, head).map((f) => f.key) : [];
@@ -104,5 +154,6 @@ export async function runPostMergeVerify(ctx, settings, mainSha, { signal } = {}
     return { sha: mainSha, previousSha: known?.sha ?? null, code: ran.code, newFindings: fresh, log };
   } finally {
     await dropWorktree(ctx, dir);
+    if (guard) fs.rmSync(`${dir}-reads`, { recursive: true, force: true });
   }
 }
