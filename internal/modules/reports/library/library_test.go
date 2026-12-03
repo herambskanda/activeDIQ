@@ -1,6 +1,8 @@
 package library_test
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"io/fs"
 	"slices"
 	"strings"
@@ -28,26 +30,31 @@ type specRow struct {
 	filters map[string][]string
 	// subject is "<kind>:<column>" for the reports that require objects (GRP-02, GRP-03).
 	subject string
+	// version is the newest shipped version (0: 1).
+	version int
+	// subjectPreset limits subject to one preset of the report (the others take no subjects), when set.
+	subjectPreset string
 }
 
 var specRows = []specRow{
 	{id: "usr-01", title: "Users", category: report.CategoryUsers, dataset: "inventory.users",
-		presets: map[string][]string{"all": {"All Users"}, "enabled": {"Enabled Users"}, "disabled": {"Disabled Users"}, "recently_created": {"Recently Created Users"}},
+		presets: map[string][]string{"all": {"All Users"}, "enabled": {"Enabled Users"}, "disabled": {"Disabled Users"}, "without_manager": {"Users Without Managers"}, "recently_created": {"Recently Created Users"}},
 		// Name, Logon name, UPN, Status, Domain, OU path, Manager, Created
-		columns:    []string{"display_name", "sam_account_name", "user_principal_name", "enabled", "domain", "dn", "when_created"},
-		deviations: []string{"OU path is shown by the dn column (T-1041 adds the masked OU path)", "Manager column and the Users Without Managers preset wait for T-1041"}},
+		columns: []string{"display_name", "sam_account_name", "user_principal_name", "enabled", "domain", "ou_path", "manager_name", "when_created"},
+		version: 2},
 	{id: "usr-02", title: "Account expiry", category: report.CategoryUsers, dataset: "inventory.users",
 		presets: map[string][]string{"expired": {"Account Expired Users"}, "recently_expired": {"Recently Account Expired Users"},
 			"soon": {"Soon-to-expire User Accounts"}, "never": {"Account Never Expires Users"}},
 		// Name, Logon name, Domain, OU path, Account expires, Days to / since expiry, Status
-		columns:    []string{"display_name", "sam_account_name", "domain", "dn", "account_expires", "days_to_account_expiry", "enabled"},
-		deviations: []string{"OU path is shown by the dn column (T-1041)"}},
+		columns: []string{"display_name", "sam_account_name", "domain", "ou_path", "account_expires", "days_to_account_expiry", "enabled"},
+		version: 2},
 	{id: "usr-03", title: "Logon activity", category: report.CategoryUsers, dataset: "inventory.users",
 		presets: map[string][]string{"inactive": {"Inactive Users"}, "recent": {"Recently Logged on Users"}, "never": {"Users Never Logged On"}},
 		// Name, Logon name, Domain, OU path, Last logon (replicated), Days since, Created, Status, Probable service account
-		columns: []string{"display_name", "sam_account_name", "domain", "dn", "last_logon_timestamp", "days_since_logon", "when_created", "enabled",
+		columns: []string{"display_name", "sam_account_name", "domain", "ou_path", "last_logon_timestamp", "days_since_logon", "when_created", "enabled",
 			"probable_service_account", "probable_service_account_reason"},
-		deviations: []string{"OU path is shown by the dn column (T-1041)", "adds the service-account reason column (spec 6.7: every flagged row shows its reason)"}},
+		version:    3,
+		deviations: []string{"adds the service-account reason column (spec 6.7: every flagged row shows its reason)"}},
 	{id: "usr-04", title: "Real last logon", category: report.CategoryUsers, dataset: "inventory.users",
 		presets: map[string][]string{"real": {"Real Last Logon"}},
 		// Name, Logon name, Domain, OU path, Real last logon, From DC, DC coverage, Days since, Status
@@ -63,8 +70,8 @@ var specRows = []specRow{
 	{id: "usr-05", title: "Locked-out users", category: report.CategoryUsers, dataset: "inventory.users",
 		presets: map[string][]string{"locked_out": {"Locked-out Users"}},
 		// Name, Logon name, Domain, OU path, Locked out since, Lockout ends, Policy source, Data as of
-		columns:    []string{"display_name", "sam_account_name", "domain", "dn", "lockout_time", "lockout_ends_at", "policy_source", "observed_at"},
-		deviations: []string{"OU path is shown by the dn column (T-1041)"}},
+		columns: []string{"display_name", "sam_account_name", "domain", "ou_path", "lockout_time", "lockout_ends_at", "policy_source", "observed_at"},
+		version: 2},
 
 	// ---- batch 2 (T-0962)
 	{id: "pwd-01", title: "Password status", category: report.CategoryPasswords, dataset: "inventory.users",
@@ -121,6 +128,62 @@ var specRows = []specRow{
 		filters: map[string][]string{"modified": {"change_kind", "object_kind", "observed_at"}, "deleted": {"change_kind", "object_kind", "observed_at"}},
 		deviations: []string{"OU path is shown by the dn column (T-1041)", "Changed at and Deleted at are the observed time (Basis: observed): the dataset has no originating time yet",
 			"credential-event, permissions-changed and membership change kinds, Restorable until and the Observed-at-versus-Changed-at pair wait for the DM-18 metadata ingest"}},
+	// ---- batch 6 (T-1112)
+	{id: "usr-07", title: "Sign-in and access settings", category: report.CategoryUsers, dataset: "inventory.users",
+		presets: map[string][]string{"dialin_allow": {"Dial-in Allow Access"}, "dialin_deny": {"Dial-in Deny Access"}, "smartcard": {"Smart Card Enabled Users"},
+			"logon_hours": {"Logon Hour Based Report"}},
+		// Name, Logon name, Domain, OU path, Dial-in access, Status
+		columns: []string{"display_name", "sam_account_name", "domain", "dn", "dialin_allowed", "enabled"},
+		filters: map[string][]string{"dialin_allow": {"dialin_allowed"}, "dialin_deny": {"dialin_allowed"}, "smartcard": {"smartcard_required"}, "logon_hours": {"logon_hours_restricted"}},
+		deviations: []string{"OU path is shown by the dn column (T-1041)", "Permitted hours is the 168-bit logon_hours text; the mode, days, hours and time-zone parameters wait for T-2206",
+			"without-presets list only users whose sync observed the attribute as absent (read marker, T-2216); a denied attribute still looks absent until T-2220: header caveat user_attribute_absent_or_unread"}},
+	{id: "usr-08", title: "Profile settings", category: report.CategoryUsers, dataset: "inventory.users",
+		presets: map[string][]string{"photo_with": {"Photo Based Reports"}, "photo_without": nil, "script_with": {"Users With Logon Script"}, "script_without": {"Users Without Logon Script"}},
+		// Name, Logon name, Domain, OU path, Has photo, Status
+		columns:    []string{"display_name", "sam_account_name", "domain", "dn", "has_photo", "enabled"},
+		filters:    map[string][]string{"photo_with": {"has_photo"}, "photo_without": {"has_photo"}, "script_with": {"logon_script"}, "script_without": {"logon_script"}},
+		deviations: []string{"OU path is shown by the dn column (T-1041)", "without-presets list only users whose sync observed the attribute as absent (read marker, T-2216); a denied attribute still looks absent until T-2220: header caveat user_attribute_absent_or_unread"}},
+	{id: "usr-09", title: "Skype for Business / Lync", category: report.CategoryUsers, dataset: "inventory.users",
+		presets:    map[string][]string{"enabled": {"Skype for Business/Lync Enabled Users"}, "disabled": {"Skype for Business/Lync Disabled Users"}},
+		columns:    []string{"display_name", "sam_account_name", "domain", "dn", "skype_enabled", "enabled"},
+		filters:    map[string][]string{"enabled": {"skype_enabled"}, "disabled": {"skype_enabled"}},
+		deviations: []string{"OU path is shown by the dn column (T-1041)", "the 'Schema extension not present' header waits for schema detection (T-2207): header caveat skype_schema_not_checked"}},
+	{id: "usr-11", title: "Attribute completeness", category: report.CategoryUsers, dataset: "inventory.users",
+		presets: map[string][]string{"empty_mail": {"Users With Empty Attributes"}, "empty_employee_id": nil, "empty_department": nil, "empty_title": nil, "empty_company": nil,
+			"empty_telephone_number": nil, "empty_mobile": nil, "empty_description": nil, "empty_manager": nil},
+		columns: []string{"display_name", "sam_account_name", "domain", "dn", "mail", "enabled"},
+		filters: map[string][]string{"empty_mail": {"mail"}, "empty_employee_id": {"employee_id"}, "empty_department": {"department"}, "empty_title": {"title"}, "empty_company": {"company"},
+			"empty_telephone_number": {"telephone_number"}, "empty_mobile": {"mobile"}, "empty_description": {"description"}, "empty_manager": {"manager"}},
+		deviations: []string{"OU path is shown by the dn column (T-1041)", "one preset per attribute of the closed list instead of a picker, and no any/all of several (T-2209)",
+			"Users With Duplicate Attributes is a pending crosswalk name until the engine has a duplicate count (T-2205)", "display name is not in the list yet: it has no stored empty state"}},
+	// ---- batch 7 (T-1113)
+	{id: "usr-12", title: "Managers", category: report.CategoryUsers, dataset: "inventory.users",
+		presets: map[string][]string{"all_managers": {"All Managers"}, "manager_based": {"Manager Based Users"}},
+		// Name, Logon name, Domain, OU path, Direct reports (n), Status
+		columns: []string{"display_name", "sam_account_name", "domain", "dn", "direct_reports", "enabled"},
+		filters: map[string][]string{"all_managers": {"direct_reports"}, "manager_based": nil}, subject: "user:manager_guid", subjectPreset: "manager_based",
+		deviations: []string{"OU path is shown by the dn column (T-1041)", "Manager Based Users shows the manager's name in place of the direct-report count",
+			"direct reports only: indirect reports wait for a later enhancement (manager chains may cycle)"}},
+	{id: "usr-13", title: "Users in more than one group", category: report.CategoryUsers, dataset: "inventory.users",
+		presets: map[string][]string{"more_than_one": {"Users in More than One Group"}, "with_primary": nil, "effective": nil},
+		// Name, Logon name, Domain, OU path, Groups (n), Member of (list), Status
+		columns: []string{"display_name", "sam_account_name", "domain", "dn", "group_count", "enabled"},
+		filters: map[string][]string{"more_than_one": {"group_count"}, "with_primary": {"group_count_with_primary"}, "effective": {"group_count_effective"}},
+		deviations: []string{"OU path is shown by the dn column (T-1041)", "the two switches are presets: primary group counted, and nested groups plus the primary group counted (nested without the primary group is not offered)",
+			"the Member of list (first 5 with +n) is not a column yet: Groups for Users (GRP-03) lists the groups of the users named (follow-up ticket)"}},
+	{id: "grp-06", title: "Users only in Domain Users", category: report.CategoryGroups, dataset: "inventory.users",
+		presets: map[string][]string{"only_domain_users": {"Users Only Members of Domain Users Group"}},
+		// Name, Logon name, Domain, OU path, Primary group, Created, Last logon (replicated), Status
+		columns:    []string{"display_name", "sam_account_name", "domain", "dn", "primary_group", "when_created", "last_logon_timestamp", "enabled"},
+		filters:    map[string][]string{"only_domain_users": {"only_primary_group", "primary_group_id"}},
+		deviations: []string{"OU path is shown by the dn column (T-1041)", "the header listing the domains covered is the covered_domains caveat"}},
+	{id: "cmp-04", title: "Computers with duplicate attributes", category: report.CategoryComputers, dataset: "inventory.computers",
+		presets: map[string][]string{"dns_host_name": {"Computers with Duplicate Attributes"}},
+		// Name, DNS name, Domain, OU path, the chosen value, Duplicate count, Status, Created
+		columns: []string{"name", "dns_host_name", "domain", "dn", "dns_host_name_count", "enabled", "when_created"},
+		filters: map[string][]string{"dns_host_name": {"dns_host_name_count"}},
+		deviations: []string{"OU path is shown by the dn column (T-1041)", "the chosen value and the DNS name are the same column for the DNS host name choice",
+			"the service principal name choice waits for the stored SPN values (follow-up ticket): the sync keeps only whether an SPN exists"}},
 	{id: "grp-01", title: "Groups", category: report.CategoryGroups, dataset: "inventory.groups",
 		presets: map[string][]string{"all": {"All Groups"}, "security": {"Security Groups"}, "distribution": {"Distribution Groups"}, "type_scope": {"Group Type and Scope"},
 			"no_members": {"Groups Without Members"}, "managed": {"Managed Groups"}, "unmanaged": {"Unmanaged Groups"}, "top": {"Top N Big Groups"},
@@ -201,7 +264,7 @@ func Test_reports_library_matches_spec(t *testing.T) {
 			t.Errorf("%s is not in the library", row.id)
 			continue
 		}
-		if d.Title != row.title || d.Category != row.category || d.Dataset != row.dataset || d.Version != 1 {
+		if d.Title != row.title || d.Category != row.category || d.Dataset != row.dataset || d.Version != max(row.version, 1) {
 			t.Errorf("%s: got %s %q %s %s v%d", row.id, d.ID, d.Title, d.Category, d.Dataset, d.Version)
 		}
 		if got := d.Columns; !slices.Equal(got, toCols(row.columns)) {
@@ -220,24 +283,28 @@ func Test_reports_library_matches_spec(t *testing.T) {
 				if !stated {
 					t.Errorf("%s/%s: the spec row states no filter columns for this preset", row.id, pid)
 				}
-				if got := filterColumns(p.Where); !slices.Equal(got, want) {
+				// The read-state guard (T-2216, T-1112 AC2) is not a spec filter column: it only keeps a
+				// user whose attribute was never read from being listed as lacking it.
+				got := slices.DeleteFunc(filterColumns(p.Where), func(c string) bool { return strings.HasSuffix(c, "_read_state") })
+				if !slices.Equal(got, want) {
 					t.Errorf("%s/%s: the filter reads %v, the spec row says %v", row.id, pid, got, want)
 				}
 			}
-			switch {
-			case row.subject == "" && p.Requires != nil:
-				t.Errorf("%s/%s requires subjects", row.id, pid)
-			case row.subject != "" && (p.Requires == nil || p.Requires.Kind+":"+string(p.Requires.Column) != row.subject):
-				t.Errorf("%s/%s: subjects %+v, want %s", row.id, pid, p.Requires, row.subject)
+			wantSubject := row.subject
+			if row.subjectPreset != "" && row.subjectPreset != pid {
+				wantSubject = ""
 			}
-		}
-		if len(row.deviations) == 0 {
-			t.Errorf("%s: no deviations listed; delete this check if there are none", row.id)
+			switch {
+			case wantSubject == "" && p.Requires != nil:
+				t.Errorf("%s/%s requires subjects", row.id, pid)
+			case wantSubject != "" && (p.Requires == nil || p.Requires.Kind+":"+string(p.Requires.Column) != wantSubject):
+				t.Errorf("%s/%s: subjects %+v, want %s", row.id, pid, p.Requires, wantSubject)
+			}
 		}
 	}
 	// The crosswalk answers every ME name of 6.2: 54.
-	if n := len(l.Names()); n != 64 {
-		t.Errorf("crosswalk lists %d names, spec 6.2 says 54 plus the second slice (1 PWD-04, 9 batch 5)", n)
+	if n := len(l.Names()); n != 80 {
+		t.Errorf("crosswalk lists %d names, spec 6.2 says 54 plus the second slice (1 PWD-04, 9 batch 5, 11 batch 6, 5 batch 7)", n)
 	}
 }
 
@@ -318,7 +385,7 @@ func Test_reports_library_default_filters(t *testing.T) {
 		t.Error("sync_off was shown")
 	}
 	q, err := report.Resolve(d3.Def, "inactive", report.RunParams{ShowHidden: []string{"service_accounts"}}, d3.Dataset)
-	if err != nil || len(q.Hidden) != 1 || q.Hidden[0].ID != "sync_off" {
+	if err != nil || len(q.Hidden) != 3 || q.Hidden[0].ID != "sync_off" || !q.Hidden[1].Listed || !q.Hidden[2].Listed {
 		t.Errorf("show service accounts: %v %+v", err, q.Hidden)
 	}
 }
@@ -349,7 +416,7 @@ func Test_reports_search_by_me_name(t *testing.T) {
 		t.Errorf("per-DC report: %+v", m)
 	}
 	// A shipped report whose preset waits for data says why.
-	if m, ok := l.Resolve("Users Without Managers"); !ok || m.Report != "usr-01" || m.Available || !strings.Contains(m.Pending, "T-1041") {
+	if m, ok := l.Resolve("Users Without Managers"); !ok || m.Report != "usr-01" || !m.Available || m.Preset != "without_manager" || m.Pending != "" {
 		t.Errorf("pending: %+v", m)
 	}
 	if _, ok := l.Resolve("nonsense"); ok {
@@ -389,13 +456,18 @@ func Test_reports_library_is_immutable(t *testing.T) {
 	if _, err := library.Load(fresh(), opt); err != nil {
 		t.Fatalf("baseline: %v", err)
 	}
+	// T-1485 shipped usr-03 v2 (it keeps dn); T-1478's OU-path swap is v3, so v2 stays as it was shipped.
+	v2, _ := fsReadFile("usr-03.v2.json")
+	if got := fmt.Sprintf("%x", sha256.Sum256(v2)); got != "2748a01dd4bcee3e27b91482d42fd0ef2af52ca6bc24cb9c7602315959315460" || !strings.Contains(string(v2), `"dn"`) {
+		t.Errorf("usr-03 v2 changed after it shipped: %s", got)
+	}
 	edit := fresh()
 	edit["usr-01.v1.json"].Data = append(edit["usr-01.v1.json"].Data, ' ')
 	if _, err := library.Load(edit, opt); err == nil || !strings.Contains(err.Error(), "changed since it was locked") {
 		t.Errorf("edited file: %v", err)
 	}
 	unlisted := fresh()
-	unlisted["usr-01.v2.json"] = &fstest.MapFile{Data: unlisted["usr-01.v1.json"].Data}
+	unlisted["usr-04.v2.json"] = &fstest.MapFile{Data: unlisted["usr-04.v1.json"].Data}
 	if _, err := library.Load(unlisted, opt); err == nil || !strings.Contains(err.Error(), "not listed in LOCK") {
 		t.Errorf("unlisted file: %v", err)
 	}
@@ -412,13 +484,16 @@ func Test_reports_library_is_immutable(t *testing.T) {
 	l := shipped(t)
 	d, ok := l.Definition("usr-02", 1)
 	d0, _ := l.Definition("usr-02", 0)
-	if !ok || d.Def.Version != 1 || d.SHA256 != d0.SHA256 || d.SHA256 == ([32]byte{}) {
+	d2, _ := l.Definition("usr-02", 2)
+	// v1 stays as shipped (the dn column); the newest is v2 (T-1478).
+	if !ok || d.Def.Version != 1 || d2.Def.Version != 2 || d2.SHA256 != d0.SHA256 || d.SHA256 == d0.SHA256 || d.SHA256 == ([32]byte{}) ||
+		!slices.Contains(d.Def.Columns, "dn") || slices.Contains(d.Def.Columns, "ou_path") {
 		t.Errorf("definition: %+v", d)
 	}
 	for _, c := range []struct {
 		id string
 		v  int
-	}{{"usr-02", 2}, {"usr-02", -1}, {"nope", 0}, {"USR-02", 0}} {
+	}{{"usr-02", 3}, {"usr-04", 2}, {"usr-02", -1}, {"nope", 0}, {"USR-02", 0}} {
 		if _, ok := l.Definition(c.id, c.v); ok {
 			t.Errorf("Definition(%q, %d) found", c.id, c.v)
 		}

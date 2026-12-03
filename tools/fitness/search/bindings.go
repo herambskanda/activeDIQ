@@ -43,7 +43,7 @@ func pg(inner ...string) []string {
 const (
 	inv = "./internal/directory/inventory"
 	key = "./internal/platform/searchkey"
-	srv = "./internal/modules/search"
+	srv = "./internal/directory/search"
 )
 
 var defaultBindings = []binding{
@@ -72,6 +72,8 @@ var defaultBindings = []binding{
 		What: "q appears in no access-log or trace line, only its length and class (ADR-0011 SE4 search text, rule 15)"},
 	{Check: "SE4", Name: "Test_search_route_logs_no_query_text", Pkg: "./internal/compose/server", Owner: "follow-up of T-1126",
 		What: "the console's /search route puts q in no access-log or trace line (ADR-0011 SE4 search text, rule 15)"},
+	{Check: "SE4", Name: "Test_console_search_query_never_reaches_a_log_line", Pkg: "./internal/platform/apihost", Landed: true, Owner: "T-1183",
+		What: "q and cursor in the console's /search URL reach no log line, and the console sends Referrer-Policy no-referrer (ADR-0011 SE4 search text, amendment E2, rule 15)"},
 	{Check: "SE5", Name: "Test_search_work_is_bounded", Pkg: inv, Landed: true, Owner: "T-1095", Subtests: pg("fuzzy_plan", "fuzzy_longest"),
 		What: "the scan nodes of the compiled statement examine W+1 rows or fewer however much the scope hides, there is no Seq Scan on the key or object table, and the answers equal the H=0 and the unscoped refine responses; the fuzzy class reads the posting index and rechecks per candidate (a Bitmap Index Scan is accepted, a Hash or Merge Join onto the keys is not), and a 32-rune query keeps that shape (ADR-0011 SE5, rule 5a)"},
 	{Check: "SE5", Name: "Test_search_plan_uses_the_indexes", Pkg: inv, Landed: true, Owner: "T-1345", Subtests: pg("small_w", "default_w"),
@@ -80,7 +82,7 @@ var defaultBindings = []binding{
 		What: "the plan-shape checker the SE5 plan tests use fails on a Seq Scan, a Hash or Merge Join onto directory_objects and an index probe without tenant_id (failing self-test fixture)"},
 	{Check: "SE5", Name: "Test_search_fuzzy_reads_only_the_tenants_own_postings", Pkg: inv, Landed: true, Owner: "T-1335", Subtests: pg(),
 		What: "at the default W, rows examined on every search relation, directory_objects included, are exactly equal with tenant B empty, equal to A and ten times A (ADR-0011 rule 16)"},
-	{Check: "SE6", Name: "TestSearchLatency50k", Pkg: "./internal/modules/search/latency", Nightly: true, Owner: "T-1102",
+	{Check: "SE6", Name: "TestSearchLatency50k", Pkg: "./internal/modules/directory/latency", Nightly: true, Landed: true, Owner: "T-1102",
 		Subtests: []string{"pg16", "pg18"},
 		What:     "universal search answers within rule 14's budget per class, scoped and unscoped, over 50,000 objects on PostgreSQL 16 and 18 (ADR-0011 SE6)"},
 }

@@ -26,6 +26,13 @@ type fileDef struct {
 	Params      []fileParam  `json:"params"`
 	Caveats     []string     `json:"caveats"`
 	PerDC       *filePerDC   `json:"perDC"`
+	Widget      *fileWidget  `json:"widget"`
+}
+
+// fileWidget is the widget profile: the views Home may render and the table's columns.
+type fileWidget struct {
+	Views        []string `json:"views"`
+	TableColumns []string `json:"tableColumns"`
 }
 
 // filePerDC marks a report that reads per-DC attributes live; Scope is "all" (read-only DCs included, the
@@ -55,6 +62,7 @@ type fileHidden struct {
 	Label  string         `json:"label"`
 	Where  jsontext.Value `json:"where"`
 	Locked bool           `json:"locked"`
+	Listed bool           `json:"listed"`
 }
 
 type fileSubjects struct {
@@ -114,6 +122,15 @@ func Decode(data []byte) (report.Definition, error) {
 	for _, c := range f.Caveats {
 		d.Caveats = append(d.Caveats, report.CaveatID(c))
 	}
+	if f.Widget != nil {
+		d.Widget = &report.WidgetProfile{}
+		for _, v := range f.Widget.Views {
+			d.Widget.Views = append(d.Widget.Views, report.WidgetView(v))
+		}
+		for _, c := range f.Widget.TableColumns {
+			d.Widget.TableColumns = append(d.Widget.TableColumns, report.ColumnID(c))
+		}
+	}
 	for _, p := range f.Params {
 		ps, err := param(p)
 		if err != nil {
@@ -164,7 +181,7 @@ func preset(p filePreset) (report.Preset, error) {
 		if err != nil {
 			return report.Preset{}, fmt.Errorf("library: preset %q hidden %q: %w", p.ID, h.ID, err)
 		}
-		out.Hidden = append(out.Hidden, report.HiddenGroup{ID: h.ID, Label: h.Label, Where: w, Locked: h.Locked})
+		out.Hidden = append(out.Hidden, report.HiddenGroup{ID: h.ID, Label: h.Label, Where: w, Locked: h.Locked, Listed: h.Listed})
 	}
 	for _, c := range p.Columns {
 		out.Columns = append(out.Columns, report.ColumnID(c))

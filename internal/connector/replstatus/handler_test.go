@@ -24,7 +24,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/skenzeriq/activediq/internal/connector/ad"
-	"github.com/skenzeriq/activediq/internal/connector/write"
+	"github.com/skenzeriq/activediq/internal/connector/refusal"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
 
@@ -117,7 +117,7 @@ func run(t *testing.T, src *fakeSrc, req *connectorv1.ReadReplicationStatusReque
 }
 
 func code(err error) connectorv1.ErrorCode {
-	var r *write.Refusal
+	var r *refusal.Refusal
 	if errors.As(err, &r) {
 		return r.Err.GetCode()
 	}
@@ -569,6 +569,31 @@ func TestCapabilityRow(t *testing.T) {
 		r := Capability(tc.n, tc.samba)
 		if r.Operation != connectorv1.Operation_OPERATION_READ_REPLICATION_STATUS || r.State != tc.want || (r.Reason != "") != tc.why {
 			t.Errorf("%+v: %v", tc, r)
+		}
+	}
+}
+
+// T-1903 AC1: an attribute-less read for each of the four attributes is NOT_RETURNED, never
+// PERMISSION_DENIED and never RETURNED-empty; only Denied yields PERMISSION_DENIED.
+func TestAttributeLessEntryIsNotReturnedNeverDenied(t *testing.T) {
+	src := &fakeSrc{dcs: []DC{{Identity: dcID(1)}}, readers: map[byte]reader{1: func(attrs []ad.ReplAttr) (ad.ReplRead, error) {
+		out := ad.ReplRead{}
+		for _, a := range attrs {
+			out[a] = ad.ReplValues{} // what ReadReplication yields for an entry without the attribute
+		}
+		return out, nil
+	}}}
+	c, err := run(t, src, newReq(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := outcomes(c.results[0].GetState())
+	if len(o) != 4 {
+		t.Fatalf("%d outcomes", len(o))
+	}
+	for a, k := range o {
+		if k.Kind != connectorv1.OutcomeKind_NOT_RETURNED {
+			t.Errorf("%v: %v", a, k.Kind)
 		}
 	}
 }

@@ -285,6 +285,7 @@ func (w *rpWorld) tokenOracle(l rpLayer) authz.Scope {
 type rpScope struct {
 	grants []rpLayer
 	token  *rpLayer
+	policy *[]rpLayer // the automation policy's grants (T-0917): a second union, AND-ed; non-nil and empty admits nothing
 }
 
 func (s rpScope) String() string {
@@ -300,7 +301,13 @@ func (s rpScope) String() string {
 		fmt.Fprintf(&b, "grant{+[%s] -[%s]} ", f(g.inc), f(g.exc))
 	}
 	if s.token != nil {
-		fmt.Fprintf(&b, "token{+[%s] -[%s]}", f(s.token.inc), f(s.token.exc))
+		fmt.Fprintf(&b, "token{+[%s] -[%s]} ", f(s.token.inc), f(s.token.exc))
+	}
+	if s.policy != nil {
+		fmt.Fprintf(&b, "policy(%d grants)", len(*s.policy))
+		for _, g := range *s.policy {
+			fmt.Fprintf(&b, " pgrant{+[%s] -[%s]}", f(g.inc), f(g.exc))
+		}
 	}
 	return b.String()
 }
@@ -320,6 +327,15 @@ func (w *rpWorld) genScope(r *rand.Rand) rpScope {
 		l := w.genLayer(r, 1)
 		s.token = &l
 	}
+	if r.IntN(4) == 0 { // a chain with an automation hop
+		pol := []rpLayer{}
+		if r.IntN(10) != 0 {
+			for k := 1 + r.IntN(2); k > 0; k-- {
+				pol = append(pol, w.genLayer(r, 1))
+			}
+		}
+		s.policy = &pol
+	}
 	return s
 }
 
@@ -328,20 +344,35 @@ func (w *rpWorld) readScope(s rpScope) authz.ReadScope {
 	for _, g := range s.grants {
 		gs = append(gs, authz.ScopeGrant{Include: w.terms(g.inc), Exclude: w.terms(g.exc)})
 	}
-	if s.token == nil {
-		return authztest.ReadScope(gs...)
+	var tok *authz.TokenLayer
+	if s.token != nil {
+		tok = &authz.TokenLayer{Include: w.terms(s.token.inc), Exclude: w.terms(s.token.exc)}
 	}
-	return authztest.ReadScopeWithToken(authz.TokenLayer{Include: w.terms(s.token.inc), Exclude: w.terms(s.token.exc)}, gs...)
+	var pol *authz.PolicyLayer
+	if s.policy != nil {
+		pol = &authz.PolicyLayer{}
+		for _, g := range *s.policy {
+			pol.Grants = append(pol.Grants, authz.ScopeGrant{Include: w.terms(g.inc), Exclude: w.terms(g.exc)})
+		}
+	}
+	return authztest.ReadScopeWith(gs, tok, pol)
 }
 
-// admits is the oracle: AuthorizeRead over the facts the table stores for node i.
-func (w *rpWorld) admits(s rpScope, now time.Time, i int) bool {
-	p := &authz.Principal{ID: "rp6"}
-	for _, g := range s.grants {
+// principal is a principal holding rp6Perm over the grants that survive the compiler's fail-closed rules.
+func (w *rpWorld) principal(id string, grants []rpLayer) *authz.Principal {
+	p := &authz.Principal{ID: id}
+	for _, g := range grants {
 		if sc, ok := w.grantOracle(g); ok {
 			p.Assignments = append(p.Assignments, authz.Assignment{Role: authz.Role{Permissions: []authz.Permission{rp6Perm}}, Scope: sc})
 		}
 	}
+	return p
+}
+
+// admits is the oracle: AuthorizeRead over the facts the table stores for node i, for the requester
+// and, when the chain has an automation hop, also for the policy (DM-60.I2: both must allow).
+func (w *rpWorld) admits(s rpScope, now time.Time, i int) bool {
+	p := w.principal("rp6", s.grants)
 	var tok *authz.Token
 	if s.token != nil {
 		sc := w.tokenOracle(*s.token)
@@ -352,7 +383,14 @@ func (w *rpWorld) admits(s rpScope, now time.Time, i int) bool {
 	for _, a := range st.Ancestry {
 		t.Ancestors = append(t.Ancestors, rpID(a))
 	}
-	return authz.Evaluator{Now: func() time.Time { return now }}.AuthorizeRead(p, tok, rp6Perm, t).Allowed
+	ev := authz.Evaluator{Now: func() time.Time { return now }}
+	if !ev.AuthorizeRead(p, tok, rp6Perm, t).Allowed {
+		return false
+	}
+	if s.policy != nil {
+		return ev.AuthorizeRead(w.principal("rp6-policy", *s.policy), nil, rp6Perm, t).Allowed
+	}
+	return true
 }
 
 func rpDataset(id string, edge bool) report.Dataset {

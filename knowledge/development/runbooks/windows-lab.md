@@ -176,6 +176,8 @@ Security log. Two sessions at once corrupt each other's result. So every worker 
 lab/windows/bin/with-dc1-lock -- <your command>          # e.g. python3 my-winrm-session.py
 ```
 
+Account-state W rows (T-1135): `WIN_LAB_ENV=… lab/windows/bin/account-state-windows --log <file>` (takes the dc1 lock itself; results in `windows-lab-runs/T-1135-account-state-w-rows-20261104.md`).
+
 It takes an exclusive `flock` on `/tmp/claude-1000/activediq-dc1.lock`, waits up to 3600 s if another
 session holds it (printing who holds it: user, pid, branch, directory, start time, command), runs your
 command, and passes its exit status through (75 = gave up waiting). Hold it for the *whole* session,
@@ -195,9 +197,8 @@ any other session to `dc2` (VM, address or name), and the `with-dc1-lock` wrappe
 every step inside dc2 is done by a human (§20); workers verify the child domain only through dc1 (T-1234). Extending the
 authorisation to dc2 is a CEO decision, not a ticket step.
 
-**fs1 does not exist.** There is no member server in this lab: only dc1 (VM 119). The `fs1` rows in §1–§2
-describe the local-KVM mode, which was dropped. A human creates fs1 (A-0028; tickets T-0409, T-0413).
-Until then no worker step may assume `fs1`, and proofs that need a member server stay blocked on A-0028.
+**fs1 exists (T-1328): Proxmox VM 181, a domain-joined member server.** Workers may open WinRM to `fs1` and only to `fs1` and
+`dc1` (extension of A-0025 by D-0022; the same lab-only rule: never a customer host). Build, credentials and rollback: §22.
 
 **dc1 changes that a rollback of dc1 would undo (T-1734, 2026-11-07).** `Update-LapsADSchema` was run on dc1: the lab forest now has the
 Windows LAPS schema (`msLAPS-*` attributes, the `ms-LAPS-Encrypted-Password-Attributes` extended right, `mayContain` on `computer`); it was absent
@@ -205,6 +206,13 @@ before, although the forest is level 2025. A schema extension cannot be removed;
 against dc1 should call `Update-LapsADSchema` (idempotent) first. The `t1734-*` objects the run deleted stay in `CN=Deleted Objects` until they expire.
 `CN=Deleted Objects` is back to its default descriptor (owner SYSTEM): by default not even a Domain Admin can read it, see
 `knowledge/development/domain/deleted-object-read-access.md`.
+
+**Lync schema attribute `msRTCSIP-UserEnabled` (T-2053, 2026-11-14, for T-2020).** Samba cannot carry it, so dc1's schema has a lab-only
+Boolean, single-valued attribute of that name, in `user.mayContain` (no Lync/Skype/Exchange install; OID is lab-only, not Microsoft's [UNVERIFIED]).
+`lab/windows/bin/dc1-schema-lync apply|check` (script `lab/windows/guest/schema-lync.ps1`, idempotent, under `with-dc1-lock`) adds and proves it
+(sets TRUE then FALSE on a throwaway user, deletes it). Snapshots: `pre-lync-schema-20261114` (before) and **`clean-lync-schema-20261114`**
+(after; the rollback target for tests that need the attribute). A rollback to any older snapshot removes the attribute; run `apply` again.
+Offline proof: `make lab-test-windows-unit`.
 
 ### Proxmox lab pool (D-0022)
 
@@ -309,7 +317,7 @@ The CEO supplied an existing Windows Server 2025 Evaluation VM (first Proxmox VM
 4 cores, 60 GB) as `dc1`, instead of local KVM. The steps below were done once by a human, before WinRM
 existed on it; VM 119 is provisioned (§10 status line), so they matter only for a rebuild. After that
 rebuild, WinRM must be enabled again (`Enable-PSRemoting`, firewall, `AllowUnencrypted` on the lab network
-only, as agent-verify expects) before workers can use it. No `fs1` in this mode.
+only, as agent-verify expects) before workers can use it. fs1 is in §22.
 
 **Rebuild steps (inside the VM unless stated)**
 
@@ -383,6 +391,36 @@ Results 2026-10-28 (dc1, WS2025): DACL (WRITE_DAC vs read-only twin), owner and 
 cross-domain Tier-0 `sIDHistory` cannot be planted in a one-domain lab: needs a second domain + trust (M2 follow-up).
 `TestWinLabTM26GCOpens` is red on purpose until bug T-0619 (OpenGC fails on a real GC) is fixed.
 
+
+### Restore step 7 on the Windows lab: CC-WK-32..35 (T-1736)
+
+`win_restore_cc_wk_lab_test.go` and `win_restore_ref_lab_test.go` (tags `lab windowslab`, package `internal/connector/tier0`)
+carry the W cases of connector-contract §9.8 for kind 6 step 7 (TM-D33). Samba proves none of them. The CC-WK-33 unit half
+(the three-valued Read Property evaluation the absent-attribute rule stands on) is `internal/directory/sd/optional_attr_rights_test.go`
+and runs in every `go test`.
+
+```bash
+go test -count=1 -v -tags 'lab windowslab' ./internal/connector/tier0 -run 'TestWindowsLabCCWK3[2-5]'
+```
+
+| Case | Test | Pins |
+| --- | --- | --- |
+| CC-WK-32 | `TestWindowsLabCCWK32GrantCheck` | no LC ACE: `INSUFFICIENT_RIGHTS` naming List Contents on Deleted Objects and **zero** target reads (the raw read is `noSuchObject`, same as "never existed"); ACE present: grant proven from the container descriptor (RC half returns owner SYSTEM and the DACL), the R2 set is returned; the ACE is still there after the owner reset to SYSTEM; an unknown GUID after the grant is `OBJECT_NOT_FOUND` |
+| CC-WK-33 | `TestWindowsLabCCWK33AbsentAttributes` | untouched user: not tier0; a deny RP on each of the seven optional attributes, and RP+RC on the object, before deletion: basis `UNKNOWN` |
+| CC-WK-34 | `TestWindowsLabCCWK34C2BothSides`, `…DroppingControl2065IsCaught` | C2 from `memberOf` (read with 2065) and, with `memberOf` denied, from the group-side `member` cross-check; the second test runs the first case with 2065 removed from the target read and requires it to fail |
+| CC-WK-35 | `TestWindowsLabCCWK35ClassesAndRetention` | must-be-present set for group, computer, contact and OU; optional values retained; an inherited deny on the OU and a LAPS password are no more readable on the deleted object than live (a failure is TM-D33 rule 7) |
+
+The cases change the **owner and DACL of `CN=Deleted Objects`** (the grant the product asks a customer to apply: take
+ownership, one non-inheritable LC|RC ACE for a dedicated group holding `svc-activediq`, owner back to SYSTEM) and restore both
+in `t.Cleanup`; a failed restore says `RESTORE of the CN=Deleted Objects descriptor FAILED`: `make windows-lab-reset`. Each case first
+proves the connector account holds no List Contents, so a dirty lab fails with that reason. Run under `bin/with-dc1-lock`
+(one dc1 session at a time). Deleted fixtures remain in the container until they expire.
+
+The step-7 mechanics are driven through a reference reader written from the contract (`refStep7`), not through product code:
+T-1624/T-1737 had not merged. Not exercisable on this lab: a **recycled** GUID (needs `msDS-deletedObjectLifetime` to pass; an
+unknown GUID gives the same `noSuchObject`), a direct write of `sIDHistory` (Windows refuses it, TM-D26 section above; the case
+logs `NOT PROVEN`), and a child domain's own container.
+
 ## 11. Server MSI: build and the "refuses a domain controller" lab run (T-0702, T-0635)
 
 **Toolchain.** WiX **5.0.2**, pinned in `tools/wix/Dockerfile` (MS-RL, no fee; WiX 6 and 7 carry the Open
@@ -406,8 +444,7 @@ in `lab/windows/.state/msi/` of the T-0702 worktree (gitignored; rebuild if it i
 **Run on dc1 (Proxmox VM 119, must refuse) and fs1 (control, must install).** The dc1 run is a worker
 step: over WinRM as `Administrator` (§10, A-0025), wrapped in `lab/windows/bin/with-dc1-lock`, using the
 `DC` helper of `lab/windows/bin/agent-verify` for the upload (sha256-checked) and for running the
-PowerShell below elevated. The fs1 control run needs a member server that **does not exist** (A-0028),
-so it stays blocked until a human builds fs1; a dc1-only run still proves the refusal. Copy the MSI plus
+PowerShell below elevated. fs1 now exists (§22), so the control run is possible. Copy the MSI plus
 `packaging/windows/Get-HostObservation.ps1` and `Test-MsiRefusesDc.ps1` to `C:\lab\`
 (same folder; the driver calls the sibling script).
 
@@ -435,7 +472,7 @@ Then add `windows-lab-runs/T-0635-msi-refuses-dc-<date>.md` with both sha256s, b
 `msi.log` line holding the DC message, and the evaluate output. `tools/fitness/host` is on `factory/T-0635`
 until that branch merges. Status: run on dc1 on 2026-10-30 (T-0635): exit 1603, DC message, nothing installed, HOST-DC-REFUSED ok; see
 `windows-lab-runs/T-0635-msi-refuses-dc-20261030.md`. fs1 (the install control) has not been run, so the MSI has
-never installed on a host. Workers reach dc1 over WinRM (A-0025, section 10) under `lab/windows/bin/with-dc1-lock`; fs1 (A-0028) is still to come.
+never installed on a host. Workers reach dc1 over WinRM (A-0025, section 10) under `lab/windows/bin/with-dc1-lock`; fs1 is §22.
 
 ## 12. Agent identity harness (T-0613, for T-0557)
 
@@ -471,7 +508,11 @@ major upgrade, `agentsetup` refusals, `CheckDataDir`, `EvtLogOldestRecordNumber`
 ```bash
 pip install pywinrm requests-ntlm                      # operator tooling; licence register row
 export WIN_LAB_ENV=<path to the main checkout's lab/windows/.win-lab.env>   # gitignored
-export WIN_LAB_DC_ADDR=<dc ip>                         # REQUIRED unless it is set in that env file; no default
+# dc1's address is not fixed in docs: `PVE_HOST=… PVE_USER=… PVE_PASSWORD=… PVE_CERT_SHA256=… lab/windows/bin/dc1-addr --write`
+# reads it from Proxmox (VM 119 guest agent) and updates WIN_LAB_DC_ADDR in the env file; the PVE password stays in the
+# environment (never committed). PVE_CERT_SHA256 (the API cert pin, as in lab/proxmox) or PVE_CA is required; with neither,
+# or on a mismatch, it sends nothing. Offline test: python3 -m unittest lab/windows/tests/test_dc1_addr.py
+export WIN_LAB_DC_ADDR=<dc ip>                         # REQUIRED unless set in that env file (dc1-addr --write sets it); no default
 lab/windows/bin/agent-verify --log knowledge/development/runbooks/windows-lab-runs/T-0648-agent-<date>.log
 ```
 
@@ -493,6 +534,8 @@ lab/windows/bin/agent-verify --log knowledge/development/runbooks/windows-lab-ru
   `HKLM\SYSTEM\CurrentControlSet\Services\activeDIQAgent\ImagePath` is the quoted `activediq-agent.exe` path.
 - If a run leaves the DC odd, re-run (the script is idempotent) or clean up over WinRM; `qm rollback <vmid> clean`
   needs the Proxmox host (no worker access: raise an `action new`).
+- `--build-only --msi-out <dir>` builds the MSI on the DC and downloads it (sha256-checked) without running the cases; with `--msi-out` alone the full run also downloads it. T-0724 used this to `msidump` the real MSI and run `fitness-built-msi -require` on it. No WiX extension is installed any more: the MSI needs none (below). Wrap sessions in `flock -w 3600 /tmp/claude-1000/activediq-dc1.lock`.
+- Service recovery (restart x3, 30 s, reset 1 day; case A6) and the `activeDIQ Agent` event source are set by `agentsetup configure-service` and removed by `unconfigure-service` (T-0724): WiX 5.0.2's core `ServiceConfigFailureActions` writes action names where Windows Installer wants integers (install fails, error 1939, lab), and the util extension's equivalents add a DLL custom action, a Binary row and HKLM\SYSTEM rows that `fitness-built-msi` refuses.
 - **T-0557 variant** `agent-verify --guest agent-t0557.ps1 [--mode gpo-restart]`: same build, then a real GPO
   (`New-GPO`/`New-GPLink` on the Domain Controllers OU, removed at the end), refusal of an elevated administrator
   token, job-limit read-back, CPU-cap measurement, a logon-load run and a 10-minute backlog read. About 35 minutes;
@@ -501,15 +544,11 @@ lab/windows/bin/agent-verify --log knowledge/development/runbooks/windows-lab-ru
 - Not covered (needs an enrolled agent talking to a server; T-0814): killing the server connection,
   filling the data disk, and the U+0001 `Data` value reaching the server.
 
-## 14. Searching VM 119 through the server (T-0669)
+## 14. Searching VM 119 through the server (retired)
 
-A server built with `-tags lab` and started with the `WIN_LAB_*` variables of section 10 seeds an active
-connection to VM 119 (lab bootstrap, T-0684) and answers `GET /api/v1/directory/users?q=lab-user-01`
-through `client.UserSearch` -> in-process connector -> LDAPS as `svc-activediq`. The service account must
-pass the rights check (no Tier-0 group); otherwise the answer is 503 `directory_unavailable` with a fixed
-reason. The ScopedSearch lab test is `internal/connector/read/search_lab_test.go` (`-tags lab`). The
-Windows run with signing and channel binding enforced on dc1 is T-0671; it was not run from the T-0669
-session (VM 119 unreachable).
+The live-LDAP user search (`GET /api/v1/directory/users`, T-0669) was retired by T-1474: search answers from
+the inventory (ADR-0011). The connector's ScopedSearch lab test stays: `internal/connector/read/search_lab_test.go`
+(`-tags lab`).
 
 ## 15. SASL GSSAPI + channel binding proof (T-0566)
 
@@ -541,6 +580,8 @@ Run log, dc1 before/after state and the broken-run proof: `windows-lab-runs/T-05
 `LdapEnforceChannelBindingTokens` is not re-read at runtime (setting 0 left enforcement on), so the "CBT off accepts a wrong binding"
 proof needs a reboot cycle and was not run. The test accounts stay on dc1 for the T-0846 fix; remove with `Remove-ADUser svc-t0566-gssapi`
 and `Remove-ADServiceAccount gmsa-t0566`.
+
+**Lab server bind (T-1267).** The server's Windows lab bootstrap binds as the shipping connector does (GSSAPI + channel binding, keytab), not with a password. `gssapi-lab keytab` (under `with-dc1-lock`) runs `guest/svc-keytab.ps1` (ktpass AES256 for `svc-activediq`, existing password kept) and writes `.win-lab-svc.keytab` beside the env file (gitignored, 0600); the lab server reads it from `WIN_LAB_SVC_KEYTAB` (`live-user-search.sh` defaults it). The Samba lab keeps its simple bind (no keytab/CBT lab on CI Samba; GSSAPI+CBT is proven on Samba by T-0560). Run log: `windows-lab-runs/T-1267-win-lab-gssapi-20261105.md`.
 
 ## 16. dc1 clock and time source (T-0850)
 
@@ -615,7 +656,7 @@ instead of 8. Nothing in the proofs noticed.
 | `lab/windows/bin/dc1-policy restore` | Writes both values to 2 when they are not (the table is `lib/dc1policy.py` `REQUIRED`; nothing else can be written), reboots dc1 (CBT is read at boot) and waits for NTDS, then runs `check`. Does nothing, and does not reboot, when dc1 is already 2/2. |
 | `lab/windows/bin/gssapi-lab run` | Runs `check`-equivalent first and stops **before** any change on dc1 or any `go test`, naming the value read. After the run (in the `finally`) it reads again and fails the run if the policy moved. |
 | `lab/windows/bin/gssapi-lab prepare` | Same check after the reboot; `guest/gssapi-ready.ps1` writes 2/2 first and asserts 2/2 in a `finally`, so a failure half-way (ktpass, gMSA) cannot leave a lower value. |
-| any new proof that needs the policy | Call `with-dc1-lock lab/windows/bin/dc1-policy check` as its first step and stop on non-zero (`lab/e2e/run-skeleton-proof.sh windows`: T-0671 adds the call; see the T-1265 advance note). |
+| any new proof that needs the policy | Call `with-dc1-lock lab/windows/bin/dc1-policy check` as its first step and stop on non-zero (`lab/e2e/run-skeleton-proof.sh windows` does, T-1273: first command after taking the lock, no `|| true`; dc1 not at 2/2 exits 3 before the server boots or Playwright starts). |
 
 Always under the lock: `lab/windows/bin/with-dc1-lock lab/windows/bin/dc1-policy restore` (or `flock -w 3600 /tmp/claude-1000/activediq-dc1.lock …`).
 Needs `pip install pywinrm requests-ntlm` and `WIN_LAB_ENV`; WinRM on dc1 is lab-only (A-0025).
@@ -627,6 +668,7 @@ after any rollback or restore of VM 119 run `dc1-policy restore` before the next
 
 **Offline tests.** `python3 -m unittest lab/windows/tests/test_dc1_policy.py`: a fake DC at 1/2, 2/1, absent and a drifting DC prove `gssapi-lab run`
 refuses or fails; a bad-fixture scan proves a script writing 1 or 0 is caught; a fake LDAP port proves the bind probe tells 8 from 49.
+`bash lab/windows/tests/test_skeleton_proof_guard.sh` (T-1273) runs the skeleton proof against stub `dc1-policy`/server/`npx`: dc1 at 1/2 or 2/1 stops it with the value named and nothing booted, 2/2 goes through, and a copy without the call (`SCRIPT=<copy>`) fails the suite.
 
 **Why registry-only restores do not last (T-1265 root cause).** The Default Domain Controllers Policy template (`GptTmpl.inf` in
 SYSVOL, GUID `{6AC1786C-016F-11D2-945F-00C04fB984F9}`) defined `LDAPServerIntegrity=4,1`; the Security Settings engine re-applies it at boot and
@@ -647,7 +689,7 @@ needs a child domain. This section is the **human** procedure: a second DC is a 
 | Promotion | `Install-ADDSDomain -DomainType ChildDomain -CreateDnsDelegation -InstallDns -NoGlobalCatalog` (dc1 stays the only GC and holds the child's partial NC; T-0786 keeps dialling `dc1:3269`) |
 | VM | Windows Server 2025 **Evaluation**, 2 vCPU, 4 GiB RAM, 60 GB disk, one NIC on dc1's network (a fresh install; do not clone dc1) |
 | Host name / IP / DNS | `DC2`; a static IP on dc1's subnet (`<DC2_IP>`, a free address; same prefix and gateway as dc1); **DNS = dc1 only** (`<DC1_IP>`), never itself or a public resolver |
-| Secrets | You type the parent `WINLAB\Administrator` password once, at a hidden prompt (SecureString). It is never in argv, a file, a log or a note. The DSRM password is generated on dc2 into `C:\lab\dsrm-password.txt`, readable by SYSTEM and Administrators only |
+| Secrets | You type the parent `WINLAB\Administrator` password once, at a hidden prompt (SecureString). It is never in argv, a file, a log or a note. The DSRM password is generated on dc2 into `C:\lab\dsrm-password.txt`, readable by SYSTEM and Administrators only. A re-run keeps an existing non-empty file and regenerates an empty one (a run that died before writing it) |
 
 **Steps (human, on the new VM unless stated)**
 
@@ -720,6 +762,51 @@ events outside the window do not, a control without 3039 fails, a skipped bind i
 2887 is a daily DC summary, so a 2-second window cannot prove it absent by itself; the run log also lists everything the queried ids logged in the
 preceding 26 h. Run log and broken-run proof: `windows-lab-runs/T-0148-cbt-acceptance-20261102.md`. Needs the keytab and gMSA files from `gssapi-lab prepare`.
 
+## 22. fs1: domain-joined member server (Proxmox VM 181) (T-1328, for T-0409 / T-0413)
+
+**What it is.** Windows Server 2022 Standard Evaluation (AC amended 2026-11-12: 2022 or later), 4 vCPU / 8 GiB / 80 GB, VirtIO NIC on
+`vmbr0` (dc1's bridge), in pool `adiq-lab` (CEO action A-0041). Static `192.168.1.17/24`, gateway `192.168.1.1`, DNS = dc1
+(`192.168.1.250`), member of `win.activediq.test`. A local non-admin user `adiq-std` and the gMSA `adiq-gmsa$` (retrievable by `FS1$` only, installed on fs1).
+fs1 exists for what a DC cannot show: local SAM users, local ACLs, a service running as a gMSA. It is not a DC: never promote it.
+
+**Credentials** (all in the gitignored 0600 `lab/windows/.win-lab.env`; from a worktree that is the main checkout's file; never print, log or put in argv):
+`WIN_LAB_FS1_ADMIN_PASSWORD` (fs1 local Administrator), `WIN_LAB_FS1_ADDR`, `WIN_LAB_FS1_USER_PASSWORD` (`adiq-std`, generated by the build), and dc1's `WIN_LAB_ADMIN_PASSWORD` (used for the domain join and the gMSA).
+
+**WinRM path.** HTTP 5985, NTLM, local `Administrator` on fs1, lab network only; `lab/windows/lib/dc1winrm.py` `make_ps(env, addr, "WIN_LAB_FS1_ADMIN_PASSWORD")`.
+Any session that touches dc1 (the build does, for the gMSA) runs inside `with-dc1-lock`; a pure fs1 session does not need it.
+
+**Build (idempotent; each step checks first).**
+
+```bash
+export WIN_LAB_ENV=/path/to/main/checkout/lab/windows/.win-lab.env     # from a worktree
+lab/proxmox/bin/proxmox-lab verify-scope && lab/proxmox/bin/proxmox-lab list      # 181 fs1 must be in the pool
+lab/proxmox/bin/proxmox-lab snapshot 181 pre-join                                  # recovery point before changing it
+lab/windows/bin/with-dc1-lock -- lab/windows/bin/fs1-lab build                     # IP+DNS, join, KDS key + gMSA on dc1, install, local user, check
+lab/windows/bin/fs1-lab evidence                                                   # raw evidence for a run log
+lab/proxmox/bin/proxmox-lab snapshot 181 clean                                     # only after `fs1-lab check` exits 0
+```
+
+`fs1-lab check` exits 3 and names each problem: not joined, `nltest /sc_verify` not NERR_Success, `Test-ADServiceAccount` not True,
+`adiq-std` in Administrators or not in Users or disabled, DNS not dc1, DHCP still on, no VirtIO NIC. Offline proof that each of those fails: `make lab-test-windows-unit` (`tests/test_fs1_lab.py`).
+
+**Reset = rollback.** `lab/proxmox/bin/proxmox-lab rollback 181 clean` (the VM is left stopped: `proxmox-lab start 181`, wait for WinRM, then `fs1-lab check`).
+The snapshot is disk-only, so the machine-account password in the snapshot may be older than dc1's view after a long gap (default 30-day rotation); if `nltest /sc_verify` fails after a rollback,
+run `Reset-ComputerMachinePassword -Server dc1.win.activediq.test -Credential WIN\Administrator` on fs1, or re-run `fs1-lab build`. If dc1 itself was rolled back, rebuild the gMSA with `fs1-lab build`.
+The domain Administrator password is dc1's; the snapshot holds no password in plain text beyond the local accounts above.
+
+**Known limits.** The IP is static on the guest but the gateway's DHCP server may still hand `.17` to another device after the old lease expires; ask for a reservation if a clash appears.
+The gMSA's KDS root key is backdated 10 hours (lab shortcut: it is usable immediately; never do this on a customer domain).
+Run logs: `windows-lab-runs/T-1328-fs1-20261112.md`.
+
+## 23. msDS-Repl* location and right, DirSync delete visibility (T-1510, TM-D31 rules 3 and 7)
+
+`lab/windows/bin/repl-rights-lab run [LOG]` (under `with-dc1-lock`, `WIN_LAB_ENV` set; ~50 s). It creates `OU=T1510-Lab` with two unprivileged users and a few throwaway objects, adds one
+`DS-Replication-Monitor-Topology` ACE (rightsGuid read from the forest) for one of them on the domain head, then on the configuration and schema heads, reads the four `msDS-Repl*` attributes at
+rootDSE / the three heads / dc1's NTDS Settings as Administrator, `svc-activediq`, the right-holder and a no-right user, and runs DirSync (OBJECT_SECURITY | INCREMENTAL_VALUES) over a modify and a delete for the same principals.
+Everything is removed in a `finally`; the run fails (exit 3) if a head's DACL hash differs afterwards, the OU remains, a throwaway principal is privileged, or the no-right read is an error. It prints `INCONCLUSIVE`
+when the Administrator control returns none of the four attributes (a DC with no replication partner: empty cannot be told from denied). Judge: `lib/replrights.py`; offline proof `tests/test_repl_rights.py`.
+First record, with the single-DC limitation and the DirSync result: `windows-lab-runs/T-1510-repl-rights-20261107.md`.
+
 ## 21. userParameters fixtures (T-1890)
 
 `lab/windows/bin/capture-tsprops capture` (under `with-dc1-lock`) creates disabled, password-less users `tspw01..` and probe users in `OU=tspfix` on dc1,
@@ -728,3 +815,82 @@ writes `userParameters` via ADSI `IADsTSUserEx` or a plain LDAP modify, reads ea
 user with a per-run random password (never printed) to test the ordinary-user read, and deletes it. Needs `pip install pywinrm requests-ntlm`
 and `WIN_LAB_DC_ADDR`. The fixture users stay on dc1 for ADUC comparison (spec V4); `Remove-ADOrganizationalUnit tspfix -Recursive` clears them. Findings:
 `knowledge/development/domain/userparameters-windows-findings.md`. No new tool; pywinrm/requests-ntlm are already in the licence register.
+
+## 26. DirSync primitive proof on dc1 (T-1257)
+
+`go test -tags 'lab windowslab' ./internal/connector/ad -run TestWindowsLabDirSync -v` (the ChangeFeed tests in `dirsync_windows_lab_test.go` share the prefix) (file `dirsync_windows_lab_proof_test.go`; the T-1257 tests are `TestWindowsLabDirSync{Tombstone,MemberRemoval,MidCycleCookieResumes,ACL}*`), run as
+`lab/windows/bin/with-dc1-lock -- env WIN_LAB_ENV=… WIN_LAB_CA=… WIN_LAB_DC_ADDR=… go test …`. The connector identity is `svc-activediq`; setup
+(users, groups, member changes) is done as Administrator over LDAPS; ACEs are applied with `dsacls` over WinRM (A-0025) through
+`dc1winrm.py`, and each test asserts the ACE text came back, so a silent `dsacls` failure fails the test. Each test builds its own
+`OU=t1257…,OU=Managed` and removes it with one tree-delete (a search-then-delete loop stops at the 1,000-entry limit and strands objects).
+The mid-cycle test creates 2,500 users (~40 s). Not run: CC-FEED-19 (restore from backup) needs a snapshot rollback of the shared dc1.
+Findings are in `connector-contract.md` §6.5 and the CC-FEED rows; log: `windows-lab-runs/T-1257-dirsync-20261114.log.txt`.
+
+## 22. Schema rangeUpper and unpaired-surrogate evidence (T-1880)
+
+`lab/windows/bin/with-dc1-lock -- make lab-test-sync-windows` (needs `WIN_LAB_DC_ADDR`, `WIN_LAB_ENV`, `WIN_LAB_CA`; pywinrm). Reads
+`rangeUpper` from dc1's schema NC, then creates a throwaway non-admin `t1880creator` and, as it, a MachineAccountQuota computer `T1880PC`
+(both deleted at the end and before the run), writes lone surrogates over raw LDAPS, ADSI and SAMR (`lab/windows/bin/t1880-surrogate-write`
+over WinRM; the password goes on stdin, never argv or the environment) and logs the bytes LDAP returns; the mapper side (CodeBadText on those bytes, bounds at the measured rangeUpper) is pinned offline in `internal/directory/sync/bounds_windows_evidence_test.go`. Findings and the verdict for
+T-1713: `knowledge/development/domain/sync-refusal-bounds.md`.
+
+## 25. SSPI integrated bind (T-1020)
+
+Proves the Windows server profile binds with `ad.Kerberos{Integrated: true}` (SSPI, no keytab, no password,
+tls-server-end-point channel binding) against dc1 with LDAP signing required and CBT=Always (section 15 and 18
+preconditions). **Run 2026-11-12 on dc1** as a gMSA: PASS, signing=2, CBT=2, wrong-binding rejected (ldap 49, event 3039). Records: `windows-lab-runs/T-1665-sspi-gmsa-20261112.md` (lands with T-1665, merged after T-1020) and `factory/demos/evidence/T-1020/AC1-qa-rerun-20261112.md`; the harness is `lab/windows/bin/sspi-lab` (also T-1665). Not verified: non-gMSA accounts, other DCs. To repeat: build the
+test on Windows (`go test -c -tags 'lab windowslab' ./internal/connector/ad`), run it as the gMSA or a domain
+account (scheduled task or `psexec -u`), with `WIN_LAB_SSPI_WHO=<sAMAccountName>` set, and
+`-test.run TestWindowsLabSSPIIntegratedBind`. Expect PASS, and no events 3039/3074/3075 on dc1. Ticket
+T-1020's AC1 evidence is this run; follow-up test ticket T-1665.
+
+## 24. Tunnel-failure events in the Application log (T-1277)
+
+`lab/windows/bin/agent-tunnel-events-verify --log knowledge/development/runbooks/windows-lab-runs/T-1277-tunnel-events-<date>.log [--window-wait]`
+(under `with-dc1-lock`; `WIN_LAB_ENV=<main checkout>/lab/windows/.win-lab.env`; ~20 min with `--window-wait`, ~5 min without). It builds and installs the MSI of this checkout, enrols against `enrol-stub`, kills the stub and checks: AC1 exactly one event 110 after 75 s of retries (and, with `--window-wait`, the next one after 15 min says `(N more since the last report)`); AC2 a restarted stub (new server CA) gives event 112; AC3 every 110-119 event renders (`wevtutil /f:text`, no "cannot be found") and none contains the stub address, port, token, pin, a PEM header or a JWT prefix (the same search finds them when planted); AC4 `Stop-Service` during the retry loop reaches Stopped, exit code 0, no SCM 7031/7034/7024/7023/7009/7000, no Application Error. dc1 is restored (before/after snapshot). First run 2026-11-06, commit 96ab0ae14: 0 failures; log in `windows-lab-runs/`.
+
+## 23. Sync mapper golden capture from dc1 (T-1787)
+
+`internal/connector/read` `TestWindowsLabSyncCapture` (tags `lab windowslab`) seeds users with accountExpires
+`0`, `9223372036854775807` and a far-future value plus a never-logged-on user in a throw-away
+`OU=t1787-<stamp>` by LDAPS adds as the lab Administrator, reads them (and the Administrator's real
+lastLogonTimestamp, which is system-only and cannot be written) back through the real ScopedSearch handler with
+the widened sync attribute list, and removes the OU. It refuses to run outside `with-dc1-lock`. Recapture:
+
+```bash
+export WIN_LAB_ENV=<main checkout>/lab/windows/.win-lab.env WIN_LAB_CA=<main checkout>/lab/windows/.win-lab-ca.pem
+lab/windows/bin/with-dc1-lock -- env SYNC_CAPTURE_DIR=$PWD/internal/directory/sync/testdata/windows \
+  go test -tags 'lab windowslab' ./internal/connector/read -run TestWindowsLabSyncCapture
+go test ./internal/directory/sync -run Test_windows_dc
+```
+Recycled/tombstone and raw ranged-member captures stay with T-1205.
+
+## 27. Connector Read handler on dc1 (T-0446)
+
+`internal/connector/read/windows_lab_test.go` (`-tags 'lab windowslab'`) is the Windows twin of the Samba `lab_test.go` (T-0433): pin, ranged `member` at the
+DC's real MaxValRange (1500) with groups of 1500, 1501 and 3100 members, and the Tier-0 verdict. Fixtures are 3100 contacts in a throwaway OU, removed in
+`t.Cleanup` (the test fails if the OU is still there). From a worktree:
+
+```bash
+M=<main checkout>/lab/windows
+WIN_LAB_ENV=$M/.win-lab.env WIN_LAB_CA=$M/.win-lab-ca.pem WIN_LAB_DC_ADDR=<dc1 ip> lab/windows/bin/with-dc1-lock -- \
+  go test -count=1 -v -timeout 30m -tags 'lab windowslab' ./internal/connector/read -run TestWindowsLabRead
+```
+
+About 25 s once the lock is held. Result and evidence: `windows-lab-runs/T-0446-read-handler-20261101.md`.
+
+## 28. Group-dataset oracle seed on dc1 (T-1533, T-1070 AC-1 Windows half)
+
+`lab/windows/bin/group-oracle-seed seed|remove [--log f]` (WinRM, takes the dc1 lock; `WIN_LAB_ENV=<main checkout>/lab/windows/.win-lab.env`)
+runs `lab/windows/guest/group-oracle-seed.ps1`: `OU=GroupOracle` (the T-1070 oracle groups of `lab/seed/generate.py`) and `OU=GroupFiller`
+(1,500 users, 4,500 computers, 100 filler groups of which 10 are distribution, `GG-Empty`) under `OU=Managed`, so the test's standard-tier
+thresholds (≥ 100 groups, ≥ 5,000 memberships, a 6,000-member group) hold. Idempotent; `remove` deletes both OUs and the FSP. ~6,100 objects: run `remove`
+when the lab must be minimal. Differences from Samba, each forced by Windows:
+
+- **FSP:** `GG-Oracle-Top/Mid/Low` are **domain-local** (Samba: universal). AD refuses a foreign principal in a universal group and refuses to create an FSP for an unknown domain by direct add; a domain-local group accepts `<SID=S-1-5-21-1111111111-2222222222-3333333333-1105>`, and AD creates the FSP, which stays unresolved.
+- **Primary group:** Windows, like Samba, drops the explicit `member` value when `primaryGroupID` is switched (and refuses to re-add or remove it, ADException 1374/1320), so the seed switches only users not yet switched.
+- Pool users: `go-u0001..1500` (the first 50 enabled), computers `GOC0001..4500$`.
+
+Run (host needs `ldapsearch`, `WIN_LAB_CA`, `WIN_LAB_DC_ADDR`, and the name `dc1.win.activediq.test` resolvable; without root use an `LD_PRELOAD` `getaddrinfo` shim for that one name):
+`lab/windows/bin/with-dc1-lock -- go test -count=1 -tags 'lab windowslab' -run TestLabGroupDatasetsMatchLDAPAndTokenGroupsWindows -v ./internal/compose/server/`.
+2026-11-25: PASS on pg16 and pg18, 6,094 accounts, 108 groups compared against tokenGroups / the LDAP walk, 10,149 memberships; `inventory.group_members` 17,873 rows in ~4 s. Logs: `windows-lab-runs/T-1533-group-oracle-windows-20261125.log.txt` (pass), `…-broken-…` (go-u0033's primaryGroupID reset to 513: fails), `…-seed-…` (seed output).

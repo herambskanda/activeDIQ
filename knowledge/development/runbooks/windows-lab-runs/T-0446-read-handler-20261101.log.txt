@@ -1,0 +1,18 @@
+=== RUN   TestWindowsLabReadPinRangedMemberAndTier0
+    windows_lab_test.go:263: EVIDENCE dc1 MaxValRange (lDAPAdminLimits) = 1500
+    windows_lab_test.go:267: EVIDENCE bound DC dsa=bd88cd99c7a34b2a9ca66a4874df8a1b dns=DC1.win.activediq.test
+    windows_lab_test.go:311: EVIDENCE dc1 answers an unranged `member` read of the 3100-member group with attribute "member" (0 values)
+    windows_lab_test.go:311: EVIDENCE dc1 answers an unranged `member` read of the 3100-member group with attribute "member;range=0-1499" (1500 values)
+    windows_lab_test.go:355: EVIDENCE exactly MaxValRange (1500): header 1500 values complete=true, 0 chunk(s), 1500 members total, set equals the planted set, none truncated
+    windows_lab_test.go:356: EVIDENCE MaxValRange+1 (1501): header 1500 values complete=false, 1 chunk(s), 1501 members total, set equals the planted set, none truncated
+    windows_lab_test.go:357: EVIDENCE 3100 (1500+1500+100): header 1500 values complete=false, 2 chunk(s), 3100 members total, set equals the planted set, none truncated
+    windows_lab_test.go:373: EVIDENCE pin: user read served by pinned dsa=bd88cd99c7a34b2a9ca66a4874df8a1b, parent = planted OU, verdict tier0=false
+    windows_lab_test.go:379: EVIDENCE pin: a pin to another DSA GUID fails with no stream (rpc error: code = Unavailable desc = pinned domain controller is not the bound one)
+    windows_lab_test.go:399: EVIDENCE tier0 verdict CN=Domain Admins,CN=Users,DC=win,DC=activediq,DC=tes tier0=true basis=[TIER0_BASIS_C1_PROTECTED_GROUP TIER0_BASIS_C11_DCSYNC_PRINCIPAL TIER0_BASIS_C17_ROOT_OF_TRUST_CONTROL]
+    windows_lab_test.go:399: EVIDENCE tier0 verdict CN=Administrators,CN=Builtin,DC=win,DC=activediq,DC= tier0=true basis=[TIER0_BASIS_C1_PROTECTED_GROUP TIER0_BASIS_C11_DCSYNC_PRINCIPAL TIER0_BASIS_C17_ROOT_OF_TRUST_CONTROL]
+    windows_lab_test.go:399: EVIDENCE tier0 verdict CN=DC1,OU=Domain Controllers,DC=win,DC=activediq,DC= tier0=true basis=[TIER0_BASIS_C2_PROTECTED_GROUP_MEMBER TIER0_BASIS_C5_DOMAIN_CONTROLLER TIER0_BASIS_C12_DELEGATION_RISK TIER0_BASIS_C13_DEFAULT_PRIVILEGED_GROUP]
+    windows_lab_test.go:399: EVIDENCE tier0 verdict CN=big,OU=t0446-37913523,DC=win,DC=activediq,DC=test tier0=false basis=[]
+    windows_lab_test.go:280: EVIDENCE cleanup: OU=t0446-37913523,DC=win,DC=activediq,DC=test and its 3100 contacts, 3 groups and user are gone from dc1
+--- PASS: TestWindowsLabReadPinRangedMemberAndTier0 (22.07s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/connector/read	22.088s

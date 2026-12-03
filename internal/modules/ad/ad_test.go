@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/directory/accountkind"
+	"github.com/skenzeriq/activediq/internal/directory/attr/secretattr"
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/modules/ad"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
@@ -45,6 +46,8 @@ type accounts struct {
 	deny error
 	// writeErr, when set, is returned by Write.
 	writeErr error
+	// wrotePins is the DSA pins on the context of the last Write, as client.Write reads them to route.
+	wrotePins authority.DSAPins
 }
 
 func newAccounts() *accounts {
@@ -74,7 +77,8 @@ func first(v []string) string {
 	return v[0]
 }
 
-func (a *accounts) Write(_ context.Context, s step.Step, op client.WriteOp) (client.Result, error) {
+func (a *accounts) Write(ctx context.Context, s step.Step, op client.WriteOp) (client.Result, error) {
+	a.wrotePins = authority.DSAPinsFrom(ctx)
 	if a.deny != nil {
 		return client.Result{}, a.deny
 	}
@@ -114,6 +118,12 @@ func (a *accounts) Write(_ context.Context, s step.Step, op client.WriteOp) (cli
 			pls = "0"
 		}
 		return client.Result{}, set(s, "pwdLastSet", pls)
+	case accountkind.KeyComputerReset:
+		// The kind sends unicodePwd only: the fake records no other attribute, and the op carries none.
+		if len(op.Attrs) != 0 {
+			return client.Result{}, client.ErrKindAttrs
+		}
+		return client.Result{}, set(s, "pwdLastSet", "133700000000000000")
 	}
 	return client.Result{}, client.ErrUnknownKind
 }
@@ -150,6 +160,7 @@ func inputs(t *testing.T) map[operation.ActionID]operation.Input {
 		ad.UnlockID:        input(t, ad.AccountInput{Target: target()}),
 		ad.EnableID:        input(t, ad.AccountInput{Target: target()}),
 		ad.DisableID:       input(t, ad.AccountInput{Target: target()}),
+		ad.ComputerResetID: input(t, ad.AccountInput{Target: target()}),
 	}
 }
 
@@ -161,10 +172,18 @@ func TestContract(t *testing.T) {
 	for id, in := range inputs(t) {
 		t.Run(string(id), func(t *testing.T) {
 			a := newAccounts()
+			if id == ad.ComputerResetID {
+				a.class = "computer"
+			}
 			if id == ad.EnableID {
 				a.dir.Seed(obj, "userAccountControl", uacDisabled)
 			}
-			operationtest.Contract(t, actions(t, a)[id], operationtest.Fixture{Input: in, Directory: a.dir, Pins: pins(), FreshStepUp: id == ad.ResetPasswordID})
+			acts := actions(t, a)
+			fx := operationtest.Fixture{SecretAttr: secretattr.IsStatic, Input: in, Directory: a.dir, Pins: pins(), FreshStepUp: id == ad.ResetPasswordID || id == ad.ComputerResetID}
+			if inv, ok := ad.InverseAction(id); ok {
+				fx.InverseAction = acts[inv]
+			}
+			operationtest.Contract(t, acts[id], fx)
 		})
 	}
 }
@@ -359,11 +378,26 @@ func TestDescriptors(t *testing.T) {
 	}
 	for _, x := range as {
 		d := x.Describe()
-		if d.Target != operation.TargetAD || d.TargetClass != "user" || d.Version != 1 {
+		wantClass := "user"
+		if d.ID == ad.ComputerResetID {
+			wantClass = "computer"
+		}
+		if d.Target != operation.TargetAD || d.TargetClass != wantClass || d.Version != 1 {
 			t.Errorf("%+v", d)
 		}
-		if (d.ID == ad.ResetPasswordID) != (d.StepUp && d.SecretInput) || (d.ID != ad.ResetPasswordID && (d.StepUp || d.SecretInput)) {
-			t.Errorf("%s: StepUp/SecretInput %v/%v", d.ID, d.StepUp, d.SecretInput)
+		switch d.ID {
+		case ad.ResetPasswordID:
+			if !d.StepUp || !d.SecretInput {
+				t.Errorf("%s: StepUp/SecretInput %v/%v", d.ID, d.StepUp, d.SecretInput)
+			}
+		case ad.ComputerResetID: // step-up, and no secret input: the password is generated inside the connector
+			if !d.StepUp || d.SecretInput || d.Reversibility != operation.Irreversible || d.Permission != ad.PermComputerReset {
+				t.Errorf("%s: %+v", d.ID, d)
+			}
+		default:
+			if d.StepUp || d.SecretInput {
+				t.Errorf("%s: StepUp/SecretInput %v/%v", d.ID, d.StepUp, d.SecretInput)
+			}
 		}
 		if _, ok := x.(operation.Observer); !ok {
 			t.Errorf("%s is not an Observer", d.ID)
@@ -496,7 +530,7 @@ func run(t *testing.T, a *accounts, id operation.ActionID, az operation.Authoriz
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := operation.NewRunner(operation.Config{DB: fakeDB{}, Audit: sk, Authz: az, Registry: reg})
+	r, err := operation.NewRunner(operation.Config{SecretAttr: secretattr.IsStatic, DB: fakeDB{}, Audit: sk, Authz: az, Registry: reg})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,6 +564,20 @@ func TestTargetLeavesScopeBetweenPlanAndApply(t *testing.T) {
 		}
 		if !denied {
 			t.Errorf("%s: no denial audit event in %d events", id, len(sk.events))
+		}
+	}
+}
+
+// T-1636: the account write carries the target's DSA pin on its context, as the reads do; without it
+// client.Write cannot route the write to the pinned DC and the real write failed outcome_unknown.
+func TestWriteCarriesTheNamingContextDSAPin(t *testing.T) {
+	for _, id := range []operation.ActionID{ad.DisableID, ad.ResetPasswordID} {
+		a := newAccounts()
+		if _, err := applyWith(t, a, id); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		if _, ok := a.wrotePins[authority.NamingContextID(nc)]; !ok {
+			t.Errorf("%s: write context pins = %v, want an entry for naming context %s", id, a.wrotePins, nc)
 		}
 	}
 }

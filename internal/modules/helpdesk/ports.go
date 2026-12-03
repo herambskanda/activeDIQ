@@ -3,21 +3,24 @@ package helpdesk
 import (
 	"context"
 	"errors"
+	"time"
 
+	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
-// Factor is how a caller is verified (DM-38). Only the one-time-code factors are issued here; totp is
-// reserved for the enrolment ticket and refused by Issue until its verifier port exists.
+// Factor is how a caller is verified (DM-38). The one-time-code factors send a code; totp sends nothing and is
+// checked against the caller's own enrolled authenticator through TOTPVerifier.
 type Factor string
 
 // Factors.
 const (
 	FactorEmailOTP Factor = "email_otp"
 	FactorSMSOTP   Factor = "sms_otp"
+	FactorTOTP     Factor = "totp"
 )
 
-func (f Factor) valid() bool { return f == FactorEmailOTP || f == FactorSMSOTP }
+func (f Factor) valid() bool { return f == FactorEmailOTP || f == FactorSMSOTP || f == FactorTOTP }
 
 // Target names the caller being verified: a directory object by connection and objectGUID, never a DN.
 type Target struct {
@@ -46,6 +49,18 @@ type Destinations interface {
 // themselves (4.15). A deny is ErrNotAuthorised.
 type Authorizer interface {
 	MayVerify(ctx context.Context, t tenant.ID, technician string, target Target) (self *Target, err error)
+}
+
+// TOTPVerifier checks a code against the caller's enrolled TOTP (ENH-09 §5, DM-37 I7/I9, DM-38 I9). The
+// implementation owns the gate: a factor is usable only when it is active, its notice was delivered
+// (notice_state = 'sent') and cooling_off_until has passed. A factor that is not usable is never evaluated and
+// is never charged an attempt. tx is the Verifier's own transaction.
+type TOTPVerifier interface {
+	// Usable reports whether the target has a TOTP that may verify a caller, and when it was enrolled.
+	Usable(ctx context.Context, tx store.Tx, t tenant.ID, connectionID, objectGUID string) (enrolledAt time.Time, ok bool, err error)
+	// Check evaluates code. usable=false means the gate refused and the code was not looked at; matched=false
+	// with usable=true is a wrong, replayed or paused code. A non-nil error is a fault: fail closed.
+	Check(ctx context.Context, tx store.Tx, t tenant.ID, connectionID, objectGUID, code string) (matched, usable bool, err error)
 }
 
 // Sender delivers a message. The text is fixed by this package (C6); an error is a transport rejection (4.17).

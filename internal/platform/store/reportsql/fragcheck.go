@@ -61,6 +61,37 @@ var fragTypes = wordSet(
 	"timestamptz", "date", "interval", "numeric",
 )
 
+// typeAt judges the cast type that starts at toks[i] (the word after `::` or after `AS` in CAST). It
+// returns the index of the last token of the type, or an error. A type is a word of fragTypes, or
+// bit(168) and nothing else of that shape (F-2: the weekly mask), and text[] or smallint[] as the only
+// array types. regclass, xml, bit(n) for another n, varbit and int[] stay refused.
+func typeAt(toks []token, i int) (int, error) {
+	t := toks[i]
+	end := i
+	switch {
+	case t.kind != tokWord:
+		return 0, fmt.Errorf("a fragment may cast only to the types in the allowlist (fragTypes)")
+	case t.text == "bit":
+		if !isPunct(toks, i+1, "(") || i+2 >= len(toks) || toks[i+2].kind != tokNumber || toks[i+2].text != "168" || !isPunct(toks, i+3, ")") {
+			return 0, fmt.Errorf("the only bit type a fragment may cast to is bit(168)")
+		}
+		end = i + 3
+	case fragTypes[t.text]:
+	default:
+		return 0, fmt.Errorf("a fragment may cast only to the types in the allowlist (fragTypes); found %q", t.raw)
+	}
+	if isPunct(toks, end+1, "[") {
+		if (t.text != "text" && t.text != "smallint") || !isPunct(toks, end+2, "]") {
+			return 0, fmt.Errorf("the only array types a fragment may cast to are text[] and smallint[]")
+		}
+		end += 2
+		if isPunct(toks, end+1, "[") {
+			return 0, fmt.Errorf("the only array types a fragment may cast to are text[] and smallint[]")
+		}
+	}
+	return end, nil
+}
+
 func wordSet(w ...string) map[string]bool {
 	m := make(map[string]bool, len(w))
 	for _, s := range w {
@@ -86,6 +117,7 @@ type token struct {
 	raw  string // a word as written, for messages
 	slot report.SlotKind
 	id   report.AnchorID // the <id> of a {rel.<id>} slot
+	arg  string          // the <name> of an {arg.<name>} slot
 }
 
 // tokenize splits parts into words, numbers, string literals, single punctuation characters and
@@ -99,7 +131,7 @@ func tokenize(parts []report.Part) ([]token, error) {
 			if inLit {
 				return nil, fmt.Errorf("a slot sits inside a string literal")
 			}
-			out = append(out, token{kind: tokSlot, slot: p.Kind, id: p.ID})
+			out = append(out, token{kind: tokSlot, slot: p.Kind, id: p.ID, arg: p.Arg})
 			continue
 		}
 		s := p.Text
@@ -164,11 +196,13 @@ func isDigit(c byte) bool     { return c >= '0' && c <= '9' }
 
 // fragEnv is what the check knows about the dataset a fragment belongs to.
 type fragEnv struct {
-	tables     map[string]bool          // lower-cased table names (the schema's, and the dataset's)
-	rowAnchors map[report.AnchorID]bool // joined RowAnchors: their slot is a bare alias
-	ids        map[string]bool          // lower-cased anchor and relation IDs, and "t": the aliases a fragment writes as text
-	isColumn   func(name string) bool   // is name a column of a table the dataset uses
-	secretKey  func(key string) bool    // is a JSON attribute key a secret; nil refuses every JSON key operator
+	tables     map[string]bool             // lower-cased table names (the schema's, and the dataset's)
+	rowAnchors map[report.AnchorID]bool    // joined RowAnchors: their slot is a bare alias
+	ids        map[string]bool             // lower-cased anchor and relation IDs, and "t": the aliases a fragment writes as text
+	isColumn   func(name string) bool      // is name a column of a table the dataset uses
+	isJSON     func(name string) bool      // is name a JSON (KindJSON) column of a table the dataset uses; nil: none
+	args       map[string]report.ParamKind // the run inputs the dataset declares: {arg.<name>} (F-1)
+	secretKey  func(key string) bool       // is a JSON attribute key a secret; nil refuses every JSON key operator
 }
 
 // reserved says whether w has a role of its own and so cannot be a name a fragment declares.
@@ -316,8 +350,11 @@ func declare(toks []token, env *fragEnv) (*decls, error) {
 			}
 			switch {
 			case len(stack) > 0 && stack[len(stack)-1].cast:
-				if n == nil || n.kind != tokWord || !fragTypes[n.text] {
+				if n == nil || n.kind != tokWord {
 					return nil, fmt.Errorf("a fragment may cast only to the types in the allowlist (fragTypes)%s", nameOf(n))
+				}
+				if _, err := typeAt(toks, i+1); err != nil {
+					return nil, err
 				}
 			case n != nil && n.kind == tokPunct && n.text == "(":
 				// the `AS (` of a CTE; declareCTEs judged it
@@ -537,6 +574,13 @@ func checkFragment(parts []report.Part, env *fragEnv) error {
 		}
 		switch t.kind {
 		case tokSlot:
+			if t.slot == report.SlotArg {
+				if k, ok := env.args[t.arg]; !ok {
+					return fmt.Errorf("{arg.%s} is not declared by the dataset (Dataset.Args)", t.arg)
+				} else if k != report.ParamDays && k != report.ParamHourMask {
+					return fmt.Errorf("{arg.%s} is a %s; an arg is a Days or HourMask input only", t.arg, k)
+				}
+			}
 			// {t} or a RowAnchor's {rel.x} on its own is the whole row (`{t}::text` prints every column,
 			// attributes included); only a column read, {t}.col, is allowed.
 			whole := t.slot == report.SlotBase || t.slot == report.SlotRel && env.rowAnchors[t.id]
@@ -596,6 +640,11 @@ func checkFragment(parts []report.Part, env *fragEnv) error {
 				}
 			}
 		case tokWord:
+			if env.isJSON != nil && env.isJSON(t.text) && (!d.ok[i] || isPunct(toks, i-1, ".")) {
+				if err := checkJSONColumn(toks, i); err != nil {
+					return err
+				}
+			}
 			if d.ok[i] {
 				continue
 			}
@@ -607,12 +656,15 @@ func checkFragment(parts []report.Part, env *fragEnv) error {
 				continue // a column of {t}, of a relation or of a declared alias
 			}
 			if p != nil && p.kind == tokPunct && p.text == ":" && pp != nil && pp.kind == tokPunct && pp.text == ":" {
-				if fragTypes[w] {
-					continue
+				if _, err := typeAt(toks, i); err != nil {
+					return err
 				}
-				return fmt.Errorf("a fragment may cast only to the types in the allowlist (fragTypes); found %q", t.raw)
+				continue
 			}
-			if p != nil && p.kind == tokWord && p.text == "as" && fragTypes[w] {
+			if p != nil && p.kind == tokWord && p.text == "as" && (fragTypes[w] || w == "bit" && isPunct(toks, i+1, "(")) {
+				if _, err := typeAt(toks, i); err != nil {
+					return err
+				}
 				continue
 			}
 			if n != nil && n.kind == tokLiteral && fragTypes[w] {
@@ -791,6 +843,27 @@ func checkJSONOp(toks []token, i int, env *fragEnv) error {
 		}
 	}
 	return nil
+}
+
+// checkJSONColumn judges a read of a JSON column (its schema kind, whatever its name) at toks[i]. The
+// whole value holds every key, secrets included, and the SecretKey check sees only a literal key, so
+// the column may appear only as the left operand of ->, ->>, #> or #>>, as the base of a subscript
+// (checkSubscript vets the key), or as the sole argument of jsonb_typeof or jsonb_array_length.
+// A bare value, a cast (::text, CAST), coalesce, a comparison or || would each print or copy it.
+func checkJSONColumn(toks []token, i int) error {
+	name := toks[i].raw
+	switch {
+	case isPunct(toks, i+1, "."):
+		return nil // a dotted name after a column: the "." case refuses it
+	case isPunct(toks, i+1, "[") && !isWord(toks, i+2, "array"):
+		return nil
+	case (isPunct(toks, i+1, "-") || isPunct(toks, i+1, "#")) && isPunct(toks, i+2, ">"):
+		return nil
+	case isPunct(toks, i-1, "(") && isPunct(toks, i+1, ")") &&
+		(isWord(toks, i-2, "jsonb_typeof") || isWord(toks, i-2, "jsonb_array_length")):
+		return nil
+	}
+	return fmt.Errorf("the JSON column %q may be read only through ->, ->>, #>, #>> or a subscript with a literal key, or as the argument of jsonb_typeof or jsonb_array_length: its whole value holds every key, secrets included", name)
 }
 
 func nearWord(p, n *token) string {
