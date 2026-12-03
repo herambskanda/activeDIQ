@@ -190,7 +190,7 @@ func TestDecodeChangeNormalisesAndStrips(t *testing.T) {
 func TestDecodeChangeTombstoneEmptyDN(t *testing.T) {
 	s := secretSession()
 	g := guid.GUID{7}
-	oc, _, err := s.decodeChange(ldapEntry("", rawAttr("objectGUID", g.Bytes()), attr("isDeleted", "TRUE")), wantSet())
+	oc, _, err := s.decodeChange(ldapEntry("", rawAttr("objectGUID", g.Bytes()), attr("isDeleted", "TRUE")), wantSet(), true)
 	if err != nil || oc.DN != "" || oc.GUID != g || oc.State != StateDeleted {
 		t.Errorf("empty-DN tombstone: %+v %v", oc, err)
 	}
