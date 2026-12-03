@@ -28,8 +28,7 @@ const incIdentity = "aaaaaaaa-0000-4000-8000-0000000000e1"
 func TestIncrementalSupervisorSuspendAndResume(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		ctx := context.Background()
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		tid := tenanttest.Seed(t, d.ExecOwner, "A")
 		db, err := store.Open(ctx, store.Config{DSN: d.AppDSN()})
 		if err != nil {
@@ -145,8 +144,7 @@ func TestIncrementalSupervisorReadsCadenceEveryWait(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		tid := tenanttest.Seed(t, d.ExecOwner, "A")
 		db, err := store.Open(ctx, store.Config{DSN: d.AppDSN()})
 		if err != nil {
@@ -182,8 +180,7 @@ func TestIncrementalSupervisorReadsCadenceEveryWait(t *testing.T) {
 func TestSupervisorTenantCadenceDefault(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		ctx := context.Background()
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		tid := tenanttest.Seed(t, d.ExecOwner, "A")
 		db, err := store.Open(ctx, store.Config{DSN: d.AppDSN()})
 		if err != nil {

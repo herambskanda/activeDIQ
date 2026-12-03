@@ -139,8 +139,7 @@ func jsonv2Unmarshal(b []byte, v any) error { return jsonv2.Unmarshal(b, v) }
 
 func TestFamilyUndoAndPreview(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
-		d := srv.NewDatabase(t)
-		d.Migrate(t)
+		d := srv.NewMigratedDatabase(t)
 		ctx := context.Background()
 		db, err := store.Open(ctx, store.Config{DSN: d.AppDSN()})
 		if err != nil {

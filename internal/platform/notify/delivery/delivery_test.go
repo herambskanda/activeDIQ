@@ -87,8 +87,7 @@ type env struct {
 
 func each(t *testing.T, mode mailtest.Mode, security string, fn func(t *testing.T, e *env)) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		ten := tenanttest.Seed(t, d.ExecOwner, "t1")
 		other := tenanttest.Seed(t, d.ExecOwner, "t2")
 		db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})

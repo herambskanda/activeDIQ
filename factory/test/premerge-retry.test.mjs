@@ -341,7 +341,7 @@ test('a prerequisite that fails only on the re-run does not erase the failure be
 });
 
 test("test-go dying with no FAIL line is not narrowed to another job's Go failure", async () => {
-  const v = await gate(`ci: other test-go\nother:\n\t@case "$$PWD" in *cand-*) if [ ! -e o.marker ]; then touch o.marker; printf 'FAIL\\texample.com/p\\t1s\\n'; exit 1; fi;; esac\ntest-go: other-done\n\t${CAND('exit 137')}\nother-done:\n\t@true\n`);
+  const v = await gate(`ci: other test-go\nother:\n\t@case "$$PWD" in *cand-*) if [ ! -e o.marker ]; then touch o.marker; printf 'FAIL\\texample.com/p\\t1s\\n'; exit 1; fi;; esac\ntest-go: other-done\n\t${CAND('exit 1')}\nother-done:\n\t@true\n`);
   assert.equal(v.status, 'blocked', v.summary);
   assert.ok(v.findings.includes('FAILED test-go'), v.findings.join('|'));
 });
@@ -350,7 +350,7 @@ test('a missing prerequisite and a killed make each stop a pass', async () => {
   const known = 'ci: known tests\nknown:\n\t@echo "internal/a/x.go:1: P1 (ADR-0002 fitness function): old"; exit 1\n';
   const cases = {
     missing: [/no rule for a target/, `${known}tests: renamed.txt\n\t@true\n`],
-    killed: [/did not finish its run/, `ci: known tests\nknown:\n\t@echo "internal/a/x.go:1: P1 (ADR-0002 fitness function): old"; exit 1\ntests: known-ok\n\t${CAND('kill -9 $$PPID')}\nknown-ok:\n\t@true\n`],
+    killed: [/killed by a signal.*no verdict/, `ci: known tests\nknown:\n\t@echo "internal/a/x.go:1: P1 (ADR-0002 fitness function): old"; exit 1\ntests: known-ok\n\t${CAND('kill -9 $$PPID')}\nknown-ok:\n\t@true\n`],
   };
   for (const [name, [why, makefile]] of Object.entries(cases)) {
     // main is red the same way, so without the check nothing here is new
