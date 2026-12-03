@@ -1,0 +1,11 @@
+#!/usr/bin/env node
+// The dispatcher's question, asked in a process of its own (reading the tree takes seconds): which of these finished
+// tickets should one partial gate take? stdin: {repo, argv, learned, candidates: [{id, changes}], maxTickets, maxMinutes}
+import fs from 'node:fs';
+import { planChanges, readTree } from '../lib/affected.mjs';
+import { formTrain } from '../lib/affectedtrain.mjs';
+
+const q = JSON.parse(fs.readFileSync(0, 'utf8'));
+const tree = await readTree(q.repo);
+const planFor = (changes) => planChanges(tree, changes, q.argv, { learned: q.learned });
+process.stdout.write(JSON.stringify(formTrain(q.candidates, planFor, q)));

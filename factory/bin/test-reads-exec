@@ -1,0 +1,9 @@
+#!/bin/sh
+# `go test -exec`: run a test binary and have it write which files it opens (Go's own test log) into $TEST_READS_DIR.
+# The first line says where it started; factory/lib/testreads.mjs reads the result.
+bin=$1; shift
+out=$(mktemp "$TEST_READS_DIR/XXXXXXXX") || exec "$bin" "$@"
+"$bin" -test.testlogfile="$out.log" "$@"
+rc=$?
+if [ -f "$out.log" ]; then { printf '# cwd %s\n' "$(pwd -P)"; cat "$out.log"; } > "$out"; rm -f "$out.log"; fi
+exit $rc

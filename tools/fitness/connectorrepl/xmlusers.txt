@@ -1,0 +1,7 @@
+# RX1 allow-list (connector-contract "Fitness functions added in v1.3"; T-1724).
+# One non-test Go file per line: <path> | <what it parses and why it is not DC replication XML>.
+# Only internal/connector/ad/replxml may parse the XML a DC constructs for msDS-Repl* attributes (§5.7).
+# A new line needs the connector-contract page amended: the page must name the same path, and
+# the check fails when it does not. A line whose file no longer imports encoding/xml also fails.
+internal/agentmodules/addc/render.go | Windows event XML from EvtRender on the agent host; not an msDS-Repl* value
+internal/platform/authn/sso/saml/document.go | SAML assertions from the console sign-in flow (FIT-SSO-1); not a directory value

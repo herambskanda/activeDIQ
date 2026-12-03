@@ -141,12 +141,24 @@ func shippedWithoutDeferrals(t *testing.T) string {
 	// P2-oci's check is implemented now (T-1462); the cases below model a row whose check is missing, so
 	// they blank its command as well. TestShippedP2OCIRowHasCommandAndNoDeferral pins the shipped row.
 	out := deferralLine.ReplaceAllString(string(b), "")
-	return strings.Replace(out, `"command": ["go", "run", "./tools/fitness/host", "p2-oci"],`, `"command": [],`, 1)
+	// P6's check is implemented too (T-1466), blanked the same way.
+	out = strings.Replace(out, `"command": ["go", "run", "./tools/fitness/host", "p2-oci"],`, `"command": [],`, 1)
+	return strings.Replace(out, `"command": ["go", "run", "./tools/fitness/host", "p6"],`, `"command": [],`, 1)
 }
 
 // The shipped P2-oci row names its command and carries no deferral: the check is implemented, so ADR-0002
 // E-3 no longer excuses it (T-1462).
 func TestShippedP2OCIRowHasCommandAndNoDeferral(t *testing.T) {
+	shippedRowHasCommandAndNoDeferral(t, "P2-oci", "go run ./tools/fitness/host p2-oci")
+}
+
+// The shipped P6 row names its command and carries no deferral (T-1466, ADR-0002 E-4).
+func TestShippedP6RowHasCommandAndNoDeferral(t *testing.T) {
+	shippedRowHasCommandAndNoDeferral(t, "P6", "go run ./tools/fitness/host p6")
+}
+
+func shippedRowHasCommandAndNoDeferral(t *testing.T, check, command string) {
+	t.Helper()
 	b, err := os.ReadFile("manifest.json")
 	if err != nil {
 		t.Fatal(err)
@@ -158,15 +170,15 @@ func TestShippedP2OCIRowHasCommandAndNoDeferral(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, a := range m.Activation {
-		if a.Check != "P2-oci" {
+		if a.Check != check {
 			continue
 		}
-		if strings.Join(a.Command, " ") != "go run ./tools/fitness/host p2-oci" || a.Deferral != nil {
-			t.Fatalf("P2-oci row: command %v deferral %v", a.Command, a.Deferral)
+		if strings.Join(a.Command, " ") != command || a.Deferral != nil {
+			t.Fatalf("%s row: command %v deferral %v", check, a.Command, a.Deferral)
 		}
 		return
 	}
-	t.Fatal("no P2-oci row")
+	t.Fatalf("no %s row", check)
 }
 
 // copyReal brings in the real manifest and denylist, so the tests exercise what `make ci` runs.
@@ -539,15 +551,67 @@ func TestActivationSubjectWithoutCheckFails(t *testing.T) {
 		"P2-msi": "packaging/windows/installer.wxs",
 		"P2-oci": "packaging/linux-oci/Dockerfile.server",
 		"P6":     "packaging/linux-oci/Dockerfile.server",
-		"P3":     "internal/connector/ldap/ldap.go",
-		"P4":     "internal/connector/ldap/ldap.go",
 		"P5":     "internal/platform/updater/updater.go",
-		"U3":     "proto/skenzeriq/agent/v1/agent.proto",
 	} {
 		t.Run(check, func(t *testing.T) {
 			vs := run(t, repo(t, map[string]string{path: "package x\n"}), "ACT")
 			expect(t, vs, "ACT", "activation table "+check, "exists", "not implemented")
 		})
+	}
+}
+
+// P4 is implemented (T-1465): a connector package in a tree without the composed-cell test is not
+// "unimplemented", it is a registered command that cannot run, and the row fails either way.
+func TestActivationP4WithoutItsTestsFails(t *testing.T) {
+	vs := run(t, repo(t, map[string]string{"internal/connector/ldap/ldap.go": "package x\n"}), "ACT")
+	expect(t, vs, "ACT", "activation table P4", "activates P4", "cannot run", "./internal/compose/server/")
+}
+
+// The P4 command is `go test -run <regexp>`, which exits 0 when the regexp matches no test. So the
+// names in the shipped command must exist as test functions, or the row would be green by typo.
+func TestShippedP4CommandNamesRealTests(t *testing.T) {
+	cfg, err := LoadConfig("../../..", defaultManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cmd []string
+	for _, a := range cfg.Activation {
+		if a.Check == "P4" {
+			cmd = a.Command
+		}
+	}
+	if len(cmd) == 0 || cmd[0] != "go" || cmd[1] != "test" {
+		t.Fatalf("P4 command = %v, want a go test command", cmd)
+	}
+	var run, pkg string
+	for i, a := range cmd {
+		if a == "-run" && i+1 < len(cmd) {
+			run = cmd[i+1]
+		}
+		if strings.HasPrefix(a, "./") {
+			pkg = a
+		}
+	}
+	m := regexp.MustCompile(`^\^\(([A-Za-z0-9_|]+)\)\$$`).FindStringSubmatch(run)
+	if m == nil || pkg == "" {
+		t.Fatalf("P4 command -run %q, package %q: want ^(TestA|TestB)$ and a package", run, pkg)
+	}
+	files, err := filepath.Glob(filepath.Join("../../..", filepath.FromSlash(pkg), "*_test.go"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no test files in %s", pkg)
+	}
+	var src strings.Builder
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src.Write(b)
+	}
+	for _, name := range strings.Split(m[1], "|") {
+		if !strings.Contains(src.String(), "\nfunc "+name+"(t *testing.T)") {
+			t.Errorf("P4 command names %s, which is not a test function in %s", name, pkg)
+		}
 	}
 }
 
@@ -563,36 +627,66 @@ func withCommand(t *testing.T, check string, command string) map[string]string {
 	t.Helper()
 	s := shippedWithoutDeferrals(t)
 	i := strings.Index(s, `"check": "`+check+`"`)
-	j := strings.Index(s[i:], `"command": []`)
-	if i < 0 || j < 0 {
+	if i < 0 {
 		t.Fatalf("no row for %s", check)
 	}
-	s = s[:i+j] + `"command": ` + command + s[i+j+len(`"command": []`):]
+	const key = `"command": [`
+	j := strings.Index(s[i:], key)
+	if j < 0 {
+		t.Fatalf("no command in row %s", check)
+	}
+	start := i + j + len(`"command": `)
+	end := start + strings.Index(s[start:], `]`) + 1
+	s = s[:start] + command + s[end:]
 	return map[string]string{"tools/fitness/profiles/manifest.json": s}
 }
 
 func TestActivationImplementedCheckMustPass(t *testing.T) {
-	extra := withCommand(t, "U3", `["go", "version"]`)
+	extra := withCommand(t, "U4", `["go", "version"]`)
 	extra["proto/skenzeriq/agent/v1/agent.proto"] = "syntax = \"proto3\";\n"
 	extra["proto/skenzeriq/agent/v1/x.txt"] = "x"
-	// U3 passes now; U4 (same subject) has its shipped command, which the fixture repo does not contain.
+	// U4 passes now. U3 (same subject) has its shipped command, which a throw-away tree cannot run
+	// because it has no tools/fitness/proto: the row is judged, not skipped.
 	vs := run(t, repo(t, extra), "ACT")
-	expect(t, vs, "ACT", "activation table U4", "cannot run")
+	expect(t, vs, "ACT", "activation table U3", "./tools/fitness/proto does not exist")
 	for _, v := range vs {
-		if strings.Contains(v.Pos, "U3") {
-			t.Errorf("U3 has an implemented, passing check: %s", v)
+		if strings.Contains(v.Pos, "U4") {
+			t.Errorf("U4 has an implemented, passing check: %s", v)
 		}
 	}
 
-	extra = withCommand(t, "U3", `["go", "tool", "no-such-tool-xyz"]`)
+	extra = withCommand(t, "U4", `["go", "tool", "no-such-tool-xyz"]`)
 	extra["proto/skenzeriq/agent/v1/agent.proto"] = "syntax = \"proto3\";\n"
 	vs = run(t, repo(t, extra), "ACT")
-	expect(t, vs, "ACT", "activation table U3", "fails")
+	expect(t, vs, "ACT", "activation table U4", "fails")
 
-	extra = withCommand(t, "U3", `["go", "run", "./tools/fitness/u3"]`)
+	extra = withCommand(t, "U4", `["go", "run", "./tools/fitness/u4"]`)
 	extra["proto/skenzeriq/agent/v1/agent.proto"] = "syntax = \"proto3\";\n"
 	vs = run(t, repo(t, extra), "ACT")
-	expect(t, vs, "ACT", "activation table U3", "./tools/fitness/u3 does not exist")
+	expect(t, vs, "ACT", "activation table U4", "./tools/fitness/u4 does not exist")
+}
+
+// U3 is implemented (T-1467): the shipped row has a command and no deferral, and the command is
+// the proto fitness function with the golden descriptors.
+func TestShippedU3HasItsCommandAndNoDeferral(t *testing.T) {
+	cfg, err := LoadConfig("../../..", defaultManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range cfg.Activation {
+		if a.Check != "U3" {
+			continue
+		}
+		if a.Deferral != nil {
+			t.Errorf("U3 still carries a deferral: %+v", a.Deferral)
+		}
+		got := strings.Join(a.Command, " ")
+		if want := "go run ./tools/fitness/proto -golden tools/fitness/proto/golden proto"; got != want {
+			t.Errorf("U3 command = %q, want %q", got, want)
+		}
+		return
+	}
+	t.Fatal("no U3 row")
 }
 
 func TestActivationRowCannotBeDeleted(t *testing.T) {
@@ -646,11 +740,16 @@ func deferralRepo(t *testing.T, check, path, deferral string, mutate func(string
 	t.Helper()
 	s := shippedWithoutDeferrals(t)
 	i := strings.Index(s, `"check": "`+check+`"`)
-	j := strings.Index(s[i:], `"command": [],`)
-	if i < 0 || j < 0 {
+	if i < 0 {
 		t.Fatalf("no row for %s", check)
 	}
-	j += i + len(`"command": [],`)
+	// A row that has landed its check carries a command; the deferral fixture is the row before it.
+	loc := regexp.MustCompile(`"command": \[[^\]]*\],`).FindStringIndex(s[i:])
+	if loc == nil {
+		t.Fatalf("no command in the row for %s", check)
+	}
+	s = s[:i+loc[0]] + `"command": [],` + s[i+loc[1]:]
+	j := i + loc[0] + len(`"command": [],`)
 	s = s[:j] + "\n      \"deferral\": " + deferral + "," + s[j:]
 	if mutate != nil {
 		s = mutate(s)
@@ -833,8 +932,8 @@ func TestShippedDeferralsMatchADRTable(t *testing.T) {
 			t.Errorf("%s: %s", a.Check, strings.Join(ps, "; "))
 		}
 	}
-	if n != 5 { // P2-oci (T-1462) and U4 (T-2418) left the table when their checks landed
-		t.Errorf("manifest carries %d deferrals, ADR-0002 lists six", n)
+	if n != 1 { // P2-oci (T-1462), P6 (T-1466), U4 (T-2418), P4 (T-1465), P3 (T-1463) and U3 (T-1467) left the table when their checks landed
+		t.Errorf("manifest carries %d deferrals, ADR-0002 lists one", n)
 	}
 }
 
@@ -1081,5 +1180,136 @@ func TestActivationStaticHalfWaitsForTheSubject(t *testing.T) {
 		if r.Check == "P3" && r.StaticRan {
 			t.Fatal("P3 static half ran with no subject")
 		}
+	}
+}
+
+// The P3 command is `make fitness-p3`, which runs `go test -run <regexp>`; that exits 0 when the regexp
+// matches no test, and a Makefile target that stopped depending on lab-up would skip the lab. So the
+// shipped target must bring the lab up, run both halves, and name test functions that exist (T-1463).
+func TestShippedP3CommandBringsUpTheLabAndNamesRealTests(t *testing.T) {
+	cfg, err := LoadConfig("../../..", defaultManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cmd []string
+	for _, a := range cfg.Activation {
+		if a.Check == "P3" {
+			cmd = a.Command
+			if a.Deferral != nil {
+				t.Error("P3 carries a command and a deferral")
+			}
+			if len(a.Static) == 0 {
+				t.Error("P3 lost its static half")
+			}
+		}
+	}
+	if strings.Join(cmd, " ") != "make fitness-p3" {
+		t.Fatalf("P3 command = %q", cmd)
+	}
+	mk, err := os.ReadFile("../../../lab/lab.mk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^fitness-p3:([^\n]*)\n((?:\t[^\n]*\n)+)`).FindStringSubmatch(string(mk))
+	if m == nil {
+		t.Fatal("lab/lab.mk has no fitness-p3 target")
+	}
+	if !strings.Contains(m[1], "lab-up") {
+		t.Errorf("fitness-p3 does not depend on lab-up: %q", m[1])
+	}
+	for _, want := range []string{"./tools/fitness/safeprim -p3", "-tags lab", "./internal/compose/connector/"} {
+		if !strings.Contains(m[2], want) {
+			t.Errorf("fitness-p3 recipe lacks %q:\n%s", want, m[2])
+		}
+	}
+	src, err := os.ReadFile("../../../internal/compose/connector/conformance_lab_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	re := regexp.MustCompile(`-run '\^TestConformance\(([^)]*)\)\$\$'`).FindStringSubmatch(m[2])
+	if re == nil {
+		t.Fatal("fitness-p3 has no -run '^TestConformance(...)$$' selector")
+	}
+	for _, n := range strings.Split(re[1], "|") {
+		if !strings.Contains(string(src), "func TestConformance"+n+"(t *testing.T)") {
+			t.Errorf("fitness-p3 runs TestConformance%s, which does not exist", n)
+		}
+	}
+}
+
+// --- Deferral expiry warning (T-2593) -----------------------------------------------------------
+
+// The warning sits on the 14-day line: 15 days before the expiry nothing is printed, 14 days before
+// and on the expiry day a warning names the check, the ticket and the days left while the job still
+// passes, and the day after the deferral fails the job exactly as before, with no warning.
+func TestDeferralWarningAroundTheFourteenDayLine(t *testing.T) {
+	root := deferralRepo(t, "P2-oci", "packaging/linux-oci/Dockerfile.server", d2oci, nil) // expires 2026-12-15
+	at := func(y int, m time.Month, d, h int) ([]Violation, []string) {
+		t.Helper()
+		vs, rows, err := Run(root, defaultManifest, []string{"ACT"}, Options{Branches: onlyMain.Branches, Now: time.Date(y, m, d, h, 0, 0, 0, time.UTC)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return only(vs, "P2-oci"), Warnings(rows)
+	}
+	if vs, ws := at(2026, 11, 30, 23); len(vs) != 0 || len(ws) != 0 {
+		t.Fatalf("15 days before: want no violation and no warning, got %s / %q", dump(vs), ws)
+	}
+	vs, ws := at(2026, 12, 1, 0)
+	if len(vs) != 0 || len(ws) != 1 {
+		t.Fatalf("14 days before: want one warning and no violation, got %s / %q", dump(vs), ws)
+	}
+	for _, f := range []string{"P2-oci", "T-0927", "in 14 day(s)", "2026-12-15", "14-day warning", "dated amendment"} {
+		if !strings.Contains(ws[0], f) {
+			t.Errorf("warning %q lacks %q", ws[0], f)
+		}
+	}
+	vs, ws = at(2026, 12, 15, 23)
+	if len(vs) != 0 || len(ws) != 1 || !strings.Contains(ws[0], "expires today") {
+		t.Fatalf("expiry day: want a passing job and an 'expires today' warning, got %s / %q", dump(vs), ws)
+	}
+	vs, ws = at(2026, 12, 16, 0)
+	if len(ws) != 0 {
+		t.Errorf("expired: the warning gives way to the violation, got %q", ws)
+	}
+	expect(t, vs, "ACT", "activation table P2-oci", "deferral", "expired on 2026-12-15")
+}
+
+// deferralWarnDays moves the line and 0 switches the warning off; a negative value is refused.
+// None of it changes whether a deferral passes or fails.
+func TestDeferralWarnDaysSetting(t *testing.T) {
+	setDays := func(n string) func(string) string {
+		return func(s string) string {
+			return strings.Replace(s, `"activation": [`, `"deferralWarnDays": `+n+`,`+"\n  "+`"activation": [`, 1)
+		}
+	}
+	day := Options{Branches: onlyMain.Branches, Now: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)} // 5 days left
+	for _, c := range []struct {
+		days string
+		want int
+	}{{"0", 0}, {"4", 0}, {"5", 1}, {"30", 1}} {
+		root := deferralRepo(t, "P2-oci", "packaging/linux-oci/Dockerfile.server", d2oci, setDays(c.days))
+		vs, rows, err := Run(root, defaultManifest, []string{"ACT"}, day)
+		if err != nil || len(only(vs, "P2-oci")) != 0 {
+			t.Fatalf("deferralWarnDays %s: err=%v\n%s", c.days, err, dump(vs))
+		}
+		if got := len(Warnings(rows)); got != c.want {
+			t.Errorf("deferralWarnDays %s, 5 days left: %d warning(s), want %d", c.days, got, c.want)
+		}
+	}
+	root := deferralRepo(t, "P2-oci", "packaging/linux-oci/Dockerfile.server", d2oci, setDays("-1"))
+	if _, _, err := Run(root, defaultManifest, []string{"ACT"}, day); err == nil || !strings.Contains(err.Error(), "deferralWarnDays") {
+		t.Fatalf("a negative deferralWarnDays must be refused, got %v", err)
+	}
+}
+
+// The shipped manifest sets the window the factory documents (factory/README.md, deferral watch).
+func TestShippedDeferralWarnDaysIsFourteen(t *testing.T) {
+	cfg, err := LoadConfig("../../..", defaultManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DeferralWarnDays == nil || *cfg.DeferralWarnDays != 14 {
+		t.Fatalf("manifest deferralWarnDays = %v, want an explicit 14", cfg.DeferralWarnDays)
 	}
 }

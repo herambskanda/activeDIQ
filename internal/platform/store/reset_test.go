@@ -50,6 +50,12 @@ func testStorePoolReset(t *testing.T, withPrepare bool) {
 		if err := e.d.ExecOwner(ctx, `GRANT TEMPORARY ON DATABASE `+pgx.Identifier{e.d.Name}.Sanitize()+` TO activediq_app`); err != nil {
 			t.Fatal(err)
 		}
+		// The installer withholds the session-level advisory locks from the runtime role (T-2558); this test is
+		// about the reset, so it hands one back after Open to prove the reset releases it.
+		e.d.Break(t, storetest.Breach{
+			Setup:    []string{`GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO activediq_app`},
+			Teardown: []string{`REVOKE EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) FROM activediq_app`},
+		})
 		var base sessionView
 		if err := e.db.WithTenant(ctx, e.b, func(ctx context.Context, tx Tx) (err error) { base, err = readSession(ctx, tx); return }); err != nil {
 			t.Fatal(err)
@@ -219,8 +225,7 @@ func TestPoolDestroysConnectionWithForgedStatementCacheName(t *testing.T) {
 // activediq_catrust (migration 0055), which makes that switch possible today.
 func TestPoolResetUndoesSetRole(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		ctx := context.Background()
 		a := tenanttest.Seed(t, d.ExecOwner, "A")
 		db, err := OpenMaintenance(ctx, Config{DSN: d.OwnerDSN(), MaxConns: 1})

@@ -120,7 +120,9 @@ func (s *Session) readDACLLocked(ctx context.Context, base string, want SDFlags)
 		return guid.GUID{}, sd.SD{}, fail(CodeObjectNotFound, "", nil)
 	}
 	ent := newEntry(res.Entries[0].DN)
-	absorbEntry(ent, map[string]int{}, map[string]struct{}{"objectguid": {}, "ntsecuritydescriptor": {}}, res.Entries[0])
+	if err := absorbEntry(ent, map[string]int{}, map[string]struct{}{"objectguid": {}, "ntsecuritydescriptor": {}}, res.Entries[0]); err != nil {
+		return guid.GUID{}, sd.SD{}, err
+	}
 	g, err := ent.GUID()
 	if err != nil {
 		return guid.GUID{}, sd.SD{}, err

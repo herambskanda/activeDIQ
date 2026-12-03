@@ -1,0 +1,11 @@
+--- FAIL: TestLabFullCycleGroundTruthSamba (250.60s)
+FAIL
+FAIL	github.com/skenzeriq/activediq/internal/compose/server	251.950s
+FAIL
+    fullcycle_lab_test.go:343: CN=Thabo Haddad,OU=Users,OU=IT,OU=Managed,DC=lab,DC=activediq,DC=test: ancestry_complete is false although every parent was delivered
+    fullcycle_lab_test.go:356: ancestry of CN=Thabo Haddad,OU=Users,OU=IT,OU=Managed,DC=lab,DC=activediq,DC=test: parent "98a8e32f-df0c-427d-863a-fd8c63d8e70c" ancestry [98a8e32f-df0c-427d-863a-fd8c63d8e70c 234636f8-881f-4ddd-9e2b-704f2874e898 1275b117-26fd-4a
+    fullcycle_lab_test.go:343: CN=Emre Nakamura,OU=Users,OU=Finance,OU=Managed,DC=lab,DC=activediq,DC=test: ancestry_complete is false although every parent was delivered
+    fullcycle_lab_test.go:356: ancestry of CN=Emre Nakamura,OU=Users,OU=Finance,OU=Managed,DC=lab,DC=activediq,DC=test: parent "19b7a513-c71e-4e0a-af14-69c7d5c5b57f" ancestry [19b7a513-c71e-4e0a-af14-69c7d5c5b57f 42134773-c207-4a78-8233-4c0aff7e5ab7 1275b117-2
+    fullcycle_lab_test.go:343: CN=Zara Novak,OU=Users,OU=Engineering,OU=Managed,DC=lab,DC=activediq,DC=test: ancestry_complete is false although every parent was delivered
+    fullcycle_lab_test.go:356: ancestry of CN=Zara Novak,OU=Users,OU=Engineering,OU=Managed,DC=lab,DC=activediq,DC=test: parent "f9aacd6c-90f7-4562-966d-c17c4fb16a20" ancestry [f9aacd6c-90f7-4562-966d-c17c4fb16a20 0dc6fca2-d383-4451-9ccc-00a9a7656b09 1275b117-
+mutation: mapper.go caps members at 1500; engine_read.go truncates ancestry chains to 3 (reverted)
