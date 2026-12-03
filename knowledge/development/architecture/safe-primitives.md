@@ -87,10 +87,9 @@ library choice, the concrete lint tools and which tiers implement what. Package 
 builder `internal/connector/wirevalue`, [connector-contract §5.9.1](connector-contract.md); §5.7),
 `internal/platform/secret`, `internal/connector/ad` (raw search, the closed general-search control set, scoped
 search and GC resolution: `search.go`, `scoped.go`, `gc.go`), `internal/directory/attr/unicodepwd` (`SecureConn`),
-`internal/connector/ad/scope` (**planned**: the escape-control named-operation table only, created by the first
-named operation that sets one, ADM-038 `RestoreDeleted`), `internal/connector/psx`, `internal/platform/pslit`, `internal/platform/proc`, and
+`internal/connector/ad/scope` (the escape-control named-operation table: it currently holds show-deleted and show-deactivated-link, and the `DeletedObjectsDescriptorRead` operation (T-1735); further named operations, such as ADM-038 `RestoreDeleted`, are added there), `internal/connector/psx`, `internal/platform/pslit`, `internal/platform/proc`, and
 `internal/platform/store` (with `store/exempt` and `store/reportsql`). Short names below (`dn`, `store`) mean these packages; `scope` means the scoped-search layer of
-`internal/connector/ad` (`scoped.go`), not the planned escape-control table package. API sketches use neutral pseudo-signatures; Go, C#
+`internal/connector/ad` (`scoped.go`), not the escape-control table package `connector/ad/scope`. API sketches use neutral pseudo-signatures; Go, C#
 and TypeScript names illustrate the ratified stack. §10 lists what changes if ADR-0001 is amended.
 
 | Tier (ADR-0001) | P1 filter | P2 DN / ObjectRef | P3 codecs, `Secret` | P4 command | P5 SQL | P7 output |
@@ -278,7 +277,7 @@ reveals whether an out-of-scope DN exists (LF-36).
 - Raw search, control constructors and the GC port are confined to `internal/connector/ad` (`search.go`,
   `scoped.go`, `gc.go`) under the connector root (FF-SP1). In go-ldap that means `Conn.Search`, `SearchWithPaging`, `NewSearchRequest`, `NewControl*`
   and the literals `3268`/`3269`. The OID literal `1.2.840.113556.1.4.1504` and the other §3.6
-  escape-control OIDs may appear only in the named-operation table inside `internal/connector/ad/scope` (planned, LF-30; rule `escape-control-oid`, FF-SP2).
+  escape-control OIDs may appear only in the named-operation table inside `internal/connector/ad/scope` (built, T-1735, LF-30; rule `escape-control-oid`, FF-SP2).
 
 ### 3.6 Scoped search: base, controls, referrals, Global Catalog
 
@@ -1372,7 +1371,7 @@ authoritative and FF-SP4 recomputes the counts.
 
 | FF | Check | Fails when |
 | --- | --- | --- |
-| FF-SP1 | Import boundaries | any of these outside its home: the LDAP library and raw search/controls (only the connector root `internal/connector/`, with the escape-control OIDs only in the planned `internal/connector/ad/scope` table); the SQL driver (only the data-access package `internal/platform/store`; generated `sqlcdb/` packages may import the other pgx packages, but not `pgxpool` or `pgx.Connect`/`ConnConfig`, blueprint §2); process APIs (only `internal/platform/proc`); the PowerShell SDK (only the sidecar host). Also: any product package importing `lab/…` or `tools/…` (tier L). P7 adds: `encoding/csv` (only `export/csv`), the XLSX library (only `export/xlsx`), the PDF library (only `export/pdf`), `net/smtp`/`mime/multipart` (only `notify/mail`), any HTML-to-PDF or headless-browser module anywhere in product code (§12.3–§12.7). Enforced with depguard, BannedApiAnalyzers and clippy |
+| FF-SP1 | Import boundaries | any of these outside its home: the LDAP library and raw search/controls (only the connector root `internal/connector/`, with the escape-control OIDs only in the `internal/connector/ad/scope` table (built, T-1735)); the SQL driver (only the data-access package `internal/platform/store`; generated `sqlcdb/` packages may import the other pgx packages, but not `pgxpool` or `pgx.Connect`/`ConnConfig`, blueprint §2); process APIs (only `internal/platform/proc`); the PowerShell SDK (only the sidecar host). Also: any product package importing `lab/…` or `tools/…` (tier L). P7 adds: `encoding/csv` (only `export/csv`), the XLSX library (only `export/xlsx`), the PDF library (only `export/pdf`), `net/smtp`/`mime/multipart` (only `notify/mail`), any HTML-to-PDF or headless-browser module anywhere in product code (§12.3–§12.7). Enforced with depguard, BannedApiAnalyzers and clippy |
 | FF-SP2 | Banned APIs and custom analyzers | any symbol in the per-primitive lists in §3.5, §4.6, §5, §6, §7. Includes TLS-verification bypasses (§5.6), `net/http/pprof` and `runtime/pprof` outside tests and tier L, and `GOTRACEBACK=crash` in service definitions, and (rule `asm-cgo`, T-0215) any non-Go native source (`.s .S .c .h .syso` and C++/Objective-C/Fortran/SWIG kin) or `import "C"` in product code: assembly can name any symbol with no `unsafe` import or linkname, and cgo leaves memory safety; tests and tier L are exempt for `import "C"`, tier L for native files, and `nativeHomes` is empty (a home needs a reviewed change). The go/analysis passes `dnstring`, `sqlconst` and `secretjson` run here (`go vet -vettool`, old T-0033). `secretjson` enforces the §5.6 secret path of ADR-0004 rule 6: a decode into a `Secret`-bearing type only through `secretjson.Decode` (nested calls in generated `UnmarshalJSONFrom` methods excepted, as they inherit its options); `secretjson.Decode` called only from `apihost`; no `ReadToken`/`Token.String` in a `Secret` decoder, which must use `ReadValue`. The v1 `encoding/json` import and v1 JSON methods on contract types are banned by `fitness-api` A7, not here; the clean-up (`destroySecrets`, `clear(buf)`) is asserted by A7's per-operation corpus. P7 adds the §12.4–§12.7 lists (`text/template`, typed-string conversions outside `htmlx`, the `tmplconst` pass, `jsontext.EscapeForHTML(false)`/`EscapeForJS(false)` (§12.5 rule 7), `Content-Disposition` outside `httpx` (the literal by scan, any constant-folded spelling, including across files and packages, by the go/types pass `constdisp`, `odataname`, `graph-url-assembly`), XLSX formula/hyperlink/VBA setters, PDF link/JavaScript/attachment/page-import APIs) |
 | FF-SP3 | Literal-shape scanner | filter-, DN-, PowerShell- or SQL-shaped literals combined with concatenation or formatting outside primitive packages and tests. **`web/` is covered too**: TS/TSX template literals or concatenations containing `CN=`, `OU=`, `DC=`, `(&(`, `(\|(` or `(objectClass=`; quote doubling (`replace(/'/g, "''")`, `replaceAll("'", "''")`); `.split(',')`, `.endsWith(` or `.includes(` on a value named `dn`/`distinguishedName`; P7's §12.5 W1/W2 ESLint rules and CSV/XLSX `Blob`s. **P7 shapes in Go:** formula-lead `HasPrefix` checks outside `cellsafe`, joined CSV rows, `"text/csv"`/`".csv"` outside `export/csv`/`httpx`, HTML-shaped literals outside `htmlx`, mail-header literals outside `notify/mail` (§12.2–§12.6). Tier L is exempt (§2.1). Tool: Semgrep or ast-grep, chosen by devops-engineer via the licence register |
 | FF-SP4 | Corpus gate | a **unit** (§8 list) has < 10 records with `"hostile": true`; an implementation skips records of a unit it implements; a record disappears without a superseding one |
@@ -2020,7 +2019,7 @@ corrupting data (§12.8).
 ### 12.7 `export/pdf` — PDF writer
 
 ```
-pdf.NewWriter(w: io.Writer, o: Options{Title, MaxRows, About, Location}) -> Writer   // as built, T-0964: A4 landscape, standard Helvetica (not embedded), no PDF library
+pdf.NewWriter(w: io.Writer, o: Options{Title, MaxRows, About, Location}) -> Writer   // as built, T-0964: A4 landscape, standard Helvetica (not embedded) plus embedded Noto Sans SC/KR subsets for CJK (T-1154), no PDF library
 Writer.Header(cols) / Writer.Row(cells) -> Error ; Writer.Close() -> RenderReport
 ```
 
@@ -2046,14 +2045,21 @@ There is no link, annotation, JavaScript, attachment, form, outline-action or pa
    we set; there is no XMP from data.
 5. **Visible controls.** Cc and Cf characters are drawn as `⟨U+XXXX⟩` (O3). A PDF has no bidi
    algorithm, so an RLO would otherwise be invisible and show as missing glyphs. A glyph missing
-   from the font is drawn as a fallback glyph, never dropped.
+   from every font is drawn as a fallback glyph, never dropped.
 6. **Library.** *As built (T-0964): none.* The writer is hand-built and streaming (like `export/xlsx`),
    so no library licence-register entry exists and the API cannot express a link, action, annotation,
    attachment, form or page import: PDF-11 holds by construction. It draws with the standard
-   Helvetica and Helvetica-Bold, which a reader supplies (no font is embedded, so no font licence or
-   size cost); widths come from the Adobe core-14 AFM metrics. A character outside WinAnsi is drawn
-   with a visible fallback glyph and a `/ToUnicode` map keeps the real code point, so PDF-13 holds for
-   extraction; CJK glyphs are not drawn until an embedded OFL font is added (follow-up).
+   Helvetica and Helvetica-Bold, which a reader supplies; widths come from the Adobe core-14 AFM metrics.
+   A character outside WinAnsi is drawn from an embedded face (*T-1154*): Noto Sans SC (SIL OFL 1.1;
+   GB2312, Big5 level 1 and JIS X 0208 Han, kana, CJK and fullwidth punctuation, Latin/Greek/Cyrillic)
+   and Noto Sans KR (KS X 1001 Hangul, Jamo), shipped as pre-subset Regular TTFs under
+   `export/pdf/fonts/` (3.6 MB + 0.4 MB in the binary). The writer subsets again per document with its
+   own glyf subsetter (glyph ids kept, unused outlines emptied; CIDFontType2, Identity-H,
+   `/CIDToGIDMap /Identity`), so a document carries only the glyphs it uses, with a `/ToUnicode` map.
+   Bold over an embedded face is the Regular glyph filled and stroked (text render mode 2). A character
+   in no face (emoji, rare Han) is drawn with a visible fallback glyph and a `/ToUnicode` map keeps the
+   real code point, as is a character whose glyph id another character already holds, so PDF-13 holds
+   for extraction either way. Han glyph shapes are the SC forms for Japanese and Traditional text.
    `signintech/gopdf` and `johnfercher/maroto` v2 stay the candidates if a library is ever adopted;
    `go-pdf/fpdf` is archived (checked through the GitHub API, 2026-10-02) and is out. Page import
    (`gofpdi`) is never called: we do not merge external PDFs. The independent parser FF-SP10 uses is
@@ -2073,7 +2079,7 @@ There is no link, annotation, JavaScript, attachment, form, outline-action or pa
 | PDF-10 | 1 000 000 rows | error `RowCapExceeded`, raised before writing | O7 |
 | PDF-11 | static: PDF library imported outside `export/pdf`; its link, annotation, JavaScript, attachment, form or page-import APIs called | build fails (FF-SP1/FF-SP2) | rule 3, 6 |
 | PDF-12 | static: `chromedp`, `go-rod`, `playwright-go` or a wkhtmltopdf wrapper in product `go.mod`; a browser in the `proc` allowlist | build fails (FF-SP1, §6.3) | rule 1 |
-| PDF-13 | `漢字 😀` with no glyph in the standard font | fallback glyphs drawn; extracted text equals input | control |
+| PDF-13 | `漢字 😀`: 漢字 has a glyph in an embedded face, 😀 in none | 漢字 drawn from an embedded subset, 😀 as a fallback glyph; extracted text equals input | control |
 | PDF-14 | `Smith & Sons` | extracted text equals input | control |
 
 ### 12.8 Residual risks

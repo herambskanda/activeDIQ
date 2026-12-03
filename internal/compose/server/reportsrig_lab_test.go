@@ -21,17 +21,15 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	dsync "github.com/skenzeriq/activediq/internal/directory/sync"
-	"github.com/skenzeriq/activediq/internal/modules/reports/run"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
+	"github.com/skenzeriq/activediq/internal/platform/apihost/apitest"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/authz/authztest"
-	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/keys"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
-	"github.com/skenzeriq/activediq/internal/platform/store/owners"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	"github.com/skenzeriq/activediq/internal/testlab"
@@ -47,15 +45,24 @@ type reportsRig struct {
 	svc   *connection.Service
 	tid   tenant.ID
 	jreg  *jobs.Registry
-	runs  *run.Service
 	seed  labSeeder
+	src   client.ConnectorSource
 	scope authz.ReadScope
 	srv   http.Handler
+	sync  *syncKernel
 }
 
 func newReportsRig(t *testing.T, s *storetest.Server) *reportsRig {
 	t.Helper()
-	r := &reportsRig{t: t, le: testlab.Load(t)}
+	le := testlab.Load(t)
+	return newRigFor(t, s, le, envOf(map[string]string{"LAB_LDAPS_PORT": le.Port, "LAB_SVC_PASSWORD": le.Values["LAB_SVC_PASSWORD"], "LAB_CA": le.CAPath}))
+}
+
+// newRigFor is the rig over the lab that env configures (labBootstrap's variables): the Samba lab (le set) or
+// the Windows lab (le nil, T-1243).
+func newRigFor(t *testing.T, s *storetest.Server, le *testlab.Env, env func(string) string) *reportsRig {
+	t.Helper()
+	r := &reportsRig{t: t, le: le}
 	r.d = s.NewDatabase(t)
 	r.d.Migrate(t)
 	var err error
@@ -67,16 +74,15 @@ func newReportsRig(t *testing.T, s *storetest.Server) *reportsRig {
 	var cancel context.CancelFunc
 	r.ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute)
 	t.Cleanup(cancel)
-	ctx, db, le := r.ctx, r.db, r.le
+	ctx, db := r.ctx, r.db
 
-	env := envOf(map[string]string{"LAB_LDAPS_PORT": le.Port, "LAB_SVC_PASSWORD": le.Values["LAB_SVC_PASSWORD"], "LAB_CA": le.CAPath})
 	r.conns = connection.NewRegistry(db)
 	var next client.ConnectorSource
 	src, seed, closeFn, err := labBootstrap(ctx, env, next)
 	if err != nil {
 		t.Fatalf("labBootstrap: %v", err)
 	}
-	r.seed = seed
+	r.seed, r.src = seed, src
 	t.Cleanup(closeFn)
 	kek, err := keys.NewLocalProvider("test-kek", secret.FromBytes(bytes.Repeat([]byte{7}, 32)))
 	if err != nil {
@@ -98,18 +104,14 @@ func newReportsRig(t *testing.T, s *storetest.Server) *reportsRig {
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.sync = sk
 	r.svc, err = connection.NewService(r.conns, client.New(vopts...), ch, connection.WithActivationHook(sk.Jobs))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// Reports over the real router, scoped to the lab connection's domain NC (set after the seed).
-	_, host, err := bootReport(ctx, capability.NewSet(), directoryServices(db), owners.Lookup)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var tag apihost.TagHandlers
-	r.runs, tag, err = buildReports(ctx, db, host, r.jreg, ch, inventory.NewReader(db, nil), lazyScope{func() authz.ReadScope { return r.scope }}, nil, "")
+	tag, err := bootReportsForTest(ctx, db, r.jreg, ch, lazyScope{func() authz.ReadScope { return r.scope }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,9 +124,7 @@ func newReportsRig(t *testing.T, s *storetest.Server) *reportsRig {
 		t.Fatal(err)
 	}
 	door := rptDoor{}
-	r.srv, err = apihost.Build(doc, []apihost.TagHandlers{tag}, pol, apihost.Permissions{"reports.run", "reports.export", "reports.schedule",
-		"reports.schedule.manage_all", "reports.deliver.external", "directory.read", "connections.takeover.attest", "siem.destination.manage",
-		"siem.destination.read"}, apihost.Ports{Authn: door, Authz: door, Limits: door, StepUp: door})
+	r.srv, err = apihost.Build(doc, []apihost.TagHandlers{tag}, pol, apitest.Catalogue(doc), apihost.Ports{Authn: door, Authz: door, Limits: door, StepUp: door})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func (r *reportsRig) reportBody(body string) map[string]any {
 		r.t.Fatalf("create %s: %d %v", body, code, created)
 	}
 	id, _ := created["id"].(string)
-	r.runKinds(r.runs.Kind().Name)
+	r.runKinds(reportRunKind)
 	code, got := r.do("GET", "/api/v1/reports/runs/"+id, "")
 	if code != http.StatusOK || got["state"] != "succeeded" {
 		r.t.Fatalf("get run %s: %d %v", body, code, got)

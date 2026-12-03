@@ -10,6 +10,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
 	"github.com/skenzeriq/activediq/internal/compose/server"
+	"github.com/skenzeriq/activediq/internal/platform/dchost"
 	"github.com/skenzeriq/activediq/internal/platform/prochardening"
 )
 
@@ -18,14 +19,25 @@ func main() {
 		fmt.Fprintln(os.Stderr, "server:", err)
 		os.Exit(2)
 	}
+	// Defence in depth for TM-TB16-T1: refuse on a domain controller before any subcommand, listener or
+	// secret (the MSI LaunchCondition does not cover msiexec /a, copied binaries or a later DC promotion).
+	if code := dchost.Enforce(os.Stderr); code != 0 {
+		os.Exit(code)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "kek" {
 		os.Exit(runKEK(os.Args[2:]))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "setup" {
 		os.Exit(runSetup(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "migrate" {
+		os.Exit(runMigrate(os.Args[2:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "account" {
 		os.Exit(runAccount(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "tenant" {
+		os.Exit(runTenant(os.Args[2:]))
 	}
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
@@ -83,6 +95,36 @@ func runAccount(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := server.LocalAccountInit(ctx, args[1:], os.Getenv, os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "server:", err)
+		return 1
+	}
+	return 0
+}
+
+// runMigrate is `activediq-server migrate`: connect as the migration role (ACTIVEDIQ_MIGRATE_DSN), run the
+// install preflight and apply the embedded migrations. A database the preflight refuses (for example one
+// without the pg_trgm contrib package) is left unchanged: the reason and the fix are printed and the
+// exit status is 1.
+func runMigrate(args []string) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := server.Migrate(ctx, args, os.Getenv, os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "server:", err)
+		return 1
+	}
+	return 0
+}
+
+// runTenant is `activediq-server tenant <command>`. Only provision exists: it creates a tenant for the saas
+// profile and refuses in any other (T-1490).
+func runTenant(args []string) int {
+	if len(args) == 0 || args[0] != "provision" {
+		fmt.Fprintln(os.Stderr, server.TenantProvisionUsage)
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := server.TenantProvision(ctx, args[1:], os.Getenv, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "server:", err)
 		return 1
 	}

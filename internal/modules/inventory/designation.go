@@ -57,7 +57,7 @@ func SetDesignation() (operation.Action, error) {
 	var w dirinv.Writer
 	return operation.Define(operation.Typed[DesignationInput, designationPayload, DesignationOutcome]{
 		Descriptor: operation.Descriptor{
-			ID: SetDesignationActionID, Version: 1, Permission: DesignationPermission,
+			ID: SetDesignationActionID, Version: 1, Permission: DesignationPermission, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/Tier0Designation",
 			Target: operation.TargetStore, Reversibility: operation.Reversible, AuditKind: AuditDesignationChanged, StepUp: true,
 			ControlPlane: true,

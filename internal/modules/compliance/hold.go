@@ -69,7 +69,7 @@ func hold(set bool) (operation.Action, error) {
 	ps := personal.New()
 	return operation.Define(operation.Typed[HoldInput, holdPayload, HoldOutcome]{
 		Descriptor: operation.Descriptor{
-			ID: id, Version: 1, Permission: perm,
+			ID: id, Version: 1, Permission: perm, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/LegalHold",
 			Target: operation.TargetStore, Reversibility: rev, AuditKind: kind, StepUp: true,
 		},

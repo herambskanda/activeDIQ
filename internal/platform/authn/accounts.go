@@ -91,8 +91,10 @@ type Account struct {
 	SSOSubject  string
 	Ref         *DirectoryRef
 	Anchor      *Anchor
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// Language is the account's BCP 47 language preference in canonical case; empty when it has none.
+	Language  string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // NewAccount is the input of Create. Local accounts always require MFA (DM-30.I1), so MFARequired is
@@ -206,7 +208,7 @@ func (n NewAccount) validate() error {
 
 const accountCols = `id::text, kind, display_name, COALESCE(email, ''), mfa_required, state, created_by,
   COALESCE(sso_issuer, ''), COALESCE(sso_subject, ''), directory_connection_id::text, directory_object_guid::text,
-  anchor_kind, anchor_value, anchor_tid::text, created_at, updated_at`
+  anchor_kind, anchor_value, anchor_tid::text, created_at, updated_at, COALESCE(language, '')`
 
 const (
 	sqlAccountByID  = `SELECT ` + accountCols + ` FROM public.authn_accounts WHERE tenant_id = $1 AND id = $2::uuid`
@@ -220,7 +222,7 @@ func scanAccount(t tenant.ID, row interface{ Scan(dest ...any) error }) (Account
 		conn, guid, ak, av, atid *string
 	)
 	if err := row.Scan(&a.ID, &kind, &a.DisplayName, &a.Email, &a.MFARequired, &state, &a.CreatedBy,
-		&a.SSOIssuer, &a.SSOSubject, &conn, &guid, &ak, &av, &atid, &a.CreatedAt, &a.UpdatedAt); err != nil {
+		&a.SSOIssuer, &a.SSOSubject, &conn, &guid, &ak, &av, &atid, &a.CreatedAt, &a.UpdatedAt, &a.Language); err != nil {
 		return Account{}, err
 	}
 	a.Kind, a.State = AccountKind(kind), AccountState(state)

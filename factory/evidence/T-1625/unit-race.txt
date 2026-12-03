@@ -1,0 +1,4 @@
+ok  	github.com/skenzeriq/activediq/internal/connector/write	6.543s
+?   	github.com/skenzeriq/activediq/internal/connector/write/ops	[no test files]
+ok  	github.com/skenzeriq/activediq/internal/connector/ad	4.933s
+ok  	github.com/skenzeriq/activediq/internal/directory/client	1.448s

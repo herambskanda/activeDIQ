@@ -44,8 +44,7 @@ func totpCode(seed []byte, at time.Time) string {
 func TestReverifyInTheServerRoleUsesTheTenantDEK(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		ctx := context.Background()
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		db, err := store.Open(ctx, store.Config{DSN: d.AppDSN()})
 		if err != nil {
 			t.Fatal(err)
@@ -189,8 +188,7 @@ func TestReverifyFailsClosedWithoutUsableDEK(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				ctx := context.Background()
-				d := s.NewDatabase(t)
-				d.Migrate(t)
+				d := s.NewMigratedDatabase(t)
 				db, err := store.Open(ctx, store.Config{DSN: d.AppDSN()})
 				if err != nil {
 					t.Fatal(err)

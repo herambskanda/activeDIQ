@@ -25,9 +25,8 @@ import (
 // layers. Every user in a world carries the same display name, so one query is a match for all of them in
 // a known class and the oracle's admitted set is the expected hit set.
 //
-// Gated kinds: at 2a every key kind is read under directory.read (searchkey.Kind.Permission), so there is
-// no gated kind to build a world for. The "gated_kinds" subtest fails when one is added, so whoever adds
-// it extends SE3 with the world the ADR describes.
+// Gated kinds: the BitLocker key ID is read under bitlocker.key.read; its world is gatedKeyIDWorld. The
+// "gated_kinds" subtest fails when another gated kind is added, so whoever adds it extends SE3 likewise.
 
 const se3Seeds = 40 // random worlds per PostgreSQL version
 
@@ -74,7 +73,7 @@ func Test_search_scope_matches_read_oracle(t *testing.T) {
 		t.Run("oracle", func(t *testing.T) { se3Oracle(t, s) })
 		t.Run("invariance_M4", func(t *testing.T) { se3Invariance(t, s) })
 		t.Run("above_ceiling", func(t *testing.T) { se3AboveCeiling(t, s) })
-		t.Run("gated_kinds", se3Gated)
+		t.Run("gated_kinds", func(t *testing.T) { se3Gated(t, s) })
 		t.Run("empty_scope", func(t *testing.T) { se3Empty(t, s) })
 	})
 }
@@ -357,9 +356,12 @@ func se3AboveCeiling(t *testing.T, s *storetest.Server) {
 	}
 }
 
-func se3Gated(t *testing.T) {
+func se3Gated(t *testing.T, s *storetest.Server) {
+	// The BitLocker key ID (kind 16) is the one gated kind: its world (a holder finds it, a directory.read
+	// caller gets a response equal to the world without such keys) is gatedKeyIDWorld.
+	gatedKeyIDWorld(t, s)
 	for _, k := range searchkey.AllKinds {
-		if k.Permission() != searchkey.DirectoryRead {
+		if k.Permission() != searchkey.DirectoryRead && k.Permission() != searchkey.BitLockerKeyRead {
 			t.Fatalf("key kind %d is read under %q: extend SE3 with a world holding such keys and a caller without that permission, whose response must equal the same world without them", k, k.Permission())
 		}
 	}
