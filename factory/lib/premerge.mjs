@@ -1238,10 +1238,18 @@ async function partialBaseline(ctx, settings, dir, mainSha, mainTree, log, { sig
   return { ...result, narrow: true, note: `${result.note} (only what failed: ${shownArgv(narrow.argv)})` };
 }
 
-/** Whether every one of these findings is a line some failed job of the log printed (so the narrowed run of main covers it). */
-function fromFailedJobs(findings, log) {
-  const text = readLog(log).replace(ANSI, '');
-  const seen = new Set(topFailedJobs(text).flatMap((t) => [`FAILED ${t}`, ...extractFindings(outputOfFailedTarget(text, t)).keys()]));
+/**
+ * Whether every one of these findings is a line some failed job of the log printed (so the narrowed run of main covers
+ * it). `roots` are the paths of the scratch tree, taken out of the lines as they are out of the findings. What counts is
+ * everything printed up to the last failure the outer make reports: a job's block can hold the failure of a make it ran
+ * itself, and what it printed before that is its own (2026-12-03: both cost a second, whole run of main).
+ */
+function fromFailedJobs(findings, log, roots) {
+  const lines = readLog(log).replace(ANSI, '').split('\n');
+  const reports = lines.map((line, at) => ({ at, f: makeFailures(line)[0] })).filter((r) => r.f);
+  const top = topLevel(reports.map((r) => r.f));
+  const last = reports.filter((r) => r.f.level === top).at(-1)?.at ?? 0;
+  const seen = extractFindings(lines.slice(0, last).join('\n'), roots);
   return findings.every((f) => seen.has(f.key) || f.key.startsWith('FAILED '));
 }
 
@@ -1952,7 +1960,7 @@ export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pi
     if (base.narrow && !base.stale) {
       // The narrowed run of main shows what its failed jobs print. A new-looking line from elsewhere needs the whole selection.
       const unmatched = newFindings(base.code === 0 ? new Map() : base.findings, head);
-      if (unmatched.length && !fromFailedJobs(unmatched, log)) base = await baseline(ctx, settings, mainSha, mainTree, { signal });
+      if (unmatched.length && !fromFailedJobs(unmatched, log, [fs.realpathSync(dir), dir])) base = await baseline(ctx, settings, mainSha, mainTree, { signal });
     }
     assertTreeIntact(dir, identity, log);
     base.findings = new Map(base.findings);
