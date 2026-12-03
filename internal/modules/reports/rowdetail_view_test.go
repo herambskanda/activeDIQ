@@ -55,7 +55,7 @@ func TestDetailViewKindsUnknownsAndActor(t *testing.T) {
 		"unclassed":   {"unknown", "edited", nil, []string{`"kind":"edited"`}, nil},
 		"credential":  {"credential", "credential", nil, []string{`"kind":"credential"`}, []string{`"attributes"`, `"names"`}},
 		"permissions": {"permissions", "permissions", nil, []string{`"descriptorRead":false`}, []string{`"attributes"`}},
-		"removed": {"deleted", "removed", nil, []string{`"onOrBefore":true`, `"state":"removed_restore_unknown"`, `"restorableUntil":{"kind":"unknown"}`, `"restoreUnknownReason":"deleted_objects_not_readable"`, `"basis":"last_seen"`}, []string{`"attributes"`}},
+		"removed":     {"deleted", "removed", nil, []string{`"onOrBefore":true`, `"state":"removed_restore_unknown"`, `"restorableUntil":{"kind":"unknown"}`, `"restoreUnknownReason":"deleted_objects_not_readable"`, `"basis":"last_seen"`}, []string{`"attributes"`}},
 		"activediq": {"edited", "edited", func(f *run.FrozenDetail) {
 			f.Operation, f.Principal = "0b0a1d2e-0000-4000-8000-0000000000e1", "ana.admin"
 		}, []string{`"actor":{"kind":"activediq"`, `"principal":"ana.admin"`, `"operation":"0b0a1d2e-0000-4000-8000-0000000000e1"`}, nil},

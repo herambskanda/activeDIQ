@@ -99,7 +99,6 @@ var (
 	opID                    = "00000000-0000-4000-8000-0000000000e1"
 )
 
-
 func setupChanges(t *testing.T, s *storetest.Server) *env {
 	t.Helper()
 	ctx := context.Background()
