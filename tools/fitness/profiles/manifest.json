@@ -54,6 +54,7 @@
       }
     ]
   },
+  "deferralWarnDays": 14,
   "activation": [
     {
       "check": "P2-oci",

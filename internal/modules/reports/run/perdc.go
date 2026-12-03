@@ -198,6 +198,11 @@ func (s *Service) readDCs(ctx context.Context, jt jobs.TenantTx, r Run, attempt 
 			}
 			return &runFailure{reason: FailConnectionUnavailable}
 		}
+		if n == 0 {
+			// No DC in scope is a count that cannot be had, not a free read: an estimate of 0 would skip the
+			// cap (AC-41) and the run would go on to ask a domain nobody listed. Fail closed, before any read.
+			return &runFailure{reason: FailConnectionUnavailable}
+		}
 		reads += report.PerDCReads(uint64(pd.perGroup[g]), uint64(n))
 		maxDCs = max(maxDCs, uint64(n))
 	}

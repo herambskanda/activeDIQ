@@ -14,6 +14,7 @@ import { loadAgents } from './agents.mjs';
 import { checkLaunchPolicy } from './policy.mjs';
 import { isCodeType } from './flows.mjs';
 import { LogScanner, detectConnectivityError, detectRateLimit, resultKeyword } from './runlog.mjs';
+import { deferralWatchSettings, runDeferralWatch } from './deferralwatch.mjs';
 import { claimTicket, createTicket, doneDependencies, indexById, blockTicket, holdForDecision, reopenTicket, setTicketLinks } from './tickets.mjs';
 import { createAction } from './items.mjs';
 import { NO_VERDICT_ESCALATE_AT, clearNoVerdict, noteNoVerdict } from './gatestreak.mjs';
@@ -255,6 +256,7 @@ export class Dispatcher {
       if (!this.stopping) await this.guard('merge', () => this.mergePass());
       if (!this.stopping) await this.guard('post-merge verify', () => this.maybeVerifyMain());
       if (!this.stopping) await this.guard('disk cleanup', () => this.maybeCleanDisk());
+      if (!this.stopping) await this.guard('deferral watch', async () => this.maybeWatchDeferrals());
       if (!this.stopping) await this.guard('launch', () => this.fill());
       if (this.daemon) this.heartbeat();
     } finally {
@@ -742,6 +744,22 @@ export class Dispatcher {
       const freed = r.freedBytes === null ? 'freed an unknown amount' : `free space changed by ${r.freedBytes >= 0 ? '+' : '-'}${gb(Math.abs(r.freedBytes))} GB`;
       appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `disk cleanup (${low && !due ? `free space was ${gb(free)} GB` : 'daily'}): ${freed}${r.failures.length ? `; ${r.failures.length} step(s) failed: ${r.failures.join(' | ')}` : ''}` });
     }).finally(() => { this.cleanupRun = null; });
+  }
+
+  /**
+   * T-2593: once per UTC day, warn about ADR-0002 activation deferrals that expire within the manifest's
+   * `deferralWarnDays` and raise one P0 ticket (plus a notice) for each whose ticket is not moving. The day is
+   * recorded before the pass, so a pass that throws is reported by the guard and tried again tomorrow, not every tick.
+   */
+  maybeWatchDeferrals() {
+    const { ctx } = this;
+    const settings = deferralWatchSettings(ctx.config);
+    if (!settings.enabled) return;
+    const day = ctx.now().toISOString().slice(0, 10);
+    if (readDispatcherState(ctx).deferral_watch_day === day) return;
+    updateDispatcherState(ctx, { deferral_watch_day: day });
+    const r = runDeferralWatch(ctx, { manifest: settings.manifest });
+    if (r.filed.length) this.requestTick = true;
   }
 
   /** Wait for a disk cleanup in flight (tests). */
