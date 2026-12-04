@@ -1,0 +1,400 @@
+{
+  "format": 1,
+  "package": "skenzeriq.agent.v1",
+  "messages": [
+    {
+      "name": "skenzeriq.agent.v1.AckEventsRequest",
+      "fields": [
+        {
+          "number": 1,
+          "name": "through_agent_seq",
+          "type": "uint64",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "skenzeriq.agent.v1.AckEventsResponse",
+      "fields": [
+        {
+          "number": 1,
+          "name": "outbox_records",
+          "type": "uint64",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "skenzeriq.agent.v1.AgentEvent",
+      "fields": [
+        {
+          "number": 1,
+          "name": "agent_seq",
+          "type": "uint64",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "kind",
+          "type": "enum skenzeriq.agent.v1.EventKind",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "channel",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "event_record_id",
+          "type": "uint64",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "observed_at_unix_nanos",
+          "type": "int64",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "reported_dc_guid",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 7,
+          "name": "fields",
+          "type": "message skenzeriq.agent.v1.EventField",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "skenzeriq.agent.v1.ApplyKeysetRequest",
+      "fields": [
+        {
+          "number": 1,
+          "name": "signed",
+          "type": "message skenzeriq.agent.v1.SignedKeyset",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "skenzeriq.agent.v1.ApplyKeysetResponse",
+      "fields": [
+        {
+          "number": 1,
+          "name": "keyset_seq",
+          "type": "uint64",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "anchored_now",
+          "type": "bool",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "skenzeriq.agent.v1.ApplyPolicyRequest",
+      "fields": [
+        {
+          "number": 1,
+          "name": "signed",
+          "type": "message skenzeriq.agent.v1.SignedPolicy",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "skenzeriq.agent.v1.ApplyPolicyResponse",
+      "fields": [
+        {
+          "number": 1,
+          "name": "policy_seq",
+          "type": "uint64",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "key_id",
+          "type": "string",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "skenzeriq.agent.v1.EventField",
+      "fields": [
+        {
+          "number": 1,
+          "name": "name",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "value",
+          "type": "string",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "skenzeriq.agent.v1.GetStatusRequest"
+    },
+    {
+      "name": "skenzeriq.agent.v1.GetStatusResponse",
+      "fields": [
+        {
+          "number": 1,
+          "name": "agent_version",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "anchored",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "policy_seq",
+          "type": "uint64",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "keyset_seq",
+          "type": "uint64",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "collection",
+          "type": "enum skenzeriq.agent.v1.CollectionState",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "token_check_passed",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 7,
+          "name": "outbox_records",
+          "type": "uint64",
+          "card": "singular"
+        },
+        {
+          "number": 8,
+          "name": "outbox_bytes",
+          "type": "uint64",
+          "card": "singular"
+        },
+        {
+          "number": 9,
+          "name": "outbox_dropped_records",
+          "type": "uint64",
+          "card": "singular"
+        },
+        {
+          "number": 10,
+          "name": "last_agent_seq",
+          "type": "uint64",
+          "card": "singular"
+        },
+        {
+          "number": 11,
+          "name": "acked_through_seq",
+          "type": "uint64",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "skenzeriq.agent.v1.SignedKeyset",
+      "fields": [
+        {
+          "number": 1,
+          "name": "document",
+          "type": "bytes",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "skenzeriq.agent.v1.SignedPolicy",
+      "fields": [
+        {
+          "number": 1,
+          "name": "document",
+          "type": "bytes",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "skenzeriq.agent.v1.StageUpdateRequest",
+      "fields": [
+        {
+          "number": 1,
+          "name": "metadata_bundle",
+          "type": "bytes",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "artefact_digest",
+          "type": "bytes",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "skenzeriq.agent.v1.StageUpdateResponse",
+      "fields": [
+        {
+          "number": 1,
+          "name": "staged",
+          "type": "bool",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "skenzeriq.agent.v1.SubmitEventsRequest",
+      "fields": [
+        {
+          "number": 1,
+          "name": "events",
+          "type": "message skenzeriq.agent.v1.AgentEvent",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "skenzeriq.agent.v1.SubmitEventsResponse",
+      "fields": [
+        {
+          "number": 1,
+          "name": "accepted",
+          "type": "uint64",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "duplicates",
+          "type": "uint64",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "highest_stored_seq",
+          "type": "uint64",
+          "card": "singular"
+        }
+      ]
+    }
+  ],
+  "enums": [
+    {
+      "name": "skenzeriq.agent.v1.CollectionState",
+      "values": [
+        {
+          "number": 0,
+          "name": "COLLECTION_STATE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "COLLECTION_STATE_NO_POLICY"
+        },
+        {
+          "number": 2,
+          "name": "COLLECTION_STATE_RUNNING"
+        },
+        {
+          "number": 3,
+          "name": "COLLECTION_STATE_STOPPED_BY_POLICY"
+        },
+        {
+          "number": 4,
+          "name": "COLLECTION_STATE_CHANNEL_UNREADABLE"
+        },
+        {
+          "number": 5,
+          "name": "COLLECTION_STATE_FAILED"
+        }
+      ]
+    },
+    {
+      "name": "skenzeriq.agent.v1.EventKind",
+      "values": [
+        {
+          "number": 0,
+          "name": "EVENT_KIND_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "EVENT_KIND_EVENT"
+        },
+        {
+          "number": 2,
+          "name": "EVENT_KIND_GAP"
+        },
+        {
+          "number": 3,
+          "name": "EVENT_KIND_DROPPED"
+        }
+      ]
+    }
+  ],
+  "services": [
+    {
+      "name": "skenzeriq.agent.v1.EventIngest",
+      "methods": [
+        {
+          "name": "SubmitEvents",
+          "input": "skenzeriq.agent.v1.SubmitEventsRequest",
+          "output": "skenzeriq.agent.v1.SubmitEventsResponse"
+        }
+      ]
+    },
+    {
+      "name": "skenzeriq.agent.v1.Host",
+      "methods": [
+        {
+          "name": "GetStatus",
+          "input": "skenzeriq.agent.v1.GetStatusRequest",
+          "output": "skenzeriq.agent.v1.GetStatusResponse"
+        },
+        {
+          "name": "ApplyPolicy",
+          "input": "skenzeriq.agent.v1.ApplyPolicyRequest",
+          "output": "skenzeriq.agent.v1.ApplyPolicyResponse"
+        },
+        {
+          "name": "ApplyKeyset",
+          "input": "skenzeriq.agent.v1.ApplyKeysetRequest",
+          "output": "skenzeriq.agent.v1.ApplyKeysetResponse"
+        },
+        {
+          "name": "StageUpdate",
+          "input": "skenzeriq.agent.v1.StageUpdateRequest",
+          "output": "skenzeriq.agent.v1.StageUpdateResponse"
+        },
+        {
+          "name": "AckEvents",
+          "input": "skenzeriq.agent.v1.AckEventsRequest",
+          "output": "skenzeriq.agent.v1.AckEventsResponse"
+        }
+      ]
+    }
+  ]
+}

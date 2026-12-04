@@ -326,7 +326,7 @@ func TestSearchDirectoryMapsTheAnswer(t *testing.T) {
 type openScopes struct{}
 
 func (openScopes) ReadScope(context.Context, tenant.ID, authority.Chain, authz.Permission) (authz.ReadScope, error) {
-	return wholeDomain().scope, nil
+	return wholeDomain(), nil
 }
 
 type fakeTenants struct{}

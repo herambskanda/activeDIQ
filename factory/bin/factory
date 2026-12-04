@@ -1,4 +1,14 @@
 #!/usr/bin/env node
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { main } from '../lib/cli.mjs';
+import { homeBin } from '../lib/homebin.mjs';
 
-await main(process.argv.slice(2));
+const argv = process.argv.slice(2);
+const other = homeBin(argv, process.env, fileURLToPath(import.meta.url));
+if (other) {
+  const r = spawnSync(process.execPath, [other, ...argv], { stdio: 'inherit', env: { ...process.env, FACTORY_DELEGATED: '1' } });
+  process.exitCode = r.status ?? 1;
+} else {
+  await main(argv);
+}

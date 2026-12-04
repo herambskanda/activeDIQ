@@ -16,6 +16,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/modules/reports/library"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/authz/authztest"
 	"github.com/skenzeriq/activediq/internal/platform/report"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/reportsql"
@@ -143,8 +144,19 @@ func (e *env) runLib(t *testing.T, l *library.Library, id, preset string, rp rep
 	err = e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
 		_, err := reportsql.Exec(ctx, tx, cq, 500, func(_ context.Context, rows []report.Row) error {
 			for _, row := range rows {
-				if i := slices.Index(row.Hidden, true); i >= 0 {
+				// A listed group is a header note: the row stays and the note is counted.
+				hid := false
+				for i, in := range row.Hidden {
+					if !in {
+						continue
+					}
 					res.hidden[q.Hidden[i].ID]++
+					if !q.Hidden[i].Listed {
+						hid = true
+						break
+					}
+				}
+				if hid {
 					continue
 				}
 				m := map[report.ColumnID]report.Cell{}
@@ -300,6 +312,83 @@ func Test_reports_library_sync_interval_zero_disables_the_domain(t *testing.T) {
 		res, _ := e.runLib(t, l, "usr-05", "locked_out", report.RunParams{}, scope, now)
 		if !slices.Equal(res.sams, []string{"locked-1"}) {
 			t.Errorf("usr-05 under sync 0: %v", res.sams)
+		}
+	})
+}
+
+// T-1485 (AC-1, AC-2): the Inactive threshold has a per-domain floor, max(30, the domain's logon-sync interval).
+// Three domains of one tenant, each with accounts that last logged on 40 and 50 days ago: sync 14 (floor 30),
+// sync 45 (floor 45) and sync not read (floor 30, labelled "interval not read").
+func Test_reports_library_inactive_threshold_floor_is_per_domain(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e, l, now := libSetup(t, s, 14)
+		var d45, dNone inventory.ConnectionID
+		for _, dst := range []*inventory.ConnectionID{&d45, &dNone} {
+			*dst = e.conn(t, e.a, "ad_forest", "ldaps")
+			e.hStructure(t, *dst)
+		}
+		// users: <name>-40 / <name>-50 logged on 40 / 50 days ago, per domain
+		seed := func(conn inventory.ConnectionID, tag int) {
+			var obs []inventory.Observation
+			for i, age := range []int{40, 50} {
+				uac := int64(uacNormal)
+				spn := false
+				hu := hUser{guid: hGUID(byte(tag), i+1), sam: fmt.Sprintf("d%d-%d", tag, age), rid: uint32(3000 + i), uac: &uac, read: allRead, pwdLastSet: now.Add(-day(20)), spn: &spn}
+				o := hu.obs()
+				en := true
+				o.Enabled = &en
+				o.WhenCreated = now.Add(-day(300))
+				o.LastLogonTimestamp = now.Add(-day(age))
+				obs = append(obs, o)
+			}
+			if _, err := e.populate(t, conn, hBase, obs...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		seed(d45, 2)
+		seed(dNone, 3)
+		// domain 1 (e.adA, sync 14) gets the same two accounts
+		seed(e.adA, 1)
+		sync45 := 45
+		e.policyTx(t, func(ctx context.Context, tx store.Tx, w inventory.PolicyWriter) error {
+			return w.SetDomainPolicy(ctx, tx, d45, inventory.GUID(hDom),
+				inventory.DomainPolicy{MaxPwdAge: days(42), LockoutDuration: mins(30), LogonSyncIntervalDays: &sync45, PSOsReadAt: hBase}, hBase)
+		})
+		// dNone has no policy row at all: its interval was not read.
+
+		term := func(c inventory.ConnectionID) authz.ScopeTerm {
+			return authz.ScopeTerm{Kind: authz.TermNamingContext, Connection: rpID(string(c)), Root: rpID(hDom)}
+		}
+		scope := authztest.ReadScope(authz.ScopeGrant{Include: []authz.ScopeTerm{term(e.adA), term(d45), term(dNone)}})
+		rp := report.RunParams{Params: map[string]report.ParamValue{"days": report.DaysP(30)}}
+		res, err := e.runLib(t, l, "usr-03", "inactive", rp, scope, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 14-day domain: floor 30, both listed. 45-day domain: floor 45, only the 50-day account. No interval
+		// read: floor 30, both listed. The oracle is plain Go from the seed.
+		var want []string
+		for _, u := range []struct {
+			sam   string
+			age   int
+			floor int
+		}{{"d1-40", 40, 30}, {"d1-50", 50, 30}, {"d2-40", 40, 45}, {"d2-50", 50, 45}, {"d3-40", 40, 30}, {"d3-50", 50, 30}} {
+			if u.age >= u.floor {
+				want = append(want, u.sam)
+			}
+		}
+		// the library seed's own accounts (logon 100 days ago or none recorded, created long ago) are listed too
+		got := slices.DeleteFunc(slices.Clone(res.sams), func(s string) bool { return len(s) < 3 || s[0] != 'd' || s[2] != '-' })
+		if !slices.Equal(got, want) {
+			t.Errorf("inactive at 30 days: %v, want %v", got, want)
+		}
+		if slices.Contains(got, "d2-40") {
+			t.Error("the 45-day domain listed an account that logged on 40 days ago")
+		}
+		// The header: rows in domains where the threshold was raised (45-day domain: 1 listed account; the
+		// groups count the listed rows) and rows in the domain whose interval was not read.
+		if res.hidden["floor_raised"] != 1 || res.hidden["interval_not_read"] != 2 {
+			t.Errorf("header notes: %v, want floor_raised=1 interval_not_read=2", res.hidden)
 		}
 	})
 }

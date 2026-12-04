@@ -46,8 +46,7 @@ func (s *sink) Append(_ context.Context, _ store.Tx, ev audit.Event) error {
 
 func TestMaintenanceRotatesWhenDueThenDropsAfterOverlapAndAgentsFollow(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		tid := tenanttest.Seed(t, d.ExecOwner, "A")
 		db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 		if err != nil {

@@ -1,0 +1,8 @@
+BUILD-OK
+VET-OK
+GENCHECK-OK
+/home/khushi/AD/.activeDIQ-worktrees/T-1735/internal/directory/inventory/datasets_groups.go:154: FF-SP2 [sqlconst] RP1: report.SQL takes a compile-time constant: a derived-column fragment is never built from a variable, concatenation or format (reports contract §3.3)
+/home/khushi/AD/.activeDIQ-worktrees/T-1735/internal/directory/inventory/datasets_groups.go:156: FF-SP2 [sqlconst] RP1: report.SQL takes a compile-time constant: a derived-column fragment is never built from a variable, concatenation or format (reports contract §3.3)
+internal/directory/inventory/datasets_groups.go:264: FF-SP3 [sql-shape] literal " SELECT hop.path FROM hop WHERE hop.i = card…" combined by concatenation: SQL text built from data; use sqlc queries and bind parameters (§7)
+fitness-safeprim: 3 violation(s)
+exit status 1

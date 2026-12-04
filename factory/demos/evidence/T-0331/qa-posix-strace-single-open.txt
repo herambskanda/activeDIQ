@@ -1,0 +1,14 @@
+1785096 openat(AT_FDCWD, "/sys/kernel/mm/transparent_hugepage/hpage_pmd_size", O_RDONLY) = 3
+1785096 openat(AT_FDCWD, "/proc/self/cgroup", O_RDONLY|O_CLOEXEC) = 3
+1785096 openat(AT_FDCWD, "/proc/self/mountinfo", O_RDONLY|O_CLOEXEC) = 3
+1785096 openat(AT_FDCWD, "/sys/fs/cgroup/user.slice/user-1000.slice/session-3.scope/cpu.max", O_RDONLY|O_CLOEXEC) = 3
+1785096 openat(AT_FDCWD, "/tmp/tmp.7ttCEA3O28/f", O_WRONLY|O_APPEND|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC) = 4
+1785096 fstat(4, {st_mode=S_IFREG|0666, st_size=3, ...}) = 0
+1785096 fstat(4, {st_mode=S_IFREG|0666, st_size=3, ...}) = 0
+1785096 fchmod(4, 0600)                 = 0
+1785106 +++ exited with 0 +++
+1785105 +++ exited with 0 +++
+1785102 +++ exited with 0 +++
+1785103 +++ exited with 0 +++
+1785104 +++ exited with 0 +++
+1785096 +++ exited with 0 +++
