@@ -1,0 +1,106 @@
+{
+  "source": "factory/state/premerge/train-T-1421+T-2530+T-0847+T-2558+T-1768-b5309b1350dc-4115925-cd36057b-retry*.log (2026-12-01 11:46: refused with 9 new findings, halved)",
+  "members": [
+    {
+      "id": "T-1421",
+      "files": [
+        "knowledge/product/design-system/brand-guidelines.md",
+        "web/src/app/sign-in.css",
+        "web/src/app/sign-in.tsx",
+        "web/src/ds/base.css",
+        "web/src/ds/tokens.css"
+      ]
+    },
+    {
+      "id": "T-2530",
+      "files": [
+        "internal/compose/server/consolerole_scope_test.go",
+        "internal/compose/server/scope_init_test.go"
+      ]
+    },
+    {
+      "id": "T-0847",
+      "files": [
+        "internal/compose/server/labbootstrap_lab.go",
+        "internal/compose/server/labredial_lab.go",
+        "internal/compose/server/labredial_lab_test.go",
+        "internal/connector/labadmin/labadmin.go",
+        "knowledge/development/architecture/blueprint.md"
+      ]
+    },
+    {
+      "id": "T-2558",
+      "files": [
+        "internal/platform/store/guard.go",
+        "internal/platform/store/store.go",
+        "lab/e2e/boot-lab-server.sh"
+      ]
+    },
+    {
+      "id": "T-1768",
+      "files": [
+        "tools/fitness/keycustody/check_test.go",
+        "tools/fitness/keycustody/static.go"
+      ]
+    }
+  ],
+  "findings": [
+    "internal/compose/server/labredial_lab.go: F2 (ADR-0001 rule 2): line 1: test tag \"lab\" is only allowed in _test.go files",
+    "FAILED fitness-stack",
+    "callers_test.go: ../../../internal/compose/server/labredial_lab.go:188:28: ReadReplicationStatus referenced outside the reports run path",
+    "FAIL github.com/skenzeriq/activediq/internal/connector/replstatus TestOnlyReportsRunPathCallsReadReplicationStatus",
+    "FAIL github.com/skenzeriq/activediq/internal/connector/replstatus",
+    "check_test.go: want no violations; got:",
+    "FAIL github.com/skenzeriq/activediq/tools/fitness/stack TestTheRealTreeIsGreenWhenGitIsAvailable",
+    "FAIL github.com/skenzeriq/activediq/tools/fitness/stack",
+    "FAILED test-go"
+  ],
+  "everything": [
+    "internal/compose/server/labredial_lab.go: F2 (ADR-0001 rule 2): line 1: test tag \"lab\" is only allowed in _test.go files",
+    "FAILED fitness-stack",
+    "activation table P3: ACT (ADR-0002 fitness function): deferral expired on 2026-11-30 (today is 2026-12-01, UTC): implement P3 and remove the deferral, or file an amendment line in the ADR with its reason",
+    "activation table P3: ACT (ADR-0002 fitness function): internal/connector/ad, internal/connector/graph, internal/connector/labadmin, internal/connector/provider, internal/connector/read, internal/connector/refusal, internal/connector/replstatus, internal/connector/rights, internal/connector/service, internal/connector/tier0, internal/connector/wirevalue, internal/connector/write exists, which activates P3 (connector conformance under the embedded and the remote transport against the Samba lab; directory/Kerberos/Graph libraries and credential unsealing stay inside the connector root), but the check is not implemented: the row has no command. A subject cannot merge without its check; implement P3 and register its command in tools/fitness/profiles/manifest.json",
+    "activation table P4: ACT (ADR-0002 fitness function): deferral expired on 2026-11-30 (today is 2026-12-01, UTC): implement P4 and remove the deferral, or file an amendment line in the ADR with its reason",
+    "activation table P4: ACT (ADR-0002 fitness function): internal/connector/ad, internal/connector/graph, internal/connector/labadmin, internal/connector/provider, internal/connector/read, internal/connector/refusal, internal/connector/replstatus, internal/connector/rights, internal/connector/service, internal/connector/tier0, internal/connector/wirevalue, internal/connector/write exists, which activates P4 (multi-tenant saas composition: tenant A's connector certificate and Entra certificate cannot touch tenant B), but the check is not implemented: the row has no command. A subject cannot merge without its check; implement P4 and register its command in tools/fitness/profiles/manifest.json",
+    "activation table U3: ACT (ADR-0002 fitness function): deferral expired on 2026-11-30 (today is 2026-12-01, UTC): implement U3 and remove the deferral, or file an amendment line in the ADR with its reason",
+    "activation table U3: ACT (ADR-0002 fitness function): proto/skenzeriq exists, which activates U3 (agent contract namespace: skenzeriq.agent.v1 references no activediq.* type; breaking-change check on both namespaces), but the check is not implemented: the row has no command. A subject cannot merge without its check; implement U3 and register its command in tools/fitness/profiles/manifest.json",
+    "FAILED fitness-profiles",
+    "ci-proof: fitness-profiles on a clean composition — the gate rejected clean input",
+    "FAILED ci-proof",
+    "callers_test.go: ../../../internal/compose/server/labredial_lab.go:188:28: ReadReplicationStatus referenced outside the reports run path",
+    "FAIL github.com/skenzeriq/activediq/internal/connector/replstatus TestOnlyReportsRunPathCallsReadReplicationStatus",
+    "FAIL github.com/skenzeriq/activediq/internal/connector/replstatus",
+    "check_test.go: want no violations; got:",
+    "FAIL github.com/skenzeriq/activediq/tools/fitness/stack TestTheRealTreeIsGreenWhenGitIsAvailable",
+    "FAIL github.com/skenzeriq/activediq/tools/fitness/stack",
+    "FAILED test-go"
+  ],
+  "known": [
+    "activation table P3: ACT (ADR-0002 fitness function): deferral expired on 2026-11-30 (today is 2026-12-01, UTC): implement P3 and remove the deferral, or file an amendment line in the ADR with its reason",
+    "activation table P3: ACT (ADR-0002 fitness function): internal/connector/ad, internal/connector/graph, internal/connector/labadmin, internal/connector/provider, internal/connector/read, internal/connector/refusal, internal/connector/replstatus, internal/connector/rights, internal/connector/service, internal/connector/tier0, internal/connector/wirevalue, internal/connector/write exists, which activates P3 (connector conformance under the embedded and the remote transport against the Samba lab; directory/Kerberos/Graph libraries and credential unsealing stay inside the connector root), but the check is not implemented: the row has no command. A subject cannot merge without its check; implement P3 and register its command in tools/fitness/profiles/manifest.json",
+    "activation table P4: ACT (ADR-0002 fitness function): deferral expired on 2026-11-30 (today is 2026-12-01, UTC): implement P4 and remove the deferral, or file an amendment line in the ADR with its reason",
+    "activation table P4: ACT (ADR-0002 fitness function): internal/connector/ad, internal/connector/graph, internal/connector/labadmin, internal/connector/provider, internal/connector/read, internal/connector/refusal, internal/connector/replstatus, internal/connector/rights, internal/connector/service, internal/connector/tier0, internal/connector/wirevalue, internal/connector/write exists, which activates P4 (multi-tenant saas composition: tenant A's connector certificate and Entra certificate cannot touch tenant B), but the check is not implemented: the row has no command. A subject cannot merge without its check; implement P4 and register its command in tools/fitness/profiles/manifest.json",
+    "activation table U3: ACT (ADR-0002 fitness function): deferral expired on 2026-11-30 (today is 2026-12-01, UTC): implement U3 and remove the deferral, or file an amendment line in the ADR with its reason",
+    "activation table U3: ACT (ADR-0002 fitness function): proto/skenzeriq exists, which activates U3 (agent contract namespace: skenzeriq.agent.v1 references no activediq.* type; breaking-change check on both namespaces), but the check is not implemented: the row has no command. A subject cannot merge without its check; implement U3 and register its command in tools/fitness/profiles/manifest.json",
+    "FAILED fitness-profiles",
+    "ci-proof: fitness-profiles on a clean composition — the gate rejected clean input",
+    "FAILED ci-proof"
+  ],
+  "log": [
+    "ok  \tgithub.com/skenzeriq/activediq/internal/connector/read\t0.740s",
+    "?   \tgithub.com/skenzeriq/activediq/internal/connector/refusal\t[no test files]",
+    "--- FAIL: TestOnlyReportsRunPathCallsReadReplicationStatus (0.69s)",
+    "    callers_test.go:58: ../../../internal/compose/server/labredial_lab.go:188:28: ReadReplicationStatus referenced outside the reports run path",
+    "FAIL",
+    "FAIL\tgithub.com/skenzeriq/activediq/internal/connector/replstatus\t0.816s",
+    "?   \tgithub.com/skenzeriq/activediq/tools/fitness/safeprim\t[no test files]",
+    "ok  \tgithub.com/skenzeriq/activediq/tools/fitness/safeprim/scan\t270.266s",
+    "ok  \tgithub.com/skenzeriq/activediq/tools/fitness/search\t87.922s",
+    "ok  \tgithub.com/skenzeriq/activediq/tools/fitness/sso\t0.160s",
+    "--- FAIL: TestTheRealTreeIsGreenWhenGitIsAvailable (11.86s)",
+    "    check_test.go:873: want no violations; got:",
+    "          internal/compose/server/labredial_lab.go: F2 (ADR-0001 rule 2): line 1: test tag \"lab\" is only allowed in _test.go files",
+    "FAIL",
+    "FAIL\tgithub.com/skenzeriq/activediq/tools/fitness/stack\t20.021s"
+  ]
+}

@@ -1,0 +1,117 @@
+{
+  "id": "usr-13",
+  "version": 1,
+  "category": "users",
+  "title": "Users in more than one group",
+  "description": "Users who are members of two or more groups, with the number of groups. By default the count is the groups the user was explicitly added to; the primary group (Domain Users in a default domain) is a membership every user has and is left out. With primary group counts the primary group as one of the groups. With nested groups counts every group the user reaches through nesting as well as the primary group. Only groups in the directories you may read are counted. The effective count is empty while the group closure is being rebuilt.",
+  "dataset": "inventory.users",
+  "columns": [
+    "display_name",
+    "sam_account_name",
+    "domain",
+    "dn",
+    "group_count",
+    "enabled"
+  ],
+  "sort": [
+    {
+      "column": "display_name",
+      "dir": "asc"
+    }
+  ],
+  "caveats": [
+    "ou_path_is_dn",
+    "covered_domains",
+    "primary_group_is_a_membership",
+    "accurate_to_sync_interval"
+  ],
+  "presets": [
+    {
+      "id": "more_than_one",
+      "names": [
+        "Users in More than One Group"
+      ],
+      "where": {
+        "cmp": {
+          "col": "group_count",
+          "op": "ge",
+          "value": {
+            "int": 2
+          }
+        }
+      },
+      "sort": [
+        {
+          "column": "group_count",
+          "dir": "desc"
+        },
+        {
+          "column": "display_name",
+          "dir": "asc"
+        }
+      ]
+    },
+    {
+      "id": "with_primary",
+      "names": [],
+      "where": {
+        "cmp": {
+          "col": "group_count_with_primary",
+          "op": "ge",
+          "value": {
+            "int": 2
+          }
+        }
+      },
+      "sort": [
+        {
+          "column": "group_count_with_primary",
+          "dir": "desc"
+        },
+        {
+          "column": "display_name",
+          "dir": "asc"
+        }
+      ],
+      "columns": [
+        "display_name",
+        "sam_account_name",
+        "domain",
+        "dn",
+        "group_count_with_primary",
+        "enabled"
+      ]
+    },
+    {
+      "id": "effective",
+      "names": [],
+      "where": {
+        "cmp": {
+          "col": "group_count_effective",
+          "op": "ge",
+          "value": {
+            "int": 2
+          }
+        }
+      },
+      "sort": [
+        {
+          "column": "group_count_effective",
+          "dir": "desc"
+        },
+        {
+          "column": "display_name",
+          "dir": "asc"
+        }
+      ],
+      "columns": [
+        "display_name",
+        "sam_account_name",
+        "domain",
+        "dn",
+        "group_count_effective",
+        "enabled"
+      ]
+    }
+  ]
+}

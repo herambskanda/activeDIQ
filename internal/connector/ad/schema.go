@@ -25,7 +25,7 @@ var (
 )
 
 // DefaultSchema is the built-in allowlist for the attributes the connector's first consumers read
-// (tier-0 classifier, rights check). The full per-forest schema (DescribeSchema) replaces it later;
+// (tier-0 classifier, rights check). DescribeSchema serves the per-forest schema to callers; this list stays the connector's own allowlist;
 // until then an attribute outside this list is refused rather than passed through.
 func DefaultSchema() *ldapfilter.Schema {
 	defaultSchemaOnce.Do(func() {

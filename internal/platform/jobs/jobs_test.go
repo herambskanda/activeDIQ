@@ -30,8 +30,7 @@ type env struct {
 
 func setup(t *testing.T, s *storetest.Server) *env {
 	t.Helper()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	ctx := context.Background()
 	a := tenanttest.Seed(t, d.ExecOwner, "A")
 	b := tenanttest.Seed(t, d.ExecOwner, "B")

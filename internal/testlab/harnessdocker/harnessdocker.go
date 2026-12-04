@@ -31,6 +31,9 @@ func Remove(id string) {
 	}
 }
 
+// OwnerAlive reports whether the process an owner label names still runs.
+func OwnerAlive(pid string) bool { return ownerAlive(pid) }
+
 // Reap removes harness containers (and volumes) whose owning process is gone, i.e. leftovers of a
 // killed test run. Containers of live sibling processes (parallel packages) are left alone.
 // Liveness is a pid check, so it assumes all test processes share one pid namespace.
