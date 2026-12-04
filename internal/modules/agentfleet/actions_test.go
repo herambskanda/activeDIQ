@@ -99,8 +99,7 @@ type env struct {
 
 func newEnv(t *testing.T, s *storetest.Server) *env {
 	t.Helper()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	tid := tenanttest.Seed(t, d.ExecOwner, "A")
 	db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 	if err != nil {

@@ -62,7 +62,6 @@ var m14Pending = map[string]string{
 	"directory":   "T-1865",
 	"connections": "T-1867",
 	"reports":     "T-1866",
-	"helpdesk":    "T-2336",
 	"objects":     "T-2337",
 	"uiprefs":     "T-2082",
 }

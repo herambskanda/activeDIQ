@@ -13,7 +13,7 @@ import (
 
 // T-0577 AC2: a path swapped for a link after an earlier check is refused and no foreign bytes are read.
 func TestReadFileRefusesSymlinkAndWider(t *testing.T) {
-	d := t.TempDir()
+	d := privDir(t)
 	foreign := filepath.Join(d, "foreign")
 	if err := os.WriteFile(foreign, []byte("FORGED"), 0o666); err != nil {
 		t.Fatal(err)
@@ -37,7 +37,7 @@ func TestReadFileRefusesSymlinkAndWider(t *testing.T) {
 // A symlink to the service's OWN 0600 file passes the owner and mode check on its target, so only
 // O_NOFOLLOW refuses it: this case pins the no-follow behaviour itself (T-0845).
 func TestReadFileRefusesSymlinkToOwnFile(t *testing.T) {
-	d := t.TempDir()
+	d := privDir(t)
 	own := filepath.Join(d, "own")
 	if err := os.WriteFile(own, []byte("STALE"), 0o600); err != nil {
 		t.Fatal(err)
@@ -52,7 +52,7 @@ func TestReadFileRefusesSymlinkToOwnFile(t *testing.T) {
 }
 
 func TestReadFileOwnerOnly(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "b")
+	p := filepath.Join(privDir(t), "b")
 	if err := os.WriteFile(p, []byte("ok"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestReadFileOwnerOnly(t *testing.T) {
 
 // T-0577 AC1.
 func TestEnsureDir(t *testing.T) {
-	root := t.TempDir()
+	root := privDir(t)
 	d := filepath.Join(root, "state")
 	if err := EnsureDir(d); err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func TestEnsureDir(t *testing.T) {
 
 // A FIFO planted at the path must be refused, never block open(2).
 func TestReadFileRefusesFIFO(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "baseline.json")
+	p := filepath.Join(privDir(t), "baseline.json")
 	if err := syscall.Mkfifo(p, 0o600); err != nil {
 		t.Fatal(err)
 	}

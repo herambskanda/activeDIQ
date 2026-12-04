@@ -57,7 +57,7 @@ time; it lands before more screens multiply literal strings.
 4. **Palette actions wait for the Action catalogue.** The overlay ships with search, pages and
    reports; the IA already schedules actions at 2b.
 5. **One search path.** The palette calls `searchDirectory` (ADR-0011); no new search endpoint, no
-   second scope renderer. `searchDirectoryUsers` (live LDAP) is retired by T-1127.
+   second scope renderer. `searchDirectoryUsers` (live LDAP) was retired by T-1474.
 6. **Languages are not chosen.** Only the framework and `en` ship; the language list is `[TODO]` in the parity matrix.
 
 ## 4. Risks

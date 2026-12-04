@@ -360,12 +360,12 @@ type rigOpt struct {
 	cred       CredentialSource
 	chunked    bool                         // the Action plans in chunks (ChunkPlanner)
 	mix        func(item int) Reversibility // chunked only: per-item reversibility override
+	onApplied  func(context.Context, store.Tx, AppliedStep) error
 }
 
 func newPRig(t *testing.T, s *storetest.Server, o rigOpt) *prig {
 	t.Helper()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	ctx := context.Background()
 	db, err := store.Open(ctx, store.Config{DSN: d.AppDSN()})
 	if err != nil {
@@ -393,7 +393,7 @@ func newPRig(t *testing.T, s *storetest.Server, o rigOpt) *prig {
 	}
 	cfg := Config{SecretAttr: testSecretAttr, DB: db, Audit: ch, Authz: &authzFake{}, Registry: reg, Facts: factsFake{}, Gate: o.gate, Jobs: jobs.NewRegistry(),
 		Keys: keySrc{}, Pinner: cmpPinner(o.pinner), Credentials: cmpCreds(o.cred), Sites: o.sites, Settings: settingsFake{irreversible: o.irrev}, Provenance: p.prov, Alerts: p.alerts,
-		Attempts: o.attempts, Slots: o.slots, Backoff: time.Millisecond, Lease: time.Minute}
+		OnApplied: o.onApplied, Attempts: o.attempts, Slots: o.slots, Backoff: time.Millisecond, Lease: time.Minute}
 	if p.r, err = NewRunner(cfg); err != nil {
 		t.Fatal(err)
 	}
