@@ -70,7 +70,7 @@ var defaultBindings = []binding{
 		What: "a recovery-password-shaped query is refused, not echoed, and in no log, trace or access-log line (ADR-0011 SE4 recovery passwords)"},
 	{Check: "SE4", Name: "Test_a_served_query_is_logged_as_length_and_class_only", Pkg: srv, Landed: true, Owner: "T-1096",
 		What: "q appears in no access-log or trace line, only its length and class (ADR-0011 SE4 search text, rule 15)"},
-	{Check: "SE4", Name: "Test_search_route_logs_no_query_text", Pkg: "./internal/compose/server", Landed: true, Owner: "T-1323",
+	{Check: "SE4", Name: "Test_search_route_logs_no_query_text", Pkg: "./internal/modules/directory", Landed: true, Owner: "T-1323",
 		What: "the console's /search route puts q in no access-log or trace line (ADR-0011 SE4 search text, rule 15)"},
 	{Check: "SE4", Name: "Test_console_search_query_never_reaches_a_log_line", Pkg: "./internal/platform/apihost", Landed: true, Owner: "T-1183",
 		What: "q and cursor in the console's /search URL reach no log line, and the console sends Referrer-Policy no-referrer (ADR-0011 SE4 search text, amendment E2, rule 15)"},

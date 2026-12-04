@@ -1,4 +1,4 @@
-package server
+package directory_test
 
 // ADR-0011 SE4 "search text", rule 15, at the console's route: POST /api/v1/directory/search carries the
 // query in its body, so no line of any log the request touches (the apihost pipeline's request-failed line,
