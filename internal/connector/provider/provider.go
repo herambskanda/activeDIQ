@@ -28,6 +28,22 @@ type Verdict struct {
 	// Regrants are the groups a restore re-grants, by group: the retained memberOf values and the
 	// primary group (contract §8.10.3 kind 6 step 4, §8.10.9 R2). Set only on a clean restore verdict.
 	Regrants []Regrant
+	// Hits are the SID references that made a deleted restore target tier0 (step 4a), all of them;
+	// Plan shows them. Empty for every other verdict.
+	Hits []RefHit
+}
+
+// RefHit is one matched reference, shown to the technician in Plan: the basis of the list that hit,
+// the object the reference sits on, the ACE's access mask and object type (zero and nil for an
+// owner, a C13 group SID or an RBCD trustee's own mask) and whether the match was the owner.
+// Never an SDDL string.
+type RefHit struct {
+	Basis      Basis
+	Object     guid.GUID
+	Mask       uint32
+	ObjectType *guid.GUID
+	Owner      bool
+	History    bool // the match was a sIDHistory value, not the objectSid
 }
 
 // Regrant is one group membership a restore brings back.

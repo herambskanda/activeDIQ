@@ -113,6 +113,7 @@ var (
 	o3Truncate  = regexp.MustCompile(`(?is)\btruncate\s+(?:table\s+)?(?:only\s+)?((?:(?:"?public"?\s*\.\s*)?"?[a-z_][a-z0-9_]*"?\s*,\s*)*(?:"?public"?\s*\.\s*)?"?[a-z_][a-z0-9_]*"?)`)
 	o3IdentOnly = regexp.MustCompile(`(?is)(?:"?public"?\s*\.\s*)?"?([a-z_][a-z0-9_]*)"?`)
 	o3LineCmt   = regexp.MustCompile(`--[^\n]*`)
+	o3AfterLine = regexp.MustCompile(`^-- after: (?:VACUUM(?: \(ANALYZE\))?|ANALYZE) [a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)?\s*$`)
 	o3BlockCmt  = regexp.MustCompile(`(?s)/\*.*?\*/`)
 	o3Literal   = regexp.MustCompile(`'(?:[^']|'')*'`)
 )
@@ -684,6 +685,11 @@ func o3Site1(out *o3Target, opt o3Opts, p *packages.Package, pos func(*packages.
 				}
 			}
 			if forwardsSQL(info, mod, p, fd, fn, arg) {
+				return
+			}
+			// The listed migration applier runs the embedded migration files; what they write is judged
+			// by checkO3Migrations, which reads those files.
+			if fn.Name() == "Exec" && fd != nil && fd.Recv == nil && policy.IsMigrationApplier(relPkg(mod, p.PkgPath), fd.Name.Name) && policy.IsMigrationScript(info, arg) {
 				return
 			}
 			out.unfold = append(out.unfold, Violation{Check: "O3", Pos: pos(p, arg.Pos()), Msg: "the SQL argument of " + fn.Name() + " is not a constant O3 can fold (nor a reportsql.CompiledSQL): it cannot tell whether it writes a configuration table"})
@@ -1398,6 +1404,13 @@ func checkO3Migrations(root string, opt o3Opts) ([]Violation, error) {
 			return nil, err
 		}
 		rel := path.Join("migrations", e.Name())
+		// The runner executes these lines, and everything below reads them as comments: only table
+		// maintenance may stand there (migrations.After).
+		for i, line := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(line, "-- after: ") && !o3AfterLine.MatchString(line) {
+				out = append(out, Violation{Check: "O3", Pos: fmt.Sprintf("%s:%d", rel, i+1), Msg: "an after statement may only be VACUUM or ANALYZE of one table: O3 cannot judge anything else there"})
+			}
+		}
 		bodies, rest := dollarBodies(string(b))
 		for _, bd := range bodies {
 			for _, t := range opt.configTables(bd.text) {

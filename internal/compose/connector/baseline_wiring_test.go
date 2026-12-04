@@ -22,7 +22,7 @@ func TestGateReportsWidenedBaselineThroughRealWiring(t *testing.T) {
 	}
 	var buf bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&buf, nil))
-	path := filepath.Join(t.TempDir(), ratchetFile)
+	path := filepath.Join(privDir(t), ratchetFile)
 	g, err := newGate(path, log)
 	if err != nil {
 		t.Fatal(err)

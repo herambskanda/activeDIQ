@@ -10,6 +10,7 @@ import (
 var (
 	_ = tablekind.Declare(tablekind.Table{Name: "public.report_runs", Entity: "DM-72", Kind: tablekind.Tenant})
 	_ = tablekind.Declare(tablekind.Table{Name: "public.report_run_rows", Entity: "DM-72", Kind: tablekind.Tenant})
+	_ = tablekind.Declare(tablekind.Table{Name: "public.report_run_row_members", Entity: "DM-72", Kind: tablekind.Tenant})
 	_ = tablekind.Declare(tablekind.Table{Name: "public.report_settings", Entity: "DM-72", Kind: tablekind.Tenant})
 )
 

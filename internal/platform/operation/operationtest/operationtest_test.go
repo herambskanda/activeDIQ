@@ -937,3 +937,29 @@ func TestNoStepMeansNoInverseFailureOrDenialToDrive(t *testing.T) {
 		}
 	}
 }
+
+// A plan that names a secret attribute by another spelling (OID, option, padding) is refused by the
+// runner, so Contract fails and no violation carries the value (AG-9, T-1290).
+func TestNonPlainAttributeNameFailsContract(t *testing.T) {
+	for name, attr := range map[string]string{
+		"OID":                 "1.2.840.113556.1.4.90",
+		"binary option":       "unicodePwd;binary",
+		"range option":        "member;range=0-1499",
+		"leading whitespace":  " unicodePwd",
+		"trailing whitespace": "unicodePwd ",
+	} {
+		for _, flagged := range []bool{false, true} {
+			a, fx := newFixture("test.thing.modify")
+			planned := &mutPlan{Action: a, mut: func(sp *operation.StepPlan) {
+				sp.Diff = append(sp.Diff, operation.Change{Attribute: attr, After: []string{"P@ssw0rd!"}, Secret: flagged})
+			}}
+			vs := Chk(t, planned, fx)
+			if len(vs) == 0 {
+				t.Errorf("%s (Secret=%v): Contract passed a non-plain attribute name", name, flagged)
+			}
+			if strings.Contains(fmt.Sprint(vs), "P@ssw0rd!") {
+				t.Errorf("%s: a violation carries the value: %v", name, vs)
+			}
+		}
+	}
+}

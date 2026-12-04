@@ -16,6 +16,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/audit/chain"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/blob"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/report"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -64,6 +65,7 @@ type Operation string
 const (
 	OpGet          Operation = "get"
 	OpPage         Operation = "page"
+	OpRowDetail    Operation = "row_detail"
 	OpCancel       Operation = "cancel"
 	OpRetry        Operation = "retry"
 	OpExportCreate Operation = "export_create"
@@ -151,6 +153,14 @@ type Service struct {
 	PerDCReadCap int
 	// Log receives the loss of a read_denied event (slog.Default when nil).
 	Log *slog.Logger
+	// Blobs is the export file store whose expired files the retention job removes (blob.Sweep).
+	// Nil when no blob store is configured.
+	Blobs BlobSweeper
+}
+
+// BlobSweeper removes expired blobs; blob.Store satisfies it.
+type BlobSweeper interface {
+	Sweep(ctx context.Context) (blob.SweepResult, error)
 }
 
 func (s *Service) log() *slog.Logger {
@@ -557,6 +567,7 @@ type HiddenGroup struct {
 	Label  string
 	Count  int64
 	Locked bool
+	Listed bool
 }
 
 // HiddenGroups lists the groups a run hid, largest first and then by ID, with the label and lock of the
@@ -566,14 +577,14 @@ func (s *Service) HiddenGroups(r Run) []HiddenGroup {
 	if len(r.HiddenCounts) == 0 {
 		return nil
 	}
-	label, locked := map[string]string{}, map[string]bool{}
+	label, locked, listed := map[string]string{}, map[string]bool{}, map[string]bool{}
 	if def, ok := s.Catalog.Definition(r.DefinitionID, r.DefinitionVer); ok {
 		for _, p := range def.Def.Presets {
 			if p.ID != r.Preset {
 				continue
 			}
 			for _, h := range p.Hidden {
-				label[h.ID], locked[h.ID] = h.Label, h.Locked
+				label[h.ID], locked[h.ID], listed[h.ID] = h.Label, h.Locked, h.Listed
 			}
 		}
 	}
@@ -586,7 +597,7 @@ func (s *Service) HiddenGroups(r Run) []HiddenGroup {
 		if l == "" {
 			l = id
 		}
-		out = append(out, HiddenGroup{ID: id, Label: l, Count: n, Locked: locked[id]})
+		out = append(out, HiddenGroup{ID: id, Label: l, Count: n, Locked: locked[id], Listed: listed[id]})
 	}
 	slices.SortFunc(out, func(a, b HiddenGroup) int {
 		if a.Count != b.Count {
