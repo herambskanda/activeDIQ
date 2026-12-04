@@ -199,7 +199,11 @@ func TestWKRegistryMatchesSpec(t *testing.T) {
 		if !strings.HasPrefix(l, "| CC-WK-") {
 			continue
 		}
-		if n, _ := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(strings.Split(l, "|")[1]), "CC-WK-")); n > 31 {
+		id := strings.TrimSpace(strings.Split(l, "|")[1])
+		if !regexp.MustCompile(`^CC-WK-\d\d$`).MatchString(id) {
+			continue // other tables cite cases as "CC-WK-01 (W)"; only §9.8 rows are bare IDs
+		}
+		if n, _ := strconv.Atoi(strings.TrimPrefix(id, "CC-WK-")); n > 31 {
 			continue // CC-WK-32.. belong to later tickets (restore W, group kinds, computer reset)
 		}
 		cells := strings.Split(l, "|")
