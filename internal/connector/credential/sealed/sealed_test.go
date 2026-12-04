@@ -138,18 +138,18 @@ func (e *env) active(t *testing.T, tid tenant.ID, conn string) string {
 	t.Helper()
 	var id string
 	if err := e.tx(t, tid, func(ctx context.Context, tx store.Tx) error {
-		m, err := e.st.CreateEntra(ctx, tx, tid, sealed.EntraNew{AppID: appID, PrincipalName: "activeDIQ"})
+		m, err := e.st.CreateEntraTx(ctx, tx, tid, sealed.EntraNew{AppID: appID, PrincipalName: "activeDIQ"})
 		if err != nil {
 			return err
 		}
 		id = m.ID
-		if _, err = e.st.AttachCertificate(ctx, tx, id, certFor(t, m.PublicKey, e.now.Add(90*24*time.Hour))); err != nil {
+		if _, err = e.st.AttachCertificateTx(ctx, tx, id, certFor(t, m.PublicKey, e.now.Add(90*24*time.Hour))); err != nil {
 			return err
 		}
-		if _, err = e.st.Activate(ctx, tx, id); err != nil {
+		if _, err = e.st.ActivateTx(ctx, tx, id); err != nil {
 			return err
 		}
-		_, err = e.st.Bind(ctx, tx, id, conn)
+		_, err = e.st.BindTx(ctx, tx, id, conn)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -198,7 +198,7 @@ func TestLifecycleSealsGeneratedKeyAndUnsealsForTheConnector(t *testing.T) {
 		conn := e.connection(t, e.a)
 		var id string
 		if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
-			m, err := e.st.CreateEntra(ctx, tx, e.a, sealed.EntraNew{AppID: appID, PrincipalName: "activeDIQ"})
+			m, err := e.st.CreateEntraTx(ctx, tx, e.a, sealed.EntraNew{AppID: appID, PrincipalName: "activeDIQ"})
 			if err != nil {
 				return err
 			}
@@ -207,11 +207,11 @@ func TestLifecycleSealsGeneratedKeyAndUnsealsForTheConnector(t *testing.T) {
 				t.Errorf("pending metadata = %+v", m)
 			}
 			// A pending credential has no certificate yet and is not usable.
-			if _, err := e.st.Activate(ctx, tx, id); credential.Code(err) != credential.Conflict {
+			if _, err := e.st.ActivateTx(ctx, tx, id); credential.Code(err) != credential.Conflict {
 				t.Errorf("Activate without a certificate = %v", err)
 			}
 			der := certFor(t, m.PublicKey, e.now.Add(90*24*time.Hour))
-			m, err = e.st.AttachCertificate(ctx, tx, id, der)
+			m, err = e.st.AttachCertificateTx(ctx, tx, id, der)
 			if err != nil {
 				return err
 			}
@@ -220,13 +220,13 @@ func TestLifecycleSealsGeneratedKeyAndUnsealsForTheConnector(t *testing.T) {
 				t.Errorf("certified metadata = %+v", m)
 			}
 			_ = sum
-			if _, err := e.st.AttachCertificate(ctx, tx, id, der); credential.Code(err) != credential.Conflict {
+			if _, err := e.st.AttachCertificateTx(ctx, tx, id, der); credential.Code(err) != credential.Conflict {
 				t.Errorf("second AttachCertificate = %v", err)
 			}
-			if _, err = e.st.Activate(ctx, tx, id); err != nil {
+			if _, err = e.st.ActivateTx(ctx, tx, id); err != nil {
 				return err
 			}
-			_, err = e.st.Bind(ctx, tx, id, conn)
+			_, err = e.st.BindTx(ctx, tx, id, conn)
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -270,20 +270,20 @@ func TestCertificateMustCertifyTheGeneratedKeyAndBeUnexpired(t *testing.T) {
 		other, _ := rsa.GenerateKey(rand.Reader, 2048)
 		otherSPKI, _ := x509.MarshalPKIXPublicKey(&other.PublicKey)
 		err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
-			m, err := e.st.CreateEntra(ctx, tx, e.a, sealed.EntraNew{AppID: appID})
+			m, err := e.st.CreateEntraTx(ctx, tx, e.a, sealed.EntraNew{AppID: appID})
 			if err != nil {
 				return err
 			}
-			if _, err := e.st.AttachCertificate(ctx, tx, m.ID, certFor(t, otherSPKI, e.now.Add(time.Hour))); credential.Code(err) != credential.CertMismatch {
+			if _, err := e.st.AttachCertificateTx(ctx, tx, m.ID, certFor(t, otherSPKI, e.now.Add(time.Hour))); credential.Code(err) != credential.CertMismatch {
 				t.Errorf("certificate of another key = %v", err)
 			}
-			if _, err := e.st.AttachCertificate(ctx, tx, m.ID, certFor(t, m.PublicKey, e.now.Add(-time.Minute))); credential.Code(err) != credential.CertMismatch {
+			if _, err := e.st.AttachCertificateTx(ctx, tx, m.ID, certFor(t, m.PublicKey, e.now.Add(-time.Minute))); credential.Code(err) != credential.CertMismatch {
 				t.Errorf("expired certificate = %v", err)
 			}
-			if _, err := e.st.AttachCertificate(ctx, tx, m.ID, []byte("not a certificate")); credential.Code(err) != credential.Invalid {
+			if _, err := e.st.AttachCertificateTx(ctx, tx, m.ID, []byte("not a certificate")); credential.Code(err) != credential.Invalid {
 				t.Errorf("garbage certificate = %v", err)
 			}
-			if _, err := e.st.CreateEntra(ctx, tx, e.a, sealed.EntraNew{AppID: "not-a-guid"}); credential.Code(err) != credential.Invalid {
+			if _, err := e.st.CreateEntraTx(ctx, tx, e.a, sealed.EntraNew{AppID: "not-a-guid"}); credential.Code(err) != credential.Invalid {
 				t.Errorf("bad app id = %v", err)
 			}
 			return nil
@@ -303,17 +303,17 @@ func TestReplacementIsOneWayAndErasesTheSecret(t *testing.T) {
 
 		// A second live credential cannot bind to the same connection.
 		err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
-			m, err := e.st.CreateEntra(ctx, tx, e.a, sealed.EntraNew{AppID: appID})
+			m, err := e.st.CreateEntraTx(ctx, tx, e.a, sealed.EntraNew{AppID: appID})
 			if err != nil {
 				return err
 			}
-			_, err = e.st.Bind(ctx, tx, m.ID, conn)
+			_, err = e.st.BindTx(ctx, tx, m.ID, conn)
 			return err
 		})
 		wantCode(t, err, credential.Conflict)
 
 		if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
-			m, err := e.st.Replace(ctx, tx, old, stamp)
+			m, err := e.st.ReplaceTx(ctx, tx, old, stamp)
 			if err != nil {
 				return err
 			}
@@ -329,12 +329,12 @@ func TestReplacementIsOneWayAndErasesTheSecret(t *testing.T) {
 		}
 		// replaced_at is written once; the row is terminal and not usable.
 		err = e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
-			_, err := e.st.Replace(ctx, tx, old, stamp.Add(time.Hour))
+			_, err := e.st.ReplaceTx(ctx, tx, old, stamp.Add(time.Hour))
 			return err
 		})
 		wantCode(t, err, credential.Conflict)
 		err = e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
-			_, err := e.st.Revoke(ctx, tx, old)
+			_, err := e.st.RevokeTx(ctx, tx, old)
 			return err
 		})
 		wantCode(t, err, credential.Conflict)
@@ -379,14 +379,14 @@ func TestRevokeErasesAndAReplacementStillStampsOnce(t *testing.T) {
 		conn := e.connection(t, e.a)
 		id := e.active(t, e.a, conn)
 		if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
-			m, err := e.st.Revoke(ctx, tx, id)
+			m, err := e.st.RevokeTx(ctx, tx, id)
 			if err != nil || m.State != credential.StateRevoked {
 				t.Errorf("Revoke = %+v, %v", m, err)
 			}
-			if _, err := e.st.Revoke(ctx, tx, id); err != nil {
+			if _, err := e.st.RevokeTx(ctx, tx, id); err != nil {
 				t.Errorf("second Revoke = %v", err)
 			}
-			m, err = e.st.Replace(ctx, tx, id, e.now)
+			m, err = e.st.ReplaceTx(ctx, tx, id, e.now)
 			if err != nil || m.State != credential.StateRevoked || m.ReplacedAt.IsZero() {
 				t.Errorf("Replace of a revoked row = %+v, %v (it stays revoked and is stamped)", m, err)
 			}
@@ -417,11 +417,11 @@ func TestRewrapMovesTheSecretToTheNewKeyVersionWithoutChangingTheKey(t *testing.
 			t.Fatalf("unseal under the old version after rotation: %v", err)
 		}
 		if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
-			_, err := e.st.Rewrap(ctx, tx, e.a, id)
+			_, err := e.st.RewrapTx(ctx, tx, e.a, id)
 			if err != nil {
 				return err
 			}
-			_, err = e.st.Rewrap(ctx, tx, e.a, id) // already current: no-op
+			_, err = e.st.RewrapTx(ctx, tx, e.a, id) // already current: no-op
 			return err
 		}); err != nil {
 			t.Fatal(err)

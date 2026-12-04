@@ -28,6 +28,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/connector/credential"
 	"github.com/skenzeriq/activediq/internal/platform/keys"
+	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tablekind"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -153,6 +154,70 @@ func load(ctx context.Context, tx store.Tx, id string, forUpdate bool) (row, err
 	return r, nil
 }
 
+// CreateEntra is the Step-taking write of CreateEntra: it runs in the Step's transaction (ADR-0005 rule 10).
+func (s *Store) CreateEntra(ctx context.Context, st step.Step, tid tenant.ID, in EntraNew) (credential.Metadata, error) {
+	if err := st.Valid(); err != nil {
+		return credential.Metadata{}, err
+	}
+	return s.createEntra(ctx, st.Tx(), tid, in)
+}
+
+// AttachCertificate is the Step-taking write of AttachCertificate: it runs in the Step's transaction (ADR-0005 rule 10).
+func (s *Store) AttachCertificate(ctx context.Context, st step.Step, id string, certDER []byte) (credential.Metadata, error) {
+	if err := st.Valid(); err != nil {
+		return credential.Metadata{}, err
+	}
+	return s.attachCertificate(ctx, st.Tx(), id, certDER)
+}
+
+// Activate is the Step-taking write of Activate: it runs in the Step's transaction (ADR-0005 rule 10).
+func (s *Store) Activate(ctx context.Context, st step.Step, id string) (credential.Metadata, error) {
+	if err := st.Valid(); err != nil {
+		return credential.Metadata{}, err
+	}
+	return s.activate(ctx, st.Tx(), id)
+}
+
+// MarkExpiring is the Step-taking write of MarkExpiring: it runs in the Step's transaction (ADR-0005 rule 10).
+func (s *Store) MarkExpiring(ctx context.Context, st step.Step, id string, window time.Duration) (credential.Metadata, error) {
+	if err := st.Valid(); err != nil {
+		return credential.Metadata{}, err
+	}
+	return s.markExpiring(ctx, st.Tx(), id, window)
+}
+
+// Bind is the Step-taking write of Bind: it runs in the Step's transaction (ADR-0005 rule 10).
+func (s *Store) Bind(ctx context.Context, st step.Step, id, connectionID string) (credential.Metadata, error) {
+	if err := st.Valid(); err != nil {
+		return credential.Metadata{}, err
+	}
+	return s.bind(ctx, st.Tx(), id, connectionID)
+}
+
+// Replace is the Step-taking write of Replace: it runs in the Step's transaction (ADR-0005 rule 10).
+func (s *Store) Replace(ctx context.Context, st step.Step, id string, replacedAt time.Time) (credential.Metadata, error) {
+	if err := st.Valid(); err != nil {
+		return credential.Metadata{}, err
+	}
+	return s.replace(ctx, st.Tx(), id, replacedAt)
+}
+
+// Revoke is the Step-taking write of Revoke: it runs in the Step's transaction (ADR-0005 rule 10).
+func (s *Store) Revoke(ctx context.Context, st step.Step, id string) (credential.Metadata, error) {
+	if err := st.Valid(); err != nil {
+		return credential.Metadata{}, err
+	}
+	return s.revoke(ctx, st.Tx(), id)
+}
+
+// Rewrap is the Step-taking write of Rewrap: it runs in the Step's transaction (ADR-0005 rule 10).
+func (s *Store) Rewrap(ctx context.Context, st step.Step, tid tenant.ID, id string) (credential.Metadata, error) {
+	if err := st.Valid(); err != nil {
+		return credential.Metadata{}, err
+	}
+	return s.rewrap(ctx, st.Tx(), tid, id)
+}
+
 // Describe returns the public metadata of one credential.
 func (s *Store) Describe(ctx context.Context, tx store.Tx, id string) (credential.Metadata, error) {
 	r, err := load(ctx, tx, id, false)
@@ -165,11 +230,11 @@ type EntraNew struct {
 	PrincipalName string // display name of the app registration
 }
 
-// CreateEntra generates the Entra private key (DM-11.I3), seals it under the tenant's active data key and
+// createEntra generates the Entra private key (DM-11.I3), seals it under the tenant's active data key and
 // stores a pending row. The returned metadata carries the public key (SPKI DER): the admin has a
 // certificate issued for it and attaches that with AttachCertificate. The plaintext key is cleared
 // before return on every path.
-func (s *Store) CreateEntra(ctx context.Context, tx store.Tx, tid tenant.ID, in EntraNew) (credential.Metadata, error) {
+func (s *Store) createEntra(ctx context.Context, tx store.Tx, tid tenant.ID, in EntraNew) (credential.Metadata, error) {
 	if err := s.ready(); err != nil {
 		return credential.Metadata{}, err
 	}
@@ -211,10 +276,10 @@ func (s *Store) CreateEntra(ctx context.Context, tx store.Tx, tid tenant.ID, in 
 	return s.Describe(ctx, tx, id)
 }
 
-// AttachCertificate stores the admin-supplied public certificate (DER) on a pending Entra row. The
+// attachCertificate stores the admin-supplied public certificate (DER) on a pending Entra row. The
 // certificate must certify the generated key and be unexpired; its SHA-256 thumbprint and expiry become
 // public metadata. It is written once and never changes (DM-11.I5).
-func (s *Store) AttachCertificate(ctx context.Context, tx store.Tx, id string, certDER []byte) (credential.Metadata, error) {
+func (s *Store) attachCertificate(ctx context.Context, tx store.Tx, id string, certDER []byte) (credential.Metadata, error) {
 	r, err := load(ctx, tx, id, true)
 	if err != nil {
 		return credential.Metadata{}, err
@@ -264,14 +329,14 @@ func (s *Store) transition(ctx context.Context, tx store.Tx, id string, from []c
 	return s.Describe(ctx, tx, id)
 }
 
-// Activate moves a pending Entra row that has its certificate to active.
-func (s *Store) Activate(ctx context.Context, tx store.Tx, id string) (credential.Metadata, error) {
+// activate moves a pending Entra row that has its certificate to active.
+func (s *Store) activate(ctx context.Context, tx store.Tx, id string) (credential.Metadata, error) {
 	return s.transition(ctx, tx, id, []credential.State{credential.StatePending}, credential.StateActive)
 }
 
-// MarkExpiring moves an active row to expiring when not_after is within window of now; any other row is
+// markExpiring moves an active row to expiring when not_after is within window of now; any other row is
 // returned unchanged.
-func (s *Store) MarkExpiring(ctx context.Context, tx store.Tx, id string, window time.Duration) (credential.Metadata, error) {
+func (s *Store) markExpiring(ctx context.Context, tx store.Tx, id string, window time.Duration) (credential.Metadata, error) {
 	r, err := load(ctx, tx, id, false)
 	if err != nil {
 		return credential.Metadata{}, err
@@ -282,9 +347,9 @@ func (s *Store) MarkExpiring(ctx context.Context, tx store.Tx, id string, window
 	return s.transition(ctx, tx, id, []credential.State{credential.StateActive}, credential.StateExpiring)
 }
 
-// Bind binds a credential to its one connection. The binding is written once: binding to the same
+// bind binds a credential to its one connection. The binding is written once: binding to the same
 // connection again is a no-op, to another is a Conflict, and a replaced credential is never bound.
-func (s *Store) Bind(ctx context.Context, tx store.Tx, id, connectionID string) (credential.Metadata, error) {
+func (s *Store) bind(ctx context.Context, tx store.Tx, id, connectionID string) (credential.Metadata, error) {
 	if !uuidRE.MatchString(connectionID) {
 		return credential.Metadata{}, fail(credential.Invalid, nil)
 	}
@@ -305,10 +370,10 @@ func (s *Store) Bind(ctx context.Context, tx store.Tx, id, connectionID string) 
 	return s.Describe(ctx, tx, id)
 }
 
-// Replace is the replacing transaction's write (DM-11.I5): the row moves to rotated unless it is already
+// replace is the replacing transaction's write (DM-11.I5): the row moves to rotated unless it is already
 // revoked, replaced_at is written once from the connection's ordering stamp, and the sealed secret and
 // its key version are erased in the same statement. A second replacement is a Conflict.
-func (s *Store) Replace(ctx context.Context, tx store.Tx, id string, replacedAt time.Time) (credential.Metadata, error) {
+func (s *Store) replace(ctx context.Context, tx store.Tx, id string, replacedAt time.Time) (credential.Metadata, error) {
 	if replacedAt.IsZero() {
 		return credential.Metadata{}, fail(credential.Invalid, nil)
 	}
@@ -328,9 +393,9 @@ func (s *Store) Replace(ctx context.Context, tx store.Tx, id string, replacedAt 
 	return s.Describe(ctx, tx, id)
 }
 
-// Revoke makes the credential unusable at once and erases its secret. Revoking a revoked row is a no-op;
+// revoke makes the credential unusable at once and erases its secret. Revoking a revoked row is a no-op;
 // a rotated row is terminal and cannot be revoked.
-func (s *Store) Revoke(ctx context.Context, tx store.Tx, id string) (credential.Metadata, error) {
+func (s *Store) revoke(ctx context.Context, tx store.Tx, id string) (credential.Metadata, error) {
 	r, err := load(ctx, tx, id, true)
 	if err != nil {
 		return credential.Metadata{}, err
@@ -348,10 +413,10 @@ func (s *Store) Revoke(ctx context.Context, tx store.Tx, id string) (credential.
 	return s.Describe(ctx, tx, id)
 }
 
-// Rewrap re-seals a live row's secret under the tenant's active data key (DM-02 key rotation). The key
+// rewrap re-seals a live row's secret under the tenant's active data key (DM-02 key rotation). The key
 // itself, and so the credential's identity, is unchanged. A row already under the active version is left
 // alone; a row without a secret is a Conflict.
-func (s *Store) Rewrap(ctx context.Context, tx store.Tx, tid tenant.ID, id string) (credential.Metadata, error) {
+func (s *Store) rewrap(ctx context.Context, tx store.Tx, tid tenant.ID, id string) (credential.Metadata, error) {
 	if err := s.ready(); err != nil {
 		return credential.Metadata{}, err
 	}

@@ -1,4 +1,4 @@
--- 0111_credential_directory_credentials: DM-11 DirectoryCredential (domain-model DM-11, ADR-0003 F1 and
+-- 0120_credential_directory_credentials: DM-11 DirectoryCredential (domain-model DM-11, ADR-0003 F1 and
 -- rule 6). Owner: internal/connector/credential (SQL only in credential/sealed).
 --
 -- The identity a connection uses against its directory. This file holds the sealed kinds' table shape and
