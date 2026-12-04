@@ -1,0 +1,11 @@
+=== RUN   Test_reports_library_batch2_at_scale
+=== RUN   Test_reports_library_batch2_at_scale/pg16
+    reports_library_batch2_scale_test.go:49: inventory: closure: budget counts: ERROR: canceling statement due to statement timeout (SQLSTATE 57014)
+=== RUN   Test_reports_library_batch2_at_scale/pg18
+    reports_library_batch2_scale_test.go:49: inventory: closure: budget counts: ERROR: canceling statement due to statement timeout (SQLSTATE 57014)
+--- FAIL: Test_reports_library_batch2_at_scale (465.04s)
+    --- FAIL: Test_reports_library_batch2_at_scale/pg16 (224.16s)
+    --- FAIL: Test_reports_library_batch2_at_scale/pg18 (240.88s)
+FAIL
+FAIL	github.com/skenzeriq/activediq/internal/directory/inventory	476.859s
+FAIL

@@ -927,9 +927,10 @@ observation.
     `primaryGroupID`, `pwdLastSet` on a user): no class, SID or account name. `isDeleted`/`isRecycled` arrive as
     `state`, never as attributes. The state is reached by garbage collection after `msDS-DeletedObjectLifetime`.
   - A `member` delta names its values **by DN only, with no GUID**, in one `VALUES_ADDED` or `VALUES_REMOVED`
-    attribute. 1600 values (above MaxValRange 1500) arrive in one attribute with no `;range=` suffix. With the
-    mapper's rule an add of DN-only members is not applied and a removal ends the group's edges and asks for a
-    read, so on Windows membership is in practice kept by the group read, not by deltas (bug T-2038).
+    attribute. 1600 values (above MaxValRange 1500) arrive in one attribute with no `;range=` suffix. The
+    mapper therefore writes no edge from a DN-only delta: an add keeps the group's edges and reports the group in
+    `NeedsRead`; a removal ends the group's edges and reports it too (T-2038). The engine reads exactly the groups
+    with member deltas; the read, not the delta, names the members.
 
 ### 6.5 What the feed cannot promise, and what the caller must do
 
@@ -2260,6 +2261,16 @@ contains no value, DN or directory response (CC-WRITE-13).
 | 9, 10 enable, disable | Supported (W, S) | Supported (S) | `CAPABILITY_UNSUPPORTED` (Graph `accountEnabled` is a separate kind) |
 | 11, 12 group member add, remove | Supported (W, S) | Supported (S); a Samba pass proves the LDAP shape, not Windows scope rules or result codes (`GroupScopeRule` is `[UNVERIFIED Windows]`) | `CAPABILITY_UNSUPPORTED` (Graph group members is an Entra-slice kind) |
 | 13 computer account reset | Supported (W) | Supported (S); Samba measured (T-1919): `replace unicodePwd` works, `pwdLastSet` advances, the old password stops binding, no complexity rule on a workstation account ([findings](../domain/group-membership-and-computer-reset-findings.md)) | `CAPABILITY_UNSUPPORTED` |
+
+**Windows lab results, kinds 1-3 (T-1641, dc1, Windows Server 2025 build 26100, connector bound as the delegated `svc-activediq`, not an administrator; [log](../runbooks/windows-lab-runs/T-1641-wk-object-write-20261115.log.txt), two consecutive green runs).**
+
+| Case | Result on Windows |
+| --- | --- |
+| CC-WK-01 (W) | Pass for user, global/universal/domain-local groups (security and distribution), computer (4096/4098), contact, OU: `objectClass`, `groupType`, `userAccountControl`, retry `ALREADY_APPLIED`, re-plan `NameInUse`. The lab delegation (`guest/dc.ps1`) omits class `contact`, so the test grants `svc-activediq` Create/Delete Child of `contact` on its scratch OU (lab content, not a product gap) |
+| CC-WK-03 (W) | Pass: `EnabledNeedsPassword`, `SecretInputMismatch` both ways (nothing written), created disabled (514), the enabled user (512) logs on over LDAPS, canary absent from response and events. The non-TLS `TRANSPORT_SECURITY` half is not reachable on a LDAPS-only lab and stays a unit test |
+| CC-WK-05 (W) | Pass for `SET`, `CLEAR`, `ADD_VALUE`, `REMOVE_VALUE` (single and multi-valued) and a second writer (`TARGET_CHANGED`, their value survives). The proxy-log half (one `ModifyRequest`, no `replace`) is the FI run, not W |
+| CC-WK-09 (W) | Pass: leaf deleted; non-leaf OU `NotLeaf`; protected object `INSUFFICIENT_RIGHTS` with object and parent DACLs byte-identical. **Measured fact for the case:** "protected from accidental deletion" is *two* denies to Everyone, `Delete`+`DeleteTree` on the object **and `DeleteChild` on its parent** (`Set-ADObject -ProtectedFromAccidentalDeletion`). With only the object deny, a delegate holding Delete Child on the parent deletes it. The test builds both |
+| CC-WK-10 (W) | **Half run.** Without List Contents on `CN=Deleted Objects` the retry is `TIER0_REFUSED` at the live re-read, nothing deleted twice, as §8.10.5 says. The `ALREADY_APPLIED` side needs the grant on dc1 and is **not run**: T-2183 |
 
 Asymmetry is a decision: Samba is a CI lab, not a customer target of v1, so a Samba gap is recorded
 here and in `Describe`, not hidden. A provider reports `PLAN` and `APPLY` `SUPPORTED` once at least
