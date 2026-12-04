@@ -1,14 +1,15 @@
 // What the affected-only gate remembers between runs (ADR-0012 amendment A1), in `state/affected-gate.json`:
 // `fallback` (set: every merge runs the full command again, until the full run of `main` is green), `green` (the last
 // full run of `main` that showed nothing new, with the findings accepted on it), `noVerdict` (full runs in a row that
-// ended without a result) and `unverifiedSince` (the first `main` commit seen that no full run covers).
+// ended without a result), `noVerdictAt` (when the last of those ended) and `unverifiedSince` (the first `main` commit
+// seen that no full run covers).
 import fs from 'node:fs';
 import path from 'node:path';
 
 export const affectedFile = (ctx) => path.join(ctx.stateDir, 'affected-gate.json');
 export const learnedFile = (ctx) => path.join(ctx.stateDir, 'affected-reads.json');
 
-const EMPTY = Object.freeze({ fallback: null, green: null, noVerdict: 0, unverifiedSince: null });
+const EMPTY = Object.freeze({ fallback: null, green: null, noVerdict: 0, noVerdictAt: null, unverifiedSince: null });
 
 /** The saved state. A file that is there but cannot be read means the safety net is unknown: full gate. */
 export function readAffectedState(ctx) {

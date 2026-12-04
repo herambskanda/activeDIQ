@@ -19,8 +19,10 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	host "github.com/skenzeriq/activediq/tools/fitness/host/hostcheck"
@@ -159,7 +161,10 @@ func runP6(args []string) int {
 	pg := fs.String("pg", "16", "PostgreSQL major")
 	fixture := fs.String("fixture-dial", "", "host:port a fixture build dials during boot (proves the check fails)")
 	_ = fs.Parse(args)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	// Told to stop, the run ends its context, which takes down what it created (dying on the signal would not).
+	signalled, release := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer release()
+	ctx, cancel := context.WithTimeout(signalled, 30*time.Minute)
 	defer cancel()
 	if err := pgharness.DockerAvailable(ctx); err != nil {
 		fatal(fmt.Errorf("P6 needs Docker: %w", err))
