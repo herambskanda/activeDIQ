@@ -5,3 +5,4 @@
 # the check fails when it does not. A line whose file no longer imports encoding/xml also fails.
 internal/agentmodules/addc/render.go | Windows event XML from EvtRender on the agent host; not an msDS-Repl* value
 internal/platform/authn/sso/saml/document.go | SAML assertions from the console sign-in flow (FIT-SSO-1); not a directory value
+internal/platform/chartimg/draw.go | Writes chart SVG with encoding/xml encoder tokens for the HTML export; parses no XML
