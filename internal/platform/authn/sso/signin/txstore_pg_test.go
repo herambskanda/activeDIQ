@@ -29,8 +29,7 @@ type txRig struct {
 
 func eachTx(t *testing.T, fn func(t *testing.T, r *txRig)) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		r := &txRig{d: d, now: new(atomic.Int64)}
 		r.now.Store(time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC).UnixNano())
 		clock := func() time.Time { return time.Unix(0, r.now.Load()).UTC() }

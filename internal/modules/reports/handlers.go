@@ -373,6 +373,8 @@ func (h *Handlers) problem(err error) error {
 		return coded(apitypes.Validation("the report parameters were refused"), apitypes.InBody, "parameters."+ve.Path, string(ve.Code), "")
 	case errors.Is(err, run.ErrBadTimeZone):
 		return coded(apitypes.Validation("that time zone is not known"), apitypes.InBody, "timeZone", "time_zone_unknown", "")
+	case errors.Is(err, run.ErrRowNotFound):
+		return coded(apitypes.NotFound("no such row in this run"), apitypes.InPath, "rowKey", "row_not_found", "")
 	case errors.Is(err, run.ErrRunNotFound):
 		return coded(apitypes.NotFound("no such report run"), apitypes.InPath, "runId", "run_not_found", "")
 	case errors.Is(err, run.ErrDefinitionUnknown):

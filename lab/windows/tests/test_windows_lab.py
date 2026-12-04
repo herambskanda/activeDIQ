@@ -373,6 +373,25 @@ class ChildDomainKit(unittest.TestCase):
         self.assertNotIn("Everyone", t); self.assertNotIn("Users", t)
         self.assertIn("Protect-LabFile C:\\lab\\lab.json", self.rd("child-dc-init.ps1"))
 
+    def test_empty_dsrm_file_is_regenerated_not_reused(self):
+        # T-1254: a run that died between New-Item and Set-Content leaves an empty dsrm-password.txt; the re-run must
+        # regenerate it (ACL first, then the secret) instead of feeding the empty file to ConvertTo-Secure.
+        t = self.rd("child-dc.ps1")
+        m = re.search(r"\$dsrmHasSecret = (?P<expr>[^\n]+)\n\s*if \(-not \$dsrmHasSecret\)", t)
+        self.assertIsNotNone(m, "the regenerate guard must be driven by $dsrmHasSecret")
+        expr = m.group("expr")
+        self.assertIn("Get-Content $dsrmFile -Raw", expr)          # looks at content ...
+        self.assertIn("IsNullOrWhiteSpace", expr)                   # ... and treats empty/blank as no secret
+        self.assertIn("Test-Path $dsrmFile", expr)                  # still handles a missing file
+        self.assertNotRegex(t, r"if \(-not \(Test-Path \$dsrmFile\)\)")  # the bare existence check must not return
+        # the file is (re)created over a possibly-existing empty file, then locked, then written
+        self.assertRegex(t, r"New-Item -ItemType File \$dsrmFile -Force")
+        i_guard, i_new, i_acl, i_write = (t.index("if (-not $dsrmHasSecret)"), t.index("New-Item -ItemType File $dsrmFile"),
+                                          t.index("Protect-LabFile $dsrmFile"), t.index("Set-Content $dsrmFile (New-LabPassword)"))
+        self.assertLess(i_guard, i_new); self.assertLess(i_new, i_acl); self.assertLess(i_acl, i_write)
+        # the guard is checked before the file is read into a SecureString
+        self.assertLess(i_write, t.index("$dsrm = ConvertTo-Secure"))
+
     def test_password_generator_and_acl_helper_are_shared_not_forked(self):
         self.assertIn("function New-LabPassword", self.rd("common.ps1"))
         for n in ("external-init.ps1", "child-dc.ps1", "child-dc-init.ps1", "dc.ps1"):

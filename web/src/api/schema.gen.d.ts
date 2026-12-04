@@ -474,26 +474,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/directory/users": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Search users
-         * @description Answers the users of the caller's tenant whose display name, sAMAccountName or userPrincipalName contains q, in a stable order, at most limit of them. q is plain text: the characters ( ) * \ & | = ! < > ~ and control characters are refused with a 400, as is a q longer than 256 characters. Nothing from q is ever placed in a directory query as syntax.
-         */
-        get: operations["searchDirectoryUsers"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/health/live": {
         parameters: {
             query?: never;
@@ -601,6 +581,26 @@ export interface paths {
          * @description Deletes the caller's own preference, so the client uses its default again. Idempotent: 204 whether or not a value was stored, and a later read is 404. It takes no ifRevision (a reset is a deliberate overwrite of whatever is stored). A later first write starts again at ifRevision 0. Session principals only: an API token is refused with 403. Needs uiprefs.self. Bookkeeping class: not audited.
          */
         delete: operations["deleteUiPreference"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notify/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace the mail settings
+         * @description Replaces the tenant's allowed recipient domains and SMTP relay, as the Action notify.settings.update. The body is the whole new state: a domain not listed is removed, and an absent relay clears the relay. A domain is a plain DNS name, matched exactly after IDNA; it never admits its subdomains. An empty list makes every address external. Plaintext SMTP (security none) needs plaintextOptIn true, and TLS security needs it false or absent. The change is audited with the previous and the new values; no credential is part of the settings. Needs a fresh multi-factor check: 401 StepUpRequired otherwise. The permission is held by the tenant owner and by no built-in role. Each accepted call writes a new settings version, even when the body equals the stored settings. A concurrent change of the settings answers 409.
+         */
+        put: operations["updateNotifySettings"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2732,7 +2732,7 @@ export interface paths {
         };
         /**
          * Read the detail of one change-history row of a run
-         * @description The docked detail of one row of a change-history run (USR-06, GRP-05, CMP-03, CTC-02, OU-02: spec reports-2-second-slice 4.1, design 2). The rows read carries no per-row detail; this read does, for the row whose rowKey (the object GUID) is given. The body is exactly one of five kinds, chosen by kind: edited, membership, credential, permissions, removed (the Deleted presets). Every kind carries when, object and actor; the fields beyond those are the kind's own and no kind carries a field of another. A value the history does not hold (no originating time because the change was only observed, a replication version that was not recorded, a restore status the connection account cannot read) is a typed unknown, never an empty string, 0 or a guess (FR-09). Names only: no kind carries an old or new value, a password or a security descriptor (spec rule 3). actor is notRecorded for a native change (spec rule 6, DM-18.I3) and activediq, with the principal and the operation, only for a change made through activeDIQ. Scope: the object is shown only when its recorded ancestry is in the caller's read scope, otherwise 404 (the existence of an object outside scope is not disclosed). For a membership row the member names are paged and trimmed to the caller's scope: membership.names is one page of the side chosen by side (added by default), and addedCount, removedCount, addedOutOfScope and removedOutOfScope are totals over the whole change, never over the page; members outside scope are counted, never named. The cursor is bound to this run, row and side. The run-read gate is that of listReportRunRows, in the same order: runner equals the caller, otherwise 404; not expired, otherwise 410 report-result-expired; scope fingerprint unchanged, otherwise 409 with errors[].code scope_changed_rerun; succeeded, otherwise 409 with errors[].code run_not_ready or run_failed. A rowKey that is not a row of the run, or whose run is not a change-history report, is a 404. The result is stored and frozen with the run (ADR-0010 rule 3). Read-only; the detail offers no restore (restore is 2b, ADM-098).
+         * @description The docked detail of one row of a change-history run (USR-06, GRP-05, CMP-03, CTC-02, OU-02: spec reports-2-second-slice 4.1, design 2). The rows read carries no per-row detail; this read does, for the row whose rowKey (the change id, for a change-history run) is given. The body is exactly one of five kinds, chosen by kind: edited, membership, credential, permissions, removed (the Deleted presets). Every kind carries when, object and actor; the fields beyond those are the kind's own and no kind carries a field of another. A value the history does not hold (no originating time because the change was only observed, a replication version that was not recorded, a restore status the connection account cannot read) is a typed unknown, never an empty string, 0 or a guess (FR-09). Names only: no kind carries an old or new value, a password or a security descriptor (spec rule 3). actor is notRecorded for a native change (spec rule 6, DM-18.I3) and activediq, with the principal and the operation, only for a change made through activeDIQ. Scope: the object is shown only when its recorded ancestry is in the caller's read scope, otherwise 404 (the existence of an object outside scope is not disclosed). For a membership row the member names are paged and trimmed to the caller's scope: membership.names is one page of the side chosen by side (added by default), and addedCount, removedCount, addedOutOfScope and removedOutOfScope are totals over the whole change, never over the page; members outside scope are counted, never named. The cursor is bound to this run, row and side. The run-read gate is that of listReportRunRows, in the same order: runner equals the caller, otherwise 404; not expired, otherwise 410 report-result-expired; scope fingerprint unchanged, otherwise 409 with errors[].code scope_changed_rerun; succeeded, otherwise 409 with errors[].code run_not_ready or run_failed. A rowKey that is not a row of the run, or whose run is not a change-history report, is a 404. The result is stored and frozen with the run (ADR-0010 rule 3). Read-only; the detail offers no restore (restore is 2b, ADM-098).
          */
         get: operations["getReportRunRowDetail"];
         put?: never;
@@ -3466,19 +3466,6 @@ export interface components {
          * @enum {string}
          */
         DirectorySearchType: "users" | "groups" | "computers" | "contacts";
-        /** @description A user as search shows it. Only these fields; the objectGuid is the key. */
-        DirectoryUser: {
-            displayName: string;
-            enabled: boolean;
-            hybrid: components["schemas"]["HybridClassification"];
-            /** Format: uuid */
-            objectGuid: string;
-            samAccountName: string;
-            userPrincipalName: string;
-        };
-        DirectoryUserList: {
-            items: components["schemas"]["DirectoryUser"][];
-        };
         /** @description One keyset page of admitted children. No count is returned. */
         ExplorerChildren: {
             /** Format: date-time */
@@ -3703,6 +3690,33 @@ export interface components {
          * @example pt-BR
          */
         LanguageTag: string;
+        /** @description The SMTP relay. */
+        NotifyRelay: {
+            /** @description The sender address, one plain addr-spec. */
+            from: string;
+            /** @description A plain host name or IP address. No scheme, port or path. */
+            host: string;
+            /** @description Must be true with security none and false or absent otherwise. */
+            plaintextOptIn?: boolean;
+            /** @description Absent takes 587 for starttls, 465 for tls and 25 for none. */
+            port?: number;
+            security: components["schemas"]["NotifyRelaySecurity"];
+        };
+        /**
+         * @description starttls upgrades a plaintext connection and refuses to continue without it; tls is implicit TLS; none is plaintext and needs the opt-in.
+         * @enum {string}
+         */
+        NotifyRelaySecurity: "starttls" | "tls" | "none";
+        /** @description The settings version written. */
+        NotifySettingsResult: {
+            version: number;
+        };
+        /** @description The whole new mail settings (input of notify.settings.update). The field names are the JSON the Action decodes (internal/modules/notify/settings.go). */
+        NotifySettingsUpdate: {
+            /** @description Recipient domains that count as internal. At most 200; duplicates collapse. */
+            allowedDomains: string[];
+            relay?: components["schemas"]["NotifyRelay"];
+        };
         /** @description Attribute name to plain-text value. A name not on the class's allow list is refused by the plan (blocked attribute_not_allowed). */
         ObjectAttributeSet: {
             [key: string]: string;
@@ -4402,6 +4416,8 @@ export interface components {
             count: number;
             id: string;
             label: string;
+            /** @description True when the group is a note, not a hiding: its rows are in the result and count says how many, such as the accounts whose logon threshold was raised to the domain's logon-sync interval. The console offers no Show control for it. */
+            listed?: boolean;
             locked: boolean;
         };
         /** @description The latest fire. */
@@ -4852,7 +4868,7 @@ export interface components {
          * @enum {string}
          */
         ReportRestoreUnknownReasonValue: "deleted_objects_not_readable" | (string & {});
-        /** @description One row of a stored result. rowKey is the object GUID or edge key; cells follow the page's columns. */
+        /** @description One row of a stored result. rowKey is the object GUID, edge key or, for a change-history run, the change id; cells follow the page's columns. */
         ReportRow: {
             cells: components["schemas"]["ReportCell"][];
             rowKey: string;
@@ -6210,7 +6226,7 @@ export interface components {
         RequiredIdempotencyKey: string;
         /** @description The ETag of the version being changed (a schedule, or the replication thresholds). A stale value answers precondition-failed; an absent one precondition-required. */
         RequiredIfMatch: string;
-        /** @description The rowKey of a row of the run; for a change-history run, the object's GUID. */
+        /** @description The rowKey of a row of the run; for a change-history run, the change id (one row per change, not per object). */
         RowKey: string;
         /** @description Only runs of this report definition. */
         RunDefinitionFilter: string;
@@ -7134,37 +7150,6 @@ export interface operations {
             503: components["responses"]["SearchUnavailable"];
         };
     };
-    searchDirectoryUsers: {
-        parameters: {
-            query: {
-                /** @description The most users to answer. Defaults to 25. */
-                limit?: number;
-                /** @description Text to find. Plain text only; no filter syntax. */
-                q: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The matching users */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DirectoryUserList"];
-                };
-            };
-            400: components["responses"]["Validation"];
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
-            429: components["responses"]["RateLimited"];
-            500: components["responses"]["Internal"];
-            503: components["responses"]["DirectoryUnavailable"];
-        };
-    };
     getLiveness: {
         parameters: {
             query?: never;
@@ -7372,6 +7357,40 @@ export interface operations {
             400: components["responses"]["Validation"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    updateNotifySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotifySettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The settings are applied */
+            200: {
+                headers: {
+                    /** @description The operation that made this change. */
+                    "ActiveDIQ-Operation-Id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifySettingsResult"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["StepUpRequired"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
         };
@@ -12180,7 +12199,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The rowKey of a row of the run; for a change-history run, the object's GUID. */
+                /** @description The rowKey of a row of the run; for a change-history run, the change id (one row per change, not per object). */
                 rowKey: components["parameters"]["RowKey"];
                 /** @description The run. */
                 runId: components["parameters"]["RunId"];

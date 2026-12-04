@@ -1,6 +1,8 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
+import "./sign-in.css";
 import { ApiError, api } from "../api/client";
+import brandIcon from "../ds/brand/icon.svg";
 import { Button, StatePanel, TextInput } from "../ds/components";
 import {
   type CredentialStore,
@@ -114,57 +116,68 @@ export function SignInPage({
   };
 
   return (
-    <main className="diq-page diq-page--narrow">
-      <h1 className="diq-page__title">Sign in to activeDIQ</h1>
-      <form onSubmit={submit} noValidate>
-        {error !== undefined && (
-          <StatePanel tone="error" title="Couldn't sign you in">
-            <p>{error}</p>
-          </StatePanel>
-        )}
-        {step === "password" ? (
-          <>
-            <TextInput
-              label="Account name"
-              autoComplete="username"
-              autoFocus
-              spellCheck={false}
-              value={username}
-              error={fieldError?.includes("account") ? fieldError : undefined}
-              onChange={(e) => setUsername(e.target.value)}
-            />
-            <TextInput
-              label="Password"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              error={fieldError?.includes("password") ? fieldError : undefined}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </>
-        ) : (
-          <TextInput
-            label="Authenticator code"
-            inputRef={codeInput}
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            spellCheck={false}
-            value={code}
-            error={fieldError}
-            onChange={(e) => setCode(e.target.value)}
-          />
-        )}
-        <p>
-          <Button type="submit" variant="primary" loading={busy}>
-            {step === "password" ? "Continue" : "Sign in"}
-          </Button>
-          {step === "code" && webAuthnAvailable(credentials) && (
-            <Button type="button" onClick={() => void useKey()} disabled={busy}>
-              Use a security key
-            </Button>
+    <main className="diq-auth">
+      <div className="diq-auth__panel">
+        <div className="diq-auth__brand" aria-hidden="true">
+          <img className="diq-auth__icon" src={brandIcon} width={20} height={20} alt="" />
+          <span className="diq-wordmark">
+            <span className="diq-wordmark-a">active</span>
+            <span className="diq-wordmark-b">DIQ</span>
+          </span>
+        </div>
+        <h1 className="diq-page__title">Sign in to activeDIQ</h1>
+        <form onSubmit={submit} noValidate>
+          {error !== undefined && (
+            <StatePanel tone="error" title="Couldn't sign you in">
+              <p>{error}</p>
+            </StatePanel>
           )}
-        </p>
-      </form>
+          {step === "password" ? (
+            <div className="diq-auth__fields">
+              <TextInput
+                label="Account name"
+                autoComplete="username"
+                autoFocus
+                spellCheck={false}
+                value={username}
+                error={fieldError?.includes("account") ? fieldError : undefined}
+                onChange={(e) => setUsername(e.target.value)}
+              />
+              <TextInput
+                label="Password"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                error={fieldError?.includes("password") ? fieldError : undefined}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </div>
+          ) : (
+            <div className="diq-auth__fields">
+              <TextInput
+                label="Authenticator code"
+                inputRef={codeInput}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                spellCheck={false}
+                value={code}
+                error={fieldError}
+                onChange={(e) => setCode(e.target.value)}
+              />
+            </div>
+          )}
+          <p>
+            <Button type="submit" variant="primary" loading={busy}>
+              {step === "password" ? "Continue" : "Sign in"}
+            </Button>
+            {step === "code" && webAuthnAvailable(credentials) && (
+              <Button type="button" onClick={() => void useKey()} disabled={busy}>
+                Use a security key
+              </Button>
+            )}
+          </p>
+        </form>
+      </div>
     </main>
   );
 }
