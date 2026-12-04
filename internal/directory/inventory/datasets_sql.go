@@ -24,7 +24,8 @@ package inventory
 //     So does a nesting cut at 128 levels anywhere in the connection (a closure row flagged cut: members
 //     below the cap are hidden, so a PSO on a group beyond it could be missed).
 //   - Locked: lockoutTime non-zero and (duration indefinite, or now <= lockoutTime + duration).
-//     Expired: pwdLastSet + max age < now, strictly. Both ages are whole seconds; 0 is "forever".
+//     Expired: pwdLastSet + max age < now, strictly. Both ages are whole seconds; 0 is the codec's normalised "forever",
+//     produced from MinInt64 (max age) or 0/MinInt64 (lockout duration), never from a raw max age of 0 (T-1549).
 const (
 	uac            = "{t}.user_account_control"
 	trustMask      = "14336"
@@ -149,6 +150,11 @@ const (
 		" ELSE floor(extract(epoch FROM ({t}.account_expires - {now})) / 86400) END"
 	// The domain's msDS-LogonTimeSyncInterval in days: NULL when the domain row or the value was not read.
 	logonSyncSQL = "(SELECT dom.logon_sync_interval_days FROM {rel.dom} WHERE dom.connection_id = {t}.connection_id AND dom.nc_guid = {t}.nc_guid)"
+
+	// The per-domain floor of the logon-activity thresholds (spec 6.4, T-1485): max(30, the domain's
+	// msDS-LogonTimeSyncInterval). A domain whose interval was not read gets 30 and is counted in the header as
+	// "interval not read". The report engine applies it through Cmp.FloorColumn, as a column, never as built text.
+	logonFloorSQL = "GREATEST(30, COALESCE(" + logonSyncSQL + ", 30))"
 
 	outside = "'(policy outside your scope)'"
 

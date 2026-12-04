@@ -235,8 +235,7 @@ type pdConf struct{ n int }
 func setupWith(t *testing.T, s *storetest.Server, pc *pdConf) *env {
 	t.Helper()
 	ctx := context.Background()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	if err := d.ExecOwner(ctx, ddl); err != nil {
 		t.Fatal(err)
 	}

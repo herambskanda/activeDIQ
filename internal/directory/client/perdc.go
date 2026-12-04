@@ -567,3 +567,13 @@ func countDCs(resp *connectorv1.DescribeResponse, nc []byte, scope report.PerDCS
 	}
 	return n, nil
 }
+
+// wireGUID is an ObjectID (AD octet order) as the wire Guid, which is RFC 4122 order (the byte order
+// of the canonical text): the first three fields swap.
+func wireGUID(id authz.ObjectID) *connectorv1.Guid {
+	b := slices.Clone(id[:])
+	slices.Reverse(b[0:4])
+	slices.Reverse(b[4:6])
+	slices.Reverse(b[6:8])
+	return &connectorv1.Guid{Value: b}
+}

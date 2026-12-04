@@ -457,7 +457,7 @@ bootstrap internal/platform/authn.Accounts.SetState <- internal/compose/server.c
 bootstrap internal/platform/authn.LocalCredentials.SetPassword <- internal/compose/server.createLocalAccount
 bootstrap internal/platform/authn.Service.Enroll <- internal/compose/server.createLocalAccount, internal/platform/authn.SelfEnrolment.Start
 bootstrap internal/platform/authn.Service.Activate <- internal/compose/server.confirmTOTP, internal/platform/authn.SelfEnrolment.Confirm
-bootstrap internal/platform/rbac.SeedBuiltIns <- internal/compose/server.firstOwners.CreateFirstOwner, internal/compose/server.createLocalAccount
+bootstrap internal/platform/rbac.SeedBuiltIns <- internal/compose/server.firstOwners.CreateFirstOwner, internal/compose/server.createLocalAccount, internal/compose/server.bootstrapTenant, internal/compose/server.provisionTenant
 bootstrap internal/platform/rbac.Grants.GrantBootstrap <- internal/compose/server.grantConsoleRole
 bootstrap internal/platform/rbac.OwnerAssignments.GrantIn <- internal/compose/server.firstOwners.CreateFirstOwner, internal/compose/server.createLocalAccount, internal/platform/rbac.OwnerAssignments.Grant
 attestation internal/directory/connection.Store.RecordAttestation <- internal/modules/connections.Attester.Callback

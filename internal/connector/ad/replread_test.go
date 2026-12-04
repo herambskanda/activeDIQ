@@ -176,3 +176,60 @@ func TestReadReplication_unknownAttributeSendsNothing(t *testing.T) {
 		t.Errorf("%d searches sent", n-before)
 	}
 }
+
+// T-1903 E1: any base DN or scope other than the rootDSE base read is refused before a request is
+// sent; the four reads that ReadReplication makes are all rootDSE base reads.
+func TestReplSearch_refusesAnyOtherBase(t *testing.T) {
+	up := startFakeUpstream(t, 0)
+	s := replSession(t, up)
+	before := len(up.searchLog())
+	for _, base := range []string{"DC=corp,DC=example", "CN=Configuration,DC=corp,DC=example", " ", "cn=x"} {
+		if _, err := s.replSearch(context.Background(), base, 0, ReplPendingOps.LDAPName()); CodeOf(err) != CodeInvalidArgument {
+			t.Errorf("base %q: %v", base, err)
+		}
+	}
+	for _, scope := range []int{1, 2} { // single level, subtree
+		if _, err := s.replSearch(context.Background(), replBaseDN, scope, ReplPendingOps.LDAPName()); CodeOf(err) != CodeInvalidArgument {
+			t.Errorf("scope %d: %v", scope, err)
+		}
+	}
+	if n := len(up.searchLog()); n != before {
+		t.Fatalf("%d searches reached the DC", n-before)
+	}
+	if _, err := s.ReadReplication(context.Background(), AllReplAttrs); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range replSearches(up) {
+		if r.base != "" {
+			t.Errorf("base %q", r.base)
+		}
+	}
+}
+
+// T-1903 AC1 (PR-F2): an entry with none of the four attributes is not returned, for each attribute
+// alone; Denied comes only from an explicit insufficientAccessRights result.
+func TestReadReplication_attributeLessEntryIsNeverDenied(t *testing.T) {
+	for _, a := range AllReplAttrs {
+		up := startFakeUpstream(t, 0)
+		s := replSession(t, up)
+		got, err := s.ReadReplication(context.Background(), []ReplAttr{a})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v := got[a]; v.Present || v.Denied || len(v.Values) != 0 {
+			t.Errorf("%s: %+v", a.LDAPName(), v)
+		}
+	}
+	up := startFakeUpstream(t, 0)
+	up.replDenied = map[string]bool{"msds-repllinkfailures": true}
+	s := replSession(t, up)
+	got, err := s.ReadReplication(context.Background(), AllReplAttrs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range AllReplAttrs {
+		if want := a == ReplLinkFailures; got[a].Denied != want {
+			t.Errorf("%s denied=%v want %v", a.LDAPName(), got[a].Denied, want)
+		}
+	}
+}

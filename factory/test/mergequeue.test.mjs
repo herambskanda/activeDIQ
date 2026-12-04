@@ -83,6 +83,7 @@ test('buildMergeQueue lists waiting in gate order, the gate in flight and the la
     const state = { merge_gates: [{ ticket: gated.id, started_at: '2026-11-01T12:30:00.000Z' }] };
     assert.deepEqual(buildMergeQueue(f.ctx, state, true), {
       waiting: [hi.id, lo.id],
+      held: [],
       in_gate: { id: gated.id, ids: [gated.id], started_at: '2026-11-01T12:30:00.000Z' },
       in_gates: [{ id: gated.id, ids: [gated.id], started_at: '2026-11-01T12:30:00.000Z' }],
       last_merged_at: '2026-11-01T12:00:00.000Z',
@@ -129,6 +130,7 @@ test('GET /api/state carries merge_queue', async () => {
     const s = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json();
     assert.deepEqual(s.merge_queue, {
       waiting: [hi.id, lo.id],
+      held: [],
       in_gate: { id: gated.id, ids: [gated.id], started_at: '2026-11-01T12:30:00.000Z' },
       in_gates: [{ id: gated.id, ids: [gated.id], started_at: '2026-11-01T12:30:00.000Z' }],
       last_merged_at: null,
@@ -171,6 +173,10 @@ test('the board header line is built by the real app.js from merge_queue', async
       'Merge queue: 1 waiting · in gate T-0696, T-0697 · in gate T-0700 · last merge 3h ago',
     );
     assert.equal(text({ waiting: ['T-1'], in_gates: [], last_merged_at: null }), 'Merge queue: 1 waiting · no merge yet', 'an empty in_gates shows no lane, same as in_gate: null');
+    assert.equal(
+      text({ waiting: [], in_gates: [{ id: 'T-1412', ids: ['T-1412'], started_at: '2026-11-02T11:00:00Z', later: ['T-1323'] }], last_merged_at: null }),
+      'Merge queue: 0 waiting · in gate T-1412 · later in this batch T-1323 · no merge yet',
+    );
     const html = fs.readFileSync(new URL('../board/public/index.html', import.meta.url), 'utf8');
     assert.match(html, /id="merge-queue"/);
     assert.match(src, /setText\(mq, mqText\)/);
@@ -221,5 +227,41 @@ test('a finished ticket tagged parked is outside the queue and the pre-merge pas
     assert.equal(cur[b.id].links.merged, undefined, 'b did not merge');
     f.ctx.config.dispatcher.park_new_work = false;
     assert.ok(buildMergeQueue(f.ctx).waiting.includes(b.id), 'park off again: b is back in line');
+  } finally { f.cleanup(); }
+});
+
+test('F1: a ticket held for an interaction (merge_after) is not "waiting" and is listed as held', async () => {
+  const f = setup();
+  try {
+    const a = await withBranch(f, { priority: 'P2', title: 'a' });
+    const b = await withBranch(f, { priority: 'P2', title: 'b' });
+    for (const t of [a, b]) finish(f, t);
+    updateEntity(f.ctx, 'tickets', b.id, (t) => { t.merge_after = [a.id]; });
+    const q = buildMergeQueue(f.ctx, {}, false);
+    assert.deepEqual(q.waiting, [a.id]);
+    assert.deepEqual(q.held, [{ id: b.id, after: [a.id] }]);
+  } finally { f.cleanup(); }
+});
+
+test('a split lane shows the part under test; merged and sent-back members drop out, the rest is "later"', async () => {
+  const f = setup();
+  try {
+    const ts = [];
+    for (const title of ['a', 'b', 'c', 'd']) ts.push(await withBranch(f, { priority: 'P2', title }));
+    const [merged, testing, later] = ts; // the fourth was sent back
+    for (const t of [merged, testing, later]) finish(f, t); // sentBack never reaches done again
+    setTicketLinks(f.ctx, merged.id, { merged: '2026-11-01T12:40:00.000Z' });
+    const lane = { tickets: ts.map((t) => t.id), started_at: '2026-11-01T12:00:00.000Z', now: { tickets: [testing.id], started_at: '2026-11-01T12:45:00.000Z' } };
+    const q = buildMergeQueue(f.ctx, { merge_gates: [lane] }, true);
+    assert.deepEqual(q.in_gates, [{ id: testing.id, ids: [testing.id], started_at: '2026-11-01T12:45:00.000Z', later: [later.id] }]);
+    assert.deepEqual(q.waiting, [], 'members of the lane are not counted as waiting as well');
+    // Between two runs of the split: the tested part has merged, so what is left of the lane is shown.
+    setTicketLinks(f.ctx, testing.id, { merged: '2026-11-01T12:50:00.000Z' });
+    assert.deepEqual(buildMergeQueue(f.ctx, { merge_gates: [lane] }, true).in_gates, [{ id: later.id, ids: [later.id], started_at: lane.started_at }]);
+    // A merge from before this lane started (a reopened ticket) does not hide it.
+    setTicketLinks(f.ctx, later.id, { merged: '2026-11-01T09:00:00.000Z' });
+    assert.deepEqual(buildMergeQueue(f.ctx, { merge_gates: [lane] }, true).in_gates[0].ids, [later.id]);
+    setTicketLinks(f.ctx, later.id, { merged: '2026-11-01T12:55:00.000Z' });
+    assert.deepEqual(buildMergeQueue(f.ctx, { merge_gates: [lane] }, true).in_gates, [], 'nothing left of the lane');
   } finally { f.cleanup(); }
 });

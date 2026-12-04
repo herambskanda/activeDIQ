@@ -3,6 +3,7 @@ package migration
 import (
 	"errors"
 	"fmt"
+	"time"
 )
 
 // SourceKind is what an uploaded source is (spec e2-11 §7: the size limit depends on it).
@@ -25,15 +26,22 @@ const (
 	// MaxActivePerTenant and MaxActivePerUser are the quotas of spec §6.1.
 	MaxActivePerTenant = 3
 	MaxActivePerUser   = 1
+
+	// MaxRejectedPerWindow bounds the rejected-job rows (and their audit events) a tenant can create per
+	// RejectedWindow. Rejected rows are never deleted, so this is what stops a caller from growing them
+	// without limit by posting over-limit uploads.
+	MaxRejectedPerWindow = 20
+	RejectedWindow       = time.Hour
 )
 
 // Errors of intake. None carries file content or a path.
 var (
-	ErrInvalid       = errors.New("migration: invalid input")
-	ErrSizeLimit     = errors.New("migration: source is over its size limit")
-	ErrQuotaUser     = errors.New("migration: the user already has an active migration job")
-	ErrQuotaTenant   = errors.New("migration: the tenant already has the maximum number of active migration jobs")
-	ErrNoSuchProject = errors.New("migration: no open project with that id in this tenant")
+	ErrInvalid        = errors.New("migration: invalid input")
+	ErrSizeLimit      = errors.New("migration: source is over its size limit")
+	ErrQuotaUser      = errors.New("migration: the user already has an active migration job")
+	ErrQuotaTenant    = errors.New("migration: the tenant already has the maximum number of active migration jobs")
+	ErrRejectedBudget = errors.New("migration: too many rejected uploads for this tenant, retry later")
+	ErrNoSuchProject  = errors.New("migration: no open project with that id in this tenant")
 )
 
 // Valid reports whether k is a known source kind.
