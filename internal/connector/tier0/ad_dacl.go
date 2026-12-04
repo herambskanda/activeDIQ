@@ -84,3 +84,13 @@ func (a aceGrant) controlsRoot(gpLink guid.GUID) bool {
 	}
 	return a.mask&maskControlAcc != 0 && a.objectType == nil
 }
+
+// grantsAny reports whether the ACE grants any one of the extended rights.
+func (a aceGrant) grantsAny(rights ...guid.GUID) bool {
+	for _, r := range rights {
+		if a.grants(r) {
+			return true
+		}
+	}
+	return false
+}

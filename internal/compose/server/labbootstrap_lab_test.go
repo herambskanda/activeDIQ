@@ -21,8 +21,10 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/keys"
+	"github.com/skenzeriq/activediq/internal/platform/report"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
@@ -66,6 +68,15 @@ func TestLabSpecsReadBothLabs(t *testing.T) {
 	}
 }
 
+// T-1466 (P6): the server runs in a container, so the DC is dialled by address and verified by name.
+func TestLabSpecsSambaHostAndTLSName(t *testing.T) {
+	sp, err := labSpecs(envOf(map[string]string{"LAB_LDAPS_PORT": "636", "LAB_SVC_PASSWORD": "pw", "LAB_CA": "/ca",
+		"LAB_LDAPS_HOST": "192.0.2.7", "LAB_TLS_NAME": "dc1.lab.activediq.test"}))
+	if err != nil || len(sp) != 1 || sp[0].Server != "192.0.2.7:636" || sp[0].ServerName != "dc1.lab.activediq.test" {
+		t.Fatalf("labSpecs = %+v, %v", sp, err)
+	}
+}
+
 // A partly configured lab fails closed and the error names the variable, never a value.
 func TestLabSpecsPartialConfigFailsWithoutLeaking(t *testing.T) {
 	_, err := labSpecs(envOf(map[string]string{"WIN_LAB_DC_ADDR": "10.0.0.5", "WIN_LAB_CA": "/ca"}))
@@ -106,8 +117,7 @@ func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(
 func TestLabBootstrapSeedsActiveConnectionAndServesReads(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		le := testlab.Load(t)
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 		if err != nil {
 			t.Fatal(err)
@@ -186,6 +196,34 @@ func TestLabBootstrapSeedsActiveConnectionAndServesReads(t *testing.T) {
 		if !got.Exists || got.Parent != "" {
 			t.Errorf("domain head read = %+v, want an existing naming-context head", got)
 		}
+
+		// T-2553: the per-DC read of USR-04 and PWD-03 is served too. Without ADProvider.OpenDC the connector
+		// answers CAPABILITY_UNSUPPORTED and the run fails connection_unavailable. A DC the host cannot dial is a
+		// per-DC result, not a failed read, so this asserts only that the call is served and names a DC.
+		ptr, err := client.NewGRPCPerDCTransport(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		perDC, err := client.NewConnectorPerDC(conns, ptr, client.PerDCConfig{Describe: src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		connID, err := authz.ParseObjectID(string(conn.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		headID, err := authz.ParseObjectID(head)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, sum, err := perDC.Read(rctx, connID, headID, []authz.ObjectID{headID}, []report.PerDCAttr{report.PerDCLastLogon}, report.ScopeAll)
+		if err != nil {
+			t.Fatalf("per-DC read through the lab connector: %v", err)
+		}
+		if sum.DCsInScope < 1 {
+			t.Errorf("per-DC summary = %+v, want at least one DC in scope", sum)
+		}
+		t.Logf("per-DC summary: %+v", sum)
 
 		// A second boot reuses the connection rather than adding another.
 		src2, seed2, close2, err := labBootstrap(ctx, env, next)

@@ -82,7 +82,7 @@ func (f *firstOwners) CreateFirstOwner(ctx context.Context, owner setupsecret.Ow
 		if len(held) > 0 {
 			return setupsecret.ErrOwnerExists
 		}
-		// A fresh install has no built-in roles yet and nothing else seeds them (T-1161); the call is idempotent.
+		// Server start seeds the roles (T-2556); repeated here so a claim never depends on it. Idempotent.
 		if err := rbac.SeedBuiltIns(ctx, tx, t); err != nil {
 			return fmt.Errorf("server: first-run owner roles: %w", err)
 		}

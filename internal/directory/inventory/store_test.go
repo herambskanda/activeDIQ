@@ -13,6 +13,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -40,6 +41,8 @@ type env struct {
 	adB    inventory.ConnectionID
 	groups *inventory.Fake
 	r      *inventory.Reader
+	// firstScope is the scope of the first dataset run of the test, which RP11's grouped subtest reuses.
+	firstScope *authz.ReadScope
 }
 
 func (e *env) conn(t *testing.T, tid tenant.ID, kind connection.Kind, tr connection.Transport) inventory.ConnectionID {
@@ -66,11 +69,14 @@ func setup(t *testing.T, s *storetest.Server) *env { return setupFS(t, s, nil) }
 // database before a migration (a backfill over existing rows) applies the earlier files only.
 func setupFS(t *testing.T, s *storetest.Server, fsys fs.FS) *env {
 	t.Helper()
-	d := s.NewDatabase(t)
+	var d *storetest.Database
 	if fsys == nil {
-		d.Migrate(t)
-	} else if err := d.Apply(context.Background(), fsys); err != nil {
-		t.Fatal(err)
+		d = s.NewMigratedDatabase(t)
+	} else {
+		d = s.NewDatabase(t)
+		if err := d.Apply(context.Background(), fsys); err != nil {
+			t.Fatal(err)
+		}
 	}
 	e := &env{d: d, groups: inventory.NewFake()}
 	e.a = tenanttest.Seed(t, d.ExecOwner, "A")

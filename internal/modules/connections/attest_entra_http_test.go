@@ -93,8 +93,7 @@ type attHTTPBase struct {
 
 func newAttHTTPBase(t *testing.T, s *storetest.Server) *attHTTPBase {
 	t.Helper()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	tid := tenanttest.Seed(t, d.ExecOwner, "A")
 	db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 	if err != nil {

@@ -34,6 +34,7 @@
 - [amplification lessons](amplification-lessons.md) — T-1528: PSO applies cap, ancestry budget, enum label trap, suite timeout
 - [sync engine lessons](sync-engine-lessons.md) — T-1191: RLS owner-update trap, lease release in rigs, per-NC lease, CompleteScan no cookie
 - [sd tree lessons](sd-tree-lessons.md) — T-1731: Right.Tree fail-closed checks, revision-4 test DACLs, no Windows lab locally (T-1758)
+- [Deleted Objects lessons](deleted-objects-lessons.md) — T-1735: Samba hides the container SD from BA, lab seeding via ldbmodify, pre-existing red, gen-proto, scope table
 - [TokenSet lessons](tokenset-lessons.md) — T-1741: epoch-scoped export, putRaw whitelist trap, compose/server slow+red
 - [write kinds lessons](write-kinds-lessons.md) — T-1623/T-1632: class-dependent guard = recheck in body, writechange codec, h.ops test substitution needs testChange(), schema allow-list, sync tests hang
 - [object write lessons](object-write-lessons.md) — T-1624: Samba ModifyDN deleteoldrdn, no Recycle Bin, stubGuard in lab tests
