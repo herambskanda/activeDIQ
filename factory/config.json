@@ -112,12 +112,12 @@
       "timeout_minutes": 240,
       "cooldown_minutes": 15,
       "raise_ticket": true,
-      "beside_gate": false,
+      "beside_gate": true,
       "max_wait_minutes": 240,
       "max_no_verdict": 2,
       "max_unverified_hours": 24,
       "red_reruns": 1,
-      "nice": 0
+      "nice": 10
     },
     "permission_mode": "auto",
     "rate_limit_backoff_minutes": 15,

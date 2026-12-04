@@ -476,9 +476,9 @@ The result is an ordinary `make` command with the package lists as variables, so
 
 **PostgreSQL test slots.** The gate, affected-only or full, uses the pool `gate` (12, `ACTIVEDIQ_GATE_PG_MAX`). With `beside_gate: true` a full run of `main` beside it uses the pool `main` (6, `ACTIVEDIQ_MAIN_PG_MAX`), so the gate never queues behind it; taking turns (live), it is alone and uses the pool `gate`. Pre-screens and the pre-done check share the workers' unnamed pool.
 
-**The safety net** (`lib/safetynet.mjs`, `post_merge_verify`; live: all of `make -k -j3 -O ci`, timeout 240, cooldown 15, `beside_gate: false`, `max_wait_minutes: 240`, `nice: 0`, `max_no_verdict: 2`, `max_unverified_hours: 24`, `raise_ticket: true`).
+**The safety net** (`lib/safetynet.mjs`, `post_merge_verify`; live: all of `make -k -j3 -O ci`, timeout 240, cooldown 15, `beside_gate: true`, `max_wait_minutes: 240`, `nice: 10`, `max_no_verdict: 2`, `max_unverified_hours: 24`, `raise_ticket: true`).
 
-**The full run and the gate take turns** (`beside_gate: false`, live since the two side by side took over 90 minutes each on 2026-12-03). The two never run at the same time.
+**With `beside_gate: false` the full run and the gate take turns** (off since 2026-12-04: a full run alone took over 90 minutes and nothing merged meanwhile; live is `beside_gate: true`). The two then never run at the same time.
 
 | When | Who has the machine |
 | --- | --- |
