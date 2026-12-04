@@ -40,7 +40,7 @@ var gateBound = map[string]bool{
 	"Test_dataset_reveals_nothing_outside_scope":            true,
 }
 
-// eachVersion runs fn on every PostgreSQL version under ADIQ_SCALE_FULL (or when ACTIVEDIQ_TEST_PG_VERSIONS
+// eachVersion (not safe under t.Parallel: it uses t.Setenv; no test here is parallel) runs fn on every PostgreSQL version under ADIQ_SCALE_FULL (or when ACTIVEDIQ_TEST_PG_VERSIONS
 // names the versions explicitly), and on the newest version only otherwise. Both versions double a package
 // that is database-bound and sat at the 600 s test timeout (T-1831); the opt-in job (T-2008) keeps both.
 func eachVersion(t *testing.T, fn func(t *testing.T, s *storetest.Server)) {
