@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-non-null-assertion -- tests assert on fixtures they just built */
 import { describe, expect, it } from "vitest";
 
-import type { ColumnInfo, DefinitionSummary, FilterView, Preset } from "./api";
+import type { Cell, ColumnInfo, DefinitionSummary, FilterView, Preset } from "./api";
 import {
   ageText,
   basisText,
@@ -194,6 +194,25 @@ describe("cells", () => {
     expect(cellText({ kind: "absent" }, undefined)).toBe("—");
     expect(cellText({ kind: "unknown" }, undefined)).toBe("Unknown (input missing)");
     expect(cellText({ kind: "boolean", value: true }, undefined)).toBe("Yes");
+  });
+
+  // T-1747: the bytes the server sends, parsed as JSON (not hand-typed objects), typed as the generated Cell.
+  it("renders a page of cells exactly as the server sends them", () => {
+    const wire = `[{"kind":"text","value":"jdoe"},{"kind":"integer","value":"42"},
+      {"kind":"guid","value":"3f2504e0-4f89-11d3-9a0c-0305e82c3301"},{"kind":"textList","value":["a","b"]},
+      {"kind":"boolean","value":false},{"kind":"enum","value":"on"},{"kind":"absent"},{"kind":"never"},{"kind":"unknown"}]`;
+    const cells = JSON.parse(wire) as Cell[];
+    expect(cells.map((x) => cellText(x, c))).toEqual([
+      "jdoe",
+      "42",
+      "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
+      "a; b",
+      "No",
+      "Enabled",
+      "—",
+      "Never",
+      "Unknown (input missing)",
+    ]);
   });
 });
 
