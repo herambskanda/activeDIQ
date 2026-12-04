@@ -28,6 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { removeScratchLab } from './scratchlab.mjs';
 import { git } from './git.mjs';
 import { FactoryError } from './errors.mjs';
 import { signalGroup } from './procgroup.mjs';
@@ -99,6 +100,9 @@ export const PRE_MERGE_DEFAULTS = Object.freeze({
   // (`post_merge_verify`, which must be on). `{"train_minutes": n, "max_tickets": n}`: a train takes only tickets that
   // add little to it (lib/affectedtrain.mjs), up to `max_tickets` (default 5) and an estimate of `train_minutes`. While that full run is red or cannot finish, every merge runs all of `argv` again. `null` = off.
   affected_only: null,
+  // Before a finished ticket may join a train, run a few of the pre-done checks on its branch merged with `main`, in the
+  // background (lib/admission.mjs holds the settings and their defaults). `null` = off.
+  admission: null,
   // Merge plan 4.4: while a gate run is in flight, run `prescreen_argv` (the cheap checks, about 5 minutes) on the tickets
   // at the front of the line, side by side with it. A ticket that fails is reopened to its owner at once, with no strike,
   // so the failure costs no gate run. A pass changes nothing: the ticket still gets the full gate. Off by default.
@@ -309,6 +313,10 @@ export function findingKey(raw, roots = []) {
 
   // Position-free fitness findings: the ADR checks end their rule with "fitness function)".
   if (/fitness function\)/.test(line)) return stripTemp(stripTimes(line));
+  // fitness-merge-order (ADR-0012): `M5: FAIL T-1 (9f3c2ab01) merged before its dependency T-0 reached main` and
+  // `M2: fail - failed or skipped: …`. The abbreviated sha names the commit, not the violation, so it comes out.
+  const mo = /^(M[1-5]): (?:FAIL|fail)\b(.*)$/.exec(line);
+  if (mo) return `${mo[1]}: FAIL${mo[2].replace(/ \([0-9a-f]{7,40}\)/g, '')}`;
   // `fitness-xyz: FAIL: …` / `fitness-xyz: [P1] …` but not a pass line, a progress line or a count summary.
   if (/^fitness-[\w-]+:/.test(line)) {
     if (FITNESS_QUIET.some((re) => re.test(line))) return null;
@@ -683,6 +691,7 @@ export function runLogged(argv, cwd, logFile, { timeoutMs, signal, env = process
       watchdog.unref();
     }
     signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) onAbort(); // stopped between two commands of a run: this one must not run its full length
     child.on('error', (err) => {
       stopTiming(); clearTimeout(timer); clearInterval(watchdog); signal?.removeEventListener('abort', onAbort); fs.closeSync(fd);
       reject(new FactoryError(`could not start ${argv[0]}: ${err.message}`));
@@ -797,6 +806,7 @@ export function assertTreeIntact(dir, identity, log) {
 }
 
 export async function dropWorktree(ctx, dir) {
+  await removeScratchLab(ctx, dir);
   await git(ctx.root, ['worktree', 'remove', '--force', dir]);
   fs.rmSync(dir, { recursive: true, force: true });
   await git(ctx.root, ['worktree', 'prune']);
@@ -885,10 +895,10 @@ async function treeOf(ctx, rev) {
  * next `main` when the merge lands as gated, so the next gate (the second half of a split train, the
  * next train) does not run it again.
  */
-async function recordBaseline(ctx, settings, tree, result, name, startedAt) {
+async function recordBaseline(ctx, settings, tree, result, name, startedAt, { replace = false } = {}) {
   if (!tree) return;
   const file = path.join(cacheDir(ctx), `baseline-tree-${tree.slice(0, 12)}-${argvTag(settings)}.json`);
-  if (isCompleteEntry(file)) return;
+  if (!replace && isCompleteEntry(file)) return;
   fs.mkdirSync(cacheDir(ctx), { recursive: true });
   // `complete`: every job of the command ran on this very tree (a merge result only gets here after a pass that made sure of it).
   writeWhole(file, { code: result.code, findings: [...result.findings], log: result.log, tree, from: name, parser: FINDINGS_PARSER, complete: true, ...(settings.partial ? { partial: true } : {}) }, runTag());
@@ -1235,10 +1245,18 @@ async function partialBaseline(ctx, settings, dir, mainSha, mainTree, log, { sig
   return { ...result, narrow: true, note: `${result.note} (only what failed: ${shownArgv(narrow.argv)})` };
 }
 
-/** Whether every one of these findings is a line some failed job of the log printed (so the narrowed run of main covers it). */
-function fromFailedJobs(findings, log) {
-  const text = readLog(log).replace(ANSI, '');
-  const seen = new Set(topFailedJobs(text).flatMap((t) => [`FAILED ${t}`, ...extractFindings(outputOfFailedTarget(text, t)).keys()]));
+/**
+ * Whether every one of these findings is a line some failed job of the log printed (so the narrowed run of main covers
+ * it). `roots` are the paths of the scratch tree, taken out of the lines as they are out of the findings. What counts is
+ * everything printed up to the last failure the outer make reports: a job's block can hold the failure of a make it ran
+ * itself, and what it printed before that is its own (2026-12-03: both cost a second, whole run of main).
+ */
+function fromFailedJobs(findings, log, roots) {
+  const lines = readLog(log).replace(ANSI, '').split('\n');
+  const reports = lines.map((line, at) => ({ at, f: makeFailures(line)[0] })).filter((r) => r.f);
+  const top = topLevel(reports.map((r) => r.f));
+  const last = reports.filter((r) => r.f.level === top).at(-1)?.at ?? 0;
+  const seen = extractFindings(lines.slice(0, last).join('\n'), roots);
   return findings.every((f) => seen.has(f.key) || f.key.startsWith('FAILED '));
 }
 
@@ -1250,10 +1268,11 @@ function fromFailedJobs(findings, log) {
  * not have, and save the result as the full result of this tree for later gates. Throws when there is no verdict.
  *
  * @param {object} run `{dir, sha, argv, ran: {code}, log, accepted: Map|null, startedAt, signal}`; `accepted`: the
- *   findings of the last good full run (null: there is none, so nothing is new)
+ *   findings of the last good full run (null: there is none, so nothing is new); `replace`: this is a second run of a red
+ *   commit, and its result takes the place of the saved one
  * @returns {Promise<{findings: Map<string, number>, fresh: string[], dropped: string[]}>}
  */
-export async function settleFullRun(ctx, { dir, sha, argv, ran, log, accepted, startedAt, signal }) {
+export async function settleFullRun(ctx, { dir, sha, argv, ran, log, accepted, replace = false, startedAt, signal }) {
   const gate = preMergeSettings(ctx.config);
   const settings = { ...gate, argv, retry_failed_jobs: true };
   const roots = [fs.realpathSync(dir), dir];
@@ -1294,7 +1313,7 @@ export async function settleFullRun(ctx, { dir, sha, argv, ran, log, accepted, s
   // Only a run of exactly the gate's command, with every job run, may stand for it.
   if (complete && argvTag({ argv }) === argvTag(gate)) {
     const tree = await treeOf(ctx, sha);
-    await recordBaseline(ctx, gate, tree, { code: findings.size ? ran.code : 0, findings, log }, 'full run of main', startedAt);
+    await recordBaseline(ctx, gate, tree, { code: findings.size ? ran.code : 0, findings, log }, 'full run of main', startedAt, { replace });
   }
   return { findings, fresh: fresh.map((f) => f.key), dropped };
 }
@@ -1495,6 +1514,21 @@ function topFailedJobs(text) {
 }
 
 /**
+ * Of the failed targets to run again, those no other one runs itself. A target only a nested make reported ran inside a
+ * job of the outer make: naming both runs it twice side by side, and two lab boots of one tree remove each other's
+ * containers (2026-12-04: `fitness-p3` beside `fitness-profiles`, exit 137 in every re-run, so no train ever got a verdict).
+ * @param {string} text the first run's log
+ * @param {string[]} targets
+ */
+export function withoutNestedJobs(text, targets) {
+  const all = makeFailures(text);
+  const top = topLevel(all);
+  const outer = new Set(topFailedJobs(text));
+  const inner = new Set(all.filter((f) => f.level !== top && !outer.has(f.target)).map((f) => f.target));
+  return outer.size ? targets.filter((t) => !inner.has(t)) : targets;
+}
+
+/**
  * The jobs in a make log that a signal ended: their output stops wherever they were, so they count as not run. A job a
  * nested make reports marks the job of the outermost make that ran it (with `-O` its report comes after the nested one).
  * @param {string} text
@@ -1649,7 +1683,7 @@ async function retryFailedJobs(ctx, settings, dir, head, log, members, { signal 
   const log2 = log.replace(/\.log$/, '-retry.log');
   const flags = makeFlags(settings.argv);
   if (isMake) {
-    let targets = failedTargets.filter((t) => !killed.includes(t));
+    let targets = withoutNestedJobs(readLog(log), failedTargets.filter((t) => !killed.includes(t)));
     if (!targets.length && !killed.length) return null;
     // The killed jobs first and on their own, so all of that run's output is theirs: if they die again, stop at once.
     if (killed.length) runs.push({ argv: ['make', ...flags, ...killed], log: log.replace(/\.log$/, '-retry-killed.log'), alone: true });
@@ -1948,7 +1982,7 @@ export async function runPreMergeTrain(ctx, tickets, { signal, argv, mainSha: pi
     if (base.narrow && !base.stale) {
       // The narrowed run of main shows what its failed jobs print. A new-looking line from elsewhere needs the whole selection.
       const unmatched = newFindings(base.code === 0 ? new Map() : base.findings, head);
-      if (unmatched.length && !fromFailedJobs(unmatched, log)) base = await baseline(ctx, settings, mainSha, mainTree, { signal });
+      if (unmatched.length && !fromFailedJobs(unmatched, log, [fs.realpathSync(dir), dir])) base = await baseline(ctx, settings, mainSha, mainTree, { signal });
     }
     assertTreeIntact(dir, identity, log);
     base.findings = new Map(base.findings);

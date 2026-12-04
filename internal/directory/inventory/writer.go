@@ -2,9 +2,12 @@ package inventory
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/skenzeriq/activediq/internal/platform/store"
 )
@@ -349,14 +352,21 @@ func setEdge(ctx context.Context, tx store.Tx, attr string, connection Connectio
 		return err
 	}
 	// The group is marked dirty in the same statement: its closure rows are stale until RefreshClosure.
-	_, err := tx.Exec(ctx, `WITH edge AS (
+	_, err := tx.Exec(ctx, `WITH old AS (
+			SELECT state FROM public.links
+			WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid
+			AND source_guid = $2::uuid AND link_attr = $5 AND target_guid = $4::uuid),
+		edge AS (
 			INSERT INTO public.links (tenant_id, connection_id, source_guid, link_attr, target_guid, state, observed_at)
-			VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2::uuid, $5, $3::uuid, 'active', $4)
+			VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2::uuid, $5, $4::uuid, 'active', $3)
 			ON CONFLICT (tenant_id, connection_id, source_guid, link_attr, target_guid) DO UPDATE SET state = 'active', observed_at = EXCLUDED.observed_at
-			RETURNING tenant_id, connection_id, source_guid)
-		INSERT INTO public.inventory_group_closure_dirty (tenant_id, connection_id, group_guid)
-		SELECT DISTINCT tenant_id, connection_id, source_guid FROM edge ON CONFLICT DO NOTHING`,
-		string(connection), string(group), string(member), observed.UTC(), attr)
+			RETURNING tenant_id, connection_id, source_guid),
+		dirty AS (
+			INSERT INTO public.inventory_group_closure_dirty (tenant_id, connection_id, group_guid)
+			SELECT DISTINCT tenant_id, connection_id, source_guid FROM edge ON CONFLICT DO NOTHING),
+		tr AS (SELECT $4::uuid AS member_guid, 'add'::text AS action FROM edge
+			WHERE $5 = 'member' AND NOT EXISTS (SELECT 1 FROM old WHERE old.state = 'active'))`+memberChangeTail,
+		string(connection), string(group), observed.UTC(), string(member), attr)
 	if err != nil {
 		return writeErr("set "+attr, err)
 	}
@@ -370,14 +380,21 @@ func removeEdge(ctx context.Context, tx store.Tx, attr string, connection Connec
 	if err := requireTenant(ctx, tx); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `WITH edge AS (
-			UPDATE public.links SET state = 'removed', observed_at = $4
+	_, err := tx.Exec(ctx, `WITH old AS (
+			SELECT state FROM public.links
 			WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid
-			AND source_guid = $2::uuid AND link_attr = $5 AND target_guid = $3::uuid
-			RETURNING tenant_id, connection_id, source_guid)
-		INSERT INTO public.inventory_group_closure_dirty (tenant_id, connection_id, group_guid)
-		SELECT DISTINCT tenant_id, connection_id, source_guid FROM edge ON CONFLICT DO NOTHING`,
-		string(connection), string(group), string(member), observed.UTC(), attr)
+			AND source_guid = $2::uuid AND link_attr = $5 AND target_guid = $4::uuid),
+		edge AS (
+			UPDATE public.links SET state = 'removed', observed_at = $3
+			WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid
+			AND source_guid = $2::uuid AND link_attr = $5 AND target_guid = $4::uuid
+			RETURNING tenant_id, connection_id, source_guid),
+		dirty AS (
+			INSERT INTO public.inventory_group_closure_dirty (tenant_id, connection_id, group_guid)
+			SELECT DISTINCT tenant_id, connection_id, source_guid FROM edge ON CONFLICT DO NOTHING),
+		tr AS (SELECT $4::uuid AS member_guid, 'remove'::text AS action FROM edge
+			WHERE $5 = 'member' AND EXISTS (SELECT 1 FROM old WHERE old.state = 'active'))`+memberChangeTail,
+		string(connection), string(group), observed.UTC(), string(member), attr)
 	if err != nil {
 		return writeErr("remove "+attr, err)
 	}
@@ -475,3 +492,143 @@ const (
 			WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
 			AND entra_connection_id = $1::uuid AND entra_object_guid = $2::uuid AND state <> 'removed' AND cardinality(entra_tier0_bases) = 0`
 )
+
+// memberChangeTail is the tail of a statement that has a CTE tr (member_guid, action) of the member edges
+// this statement flipped: it records them as member changes against the change row of the group at this
+// observation (T-2591). The change row is always the group's own 'edited' row naming the attribute
+// member (one per observation: the add and the remove statements share it), linked to its activeDIQ operation only when an operation wrote the members in the interval. It is
+// never attached to an ordinary row of the same observation: that row's link was computed from its own
+// attributes, so a native member change would be credited to an operation (or the reverse).
+// Nothing is recorded for an Entra connection or before the connection's first completed pass (the
+// baseline), the same rule as the object history. $1 is the connection, $2 the group and $3 the observation time; they are
+// fixed placeholders, never data (a constant so the O3 fitness check can fold it).
+const (
+	mcT = "NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+	mcC = "$1::uuid"
+	mcG = "$2::uuid"
+	mcO = "$3::timestamptz"
+)
+
+const memberChangeTail = `,
+		gate AS (SELECT 1 AS ok WHERE EXISTS (SELECT 1 FROM tr)
+			AND EXISTS (SELECT 1 FROM public.nc_sync_passes p WHERE p.tenant_id = ` + mcT + ` AND p.connection_id = ` + mcC + ` AND p.last_pass_at IS NOT NULL)
+			AND EXISTS (SELECT 1 FROM public.connections k WHERE k.tenant_id = ` + mcT + ` AND k.id = ` + mcC + ` AND k.kind = 'ad_forest')),
+		tl AS (SELECT tr.member_guid, tr.action, lk.operation_id, lk.principal FROM gate CROSS JOIN tr
+			LEFT JOIN LATERAL public.inventory_member_link(` + mcC + `, ` + mcG + `, tr.member_guid, tr.action,
+				COALESCE((SELECT max(p.last_pass_at) FROM public.nc_sync_passes p WHERE p.tenant_id = ` + mcT + ` AND p.connection_id = ` + mcC + `), '-infinity'::timestamptz),
+				` + mcO + `) lk ON true),
+		ex AS (SELECT DISTINCT ON (x.operation_id) x.change_id, x.operation_id FROM public.directory_object_changes x
+			WHERE x.tenant_id = ` + mcT + ` AND x.connection_id = ` + mcC + ` AND x.object_guid = ` + mcG + ` AND x.observed_at = ` + mcO + `
+			AND x.change_kind = 'edited' AND x.attributes_changed = ARRAY['member'] AND EXISTS (SELECT 1 FROM gate)
+			ORDER BY x.operation_id, x.change_id),
+		newchg AS (
+			INSERT INTO public.directory_object_changes (tenant_id, connection_id, object_guid, change_kind, object_kind, attributes_changed,
+				automatic_only, name, sam_account_name, dn, observed_at, operation_id, operation_principal)
+			SELECT ` + mcT + `, ` + mcC + `, ` + mcG + `, 'edited', d.kind, ARRAY['member'], false,
+				COALESCE(NULLIF(d.sam_account_name, ''), NULLIF(d.display_name, ''), d.rdn, ''), COALESCE(d.sam_account_name, ''), COALESCE(d.dn, ''), ` + mcO + `,
+				o.operation_id, o.principal
+			FROM (SELECT DISTINCT operation_id, principal FROM tl) o
+			JOIN public.directory_objects d ON d.tenant_id = ` + mcT + ` AND d.connection_id = ` + mcC + ` AND d.object_guid = ` + mcG + `
+			WHERE NOT EXISTS (SELECT 1 FROM ex WHERE ex.operation_id IS NOT DISTINCT FROM o.operation_id)
+			RETURNING change_id, operation_id),
+		chg AS (SELECT change_id, operation_id FROM ex UNION ALL SELECT change_id, operation_id FROM newchg)
+		INSERT INTO public.directory_object_member_changes (tenant_id, connection_id, change_id, group_guid, member_guid, action, observed_at)
+		SELECT ` + mcT + `, ` + mcC + `, chg.change_id, ` + mcG + `, tl.member_guid, tl.action, ` + mcO + `
+		FROM tl JOIN chg ON chg.operation_id IS NOT DISTINCT FROM tl.operation_id
+		ON CONFLICT DO NOTHING`
+
+// OperationEffect is one activeDIQ operation's write to one directory object: what the change history
+// needs to say a later observed change was made through activeDIQ (DM-18, T-2591).
+type OperationEffect struct {
+	Ref Ref
+	// Operation is the operation id (a UUID) and Principal the requester behind it, as the operation
+	// record names them.
+	Operation string
+	Principal string
+	// Attributes are the NAMES of the attributes the write changed (never values). A delete is the single
+	// name EffectDeleted. A secret attribute is named by the attribute that moves with it (pwdLastSet for
+	// unicodePwd). A change is linked to the operation only when all its attributes are named here.
+	Attributes []string
+	// AppliedAt is when the write began, which is never later than the as-of of any observation that saw it,
+	// and WindowEnd when it was recorded as applied (>= AppliedAt; zero means AppliedAt). A pwdLastSet change
+	// is linked only when its observed time lies in this window.
+	AppliedAt, WindowEnd time.Time
+	// Values are the non-secret values the write set, by attribute name (an empty list is a clear). A single
+	// valued attribute change is linked only when the observed value equals this one; an attribute without an
+	// entry here (and pwdLastSet) is never linked by value.
+	Values map[string][]string
+	// MemberAdds and MemberRemoves are the member GUIDs a group write added or removed. A member change is
+	// linked only for a member named here, on the matching side.
+	MemberAdds, MemberRemoves []GUID
+}
+
+// EffectDeleted is the attribute token of an operation that deleted its target.
+const EffectDeleted = "@deleted"
+
+// RecordEffect stores an operation's effect in the caller's tenant transaction. The same effect twice is
+// one row. A secret value, or a name that could carry one, is the caller's to keep out: only names go in.
+func (Writer) RecordEffect(ctx context.Context, tx store.Tx, e OperationEffect) error {
+	op, ok := canon(e.Operation)
+	if !ok || !e.Ref.Valid() || e.AppliedAt.IsZero() || e.Principal == "" || len(e.Principal) > 256 || strings.ContainsRune(e.Principal, 0) ||
+		len(e.Attributes) == 0 || len(e.Attributes) > 256 {
+		return ErrInvalid
+	}
+	names := make([]string, 0, len(e.Attributes))
+	for _, a := range e.Attributes {
+		if a == "" || len(a) > 256 || strings.ContainsRune(a, 0) {
+			return ErrInvalid
+		}
+		names = append(names, strings.ToLower(a))
+	}
+	if len(e.Values) > 256 || len(e.MemberAdds) > maxMembersEach || len(e.MemberRemoves) > maxMembersEach {
+		return ErrInvalid
+	}
+	expected := make(map[string][]string, len(e.Values))
+	for k, v := range e.Values {
+		if k == "" || len(k) > 256 || strings.ContainsRune(k, 0) || len(v) > 1024 {
+			return ErrInvalid
+		}
+		for _, x := range v {
+			if len(x) > 4096 || strings.ContainsRune(x, 0) || !utf8.ValidString(x) {
+				return ErrInvalid
+			}
+		}
+		expected[strings.ToLower(k)] = v
+	}
+	expJSON, err := json.Marshal(expected)
+	if err != nil {
+		return ErrInvalid
+	}
+	guids := func(in []GUID) ([]string, error) {
+		out := make([]string, 0, len(in))
+		for _, g := range in {
+			if !validGUID(g) {
+				return nil, ErrInvalid
+			}
+			out = append(out, string(g))
+		}
+		return out, nil
+	}
+	adds, err := guids(e.MemberAdds)
+	if err != nil {
+		return err
+	}
+	removes, err := guids(e.MemberRemoves)
+	if err != nil {
+		return err
+	}
+	end := e.WindowEnd
+	if end.Before(e.AppliedAt) {
+		end = e.AppliedAt
+	}
+	if err := requireTenant(ctx, tx); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO public.inventory_operation_effects (tenant_id, connection_id, object_guid, operation_id, principal, attributes, expected, member_adds, member_removes, applied_at, window_end)
+		VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2::uuid, $3::uuid, $4, $5::text[], $6::jsonb, $7::uuid[], $8::uuid[], $9, $10)
+		ON CONFLICT DO NOTHING`, string(e.Ref.Connection), string(e.Ref.Object), op, e.Principal, names, string(expJSON), adds, removes, e.AppliedAt.UTC(), end.UTC())
+	if err != nil {
+		return writeErr("record effect", err)
+	}
+	return nil
+}

@@ -103,15 +103,16 @@ async function revParse(cwd, rev) {
   return r.code === 0 ? r.stdout.trim() : null;
 }
 
-const dirOf = (ctx) => path.join(ctx.stateDir, 'predone');
+// The pre-done check's own state, or that of another caller of the same machinery (the admission check).
+const dirOf = (ctx, area = 'predone') => path.join(ctx.stateDir, area);
 
 function alive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
 
 /** Take one of `max` slots, waiting until `deadline`. Returns `{index, release}`, or null. */
-async function takeSlot(ctx, max, deadline, signal) {
-  const dir = path.join(dirOf(ctx), 'slots');
+async function takeSlot(ctx, area, max, deadline, signal) {
+  const dir = path.join(dirOf(ctx, area), 'slots');
   fs.mkdirSync(dir, { recursive: true });
   for (;;) {
     const taken = withLock(ctx, () => {
@@ -141,9 +142,9 @@ function writeJson(file, value) {
 const KEEP_MS = 7 * 86_400_000;
 
 /** Remove logs and cached results of main that are too old to be read again. */
-function prune(ctx) {
+function prune(ctx, area) {
   for (const sub of ['logs', 'main']) {
-    const dir = path.join(dirOf(ctx), sub);
+    const dir = path.join(dirOf(ctx, area), sub);
     let names = [];
     try { names = fs.readdirSync(dir); } catch { continue; }
     for (const name of names) {
@@ -164,7 +165,7 @@ async function runCheck(run, check, dir, side) {
   const left = deadline - Date.now();
   if (left < 500) return { state: 'incomplete', why: `the ${settings.budget_minutes} minute budget of this call ran out before it could run` };
   const limit = Math.min(check.minutes * 60_000, left);
-  const log = path.join(dirOf(ctx), 'logs', `${run.id}-${check.name}-${side}-${runTag()}.log`);
+  const log = path.join(dirOf(ctx, run.area), 'logs', `${run.id}-${check.name}-${side}-${runTag()}.log`);
   const identity = run.identities.get(dir);
   const started = Date.now();
   let ran;
@@ -195,7 +196,7 @@ async function runCheck(run, check, dir, side) {
 /** The same check on the main commit, kept by tree. */
 async function onMain(run, check) {
   const { ctx, mainTree, mainSha } = run;
-  const file = path.join(dirOf(ctx), 'main', `${mainTree}-${check.name}.json`);
+  const file = path.join(dirOf(ctx, run.area), 'main', `${mainTree}-${check.name}.json`);
   const hit = readJson(file);
   if (hit && JSON.stringify(hit.argv) === JSON.stringify(check.argv) && Date.parse(hit.at) > ctx.now().getTime() - 6 * 3_600_000) {
     return { state: hit.state, findings: new Map(hit.findings), log: hit.log };
@@ -352,14 +353,14 @@ function describe(run, result) {
 
 /**
  * Run the pre-done check for a ticket's branch. Changes no ticket status; records the outcome in
- * `ticket.pre_done`.
+ * `ticket.pre_done`. Another caller (`lib/admission.mjs`) passes its own `settings` and `area` (state, slots and
+ * scratch worktrees of its own) and `record: false`: nothing is written on the ticket or the board.
  * @param {object} ctx
  * @param {object} ticket
- * @param {{signal?: AbortSignal, runId?: string|null, say?: (s: string) => void}} [opts]
- * @returns {Promise<{state: 'pass'|'fail'|'incomplete'|'skip', head?: string, report: string, checks?: object[]}>}
+ * @param {{signal?: AbortSignal, runId?: string|null, say?: (s: string) => void, settings?: object, area?: string, record?: boolean}} [opts]
+ * @returns {Promise<{state: 'pass'|'fail'|'incomplete'|'skip', head?: string, main?: string, report: string, checks?: object[]}>}
  */
-export async function runPreDone(ctx, ticket, { signal, runId = null, say = () => {} } = {}) {
-  const settings = preDoneSettings(ctx.config);
+export async function runPreDone(ctx, ticket, { signal, runId = null, say = () => {}, settings = preDoneSettings(ctx.config), area = 'predone', record = true } = {}) {
   const deadline = Date.now() + settings.budget_minutes * 60_000;
   const mainName = ctx.config.dispatcher.main_branch;
   const branch = branchName(ticket.id);
@@ -371,14 +372,14 @@ export async function runPreDone(ctx, ticket, { signal, runId = null, say = () =
     return { state: 'skip', head, report: `pre-done check: ${branch} has nothing ${mainName} lacks` };
   }
 
-  prune(ctx);
-  const ledgerFile = path.join(dirOf(ctx), `${ticket.id}.json`);
+  prune(ctx, area);
+  const ledgerFile = path.join(dirOf(ctx, area), `${ticket.id}.json`);
   const ledger = readJson(ledgerFile) ?? {};
   const resume = ledger.state === 'incomplete' && ledger.head === head
     && ctx.now().getTime() - Date.parse(ledger.at) < settings.resume_minutes * 60_000
     && await revParse(ctx.root, `${ledger.main}^{commit}`);
   const run = {
-    ctx, settings, deadline, signal, ticket: ticket.id, id: `${ticket.id}-${runTag()}`, branch, head, mainName,
+    ctx, settings, area, deadline, signal, ticket: ticket.id, id: `${ticket.id}-${runTag()}`, branch, head, mainName,
     mainSha: resume ? ledger.main : current, fixed: [], renumbered: null, identities: new Map(), red: {},
   };
   run.mainTree = await revParse(ctx.root, `${run.mainSha}^{tree}`);
@@ -388,7 +389,7 @@ export async function runPreDone(ctx, ticket, { signal, runId = null, say = () =
   run.scratch = async (kind, sha) => {
     // Named by the slot, which one call holds at a time: Go's build cache is keyed by path, so a fresh name per call
     // would compile the whole module again every time.
-    const dir = path.resolve(ctx.root, ctx.config.dispatcher.worktree_root, '.predone', `${kind}-slot${slot.index}`);
+    const dir = path.resolve(ctx.root, ctx.config.dispatcher.worktree_root, `.${area}`, `${kind}-slot${slot.index}`);
     if (!dirs.has(dir)) dirs.set(dir, addDetached(ctx, dir, sha).then((identity) => run.identities.set(dir, identity)));
     await dirs.get(dir);
     return dir;
@@ -399,7 +400,7 @@ export async function runPreDone(ctx, ticket, { signal, runId = null, say = () =
   let passed = [];
   let tree = null;
   try {
-    slot = await takeSlot(ctx, settings.max_concurrent, deadline, signal);
+    slot = await takeSlot(ctx, area, settings.max_concurrent, deadline, signal);
     if (!slot) {
       result.state = 'incomplete';
       result.why = `no free check slot: ${settings.max_concurrent} other check run(s) held them for the whole call`;
@@ -462,12 +463,14 @@ export async function runPreDone(ctx, ticket, { signal, runId = null, say = () =
 
   writeJson(ledgerFile, { state: result.state, head: run.head, main: run.mainSha, tree: tree ?? ledger.tree ?? null, passed: tree ? passed : ledger.passed ?? [], red: result.state === 'incomplete' ? run.red : {}, at: resume && result.state === 'incomplete' ? ledger.at : nowIso(ctx) });
   const report = describe(run, result);
-  updateEntity(ctx, 'tickets', ticket.id, (t) => {
-    const before = t.pre_done?.state === 'incomplete' && t.pre_done.head === run.head ? t.pre_done.count : 0;
-    t.pre_done = { state: result.state, head: run.head, main: run.mainSha, at: nowIso(ctx), run: runId, count: result.state === 'incomplete' ? before + 1 : 0 };
-  });
-  const named = result.conflict ? 'conflict with main' : result.checks.filter((c) => c.state !== 'pass').map((c) => c.name).join(', ') || result.why || '';
-  appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, run: runId, text: `${ticket.id} pre-done check ${result.state}${named && result.state !== 'pass' ? `: ${named}` : ''}` });
-  if (result.state !== 'pass') addNote(ctx, ticket.id, 'factory', report.slice(0, 6000));
-  return { state: result.state, head: run.head, report, checks: result.checks };
+  if (record) {
+    updateEntity(ctx, 'tickets', ticket.id, (t) => {
+      const before = t.pre_done?.state === 'incomplete' && t.pre_done.head === run.head ? t.pre_done.count : 0;
+      t.pre_done = { state: result.state, head: run.head, main: run.mainSha, at: nowIso(ctx), run: runId, count: result.state === 'incomplete' ? before + 1 : 0 };
+    });
+    const named = result.conflict ? 'conflict with main' : result.checks.filter((c) => c.state !== 'pass').map((c) => c.name).join(', ') || result.why || '';
+    appendEvent(ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, run: runId, text: `${ticket.id} pre-done check ${result.state}${named && result.state !== 'pass' ? `: ${named}` : ''}` });
+    if (result.state !== 'pass') addNote(ctx, ticket.id, 'factory', report.slice(0, 6000));
+  }
+  return { state: result.state, head: run.head, main: run.mainSha, report, checks: result.checks };
 }

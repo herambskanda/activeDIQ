@@ -12,13 +12,14 @@ const WORKING = new Set(['ready', 'in_progress', 'review', 'qa']);
  * @param {object[]} tickets every ticket
  * @param {number} nowMs
  * @param {{per_hour: number, max_open: number}} limit
+ * @param {string} [field] the ticket field that holds when it was sent back for this reason
  * @returns {number}
  */
-export function reopenSlots(tickets, nowMs, { per_hour: perHour, max_open: maxOpen }) {
+export function reopenSlots(tickets, nowMs, { per_hour: perHour, max_open: maxOpen }, field = 'conflict_reopened_at') {
   let lastHour = 0;
   let open = 0;
   for (const t of tickets) {
-    const age = nowMs - Date.parse(t.conflict_reopened_at ?? '');
+    const age = nowMs - Date.parse(t[field] ?? '');
     if (!(age < OPEN_COUNTS_MS)) continue; // never reopened for a conflict, or long ago
     if (age < HOUR_MS) lastHour++;
     if (WORKING.has(t.status)) open++;
