@@ -29,10 +29,10 @@ func (p platformSink) AppendPlatform(_ context.Context, tx store.Tx, ev audit.Ev
 	return nil
 }
 
-// fakeSaaS is a fake SaaS profile's consent policy: it accepts one owner's co-signature.
-type fakeSaaS struct{ owner authority.PrincipalID }
+// fakeConsentPolicy is a fake consent policy's consent policy: it accepts one owner's co-signature.
+type fakeConsentPolicy struct{ owner authority.PrincipalID }
 
-func (f fakeSaaS) VerifyConsent(_ context.Context, _ store.Tx, _ tenant.ID, _ string, c TenantConsent) error {
+func (f fakeConsentPolicy) VerifyConsent(_ context.Context, _ store.Tx, _ tenant.ID, _ string, c TenantConsent) error {
 	if c.Owner != f.owner {
 		return errors.New("not an owner of the tenant")
 	}
@@ -135,11 +135,11 @@ func TestDeniedPlatformActionIsOnBothChains(t *testing.T) {
 	}
 }
 
-// Fitness item 9: RequiresTenantConsent is enforced under a fake SaaS profile.
-func TestRequiresTenantConsentUnderFakeSaaSProfile(t *testing.T) {
-	saas := func(c *Config) { c.PlatformAudit = platformSink{}; c.Consent = fakeSaaS{owner: "owner-1"} }
+// Fitness item 9: RequiresTenantConsent is enforced under a fake consent policy.
+func TestRequiresTenantConsentUnderFakeConsentPolicy(t *testing.T) {
+	withConsent := func(c *Config) { c.PlatformAudit = platformSink{}; c.Consent = fakeConsentPolicy{owner: "owner-1"} }
 	run := func(t *testing.T, mutate func(*Request, string)) (error, *fakeDB) {
-		r, db := newRunnerCfg(t, behaviour{verifyOK: true, desc: platformDesc(true)}, nil, factsFake{}, sink{}, saas)
+		r, db := newRunnerCfg(t, behaviour{verifyOK: true, desc: platformDesc(true)}, nil, factsFake{}, sink{}, withConsent)
 		rq := platformReq()
 		// Learn the plan hash the way an owner's console would: a dry run of the same input.
 		prev, err := r.PreviewStore(context.Background(), rq)
@@ -187,7 +187,7 @@ func TestRequiresTenantConsentUnderFakeSaaSProfile(t *testing.T) {
 }
 
 // Self-hosted composition leaves Config.Consent nil: the attribute is inert.
-func TestRequiresTenantConsentIsInertSelfHosted(t *testing.T) {
+func TestRequiresTenantConsentIsInertWithoutConsentPolicy(t *testing.T) {
 	r, db := newRunnerCfg(t, behaviour{verifyOK: true, desc: platformDesc(true)}, nil, factsFake{}, sink{}, func(c *Config) {
 		c.PlatformAudit = platformSink{}
 	})
