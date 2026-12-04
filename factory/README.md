@@ -447,9 +447,9 @@ present state: on 2026-12-03 one that no longer compiled cost a train of eight i
 
 | Matter | Rule (live values) |
 | --- | --- |
-| what runs | the `checks` named from `pre_done.checks` (`gen-check`, `gen-modules-check`, `lint-go`, `lab-test-windows-unit`) that the merge result's changed paths select, one after another, at `nice` 15; a red check is compared with `main`; nothing is committed |
-| how much | `parallel` 2 tickets at once, down the line until `lookahead` 16 are admitted or being checked, `budget_minutes` 9 each; also during a gate run, a full run of `main` and a drain |
-| verdict | holds for that branch commit for `max_age_hours` 12, while `main` changes none of the ticket's files, their directories or a build file; a pre-done pass of the same commit counts |
+| what runs | the `checks` named from `pre_done.checks` (`gen-check`, `gen-modules-check`, `lint-go`, `lab-test-windows-unit`, `fitness-safeprim`, `fitness-modules`, `fitness-operation`, `fitness-small`) that the merge result's changed paths select, one after another, at `nice` 15; a red check is compared with `main`; nothing is committed |
+| how much | `parallel` 2 tickets at once, down the line until `lookahead` 16 are admitted or being checked, `budget_minutes` 20 each; also during a gate run, a full run of `main` and a drain |
+| verdict | holds for that branch commit for `max_age_hours` 12, while `main` changes none of the ticket's files, their directories or a build file; a pre-done pass of the same commit counts; a pass made before a check was added to the list is made again |
 | refused | sent back to the owner with the findings, no strike, at most `reopen.per_hour` 4 and `max_open` 6 at once; others stay `done`, in no train |
 | no verdict | retried `retries` 2 times, `retry_minutes` 30 apart, then the ticket may go to the gate alone |
 | the gate | `gate-first` tickets go without a check; an idle gate with fewer than `fill` 8 admitted waits up to `fill_wait_minutes` 10 while checks run |
