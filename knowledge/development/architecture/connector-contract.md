@@ -125,17 +125,41 @@ only if `Describe` reports a provider for the connection's kind. It returns:
   not `Describe`: it is slower, it streams findings that are access-restricted (DM-24.I5), and its
   result is the connector's write gate.
 
-**Served so far (T-1258):** `read.Server.Describe` answers the topology half only: `contract`,
-`provider_kind`, `directory_identity`, `described_at`, `naming_contexts[]` and `limits.max_page_size` /
-`max_value_range`. The partitions are read live (no cache) from the `crossRef` objects in
+**Served so far (T-1258, T-2481):** `read.Handler.Describe` answers `contract`, `contract_minor` (4),
+`provider_kind`, `directory_identity`, `described_at`, `operations[]`, `features[]` (each with its
+`source`; `FEED_DELETIONS` `UNVERIFIED`, `FEED_FULL_START` `UNSUPPORTED`, `RECYCLE_BIN` `PROBED` from the
+Recycle Bin optional feature), `naming_contexts[]`, `forest_settings`, `domain_controllers[]`,
+`limits`, `health` with `health_checks[]`, and `schema_fingerprint` (a digest of the schema NC's
+`schemaInfo`; empty when the DC does not expose it). The partitions are read live from the `crossRef` objects in
 `CN=Partitions` with the extended-DN control, so a domain this DC does not hold is listed with its GUID
 and SID; the kind is the configuration/schema NC by DN, a domain by `systemFlags & 2`, else
 application; a `crossRef` with `enabled = FALSE` is not listed; `functional_level` is set only for the
 DC's own domain (rootDSE `domainFunctionality`). `max_page_size` is the DC's `lDAPAdminLimits`
 `MaxPageSize` (the NTDS Settings `queryPolicyObject`, else `Default Query Policy`; AD's documented 1000
-when absent) capped at the session's own page ceiling of 1000, never 0. `operations` carries the write group's PLAN and APPLY rows (`write.Capabilities`, SUPPORTED with the
-wired kinds named in `reason`, since `OperationSupport` has no per-kind field); the read rows, features,
-DC list, forest settings and health sections are still unset (CC-DESC-01, 03, 05, 06 stay open).
+when absent) capped at the session's own page ceiling of 1000, never 0. `operations` carries the
+provider rows, the write group's PLAN and APPLY rows (`write.Capabilities`, SUPPORTED with the wired
+kinds named in `reason`) and the read rows `DESCRIBE`, `CHANGE_FEED`, `READ_PER_DC`,
+`DESCRIBE_SCHEMA` (each from the provider's facet), plus `READ_SECRET` and `VERIFY_USER` as `RESERVED`.
+`schema_fingerprint` is DescribeSchema's (T-2480), never a second digest.
+
+`domain_controllers[]` is the nTDSDSA list of the DC's own domain; the bound DC is read on the bound
+session and every other one on a short-lived session to that host only (at most four at once, 8 s
+each). `is_pdc_emulator` is `TRUE` only when the DC's own `validFSMOs` names the domain head, `FALSE`
+when it answers `validFSMOs` without it (an empty answer included: the DC holds no valid role, and its
+own `fSMORoleOwner` is not consulted). Only when the DC refuses the `validFSMOs` request (Samba: an
+operations error) does the DC's own copy of the head's `fSMORoleOwner` decide; otherwise `UNKNOWN`. `is_global_catalog`,
+`domain_controller_functionality`, `highest_committed_usn` and `clock_skew_ms` are unset or `UNKNOWN`
+when the rootDSE omits them. A DC that cannot be probed stays in the list with `reachable = false` and an
+`UNREACHABLE_DC` error naming one `DcAttempt` (DNS, TCP connect, timeout, TLS or bind). `forest_settings`
+leaves an absent `tombstoneLifetime` / `msDS-DeletedObjectLifetime` unset. Health is `OK`, or `DEGRADED`
+when a DC is unreachable or the bound DC's clock is more than five minutes off.
+
+**No DC reachable (CC-DESC-05).** The connector keeps the last successful answer in memory only for
+this case. When the bound session is unreachable, `Describe` returns that answer with `health =
+UNAVAILABLE`, every DC `reachable = false` with its error, and `described_at` unchanged (so its age is
+visible). With no earlier answer it is `UNREACHABLE_DC` carrying `UnreachableDetails` with one attempt
+per configured server and per DC of the last answer, each probed on its own session where the provider
+can open one. `refresh` changes nothing: every answer is read live first.
 
 `DescribeSchema` streams the schema the server-side filter builder needs for its allowlist
 (safe-primitives §3.3 rule 1): per attribute its syntax, value kind, single or multi, constructed,
@@ -1324,6 +1348,29 @@ T-0577):**
   narrowing the file first. The connector composition wires the slog recorder (local log). The
   Windows event-log sink for this event is **not yet implemented** (T-0837), so only the local-log
   half runs today.
+
+  **POSIX hard-link guarantee and what it depends on (T-1218).** A link count read from a file
+  handle is a point-in-time fact. A principal who can add and remove entries in the parent could
+  link another euid-owned file (same filesystem) at the path, let `OpenAppend` open it (`Nlink` 2),
+  and unlink the path name before the `fstat` (`Nlink` back to 1): every check passes and the
+  `fchmod` and the appends land in the other file (shown against the T-0331 build with a
+  link/unlink loop). So the `Nlink` refusal is defence in depth only, and the guarantee rests on
+  the **checked parent directory**. `OpenAppend` and `ReadFile` open the parent once
+  (`O_DIRECTORY|O_NOFOLLOW`; a symlinked parent is refused) and check it on that handle: owned by
+  the effective uid, no group or other access (on Linux a POSIX.1e ACL entry shows in the group
+  bits as the mask, so it is refused too). Otherwise the error wraps `ErrDirUnsafe` (for `ReadFile` also `ErrUnsafe`) and nothing is
+  opened or created. The file is then opened with `openat(2)` relative to that handle, so the
+  entry is looked up in the directory that was checked even if its path is renamed or replaced
+  afterwards, and nothing but the service identity and root can add or remove an entry under the
+  path. **Residual:** a process running as the same euid, or root, can still do this, and can also
+  simply rewrite the baseline; neither is defended here. **Platform scope:** the mode-bit check is complete only where ACLs map
+  onto the mode bits (Linux POSIX.1e). macOS extended ACLs and FreeBSD/NFSv4 ACLs can grant
+  `add_file` on a `0700` directory without any mode bit changing, so on those platforms an extended
+  ACL on the state directory is a residual this check does not see; the Linux server is the supported
+  target for the connector and EnsureDir creates the directory without ACLs. The Windows handle has no
+  `FILE_SHARE_DELETE`, so no other name of the open file can be removed while it is held and this
+  window does not exist there. Callers must therefore pass a path inside the state directory made
+  by `EnsureDir` (T-0596); a 0755 directory, such as the default of a test temp dir, is refused.
 - **The persisted reported set** (`baseline.json`, the file compared after a restart): its writes go
   through `ownerfile.CreateTemp` (owner-only from creation, no window under an inherited ACL) and a
   rename. **`Load` goes through `ownerfile.ReadFile` (T-0577):** it opens the path without following
@@ -2214,6 +2261,16 @@ contains no value, DN or directory response (CC-WRITE-13).
 | 11, 12 group member add, remove | Supported (W, S) | Supported (S); a Samba pass proves the LDAP shape, not Windows scope rules or result codes (`GroupScopeRule` is `[UNVERIFIED Windows]`) | `CAPABILITY_UNSUPPORTED` (Graph group members is an Entra-slice kind) |
 | 13 computer account reset | Supported (W) | Supported (S); Samba measured (T-1919): `replace unicodePwd` works, `pwdLastSet` advances, the old password stops binding, no complexity rule on a workstation account ([findings](../domain/group-membership-and-computer-reset-findings.md)) | `CAPABILITY_UNSUPPORTED` |
 
+**Windows lab results, kinds 1-3 (T-1641, dc1, Windows Server 2025 build 26100, connector bound as the delegated `svc-activediq`, not an administrator; [log](../runbooks/windows-lab-runs/T-1641-wk-object-write-20261115.log.txt), two consecutive green runs).**
+
+| Case | Result on Windows |
+| --- | --- |
+| CC-WK-01 (W) | Pass for user, global/universal/domain-local groups (security and distribution), computer (4096/4098), contact, OU: `objectClass`, `groupType`, `userAccountControl`, retry `ALREADY_APPLIED`, re-plan `NameInUse`. The lab delegation (`guest/dc.ps1`) omits class `contact`, so the test grants `svc-activediq` Create/Delete Child of `contact` on its scratch OU (lab content, not a product gap) |
+| CC-WK-03 (W) | Pass: `EnabledNeedsPassword`, `SecretInputMismatch` both ways (nothing written), created disabled (514), the enabled user (512) logs on over LDAPS, canary absent from response and events. The non-TLS `TRANSPORT_SECURITY` half is not reachable on a LDAPS-only lab and stays a unit test |
+| CC-WK-05 (W) | Pass for `SET`, `CLEAR`, `ADD_VALUE`, `REMOVE_VALUE` (single and multi-valued) and a second writer (`TARGET_CHANGED`, their value survives). The proxy-log half (one `ModifyRequest`, no `replace`) is the FI run, not W |
+| CC-WK-09 (W) | Pass: leaf deleted; non-leaf OU `NotLeaf`; protected object `INSUFFICIENT_RIGHTS` with object and parent DACLs byte-identical. **Measured fact for the case:** "protected from accidental deletion" is *two* denies to Everyone, `Delete`+`DeleteTree` on the object **and `DeleteChild` on its parent** (`Set-ADObject -ProtectedFromAccidentalDeletion`). With only the object deny, a delegate holding Delete Child on the parent deletes it. The test builds both |
+| CC-WK-10 (W) | **Half run.** Without List Contents on `CN=Deleted Objects` the retry is `TIER0_REFUSED` at the live re-read, nothing deleted twice, as §8.10.5 says. The `ALREADY_APPLIED` side needs the grant on dc1 and is **not run**: T-2183 |
+
 Asymmetry is a decision: Samba is a CI lab, not a customer target of v1, so a Samba gap is recorded
 here and in `Describe`, not hidden. A provider reports `PLAN` and `APPLY` `SUPPORTED` once at least
 one kind of the table is wired; per-kind support is reported through a closed `Describe`
@@ -2398,6 +2455,17 @@ calls `connector/service` in-process; the remote target dials a `cmd/connector` 
 lab runs them (ticket in §10). **E** cases need the Entra test tenant. **2dc** and **scale** need the
 lab tiers of T-0049. **FI** cases use a fault-injecting LDAP proxy in front of the lab DC (test-engineer
 owns it): the directory behaviour is real, only the injected fault is synthetic.
+
+**As built (T-1463).** `internal/connector/conformance` holds `Target`, `Run(t, Target)`, `Check` and the
+`Lab` (the administrator's independent direct LDAP view, the per-run keytab identity, a cuttable DC
+proxy). The targets are in `internal/compose/connector/conformance_lab_test.go`: *embedded* is
+`OpenBackend` and `connector/service` behind an in-process gRPC listener; *remote* is the production
+`connector.Run` path dialling out over mTLS (`tunnelclient.Run`) to a real fleet gateway whose `Hub` is
+the client. Only the enrolment load is substituted. Subtests are named `<target>/<case>`, so a failure
+names the target. `make fitness-p3` is the P3 command: it runs `lab-up` first and fails, never skips, when
+the lab is unreachable. Ported: CC-DESC-01..07 and CC-SCH-01; the rest of §9 is ported by T-2602 to T-2611.
+Known remote gap: the tunnel does not carry the `ConnectorError` detail (T-2612), so CC-DESC-04 and 05 are
+checked by gRPC status on that target until it does (`Target.CarriesErrorDetail`). CC-DESC-04 on both targets is held to gRPC `InvalidArgument`, what the connector answers today; §7 says `FAILED_PRECONDITION` (T-2613, tripwire `TestConformanceRemoteIdentityMismatchStatus`). Every §9.1 clause of CC-DESC-01..07 and CC-SCH-01 is asserted, except where the lab cannot: the stale-owner `validFSMOs` cross-check (Samba refuses it, CC-DESC-09, Windows). Separately, `VERIFY_CONNECTION` is asserted `SUPPORTED` now that it is wired.
 
 Seed facts used (ad-lab runbook §2): about 5,000 users, `GG-Big` with 3,000 members, `GG-Cycle-A` to
 `GG-Cycle-C`, a 6-deep nesting chain, specials and Unicode in CNs (commas, `+`, `"`, `*`, `(`, `)`),
@@ -2918,19 +2986,9 @@ Cost: one extra Read per user per full read, sequential in the main pass. A boun
 follow-up. Samba proves the mechanics and the decode of what it stores; the Windows ACE shape and ACL
 ordering remain a Windows-lab test (T-1484).
 
-## User search path (T-0669, walking skeleton 2/4)
+## User search path (retired)
 
-`GET /api/v1/directory/users` (`internal/modules/directory`) -> `client.UserSearch` -> gRPC
-`Connector.ScopedSearch` -> `read.Handler.ScopedSearch` (`internal/connector/read/search.go`) ->
-`ad.Session.ScopedSearch` over LDAPS. The server sends a typed `Filter` tree (the user's text is only
-a `Substring.Any` value); the connector validates it with `ldapfilter.ParseFilterAST` and renders it
-with RFC 4515 escaping. Root is the forest-root NC GUID of the connection; attributes are the closed
-list displayName, sAMAccountName, userPrincipalName, userAccountControl. Before searching, the handler
-refuses (503 `directory_unavailable`, fixed reason text) a connection whose newest rights check is not a
-clean pass, is stale, or reports `tier0_group_membership` / a Tier-0 installation. The server reads at
-most `MaxSearchMatches` (1000), sorts, and truncates to `limit`. Transport is the `ConnectorSource` seam
-(tunnel in production; the in-process lab connector of the lab bootstrap, T-0684, in lab builds).
-The connector serves Read and ScopedSearch on the tunnel (T-0683).
+The live-LDAP user search (`GET /api/v1/directory/users` -> `client.UserSearch` -> `ScopedSearch`) was retired by T-1474 (ADR-0011 rule 2): search answers from the inventory only. `ScopedSearch` stays: duplicate checks, operation planning and the sync engine use it.
 
 ## Lab fixture seam: `internal/connector/labadmin` (T-0519)
 

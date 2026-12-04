@@ -86,20 +86,24 @@ type P6Options struct {
 }
 
 type p6run struct {
-	o      P6Options
-	log    func(string, ...any)
-	nonce  string
-	net    string
-	cleans []func()
+	o     P6Options
+	log   func(string, ...any)
+	nonce string
+	net   string
+	down  p6teardown
 }
 
-func (r *p6run) cleanup() {
-	for i := len(r.cleans) - 1; i >= 0; i-- {
-		r.cleans[i]()
+// cleanup tears the run down. A stopped run (ctx done) removes its network and what is on it first: it may
+// be killed before the rest is gone.
+func (r *p6run) cleanup(ctx context.Context) {
+	var first func()
+	if ctx.Err() != nil {
+		first = func() { removeP6Network(context.Background(), p6CLI, r.net) }
 	}
+	r.down.run(first)
 }
 
-func (r *p6run) defer_(f func()) { r.cleans = append(r.cleans, f) }
+func (r *p6run) defer_(f func()) { r.down.add(f) }
 
 func (r *p6run) removeContainer(id string) {
 	r.defer_(func() { _, _ = docker(context.Background(), nil, "rm", "-f", "-v", id) })
@@ -120,7 +124,6 @@ func P6(ctx context.Context, o P6Options) *P6Error {
 	if o.PG == "" {
 		o.PG = "16"
 	}
-	defer r.cleanup()
 	fail := func(step string, err error) *P6Error {
 		e := &P6Error{Step: step, Err: err}
 		r.log("%s", e.Error())
@@ -129,8 +132,13 @@ func P6(ctx context.Context, o P6Options) *P6Error {
 	okf := func(step, f string, a ...any) { r.log("P6 ok   step=%s %s", step, fmt.Sprintf(f, a...)) }
 
 	// ---- network: internal, with a control probe that proves it has no way out.
-	r.net = "activediq-p6-" + r.nonce
-	if _, err := docker(ctx, nil, "network", "create", "--internal", r.net); err != nil {
+	harnessdocker.Reap() // containers, then networks and volumes, a killed earlier run left behind
+	reapP6(ctx, p6CLI, harnessdocker.OwnerAlive, time.Now())
+	r.net = p6NetPrefix + r.nonce
+	// As soon as the run is told to stop, not only when the step in hand returns.
+	stopped := context.AfterFunc(ctx, func() { r.cleanup(ctx) })
+	defer func() { stopped(); r.cleanup(ctx) }()
+	if _, err := docker(ctx, nil, append(append([]string{"network", "create", "--internal"}, p6OwnerArgs()...), r.net)...); err != nil {
 		return fail(P6Isolation, err)
 	}
 	r.defer_(func() { _, _ = docker(context.Background(), nil, "network", "rm", r.net) })
@@ -224,6 +232,9 @@ func P6(ctx context.Context, o P6Options) *P6Error {
 	}
 	tlsVol := "p6-tls-" + r.nonce
 	r.defer_(func() { _, _ = docker(context.Background(), nil, "volume", "rm", "-f", tlsVol) })
+	if err := createP6Volume(ctx, tlsVol); err != nil {
+		return fail(P6Boot, err)
+	}
 	caDir, err := os.MkdirTemp("", "p6-ca-")
 	if err != nil {
 		return fail(P6Boot, err)
@@ -247,8 +258,15 @@ func P6(ctx context.Context, o P6Options) *P6Error {
 		"LAB_SVC_PASSWORD=" + svcPW, "LAB_CA=/lab/ca.pem",
 	}, kek.env...)
 	common := append([]string{"--tmpfs", "/tmp:rw,mode=0700,uid=10001,gid=10001", "--user", fmt.Sprintf("%d:%d", serviceUID, serviceUID), "-v", tlsVol + ":" + tlsMount, "-v", caDir + ":/lab:ro"}, kek.mounts()...)
+	common = append(common, harnessdocker.RunArgs()...) // the server shares the holder's namespace, not the network's list
 	if o.FixtureDial != "" {
 		env = append(env, "P6_FIXTURE_DIAL="+o.FixtureDial)
+	}
+	// The object is created before the server starts: universal search answers from the inventory (ADR-0011
+	// rule 2), which the server fills by the sync it queues at start-up, so the read below proves the whole path.
+	sam := "p6u" + randomHex(4)
+	if out, err := docker(ctx, nil, "exec", dc, "samba-tool", "user", "create", sam, "--random-password", "--userou=OU=Managed"); err != nil {
+		return fail(P6Read, fmt.Errorf("creating %s on the lab DC: %v %s", sam, err, out))
 	}
 	c, err := runServerOn(ctx, "container:"+holder, tag, env, common...)
 	if err != nil {
@@ -286,15 +304,11 @@ func P6(ctx context.Context, o P6Options) *P6Error {
 	okf(P6SignIn, "local administrator %q created by `account init-local` (TOTP enrolled) and signed in: password step 204, second factor 204, session cookie issued", user)
 
 	// ---- one directory read through the embedded connector, for an object created on the DC just now.
-	sam := "p6u" + randomHex(4)
-	if out, err := docker(ctx, nil, "exec", dc, "samba-tool", "user", "create", sam, "--random-password", "--userou=OU=Managed"); err != nil {
-		return fail(P6Read, fmt.Errorf("creating %s on the lab DC: %v %s", sam, err, out))
-	}
-	n, err := directoryRead(cl, "https://"+addr, session, sam)
+	n, err := directoryRead(ctx, cl, "https://"+addr, session, sam)
 	if err != nil {
 		return fail(P6Read, fmt.Errorf("%v\n%s", err, redact(combinedLogs(ctx, c), svcPW)))
 	}
-	okf(P6Read, "GET /api/v1/directory/users?q=%s answered %d item(s), including the user created on the DC a moment ago", sam, n)
+	okf(P6Read, "POST /api/v1/directory/search q=%s answered %d item(s), including the user created on the DC a moment ago", sam, n)
 
 	// ---- the verdict on the network.
 	time.Sleep(time.Second)
@@ -398,6 +412,11 @@ func (r *p6run) startDC(ctx context.Context, ip netip.Addr) (id string, ca []byt
 	r.defer_(func() { _, _ = docker(context.Background(), nil, "rmi", "-f", img) })
 	state, snap := "p6-dc-state-"+r.nonce, "p6-dc-snap-"+r.nonce
 	r.defer_(func() { _, _ = docker(context.Background(), nil, "volume", "rm", "-f", state, snap) })
+	for _, v := range []string{state, snap} {
+		if err = createP6Volume(ctx, v); err != nil {
+			return "", nil, "", err
+		}
+	}
 	svcPW = labPassword()
 	envs := []string{"-e", "LAB_TIER=small", "-e", "LAB_ADMIN_PASSWORD=" + labPassword(), "-e", "LAB_USER_PASSWORD=" + labPassword(), "-e", "LAB_SVC_PASSWORD=" + svcPW, "-e", "LAB_SEED_VERSION=p6-" + r.nonce}
 	vols := []string{"-v", state + ":/var/lib/samba", "-v", snap + ":/snapshots"}
@@ -418,6 +437,9 @@ func (r *p6run) startDC(ctx context.Context, ip netip.Addr) (id string, ca []byt
 		_, e := docker(ctx, nil, "exec", id, "/usr/local/bin/lab-entrypoint", "healthcheck")
 		if e == nil {
 			break
+		}
+		if ctx.Err() != nil {
+			return "", nil, "", ctx.Err()
 		}
 		if time.Now().After(deadline) {
 			logs, _ := docker(ctx, nil, "logs", "--tail", "15", id)
@@ -637,13 +659,34 @@ func signIn(cl *http.Client, base, user, pw, seed string) (string, error) {
 	return "", fmt.Errorf("the second-factor step answered %d without a session cookie", r.StatusCode)
 }
 
-// directoryRead searches the directory as the signed-in administrator and returns the number of items, which
-// must include sam.
-func directoryRead(cl *http.Client, base, session, sam string) (int, error) {
-	req, _ := http.NewRequest(http.MethodGet, base+"/api/v1/directory/users?q="+sam, nil)
-	req.Header.Set("Cookie", session)
+// directoryRead runs the universal search as the signed-in administrator and returns the number of user hits,
+// which must include sam. The inventory fills by the start-up sync, so the read is retried for a while.
+func directoryRead(ctx context.Context, cl *http.Client, base, session, sam string) (int, error) {
+	payload, _ := json.Marshal(map[string]any{"q": sam, "type": "users"})
+	creq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/auth/csrf", nil)
+	creq.Header.Set("Cookie", session)
+	cr, err := cl.Do(creq)
+	if err != nil {
+		return 0, err
+	}
+	cbody, _ := io.ReadAll(io.LimitReader(cr.Body, 1<<16))
+	_ = cr.Body.Close()
+	if cr.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("the CSRF value request answered %d: %s", cr.StatusCode, strings.TrimSpace(string(cbody)))
+	}
+	var csrf struct {
+		Header string `json:"header"`
+		Value  string `json:"value"`
+	}
+	if err := json.Unmarshal(cbody, &csrf); err != nil || csrf.Header == "" || csrf.Value == "" {
+		return 0, fmt.Errorf("the CSRF value answer is not {header,value}")
+	}
 	var body []byte
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(time.Second) {
+	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(2 * time.Second) {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v1/directory/search", bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Cookie", session)
+		req.Header.Set(csrf.Header, csrf.Value)
 		r, err := cl.Do(req)
 		if err != nil {
 			return 0, err
@@ -654,13 +697,19 @@ func directoryRead(cl *http.Client, base, session, sam string) (int, error) {
 			return 0, fmt.Errorf("the directory read answered %d: %s", r.StatusCode, strings.TrimSpace(string(body)))
 		}
 		var v struct {
-			Items []json.RawMessage `json:"items"`
+			Groups []struct {
+				Items []json.RawMessage `json:"items"`
+			} `json:"groups"`
 		}
 		if err := json.Unmarshal(body, &v); err != nil {
-			return 0, fmt.Errorf("the directory read answered a body that is not {items:[…]}: %v", err)
+			return 0, fmt.Errorf("the directory read answered a body that is not {groups:[…]}: %v", err)
 		}
-		if len(v.Items) > 0 && strings.Contains(string(body), sam) {
-			return len(v.Items), nil
+		n := 0
+		for _, g := range v.Groups {
+			n += len(g.Items)
+		}
+		if n > 0 && strings.Contains(string(body), sam) {
+			return n, nil
 		}
 		if time.Now().After(deadline) {
 			return 0, fmt.Errorf("the directory read did not list %s: %s", sam, strings.TrimSpace(string(body)))

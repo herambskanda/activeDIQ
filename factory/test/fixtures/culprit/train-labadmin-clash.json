@@ -1,0 +1,82 @@
+{
+  "source": "factory/state/premerge/train-T-1113+T-1491+T-1527+T-1555+T-1580-3580e12abc80-2744013-0cae96a2-retry*.log (2026-11-30 16:40; the file lists of T-1113, T-1491, T-1527 and T-1580 are SYNTHETIC, only the clash file is real)",
+  "members": [
+    {
+      "id": "T-1113",
+      "files": [
+        "internal/connector/labadmin/labadmin.go",
+        "internal/connector/labadmin/labadmin_test.go"
+      ]
+    },
+    {
+      "id": "T-1491",
+      "files": [
+        "web/src/app/devices.tsx"
+      ]
+    },
+    {
+      "id": "T-1527",
+      "files": [
+        "internal/platform/rbac/catalog.go"
+      ]
+    },
+    {
+      "id": "T-1555",
+      "files": [
+        "internal/compose/server/syncfill_lab_test.go",
+        "internal/connector/labadmin/labadmin.go"
+      ]
+    },
+    {
+      "id": "T-1580",
+      "files": [
+        "docs/runbook.md"
+      ]
+    }
+  ],
+  "findings": [
+    "FAILED lint-go",
+    "fitness-tenancy: package github.com/skenzeriq/activediq/internal/connector/labadmin does not type-check (GOOS=\"\", tags \"\"; run go build first): <root>/internal/connector/labadmin/labadmin.go:98:17: method Admin.CreateComputer already declared at <root>/internal/connector/labadmin/labadmin.go:81:17",
+    "FAILED fitness-tenancy",
+    "go.mod: F2 (ADR-0001 rule 2): CGO_ENABLED=0 go build -tags lab ./... fails for darwin/arm64:",
+    "internal/connector/labadmin/labadmin.go: method Admin.CreateComputer already declared at internal/connector/labadmin/labadmin.go:81:17",
+    "go.mod: F2 (ADR-0001 rule 2): CGO_ENABLED=0 go build -tags lab ./... fails for linux/amd64:",
+    "go.mod: F2 (ADR-0001 rule 2): CGO_ENABLED=0 go build -tags lab ./... fails for linux/arm64:",
+    "go.mod: F2 (ADR-0001 rule 2): CGO_ENABLED=0 go build -tags lab ./... fails for windows/amd64:",
+    "go.mod: F2 (ADR-0001 rule 2): CGO_ENABLED=0 go build -tags lab ./... fails for windows/arm64:",
+    "go.mod: F2 (ADR-0001 rule 2): CGO_ENABLED=0 go build ./... fails for darwin/arm64:",
+    "go.mod: F2 (ADR-0001 rule 2): CGO_ENABLED=0 go build ./... fails for linux/amd64:",
+    "go.mod: F2 (ADR-0001 rule 2): CGO_ENABLED=0 go build ./... fails for linux/arm64:",
+    "go.mod: F2 (ADR-0001 rule 2): CGO_ENABLED=0 go build ./... fails for windows/amd64:",
+    "go.mod: F2 (ADR-0001 rule 2): CGO_ENABLED=0 go build ./... fails for windows/arm64:",
+    "FAILED fitness-stack",
+    "fitness-safeprim: linux/amd64 []: package github.com/skenzeriq/activediq/internal/connector/labadmin does not type-check (run go build ./... first): <root>/internal/connector/labadmin/labadmin.go:98:17: method Admin.CreateComputer already declared at <root>/internal/connector/labadmin/labadmin.go:81:17",
+    "FAILED fitness-safeprim",
+    "vuln-scan: govulncheck did not complete (exit status 1): govulncheck: loading packages:",
+    "<root>/internal/connector/labadmin/labadmin.go: method Admin.CreateComputer already declared at <root>/internal/connector/labadmin/labadmin.go:81:17",
+    "FAILED vuln-scan",
+    "fitness-operation: O3: package github.com/skenzeriq/activediq/internal/connector/labadmin does not type-check (build first): <root>/internal/connector/labadmin/labadmin.go:98:17: method Admin.CreateComputer already declared at <root>/internal/connector/labadmin/labadmin.go:81:17",
+    "FAILED fitness-operation",
+    "ci-proof: fitness-operation O9 on the repository itself — the gate rejected clean input",
+    "ci-proof: fitness-safeprim on the repository itself — the gate rejected clean input",
+    "FAILED ci-proof",
+    "FAIL github.com/skenzeriq/activediq/internal/connector/labadmin",
+    "o2_test.go: typed O1/O2: package github.com/skenzeriq/activediq/internal/connector/labadmin does not type-check (build first): <root>/internal/connector/labadmin/labadmin.go:98:17: method Admin.CreateComputer already declared at <root>/internal/connector/labadmin/labadmin.go:81:17",
+    "o3_test.go: O3: package github.com/skenzeriq/activediq/internal/connector/labadmin does not type-check (build first): <root>/internal/connector/labadmin/labadmin.go:98:17: method Admin.CreateComputer already declared at <root>/internal/connector/labadmin/labadmin.go:81:17",
+    "FAIL github.com/skenzeriq/activediq/tools/fitness/operation TestO2TypedOnTheRepository",
+    "FAIL github.com/skenzeriq/activediq/tools/fitness/operation TestO3OnTheRepository",
+    "FAIL github.com/skenzeriq/activediq/tools/fitness/operation"
+  ],
+  "log": [
+    "ok  \tgithub.com/skenzeriq/activediq/tools/fitness/modules\t0.472s",
+    "ok  \tgithub.com/skenzeriq/activediq/tools/fitness/objectid\t6.316s",
+    "--- FAIL: TestO2TypedOnTheRepository (3.51s)",
+    "    o2_test.go:361: typed O1/O2: package github.com/skenzeriq/activediq/internal/connector/labadmin does not type-check (build first): /w/.premerge/cand-x/internal/connector/labadmin/labadmin.go:98:17: method Admin.CreateComputer already declared at /w/.premerge/cand-x/internal/connector/labadmin/labadmin.go:81:17",
+    "--- FAIL: TestO3OnTheRepository (3.14s)",
+    "    o3_test.go:485: O3: package github.com/skenzeriq/activediq/internal/connector/labadmin does not type-check (build first): /w/.premerge/cand-x/internal/connector/labadmin/labadmin.go:98:17: method Admin.CreateComputer already declared at /w/.premerge/cand-x/internal/connector/labadmin/labadmin.go:81:17",
+    "FAIL",
+    "FAIL\tgithub.com/skenzeriq/activediq/tools/fitness/operation\t179.038s",
+    "ok  \tgithub.com/skenzeriq/activediq/tools/fitness/oracles\t15.803s",
+    "ok  \tgithub.com/skenzeriq/activediq/tools/fitness/packaging\t127.295s"
+  ]
+}

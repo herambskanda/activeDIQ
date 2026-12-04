@@ -289,6 +289,11 @@
   "exceptions": {
     "platformAdapters": [
       {
+        "path": "tools/fitness/host",
+        "adr": "0002-deployment-model.md",
+        "reason": "the host check's test starts the check in its own process group (Setpgid) and signals the group with kill(2), which Windows has no form of; the file is //go:build !windows so the package still compiles there (b6d73c973); the check itself runs on the Linux CI host only"
+      },
+      {
         "path": "tools/fitness/host/egress",
         "adr": "0002-deployment-model.md",
         "reason": "P6 egress witness reads raw packets with AF_PACKET, which exists only on Linux: sniff_linux.go with a sniff_other.go stub that returns a typed unsupported error; the OCI lab runs on Linux hosts only"
@@ -317,6 +322,11 @@
         "path": "internal/platform/updateverify",
         "adr": "0001-technology-stack.md",
         "reason": "quarantine directory-ownership checks differ by OS: quarantine_unix.go (unix, syscall owner/mode) and quarantine_other.go (!unix, no portable owner check; returns a typed unsupported error) (T-0645)"
+      },
+      {
+        "path": "internal/platform/dchost",
+        "adr": "0001-technology-stack.md",
+        "reason": "server refuses to start on a domain controller (TM-TB16-T1, T-0851): probe_windows.go reads the product type with RtlGetVersion (a local call, no portable form) and probe_other.go is the non-Windows stub that reports a member server; Check and Enforce in dchost.go carry no OS-specific code"
       },
       {
         "path": "internal/platform/apitls",

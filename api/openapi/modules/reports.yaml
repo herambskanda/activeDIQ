@@ -425,7 +425,7 @@ paths:
       summary: Read the detail of one change-history row of a run
       description: >-
         The docked detail of one row of a change-history run (USR-06, GRP-05, CMP-03, CTC-02, OU-02: spec reports-2-second-slice 4.1, design 2). The rows read carries no per-row detail; this read does,
-        for the row whose rowKey (the object GUID) is given. The body is exactly one of five kinds, chosen by kind: edited, membership, credential, permissions, removed (the Deleted presets). Every kind carries
+        for the row whose rowKey (the change id, for a change-history run) is given. The body is exactly one of five kinds, chosen by kind: edited, membership, credential, permissions, removed (the Deleted presets). Every kind carries
         when, object and actor; the fields beyond those are the kind's own and no kind carries a field of another. A value the history does not hold (no originating time because the change was only observed, a
         replication version that was not recorded, a restore status the connection account cannot read) is a typed unknown, never an empty string, 0 or a guess (FR-09). Names only: no kind carries an old or new
         value, a password or a security descriptor (spec rule 3). actor is notRecorded for a native change (spec rule 6, DM-18.I3) and activediq, with the principal and the operation, only for a change made through activeDIQ.
@@ -1964,7 +1964,7 @@ components:
       name: rowKey
       in: path
       required: true
-      description: The rowKey of a row of the run; for a change-history run, the object's GUID.
+      description: The rowKey of a row of the run; for a change-history run, the change id (one row per change, not per object).
       schema:
         type: string
         format: uuid
@@ -3906,7 +3906,7 @@ components:
           const: unknown
     ReportRow:
       description: >-
-        One row of a stored result. rowKey is the object GUID or edge key; cells follow the page's columns.
+        One row of a stored result. rowKey is the object GUID, edge key or, for a change-history run, the change id; cells follow the page's columns.
       type: object
       required: [rowKey, cells]
       properties:

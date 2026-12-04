@@ -23,6 +23,8 @@ import (
 	"math/big"
 	"net"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -309,13 +311,35 @@ func redactNested(t testing.TB, how string, s secret.Secret) (corpus.Result, err
 			return corpus.Result{}, errors.New("unknown how " + how)
 		}
 	}
+	outs := renderings(subject)
+	pw := reveal(s)
+	enc, err := Encode(s)
+	if err != nil {
+		return corpus.Result{}, err
+	}
+	needles := []string{pw, hex.EncodeToString([]byte(pw)), fmt.Sprint([]byte(pw)),
+		hex.EncodeToString(enc), fmt.Sprint(enc), base64.StdEncoding.EncodeToString(enc), base64.RawStdEncoding.EncodeToString(enc)}
+	if o := leakIn(subject, outs, needles); o != "" {
+		return corpus.Result{}, errors.New("the secret leaked: " + how + " in " + o)
+	}
+	return corpustest.Render("no secret bytes in any rendering"), nil
+}
+
+// renderings is what subject shows of itself under the fmt verbs, both slog handlers and JSON.
+func renderings(subject any) []string {
 	var outs []string
 	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%x", "%d"} {
 		outs = append(outs, fmt.Sprintf(verb, subject))
 	}
 	var buf bytes.Buffer
-	slog.New(slog.NewTextHandler(&buf, nil)).Info("m", "r", subject)
-	slog.New(slog.NewJSONHandler(&buf, nil)).Info("m", "r", subject)
+	noTime := &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+		if len(groups) == 0 && a.Key == slog.TimeKey && a.Value.Kind() == slog.KindTime {
+			return slog.Attr{} // the handler's own clock reading, not the subject
+		}
+		return a
+	}}
+	slog.New(slog.NewTextHandler(&buf, noTime)).Info("m", "r", subject)
+	slog.New(slog.NewJSONHandler(&buf, noTime)).Info("m", "r", subject)
 	outs = append(outs, buf.String())
 	// Serialisation either fails or carries nothing of the value.
 	if j, err := json.Marshal(subject); err == nil {
@@ -324,21 +348,135 @@ func redactNested(t testing.TB, how string, s secret.Secret) (corpus.Result, err
 	if j, err := jsonv2.Marshal(subject); err == nil {
 		outs = append(outs, string(j))
 	}
-	pw := reveal(s)
-	enc, err := Encode(s)
-	if err != nil {
-		return corpus.Result{}, err
-	}
-	needles := []string{pw, hex.EncodeToString([]byte(pw)), fmt.Sprint([]byte(pw)),
-		hex.EncodeToString(enc), fmt.Sprint(enc), base64.StdEncoding.EncodeToString(enc), base64.RawStdEncoding.EncodeToString(enc)}
+	return outs
+}
+
+// leakIn returns the first of subject's renderings that holds one of the needles, or "". A word that is exactly the
+// memory address of something subject refers to is blanked first; every other text is searched as it is.
+func leakIn(subject any, outs, needles []string) string {
+	addresses := map[string]bool{}
+	addressWords(reflect.ValueOf(subject), map[visit]bool{}, addresses)
 	for _, o := range outs {
+		searched := word.ReplaceAllStringFunc(o, func(w string) string {
+			if addresses[w] {
+				return "ADDR"
+			}
+			return w
+		})
 		for _, n := range needles {
-			if strings.Contains(o, n) {
-				return corpus.Result{}, errors.New("the secret leaked: " + how + " in " + o)
+			if strings.Contains(searched, n) {
+				return o
 			}
 		}
 	}
-	return corpustest.Render("no secret bytes in any rendering"), nil
+	return ""
+}
+
+var word = regexp.MustCompile(`[0-9A-Za-z]+`)
+
+type visit struct {
+	at uintptr
+	t  reflect.Type
+}
+
+// addressWords adds every way fmt writes the address of a pointer, map, channel or func reachable from v: 0x1f
+// (%v, %#v), 1f (%x) and 31 (%d).
+func addressWords(v reflect.Value, seen map[visit]bool, out map[string]bool) {
+	switch v.Kind() {
+	case reflect.Pointer, reflect.UnsafePointer, reflect.Map, reflect.Chan, reflect.Func:
+		if v.IsNil() {
+			return
+		}
+		at := v.Pointer()
+		out[fmt.Sprintf("0x%x", at)], out[fmt.Sprintf("%x", at)], out[fmt.Sprint(at)] = true, true, true
+		if seen[visit{at, v.Type()}] {
+			return
+		}
+		seen[visit{at, v.Type()}] = true
+	}
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		if !v.IsNil() {
+			addressWords(v.Elem(), seen, out)
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			addressWords(v.Field(i), seen, out)
+		}
+	case reflect.Slice, reflect.Array:
+		if k := v.Type().Elem().Kind(); k >= reflect.Bool && k <= reflect.Complex128 || k == reflect.String {
+			return // plain values hold no address
+		}
+		for i := range v.Len() {
+			addressWords(v.Index(i), seen, out)
+		}
+	case reflect.Map:
+		for _, k := range v.MapKeys() {
+			addressWords(k, seen, out)
+			addressWords(v.MapIndex(k), seen, out)
+		}
+	}
+}
+
+// A short needle ("4142", the hex of "AB") can be spelled by what is no part of any value: where the runtime put an
+// object, and when a record was logged. Neither is a leak; the same digits anywhere else still are.
+func TestLeakSearchIgnoresAddressesAndLogTimes(t *testing.T) {
+	type inner struct{ n int }
+	type subject struct {
+		User string
+		p    *inner
+	}
+	v := subject{User: "bob", p: &inner{}}
+	addr := reflect.ValueOf(v.p).Pointer()
+	for _, form := range []string{fmt.Sprintf("%x", addr), fmt.Sprint(addr)} {
+		needle := form[len(form)-4:]
+		if o := leakIn(v, renderings(v), []string{needle}); o != "" {
+			t.Errorf("the digits %s of an address count as a leak: %s", needle, o)
+		}
+	}
+	today := time.Now().Format("2006-01-02")
+	for _, o := range renderings(v) {
+		if strings.Contains(o, today) {
+			t.Errorf("a rendering carries the time of logging: %s", o)
+		}
+	}
+}
+
+func TestLeakSearchStillFindsEveryRealLeak(t *testing.T) {
+	type inner struct{ n int }
+	p := &inner{}
+	hexAddr := fmt.Sprintf("%x", reflect.ValueOf(p).Pointer())
+	needle := hexAddr[len(hexAddr)-4:] // the worst case: the leaked text is also part of an address beside it
+	leaks := map[string]any{
+		"text": struct {
+			p *inner
+			s string
+		}{p, "x" + needle + "y"},
+		"a text of its own": struct {
+			p *inner
+			s string
+		}{p, needle},
+		"hex of raw bytes": struct {
+			p *inner
+			b []byte
+		}{p, []byte("AB")},
+		"bytes as a list": struct {
+			p *inner
+			b []byte
+		}{p, []byte("AB")},
+		"behind the pointer": &struct{ s string }{needle},
+		"a field named time": struct{ Time string }{needle},
+	}
+	needles := map[string]string{"hex of raw bytes": "4142", "bytes as a list": "[65 66]"}
+	for name, v := range leaks {
+		n := needles[name]
+		if n == "" {
+			n = needle
+		}
+		if leakIn(v, renderings(v), []string{n}) == "" {
+			t.Errorf("%s: %q is not found", name, n)
+		}
+	}
 }
 
 // --- TLS fixtures for PW-17 and PW-18 -------------------------------------------------------

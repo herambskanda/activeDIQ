@@ -13,6 +13,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/keys"
+	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant/provision"
 )
@@ -74,11 +75,7 @@ func TenantProvision(ctx context.Context, args []string, getenv func(string) str
 		return fmt.Errorf("server: open store: %w", err)
 	}
 	defer db.Close()
-	ks := keys.NewStore(kekp)
-	cp := audit.NewCheckpointer(audit.NewChainer(db), ks.KeySource())
-	// The tenant data key first: the checkpoint key is sealed under it. The checkpoint cadence is started
-	// by the server that serves the tenant, not by this command (no job registry here).
-	res, err := provision.NewTenant(ctx, caps, db, name, key, ks.Provision, cp.InitTenant)
+	res, err := provisionTenant(ctx, caps, db, kekp, name, key)
 	if err != nil {
 		return fmt.Errorf("server: provision tenant: %w", err)
 	}
@@ -88,4 +85,14 @@ func TenantProvision(ctx context.Context, args []string, getenv func(string) str
 	}
 	fmt.Fprintf(stdout, "tenant %s %s\n", res.Tenant, verb)
 	return nil
+}
+
+// provisionTenant makes the tenant for key with everything a tenant needs before it is used: its first
+// data key, its audit genesis head and checkpoint key (the data key first: the checkpoint key is sealed
+// under it) and the built-in roles. The checkpoint cadence is started by the server that serves the
+// tenant, not by the command (no job registry here).
+func provisionTenant(ctx context.Context, caps capability.Set, db *store.DB, kekp keys.Provider, name, key string) (provision.Result, error) {
+	ks := keys.NewStore(kekp)
+	cp := audit.NewCheckpointer(audit.NewChainer(db), ks.KeySource())
+	return provision.NewTenant(ctx, caps, db, name, key, ks.Provision, cp.InitTenant, rbac.SeedBuiltIns)
 }

@@ -380,7 +380,7 @@ func (b *builder) relation(id report.AnchorID) (string, error) {
 		scope := b.scopeSQL(a, alias)
 		switch a.src.Mode {
 		case report.FilterAnchor:
-			s = "(SELECT " + a.project + " FROM " + a.table + " AS " + alias + " WHERE " + scope + ") AS " + alias
+			s = "(SELECT " + a.project + " FROM " + a.table + " AS " + alias + " WHERE " + b.scopePredicate(a, alias) + ") AS " + alias
 		case report.MaskAnchor:
 			cols := append([]string{}, a.projectCols...)
 			for _, c := range a.identityCols {

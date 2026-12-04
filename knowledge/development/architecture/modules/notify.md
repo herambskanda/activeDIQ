@@ -73,3 +73,12 @@ None yet.
 
 - 2026-10-30 · T-0950 · created: `notify.settings.update`.
 - 2026-11-04 · T-1003 · HTTP operation `updateNotifySettings`, `NotifySettingsUpdate` schema, catalogue entry and `stepUp` policy row.
+
+## Consumers (T-2147)
+
+The help desk module's caller verification (`internal/modules/helpdesk/live.go`) is the first consumer of the
+mail sender outside the dispatcher. It reads the tenant relay (`settings.Store`) and sends the fixed-text code
+through `platform.Deps.Mail`, the egress-guarded `mail.Sender` the composition root builds, over TLS only
+(`helpdesk.NewMailTransport`). There is no SMS transport; an SMS send is `ErrDelivery`. Until the operator
+egress allow-list is configured in compose, a relay on a private address is refused by egress and the
+challenge is cancelled as a delivery failure.

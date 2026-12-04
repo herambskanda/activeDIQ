@@ -35,8 +35,7 @@ func (renderer) Render(_ context.Context, _ store.Tx, d delivery.Delivery) (deli
 // AC 1: queued Deliveries due now; the job attempts each once and records its state.
 func TestJobAttemptsEachDueDeliveryOnce(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		ten := tenanttest.Seed(t, d.ExecOwner, "t1")
 		db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 		if err != nil {

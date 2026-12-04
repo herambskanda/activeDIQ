@@ -39,7 +39,7 @@ scope decision, not a platform asymmetry.
 | Directory read-scope producer | **Built (T-0880, T-0881, T-0882).** `authz.ReadScope` and the EP-6 `ScopeEvaluator` host (T-0880), the `ou_one_level` root kind (T-0881), and the one producer `rbac.ReadScopes.For` with the read oracle `authz.Evaluator.AuthorizeRead` (T-0882). The old per-object post-filter over candidates, which had no callers, is deleted. **Wired in `compose/server` (T-0916, `readscopes.go`):** `rbac.OwnerStatus` over `authn_accounts` (active only), `rbac.ObjectConnections` over `directory_objects` (one connection, else ok=false), `buildReadScopes(authorizer, module.Contributions)`, and the directory module's `txScopes` adapter (opens the tenant tx) for `directory.ReadScopes`, over `platform.Deps.ReadScopes`; search and report runs both receive it | §4 |
 | Inventory rows | `directory_objects` (migration 0033) holds `connection_id`, `object_guid`, `nc_guid`, `parent_guid`, `ancestry uuid[]`, `kind`, `state`, `lockout_time`, `pwd_last_set`, `account_expires`, `attributes jsonb`, `observed_at`. Links are in `links` (0012). **Row B3 (T-0958, migration 0061) added** the GIN index `directory_objects_by_ancestry`, the D7 inputs (`user_account_control`, `primary_group_id`, `last_logon_timestamp`, `spn_present`, `inputs_read`) and the D4 tables `inventory_domain_policies`, `inventory_psos`, `inventory_pso_applies`. **Row B6 (T-0961, migration 0068) added** the group closure `inventory_group_members` and its dirty set `inventory_group_closure_dirty`. Row P2 (T-0948, migration 0059) is built: `Populate` takes a per-(tenant, connection) advisory lock and refuses non-READ COMMITTED transactions (DM-16.I10); `ancestry_complete` is derived by the writer on every upsert (`objects.go`, `upsertObjectSQL`), a move rewrites every descendant's `ancestry` in the same transaction (`rewriteDescendants`, found by `ancestry @>` until B3's GIN index) and `repairCompleteness` walks `parent_guid` to set or clear the flag below a row that arrived or changed Row P1 (T-0949, migration 0063) is built: `nc_sync_passes` (one row per tenant, connection, NC) holds `last_pass_at` and `state` (`ok`, `resync_required`, `paused`). `Writer.RecordPass` sets the pass as-of (start of the read) in the cycle's transaction and `Ingest` calls it on the last batch for each `Cycle.PassNCs`, so a quiet domain is fresh; `Writer.MarkNC` records resync or pause; `Reader.Freshness` returns `[]report.NCWatermark` and the `report.Label` result, with `DefaultStalenessThreshold` = 60 min | §3.4, §4.5, rows P1, **P2**, B3, B6 |
 | Run path (`modules/reports`, `modules/reports/run`) | **Built (T-0959, row B4).** Migration 0064 (`report_runs`, `report_run_rows`, both guard triggers) and 0065 (`report_runs_insert_guard`: a run is born queued, attempt 0, no result; T-1061), `run.Service` (`Create`, `Cancel`, `Retry`, `Read`/`ReadAccess`, `Page`, `List`), the `reports.run` and retention job kinds, the six run operations of the API, RP4 and RP9 landed. **T-1105 added the two library reads** (`listReportDefinitions`, `getReportDefinition`, `modules/reports/definitions.go`, §3.6). The export operations are built in row B9 (T-0963); the schedule operations are built in row B11 (T-0965, §8.1); only `listReportRunPolicyTargets` answers 501 | §6, §9, row B4 |
-| Console screens (`web/src/modules/reports`) | **Built (T-0966, row B12 part 1; export and schedule are B12b, T-0902).** Routes `/reports` (library) and `/reports/<id>`; the run starts when the report opens and the grid reads `listReportRunRows` (500 a page, server sort, windowed DataGrid). Client state is the URL plus `use-definitions.ts` and `use-report-run.ts` (start, poll `getReportRun`, cancel, retry). The stale banner and header chip render `ReportFreshness.stale[]` (connection name, cause, age) and the hidden-group banner renders `ReportRun.hiddenGroups[]` (count, `locked` removes Show), all from the API (T-1074); the console derives neither. Open gaps: no report+object composite hit (T-1075), subject reports use the ds `ObjectPicker` (`subjects.tsx`; GUIDs in the URL as `s=`; T-1076) and the ds `Link`, live-stack check (T-1077) | §6, row B12 |
+| Console screens (`web/src/modules/reports`) | **Built (T-0966, row B12 part 1; export and schedule are B12b, T-0967: built, see the next sentence).** **T-0967 adds:** routes `/reports/schedules`, `/reports/schedules/<id>` (list, filters, detail sheet, bulk Pause/Resume with external-recipient confirmation and TOTP step-up) and `/reports/<id>/runs/<runId>?export=<id>` (run details, file delete); `ReportRoute` dispatches the three shapes; Export menu is built from `definition.exportFormats`; downloads use `reportExportFileLink()` in `web/src/api/client.ts`; permissions come from `GET /auth/session` (if it fails the controls show and the API decides); the schedule sheet runs the on-screen `View` pinned to `definition.version`, previews the Action server-side (debounced) and requires confirmation when the external set changes. Routes `/reports` (library) and `/reports/<id>`; the run starts when the report opens and the grid reads `listReportRunRows` (500 a page, server sort, windowed DataGrid). Client state is the URL plus `use-definitions.ts` and `use-report-run.ts` (start, poll `getReportRun`, cancel, retry). The stale banner and header chip render `ReportFreshness.stale[]` (connection name, cause, age) and the hidden-group banner renders `ReportRun.hiddenGroups[]` (count, `locked` removes Show), all from the API (T-1074); the console derives neither. Open gaps: no report+object composite hit (T-1075), subject reports use the ds `ObjectPicker` (`subjects.tsx`; GUIDs in the URL as `s=`; T-1076) and the ds `Link`, live-stack check (T-1077) | §6, row B12 |
 | `platform/export` | CSV, XLSX and PDF encoders (HTML is `platform/htmlx`), `export.Cell`, `Source`, `Run`, `RunToBlob` (T-0150), the canonical `Digest`/`Digester` and `Unknown()`. **Built (T-0963, row B9):** `modules/reports/export` (service, `reports.export` job, About block), migration 0065, RP5 landed. **PDF and HTML built (T-0964, row B10)**, §7.1b | §7, rows B9, B10 |
 | `platform/chartimg` | **Decided, not built (ADR-0014, ratified 2026-11-15; build T-2135, fitness `fitness-chartimg` CI1–CI5 T-2134).** The one chart-image renderer: typed chart spec + stored run rows → `Scene` → PNG (`x/image/vector`, embedded Plex TTF, integer layout) and SVG. PDF embeds the PNG as a Flate image XObject, PNG export and inline mail image (`Content-ID`, no attachment fallback) use the same pixels, HTML export uses the SVG. Limits 2,400×1,600 px, 4 MiB, 5 s deadline, `GOMAXPROCS/2` concurrent; no network or filesystem | EB-5 §4.2, §6.3, §6.4, FR-GC-19, AC-GC-13 |
 | `platform/jobs` | Kinds, `ModeDefault` and `ModeManagedTx`, queue, leases, and the DM-44 `Schedule` value (T-0951: recurrence, IANA zone, DST rules, `Check` fires a missed run once). **The stored schedule table and the tick loop are not built** (T-0951 follow-up) | §8, row P4 |
@@ -501,7 +501,7 @@ equals a pure-Go reference function `inventory.DeriveUserState(inputs, now)`. Th
   lateral join over `{rel.pso}` sketched above: the PSO values come from `inventory_psos` through the
   `psoval` input Rel and only the PSO's name goes through the `pso` MaskAnchor (identity `rdn`).
 - **ad-expert corrections to spec §6.4** (T-0958 consult): the lockout test is inclusive
-  (`now <= lockoutTime + duration`); the stored duration 0 and MinInt64 both mean "until unlocked"; expired is
+  (`now <= lockoutTime + duration`); the stored *lockout* duration 0 and MinInt64 both mean "until unlocked" (for a *max age* only MinInt64 means never; a raw 0 is Unknown, T-1549); expired is
   strictly `now > pwdLastSet + max age`; a negative `pwdLastSet` or `accountExpires` is Unknown; PSOs do not
   apply to computers or krbtgt.
 - **Deviations to know.** (1) The test oracle is the test function `world8.derive`, not an exported
@@ -514,7 +514,7 @@ equals a pure-Go reference function `inventory.DeriveUserState(inputs, now)`. Th
   `pso_precedence_not_read`, `pso_interval_not_read`, `domain_policy_not_read` (domain row or interval
   missing), `account_inputs_not_read` (uac, SID or logon name missing: the policy cannot be chosen, so it
   fails closed). They are evaluated in the same query from the same CTE row as the state. (3) The codec refuses a stored max age of 0 (`UnverifiedValue`), so
-  that value stays "not read" and shows Unknown although the expert says it means never. (4) The
+  that value stays "not read" and shows Unknown. LAB-PW-11 (T-1549) confirmed Windows never stores 0 for a max age ("never" is `MinInt64`), so Unknown is right; the earlier note that the expert said 0 means never was wrong. (4) The
   global-security-group filter on group-linked PSOs is not applied (`groupType` is jsonb and a Rel cannot
   project it); the Windows lab decides. (5) `probable_service_account` is the SPN leg only; the
   DONT_EXPIRE plus tenant pattern list leg needs a text bind route. (6) `Datasets()` is not wired to
@@ -783,6 +783,18 @@ Each is in review under §3.3's own rule ("a dataset that needs another function
 - Published is not installed: the row is the directory's record, `observed_at` is the as-of, and an empty
   directory is zero rows with the sync's freshness label.
 
+**(d2) Grouping-logic reports: USR-12, USR-13, GRP-06, CMP-04 (T-1113).** Four library definitions, no new handler:
+
+- `inventory.users` gains the Count columns `group_count` (explicit groups, primary group left out),
+  `group_count_with_primary` and `group_count_effective` (closure: nested groups and the primary group; empty while
+  the connection's closure is dirty, cut or over budget). They read the `mgrp` `FilterAnchor` (in-scope live groups),
+  so an out-of-scope group is never counted (RP11). `only_primary_group` is a bit about the user's own edges: the one
+  group it is linked to is its primary group, in or out of scope; GRP-06 reads it with `primary_group_id = 513`.
+- `inventory.computers` gains `dns_host_name_count` (computers in scope with the same DNS host name, case-insensitive,
+  the row itself included) over the `twin` `FilterAnchor`, served by `directory_objects_by_dns_key` (0116).
+- The SPN choice of CMP-04 is not shipped: the sync stores only whether an SPN exists (T-2474). The `Member of` list
+  of USR-13 is not shipped (T-2475). Manager Based Users is the one preset with `requires` (`manager_guid`, user).
+
 **(e) Policy rows: SYS-01 over `inventory.policies` (D12).**
 
 - **Grain: one row per policy**: the domain policy of each NC, each `msDS-PasswordSettings`, and, when
@@ -826,7 +838,8 @@ Each is in review under §3.3's own rule ("a dataset that needs another function
   `removed` (Deleted presets: `deletedAt` on or before, `state` `removed_restore_unknown`, `restorableUntil` always
   typed unknown with its reason). Every kind carries `when`, `object` (logon name, domain, OU path, DN as attributes)
   and `actor` (`notRecorded`, or `activediq` with principal and `operationId`). Unknowns are typed cells, never
-  empty or zero. The read behind it is T-2117; until then it answers 501 (`pending.go`).
+  empty or zero. The read behind it is implemented (T-2551; data: T-2591, §3.3b): `run.Service.RowDetail`, gated like `listReportRunRows` (`OpRowDetail`); an unknown row or a non-change-history run answers 404 `row_not_found`.
+  Detail is frozen with the run in `report_run_rows.detail`; in-scope membership names in `report_run_row_members` (migration 0119, purged with the run). The names are a stored snapshot (a deviation from "never cell text": inventory has no personal-value producer for directory names; same treatment as names in cells). `gapMinutes` is always typed unknown (no previous-observation source); change kind `unknown` renders as `edited`.
 - A PSO row's own name is its own identity (row anchor `dom` makes the row visible); a PSO is **not** a
   `MaskAnchor` identity here because the row is the PSO. The `policy_source` masking of `inventory.users`
   (§3.3) is unchanged.
@@ -844,6 +857,64 @@ build ticket, `devops-engineer` wires it):
 
 RP11 runs for the three affected datasets with the worlds named above. RP16 is what makes "no AST
 node outside §3.2" a check and not a sentence.
+
+### 3.3b Change-history runs: row key, what a run freezes, and the data behind the row detail (T-2591, for T-2551)
+
+**Row key.** A run of `inventory.object_changes` has one row per *change*, so its `report_run_rows.row_key` is
+`change_id` (canonical lower-case UUID, from `directory_object_changes`), not the object GUID: an object
+changed ten times is ten rows, and the key must be unique per run (PK `(tenant_id, run_id, row_key)`). The
+contract's `rowKey` (`format: uuid`) therefore carries the change id for change-history runs; the object is
+addressed inside the detail by `object.objectGuid`. A client never derives anything from `rowKey` beyond
+passing it back. The member dataset `inventory.object_change_members` (rows are `(change, member, side)`) is
+not a run dataset of its own: a run reads it, under its scope, to freeze member references (below).
+
+**What a run freezes (ADR-0010 rule 3).** The detail of every kind except the names of a membership change
+is served from the stored row cells alone, so it never re-queries a dataset: `change_kind`, `observed_at`,
+`object_guid`, `name`/`sam_account_name`/`dn` (snapshots at the change), `attributes_changed` (names only),
+`actor` (`not_recorded` | `activediq`), `operation_id`, `operation_principal`, and the four member counts
+`members_added`, `members_removed`, `members_added_out_of_scope`, `members_removed_out_of_scope`, all computed
+once under the run's scope at run time. A member outside the scope is **counted, never named**.
+The names of a membership change are **not** in the stored row. A page that compiled a query over
+`inventory.object_change_members` would break ADR-0010 rules 3 and 4 and would bypass the personal-value
+rule (amendment 1: names are `PersonalRef`s resolved by `personal.Resolve`). So the decision is: T-2551
+freezes the in-scope member GUIDs of each membership change at run time as stored references (never cell
+text), and the names page pages those and resolves names through `personal.Resolve`, never through a
+dataset query; exports carry no member names. The dataset `inventory.object_change_members` is what the run
+reads while it is `running` to build those references. Counts stay as frozen. Review (reporting-engineer,
+T-2591): row key agreed; the live names read refused, hence this rule.
+
+**Kinds.** `change_kind` is `created | edited | moved | renamed | deleted | credential | permissions | unknown`.
+`credential` is a change to `pwdLastSet` (a password change or reset; no value is ever stored) or another
+credential attribute, `permissions` a change to the security descriptor, `unknown` a change the history
+cannot classify (for example `pwdLastSet` when the earlier or the later read never read it). One observation
+of one object is one row per class: the ordinary row (kind of the change, ordinary attributes) plus a
+credential, permissions or unknown row when such an attribute changed. Membership is not a kind: member
+changes are always the group's own `edited` row with the attribute `member` (one per observation), never
+attached to another row of the observation, so its operation link is decided from `member` alone (a native
+member change beside an activeDIQ attribute edit is not credited to the operation, and the reverse); and the detail kind `membership` is chosen by the read when the
+change has member rows. No security descriptor is stored today, so `permissions` rows start when the sync
+stores one; until then the detail's `descriptorRead` is `false` (contract).
+
+**Actor.** `operation_id` and `operation_principal` are set only when activeDIQ wrote the change: the
+operation runner's `OnApplied` hook records what each applied directory step wrote
+(`inventory_operation_effects`: attribute names, the non-secret values written, the member GUIDs added or
+removed, and the step's write window) and the sync links an observed change to an effect on the same object,
+written inside the observation interval, only when **what was observed matches what the operation wrote**
+(T-2591, security review): every attribute of the change is named by the effect and its observed value equals
+the written value; a password reset (`pwdLastSet`, no value stored) matches only when the observed time lies
+in the step's write window plus 60 s of clock skew; a member change matches only for a member GUID the effect
+added or removed, on the same side, and each member is linked on its own, so one observation can yield an
+activeDIQ `[member]` row and a native one. Attributes the sync does not store as comparable values
+(`lockoutTime`, `accountExpires`, `lastLogonTimestamp`, SPN presence) are never linked by value. A change not so matched,
+a native change, a create (no GUID until the sync sees it) and any change before this ticket have both NULL:
+the actor is `notRecorded`, never a guessed user. This is a heuristic with a fail-safe direction (a native
+overwrite is never credited to activeDIQ; an activeDIQ change may stay `notRecorded`); a native change that
+writes the same value as the operation inside the interval is indistinguishable and is linked. Origin time and replication version are not recorded in
+v1 (no replication metadata is delivered): `when.basis` is `observed` and attribute `originAt` / `version`
+are typed unknown until a source exists.
+
+**Scope of member rows.** `inventory.object_change_members` carries the changed group's GUID and anchors on
+both the group and the member: a row exists only when the group AND the member are in the viewer's scope.
 
 ### 3.4 Definitions, presets and the AST a run executes
 
@@ -940,7 +1011,7 @@ replicated-logon thresholds (spec §6.4) is `Min: 30` on USR-03's `days` paramet
   start-up.
 
 **As built (T-0960, row B5): `internal/modules/reports/library`.**
-- **Files.** `usr-01.v1.json`, `usr-02.v1.json`, `usr-03.v1.json`, `usr-05.v1.json` (lower case, one file per
+- **Files.** `usr-01.v1.json`, `usr-02.v1.json`, `usr-03.v1.json`, `usr-05.v1.json`, plus the T-1478 v2 files (usr-03 is v3: main's v2 from T-1485 is immutable and keeps dn) (lower case, one file per
   (ID, version)); `LOCK` (sha256sum lines, RP7 checks it in CI); `crosswalk.tsv` (all 54 ME names of spec §6.2:
   name, report ID, title, preset, pending note). `Load(fsys, Options{Datasets, Registry})` is strict (unknown
   member, bad operator, file name not `<id>.v<n>.json`, a hash that differs, a file not in `LOCK`, a listed file
@@ -949,8 +1020,8 @@ replicated-logon thresholds (spec §6.4) is `Min: 30` on USR-03's `days` paramet
   method that changes a definition.
 - **Search.** `Resolve(name)` is an exact ME name (case, hyphen and spacing do not matter: "Locked-Out Users");
   `Search(q, n)` ranks exact name, name prefix, every word in a name, then report title or ID. A name whose
-  report or preset is not shipped answers with `Available=false`; "Users Without Managers" is pending on
-  T-1041 (the `manager` attribute is not collected). The crosswalk and the presets must agree both ways at load.
+  report or preset is not shipped answers with `Available=false`; "Users Without Managers" ships as USR-01 v2
+  preset `without_manager` (T-1478). The crosswalk and the presets must agree both ways at load.
 - **Locked hidden groups.** `HiddenGroup.Locked` is a narrowing the admin cannot undo: the rows are counted in the
   run header and `ShowHidden` naming it is refused (`unknown_parameter`). USR-03 uses it for `sync_off`
   (AC-16): rows of a domain with `msDS-LogonTimeSyncInterval = 0` (dataset column `logon_sync_interval_days`) are
@@ -962,8 +1033,10 @@ replicated-logon thresholds (spec §6.4) is `Min: 30` on USR-03's `days` paramet
   (`service_accounts`, showable, reason column in the grid).
 - **Dataset columns added to `inventory.users`** (`logon_recorded`, `days_since_logon`, `days_to_account_expiry`,
   `logon_sync_interval_days`; `directory/inventory/datasets*.go`): RP11 still passes, they hold ints and enums only.
-- **Deviations from spec §6.2, each closed by T-1041 (a v2 file then):** "OU path" is the `dn` column (allowed by
-  the DN disclosure rule); no "Manager" column and no "Users Without Managers" preset; USR-03 shows one more
+- **v2 (T-1478).** `usr-01/02/03/05.v2.json` swap `dn` for the scope-masked `ou_path` column (the `ou_path_is_dn`
+  caveat is gone from them); USR-01 v2 adds `manager_name` and the `without_manager` preset (`has_manager = false`
+  and `manager_read_state = not_observed`, so a user whose manager was never read is not listed as lacking one).
+  The v1 files stay and are in `LOCK`. Remaining deviation from spec §6.2: USR-03 shows one more
   column (`probable_service_account_reason`). Not done: the per-domain threshold floor
   `max(30, interval)` (the floor is 30 for every domain).
 - **Served by the API (T-1105): `modules/reports/definitions.go`.** `Handlers.Library` (an interface over `List`, `Search`,
@@ -1213,36 +1286,10 @@ and `Via` grants contribute nothing. A target is built from the inventory row wi
 
 ### 4.7 Search consumes the same scope (T-0875, m2-plan decision 4)
 
-> **2026-10-31, ADR-0011 (`proposed`, T-1093):** universal search moves to the inventory. It is one statement
-> compiled by `reportsql.CompileSearch`, trimmed by the `scopeSQL` of §4.3 in that statement, and it uses no
-> `Admits`. The live path below stays only until T-1127 deletes it, together with `SearchRoots` and `Admits`.
-
-`GET /directory/users` (`modules/directory`) trims to the caller's `ReadScope` for `directory.read`. The
-design choice (directory-engineer): **push the include roots to the directory, then decide each result
-in memory** rather than filter through inventory.
-
-- **Producer.** `directory.ReadScopes` is a one-method port (`ReadScope(ctx, tenant, chain, perm)`); the
-  composition root implements it over `rbac.ReadScopes.For` and a transaction (T-0916). The handler
-  names the chain from the console session only: a token principal does not carry its token, so it is
-  refused (403) rather than read with its owner's wider scope. No producer, `ErrOwnerDead`,
-  `ErrTokenRefused`, `ErrUnsupportedChain` and `ErrDenied` are 403 and search nothing.
-- **Roots.** `ReadScope.SearchRoots(connection)` gives the include roots of the grants that can admit
-  anything (naming context and subtree become `SUBTREE`, one-level `ONE_LEVEL`). `client.UserSearch`
-  sends them as the `ScopedSearch` roots, so the directory returns nothing outside every include. A
-  scope with no roots in the connection answers empty without a directory call.
-- **Decision.** Excludes, the token layer and chain completeness are not roots. `ReadScope.Admits(ObjectView)`
-  decides each result from its live parent chain (the entry's `parent_guid`, then one container read per
-  distinct parent per search, memoised, budget 2000 reads). Chains come from the directory, never from
-  inventory ancestry, which is stale until P2. An incomplete chain, a loop, a vanished parent or a spent
-  budget is not admitted. `Admits` is a second renderer of the terms (beside the SQL one) and lives in
-  `authz`, the only package besides `reportsql` that may read `Terms`/`Token` (RP2); the rbac property test
-  `Test_ReadScope_matches_read_oracle` holds it to `AuthorizeRead` for every object.
-- **Counts after trimming (LF-39).** The 1,000-match cap and the limit count admitted users only; the
-  response has no count and no truncation mark.
-- **Known limits.** An OU root is sent with the forest root as `nc_guid` (a scope term carries no NC), so
-  a child-domain OU root relies on the connector resolving the GUID on the bound DC. The token layer is
-  applied after the query, not pushed into the roots, so a narrow token on a broad grant reads more
-  candidates than it returns.
+> **ADR-0011, T-1474:** universal search is one statement compiled by `reportsql.CompileSearch` and trimmed by
+> the `scopeSQL` of §4.3 in that statement. The live-LDAP user search (`GET /directory/users`, `client.UserSearch`)
+> and its in-memory scope decision (`ReadScope.SearchRoots` and `ReadScope.Admits`, with `ObjectView`) were
+> deleted by T-1474; `reportsql` is the only package that renders a scope (RP2, SE1).
 
 ### 4.7a As built (T-1095): the search index, the statement and the port
 
@@ -2065,7 +2112,7 @@ Every check has a failing fixture.
 | ID | Kind | Fails when | Enforces |
 | --- | --- | --- | --- |
 | RP1 | static (FF-SP2 `sqlconst`) | a conversion to `reportsql.CompiledSQL`, or a composite literal of `reportsql.Query`, appears outside `store/reportsql`; or `report.SQL` is called with a non-constant argument | P5 rule 3; §3.3 |
-| RP2 | static | `(authz.ReadScope).Terms` or `.Token` is called outside `authz` and `store/reportsql`, or `authz.NewReadScope` outside `rbac` and `authz` (non-test files) | one producer, one renderer (§4) |
+| RP2 | static | `(authz.ReadScope).Terms` or `.Token` is called outside `store/reportsql` (T-1474), or `authz.NewReadScope` outside `rbac` and `authz` (non-test files) | one producer, one renderer (§4) |
 | RP3 | static | under `internal/modules/reports/**`, a package other than `…/reports/run` calls `reportsql.Compile`, `CompileCount` or `Exec` | ADR-0010 rule 4 |
 | RP4 | test (B4) | `Test_expired_run_is_not_served`; also: the row trigger refuses an insert or update once the run is `succeeded`, and the state trigger refuses every edge not in §6.2 | ADR-0010 rules 2 and 5; §6.2 |
 | RP5 | test (B9) | `Test_export_digest_equals_run_digest` | ADR-0010 rule 4, AC-50 |

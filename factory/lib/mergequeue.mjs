@@ -84,27 +84,45 @@ export function orderDoneQueue(done, all) {
  * @param {object} ctx
  * @param {object} dispatcherState result of readDispatcherState
  * @param {boolean} dispatcherAlive a stale gate record from a dead dispatcher is not shown
- * @returns {{waiting: string[], in_gate: {id: string, ids: string[], started_at: string}|null,
- *   in_gates: {id: string, ids: string[], started_at: string}[], last_merged_at: string|null,
+ * @returns {{waiting: string[], held: {id: string, after: string[]}[], in_gate: {id: string, ids: string[], started_at: string, later?: string[]}|null,
+ *   in_gates: {id: string, ids: string[], started_at: string, later?: string[]}[], last_merged_at: string|null,
  *   drain: {until: string, reason: string|null, by: string|null}|null}}
  */
 export function buildMergeQueue(ctx, dispatcherState, dispatcherAlive) {
   const all = listEntities(ctx, 'tickets');
   const lanes = dispatcherAlive ? dispatcherState.merge_gates ?? [] : [];
+  const members = (gate) => (gate.tickets?.length ? gate.tickets : [gate.ticket]);
+  const claimed = new Set(lanes.flatMap(members));
+  const byId = new Map(all.map((t) => [t.id, t]));
+  // A lane keeps its whole train while a refused one is split into further runs: show what is under test now, and
+  // apart from it the members still to be tested. A member that has merged meanwhile, or was sent back, is neither.
   const inGates = lanes.map((gate) => {
-    const ids = gate.tickets?.length ? gate.tickets : [gate.ticket];
-    return { id: ids[0], ids, started_at: gate.started_at };
-  });
-  const claimed = new Set(inGates.flatMap((g) => g.ids));
+    const open = members(gate).filter((id) => {
+      const t = byId.get(id);
+      if (!t) return true;
+      return t.status === 'done' && !(t.links?.merged && Date.parse(t.links.merged) >= Date.parse(gate.started_at));
+    });
+    if (!open.length) return null;
+    const testing = open.filter((id) => !gate.now || gate.now.tickets.includes(id));
+    const ids = testing.length ? testing : open; // between two runs of a split
+    return {
+      id: ids[0], ids, started_at: (testing.length && gate.now?.started_at) || gate.started_at,
+      ...(open.length > ids.length ? { later: open.filter((id) => !ids.includes(id)) } : {}),
+    };
+  }).filter(Boolean);
   const waiting = orderDoneQueue(
     all.filter((t) => t.status === 'done' && isCodeType(ctx.config, t.type) && t.links?.worktree
-      && !mergeHold(t, ctx.config) && !claimed.has(t.id)),
+      && !mergeHold(t, ctx.config) && !claimed.has(t.id) && !(t.merge_after ?? []).length),
     all,
   ).map((t) => t.id);
+  // Step 2a: a ticket held back because it clashes with another member of its train is not "waiting" for the gate.
+  const held = all.filter((t) => t.status === 'done' && (t.merge_after ?? []).length && !claimed.has(t.id))
+    .map((t) => ({ id: t.id, after: [...t.merge_after] }));
   const merged = all.map((t) => t.links?.merged).filter(Boolean).sort();
   const drain = readMergeDrain(ctx);
   return {
     waiting,
+    held,
     in_gate: inGates[0] ?? null,
     in_gates: inGates,
     last_merged_at: merged.at(-1) ?? null,

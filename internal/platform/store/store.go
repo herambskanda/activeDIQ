@@ -253,6 +253,8 @@ const roleRisk = `SELECT x.rolname, CASE
 		WHEN has_database_privilege(x.oid, current_database(), 'TEMPORARY') THEN 'has TEMPORARY on the database'
 		WHEN EXISTS (SELECT 1 FROM pg_proc p WHERE ` + largeObjectFunction + ` AND has_function_privilege(x.oid, p.oid, 'EXECUTE'))
 			THEN 'role that can EXECUTE a large-object function (the installer must REVOKE EXECUTE on the pg_catalog lo_* functions, loread and lowrite FROM PUBLIC)'
+		WHEN EXISTS (SELECT 1 FROM pg_proc p WHERE ` + sharedChannelFunction + ` AND has_function_privilege(x.oid, p.oid, 'EXECUTE'))
+			THEN 'role that can EXECUTE a cross-tenant channel function (the installer must REVOKE EXECUTE on pg_notify, pg_logical_emit_message and the session-level pg_advisory_lock family FROM PUBLIC, T-2558)'
 	END AS risk
 	FROM pg_roles x
 	WHERE pg_has_role(session_user, x.oid, 'MEMBER')
@@ -267,6 +269,17 @@ const roleSwitched = `SELECT session_user::text, current_user::text, session_use
 // rest of the family. A pattern, not a list, so a function a later PostgreSQL adds is covered. The
 // pattern is a literal: nothing here is built from input.
 const largeObjectFunction = `p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE 'lo\_%' OR p.proname IN ('loread', 'lowrite'))`
+
+// sharedChannelFunction selects, as alias p over pg_proc, the functions through which a tenant transaction can reach
+// every other tenant over a channel row-level security does not cover (T-2558): pg_notify (a message every
+// session listening on that channel receives, whatever its tenant), pg_logical_emit_message (a record in the WAL
+// that every logical-decoding consumer reads) and the SESSION-level advisory locks pg_advisory_lock,
+// pg_advisory_lock_shared, pg_try_advisory_lock and pg_try_advisory_lock_shared (a lock that outlives the
+// transaction in a namespace shared by all tenants and by the migration runner). The transaction-level
+// pg_advisory_xact_lock family is NOT matched: it ends with the transaction and our triggers use it. A literal:
+// nothing here is built from input. Keep in step with tools/fitness/tenancy/roles.go, storetest and pgharness.
+const sharedChannelFunction = `p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname IN ('pg_notify', 'pg_logical_emit_message')
+	OR p.proname ~ '^pg_(try_)?advisory_lock(_shared)?$')`
 
 const productSchema = `n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%'`
 
@@ -561,6 +574,9 @@ func (x tx) refused(sql string) error {
 }
 
 func (x tx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if err := refuseRewriter(args); err != nil {
+		return pgconn.CommandTag{}, err
+	}
 	if err := x.refused(sql); err != nil {
 		return pgconn.CommandTag{}, err
 	}
@@ -568,17 +584,63 @@ func (x tx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTa
 }
 
 func (x tx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if err := refuseRewriter(args); err != nil {
+		return nil, err
+	}
 	if err := x.refused(sql); err != nil {
 		return nil, err
 	}
-	return x.t.Query(ctx, sql, args...)
+	rows, err := x.t.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return ownedRows{r: rows}, nil
 }
 
 func (x tx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if err := refuseRewriter(args); err != nil {
+		return errRow{err}
+	}
 	if err := x.refused(sql); err != nil {
 		return errRow{err}
 	}
-	return x.t.QueryRow(ctx, sql, args...)
+	return ownedRow{r: x.t.QueryRow(ctx, sql, args...)}
+}
+
+// refuseRewriter returns ErrQueryRewriter when the arguments hand pgx a custom pgx.QueryRewriter.
+// pgx calls RewriteQuery(ctx, *pgx.Conn, ...) on it, which gives the body the raw connection and with it
+// everything Tx withholds. pgx does not look only at the first argument: it consumes every leading
+// QueryExecMode, QueryResultFormats, QueryResultFormatsByOID and QueryRewriter (the last rewriter wins),
+// so this walks the same prefix and stops where pgx does. In that prefix only pgx.NamedArgs and
+// pgx.StrictNamedArgs may appear as a rewriter (they ignore the connection), and at most once. The match
+// is on the concrete type, so a pointer to either, or a struct that embeds NamedArgs and overrides
+// RewriteQuery, is refused. The other option types are refused with ErrQueryOption: QueryResultFormats
+// and QueryResultFormatsByOID always, QueryExecMode unless it is one of the modes that bind parameters
+// on the server (safeExecMode); QueryExecModeSimpleProtocol interpolates them client-side, which is the
+// SQL-20 refusal Open applies to the DSN (T-1358). It applies to the hook's Tx as well: no caller needs a custom rewriter.
+func refuseRewriter(args []any) error {
+	rewriters := 0
+	for _, a := range args {
+		switch m := a.(type) {
+		case pgx.QueryExecMode:
+			if !safeExecMode(m) {
+				return ErrQueryOption
+			}
+			continue
+		case pgx.QueryResultFormats, pgx.QueryResultFormatsByOID:
+			return ErrQueryOption
+		case pgx.NamedArgs, pgx.StrictNamedArgs:
+			rewriters++
+			if rewriters > 1 {
+				return ErrQueryRewriter
+			}
+			continue
+		case pgx.QueryRewriter:
+			return ErrQueryRewriter
+		}
+		break
+	}
+	return nil
 }
 
 // guardSQL is the check every statement of a transaction body passes before it is sent.
@@ -588,8 +650,20 @@ func guardSQL(sql string) error {
 		return ErrTxControl
 	case isRoleSettingChange(sql):
 		return ErrServerSettings
+	case isChannelStatement(sql):
+		return ErrSharedChannel
 	}
 	return nil
+}
+
+// safeExecMode reports whether m is a pgx execution mode that sends parameters to the server for binding.
+// Default deny: QueryExecModeSimpleProtocol, and any mode added later, is refused until reviewed.
+func safeExecMode(m pgx.QueryExecMode) bool {
+	switch m {
+	case pgx.QueryExecModeCacheStatement, pgx.QueryExecModeCacheDescribe, pgx.QueryExecModeDescribeExec, pgx.QueryExecModeExec:
+		return true
+	}
+	return false
 }
 
 // noTenant is the zero tenant.ID: the transaction has no tenant (WithPlatform).

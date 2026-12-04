@@ -3,7 +3,7 @@
 // The "CI" in the fixture repo is check.mjs: it prints one fitness-style finding per line of
 // violations.txt (file|line|message) and one failed make target per line of targets.txt, to stderr,
 // and exits 1 when it printed anything — the shape of `make -k ci` over fitness-profiles.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -191,6 +191,7 @@ test('gate commands get a Go build cache of their own, not the shared one', asyn
     const env = gateEnv(f.ctx);
     assert.equal(env.GOCACHE, path.join(f.ctx.stateDir, 'gocache'));
     assert.equal(env.PATH, process.env.PATH, 'the rest of the environment passes through');
+    assert.equal(env.ACTIVEDIQ_TEST_PG_POOL, 'gate', 'the gate has PostgreSQL test slots of its own');
     // The command the gate actually spawns sees it (baseline and candidate runs both write a log).
     const t = await branchWith(f, 'T-0001', [], { 'cache.mjs': "console.log('GOCACHE=' + process.env.GOCACHE);\n" });
     const prev = process.env.GOCACHE; process.env.GOCACHE = '/shared/go-build';
@@ -504,6 +505,11 @@ const JOBS = {
     moved: 'internal/directory/x/y.go:30:9: conversion to authz.ObjectID is forbidden',
     other: 'internal/directory/x/z.go:3:2: conversion to authz.ObjectID is forbidden',
   },
+  'fitness-search': {
+    line: 'internal/modules/reports/export/e.go:5 SE1 [scope-renderer]: ReadScope.Terms is called outside authz and store/reportsql',
+    moved: 'internal/modules/reports/export/e.go:9 SE1 [scope-renderer]: ReadScope.Terms is called outside authz and store/reportsql',
+    other: 'internal/modules/users/u.go:6 SE1 [scope-renderer]: Admits is called outside authz',
+  },
   'fitness-grantbootstrap': {
     line: 'internal/modules/rbac/grant.go:55:4: reference to GrantBootstrap',
     moved: 'internal/modules/rbac/grant.go:70:4: reference to GrantBootstrap',
@@ -553,6 +559,16 @@ const JOBS = {
     line: 'internal/platform/fleetca/sign.go:30 FCS-1 [key-use]: the server CA key is unsealed outside SignServerLeaf',
     moved: 'internal/platform/fleetca/sign.go:34 FCS-1 [key-use]: the server CA key is unsealed outside SignServerLeaf',
     other: 'migrations/0090.sql:4 FCS-5 [tenant-id]: fleet_server_ca is installation scope: no tenant_id column',
+  },
+  'fitness-merge-order': {
+    line: 'M5: FAIL T-1002 (9f3c2ab01) merged before its dependency T-1001 reached main',
+    moved: 'M5: FAIL T-1002 (0d41e7c55) merged before its dependency T-1001 reached main',
+    other: 'M5: FAIL T-1003 (51aa90be2) merged before its dependency T-1001 reached main',
+  },
+  'fitness-search': {
+    line: 'internal/modules/inventory/x.go:20 SE1 [scope-renderer]: ReadScope.Terms is called outside store/reportsql',
+    moved: 'internal/modules/inventory/x.go:27 SE1 [scope-renderer]: ReadScope.Terms is called outside store/reportsql',
+    other: 'internal/store/search/q.go:9 SE2 [like-operand]: the pattern bound to LIKE is not store.LikePattern',
   },
   'fitness-reports': {
     line: 'internal/modules/reports/run/x.go:20 RP2 [readscope]: ReadScope.Terms is called outside authz and reportsql',
@@ -625,23 +641,29 @@ for (const [job, s] of Object.entries(JOBS)) {
   });
 }
 
-test('through the gate, one violation added to any job is refused naming it, and moved ones pass', async () => {
-  const f = setup({});
-  try {
-    let n = 0;
-    for (const [job, { line, moved, other }] of Object.entries(JOBS)) {
-      n += 1;
-      fs.writeFileSync(path.join(f.root, 'raw.txt'), `${line}\n`);
-      commitAll(f.root, `main is red in ${job}`);
-      const refused = await branchWith(f, `T-9${n}01`, [], { 'raw.txt': `${line}\n${other}\n` });
-      const v = await runPreMergeGate(f.ctx, refused);
-      assert.deepEqual([v.status, v.mode, v.findings], ['blocked', 'new-findings', [...extractFindings(other).keys()]], job);
-      assert.match(blockedNote(v, 'main'), /New findings/, job);
-      const same = await branchWith(f, `T-9${n}02`, [], { 'raw.txt': `${moved}\n` });
-      const p = await runPreMergeGate(f.ctx, same);
-      assert.deepEqual([p.status, p.mode], ['pass', 'ratchet'], job);
-    }
-  } finally { f.cleanup(); }
+// One test and one fixture repo per job. This used to be a single test that walked all of JOBS
+// against one repo, two gate runs and a baseline run per job (T-1365): 47 s idle and up to 137 s
+// under CPU load, the longest single test in the suite, with main's history carrying every earlier
+// job's violation and a failure that did not name the job it came from. Now each job is isolated
+// (no order dependence), a failure names its job, and the jobs run four at a time, so the file's
+// wall time stops scaling with load times the number of jobs.
+describe('through the gate, one violation added to a job is refused naming it, and a moved one passes', { concurrency: 4 }, () => {
+  for (const [job, { line, moved, other }] of Object.entries(JOBS)) {
+    test(job, async () => {
+      const f = setup({ main: [] });
+      try {
+        fs.writeFileSync(path.join(f.root, 'raw.txt'), `${line}\n`);
+        commitAll(f.root, `main is red in ${job}`);
+        const refused = await branchWith(f, 'T-0001', [], { 'raw.txt': `${line}\n${other}\n` });
+        const v = await runPreMergeGate(f.ctx, refused);
+        assert.deepEqual([v.status, v.mode, v.findings], ['blocked', 'new-findings', [...extractFindings(other).keys()]], job);
+        assert.match(blockedNote(v, 'main'), /New findings/, job);
+        const same = await branchWith(f, 'T-0002', [], { 'raw.txt': `${moved}\n` });
+        const p = await runPreMergeGate(f.ctx, same);
+        assert.deepEqual([p.status, p.mode], ['pass', 'ratchet'], job);
+      } finally { f.cleanup(); }
+    });
+  }
 });
 
 

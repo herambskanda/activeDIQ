@@ -125,7 +125,7 @@ func createLocalAccount(ctx context.Context, d localAccountDeps, spec LocalAccou
 		if err := local.SetPassword(ctx, tx, t, acct.ID, spec.Username, spec.Password, cliActor); err != nil {
 			return err
 		}
-		// Nothing else on a booted server seeds the built-in roles yet; the call is idempotent.
+		// Server start seeds them (T-2556); this keeps init-local self-sufficient on a host the server never booted. Idempotent.
 		if err := rbac.SeedBuiltIns(ctx, tx, t); err != nil {
 			return fmt.Errorf("server: seed built-in roles: %w", err)
 		}
