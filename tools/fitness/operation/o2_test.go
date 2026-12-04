@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/skenzeriq/activediq/tools/analyzers/policy"
 )
 
 const (
@@ -214,6 +216,30 @@ func TestO2TypedViolations(t *testing.T) {
 		"generic constraint carrying the client": {
 			map[string]string{"internal/modules/a/a.go": "package a\n" + connImport + "func f[T connectorv1.ConnectorClient](t T) {}\n"},
 			"internal/modules/a/a.go", 3, "type that carries"},
+		"connector result forwarded into an any parameter": {
+			map[string]string{
+				clientPath:                "package client\n" + connImport + ctxImport + "type Source interface{ Connector(ctx context.Context, id string) (connectorv1.ConnectorClient, error) }\n",
+				"internal/modules/a/a.go": "package a\n" + clientImport + ctxImport + "func hold(x any, _ error) any { return x }\nfunc f(s client.Source) any { return hold(s.Connector(context.Background(), \"id\")) }\n"},
+			"internal/modules/a/a.go", 5, "yields the generated connector-contract client"},
+		"connector method value passed as any": {
+			map[string]string{
+				clientPath:                "package client\n" + connImport + ctxImport + "type Source interface{ Connector(ctx context.Context, id string) (connectorv1.ConnectorClient, error) }\n",
+				"internal/modules/a/a.go": "package a\n" + clientImport + "func hold(x any) {}\nfunc f(s client.Source) { hold(s.Connector) }\n"},
+			"internal/modules/a/a.go", 4, "function value here"},
+		"connector method value assigned to an any variable": {
+			map[string]string{
+				clientPath:                "package client\n" + connImport + ctxImport + "type Source interface{ Connector(ctx context.Context, id string) (connectorv1.ConnectorClient, error) }\n",
+				"internal/modules/a/a.go": "package a\n" + clientImport + "func f(s client.Source) { var x any = s.Connector; _ = x }\n"},
+			"internal/modules/a/a.go", 3, "function value here"},
+		"client converted to any": {
+			map[string]string{clientPath: aliasClient, "internal/modules/a/a.go": "package a\n" + clientImport + "func f(c client.Connector) any { return any(c) }\n"},
+			"internal/modules/a/a.go", 3, "conversion here takes the generated"},
+		"reflect imported next to the client package": {
+			map[string]string{clientPath: aliasClient, "internal/modules/a/a.go": "package a\nimport \"reflect\"\n" + clientImport + "var _ = reflect.TypeOf\nvar _ client.Connector\n"},
+			"internal/modules/a/a.go", 2, "imports reflect and internal/directory/client"},
+		"unsafe imported next to the client package": {
+			map[string]string{clientPath: aliasClient, "internal/modules/a/a.go": "package a\nimport \"unsafe\"\n" + clientImport + "var _ = unsafe.Sizeof(0)\nvar _ client.Connector\n"},
+			"internal/modules/a/a.go", 2, "imports unsafe and internal/directory/client"},
 		"function returning the client in a non-exempt test dir": {
 			map[string]string{"internal/compose/agent/x_test.go": "package x\n" + connImport + "func mk() (connectorv1.ConnectorClient, error) { return nil, nil }\n"},
 			"internal/compose/agent/x_test.go", 3, "takes or returns"},
@@ -361,6 +387,21 @@ func TestO2TypedOnTheRepository(t *testing.T) {
 	for _, v := range vs {
 		if v.Check == "O2" {
 			t.Errorf("O2 type-aware on the repository: %v", v)
+		}
+	}
+}
+
+// TestProtocolImportsCoverPolicy keeps O2 from drifting from the shared library list.
+func TestProtocolImportsCoverPolicy(t *testing.T) {
+	have := map[string]bool{}
+	for _, p := range protocolImports {
+		have[p] = true
+	}
+	for _, l := range [][]string{policy.LDAPLibraries, policy.KerberosLibraries, policy.GraphLibraries} {
+		for _, p := range l {
+			if !have[p] {
+				t.Errorf("O2 protocolImports lacks policy library %q", p)
+			}
 		}
 	}
 }

@@ -30,6 +30,9 @@ type ObjectRead struct {
 	Parent string
 	// Children is set only by ConnectorReads.ChildCount (the delete preview); facts never ask.
 	Children ChildCount
+	// Attrs holds the single-valued attributes of the header entry as text, set only by
+	// ConnectorReads.Attributes, keyed by lower-case name. An attribute the object lacks or the identity cannot read is absent.
+	Attrs map[string]string
 }
 
 // Reads is the connector's read half as the facts reader needs it: one object, live, on the pins.

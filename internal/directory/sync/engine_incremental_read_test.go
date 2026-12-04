@@ -34,6 +34,10 @@ func (g *guidReader) Describe(ctx context.Context, in *connectorv1.DescribeReque
 	return g.inner.Describe(ctx, in, o...)
 }
 
+func (g *guidReader) DescribeSchema(ctx context.Context, in *connectorv1.DescribeSchemaRequest, o ...grpc.CallOption) (grpc.ServerStreamingClient[connectorv1.DescribeSchemaResponse], error) {
+	return g.inner.DescribeSchema(ctx, in, o...)
+}
+
 func (g *guidReader) ScopedSearch(ctx context.Context, in *connectorv1.ScopedSearchRequest, o ...grpc.CallOption) (grpc.ServerStreamingClient[connectorv1.ScopedSearchResponse], error) {
 	or := in.GetFilter().GetOr()
 	if or == nil {

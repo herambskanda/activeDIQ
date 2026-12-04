@@ -16,6 +16,7 @@ var (
 	ErrBadValue           = errors.New("reportsql: value does not fit the column")
 	ErrInvalidQuery       = errors.New("reportsql: query was not resolved against this dataset")
 	ErrNoNow              = errors.New("reportsql: Inputs.Now is required")
+	ErrNoArg              = errors.New("reportsql: a fragment reads an {arg} that Inputs.Args does not hold, or holds with another kind")
 	ErrNoSubjects         = errors.New("reportsql: the dataset has no subject anchor")
 	ErrPerDCInSQL         = errors.New("reportsql: a per-DC column cannot be filtered or sorted in SQL")
 	ErrQueryTimeout       = errors.New("reportsql: query timed out")

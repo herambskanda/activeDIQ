@@ -73,8 +73,7 @@ func (e *Env) Conn(t *testing.T, tid tenant.ID, kind connection.Kind, tr connect
 
 func Setup(t *testing.T, s *storetest.Server) *Env {
 	t.Helper()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	e := &Env{D: d}
 	e.A = tenanttest.Seed(t, d.ExecOwner, "A")
 	e.B = tenanttest.Seed(t, d.ExecOwner, "B")

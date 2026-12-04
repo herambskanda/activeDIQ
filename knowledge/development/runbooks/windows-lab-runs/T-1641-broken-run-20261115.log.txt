@@ -1,0 +1,6 @@
+=== RUN   TestWKWinDelete
+    wk_windows_lab_test.go:384: expected a refusal, got success
+--- FAIL: TestWKWinDelete (3.54s)
+FAIL
+FAIL	github.com/skenzeriq/activediq/internal/connector/write	3.563s
+FAIL
