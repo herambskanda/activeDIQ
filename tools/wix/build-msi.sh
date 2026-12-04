@@ -10,7 +10,7 @@ shift 2
 srcdir=$(cd "$(dirname "$src")" && pwd); name=$(basename "$src")
 mkdir -p "$(dirname "$out")"; outdir=$(cd "$(dirname "$out")" && pwd); outname=$(basename "$out")
 docker build -q -t activediq-wix:5.0.2 "$(dirname "$0")" >/dev/null
-rm -f "$outdir/$outname"
+rm -f "$outdir/$outname" "$outdir/${outname%.msi}.wixpdb"
 docker run --rm -e OWNER="$(id -u):$(id -g)" -v "$srcdir":/src:ro -v "$outdir":/out -w /src activediq-wix:5.0.2 \
-  bash -c 'n=$1; o=$2; shift 2; xvfb-run -a wine /opt/dotnet/dotnet.exe /opt/wix/tools/net6.0/any/wix.dll build -arch x64 -wx "$@" "$n" -o "/out/$o" 2>&1 | grep -v "X connection\|syswow64"; rc=${PIPESTATUS[0]}; chown "$OWNER" "/out/$o" 2>/dev/null; test "$rc" = 0 -a -s "/out/$o"' _ "$name" "$outname" "$@"
+  bash -c 'n=$1; o=$2; shift 2; xvfb-run -a wine /opt/dotnet/dotnet.exe /opt/wix/tools/net6.0/any/wix.dll build -arch x64 -wx -pdbtype none "$@" "$n" -o "/out/$o" 2>&1 | grep -v "X connection\|syswow64"; rc=${PIPESTATUS[0]}; chown "$OWNER" "/out/$o" 2>/dev/null; test "$rc" = 0 -a -s "/out/$o"' _ "$name" "$outname" "$@"
 sha256sum "$outdir/$outname"
