@@ -1,0 +1,44 @@
+$ProgressPreference='SilentlyContinue'
+Import-Module ActiveDirectory
+$dom=Get-ADDomain; $dn=$dom.DistinguishedName; $dns=$dom.DNSRoot
+function RawS { [Int64](Get-ADObject $dn -Properties maxPwdAge).maxPwdAge }
+function Hex($v){ '0x{0:X16}' -f $v }
+$orig=RawS; "ORIGINAL raw = $orig (" + (Hex $orig) + ") cmdlet=" + (Get-ADDefaultDomainPasswordPolicy).MaxPasswordAge
+"--- A Set-ADDefaultDomainPasswordPolicy -MaxPasswordAge 0"
+Set-ADDefaultDomainPasswordPolicy -Identity $dns -MaxPasswordAge ([TimeSpan]::Zero); $v=RawS; "raw = $v (" + (Hex $v) + ")"
+Set-ADDefaultDomainPasswordPolicy -Identity $dns -MaxPasswordAge ([TimeSpan]::FromDays(42)); "restored 42d raw = " + (RawS)
+"--- B net accounts /maxpwage:unlimited"
+net accounts /maxpwage:unlimited | Out-Null; $v=RawS; "raw = $v (" + (Hex $v) + ")"
+Set-ADDefaultDomainPasswordPolicy -Identity $dns -MaxPasswordAge ([TimeSpan]::FromDays(42))
+"--- C direct LDAP write maxPwdAge=0 via Set-ADObject"
+try { Set-ADObject $dn -Replace @{maxPwdAge=[Int64]0} -ErrorAction Stop; "accepted" } catch { "ERR: $($_.Exception.Message)" }
+"raw = " + (RawS)
+"--- D GPO MaximumPasswordAge via GptTmpl.inf (version bumped)"
+$gp="\\$dns\SYSVOL\$dns\Policies\{31B2F340-016D-11D2-945F-00C04FB984F9}"
+$inf="$gp\MACHINE\Microsoft\Windows NT\SecEdit\GptTmpl.inf"; $ini="$gp\GPT.INI"
+$bak=Get-Content $inf -Raw -Encoding Unicode; $bakIni=Get-Content $ini -Raw
+$gpc="CN={31B2F340-016D-11D2-945F-00C04FB984F9},CN=Policies,CN=System,$dn"; $ver0=(Get-ADObject $gpc -Properties versionNumber).versionNumber
+foreach($val in 0,-1){
+  $new=$bak -replace 'MaximumPasswordAge\s*=\s*\S+',"MaximumPasswordAge = $val"
+  Set-Content $inf $new -Encoding Unicode
+  $ver=(Get-ADObject $gpc -Properties versionNumber).versionNumber+1
+  Set-ADObject $gpc -Replace @{versionNumber=$ver}
+  Set-Content $ini ($bakIni -replace 'Version=\d+',"Version=$ver") -NoNewline
+  gpupdate /force | Out-Null; Start-Sleep 25
+  $v=RawS; "GptTmpl MaximumPasswordAge=$val -> raw = $v (" + (Hex $v) + ") cmdlet=" + (Get-ADDefaultDomainPasswordPolicy).MaxPasswordAge
+  Set-ADDefaultDomainPasswordPolicy -Identity $dns -MaxPasswordAge ([TimeSpan]::FromDays(42))
+}
+Set-Content $inf $bak -Encoding Unicode; Set-Content $ini $bakIni -NoNewline
+Set-ADObject $gpc -Replace @{versionNumber=$ver0}
+gpupdate /force | Out-Null
+"--- E FGPP"
+New-ADFineGrainedPasswordPolicy -Name pw11-test -Precedence 999 -MaxPasswordAge ([TimeSpan]::Zero) -MinPasswordLength 7
+$f=Get-ADObject -Filter {name -eq 'pw11-test'} -SearchBase "CN=Password Settings Container,CN=System,$dn" -Properties 'msDS-MaximumPasswordAge'
+$v=[Int64]$f.'msDS-MaximumPasswordAge'; "New-ADFineGrainedPasswordPolicy -MaxPasswordAge 0 -> raw = $v (" + (Hex $v) + ")"
+try { Set-ADObject $f -Replace @{'msDS-MaximumPasswordAge'=[Int64]0} -ErrorAction Stop; "raw 0 write accepted" } catch { "raw 0 write: ERR $($_.Exception.Message)" }
+Remove-ADFineGrainedPasswordPolicy pw11-test -Confirm:$false
+"--- restore"
+Set-ADDefaultDomainPasswordPolicy -Identity $dns -MaxPasswordAge $orig_ts 2>$null
+$o=Get-ADObject $dn -Properties maxPwdAge
+if((RawS) -ne $orig){ Set-ADObject $dn -Replace @{maxPwdAge=$orig} }
+"FINAL raw = " + (RawS) + " original $orig; GptTmpl restored: " + ((Get-Content $inf -Raw -Encoding Unicode) -eq $bak) + "; GPC version " + (Get-ADObject $gpc -Properties versionNumber).versionNumber + " (was $ver0)"
