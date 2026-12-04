@@ -53,3 +53,26 @@ func eachVersion(t *testing.T, fn func(t *testing.T, s *storetest.Server)) {
 	t.Setenv("ACTIVEDIQ_TEST_PG_VERSIONS", vs[len(vs)-1])
 	storetest.EachVersion(t, fn)
 }
+
+// Test_makefile_gate_list_matches keeps INVENTORY_GATE_TESTS in tools/ci/ci.mk (the test-inventory and
+// test-inventory-gate split, T-1831) equal to gateBound.
+func Test_makefile_gate_list_matches(t *testing.T) {
+	b, err := os.ReadFile("../../../tools/ci/ci.mk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []string
+	for _, line := range strings.Split(string(b), "\n") {
+		if rest, ok := strings.CutPrefix(line, "INVENTORY_GATE_TESTS ="); ok {
+			listed = strings.Fields(rest)
+		}
+	}
+	if len(listed) != len(gateBound) {
+		t.Fatalf("ci.mk lists %d gate tests, gateBound has %d", len(listed), len(gateBound))
+	}
+	for _, n := range listed {
+		if !gateBound[n] {
+			t.Errorf("ci.mk lists %s, which gateBound does not", n)
+		}
+	}
+}
