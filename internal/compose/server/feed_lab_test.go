@@ -51,8 +51,7 @@ func feedCall(t *testing.T, c connectorv1.ConnectorClient, r *connectorv1.Change
 func TestLabServerServesChangeFeed(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		le := testlab.Load(t)
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 		if err != nil {
 			t.Fatal(err)

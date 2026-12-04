@@ -94,6 +94,35 @@ type Config struct {
 	// re-drives it; AbandonAfter is how long an unsubmitted plan lives. Defaults 5 minutes and 7 days.
 	StallWindow  time.Duration
 	AbandonAfter time.Duration
+
+	// OnApplied, when set, is called in the transaction that records a step as applied, with what the step
+	// wrote (T-2591: the change history links an observed change to the operation behind it). It sees names
+	// only, never a value. An error fails the recording of the step like any other write of that transaction,
+	// so a hook returns an error only for a database failure and skips what it cannot use.
+	OnApplied func(ctx context.Context, q store.Tx, a AppliedStep) error
+}
+
+// AppliedStep is what a directory step wrote, as OnApplied sees it.
+type AppliedStep struct {
+	Tenant     tenant.ID
+	Operation  string
+	Item, Step int
+	Target     authority.TargetRef
+	// Kind is the step's write kind (the plan's Kind) and Attributes the names of the attributes of its
+	// diff, in plan order. A secret value is in neither.
+	Kind       string
+	Attributes []string
+	// Values are the non-secret values the step wrote, by Attributes name (a secret change has none).
+	// Member-change steps carry the member GUID under the name "~member".
+	Values map[string][]string
+	// AppliedAt is when the step was recorded as applied, the end of its write window.
+	AppliedAt time.Time
+	// Requester is the principal the operation was requested by.
+	Requester authority.Principal
+	// StartedAt is when the step was claimed, which is before the write began. On a recovered re-claim it is
+	// the later claim, so a write of an earlier attempt can precede it: that change is then not linked
+	// (notRecorded), which fails safe.
+	StartedAt time.Time
 }
 
 // Runner runs Actions through the pipeline. It is safe for concurrent use.

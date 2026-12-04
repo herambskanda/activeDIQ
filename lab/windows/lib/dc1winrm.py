@@ -12,22 +12,30 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from labaddr import require_dc_addr  # noqa: E402  (T-1279: no default DC address)
 
 
+def env_path():
+    return os.environ.get("WIN_LAB_ENV") or os.path.join(REPO, "lab", "windows", ".win-lab.env")
+
+
+def read_env_file(path):
+    """-> dict of KEY=VALUE lines (comments and blanks skipped, one pair of double quotes stripped). Needs no WinRM library."""
+    env = {}
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                env[k] = v.strip().strip('"')
+    return env
+
+
 def load_env(tool):
     """-> (env dict, env file path, dc address). Exits with a one-line message when the env file is missing."""
     if Protocol is None:
         sys.exit(f"{tool}: pip install pywinrm requests-ntlm")
-    path = os.environ.get("WIN_LAB_ENV") or os.path.join(REPO, "lab", "windows", ".win-lab.env")
+    path = env_path()
     if not os.path.exists(path):
         sys.exit(f"{tool}: lab env file not found: {path} (set WIN_LAB_ENV)")
-    env = {}
-    with open(path) as f:
-        lines = f.read().splitlines()
-    for line in lines:
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            k, v = line.split("=", 1)
-            env[k] = v.strip().strip('"')
-    return env, path, require_dc_addr(tool, REPO)
+    return read_env_file(path), path, require_dc_addr(tool, REPO)
 
 
 def strip(o):  # drop the CLIXML progress noise PowerShell writes on stderr/stdout

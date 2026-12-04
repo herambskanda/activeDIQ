@@ -33,8 +33,7 @@ func node(t *testing.T, d *storetest.Database) *PGStore {
 
 func eachDB(t *testing.T, fn func(t *testing.T, d *storetest.Database)) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		fn(t, d)
 	})
 }

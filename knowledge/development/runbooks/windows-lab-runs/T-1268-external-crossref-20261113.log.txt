@@ -1,0 +1,11 @@
+with-dc1-lock: holding dc1 lock /tmp/claude-1000/activediq-dc1.lock (pid 662552, waited 0s)
+=== RUN   TestWindowsLabTopologySkipsExternalCrossRef
+    windows_lab_extcrossref_test.go:77: raw crossRef: nCName=["<GUID=d5dbf5c8-d26e-44b6-8757-1b159e8d1654>;DC=t1800ext,DC=example,DC=test"] systemFlags=[0] enabled=[]
+    windows_lab_extcrossref_test.go:93: listed: kind=1 head=DC=ForestDnsZones,DC=win,DC=activediq,DC=test dns="ForestDnsZones.win.activediq.test"
+    windows_lab_extcrossref_test.go:93: listed: kind=1 head=DC=DomainDnsZones,DC=win,DC=activediq,DC=test dns="DomainDnsZones.win.activediq.test"
+    windows_lab_extcrossref_test.go:93: listed: kind=3 head=CN=Configuration,DC=win,DC=activediq,DC=test dns="win.activediq.test"
+    windows_lab_extcrossref_test.go:93: listed: kind=4 head=CN=Schema,CN=Configuration,DC=win,DC=activediq,DC=test dns="win.activediq.test"
+    windows_lab_extcrossref_test.go:93: listed: kind=2 head=DC=win,DC=activediq,DC=test dns="win.activediq.test"
+--- PASS: TestWindowsLabTopologySkipsExternalCrossRef (0.14s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/connector/ad	0.160s

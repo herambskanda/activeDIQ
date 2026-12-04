@@ -87,8 +87,7 @@ func chain(id string) authority.Chain {
 
 func setup(t *testing.T, s *storetest.Server) *env {
 	t.Helper()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	tid := tenanttest.Seed(t, d.ExecOwner, "A")
 	db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 	if err != nil {
@@ -113,7 +112,7 @@ func setup(t *testing.T, s *storetest.Server) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{d: d, db: db, tid: tid, svc: &migration.Service{Runner: runner, DB: db, Authz: granted{"ann": true}}, rec: rec}
+	return &env{d: d, db: db, tid: tid, svc: &migration.Service{Runner: runner, DB: db, Authz: granted{"ann": true, "bob": true, "cy": true, "di": true, "eve": true}}, rec: rec}
 }
 
 func (e *env) project(t *testing.T) string {

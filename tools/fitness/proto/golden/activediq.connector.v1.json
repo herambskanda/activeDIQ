@@ -1,0 +1,5815 @@
+{
+  "format": 1,
+  "package": "activediq.connector.v1",
+  "messages": [
+    {
+      "name": "activediq.connector.v1.AccountDisable"
+    },
+    {
+      "name": "activediq.connector.v1.AccountEnable"
+    },
+    {
+      "name": "activediq.connector.v1.AceSource",
+      "fields": [
+        {
+          "number": 1,
+          "name": "on_object",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "inherited",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "inherited_from",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "trustee",
+          "type": "message activediq.connector.v1.Sid",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "trustee_group",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ActingPrincipal",
+      "fields": [
+        {
+          "number": 1,
+          "name": "account_id",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "api_token_id",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ActivationRefusedDetails",
+      "fields": [
+        {
+          "number": 1,
+          "name": "state",
+          "type": "enum activediq.connector.v1.WriteGateState",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "verification_id",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "unacknowledged_findings",
+          "type": "uint32",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.AdForestIdentity",
+      "fields": [
+        {
+          "number": 1,
+          "name": "forest_root_nc_guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "forest_root_domain_sid",
+          "type": "message activediq.connector.v1.Sid",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.AdObservedIdentity",
+      "fields": [
+        {
+          "number": 1,
+          "name": "object_guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "object_sid",
+          "type": "message activediq.connector.v1.Sid",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.AdRight",
+      "fields": [
+        {
+          "number": 1,
+          "name": "kind",
+          "type": "enum activediq.connector.v1.AdRightKind",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "object_type",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "access_mask",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "object_type_name",
+          "type": "string",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ApplyRequest",
+      "fields": [
+        {
+          "number": 1,
+          "name": "connection",
+          "type": "message activediq.connector.v1.ConnectionRef",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "step",
+          "type": "message activediq.connector.v1.StepKey",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "attempt",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "target",
+          "type": "message activediq.connector.v1.WriteTarget",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "kind",
+          "type": "enum activediq.connector.v1.WriteKind",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "change",
+          "type": "message activediq.connector.v1.WriteChange",
+          "card": "singular"
+        },
+        {
+          "number": 7,
+          "name": "tier0",
+          "type": "message activediq.connector.v1.Tier0Context",
+          "card": "singular"
+        },
+        {
+          "number": 8,
+          "name": "precondition",
+          "type": "message activediq.connector.v1.TargetPrecondition",
+          "card": "singular"
+        },
+        {
+          "number": 9,
+          "name": "tier0_override",
+          "type": "message activediq.connector.v1.WriteGateOverride",
+          "card": "optional"
+        },
+        {
+          "number": 10,
+          "name": "acting_principal",
+          "type": "message activediq.connector.v1.ActingPrincipal",
+          "card": "singular"
+        },
+        {
+          "number": 11,
+          "name": "plan_digest",
+          "type": "bytes",
+          "card": "singular"
+        },
+        {
+          "number": 12,
+          "name": "secret_input",
+          "type": "message activediq.connector.v1.SecretValue",
+          "card": "optional"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ApplyResponse",
+      "fields": [
+        {
+          "number": 1,
+          "name": "step",
+          "type": "message activediq.connector.v1.StepKey",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "attempt",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "target",
+          "type": "message activediq.connector.v1.WriteTarget",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "outcome",
+          "type": "enum activediq.connector.v1.ApplyOutcome",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "written",
+          "type": "message activediq.connector.v1.Observation",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "usn_changed_after",
+          "type": "uint64",
+          "card": "optional"
+        },
+        {
+          "number": 7,
+          "name": "read_back",
+          "type": "message activediq.connector.v1.DirectoryEntry",
+          "card": "singular"
+        },
+        {
+          "number": 8,
+          "name": "tier0",
+          "type": "message activediq.connector.v1.Tier0Evaluation",
+          "card": "singular"
+        },
+        {
+          "number": 9,
+          "name": "tier0_after_write",
+          "type": "message activediq.connector.v1.Tier0Member",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Attribute",
+      "fields": [
+        {
+          "number": 1,
+          "name": "name",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "values",
+          "type": "message activediq.connector.v1.AttributeValue",
+          "card": "repeated"
+        },
+        {
+          "number": 3,
+          "name": "complete",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "range",
+          "type": "message activediq.connector.v1.ValueRange",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.AttributeChange",
+      "fields": [
+        {
+          "number": 1,
+          "name": "name",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "op",
+          "type": "enum activediq.connector.v1.ChangeOp",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "values",
+          "type": "message activediq.connector.v1.AttributeValue",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.AttributeEdit",
+      "fields": [
+        {
+          "number": 1,
+          "name": "attribute",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "op",
+          "type": "enum activediq.connector.v1.EditOp",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "values",
+          "type": "message activediq.connector.v1.EditValue",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.AttributeOutcome",
+      "fields": [
+        {
+          "number": 1,
+          "name": "attribute",
+          "type": "enum activediq.connector.v1.ReplicationAttribute",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "kind",
+          "type": "enum activediq.connector.v1.OutcomeKind",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "detail_code",
+          "type": "string",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.AttributeSchema",
+      "fields": [
+        {
+          "number": 1,
+          "name": "ldap_display_name",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "attribute_syntax_oid",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "om_syntax",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "kind",
+          "type": "enum activediq.connector.v1.ValueKind",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "single_valued",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "constructed",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 7,
+          "name": "indexed",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 8,
+          "name": "in_global_catalog",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 9,
+          "name": "linked",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 10,
+          "name": "link_id",
+          "type": "uint32",
+          "card": "optional"
+        },
+        {
+          "number": 11,
+          "name": "secret",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 12,
+          "name": "search_flags",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 13,
+          "name": "system_flags",
+          "type": "uint32",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.AttributeValue",
+      "fields": [
+        {
+          "number": 1,
+          "name": "text",
+          "type": "string",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 2,
+          "name": "octets",
+          "type": "bytes",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 3,
+          "name": "int32_value",
+          "type": "int32",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 4,
+          "name": "int64_value",
+          "type": "int64",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 5,
+          "name": "boolean",
+          "type": "bool",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 6,
+          "name": "time",
+          "type": "message activediq.connector.v1.TimeValue",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 7,
+          "name": "guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 8,
+          "name": "sid",
+          "type": "message activediq.connector.v1.Sid",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 9,
+          "name": "dn",
+          "type": "message activediq.connector.v1.DnValue",
+          "card": "singular",
+          "oneof": "value"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.BitMatch",
+      "fields": [
+        {
+          "number": 1,
+          "name": "attribute",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "mask",
+          "type": "uint32",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ChangeBatch",
+      "fields": [
+        {
+          "number": 1,
+          "name": "sequence",
+          "type": "uint64",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "changes",
+          "type": "message activediq.connector.v1.ObjectChange",
+          "card": "repeated"
+        },
+        {
+          "number": 3,
+          "name": "cookie_after",
+          "type": "message activediq.connector.v1.FeedCookie",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "observed",
+          "type": "message activediq.connector.v1.Observation",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "cycle_complete",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "secret_attributes_dropped",
+          "type": "uint32",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ChangeFeedRequest",
+      "fields": [
+        {
+          "number": 1,
+          "name": "connection",
+          "type": "message activediq.connector.v1.ConnectionRef",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "partition",
+          "type": "message activediq.connector.v1.FeedPartition",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "prime",
+          "type": "message activediq.connector.v1.FeedPrime",
+          "card": "singular",
+          "oneof": "start"
+        },
+        {
+          "number": 4,
+          "name": "full",
+          "type": "message activediq.connector.v1.FeedFull",
+          "card": "singular",
+          "oneof": "start"
+        },
+        {
+          "number": 5,
+          "name": "resume",
+          "type": "message activediq.connector.v1.FeedResume",
+          "card": "singular",
+          "oneof": "start"
+        },
+        {
+          "number": 6,
+          "name": "attributes",
+          "type": "string",
+          "card": "repeated"
+        }
+      ],
+      "reservedRanges": [
+        [
+          7,
+          15
+        ]
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ChangeFeedResponse",
+      "fields": [
+        {
+          "number": 1,
+          "name": "batch",
+          "type": "message activediq.connector.v1.ChangeBatch",
+          "card": "singular",
+          "oneof": "event"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.CheckResult",
+      "fields": [
+        {
+          "number": 1,
+          "name": "check",
+          "type": "enum activediq.connector.v1.VerificationCheck",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "outcome",
+          "type": "enum activediq.connector.v1.CheckOutcome",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "error",
+          "type": "message activediq.connector.v1.ConnectorError",
+          "card": "optional"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ChildCount",
+      "fields": [
+        {
+          "number": 1,
+          "name": "count",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "capped",
+          "type": "bool",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Comparison",
+      "fields": [
+        {
+          "number": 1,
+          "name": "attribute",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "value",
+          "type": "message activediq.connector.v1.FilterValue",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ComputerAccountReset"
+    },
+    {
+      "name": "activediq.connector.v1.ConnectionRef",
+      "fields": [
+        {
+          "number": 1,
+          "name": "connection_id",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "directory_identity",
+          "type": "message activediq.connector.v1.DirectoryIdentity",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ConnectorError",
+      "fields": [
+        {
+          "number": 1,
+          "name": "code",
+          "type": "enum activediq.connector.v1.ErrorCode",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "retry",
+          "type": "enum activediq.connector.v1.RetryAdvice",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "message",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "dc",
+          "type": "message activediq.connector.v1.DcIdentity",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "provider_result_code",
+          "type": "int32",
+          "card": "optional"
+        },
+        {
+          "number": 10,
+          "name": "unreachable",
+          "type": "message activediq.connector.v1.UnreachableDetails",
+          "card": "singular",
+          "oneof": "details"
+        },
+        {
+          "number": 11,
+          "name": "referral",
+          "type": "message activediq.connector.v1.ReferralDetails",
+          "card": "singular",
+          "oneof": "details"
+        },
+        {
+          "number": 12,
+          "name": "stale_cookie",
+          "type": "message activediq.connector.v1.StaleCookieDetails",
+          "card": "singular",
+          "oneof": "details"
+        },
+        {
+          "number": 13,
+          "name": "insufficient_rights",
+          "type": "message activediq.connector.v1.InsufficientRightsDetails",
+          "card": "singular",
+          "oneof": "details"
+        },
+        {
+          "number": 14,
+          "name": "rejected_input",
+          "type": "message activediq.connector.v1.RejectedInputDetails",
+          "card": "singular",
+          "oneof": "details"
+        },
+        {
+          "number": 15,
+          "name": "throttled",
+          "type": "message activediq.connector.v1.ThrottledDetails",
+          "card": "singular",
+          "oneof": "details"
+        },
+        {
+          "number": 16,
+          "name": "root_gone",
+          "type": "message activediq.connector.v1.RootGoneDetails",
+          "card": "singular",
+          "oneof": "details"
+        },
+        {
+          "number": 17,
+          "name": "limit",
+          "type": "message activediq.connector.v1.LimitDetails",
+          "card": "singular",
+          "oneof": "details"
+        },
+        {
+          "number": 18,
+          "name": "tier0_refused",
+          "type": "message activediq.connector.v1.Tier0RefusedDetails",
+          "card": "singular",
+          "oneof": "details"
+        },
+        {
+          "number": 19,
+          "name": "activation_refused",
+          "type": "message activediq.connector.v1.ActivationRefusedDetails",
+          "card": "singular",
+          "oneof": "details"
+        },
+        {
+          "number": 20,
+          "name": "target_changed",
+          "type": "message activediq.connector.v1.TargetChangedDetails",
+          "card": "singular",
+          "oneof": "details"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.CorrelatedPeer",
+      "fields": [
+        {
+          "number": 1,
+          "name": "peer_kind",
+          "type": "enum activediq.connector.v1.ProviderKind",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "peer_directory",
+          "type": "message activediq.connector.v1.DirectoryIdentity",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "peer_object",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "state",
+          "type": "enum activediq.connector.v1.CorrelationState",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "peer_tier0",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "peer_tier0_basis",
+          "type": "enum activediq.connector.v1.Tier0Basis",
+          "card": "repeated"
+        },
+        {
+          "number": 7,
+          "name": "evidence",
+          "type": "message activediq.connector.v1.CorrelationEvidence",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.CorrelatedPeers",
+      "fields": [
+        {
+          "number": 1,
+          "name": "peers",
+          "type": "message activediq.connector.v1.CorrelatedPeer",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.CorrelationEvidence",
+      "fields": [
+        {
+          "number": 1,
+          "name": "source_anchor",
+          "type": "bytes",
+          "card": "singular",
+          "oneof": "evidence"
+        },
+        {
+          "number": 2,
+          "name": "security_identifier",
+          "type": "message activediq.connector.v1.Sid",
+          "card": "singular",
+          "oneof": "evidence"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.CorrelationStatement",
+      "fields": [
+        {
+          "number": 1,
+          "name": "object",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "no_hybrid_link",
+          "type": "message activediq.connector.v1.NoHybridLink",
+          "card": "singular",
+          "oneof": "correlation"
+        },
+        {
+          "number": 3,
+          "name": "peers",
+          "type": "message activediq.connector.v1.CorrelatedPeers",
+          "card": "singular",
+          "oneof": "correlation"
+        },
+        {
+          "number": 4,
+          "name": "computed_at",
+          "type": "message google.protobuf.Timestamp",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.DcAttempt",
+      "fields": [
+        {
+          "number": 1,
+          "name": "dns_hostname",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "failure",
+          "type": "enum activediq.connector.v1.DcFailure",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.DcIdentity",
+      "fields": [
+        {
+          "number": 1,
+          "name": "dsa_guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "invocation_id",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "dns_hostname",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "site",
+          "type": "string",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.DcSelection",
+      "fields": [
+        {
+          "number": 1,
+          "name": "pinned_dsa_guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "optional"
+        },
+        {
+          "number": 2,
+          "name": "preferred_site",
+          "type": "string",
+          "card": "optional"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.DescribeRequest",
+      "fields": [
+        {
+          "number": 1,
+          "name": "connection",
+          "type": "message activediq.connector.v1.ConnectionRef",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "refresh",
+          "type": "bool",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.DescribeResponse",
+      "fields": [
+        {
+          "number": 1,
+          "name": "contract",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "contract_minor",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "provider_kind",
+          "type": "enum activediq.connector.v1.ProviderKind",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "connector_build",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "directory_identity",
+          "type": "message activediq.connector.v1.DirectoryIdentity",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "operations",
+          "type": "message activediq.connector.v1.OperationSupport",
+          "card": "repeated"
+        },
+        {
+          "number": 7,
+          "name": "features",
+          "type": "message activediq.connector.v1.FeatureSupport",
+          "card": "repeated"
+        },
+        {
+          "number": 8,
+          "name": "limits",
+          "type": "message activediq.connector.v1.Limits",
+          "card": "singular"
+        },
+        {
+          "number": 9,
+          "name": "described_at",
+          "type": "message google.protobuf.Timestamp",
+          "card": "singular"
+        },
+        {
+          "number": 10,
+          "name": "naming_contexts",
+          "type": "message activediq.connector.v1.NamingContextInfo",
+          "card": "repeated"
+        },
+        {
+          "number": 11,
+          "name": "forest_settings",
+          "type": "message activediq.connector.v1.ForestSettings",
+          "card": "optional"
+        },
+        {
+          "number": 12,
+          "name": "domain_controllers",
+          "type": "message activediq.connector.v1.DomainControllerInfo",
+          "card": "repeated"
+        },
+        {
+          "number": 13,
+          "name": "entra_tenant",
+          "type": "message activediq.connector.v1.EntraTenantInfo",
+          "card": "optional"
+        },
+        {
+          "number": 14,
+          "name": "health",
+          "type": "enum activediq.connector.v1.HealthState",
+          "card": "singular"
+        },
+        {
+          "number": 15,
+          "name": "health_checks",
+          "type": "message activediq.connector.v1.HealthCheck",
+          "card": "repeated"
+        },
+        {
+          "number": 16,
+          "name": "schema_fingerprint",
+          "type": "string",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.DescribeSchemaRequest",
+      "fields": [
+        {
+          "number": 1,
+          "name": "connection",
+          "type": "message activediq.connector.v1.ConnectionRef",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "if_fingerprint_differs_from",
+          "type": "string",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.DescribeSchemaResponse",
+      "fields": [
+        {
+          "number": 1,
+          "name": "attributes",
+          "type": "message activediq.connector.v1.AttributeSchema",
+          "card": "repeated"
+        },
+        {
+          "number": 2,
+          "name": "schema_fingerprint",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "last",
+          "type": "bool",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.DirectoryEntry",
+      "fields": [
+        {
+          "number": 1,
+          "name": "object_guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "dn",
+          "type": "message activediq.connector.v1.DnValue",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "parent_guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "attributes",
+          "type": "message activediq.connector.v1.Attribute",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.DirectoryIdentity",
+      "fields": [
+        {
+          "number": 1,
+          "name": "ad_forest",
+          "type": "message activediq.connector.v1.AdForestIdentity",
+          "card": "singular",
+          "oneof": "identity"
+        },
+        {
+          "number": 2,
+          "name": "entra_tenant_id",
+          "type": "string",
+          "card": "singular",
+          "oneof": "identity"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Dn",
+      "fields": [
+        {
+          "number": 1,
+          "name": "rdns",
+          "type": "message activediq.connector.v1.Rdn",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.DnValue",
+      "fields": [
+        {
+          "number": 1,
+          "name": "display_dn",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "sid",
+          "type": "message activediq.connector.v1.Sid",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.DomainControllerInfo",
+      "fields": [
+        {
+          "number": 1,
+          "name": "identity",
+          "type": "message activediq.connector.v1.DcIdentity",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "domain_nc_guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "is_rodc",
+          "type": "enum activediq.connector.v1.TriState",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "is_global_catalog",
+          "type": "enum activediq.connector.v1.TriState",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "is_pdc_emulator",
+          "type": "enum activediq.connector.v1.TriState",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "domain_controller_functionality",
+          "type": "uint32",
+          "card": "optional"
+        },
+        {
+          "number": 7,
+          "name": "features",
+          "type": "enum activediq.connector.v1.Feature",
+          "card": "repeated"
+        },
+        {
+          "number": 8,
+          "name": "observed",
+          "type": "message activediq.connector.v1.Observation",
+          "card": "singular"
+        },
+        {
+          "number": 9,
+          "name": "highest_committed_usn",
+          "type": "uint64",
+          "card": "optional"
+        },
+        {
+          "number": 10,
+          "name": "clock_skew_ms",
+          "type": "int64",
+          "card": "optional"
+        },
+        {
+          "number": 11,
+          "name": "reachable",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 12,
+          "name": "error",
+          "type": "message activediq.connector.v1.ConnectorError",
+          "card": "optional"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.EditValue",
+      "fields": [
+        {
+          "number": 1,
+          "name": "text",
+          "type": "string",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 2,
+          "name": "int32_value",
+          "type": "int32",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 3,
+          "name": "int64_value",
+          "type": "int64",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 4,
+          "name": "boolean",
+          "type": "bool",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 5,
+          "name": "time",
+          "type": "message activediq.connector.v1.TimeValue",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 6,
+          "name": "object_ref",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 7,
+          "name": "octets",
+          "type": "bytes",
+          "card": "singular",
+          "oneof": "value"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.EffectiveRightsAttribute",
+      "fields": [
+        {
+          "number": 1,
+          "name": "name",
+          "type": "enum activediq.connector.v1.EffectiveRightsAttributeName",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.EntraAppPermission",
+      "fields": [
+        {
+          "number": 1,
+          "name": "app_role_id",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "value",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "resource_app_id",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.EntraDirectoryRole",
+      "fields": [
+        {
+          "number": 1,
+          "name": "role_definition_id",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "assignment",
+          "type": "enum activediq.connector.v1.EntraRoleAssignmentKind",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "directory_scope_id",
+          "type": "string",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.EntraKeyCredential",
+      "fields": [
+        {
+          "number": 1,
+          "name": "key_id",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "thumbprint",
+          "type": "bytes",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "key_type",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "start",
+          "type": "message google.protobuf.Timestamp",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "end",
+          "type": "message google.protobuf.Timestamp",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "holder",
+          "type": "enum activediq.connector.v1.EntraCredentialHolder",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.EntraObservedIdentity",
+      "fields": [
+        {
+          "number": 1,
+          "name": "app_id",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "service_principal_id",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "application_object_id",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.EntraPasswordCredential",
+      "fields": [
+        {
+          "number": 1,
+          "name": "key_id",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "start",
+          "type": "message google.protobuf.Timestamp",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "end",
+          "type": "message google.protobuf.Timestamp",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "holder",
+          "type": "enum activediq.connector.v1.EntraCredentialHolder",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.EntraRight",
+      "fields": [
+        {
+          "number": 1,
+          "name": "app_permission",
+          "type": "message activediq.connector.v1.EntraAppPermission",
+          "card": "singular",
+          "oneof": "right"
+        },
+        {
+          "number": 2,
+          "name": "directory_role",
+          "type": "message activediq.connector.v1.EntraDirectoryRole",
+          "card": "singular",
+          "oneof": "right"
+        },
+        {
+          "number": 3,
+          "name": "key_credential",
+          "type": "message activediq.connector.v1.EntraKeyCredential",
+          "card": "singular",
+          "oneof": "right"
+        },
+        {
+          "number": 4,
+          "name": "owner",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular",
+          "oneof": "right"
+        },
+        {
+          "number": 5,
+          "name": "password_credential",
+          "type": "message activediq.connector.v1.EntraPasswordCredential",
+          "card": "singular",
+          "oneof": "right"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.EntraTenantInfo",
+      "fields": [
+        {
+          "number": 1,
+          "name": "tenant_id",
+          "type": "string",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.FeatureSupport",
+      "fields": [
+        {
+          "number": 1,
+          "name": "feature",
+          "type": "enum activediq.connector.v1.Feature",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "state",
+          "type": "enum activediq.connector.v1.SupportState",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "source",
+          "type": "enum activediq.connector.v1.SupportSource",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "detail",
+          "type": "string",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.FeedCookie",
+      "fields": [
+        {
+          "number": 1,
+          "name": "provider_state",
+          "type": "bytes",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "provider_kind",
+          "type": "enum activediq.connector.v1.ProviderKind",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "format_version",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "issuer",
+          "type": "message activediq.connector.v1.DcIdentity",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "highest_committed_usn_before",
+          "type": "uint64",
+          "card": "optional"
+        },
+        {
+          "number": 6,
+          "name": "issued_at",
+          "type": "message google.protobuf.Timestamp",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.FeedFull",
+      "fields": [
+        {
+          "number": 1,
+          "name": "dc",
+          "type": "message activediq.connector.v1.DcSelection",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.FeedPartition",
+      "fields": [
+        {
+          "number": 1,
+          "name": "ad_nc_guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular",
+          "oneof": "partition"
+        },
+        {
+          "number": 2,
+          "name": "entra_resource",
+          "type": "enum activediq.connector.v1.EntraResource",
+          "card": "singular",
+          "oneof": "partition"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.FeedPrime",
+      "fields": [
+        {
+          "number": 1,
+          "name": "dc",
+          "type": "message activediq.connector.v1.DcSelection",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.FeedResume",
+      "fields": [
+        {
+          "number": 1,
+          "name": "cookie",
+          "type": "message activediq.connector.v1.FeedCookie",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Filter",
+      "fields": [
+        {
+          "number": 1,
+          "name": "and",
+          "type": "message activediq.connector.v1.FilterList",
+          "card": "singular",
+          "oneof": "node"
+        },
+        {
+          "number": 2,
+          "name": "or",
+          "type": "message activediq.connector.v1.FilterList",
+          "card": "singular",
+          "oneof": "node"
+        },
+        {
+          "number": 3,
+          "name": "not",
+          "type": "message activediq.connector.v1.Filter",
+          "card": "singular",
+          "oneof": "node"
+        },
+        {
+          "number": 4,
+          "name": "equal",
+          "type": "message activediq.connector.v1.Comparison",
+          "card": "singular",
+          "oneof": "node"
+        },
+        {
+          "number": 5,
+          "name": "greater_or_equal",
+          "type": "message activediq.connector.v1.Comparison",
+          "card": "singular",
+          "oneof": "node"
+        },
+        {
+          "number": 6,
+          "name": "less_or_equal",
+          "type": "message activediq.connector.v1.Comparison",
+          "card": "singular",
+          "oneof": "node"
+        },
+        {
+          "number": 7,
+          "name": "approx",
+          "type": "message activediq.connector.v1.Comparison",
+          "card": "singular",
+          "oneof": "node"
+        },
+        {
+          "number": 8,
+          "name": "present",
+          "type": "string",
+          "card": "singular",
+          "oneof": "node"
+        },
+        {
+          "number": 9,
+          "name": "substring",
+          "type": "message activediq.connector.v1.Substring",
+          "card": "singular",
+          "oneof": "node"
+        },
+        {
+          "number": 10,
+          "name": "bit_and",
+          "type": "message activediq.connector.v1.BitMatch",
+          "card": "singular",
+          "oneof": "node"
+        },
+        {
+          "number": 11,
+          "name": "bit_or",
+          "type": "message activediq.connector.v1.BitMatch",
+          "card": "singular",
+          "oneof": "node"
+        },
+        {
+          "number": 12,
+          "name": "in_chain",
+          "type": "message activediq.connector.v1.InChain",
+          "card": "singular",
+          "oneof": "node"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.FilterList",
+      "fields": [
+        {
+          "number": 1,
+          "name": "children",
+          "type": "message activediq.connector.v1.Filter",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.FilterValue",
+      "fields": [
+        {
+          "number": 1,
+          "name": "text",
+          "type": "string",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 2,
+          "name": "octets",
+          "type": "bytes",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 3,
+          "name": "guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 4,
+          "name": "sid",
+          "type": "message activediq.connector.v1.Sid",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 5,
+          "name": "dn",
+          "type": "message activediq.connector.v1.Dn",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 6,
+          "name": "int32_value",
+          "type": "int32",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 7,
+          "name": "int64_value",
+          "type": "int64",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 8,
+          "name": "file_time",
+          "type": "message google.protobuf.Timestamp",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 9,
+          "name": "generalized_time",
+          "type": "message google.protobuf.Timestamp",
+          "card": "singular",
+          "oneof": "value"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.FindingsChunk",
+      "fields": [
+        {
+          "number": 1,
+          "name": "findings",
+          "type": "message activediq.connector.v1.RightsFinding",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ForestSettings",
+      "fields": [
+        {
+          "number": 1,
+          "name": "recycle_bin_enabled",
+          "type": "enum activediq.connector.v1.TriState",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "tombstone_lifetime_days",
+          "type": "uint32",
+          "card": "optional"
+        },
+        {
+          "number": 3,
+          "name": "deleted_object_lifetime_days",
+          "type": "uint32",
+          "card": "optional"
+        },
+        {
+          "number": 4,
+          "name": "forest_functional_level",
+          "type": "uint32",
+          "card": "optional"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.GroupMemberAdd",
+      "fields": [
+        {
+          "number": 1,
+          "name": "member",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "member_class",
+          "type": "enum activediq.connector.v1.DirectoryObjectClass",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.GroupMemberRemove",
+      "fields": [
+        {
+          "number": 1,
+          "name": "member",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "member_class",
+          "type": "enum activediq.connector.v1.DirectoryObjectClass",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Guid",
+      "fields": [
+        {
+          "number": 1,
+          "name": "value",
+          "type": "bytes",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.HealthCheck",
+      "fields": [
+        {
+          "number": 1,
+          "name": "kind",
+          "type": "enum activediq.connector.v1.HealthCheckKind",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "state",
+          "type": "enum activediq.connector.v1.HealthState",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "error",
+          "type": "message activediq.connector.v1.ConnectorError",
+          "card": "optional"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.InChain",
+      "fields": [
+        {
+          "number": 1,
+          "name": "attribute",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "dn",
+          "type": "message activediq.connector.v1.Dn",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.InboundNeighbor",
+      "fields": [
+        {
+          "number": 1,
+          "name": "partition",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "partition_display_dn",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "source_dsa",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "source_dns_host",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "last_attempt",
+          "type": "message activediq.connector.v1.TimeValue",
+          "card": "optional"
+        },
+        {
+          "number": 6,
+          "name": "last_success",
+          "type": "message activediq.connector.v1.TimeValue",
+          "card": "optional"
+        },
+        {
+          "number": 7,
+          "name": "consecutive_failures",
+          "type": "uint32",
+          "card": "optional"
+        },
+        {
+          "number": 8,
+          "name": "last_result_win32",
+          "type": "uint32",
+          "card": "optional"
+        },
+        {
+          "number": 9,
+          "name": "last_result_text",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 10,
+          "name": "flags",
+          "type": "uint32",
+          "card": "optional"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.InsufficientRightsDetails",
+      "fields": [
+        {
+          "number": 1,
+          "name": "operation",
+          "type": "enum activediq.connector.v1.Operation",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "object",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "optional"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.LimitDetails",
+      "fields": [
+        {
+          "number": 1,
+          "name": "limit",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "value",
+          "type": "uint64",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Limits",
+      "fields": [
+        {
+          "number": 1,
+          "name": "max_page_size",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "max_value_range",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "max_message_bytes",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "max_filter_nodes",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "max_filter_depth",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "max_concurrent_ops_per_dc",
+          "type": "uint32",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.MembershipHop",
+      "fields": [
+        {
+          "number": 1,
+          "name": "group",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "sid",
+          "type": "message activediq.connector.v1.Sid",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "primary_group_edge",
+          "type": "bool",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.MembershipPath",
+      "fields": [
+        {
+          "number": 1,
+          "name": "hops",
+          "type": "message activediq.connector.v1.MembershipHop",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.NamingContextInfo",
+      "fields": [
+        {
+          "number": 1,
+          "name": "nc_guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "kind",
+          "type": "enum activediq.connector.v1.NamingContextKind",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "dns_name",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "netbios_name",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "domain_sid",
+          "type": "message activediq.connector.v1.Sid",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "functional_level",
+          "type": "uint32",
+          "card": "optional"
+        },
+        {
+          "number": 7,
+          "name": "head",
+          "type": "message activediq.connector.v1.DnValue",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.NoHybridLink"
+    },
+    {
+      "name": "activediq.connector.v1.ObjectChange",
+      "fields": [
+        {
+          "number": 1,
+          "name": "object_guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "state",
+          "type": "enum activediq.connector.v1.ObjectState",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "dn",
+          "type": "message activediq.connector.v1.DnValue",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "parent_guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "attributes",
+          "type": "message activediq.connector.v1.AttributeChange",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ObjectCreate",
+      "fields": [
+        {
+          "number": 1,
+          "name": "object_class",
+          "type": "enum activediq.connector.v1.DirectoryObjectClass",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "rdn_value",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "initial",
+          "type": "message activediq.connector.v1.AttributeEdit",
+          "card": "repeated"
+        },
+        {
+          "number": 4,
+          "name": "group_scope",
+          "type": "enum activediq.connector.v1.GroupScope",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "group_is_security",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "account_enabled",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 7,
+          "name": "has_secret_input",
+          "type": "bool",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ObjectDelete"
+    },
+    {
+      "name": "activediq.connector.v1.ObjectMove",
+      "fields": [
+        {
+          "number": 1,
+          "name": "new_parent",
+          "type": "message activediq.connector.v1.WriteTarget",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ObjectRename",
+      "fields": [
+        {
+          "number": 1,
+          "name": "new_rdn_value",
+          "type": "string",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ObjectRestore",
+      "fields": [
+        {
+          "number": 1,
+          "name": "new_parent",
+          "type": "message activediq.connector.v1.WriteTarget",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "rdn_value",
+          "type": "string",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ObjectUpdate",
+      "fields": [
+        {
+          "number": 1,
+          "name": "edits",
+          "type": "message activediq.connector.v1.AttributeEdit",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Observation",
+      "fields": [
+        {
+          "number": 1,
+          "name": "dc",
+          "type": "message activediq.connector.v1.DcIdentity",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "dc_time",
+          "type": "message google.protobuf.Timestamp",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "received_at",
+          "type": "message google.protobuf.Timestamp",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ObservedIdentity",
+      "fields": [
+        {
+          "number": 1,
+          "name": "ad",
+          "type": "message activediq.connector.v1.AdObservedIdentity",
+          "card": "singular",
+          "oneof": "identity"
+        },
+        {
+          "number": 2,
+          "name": "entra",
+          "type": "message activediq.connector.v1.EntraObservedIdentity",
+          "card": "singular",
+          "oneof": "identity"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.OperationSupport",
+      "fields": [
+        {
+          "number": 1,
+          "name": "operation",
+          "type": "enum activediq.connector.v1.Operation",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "state",
+          "type": "enum activediq.connector.v1.SupportState",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "reason",
+          "type": "string",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.PasswordChangeVerdict",
+      "fields": [
+        {
+          "number": 1,
+          "name": "state",
+          "type": "enum activediq.connector.v1.PasswordChangeState",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "object_guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "error_code",
+          "type": "enum activediq.connector.v1.ErrorCode",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.PendingOp",
+      "fields": [
+        {
+          "number": 1,
+          "name": "enqueued",
+          "type": "message activediq.connector.v1.TimeValue",
+          "card": "optional"
+        },
+        {
+          "number": 2,
+          "name": "serial_number",
+          "type": "uint32",
+          "card": "optional"
+        },
+        {
+          "number": 3,
+          "name": "priority",
+          "type": "uint32",
+          "card": "optional"
+        },
+        {
+          "number": 4,
+          "name": "op_type",
+          "type": "uint32",
+          "card": "optional"
+        },
+        {
+          "number": 5,
+          "name": "options",
+          "type": "uint32",
+          "card": "optional"
+        },
+        {
+          "number": 6,
+          "name": "partition",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 7,
+          "name": "partition_display_dn",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 8,
+          "name": "dsa",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 9,
+          "name": "dsa_dns_host",
+          "type": "string",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.PerDcResult",
+      "fields": [
+        {
+          "number": 1,
+          "name": "dc",
+          "type": "message activediq.connector.v1.DcIdentity",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "observed",
+          "type": "message activediq.connector.v1.Observation",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "values",
+          "type": "message activediq.connector.v1.PerDcValues",
+          "card": "singular",
+          "oneof": "outcome"
+        },
+        {
+          "number": 4,
+          "name": "error",
+          "type": "message activediq.connector.v1.ConnectorError",
+          "card": "singular",
+          "oneof": "outcome"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.PerDcSummary",
+      "fields": [
+        {
+          "number": 1,
+          "name": "dcs_in_scope",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "dcs_answered",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "coverage",
+          "type": "enum activediq.connector.v1.Coverage",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.PerDcValue",
+      "fields": [
+        {
+          "number": 1,
+          "name": "attribute",
+          "type": "enum activediq.connector.v1.PerDcAttribute",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "time",
+          "type": "message activediq.connector.v1.TimeValue",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 3,
+          "name": "integer",
+          "type": "int64",
+          "card": "singular",
+          "oneof": "value"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.PerDcValues",
+      "fields": [
+        {
+          "number": 1,
+          "name": "values",
+          "type": "message activediq.connector.v1.PerDcValue",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.PlanRequest",
+      "fields": [
+        {
+          "number": 1,
+          "name": "connection",
+          "type": "message activediq.connector.v1.ConnectionRef",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "step",
+          "type": "message activediq.connector.v1.StepKey",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "target",
+          "type": "message activediq.connector.v1.WriteTarget",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "kind",
+          "type": "enum activediq.connector.v1.WriteKind",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "change",
+          "type": "message activediq.connector.v1.WriteChange",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "tier0",
+          "type": "message activediq.connector.v1.Tier0Context",
+          "card": "singular"
+        },
+        {
+          "number": 7,
+          "name": "tier0_override",
+          "type": "message activediq.connector.v1.WriteGateOverride",
+          "card": "optional"
+        },
+        {
+          "number": 8,
+          "name": "acting_principal",
+          "type": "message activediq.connector.v1.ActingPrincipal",
+          "card": "singular"
+        },
+        {
+          "number": 9,
+          "name": "dc",
+          "type": "message activediq.connector.v1.DcSelection",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.PlanResponse",
+      "fields": [
+        {
+          "number": 1,
+          "name": "step",
+          "type": "message activediq.connector.v1.StepKey",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "target",
+          "type": "message activediq.connector.v1.WriteTarget",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "target_dn",
+          "type": "message activediq.connector.v1.DnValue",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "observed",
+          "type": "message activediq.connector.v1.Observation",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "precondition",
+          "type": "message activediq.connector.v1.TargetPrecondition",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "tier0",
+          "type": "message activediq.connector.v1.Tier0Evaluation",
+          "card": "singular"
+        },
+        {
+          "number": 7,
+          "name": "no_op",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 8,
+          "name": "before",
+          "type": "message activediq.connector.v1.DirectoryEntry",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Rdn",
+      "fields": [
+        {
+          "number": 1,
+          "name": "type",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "text",
+          "type": "string",
+          "card": "singular",
+          "oneof": "value"
+        },
+        {
+          "number": 3,
+          "name": "octets",
+          "type": "bytes",
+          "card": "singular",
+          "oneof": "value"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ReadCompleted",
+      "fields": [
+        {
+          "number": 1,
+          "name": "truncated_attributes",
+          "type": "string",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ReadHeader",
+      "fields": [
+        {
+          "number": 1,
+          "name": "entry",
+          "type": "message activediq.connector.v1.DirectoryEntry",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "observed",
+          "type": "message activediq.connector.v1.Observation",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "tier0",
+          "type": "message activediq.connector.v1.Tier0Verdict",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "child_count",
+          "type": "message activediq.connector.v1.ChildCount",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "password_change",
+          "type": "message activediq.connector.v1.PasswordChangeVerdict",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ReadPerDCRequest",
+      "fields": [
+        {
+          "number": 1,
+          "name": "connection",
+          "type": "message activediq.connector.v1.ConnectionRef",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "nc_guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "attributes",
+          "type": "enum activediq.connector.v1.PerDcAttribute",
+          "card": "repeated"
+        },
+        {
+          "number": 5,
+          "name": "scope",
+          "type": "enum activediq.connector.v1.PerDcScope",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "max_concurrency",
+          "type": "uint32",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ReadPerDCResponse",
+      "fields": [
+        {
+          "number": 1,
+          "name": "result",
+          "type": "message activediq.connector.v1.PerDcResult",
+          "card": "singular",
+          "oneof": "event"
+        },
+        {
+          "number": 2,
+          "name": "summary",
+          "type": "message activediq.connector.v1.PerDcSummary",
+          "card": "singular",
+          "oneof": "event"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ReadReplicationStatusRequest",
+      "fields": [
+        {
+          "number": 1,
+          "name": "connection",
+          "type": "message activediq.connector.v1.ConnectionRef",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "scope",
+          "type": "enum activediq.connector.v1.PerDcScope",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "attributes",
+          "type": "enum activediq.connector.v1.ReplicationAttribute",
+          "card": "repeated"
+        },
+        {
+          "number": 4,
+          "name": "partitions",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "repeated"
+        },
+        {
+          "number": 5,
+          "name": "max_concurrency",
+          "type": "uint32",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ReadReplicationStatusResponse",
+      "fields": [
+        {
+          "number": 1,
+          "name": "result",
+          "type": "message activediq.connector.v1.ReplicationDcResult",
+          "card": "singular",
+          "oneof": "event"
+        },
+        {
+          "number": 2,
+          "name": "summary",
+          "type": "message activediq.connector.v1.ReplicationSummary",
+          "card": "singular",
+          "oneof": "event"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ReadRequest",
+      "fields": [
+        {
+          "number": 1,
+          "name": "connection",
+          "type": "message activediq.connector.v1.ConnectionRef",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "nc_guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "attributes",
+          "type": "string",
+          "card": "repeated"
+        },
+        {
+          "number": 5,
+          "name": "dc",
+          "type": "message activediq.connector.v1.DcSelection",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "max_values_per_attribute",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 7,
+          "name": "include_tier0",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 16,
+          "name": "include_child_count",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 17,
+          "name": "include_password_change",
+          "type": "bool",
+          "card": "singular"
+        }
+      ],
+      "reservedRanges": [
+        [
+          8,
+          15
+        ]
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ReadResponse",
+      "fields": [
+        {
+          "number": 1,
+          "name": "header",
+          "type": "message activediq.connector.v1.ReadHeader",
+          "card": "singular",
+          "oneof": "event"
+        },
+        {
+          "number": 2,
+          "name": "chunk",
+          "type": "message activediq.connector.v1.ValueChunk",
+          "card": "singular",
+          "oneof": "event"
+        },
+        {
+          "number": 3,
+          "name": "completed",
+          "type": "message activediq.connector.v1.ReadCompleted",
+          "card": "singular",
+          "oneof": "event"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ReferralDetails",
+      "fields": [
+        {
+          "number": 1,
+          "name": "referral_count",
+          "type": "uint32",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.RejectedInputDetails",
+      "fields": [
+        {
+          "number": 1,
+          "name": "rule_id",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "field",
+          "type": "string",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ReplFailure",
+      "fields": [
+        {
+          "number": 1,
+          "name": "dsa",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "first_failure",
+          "type": "message activediq.connector.v1.TimeValue",
+          "card": "optional"
+        },
+        {
+          "number": 3,
+          "name": "count",
+          "type": "uint32",
+          "card": "optional"
+        },
+        {
+          "number": 4,
+          "name": "last_result_win32",
+          "type": "uint32",
+          "card": "optional"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ReplicationDcResult",
+      "fields": [
+        {
+          "number": 1,
+          "name": "dc",
+          "type": "message activediq.connector.v1.DcIdentity",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "observed",
+          "type": "message activediq.connector.v1.Observation",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "state",
+          "type": "message activediq.connector.v1.ReplicationState",
+          "card": "singular",
+          "oneof": "outcome"
+        },
+        {
+          "number": 4,
+          "name": "error",
+          "type": "message activediq.connector.v1.ConnectorError",
+          "card": "singular",
+          "oneof": "outcome"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ReplicationState",
+      "fields": [
+        {
+          "number": 1,
+          "name": "attributes",
+          "type": "message activediq.connector.v1.AttributeOutcome",
+          "card": "repeated"
+        },
+        {
+          "number": 2,
+          "name": "neighbors",
+          "type": "message activediq.connector.v1.InboundNeighbor",
+          "card": "repeated"
+        },
+        {
+          "number": 3,
+          "name": "pending_ops",
+          "type": "message activediq.connector.v1.PendingOp",
+          "card": "repeated"
+        },
+        {
+          "number": 4,
+          "name": "connection_failures",
+          "type": "message activediq.connector.v1.ReplFailure",
+          "card": "repeated"
+        },
+        {
+          "number": 5,
+          "name": "link_failures",
+          "type": "message activediq.connector.v1.ReplFailure",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ReplicationSummary",
+      "fields": [
+        {
+          "number": 1,
+          "name": "dcs_in_scope",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "dcs_answered",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "coverage",
+          "type": "enum activediq.connector.v1.Coverage",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.RightRef",
+      "fields": [
+        {
+          "number": 1,
+          "name": "ad",
+          "type": "message activediq.connector.v1.AdRight",
+          "card": "singular",
+          "oneof": "right"
+        },
+        {
+          "number": 2,
+          "name": "delegation",
+          "type": "enum activediq.connector.v1.DelegationSetting",
+          "card": "singular",
+          "oneof": "right"
+        },
+        {
+          "number": 3,
+          "name": "entra",
+          "type": "message activediq.connector.v1.EntraRight",
+          "card": "singular",
+          "oneof": "right"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.RightSource",
+      "fields": [
+        {
+          "number": 1,
+          "name": "ace",
+          "type": "message activediq.connector.v1.AceSource",
+          "card": "singular",
+          "oneof": "source"
+        },
+        {
+          "number": 2,
+          "name": "effective_attribute",
+          "type": "message activediq.connector.v1.EffectiveRightsAttribute",
+          "card": "singular",
+          "oneof": "source"
+        },
+        {
+          "number": 3,
+          "name": "membership",
+          "type": "message activediq.connector.v1.MembershipPath",
+          "card": "singular",
+          "oneof": "source"
+        },
+        {
+          "number": 5,
+          "name": "entra_assignment",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular",
+          "oneof": "source"
+        },
+        {
+          "number": 6,
+          "name": "expected_by",
+          "type": "enum activediq.connector.v1.RightsFamily",
+          "card": "singular",
+          "oneof": "source"
+        },
+        {
+          "number": 7,
+          "name": "identity_attribute",
+          "type": "enum activediq.connector.v1.IdentityAttribute",
+          "card": "singular",
+          "oneof": "source"
+        }
+      ],
+      "reservedRanges": [
+        [
+          4,
+          4
+        ]
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.RightsFinding",
+      "fields": [
+        {
+          "number": 1,
+          "name": "check",
+          "type": "enum activediq.connector.v1.VerificationCheck",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "kind",
+          "type": "enum activediq.connector.v1.FindingKind",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "severity",
+          "type": "enum activediq.connector.v1.FindingSeverity",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "code",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "object",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "object_domain_sid",
+          "type": "message activediq.connector.v1.Sid",
+          "card": "singular"
+        },
+        {
+          "number": 7,
+          "name": "right",
+          "type": "message activediq.connector.v1.RightRef",
+          "card": "singular"
+        },
+        {
+          "number": 8,
+          "name": "source",
+          "type": "message activediq.connector.v1.RightSource",
+          "card": "singular"
+        },
+        {
+          "number": 9,
+          "name": "object_tier0_basis",
+          "type": "enum activediq.connector.v1.Tier0Basis",
+          "card": "repeated"
+        },
+        {
+          "number": 10,
+          "name": "family",
+          "type": "enum activediq.connector.v1.RightsFamily",
+          "card": "singular"
+        },
+        {
+          "number": 11,
+          "name": "fingerprint",
+          "type": "bytes",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.RootCompleted",
+      "fields": [
+        {
+          "number": 1,
+          "name": "root",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.RootGoneDetails",
+      "fields": [
+        {
+          "number": 1,
+          "name": "root",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ScopedSearchRequest",
+      "fields": [
+        {
+          "number": 1,
+          "name": "connection",
+          "type": "message activediq.connector.v1.ConnectionRef",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "roots",
+          "type": "message activediq.connector.v1.SearchRoot",
+          "card": "repeated"
+        },
+        {
+          "number": 3,
+          "name": "depth",
+          "type": "enum activediq.connector.v1.SearchDepth",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "filter",
+          "type": "message activediq.connector.v1.Filter",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "attributes",
+          "type": "string",
+          "card": "repeated"
+        },
+        {
+          "number": 6,
+          "name": "page_size",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 7,
+          "name": "dc",
+          "type": "message activediq.connector.v1.DcSelection",
+          "card": "singular"
+        }
+      ],
+      "reservedRanges": [
+        [
+          8,
+          15
+        ]
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ScopedSearchResponse",
+      "fields": [
+        {
+          "number": 1,
+          "name": "batch",
+          "type": "message activediq.connector.v1.SearchBatch",
+          "card": "singular",
+          "oneof": "event"
+        },
+        {
+          "number": 2,
+          "name": "root_completed",
+          "type": "message activediq.connector.v1.RootCompleted",
+          "card": "singular",
+          "oneof": "event"
+        },
+        {
+          "number": 3,
+          "name": "completed",
+          "type": "message activediq.connector.v1.SearchCompleted",
+          "card": "singular",
+          "oneof": "event"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.SearchBatch",
+      "fields": [
+        {
+          "number": 1,
+          "name": "entries",
+          "type": "message activediq.connector.v1.DirectoryEntry",
+          "card": "repeated"
+        },
+        {
+          "number": 2,
+          "name": "observed",
+          "type": "message activediq.connector.v1.Observation",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.SearchCompleted",
+      "fields": [
+        {
+          "number": 1,
+          "name": "observed",
+          "type": "message activediq.connector.v1.Observation",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.SearchRoot",
+      "fields": [
+        {
+          "number": 1,
+          "name": "guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "nc_guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.SecretValue",
+      "fields": [
+        {
+          "number": 1,
+          "name": "material",
+          "type": "bytes",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Sid",
+      "fields": [
+        {
+          "number": 1,
+          "name": "value",
+          "type": "bytes",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.StaleCookieDetails",
+      "fields": [
+        {
+          "number": 1,
+          "name": "reason",
+          "type": "enum activediq.connector.v1.ResyncReason",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "issuer",
+          "type": "message activediq.connector.v1.DcIdentity",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "observed",
+          "type": "message activediq.connector.v1.DcIdentity",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.StepKey",
+      "fields": [
+        {
+          "number": 1,
+          "name": "operation_id",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "item",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "step",
+          "type": "uint32",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Substring",
+      "fields": [
+        {
+          "number": 1,
+          "name": "attribute",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "initial",
+          "type": "string",
+          "card": "optional"
+        },
+        {
+          "number": 3,
+          "name": "any",
+          "type": "string",
+          "card": "repeated"
+        },
+        {
+          "number": 4,
+          "name": "final",
+          "type": "string",
+          "card": "optional"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.TargetChangedDetails",
+      "fields": [
+        {
+          "number": 1,
+          "name": "object",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.TargetPrecondition",
+      "fields": [
+        {
+          "number": 1,
+          "name": "dc",
+          "type": "message activediq.connector.v1.DcIdentity",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "usn_changed",
+          "type": "uint64",
+          "card": "optional"
+        },
+        {
+          "number": 3,
+          "name": "state_digest",
+          "type": "bytes",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "plan_observed_at",
+          "type": "message google.protobuf.Timestamp",
+          "card": "optional"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ThrottledDetails",
+      "fields": [
+        {
+          "number": 1,
+          "name": "retry_after",
+          "type": "message google.protobuf.Duration",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Tier0Context",
+      "fields": [
+        {
+          "number": 2,
+          "name": "designated",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "repeated"
+        },
+        {
+          "number": 3,
+          "name": "tier0_revision",
+          "type": "uint64",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "statements",
+          "type": "message activediq.connector.v1.CorrelationStatement",
+          "card": "repeated"
+        }
+      ],
+      "reservedRanges": [
+        [
+          1,
+          1
+        ]
+      ],
+      "reservedNames": [
+        "correlation"
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Tier0Evaluation",
+      "fields": [
+        {
+          "number": 1,
+          "name": "evaluated",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "repeated"
+        },
+        {
+          "number": 2,
+          "name": "tier0_set_computed_at",
+          "type": "message google.protobuf.Timestamp",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "verification_id",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "server_tier0_revision",
+          "type": "uint64",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Tier0Member",
+      "fields": [
+        {
+          "number": 1,
+          "name": "object",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "basis",
+          "type": "enum activediq.connector.v1.Tier0Basis",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Tier0RefusedDetails",
+      "fields": [
+        {
+          "number": 1,
+          "name": "object",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "basis",
+          "type": "enum activediq.connector.v1.Tier0Basis",
+          "card": "repeated"
+        },
+        {
+          "number": 3,
+          "name": "stage",
+          "type": "enum activediq.connector.v1.Tier0RefusalStage",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Tier0SetChunk",
+      "fields": [
+        {
+          "number": 1,
+          "name": "members",
+          "type": "message activediq.connector.v1.Tier0Member",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Tier0Verdict",
+      "fields": [
+        {
+          "number": 1,
+          "name": "tier0",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "basis",
+          "type": "enum activediq.connector.v1.Tier0Basis",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.TimeValue",
+      "fields": [
+        {
+          "number": 1,
+          "name": "at",
+          "type": "message google.protobuf.Timestamp",
+          "card": "singular",
+          "oneof": "kind"
+        },
+        {
+          "number": 2,
+          "name": "sentinel",
+          "type": "enum activediq.connector.v1.TimeSentinel",
+          "card": "singular",
+          "oneof": "kind"
+        },
+        {
+          "number": 3,
+          "name": "filetime_ticks_out_of_range",
+          "type": "int64",
+          "card": "singular",
+          "oneof": "kind"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.UnreachableDetails",
+      "fields": [
+        {
+          "number": 1,
+          "name": "attempts",
+          "type": "message activediq.connector.v1.DcAttempt",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.UserPasswordReset",
+      "fields": [
+        {
+          "number": 1,
+          "name": "must_change_at_next_logon",
+          "type": "bool",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.UserUnlock"
+    },
+    {
+      "name": "activediq.connector.v1.ValueChunk",
+      "fields": [
+        {
+          "number": 1,
+          "name": "attribute",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "values",
+          "type": "message activediq.connector.v1.AttributeValue",
+          "card": "repeated"
+        },
+        {
+          "number": 3,
+          "name": "range",
+          "type": "message activediq.connector.v1.ValueRange",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ValueRange",
+      "fields": [
+        {
+          "number": 1,
+          "name": "start",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "end",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "terminal",
+          "type": "bool",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.VerificationCompleted",
+      "fields": [
+        {
+          "number": 1,
+          "name": "verdict",
+          "type": "enum activediq.connector.v1.VerificationVerdict",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "checks",
+          "type": "message activediq.connector.v1.CheckResult",
+          "card": "repeated"
+        },
+        {
+          "number": 3,
+          "name": "completed_at",
+          "type": "message google.protobuf.Timestamp",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "finding_count",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 5,
+          "name": "tier0_member_count",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 6,
+          "name": "write_gate_openable",
+          "type": "bool",
+          "card": "singular"
+        },
+        {
+          "number": 7,
+          "name": "tier0_inputs_dropped",
+          "type": "uint32",
+          "card": "singular"
+        },
+        {
+          "number": 8,
+          "name": "directory_identity",
+          "type": "message activediq.connector.v1.DirectoryIdentity",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.VerificationHeader",
+      "fields": [
+        {
+          "number": 1,
+          "name": "verification_id",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "check_list_version",
+          "type": "string",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "started_at",
+          "type": "message google.protobuf.Timestamp",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "identity",
+          "type": "message activediq.connector.v1.ObservedIdentity",
+          "card": "singular"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.VerifyConnectionRequest",
+      "fields": [
+        {
+          "number": 1,
+          "name": "connection",
+          "type": "message activediq.connector.v1.ConnectionRef",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "run_kind",
+          "type": "enum activediq.connector.v1.VerificationRunKind",
+          "card": "singular"
+        },
+        {
+          "number": 3,
+          "name": "verification_id",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 4,
+          "name": "enabled_families",
+          "type": "enum activediq.connector.v1.RightsFamily",
+          "card": "repeated"
+        },
+        {
+          "number": 5,
+          "name": "managed_domains",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "repeated"
+        },
+        {
+          "number": 6,
+          "name": "managed_roots",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "repeated"
+        },
+        {
+          "number": 7,
+          "name": "designated_tier0",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "repeated"
+        },
+        {
+          "number": 8,
+          "name": "correlated_tier0",
+          "type": "message activediq.connector.v1.Tier0Member",
+          "card": "repeated"
+        },
+        {
+          "number": 9,
+          "name": "pinned_c13",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.VerifyConnectionResponse",
+      "fields": [
+        {
+          "number": 1,
+          "name": "header",
+          "type": "message activediq.connector.v1.VerificationHeader",
+          "card": "singular",
+          "oneof": "event"
+        },
+        {
+          "number": 2,
+          "name": "findings",
+          "type": "message activediq.connector.v1.FindingsChunk",
+          "card": "singular",
+          "oneof": "event"
+        },
+        {
+          "number": 3,
+          "name": "tier0_set",
+          "type": "message activediq.connector.v1.Tier0SetChunk",
+          "card": "singular",
+          "oneof": "event"
+        },
+        {
+          "number": 4,
+          "name": "completed",
+          "type": "message activediq.connector.v1.VerificationCompleted",
+          "card": "singular",
+          "oneof": "event"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.WriteChange",
+      "fields": [
+        {
+          "number": 1,
+          "name": "object_create",
+          "type": "message activediq.connector.v1.ObjectCreate",
+          "card": "singular",
+          "oneof": "change"
+        },
+        {
+          "number": 2,
+          "name": "object_update",
+          "type": "message activediq.connector.v1.ObjectUpdate",
+          "card": "singular",
+          "oneof": "change"
+        },
+        {
+          "number": 3,
+          "name": "object_delete",
+          "type": "message activediq.connector.v1.ObjectDelete",
+          "card": "singular",
+          "oneof": "change"
+        },
+        {
+          "number": 4,
+          "name": "object_move",
+          "type": "message activediq.connector.v1.ObjectMove",
+          "card": "singular",
+          "oneof": "change"
+        },
+        {
+          "number": 5,
+          "name": "object_rename",
+          "type": "message activediq.connector.v1.ObjectRename",
+          "card": "singular",
+          "oneof": "change"
+        },
+        {
+          "number": 6,
+          "name": "object_restore",
+          "type": "message activediq.connector.v1.ObjectRestore",
+          "card": "singular",
+          "oneof": "change"
+        },
+        {
+          "number": 7,
+          "name": "user_password_reset",
+          "type": "message activediq.connector.v1.UserPasswordReset",
+          "card": "singular",
+          "oneof": "change"
+        },
+        {
+          "number": 8,
+          "name": "user_unlock",
+          "type": "message activediq.connector.v1.UserUnlock",
+          "card": "singular",
+          "oneof": "change"
+        },
+        {
+          "number": 9,
+          "name": "account_enable",
+          "type": "message activediq.connector.v1.AccountEnable",
+          "card": "singular",
+          "oneof": "change"
+        },
+        {
+          "number": 10,
+          "name": "account_disable",
+          "type": "message activediq.connector.v1.AccountDisable",
+          "card": "singular",
+          "oneof": "change"
+        },
+        {
+          "number": 11,
+          "name": "group_member_add",
+          "type": "message activediq.connector.v1.GroupMemberAdd",
+          "card": "singular",
+          "oneof": "change"
+        },
+        {
+          "number": 12,
+          "name": "group_member_remove",
+          "type": "message activediq.connector.v1.GroupMemberRemove",
+          "card": "singular",
+          "oneof": "change"
+        },
+        {
+          "number": 13,
+          "name": "computer_account_reset",
+          "type": "message activediq.connector.v1.ComputerAccountReset",
+          "card": "singular",
+          "oneof": "change"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.WriteGateOverride",
+      "fields": [
+        {
+          "number": 1,
+          "name": "override_id",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "acknowledged_fingerprints",
+          "type": "bytes",
+          "card": "repeated"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.WriteTarget",
+      "fields": [
+        {
+          "number": 1,
+          "name": "object",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "nc_guid",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        }
+      ]
+    }
+  ],
+  "enums": [
+    {
+      "name": "activediq.connector.v1.AdRightKind",
+      "values": [
+        {
+          "number": 0,
+          "name": "AD_RIGHT_KIND_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "AD_RIGHT_KIND_READ_PROPERTY"
+        },
+        {
+          "number": 2,
+          "name": "AD_RIGHT_KIND_WRITE_PROPERTY"
+        },
+        {
+          "number": 3,
+          "name": "AD_RIGHT_KIND_CREATE_CHILD"
+        },
+        {
+          "number": 4,
+          "name": "AD_RIGHT_KIND_DELETE_CHILD"
+        },
+        {
+          "number": 5,
+          "name": "AD_RIGHT_KIND_DELETE"
+        },
+        {
+          "number": 6,
+          "name": "AD_RIGHT_KIND_DELETE_TREE"
+        },
+        {
+          "number": 7,
+          "name": "AD_RIGHT_KIND_CONTROL_ACCESS"
+        },
+        {
+          "number": 8,
+          "name": "AD_RIGHT_KIND_VALIDATED_WRITE"
+        },
+        {
+          "number": 9,
+          "name": "AD_RIGHT_KIND_WRITE_DAC"
+        },
+        {
+          "number": 10,
+          "name": "AD_RIGHT_KIND_WRITE_OWNER"
+        },
+        {
+          "number": 11,
+          "name": "AD_RIGHT_KIND_GENERIC_ALL"
+        },
+        {
+          "number": 12,
+          "name": "AD_RIGHT_KIND_GENERIC_WRITE"
+        },
+        {
+          "number": 13,
+          "name": "AD_RIGHT_KIND_WRITE_SACL"
+        },
+        {
+          "number": 14,
+          "name": "AD_RIGHT_KIND_LIST_CONTENTS"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ApplyOutcome",
+      "values": [
+        {
+          "number": 0,
+          "name": "APPLY_OUTCOME_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "APPLY_OUTCOME_APPLIED"
+        },
+        {
+          "number": 2,
+          "name": "APPLY_OUTCOME_ALREADY_APPLIED"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ChangeOp",
+      "values": [
+        {
+          "number": 0,
+          "name": "CHANGE_OP_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "CHANGE_OP_SET"
+        },
+        {
+          "number": 2,
+          "name": "CHANGE_OP_CLEARED"
+        },
+        {
+          "number": 3,
+          "name": "CHANGE_OP_VALUES_ADDED"
+        },
+        {
+          "number": 4,
+          "name": "CHANGE_OP_VALUES_REMOVED"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.CheckOutcome",
+      "values": [
+        {
+          "number": 0,
+          "name": "CHECK_OUTCOME_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "CHECK_OUTCOME_PASS"
+        },
+        {
+          "number": 2,
+          "name": "CHECK_OUTCOME_WARN"
+        },
+        {
+          "number": 3,
+          "name": "CHECK_OUTCOME_FAIL"
+        },
+        {
+          "number": 4,
+          "name": "CHECK_OUTCOME_COULD_NOT_VERIFY"
+        },
+        {
+          "number": 5,
+          "name": "CHECK_OUTCOME_NOT_RUN"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.CorrelationState",
+      "values": [
+        {
+          "number": 0,
+          "name": "CORRELATION_STATE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "CORRELATION_STATE_CANDIDATE"
+        },
+        {
+          "number": 2,
+          "name": "CORRELATION_STATE_MATCHED"
+        },
+        {
+          "number": 3,
+          "name": "CORRELATION_STATE_BROKEN"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Coverage",
+      "values": [
+        {
+          "number": 0,
+          "name": "COVERAGE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "COVERAGE_COMPLETE"
+        },
+        {
+          "number": 2,
+          "name": "COVERAGE_PARTIAL"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.DcFailure",
+      "values": [
+        {
+          "number": 0,
+          "name": "DC_FAILURE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "DC_FAILURE_DNS"
+        },
+        {
+          "number": 2,
+          "name": "DC_FAILURE_TCP_CONNECT"
+        },
+        {
+          "number": 3,
+          "name": "DC_FAILURE_TIMEOUT"
+        },
+        {
+          "number": 4,
+          "name": "DC_FAILURE_TLS"
+        },
+        {
+          "number": 5,
+          "name": "DC_FAILURE_BIND"
+        },
+        {
+          "number": 6,
+          "name": "DC_FAILURE_BUSY"
+        },
+        {
+          "number": 7,
+          "name": "DC_FAILURE_NOT_SUITABLE"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.DelegationSetting",
+      "values": [
+        {
+          "number": 0,
+          "name": "DELEGATION_SETTING_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "DELEGATION_SETTING_UNCONSTRAINED"
+        },
+        {
+          "number": 2,
+          "name": "DELEGATION_SETTING_CONSTRAINED"
+        },
+        {
+          "number": 3,
+          "name": "DELEGATION_SETTING_PROTOCOL_TRANSITION"
+        },
+        {
+          "number": 4,
+          "name": "DELEGATION_SETTING_RESOURCE_BASED"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.DirectoryObjectClass",
+      "values": [
+        {
+          "number": 0,
+          "name": "DIRECTORY_OBJECT_CLASS_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "DIRECTORY_OBJECT_CLASS_USER"
+        },
+        {
+          "number": 2,
+          "name": "DIRECTORY_OBJECT_CLASS_GROUP"
+        },
+        {
+          "number": 3,
+          "name": "DIRECTORY_OBJECT_CLASS_COMPUTER"
+        },
+        {
+          "number": 4,
+          "name": "DIRECTORY_OBJECT_CLASS_CONTACT"
+        },
+        {
+          "number": 5,
+          "name": "DIRECTORY_OBJECT_CLASS_ORGANIZATIONAL_UNIT"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.EditOp",
+      "values": [
+        {
+          "number": 0,
+          "name": "EDIT_OP_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "EDIT_OP_SET"
+        },
+        {
+          "number": 2,
+          "name": "EDIT_OP_CLEAR"
+        },
+        {
+          "number": 3,
+          "name": "EDIT_OP_ADD_VALUE"
+        },
+        {
+          "number": 4,
+          "name": "EDIT_OP_REMOVE_VALUE"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.EffectiveRightsAttributeName",
+      "values": [
+        {
+          "number": 0,
+          "name": "EFFECTIVE_RIGHTS_ATTRIBUTE_NAME_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "EFFECTIVE_RIGHTS_ATTRIBUTE_NAME_ALLOWED_ATTRIBUTES_EFFECTIVE"
+        },
+        {
+          "number": 2,
+          "name": "EFFECTIVE_RIGHTS_ATTRIBUTE_NAME_ALLOWED_CHILD_CLASSES_EFFECTIVE"
+        },
+        {
+          "number": 3,
+          "name": "EFFECTIVE_RIGHTS_ATTRIBUTE_NAME_SD_RIGHTS_EFFECTIVE"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.EntraCredentialHolder",
+      "values": [
+        {
+          "number": 0,
+          "name": "ENTRA_CREDENTIAL_HOLDER_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "ENTRA_CREDENTIAL_HOLDER_APPLICATION"
+        },
+        {
+          "number": 2,
+          "name": "ENTRA_CREDENTIAL_HOLDER_SERVICE_PRINCIPAL"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.EntraResource",
+      "values": [
+        {
+          "number": 0,
+          "name": "ENTRA_RESOURCE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "ENTRA_RESOURCE_USERS"
+        },
+        {
+          "number": 2,
+          "name": "ENTRA_RESOURCE_GROUPS"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.EntraRoleAssignmentKind",
+      "values": [
+        {
+          "number": 0,
+          "name": "ENTRA_ROLE_ASSIGNMENT_KIND_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "ENTRA_ROLE_ASSIGNMENT_KIND_ACTIVE"
+        },
+        {
+          "number": 2,
+          "name": "ENTRA_ROLE_ASSIGNMENT_KIND_ELIGIBLE"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ErrorCode",
+      "values": [
+        {
+          "number": 0,
+          "name": "ERROR_CODE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "ERROR_CODE_INVALID_ARGUMENT"
+        },
+        {
+          "number": 2,
+          "name": "ERROR_CODE_FILTER_REJECTED"
+        },
+        {
+          "number": 3,
+          "name": "ERROR_CODE_ATTRIBUTE_NOT_ALLOWED"
+        },
+        {
+          "number": 4,
+          "name": "ERROR_CODE_SECRET_ATTRIBUTE"
+        },
+        {
+          "number": 5,
+          "name": "ERROR_CODE_CAPABILITY_UNSUPPORTED"
+        },
+        {
+          "number": 6,
+          "name": "ERROR_CODE_DIRECTORY_IDENTITY_MISMATCH"
+        },
+        {
+          "number": 10,
+          "name": "ERROR_CODE_UNREACHABLE_DC"
+        },
+        {
+          "number": 11,
+          "name": "ERROR_CODE_TRANSPORT_SECURITY"
+        },
+        {
+          "number": 12,
+          "name": "ERROR_CODE_BIND_FAILED"
+        },
+        {
+          "number": 13,
+          "name": "ERROR_CODE_UNEXPECTED_REFERRAL"
+        },
+        {
+          "number": 14,
+          "name": "ERROR_CODE_GLOBAL_CATALOG_NOT_ALLOWED"
+        },
+        {
+          "number": 15,
+          "name": "ERROR_CODE_THROTTLED"
+        },
+        {
+          "number": 16,
+          "name": "ERROR_CODE_LIMIT_EXCEEDED"
+        },
+        {
+          "number": 17,
+          "name": "ERROR_CODE_DC_PIN_MISMATCH"
+        },
+        {
+          "number": 18,
+          "name": "ERROR_CODE_DC_IDENTITY_UNAVAILABLE"
+        },
+        {
+          "number": 19,
+          "name": "ERROR_CODE_CANCELLED"
+        },
+        {
+          "number": 20,
+          "name": "ERROR_CODE_INSUFFICIENT_RIGHTS"
+        },
+        {
+          "number": 21,
+          "name": "ERROR_CODE_OBJECT_NOT_FOUND"
+        },
+        {
+          "number": 22,
+          "name": "ERROR_CODE_DELEGATION_ROOT_GONE"
+        },
+        {
+          "number": 23,
+          "name": "ERROR_CODE_TARGET_CHANGED"
+        },
+        {
+          "number": 30,
+          "name": "ERROR_CODE_STALE_COOKIE"
+        },
+        {
+          "number": 40,
+          "name": "ERROR_CODE_PROVIDER_FAILURE"
+        },
+        {
+          "number": 50,
+          "name": "ERROR_CODE_TIER0_REFUSED"
+        },
+        {
+          "number": 51,
+          "name": "ERROR_CODE_ACTIVATION_REFUSED_OVERPRIVILEGED"
+        },
+        {
+          "number": 52,
+          "name": "ERROR_CODE_LOCAL_RECORD_FAILED"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Feature",
+      "values": [
+        {
+          "number": 0,
+          "name": "FEATURE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "FEATURE_PAGED_SEARCH"
+        },
+        {
+          "number": 2,
+          "name": "FEATURE_RANGED_VALUES"
+        },
+        {
+          "number": 3,
+          "name": "FEATURE_EXTENDED_DN"
+        },
+        {
+          "number": 4,
+          "name": "FEATURE_FEED_PRIME"
+        },
+        {
+          "number": 5,
+          "name": "FEATURE_FEED_FULL_START"
+        },
+        {
+          "number": 6,
+          "name": "FEATURE_FEED_DELETIONS"
+        },
+        {
+          "number": 7,
+          "name": "FEATURE_FEED_INCREMENTAL_VALUES"
+        },
+        {
+          "number": 8,
+          "name": "FEATURE_PER_DC_READ"
+        },
+        {
+          "number": 9,
+          "name": "FEATURE_RECYCLE_BIN"
+        },
+        {
+          "number": 10,
+          "name": "FEATURE_ONE_LEVEL_SEARCH"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.FindingKind",
+      "values": [
+        {
+          "number": 0,
+          "name": "FINDING_KIND_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "FINDING_KIND_EXCESSIVE_RIGHT"
+        },
+        {
+          "number": 2,
+          "name": "FINDING_KIND_MISSING_RIGHT"
+        },
+        {
+          "number": 3,
+          "name": "FINDING_KIND_TIER0_GROUP_MEMBERSHIP"
+        },
+        {
+          "number": 4,
+          "name": "FINDING_KIND_DELEGATION_CONFIGURED"
+        },
+        {
+          "number": 5,
+          "name": "FINDING_KIND_ENTRA_DENY_LIST_PERMISSION"
+        },
+        {
+          "number": 6,
+          "name": "FINDING_KIND_ENTRA_DIRECTORY_ROLE"
+        },
+        {
+          "number": 7,
+          "name": "FINDING_KIND_ENTRA_EXTRA_KEY_CREDENTIAL"
+        },
+        {
+          "number": 8,
+          "name": "FINDING_KIND_ENTRA_OWNER"
+        },
+        {
+          "number": 9,
+          "name": "FINDING_KIND_COULD_NOT_VERIFY"
+        },
+        {
+          "number": 10,
+          "name": "FINDING_KIND_ENTRA_PASSWORD_CREDENTIAL"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.FindingSeverity",
+      "values": [
+        {
+          "number": 0,
+          "name": "FINDING_SEVERITY_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "FINDING_SEVERITY_BLOCK"
+        },
+        {
+          "number": 2,
+          "name": "FINDING_SEVERITY_WARN"
+        },
+        {
+          "number": 3,
+          "name": "FINDING_SEVERITY_INFO"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.GroupScope",
+      "values": [
+        {
+          "number": 0,
+          "name": "GROUP_SCOPE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "GROUP_SCOPE_GLOBAL"
+        },
+        {
+          "number": 2,
+          "name": "GROUP_SCOPE_DOMAIN_LOCAL"
+        },
+        {
+          "number": 3,
+          "name": "GROUP_SCOPE_UNIVERSAL"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.HealthCheckKind",
+      "values": [
+        {
+          "number": 0,
+          "name": "HEALTH_CHECK_KIND_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "HEALTH_CHECK_KIND_DC_LOCATOR"
+        },
+        {
+          "number": 2,
+          "name": "HEALTH_CHECK_KIND_TLS"
+        },
+        {
+          "number": 3,
+          "name": "HEALTH_CHECK_KIND_BIND"
+        },
+        {
+          "number": 4,
+          "name": "HEALTH_CHECK_KIND_ROOT_DSE"
+        },
+        {
+          "number": 5,
+          "name": "HEALTH_CHECK_KIND_CLOCK_SKEW"
+        },
+        {
+          "number": 6,
+          "name": "HEALTH_CHECK_KIND_SCHEMA"
+        },
+        {
+          "number": 7,
+          "name": "HEALTH_CHECK_KIND_GRAPH_TOKEN"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.HealthState",
+      "values": [
+        {
+          "number": 0,
+          "name": "HEALTH_STATE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "HEALTH_STATE_OK"
+        },
+        {
+          "number": 2,
+          "name": "HEALTH_STATE_DEGRADED"
+        },
+        {
+          "number": 3,
+          "name": "HEALTH_STATE_UNAVAILABLE"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.IdentityAttribute",
+      "values": [
+        {
+          "number": 0,
+          "name": "IDENTITY_ATTRIBUTE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "IDENTITY_ATTRIBUTE_USER_ACCOUNT_CONTROL"
+        },
+        {
+          "number": 2,
+          "name": "IDENTITY_ATTRIBUTE_MS_DS_ALLOWED_TO_DELEGATE_TO"
+        },
+        {
+          "number": 3,
+          "name": "IDENTITY_ATTRIBUTE_MS_DS_ALLOWED_TO_ACT_ON_BEHALF_OF_OTHER_IDENTITY"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.NamingContextKind",
+      "values": [
+        {
+          "number": 0,
+          "name": "NAMING_CONTEXT_KIND_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "NAMING_CONTEXT_KIND_DOMAIN"
+        },
+        {
+          "number": 2,
+          "name": "NAMING_CONTEXT_KIND_CONFIGURATION"
+        },
+        {
+          "number": 3,
+          "name": "NAMING_CONTEXT_KIND_SCHEMA"
+        },
+        {
+          "number": 4,
+          "name": "NAMING_CONTEXT_KIND_APPLICATION"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ObjectState",
+      "values": [
+        {
+          "number": 0,
+          "name": "OBJECT_STATE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "OBJECT_STATE_LIVE"
+        },
+        {
+          "number": 2,
+          "name": "OBJECT_STATE_DELETED"
+        },
+        {
+          "number": 3,
+          "name": "OBJECT_STATE_RECYCLED"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Operation",
+      "values": [
+        {
+          "number": 0,
+          "name": "OPERATION_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "OPERATION_DESCRIBE"
+        },
+        {
+          "number": 2,
+          "name": "OPERATION_DESCRIBE_SCHEMA"
+        },
+        {
+          "number": 3,
+          "name": "OPERATION_SCOPED_SEARCH"
+        },
+        {
+          "number": 4,
+          "name": "OPERATION_READ"
+        },
+        {
+          "number": 5,
+          "name": "OPERATION_READ_PER_DC"
+        },
+        {
+          "number": 6,
+          "name": "OPERATION_CHANGE_FEED"
+        },
+        {
+          "number": 7,
+          "name": "OPERATION_PLAN"
+        },
+        {
+          "number": 8,
+          "name": "OPERATION_VERIFY_CONNECTION"
+        },
+        {
+          "number": 9,
+          "name": "OPERATION_READ_REPLICATION_STATUS"
+        },
+        {
+          "number": 100,
+          "name": "OPERATION_APPLY"
+        },
+        {
+          "number": 101,
+          "name": "OPERATION_READ_SECRET"
+        },
+        {
+          "number": 102,
+          "name": "OPERATION_VERIFY_USER"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.OutcomeKind",
+      "values": [
+        {
+          "number": 0,
+          "name": "OUTCOME_KIND_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "RETURNED"
+        },
+        {
+          "number": 2,
+          "name": "NOT_RETURNED"
+        },
+        {
+          "number": 3,
+          "name": "PERMISSION_DENIED"
+        },
+        {
+          "number": 4,
+          "name": "DECODE_FAILED"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.PasswordChangeState",
+      "values": [
+        {
+          "number": 0,
+          "name": "PASSWORD_CHANGE_STATE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "PASSWORD_CHANGE_STATE_NOT_CONFIRMED"
+        },
+        {
+          "number": 2,
+          "name": "PASSWORD_CHANGE_STATE_BLOCKED"
+        },
+        {
+          "number": 3,
+          "name": "PASSWORD_CHANGE_STATE_BLOCKED_ONE_ACE"
+        },
+        {
+          "number": 4,
+          "name": "PASSWORD_CHANGE_STATE_NO_DENY_ACE"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.PerDcAttribute",
+      "values": [
+        {
+          "number": 0,
+          "name": "PER_DC_ATTRIBUTE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "PER_DC_ATTRIBUTE_LAST_LOGON"
+        },
+        {
+          "number": 2,
+          "name": "PER_DC_ATTRIBUTE_LOGON_COUNT"
+        },
+        {
+          "number": 3,
+          "name": "PER_DC_ATTRIBUTE_BAD_PWD_COUNT"
+        },
+        {
+          "number": 4,
+          "name": "PER_DC_ATTRIBUTE_BAD_PASSWORD_TIME"
+        },
+        {
+          "number": 5,
+          "name": "PER_DC_ATTRIBUTE_LOCKOUT_TIME"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.PerDcScope",
+      "values": [
+        {
+          "number": 0,
+          "name": "PER_DC_SCOPE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "PER_DC_SCOPE_WRITABLE"
+        },
+        {
+          "number": 2,
+          "name": "PER_DC_SCOPE_ALL"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ProviderKind",
+      "values": [
+        {
+          "number": 0,
+          "name": "PROVIDER_KIND_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "PROVIDER_KIND_AD"
+        },
+        {
+          "number": 2,
+          "name": "PROVIDER_KIND_ENTRA"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ReplicationAttribute",
+      "values": [
+        {
+          "number": 0,
+          "name": "REPLICATION_ATTRIBUTE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "REPLICATION_ATTRIBUTE_INBOUND_NEIGHBORS"
+        },
+        {
+          "number": 2,
+          "name": "REPLICATION_ATTRIBUTE_PENDING_OPS"
+        },
+        {
+          "number": 3,
+          "name": "REPLICATION_ATTRIBUTE_CONNECTION_FAILURES"
+        },
+        {
+          "number": 4,
+          "name": "REPLICATION_ATTRIBUTE_LINK_FAILURES"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ResyncReason",
+      "values": [
+        {
+          "number": 0,
+          "name": "RESYNC_REASON_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "RESYNC_REASON_INVOCATION_ID_CHANGED"
+        },
+        {
+          "number": 2,
+          "name": "RESYNC_REASON_USN_ROLLBACK"
+        },
+        {
+          "number": 3,
+          "name": "RESYNC_REASON_ISSUER_MISMATCH"
+        },
+        {
+          "number": 4,
+          "name": "RESYNC_REASON_COOKIE_TOO_OLD"
+        },
+        {
+          "number": 5,
+          "name": "RESYNC_REASON_SERVER_REJECTED"
+        },
+        {
+          "number": 6,
+          "name": "RESYNC_REASON_COOKIE_FORMAT_UNKNOWN"
+        },
+        {
+          "number": 7,
+          "name": "RESYNC_REASON_DELTA_TOKEN_EXPIRED"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.RetryAdvice",
+      "values": [
+        {
+          "number": 0,
+          "name": "RETRY_ADVICE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "RETRY_ADVICE_NEVER"
+        },
+        {
+          "number": 2,
+          "name": "RETRY_ADVICE_SAME_DC_AFTER_BACKOFF"
+        },
+        {
+          "number": 3,
+          "name": "RETRY_ADVICE_OTHER_DC"
+        },
+        {
+          "number": 4,
+          "name": "RETRY_ADVICE_AFTER_RESYNC"
+        },
+        {
+          "number": 5,
+          "name": "RETRY_ADVICE_AFTER_OPERATOR_ACTION"
+        },
+        {
+          "number": 6,
+          "name": "RETRY_ADVICE_AFTER_REPLAN"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.RightsFamily",
+      "values": [
+        {
+          "number": 0,
+          "name": "RIGHTS_FAMILY_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "RIGHTS_FAMILY_AD_R1_INVENTORY"
+        },
+        {
+          "number": 2,
+          "name": "RIGHTS_FAMILY_AD_R2_CHANGE_TRACKING"
+        },
+        {
+          "number": 3,
+          "name": "RIGHTS_FAMILY_AD_R3_USER_LIFECYCLE"
+        },
+        {
+          "number": 4,
+          "name": "RIGHTS_FAMILY_AD_R4_ACCOUNT_STATE"
+        },
+        {
+          "number": 5,
+          "name": "RIGHTS_FAMILY_AD_R5_PASSWORD_RESET"
+        },
+        {
+          "number": 6,
+          "name": "RIGHTS_FAMILY_AD_R6_GROUPS"
+        },
+        {
+          "number": 7,
+          "name": "RIGHTS_FAMILY_AD_R7_COMPUTERS"
+        },
+        {
+          "number": 8,
+          "name": "RIGHTS_FAMILY_AD_R8_CONTACTS_OUS_MOVE"
+        },
+        {
+          "number": 9,
+          "name": "RIGHTS_FAMILY_AD_R9_RECYCLE_BIN_RESTORE"
+        },
+        {
+          "number": 10,
+          "name": "RIGHTS_FAMILY_AD_R10_LAPS_READ"
+        },
+        {
+          "number": 11,
+          "name": "RIGHTS_FAMILY_AD_R11_BITLOCKER_READ"
+        },
+        {
+          "number": 12,
+          "name": "RIGHTS_FAMILY_AD_R12_HOME_FOLDERS"
+        },
+        {
+          "number": 21,
+          "name": "RIGHTS_FAMILY_ENTRA_TENANT_READ"
+        },
+        {
+          "number": 22,
+          "name": "RIGHTS_FAMILY_ENTRA_SKU_READ"
+        },
+        {
+          "number": 23,
+          "name": "RIGHTS_FAMILY_ENTRA_LICENCE_ASSIGN"
+        },
+        {
+          "number": 24,
+          "name": "RIGHTS_FAMILY_ENTRA_USER_CREATE"
+        },
+        {
+          "number": 25,
+          "name": "RIGHTS_FAMILY_ENTRA_USER_UPDATE"
+        },
+        {
+          "number": 26,
+          "name": "RIGHTS_FAMILY_ENTRA_PASSWORD_RESET"
+        },
+        {
+          "number": 27,
+          "name": "RIGHTS_FAMILY_ENTRA_BLOCK"
+        },
+        {
+          "number": 28,
+          "name": "RIGHTS_FAMILY_ENTRA_HARD_DELETE_RESTORE"
+        },
+        {
+          "number": 29,
+          "name": "RIGHTS_FAMILY_ENTRA_SOFT_DELETE_MANAGER"
+        },
+        {
+          "number": 30,
+          "name": "RIGHTS_FAMILY_ENTRA_REVOKE_SESSIONS"
+        },
+        {
+          "number": 31,
+          "name": "RIGHTS_FAMILY_ENTRA_INVITE"
+        },
+        {
+          "number": 32,
+          "name": "RIGHTS_FAMILY_ENTRA_GROUP_CREATE"
+        },
+        {
+          "number": 33,
+          "name": "RIGHTS_FAMILY_ENTRA_GROUP_UPDATE"
+        },
+        {
+          "number": 34,
+          "name": "RIGHTS_FAMILY_ENTRA_GROUP_MEMBERSHIP"
+        },
+        {
+          "number": 35,
+          "name": "RIGHTS_FAMILY_ENTRA_USER_READ_DELTA"
+        },
+        {
+          "number": 36,
+          "name": "RIGHTS_FAMILY_ENTRA_GROUP_DELTA"
+        },
+        {
+          "number": 37,
+          "name": "RIGHTS_FAMILY_ENTRA_SIGN_IN_ACTIVITY"
+        },
+        {
+          "number": 38,
+          "name": "RIGHTS_FAMILY_ENTRA_ADMIN_PREFLIGHT"
+        },
+        {
+          "number": 39,
+          "name": "RIGHTS_FAMILY_ENTRA_HYBRID_MONITOR"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.SearchDepth",
+      "values": [
+        {
+          "number": 0,
+          "name": "SEARCH_DEPTH_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "SEARCH_DEPTH_SUBTREE"
+        },
+        {
+          "number": 2,
+          "name": "SEARCH_DEPTH_ONE_LEVEL"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.SupportSource",
+      "values": [
+        {
+          "number": 0,
+          "name": "SUPPORT_SOURCE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "SUPPORT_SOURCE_DECLARED"
+        },
+        {
+          "number": 2,
+          "name": "SUPPORT_SOURCE_PROBED"
+        },
+        {
+          "number": 3,
+          "name": "SUPPORT_SOURCE_ASSUMED"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.SupportState",
+      "values": [
+        {
+          "number": 0,
+          "name": "SUPPORT_STATE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "SUPPORT_STATE_SUPPORTED"
+        },
+        {
+          "number": 2,
+          "name": "SUPPORT_STATE_UNSUPPORTED"
+        },
+        {
+          "number": 3,
+          "name": "SUPPORT_STATE_UNVERIFIED"
+        },
+        {
+          "number": 4,
+          "name": "SUPPORT_STATE_RESERVED"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Tier0Basis",
+      "values": [
+        {
+          "number": 0,
+          "name": "TIER0_BASIS_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "TIER0_BASIS_C1_PROTECTED_GROUP"
+        },
+        {
+          "number": 2,
+          "name": "TIER0_BASIS_C2_PROTECTED_GROUP_MEMBER"
+        },
+        {
+          "number": 3,
+          "name": "TIER0_BASIS_C3_ADMIN_SD_HOLDER"
+        },
+        {
+          "number": 4,
+          "name": "TIER0_BASIS_C4_KRBTGT"
+        },
+        {
+          "number": 5,
+          "name": "TIER0_BASIS_C5_DOMAIN_CONTROLLER"
+        },
+        {
+          "number": 6,
+          "name": "TIER0_BASIS_C6_DC_CONTAINER"
+        },
+        {
+          "number": 7,
+          "name": "TIER0_BASIS_C7_NAMING_CONTEXT_HEAD"
+        },
+        {
+          "number": 8,
+          "name": "TIER0_BASIS_C8_SENSITIVE_SYSTEM_OBJECT"
+        },
+        {
+          "number": 9,
+          "name": "TIER0_BASIS_C9_GPO_REACHING_TIER0"
+        },
+        {
+          "number": 10,
+          "name": "TIER0_BASIS_C10_PKI"
+        },
+        {
+          "number": 11,
+          "name": "TIER0_BASIS_C11_DCSYNC_PRINCIPAL"
+        },
+        {
+          "number": 12,
+          "name": "TIER0_BASIS_C12_DELEGATION_RISK"
+        },
+        {
+          "number": 13,
+          "name": "TIER0_BASIS_C13_DEFAULT_PRIVILEGED_GROUP"
+        },
+        {
+          "number": 14,
+          "name": "TIER0_BASIS_C14_SEAMLESS_SSO_ACCOUNT"
+        },
+        {
+          "number": 15,
+          "name": "TIER0_BASIS_C15_DC_SITE"
+        },
+        {
+          "number": 16,
+          "name": "TIER0_BASIS_C16_CORRELATED_TO_ENTRA_TIER0"
+        },
+        {
+          "number": 17,
+          "name": "TIER0_BASIS_C17_ROOT_OF_TRUST_CONTROL"
+        },
+        {
+          "number": 18,
+          "name": "TIER0_BASIS_C18_PRIVILEGED_SID_HISTORY"
+        },
+        {
+          "number": 19,
+          "name": "TIER0_BASIS_C19_CONTROL_OF_TIER0_OBJECT"
+        },
+        {
+          "number": 21,
+          "name": "TIER0_BASIS_E1_DIRECTORY_ROLE_HOLDER"
+        },
+        {
+          "number": 22,
+          "name": "TIER0_BASIS_E2_ROLE_ASSIGNABLE_GROUP"
+        },
+        {
+          "number": 23,
+          "name": "TIER0_BASIS_E3_PRIVILEGED_APP_OWNER"
+        },
+        {
+          "number": 24,
+          "name": "TIER0_BASIS_E4_HYBRID_CONTROL"
+        },
+        {
+          "number": 25,
+          "name": "TIER0_BASIS_E5_CORRELATED_TO_AD_TIER0"
+        },
+        {
+          "number": 30,
+          "name": "TIER0_BASIS_CUSTOMER_DESIGNATED"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.Tier0RefusalStage",
+      "values": [
+        {
+          "number": 0,
+          "name": "TIER0_REFUSAL_STAGE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "TIER0_REFUSAL_STAGE_CONTEXT_MISSING"
+        },
+        {
+          "number": 2,
+          "name": "TIER0_REFUSAL_STAGE_CONTEXT_STALE"
+        },
+        {
+          "number": 3,
+          "name": "TIER0_REFUSAL_STAGE_REQUEST_CONTEXT"
+        },
+        {
+          "number": 4,
+          "name": "TIER0_REFUSAL_STAGE_CONNECTOR_SET"
+        },
+        {
+          "number": 5,
+          "name": "TIER0_REFUSAL_STAGE_LIVE_REREAD"
+        },
+        {
+          "number": 6,
+          "name": "TIER0_REFUSAL_STAGE_CONTEXT_CONTRADICTED"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.TimeSentinel",
+      "values": [
+        {
+          "number": 0,
+          "name": "TIME_SENTINEL_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "TIME_SENTINEL_ZERO"
+        },
+        {
+          "number": 2,
+          "name": "TIME_SENTINEL_MAX"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.TriState",
+      "values": [
+        {
+          "number": 0,
+          "name": "TRI_STATE_UNKNOWN"
+        },
+        {
+          "number": 1,
+          "name": "TRI_STATE_FALSE"
+        },
+        {
+          "number": 2,
+          "name": "TRI_STATE_TRUE"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.ValueKind",
+      "values": [
+        {
+          "number": 0,
+          "name": "VALUE_KIND_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "VALUE_KIND_TEXT"
+        },
+        {
+          "number": 2,
+          "name": "VALUE_KIND_OCTETS"
+        },
+        {
+          "number": 3,
+          "name": "VALUE_KIND_INT32"
+        },
+        {
+          "number": 4,
+          "name": "VALUE_KIND_INT64"
+        },
+        {
+          "number": 5,
+          "name": "VALUE_KIND_BOOLEAN"
+        },
+        {
+          "number": 6,
+          "name": "VALUE_KIND_FILETIME"
+        },
+        {
+          "number": 7,
+          "name": "VALUE_KIND_GENERALIZED_TIME"
+        },
+        {
+          "number": 8,
+          "name": "VALUE_KIND_GUID"
+        },
+        {
+          "number": 9,
+          "name": "VALUE_KIND_SID"
+        },
+        {
+          "number": 10,
+          "name": "VALUE_KIND_DN"
+        },
+        {
+          "number": 11,
+          "name": "VALUE_KIND_SECURITY_DESCRIPTOR"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.VerificationCheck",
+      "values": [
+        {
+          "number": 0,
+          "name": "VERIFICATION_CHECK_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "VERIFICATION_CHECK_V1_LOCATE"
+        },
+        {
+          "number": 2,
+          "name": "VERIFICATION_CHECK_V2_CLOCK"
+        },
+        {
+          "number": 3,
+          "name": "VERIFICATION_CHECK_V3_TRANSPORT"
+        },
+        {
+          "number": 4,
+          "name": "VERIFICATION_CHECK_V4_AUTHENTICATE"
+        },
+        {
+          "number": 5,
+          "name": "VERIFICATION_CHECK_V5_IDENTITY"
+        },
+        {
+          "number": 6,
+          "name": "VERIFICATION_CHECK_V6_TOPOLOGY"
+        },
+        {
+          "number": 7,
+          "name": "VERIFICATION_CHECK_V7_OVER_PRIVILEGE"
+        },
+        {
+          "number": 8,
+          "name": "VERIFICATION_CHECK_V8_READ_SUFFICIENCY"
+        },
+        {
+          "number": 9,
+          "name": "VERIFICATION_CHECK_V9_EXCESS_IN_MANAGED_OUS"
+        },
+        {
+          "number": 21,
+          "name": "VERIFICATION_CHECK_EV1_TOKEN"
+        },
+        {
+          "number": 22,
+          "name": "VERIFICATION_CHECK_EV2_TENANT_IDENTITY"
+        },
+        {
+          "number": 23,
+          "name": "VERIFICATION_CHECK_EV3_OVER_PRIVILEGE"
+        },
+        {
+          "number": 24,
+          "name": "VERIFICATION_CHECK_EV4_SUFFICIENCY"
+        },
+        {
+          "number": 25,
+          "name": "VERIFICATION_CHECK_EV5_EXCESS"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.VerificationRunKind",
+      "values": [
+        {
+          "number": 0,
+          "name": "VERIFICATION_RUN_KIND_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "VERIFICATION_RUN_KIND_ONBOARDING"
+        },
+        {
+          "number": 2,
+          "name": "VERIFICATION_RUN_KIND_ACTIVATION"
+        },
+        {
+          "number": 3,
+          "name": "VERIFICATION_RUN_KIND_RESUME"
+        },
+        {
+          "number": 4,
+          "name": "VERIFICATION_RUN_KIND_CREDENTIAL_CHANGE"
+        },
+        {
+          "number": 5,
+          "name": "VERIFICATION_RUN_KIND_SCHEDULED"
+        },
+        {
+          "number": 6,
+          "name": "VERIFICATION_RUN_KIND_MANUAL"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.VerificationVerdict",
+      "values": [
+        {
+          "number": 0,
+          "name": "VERIFICATION_VERDICT_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "VERIFICATION_VERDICT_PASS"
+        },
+        {
+          "number": 2,
+          "name": "VERIFICATION_VERDICT_REFUSED"
+        },
+        {
+          "number": 3,
+          "name": "VERIFICATION_VERDICT_COULD_NOT_VERIFY"
+        },
+        {
+          "number": 4,
+          "name": "VERIFICATION_VERDICT_FAILED"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.WriteGateState",
+      "values": [
+        {
+          "number": 0,
+          "name": "WRITE_GATE_STATE_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "WRITE_GATE_STATE_OVERPRIVILEGED"
+        },
+        {
+          "number": 2,
+          "name": "WRITE_GATE_STATE_NOT_VERIFIED"
+        },
+        {
+          "number": 3,
+          "name": "WRITE_GATE_STATE_COULD_NOT_VERIFY"
+        },
+        {
+          "number": 4,
+          "name": "WRITE_GATE_STATE_STALE"
+        },
+        {
+          "number": 5,
+          "name": "WRITE_GATE_STATE_INSUFFICIENT"
+        },
+        {
+          "number": 6,
+          "name": "WRITE_GATE_STATE_LOCAL_RECORD_FAILED"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.WriteKind",
+      "values": [
+        {
+          "number": 0,
+          "name": "WRITE_KIND_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "WRITE_KIND_OBJECT_CREATE"
+        },
+        {
+          "number": 2,
+          "name": "WRITE_KIND_OBJECT_UPDATE"
+        },
+        {
+          "number": 3,
+          "name": "WRITE_KIND_OBJECT_DELETE"
+        },
+        {
+          "number": 4,
+          "name": "WRITE_KIND_OBJECT_MOVE"
+        },
+        {
+          "number": 5,
+          "name": "WRITE_KIND_OBJECT_RENAME"
+        },
+        {
+          "number": 6,
+          "name": "WRITE_KIND_OBJECT_RESTORE"
+        },
+        {
+          "number": 7,
+          "name": "WRITE_KIND_USER_PASSWORD_RESET"
+        },
+        {
+          "number": 8,
+          "name": "WRITE_KIND_USER_UNLOCK"
+        },
+        {
+          "number": 9,
+          "name": "WRITE_KIND_ACCOUNT_ENABLE"
+        },
+        {
+          "number": 10,
+          "name": "WRITE_KIND_ACCOUNT_DISABLE"
+        },
+        {
+          "number": 11,
+          "name": "WRITE_KIND_GROUP_MEMBER_ADD"
+        },
+        {
+          "number": 12,
+          "name": "WRITE_KIND_GROUP_MEMBER_REMOVE"
+        },
+        {
+          "number": 13,
+          "name": "WRITE_KIND_COMPUTER_ACCOUNT_RESET"
+        }
+      ]
+    }
+  ],
+  "services": [
+    {
+      "name": "activediq.connector.v1.Connector",
+      "methods": [
+        {
+          "name": "Describe",
+          "input": "activediq.connector.v1.DescribeRequest",
+          "output": "activediq.connector.v1.DescribeResponse"
+        },
+        {
+          "name": "DescribeSchema",
+          "input": "activediq.connector.v1.DescribeSchemaRequest",
+          "output": "activediq.connector.v1.DescribeSchemaResponse",
+          "serverStream": true
+        },
+        {
+          "name": "ScopedSearch",
+          "input": "activediq.connector.v1.ScopedSearchRequest",
+          "output": "activediq.connector.v1.ScopedSearchResponse",
+          "serverStream": true
+        },
+        {
+          "name": "Read",
+          "input": "activediq.connector.v1.ReadRequest",
+          "output": "activediq.connector.v1.ReadResponse",
+          "serverStream": true
+        },
+        {
+          "name": "ReadPerDC",
+          "input": "activediq.connector.v1.ReadPerDCRequest",
+          "output": "activediq.connector.v1.ReadPerDCResponse",
+          "serverStream": true
+        },
+        {
+          "name": "ReadReplicationStatus",
+          "input": "activediq.connector.v1.ReadReplicationStatusRequest",
+          "output": "activediq.connector.v1.ReadReplicationStatusResponse",
+          "serverStream": true
+        },
+        {
+          "name": "ChangeFeed",
+          "input": "activediq.connector.v1.ChangeFeedRequest",
+          "output": "activediq.connector.v1.ChangeFeedResponse",
+          "serverStream": true
+        },
+        {
+          "name": "VerifyConnection",
+          "input": "activediq.connector.v1.VerifyConnectionRequest",
+          "output": "activediq.connector.v1.VerifyConnectionResponse",
+          "serverStream": true
+        },
+        {
+          "name": "Plan",
+          "input": "activediq.connector.v1.PlanRequest",
+          "output": "activediq.connector.v1.PlanResponse"
+        },
+        {
+          "name": "Apply",
+          "input": "activediq.connector.v1.ApplyRequest",
+          "output": "activediq.connector.v1.ApplyResponse"
+        }
+      ]
+    }
+  ]
+}
