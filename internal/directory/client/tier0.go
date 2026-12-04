@@ -155,16 +155,28 @@ func touched(op WriteOp) (inventory.ConnectionID, []inventory.GUID, error) {
 		return "", nil, ctxErr(ReasonBadRef, nil)
 	}
 	objs := []inventory.GUID{ref.Object}
-	// A move and a restore also touch the new parent (connector Touched, step 6): it needs its own statement.
-	var newParent []string
-	switch op.DigestKind {
-	case DigestObjectMove:
-		newParent = []string{AttrNewParent, AttrNewParentNC}
-	case DigestObjectRestore:
-		newParent = []string{AttrNewParent, AttrNewParentNC, AttrRDN}
+	if op.DigestKind == DigestObjectRestore {
+		// The connector's touched set for a restore is the deleted target and the new parent (§8.10.3
+		// kind 6, "the new parent is a touched object, live"); each needs its own statement (steps 3 and 6).
+		// The target's statement is built like any other: the connector classifies a deleted target from
+		// its fixed read set and never compares its evidence with anchors (a deleted object has none to
+		// re-read), so the peers and evidence stay in the statement and a tier0 peer still refuses.
+		ch, err := op.restoreChange()
+		if err != nil {
+			return "", nil, ctxErr(ReasonBadRef, err)
+		}
+		np := strings.ToLower(formatUUID(ch.GetObjectRestore().GetNewParent().GetObject().GetValue()))
+		pref := inventory.Ref{Connection: ref.Connection, Object: inventory.GUID(np)}
+		if !pref.Valid() {
+			return "", nil, ctxErr(ReasonBadRef, nil)
+		}
+		if pref.Object != ref.Object {
+			objs = append(objs, pref.Object)
+		}
 	}
-	if newParent != nil {
-		v, err := op.objectAttrs(newParent...)
+	if op.DigestKind == DigestObjectMove {
+		// A move also touches the new parent (connector Touched, step 6): it needs its own statement (T-1830).
+		v, err := op.objectAttrs(AttrNewParent, AttrNewParentNC)
 		if err != nil {
 			return "", nil, ctxErr(ReasonBadRef, err)
 		}

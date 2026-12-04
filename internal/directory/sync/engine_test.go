@@ -229,10 +229,12 @@ func (e *env) rig(t *testing.T, f *fakeConnector, ncs ...uint64) *rig {
 }
 
 // leases hands the engine a per-NC lease; a lease this rig took on an earlier run is released first (the
-// job that owns the engine does that between runs), so every run gets a fresh, higher fencing token.
+// job that owns the engine does that between runs), so every run gets a fresh, higher fencing token. The rig
+// renews nothing, so a run that follows a long one finds its old lease expired (ErrLeaseLost): that lease is
+// free already, and the acquire below still refuses one another holder has taken.
 func (r *rig) leases(ctx context.Context, name string) (jobs.Lease, error) {
 	if old, ok := r.held[name]; ok {
-		if err := jobs.ReleaseLease(ctx, r.e.db, old); err != nil {
+		if err := jobs.ReleaseLease(ctx, r.e.db, old); err != nil && !errors.Is(err, jobs.ErrLeaseLost) {
 			return jobs.Lease{}, err
 		}
 	}
@@ -242,6 +244,40 @@ func (r *rig) leases(ctx context.Context, name string) (jobs.Lease, error) {
 	}
 	r.held[name] = l
 	return l, nil
+}
+
+// TestRigLeasesAfterALapse: a reconcile test's passes can be more than the rig's lease TTL apart, because the
+// pass before them is long. The rig's lease has then expired and is free, so the next run takes it again under a
+// higher token. A lease another holder has taken is still refused.
+func TestRigLeasesAfterALapse(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		r := e.rig(t, newFake(twoDomains().doms...), ncA)
+		name, err := dsync.LeaseName(e.key(t, gtext(ncA)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		first, err := r.leases(context.Background(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Releasing sets expires_at to now: the row an expired lease leaves.
+		if err := jobs.ReleaseLease(context.Background(), e.db, first); err != nil {
+			t.Fatal(err)
+		}
+		next, err := r.leases(context.Background(), name)
+		if err != nil || next.Token <= first.Token {
+			t.Fatalf("after a lapse: token %d after %d, %v", next.Token, first.Token, err)
+		}
+		if err := jobs.ReleaseLease(context.Background(), e.db, next); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := jobs.AcquireLease(context.Background(), e.db, name, "other", time.Minute); err != nil || !ok {
+			t.Fatalf("takeover: %v %v", ok, err)
+		}
+		if l, err := r.leases(context.Background(), name); err == nil {
+			t.Fatalf("the rig took a lease another holder has: token %d", l.Token)
+		}
+	})
 }
 
 func (r *rig) run(ctx context.Context) (dsync.Report, error) {

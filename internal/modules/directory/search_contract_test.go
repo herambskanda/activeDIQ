@@ -60,7 +60,7 @@ func strs(v any) []string {
 }
 
 // AC1: a POST (the text never sits in a URL, ADR-0011 rule 15), directory.read, a read-class limit, no
-// parameter at all, and the old GET operation is still there.
+// parameter at all, and the retired GET operation is gone.
 func TestSearchDirectoryIsAPostReadUnderDirectoryRead(t *testing.T) {
 	doc, err := apihost.LoadDocument()
 	if err != nil {
@@ -74,15 +74,12 @@ func TestSearchDirectoryIsAPostReadUnderDirectoryRead(t *testing.T) {
 			if op.Method != "POST" || op.Path != "/directory/search" || op.Permission != "directory.read" || op.Class != "read" || op.Tag != "directory" {
 				t.Errorf("searchDirectory = %+v", op)
 			}
-		case "searchDirectoryUsers": // AC5: untouched here; T-1127 retires it
+		case "searchDirectoryUsers": // retired by T-1474 (ADR-0011 rule 2)
 			legacy = true
-			if op.Method != "GET" || op.Path != "/directory/users" || op.Permission != "directory.read" {
-				t.Errorf("searchDirectoryUsers changed: %+v", op)
-			}
 		}
 	}
-	if !found || !legacy {
-		t.Fatalf("searchDirectory present %v, searchDirectoryUsers present %v", found, legacy)
+	if !found || legacy {
+		t.Fatalf("searchDirectory present %v (want true), searchDirectoryUsers present %v (want false)", found, legacy)
 	}
 	d := loadBundle(t)
 	op := sub(t, d, "paths", "/directory/search", "post")

@@ -536,17 +536,45 @@ func TestNonTier0PeerWithoutFactsAsOfIsStale(t *testing.T) {
 	}
 }
 
-// T-1830: a move and a restore also touch the new parent; the connector refuses a context that
+// A restore touches its deleted target and its new parent (contract §8.10.3 kind 6); each gets a statement,
+// the target's built like any other, with its peers and evidence (T-1644).
+func TestRestoreStatesTargetAndNewParent(t *testing.T) {
+	const np = "6f1c2a40-0000-4000-8000-0000000000b2"
+	r := newRig()
+	r.corr.links = []inventory.Link{link(inventory.StateMatched, false)}
+	op := WriteOp{DigestKind: DigestObjectRestore, Target: authority.TargetRef{Connection: adConn, GUID: objGUID, NC: ncGUID},
+		Attrs: []step.Attr{one(AttrNewParent, np), one(AttrNewParentNC, ncGUID), one(AttrRDN, "Bob")}}
+	got, err := r.builder(t).Build(context.Background(), StageApply, op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Context.Statements) != 2 {
+		t.Fatalf("statements = %d, want the target and the new parent", len(got.Context.Statements))
+	}
+	for i, want := range []string{objGUID, np} {
+		if id, _ := parseUUID(want); !bytes.Equal(got.Context.Statements[i].GetObject().GetValue(), id) {
+			t.Fatalf("statement %d is about the wrong object", i)
+		}
+	}
+	if len(got.Context.Statements[0].GetPeers().GetPeers()) != 1 {
+		t.Fatal("the deleted target keeps its peers: dropping one would weaken a tier0 peer")
+	}
+	op.Attrs = op.Attrs[:2] // no rdn
+	if _, err := r.builder(t).Build(context.Background(), StageApply, op); err == nil {
+		t.Fatal("a restore with no valid change is not sent")
+	}
+}
+
+// T-1830: a move also touches the new parent; the connector refuses a context that
 // lacks its statement (step 6), so the server states the target and the new parent.
-func TestBuildStatesNewParentOfMoveAndRestore(t *testing.T) {
+func TestBuildStatesNewParentOfMove(t *testing.T) {
 	const newParent = "6f1c2a40-0000-4000-8000-0000000000b7"
 	tg := authority.TargetRef{Connection: adConn, GUID: objGUID, NC: ncGUID}
 	attrs := func(extra ...step.Attr) []step.Attr {
 		return append([]step.Attr{{Name: AttrNewParent, Values: []string{newParent}}, {Name: AttrNewParentNC, Values: []string{ncGUID}}}, extra...)
 	}
 	for name, op := range map[string]WriteOp{
-		"move":    {DigestKind: DigestObjectMove, Target: tg, Attrs: attrs()},
-		"restore": {DigestKind: DigestObjectRestore, Target: tg, Attrs: attrs(step.Attr{Name: AttrRDN, Values: []string{"CN=x"}})},
+		"move": {DigestKind: DigestObjectMove, Target: tg, Attrs: attrs()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig()

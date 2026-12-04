@@ -86,17 +86,28 @@ var expectations = map[v1.RightsFamily][]expectation{
 	v1.RightsFamily_RIGHTS_FAMILY_AD_R9_RECYCLE_BIN_RESTORE: {
 		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, ext: &rightReanimate, onDomain: true},
 	},
+	// R10 and R11 (TM §6.3): reading a confidential attribute needs CONTROL_ACCESS on the object,
+	// scoped to the attribute GUID or untyped. An attribute the forest's schema lacks is skipped by
+	// missing(), so only the installed LAPS flavour is expected (legacy ms-Mcs-AdmPwd, Windows LAPS
+	// msLAPS-Password and msLAPS-EncryptedPassword). The rights are held on the managed OUs and are
+	// inherited by the computers and msFVE-RecoveryInformation children; the Domain Controllers OU
+	// is not a managed root, so msLAPS-EncryptedDSRMPassword is never expected. A missing right is
+	// CodeMissingFamily with Family R10/R11 and the attribute GUID as fingerprint qualifier, which
+	// OBJ7/OBJ8 map to a named degraded result (MissingReadRight).
+	v1.RightsFamily_RIGHTS_FAMILY_AD_R10_LAPS_READ: {
+		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, attr: "ms-Mcs-AdmPwd"},
+		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, attr: "msLAPS-Password"},
+		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, attr: "msLAPS-EncryptedPassword"},
+	},
+	v1.RightsFamily_RIGHTS_FAMILY_AD_R11_BITLOCKER_READ: {
+		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, attr: "msFVE-RecoveryPassword"},
+	},
 	v1.RightsFamily_RIGHTS_FAMILY_AD_R12_HOME_FOLDERS: {
 		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "homeDirectory"},
 		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "homeDrive"},
 		{kind: v1.AdRightKind_AD_RIGHT_KIND_WRITE_PROPERTY, bit: dsWriteProp, attr: "profilePath"},
 	},
 }
-
-// Families R10 (LAPS read) and R11 (BitLocker read) have no expectation yet: their rights are
-// confidential-attribute reads on child objects whose classes vary by LAPS flavour (TM §6.3 R10,
-// `[OPEN → ADM-060 spec]`). Their absence is not reported as missing, and the follow-up ticket
-// named in T-0096's advance note adds them.
 
 // benignBroadExtended are the typed extended rights a broad principal holds by default and that
 // are not an exposure on a tier0 object. Default-deny: anything not listed is reported.

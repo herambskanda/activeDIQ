@@ -140,8 +140,16 @@ func (b *builder) planGrants(grants []authz.ScopeGrant) []layer {
 	return out
 }
 
-// scopeSQL is scope(a) of §4.3 over the alias.
+// scopeSQL is scope(a) of §4.3 over the alias, closed to a definite boolean (never NULL), for
+// value positions (in_scope, CASE WHEN).
 func (b *builder) scopeSQL(a *anchor, alias string) string {
+	return "COALESCE(" + b.scopePredicate(a, alias) + ", false)"
+}
+
+// scopePredicate is scopeSQL left open: it may evaluate to NULL, which a WHERE clause treats as
+// "no". Use it only as a top-level WHERE conjunct, or under AND/OR, never under NOT. Unwrapped, the
+// planner sees the subtree arms and can use a GIN index on ancestry (T-1031).
+func (b *builder) scopePredicate(a *anchor, alias string) string {
 	if b.plan.empty {
 		return "FALSE"
 	}
@@ -152,25 +160,25 @@ func (b *builder) scopeSQL(a *anchor, alias string) string {
 	if b.plan.token != nil {
 		s += " AND (" + b.layerSQL(a, alias, *b.plan.token) + ")"
 	}
-	return "COALESCE(" + s + ", false)"
+	return s
 }
 
-// rowScopeSQL is scopeSQL for the base RowAnchor, plus the scope_class rule (spec §5.3) when the dataset
+// rowScopeSQL is scopePredicate (open: a top-level WHERE conjunct only) for the base RowAnchor, plus the scope_class rule (spec §5.3) when the dataset
 // has one: a directory row needs the delegation scope; a store or tenant row needs the permission held
 // tenant-wide; any other value, or NULL, is never visible. The class is read from the row, never from the
 // runner's input, and every comparison is bound.
 func (b *builder) rowScopeSQL(id report.AnchorID, a *anchor, alias string) string {
 	sc := b.d.src.ScopeClass
 	if sc == "" || id != "t" {
-		return b.scopeSQL(a, alias)
+		return b.scopePredicate(a, alias)
 	}
 	col := alias + "." + quote(sc) + "::text" // a PostgreSQL enum column compares as text
-	dir := "(" + col + " = " + b.bind("text", report.ScopeDirectory) + " AND " + b.scopeSQL(a, alias) + ")"
+	dir := "(" + col + " = " + b.bind("text", report.ScopeDirectory) + " AND " + b.scopePredicate(a, alias) + ")"
 	if !b.tenantWide {
-		return "COALESCE(" + dir + ", false)"
+		return dir
 	}
 	wide := "(" + col + " = ANY(" + b.bindList("text[]", []string{report.ScopeStore, report.ScopeTenant}) + "))"
-	return "COALESCE(" + dir + " OR " + wide + ", false)"
+	return dir + " OR " + wide
 }
 
 // grantsSQL ORs the grants, each parenthesised.
@@ -191,14 +199,23 @@ func (b *builder) layerSQL(a *anchor, alias string, l layer) string {
 	return s
 }
 
-// termsSQL ORs the terms, each closed with COALESCE(term, unknown): an include's NULL is "no", an
-// exclude's NULL is "excluded".
+// termsSQL ORs the terms. An exclude term is closed with COALESCE(term, true): its NULL is
+// "excluded", and it sits under NOT, so the closure is needed. An include term (unknown "false") is
+// left bare: every include sits only under AND/OR, which are monotone, and the callers close the
+// whole expression (scopeSQL's outer COALESCE(..., false), or a WHERE clause), so a NULL include
+// is "no" exactly as COALESCE(term, false) would make it. Bare, the subtree arms
+// (conn AND (obj = root OR ancestry @> ARRAY[root])) are visible to the planner, which can answer
+// them with a BitmapOr of the object key and a GIN index on ancestry (T-1031).
 func (b *builder) termsSQL(a *anchor, alias string, ts []term, unknown string) string {
 	if len(ts) == 0 {
 		return "FALSE"
 	}
 	parts := make([]string, 0, len(ts))
 	for _, t := range ts {
+		if unknown == "false" {
+			parts = append(parts, b.termSQL(a, alias, t))
+			continue
+		}
 		parts = append(parts, "(COALESCE("+b.termSQL(a, alias, t)+", "+unknown+"))")
 	}
 	return strings.Join(parts, " OR ")
