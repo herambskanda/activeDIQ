@@ -229,3 +229,72 @@ func TestPolicyRoundTripAndBounds(t *testing.T) {
 		t.Fatal("domains equal")
 	}
 }
+
+func TestP11SequenceJumpRefusedAndNextStillApplies(t *testing.T) {
+	a, k := tenant.New(), newKey()
+	v := anchored(t, a, k)
+	if _, err := v.ApplyPolicy(sign(a, k, 5, time.Hour), t0); err != nil {
+		t.Fatal(err)
+	}
+	for _, seq := range []uint64{^uint64(0), 5 + agentpolicy.MaxSeqStep + 1} {
+		if _, err := v.ApplyPolicy(sign(a, k, seq, time.Hour), t0); !errors.Is(err, agentpolicy.ErrSeqJump) {
+			t.Fatalf("policy seq %d: %v", seq, err)
+		}
+	}
+	snap, err := v.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := agentpolicy.RestoreVerifier(a, agentpolicy.KindADDC, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.PolicySeq() != 5 {
+		t.Fatalf("floor moved to %d", r.PolicySeq())
+	}
+	if _, err := r.ApplyPolicy(sign(a, k, 5+agentpolicy.MaxSeqStep, time.Hour), t0); err != nil {
+		t.Fatalf("at the bound: %v", err)
+	}
+	// Keysets: a jump is refused, the next link still applies.
+	if err := r.ApplyKeyset(ks(a, ^uint64(0), k, k)); !errors.Is(err, agentpolicy.ErrSeqJump) {
+		t.Fatalf("keyset jump: %v", err)
+	}
+	if err := r.ApplyKeyset(ks(a, 2, k, k)); err != nil {
+		t.Fatalf("keyset next: %v", err)
+	}
+	// The anchor is bounded too.
+}
+
+// A fresh or re-enrolled agent has floor 0: the first anchor and first policy are a bootstrap and may
+// be far above MaxSeqStep (the server's counters only grow), but the bound applies after that.
+func TestP11BootstrapNotStepBounded(t *testing.T) {
+	a, k := tenant.New(), newKey()
+	n, _ := agentpolicy.NewVerifier(a, agentpolicy.KindADDC)
+	hi := 10*agentpolicy.MaxSeqStep + 7
+	if err := n.Anchor(ks(a, hi, k, k)); err != nil {
+		t.Fatalf("anchor at high seq: %v", err)
+	}
+	if err := n.ApplyKeyset(ks(a, hi+agentpolicy.MaxSeqStep+1, k, k)); !errors.Is(err, agentpolicy.ErrSeqJump) {
+		t.Fatalf("keyset jump after anchor: %v", err)
+	}
+	if err := n.ApplyKeyset(ks(a, hi+1, k, k)); err != nil {
+		t.Fatalf("keyset next: %v", err)
+	}
+	if _, err := n.ApplyPolicy(sign(a, k, 70000, time.Hour), t0); err != nil {
+		t.Fatalf("first policy at 70000: %v", err)
+	}
+	if _, err := n.ApplyPolicy(sign(a, k, 70000+agentpolicy.MaxSeqStep+1, time.Hour), t0); !errors.Is(err, agentpolicy.ErrSeqJump) {
+		t.Fatalf("jump after first policy: %v", err)
+	}
+	if _, err := n.ApplyPolicy(sign(a, k, 70001, time.Hour), t0); err != nil {
+		t.Fatalf("next: %v", err)
+	}
+	// Re-enrolment resets the floor: the head policy of a long-running server applies again.
+	n.Reenroll()
+	if err := n.Anchor(ks(a, hi+5, k, k)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.ApplyPolicy(sign(a, k, 900000, time.Hour), t0); err != nil {
+		t.Fatalf("first policy after re-enrol: %v", err)
+	}
+}
