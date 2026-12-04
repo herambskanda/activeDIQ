@@ -34,11 +34,11 @@ import (
 // TestWin* needs the wrapper's phase "grant" (owner Domain Admins, so the descriptor is readable).
 
 const (
-	winDom  = "DC=win,DC=activediq,DC=test"
+	objWinDom  = "DC=win,DC=activediq,DC=test"
 	winName = "dc1.win.activediq.test"
 )
 
-func winEnvFile(t *testing.T) map[string]string {
+func obj_winEnvFile(t *testing.T) map[string]string {
 	t.Helper()
 	p := os.Getenv("WIN_LAB_ENV")
 	if p == "" {
@@ -61,7 +61,7 @@ func winEnvFile(t *testing.T) map[string]string {
 
 func newWinObj(t *testing.T) *labObj {
 	t.Helper()
-	env := winEnvFile(t)
+	env := obj_winEnvFile(t)
 	host := os.Getenv("WIN_LAB_DC_ADDR")
 	if host == "" {
 		host = env["WIN_LAB_DC_ADDR"]
@@ -104,7 +104,7 @@ func newWinObj(t *testing.T) *labObj {
 	run.CompletedAt = time.Now()
 	book.Complete(connID, run)
 	prov := adprov.NewADProvider(sess, nil, adIdentity(), &memPins{})
-	prov.Self = dn.DNRef(mustParseDN(t, "CN=Administrator,CN=Users,"+winDom))
+	prov.Self = dn.DNRef(mustParseDN(t, "CN=Administrator,CN=Users,"+objWinDom))
 	prov.Dynamic = &stubGuard{}
 	dc, err := prov.BoundDC(ctx)
 	if err != nil {
@@ -114,7 +114,7 @@ func newWinObj(t *testing.T) *labObj {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &labObj{ctx: ctx, sess: sess, admin: admin, h: h, dc: dc, dom: labGUID(t, ctx, sess, winDom), base: winDom}
+	return &labObj{ctx: ctx, sess: sess, admin: admin, h: h, dc: dc, dom: labGUID(t, ctx, sess, objWinDom), base: objWinDom}
 }
 
 func winSfx() string { return fmt.Sprint(time.Now().UnixNano() % 1_000_000) }
@@ -154,10 +154,10 @@ func TestWinRestore(t *testing.T) {
 	l := newWinObj(t)
 	sfx := winSfx()
 	kind := connectorv1.WriteKind_WRITE_KIND_OBJECT_RESTORE
-	ouOld := l.add(t, "OU=wk16old"+sfx+","+winDom, []string{"top", "organizationalUnit"}, nil)
-	ouNew := l.add(t, "OU=wk16new"+sfx+","+winDom, []string{"top", "organizationalUnit"}, nil)
-	grp := l.add(t, "CN=wk16grp"+sfx+",OU=wk16old"+sfx+","+winDom, []string{"top", "group"}, nil)
-	grpDN := "CN=wk16grp" + sfx + ",OU=wk16old" + sfx + "," + winDom
+	ouOld := l.add(t, "OU=wk16old"+sfx+","+objWinDom, []string{"top", "organizationalUnit"}, nil)
+	ouNew := l.add(t, "OU=wk16new"+sfx+","+objWinDom, []string{"top", "organizationalUnit"}, nil)
+	grp := l.add(t, "CN=wk16grp"+sfx+",OU=wk16old"+sfx+","+objWinDom, []string{"top", "group"}, nil)
+	grpDN := "CN=wk16grp" + sfx + ",OU=wk16old" + sfx + "," + objWinDom
 
 	for _, c := range []struct {
 		name   string
@@ -166,7 +166,7 @@ func TestWinRestore(t *testing.T) {
 		n, cls, at := labUser("wk16" + c.name + sfx)
 		at["description"] = []string{"keep me"}
 		at["department"] = []string{"restore-proof"}
-		userDN := "CN=" + n + ",OU=wk16old" + sfx + "," + winDom
+		userDN := "CN=" + n + ",OU=wk16old" + sfx + "," + objWinDom
 		u := l.add(t, userDN, cls, at)
 		l.forget(t, u)
 		m := ldap.NewModifyRequest(grpDN, nil)
@@ -233,7 +233,7 @@ func TestWinRestoreTier0Refused(t *testing.T) {
 	l := newWinObj(t)
 	sfx := winSfx()
 	kind := connectorv1.WriteKind_WRITE_KIND_OBJECT_RESTORE
-	ou := l.add(t, "OU=wk17"+sfx+","+winDom, []string{"top", "organizationalUnit"}, nil)
+	ou := l.add(t, "OU=wk17"+sfx+","+objWinDom, []string{"top", "organizationalUnit"}, nil)
 	user := []string{"top", "person", "organizationalPerson", "user"}
 	comp := []string{"top", "person", "organizationalPerson", "user", "computer"}
 
@@ -252,7 +252,7 @@ func TestWinRestoreTier0Refused(t *testing.T) {
 	}
 	cases := []tc{
 		{"domain-admin-member", user, map[string][]string{"sAMAccountName": {"wk17da" + sfx}}, func(t *testing.T, d string) {
-			modUser("CN=Domain Admins,CN=Users,"+winDom, func(m *ldap.ModifyRequest) { m.Add("member", []string{d}) })
+			modUser("CN=Domain Admins,CN=Users,"+objWinDom, func(m *ldap.ModifyRequest) { m.Add("member", []string{d}) })
 		}},
 		{"dc-computer", comp, map[string][]string{"sAMAccountName": {"WK17DC" + sfx + "$"}, "userAccountControl": {"8192"}}, nil},
 		{"trusted-for-delegation", user, map[string][]string{"sAMAccountName": {"wk17td" + sfx}}, func(t *testing.T, d string) {
@@ -264,7 +264,7 @@ func TestWinRestoreTier0Refused(t *testing.T) {
 	}
 	for _, c := range cases {
 		n := "wk17" + c.name + sfx
-		d := "CN=" + n + ",OU=wk17" + sfx + "," + winDom
+		d := "CN=" + n + ",OU=wk17" + sfx + "," + objWinDom
 		u := l.add(t, d, c.class, c.attrs)
 		if c.after != nil {
 			c.after(t, d)
@@ -292,10 +292,10 @@ func TestWinRestoreTier0Refused(t *testing.T) {
 
 	// A new parent that is Tier-0 (the Domain Controllers OU) for an ordinary deleted user.
 	n, cls, at := labUser("wk17np" + sfx)
-	d := "CN=" + n + ",OU=wk17" + sfx + "," + winDom
+	d := "CN=" + n + ",OU=wk17" + sfx + "," + objWinDom
 	u := l.add(t, d, cls, at)
 	l.del(t, d)
-	dcOU := labGUID(t, l.ctx, l.sess, "OU=Domain Controllers,"+winDom)
+	dcOU := labGUID(t, l.ctx, l.sess, "OU=Domain Controllers,"+objWinDom)
 	ch, _ := restoreChange(l, dcOU, n)
 	_, err := l.plan(kind, u, ch, u, dcOU)
 	wantTier0(t, err, connectorv1.Tier0RefusalStage_TIER0_REFUSAL_STAGE_LIVE_REREAD)
@@ -313,9 +313,9 @@ func TestWinRestoreTier0Refused(t *testing.T) {
 func TestWinRestoreNoGrant(t *testing.T) {
 	l := newWinObj(t)
 	sfx := winSfx()
-	ou := l.add(t, "OU=wk17ng"+sfx+","+winDom, []string{"top", "organizationalUnit"}, nil)
+	ou := l.add(t, "OU=wk17ng"+sfx+","+objWinDom, []string{"top", "organizationalUnit"}, nil)
 	n, cls, at := labUser("wk17ng" + sfx)
-	d := "CN=" + n + ",OU=wk17ng" + sfx + "," + winDom
+	d := "CN=" + n + ",OU=wk17ng" + sfx + "," + objWinDom
 	u := l.add(t, d, cls, at)
 	l.del(t, d)
 	ch, _ := restoreChange(l, ou, n)
