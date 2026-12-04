@@ -14,25 +14,41 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 )
 
-// closureRows reads the stored closure of one group as "member kind depth via" lines, sorted.
+// closureRows reads the stored closure of one group as "member kind depth via" lines, sorted. A row stores only
+// its holder (parent_guid); the via path is rebuilt here by walking the group's own rows, as the dataset does.
 func (e *env) closureRows(t *testing.T, c inventory.ConnectionID, group string) []string {
 	t.Helper()
 	var out []string
 	err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT member_guid::text, edge_kind, depth, via::text[] FROM public.inventory_group_members
+		rows, err := tx.Query(ctx, `SELECT member_guid::text, edge_kind, depth, COALESCE(parent_guid::text, '') FROM public.inventory_group_members
 			WHERE connection_id = $1::uuid AND group_guid = $2::uuid ORDER BY member_guid`, string(c), group)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
+		type row struct {
+			m, k, parent string
+			d            int
+		}
+		var all []row
+		parent := map[string]string{}
 		for rows.Next() {
-			var m, k string
-			var d int
-			var via []string
-			if err := rows.Scan(&m, &k, &d, &via); err != nil {
+			var r row
+			if err := rows.Scan(&r.m, &r.k, &r.d, &r.parent); err != nil {
 				return err
 			}
-			out = append(out, fmt.Sprintf("%s %s %d [%s]", m, k, d, strings.Join(via, ",")))
+			all = append(all, r)
+			parent[r.m] = r.parent
+		}
+		for _, r := range all {
+			var via []string
+			for p := r.parent; p != ""; p = parent[p] {
+				via = append([]string{p}, via...)
+			}
+			if len(via) != r.d-1 {
+				return fmt.Errorf("member %s depth %d has a rebuilt path of %d groups", r.m, r.d, len(via))
+			}
+			out = append(out, fmt.Sprintf("%s %s %d [%s]", r.m, r.k, r.d, strings.Join(via, ",")))
 		}
 		return rows.Err()
 	})

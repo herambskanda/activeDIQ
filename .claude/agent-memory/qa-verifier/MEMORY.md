@@ -1,0 +1,2 @@
+- Library/internal-package tickets (no UI): copy the package (minus tests) into a scratch module in the scratchpad with go.mod `require golang.org/x/sys`, copy repo go.sum, run `GOFLAGS=-mod=mod GOPROXY=off go test -race` — gives an independent black-box probe outside the source tree despite `internal/`.
+- Evidence dir: factory/demos/evidence/<ticket>/ ; stacked-branch tickets: note merge order in the advance note.
