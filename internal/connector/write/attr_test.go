@@ -12,14 +12,14 @@ func TestAllowedAttr_not_constructible_outside_package(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Fatal("go toolchain not found")
 	}
-	out, err := exec.Command("go", "build", "-o", "/dev/null", "./testdata/forge").CombinedOutput()
+	out, err := exec.Command("go", "build", "-o", "/dev/null", "../../../tools/analyzers/attrtoken/forge-fixtures/testdata/forge").CombinedOutput()
 	if err == nil {
 		t.Fatal("testdata/forge compiled: AllowedAttr can be forged outside package write")
 	}
 	if !strings.Contains(string(out), "unexported field name") {
 		t.Fatalf("forge failed for the wrong reason:\n%s", out)
 	}
-	if out, err := exec.Command("go", "vet", "./testdata/ok").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "vet", "../../../tools/analyzers/attrtoken/forge-fixtures/testdata/ok").CombinedOutput(); err != nil {
 		t.Fatalf("testdata/ok does not compile:\n%s", out)
 	}
 }
