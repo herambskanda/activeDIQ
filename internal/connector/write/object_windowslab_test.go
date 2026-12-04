@@ -34,8 +34,8 @@ import (
 // TestWin* needs the wrapper's phase "grant" (owner Domain Admins, so the descriptor is readable).
 
 const (
-	objWinDom  = "DC=win,DC=activediq,DC=test"
-	winName = "dc1.win.activediq.test"
+	objWinDom = "DC=win,DC=activediq,DC=test"
+	winName   = "dc1.win.activediq.test"
 )
 
 func obj_winEnvFile(t *testing.T) map[string]string {
