@@ -26,7 +26,7 @@ func Test_group_closure_dirty_set_is_one_row_per_group(t *testing.T) {
 		if _, err := e.populate(t, c, hBase.Add(time.Hour), hGroup(g, "Big", 3001)); err != nil {
 			t.Fatal(err)
 		}
-		const n = 10_000
+		n := scaled(10_000, 1_000)
 		at := hBase.Add(2 * time.Hour)
 		err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
 			var w inventory.Writer
