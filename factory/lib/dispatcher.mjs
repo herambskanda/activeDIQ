@@ -934,7 +934,7 @@ export class Dispatcher {
         result = { state: 'incomplete', report: `the admission check could not run: ${err.message}` };
       }
       if (abort.signal.aborted) return; // stopped by us: not a try
-      const entry = recordAdmission(this.ctx, ticket.id, { head: result.head ?? head, main: result.main ?? main }, result);
+      const entry = recordAdmission(this.ctx, ticket.id, { head: result.head ?? head, main: result.main ?? main, checks: admission.checks }, result);
       if (entry.state === 'pass') appendEvent(this.ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: `${ticket.id} passed the admission check` });
       else appendEvent(this.ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: entry.state === 'fail'
         ? `${ticket.id} failed the admission check: it joins no merge train until that is fixed`

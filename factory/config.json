@@ -65,7 +65,7 @@
       "keep_unread_moves": true,
       "culprit_split": true,
       "affected_only": { "train_minutes": 55, "max_tickets": 8 },
-      "admission": { "checks": ["gen-check", "gen-modules-check", "lint-go", "lab-test-windows-unit"], "env": { "GOMAXPROCS": "6" } },
+      "admission": { "checks": ["gen-check", "gen-modules-check", "lint-go", "lab-test-windows-unit", "fitness-safeprim", "fitness-modules", "fitness-operation", "fitness-small"], "budget_minutes": 20, "env": { "GOMAXPROCS": "6" } },
       "prescreen_ahead": false,
       "conflict_reopen": { "per_hour": 3, "max_open": 4 },
       "screened_only": null,
