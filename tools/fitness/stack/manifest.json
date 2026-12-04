@@ -289,6 +289,11 @@
   "exceptions": {
     "platformAdapters": [
       {
+        "path": "tools/fitness/host",
+        "adr": "0002-deployment-model.md",
+        "reason": "the host check's test starts the check in its own process group (Setpgid) and signals the group with kill(2), which Windows has no form of; the file is //go:build !windows so the package still compiles there (b6d73c973); the check itself runs on the Linux CI host only"
+      },
+      {
         "path": "tools/fitness/host/egress",
         "adr": "0002-deployment-model.md",
         "reason": "P6 egress witness reads raw packets with AF_PACKET, which exists only on Linux: sniff_linux.go with a sniff_other.go stub that returns a typed unsupported error; the OCI lab runs on Linux hosts only"

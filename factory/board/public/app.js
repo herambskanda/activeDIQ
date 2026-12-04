@@ -697,7 +697,10 @@ function mergeQueueText(q) {
   const parts = [`Merge queue: ${q.waiting.length} waiting`];
   if ((q.held ?? []).length) parts.push(`${q.held.map((h) => `${h.id} held for ${h.after.join(', ')}`).join('; ')}`);
   const gates = q.in_gates ?? (q.in_gate ? [q.in_gate] : []);
-  for (const g of gates) parts.push(`in gate ${(g.ids?.length ? g.ids : [g.id]).join(', ')}`);
+  for (const g of gates) {
+    parts.push(`in gate ${(g.ids?.length ? g.ids : [g.id]).join(', ')}`);
+    if (g.later?.length) parts.push(`later in this batch ${g.later.join(', ')}`);
+  }
   const last = ts(q.last_merged_at);
   parts.push(last == null ? 'no merge yet' : `last merge ${fmtRel(last)}`);
   return parts.join(' · ');
