@@ -168,7 +168,7 @@ func dumpTx(ctx context.Context, tx store.Tx, conn string, withObserved bool) ([
 	for _, q := range []struct{ label, sql string }{
 		{"obj", `SELECT ` + col + `::text FROM public.directory_objects d WHERE connection_id = $1::uuid ORDER BY object_guid`},
 		{"link", `SELECT source_guid::text || ' ' || link_attr || ' ' || target_guid::text || ' ' || state FROM public.links WHERE connection_id = $1::uuid ORDER BY 1`},
-		{"closure", `SELECT group_guid::text || ' ' || member_guid::text || ' ' || edge_kind || ' ' || depth || ' ' || via::text || ' ' || cut FROM public.inventory_group_members WHERE connection_id = $1::uuid ORDER BY 1`},
+		{"closure", `SELECT group_guid::text || ' ' || member_guid::text || ' ' || edge_kind || ' ' || depth || ' ' || coalesce(parent_guid::text, '') || ' ' || cut FROM public.inventory_group_members WHERE connection_id = $1::uuid ORDER BY 1`},
 		{"dirty", `SELECT group_guid::text FROM public.inventory_group_closure_dirty WHERE connection_id = $1::uuid ORDER BY 1`},
 	} {
 		rows, err := tx.Query(ctx, q.sql, conn)

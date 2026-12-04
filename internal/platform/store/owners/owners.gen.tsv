@@ -23,6 +23,7 @@ authn_saml_replay	authn	system
 authn_sessions	authn	system
 authn_signin_pepper	authn	system
 authn_signin_throttle	authn	system
+authn_source_allow	authn	config
 authn_sso_transactions	authn	system
 authn_totp_failures	authn	system
 authn_webauthn_challenges	authn	system
@@ -45,6 +46,7 @@ correlation_evaluations	inventory	system
 correlations	inventory	config
 dc_observations	sync	system
 directory_object_changes	inventory	system
+directory_object_member_changes	inventory	system
 directory_objects	inventory	system
 enrollment_tokens	fleet	config
 fleet_ca	fleet	system
@@ -58,6 +60,7 @@ inventory_ancestors	inventory	system
 inventory_domain_policies	inventory	system
 inventory_group_closure_dirty	inventory	system
 inventory_group_members	inventory	system
+inventory_operation_effects	inventory	system
 inventory_pso_applies	inventory	system
 inventory_psos	inventory	system
 inventory_recent_objects	inventory	system
@@ -89,6 +92,7 @@ personal_value	personal	system
 platform_leases	jobs	system
 platform_rate_buckets	limiter	system
 report_exports	reports	system
+report_run_row_members	reports	system
 report_run_rows	reports	system
 report_runs	reports	system
 report_schedule_fires	report	system
@@ -98,6 +102,8 @@ report_schedules	report	config
 report_settings	reports	config
 sync_cursors	sync	system
 sync_cycles	sync	system
+sync_mass_delete_refusals	sync	config
+sync_settings	sync	config
 tenant_keys	keys	system
 tenants	tenant	system
 tier0_designations	inventory	config

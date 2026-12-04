@@ -172,25 +172,35 @@ func touched(op WriteOp) (inventory.ConnectionID, []inventory.GUID, error) {
 		return "", nil, ctxErr(ReasonBadRef, nil)
 	}
 	objs := []inventory.GUID{ref.Object}
-	// A move and a restore also touch the new parent (connector Touched, step 6): it needs its own statement.
-	var newParent []string
-	switch op.DigestKind {
-	case DigestObjectMove:
-		newParent = []string{AttrNewParent, AttrNewParentNC}
-	case DigestObjectRestore:
-		newParent = []string{AttrNewParent, AttrNewParentNC, AttrRDN}
-	}
-	if newParent != nil {
-		v, err := op.objectAttrs(newParent...)
+	if op.DigestKind == DigestObjectMove || op.DigestKind == DigestObjectRestore {
+		// A move touches the new parent (connector Touched, step 6) and a restore touches the deleted target
+		// and the new parent (§8.10.3 kind 6, "the new parent is a touched object, live"); each needs its own
+		// statement. A deleted restore target's statement is built like any other: the connector classifies
+		// it from its fixed read set and never compares its evidence with anchors, so peers and evidence
+		// stay in the statement and a tier0 peer still refuses.
+		var ch *connectorv1.WriteChange
+		var err error
+		var np string
+		if op.DigestKind == DigestObjectMove {
+			ch, err = op.moveChange()
+			if err == nil {
+				np = formatUUID(ch.GetObjectMove().GetNewParent().GetObject().GetValue())
+			}
+		} else {
+			ch, err = op.restoreChange()
+			if err == nil {
+				np = formatUUID(ch.GetObjectRestore().GetNewParent().GetObject().GetValue())
+			}
+		}
 		if err != nil {
 			return "", nil, ctxErr(ReasonBadRef, err)
 		}
-		np := inventory.Ref{Connection: ref.Connection, Object: inventory.GUID(v[AttrNewParent])}
-		if !np.Valid() {
+		pref := inventory.Ref{Connection: ref.Connection, Object: inventory.GUID(strings.ToLower(np))}
+		if !pref.Valid() {
 			return "", nil, ctxErr(ReasonBadRef, nil)
 		}
-		if np.Object != ref.Object {
-			objs = append(objs, np.Object)
+		if pref.Object != ref.Object {
+			objs = append(objs, pref.Object)
 		}
 	}
 	if op.DigestKind == writechange.KeyGroupMemberAdd || op.DigestKind == writechange.KeyGroupMemberRemove {

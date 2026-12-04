@@ -63,8 +63,7 @@ func TestListAuditEvents(t *testing.T) {
 }
 
 func listAuditEvents(t *testing.T, s *storetest.Server) {
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	ctx := context.Background()
 	db, err := store.Open(ctx, store.Config{DSN: d.AppDSN()})
 	if err != nil {

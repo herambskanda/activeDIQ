@@ -345,8 +345,7 @@ func Test_totp_parallel_guesses_bounded(t *testing.T) {
 // own, so a burst cannot starve the main pool (finding 2).
 func Test_totp_refusals_do_not_starve_pool(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN(), MaxConns: 4})
 		if err != nil {
 			t.Fatal(err)

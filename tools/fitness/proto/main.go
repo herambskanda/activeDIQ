@@ -24,6 +24,9 @@
 //	    package's CorrelationStatement type (one statement per touched object). No write can be
 //	    expressed without the per-object Tier-0 context the connector evaluates fail-closed
 //	    (contract §8.3 F1).
+//	P9  SecretValue is referenced by exactly one field, ApplyRequest.secret_input; its only field is
+//	    `bytes material`; no other request (PlanRequest) and no response reaches it (secretvalue.go,
+//	    contract §8.10.5).
 //
 // The fleet gateway's contract (package activediq.fleet.v1, T-0152) is not an operation contract: it has
 // no Operation enum, one bidirectional stream and no write group, so P4, P5, P6 and P8 do not
@@ -53,6 +56,8 @@
 //	    EnrollRequest is the input or output of no RPC other than Enroll (T-0185).
 //	F11 the repository's proto tree must define package activediq.fleet.v1 (RequireFleet, on by
 //	    default in the CLI; `-optional-fleet` is for throw-away trees in the CI proof).
+//	RX5 (replication.go, connector-contract v1.3): the ReadReplicationStatus request stays closed, the
+//	    attribute enum, OPERATION_READ_REPLICATION_STATUS = 9, server streaming and ten RPCs hold.
 //	F7  no map fields anywhere in the fleet contract or reachable from an Enroll or Tunnel input or
 //	    output: a map is an unchecked free-form side channel.
 package main
@@ -134,12 +139,15 @@ func RequireFleet(files linker.Files) []Violation {
 	return []Violation{{"F11", "proto", "the proto tree has no package activediq.fleet.v1; the fleet contract must exist (its rules F1-F10 would otherwise pass vacuously)"}}
 }
 
-// Lint applies P2 to P8, F1 to F10 and AG1 to AG8 to compiled files.
+// Lint applies P2 to P9, F1 to F10, AG1 to AG8 and RX5 (replication.go) to compiled files.
 func Lint(files linker.Files) []Violation {
 	var vs []Violation
 	requests := map[protoreflect.FullName]protoreflect.MessageDescriptor{}
 	vs = append(vs, lintFleet(files)...)
 	vs = append(vs, lintAgent(files)...)
+	vs = append(vs, lintNamespace(files)...)
+	vs = append(vs, lintSecretValue(files)...)
+	vs = append(vs, lintReplication(files)...)
 	for _, f := range files {
 		svcs := f.Services()
 		for i := 0; i < svcs.Len(); i++ {
@@ -304,10 +312,23 @@ func screamingSnake(s string) string {
 func main() {
 	dir := "proto"
 	optionalFleet := false
-	for _, a := range os.Args[1:] {
-		if a == "-optional-fleet" {
+	goldenDir := ""
+	update := false
+	args := os.Args[1:]
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; a {
+		case "-optional-fleet":
 			optionalFleet = true
-		} else {
+		case "-update-golden":
+			update = true
+		case "-golden":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "fitness-proto: -golden needs a directory")
+				os.Exit(2)
+			}
+			i++
+			goldenDir = args[i]
+		default:
 			dir = a
 		}
 	}
@@ -316,16 +337,51 @@ func main() {
 		fmt.Fprintln(os.Stderr, "fitness-proto: [P1] compile failed:", err)
 		os.Exit(1)
 	}
+	if update {
+		if goldenDir == "" {
+			fmt.Fprintln(os.Stderr, "fitness-proto: -update-golden needs -golden <dir>")
+			os.Exit(2)
+		}
+		report, err := UpdateGolden(files, goldenDir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "fitness-proto: update-golden:", err)
+			os.Exit(1)
+		}
+		for _, l := range report {
+			fmt.Println(l)
+		}
+		fmt.Printf("fitness-proto: golden descriptors in %s refreshed (%d line(s) of change); review the git diff\n", goldenDir, len(report))
+		return
+	}
 	vs := Lint(files)
 	if !optionalFleet {
 		vs = append(vs, RequireFleet(files)...)
+		vs = append(vs, RequireReplication(files)...)
+	}
+	var notes []string
+	if goldenDir != "" {
+		bv, n, err := CheckBreaking(files, goldenDir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "fitness-proto: [BC6]", err)
+			os.Exit(1)
+		}
+		vs, notes = append(vs, bv...), n
 	}
 	if len(vs) == 0 {
 		fmt.Printf("fitness-proto: ok (%d files)\n", len(files))
 		if have := AgentContractsPresent(files); len(have) == 0 {
 			fmt.Println("fitness-proto: AG1-AG8 inactive (no agent contract yet: T-0555 addc/host, T-0559 fileserver)")
 		} else {
-			fmt.Printf("fitness-proto: AG1-AG8 active on %s\n", strings.Join(have, ", "))
+			fmt.Printf("fitness-proto: AG1-AG8 on %s: ok\n", strings.Join(have, ", "))
+		}
+		fmt.Println("fitness-proto: NS1 (skenzeriq.* references no activediq.* type): ok")
+		if goldenDir == "" {
+			fmt.Println("fitness-proto: BC1-BC7 inactive (no -golden directory given)")
+		} else {
+			fmt.Printf("fitness-proto: BC1-BC7 against %s: ok\n", goldenDir)
+		}
+		for _, n := range notes {
+			fmt.Println("fitness-proto: note:", n)
 		}
 		return
 	}

@@ -1,4 +1,27 @@
-# T-1102 evidence: universal search latency at 50,000 objects (2026-11-02)
+# T-1102 evidence: universal search latency at 50,000 objects
+
+## Re-run on main 3dc6c7025 (2026-12-03, after T-1314/T-1332/T-1303)
+
+`search-latency-pg16.txt` and `search-latency-pg18.txt` are the new full W=7,000 runs. T-1180 was cancelled and
+superseded by T-1314: the fuzzy probe now uses `Index Scan inventory_search_keys_tenant_key_id_key`, not a Seq Scan.
+The budget is still missed. Follow-up bug: **T-2627**.
+
+| Class (p95 ms, admin / scoped) | pg16 (load 76 at start) | pg18 (load 15 at start) |
+| --- | --- | --- |
+| exact | 1680 / 400 | 295 / 326 |
+| prefix | 769 / 389 | 364 / 329 |
+| fuzzy1 | 1843 / 309 | 262 / 255 |
+| nomatch | 215 / 207 | 176 / 156 |
+| oneletter | 139 / 80 | 105 / 70 |
+| ceiling (W=7,000) | 262 / 200 | 201 / 160 |
+
+The host was loaded during both runs (24 CPUs), so pg16 numbers are not comparable; pg18 is the cleaner run, and its
+plan probe shows 120-134 ms per fuzzy statement before any queueing. Oracle: no disagreement, no hidden object returned
+on both versions. A quiet-host re-run belongs to T-2627's fix.
+
+Older evidence (2026-11-02, T-1180 era) follows; superseded by the above.
+
+## 2026-11-02 evidence
 
 The budget is missed on PostgreSQL 16 and 18 for both callers, in every class of three or more characters.
 The cause is T-1180. T-1102 is blocked on T-1180 and T-1303.

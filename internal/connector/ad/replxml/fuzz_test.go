@@ -11,6 +11,40 @@ import (
 	"unicode/utf8"
 )
 
+const (
+	decodeLimit = 100 * time.Millisecond // X6: one decode of one value
+	decodeTries = 5
+)
+
+// fastestDecode returns the shortest of up to decodeTries timings of one decode, given the first. The clock is a wall
+// clock, and fuzz workers on a loaded host are descheduled for longer than the limit (153 bytes once "took" 117 ms), so
+// one slow timing proves nothing. The decoders are deterministic: an input that is really slow is slow every time.
+// Only a timing over the limit is repeated.
+func fastestDecode(first, limit time.Duration, decode func()) time.Duration {
+	best := first
+	for i := 1; i < decodeTries && best > limit; i++ {
+		start := time.Now()
+		decode()
+		best = min(best, time.Since(start))
+	}
+	return best
+}
+
+func TestFastestDecode(t *testing.T) {
+	const limit = 20 * time.Millisecond
+	calls := 0
+	if d := fastestDecode(time.Millisecond, limit, func() { calls++ }); d > limit || calls != 0 {
+		t.Fatalf("a timing within the limit is not repeated: %v after %d calls", d, calls)
+	}
+	if d := fastestDecode(time.Second, limit, func() { calls++ }); d > limit || calls != 1 {
+		t.Fatalf("one stall does not fail: %v after %d calls", d, calls)
+	}
+	calls = 0
+	if d := fastestDecode(time.Second, limit, func() { calls++; time.Sleep(2 * limit) }); d <= limit || calls != decodeTries-1 {
+		t.Fatalf("a decode that is always slow still fails: %v after %d calls", d, calls)
+	}
+}
+
 // checkInvariants is the X8 oracle shared by the five fuzz targets: returns within 100 ms for input
 // up to 64 KiB, nothing populated on error, and a successful output obeys X3 (bounded clean text)
 // and X5 (typed fields: real times, canonical GUIDs).
@@ -19,15 +53,19 @@ func checkInvariants(t *testing.T, name string, dec func([]byte) (any, *DecodeEr
 	before := totalAlloc()
 	start := time.Now()
 	v, e := dec(data)
-	if d := time.Since(start); len(data) <= MaxValueBytes && d > 100*time.Millisecond {
-		t.Fatalf("%s: %v for %d bytes", name, d, len(data))
-	}
+	first := time.Since(start)
 	// X6: allocation within 8 x the input. TotalAlloc is process-wide and the fuzz engine allocates
 	// on its own goroutines, so small inputs are noise (a first version tripped on 500-byte inputs);
 	// from 16 KiB up a regression is a multiple of the input and far above the 64 KiB allowance.
 	if n := min(len(data), MaxValueBytes); n >= 16<<10 {
 		if used, bound := totalAlloc()-before, uint64(8*n+64<<10); used > bound {
 			t.Fatalf("%s: allocated %d bytes for %d-byte input (bound %d)", name, used, len(data), bound)
+		}
+	}
+	// X6: time. Checked after the allocation bound, which the repeat decodes would otherwise inflate.
+	if len(data) <= MaxValueBytes {
+		if d := fastestDecode(first, decodeLimit, func() { dec(data) }); d > decodeLimit {
+			t.Fatalf("%s: %v for %d bytes (fastest of %d decodes)", name, d, len(data), decodeTries)
 		}
 	}
 	rv := reflect.ValueOf(v)
