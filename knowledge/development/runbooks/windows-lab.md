@@ -793,6 +793,13 @@ events outside the window do not, a control without 3039 fails, a skipped bind i
 2887 is a daily DC summary, so a 2-second window cannot prove it absent by itself; the run log also lists everything the queried ids logged in the
 preceding 26 h. Run log and broken-run proof: `windows-lab-runs/T-0148-cbt-acceptance-20261102.md`. Needs the keytab and gMSA files from `gssapi-lab prepare`.
 
+## 21. Extended-DN on link values (T-1331)
+
+`internal/connector/ad/extdn_windows_lab_test.go` (`TestWindowsLabExtendedDN*`) pins, on dc1, that `member;range=0-1499`
+and `;range=1500-*` with the valueless extended-DN control return `<GUID>;<SID>;dn` on every value of a 1600-member group,
+that the hex GUID octets equal `objectGUID`, and records the entry-name, FSP and Recycle-Bin-member forms as `RESULT` lines.
+Run it under `with-dc1-lock`; paste the `RESULT` lines into `knowledge/development/domain/` once observed. Run 2026-11-12: PASS; observations in `domain/extended-dn-link-values-windows.md`.
+
 ## 22. fs1: domain-joined member server (Proxmox VM 181) (T-1328, for T-0409 / T-0413)
 
 **What it is.** Windows Server 2022 Standard Evaluation (AC amended 2026-11-12: 2022 or later), 4 vCPU / 8 GiB / 80 GB, VirtIO NIC on
