@@ -10,10 +10,15 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/skenzeriq/activediq/internal/directory"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
-	"github.com/skenzeriq/activediq/internal/modules/connections"
+	"github.com/skenzeriq/activediq/internal/platform"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
+	"github.com/skenzeriq/activediq/internal/platform/capability"
+	"github.com/skenzeriq/activediq/internal/platform/jobs"
+	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/store"
+	"github.com/skenzeriq/activediq/internal/platform/store/owners"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant/tenanttest"
 )
@@ -50,7 +55,14 @@ func TestConnectionSummaryOverHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(db.Close)
-		h := &connections.AttestHandlers{DB: db}
+		c, _, err := bootModules(context.Background(), platform.Deps{DB: db, Audit: nopSink{}, Jobs: jobs.NewRegistry(), ReadScopes: &rbac.LateReadScopes{}}, capability.NewSet(), directory.Services{}, owners.Lookup)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tags := connectionTags(c.API())
+		if len(tags) != 1 {
+			t.Fatalf("connections tags: %d", len(tags))
+		}
 		doc, err := apihost.LoadDocument()
 		if err != nil {
 			t.Fatal(err)
@@ -61,7 +73,7 @@ func TestConnectionSummaryOverHTTP(t *testing.T) {
 		}
 		build := func(p apihost.Principal) http.Handler {
 			sp := sumPorts{p: p}
-			srv, err := apihost.Build(doc, []apihost.TagHandlers{h.Bind()}, pol, bootedCatalogue(),
+			srv, err := apihost.Build(doc, tags, pol, bootedCatalogue(),
 				apihost.Ports{Authn: sp, Authz: sp, Limits: sp, StepUp: sp})
 			if err != nil {
 				t.Fatal(err)
