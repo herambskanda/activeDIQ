@@ -1,0 +1,76 @@
+package ownerfile
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestQA(t *testing.T) {
+	d := t.TempDir()
+	// 1 create new
+	p := filepath.Join(d, "a.log")
+	f, c, err := OpenAppend(p)
+	if err != nil || c { t.Fatalf("create: %v %v", c, err) }
+	f.WriteString("x"); f.Close()
+	st, _ := os.Stat(p)
+	if st.Mode().Perm() != 0o600 { t.Fatal(st.Mode()) }
+	// 2 wide existing -> corrected
+	os.Chmod(p, 0o666)
+	f, c, err = OpenAppend(p)
+	if err != nil || !c { t.Fatalf("wide: %v %v", c, err) }
+	f.Close()
+	st, _ = os.Stat(p)
+	if st.Mode().Perm() != 0o600 { t.Fatal(st.Mode()) }
+	// 3 hardlink: both names, neither chmodded, data untouched
+	other := filepath.Join(d, "other")
+	os.WriteFile(other, []byte("secret"), 0o644)
+	hl := filepath.Join(d, "hl.log")
+	os.Link(other, hl)
+	_, _, err = OpenAppend(hl)
+	if !errors.Is(err, ErrNotRegular) { t.Fatalf("hardlink: %v", err) }
+	_, _, err = OpenAppend(other)
+	if !errors.Is(err, ErrNotRegular) { t.Fatalf("hardlink other name: %v", err) }
+	st, _ = os.Stat(other)
+	if st.Mode().Perm() != 0o644 { t.Fatalf("chmodded %v", st.Mode()) }
+	b, _ := os.ReadFile(other)
+	if string(b) != "secret" { t.Fatal(string(b)) }
+	// ReadFile refuses too
+	if _, err := ReadFile(hl); err == nil { t.Fatal("ReadFile accepted hardlink") } else { t.Log("ReadFile:", err) }
+	// 4 symlink, dangling symlink, dir, fifo
+	sl := filepath.Join(d, "sl"); os.Symlink(other+"x", sl)
+	if _, _, err := OpenAppend(sl); !errors.Is(err, ErrNotRegular) { t.Fatalf("dangling: %v", err) }
+	if _, err := os.Stat(other + "x"); err == nil { t.Fatal("dangling target created") }
+	if _, _, err := OpenAppend(d); !errors.Is(err, ErrNotRegular) { t.Fatalf("dir: %v", err) }
+	fifo := filepath.Join(d, "fifo"); syscall.Mkfifo(fifo, 0o600)
+	done := make(chan error, 1)
+	go func() { _, _, e := OpenAppend(fifo); done <- e }()
+	select {
+	case e := <-done:
+		if !errors.Is(e, ErrNotRegular) { t.Fatalf("fifo %v", e) }
+	case <-time.After(3 * time.Second):
+		t.Fatal("fifo blocked")
+	}
+	// 5 0400 own file
+	ro := filepath.Join(d, "ro"); os.WriteFile(ro, []byte("r"), 0o400)
+	f, c, err = OpenAppend(ro)
+	if err != nil || !c { t.Fatalf("0400: %v %v", c, err) }
+	f.Close()
+	// 6 append preserves content
+	f, _, _ = OpenAppend(p); f.WriteString("y"); f.Close()
+	b, _ = os.ReadFile(p)
+	if string(b) != "xy" { t.Fatal(string(b)) }
+	// 7 hook swap: replace path with symlink to victim after open
+	victim := filepath.Join(d, "victim"); os.WriteFile(victim, nil, 0o666); os.Chmod(victim, 0o666)
+	q := filepath.Join(d, "q.log"); os.WriteFile(q, nil, 0o666); os.Chmod(q, 0o666)
+	afterOpenHook = func() { os.Remove(q); os.Symlink(victim, q) }
+	f, c, err = OpenAppend(q)
+	afterOpenHook = nil
+	if err != nil || !c { t.Fatalf("swap: %v %v", c, err) }
+	f.Close()
+	st, _ = os.Stat(victim)
+	if st.Mode().Perm() != 0o666 { t.Fatalf("victim chmodded %v", st.Mode()) }
+}

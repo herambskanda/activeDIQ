@@ -74,6 +74,7 @@ func (m *Module) build() (*wiring, error) {
 			return nil, fmt.Errorf("reports: blob store: %w", err)
 		}
 		exports.Blob = bs
+		svc.Blobs = bs
 	}
 	h := &Handlers{Runs: svc, Exports: exports, Library: cat}
 	w := &wiring{runs: svc, exports: exports, cat: cat, handlers: h}
@@ -209,6 +210,15 @@ func (l *lateLibrary) Definition(id string, version int) (run.Definition, bool) 
 	}
 	return run.Definition{}, false
 }
+
+func (l *lateLibrary) DatasetOf(id report.DatasetID) (ds report.Dataset, sqlDS reportsql.Dataset, ok bool) {
+	if lib := l.lib.Load(); lib != nil {
+		return lib.DatasetOf(id)
+	}
+	return ds, sqlDS, false
+}
+
+var _ run.DatasetCatalog = (*lateLibrary)(nil)
 
 // inventoryFreshness reads the sync watermarks of the connections a result covers from the inventory
 // reader (D6) and hands the run path the label and the threshold it used.

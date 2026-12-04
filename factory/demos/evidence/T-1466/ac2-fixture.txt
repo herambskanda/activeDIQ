@@ -1,0 +1,13 @@
+P6 ok   step=isolation network activediq-p6-dmu2cnehhkns (192.168.128.0/20) is internal: a control container cannot reach 1.1.1.1
+P6 ok   step=lab Samba lab DC up at 192.168.128.2, LDAPS answered, service account bound (credentials generated for this run)
+P6 note step=postgres 3 migration naming problem(s) ignored here: [{0072_objects_templates_naming.sql number 0072 is also used by 0072_inventory_password_change.sql} {0073_inventory_search_trigrams.sql number 0073 is also used by 0073_authn_ad_attempts.sql} {0073_reports_per_dc_row_delete.sql number 0073 is also used by 0073_inventory_search_trigrams.sql}]
+P6 ok   step=postgres PostgreSQL 16 at 192.168.128.3, 76 migrations applied, TLS on (the server verifies it: sslmode=verify-full against a per-run CA)
+P6 ok   step=build linux-oci server image (lab composition) built in 19.189s
+P6 ok   step=isolation holder f968ee765113 at 192.168.128.4; the server's only routes: 192.168.128.2 and 192.168.128.3 (egress witness running, default gateway 192.168.128.250 answers nobody)
+P6 ok   step=boot listening on 192.168.128.4:8443, /api/v1/health/ready answers ready; the lab connection activated at start-up
+P6 ok   step=sign-in local administrator "p6-admin-dmu2cnehhkns" created by `account init-local` (TOTP enrolled) and signed in: password step 204, second factor 204, session cookie issued
+P6 ok   step=directory-read GET /api/v1/directory/users?q=p6u03b7f7d8 answered 1 item(s), including the user created on the DC a moment ago
+P6 REFUSED outbound connection from the server: tcp 203.0.113.9:443
+P6 FAIL step=egress: the server tried to reach 1 address(es) other than the lab DC (192.168.128.2) and PostgreSQL (192.168.128.3): tcp 203.0.113.9:443
+fitness-host p6: FAIL
+exit status 1

@@ -1,8 +1,6 @@
 package reports_test
 
 import (
-	"context"
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -167,15 +165,5 @@ func TestRowDetailOperationIsDeclared(t *testing.T) {
 	mapping := at(t, d, "components", "schemas", "ReportRowDetail", "discriminator", "mapping")
 	if len(mapping) != 5 {
 		t.Errorf("kinds = %v", mapping)
-	}
-}
-
-// Until T-2117 lands the read answers 501, never an empty detail.
-func TestRowDetailAnswers501UntilTheReadLands(t *testing.T) {
-	var h reports.Handlers
-	out, err := h.GetReportRunRowDetail(context.Background(), api.GetReportRunRowDetailInput{})
-	var p *apitypes.Problem
-	if out != nil || !errors.As(err, &p) || p.Status != 501 {
-		t.Fatalf("out=%v err=%v", out, err)
 	}
 }

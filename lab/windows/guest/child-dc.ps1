@@ -25,8 +25,11 @@ switch (Get-Stage) {
     }
     $parentPw = Read-Host -AsSecureString "Password of $($c.netbios)\Administrator (parent domain $($c.domain))"
     $cred = New-Object pscredential("$($c.netbios)\Administrator", $parentPw)
-    if (-not (Test-Path $dsrmFile)) {   # lock the (empty) file first, then write the secret into it
-      New-Item -ItemType File $dsrmFile | Out-Null
+    # Reuse the file only if it holds a password: a run that died between New-Item and Set-Content leaves an empty (or
+    # blank) file, and ConvertTo-Secure would fail on it (T-1254). So test content, not mere existence.
+    $dsrmHasSecret = (Test-Path $dsrmFile) -and -not [string]::IsNullOrWhiteSpace((Get-Content $dsrmFile -Raw))
+    if (-not $dsrmHasSecret) {   # lock the (empty) file first, then write the secret into it
+      New-Item -ItemType File $dsrmFile -Force | Out-Null   # -Force: the empty file may already exist; it holds no secret
       Protect-LabFile $dsrmFile
       Set-Content $dsrmFile (New-LabPassword) -Encoding ascii
       Write-LabLog "DSRM password generated into $dsrmFile (SYSTEM + Administrators only)"

@@ -137,8 +137,7 @@ type apiEnv struct {
 func apiSetup(t *testing.T, s *storetest.Server) *apiEnv {
 	t.Helper()
 	ctx := context.Background()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	if err := d.ExecOwner(ctx, objectsDDL); err != nil {
 		t.Fatal(err)
 	}

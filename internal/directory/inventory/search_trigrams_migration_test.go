@@ -48,11 +48,14 @@ const objectChangesMigSuffix = "_inventory_object_changes.sql"
 // clusterSPNMigSuffix is the cluster_spn column migration (T-1477) the object upsert writes.
 const clusterSPNMigSuffix = "_inventory_cluster_spn.sql"
 
+// changeDetailMigSuffix is the T-2591 migration whose columns and function the object upsert writes.
+const changeDetailMigSuffix = "_inventory_change_detail.sql"
+
 func Test_migration_0074_builds_the_postings_over_a_populated_database(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		const mig = "0074_inventory_search_trigrams.sql"
 		e := setupFS(t, s, migrationsFS(t, func(n string) bool {
-			return n < mig || strings.HasSuffix(n, objectChangesMigSuffix) || strings.HasSuffix(n, policyGatesMigSuffix) || strings.HasSuffix(n, clusterSPNMigSuffix)
+			return n < mig || strings.HasSuffix(n, objectChangesMigSuffix) || strings.HasSuffix(n, policyGatesMigSuffix) || strings.HasSuffix(n, clusterSPNMigSuffix) || strings.HasSuffix(n, changeDetailMigSuffix)
 		}))
 		e.hStructure(t, e.adA)
 		if _, err := e.populate(t, e.adA, hBase, sSrchUser(1, "praman", "Priya Raman"), sSrchUser(2, "jdoe", "Jóhn Döe")); err != nil {
@@ -182,7 +185,7 @@ func Test_migration_0080_requires_a_resync_and_leaves_inventory_alone(t *testing
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		const mig = "0081_sync_user_attribute_resync.sql"
 		e := setupFS(t, s, migrationsFS(t, func(n string) bool {
-			return n < mig || strings.HasSuffix(n, policyGatesMigSuffix) || strings.HasSuffix(n, clusterSPNMigSuffix)
+			return n < mig || strings.HasSuffix(n, policyGatesMigSuffix) || strings.HasSuffix(n, clusterSPNMigSuffix) || strings.HasSuffix(n, changeDetailMigSuffix)
 		}))
 		e.hStructure(t, e.adA)
 		if _, err := e.populate(t, e.adA, hBase, sSrchUser(1, "praman", "Priya Raman")); err != nil {
