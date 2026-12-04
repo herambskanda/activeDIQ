@@ -660,15 +660,14 @@ export class Dispatcher {
     }
     const ids = train.map((t) => t.id);
     const lane = { ids, abort: new AbortController(), run: null };
-    const announce = () => updateDispatcherState(this.ctx, { merge_gates: this.gateLanes.map((l) => ({ tickets: l.ids, started_at: l.startedAt })) });
     lane.startedAt = nowIso(this.ctx);
     this.gateLanes.push(lane);
-    announce();
+    this.announceGates();
     lane.run = this.guard(`merge ${ids.join(', ')}`, () => this.gateGroup(train, lane.abort.signal))
       .finally(() => {
         this.gateLanes = this.gateLanes.filter((l) => l !== lane);
         this.requestTick = true;
-        announce();
+        this.announceGates();
         this.wake?.();
       });
     // Try to fill another lane in this same pass: the selection above already excludes this
@@ -1727,6 +1726,19 @@ export class Dispatcher {
     return true;
   }
 
+  /** What the board and `factory status` read about the gate lanes: each lane's whole train and the part under test now. */
+  announceGates() {
+    updateDispatcherState(this.ctx, { merge_gates: this.gateLanes.map((l) => ({ tickets: l.ids, started_at: l.startedAt, ...(l.now ? { now: l.now } : {}) })) });
+  }
+
+  /** A refused train is cut into further gate runs inside its lane: record which tickets this run tests, and since when. */
+  noteGateRun(ids) {
+    const lane = this.gateLanes.find((l) => ids.some((id) => l.ids.includes(id)));
+    if (!lane) return;
+    lane.now = { tickets: ids, started_at: nowIso(this.ctx) };
+    this.announceGates();
+  }
+
   async gateGroup(group, signal, split = false) {
     const { ctx } = this;
     const main = ctx.config.dispatcher.main_branch;
@@ -1734,6 +1746,7 @@ export class Dispatcher {
     const ids = group.map((t) => t.id);
     if (this.drainStopsRun(ids)) return;
     if (split && this.fullRunCannotWait(ids)) return;
+    this.noteGateRun(ids);
     let verdict;
     // What the real gate is about to judge, so the shadow gate can replay exactly that merge later.
     const shadowBase = group.length === 1 && shadowGateSettings(ctx.config).enabled ? await this.shadowBase(group[0]) : null;
