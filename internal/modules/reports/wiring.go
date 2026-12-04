@@ -74,6 +74,7 @@ func (m *Module) build() (*wiring, error) {
 			return nil, fmt.Errorf("reports: blob store: %w", err)
 		}
 		exports.Blob = bs
+		svc.Blobs = bs
 	}
 	h := &Handlers{Runs: svc, Exports: exports, Library: cat}
 	w := &wiring{runs: svc, exports: exports, cat: cat, handlers: h}
