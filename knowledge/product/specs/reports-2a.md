@@ -291,10 +291,13 @@ hold a stale value: the row shows "as of <time> from <DC>".
 | 7 | Otherwise | Expires on that date (shown with days remaining) |
 
 The effective maximum age is the PSO's `msDS-MaximumPasswordAge` if a PSO applies, else the domain's
-`maxPwdAge`. Only the minimum signed 64-bit value is documented as "never" for a maximum age (MS-ADTS). A stored 0
-is **Unknown (input missing)** until the Windows lab records what each tool writes (LAB-PW-09, LAB-PW-11);
-the earlier text treated 0 as "never", which Samba does but Microsoft does not document (T-1016). A stored
-0 or the minimum value for a *lockout duration* is documented as "until an admin unlocks". Order 4 is the
+`maxPwdAge`. Only the minimum signed 64-bit value is documented as "never" for a maximum age (MS-ADTS), and LAB-PW-11
+(Windows Server 2025 dc1, T-1549, `knowledge/development/runbooks/windows-lab-runs/T-1549-lab-pw-11-20261106.md`)
+confirmed it: `Set-ADDefaultDomainPasswordPolicy -MaxPasswordAge 0`, `net accounts /maxpwage:unlimited` and
+`New-ADFineGrainedPasswordPolicy -MaxPasswordAge 0` all store the minimum value, and an LDAP write of 0 is refused
+by the DC. A raw stored 0 therefore does not come from Windows; it stays **Unknown (input missing)** (Samba
+treats it as never, Microsoft does not, T-1016). A stored 0 or the minimum value for a *lockout duration* is
+documented as "until an admin unlocks". Order 4 is the
 DC's own password-expired bit, which is set for `pwdLastSet = 0`: the counts reconcile as
 `count(DC bit) = must change + expired` over non-exempt users (LAB-PW-05).
 
@@ -347,6 +350,10 @@ Consequences the reports must honour:
   on". The Never Logged On preset carries that caveat, and USR-04 is the exact answer. RODC-served
   logons may not have reached a writable DC
   ([RODC behaviour](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-R2-and-2008/dd736126(v=ws.10)));
+- the Inactive threshold has a **per-domain floor**, `max(30, that domain's msDS-LogonTimeSyncInterval)`
+  (usr-03 v2, T-1485): a domain with a 45-day interval is never told an account is inactive at 30
+  days. A domain whose interval was not read uses 30. The header counts the rows in domains where
+  the threshold was raised and the rows in domains whose interval was not read;
 - smartcard-only and Kerberos-only logons are `[UNVERIFIED]` `[LAB: Windows]` (domain-model note).
 
 **Computer activity (CMP-02).** "Last activity" is the later of the replicated logon and

@@ -7,8 +7,8 @@
 // (internal/platform/agentpolicy/signer) is the only code that opens the policy key (ADR-0007, P8),
 // the rotation job (internal/platform/agentpolicy/rotation) runs on the worker, and the event ingest
 // (internal/platform/agentingest) runs on the fleet listener and stamps identity from the client
-// certificate (S1). Compose will wire them like the connection checks once the production tenant DEK
-// source exists (T-0598); the page knowledge/development/architecture/modules/agentfleet.md lists them.
+// certificate (S1). Compose wires them (compose/server/agentfleet.go, T-0598) over the tenant DEK
+// source; the page knowledge/development/architecture/modules/agentfleet.md lists them.
 //
 // It contributes two Actions (actions.go): edit the addc password and event policy, and rotate the
 // policy key ahead of schedule. Their permissions are in the tenant-owner role and the owner-role

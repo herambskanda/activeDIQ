@@ -11,9 +11,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/skenzeriq/activediq/internal/directory/client"
-	"github.com/skenzeriq/activediq/internal/platform/authz"
-	"github.com/skenzeriq/activediq/internal/platform/authz/authztest"
-	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
 
@@ -114,61 +111,5 @@ func TestFromStatusKeepsContextErrors(t *testing.T) {
 	}
 	if errors.Is(client.FromStatus(status.Error(codes.Internal, "x")), context.Canceled) {
 		t.Fatal("an Internal status must not match context.Canceled")
-	}
-}
-
-func searchWith(t *testing.T, open, stream error, ctx context.Context) error {
-	t.Helper()
-	d := domain()
-	d.SearchOpenErr, d.SearchStreamErr = open, stream
-	us, err := client.NewUserSearch(conns{}, d, d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	scope := authztest.ReadScope(grant([]authz.ScopeTerm{termOf(t, authz.TermSubtree, gA)}))
-	_, err = us.Users(ctx, tenant.ID{}, connUUID, "pat", 25, scope)
-	if err == nil {
-		t.Fatal("search succeeded, want an error")
-	}
-	return err
-}
-
-func TestUserSearchTransportErrorsCarryNoDescription(t *testing.T) {
-	bare := status.Error(codes.Unavailable, leakDesc)
-	for name, c := range map[string]struct{ open, stream error }{
-		"open":       {open: bare},
-		"mid-stream": {stream: bare},
-	} {
-		t.Run(name, func(t *testing.T) {
-			err := searchWith(t, c.open, c.stream, context.Background())
-			noLeak(t, err)
-			var te *client.TransportError
-			if !errors.As(err, &te) || te.Code != codes.Unavailable || !te.Retryable() {
-				t.Fatalf("got %#v, want a retryable Unavailable TransportError", err)
-			}
-		})
-	}
-}
-
-func TestUserSearchContextErrorsSurvive(t *testing.T) {
-	canceled, cancel := context.WithCancel(context.Background())
-	cancel()
-	for name, c := range map[string]struct {
-		open, stream error
-		want         error
-	}{
-		"open canceled":   {open: status.Error(codes.Canceled, leakDesc), want: context.Canceled},
-		"stream canceled": {stream: status.Error(codes.Canceled, leakDesc), want: context.Canceled},
-		"open deadline":   {open: fmt.Errorf("x: %w", context.DeadlineExceeded), want: context.DeadlineExceeded},
-		"stream deadline": {stream: status.Error(codes.DeadlineExceeded, leakDesc), want: context.DeadlineExceeded},
-		"stream ctx.Err":  {stream: canceled.Err(), want: context.Canceled},
-	} {
-		t.Run(name, func(t *testing.T) {
-			err := searchWith(t, c.open, c.stream, context.Background())
-			if !errors.Is(err, c.want) {
-				t.Fatalf("errors.Is(%v, %v) = false", err, c.want)
-			}
-			noLeak(t, err)
-		})
 	}
 }

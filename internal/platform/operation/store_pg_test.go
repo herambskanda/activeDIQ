@@ -191,8 +191,7 @@ func (s *swapGate) set(g Gate) { s.mu.Lock(); s.g = g; s.mu.Unlock() }
 
 func newSRig(t *testing.T, s *storetest.Server) *srig {
 	t.Helper()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	ctx := context.Background()
 	db, err := store.Open(ctx, store.Config{DSN: d.AppDSN()})
 	if err != nil {

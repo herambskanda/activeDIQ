@@ -6,13 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/skenzeriq/activediq/internal/directory/client"
 	"log/slog"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	dsync "github.com/skenzeriq/activediq/internal/directory/sync"
@@ -229,10 +232,12 @@ func (e *env) rig(t *testing.T, f *fakeConnector, ncs ...uint64) *rig {
 }
 
 // leases hands the engine a per-NC lease; a lease this rig took on an earlier run is released first (the
-// job that owns the engine does that between runs), so every run gets a fresh, higher fencing token.
+// job that owns the engine does that between runs), so every run gets a fresh, higher fencing token. The rig
+// renews nothing, so a run that follows a long one finds its old lease expired (ErrLeaseLost): that lease is
+// free already, and the acquire below still refuses one another holder has taken.
 func (r *rig) leases(ctx context.Context, name string) (jobs.Lease, error) {
 	if old, ok := r.held[name]; ok {
-		if err := jobs.ReleaseLease(ctx, r.e.db, old); err != nil {
+		if err := jobs.ReleaseLease(ctx, r.e.db, old); err != nil && !errors.Is(err, jobs.ErrLeaseLost) {
 			return jobs.Lease{}, err
 		}
 	}
@@ -242,6 +247,40 @@ func (r *rig) leases(ctx context.Context, name string) (jobs.Lease, error) {
 	}
 	r.held[name] = l
 	return l, nil
+}
+
+// TestRigLeasesAfterALapse: a reconcile test's passes can be more than the rig's lease TTL apart, because the
+// pass before them is long. The rig's lease has then expired and is free, so the next run takes it again under a
+// higher token. A lease another holder has taken is still refused.
+func TestRigLeasesAfterALapse(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		r := e.rig(t, newFake(twoDomains().doms...), ncA)
+		name, err := dsync.LeaseName(e.key(t, gtext(ncA)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		first, err := r.leases(context.Background(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Releasing sets expires_at to now: the row an expired lease leaves.
+		if err := jobs.ReleaseLease(context.Background(), e.db, first); err != nil {
+			t.Fatal(err)
+		}
+		next, err := r.leases(context.Background(), name)
+		if err != nil || next.Token <= first.Token {
+			t.Fatalf("after a lapse: token %d after %d, %v", next.Token, first.Token, err)
+		}
+		if err := jobs.ReleaseLease(context.Background(), e.db, next); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := jobs.AcquireLease(context.Background(), e.db, name, "other", time.Minute); err != nil || !ok {
+			t.Fatalf("takeover: %v %v", ok, err)
+		}
+		if l, err := r.leases(context.Background(), name); err == nil {
+			t.Fatalf("the rig took a lease another holder has: token %d", l.Token)
+		}
+	})
 }
 
 func (r *rig) run(ctx context.Context) (dsync.Report, error) {
@@ -947,6 +986,47 @@ func TestFullCycleKeepsATruncatedGroupPartial(t *testing.T) {
 		}
 		if d := rep.Domains[0]; d.GroupsPartial != 1 || d.GroupsCompleted != 0 {
 			t.Fatalf("partial=%d completed=%d, want 1 and 0", d.GroupsPartial, d.GroupsCompleted)
+		}
+	})
+}
+
+// TestFullCycleDropsSchemaSecrets is T-1242: a customer flags description confidential; the connector would
+// refuse any request naming it (SECRET_ATTRIBUTE), so the engine loads the set from DescribeSchema and
+// leaves it out. The read succeeds and no search names the attribute.
+func TestFullCycleDropsSchemaSecrets(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		f := newFake(twoDomains().doms...)
+		f.secrets = []string{"description"}
+		r := e.rig(t, f, ncA, ncB)
+		if _, err := r.run(context.Background()); err != nil {
+			t.Fatalf("FullCycle with description flagged secret: %v", err)
+		}
+		searches, _ := f.calls()
+		if len(searches) == 0 {
+			t.Fatal("no search was made")
+		}
+		for _, s := range searches {
+			for _, a := range s.attrs {
+				if strings.EqualFold(a, "description") {
+					t.Fatalf("a search requested the secret attribute: %v", s.attrs)
+				}
+			}
+		}
+	})
+}
+
+// TestFullCycleFailsWithoutTheSchema: a DescribeSchema failure fails the cycle before any search.
+func TestFullCycleFailsWithoutTheSchema(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		f2 := newFake(twoDomains().doms...)
+		f2.schemaErr = status.Error(codes.Unavailable, "down")
+		r2 := e.rig(t, f2, ncA, ncB)
+		_, err := r2.run(context.Background())
+		if !errors.Is(err, dsync.ErrConnector) {
+			t.Fatalf("schema failure = %v, want ErrConnector", err)
+		}
+		if s2, _ := f2.calls(); len(s2) != 0 {
+			t.Fatalf("%d searches ran without the secret set", len(s2))
 		}
 	})
 }

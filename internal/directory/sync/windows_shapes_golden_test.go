@@ -120,15 +120,17 @@ func Test_windows_a_modification_names_only_the_changed_attribute(t *testing.T) 
 	}
 }
 
-// A Windows DirSync member value is a DN with no GUID (the capture): an add cannot be named (nothing is granted), a
-// removal cannot be named either, so the group's edges are ended and it is read (DM-19.I5: never leave a removed edge active).
+// A Windows DirSync member value is a DN with no GUID (the capture): an add cannot be named, so no edge is written
+// and the group is read (its existing edges stay); a removal cannot be named either, so the group's edges are
+// ended and it is read (DM-19.I5: never leave a removed edge active). T-2038: the engine reads exactly the groups
+// with member deltas.
 func Test_windows_member_deltas_name_members_by_dn_only(t *testing.T) {
 	ch, p := winPlan(t, "member-added")
 	a := attrOf(ch, "member")
 	if a.GetOp() != connectorv1.ChangeOp_CHANGE_OP_VALUES_ADDED || len(a.GetValues()) != 2 || a.GetValues()[0].GetDn().GetGuid() != nil {
 		t.Fatalf("capture is not a DN-only VALUES_ADDED of 2: %v", a)
 	}
-	if len(p.Patch.Members) != 0 || p.MembersUnresolved != 2 || p.Patch.Reread || p.Patch.MembersComplete {
+	if len(p.Patch.Members) != 0 || p.MembersUnresolved != 2 || p.Patch.Reread || !p.Patch.NeedsRead || p.Patch.MembersComplete {
 		t.Errorf("add: members %v unresolved %d reread %v complete %v", p.Patch.Members, p.MembersUnresolved, p.Patch.Reread, p.Patch.MembersComplete)
 	}
 	ch, p = winPlan(t, "member-removed")
@@ -254,8 +256,16 @@ func winMembers(t *testing.T, e *env, group string) []string {
 // winSeed stores the head and the OU the captured objects sit in (their GUID is the captures' parent_guid).
 func winSeed(t *testing.T, e *env, ap *dsync.Applier) string {
 	t.Helper()
-	ouGUID := loadWinChange(t, "created-user").GetParentGuid()
-	ou := live(staff, "OU=t1320,"+root, hGUID, classes("top", "organizationalUnit"), cset("whenCreated", gen(t0)))
+	created := loadWinChange(t, "created-user")
+	ouGUID := created.GetParentGuid()
+	// The OU's dn is the captured user's own dn minus its rdn: a parent whose stored dn disagrees with its
+	// children's would (rightly) rebase them.
+	userDN := created.GetDn().GetDisplayDn()
+	i := strings.Index(userDN, ",")
+	if i < 0 {
+		t.Fatalf("capture dn %q has no parent", userDN)
+	}
+	ou := live(staff, userDN[i+1:], hGUID, classes("top", "organizationalUnit"), cset("whenCreated", gen(t0)))
 	ou.ObjectGuid = ouGUID
 	if rep := e.apply(t, ap, t0, newHead(), ou); rep.Created != 2 || rep.Refused != 0 {
 		t.Fatalf("seed: %+v", rep)
@@ -299,9 +309,9 @@ func Test_windows_captured_cycle_gives_the_expected_inventory(t *testing.T) {
 			t.Errorf("description not stored: %v", after["attributes"])
 		}
 
-		// Poll 3: DN-only member deltas. The add grants nothing; the removal leaves no active edge and names the group for a read.
+		// Poll 3: DN-only member deltas. The add writes no edge and names the group for a read; the removal leaves no active edge and names the group for a read.
 		rep = e.apply(t, ap, t2, loadWinChange(t, "member-added"))
-		if rep.Refused != 0 || len(winMembers(t, e, gG)) != 0 {
+		if rep.Refused != 0 || !slices.Equal(rep.NeedsRead, []inventory.GUID{inventory.GUID(gG)}) || len(winMembers(t, e, gG)) != 0 {
 			t.Errorf("member add: %+v edges %v", rep, winMembers(t, e, gG))
 		}
 		rep = e.apply(t, ap, t2, loadWinChange(t, "member-removed"))

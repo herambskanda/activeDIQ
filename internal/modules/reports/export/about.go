@@ -42,7 +42,7 @@ func (s *Service) about(r run.Run, def run.Definition, q report.Query, e Export)
 	if len(q.Hidden) > 0 {
 		var hidden []string
 		for _, g := range q.Hidden {
-			if n := r.HiddenCounts[g.ID]; n > 0 {
+			if n := r.HiddenCounts[g.ID]; n > 0 && !g.Listed {
 				hidden = append(hidden, g.ID+": "+strconv.FormatInt(n, 10))
 			}
 		}

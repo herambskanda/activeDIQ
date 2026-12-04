@@ -11,6 +11,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/egress"
 	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
 	"github.com/skenzeriq/activediq/internal/platform/notify/dispatchjob"
+	"github.com/skenzeriq/activediq/internal/platform/notify/mail"
 	"github.com/skenzeriq/activediq/internal/platform/notify/syslog"
 	"log/slog"
 	"net"
@@ -54,6 +55,10 @@ var ErrNoDatabase = errors.New("server: no database configured (" + config.EnvDa
 func Run(ctx context.Context, cfg config.Config, getenv func(string) string) error {
 	if cfg.DatabaseDSN == "" {
 		return ErrNoDatabase
+	}
+	caps, err := capabilities(cfg)
+	if err != nil {
+		return err
 	}
 	// The identity is settled before anything is opened too: a non-loopback bind without a TLS
 	// directory, or an unwritable one, fails startup here.
@@ -149,7 +154,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	// Boot the modules. Capabilities come from the deployment profile once config selects one; no module
+	// Boot the modules. Capabilities come from the deployment profile config selects; no module
 	// requires one yet. Modules build their services from these kernel ports in Register (ADR-0013); the
 	// read-scope producer is made from what they contribute, so it is bound after Boot.
 	jreg := jobs.NewRegistry()
@@ -157,9 +162,14 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
+	mailEgress, err := egress.New(egress.Config{})
+	if err != nil {
+		return fmt.Errorf("server: egress: %w", err)
+	}
 	lateScopes := &rbac.LateReadScopes{}
 	deps := platform.Deps{DB: db, Jobs: jreg, Audit: ok.Chainer, Authz: authzr, ReadScopes: lateScopes, BlobDir: cfg.BlobDir,
 		StepUp: console.StepUp, Attestation: attest,
+		Facts: dirClient, Keys: keys.NewStore(kekp).KeySource(), Throttle: ps, Mail: &mail.Sender{Dialer: mailEgress},
 		Runner: ok.Runner, OwnerStatus: accountOwnerStatus{}, Deliveries: deliveries, Accounts: accountMail{}}
 	dirSvc := directoryServices(db)
 	dirSvc.Source, dirSvc.Reads = csrc, reads // the connector transport the directory module's user search reads over
@@ -170,7 +180,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if dirSvc.PerDC, err = client.NewConnectorPerDC(conns, perDCTr, client.PerDCConfig{Describe: csrc}); err != nil {
 		return fmt.Errorf("server: per-DC reader: %w", err)
 	}
-	contrib, _, err := bootModules(ctx, deps, capability.NewSet(), dirSvc, owners.Lookup)
+	contrib, _, err := bootModules(ctx, deps, caps, dirSvc, owners.Lookup)
 	if err != nil {
 		return fmt.Errorf("server: boot modules: %w", err)
 	}
@@ -240,6 +250,13 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err := checkCatalogue(cat); err != nil {
 		return err
 	}
+	// The policy signer and the keyset maintenance kind, over the tenant DEK source the console uses.
+	// The Addc service (T-0600) is handed these.
+	fleet, err := buildAgentFleet(db, ok.Chainer, keys.NewStore(kekp).KeySource(), jreg)
+	if err != nil {
+		return err
+	}
+	_ = fleet // handed to the Addc service (T-0600)
 	if err := registerScopeClasses(contrib, cat); err != nil {
 		return err
 	}
@@ -307,6 +324,10 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err := startThrottlePurge(ctx, db, jreg, console.Local, tid); err != nil {
 		return err
 	}
+	// The sync_cycles retention window (T-1304, DM-26 I4), daily for the install tenant, next to sync.full.
+	if err := startSyncRetention(ctx, db, jreg, tid); err != nil {
+		return err
+	}
 	// The AN-8 owner alert is drained to the tenant-owners on a cadence (T-1544, RULING AN8-A1).
 	if _, _, err := startAN8Alert(ctx, db, jreg, ok.Chainer, tid); err != nil {
 		return err
@@ -342,11 +363,19 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	defer cancel()
 	workerErr := make(chan error, 1)
 	go func() {
-		workerErr <- runWorker(wctx, db, jreg, jobs.WorkerConfig{Holder: holder, ShutdownGrace: cfg.ShutdownGrace})
+		// The schedule tick (T-1877) fires stored DM-44 schedules for the install tenant.
+		ticker := &jobs.ScheduleTick{
+			Schedules: jobs.NewSchedules(jreg, nil),
+			Tenants:   func(context.Context) ([]tenant.ID, error) { return []tenant.ID{tid}, nil },
+		}
+		workerErr <- runWorker(wctx, db, jreg, jobs.WorkerConfig{Holder: holder, ShutdownGrace: cfg.ShutdownGrace, Schedules: ticker})
 	}()
 	// Queue the directory sync for every active AD connection now and on the interval.
 	supDone := make(chan struct{})
 	go func() { defer close(supDone); syncKernel.Supervisor.run(wctx, tid) }()
+	// And a feed pass every cadence interval (T-1199), the first chained after the full read.
+	incDone := make(chan struct{})
+	go func() { defer close(incDone); syncKernel.Supervisor.runIncremental(wctx, tid) }()
 
 	var firstErr error
 	select {
@@ -360,6 +389,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	}
 	cancel()
 	<-supDone
+	<-incDone
 	// The listener stops accepting and in-flight requests get the shutdown grace.
 	sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownGrace)
 	defer scancel()

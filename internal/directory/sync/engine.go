@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/grpc/status"
+
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
@@ -114,16 +116,21 @@ func (e *Engine) FullCycle(ctx context.Context, tid tenant.ID, id connection.ID,
 		}
 		return rep, err
 	}
+	secrets, err := schemaSecrets(ctx, cc, ref)
+	if err != nil {
+		return rep, err
+	}
 
 	var failed []error
 	for i, t := range targets {
 		if t.skip {
 			continue
 		}
-		r := &readJob{e: e, tid: tid, conn: id, ref: ref, cc: cc, key: t.key, lease: t.lease, nc: t.d.NC, pageSize: pageSize, rep: &rep.Domains[i],
+		r := &readJob{e: e, tid: tid, conn: id, ref: ref, cc: cc, key: t.key, lease: t.lease, nc: t.d.NC, pageSize: pageSize, secrets: secrets, rep: &rep.Domains[i],
 			kind: t.kind, started: e.utc()}
 		err := r.run(ctx)
 		e.logDomain(rep.Domains[i], err)
+		e.healthAncestryOverBudget(id, rep.Domains[i].NC, rep.Domains[i].AncestryOverBudget)
 		if err == nil {
 			continue
 		}
@@ -164,7 +171,9 @@ type claim struct {
 	key   Key
 	lease jobs.Lease
 	state State
-	kind  CycleKind
+	// fullReadDSA is the DC the partition's last full read used (empty when none recorded one).
+	fullReadDSA string
+	kind        CycleKind
 }
 
 // claimAll claims the cursor of every domain under its lease, in order, before anything is read from the
@@ -200,7 +209,7 @@ func (e *Engine) claimAll(ctx context.Context, tid tenant.ID, id connection.ID, 
 		if cur.State == StateResyncRequired {
 			kind = CycleFull
 		}
-		out = append(out, claim{d: d, key: key, lease: l, state: cur.State, kind: kind})
+		out = append(out, claim{d: d, key: key, lease: l, state: cur.State, kind: kind, fullReadDSA: cur.FullReadDSA})
 	}
 	return out, nil
 }
@@ -410,6 +419,50 @@ func (r *readJob) stream(ctx context.Context, spec searchSpec, onEntry func(*con
 	return done, nil
 }
 
+// maxSchemaChunks bounds the DescribeSchema stream: a connector that never says last is a protocol fault.
+const maxSchemaChunks = 1000
+
+// schemaSecrets loads the attributes the connection's schema flags as secret (AttributeSchema.Secret). The
+// connector refuses any request that names one (SECRET_ATTRIBUTE), so the engine must drop them from the
+// request before it asks. Failure is a failure of the cycle: reading without the set would either fail the
+// whole domain read or, worse, ask for what the customer marked confidential.
+func schemaSecrets(ctx context.Context, cc client.Reader, ref *connectorv1.ConnectionRef) ([]string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	st, err := cc.DescribeSchema(ctx, &connectorv1.DescribeSchemaRequest{Connection: ref})
+	if err != nil {
+		return nil, schemaErr(ctx, err)
+	}
+	var out []string
+	for n := 0; ; n++ {
+		if n >= maxSchemaChunks {
+			return nil, ErrProtocol
+		}
+		m, err := st.Recv()
+		if errors.Is(err, io.EOF) {
+			return nil, ErrProtocol // ended without last
+		}
+		if err != nil {
+			return nil, schemaErr(ctx, err)
+		}
+		for _, a := range m.GetAttributes() {
+			if a.GetSecret() && a.GetLdapDisplayName() != "" {
+				out = append(out, a.GetLdapDisplayName())
+			}
+		}
+		if m.GetLast() {
+			return out, nil
+		}
+	}
+}
+
+func schemaErr(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return &ConnectorError{Code: status.Code(err)}
+}
+
 func (r *readJob) connErr(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -439,6 +492,8 @@ func errClass(err error) (phase, class string) {
 		return phase, "fenced"
 	case errors.Is(err, ErrPaused):
 		return phase, "paused"
+	case errors.Is(err, ErrPinUnverified):
+		return phase, "pin_unverified"
 	case errors.Is(err, ErrIncomplete):
 		return phase, "incomplete"
 	case errors.Is(err, ErrProtocol):

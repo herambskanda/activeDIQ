@@ -54,7 +54,7 @@ func TestCompile_scope_shapes(t *testing.T) {
 		args  []string // canonical GUIDs that must be bound
 	}{
 		{"subtree", authztest.ReadScope(grant([]authz.ScopeTerm{term(authz.TermSubtree, 1, 2)})),
-			[]string{`"t"."ancestry_complete"`, `"t"."ancestry" @> ARRAY[$`, `"t"."object_guid" = $`, `COALESCE(`}, []string{guidText(1), guidText(2)}},
+			[]string{`"t"."ancestry_complete"`, `"t"."ancestry" @> ARRAY[$`, `"t"."object_guid" = $`}, []string{guidText(1), guidText(2)}},
 		{"naming context", authztest.ReadScope(grant([]authz.ScopeTerm{term(authz.TermNamingContext, 1, 3)})),
 			[]string{`"t"."nc_guid" = $`}, []string{guidText(3)}},
 		{"one level", authztest.ReadScope(grant([]authz.ScopeTerm{term(authz.TermOneLevel, 1, 4)})),
@@ -88,6 +88,10 @@ func TestCompile_scope_shapes(t *testing.T) {
 				if strings.Contains(sql, g) {
 					t.Errorf("GUID %s is in the SQL text", g)
 				}
+			}
+			// T-1031: the scope sits bare in WHERE so the planner can use GIN(ancestry).
+			if c.name != "exclude" && strings.Contains(sql, "COALESCE(") {
+				t.Errorf("scope arms are wrapped in COALESCE, the planner cannot use GIN(ancestry):\n%s", sql)
 			}
 			if strings.Contains(sql, "FALSE") {
 				t.Errorf("a satisfiable scope rendered FALSE:\n%s", sql)
@@ -459,6 +463,35 @@ func slicesContain(ss []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// T-1485 AC-3: a per-row floor column raises the day count of a relative-time comparison. It travels as a column
+// reference inside GREATEST with the day count bound; the day count and the floor never appear as text.
+func TestCompile_floor_column_is_bound_and_validated(t *testing.T) {
+	s := authztest.ReadScope(grant([]authz.ScopeTerm{term(authz.TermSubtree, 1, 2)}))
+	q, ds := resolve(t, report.RunParams{Filters: []report.Expr{report.Cmp{Column: "pwd_last_set", Op: report.OpOlderThanDays, Value: report.IntV(37), FloorColumn: "logons"}}})
+	c, err := reportsql.Compile(q, ds, s, in())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := reportsql.SQL(c)
+	if !strings.Contains(sql, "GREATEST(") || !strings.Contains(sql, "logon_count") {
+		t.Fatalf("the floor column is not in the query: %s", sql)
+	}
+	if strings.Contains(sql, "37") || argIndex(reportsql.Args(c), int64(37)) < 0 {
+		t.Fatalf("the day count must be bound, not text: %s %v", sql, reportsql.Args(c))
+	}
+	// A floor on a non-day operator, a non-integer column and a per-DC column are refused.
+	for name, c := range map[string]report.Cmp{
+		"floor on eq":       {Column: "logons", Op: report.OpEq, Value: report.IntV(1), FloorColumn: "logons"},
+		"floor not integer": {Column: "pwd_last_set", Op: report.OpOlderThanDays, Value: report.IntV(5), FloorColumn: "pwd_last_set"},
+		"floor per DC":      {Column: "pwd_last_set", Op: report.OpOlderThanDays, Value: report.IntV(5), FloorColumn: "last_logon"},
+		"floor unknown":     {Column: "pwd_last_set", Op: report.OpOlderThanDays, Value: report.IntV(5), FloorColumn: "nope"},
+	} {
+		if _, _, err := reportsql.Cmp(ds, c, fixedNow); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
 }
 
 // A policy grant that cannot be bound drops alone; the policy's other grants still apply, and the
