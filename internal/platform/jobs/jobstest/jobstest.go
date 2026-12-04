@@ -38,6 +38,14 @@ func MakeDue(t testing.TB, exec Exec, kind string) {
 	}
 }
 
+// DeleteKind removes every queued job of the kind, so a later count shows only jobs queued after it.
+func DeleteKind(t testing.TB, exec Exec, kind string) {
+	t.Helper()
+	if err := exec(context.Background(), `DELETE FROM public.jobs WHERE kind = $1`, kind); err != nil {
+		t.Fatalf("jobstest: delete %s jobs: %v", kind, err)
+	}
+}
+
 // MakeDueUnderKey makes every queued job of the kind runnable now and moves it to its own unique key, as
 // a real run in a later schedule bucket has (a test cannot wait out the bucket).
 func MakeDueUnderKey(t testing.TB, exec Exec, kind, uniqueKey string) {
@@ -119,4 +127,14 @@ func ActiveLeaseHolders(q Query, pattern store.LikePattern) ([]string, error) {
 // call t.Fatal.
 func ExpireLeases(exec Exec, pattern store.LikePattern) error {
 	return exec(context.Background(), expireLeasesSQL, pattern)
+}
+
+// CountQueuedBeyond returns how many jobs of the kind are waiting to run more than the given interval
+// (a Postgres interval literal such as "23 hours") from now.
+func CountQueuedBeyond(q Query, kind, interval string) (string, error) {
+	v, err := q(`SELECT count(*)::text FROM public.jobs WHERE kind = $1 AND state = 'available' AND run_at > now() + $2::interval`, kind, interval)
+	if err != nil || len(v) != 1 {
+		return "", err
+	}
+	return v[0], nil
 }

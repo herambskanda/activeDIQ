@@ -43,7 +43,7 @@ func TestLabDescribeNamingContextsEqualDirectRead(t *testing.T) {
 	ident := &connectorv1.DirectoryIdentity{Identity: &connectorv1.DirectoryIdentity_AdForest{AdForest: &connectorv1.AdForestIdentity{
 		ForestRootNcGuid: provider.GUIDToWire(mustGUID(t, parts.RootDomainGUID))}}}
 
-	resp, err := lab.Describe(ctx, &connectorv1.DescribeRequest{Connection: &connectorv1.ConnectionRef{ConnectionId: "lab", DirectoryIdentity: ident}})
+	resp, err := lab.Server().Describe(ctx, &connectorv1.DescribeRequest{Connection: &connectorv1.ConnectionRef{ConnectionId: "lab", DirectoryIdentity: ident}})
 	if err != nil {
 		t.Fatalf("Describe: %v", err)
 	}
