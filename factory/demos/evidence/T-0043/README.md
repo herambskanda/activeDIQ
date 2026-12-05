@@ -1,5 +1,7 @@
 # T-0043 evidence: activeDIQ design system (Ledger)
 
+> **Historical (D-0032):** this evidence shows the Ledger/cobalt palette, superseded by Harbor Teal. Re-render tracked in brand-guidelines §10.
+
 - `sample.html`: a sample Users page rendered from the real `web/src/ds/tokens.css`, `base.css` and `brand.css` (fixture data, evidence only).
 - `sample-light.png`, `sample-dark.png`: the same page in both themes (dark via `prefers-color-scheme`, which exercises the OS-preference block). Regenerate: `node tools/playwright/screenshot.mjs file://$PWD/factory/demos/evidence/T-0043/sample.html <out>.png --width 1440 --height 900 [--dark]`.
 

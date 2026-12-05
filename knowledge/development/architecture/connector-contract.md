@@ -1373,40 +1373,34 @@ T-0577):**
   window does not exist there. Callers must therefore pass a path inside the state directory made
   by `EnsureDir` (T-0596); a 0755 directory, such as the default of a test temp dir, is refused.
 - **The persisted reported set** (`baseline.json`, the file compared after a restart): its writes go
-  through `ownerfile.CreateTemp` (owner-only from creation, no window under an inherited ACL) and a
-  rename. **`Load` goes through `ownerfile.ReadFile` (T-0577):** it opens the path without following
-  a link (`O_NOFOLLOW` / `FILE_FLAG_OPEN_REPARSE_POINT`), checks the kind, owner and access **on the
+  through `ownerfile.Dir.WriteFile` (owner-only temporary file from creation, no window under an
+  inherited ACL, synced, renamed inside the held directory). **`Load` goes through
+  `ownerfile.Dir.ReadFile` (T-0577, T-1339):** it opens the name relative to the held directory
+  handle without following a link (`O_NOFOLLOW` / `FILE_FLAG_OPEN_REPARSE_POINT`), checks the kind, owner and access **on the
   open handle** (`fstat` / `GetSecurityInfo`) and reads from that same handle, so a path swapped for
-  a link after any check is refused with no foreign byte read. Unlike `OpenAppend`, `Load` never
+  a link after any check is refused with no foreign byte read. `Load` never
   corrects a wider file: bytes a wider ACL allowed others to write are not trusted. A link, a
   non-regular file, a foreign owner (Windows: not the service identity, SYSTEM or
   `BUILTIN\Administrators`), mode wider than 0600, or a DACL that is unprotected or grants anyone
   but the service identity and SYSTEM is `ErrBaselineUnsafe`; the run treats it as unreadable
   (`tier0_baseline_missing`, reason `unsafe_acl`) and the next completed run replaces the file. A
   recorded `baseline_acl_corrected` for `baseline.json` is not needed (nothing is corrected).
-- **The state directory** (T-0577). The directory holding these files is created or verified at
-  startup with `ownerfile.EnsureDir`: Unix mode 0700 owned by the euid; Windows owner = service
-  identity and a PROTECTED, inheritable DACL of the service identity and SYSTEM only (the
-  ProgramData default would let `BUILTIN\Users` create files in it, so a local user could pre-create
-  `baseline.json` or `records.log` and switch the shrink audit off). A directory that is wider, a
-  link, or owned by anyone else is `ErrDirUnsafe` and the connector refuses to start. `EnsureDir`
-  creates only the last path element, and `C:\ProgramData` lets `BUILTIN\Users` create subfolders,
-  so a local user could pre-create or rename the state directory (stale-baseline rollback).
-  **Chosen (T-0596, security review of T-0577): startup runs `EnsureDir` on the parent of `data_dir`
-  and then on `data_dir` itself**, before `dial.Load`, the AD bind or the tunnel dial-out
-  (`compose/connector.ensureStateDir`). The parent is therefore the connector's own state root
-  (for example `C:\ProgramData\skenzeriq\connector` holding `data`), not a shared directory such
-  as `/var/lib` or `C:\ProgramData`; if it is missing the connector creates it protected, and a
-  pre-existing one that is wider, linked or owned by anyone else is refused. The installer may
-  create it first, but only with the service identity and SYSTEM (no Administrators ACE, which
-  the check also refuses). A `data_dir` with no parent of its own (a filesystem root) is refused.
-  Any failure exits non-zero with `ErrStateDirUnsafe`, naming the directory, before any state is
-  read or written. Proven by unit tests on real directories (Unix modes: wider, symlink, foreign
-  owner, missing parent) and by the T-0577 Windows evidence for the DACL cases; a start on a
-  Windows host with the real service identity is a Windows-lab check (T-1208).
-- **The shrink-record file** (`records.log`, `rights.FileRecordSink`) is opened through
-  `ownerfile.OpenAppend`, so it is owner-only from creation; a trusted-owner file that was wider is
-  corrected and a `records_acl_corrected` line is written before the record.
+- **The state directory** (T-0577, T-1339). The connector creates or verifies it at startup with
+  `ownerfile.CreateDir` and refuses to start on error; the baseline and the records are opened
+  through `ownerfile.OpenDir` on every use. Both verify the directory **and its parent** on open
+  handles (T-1315): Unix mode 0700 owned by the euid with a parent owned by root or the euid and not
+  group/other-writable; Windows owner = service identity and a PROTECTED DACL of the service identity
+  and SYSTEM only, with a parent that is not a reparse point and that no other principal (besides
+  `BUILTIN\Administrators`) can create in, delete from or re-ACL. A squatted `ProgramData` parent
+  therefore cannot swap the directory (`ErrParentUnsafe`, `ErrDirUnsafe`, both surface as
+  `ErrBaselineUnsafe` from the store and sink, and nothing is written). The parent must exist
+  (installer-created; T-0596's parent-then-directory `EnsureDir` pair is superseded: startup runs `ownerfile.CreateDir(data_dir)` once in `compose/connector.ensureStateDir`, before `dial.Load`, the AD bind or the tunnel, and a `data_dir` with no parent of its own is refused with `ErrStateDirUnsafe`); an existing directory is never adopted or repaired. The path-based
+  `EnsureDir`/`CheckDir`/`ReadFile` were removed.
+- **The shrink-record file** (`records.log`, `rights.FileRecordSink`) is read and rewritten
+  atomically through the same held directory (one short line per shrink event, so the file stays
+  small). A file that is wider than owner-only, a link or foreign-owned is refused
+  (`ErrBaselineUnsafe`, the run ends `LOCAL_RECORD_FAILED`); it is no longer corrected in place, so
+  there is no `records_acl_corrected` line.
 
 After a restart, the first
 completed run compares against the persisted baseline, so a smaller verification issued right

@@ -35,7 +35,7 @@ var (
 
 // env holds the seams Run is built from; the tests replace them, Run never does.
 type env struct {
-	// ensureDir creates or verifies a state directory (ownerfile.EnsureDir in Run).
+	// ensureDir creates or verifies a state directory (createStateDir in Run).
 	ensureDir func(dir string) error
 	load      func(dir string) (*dial.State, error)
 	open      func(ctx context.Context, loc Local, log *slog.Logger) (*backend, error)
@@ -45,7 +45,7 @@ type env struct {
 // Run runs the connector role until ctx is done: configuration, the enrolled mTLS leaf, the AD session
 // bound to the configured connection, the durable baseline, then the tunnel.
 func Run(ctx context.Context, cfg config.Config) error {
-	return run(ctx, cfg, env{ensureDir: ownerfile.EnsureDir, load: dial.Load, open: openBackend, serve: tunnelclient.Run})
+	return run(ctx, cfg, env{ensureDir: createStateDir, load: dial.Load, open: openBackend, serve: tunnelclient.Run})
 }
 
 func run(ctx context.Context, cfg config.Config, e env) error {
@@ -83,22 +83,27 @@ func run(ctx context.Context, cfg config.Config, e env) error {
 	return nil
 }
 
-// ensureStateDir verifies the connector's state root and then the state directory: first the
-// parent of dataDir, then dataDir itself, each with ensure (ownerfile.EnsureDir). EnsureDir creates
-// only the last path element, and an ordinary parent (C:\ProgramData lets BUILTIN\Users create
-// subfolders) would let a local user pre-create or rename the state directory, so the parent must be
-// the connector's own directory, service-identity-only like the state directory (contract §8.3a,
-// security review of T-0577). If the parent does not exist, ensure creates it protected. Any
-// failure refuses the start, naming the directory; the cause is kept for errors.Is.
+// ensureStateDir creates or verifies the state directory with ensure (ownerfile.CreateDir). The
+// ownerfile check also verifies the directory's parent on open handles: it must exist (the installer
+// creates it), must not be a link and must not be writable or deletable-from by an unprivileged
+// principal, so a squatted ProgramData-style parent cannot swap the directory (T-1339, which
+// supersedes the T-0596 parent-then-directory EnsureDir pair). Any failure refuses the start, naming
+// the directory; the cause is kept for errors.Is.
 func ensureStateDir(dataDir string, ensure func(string) error) error {
-	parent := filepath.Dir(dataDir)
-	if parent == dataDir {
+	if filepath.Dir(dataDir) == dataDir {
 		return fmt.Errorf("%w: %q has no parent directory of its own", ErrStateDirUnsafe, dataDir)
 	}
-	for _, d := range []string{parent, dataDir} {
-		if err := ensure(d); err != nil {
-			return fmt.Errorf("%w: %q: %w; refusing to start", ErrStateDirUnsafe, d, err)
-		}
+	if err := ensure(dataDir); err != nil {
+		return fmt.Errorf("%w: %q: %w; refusing to start", ErrStateDirUnsafe, dataDir, err)
 	}
 	return nil
+}
+
+// createStateDir is the production ensure: CreateDir, then release the handle.
+func createStateDir(dir string) error {
+	d, err := ownerfile.CreateDir(dir)
+	if err != nil {
+		return err
+	}
+	return d.Close()
 }

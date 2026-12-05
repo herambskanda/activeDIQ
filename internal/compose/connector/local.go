@@ -20,7 +20,7 @@ type Local struct {
 	EnrollmentDir string `json:"enrollment_dir"`
 	// DataDir holds the durable baseline, tier0 records, write-gate ratchet and C13 pins. It must survive
 	// restarts; the connector reloads it and never rebuilds it. At startup the connector runs
-	// ownerfile.EnsureDir on this directory and on its parent, so the parent must be the connector's
+	// ownerfile.CreateDir on this directory, which verifies its parent too, so the parent must be the connector's
 	// own state root (service identity only), not a shared directory such as /var/lib.
 	DataDir string `json:"data_dir"`
 	// Servers are the DC hosts (host or host:port, LDAPS only), tried in order.

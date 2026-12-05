@@ -122,14 +122,14 @@ Precise, calm, blameless, and honest about limits.
 | App icon master | `web/src/ds/brand/icon.svg` |
 | Fonts and licence texts | `web/src/ds/fonts/` |
 | Contrast gate | `web/src/ds/tokens.test.ts` (`npm test` in `web/`, part of `make ci`) |
-| Rendered sample, light and dark | `factory/demos/evidence/T-0043/` — **stale, shows the old Ledger/cobalt palette**; needs a re-render against the current tokens |
+| Rendered sample, light and dark | `factory/demos/evidence/T-0043/` — **stale, shows the old Ledger/cobalt palette (historical)**; needs a re-render against the current tokens |
 | Harbor Teal reference implementation | `activeDIQ-mockup/` (`css/tokens.css`, `docs/05-DESIGN.md`) |
 
 A new token or a changed value is a `design` or `chore` ticket owned by `component-designer`, with the contrast test updated in the same change. Nothing is copied from `../design-system/`.
 
 ## 10. Open items
 
-- Ledger-reference cleanup across other docs is tracked in T-1886.
+- Ledger-reference cleanup: done in T-1886 (remaining mentions are marked historical).
 - Re-render `factory/demos/evidence/T-0043/sample.html` (and its light/dark screenshots) against the current tokens — the stored ones still show cobalt.
 - Outlined final wordmark art and favicon set (16/32/48 px `.ico`, 180 px touch icon) are not made yet.
 - Non-Latin font subsets: only Latin and Latin Extended are embedded.
