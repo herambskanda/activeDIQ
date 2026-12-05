@@ -30,6 +30,8 @@ current milestone into archive/ when this file nears its budget.
 
 2026-11-18 · CEO (D-0039) · T-1865 merge-gate failures: retry (not escalate/cancel) · cause known (explorer handlers missing after main merge); ticket already unblocked to ready with fix note.
 
+- 2026-11-13 · CEO · **D-0032 Brand: Harbor Teal ships, supersedes D-0012 Ledger** (answered b). Teal signal, cool slate neutrals, 8/12 px radii, two light shadow tokens; density and restraint (D-0012 taste) stand. Tokens landed in T-1421; Ledger references cleaned up or marked historical in T-1886.
+
 - 2026-11-16 · factory-director · **ADR-0017 ratified (T-2214, notice D-0038): group-member write steps keep Target.Class=group as an unhashed asserted class; digest/wire/kernel unchanged; connector live class read enforces.** T-2217 (client derive), T-2218 (GM1/GM5 CI); T-1915 re-scoped to verification after T-1586 merges.
 - 2026-11-15 · factory-director · **ADR-0016 ratified (T-1131, notice D-0037): Entra read scopes are `entra_tenant` and `administrative_unit` (direct AU members only); per-term AD completeness guard; fail-closed AU excludes.** `group_members` stays unsupported (T-2176). Impl T-2171..T-2175, T-2177.
 - 2026-11-15 · factory-director · **ADR-0015 ratified (T-2162, notice D-0036): TemplateGate port on PlanContext; `ad` keeps create/modify Actions (objects owns only store Actions); fitness-modules M3 in two cuts; typed ErrNameInUse.** TG3 scoped to ad/objects/importers with allowlist delegation, connections, directory, reports, search. Impl T-2163..T-2166, T-2142 narrowed.
