@@ -13,6 +13,7 @@ services:
     env_file: [.lab.env]
     environment:
       LAB_TIER: ${LAB_TIER:-standard}
+      TDB_NO_FSYNC: "1"            # throwaway test DC: no fsync per write (the host disk takes ~0.6 s for one)
     ports:                          # loopback only
       - "127.0.0.1:${LAB_LDAPS_PORT:-636}:636"
       - "127.0.0.1:${LAB_GC_LDAPS_PORT:-3269}:3269"
