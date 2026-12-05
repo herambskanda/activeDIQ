@@ -3,7 +3,9 @@ package harnessdocker
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -11,6 +13,22 @@ import (
 // InitArgs returns the `docker run` arguments that make a throw-away PostgreSQL initialise faster: initdb
 // otherwise ends by syncing the whole new data directory to disk, which stalls on a busy machine.
 func InitArgs() []string { return []string{"-e", "POSTGRES_INITDB_ARGS=--no-sync"} }
+
+// MemoryEnv set to "1" keeps a throw-away PostgreSQL's data directory in memory instead of on the disk.
+const MemoryEnv = "ACTIVEDIQ_TEST_PG_TMPFS"
+
+// DataArgs returns the `docker run` arguments that put the data of PostgreSQL major version on a tmpfs, or
+// none unless MemoryEnv asks for it. The path is the image's declared volume, which moved up in 18.
+func DataArgs(major string) []string {
+	if os.Getenv(MemoryEnv) != "1" {
+		return nil
+	}
+	dir := "/var/lib/postgresql/data"
+	if n, err := strconv.Atoi(major); err == nil && n >= 18 {
+		dir = "/var/lib/postgresql"
+	}
+	return []string{"--tmpfs", dir + ":size=2g"}
+}
 
 const (
 	// ReadyTimeout bounds how long a new PostgreSQL container may take to answer. With --no-sync, 20 starts
