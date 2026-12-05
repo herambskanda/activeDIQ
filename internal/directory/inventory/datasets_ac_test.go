@@ -14,6 +14,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/reportsql"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 // stateOf runs the users dataset and returns the cell keys of cols for one user.
@@ -398,6 +399,126 @@ func Test_service_account_signal_and_computer_activity(t *testing.T) {
 			}
 			if !found {
 				t.Errorf("%s: no row", sam)
+			}
+		}
+	})
+}
+
+// loadPatterns reads the tenant's service-account patterns the way the run path does.
+func (e *env) loadPatterns(t *testing.T, tid tenant.ID) []store.LikePattern {
+	t.Helper()
+	var out []store.LikePattern
+	if err := e.tx(t, tid, func(ctx context.Context, tx store.Tx) (err error) {
+		out, err = inventory.ServiceAccountPatterns{}.Load(ctx, tx)
+		return
+	}); err != nil {
+		t.Fatalf("load patterns: %v", err)
+	}
+	return out
+}
+
+func (e *env) addPattern(t *testing.T, tid tenant.ID, p string) {
+	t.Helper()
+	if err := e.tx(t, tid, func(ctx context.Context, tx store.Tx) error {
+		return inventory.ServiceAccountPatterns{}.Add(ctx, tx, p)
+	}); err != nil {
+		t.Fatalf("add pattern %q: %v", p, err)
+	}
+}
+
+// T-1476 AC 1-4: the three legs are independent, the pattern is a literal bound text[], the list is
+// per tenant, and an empty list leaves the SPN and flag legs.
+func Test_probable_service_account_legs(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		reg := e.registry(t)
+		c := e.adA
+		e.hStructure(t, c)
+		now := hBase.Add(100 * 24 * time.Hour)
+		at := now.Add(-time.Hour)
+		yes, no := true, false
+		plain, never := i64(uacNormal), i64(uacNormal|0x10000)
+		mk := func(k int, sam string, rid uint32, uac *int64, spn *bool) inventory.Observation {
+			return hUser{guid: hGUID(1, k), sam: sam, rid: rid, uac: uac, read: 15, spn: spn}.obs()
+		}
+		if _, err := e.populate(t, c, at,
+			mk(1, "alice", 1101, plain, &yes),               // SPN only
+			mk(2, "bob", 1102, never, &no),                  // flag only
+			mk(3, "svc_batch", 1103, plain, &no),            // pattern only
+			mk(4, "carol", 1104, plain, &no),                // none
+			mk(5, "100%x", 1105, plain, &no),                // literal % in the name
+			mk(6, "abc", 1106, plain, &no),                  // would match an unescaped %, _ or quote pattern
+			mk(7, `back\slash`, 1107, plain, &no),           // literal backslash
+			mk(8, "o'brien", 1108, plain, &no),              // quote
+			mk(9, "krbtgt", 502, never, &yes)); err != nil { // never flagged
+			t.Fatal(err)
+		}
+		cols := []report.ColumnID{"sam_account_name", "probable_service_account", "probable_service_account_reason"}
+		got := func(pats []store.LikePattern) map[string][2]string {
+			res := e.run(t, reg, hQuery{dataset: inventory.DatasetUsers, cols: cols, scope: e.scopeNC(c), now: now, patterns: pats})
+			out := map[string][2]string{}
+			for _, r := range res.rows {
+				out[string(r["sam_account_name"].DigestValue())] = [2]string{cellKey(r["probable_service_account"]), cellKey(r["probable_service_account_reason"])}
+			}
+			return out
+		}
+		check := func(name string, g map[string][2]string, want map[string][2]string) {
+			t.Helper()
+			for sam, w := range want {
+				if g[sam] != w {
+					t.Errorf("%s: %s = %v, want %v", name, sam, g[sam], w)
+				}
+			}
+		}
+		spn, flag, pat, none := [2]string{"b:true", "e:spn_set"}, [2]string{"b:true", "e:password_never_expires"}, [2]string{"b:true", "e:name_pattern"}, [2]string{"b:false", "e:none"}
+
+		// AC 4: an empty list leaves the SPN and flag legs.
+		check("empty", got(nil), map[string][2]string{"alice": spn, "bob": flag, "svc_batch": none, "carol": none, "krbtgt": none})
+
+		// AC 1/3: tenant A's list; tenant B has none.
+		e.addPattern(t, e.a, "SVC_")
+		if n := len(e.loadPatterns(t, e.b)); n != 0 {
+			t.Fatalf("tenant B sees %d of tenant A's patterns", n)
+		}
+		check("A", got(e.loadPatterns(t, e.a)), map[string][2]string{"alice": spn, "bob": flag, "svc_batch": pat, "carol": none, "krbtgt": none})
+		check("B", got(e.loadPatterns(t, e.b)), map[string][2]string{"alice": spn, "bob": flag, "svc_batch": none, "carol": none})
+
+		// AC 2: hostile patterns match literally and travel as a bound text[].
+		for pat, want := range map[string]map[string][2]string{
+			"%":     {"100%x": pat, "abc": none, "carol": none},
+			"_":     {"svc_batch": pat, "abc": none, "carol": none},
+			"a_c":   {"abc": none},
+			"'":     {"o'brien": pat, "carol": none},
+			`\`:     {`back\slash`: pat, "carol": none},
+			"x' OR": {"carol": none},
+		} {
+			lp, err := store.LikePattern{}.Contains(pat)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := e.run(t, reg, hQuery{dataset: inventory.DatasetUsers, cols: cols, scope: e.scopeNC(c), now: now, patterns: []store.LikePattern{lp}})
+			sql, args := res.sql[0], res.args[0]
+			if strings.Contains(sql, pat) && len(pat) > 1 {
+				t.Errorf("pattern %q appears in the SQL text", pat)
+			}
+			bound := false
+			for _, a := range args {
+				if ss, ok := a.([]string); ok && len(ss) == 1 && strings.Contains(ss[0], strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(pat, `\`, `\\`), "%", `\%`), "_", `\_`)) {
+					bound = true
+				}
+			}
+			if !bound {
+				t.Errorf("pattern %q is not a bound []string argument: %v", pat, args)
+			}
+			g := map[string][2]string{}
+			for _, r := range res.rows {
+				g[string(r["sam_account_name"].DigestValue())] = [2]string{cellKey(r["probable_service_account"]), cellKey(r["probable_service_account_reason"])}
+			}
+			// bob and alice keep their own legs whatever the pattern is
+			for sam, w := range want {
+				if g[sam] != w {
+					t.Errorf("pattern %q: %s = %v, want %v", pat, sam, g[sam], w)
+				}
 			}
 		}
 	})
