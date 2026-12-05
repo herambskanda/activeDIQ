@@ -211,7 +211,13 @@ test('the number of checks running at once is bounded; a dead holder frees its s
   assert.match(r.text, /no free check slot/);
   assert.equal(f.runCount(), 0);
   fs.writeFileSync(path.join(slots, '0'), '999999999');
-  assert.equal((await f.advance()).code, 0);
+  // The tiny budget is there to end the wait above quickly; the checks themselves do not fit in it on a slow disk.
+  const config = path.join(f.home, 'config.json');
+  const live = JSON.parse(fs.readFileSync(config, 'utf8'));
+  live.dispatcher.pre_done.budget_minutes = 1;
+  fs.writeFileSync(config, JSON.stringify(live, null, 2));
+  const second = await f.advance();
+  assert.equal(second.code, 0, second.text);
   assert.deepEqual(fs.readdirSync(slots), []);
 }));
 
