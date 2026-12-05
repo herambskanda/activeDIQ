@@ -66,6 +66,10 @@ jobs:
           go run ./tools/fitness/builtmsi -require -glob 'dist/*.msi'
           # Fail closed: no unsigned installer reaches a release. Needs the Authenticode step (CEO: certificate).
           for m in dist/*.msi; do osslsigncode verify -in "$m" || { echo "unsigned MSI refused: $m" >&2; exit 1; }; done
+      - name: Prove the agent MSI build fails on unsuppressed WiX warnings (T-1309)
+        # Builds Agent.wxs with the release flags (-wx, only -sw1149), then a fixture with an unsuppressed warning and the
+        # real file without -sw1149; exits non-zero unless the good build passes and both bad ones fail. Needs docker only.
+        run: tools/wix/test-agent-msi-gates.sh
       - name: Build, sign and verify
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}

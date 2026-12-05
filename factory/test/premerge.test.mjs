@@ -191,6 +191,7 @@ test('gate commands get a Go build cache of their own, not the shared one', asyn
     const env = gateEnv(f.ctx);
     assert.equal(env.GOCACHE, path.join(f.ctx.stateDir, 'gocache'));
     assert.equal(env.PATH, process.env.PATH, 'the rest of the environment passes through');
+    assert.equal(env.ACTIVEDIQ_TEST_PG_POOL, 'gate', 'the gate has PostgreSQL test slots of its own');
     // The command the gate actually spawns sees it (baseline and candidate runs both write a log).
     const t = await branchWith(f, 'T-0001', [], { 'cache.mjs': "console.log('GOCACHE=' + process.env.GOCACHE);\n" });
     const prev = process.env.GOCACHE; process.env.GOCACHE = '/shared/go-build';
@@ -558,6 +559,16 @@ const JOBS = {
     line: 'internal/platform/fleetca/sign.go:30 FCS-1 [key-use]: the server CA key is unsealed outside SignServerLeaf',
     moved: 'internal/platform/fleetca/sign.go:34 FCS-1 [key-use]: the server CA key is unsealed outside SignServerLeaf',
     other: 'migrations/0090.sql:4 FCS-5 [tenant-id]: fleet_server_ca is installation scope: no tenant_id column',
+  },
+  'fitness-merge-order': {
+    line: 'M5: FAIL T-1002 (9f3c2ab01) merged before its dependency T-1001 reached main',
+    moved: 'M5: FAIL T-1002 (0d41e7c55) merged before its dependency T-1001 reached main',
+    other: 'M5: FAIL T-1003 (51aa90be2) merged before its dependency T-1001 reached main',
+  },
+  'fitness-search': {
+    line: 'internal/modules/inventory/x.go:20 SE1 [scope-renderer]: ReadScope.Terms is called outside store/reportsql',
+    moved: 'internal/modules/inventory/x.go:27 SE1 [scope-renderer]: ReadScope.Terms is called outside store/reportsql',
+    other: 'internal/store/search/q.go:9 SE2 [like-operand]: the pattern bound to LIKE is not store.LikePattern',
   },
   'fitness-reports': {
     line: 'internal/modules/reports/run/x.go:20 RP2 [readscope]: ReadScope.Terms is called outside authz and reportsql',

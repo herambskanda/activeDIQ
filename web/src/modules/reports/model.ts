@@ -436,11 +436,10 @@ export const isChangeHistory = (d: Pick<Definition, "dataset">) =>
   d.dataset === CHANGE_HISTORY_DATASET;
 
 /**
- * The one switch for the change-history row detail pane. Off because GetReportRunRowDetail answers
- * 501 until T-2551 ships, so every opened row would show "The request failed". When T-2551 is
- * merged, set this to true: the pane, its link, keyboard stepping and `?row=` all come back.
+ * The one switch for the change-history row detail pane. It was off while GetReportRunRowDetail answered 501
+ * (T-2589); the read behind it landed with T-2551, so the pane, its link, keyboard stepping and `?row=` are on.
  */
-export const ROW_DETAIL_ENABLED = false;
+export const ROW_DETAIL_ENABLED = true;
 
 /** Whether this report's rows open the detail pane: the right dataset, and the switch on. */
 export const hasRowDetail = (d: Pick<Definition, "dataset">) =>

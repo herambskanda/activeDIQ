@@ -3,10 +3,7 @@
 package ownerfile
 
 import (
-	"errors"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
 	"unsafe"
 
@@ -55,64 +52,6 @@ func stateDirSD(p principals) (*windows.SECURITY_DESCRIPTOR, error) {
 		return nil, err
 	}
 	return sd, nil
-}
-
-func ensureDir(path string) error {
-	pr, err := defaultPrincipals()
-	if err != nil {
-		return err
-	}
-	sd, err := stateDirSD(pr)
-	if err != nil {
-		return err
-	}
-	p, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return err
-	}
-	sa := &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
-	if err := windows.CreateDirectory(p, sa); err != nil && !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
-		return err
-	}
-	return checkDir(path)
-}
-
-func checkDir(path string) error {
-	bad := fmt.Errorf("%w: %s", ErrDirUnsafe, filepath.Base(path))
-	h, err := openNoFollow(path, windows.FILE_LIST_DIRECTORY, true)
-	if err != nil {
-		return err
-	}
-	defer windows.CloseHandle(h)
-	p, err := defaultPrincipals()
-	if err != nil {
-		return err
-	}
-	return verifyHandle(h, true, bad, p)
-}
-
-func readFile(path string) ([]byte, error) {
-	h, err := openNoFollow(path, windows.GENERIC_READ, false)
-	if err != nil {
-		return nil, err
-	}
-	f := os.NewFile(uintptr(h), path) // owns h from here
-	defer f.Close()
-	p, err := defaultPrincipals()
-	if err != nil {
-		return nil, err
-	}
-	if err := verifyHandle(h, false, refuse(path, nil), p); err != nil {
-		return nil, err
-	}
-	b, err := io.ReadAll(io.LimitReader(f, MaxReadSize+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(b) > MaxReadSize {
-		return nil, refuse(path, nil)
-	}
-	return b, nil
 }
 
 // refuse wraps ErrUnsafe (and why, if given) with the base name only: never the full path.

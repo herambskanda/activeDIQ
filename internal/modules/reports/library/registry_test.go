@@ -30,8 +30,7 @@ func registry(t *testing.T) *reportsql.Registry {
 			if reg != nil {
 				return
 			}
-			d := s.NewDatabase(t)
-			d.Migrate(t)
+			d := s.NewMigratedDatabase(t)
 			tid := tenanttest.Seed(t, d.ExecOwner, "A")
 			db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 			if err != nil {
