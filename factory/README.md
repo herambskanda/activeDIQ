@@ -490,7 +490,7 @@ The result is an ordinary `make` command with the package lists as variables, so
 | a commit was red and `main` still sits on it | after the cooldown the second run claims the next turn |
 | `max_no_verdict` runs in a row ended without a result | the full gate is on; the full run claims a turn only `max_wait_minutes` after the last attempt ended |
 
-A full gate run that lands exactly the tree it judged is itself a full run of the new `main`: while the fallback is on this usually restarts the clock, and no separate run is needed. A dispatcher that just started, or a cooldown that just ran out, may let one more gate run start before the claim is noted. Admission and pre-done checks go on beside either run. With `affected_only: null` nothing holds a gate run back for the full run: they can then overlap again. With `beside_gate: true` the full run starts beside a gate run (pre-screens pause for it), with PostgreSQL slots of its own.
+A full gate run that lands exactly the tree it judged is itself a full run of the new `main`: while the fallback is on this usually restarts the clock, and no separate run is needed. A dispatcher that just started, or a cooldown that just ran out, may let one more gate run start before the claim is noted. Admission and pre-done checks go on beside either run. With `affected_only: null` nothing holds a gate run back for the full run: they can then overlap again. With `beside_gate: true` the full run starts beside a gate run (pre-screens pause for it), with PostgreSQL slots of its own. `paused_until` (an ISO date-time) starts no full run before that time and ends by itself; `max_unverified_hours` still counts.
 
 | Outcome of a full run | Effect |
 | --- | --- |
