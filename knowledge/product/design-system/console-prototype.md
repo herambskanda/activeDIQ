@@ -5,12 +5,12 @@ updated: 2026-10-29
 status: draft
 owner: product-designer
 ticket: T-0672
-decisions: [D-0005, D-0012]
+decisions: [D-0005, D-0012, D-0032]
 ---
 
 # Console search and help-desk reset: prototype
 
-**What it is.** A clickable Storybook prototype on the Ledger tokens (`web/src/ds`) for roadmap E1.7 and M1 demo criterion 4. Every name, code and count in it is **sample data** from `web/src/prototype/fixtures.ts`; the prototype is not part of the console bundle (`vite build` starts at `index.html`; nothing in `src/app` imports it).
+**What it is.** A clickable Storybook prototype on the activeDIQ tokens (`web/src/ds`; built on Ledger, now Harbor Teal, D-0032) for roadmap E1.7 and M1 demo criterion 4. Every name, code and count in it is **sample data** from `web/src/prototype/fixtures.ts`; the prototype is not part of the console bundle (`vite build` starts at `index.html`; nothing in `src/app` imports it).
 
 **Run it.** `cd web && npm run storybook` (port 6006), or `npm run build-storybook` for the static site in `web/storybook-static/`. Start at **Prototype / Console / End To End**.
 

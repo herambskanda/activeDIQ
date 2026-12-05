@@ -37,7 +37,7 @@ function live() {
   const f = makeFactory();
   // makeFactory switches the gate and the affected-only parts off; this test wants exactly what is live.
   f.ctx.config.dispatcher.pre_merge = structuredClone(LIVE.dispatcher.pre_merge);
-  f.ctx.config.dispatcher.post_merge_verify = structuredClone(LIVE.dispatcher.post_merge_verify);
+  f.ctx.config.dispatcher.post_merge_verify = { ...structuredClone(LIVE.dispatcher.post_merge_verify), paused_until: null }; // a temporary pause is not the flow
   f.ctx.config.dispatcher.pre_done = { ...structuredClone(LIVE.dispatcher.pre_done), enabled: false }; // the admission check names its checks
   initRepo(f.root);
   const d = new Dispatcher(f.ctx);
@@ -100,18 +100,19 @@ describe('the live settings together', () => {
     } finally { f.cleanup(); }
   });
 
-  test('the full run of main and a gate run take turns, and the gate gets its turn between two runs', () => {
+  test('the full run of main goes beside the gate, at low priority, so merging does not wait for it', () => {
     const verify = postMergeVerifySettings(LIVE);
-    assert.equal(verify.beside_gate, false);
-    assert.equal(verify.nice, 0, 'merging waits for it, so it runs at the gate\'s priority');
+    assert.equal(verify.beside_gate, true);
+    assert.equal(verify.nice, 10, 'the gate beside it gets the processor first');
     assert.ok(verify.cooldown_minutes > admissionSettings(LIVE).fill_wait_minutes, 'the cooldown outlasts the wait of an idle gate for admitted tickets');
     assert.ok(verify.max_wait_minutes * 3 + verify.timeout_minutes * 2 < verify.max_unverified_hours * 60, 'the schedule alone never reaches the unverified limit');
   });
 
   // A busy queue over two days of simulated time: a gate is always wanted, every gate run lands something on main.
   for (const [name, gateMinutes, verifyMinutes, finishes] of [['finishes', 75, 90, true], ['never finishes', 75, 240, false]]) {
-    test(`two days with a gate always wanted and a full run that ${name}: never side by side, neither starves`, async () => {
+    test(`with beside_gate off, two days with a gate always wanted and a full run that ${name}: never side by side, neither starves`, async () => {
       const { f, d } = live();
+      f.ctx.config.dispatcher.post_merge_verify.beside_gate = false;
       try {
         await finished(f, 'always in line');
         const limits = postMergeVerifySettings(f.ctx.config);
