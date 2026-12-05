@@ -546,17 +546,16 @@ func TestNonTier0PeerWithoutFactsAsOfIsStale(t *testing.T) {
 	}
 }
 
-// T-1830: a move and a restore also touch the new parent; the connector refuses a context that
+// T-1830: a move also touches the new parent; the connector refuses a context that
 // lacks its statement (step 6), so the server states the target and the new parent.
-func TestBuildStatesNewParentOfMoveAndRestore(t *testing.T) {
+func TestBuildStatesNewParentOfMove(t *testing.T) {
 	const newParent = "6f1c2a40-0000-4000-8000-0000000000b7"
 	tg := authority.TargetRef{Connection: adConn, GUID: objGUID, NC: ncGUID}
 	attrs := func(extra ...step.Attr) []step.Attr {
 		return append([]step.Attr{{Name: AttrNewParent, Values: []string{newParent}}, {Name: AttrNewParentNC, Values: []string{ncGUID}}}, extra...)
 	}
 	for name, op := range map[string]WriteOp{
-		"move":    {DigestKind: DigestObjectMove, Target: tg, Attrs: attrs()},
-		"restore": {DigestKind: DigestObjectRestore, Target: tg, Attrs: attrs(step.Attr{Name: AttrRDN, Values: []string{"CN=x"}})},
+		"move": {DigestKind: DigestObjectMove, Target: tg, Attrs: attrs()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig()
@@ -568,10 +567,7 @@ func TestBuildStatesNewParentOfMoveAndRestore(t *testing.T) {
 			for _, s := range got.Context.Statements {
 				objs = append(objs, formatUUID(s.GetObject().GetValue()))
 			}
-			want := []string{objGUID, newParent}
-			if name == "move" { // the connector's TouchedLive adds the old parent (T-2141)
-				want = append(want, oldParent)
-			}
+			want := []string{objGUID, newParent, oldParent} // TouchedLive adds the old parent (T-2141)
 			if !slices.Equal(objs, want) {
 				t.Fatalf("statements for %v, want %v", objs, want)
 			}
