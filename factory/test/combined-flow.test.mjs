@@ -8,9 +8,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { Dispatcher } from '../lib/dispatcher.mjs';
 import { admissionSettings } from '../lib/admission.mjs';
-import { writeAffectedState } from '../lib/affectedstate.mjs';
+import { updateAffectedState, writeAffectedState } from '../lib/affectedstate.mjs';
 import { parseMakeDatabase } from '../lib/makedb.mjs';
-import { postMergeVerifySettings } from '../lib/postmerge.mjs';
+import { adoptBaseline, postMergeVerifySettings } from '../lib/postmerge.mjs';
 import { preDoneSettings } from '../lib/predone.mjs';
 import { preMergeSettings, runPreMergeGate } from '../lib/premerge.mjs';
 import { listEntities, readRecentEvents, setMergeDrain, updateDispatcherState } from '../lib/store.mjs';
@@ -99,6 +99,67 @@ describe('the live settings together', () => {
       assert.deepEqual(seen.admissions.sort(), [a.id, b.id].sort(), 'the conflicting one is not checked');
     } finally { f.cleanup(); }
   });
+
+  test('the full run of main goes beside the gate, at low priority, so merging does not wait for it', () => {
+    const verify = postMergeVerifySettings(LIVE);
+    assert.equal(verify.beside_gate, true);
+    assert.equal(verify.nice, 10, 'the gate beside it gets the processor first');
+    assert.ok(verify.cooldown_minutes > admissionSettings(LIVE).fill_wait_minutes, 'the cooldown outlasts the wait of an idle gate for admitted tickets');
+    assert.ok(verify.max_wait_minutes * 3 + verify.timeout_minutes * 2 < verify.max_unverified_hours * 60, 'the schedule alone never reaches the unverified limit');
+  });
+
+  // A busy queue over two days of simulated time: a gate is always wanted, every gate run lands something on main.
+  for (const [name, gateMinutes, verifyMinutes, finishes] of [['finishes', 75, 90, true], ['never finishes', 75, 240, false]]) {
+    test(`with beside_gate off, two days with a gate always wanted and a full run that ${name}: never side by side, neither starves`, async () => {
+      const { f, d } = live();
+      f.ctx.config.dispatcher.post_merge_verify.beside_gate = false;
+      try {
+        await finished(f, 'always in line');
+        const limits = postMergeVerifySettings(f.ctx.config);
+        let now = 0;
+        let gate = null;
+        let full = null;
+        const log = { gates: [], full: [] };
+        const held = (list) => new Promise((resolve) => list.push({ from: now, resolve }));
+        d.runGate = async (ctx, tickets) => { await held(log.gates).then(() => {}); return { status: 'conflict', summary: 'stub', members: [], conflicts: [] }; };
+        d.runVerify = async (settings, sha) => {
+          await held(log.full);
+          if (!finishes) { updateAffectedState(f.ctx, (st) => { st.noVerdict += 1; st.noVerdictAt = f.ctx.now().toISOString(); }); return; }
+          adoptBaseline(f.ctx, sha, { findings: new Map(), log: '' });
+          updateAffectedState(f.ctx, (st) => { st.noVerdict = 0; st.unverifiedSince = null; });
+        };
+        const settle = () => new Promise((r) => setTimeout(r, 0));
+        for (let landed = 0; now < 48 * 60; now += 15, f.clock.advance(15 * 60_000)) {
+          gate = log.gates.find((g) => !g.done) ?? null;
+          if (gate && now - gate.from >= gateMinutes) {
+            gate.done = now; gate.resolve(); await d.gateIdle();
+            fs.writeFileSync(path.join(f.root, `landed-${++landed}.txt`), 'x\n');
+            commitAll(f.root, `landed ${landed}`);
+          }
+          full = log.full.find((r) => !r.done) ?? null;
+          if (full && now - full.from >= verifyMinutes) { full.done = now; full.resolve(); await d.verifyIdle(); }
+          await d.admitAhead(); await d.admissionIdle();
+          await d.mergePass(); await d.maybeVerifyMain(); await settle();
+          assert.ok(!(d.gateLanes.length && d.verifyRun), `side by side at minute ${now}`);
+        }
+        const starts = log.full.map((r) => r.from);
+        assert.ok(starts.length >= 3, `full runs started at ${starts}`);
+        // After a run: one gate until main moves again, `max_wait_minutes`, and the gate in flight then.
+        const longestWait = limits.max_wait_minutes + 2 * gateMinutes + 15;
+        assert.ok(starts[0] <= gateMinutes + longestWait, `the first full run started at minute ${starts[0]}`);
+        for (let i = 1; i < starts.length; i++) {
+          const free = starts[i] - log.full[i - 1].done;
+          assert.ok(free <= longestWait, `main waited ${free} minutes for run ${i + 1}`);
+          assert.ok(log.gates.some((g) => g.from >= log.full[i - 1].done && g.from < starts[i]), `a gate ran between run ${i} and ${i + 1}`);
+        }
+        // With a run that cannot finish, all but the second attempt leave the gate `max_wait_minutes` or more.
+        if (!finishes) for (let i = 2; i < starts.length; i++) assert.ok(starts[i] - log.full[i - 1].done >= limits.max_wait_minutes, `gates got ${starts[i] - log.full[i - 1].done} minutes`);
+        d.mergePass = async () => {};
+        for (const r of [...log.gates, ...log.full]) r.resolve();
+        await d.gateIdle(); await d.verifyIdle();
+      } finally { f.cleanup(); }
+    });
+  }
 
   test('with the full run of main red the line still moves, on the full gate', async () => {
     const { f, d, seen } = live();

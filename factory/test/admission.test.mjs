@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Dispatcher } from '../lib/dispatcher.mjs';
-import { admissionSettings, readAdmission } from '../lib/admission.mjs';
+import { admissionSettings, admissionStatus, readAdmission } from '../lib/admission.mjs';
 import { advanceTicket, claimTicket, createTicket, setTicketLinks } from '../lib/tickets.mjs';
 import { ensureWorktree } from '../lib/worktree.mjs';
 import { getEntity, listEntities, readRecentEvents, updateEntity } from '../lib/store.mjs';
@@ -237,5 +237,44 @@ test('a stop aborts the checks in flight and records nothing', async () => {
     assert.equal(readAdmission(f.ctx)[a.id], undefined);
     assert.equal(f.status(a), 'done');
     assert.equal(listEntities(f.ctx, 'tickets').length, 1);
+  } finally { f.cleanup(); }
+});
+
+test('a pass made before a check was added is made again; with the list unchanged or shorter it holds', async () => {
+  const f = setup();
+  try {
+    const t = await f.finished({ 'src/a': 'a\n' });
+    const d = f.dispatcher();
+    await screen(d);
+    assert.equal(readAdmission(f.ctx)[t.id].state, 'pass');
+    assert.deepEqual(readAdmission(f.ctx)[t.id].checks, ['compile']);
+    const head = readAdmission(f.ctx)[t.id].head;
+    const main = git(f.root, 'rev-parse', 'main').trim();
+    const state = async (checks) => (await admissionStatus(f.ctx, { ...admissionSettings(f.ctx.config), checks }, getEntity(f.ctx, 'tickets', t.id), head, main)).state;
+    assert.equal(await state(['compile']), 'admitted');
+    assert.equal(await state(['compile', 'safety']), 'due');
+    assert.equal(await state([]), 'admitted');
+    // A record from before this change names no checks at all: it is made again.
+    const file = path.join(f.ctx.stateDir, 'admission.json');
+    const all = readAdmission(f.ctx);
+    delete all[t.id].checks;
+    fs.writeFileSync(file, JSON.stringify(all));
+    assert.equal(await state(['compile']), 'due');
+  } finally { f.cleanup(); }
+});
+
+test('an admission that comes from a pre-done pass stays good after main moves elsewhere', async () => {
+  const f = setup();
+  try {
+    const t = await f.finished({ 'src/a': 'a\n' });
+    const head = git(f.root, 'rev-parse', `factory/${t.id}`).trim();
+    const at = '2026-11-01T11:00:00.000Z';
+    updateEntity(f.ctx, 'tickets', t.id, (x) => { x.pre_done = { state: 'pass', head, main: git(f.root, 'rev-parse', 'main').trim(), at }; });
+    f.at(0);
+    const state = async () => (await admissionStatus(f.ctx, admissionSettings(f.ctx.config), getEntity(f.ctx, 'tickets', t.id), head, git(f.root, 'rev-parse', 'main').trim())).state;
+    assert.equal(await state(), 'admitted');
+    f.main('docs/elsewhere.md');
+    assert.equal(await state(), 'admitted');
+    assert.equal(await state(), 'admitted', 'the saved copy keeps the checks it stands for');
   } finally { f.cleanup(); }
 });

@@ -87,7 +87,7 @@ export async function fullRunJudged(ctx, settings, sha, result, guard, raise) {
 
 /** A full run ended without a result. */
 export function fullRunNoVerdict(ctx, settings, sha, err, now) {
-  const { noVerdict } = updateAffectedState(ctx, (s) => { s.noVerdict += 1; s.unverifiedSince ??= new Date(now).toISOString(); });
+  const { noVerdict } = updateAffectedState(ctx, (s) => { s.noVerdict += 1; s.noVerdictAt = new Date(now).toISOString(); s.unverifiedSince ??= new Date(now).toISOString(); });
   const why = String(err.message).slice(0, 600);
   say(ctx, `post-merge: the full run of ${short(sha)} gave no result (${noVerdict} in a row): ${why}`);
   if (noVerdict < settings.max_no_verdict) return;
@@ -112,4 +112,23 @@ export function watchUnverified(ctx, settings, unverified, now) {
     tellCeo(ctx, 'The full run of main is not happening', `main has been ahead of the last finished full run since ${state.unverifiedSince}.`);
   }
   return minutes >= settings.max_wait_minutes;
+}
+
+/**
+ * `beside_gate: false`: whether a full run that is wanted claims the next turn, so that no new gate run starts before it.
+ * It does when it is overdue (`max_wait_minutes`) or is the second run of a red commit. Once `max_no_verdict` runs in a
+ * row ended without a result the full gate protects `main`, and a run that cannot finish claims a turn only
+ * `max_wait_minutes` after the last attempt ended.
+ */
+export function claimsTurn(ctx, settings, { overdue, again, now }) {
+  if (!overdue && !again) return false;
+  const { noVerdict, noVerdictAt } = readAffectedState(ctx);
+  if (noVerdict < settings.max_no_verdict || !noVerdictAt) return true;
+  return now - Date.parse(noVerdictAt) >= settings.max_wait_minutes * 60_000;
+}
+
+/** Whether `main` has gone unverified for twice `max_wait_minutes`: even the gate run chain in flight is cut short. */
+export function waitedTwice(ctx, settings, now) {
+  const { unverifiedSince } = readAffectedState(ctx);
+  return Boolean(unverifiedSince) && now - Date.parse(unverifiedSince) >= 2 * settings.max_wait_minutes * 60_000;
 }
