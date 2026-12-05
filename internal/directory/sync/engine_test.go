@@ -6,13 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/skenzeriq/activediq/internal/directory/client"
 	"log/slog"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	dsync "github.com/skenzeriq/activediq/internal/directory/sync"
@@ -983,6 +986,47 @@ func TestFullCycleKeepsATruncatedGroupPartial(t *testing.T) {
 		}
 		if d := rep.Domains[0]; d.GroupsPartial != 1 || d.GroupsCompleted != 0 {
 			t.Fatalf("partial=%d completed=%d, want 1 and 0", d.GroupsPartial, d.GroupsCompleted)
+		}
+	})
+}
+
+// TestFullCycleDropsSchemaSecrets is T-1242: a customer flags description confidential; the connector would
+// refuse any request naming it (SECRET_ATTRIBUTE), so the engine loads the set from DescribeSchema and
+// leaves it out. The read succeeds and no search names the attribute.
+func TestFullCycleDropsSchemaSecrets(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		f := newFake(twoDomains().doms...)
+		f.secrets = []string{"description"}
+		r := e.rig(t, f, ncA, ncB)
+		if _, err := r.run(context.Background()); err != nil {
+			t.Fatalf("FullCycle with description flagged secret: %v", err)
+		}
+		searches, _ := f.calls()
+		if len(searches) == 0 {
+			t.Fatal("no search was made")
+		}
+		for _, s := range searches {
+			for _, a := range s.attrs {
+				if strings.EqualFold(a, "description") {
+					t.Fatalf("a search requested the secret attribute: %v", s.attrs)
+				}
+			}
+		}
+	})
+}
+
+// TestFullCycleFailsWithoutTheSchema: a DescribeSchema failure fails the cycle before any search.
+func TestFullCycleFailsWithoutTheSchema(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		f2 := newFake(twoDomains().doms...)
+		f2.schemaErr = status.Error(codes.Unavailable, "down")
+		r2 := e.rig(t, f2, ncA, ncB)
+		_, err := r2.run(context.Background())
+		if !errors.Is(err, dsync.ErrConnector) {
+			t.Fatalf("schema failure = %v, want ErrConnector", err)
+		}
+		if s2, _ := f2.calls(); len(s2) != 0 {
+			t.Fatalf("%d searches ran without the secret set", len(s2))
 		}
 	})
 }

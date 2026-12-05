@@ -35,7 +35,7 @@ func NewChangeMapper(c Config) (*ChangeMapper, error) {
 type Planned struct {
 	Patch inventory.Patch
 	// MembersUnresolved counts member values the change named without a GUID. An add that could not be named is
-	// not applied (it under-grants). A removal, or a whole set, that could not be named sets Patch.Reread: the
+	// not applied (it under-grants) and sets Patch.NeedsRead, so the group is read. A removal, or a whole set, that could not be named sets Patch.Reread: the
 	// group's edges are ended until the object is read, never left active.
 	MembersUnresolved int
 }
@@ -343,6 +343,9 @@ type memberOps struct {
 	unresolved     int
 	// reread: a removal or a whole set had a value naming no GUID, so which edges must go is unknown.
 	reread bool
+	// readAdds: an add named a member by DN only (Windows DirSync), so the edge cannot be written; the group is
+	// read to name it. Existing edges stay (an unnamed add only under-grants).
+	readAdds bool
 }
 
 // into puts the member edges into the patch. A SET or CLEARED is the whole set and mixing it with incremental
@@ -377,6 +380,7 @@ func (ops *memberOps) into(pt *inventory.Patch, object inventory.GUID, unresolve
 	// others' absence remove anything.
 	pt.MembersComplete = ops.whole && ops.unresolved == 0
 	pt.Reread = ops.reread
+	pt.NeedsRead = ops.readAdds
 	return nil
 }
 
@@ -421,6 +425,7 @@ func (cm *ChangeMapper) entryOf(ch *connectorv1.ObjectChange, object inventory.G
 					return nil, nil, err
 				}
 				ops.added, ops.unresolved = append(ops.added, g...), ops.unresolved+n
+				ops.readAdds = ops.readAdds || n > 0
 			default:
 				g, n, err := memberGUIDs(vals)
 				if err != nil {

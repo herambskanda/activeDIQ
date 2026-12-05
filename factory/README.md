@@ -447,9 +447,9 @@ present state: on 2026-12-03 one that no longer compiled cost a train of eight i
 
 | Matter | Rule (live values) |
 | --- | --- |
-| what runs | the `checks` named from `pre_done.checks` (`gen-check`, `gen-modules-check`, `lint-go`, `lab-test-windows-unit`) that the merge result's changed paths select, one after another, at `nice` 15; a red check is compared with `main`; nothing is committed |
-| how much | `parallel` 2 tickets at once, down the line until `lookahead` 16 are admitted or being checked, `budget_minutes` 9 each; also during a gate run, a full run of `main` and a drain |
-| verdict | holds for that branch commit for `max_age_hours` 12, while `main` changes none of the ticket's files, their directories or a build file; a pre-done pass of the same commit counts |
+| what runs | the `checks` named from `pre_done.checks` (`gen-check`, `gen-modules-check`, `lint-go`, `lab-test-windows-unit`, `fitness-safeprim`, `fitness-modules`, `fitness-operation`, `fitness-small`) that the merge result's changed paths select, one after another, at `nice` 15; a red check is compared with `main`; nothing is committed |
+| how much | `parallel` 2 tickets at once, down the line until `lookahead` 16 are admitted or being checked, `budget_minutes` 25 each; also during a gate run, a full run of `main` and a drain |
+| verdict | holds for that branch commit for `max_age_hours` 12, while `main` changes none of the ticket's files, their directories or a build file; a pre-done pass of the same commit counts; a pass made before a check was added to the list is made again |
 | refused | sent back to the owner with the findings, no strike, at most `reopen.per_hour` 4 and `max_open` 6 at once; others stay `done`, in no train |
 | no verdict | retried `retries` 2 times, `retry_minutes` 30 apart, then the ticket may go to the gate alone |
 | the gate | `gate-first` tickets go without a check; an idle gate with fewer than `fill` 8 admitted waits up to `fill_wait_minutes` 10 while checks run |
@@ -476,9 +476,9 @@ The result is an ordinary `make` command with the package lists as variables, so
 
 **PostgreSQL test slots.** The gate, affected-only or full, uses the pool `gate` (12, `ACTIVEDIQ_GATE_PG_MAX`). With `beside_gate: true` a full run of `main` beside it uses the pool `main` (6, `ACTIVEDIQ_MAIN_PG_MAX`), so the gate never queues behind it; taking turns (live), it is alone and uses the pool `gate`. Pre-screens and the pre-done check share the workers' unnamed pool.
 
-**The safety net** (`lib/safetynet.mjs`, `post_merge_verify`; live: all of `make -k -j3 -O ci`, timeout 240, cooldown 15, `beside_gate: false`, `max_wait_minutes: 240`, `nice: 0`, `max_no_verdict: 2`, `max_unverified_hours: 24`, `raise_ticket: true`).
+**The safety net** (`lib/safetynet.mjs`, `post_merge_verify`; live: all of `make -k -j3 -O ci`, timeout 240, cooldown 15, `beside_gate: true`, `max_wait_minutes: 240`, `nice: 10`, `max_no_verdict: 2`, `max_unverified_hours: 24`, `raise_ticket: true`).
 
-**The full run and the gate take turns** (`beside_gate: false`, live since the two side by side took over 90 minutes each on 2026-12-03). The two never run at the same time.
+**With `beside_gate: false` the full run and the gate take turns** (off since 2026-12-04: a full run alone took over 90 minutes and nothing merged meanwhile; live is `beside_gate: true`). The two then never run at the same time.
 
 | When | Who has the machine |
 | --- | --- |

@@ -1,0 +1,7 @@
+# fitness-api A4 mount ratchet (T-1010): a contract tag whose generated api package exists must be
+# mounted by a compose root (internal/compose or cmd, non-test files), directly or through the
+# generated module list plus r.API(api.Bind(…)) in the module. A tag that cannot be yet goes here:
+#   tag | expires YYYY-MM-DD | owning ticket T-NNNN | reason
+# An entry past its expiry, or for a tag that is now mounted, fails the job: the list only shrinks.
+objects | 2027-03-31 | T-2599 | module has no module.go and is not in the generated module list; T-2599 registers it
+uiprefs | 2027-03-31 | T-2082 | module has no module.go and is not in the generated module list; T-2082 registers it

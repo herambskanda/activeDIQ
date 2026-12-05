@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
-	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net/textproto"
@@ -82,7 +81,7 @@ func (m Message) build() (raw []byte, messageID string, err error) {
 	hdr := func(k, v string) { buf.WriteString(k + ": " + v + "\r\n") }
 	hdr("From", m.From.String())
 	hdr("To", m.To.String())
-	hdr("Subject", mime.QEncoding.Encode("utf-8", m.Subject))
+	hdr("Subject", encodeSubject(m.Subject))
 	hdr("Date", at.UTC().Format(time.RFC1123Z))
 	hdr("Message-ID", messageID)
 	hdr("MIME-Version", "1.0")
@@ -146,4 +145,28 @@ func writeQP(w interface{ Write([]byte) (int, error) }, s string) error {
 func normalizeCRLF(b []byte) []byte {
 	b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
 	return bytes.ReplaceAll(b, []byte("\n"), []byte("\r\n"))
+}
+
+// encodeSubject RFC 2047 B-encodes the Subject unconditionally (safe-primitives 12.6 rule 2, EM-06).
+// mime.QEncoding.Encode passes plain ASCII through, so a typed "=?utf-8?b?...?=" would reach the
+// client as a real encoded-word. Each word stays within 75 octets (RFC 2047 s2) and is cut on a
+// rune boundary; words are folded with CRLF SP.
+func encodeSubject(s string) string {
+	const chunk = 45 // 45 octets -> 60 base64 chars; "=?utf-8?b?" + "?=" brings the word to 72
+	if s == "" {
+		return ""
+	}
+	var words []string
+	for len(s) > 0 {
+		n := chunk
+		if n > len(s) {
+			n = len(s)
+		}
+		for n < len(s) && !utf8.RuneStart(s[n]) {
+			n--
+		}
+		words = append(words, "=?utf-8?b?"+base64.StdEncoding.EncodeToString([]byte(s[:n]))+"?=")
+		s = s[n:]
+	}
+	return strings.Join(words, "\r\n ")
 }

@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"strings"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -290,6 +293,13 @@ func (r *ConnectorReads) read(ctx context.Context, req *connectorv1.ReadRequest,
 func notFoundOr(err error) (ObjectRead, error) {
 	var re *RemoteError
 	if errors.As(FromStatus(err), &re) && re.Err.GetCode() == connectorv1.ErrorCode_ERROR_CODE_OBJECT_NOT_FOUND {
+		return ObjectRead{Exists: false}, nil
+	}
+	// Over the fleet tunnel a CallClose carries only a status code and fixed text (TM-D24 C), so the
+	// typed ConnectorError detail does not arrive. The connector maps exactly one of its codes,
+	// OBJECT_NOT_FOUND, to gRPC NotFound, and the tunnel's own refusals are never NotFound, so a
+	// bare NotFound on a Read is that answer. Every other status stays an error.
+	if st, ok := status.FromError(err); ok && st.Code() == codes.NotFound {
 		return ObjectRead{Exists: false}, nil
 	}
 	return ObjectRead{}, fmt.Errorf("client: connector read: %w", FromStatus(err))

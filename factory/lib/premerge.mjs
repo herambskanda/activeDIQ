@@ -1514,6 +1514,21 @@ function topFailedJobs(text) {
 }
 
 /**
+ * Of the failed targets to run again, those no other one runs itself. A target only a nested make reported ran inside a
+ * job of the outer make: naming both runs it twice side by side, and two lab boots of one tree remove each other's
+ * containers (2026-12-04: `fitness-p3` beside `fitness-profiles`, exit 137 in every re-run, so no train ever got a verdict).
+ * @param {string} text the first run's log
+ * @param {string[]} targets
+ */
+export function withoutNestedJobs(text, targets) {
+  const all = makeFailures(text);
+  const top = topLevel(all);
+  const outer = new Set(topFailedJobs(text));
+  const inner = new Set(all.filter((f) => f.level !== top && !outer.has(f.target)).map((f) => f.target));
+  return outer.size ? targets.filter((t) => !inner.has(t)) : targets;
+}
+
+/**
  * The jobs in a make log that a signal ended: their output stops wherever they were, so they count as not run. A job a
  * nested make reports marks the job of the outermost make that ran it (with `-O` its report comes after the nested one).
  * @param {string} text
@@ -1668,7 +1683,7 @@ async function retryFailedJobs(ctx, settings, dir, head, log, members, { signal 
   const log2 = log.replace(/\.log$/, '-retry.log');
   const flags = makeFlags(settings.argv);
   if (isMake) {
-    let targets = failedTargets.filter((t) => !killed.includes(t));
+    let targets = withoutNestedJobs(readLog(log), failedTargets.filter((t) => !killed.includes(t)));
     if (!targets.length && !killed.length) return null;
     // The killed jobs first and on their own, so all of that run's output is theirs: if they die again, stop at once.
     if (killed.length) runs.push({ argv: ['make', ...flags, ...killed], log: log.replace(/\.log$/, '-retry-killed.log'), alone: true });
