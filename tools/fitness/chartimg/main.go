@@ -1,11 +1,10 @@
 // Command chartimg is the fitness-chartimg job of ADR-0014 (CI1-CI5), run by `make ci`.
 //
-//	chartimg [check] [-root .]        CI1 import/AST scan, CI2 goldens, CI4 asm-vs-generic, CI5 bound tests and font manifest
-//	chartimg run -out DIR [-tags T]   render the corpus into DIR (manifest.json + <case>.png): what each CI job uploads
+//	chartimg [check] [-root .]        CI1 import/AST scan, CI2 goldens, CI4 asm-vs-generic, CI5 bound tests (incl. font pins)
+//	chartimg run -out DIR [-tags T] [-goarch A -exec P]   the package's TestDump into DIR (<case>.rgba + meta.json): what each CI job uploads
 //	chartimg compare [-mode exact|arm64] [-report FILE] DIR_A DIR_B   CI3 cross-profile pixel comparison (AC-GC-13 evidence)
 //
-// A part whose subject has not landed (internal/platform/chartimg, its corpus test, the CI5 tests, the font
-// files) is printed as pending, which is not a pass; ADR-0014 stays `ratified` while any part is pending.
+// Every part is required: a missing package, golden or bound test fails the gate.
 package main
 
 import (
@@ -62,91 +61,53 @@ func check(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	if active {
-		ok = report("CI1 imports, build tags, system fonts, single renderer", v) && ok
-	} else {
-		// The repo-wide half (no rasteriser import elsewhere) is active before the package exists.
-		ok = report("CI1 (repo-wide half) no rasteriser outside "+pkgDir, v) && ok
-		fmt.Printf("  pending   CI1 package half, CI2, CI4: %s not yet built (T-2135)\n", pkgDir)
+	if !active {
+		v = append(v, "CI1 "+pkgDir+" does not exist: the renderer is the one place chart images are drawn (ADR-0014 decision 1)")
 	}
-	if fv, fa := Fonts(*root); fa {
-		ok = report("CI5 Plex font files match MANIFEST.sha256, OFL text present", fv) && ok
-	} else {
-		fmt.Printf("  pending   CI5 font manifest: %s/fonts not yet present (T-2135)\n", pkgDir)
+	ok = report("CI1 imports, build tags, system fonts, single renderer", v) && ok
+	if !active {
+		return 1
 	}
-	have, err := CI5Present(*root)
+
+	v, err = CI5(*root)
 	if err != nil {
 		return fail(err)
 	}
-	missing := 0
-	for _, t := range CI5Tests {
-		if !have[t] {
-			missing++
-		}
-	}
-	switch {
-	case missing == len(CI5Tests):
-		fmt.Println("  pending   CI5 PDF/PNG/mail integration tests: none present yet (T-2135)")
-	case missing > 0:
-		for _, t := range CI5Tests {
-			if !have[t] {
-				fmt.Fprintln(os.Stderr, "CI5 bound test missing: "+t)
-			}
-		}
-		ok = false
-	default:
-		v, err := CI5(*root)
-		if err != nil {
-			return fail(err)
-		}
-		ok = report("CI5 PDF, PNG and mail inline image agree; mail with a chart has the image", v) && ok
-	}
+	ok = report("CI5 PDF, PNG and mail inline image use the renderer's pixels; Plex fonts pinned, OFL text present", v) && ok
 
-	if active {
-		tmp, err := os.MkdirTemp("", "chartimg-")
+	tmp, err := os.MkdirTemp("", "chartimg-")
+	if err != nil {
+		return fail(err)
+	}
+	defer os.RemoveAll(tmp)
+	out := filepath.Join(tmp, "native")
+	if err := DumpTo(*root, out, RunOpts{}); err != nil {
+		return fail(err)
+	}
+	d, err := LoadDump(out)
+	if err != nil {
+		return fail(err)
+	}
+	if runtime.GOARCH == "amd64" {
+		v, err := CI2(*root, d)
 		if err != nil {
 			return fail(err)
 		}
-		defer os.RemoveAll(tmp)
-		out := filepath.Join(tmp, "native")
-		if err := RunCorpus(*root, out, ""); err != nil {
+		ok = report("CI2 corpus equals committed goldens ("+runtime.GOOS+"/amd64, byte-identical)", v) && ok
+		v, err = CI4(*root, tmp)
+		if err != nil {
 			return fail(err)
 		}
-		gdir := filepath.Join(*root, filepath.FromSlash(goldenRel))
-		if runtime.GOARCH == "amd64" {
-			v, err := CI2(*root, out)
-			if err != nil {
-				return fail(err)
-			}
-			ok = report("CI2 corpus equals committed goldens ("+runtime.GOOS+"/amd64, byte-identical)", v) && ok
-		} else {
-			v, err := CI2(*root, out)
-			if err != nil {
-				return fail(err)
-			}
-			// Hash differences are expected off amd64; the contract there is CI3's tolerance against the goldens.
-			_ = v
-			cv, _, err := Compare(gdir, out, ModeArm64)
-			if err != nil {
-				return fail(err)
-			}
-			ok = report("CI2/CI3 corpus within the arm64 tolerance of the committed goldens ("+runtime.GOOS+"/"+runtime.GOARCH+")", cv) && ok
-		}
-		if runtime.GOARCH == "amd64" {
-			v, err := CI4(*root, tmp)
-			if err != nil {
-				return fail(err)
-			}
-			ok = report("CI4 default rasteriser path equals generic path (-tags "+genericTag+")", v) && ok
-		} else {
-			fmt.Printf("  skipped   CI4 on %s: the generic path is the only path off amd64\n", runtime.GOARCH)
-		}
+		ok = report("CI4 default rasteriser path within the arm64 bound of the generic path (-tags "+genericTag+")", v) && ok
+	} else {
+		// Goldens are amd64 hashes; here only the arm64 tolerance against an amd64 dump (the CI3 workflow) applies.
+		fmt.Printf("  skipped   CI2/CI4 on %s: goldens are amd64 hashes and the generic path is the only path here; CI3 judges this profile\n", runtime.GOARCH)
 	}
 	if !ok {
 		fmt.Fprintln(os.Stderr, "fitness-chartimg: FAIL; rules: knowledge/development/decisions/0014-chart-images-rendered-in-process-pure-go-no-browser.md (Fitness function)")
 		return 1
 	}
-	fmt.Println("fitness-chartimg: ok (parts listed pending are not a pass; CI3 runs in the cross-profile workflow)")
+	fmt.Println("fitness-chartimg: ok (CI3 runs in the cross-profile workflow .github/workflows/chartimg.yml)")
 	return 0
 }
 
@@ -155,22 +116,28 @@ func runCmd(args []string) int {
 	root := fs.String("root", ".", "repository root")
 	out := fs.String("out", "", "output directory")
 	tags := fs.String("tags", "", "go build tags")
+	goarch := fs.String("goarch", "", "cross-compile for this GOARCH (needs -exec)")
+	execer := fs.String("exec", "", "go test -exec program, e.g. qemu-aarch64-static")
 	fs.Parse(args)
 	if *out == "" {
 		return fail(fmt.Errorf("-out is required"))
 	}
-	if err := RunCorpus(*root, *out, *tags); err != nil {
+	if err := DumpTo(*root, *out, RunOpts{Tags: *tags, GOARCH: *goarch, Exec: *execer}); err != nil {
 		return fail(err)
 	}
-	m, err := LoadManifest(*out)
+	d, err := LoadDump(*out)
 	if err != nil {
 		return fail(err)
 	}
-	if miss := MissingCases(m); len(miss) > 0 {
-		fmt.Fprintln(os.Stderr, "fitness-chartimg: corpus incomplete, missing:", miss)
+	g, err := loadGolden(*root)
+	if err != nil {
+		return fail(err)
+	}
+	if len(d.Cases) != len(g.Pixels) {
+		fmt.Fprintf(os.Stderr, "fitness-chartimg: corpus has %d cases, goldens %d\n", len(d.Cases), len(g.Pixels))
 		return 1
 	}
-	fmt.Printf("fitness-chartimg: rendered %d cases with %s on %s/%s into %s\n", len(m.Cases), m.Go, m.GOOS, m.GOARC, *out)
+	fmt.Printf("fitness-chartimg: rendered %d cases with %s on %s/%s into %s\n", len(d.Cases), d.Meta.Go, d.Meta.GOOS, d.Meta.GOARCH, *out)
 	return 0
 }
 

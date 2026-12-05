@@ -5,12 +5,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"image"
-	"image/draw"
-	_ "image/png"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 // Tolerances of ADR-0014 decision 9. They may be tightened, never loosened, without amending the ADR.
@@ -25,84 +23,46 @@ const (
 	Arm64HardMax       = 16   // no channel anywhere may differ by more than this
 )
 
-// Manifest is what the package's corpus test writes beside the PNGs when CHARTIMG_OUT is set.
-type Manifest struct {
-	Go    string          `json:"go"`
-	GOOS  string          `json:"goos"`
-	GOARC string          `json:"goarch"`
-	Tags  string          `json:"tags,omitempty"`
-	Cases map[string]Case `json:"cases"`
+// Dump is one directory written by DumpTo: meta.json and the package's <case>.rgba files, hashed here.
+type Dump struct {
+	Meta  Meta
+	Cases map[string]DumpCase // by file name, e.g. bar_1000-groups.rgba
 }
 
-// Case is one corpus image: <case>.png is beside the manifest.
-type Case struct {
-	W      int    `json:"w"`
-	H      int    `json:"h"`
-	SHA256 string `json:"sha256"` // of the decoded RGBA pixels, row-major, 4 bytes per pixel
+// DumpCase is one corpus image as raw RGBA, row-major, 4 bytes per pixel.
+type DumpCase struct {
+	Pix    []byte
+	SHA256 string
 }
 
-// Required corpus: every chart type x state (ADR-0014 CI2).
-var (
-	CorpusTypes  = []string{"bar", "column", "line", "pie", "donut"}
-	CorpusStates = []string{"empty", "single-group", "all-none", "groups-1000", "long-label", "markup-label", "wide-glyph"}
-)
-
-func RequiredCases() []string {
-	var out []string
-	for _, t := range CorpusTypes {
-		for _, s := range CorpusStates {
-			out = append(out, t+"__"+s)
-		}
-	}
-	return out
-}
-
-func LoadManifest(dir string) (*Manifest, error) {
-	b, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+func LoadDump(dir string) (*Dump, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "meta.json"))
 	if err != nil {
 		return nil, err
 	}
-	var m Manifest
-	if err := json.Unmarshal(b, &m); err != nil {
-		return nil, fmt.Errorf("%s/manifest.json: %w", dir, err)
+	d := &Dump{Cases: map[string]DumpCase{}}
+	if err := json.Unmarshal(b, &d.Meta); err != nil {
+		return nil, fmt.Errorf("%s/meta.json: %w", dir, err)
 	}
-	return &m, nil
-}
-
-// MissingCases lists required corpus cases a manifest lacks.
-func MissingCases(m *Manifest) []string {
-	var out []string
-	for _, c := range RequiredCases() {
-		if _, ok := m.Cases[c]; !ok {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-func loadRGBA(path string) (*image.RGBA, error) {
-	f, err := os.Open(path)
+	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	img, _, err := image.Decode(f)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+	for _, e := range ents {
+		if !strings.HasSuffix(e.Name(), ".rgba") {
+			continue
+		}
+		pix, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			return nil, err
+		}
+		h := sha256.Sum256(pix)
+		d.Cases[e.Name()] = DumpCase{Pix: pix, SHA256: hex.EncodeToString(h[:])}
 	}
-	r := image.NewRGBA(img.Bounds())
-	draw.Draw(r, r.Bounds(), img, img.Bounds().Min, draw.Src)
-	return r, nil
-}
-
-func pixelHash(r *image.RGBA) string {
-	h := sha256.New()
-	b := r.Bounds()
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		o := r.PixOffset(b.Min.X, y)
-		h.Write(r.Pix[o : o+4*b.Dx()])
+	if len(d.Cases) == 0 {
+		return nil, fmt.Errorf("%s: no .rgba files", dir)
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	return d, nil
 }
 
 // CaseStat is the per-case measurement the report records (the AC-GC-13 evidence and the calibration data).
@@ -132,51 +92,36 @@ func Compare(dirA, dirB, mode string) ([]string, *Report, error) {
 	if mode != ModeExact && mode != ModeArm64 {
 		return nil, nil, fmt.Errorf("unknown mode %q", mode)
 	}
-	ma, err := LoadManifest(dirA)
+	da, err := LoadDump(dirA)
 	if err != nil {
 		return nil, nil, err
 	}
-	mb, err := LoadManifest(dirB)
+	db, err := LoadDump(dirB)
 	if err != nil {
 		return nil, nil, err
 	}
 	var v []string
-	if ma.Go != mb.Go {
-		v = append(v, fmt.Sprintf("CI3 Go version differs (%s vs %s): the corpus pins one Go version", ma.Go, mb.Go))
+	if da.Meta.Go != db.Meta.Go {
+		v = append(v, fmt.Sprintf("CI3 Go version differs (%s vs %s): the corpus pins one Go version", da.Meta.Go, db.Meta.Go))
 	}
-	for _, x := range MissingCases(ma) {
-		v = append(v, "CI3 "+dirA+": corpus case missing: "+x)
-	}
-	for _, x := range MissingCases(mb) {
-		v = append(v, "CI3 "+dirB+": corpus case missing: "+x)
-	}
-	rep := &Report{Mode: mode, A: ma.GOOS + "/" + ma.GOARC + " " + ma.Tags, B: mb.GOOS + "/" + mb.GOARC + " " + mb.Tags, Go: ma.Go}
-	names := make([]string, 0, len(ma.Cases))
-	for n := range ma.Cases {
+	rep := &Report{Mode: mode, A: da.Meta.GOOS + "/" + da.Meta.GOARCH + " " + da.Meta.Tags, B: db.Meta.GOOS + "/" + db.Meta.GOARCH + " " + db.Meta.Tags, Go: da.Meta.Go}
+	names := make([]string, 0, len(da.Cases))
+	for n := range da.Cases {
 		names = append(names, n)
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		if _, ok := mb.Cases[n]; !ok {
+		b, ok := db.Cases[n]
+		if !ok {
 			v = append(v, "CI3 case only in "+dirA+": "+n)
 			continue
 		}
-		a, err := loadRGBA(filepath.Join(dirA, n+".png"))
-		if err != nil {
-			return nil, nil, err
-		}
-		b, err := loadRGBA(filepath.Join(dirB, n+".png"))
-		if err != nil {
-			return nil, nil, err
-		}
-		if pixelHash(a) != ma.Cases[n].SHA256 || pixelHash(b) != mb.Cases[n].SHA256 {
-			v = append(v, "CI3 "+n+": manifest sha256 does not match the PNG pixels (manifest not produced from these images)")
-		}
-		if a.Bounds().Size() != b.Bounds().Size() {
-			v = append(v, fmt.Sprintf("CI3 %s: size differs %v vs %v", n, a.Bounds().Size(), b.Bounds().Size()))
+		a := da.Cases[n]
+		if len(a.Pix) != len(b.Pix) || len(a.Pix)%4 != 0 {
+			v = append(v, fmt.Sprintf("CI3 %s: size differs (%d vs %d bytes)", n, len(a.Pix), len(b.Pix)))
 			continue
 		}
-		st := CaseStat{Case: n, Pixels: a.Bounds().Dx() * a.Bounds().Dy()}
+		st := CaseStat{Case: n, Pixels: len(a.Pix) / 4, Identical: a.SHA256 == b.SHA256}
 		for i := 0; i+3 < len(a.Pix); i += 4 {
 			worst := 0
 			for c := 0; c < 4; c++ {
@@ -195,7 +140,6 @@ func Compare(dirA, dirB, mode string) ([]string, *Report, error) {
 				st.OverTol++
 			}
 		}
-		st.Identical = pixelHash(a) == pixelHash(b)
 		if st.Pixels > 0 {
 			st.OverTolFrac = float64(st.OverTol) / float64(st.Pixels)
 		}
@@ -220,8 +164,8 @@ func Compare(dirA, dirB, mode string) ([]string, *Report, error) {
 			}
 		}
 	}
-	for n := range mb.Cases {
-		if _, ok := ma.Cases[n]; !ok {
+	for n := range db.Cases {
+		if _, ok := da.Cases[n]; !ok {
 			v = append(v, "CI3 case only in "+dirB+": "+n)
 		}
 	}

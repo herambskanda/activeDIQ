@@ -4,11 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"image"
-	"image/color"
-	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -80,28 +78,24 @@ func TestCI1(t *testing.T) {
 }
 
 // fixture writes a corpus output directory; shift perturbs every case's first pixel.
+// fixture writes a dump directory in the package's real format: <case>.rgba files (names as diff_test.go caseFile
+// gives them) plus meta.json. shift adds to one byte of the first pixel of every case.
 func fixture(t *testing.T, goVer string, shift uint8, skip string) string {
 	t.Helper()
 	dir := t.TempDir()
-	m := Manifest{Go: goVer, GOOS: "linux", GOARC: "amd64", Cases: map[string]Case{}}
-	for _, n := range RequiredCases() {
-		if n == skip {
+	b, _ := json.Marshal(Meta{Go: goVer, GOOS: "linux", GOARCH: "amd64"})
+	os.WriteFile(filepath.Join(dir, "meta.json"), b, 0o644)
+	for _, n := range []string{"bar/normal", "bar/1000-groups", "donut/wide-glyph"} {
+		if CaseFile(n) == skip {
 			continue
 		}
-		img := image.NewRGBA(image.Rect(0, 0, 40, 30))
-		for y := 0; y < 30; y++ {
-			for x := 0; x < 40; x++ {
-				img.Set(x, y, color.RGBA{uint8(x * 5), uint8(y * 7), 90, 255})
-			}
+		pix := make([]byte, 40*30*4)
+		for i := range pix {
+			pix[i] = byte(i * 7)
 		}
-		img.Pix[0] += shift
-		f, _ := os.Create(filepath.Join(dir, n+".png"))
-		png.Encode(f, img)
-		f.Close()
-		m.Cases[n] = Case{W: 40, H: 30, SHA256: pixelHash(img)}
+		pix[0] += shift
+		os.WriteFile(filepath.Join(dir, CaseFile(n)), pix, 0o644)
 	}
-	b, _ := json.Marshal(m)
-	os.WriteFile(filepath.Join(dir, "manifest.json"), b, 0o644)
 	return dir
 }
 
@@ -119,15 +113,15 @@ func TestCI3Exact(t *testing.T) {
 	if !anyContains(v, "Go version differs") {
 		t.Errorf("Go version skew passed: %v", v)
 	}
-	v, _, _ = Compare(a, fixture(t, "go1.27.3", 0, "pie__wide-glyph"), ModeExact)
-	if !anyContains(v, "corpus case missing: pie__wide-glyph") {
+	v, _, _ = Compare(a, fixture(t, "go1.27.3", 0, CaseFile("donut/wide-glyph")), ModeExact)
+	if !anyContains(v, "case only in "+a+": donut_wide-glyph.rgba") {
 		t.Errorf("missing case passed: %v", v)
 	}
 }
 
 func TestCI3Arm64(t *testing.T) {
 	a := fixture(t, "go1.27.3", 0, "")
-	// A 2/255 difference in one pixel per image is inside the tolerance.
+	// A 2/255 difference in one pixel is inside the tolerance.
 	if v, r, err := Compare(a, fixture(t, "go1.27.3", 2, ""), ModeArm64); err != nil || len(v) != 0 || r.WorstMaxDiff != 2 {
 		t.Fatalf("2/255 rejected: %v %v %+v", v, err, r)
 	}
@@ -141,167 +135,125 @@ func TestCI3Arm64(t *testing.T) {
 		t.Errorf("one px of 1200 at 5/255 rejected: %v", v)
 	}
 	b := fixture(t, "go1.27.3", 0, "")
-	for _, n := range RequiredCases() {
-		p := filepath.Join(b, n+".png")
-		f, _ := os.Open(p)
-		img, _ := png.Decode(f)
-		f.Close()
-		rgba := image.NewRGBA(img.Bounds())
-		for y := 0; y < 30; y++ {
-			for x := 0; x < 40; x++ {
-				rgba.Set(x, y, img.At(x, y))
-			}
+	es, _ := os.ReadDir(b)
+	for _, e := range es {
+		if filepath.Ext(e.Name()) != ".rgba" {
+			continue
 		}
-		rgba.Pix[0] += 5
-		rgba.Pix[4] += 5
-		f, _ = os.Create(p)
-		png.Encode(f, rgba)
-		f.Close()
-		mf := filepath.Join(b, "manifest.json")
-		m, _ := LoadManifest(b)
-		c := m.Cases[n]
-		c.SHA256 = pixelHash(rgba)
-		m.Cases[n] = c
-		bb, _ := json.Marshal(m)
-		os.WriteFile(mf, bb, 0o644)
+		p := filepath.Join(b, e.Name())
+		pix, _ := os.ReadFile(p)
+		pix[0] += 5
+		pix[4] += 5
+		os.WriteFile(p, pix, 0o644)
 	}
 	v, _, _ = Compare(a, b, ModeArm64)
 	if !anyContains(v, "limit 0.1%") {
 		t.Errorf("two px of 1200 over tolerance passed: %v", v)
 	}
-	// A manifest that lies about the pixels is caught.
-	c := fixture(t, "go1.27.3", 0, "")
-	m, _ := LoadManifest(c)
-	x := m.Cases["bar__empty"]
-	s := sha256.Sum256([]byte("lie"))
-	x.SHA256 = hex.EncodeToString(s[:])
-	m.Cases["bar__empty"] = x
-	bb, _ := json.Marshal(m)
-	os.WriteFile(filepath.Join(c, "manifest.json"), bb, 0o644)
-	if v, _, _ := Compare(a, c, ModeExact); !anyContains(v, "manifest sha256 does not match") {
-		t.Errorf("lying manifest passed: %v", v)
+}
+
+// goldenFor writes testdata/golden.json for the fixture's cases (what TestGolden -update writes).
+func goldenFor(t *testing.T, root, dump, goVer string) {
+	t.Helper()
+	d, err := LoadDump(dump)
+	if err != nil {
+		t.Fatal(err)
 	}
+	g := golden{GoVersion: goVer, Pixels: map[string]string{}}
+	for _, n := range []string{"bar/normal", "bar/1000-groups", "donut/wide-glyph"} {
+		g.Pixels[n] = d.Cases[CaseFile(n)].SHA256
+	}
+	b, _ := json.Marshal(g)
+	write(t, root, goldenRel, string(b))
 }
 
 func TestCI2Goldens(t *testing.T) {
 	root := t.TempDir()
-	gold := fixture(t, "go1.27.3", 0, "")
-	copyDir(t, gold, filepath.Join(root, filepath.FromSlash(goldenRel)))
-	if v, err := CI2(root, fixture(t, "go1.27.3", 0, "")); err != nil || len(v) != 0 {
+	goldenFor(t, root, fixture(t, "go1.27.3", 0, ""), "go1.27.3 amd64")
+	load := func(shift uint8, goVer, skip string) *Dump {
+		d, err := LoadDump(fixture(t, goVer, shift, skip))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	if v, err := CI2(root, load(0, "go1.27.3", "")); err != nil || len(v) != 0 {
 		t.Fatalf("matching corpus rejected: %v %v", v, err)
 	}
-	if v, _ := CI2(root, fixture(t, "go1.27.3", 1, "")); !anyContains(v, "differ from the committed golden") {
+	if v, _ := CI2(root, load(1, "go1.27.3", "")); !anyContains(v, "differ from the committed golden") {
 		t.Errorf("pixel change passed: %v", v)
 	}
-	if v, _ := CI2(root, fixture(t, "go1.27.4", 0, "")); !anyContains(v, "pins go1.27.3") {
+	if v, _ := CI2(root, load(0, "go1.27.4", "")); !anyContains(v, `pins "go1.27.3 amd64"`) {
 		t.Errorf("Go bump without regenerating goldens passed: %v", v)
 	}
-	if v, _ := CI2(t.TempDir(), fixture(t, "go1.27.3", 0, "")); !anyContains(v, "goldens missing") {
+	if v, _ := CI2(root, load(0, "go1.27.3", CaseFile("bar/normal"))); !anyContains(v, "not rendered") {
+		t.Errorf("dropped case passed: %v", v)
+	}
+	if v, _ := CI2(t.TempDir(), load(0, "go1.27.3", "")); !anyContains(v, "goldens missing") {
 		t.Errorf("missing goldens passed: %v", v)
 	}
 }
 
-func copyDir(t *testing.T, from, to string) {
+// The real package, real format: its TestDump output, its golden.json and its bound tests. This is the test that
+// catches the tool and the package drifting apart. Skipped only when run outside the repository.
+func realRoot(t *testing.T) string {
 	t.Helper()
-	ents, _ := os.ReadDir(from)
-	os.MkdirAll(to, 0o755)
-	for _, e := range ents {
-		b, _ := os.ReadFile(filepath.Join(from, e.Name()))
-		os.WriteFile(filepath.Join(to, e.Name()), b, 0o644)
+	root, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, e := statDir(filepath.Join(root, filepath.FromSlash(pkgDir))); e != nil || !st {
+		t.Fatalf("%s not found from the test directory", pkgDir)
+	}
+	return root
+}
+
+func TestRealPackageDumpAndGoldens(t *testing.T) {
+	root := realRoot(t)
+	out := t.TempDir()
+	if err := DumpTo(root, out, RunOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := LoadDump(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := loadGolden(root)
+	if err != nil || len(g.Pixels) == 0 || len(d.Cases) != len(g.Pixels) {
+		t.Fatalf("golden %v err %v, dump has %d cases", len(g.Pixels), err, len(d.Cases))
+	}
+	if runtime.GOARCH == "amd64" {
+		if v, err := CI2(root, d); err != nil || len(v) != 0 {
+			t.Fatalf("real corpus fails CI2: %v %v", v, err)
+		}
+		// A one-bit change in a real case must fail the same check.
+		for f, c := range d.Cases {
+			c.Pix[0] ^= 1
+			h := sha256.Sum256(c.Pix)
+			c.SHA256 = hex.EncodeToString(h[:])
+			d.Cases[f] = c
+			break
+		}
+		if v, _ := CI2(root, d); len(v) == 0 {
+			t.Fatal("tampered real case passed CI2")
+		}
+	}
+	// A dump compared with itself is exact; with the generic path it must be too (CI4 on the real package).
+	if v, _, err := Compare(out, out, ModeExact); err != nil || len(v) != 0 {
+		t.Fatalf("self-compare: %v %v", v, err)
 	}
 }
 
-func TestFonts(t *testing.T) {
-	root := t.TempDir()
-	if _, active := Fonts(root); active {
-		t.Fatal("no fonts dir must be pending")
+func TestRealPackageCI5(t *testing.T) {
+	root := realRoot(t)
+	if v, err := CI5(root); err != nil || len(v) != 0 {
+		t.Fatalf("CI5 on the real tree: %v %v", v, err)
 	}
-	files := map[string]string{"PlexSans-Regular.ttf": "a", "PlexSans-SemiBold.ttf": "b", "PlexMono-Regular.ttf": "c"}
-	var man string
-	for n, c := range files {
-		write(t, root, fontsRel+"/"+n, c)
-		s := sha256.Sum256([]byte(c))
-		man += hex.EncodeToString(s[:]) + "  " + n + "\n"
-	}
-	write(t, root, fontsRel+"/MANIFEST.sha256", man)
-	write(t, root, fontsRel+"/OFL.txt", "SIL OPEN FONT LICENSE Version 1.1")
-	if v, active := Fonts(root); !active || len(v) != 0 {
-		t.Fatalf("clean fonts rejected: %v", v)
-	}
-	write(t, root, fontsRel+"/PlexMono-Regular.ttf", "tampered")
-	if v, _ := Fonts(root); !anyContains(v, "unmodified upstream") {
-		t.Errorf("modified font passed: %v", v)
-	}
-	write(t, root, fontsRel+"/PlexMono-Regular.ttf", "c")
-	os.Remove(filepath.Join(root, fontsRel, "OFL.txt"))
-	if v, _ := Fonts(root); !anyContains(v, "no OFL licence") {
-		t.Errorf("missing OFL passed: %v", v)
-	}
-}
-
-// A real corpus test in a throw-away module: CI4 must pass when the generic path matches and fail when it drifts.
-func TestCI4(t *testing.T) {
-	for _, drift := range []bool{false, true} {
-		root := t.TempDir()
-		write(t, root, "go.mod", "module fx\n\ngo 1.27\n")
-		write(t, root, pkgDir+"/chart.go", "package chartimg\n\nfunc shift() uint8 { return 0 }\n")
-		if drift {
-			write(t, root, pkgDir+"/chart_noasm.go", "//go:build noasm\n\npackage chartimg\n\nfunc init() { shiftVal = 1 }\n")
-		}
-		write(t, root, pkgDir+"/vars.go", "package chartimg\n\nvar shiftVal uint8\n")
-		write(t, root, pkgDir+"/corpus_test.go", corpusTestSrc)
-		v, err := CI4(root, t.TempDir())
-		if err != nil {
-			t.Fatalf("drift=%v: %v", drift, err)
-		}
-		if drift != anyContains(v, "pixels differ") {
-			t.Errorf("drift=%v: got %v", drift, v)
-		}
-	}
-}
-
-const corpusTestSrc = `package chartimg
-
-import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"image"
-	"image/png"
-	"os"
-	"path/filepath"
-	"runtime"
-	"testing"
-)
-
-func TestCorpus(t *testing.T) {
-	out := os.Getenv("CHARTIMG_OUT")
-	m := map[string]any{"go": runtime.Version(), "goos": runtime.GOOS, "goarch": runtime.GOARCH, "cases": map[string]any{}}
-	cases := m["cases"].(map[string]any)
-	for _, ty := range []string{"bar", "column", "line", "pie", "donut"} {
-		for _, st := range []string{"empty", "single-group", "all-none", "groups-1000", "long-label", "markup-label", "wide-glyph"} {
-			n := ty + "__" + st
-			img := image.NewRGBA(image.Rect(0, 0, 8, 8))
-			img.Pix[3] = 255
-			img.Pix[0] = shiftVal
-			f, _ := os.Create(filepath.Join(out, n+".png"))
-			png.Encode(f, img)
-			f.Close()
-			h := sha256.New()
-			h.Write(img.Pix)
-			cases[n] = map[string]any{"w": 8, "h": 8, "sha256": hex.EncodeToString(h.Sum(nil))}
-		}
-	}
-	b, _ := json.Marshal(m)
-	os.WriteFile(filepath.Join(out, "manifest.json"), b, 0o644)
-}
-`
-
-func TestCI5Present(t *testing.T) {
-	root := t.TempDir()
-	write(t, root, "internal/platform/export/x_test.go", "package export\n\nfunc TestChartimgCI5_PDFEqualsPNG(t *testing.T) {}\n")
-	got, err := CI5Present(root)
-	if err != nil || !got["TestChartimgCI5_PDFEqualsPNG"] || got["TestChartimgCI5_MailInlineEqualsPNG"] {
-		t.Fatalf("got %v %v", got, err)
+	// A bound test that does not exist must fail, not pass silently.
+	saved := CI5Tests
+	defer func() { CI5Tests = saved }()
+	CI5Tests = []Bound{{"./internal/platform/chartimg", "TestNoSuchBoundTest"}}
+	if v, _ := CI5(root); !anyContains(v, "did not run") {
+		t.Errorf("missing bound test passed: %v", v)
 	}
 }

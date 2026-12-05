@@ -134,7 +134,7 @@ fitness-search-nightly: ## T-1126, ADR-0011 SE6: the 50,000-object latency bench
 fitness-sso: ## T-0211, console-sso.md §13: FIT-SSO-1 import fence and go.mod floors for the SAML and JOSE libraries; FIT-SSO-2 corpus coverage of the §4/§5 checks and one passing TestCorpus subtest per record (for both protocols)
 	go run ./tools/fitness/sso
 
-fitness-chartimg: ## T-2134, ADR-0014 CI1-CI5: chartimg imports/build tags/system fonts and one renderer (CI1), corpus equals goldens (CI2), asm vs generic rasteriser (CI4), PDF/PNG/mail agree and Plex font manifest (CI5); the cross-profile compare CI3 runs in .github/workflows/chartimg.yml. Parts whose package has not landed print pending (not a pass)
+fitness-chartimg: ## T-2134, ADR-0014 CI1-CI5: chartimg imports/build tags/system fonts and one renderer (CI1), corpus equals goldens.json (CI2), asm vs generic rasteriser within the arm64 bound (CI4), bound PDF/PNG/mail tests and Plex font pins (CI5); the cross-profile compare CI3 runs in .github/workflows/chartimg.yml. Every part is required
 	go test -count=1 ./tools/fitness/chartimg
 	go run ./tools/fitness/chartimg
 

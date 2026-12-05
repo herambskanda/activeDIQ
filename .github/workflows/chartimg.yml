@@ -1,8 +1,7 @@
 # T-2134, ADR-0014 fitness-chartimg CI2/CI3: the chart-image corpus is rendered on windows/amd64, linux/amd64
-# and linux/arm64 (emulated under qemu-user, no extra action), each job uploads its manifest.json and PNGs, and
+# and linux/arm64 (emulated under qemu-user, no extra action), each job uploads the package's TestDump output (<case>.rgba and meta.json), and
 # the compare job judges them: windows vs linux amd64 byte-identical, arm64 within the ADR tolerance.
 # The compare job's report (chartimg-compare-*.json) is the AC-GC-13 evidence and the calibration data.
-# Jobs are skipped by `chartimg run` printing pending until internal/platform/chartimg lands (T-2135).
 # Runbook: knowledge/development/runbooks/fitness-chartimg.md
 name: chartimg
 on:
@@ -29,7 +28,6 @@ jobs:
       - name: Render corpus
         run: |
           set -euo pipefail
-          test -d internal/platform/chartimg || { echo "chartimg: internal/platform/chartimg not built yet (T-2135): pending, not a pass"; mkdir -p out; echo '{}' > out/PENDING; exit 0; }
           go run ./tools/fitness/chartimg run -out out
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -46,7 +44,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -d internal/platform/chartimg || { echo "chartimg: internal/platform/chartimg not built yet (T-2135): pending, not a pass"; mkdir -p out; echo '{}' > out/PENDING; exit 0; }
           go run ./tools/fitness/chartimg run -out out
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -64,12 +61,9 @@ jobs:
       - name: Render corpus under qemu-aarch64
         run: |
           set -euo pipefail
-          test -d internal/platform/chartimg || { echo "chartimg: internal/platform/chartimg not built yet (T-2135): pending, not a pass"; mkdir -p out; echo '{}' > out/PENDING; exit 0; }
           sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-user-static
-          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go test -c -o chartimg-arm64.test ./internal/platform/chartimg
-          mkdir -p out
-          # The test binary runs in the package directory so testdata resolves.
-          (cd internal/platform/chartimg && CHARTIMG_OUT="$GITHUB_WORKSPACE/out" qemu-aarch64-static "$GITHUB_WORKSPACE/chartimg-arm64.test" -test.run '^TestCorpus$' -test.count=1)
+          # go test cross-compiles the pure-Go test binary and runs it under qemu-user (go test -exec).
+          go run ./tools/fitness/chartimg run -out out -goarch arm64 -exec qemu-aarch64-static
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: chartimg-linux-arm64
@@ -88,7 +82,6 @@ jobs:
       - name: CI3 windows/amd64 vs linux/amd64 (byte-identical) and linux/arm64 vs linux/amd64 (tolerance)
         run: |
           set -euo pipefail
-          if [ -e in/chartimg-linux-amd64/PENDING ]; then echo "CI3 pending: internal/platform/chartimg not built yet (T-2135); this is not a pass"; exit 0; fi
           mkdir -p report
           go run ./tools/fitness/chartimg compare -mode exact -report report/chartimg-compare-windows-vs-linux-amd64.json in/chartimg-windows-amd64 in/chartimg-linux-amd64
           go run ./tools/fitness/chartimg compare -mode arm64 -report report/chartimg-compare-arm64-vs-amd64.json in/chartimg-linux-arm64 in/chartimg-linux-amd64

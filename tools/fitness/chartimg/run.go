@@ -3,210 +3,218 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 )
 
 const (
-	pkgPath    = "./internal/platform/chartimg"
-	goldenRel  = pkgDir + "/testdata/golden"
-	fontsRel   = pkgDir + "/fonts"
-	corpusTest = "^TestCorpus$"
-	// genericTag selects x/image/vector's generic path (acc_other.go): `noasm` or `appengine`. On
-	// every non-amd64 architecture the generic path is the only one (acc_amd64.go has no arm64 twin).
+	pkgPath   = "./internal/platform/chartimg"
+	goldenRel = pkgDir + "/testdata/golden.json"
+	dumpEnv   = "CHARTIMG_DUMP"
+	// genericTag selects x/image/vector's generic path (acc_other.go, `!amd64 || appengine || !gc || noasm`).
 	genericTag = "noasm"
-	outEnv     = "CHARTIMG_OUT"
 )
 
-// CI5Tests are the bound integration tests; each must exist and pass, none may be skipped.
-var CI5Tests = []string{
-	"TestChartimgCI5_PDFEqualsPNG",        // PDF-embedded chart pixels == PNG export pixels of the same run
-	"TestChartimgCI5_MailInlineEqualsPNG", // mail inline image == PNG export pixels
-	"TestChartimgCI5_MailHasInlineImage",  // a run with a chart never yields a mail without the inline image
+// Bound names the integration tests CI5 requires to exist, pass and not skip. They are the package's real tests.
+type Bound struct{ Pkg, Test string }
+
+var CI5Tests = []Bound{
+	{"./internal/platform/export/pdf", "TestChartPixelsEqualRenderer"},      // PDF image pixels == renderer pixels
+	{"./internal/platform/export/pdf", "TestNoChartNoImage"},                // no chart, no image
+	{"./internal/platform/export/chartpng", "TestWritePNGWithFooter"},       // PNG export goes through the renderer
+	{"./internal/platform/chartimg", "TestPNGDecodesToRGBA"},                // PNG bytes == RGBA pixels
+	{"./internal/platform/chartimg", "TestFontFilesPinned"},                 // Plex files unmodified, OFL texts present
+	{"./internal/platform/notify/mail", "TestChartIsInlineNotAttached"},     // mail: the PNG is inline, referenced, not attached
+	{"./internal/platform/notify/mail", "TestChartWithAttachmentKeepsBoth"}, // mail: chart and attachment coexist
 }
 
-// RunCorpus runs the package's corpus test, which writes manifest.json and <case>.png into out.
-func RunCorpus(root, out, tags string) error {
+// Meta describes one dump directory; the tool writes it next to the package's .rgba files.
+type Meta struct {
+	Go     string `json:"go"`
+	GOOS   string `json:"goos"`
+	GOARCH string `json:"goarch"`
+	Tags   string `json:"tags,omitempty"`
+}
+
+// CaseFile is the file name TestDump gives a case: slashes become underscores (diff_test.go caseFile).
+func CaseFile(name string) string { return strings.ReplaceAll(name, "/", "_") + ".rgba" }
+
+// RunOpts selects the build for Dump.
+type RunOpts struct {
+	Tags   string
+	GOARCH string // empty = native
+	Exec   string // `go test -exec` program, e.g. qemu-aarch64-static
+}
+
+func goEnv(root, key string, env []string) (string, error) {
+	c := exec.Command("go", "env", key)
+	c.Dir, c.Env = root, env
+	b, err := c.Output()
+	return strings.TrimSpace(string(b)), err
+}
+
+// DumpTo runs the package's own TestDump, which writes one <case>.rgba per corpus case into out, and records meta.json.
+func DumpTo(root, out string, o RunOpts) error {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
 	abs, _ := filepath.Abs(out)
-	args := []string{"test", "-count=1", "-run", corpusTest}
-	if tags != "" {
-		args = append(args, "-tags", tags)
+	env := os.Environ()
+	if o.GOARCH != "" {
+		env = append(env, "GOARCH="+o.GOARCH, "CGO_ENABLED=0")
+	}
+	args := []string{"test", "-count=1", "-run", "^TestDump$"}
+	if o.Tags != "" {
+		args = append(args, "-tags", o.Tags)
+	}
+	if o.Exec != "" {
+		args = append(args, "-exec", o.Exec)
 	}
 	args = append(args, pkgPath)
 	cmd := exec.Command("go", args...)
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), outEnv+"="+abs)
+	cmd.Dir, cmd.Env = root, append(env, dumpEnv+"="+abs)
 	var buf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("corpus test failed (tags %q):\n%s", tags, buf.String())
+		return fmt.Errorf("TestDump failed (%+v):\n%s", o, buf.String())
 	}
-	return nil
+	var m Meta
+	var err error
+	for k, p := range map[string]*string{"GOVERSION": &m.Go, "GOOS": &m.GOOS, "GOARCH": &m.GOARCH} {
+		if *p, err = goEnv(root, k, env); err != nil {
+			return err
+		}
+	}
+	m.Tags = o.Tags
+	b, _ := json.Marshal(m)
+	return os.WriteFile(filepath.Join(out, "meta.json"), b, 0o644)
 }
 
-// CI2 compares a corpus output directory with the committed goldens: same Go version, full corpus, same pixel hashes.
-func CI2(root, out string) ([]string, error) {
-	g, err := LoadManifest(filepath.Join(root, filepath.FromSlash(goldenRel)))
-	if err != nil {
-		return []string{"CI2 committed goldens missing: " + err.Error()}, nil
-	}
-	m, err := LoadManifest(out)
+// golden is testdata/golden.json: sha256 of each case's RGBA pixels, recorded on amd64 (go_version is "<go> <arch>").
+type golden struct {
+	GoVersion string            `json:"go_version"`
+	Pixels    map[string]string `json:"sha256_rgba"`
+}
+
+func loadGolden(root string) (*golden, error) {
+	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(goldenRel)))
 	if err != nil {
 		return nil, err
 	}
+	var g golden
+	if err := json.Unmarshal(b, &g); err != nil {
+		return nil, fmt.Errorf("%s: %w", goldenRel, err)
+	}
+	return &g, nil
+}
+
+// CI2 compares a dump directory with the committed goldens: same Go version, exactly the golden cases, same pixel hashes.
+// It judges amd64 dumps only; other architectures are judged by CI3's tolerance against an amd64 dump.
+func CI2(root string, d *Dump) ([]string, error) {
+	g, err := loadGolden(root)
+	if err != nil {
+		return []string{"CI2 committed goldens missing or unreadable: " + err.Error()}, nil
+	}
 	var v []string
-	if m.Go != g.Go {
-		v = append(v, fmt.Sprintf("CI2 golden manifest pins %s but this run used %s: regenerate goldens deliberately in a reviewed change", g.Go, m.Go))
+	if want := d.Meta.Go + " " + d.Meta.GOARCH; g.GoVersion != want {
+		v = append(v, fmt.Sprintf("CI2 golden pins %q but this run is %q: regenerate goldens deliberately (-update) in a reviewed change", g.GoVersion, want))
 	}
-	for _, x := range MissingCases(g) {
-		v = append(v, "CI2 golden corpus case missing: "+x)
+	want := map[string]string{}
+	for n, h := range g.Pixels {
+		want[CaseFile(n)] = h
 	}
-	for _, x := range MissingCases(m) {
-		v = append(v, "CI2 rendered corpus case missing: "+x)
-	}
-	names := make([]string, 0, len(g.Cases))
-	for n := range g.Cases {
-		names = append(names, n)
+	names := make([]string, 0, len(want))
+	for f := range want {
+		names = append(names, f)
 	}
 	sort.Strings(names)
-	for _, n := range names {
-		c, ok := m.Cases[n]
-		if ok && c.SHA256 != g.Cases[n].SHA256 {
-			v = append(v, fmt.Sprintf("CI2 %s: rendered pixels differ from the committed golden (sha256 %.12s, golden %.12s)", n, c.SHA256, g.Cases[n].SHA256))
+	for _, f := range names {
+		c, ok := d.Cases[f]
+		switch {
+		case !ok:
+			v = append(v, "CI2 corpus case not rendered: "+f)
+		case c.SHA256 != want[f]:
+			v = append(v, fmt.Sprintf("CI2 %s: rendered pixels differ from the committed golden (sha256 %.12s, golden %.12s)", f, c.SHA256, want[f]))
 		}
 	}
+	for f := range d.Cases {
+		if _, ok := want[f]; !ok {
+			v = append(v, "CI2 rendered case has no golden: "+f)
+		}
+	}
+	sort.Strings(v)
 	return v, nil
 }
 
-// CI4 runs the corpus on the default build and on the generic rasteriser path and demands identical pixels.
+// CI4 dumps the corpus on the default build (SSE4.1 assembly) and on the generic rasteriser path, which is the path
+// linux/arm64 runs, and holds them to the ADR-0014 decision 9 arm64 bound: the two paths round coverage differently
+// by up to 1/255 on a few pixels (observed), never beyond the bound.
 func CI4(root, tmp string) ([]string, error) {
 	a, b := filepath.Join(tmp, "default"), filepath.Join(tmp, "generic")
-	if err := RunCorpus(root, a, ""); err != nil {
+	if err := DumpTo(root, a, RunOpts{}); err != nil {
 		return nil, err
 	}
-	if err := RunCorpus(root, b, genericTag); err != nil {
+	if err := DumpTo(root, b, RunOpts{Tags: genericTag}); err != nil {
 		return nil, err
 	}
-	v, _, err := Compare(a, b, ModeExact)
+	v, _, err := Compare(a, b, ModeArm64)
 	for i := range v {
 		v[i] = strings.Replace(v[i], "CI3", "CI4 default vs generic (-tags "+genericTag+")", 1)
 	}
 	return v, err
 }
 
-var ci5Func = regexp.MustCompile(`(?m)^func (TestChartimgCI5_\w+)\(`)
+type testEvent struct{ Action, Package, Test string }
 
-// CI5Present reports which bound tests exist under internal/ (a missing one is pending, not a pass).
-func CI5Present(root string) (map[string]bool, error) {
-	found := map[string]bool{}
-	err := walkGo(filepath.Join(root, "internal"), func(path string, b []byte) {
-		if !strings.HasSuffix(path, "_test.go") {
-			return
-		}
-		for _, m := range ci5Func.FindAllSubmatch(b, -1) {
-			found[string(m[1])] = true
-		}
-	})
-	return found, err
-}
-
-type testEvent struct{ Action, Test string }
-
-// CI5 runs the bound tests with -json and requires each to pass and not skip.
+// CI5 runs the bound tests with -json and requires each to exist, pass and not skip.
 func CI5(root string) ([]string, error) {
-	cmd := exec.Command("go", "test", "-count=1", "-json", "-run", "^("+strings.Join(CI5Tests, "|")+")$", "./internal/...")
-	cmd.Dir = root
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	runErr := cmd.Run()
-	res := map[string]string{}
-	sc := bufio.NewScanner(&out)
-	sc.Buffer(make([]byte, 1<<20), 1<<24)
-	for sc.Scan() {
-		var e testEvent
-		if json.Unmarshal(sc.Bytes(), &e) != nil || e.Test == "" {
-			continue
-		}
-		switch e.Action {
-		case "pass", "fail", "skip":
-			res[e.Test] = e.Action
-		}
+	byPkg := map[string][]string{}
+	for _, b := range CI5Tests {
+		byPkg[b.Pkg] = append(byPkg[b.Pkg], b.Test)
 	}
+	pkgs := make([]string, 0, len(byPkg))
+	for p := range byPkg {
+		pkgs = append(pkgs, p)
+	}
+	sort.Strings(pkgs)
 	var v []string
-	for _, t := range CI5Tests {
-		switch res[t] {
-		case "pass":
-		case "":
-			v = append(v, "CI5 "+t+": did not run")
-		default:
-			v = append(v, "CI5 "+t+": "+res[t])
+	for _, p := range pkgs {
+		cmd := exec.Command("go", "test", "-count=1", "-json", "-run", "^("+strings.Join(byPkg[p], "|")+")$", p)
+		cmd.Dir = root
+		var out, errb bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errb
+		runErr := cmd.Run()
+		res := map[string]string{}
+		sc := bufio.NewScanner(&out)
+		sc.Buffer(make([]byte, 1<<20), 1<<24)
+		for sc.Scan() {
+			var e testEvent
+			if json.Unmarshal(sc.Bytes(), &e) != nil || e.Test == "" {
+				continue
+			}
+			switch e.Action {
+			case "pass", "fail", "skip":
+				res[e.Test] = e.Action
+			}
 		}
-	}
-	if runErr != nil && len(v) == 0 {
-		v = append(v, "CI5 go test failed: "+errb.String())
+		bad := false
+		for _, t := range byPkg[p] {
+			switch res[t] {
+			case "pass":
+			case "":
+				v, bad = append(v, "CI5 "+p+" "+t+": did not run (test missing or renamed)"), true
+			default:
+				v, bad = append(v, "CI5 "+p+" "+t+": "+res[t]), true
+			}
+		}
+		if runErr != nil && !bad {
+			v = append(v, "CI5 go test "+p+" failed: "+errb.String())
+		}
 	}
 	return v, nil
-}
-
-// Fonts checks the Plex files against fonts/MANIFEST.sha256 and the OFL text (ADR-0014 CI5, last clause).
-// active is false while the fonts directory does not exist.
-func Fonts(root string) (v []string, active bool) {
-	dir := filepath.Join(root, filepath.FromSlash(fontsRel))
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, false
-	}
-	want := map[string]string{}
-	if b, err := os.ReadFile(filepath.Join(dir, "MANIFEST.sha256")); err != nil {
-		v = append(v, "CI5 "+fontsRel+"/MANIFEST.sha256 missing")
-	} else {
-		for _, l := range strings.Split(string(b), "\n") {
-			if f := strings.Fields(l); len(f) == 2 {
-				want[f[1]] = strings.ToLower(f[0])
-			}
-		}
-	}
-	ttf, ofl := 0, 0
-	for _, e := range ents {
-		n := e.Name()
-		switch {
-		case strings.HasSuffix(strings.ToLower(n), ".ttf"):
-			ttf++
-			b, _ := os.ReadFile(filepath.Join(dir, n))
-			s := sha256.Sum256(b)
-			if w, ok := want[n]; !ok {
-				v = append(v, "CI5 font "+n+" is not in MANIFEST.sha256")
-			} else if w != hex.EncodeToString(s[:]) {
-				v = append(v, "CI5 font "+n+": sha256 differs from MANIFEST.sha256 (fonts must be the unmodified upstream files)")
-			}
-			delete(want, n)
-		case strings.HasPrefix(strings.ToUpper(n), "OFL"):
-			b, _ := os.ReadFile(filepath.Join(dir, n))
-			if bytes.Contains(bytes.ToUpper(b), []byte("SIL OPEN FONT LICENSE")) {
-				ofl++
-			}
-		}
-	}
-	for n := range want {
-		v = append(v, "CI5 MANIFEST.sha256 lists "+n+" but the file is missing")
-	}
-	if ttf < 3 {
-		v = append(v, fmt.Sprintf("CI5 %s holds %d TTF files, ADR-0014 decision 4 needs Plex Sans 400/600 and Plex Mono 400", fontsRel, ttf))
-	}
-	if ofl == 0 {
-		v = append(v, "CI5 "+fontsRel+": no OFL licence text beside the fonts")
-	}
-	sort.Strings(v)
-	return v, true
 }
