@@ -26,12 +26,6 @@ func (h *AttestHandlers) ListConnectionHealth(context.Context, api.ListConnectio
 	return nil, apitypes.NotImplemented("not available yet (connection health read)")
 }
 
-// GetConnectionSummary is in the contract (T-1842) and mounted. It answers 501 until the backend ticket that counts the
-// tenant's connections lands (any signed-in administrator, no connections.read). That ticket deletes this method.
-func (h *AttestHandlers) GetConnectionSummary(context.Context, api.GetConnectionSummaryInput) (api.GetConnectionSummaryOutput, error) {
-	return nil, apitypes.NotImplemented("not available yet (connection summary)")
-}
-
 // CreateConnection is in the contract (T-1920) and mounted. It answers 501 until the backend ticket that wires the
 // directory/connection registry (create a draft, DM-10 L1) behind it lands. That ticket deletes this method.
 func (h *AttestHandlers) CreateConnection(context.Context, api.CreateConnectionInput) (api.CreateConnectionOutput, error) {
