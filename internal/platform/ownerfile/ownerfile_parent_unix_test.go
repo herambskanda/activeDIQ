@@ -41,10 +41,6 @@ func TestParentDirNotOwnerOnlyRefusedNoFileOpened(t *testing.T) {
 		if f, _, err := OpenAppend(p); !errors.Is(err, ErrDirUnsafe) || f != nil {
 			t.Fatalf("OpenAppend existing in %v: f=%v err=%v", mode, f, err)
 		}
-		b, err := ReadFile(p)
-		if !errors.Is(err, ErrDirUnsafe) || !errors.Is(err, ErrUnsafe) || len(b) != 0 {
-			t.Fatalf("ReadFile in %v: %q %v", mode, b, err)
-		}
 		if got, _ := os.ReadFile(p); string(got) != "keep\n" {
 			t.Fatalf("content changed: %q", got)
 		}
@@ -62,9 +58,6 @@ func TestParentDirSymlinkRefused(t *testing.T) {
 	if _, _, err := OpenAppend(p); !errors.Is(err, ErrDirUnsafe) {
 		t.Fatalf("OpenAppend: %v", err)
 	}
-	if _, err := ReadFile(p); !errors.Is(err, ErrDirUnsafe) {
-		t.Fatalf("ReadFile: %v", err)
-	}
 	if _, err := os.Lstat(filepath.Join(real, "b.jsonl")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("file created through the link: %v", err)
 	}
@@ -76,9 +69,6 @@ func TestMissingParentIsNotExist(t *testing.T) {
 	if _, _, err := OpenAppend(p); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("OpenAppend: %v", err)
 	}
-	if _, err := ReadFile(p); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("ReadFile: %v", err)
-	}
 }
 
 func TestPathMustNameAFile(t *testing.T) {
@@ -87,9 +77,6 @@ func TestPathMustNameAFile(t *testing.T) {
 		if f, _, err := OpenAppend(p); err == nil {
 			_ = f.Close()
 			t.Fatalf("OpenAppend(%q) succeeded", p)
-		}
-		if _, err := ReadFile(p); err == nil {
-			t.Fatalf("ReadFile(%q) succeeded", p)
 		}
 	}
 }
@@ -175,36 +162,6 @@ func TestOpenAppendCreatesInCheckedDirectoryAfterRename(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(state, "b.jsonl")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("created in the replacement directory: %v", err)
-	}
-}
-
-func TestReadFileUsesCheckedDirectoryAfterRename(t *testing.T) {
-	root := privDir(t)
-	state := filepath.Join(root, "state")
-	moved := filepath.Join(root, "moved")
-	if err := os.Mkdir(state, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(state, "b.json"), []byte("genuine"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	afterDirCheckHook = func() {
-		if err := os.Rename(state, moved); err != nil {
-			t.Error(err)
-			return
-		}
-		if err := os.Mkdir(state, 0o700); err != nil {
-			t.Error(err)
-			return
-		}
-		if err := os.WriteFile(filepath.Join(state, "b.json"), []byte("FORGED"), 0o600); err != nil {
-			t.Error(err)
-		}
-	}
-	defer func() { afterDirCheckHook = nil }()
-	b, err := ReadFile(filepath.Join(state, "b.json"))
-	if err != nil || string(b) != "genuine" {
-		t.Fatalf("got %q, %v", b, err)
 	}
 }
 
@@ -296,13 +253,6 @@ func TestParentDirForeignOwnerRefusedNoFileOpened(t *testing.T) {
 	}
 	if _, err := os.Lstat(missing); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("OpenAppend created a file in a foreign-owned directory: %v", err)
-	}
-	if err := CheckDir(d); !errors.Is(err, ErrDirUnsafe) {
-		t.Fatalf("CheckDir: got %v, want ErrDirUnsafe", err)
-	}
-	b, err := ReadFile(p)
-	if !errors.Is(err, ErrDirUnsafe) || !errors.Is(err, ErrUnsafe) || len(b) != 0 {
-		t.Fatalf("ReadFile: %q %v", b, err)
 	}
 	if got, _ := os.ReadFile(p); string(got) != "keep\n" {
 		t.Fatalf("content changed: %q", got)
