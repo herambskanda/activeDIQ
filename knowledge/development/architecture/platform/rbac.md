@@ -35,7 +35,7 @@ Code: `internal/platform/rbac/`, `internal/modules/delegation/`; migrations `001
   root kind it does not know (a zero root: the scope covers nothing), so a new kind is never read as a subtree.
 - **Read scopes (T-0882):** `ReadScopes.For(ctx, tx, tenant, chain, perm)` is the one producer of directory
   read-scope predicates (`authz.ReadScope`); reports and search consume it and nothing else renders scope
-  (modules/reports.md §4). `NewReadScopes(authorizer, evaluators, owner, conns)` reuses the Authorizer's
+  (../modules/reports.md §4). `NewReadScopes(authorizer, evaluators, owner, conns)` reuses the Authorizer's
   assignment source, group membership, token source and clock, so the read scope and per-target `Authorize`
   read the same facts. One grant per account or group assignment that holds `perm`: its include terms minus its
   exclude terms, each term from the EP-6 `ScopeEvaluator` of the root's kind (`authz.ScopeEvaluator`; rbac
