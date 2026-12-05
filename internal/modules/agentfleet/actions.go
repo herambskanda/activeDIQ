@@ -51,9 +51,9 @@ const (
 
 // PolicySigner is the part of the signer the Actions use (*signer.Signer implements it).
 type PolicySigner interface {
-	SignPolicy(ctx context.Context, tx store.Tx, tid tenant.ID, kind string, body agentpolicy.AddcPolicy, lifetime time.Duration, actor authority.Chain) (agentpolicy.SignedPolicy, error)
+	SignPolicy(ctx context.Context, tx store.Tx, tid tenant.ID, kind string, body agentpolicy.AddcPolicy, lifetime time.Duration, actor authority.Chain, opts ...signer.Option) (agentpolicy.SignedPolicy, error)
 	CurrentPolicy(ctx context.Context, tx store.Tx, kind string) (agentpolicy.SignedPolicy, bool, error)
-	Rotate(ctx context.Context, tx store.Tx, tid tenant.ID, actor authority.Chain, reason string) (agentpolicy.SignedKeyset, error)
+	Rotate(ctx context.Context, tx store.Tx, tid tenant.ID, actor authority.Chain, reason string, opts ...signer.Option) (agentpolicy.SignedKeyset, error)
 	Chain(ctx context.Context, tx store.Tx, since uint64) ([]agentpolicy.SignedKeyset, error)
 }
 

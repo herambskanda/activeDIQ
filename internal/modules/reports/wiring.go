@@ -63,7 +63,7 @@ func (m *Module) build() (*wiring, error) {
 	}
 	cat := &lateLibrary{}
 	svc := &run.Service{DB: d.DB, Jobs: d.Jobs, Scopes: d.ReadScopes, Audit: d.Audit, Catalog: cat, Codec: Codec{},
-		Fresh: inventoryFreshness{r: m.dir.Inventory}}
+		Fresh: inventoryFreshness{r: m.dir.Inventory}, Patterns: inventory.ServiceAccountPatterns{}}
 	if pd := m.dir.PerDC; pd != nil { // a nil pointer in an interface would defeat the run's nil check
 		svc.PerDC, svc.PerDCDCs = pd, pd
 	}
