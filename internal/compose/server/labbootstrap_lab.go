@@ -8,10 +8,10 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -271,18 +271,13 @@ func openLabServer(ctx context.Context, sp labSpec) (*service.Service, func(), e
 		return nil, nil, err
 	}
 	// The verification handler: the real rights check over this session. Its epoch baseline and records
-	// live in a private directory that goes with the process (a lab connector has no host to keep them).
-	dir, err := os.MkdirTemp("", "activediq-lab-connector-")
-	if err != nil {
-		return nil, nil, errors.New("lab connector state directory")
-	}
+	// are held in memory and go with the process: a lab connector has no host to keep them, and the
+	// file store would (rightly) refuse a temp directory under the world-writable /tmp (T-1339).
 	gate, err := write.NewGateBook(labBaseline{}, nil)
 	if err != nil {
-		_ = os.RemoveAll(dir)
 		return nil, nil, errors.New("lab write gate")
 	}
-	epoch := rights.NewEpochState(rights.FileBaselineStore{Path: filepath.Join(dir, "baseline.json")},
-		rights.FileRecordSink{Path: filepath.Join(dir, "records.log")}, nil)
+	epoch := rights.NewEpochState(&labMemBaseline{}, labMemSink{}, nil)
 	prov := adprov.NewADProvider(sess, nil, ident, &labPinStore{})
 	prov.Self = self
 	// As in the shipping connector (compose/connector): one short-lived session per named DC with the lab's
@@ -292,12 +287,43 @@ func openLabServer(ctx context.Context, sp labSpec) (*service.Service, func(), e
 	}
 	svc, err := service.New(prov, service.Deps{Gate: gate, Epoch: epoch, Self: self})
 	if err != nil {
-		_ = os.RemoveAll(dir)
 		return nil, nil, errors.New("connector service")
 	}
 	ok = true
-	return svc, func() { sess.Close(); _ = os.RemoveAll(dir) }, nil
+	return svc, func() { sess.Close() }, nil
 }
+
+// labMemBaseline is the in-memory rights.BaselineStore of a lab connector.
+type labMemBaseline struct {
+	mu sync.Mutex
+	b  *rights.Baseline
+}
+
+func (m *labMemBaseline) Load() (*rights.Baseline, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.b == nil {
+		return nil, fs.ErrNotExist
+	}
+	c := *m.b
+	c.Entries = append([]rights.ReportedEntry(nil), m.b.Entries...)
+	return &c, nil
+}
+
+func (m *labMemBaseline) Save(b *rights.Baseline) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := *b
+	c.Entries = append([]rights.ReportedEntry(nil), b.Entries...)
+	m.b = &c
+	return nil
+}
+
+// labMemSink discards the records: a lab connector keeps no local evidence.
+type labMemSink struct{}
+
+func (labMemSink) WriteShrink(context.Context, rights.ShrinkRecord) error    { return nil }
+func (labMemSink) WriteBaselineMissing(context.Context, string, error) error { return nil }
 
 // labBaseline is the in-memory write.Baseline of a lab connector: the ratchet needs no durability
 // across a process that holds its own temp state.

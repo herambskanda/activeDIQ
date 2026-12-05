@@ -94,7 +94,7 @@ var enumLabels = map[string]string{
 	"must_change": "Must change at next logon", "never_policy": "Never expires (policy)", "expired": "Password expired", "expires": "Expires",
 	"not_expired": "Not expired", "never": "Never", "recorded": "Recorded", "none_recorded": "None recorded",
 	"blocked": "Blocked", "blocked_one_ace": "Blocked (one deny ACE only)", "no_deny_ace": "No deny ACE", "not_confirmed": "Not confirmed",
-	"spn_set": "servicePrincipalName set", "none": "None",
+	"spn_set": "servicePrincipalName set", "password_never_expires": "Password never expires (flag set)", "name_pattern": "Logon name matches a service-account pattern", "none": "None",
 	"uac_not_read": "userAccountControl not read", "lockout_time_not_read": "lockoutTime not read", "pwd_last_set_not_read": "pwdLastSet not read",
 	"account_expires_not_read": "accountExpires not read", "last_logon_not_read": "lastLogonTimestamp not read",
 	"activity_inputs_not_read": "pwdLastSet and lastLogonTimestamp not read", "domain_policy_not_read": "Domain password policy not read",
@@ -198,7 +198,7 @@ func usersDataset() report.Dataset {
 		derived("probable_service_account", "Probable service account", report.TypeBool, report.SQL(probableSvcSQL), opsBool),
 		state("password_change_right", "Password change right", report.SQL(pwChangeSQL), "blocked", "blocked_one_ace", "no_deny_ace", "not_confirmed"),
 		attr("descriptor_as_of", "Descriptor as of", report.TypeTime, "password_change_at", opsTime, false),
-		state("probable_service_account_reason", "Service account reason", report.SQL(probableReasonSQL), "spn_set", "none"),
+		state("probable_service_account_reason", "Service account reason", report.SQL(probableReasonSQL), "spn_set", "password_never_expires", "name_pattern", "none"),
 	)
 	cols = append(cols, userAttributeColumns()...)
 	cols = append(cols, readStateColumns()...)

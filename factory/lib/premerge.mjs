@@ -50,6 +50,9 @@ export const PRE_MERGE_DEFAULTS = Object.freeze({
   // (60: a wrong kill costs about 90 minutes of lane, and the real hangs lasted 70+) is stopped as hung and retried, before `timeout_minutes`. It is "could not judge": never a pass, never a refusal.
   // 0 = off. See lib/stallwatch.mjs for what counts as progress.
   stall_minutes: DEFAULT_STALL_MINUTES,
+  // The throw-away PostgreSQL of every check the factory runs keeps its data in memory (a tmpfs of at most 2 GB each,
+  // internal/testlab/harnessdocker) instead of on the disk.
+  test_pg_in_memory: false,
   // T-1067: a cheap check that runs on the merge result BEFORE the full command. Each branch passes
   // the migration-numbering test on its own; two parallel branches that both add 00NN only collide
   // once merged, and a red `main` can hide that failure from the ratchet. `null` = off.
@@ -199,6 +202,9 @@ export function preMergeSettings(config) {
   }
   if (!Number.isInteger(s.train_size_max) || s.train_size_max < 0) {
     throw new FactoryError('dispatcher.pre_merge.train_size_max must be a whole number, 0 (off) or more');
+  }
+  if (typeof s.test_pg_in_memory !== 'boolean') {
+    throw new FactoryError('dispatcher.pre_merge.test_pg_in_memory must be true or false');
   }
   if (typeof s.culprit_split !== 'boolean') {
     throw new FactoryError('dispatcher.pre_merge.culprit_split must be true or false');
@@ -433,6 +439,10 @@ export function extractFindings(text, roots = []) {
   const found = new Map();
   const add = (key, n = 1) => { if (key !== null) found.set(key, (found.get(key) ?? 0) + n); };
   const clean = (s) => { for (const root of roots) s = s.split(root).join('<root>'); return s; };
+  // T-1495: the output since the previous `make: ***` line belongs to the target that line names. When it
+  // holds no recognised finding, the target's normalised last line stands in, so a changed failure is new.
+  let recognised = 0;
+  let last = null;
   let block = null; // the id of a `<id> … : FAIL` header whose indented lines are its violations
   let mode = null; // the open block of a tool that lists its findings under a heading, see below
   // vacuum prints its rule table even when it passes (warnings only), so the rows wait for its verdict, printed after the table.
@@ -479,6 +489,7 @@ export function extractFindings(text, roots = []) {
         let body = trimmed.replace(/^[-*]\s+/, '');
         body = clean(body);
         add(stripTemp(`FAIL ${block}: ${stripTimes(body)}`));
+        recognised++;
         continue;
       }
       block = null;
@@ -523,7 +534,21 @@ export function extractFindings(text, roots = []) {
     }
     const header = FAIL_BLOCK.map((re) => re.exec(trimmed)).find(Boolean);
     if (header && !/^\s/.test(line)) { block = header[1]; continue; }
-    add(findingKey(raw, roots));
+    const key = findingKey(raw, roots);
+    if (key !== null && /^FAILED \S+$/.test(key) && /^\s*make(?:\[\d+\])?: \*\*\*/.test(line)) {
+      if (recognised === 0 && last !== null) add(`${key}: ${last}`);
+      recognised = 0;
+      last = null;
+      add(key);
+      continue;
+    }
+    add(key);
+    if (key !== null) recognised++;
+    else if (line.trim() && !/^\s*make(?:\[\d+\])?: /.test(line)) {
+      let l = line.trim();
+      for (const root of roots) l = l.split(root).join('<root>');
+      last = stripTemp(stripTimes(l)).replace(/\b\d+:\d+\b/g, "").replace(/:\d+(?::\d+)?(?=[:\s]|$)/g, "").replace(/\s+/g, " ").trim();
+    }
   }
   flushTests(null);
   // With -O, make's error line can follow output that had no final newline; the anchored reading above misses it.
@@ -744,6 +769,7 @@ export function gateEnv(ctx) {
     // workers and quick checks. 12 is above what `make -j3 ci` runs at once with the split packages.
     ACTIVEDIQ_TEST_PG_POOL: 'gate',
     ACTIVEDIQ_TEST_PG_MAX: process.env.ACTIVEDIQ_GATE_PG_MAX || '12',
+    ...(ctx.config?.dispatcher?.pre_merge?.test_pg_in_memory === true ? { ACTIVEDIQ_TEST_PG_TMPFS: '1' } : {}),
     ...ctx.gateExtraEnv,
   };
 }

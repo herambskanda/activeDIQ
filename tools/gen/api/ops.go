@@ -10,6 +10,7 @@ import (
 
 var (
 	permissionRe = regexp.MustCompile(`^[a-z][A-Za-z0-9_.:*-]*$`)
+	actionIDRe   = regexp.MustCompile(`^[a-z][a-z0-9]*\.[a-z][a-z0-9]*\.[a-z][a-z0-9_]*$`)
 	pathParamRe  = regexp.MustCompile(`\{([A-Za-z0-9]+)\}`)
 	classes      = []string{"read", "write", "bulk", "auth", "reveal", "secret", "anonymous"} // ADR-0004 rule 10
 	mediaJSON    = "application/json"
@@ -45,7 +46,7 @@ func (m *Model) parseOps(p *parser, doc Doc) {
 
 func (m *Model) parseOp(p *parser, op *Operation, raw Doc, where string) {
 	allowed := []string{"tags", "operationId", "summary", "description", "deprecated", "parameters", "requestBody", "responses", "security",
-		"x-permission", "x-activediq-scope", "x-activediq-stability", "x-activediq-sunset", "x-activediq-limits", "x-activediq-anonymous", "x-activediq-parity", "x-activediq-peer-ip"}
+		"x-permission", "x-activediq-scope", "x-activediq-stability", "x-activediq-sunset", "x-activediq-limits", "x-activediq-anonymous", "x-activediq-parity", "x-activediq-peer-ip", "x-activediq-action"}
 	for k := range raw {
 		if !contains(allowed, k) {
 			if strings.HasPrefix(k, "x-") {
@@ -95,6 +96,13 @@ func (m *Model) parseOp(p *parser, op *Operation, raw Doc, where string) {
 			p.fail(where, "x-activediq-peer-ip is true or absent")
 		}
 		op.PeerIP = b
+	}
+	if v, ok := raw["x-activediq-action"]; ok {
+		id, isStr := v.(string)
+		if !isStr || !actionIDRe.MatchString(id) {
+			p.fail(where, "x-activediq-action is an Action ID, <owner>.<noun>.<verb> (ADR-0005 rule 1), found %v", v)
+		}
+		op.Action = id
 	}
 	if (perm == "anonymous") != (op.Anonymous != "") {
 		p.fail(where, "x-permission: anonymous and x-activediq-anonymous go together")

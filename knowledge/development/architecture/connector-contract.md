@@ -6,7 +6,7 @@ status: review
 owner: heramb
 author: directory-engineer
 ticket: T-0064
-amended_by: T-0236 (§8.1 C17/C18 live rows, CC-WRITE-15, author solution-architect), T-0091 (v1.1, author solution-architect), T-0122 (v1.2, author solution-architect: TM-D23 rules 7-11), T-0230 (§8.9, author security-architect: TM-D25 rule 7 guard input), T-0240 (§8.9, author security-architect: group-based licensing, canonical keys), T-1124 (v1.3, author solution-architect: §5.6 `ReadReplicationStatus`, §5.7 replication-metadata decoder, §9.4a), T-1581 (v1.4, author solution-architect: §8.10 the first ten `WriteKind` values, `SecretValue`, CC-WK-01..31), T-1621 (§8.9 `DELETE` op, §8.10.9 security review, author security-architect), T-1567 (v1.5, author solution-architect: §5.9 `attr/tsprops` read-only `userParameters` decoder and `TsPropertiesValue`, wire-value identity gate, `NOT_CONFIRMED` readability proof, `not_filterable` schema flag, §8.10.4 OID-resolved deny-list and `AllowedAttr`, §9.4b CC-TS-01..10, fitness TS1-TS8; rounds 2 and 3 after review: shared `wirevalue` builder, as-built T-1623 deny-list and its delta, rights-check token set), T-1643 (§8.1 basis C20, §8.10.3 kinds 7/9/10, CC-WK-27/28/36-40, TM-D34, author security-architect), T-1730 (§8.10.3 kind 6 step-7 read mechanics, §8.10.9 R2 conflict resolved, §8.4 R15 (b) findings, CC-WK-32..35, author security-architect), T-1751 (§8.10.3 kind 6 step 4a, §8.10.9 R2 amendment, CC-WK-41..44, author security-architect), T-1632 (§8.10.9 DELETE as built; security review: delete of a manager also checked as CLEAR_MANAGER; author directory-engineer), T-1899 (v1.6, author solution-architect: §8.10 kinds 11-13 `GROUP_MEMBER_ADD`, `GROUP_MEMBER_REMOVE`, `COMPUTER_ACCOUNT_RESET`, CC-WK-45..62, §5.3a `ReadHeader.child_count` for OU delete, fitness GM1-GM4), T-1909 (§5.9.1 `Millis`, T7 Windows findings: ANSI/`W` twin rule, little-endian, inherit precedence, missing `CtxCfgFlags1`; author solution-architect), T-1735 (§8.4 R15 (b) rows as built: codes, `AD_RIGHT_KIND_LIST_CONTENTS`, author directory-engineer)
+amended_by: T-0236 (§8.1 C17/C18 live rows, CC-WRITE-15, author solution-architect), T-0091 (v1.1, author solution-architect), T-0122 (v1.2, author solution-architect: TM-D23 rules 7-11), T-0230 (§8.9, author security-architect: TM-D25 rule 7 guard input), T-0240 (§8.9, author security-architect: group-based licensing, canonical keys), T-1124 (v1.3, author solution-architect: §5.6 `ReadReplicationStatus`, §5.7 replication-metadata decoder, §9.4a), T-1581 (v1.4, author solution-architect: §8.10 the first ten `WriteKind` values, `SecretValue`, CC-WK-01..31), T-1621 (§8.9 `DELETE` op, §8.10.9 security review, author security-architect), T-1567 (v1.5, author solution-architect: §5.9 `attr/tsprops` read-only `userParameters` decoder and `TsPropertiesValue`, wire-value identity gate, `NOT_CONFIRMED` readability proof, `not_filterable` schema flag, §8.10.4 OID-resolved deny-list and `AllowedAttr`, §9.4b CC-TS-01..10, fitness TS1-TS8; rounds 2 and 3 after review: shared `wirevalue` builder, as-built T-1623 deny-list and its delta, rights-check token set), T-1643 (§8.1 basis C20, §8.10.3 kinds 7/9/10, CC-WK-27/28/36-40, TM-D34, author security-architect), T-1730 (§8.10.3 kind 6 step-7 read mechanics, §8.10.9 R2 conflict resolved, §8.4 R15 (b) findings, CC-WK-32..35, author security-architect), T-1751 (§8.10.3 kind 6 step 4a, §8.10.9 R2 amendment, CC-WK-41..44, author security-architect), T-1632 (§8.10.9 DELETE as built; security review: delete of a manager also checked as CLEAR_MANAGER; author directory-engineer), T-1899 (v1.6, author solution-architect: §8.10 kinds 11-13 `GROUP_MEMBER_ADD`, `GROUP_MEMBER_REMOVE`, `COMPUTER_ACCOUNT_RESET`, CC-WK-45..62, §5.3a `ReadHeader.child_count` for OU delete, fitness GM1-GM4), T-1909 (§5.9.1 `Millis`, T7 Windows findings: ANSI/`W` twin rule, little-endian, inherit precedence, missing `CtxCfgFlags1`; author solution-architect), T-1735 (§8.4 R15 (b) rows as built: codes, `AD_RIGHT_KIND_LIST_CONTENTS`, author directory-engineer), T-1757 (§8.10.3 kind 6 read set and §8.10.9 R2: `sAMAccountName`, author directory-engineer)
 binding_sources: blueprint §7.1-7.2, safe-primitives §3.6-3.7, domain-model DM-10, DM-13..DM-20, DM-24, DM-25, threat-model §6.2-§6.6 (TM-D1, TM-D2, TM-D4, TM-D5, TM-D23), §16.1 TM-R14..R17, §6.3 R1/R2 and TM-TB3-*, ADR-0005 rules 2, 4, 5, 7
 ---
 
@@ -1373,40 +1373,34 @@ T-0577):**
   window does not exist there. Callers must therefore pass a path inside the state directory made
   by `EnsureDir` (T-0596); a 0755 directory, such as the default of a test temp dir, is refused.
 - **The persisted reported set** (`baseline.json`, the file compared after a restart): its writes go
-  through `ownerfile.CreateTemp` (owner-only from creation, no window under an inherited ACL) and a
-  rename. **`Load` goes through `ownerfile.ReadFile` (T-0577):** it opens the path without following
-  a link (`O_NOFOLLOW` / `FILE_FLAG_OPEN_REPARSE_POINT`), checks the kind, owner and access **on the
+  through `ownerfile.Dir.WriteFile` (owner-only temporary file from creation, no window under an
+  inherited ACL, synced, renamed inside the held directory). **`Load` goes through
+  `ownerfile.Dir.ReadFile` (T-0577, T-1339):** it opens the name relative to the held directory
+  handle without following a link (`O_NOFOLLOW` / `FILE_FLAG_OPEN_REPARSE_POINT`), checks the kind, owner and access **on the
   open handle** (`fstat` / `GetSecurityInfo`) and reads from that same handle, so a path swapped for
-  a link after any check is refused with no foreign byte read. Unlike `OpenAppend`, `Load` never
+  a link after any check is refused with no foreign byte read. `Load` never
   corrects a wider file: bytes a wider ACL allowed others to write are not trusted. A link, a
   non-regular file, a foreign owner (Windows: not the service identity, SYSTEM or
   `BUILTIN\Administrators`), mode wider than 0600, or a DACL that is unprotected or grants anyone
   but the service identity and SYSTEM is `ErrBaselineUnsafe`; the run treats it as unreadable
   (`tier0_baseline_missing`, reason `unsafe_acl`) and the next completed run replaces the file. A
   recorded `baseline_acl_corrected` for `baseline.json` is not needed (nothing is corrected).
-- **The state directory** (T-0577). The directory holding these files is created or verified at
-  startup with `ownerfile.EnsureDir`: Unix mode 0700 owned by the euid; Windows owner = service
-  identity and a PROTECTED, inheritable DACL of the service identity and SYSTEM only (the
-  ProgramData default would let `BUILTIN\Users` create files in it, so a local user could pre-create
-  `baseline.json` or `records.log` and switch the shrink audit off). A directory that is wider, a
-  link, or owned by anyone else is `ErrDirUnsafe` and the connector refuses to start. `EnsureDir`
-  creates only the last path element, and `C:\ProgramData` lets `BUILTIN\Users` create subfolders,
-  so a local user could pre-create or rename the state directory (stale-baseline rollback).
-  **Chosen (T-0596, security review of T-0577): startup runs `EnsureDir` on the parent of `data_dir`
-  and then on `data_dir` itself**, before `dial.Load`, the AD bind or the tunnel dial-out
-  (`compose/connector.ensureStateDir`). The parent is therefore the connector's own state root
-  (for example `C:\ProgramData\skenzeriq\connector` holding `data`), not a shared directory such
-  as `/var/lib` or `C:\ProgramData`; if it is missing the connector creates it protected, and a
-  pre-existing one that is wider, linked or owned by anyone else is refused. The installer may
-  create it first, but only with the service identity and SYSTEM (no Administrators ACE, which
-  the check also refuses). A `data_dir` with no parent of its own (a filesystem root) is refused.
-  Any failure exits non-zero with `ErrStateDirUnsafe`, naming the directory, before any state is
-  read or written. Proven by unit tests on real directories (Unix modes: wider, symlink, foreign
-  owner, missing parent) and by the T-0577 Windows evidence for the DACL cases; a start on a
-  Windows host with the real service identity is a Windows-lab check (T-1208).
-- **The shrink-record file** (`records.log`, `rights.FileRecordSink`) is opened through
-  `ownerfile.OpenAppend`, so it is owner-only from creation; a trusted-owner file that was wider is
-  corrected and a `records_acl_corrected` line is written before the record.
+- **The state directory** (T-0577, T-1339). The connector creates or verifies it at startup with
+  `ownerfile.CreateDir` and refuses to start on error; the baseline and the records are opened
+  through `ownerfile.OpenDir` on every use. Both verify the directory **and its parent** on open
+  handles (T-1315): Unix mode 0700 owned by the euid with a parent owned by root or the euid and not
+  group/other-writable; Windows owner = service identity and a PROTECTED DACL of the service identity
+  and SYSTEM only, with a parent that is not a reparse point and that no other principal (besides
+  `BUILTIN\Administrators`) can create in, delete from or re-ACL. A squatted `ProgramData` parent
+  therefore cannot swap the directory (`ErrParentUnsafe`, `ErrDirUnsafe`, both surface as
+  `ErrBaselineUnsafe` from the store and sink, and nothing is written). The parent must exist
+  (installer-created; T-0596's parent-then-directory `EnsureDir` pair is superseded: startup runs `ownerfile.CreateDir(data_dir)` once in `compose/connector.ensureStateDir`, before `dial.Load`, the AD bind or the tunnel, and a `data_dir` with no parent of its own is refused with `ErrStateDirUnsafe`); an existing directory is never adopted or repaired. The path-based
+  `EnsureDir`/`CheckDir`/`ReadFile` were removed.
+- **The shrink-record file** (`records.log`, `rights.FileRecordSink`) is read and rewritten
+  atomically through the same held directory (one short line per shrink event, so the file stays
+  small). A file that is wider than owner-only, a link or foreign-owned is refused
+  (`ErrBaselineUnsafe`, the run ends `LOCAL_RECORD_FAILED`); it is no longer corrected in place, so
+  there is no `records_acl_corrected` line.
 
 After a restart, the first
 completed run compares against the persisted baseline, so a smaller verification issued right
@@ -1864,7 +1858,7 @@ field is a DN.
      absent makes the target `tier0`, basis `UNKNOWN`. (Measured on Windows Server 2025 for user, computer, group, contact and OU, T-1734: every class returned
      its set; contact and OU have no `objectSid` or UAC, as listed. CC-WK-35 W keeps it as a regression case.)
      *Optional set (T-1734: `msDS-AllowedToActOnBehalfOfOtherIdentity` and the computer's `isCriticalSystemObject` FALSE retained and readable; `sIDHistory` and `msDS-SecondaryKrbTgtNumber` retention `[UNVERIFIED — LAB: Windows]`, LDAP refuses to write either, so the lab cannot make the object):* `sIDHistory`, `memberOf`, `adminCount`, `msDS-AllowedToDelegateTo`,
-     `msDS-AllowedToActOnBehalfOfOtherIdentity`, `msDS-SecondaryKrbTgtNumber`, `isCriticalSystemObject`. An absent optional
+     `msDS-AllowedToActOnBehalfOfOtherIdentity`, `msDS-SecondaryKrbTgtNumber`, `isCriticalSystemObject`, `sAMAccountName` (T-1757: retained across a native CN rename, so C14 `AZUREADSSOACC$` and C4 `krbtgt`/`krbtgt_*` match on it as well as on `msDS-LastKnownRDN`; absent and unproven is `tier0` `UNKNOWN`). An absent optional
      attribute is **unreadable, `tier0` basis `UNKNOWN`**, unless the retained `nTSecurityDescriptor` from the same response,
      evaluated with the classifier's effective-rights helper (the one C17 uses) for the connection identity's token, grants
      Read Property on that attribute (its `schemaIDGUID`, its property set's `rightsGuid`, or all properties; GUIDs from the
@@ -2151,7 +2145,13 @@ left to the DC to refuse.
   As built, the check compares names only. A schema snapshot that gives OID 1.2.840.113556.1.4.138
   another ldapDisplayName would pass. The list gains an attributeID column, and step 4 refuses when
   the resolved attribute's OID **or** its lower-cased name is listed.
-- **`write.CheckAttribute(desc, schema) (AllowedAttr, error)` and the token** (**T-1740**). Steps
+- **`write.CheckAttribute(desc, schema) (AllowedAttr, error)` and the token** (**T-1740, done**; the
+  as-built list below is the pre-T-1740 shape, now behind `CheckAttribute` in `write/attr.go`;
+  `isDenied` is unexported and called only from it; `prepareEdits` calls it; `edit` carries an
+  `AllowedAttr`; the fixed system names the product writes itself stay literals inside `write/ops`,
+  which is the LDAP-send layer and not a `WriteOp` body; TS2(e) is the `attrtoken` analyzer in
+  `tools/analyzers`, fixtures in its `testdata`; there is no `psx` package yet, so its half of the
+  rule is covered by fixture only). Steps
   1-4 move behind one entry point. `AllowedAttr` has only an unexported constructor, and a `WriteOp`
   body or a `psx` operation takes `AllowedAttr`, never a bare `string` (TS2(e) runs from T-1740).
   T-1740 also reconciles §8.10.9's "a numeric OID is `ATTRIBUTE_NOT_ALLOWED`" with the code, which
@@ -2319,7 +2319,7 @@ The show-deleted control OID `1.2.840.113556.1.4.417` is confirmed (T-1628, §8.
 object's retained attributes **and its group links**, so it re-grants every retained membership.
 Add to the fixed read set: `msDS-AllowedToDelegateTo` and `msDS-AllowedToActOnBehalfOfOtherIdentity`
 (C12), `msDS-SecondaryKrbTgtNumber` and `msDS-LastKnownRDN` (C4, and C14 by the pre-deletion name, since a
-deleted object's `name` is mangled), `adminCount`, the `isCriticalSystemObject` flag, and the retained
+deleted object's `name` is mangled), `sAMAccountName` (**amended T-1757**: C4 and C14 also match the retained account name, because a native rename of the CN before deletion changes the last known RDN but not `sAMAccountName`, which the live rules c4 and c14 match), `adminCount`, the `isCriticalSystemObject` flag, and the retained
 `nTSecurityDescriptor` (the owner and the callback ACEs of C17/C18 on the object itself, read as
 a typed descriptor, never SDDL). C5 is judged on `userAccountControl` alone when `nTDSDSA` is unreadable
 (`SERVER_TRUST_ACCOUNT` or `PARTIAL_SECRETS_ACCOUNT` is `tier0` without corroboration). Any item
@@ -2396,9 +2396,11 @@ keys, attribute names `set:`, `add:`, `del:`, `clr:` and the typed value prefixe
   or kind 7) run first, before any directory call (CC-WK-29). A second arm is not expressible (`oneof`).
 - **Vet runs before the property guard.** Deny-list, limits and shape of the edits are checked from the
   typed change alone (`WriteOp.Vet`), so a denied attribute is `ATTRIBUTE_NOT_ALLOWED` and never a
-  Tier-0 or rule refusal that would disclose designation state. Attribute names must be
-  ldapDisplayNames of the schema snapshot: a numeric OID or an option (`;binary`) is
-  `ATTRIBUTE_NOT_ALLOWED`.
+  Tier-0 or rule refusal that would disclose designation state. An option (`;binary`) is
+  `ATTRIBUTE_NOT_ALLOWED`. *Amended by T-1740:* a numeric OID is **not** refused as such. `CheckAttribute`
+  resolves it through the schema snapshot's OID alias to the ldapDisplayName and applies the list to
+  the name and to the OID, so a listed attribute is refused in either spelling and an OID the snapshot
+  does not know is refused as unknown. The code was right and the earlier wording was the shorthand.
 - **No `isSingleValued` in the schema snapshot,** so `NotMultiValued` is the DC's refusal and surfaces
   as `INVALID_ARGUMENT` `DirectoryRefused`, not as a connector pre-check.
 - **Kind 3 and the guard.** The target is removed by the write, so step 9 (re-evaluation after the
@@ -2907,7 +2909,7 @@ Job `fitness-connector-repl` (owner `devops-engineer`, follow-up ticket below). 
 | RX5 | proto (`fitness-proto` P9) | `ReadReplicationStatusRequest` has a `string`, `bytes` or `Dn` field, an `Any`, a `bool` named like a binary or raw switch, or `ReplicationAttribute` loses a value or reuses a number; the RPC is not server-streaming; `OPERATION_READ_REPLICATION_STATUS` is not 9; `reserved_test.go` RPC count is not ten | §5.6 rules 3, 9; contract rules 1, 2, 4, 5 |
 | RX6 | test | `TestReadReplicationStatus_no_repsFrom`: the attribute names the LDAP layer may request for this call are exactly the four in `ReplicationAttribute`; `repsFrom` and `repsTo` appear in no non-test file of `internal/connector/**` | §5.6 rule 3 |
 
-**RX1 allow-list (T-1724).** `tools/fitness/connectorrepl/xmlusers.txt` currently names two files outside `replxml` that import `encoding/xml`, neither of which reads an `msDS-Repl*` value: `internal/agentmodules/addc/render.go` (Windows event XML from `EvtRender` on the agent host) and `internal/platform/authn/sso/saml/document.go` (SAML assertions, FIT-SSO-1). RX1 fails when a file is listed there but not named on this page, when a file outside the list imports `encoding/xml`, and when a listed file no longer does. The job also runs RX2 to RX4 and RX6 statically and through bound tests; RX5 is in `fitness-proto` (rule `RX5`). `make fitness-connector-repl` is part of `make fitness`; `make fitness-connector-repl-fuzz` (60 s per target) is part of `make ci`; `make fitness-connector-repl-nightly` (10 min per target) runs in `.github/workflows/fitness-nightly.yml`.
+**RX1 allow-list (T-1724).** `tools/fitness/connectorrepl/xmlusers.txt` currently names three files outside `replxml` that import `encoding/xml`, none of which reads an `msDS-Repl*` value: `internal/agentmodules/addc/render.go` (Windows event XML from `EvtRender` on the agent host) and `internal/platform/authn/sso/saml/document.go` (SAML assertions, FIT-SSO-1), and `internal/platform/chartimg/draw.go` (writes chart SVG for the HTML export with `xml.Encoder` tokens so every value is escaped; it parses nothing, T-2135). RX1 fails when a file is listed there but not named on this page, when a file outside the list imports `encoding/xml`, and when a listed file no longer does. The job also runs RX2 to RX4 and RX6 statically and through bound tests; RX5 is in `fitness-proto` (rule `RX5`). `make fitness-connector-repl` is part of `make fitness`; `make fitness-connector-repl-fuzz` (60 s per target) is part of `make ci`; `make fitness-connector-repl-nightly` (10 min per target) runs in `.github/workflows/fitness-nightly.yml`.
 
 
 ## Fitness functions added in v1.5 (T-1567)

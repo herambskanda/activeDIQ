@@ -565,6 +565,40 @@ func TestRestoreStatesTargetAndNewParent(t *testing.T) {
 	}
 }
 
+// T-1830: a move also touches the new parent; the connector refuses a context that
+// lacks its statement (step 6), so the server states the target and the new parent.
+func TestBuildStatesNewParentOfMove(t *testing.T) {
+	const newParent = "6f1c2a40-0000-4000-8000-0000000000b7"
+	tg := authority.TargetRef{Connection: adConn, GUID: objGUID, NC: ncGUID}
+	attrs := func(extra ...step.Attr) []step.Attr {
+		return append([]step.Attr{{Name: AttrNewParent, Values: []string{newParent}}, {Name: AttrNewParentNC, Values: []string{ncGUID}}}, extra...)
+	}
+	for name, op := range map[string]WriteOp{
+		"move": {DigestKind: DigestObjectMove, Target: tg, Attrs: attrs()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig()
+			got, err := r.builder(t).Build(context.Background(), StagePlan, op)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var objs []string
+			for _, s := range got.Context.Statements {
+				objs = append(objs, formatUUID(s.GetObject().GetValue()))
+			}
+			if len(objs) != 2 || objs[0] != objGUID || objs[1] != newParent {
+				t.Fatalf("statements for %v, want target and new parent", objs)
+			}
+		})
+	}
+	// a malformed new parent is refused, not skipped
+	r := newRig()
+	bad := WriteOp{DigestKind: DigestObjectMove, Target: tg, Attrs: []step.Attr{{Name: AttrNewParent, Values: []string{"nope"}}, {Name: AttrNewParentNC, Values: []string{ncGUID}}}}
+	if _, err := r.builder(t).Build(context.Background(), StagePlan, bad); !isReason(err, ReasonBadRef) {
+		t.Fatalf("got %v", err)
+	}
+}
+
 // Kinds 11 and 12 touch the group and the member: both get a correlation statement (contract §8.10.3).
 func TestTouchedGroupKindsIncludeMember(t *testing.T) {
 	const grp, mem = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"

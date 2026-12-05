@@ -223,7 +223,7 @@ func mapVerifyErr(err error) error {
 	switch {
 	case errors.Is(err, agentpolicy.ErrNotAnchored):
 		return errNotAnchored
-	case errors.Is(err, agentpolicy.ErrReplay), errors.Is(err, agentpolicy.ErrKeysetReplay):
+	case errors.Is(err, agentpolicy.ErrReplay), errors.Is(err, agentpolicy.ErrKeysetReplay), errors.Is(err, agentpolicy.ErrSeqJump):
 		return errReplay
 	case errors.Is(err, agentpolicy.ErrExpired):
 		return errExpired
