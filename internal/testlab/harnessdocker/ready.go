@@ -3,6 +3,7 @@ package harnessdocker
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -11,6 +12,35 @@ import (
 // InitArgs returns the `docker run` arguments that make a throw-away PostgreSQL initialise faster: initdb
 // otherwise ends by syncing the whole new data directory to disk, which stalls on a busy machine.
 func InitArgs() []string { return []string{"-e", "POSTGRES_INITDB_ARGS=--no-sync"} }
+
+// MemoryEnv set to "1" keeps a throw-away PostgreSQL's data directory in memory instead of on the disk.
+const MemoryEnv = "ACTIVEDIQ_TEST_PG_TMPFS"
+
+// DataArgs returns the `docker run` arguments that put the data of a PostgreSQL container of image on a
+// tmpfs, or none unless MemoryEnv asks for it. The directory is the volume the image itself declares (it moved
+// up in 18), so an overridden or oddly labelled image is mounted where it keeps its data. An image that is not
+// here yet cannot be asked, and keeps its data on the disk.
+func DataArgs(image string) []string {
+	if os.Getenv(MemoryEnv) != "1" {
+		return nil
+	}
+	out, err := exec.Command("docker", "image", "inspect", "-f", "{{range $dir, $_ := .Config.Volumes}}{{println $dir}}{{end}}", image).Output()
+	if err != nil {
+		return nil
+	}
+	return tmpfsArgs(strings.Fields(string(out)))
+}
+
+// tmpfsArgs mounts a tmpfs on each PostgreSQL directory among the declared volumes.
+func tmpfsArgs(volumes []string) []string {
+	var args []string
+	for _, dir := range volumes {
+		if dir == "/var/lib/postgresql" || dir == "/var/lib/postgresql/data" {
+			args = append(args, "--tmpfs", dir+":size=2g")
+		}
+	}
+	return args
+}
 
 const (
 	// ReadyTimeout bounds how long a new PostgreSQL container may take to answer. With --no-sync, 20 starts
