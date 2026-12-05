@@ -12,7 +12,8 @@ import (
 // relation, {in_scope.<anchor>} a MaskAnchor's scope flag,
 // {roll.<rollup>.<count>} a count the compiler aggregated once for the whole statement (Rollup),
 // {arg.<name>} a run input of kind Days or HourMask declared in Dataset.Args, bound as a numbered
-// parameter. A fragment names no table.
+// parameter, {svc_patterns} the tenant's service-account name patterns as one bound text[] of escaped
+// LIKE patterns (read it with ILIKE ANY). A fragment names no table.
 type Fragment struct{ text string }
 
 // SQL builds a Fragment. text must be a compile-time constant.
@@ -29,13 +30,14 @@ func (f Fragment) String() string { return f.text }
 type SlotKind uint8
 
 const (
-	SlotLiteral SlotKind = iota // constant SQL text
-	SlotBase                    // {t}
-	SlotNow                     // {now}
-	SlotRel                     // {rel.<id>}
-	SlotInScope                 // {in_scope.<anchor>}
-	SlotRoll                    // {roll.<rollup>.<count>}: the row's count from a Rollup, 0 when it has none
-	SlotArg                     // {arg.<name>}: a run input bound as $n (F-1)
+	SlotLiteral     SlotKind = iota // constant SQL text
+	SlotBase                        // {t}
+	SlotNow                         // {now}
+	SlotRel                         // {rel.<id>}
+	SlotInScope                     // {in_scope.<anchor>}
+	SlotRoll                        // {roll.<rollup>.<count>}: the row's count from a Rollup, 0 when it has none
+	SlotArg                         // {arg.<name>}: a run input bound as $n (F-1)
+	SlotSvcPatterns                 // {svc_patterns}: the run's bound text[] of LIKE patterns
 )
 
 // Part is one piece of a parsed fragment: literal SQL, or a slot with its anchor/relation ID.
@@ -115,6 +117,8 @@ func parseSlot(name string) (Part, error) {
 		return Part{Kind: SlotBase}, nil
 	case "now":
 		return Part{Kind: SlotNow}, nil
+	case "svc_patterns":
+		return Part{Kind: SlotSvcPatterns}, nil
 	}
 	if id, ok := strings.CutPrefix(name, "rel."); ok && AnchorID(id).Valid() {
 		return Part{Kind: SlotRel, ID: AnchorID(id)}, nil

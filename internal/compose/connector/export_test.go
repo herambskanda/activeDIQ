@@ -8,7 +8,6 @@ import (
 	"github.com/skenzeriq/activediq/internal/connector/service"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/dial"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/tunnelclient"
-	"github.com/skenzeriq/activediq/internal/platform/ownerfile"
 )
 
 // Test seams for the external tests: the real Run with substituted dial-out and AD session.
@@ -38,7 +37,7 @@ func RunReal(ctx context.Context, cfg config.Config,
 	load func(string) (*dial.State, error),
 	open func(context.Context, Local, *slog.Logger) (*Backend, error),
 	serve func(context.Context, tunnelclient.Config)) error {
-	return run(ctx, cfg, env{ensureDir: ownerfile.EnsureDir, load: load, open: open, serve: serve})
+	return run(ctx, cfg, env{ensureDir: createStateDir, load: load, open: open, serve: serve})
 }
 
 // OpenBackend is the real AD-session assembly, for the lab-tagged end-to-end test.

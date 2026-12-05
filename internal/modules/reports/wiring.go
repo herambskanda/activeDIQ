@@ -63,7 +63,7 @@ func (m *Module) build() (*wiring, error) {
 	}
 	cat := &lateLibrary{}
 	svc := &run.Service{DB: d.DB, Jobs: d.Jobs, Scopes: d.ReadScopes, Audit: d.Audit, Catalog: cat, Codec: Codec{},
-		Fresh: inventoryFreshness{r: m.dir.Inventory}}
+		Fresh: inventoryFreshness{r: m.dir.Inventory}, Patterns: inventory.ServiceAccountPatterns{}}
 	if pd := m.dir.PerDC; pd != nil { // a nil pointer in an interface would defeat the run's nil check
 		svc.PerDC, svc.PerDCDCs = pd, pd
 	}
@@ -74,6 +74,7 @@ func (m *Module) build() (*wiring, error) {
 			return nil, fmt.Errorf("reports: blob store: %w", err)
 		}
 		exports.Blob = bs
+		svc.Blobs = bs
 	}
 	h := &Handlers{Runs: svc, Exports: exports, Library: cat}
 	w := &wiring{runs: svc, exports: exports, cat: cat, handlers: h}
@@ -209,6 +210,15 @@ func (l *lateLibrary) Definition(id string, version int) (run.Definition, bool) 
 	}
 	return run.Definition{}, false
 }
+
+func (l *lateLibrary) DatasetOf(id report.DatasetID) (ds report.Dataset, sqlDS reportsql.Dataset, ok bool) {
+	if lib := l.lib.Load(); lib != nil {
+		return lib.DatasetOf(id)
+	}
+	return ds, sqlDS, false
+}
+
+var _ run.DatasetCatalog = (*lateLibrary)(nil)
 
 // inventoryFreshness reads the sync watermarks of the connections a result covers from the inventory
 // reader (D6) and hands the run path the label and the threshold it used.

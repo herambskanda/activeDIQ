@@ -48,8 +48,7 @@ func (s *startTrace) hooks(t *testing.T) (func(string) (*dial.State, error),
 		func(context.Context, tunnelclient.Config) { s.events = append(s.events, "serve") }
 }
 
-// T-0596 AC1/AC3: both the state root (the parent) and the state directory are ensured, in that
-// order, before any enrolment state is read, the AD session opened or the tunnel dialled.
+// T-0596 AC1/AC3, T-1339: the state directory (its parent verified by ownerfile) is ensured before any enrolment state is read, the AD session opened or the tunnel dialled.
 func TestStartEnsuresStateDirBeforeAnyStateIsTouched(t *testing.T) {
 	var tr startTrace
 	ensure := func(d string) error { tr.events = append(tr.events, "ensure "+d); return nil }
@@ -58,7 +57,7 @@ func TestStartEnsuresStateDirBeforeAnyStateIsTouched(t *testing.T) {
 	if err := connector.RunWithEnsure(context.Background(), cfgWithDataDir(t, filepath.Join(root, "data")), ensure, load, open, serve); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"ensure " + root, "ensure " + filepath.Join(root, "data"), "load", "open", "serve"}
+	want := []string{"ensure " + filepath.Join(root, "data"), "load", "open", "serve"}
 	if fmt.Sprint(tr.events) != fmt.Sprint(want) {
 		t.Fatalf("start order %v, want %v", tr.events, want)
 	}
@@ -69,7 +68,7 @@ func TestStartEnsuresStateDirBeforeAnyStateIsTouched(t *testing.T) {
 func TestStartRefusesOnUnsafeStateDir(t *testing.T) {
 	root := filepath.Join(string(filepath.Separator), "srv", "diq")
 	data := filepath.Join(root, "data")
-	for _, bad := range []string{data, root} {
+	for _, bad := range []string{data} {
 		t.Run(bad, func(t *testing.T) {
 			var tr startTrace
 			ensure := func(d string) error {
@@ -150,14 +149,15 @@ func TestStartWithRealOwnerfileCheck(t *testing.T) {
 			t.Fatalf("state dir not created 0700: %v %v", fi, e)
 		}
 	})
-	t.Run("parent created when missing", func(t *testing.T) {
+	t.Run("missing parent is refused, nothing created", func(t *testing.T) {
 		base := mk(t, 0o700)
 		root := filepath.Join(base, "diq")
-		if err, ev := run(t, root, filepath.Join(root, "data")); err != nil || len(ev) != 3 {
+		err, ev := run(t, root, filepath.Join(root, "data"))
+		if err == nil || len(ev) != 0 {
 			t.Fatalf("err %v events %v", err, ev)
 		}
-		if fi, e := os.Stat(root); e != nil || fi.Mode().Perm() != 0o700 {
-			t.Fatalf("parent not created 0700: %v %v", fi, e)
+		if _, e := os.Stat(root); e == nil {
+			t.Fatal("missing parent was created")
 		}
 	})
 	t.Run("existing safe state directory", func(t *testing.T) {
@@ -184,10 +184,10 @@ func TestStartWithRealOwnerfileCheck(t *testing.T) {
 			t.Fatalf("err %v events %v", err, ev)
 		}
 	})
-	t.Run("parent wider than owner-only", func(t *testing.T) {
-		root := mk(t, 0o755)
+	t.Run("parent writable by group/other", func(t *testing.T) {
+		root := mk(t, 0o777)
 		err, ev := run(t, root, filepath.Join(root, "data"))
-		if !errors.Is(err, ownerfile.ErrDirUnsafe) || !strings.Contains(err.Error(), root) || len(ev) != 0 {
+		if !errors.Is(err, ownerfile.ErrParentUnsafe) || len(ev) != 0 {
 			t.Fatalf("err %v events %v", err, ev)
 		}
 		if _, e := os.Stat(filepath.Join(root, "data")); e == nil {
@@ -205,24 +205,4 @@ func TestStartWithRealOwnerfileCheck(t *testing.T) {
 			t.Fatalf("err %v events %v", err, ev)
 		}
 	})
-}
-
-// A parent owned by someone else (root, for an unprivileged test run) is refused, and nothing is created under it.
-func TestStartRefusesParentOwnedBySomeoneElse(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("needs a root-owned directory and an unprivileged euid")
-	}
-	if fi, err := os.Stat("/usr"); err != nil || !fi.IsDir() {
-		t.Skip("no /usr")
-	}
-	var tr startTrace
-	load, open, serve := tr.hooks(t)
-	data := "/usr/diq-t0596-data"
-	err := connector.RunReal(context.Background(), cfgWithDataDir(t, data), load, open, serve)
-	if !errors.Is(err, ownerfile.ErrDirUnsafe) || len(tr.events) != 0 {
-		t.Fatalf("err %v events %v", err, tr.events)
-	}
-	if _, e := os.Stat(data); e == nil {
-		t.Fatal("state directory created under a foreign-owned parent")
-	}
 }

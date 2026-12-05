@@ -146,7 +146,7 @@ func (c *Ctx) runCheck(a Activation, argv []string, subject, what string, add fu
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {
-		add(a.Check, fmt.Sprintf("%s activates %s and its %scheck %q fails: %v\n%s", subject, a.Check, what, strings.Join(argv, " "), err, tail(out.String(), 20)))
+		add(a.Check, fmt.Sprintf("%s activates %s and its %scheck %q fails: %v\n%s", subject, a.Check, what, strings.Join(argv, " "), err, failureTail(out.String())))
 		return false
 	}
 	return true
@@ -285,6 +285,24 @@ func (c *Ctx) commandProblem(argv []string) string {
 		}
 	}
 	return ""
+}
+
+// failureTail is what a failed check's finding quotes: the lines that name a failed Go test, wherever they are, and the
+// last 40 lines. The last lines alone lost the test's name when it logged on after failing (P3, 2026-12-05).
+func failureTail(s string) string {
+	const n = 40
+	end := tail(s, n)
+	lines := strings.Split(s, "\n")
+	var named []string
+	for _, l := range lines[:max(0, len(strings.Split(strings.TrimRight(s, "\n"), "\n"))-n)] {
+		if strings.HasPrefix(strings.TrimSpace(l), "--- FAIL:") && len(named) < 20 {
+			named = append(named, l)
+		}
+	}
+	if len(named) == 0 {
+		return end
+	}
+	return strings.Join(named, "\n") + "\n[...]\n" + end
 }
 
 func tail(s string, n int) string {

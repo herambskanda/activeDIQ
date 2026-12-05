@@ -291,10 +291,13 @@ hold a stale value: the row shows "as of <time> from <DC>".
 | 7 | Otherwise | Expires on that date (shown with days remaining) |
 
 The effective maximum age is the PSO's `msDS-MaximumPasswordAge` if a PSO applies, else the domain's
-`maxPwdAge`. Only the minimum signed 64-bit value is documented as "never" for a maximum age (MS-ADTS). A stored 0
-is **Unknown (input missing)** until the Windows lab records what each tool writes (LAB-PW-09, LAB-PW-11);
-the earlier text treated 0 as "never", which Samba does but Microsoft does not document (T-1016). A stored
-0 or the minimum value for a *lockout duration* is documented as "until an admin unlocks". Order 4 is the
+`maxPwdAge`. Only the minimum signed 64-bit value is documented as "never" for a maximum age (MS-ADTS), and LAB-PW-11
+(Windows Server 2025 dc1, T-1549, `knowledge/development/runbooks/windows-lab-runs/T-1549-lab-pw-11-20261106.md`)
+confirmed it: `Set-ADDefaultDomainPasswordPolicy -MaxPasswordAge 0`, `net accounts /maxpwage:unlimited` and
+`New-ADFineGrainedPasswordPolicy -MaxPasswordAge 0` all store the minimum value, and an LDAP write of 0 is refused
+by the DC. A raw stored 0 therefore does not come from Windows; it stays **Unknown (input missing)** (Samba
+treats it as never, Microsoft does not, T-1016). A stored 0 or the minimum value for a *lockout duration* is
+documented as "until an admin unlocks". Order 4 is the
 DC's own password-expired bit, which is set for `pwdLastSet = 0`: the counts reconcile as
 `count(DC bit) = must change + expired` over non-exempt users (LAB-PW-05).
 
@@ -429,10 +432,15 @@ walk:
 
 ### 6.7 Probable service accounts (E2)
 
-A user is "probable service account" when it has a `servicePrincipalName` **or** both
-`DONT_EXPIRE_PASSWORD` is set and its logon name matches a tenant-editable pattern list. The
-default list is empty at install, so the default signal is the SPN. Signals come from the benchmark's
-T18 list (SPN, never-expires password, naming pattern). Rules:
+A user is "probable service account" when any one of three legs fires: it has a
+`servicePrincipalName`, `DONT_EXPIRE_PASSWORD` is set, or its logon name matches a tenant-editable
+pattern list (T-1476 settled the legs as independent; an earlier draft required the flag and a
+pattern together). A pattern is literal text matched case-insensitively anywhere in the logon name
+(`%`, `_`, quotes and backslashes are ordinary characters); the list is per tenant and empty at
+install. `krbtgt` is never flagged. The reason column names the leg, first match wins:
+`spn_set`, `password_never_expires`, `name_pattern`. A leg whose input was not read is unknown, and
+the signal is unknown only when no known leg fired. Signals come from the benchmark's T18 list
+(SPN, never-expires password, naming pattern). Rules:
 - on USR-03 (Inactive Users) and PWD-01 (expired and soon-to-expire) the group is **hidden by
   default** and the header says "7 probable service accounts hidden · Show";
 - every flagged row shows its reason ("servicePrincipalName set"); none is deleted from the data;

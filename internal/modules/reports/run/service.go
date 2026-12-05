@@ -16,6 +16,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/audit/chain"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/blob"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/report"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -64,6 +65,7 @@ type Operation string
 const (
 	OpGet          Operation = "get"
 	OpPage         Operation = "page"
+	OpRowDetail    Operation = "row_detail"
 	OpCancel       Operation = "cancel"
 	OpRetry        Operation = "retry"
 	OpExportCreate Operation = "export_create"
@@ -117,6 +119,12 @@ type ParamsCodec interface {
 	Decode(raw jsontext.Value, def report.Definition) (report.RunParams, error)
 }
 
+// ServiceAccountPatterns loads the tenant's logon-name patterns for the probable-service-account
+// signal, inside the run's tenant transaction (RLS is the tenant boundary).
+type ServiceAccountPatterns interface {
+	Load(ctx context.Context, tx store.Tx) ([]store.LikePattern, error)
+}
+
 // FreshnessSource reads the sync watermarks of the connections a result covers (§6.4). It runs its own
 // short transaction, which is why it is read before the result cursor opens.
 type FreshnessSource interface {
@@ -141,8 +149,10 @@ type Service struct {
 	Catalog Catalog
 	Codec   ParamsCodec
 	Fresh   FreshnessSource
-	Now     func() time.Time
-	RowCap  int
+	// Patterns supplies the tenant's service-account name patterns (reportsql.Inputs); nil means none.
+	Patterns ServiceAccountPatterns
+	Now      func() time.Time
+	RowCap   int
 	// PerDC reads the DCs for USR-04 and PWD-03 and PerDCDCs counts them before the first read (reports.md
 	// §6.5); both are needed to run a per-DC report, and without them such a run fails connection_unavailable.
 	PerDC    report.PerDCReader
@@ -151,6 +161,14 @@ type Service struct {
 	PerDCReadCap int
 	// Log receives the loss of a read_denied event (slog.Default when nil).
 	Log *slog.Logger
+	// Blobs is the export file store whose expired files the retention job removes (blob.Sweep).
+	// Nil when no blob store is configured.
+	Blobs BlobSweeper
+}
+
+// BlobSweeper removes expired blobs; blob.Store satisfies it.
+type BlobSweeper interface {
+	Sweep(ctx context.Context) (blob.SweepResult, error)
 }
 
 func (s *Service) log() *slog.Logger {

@@ -1,0 +1,10 @@
+--- PASS: Test_member_change_alone_is_an_edited_row_and_noise_row_is_not_reused (29.69s)
+    --- PASS: Test_member_change_alone_is_an_edited_row_and_noise_row_is_not_reused/pg16 (17.25s)
+    --- PASS: Test_member_change_alone_is_an_edited_row_and_noise_row_is_not_reused/pg18 (12.44s)
+--- PASS: Test_credential_permissions_and_unknown_kinds (4.13s)
+    --- PASS: Test_credential_permissions_and_unknown_kinds/pg16 (2.91s)
+    --- PASS: Test_credential_permissions_and_unknown_kinds/pg18 (1.22s)
+--- PASS: Test_change_links_to_the_activediq_operation (5.41s)
+    --- PASS: Test_change_links_to_the_activediq_operation/pg16 (3.72s)
+    --- PASS: Test_change_links_to_the_activediq_operation/pg18 (1.69s)
+ok  	github.com/skenzeriq/activediq/internal/directory/inventory	45.771s
