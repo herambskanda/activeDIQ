@@ -87,7 +87,7 @@ var wkCases = []wkCase{
 // wkKnownGaps: a wired kind whose cases its ticket did not land. Each entry names the ticket that closes
 // it; the case skips visibly (never passes) and FAILS once the case is covered, so the entry is deleted.
 var wkKnownGaps = map[string]string{
-	"CC-WK-19": "T-2554", "CC-WK-20": "T-2554", "CC-WK-21": "T-2554", "CC-WK-22": "T-2554", "CC-WK-23": "T-2554",
+	"CC-WK-20": "T-2554", "CC-WK-22": "T-2554", "CC-WK-23": "T-2554",
 }
 
 var wkGates = regexp.MustCompile(`^(kind-wired:[A-Z_]+|samba-lab|windows-lab|fault-proxy)$`)
