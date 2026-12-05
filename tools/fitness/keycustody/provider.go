@@ -13,7 +13,7 @@ import (
 //
 // Allowlist, judged per occurrence of the name (case-insensitive: Windows variable names are):
 //  1. a line carrying `fitness-allow(FF-KEY-3): T-<id>` (a reviewed exception; the ticket id is the review);
-//  2. an empty value (NAME=, NAME: "", "NAME": "") or only the required form ${ACTIVEDIQ_KEK_PROVIDER:?msg} / ${ACTIVEDIQ_KEK_PROVIDER?msg} (VAR must be the provider name itself);
+//  2. an empty value (NAME=, NAME: "", "NAME": "") or only the required form ${<provider name>:?msg} / ${<provider name>?msg} (VAR must be the provider name itself);
 //  3. a compose pass-through `- NAME` or a Dockerfile `ARG NAME` with no value;
 //  4. a read: ${NAME:?msg}, ${NAME?msg}, ${NAME:-} (empty default), GetEnvironmentVariable("NAME"[, scope]),
 //     os.getenv/os.environ.get/LookupEnv("NAME") with no default, Test-Path Env:NAME, or $env:NAME not on the
