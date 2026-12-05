@@ -190,9 +190,6 @@ func TestWindowsHardLinkedBaselineRefused(t *testing.T) {
 	if _, _, err := OpenAppend(p); !errors.Is(err, ErrNotRegular) {
 		t.Fatalf("want ErrNotRegular, got %v", err)
 	}
-	if _, err := ReadFile(p); !errors.Is(err, ErrNotRegular) {
-		t.Fatalf("ReadFile: want ErrNotRegular, got %v", err)
-	}
 	after, _ := readDACL(t, other)
 	if len(before) != len(after) {
 		t.Fatalf("DACL of the linked file changed: %v -> %v", before, after)

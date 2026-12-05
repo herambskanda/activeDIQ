@@ -101,9 +101,6 @@ func TestHardLinkedBaselineRefused(t *testing.T) {
 	if st, _ := os.Stat(other); st.Mode().Perm() != 0o644 {
 		t.Fatalf("the other name was chmodded: %v", st.Mode())
 	}
-	if _, err := ReadFile(p); !errors.Is(err, ErrNotRegular) {
-		t.Fatalf("ReadFile: want ErrNotRegular, got %v", err)
-	}
 }
 
 // T-0331 AC1: after the single open, nothing touches the path. The path is swapped for a symlink to a

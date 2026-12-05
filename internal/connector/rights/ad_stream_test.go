@@ -5,7 +5,6 @@ import (
 	"errors"
 	"github.com/skenzeriq/activediq/internal/connector/provider"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -164,14 +163,14 @@ type epochFix struct {
 }
 
 func newEpochFix(t *testing.T) *epochFix {
-	d := privDir(t)
-	return &epochFix{d, FileBaselineStore{filepath.Join(d, "baseline.json")}, FileRecordSink{filepath.Join(d, "records.log")}}
+	d := stateDir(t)
+	return &epochFix{d, FileBaselineStore{d, "baseline.json"}, FileRecordSink{d, "records.log"}}
 }
 
 func (e *epochFix) state() *EpochState { return NewEpochState(e.store, e.sink, nil) }
 
 func (e *epochFix) records(t *testing.T) string {
-	b, _ := os.ReadFile(e.sink.Path)
+	b, _ := os.ReadFile(e.sink.Path())
 	return string(b)
 }
 
@@ -237,7 +236,7 @@ func TestBaselineMissing(t *testing.T) {
 	if _, err := ep.Complete(ctx, "v1", in(tier0.Designated, 1, 2)); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(fx.store.Path); err != nil {
+	if err := os.Remove(fx.store.Path()); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := ep.Complete(ctx, "v2", in(tier0.Designated, 1)); err != nil || n != 1 {
@@ -247,20 +246,20 @@ func TestBaselineMissing(t *testing.T) {
 		t.Fatalf("missing recorded for run 1 and run 2:\n%s", fx.records(t))
 	}
 	// after a restart with no baseline the comparison is skipped
-	if err := os.Remove(fx.store.Path); err != nil {
+	if err := os.Remove(fx.store.Path()); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := fx.state().Complete(ctx, "v3", nil); err != nil || n != 0 {
 		t.Fatalf("restart without baseline: %d %v", n, err)
 	}
 	// a corrupt file is "unreadable": same
-	if err := os.WriteFile(fx.store.Path, []byte("{nope"), 0o600); err != nil {
+	if err := os.WriteFile(fx.store.Path(), []byte("{nope"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := fx.state().Complete(ctx, "v4", nil); err != nil || n != 0 {
 		t.Fatalf("corrupt baseline: %d %v", n, err)
 	}
-	if info, err := os.Stat(fx.store.Path); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(fx.store.Path()); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("baseline mode %v %v", info, err)
 	}
 }

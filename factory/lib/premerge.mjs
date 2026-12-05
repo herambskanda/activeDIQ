@@ -433,6 +433,10 @@ export function extractFindings(text, roots = []) {
   const found = new Map();
   const add = (key, n = 1) => { if (key !== null) found.set(key, (found.get(key) ?? 0) + n); };
   const clean = (s) => { for (const root of roots) s = s.split(root).join('<root>'); return s; };
+  // T-1495: the output since the previous `make: ***` line belongs to the target that line names. When it
+  // holds no recognised finding, the target's normalised last line stands in, so a changed failure is new.
+  let recognised = 0;
+  let last = null;
   let block = null; // the id of a `<id> … : FAIL` header whose indented lines are its violations
   let mode = null; // the open block of a tool that lists its findings under a heading, see below
   // vacuum prints its rule table even when it passes (warnings only), so the rows wait for its verdict, printed after the table.
@@ -479,6 +483,7 @@ export function extractFindings(text, roots = []) {
         let body = trimmed.replace(/^[-*]\s+/, '');
         body = clean(body);
         add(stripTemp(`FAIL ${block}: ${stripTimes(body)}`));
+        recognised++;
         continue;
       }
       block = null;
@@ -523,7 +528,21 @@ export function extractFindings(text, roots = []) {
     }
     const header = FAIL_BLOCK.map((re) => re.exec(trimmed)).find(Boolean);
     if (header && !/^\s/.test(line)) { block = header[1]; continue; }
-    add(findingKey(raw, roots));
+    const key = findingKey(raw, roots);
+    if (key !== null && /^FAILED \S+$/.test(key) && /^\s*make(?:\[\d+\])?: \*\*\*/.test(line)) {
+      if (recognised === 0 && last !== null) add(`${key}: ${last}`);
+      recognised = 0;
+      last = null;
+      add(key);
+      continue;
+    }
+    add(key);
+    if (key !== null) recognised++;
+    else if (line.trim() && !/^\s*make(?:\[\d+\])?: /.test(line)) {
+      let l = line.trim();
+      for (const root of roots) l = l.split(root).join('<root>');
+      last = stripTemp(stripTimes(l)).replace(/\b\d+:\d+\b/g, "").replace(/:\d+(?::\d+)?(?=[:\s]|$)/g, "").replace(/\s+/g, " ").trim();
+    }
   }
   flushTests(null);
   // With -O, make's error line can follow output that had no final newline; the anchored reading above misses it.
