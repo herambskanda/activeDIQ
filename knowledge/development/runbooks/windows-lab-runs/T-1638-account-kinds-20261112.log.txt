@@ -1,0 +1,53 @@
+# T-1638 raw output, dc1 (Windows Server 2025, Proxmox VM 119), 2026-11-12. Throwaway users/PSOs created and deleted by the tests. Passwords are test constants, not lab secrets.
+# Command: WIN_LAB_ENV=... WIN_LAB_CA=... lab/windows/bin/with-dc1-lock -- go test -count=1 -tags 'lab windowslab' ./internal/connector/write -run TestWindowsLabAccount -v
+# ===== GREEN RUN
+=== RUN   TestWindowsLabAccountDisableEnable
+--- PASS: TestWindowsLabAccountDisableEnable (7.84s)
+=== RUN   TestWindowsLabAccountUnlock
+--- PASS: TestWindowsLabAccountUnlock (2.74s)
+=== RUN   TestWindowsLabAccountResetPassword
+=== RUN   TestWindowsLabAccountResetPassword/mustChange=false
+    account_windows_lab_test.go:444: OBSERVED old password still binds right after reset: true
+=== RUN   TestWindowsLabAccountResetPassword/mustChange=true
+    account_windows_lab_test.go:444: OBSERVED old password still binds right after reset: false
+=== RUN   TestWindowsLabAccountResetPassword/policy_violation
+--- PASS: TestWindowsLabAccountResetPassword (7.65s)
+    --- PASS: TestWindowsLabAccountResetPassword/mustChange=false (2.73s)
+    --- PASS: TestWindowsLabAccountResetPassword/mustChange=true (3.31s)
+    --- PASS: TestWindowsLabAccountResetPassword/policy_violation (1.54s)
+=== RUN   TestWindowsLabAccountResetEnforcesAgeAndHistory
+=== RUN   TestWindowsLabAccountResetEnforcesAgeAndHistory/minimum_age
+=== RUN   TestWindowsLabAccountResetEnforcesAgeAndHistory/history
+--- PASS: TestWindowsLabAccountResetEnforcesAgeAndHistory (2.97s)
+    --- PASS: TestWindowsLabAccountResetEnforcesAgeAndHistory/minimum_age (1.68s)
+    --- PASS: TestWindowsLabAccountResetEnforcesAgeAndHistory/history (1.14s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/connector/write	21.210s
+
+# ===== BROKEN RUN: state-digest and USN precondition check in applyAccount forced off (reverted)
+=== RUN   TestWindowsLabAccountDisableEnable
+    account_windows_lab_test.go:368: expected a refusal, got success
+--- FAIL: TestWindowsLabAccountDisableEnable (6.88s)
+=== RUN   TestWindowsLabAccountUnlock
+--- PASS: TestWindowsLabAccountUnlock (2.37s)
+=== RUN   TestWindowsLabAccountResetPassword
+=== RUN   TestWindowsLabAccountResetPassword/mustChange=false
+    account_windows_lab_test.go:444: OBSERVED old password still binds right after reset: true
+    account_windows_lab_test.go:458: reset retry: code ERROR_CODE_INVALID_ARGUMENT, want ERROR_CODE_TARGET_CHANGED
+=== RUN   TestWindowsLabAccountResetPassword/mustChange=true
+    account_windows_lab_test.go:444: OBSERVED old password still binds right after reset: false
+    account_windows_lab_test.go:458: reset retry: code ERROR_CODE_INVALID_ARGUMENT, want ERROR_CODE_TARGET_CHANGED
+=== RUN   TestWindowsLabAccountResetPassword/policy_violation
+--- FAIL: TestWindowsLabAccountResetPassword (6.68s)
+    --- FAIL: TestWindowsLabAccountResetPassword/mustChange=false (2.36s)
+    --- FAIL: TestWindowsLabAccountResetPassword/mustChange=true (2.98s)
+    --- PASS: TestWindowsLabAccountResetPassword/policy_violation (1.23s)
+=== RUN   TestWindowsLabAccountResetEnforcesAgeAndHistory
+=== RUN   TestWindowsLabAccountResetEnforcesAgeAndHistory/minimum_age
+=== RUN   TestWindowsLabAccountResetEnforcesAgeAndHistory/history
+--- PASS: TestWindowsLabAccountResetEnforcesAgeAndHistory (3.28s)
+    --- PASS: TestWindowsLabAccountResetEnforcesAgeAndHistory/minimum_age (1.36s)
+    --- PASS: TestWindowsLabAccountResetEnforcesAgeAndHistory/history (1.55s)
+FAIL
+FAIL	github.com/skenzeriq/activediq/internal/connector/write	19.226s
+FAIL

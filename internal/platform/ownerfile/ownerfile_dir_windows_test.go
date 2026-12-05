@@ -281,6 +281,15 @@ func TestWindowsDirAncestorRenameNeverRedirectsIO(t *testing.T) {
 	}
 }
 
+// widenACL grants a well-known SID (by string, so the test is locale independent) access through
+// icacls. Test-only; production code uses the typed ACL API.
+func widenACL(t *testing.T, path, sid, perm string) {
+	t.Helper()
+	if out, err := exec.Command("icacls", path, "/grant", "*"+sid+":"+perm).CombinedOutput(); err != nil {
+		t.Fatalf("icacls grant: %v\n%s", err, out)
+	}
+}
+
 // T-1249: an administrator writes state for another account. The directory and its files are owned by
 // Administrators and name SYSTEM, Administrators and that account, never the caller's user SID; the
 // account is what OpenDir(ForAccount) then verifies, and the default OpenDir (which would be the

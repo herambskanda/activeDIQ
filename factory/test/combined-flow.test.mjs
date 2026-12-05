@@ -37,7 +37,7 @@ function live() {
   const f = makeFactory();
   // makeFactory switches the gate and the affected-only parts off; this test wants exactly what is live.
   f.ctx.config.dispatcher.pre_merge = structuredClone(LIVE.dispatcher.pre_merge);
-  f.ctx.config.dispatcher.post_merge_verify = structuredClone(LIVE.dispatcher.post_merge_verify);
+  f.ctx.config.dispatcher.post_merge_verify = { ...structuredClone(LIVE.dispatcher.post_merge_verify), paused_until: null }; // a temporary pause is not the flow
   f.ctx.config.dispatcher.pre_done = { ...structuredClone(LIVE.dispatcher.pre_done), enabled: false }; // the admission check names its checks
   initRepo(f.root);
   const d = new Dispatcher(f.ctx);
