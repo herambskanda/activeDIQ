@@ -27,7 +27,7 @@ type checkInfo struct {
 	ready func(root string, t *tree) bool
 }
 
-// checks is A1 to A14 in ADR-0004's order. Do not add a check that prints "active" without a run
+// checks is A1 to A15 in ADR-0004's order. Do not add a check that prints "active" without a run
 // function and a failing fixture in check_test.go (TestEveryActiveCheckHasAFailingFixture).
 var checks = []checkInfo{
 	{ID: "A1", Title: "layout and sources", run: checkA1,
@@ -83,6 +83,11 @@ var checks = []checkInfo{
 		}},
 	{ID: "A14", Title: "responses conform", run: checkA14,
 		note: "every route is called through internal/platform/apihost/apitest, which validates each response body with the generated validators; module contract tests use the same harness"},
+	{ID: "A15", Title: "Action surface (rule 14)", run: checkA15,
+		note: "document half: preview twin, ActiveDIQ-Operation-Id and 202 OperationRef, one undo pair per Action family bound to its base permission, shared schemas only",
+		rest: func(string, *tree) string {
+			return "runtime half: no operation.Catalogue() contribution check yet (each x-activediq-action ID in the catalogue, its Descriptor permission against x-permission)"
+		}},
 }
 
 func isActive(id string) bool {
