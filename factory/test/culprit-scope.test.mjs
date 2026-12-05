@@ -46,6 +46,12 @@ test('scopeTriage: two members in scope: nobody is singled out; the prescreen ro
   assert.deepEqual(scopeTriage(['FAILED prescreen'], members(['web/a.ts']), SCOPES, none).rest, ['FAILED prescreen']);
 });
 
+test('scopeTriage: the stand-in line of a job that printed nothing recognised goes where its FAILED target goes (T-1495)', () => {
+  const lines = ['FAILED lint-web', 'FAILED lint-web: something odd'];
+  assert.deepEqual(scopeTriage(lines, members(['internal/a.go'], ['docs/b.md']), SCOPES, none), { impossible: lines, rest: [], likely: new Map() });
+  assert.deepEqual([...scopeTriage(lines, members(['internal/a.go'], ['web/src/x.ts']), SCOPES, none).likely], [['T-0002', lines]]);
+});
+
 // The check: lint-web fails when the tree holds web/bad (a ticket's), or always when \$ALWAYS is set. It names no file.
 const CHECK = `import fs from 'node:fs';
 import path from 'node:path';
