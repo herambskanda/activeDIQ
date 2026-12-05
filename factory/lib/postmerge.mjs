@@ -38,6 +38,9 @@ export const POST_MERGE_VERIFY_DEFAULTS = Object.freeze({
   // A red run of a commit `main` still sits on is made this many more times (0: judged once).
   red_reruns: 1,
   max_unverified_hours: 24,
+  // No full run of `main` starts before this time (an ISO date-time; null = no pause). It ends by itself, and
+  // `max_unverified_hours` still counts meanwhile.
+  paused_until: null,
   // Run it at this lower CPU priority (0 = as everything else).
   nice: 0,
 });
@@ -60,6 +63,9 @@ export function postMergeVerifySettings(config) {
   if (typeof s.beside_gate !== 'boolean') throw new FactoryError('dispatcher.post_merge_verify.beside_gate must be true or false');
   for (const k of ['max_wait_minutes', 'max_no_verdict', 'max_unverified_hours', 'nice', 'red_reruns']) {
     if (!Number.isInteger(s[k]) || s[k] < (k === 'max_no_verdict' ? 1 : 0)) throw new FactoryError(`dispatcher.post_merge_verify.${k} must be a whole number${k === 'max_no_verdict' ? ' of at least 1' : ', 0 or more'}`);
+  }
+  if (s.paused_until !== null && !(typeof s.paused_until === 'string' && Number.isFinite(Date.parse(s.paused_until)))) {
+    throw new FactoryError('dispatcher.post_merge_verify.paused_until must be null or an ISO date-time');
   }
   if (typeof s.raise_ticket !== 'boolean') {
     throw new FactoryError('dispatcher.post_merge_verify.raise_ticket must be true or false');
