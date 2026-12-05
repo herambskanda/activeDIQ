@@ -17,6 +17,8 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
+	"github.com/skenzeriq/activediq/internal/platform/keys"
+	"github.com/skenzeriq/activediq/internal/platform/keys/keystest"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/owners"
@@ -30,7 +32,7 @@ import (
 func bootDirectoryRoutes(ctx context.Context, t *testing.T, db *store.DB, conns *connection.Registry, src client.ConnectorSource, reads client.Reads, az *rbac.Authorizer) []apihost.TagHandlers {
 	t.Helper()
 	txScopes := &rbac.LateReadScopes{}
-	c, _, err := bootModules(ctx, platform.Deps{DB: db, Jobs: jobs.NewRegistry(), ReadScopes: txScopes}, capability.NewSet(capability.DirectoryAD, capability.DirectoryEntra, capability.TenantProvisioning),
+	c, _, err := bootModules(ctx, platform.Deps{DB: db, Jobs: jobs.NewRegistry(), ReadScopes: txScopes, Keys: keys.NewStore(keystest.New("kek-1")).KeySource()}, capability.NewSet(capability.DirectoryAD, capability.DirectoryEntra, capability.TenantProvisioning),
 		directory.Services{Connection: conns, Source: src, Reads: reads}, owners.Lookup)
 	if err != nil {
 		t.Fatalf("boot: %v", err)
