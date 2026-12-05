@@ -11,7 +11,7 @@ import { preMergeSettings, splitTrain } from '../lib/premerge.mjs';
 import { advanceTicket, claimTicket, createTicket, setTicketLinks, unblockTicket } from '../lib/tickets.mjs';
 import { ensureWorktree, landedCommit } from '../lib/worktree.mjs';
 import { buildMergeQueue } from '../lib/mergequeue.mjs';
-import { listEntities, readRecentEvents, updateEntity } from '../lib/store.mjs';
+import { listEntities, readDispatcherState, readRecentEvents, updateEntity } from '../lib/store.mjs';
 import { commitAll, git, initRepo, makeFactory, ticketInput } from './helpers.mjs';
 
 // Like mergetrain.test.mjs, but each finding names the file the faulty ticket changed
@@ -298,5 +298,28 @@ test('F1: after 12 hours a hold ends with one action for the CEO and the ticket 
     assert.equal(out.merge_after, null);
     assert.ok(out.links.merged, 'gated and merged after the release');
     assert.equal(listEntities(f.ctx, 'actions').filter((a) => a.title.includes(`${l.id} was held 12 h for ${e.id}`)).length, 1, 'exactly one action');
+  } finally { f.cleanup(); }
+});
+
+test('the queue line follows a refused train through its split: each further run shows only its own tickets', async () => {
+  const f = setup({ split: false });
+  try {
+    const ts = [];
+    for (let i = 0; i < 4; i++) ts.push(await finished(f, `ticket ${i + 1}`, i === 2 ? { 'violation-t3.txt': 'CloudThing3 names a deployment profile\n' } : {}));
+    const d = dispatcher(f);
+    const seen = [];
+    const run = d.runGate.bind(d);
+    d.runGate = async (ctx, group, opts) => {
+      const lane = buildMergeQueue(f.ctx, readDispatcherState(f.ctx), true).in_gates[0];
+      seen.push({ asked: group.map((t) => t.id), shown: lane.ids, later: lane.later ?? [] });
+      return run(ctx, group, opts);
+    };
+    await pass(d);
+    assert.ok(seen.length >= 3, 'the train was split into further runs');
+    for (const s of seen) assert.deepEqual(s.shown, s.asked);
+    assert.deepEqual(seen[0].later, []);
+    const [a, b, c, e] = ts.map((t) => t.id);
+    assert.deepEqual(seen[1], { asked: [a, b], shown: [a, b], later: [c, e] });
+    assert.deepEqual(readDispatcherState(f.ctx).merge_gates, []);
   } finally { f.cleanup(); }
 });

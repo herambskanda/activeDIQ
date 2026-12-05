@@ -42,7 +42,7 @@ scope decision, not a platform asymmetry.
 | Console screens (`web/src/modules/reports`) | **Built (T-0966, row B12 part 1; export and schedule are B12b, T-0967: built, see the next sentence).** **T-0967 adds:** routes `/reports/schedules`, `/reports/schedules/<id>` (list, filters, detail sheet, bulk Pause/Resume with external-recipient confirmation and TOTP step-up) and `/reports/<id>/runs/<runId>?export=<id>` (run details, file delete); `ReportRoute` dispatches the three shapes; Export menu is built from `definition.exportFormats`; downloads use `reportExportFileLink()` in `web/src/api/client.ts`; permissions come from `GET /auth/session` (if it fails the controls show and the API decides); the schedule sheet runs the on-screen `View` pinned to `definition.version`, previews the Action server-side (debounced) and requires confirmation when the external set changes. Routes `/reports` (library) and `/reports/<id>`; the run starts when the report opens and the grid reads `listReportRunRows` (500 a page, server sort, windowed DataGrid). Client state is the URL plus `use-definitions.ts` and `use-report-run.ts` (start, poll `getReportRun`, cancel, retry). The stale banner and header chip render `ReportFreshness.stale[]` (connection name, cause, age) and the hidden-group banner renders `ReportRun.hiddenGroups[]` (count, `locked` removes Show), all from the API (T-1074); the console derives neither. Open gaps: no report+object composite hit (T-1075), subject reports use the ds `ObjectPicker` (`subjects.tsx`; GUIDs in the URL as `s=`; T-1076) and the ds `Link`, live-stack check (T-1077) | §6, row B12 |
 | `platform/export` | CSV, XLSX and PDF encoders (HTML is `platform/htmlx`), `export.Cell`, `Source`, `Run`, `RunToBlob` (T-0150), the canonical `Digest`/`Digester` and `Unknown()`. **Built (T-0963, row B9):** `modules/reports/export` (service, `reports.export` job, About block), migration 0065, RP5 landed. **PDF and HTML built (T-0964, row B10)**, §7.1b | §7, rows B9, B10 |
 | `platform/chartimg` | **Decided, not built (ADR-0014, ratified 2026-11-15; build T-2135, fitness `fitness-chartimg` CI1–CI5 T-2134).** The one chart-image renderer: typed chart spec + stored run rows → `Scene` → PNG (`x/image/vector`, embedded Plex TTF, integer layout) and SVG. PDF embeds the PNG as a Flate image XObject, PNG export and inline mail image (`Content-ID`, no attachment fallback) use the same pixels, HTML export uses the SVG. Limits 2,400×1,600 px, 4 MiB, 5 s deadline, `GOMAXPROCS/2` concurrent; no network or filesystem | EB-5 §4.2, §6.3, §6.4, FR-GC-19, AC-GC-13 |
-| `platform/jobs` | Kinds, `ModeDefault` and `ModeManagedTx`, queue, leases, and the DM-44 `Schedule` value (T-0951: recurrence, IANA zone, DST rules, `Check` fires a missed run once). **The stored schedule table and the tick loop are not built** (T-0951 follow-up) | §8, row P4 |
+| `platform/jobs` | Kinds, `ModeDefault` and `ModeManagedTx`, queue, leases, and the DM-44 `Schedule` value (T-0951: recurrence, IANA zone, DST rules, `Check` fires a missed run once). **The stored schedule table (`job_schedules`, `jobs.Schedules`: Create/Replace/Pause/Resume/Delete/Tick) and the worker tick are built (T-1877)**; owners such as `reports.schedule.update` (T-0965) store through it and keep their own rules | §8, row P4 |
 | `platform/notify` | **Built (T-0950).** `notify/mailaddr` (strict address parser), `notify/settings` (allowed recipient domains, SMTP relay; migration 0062), `notify/mail` (SMTP over egress), `notify/mailtest`, `notify/delivery` (DM-84 `Deliveries.Enqueue/ForSource/Get`, `Dispatcher.DispatchDue`), the `notify.settings.update` Action in `modules/notify`. **T-1004:** `notify/dispatchjob` (`notify.dispatch` job) runs `DispatchDue` per tenant; `compose/server` does not register it yet. **Not yet wired:** no `Renderer` per purpose (B11), no SMTP AUTH credentials. Terminal failure state is `given_up` | §7.2, §8, row P3 |
 | Per-DC read | **Built (T-0970, row P5).** `client.ConnectorPerDC` (`directory/client/perdc.go`) implements `report.PerDCReader` over the connector's `ReadPerDC` (`GRPCPerDCTransport`): one call per object, at most `PerDCConfig.InFlight` (default 8, max 64) in flight **per tenant** across every `Read`, `FanOut` (default 4) as `max_concurrency`, `Reads()` counter. Attributes and scope are the closed enums (an undefined value is refused before any RPC). The batch summary is the weakest object's (largest `DCsInScope`, smallest `DCsAnswered`, COMPLETE only if all were). Coverage is derived from the answers accepted: a DC whose values are missing, mistyped or out of range becomes an errored result (`incomplete_values`, `invalid_value`), and a stream that deviates from results-then-one-summary is `ErrReadProtocol`. Per-DC `Err` is the lower-case connector code, never its message. A stream-level `OBJECT_NOT_FOUND` is an object with no answers and PARTIAL. **The connector has no `ReadPerDC` handler yet** (`internal/connector/read` serves `Read` and `ScopedSearch` only), so the client is proved over a real gRPC hop against a scripted server, not Samba | §6.5, row P5 |
 | `platform/store` | Entry points `WithTenant`, `WithTenantSeparate` and `WithPlatform`. `store.Tx` exposes `Exec`, `Query` and `QueryRow` | §6.3 uses them as they are |
@@ -445,7 +445,7 @@ state column has a companion `<column>_reason` enum, which the UI shows on hover
 | `password_expires_at`, `days_to_password_expiry` | time, int | absent unless the state is `expires` or `expired` |
 | `account_expired` | enum | `expired`, `not_expired`, `never`, `unknown_input_missing` (`accountExpires` 0 or max means `never`, DM-16 codec) |
 | `policy_source` | text | "Domain policy", the PSO's name when the PSO is in scope, or "(policy outside your scope)" (PSO read through a `MaskAnchor`, §3.3) |
-| `probable_service_account`, `probable_service_account_reason` | bool, enum | spec §6.7 (SPN; or `DONT_EXPIRE_PASSWORD` plus the tenant pattern list) |
+| `probable_service_account`, `probable_service_account_reason` | bool, enum | spec §6.7 (SPN, `DONT_EXPIRE_PASSWORD`, or the tenant name-pattern list; three independent legs, T-1476) |
 | `logon_floor_days` (`inventory.users`) | int | `max(30, msDS-LogonTimeSyncInterval)` of the user's domain; 30 when the interval was not read (T-1485). A relative-time comparison names it as `floor_col` (`report.Cmp.FloorColumn`) and compiles to `GREATEST(<bound days>, COALESCE(<floor>, 0))`: the per-domain floor is a column reference, never text. Preset `HiddenGroup`s marked `listed` count rows for the header (floor raised, interval not read) and keep the rows in the result |
 | `last_activity`, `activity_source` (`inventory.computers`) | time, enum | later of `lastLogonTimestamp` and `pwdLastSet`, with a fallback to `whenCreated` (spec §6.4 CMP-02) |
 
@@ -501,7 +501,7 @@ equals a pure-Go reference function `inventory.DeriveUserState(inputs, now)`. Th
   lateral join over `{rel.pso}` sketched above: the PSO values come from `inventory_psos` through the
   `psoval` input Rel and only the PSO's name goes through the `pso` MaskAnchor (identity `rdn`).
 - **ad-expert corrections to spec §6.4** (T-0958 consult): the lockout test is inclusive
-  (`now <= lockoutTime + duration`); the stored duration 0 and MinInt64 both mean "until unlocked"; expired is
+  (`now <= lockoutTime + duration`); the stored *lockout* duration 0 and MinInt64 both mean "until unlocked" (for a *max age* only MinInt64 means never; a raw 0 is Unknown, T-1549); expired is
   strictly `now > pwdLastSet + max age`; a negative `pwdLastSet` or `accountExpires` is Unknown; PSOs do not
   apply to computers or krbtgt.
 - **Deviations to know.** (1) The test oracle is the test function `world8.derive`, not an exported
@@ -514,7 +514,7 @@ equals a pure-Go reference function `inventory.DeriveUserState(inputs, now)`. Th
   `pso_precedence_not_read`, `pso_interval_not_read`, `domain_policy_not_read` (domain row or interval
   missing), `account_inputs_not_read` (uac, SID or logon name missing: the policy cannot be chosen, so it
   fails closed). They are evaluated in the same query from the same CTE row as the state. (3) The codec refuses a stored max age of 0 (`UnverifiedValue`), so
-  that value stays "not read" and shows Unknown although the expert says it means never. (4) The
+  that value stays "not read" and shows Unknown. LAB-PW-11 (T-1549) confirmed Windows never stores 0 for a max age ("never" is `MinInt64`), so Unknown is right; the earlier note that the expert said 0 means never was wrong. (4) The
   global-security-group filter on group-linked PSOs is not applied (`groupType` is jsonb and a Rel cannot
   project it); the Windows lab decides. (5) `probable_service_account` is the SPN leg only; the
   DONT_EXPIRE plus tenant pattern list leg needs a text bind route. (6) `Datasets()` is not wired to
@@ -838,7 +838,8 @@ Each is in review under §3.3's own rule ("a dataset that needs another function
   `removed` (Deleted presets: `deletedAt` on or before, `state` `removed_restore_unknown`, `restorableUntil` always
   typed unknown with its reason). Every kind carries `when`, `object` (logon name, domain, OU path, DN as attributes)
   and `actor` (`notRecorded`, or `activediq` with principal and `operationId`). Unknowns are typed cells, never
-  empty or zero. The read behind it is T-2117; until then it answers 501 (`pending.go`).
+  empty or zero. The read behind it is implemented (T-2551; data: T-2591, §3.3b): `run.Service.RowDetail`, gated like `listReportRunRows` (`OpRowDetail`); an unknown row or a non-change-history run answers 404 `row_not_found`.
+  Detail is frozen with the run in `report_run_rows.detail`; in-scope membership names in `report_run_row_members` (migration 0119, purged with the run). The names are a stored snapshot (a deviation from "never cell text": inventory has no personal-value producer for directory names; same treatment as names in cells). `gapMinutes` is always typed unknown (no previous-observation source); change kind `unknown` renders as `edited`.
 - A PSO row's own name is its own identity (row anchor `dom` makes the row visible); a PSO is **not** a
   `MaskAnchor` identity here because the row is the PSO. The `policy_source` masking of `inventory.users`
   (§3.3) is unchanged.
@@ -856,6 +857,64 @@ build ticket, `devops-engineer` wires it):
 
 RP11 runs for the three affected datasets with the worlds named above. RP16 is what makes "no AST
 node outside §3.2" a check and not a sentence.
+
+### 3.3b Change-history runs: row key, what a run freezes, and the data behind the row detail (T-2591, for T-2551)
+
+**Row key.** A run of `inventory.object_changes` has one row per *change*, so its `report_run_rows.row_key` is
+`change_id` (canonical lower-case UUID, from `directory_object_changes`), not the object GUID: an object
+changed ten times is ten rows, and the key must be unique per run (PK `(tenant_id, run_id, row_key)`). The
+contract's `rowKey` (`format: uuid`) therefore carries the change id for change-history runs; the object is
+addressed inside the detail by `object.objectGuid`. A client never derives anything from `rowKey` beyond
+passing it back. The member dataset `inventory.object_change_members` (rows are `(change, member, side)`) is
+not a run dataset of its own: a run reads it, under its scope, to freeze member references (below).
+
+**What a run freezes (ADR-0010 rule 3).** The detail of every kind except the names of a membership change
+is served from the stored row cells alone, so it never re-queries a dataset: `change_kind`, `observed_at`,
+`object_guid`, `name`/`sam_account_name`/`dn` (snapshots at the change), `attributes_changed` (names only),
+`actor` (`not_recorded` | `activediq`), `operation_id`, `operation_principal`, and the four member counts
+`members_added`, `members_removed`, `members_added_out_of_scope`, `members_removed_out_of_scope`, all computed
+once under the run's scope at run time. A member outside the scope is **counted, never named**.
+The names of a membership change are **not** in the stored row. A page that compiled a query over
+`inventory.object_change_members` would break ADR-0010 rules 3 and 4 and would bypass the personal-value
+rule (amendment 1: names are `PersonalRef`s resolved by `personal.Resolve`). So the decision is: T-2551
+freezes the in-scope member GUIDs of each membership change at run time as stored references (never cell
+text), and the names page pages those and resolves names through `personal.Resolve`, never through a
+dataset query; exports carry no member names. The dataset `inventory.object_change_members` is what the run
+reads while it is `running` to build those references. Counts stay as frozen. Review (reporting-engineer,
+T-2591): row key agreed; the live names read refused, hence this rule.
+
+**Kinds.** `change_kind` is `created | edited | moved | renamed | deleted | credential | permissions | unknown`.
+`credential` is a change to `pwdLastSet` (a password change or reset; no value is ever stored) or another
+credential attribute, `permissions` a change to the security descriptor, `unknown` a change the history
+cannot classify (for example `pwdLastSet` when the earlier or the later read never read it). One observation
+of one object is one row per class: the ordinary row (kind of the change, ordinary attributes) plus a
+credential, permissions or unknown row when such an attribute changed. Membership is not a kind: member
+changes are always the group's own `edited` row with the attribute `member` (one per observation), never
+attached to another row of the observation, so its operation link is decided from `member` alone (a native
+member change beside an activeDIQ attribute edit is not credited to the operation, and the reverse); and the detail kind `membership` is chosen by the read when the
+change has member rows. No security descriptor is stored today, so `permissions` rows start when the sync
+stores one; until then the detail's `descriptorRead` is `false` (contract).
+
+**Actor.** `operation_id` and `operation_principal` are set only when activeDIQ wrote the change: the
+operation runner's `OnApplied` hook records what each applied directory step wrote
+(`inventory_operation_effects`: attribute names, the non-secret values written, the member GUIDs added or
+removed, and the step's write window) and the sync links an observed change to an effect on the same object,
+written inside the observation interval, only when **what was observed matches what the operation wrote**
+(T-2591, security review): every attribute of the change is named by the effect and its observed value equals
+the written value; a password reset (`pwdLastSet`, no value stored) matches only when the observed time lies
+in the step's write window plus 60 s of clock skew; a member change matches only for a member GUID the effect
+added or removed, on the same side, and each member is linked on its own, so one observation can yield an
+activeDIQ `[member]` row and a native one. Attributes the sync does not store as comparable values
+(`lockoutTime`, `accountExpires`, `lastLogonTimestamp`, SPN presence) are never linked by value. A change not so matched,
+a native change, a create (no GUID until the sync sees it) and any change before this ticket have both NULL:
+the actor is `notRecorded`, never a guessed user. This is a heuristic with a fail-safe direction (a native
+overwrite is never credited to activeDIQ; an activeDIQ change may stay `notRecorded`); a native change that
+writes the same value as the operation inside the interval is indistinguishable and is linked. Origin time and replication version are not recorded in
+v1 (no replication metadata is delivered): `when.basis` is `observed` and attribute `originAt` / `version`
+are typed unknown until a source exists.
+
+**Scope of member rows.** `inventory.object_change_members` carries the changed group's GUID and anchors on
+both the group and the member: a row exists only when the group AND the member are in the viewer's scope.
 
 ### 3.4 Definitions, presets and the AST a run executes
 

@@ -857,6 +857,19 @@ test('through the gate, one finding added to any make ci job is refused naming t
   } finally { f.cleanup(); }
 });
 
+test('T-1495: a failing target with no recognised finding keys its last line; a changed line is new, an unchanged one passes', () => {
+  const log = (line) => `${line}\nmake: *** [tools/ci/ci.mk:9: sbom] Error 1\n`;
+  const base = extractFindings(log('syft: unexpected format at 12:3'));
+  assert.deepEqual(newFindings(base, extractFindings(log('syft: unexpected format at 99:7'))), []);
+  assert.deepEqual(newFindings(base, extractFindings(log('syft: something else broke'))).map((f) => f.key), ['FAILED sbom: syft: something else broke']);
+  // the line belongs to its own target only; a recognised finding suppresses the fallback
+  const two = extractFindings('boom a\nmake: *** [x.mk:1: a] Error 1\nboom b\nmake: *** [x.mk:2: b] Error 1\n');
+  assert.deepEqual([...two.keys()].sort(), ['FAILED a', 'FAILED a: boom a', 'FAILED b', 'FAILED b: boom b']);
+  assert.deepEqual([...extractFindings('a.go:1: m\nmake: *** [x.mk:1: a] Error 1\n').keys()].sort(), ['FAILED a', 'a.go: m']);
+  // no output before the make line (nested make): only the target
+  assert.deepEqual([...extractFindings('make[1]: Leaving directory\nmake: *** [x.mk:1: a] Error 1\n').keys()], ['FAILED a']);
+});
+
 test('a fixed finding shrinks the baseline, and putting it back is refused: the baseline never grows silently', async () => {
   const f = setup({ main: [OLD1, OLD2] });
   try {
@@ -992,7 +1005,9 @@ test('a failing lint-api keeps its rules, also next to a passing report, and a c
   }
   assert.equal(extractFindings(failed).get('lint-api: operation-tags'), 2);
   const cut = `${failed.slice(0, failed.indexOf('| Quality Score'))}\nmake: *** [tools/ci/ci.mk:42: lint-api] Error 1\n`;
-  assert.deepEqual([...extractFindings(cut).keys()], ['FAILED lint-api']);
+  // T-1495: its unrecognised last line is keyed as well, so a changed cut-off reads as new
+  assert.equal(extractFindings(cut).get('FAILED lint-api'), 1);
+  assert.deepEqual([...extractFindings(cut).keys()].filter((k) => !k.startsWith('FAILED lint-api: ')), ['FAILED lint-api']);
 });
 
 test('fitness-group-member keys a file, a document and a directory; fitness-merge-order keys each failed subtest', () => {

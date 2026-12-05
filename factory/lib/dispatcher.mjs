@@ -33,7 +33,7 @@ import { candidateKey, launchGate, selectCandidates } from './candidates.mjs';
 import { setting } from './settings.mjs';
 import { EMBARGO_TAG, GATE_FIRST_TAG, PARKED_TAG, mergeHold, orderDoneQueue } from './mergequeue.mjs';
 import { preDoneSettings } from './predone.mjs';
-import { fullRunJudged, fullRunNoVerdict, guardFor, redRerunDue, watchUnverified } from './safetynet.mjs';
+import { claimsTurn, fullRunJudged, fullRunNoVerdict, guardFor, redRerunDue, waitedTwice, watchUnverified } from './safetynet.mjs';
 import { mainRedCoverage } from './mainred.mjs';
 import { admissionSettings, admissionStatus, bypassesAdmission, recordAdmission, runAdmission } from './admission.mjs';
 import { applyMigrationRenumber, blockedNote, completeBaselineFor, extractFindings, lightEnv, outputOfFailedTarget, preMergeSettings, readLog, runPreMergeTrain, shownArgv, splitTrain, unreadMove } from './premerge.mjs';
@@ -199,7 +199,7 @@ export class Dispatcher {
     this.verifyAbort = null;
     this.verifyDelayedSha = null; // main sha whose check was last reported as waiting for an idle gate (once per sha)
     this.nextVerifyAt = 0; // ms; the cooldown between verify runs
-    this.verifyHold = false; // the full run of main is overdue and may not run beside a gate: no new gate run starts
+    this.verifyHold = false; // the full run of main has claimed the next turn (`beside_gate: false`): no new gate run starts
     this.reloadWaits = false; // a reload waits for the full run to end: no new one starts
     this.cleanupRun = null; // merge plan 5.9: the disk cleanup in flight
     this.nextLowDiskCleanup = 0; // ms; at most one extra cleanup an hour when free space is low
@@ -660,15 +660,14 @@ export class Dispatcher {
     }
     const ids = train.map((t) => t.id);
     const lane = { ids, abort: new AbortController(), run: null };
-    const announce = () => updateDispatcherState(this.ctx, { merge_gates: this.gateLanes.map((l) => ({ tickets: l.ids, started_at: l.startedAt })) });
     lane.startedAt = nowIso(this.ctx);
     this.gateLanes.push(lane);
-    announce();
+    this.announceGates();
     lane.run = this.guard(`merge ${ids.join(', ')}`, () => this.gateGroup(train, lane.abort.signal))
       .finally(() => {
         this.gateLanes = this.gateLanes.filter((l) => l !== lane);
         this.requestTick = true;
-        announce();
+        this.announceGates();
         this.wake?.();
       });
     // Try to fill another lane in this same pass: the selection above already excludes this
@@ -711,7 +710,10 @@ export class Dispatcher {
     }
   }
 
-  /** With `affected_only` and `beside_gate: false`, the full run of `main` and a gate run never share the machine. */
+  /**
+   * With `affected_only` and `beside_gate: false`, the full run of `main` and a gate run take turns on the machine: no
+   * gate run starts while the full run is going, nor once it has claimed the next turn (`claimsTurn`).
+   */
   heldForFullRun(settings) {
     if (!settings.affected_only || postMergeVerifySettings(this.ctx.config).beside_gate) return false;
     return Boolean(this.verifyRun) || this.verifyHold;
@@ -932,7 +934,7 @@ export class Dispatcher {
         result = { state: 'incomplete', report: `the admission check could not run: ${err.message}` };
       }
       if (abort.signal.aborted) return; // stopped by us: not a try
-      const entry = recordAdmission(this.ctx, ticket.id, { head: result.head ?? head, main: result.main ?? main }, result);
+      const entry = recordAdmission(this.ctx, ticket.id, { head: result.head ?? head, main: result.main ?? main, checks: admission.checks }, result);
       if (entry.state === 'pass') appendEvent(this.ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: `${ticket.id} passed the admission check` });
       else appendEvent(this.ctx, { actor: 'dispatcher', kind: 'ticket', ticket: ticket.id, text: entry.state === 'fail'
         ? `${ticket.id} failed the admission check: it joins no merge train until that is fixed`
@@ -1105,23 +1107,37 @@ export class Dispatcher {
       return;
     }
     if (this.#nowMs() < this.nextVerifyAt || (guarded && this.reloadWaits)) return;
+    const beside = guarded && settings.beside_gate;
+    // Taking turns with the gate: whether no new gate run may start before this one.
+    const claims = guarded && !beside && claimsTurn(ctx, settings, { overdue, again, now: this.#nowMs() });
     // Never next to a gate run unless `beside_gate`: three heavy runs on one machine timed out tests (2026-12-02).
     // Pre-screens always end first, and none starts while this waits or (guarded) runs.
-    if ((this.gateLanes.length && !(guarded && settings.beside_gate)) || this.prescreenRuns.size) {
+    if ((this.gateLanes.length && !beside) || this.prescreenRuns.size) {
       this.verifyWaiting = true;
-      this.verifyHold = overdue;
+      this.verifyHold = claims;
       if (this.verifyDelayedSha !== sha) {
         this.verifyDelayedSha = sha;
         appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `post-merge: the check of ${shortSha(sha)} waits for the merge gate to be idle; it runs as soon as the lane is free (or is skipped if the gate's own run covers this commit)` });
       }
+      if (claims && this.verifyClaimSaid !== sha) {
+        this.verifyClaimSaid = sha;
+        appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `post-merge: the full run of main is due (${again ? 'second run of a red commit' : `${settings.max_wait_minutes} minutes without one`}): no new gate run starts until it has run` });
+      }
       return;
     }
+    // An idle moment between two gate runs is not the full run's turn: it would hold the next one for its whole length.
+    if (guarded && !beside && !claims && this.gateIsComing()) return;
     this.verifyAbort = new AbortController();
     this.verifyRun = this.guard('post-merge verify', () => this.runVerify(settings, sha, known?.sha ?? null, guard))
       .finally(() => {
         this.verifyRun = null; this.verifyAbort = null; this.verifyHold = false;
         this.nextVerifyAt = this.#nowMs() + settings.cooldown_minutes * 60_000;
       });
+  }
+
+  /** An idle gate that is about to start a run: it waits for admission checks or for its batch to fill. */
+  gateIsComing() {
+    return (this.admissionRuns.size > 0 || this.fillSince !== null) && !this.mergeDrained();
   }
 
   /**
@@ -1700,12 +1716,37 @@ export class Dispatcher {
     return true;
   }
 
+  /**
+   * `beside_gate: false`: a refused train is cut into further gate runs inside one lane, which the full run waits for.
+   * Once `main` has gone unverified for twice `max_wait_minutes` no further part is gated: the tickets stay done.
+   */
+  fullRunCannotWait(ids) {
+    if (!this.verifyHold || !waitedTwice(this.ctx, postMergeVerifySettings(this.ctx.config), this.#nowMs())) return false;
+    appendEvent(this.ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `no further gate run is started for ${ids.join(', ')}: the full run of main has waited twice as long as it may; ${ids.length > 1 ? 'they stay' : 'it stays'} done, with no strike` });
+    return true;
+  }
+
+  /** What the board and `factory status` read about the gate lanes: each lane's whole train and the part under test now. */
+  announceGates() {
+    updateDispatcherState(this.ctx, { merge_gates: this.gateLanes.map((l) => ({ tickets: l.ids, started_at: l.startedAt, ...(l.now ? { now: l.now } : {}) })) });
+  }
+
+  /** A refused train is cut into further gate runs inside its lane: record which tickets this run tests, and since when. */
+  noteGateRun(ids) {
+    const lane = this.gateLanes.find((l) => ids.some((id) => l.ids.includes(id)));
+    if (!lane) return;
+    lane.now = { tickets: ids, started_at: nowIso(this.ctx) };
+    this.announceGates();
+  }
+
   async gateGroup(group, signal, split = false) {
     const { ctx } = this;
     const main = ctx.config.dispatcher.main_branch;
     const settings = preMergeSettings(ctx.config);
     const ids = group.map((t) => t.id);
     if (this.drainStopsRun(ids)) return;
+    if (split && this.fullRunCannotWait(ids)) return;
+    this.noteGateRun(ids);
     let verdict;
     // What the real gate is about to judge, so the shadow gate can replay exactly that merge later.
     const shadowBase = group.length === 1 && shadowGateSettings(ctx.config).enabled ? await this.shadowBase(group[0]) : null;

@@ -6,7 +6,7 @@ status: review
 owner: heramb
 author: security-architect
 ticket: T-1884
-binding_sources: modules/reports.md §3.3a (e), §4.2; connector-contract.md §5.5, §5.6, §5.7; threat-model.md §6.3 R14, TM-D31; modules/rbac.md (read scopes, root kinds DM-35); specs/reports-2-second-slice.md §7.1 rules 3 and 6, §7.3
+binding_sources: modules/reports.md §3.3a (e), §4.2; connector-contract.md §5.5, §5.6, §5.7; threat-model.md §6.3 R14, TM-D31; platform/rbac.md (read scopes, root kinds DM-35); specs/reports-2-second-slice.md §7.1 rules 3 and 6, §7.3
 sources_last_checked: 2026-11-13
 ---
 

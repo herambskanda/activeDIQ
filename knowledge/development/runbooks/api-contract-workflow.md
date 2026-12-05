@@ -35,6 +35,21 @@ sources itself, not the bundle, so it still catches what a generator change woul
 before `make gen-api` to get the rule and the line. The status table it prints lists the checks still
 inactive; see `ci-and-build.md`.
 
+**Mount ratchet (T-1010, A4).** A tag with operations in the contract and a generated `api` package
+must be mounted by a compose root. A non-test file under `internal/compose` or `cmd` counts when it
+(a) imports the `api` package and references its `Bind`, (b) imports the owning package and calls a
+`.Bind(` method, or (c) imports the owning package (as the generated module list
+`compose/server/modules.gen.go` does) and a non-test file of that package hands the `api` package's
+`Bind` to the Registrar: `r.API(api.Bind(…))`, the ADR-0003 extension point. If none of these holds,
+`fitness-api` fails naming the tag, because the routes would be in the contract and served by nothing.
+A tag that really cannot be mounted yet goes in `tools/fitness/api/unmounted-allowlist.txt` as
+`tag | expires YYYY-MM-DD | T-NNNN | reason`. An expired entry, or one for a tag that is now mounted,
+fails too, so the list only shrinks. Today it holds `objects` (T-2599) and `uiprefs` (T-2082): neither
+has a `module.go` or an entry in the module list. The rules are source-level, with no type
+information. A file can satisfy (b) by binding some other handler, and (c) counts a module whose
+`r.API` call is conditional (connections registers its routes only when an attestation app is
+configured). The A4 route-set check is the backstop.
+
 ## Changing the generator
 
 Edit `tools/gen/api`, then `go test ./tools/gen/api -run Golden -update` (rewrites the fixture's golden tree), `go run ./tools/gen/api`, review both diffs, and commit them with the emitter change.
