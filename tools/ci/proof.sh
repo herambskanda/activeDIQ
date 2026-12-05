@@ -318,6 +318,36 @@ must_fail_with "fitness-proto on an addc RPC off the golden list" "\\[AG1\\]" go
 printf 'syntax = "proto3";\npackage activediq.fileserver.v1;\nmessage R { string root_id = 1; string path = 2; }\nmessage O {}\nservice Fileserver { rpc ReadAcl(R) returns (O); }\n' >"$pr/t.proto"
 must_fail_with "fitness-proto on a fileserver request carrying an absolute path" "\\[AG4\\]" go run ./tools/fitness/proto -optional-fleet "$pr"
 
+# ADR-0002 U3 (T-1467): namespace purity and the golden-descriptor breaking-change check, the real
+# CLI on a throw-away tree and a throw-away golden directory.
+ns="$tmp/ns" ; gd="$tmp/golden" ; rm -rf "$ns" "$gd" ; mkdir -p "$ns/activediq/x/v1" "$ns/skenzeriq/agent/v1"
+printf 'syntax = "proto3";\npackage activediq.x.v1;\nmessage Thing { string id = 1; }\n' >"$ns/activediq/x/v1/x.proto"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nimport "activediq/x/v1/x.proto";\nmessage S { activediq.x.v1.Thing t = 1; }\n' >"$ns/skenzeriq/agent/v1/agent.proto"
+must_fail_with "fitness-proto on a skenzeriq agent file importing an activediq proto" "\\[NS1\\]" go run ./tools/fitness/proto -optional-fleet "$ns"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; int64 size = 2; repeated string tags = 3; reserved 9; }\nmessage R {}\nservice Host { rpc GetStatus(R) returns (S); }\n' >"$ns/skenzeriq/agent/v1/agent.proto"
+must_fail_with "fitness-proto on a tree with no golden descriptors" "no such file|BC6" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+must_pass "fitness-proto -update-golden" go run ./tools/fitness/proto -optional-fleet -golden "$gd" -update-golden "$ns"
+must_pass "fitness-proto against its own golden" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+ag="$ns/skenzeriq/agent/v1/agent.proto"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; int64 size = 2; repeated string tags = 3; string added = 4; reserved 9; }\nmessage R {}\nmessage Fresh {}\nservice Host { rpc GetStatus(R) returns (S); rpc AckEvents(R) returns (R); }\n' >"$ag"
+# An addition needs its golden record: without one, changing it again would pass BC1-BC5.
+must_fail_with "fitness-proto on additions the golden does not record" "\\[BC7\\].*field skenzeriq.agent.v1.S.added = 4" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+rm -rf "$gd.added"; cp -r "$gd" "$gd.added"
+must_pass "fitness-proto -update-golden after the additions" go run ./tools/fitness/proto -optional-fleet -golden "$gd.added" -update-golden "$ns"
+must_pass "fitness-proto breaking check on recorded additions" go run ./tools/fitness/proto -optional-fleet -golden "$gd.added" "$ns"
+sed -i 's/string added = 4;/int64 added = 4;/' "$ag"
+must_fail_with "fitness-proto on a type change of a recorded addition" "\\[BC3\\].*string -> int64" go run ./tools/fitness/proto -optional-fleet -golden "$gd.added" "$ns"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; int64 size = 12; repeated string tags = 3; reserved 9; }\nmessage R {}\nservice Host { rpc GetStatus(R) returns (S); }\n' >"$ag"
+must_fail_with "fitness-proto on a renumbered field" "renumbered: 2 -> 12" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; string size = 2; repeated string tags = 3; reserved 9; }\nmessage R {}\nservice Host { rpc GetStatus(R) returns (S); }\n' >"$ag"
+must_fail_with "fitness-proto on a changed field type" "\\[BC3\\].*int64 -> string" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; int64 size = 2; repeated string tags = 3; reserved 9; }\nmessage R {}\nservice Host { }\n' >"$ag"
+must_fail_with "fitness-proto on a removed RPC" "\\[BC4\\].*RPC was removed" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+printf 'syntax = "proto3";\npackage skenzeriq.agent.v1;\nmessage S { string id = 1; int64 size = 2; repeated string tags = 3; string revived = 9; }\nmessage R {}\nservice Host { rpc GetStatus(R) returns (S); }\n' >"$ag"
+must_fail_with "fitness-proto on a reused reserved number" "\\[BC5\\].*uses number 9" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+sed -i 's/package skenzeriq.agent.v1;/package skenzeriq.agent.v2;/' "$ag"
+must_fail_with "fitness-proto on a bumped package without a golden of its own" "\\[BC6\\] package has no golden descriptor" go run ./tools/fitness/proto -optional-fleet -golden "$gd" "$ns"
+
 # --- gen-check (T-0157): generated connector code must match a fresh generation ------------------
 # Generate into a throw-away tree, then stale / orphan / delete a file and require the real
 # `-check` mode to refuse each; the untouched tree passes.
@@ -1353,7 +1383,23 @@ fresh_pf_tree; manifest_edit "$DROP_DEFERRALS"; mkdir -p "$pf/packaging/linux-oc
 must_fail_with "fitness-profiles activation: an image without its P2-oci check" 'ACT .*packaging/linux-oci activates P2-oci, but its command .*cannot run' profiles -checks ACT
 must_fail_with "fitness-profiles activation: an image without its P6 check" 'ACT .*packaging/linux-oci activates P6, but its command .*cannot run' profiles -checks ACT
 fresh_pf_tree; manifest_edit "$DROP_DEFERRALS"; mkdir -p "$pf/internal/connector/ldap"
-must_fail_with "fitness-profiles activation: a connector without its P3 check" 'ACT .*internal/connector/ldap exists, which activates P3.*not implemented' profiles -checks ACT
+# P3 is implemented (T-1463): both halves run the moment a connector package exists. This tree has
+# neither safeprim nor a fitness-p3 target, so these two prove only that each half's failure reaches
+# the row; what the real command refuses is proved below and in the "P3 static" cases above.
+must_fail_with "fitness-profiles activation: a connector without its P3 static half" 'ACT .*internal/connector/ldap activates P3, but its static half command .*cannot run' profiles -checks ACT
+must_fail_with "fitness-profiles activation: a failing P3 command fails the row" 'ACT .*internal/connector/ldap activates P3 and its check "make fitness-p3" fails' profiles -checks ACT
+# The real command: it brings the lab up and runs both halves, and its conformance half fails, never
+# skips, where there is no lab (a copy of the test binary run in a tree that has no lab/.lab.env).
+p3_recipe() {
+  local r; r=$(make -n fitness-p3) || return 1
+  grep -q 'lab-up finished' <<<"$r" && grep -q 'tools/fitness/safeprim -p3' <<<"$r" && grep -q 'TestConformance(Embedded|Remote|' <<<"$r"
+}
+must_pass "make fitness-p3 brings the lab up and runs both halves" p3_recipe
+nolab="$tmp/nolab"; mkdir -p "$nolab/lab"; : >"$nolab/lab/docker-compose.yml"
+must_pass "building the P3 conformance tests" go test -c -tags lab -o "$nolab/conformance.test" ./internal/compose/connector/
+for tg in Embedded Remote; do
+  must_fail_with "P3 conformance ($tg) with no lab" 'lab not up' bash -c "cd '$nolab' && ./conformance.test -test.run '^TestConformance$tg\$'"
+done
 # A deferral listed in ADR-0002's Activation deferrals table (check, ticket, expiry) turns the violation into ACTIVE, DEFERRED.
 fresh_pf_tree; mkdir -p "$pf/packaging/windows"; : >"$pf/packaging/windows/product.wxs"
 must_pass "fitness-profiles activation: a deferral the ADR table approves" bash -c "go run ./tools/fitness/profiles -root '$pf' -checks ACT | grep -q 'P2-msi *ACTIVE, DEFERRED (T-0928 until 2027-01-30)'"
@@ -1852,6 +1898,16 @@ fresh_kc; mkdir -p "$kct/packaging"; printf 'export ACTIVEDIQ_KEK_PROVIDER="${AC
 must_fail_with "fitness-keys FF-KEY-3 on a shell self-reference default (T-1650)" 'packaging/run.sh:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging"; printf 'ACTIVEDIQ_KEK_PROVIDER=${KP:?x}; ACTIVEDIQ_KEK_PROVIDER=passphrase\n' >"$kct/packaging/run.sh"
 must_fail_with "fitness-keys FF-KEY-3 on a default assigned after a compliant assignment on the same line (T-1650)" 'packaging/run.sh:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf 'environment:\n  ACTIVEDIQ_KEK_PROVIDER: |\n    passphrase\n' >"$kct/packaging/compose.yaml"
+must_fail_with "fitness-keys FF-KEY-3 on a YAML block-scalar ACTIVEDIQ_KEK_PROVIDER (T-1766)" 'packaging/compose.yaml:2 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf 'ENV ACTIVEDIQ_KEK_PROVIDER \\\n    passphrase\n' >"$kct/packaging/Dockerfile.server"
+must_fail_with "fitness-keys FF-KEY-3 on a Dockerfile ENV continuation ACTIVEDIQ_KEK_PROVIDER (T-1766)" 'packaging/Dockerfile.server:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf 'export ACTIVEDIQ_KEK_PROVIDER=\\passphrase\n' >"$kct/packaging/run.sh"
+must_fail_with "fitness-keys FF-KEY-3 on a backslash-escaped shell ACTIVEDIQ_KEK_PROVIDER (T-1766)" 'packaging/run.sh:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf '$env:activediq_kek_provider = "passphrase"\n' >"$kct/packaging/run.ps1"
+must_fail_with "fitness-keys FF-KEY-3 on a lower-case PowerShell ACTIVEDIQ_KEK_PROVIDER (T-1766)" 'packaging/run.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf 'environment:\n  ACTIVEDIQ_KEK_PROVIDER: |\n  OTHER: x\n' >"$kct/packaging/compose.yaml"
+must_fail_with "fitness-keys FF-KEY-3 fails closed on an empty YAML block scalar ACTIVEDIQ_KEK_PROVIDER (T-1767 deny-by-default; write NAME: \"\")" 'packaging/compose.yaml:2 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '<Wix><Component>\n  <Environment Id="e" Name="ACTIVEDIQ_KEK_PROVIDER" Value="passphrase" Action="set" />\n</Component></Wix>\n' >"$kct/packaging/windows/msi/Server.wxs"
 must_fail_with "fitness-keys FF-KEY-3 on a WiX <Environment Name=.. Value=..> ACTIVEDIQ_KEK_PROVIDER (T-1764)" 'packaging/windows/msi/Server.wxs:2 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging/windows"; printf '[Environment]::SetEnvironmentVariable("ACTIVEDIQ_KEK_PROVIDER", "passphrase", "Machine")\n' >"$kct/packaging/windows/Set-Env.ps1"

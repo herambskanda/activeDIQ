@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
@@ -186,6 +187,46 @@ func TestPasswordChangeFailsClosed(t *testing.T) {
 		}
 		if got := e.pwRows(t)[us[len(faults)]].state; got != "not_confirmed" {
 			t.Fatalf("a failed read kept %s", got)
+		}
+	})
+}
+
+// TestPasswordChangeReadsAreBoundedConcurrent: the per-user reads overlap (200k sequential round trips
+// would not be usable) but never beyond 8, and every one stays pinned and stored per user.
+func TestPasswordChangeReadsAreBoundedConcurrent(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		f := newForest()
+		f.build(ncA, 1, 120, 5)
+		us := userGUIDs(f)
+		fake := newFake(f.doms...)
+		fake.readDelay = 2 * time.Millisecond
+		fake.pwFaults = map[string]pwFault{us[3]: pwErr, us[50]: pwMismatch}
+		r := e.rig(t, fake, ncA)
+		rep, err := r.run(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := fake.peakReads.Load(); p < 2 || p > 8 {
+			t.Fatalf("peak concurrent reads = %d, want 2..8", p)
+		}
+		rows := e.pwRows(t)
+		for i, g := range us {
+			want := "no_deny_ace"
+			if i == 3 || i == 50 {
+				want = "not_confirmed"
+			}
+			if rows[g].state != want || !rows[g].asOf {
+				t.Fatalf("%s = %+v, want %s", g, rows[g], want)
+			}
+		}
+		pw := rep.Domains[0].PasswordChange
+		if pw["not_confirmed.call.Unavailable"] != 1 || pw["not_confirmed.guid_mismatch"] != 1 || pw["no_deny_ace"] != len(us)-2 {
+			t.Fatalf("report = %v", pw)
+		}
+		for _, rq := range fake.reads {
+			if rq.GetDc().GetPinnedDsaGuid() == nil {
+				t.Fatal("a read without the DC pin")
+			}
 		}
 	})
 }

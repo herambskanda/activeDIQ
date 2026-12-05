@@ -257,7 +257,13 @@ func (s *Service) store(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, r 
 			return errStopped
 		}
 		// 2.3 freshness was read before this snapshot opened, so as_of never claims newer data
-		// 2.4 compile
+		// 2.4 compile; a change-history run also reads what its row detail freezes (detail.go)
+		var fz *freezer
+		if pd == nil {
+			if fz, q, err = newFreezer(def, q); err != nil {
+				return err
+			}
+		}
 		cq, err := reportsql.Compile(q, def.SQL, scope, reportsql.Inputs{Now: now, Limit: rowCap + 1})
 		switch {
 		case errors.Is(err, reportsql.ErrScopeTooLarge):
@@ -269,16 +275,22 @@ func (s *Service) store(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, r 
 		dig := export.NewDigester(colIDs)
 		hidden := map[string]int64{}
 		var stored, hiddenN, ordinal int64
-		var keys, cells, sorts []string
+		var keys, cells, sorts, details []string
 		var ords []int64
 		flush := func(ctx context.Context) error {
 			if len(keys) == 0 {
 				return nil
 			}
-			if _, err := t.Exec(ctx, insertRows, r.ID.String(), keys, ords, cells, sorts); err != nil {
+			var err error
+			if fz != nil {
+				_, err = t.Exec(ctx, insertRowsDetail, r.ID.String(), keys, ords, cells, sorts, details)
+			} else {
+				_, err = t.Exec(ctx, insertRows, r.ID.String(), keys, ords, cells, sorts)
+			}
+			if err != nil {
 				return err
 			}
-			keys, ords, cells, sorts = keys[:0], ords[:0], cells[:0], sorts[:0]
+			keys, ords, cells, sorts, details = keys[:0], ords[:0], cells[:0], sorts[:0], details[:0]
 			return nil
 		}
 		delivered, err := reportsql.Exec(ctx, t, cq, BatchSize, func(ctx context.Context, rows []report.Row) error {
@@ -314,6 +326,13 @@ func (s *Service) store(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, r 
 					return err
 				}
 				keys, ords, cells, sorts = append(keys, row.Key), append(ords, ordinal), append(cells, string(cj)), append(sorts, string(sj))
+				if fz != nil {
+					dj, err := fz.detail(row)
+					if err != nil {
+						return err
+					}
+					details = append(details, dj)
+				}
 				ordinal++
 				stored++
 				dig.Row(typed(row.Cells[:len(cols)]))
@@ -338,6 +357,9 @@ func (s *Service) store(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, r 
 				}
 			}
 			return &runFailure{reason: FailRowCapExceeded, detail: map[string]int64{"cap": int64(rowCap), "rows": total}}
+		}
+		if err := s.freezeMembers(ctx, t, r, fz, scope, now); err != nil {
+			return err
 		}
 		sa := ScopeApplied{Summary: scope.Summary(), Reasons: cq.ScopeReasons()}
 		if stored == 0 {

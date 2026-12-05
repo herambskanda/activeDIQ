@@ -285,6 +285,11 @@ func openLabServer(ctx context.Context, sp labSpec) (*service.Service, func(), e
 		rights.FileRecordSink{Path: filepath.Join(dir, "records.log")}, nil)
 	prov := adprov.NewADProvider(sess, nil, ident, &labPinStore{})
 	prov.Self = self
+	// As in the shipping connector (compose/connector): one short-lived session per named DC with the lab's
+	// identity. Without it ReadPerDC answers CAPABILITY_UNSUPPORTED and USR-04 and PWD-03 fail (T-2553).
+	prov.OpenDC = func(ctx context.Context, host string) (*ad.Session, error) {
+		return ad.Open(ctx, cfg.ForDC(host))
+	}
 	svc, err := service.New(prov, service.Deps{Gate: gate, Epoch: epoch, Self: self})
 	if err != nil {
 		_ = os.RemoveAll(dir)

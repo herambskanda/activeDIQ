@@ -70,8 +70,19 @@ fmt: ## Format Go and web sources in place
 
 test: test-go test-web ## Go and web unit tests
 
-test-go: web-install ## Go tests; package parallelism bounded (-p 3) because PG-backed packages each start an embedded PostgreSQL and starve under full parallelism (T-0550). 45m per package: inventory passes in 22-28 min and hit the old 30m on a loaded machine
-	go test -count=1 -p 3 -timeout 45m ./...
+# The affected-only merge gate (ADR-0012 amendment A1) names the packages whose tests a change can affect and, in other
+# packages, the single tests whose inputs it changed. Left alone, every test of every package runs.
+GO_TEST_PKGS ?= ./...
+GO_TEST_ONLY ?=
+GO_TEST_ONLY_PKGS ?=
+# `-static-only` for a check whose bound tests no change can affect (set by the same gate; empty = everything).
+SEARCH_FLAGS ?=
+REPORTS_FLAGS ?=
+KEYS_FLAGS ?=
+FLEETCA_FLAGS ?=
+
+test-go: web-install ## Go tests; package parallelism bounded (-p 3) because PG-backed packages each start an embedded PostgreSQL and starve under full parallelism (T-0550). 45m per part or package (unchanged). T-2619: internal/directory/inventory and internal/directory/sync run as 3 parts each (factory/bin/split-go-test.py --exactly-once; names from `go test -list` on this tree, the run fails if a test started zero or two times), at most 3 parts at once beside -p 3 for the other packages (6 go test processes at the very most)
+	python3 factory/bin/split-go-test.py --exactly-once --only=$(GO_TEST_ONLY) --only-packages='$(GO_TEST_ONLY_PKGS)' $(GO_TEST_PKGS)
 
 SCALE_TIMEOUT ?= 45m
 
@@ -89,18 +100,18 @@ fitness-modules: ## T-0991, T-1869, T-2164 (M3a generated lists and module pages
 	@go run ./tools/fitness/modules; a=$$?; go test -count=1 -run '^Test_M14_' ./internal/compose/server; b=$$?; exit $$((a | b))
 
 fitness-keys: ## T-0525, keys-custody-design §7: FF-KEY-1 schema (tenant_keys RLS/index/trigger/grants, installation_kek grants once it exists) on PostgreSQL 16 and 18 containers (needs Docker), FF-KEY-2 single owner of tenant_keys and DEK/wrap calls, FF-KEY-3 KEK config only in compose/server, FF-KEY-5 insert sites and Rotate/ShredTenant/OpenMaintenance callers, and the bound tests of FF-KEY-1/3/4/5/6 (missing, failed or skipped fails); lists every part still pending
-	go run ./tools/fitness/keycustody
+	go run ./tools/fitness/keycustody $(KEYS_FLAGS)
 
 fitness-fleet-ca-scope: ## T-0738, ADR-0008 fitness function: FCS-1..6 static rules on the tree and migrations, plus the bound tests of each landed part (a missing, failed or skipped bound test fails); lists every part whose code has not landed as pending, which is not a pass
-	go run ./tools/fitness/fleetca
+	go run ./tools/fitness/fleetca $(FLEETCA_FLAGS)
 
 REPORTS_LOCK_BASE ?= $(shell git rev-parse --verify -q main >/dev/null && echo main || echo origin/main)
 
 fitness-reports: ## T-0873, ADR-0010 / reports contract §9: RP2 (ReadScope.Terms/.Token only in authz and reportsql, NewReadScope only in rbac and authz), RP3 (only reports/run calls reportsql.Compile/CompileCount/Exec), RP7 (library/LOCK SHA-256s, append-only against $(REPORTS_LOCK_BASE)), and the bound tests RP4-RP6, RP8-RP11 (a missing, failed or skipped one fails; RP11 needs one subtest per report.Dataset); lists every part whose code has not landed as pending, which is not a pass
-	go run ./tools/fitness/reports -lock-base $(REPORTS_LOCK_BASE)
+	go run ./tools/fitness/reports -lock-base $(REPORTS_LOCK_BASE) $(REPORTS_FLAGS)
 
 fitness-search: ## T-1126, ADR-0011 Fitness function: SE1 one scope renderer (ReadScope.Terms/.Token only in store/reportsql, Admits/SearchRoots only in authz, CompileSearch only from inventory, RBAC assignment tables named only in rbac/authz/migrations, trigger-guard allow-list), SE2 no LIKE/regex/trigram operator or persistent set_config in search SQL, and the bound tests SE3-SE5 on PostgreSQL 16 and 18 (needs Docker; a missing, failed or skipped one fails); parts whose code has not landed are listed pending, which is not a pass
-	go run ./tools/fitness/search
+	go run ./tools/fitness/search $(SEARCH_FLAGS)
 
 CONNECTOR_REPL_FUZZ_TIME ?= 60s
 
@@ -141,8 +152,8 @@ fitness-domain-keys: ## T-0050: domain-model X3 (no directory table keyed or joi
 fitness-profiles: ## T-0038, T-0135, ADR-0002: P1 composition boundary, P4 tenant ID on every log line, metric and cache key (TM-TB17-T8), P7 branch policy, U1 UEM independence, U2 extractable platform root, and the activation table (P2-oci, P2-msi, P3-P6, U3, U4 become mandatory the moment their subject lands)
 	go run ./tools/fitness/profiles
 
-fitness-proto: ## T-0064, T-0144: every proto/ file compiles (pure Go, no protoc) and the connector contract keeps its structural rules P1-P8, fleet F1-F11 and the agent contracts (skenzeriq.agent.v1, activediq.addc.v1, activediq.fileserver.v1) AG1-AG8 (closed RPC list, denied verbs, unary, no free-form fields, policy data only; TM-F-AGENTCMD contract half)
-	go run ./tools/fitness/proto proto
+fitness-proto: ## T-0064, T-0144, T-1467 (ADR-0002 U3): every proto/ file compiles (pure Go, no protoc) and the connector contract keeps its structural rules P1-P8, fleet F1-F11 and the agent contracts (skenzeriq.agent.v1, activediq.addc.v1, activediq.fileserver.v1) AG1-AG8 (closed RPC list, denied verbs, unary, no free-form fields, policy data only; TM-F-AGENTCMD contract half), NS1 (skenzeriq.* references no activediq.* type) and the breaking-change check BC1-BC7 of both namespaces against the golden descriptors in tools/fitness/proto/golden (refresh: go run ./tools/fitness/proto -golden tools/fitness/proto/golden -update-golden proto, a reviewed change)
+	go run ./tools/fitness/proto -golden tools/fitness/proto/golden proto
 
 fitness-safeprim: ## T-0033: safe-primitives FF-SP1 import boundaries (LDAP, Kerberos and Graph/Entra client libraries and the credential/sealed and credential/local packages: ADR-0002 P3, T-1464; `go run ./tools/fitness/safeprim -p3` runs just those rules plus FF-SP2 directory-credential-type and directory-credential-unseal), FF-SP2 banned APIs and analyzers (dnstring, sqlconst, secretjson, tmplconst, constdisp, showdeleted: TM-F-RIGHTS (b) show-deleted allow-list, T-2074), FF-SP3 literal shapes; the web/ half of FF-SP3 runs in lint-web
 	go run ./tools/fitness/safeprim
@@ -212,10 +223,12 @@ fitness-oracles-windows: ## T-0034: FF-SP6 on the Windows runner/lab (nightly): 
 	go run ./tools/fitness/oracles winids -unit attr.sid -engine powershell -source auto -reports $(SAFEPRIM_REPORTS) -if-present -verify-as windows -out $(SAFEPRIM_REPORTS)/windows-sid.json
 	go run ./tools/fitness/oracles winids -unit attr.guid -engine powershell -source auto -reports $(SAFEPRIM_REPORTS) -if-present -verify-as windows -out $(SAFEPRIM_REPORTS)/windows-guid.json
 
-fitness-oracles-lab: lab-up ## T-0034: FF-SP6 Samba lab row for P1 (nightly): the DC must accept every rendered filter; passing records get "verified": samba in the corpus (commit the change)
-	go run ./tools/fitness/corpus -report-dir $(SAFEPRIM_REPORTS)
-	go run ./tools/fitness/oracles lab -source auto -reports $(SAFEPRIM_REPORTS) -if-present -verify-as samba -out $(SAFEPRIM_REPORTS)/samba.json
-	@test ! -f $(SAFEPRIM_REPORTS)/samba.json || go run ./tools/fitness/corpus -set-verified $(SAFEPRIM_REPORTS)/samba.json
+fitness-oracles-lab: ## T-0034: FF-SP6 Samba lab row for P1 (nightly), on a lab booted for this run: the DC must accept every rendered filter; passing records get "verified": samba in the corpus (commit the change)
+	@set -e; . $(LAB_DIR)/bin/lab-for-run.sh; lab_for_run $(LAB_PROJECT); \
+	( $(LAB_BOOT) ); \
+	go run ./tools/fitness/corpus -report-dir $(SAFEPRIM_REPORTS); \
+	go run ./tools/fitness/oracles lab -source auto -reports $(SAFEPRIM_REPORTS) -if-present -verify-as samba -out $(SAFEPRIM_REPORTS)/samba.json; \
+	test ! -f $(SAFEPRIM_REPORTS)/samba.json || go run ./tools/fitness/corpus -set-verified $(SAFEPRIM_REPORTS)/samba.json
 
 fitness-fuzz-nightly: ## T-0034: FF-SP5 nightly: every declared fuzz target for 10 minutes (go test -fuzz); 4 at a time; log in $(SAFEPRIM_REPORTS)/fuzz.log. A crasher is written under testdata/fuzz/ of its package: commit it
 	@mkdir -p $(SAFEPRIM_REPORTS)

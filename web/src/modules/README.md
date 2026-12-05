@@ -20,7 +20,9 @@ the longest prefix). Screens move between routes with `navigate()` and read the 
 forward work); every report view (preset, period, columns, filters, sort, hidden-account choice) is in
 the URL: `/reports/<id>?preset=&days=&cols=&f=col:op:value&svc=1&sort=&order=&row=`. `row` is the open
 row of a change-history report (dataset `inventory.object_changes`: USR-06, GRP-05, CMP-03, CTC-02,
-OU-02): it opens the docked `RowDetailPane` (`row-detail.tsx`) and is not part of the run key.
+OU-02): it opens the docked `RowDetailPane` (`row-detail.tsx`) and is not part of the run key. The pane is
+switched off by `ROW_DETAIL_ENABLED` in `reports/model.ts` until T-2551 ships the row-detail read: while off,
+the first column is plain text and `?row=` is ignored and dropped on the next navigation.
 
 ## Text and localisation (ADM-007)
 
