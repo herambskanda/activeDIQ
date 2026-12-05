@@ -214,6 +214,10 @@ type hQuery struct {
 	limit   int
 	scope   authz.ReadScope
 	now     time.Time
+	// patterns are the tenant's service-account name patterns (reportsql.Inputs).
+	patterns []store.LikePattern
+	// plan, when set, is run as SET LOCAL statements before the query: it pins the planner (T-2025).
+	plan []string
 }
 
 type hResult struct {
@@ -241,7 +245,7 @@ func (e *env) run(t *testing.T, reg *reportsql.Registry, q hQuery) hResult {
 		sc := q.scope
 		e.firstScope = &sc
 	}
-	in := reportsql.Inputs{Now: q.now, Limit: q.limit}
+	in := reportsql.Inputs{Now: q.now, Limit: q.limit, ServiceAccountPatterns: q.patterns}
 	rowsQ, err := reportsql.Compile(rq, ds, q.scope, in)
 	if err != nil {
 		t.Fatalf("Compile: %v", err)
@@ -256,6 +260,11 @@ func (e *env) run(t *testing.T, reg *reportsql.Registry, q hQuery) hResult {
 		res.sql, res.args = append(res.sql, sql), append(res.args, args)
 	}
 	err = e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
+		for _, st := range q.plan {
+			if _, err := tx.Exec(ctx, st); err != nil {
+				return err
+			}
+		}
 		_, err := reportsql.Exec(ctx, tx, rowsQ, 500, func(_ context.Context, rows []report.Row) error {
 			for _, row := range rows {
 				k := strings.ToLower(row.Key)

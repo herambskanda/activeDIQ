@@ -22,6 +22,10 @@ type Inputs struct {
 	// Limit, when positive, caps the rows read (the run path passes its row cap plus one). The
 	// smaller of Limit and the preset's Top applies.
 	Limit int
+	// ServiceAccountPatterns are the tenant's logon-name patterns for the probable-service-account
+	// signal (spec 6.7). They are LikePatterns, already escaped, and travel as one text[] bind: never
+	// SQL text. Empty means the pattern leg never fires.
+	ServiceAccountPatterns []store.LikePattern
 	// Args are the run's resolved Days and HourMask parameters (report.ResolveArgs), by parameter name.
 	// A fragment's {arg.<name>} is bound from here as a numbered parameter, never written as text; a
 	// declared arg with no value fails the compile (ErrNoArg).
@@ -75,6 +79,8 @@ type builder struct {
 	plan    *scopePlan
 	relSQL  map[report.AnchorID]string
 	reasons []string
+	svcPats []string
+	svcSQL  string
 	args0   map[string]report.ParamValue
 	// tenantWide: the runner holds the dataset's permission tenant-wide (store and tenant rows).
 	tenantWide bool
@@ -97,6 +103,14 @@ func (b *builder) bindList(cast string, v any) string {
 	return "$" + strconv.Itoa(len(b.args)) + "::" + cast
 }
 
+// svcParam binds the service-account patterns once, as text[]. An empty list binds an empty array.
+func (b *builder) svcParam() string {
+	if b.svcSQL == "" {
+		b.svcSQL = b.bindList("text[]", b.svcPats)
+	}
+	return b.svcSQL
+}
+
 func (b *builder) nowParam() string {
 	if b.nowSQL == "" {
 		b.nowSQL = b.bind("timestamptz", b.now)
@@ -115,6 +129,14 @@ func newBuilder(ds Dataset, scope authz.ReadScope, in Inputs) (*builder, error) 
 		return nil, ErrPermissionRequired // fail closed: a scope for another permission says nothing about this one
 	}
 	b := &builder{d: ds.d, idx: map[argKey]int{}, now: in.Now.UTC(), relSQL: map[report.AnchorID]string{}, args0: in.Args}
+	b.svcPats = make([]string, 0, len(in.ServiceAccountPatterns))
+	for _, p := range in.ServiceAccountPatterns {
+		v, err := p.Value()
+		if err != nil {
+			return nil, ErrInvalidQuery
+		}
+		b.svcPats = append(b.svcPats, v.(string))
+	}
 	var err error
 	if b.plan, err = b.planScope(scope); err != nil {
 		return nil, err
@@ -312,6 +334,8 @@ func (b *builder) expand(f *frag) (string, error) {
 				return "", err
 			}
 			sb.WriteString(s)
+		case report.SlotSvcPatterns:
+			sb.WriteString(b.svcParam())
 		case report.SlotInScope:
 			sb.WriteString(`"` + string(p.ID) + `".in_scope`)
 		case report.SlotArg:
@@ -380,7 +404,7 @@ func (b *builder) relation(id report.AnchorID) (string, error) {
 		scope := b.scopeSQL(a, alias)
 		switch a.src.Mode {
 		case report.FilterAnchor:
-			s = "(SELECT " + a.project + " FROM " + a.table + " AS " + alias + " WHERE " + scope + ") AS " + alias
+			s = "(SELECT " + a.project + " FROM " + a.table + " AS " + alias + " WHERE " + b.scopePredicate(a, alias) + ") AS " + alias
 		case report.MaskAnchor:
 			cols := append([]string{}, a.projectCols...)
 			for _, c := range a.identityCols {

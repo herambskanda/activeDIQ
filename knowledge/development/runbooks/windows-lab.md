@@ -127,6 +127,7 @@ this runbook `reviewed`.
 | `missing: virsh …` / `/dev/kvm` | install §1 packages; enable virtualisation in firmware; `sudo usermod -aG libvirt,kvm $USER` and re-login |
 | `up` times out on dc1:636 | `virsh -c qemu:///system console diq-win-dc1` is disabled (no serial); use `virt-viewer`; read `C:\lab\provision.log` in the guest. A failed stage logs `FAILED stage=…: <exception>` there (T-0496); a pending role-install restart reboots once and resumes at stage `start`; ADCS is installed only in stage `promoted` (it blocks Install-ADDSForest) |
 | Setup stops at "select image" | wrong `/IMAGE/INDEX` (§4) |
+| dc1 "unreachable" (WinRM / LDAP timeout) | Run `lab/windows/bin/dc1-preflight` before calling it an outage: it prints `IP conflict: <ip> is held by <mac>, expected <mac>` when another device owns the address (§27), or says nobody answers ARP (a real outage) |
 | Net clash with `192.168.77.0/24` | change `SUBNET` in `windows-lab` and `winBind`/`WIN_LAB_DC_ADDR` |
 | Disk pressure | `windows-lab-destroy` frees the disks; the ISO is kept, delete it by hand if needed |
 
@@ -183,7 +184,7 @@ session holds it (printing who holds it: user, pid, branch, directory, start tim
 command, and passes its exit status through (75 = gave up waiting). Hold it for the *whole* session,
 including the restore at the end; release by exiting. It is re-entrant, so `agent-verify` and
 `windows-lab test-connector`, which take it themselves, can sit inside a wrapped command. Settings:
-`DIQ_DC1_LOCK` (lock file), `DIQ_DC1_LOCK_WAIT` (seconds). A dc1 session that does not hold the lock is a
+`DIQ_DC1_LOCK` (lock file), `DIQ_DC1_LOCK_WAIT` (seconds). Before queuing it also runs the `DC_MAC` ARP preflight (§27): an IP clash exits 4 at once and the command never starts. A dc1 session that does not hold the lock is a
 review blocker. Proof: `make lab-test-windows-unit` (`lab/windows/tests/test_with_dc1_lock.sh`). Leave dc1
 as you found it (agent uninstalled, policy restored, test OUs removed): the next session starts from it.
 
@@ -676,6 +677,36 @@ refresh and overwrote the registry value. `dc1-policy restore` sets the template
 The bind probe must use valid credentials (`svc-activediq`): a dummy password answers 49 at 2/2 too. Run log:
 `windows-lab-runs/T-1265-dc1-signing-20261102.md`. After restoring VM 119 from any snapshot taken before 2026-11-02, run `dc1-policy restore`.
 
+## 27. Tell an IP clash from a dc1 outage: the DC_MAC preflight (T-1275)
+
+On 2026-11-02 T-1265 blocked with "dc1 unreachable" while dc1's old address was answering ARP from another device (`70:08:94:95:cc:ed`),
+not dc1 (MAC `BC:24:11:6E:FD:32`; recovery A-0032). Over WinRM a clash and an outage are the same timeout, but the fixes differ.
+
+**Setting.** Add one line to `lab/windows/.win-lab.env` (gitignored): `DC_MAC="BC:24:11:6E:FD:32"`: the MAC of VM 119's NIC (Proxmox shows it as
+`net0`; the prefix `BC:24:11` is Proxmox). Any case, `:` or `-` or none. The address checked is the one every tool already uses:
+`WIN_LAB_DC_ADDR` (env, else the file; there is no default, T-1279). Change `DC_MAC` whenever the NIC is recreated.
+
+**What runs it.** `lab/windows/lib/dc1arp.py`, called by `with-dc1-lock` (before it queues for the lock: a clash is not worth an hour of waiting; the
+command is never started) and by `dc1-policy check|restore` (before its first WinRM call). Run it by hand with `lab/windows/bin/dc1-preflight`.
+The first caller exports `DIQ_DC1_PREFLIGHT_DONE=1`, so nested tools neither repeat it nor warn again. It sends one ping to refresh the
+neighbour entry, reads `ip neigh show <ip>` (fixed argv, no shell), and compares MACs.
+
+| Situation | Exit | Output |
+| --- | --- | --- |
+| `DC_MAC` matches | 0 | nothing |
+| `DC_MAC` unset (or no env file) | 0 | one warning, then carries on; nothing else changes |
+| another MAC (also: dc1's plus another) holds the address | 4 | `IP conflict: <ip> is held by <mac>, expected <mac>` and the A-0032 recovery steps |
+| no ARP answer (FAILED / INCOMPLETE / no entry) | 5 | "does not answer ARP ... an outage, not an IP clash" |
+| `DC_MAC` is not a MAC | 2 | says so; fails closed |
+
+**When it stops you.** Put the first line (`IP conflict: ...`) in the ticket's block note: it names the cause. Workers cannot fix it (no router or Proxmox
+access): `factory action new` with the recovery steps printed (router reservation for dc1's MAC and renew the other device's lease; ipconfig in the VM
+for `(Duplicate)`, `Restart-NetAdapter -Name Ethernet`), as A-0032 did. Needs the host to be on dc1's subnet; for a routed lab leave `DC_MAC` unset.
+
+**Proof.** `python3 -m unittest lab/windows/tests/test_dc1_arp.py` (part of `make lab-test-windows-unit`): a stubbed neighbour table with another MAC
+(and a stale entry, and both MACs) makes the check, `with-dc1-lock` (fake `ip`/`ping` on PATH, command never runs) and `dc1-policy` (no WinRM call) fail; the
+matching table passes; unset warns exactly once. Reverting `bin/` or the comparison turns these red.
+
 ## 20. Child domain (dc2) (T-1233, for T-0786 / T-1234)
 
 Why: T-0786 (GC-routed sIDHistory) needs the global catalog to hold more than one domain's SIDs, so the forest
@@ -762,6 +793,13 @@ events outside the window do not, a control without 3039 fails, a skipped bind i
 2887 is a daily DC summary, so a 2-second window cannot prove it absent by itself; the run log also lists everything the queried ids logged in the
 preceding 26 h. Run log and broken-run proof: `windows-lab-runs/T-0148-cbt-acceptance-20261102.md`. Needs the keytab and gMSA files from `gssapi-lab prepare`.
 
+## 21. Extended-DN on link values (T-1331)
+
+`internal/connector/ad/extdn_windows_lab_test.go` (`TestWindowsLabExtendedDN*`) pins, on dc1, that `member;range=0-1499`
+and `;range=1500-*` with the valueless extended-DN control return `<GUID>;<SID>;dn` on every value of a 1600-member group,
+that the hex GUID octets equal `objectGUID`, and records the entry-name, FSP and Recycle-Bin-member forms as `RESULT` lines.
+Run it under `with-dc1-lock`; paste the `RESULT` lines into `knowledge/development/domain/` once observed. Run 2026-11-12: PASS; observations in `domain/extended-dn-link-values-windows.md`.
+
 ## 22. fs1: domain-joined member server (Proxmox VM 181) (T-1328, for T-0409 / T-0413)
 
 **What it is.** Windows Server 2022 Standard Evaluation (AC amended 2026-11-12: 2022 or later), 4 vCPU / 8 GiB / 80 GB, VirtIO NIC on
@@ -815,6 +853,17 @@ writes `userParameters` via ADSI `IADsTSUserEx` or a plain LDAP modify, reads ea
 user with a per-run random password (never printed) to test the ordinary-user read, and deletes it. Needs `pip install pywinrm requests-ntlm`
 and `WIN_LAB_DC_ADDR`. The fixture users stay on dc1 for ADUC comparison (spec V4); `Remove-ADOrganizationalUnit tspfix -Recursive` clears them. Findings:
 `knowledge/development/domain/userparameters-windows-findings.md`. No new tool; pywinrm/requests-ntlm are already in the licence register.
+
+## T-1641: running the CC-WK W cases for kinds 1-3
+
+`internal/connector/write/wk_windows_lab_test.go` (tags `lab windowslab`) runs CC-WK-01, 03, 05, 09, 10 against dc1 as `svc-activediq` in a scratch OU under `OU=Managed`; it removes the scratch tree and re-opens the deny ACEs on exit. Run it under the lock, from a worktree with the env file and CA of the main checkout:
+
+```bash
+WIN_LAB_ENV=<main>/lab/windows/.win-lab.env WIN_LAB_CA=<main>/lab/windows/.win-lab-ca.pem \
+  lab/windows/bin/with-dc1-lock -- go test -tags 'lab windowslab' ./internal/connector/write -run TestWKWin -v
+```
+
+Log: `windows-lab-runs/T-1641-wk-object-write-20261115.log.txt`. The test needs no WinRM. Protecting an object from accidental deletion is two ACEs (object and parent); see connector-contract §8.10.7.
 
 ## 26. DirSync primitive proof on dc1 (T-1257)
 

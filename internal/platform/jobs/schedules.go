@@ -1,18 +1,16 @@
 package jobs
 
-// The stored DM-44 schedule and its tick (T-1000, spec reports-2a §8.4, row P4).
+// The stored DM-44 schedule and its tick. Schedule (schedule.go) is the pure recurrence value; this file
+// is the table that keeps one per owning entity and the tick that fires what is due.
 //
-// A schedule row holds the Schedule value, its owner_ref (a kind and an opaque ID this package never
-// interprets), the job a firing enqueues, a state (active or paused) and next_run_at in UTC. The rows are a
-// tenant table under RLS; only the owners of schedules (through CreateSchedule, PauseSchedule,
-// ResumeSchedule and DeleteSchedule, in their own tenant transaction) and the tick touch them.
+// Generic by construction: a row names its owner only as an opaque (OwnerKind, OwnerID) and the job kind
+// to enqueue, with typed-reference args. Nothing here knows what a report or a notification is; owner
+// rules (per-DC limits, authority, delivery) live with the owner.
 //
-// Tick is the singleton: it takes the LeaseSchedule platform lease, walks the tenants, and for each tenant
-// in that tenant's own transaction locks its due schedules (FOR UPDATE SKIP LOCKED), runs Schedule.Check,
-// enqueues the job with Decision.UniqueKey and stores Next, all in that one transaction. Two nodes
-// therefore never double-fire: the lease keeps the tick to one node, and the row lock, the unique key and
-// the single transaction hold even if a lease lapses mid-tick. After downtime every schedule fires once
-// (Check), not once per missed occurrence.
+// The tick's guarantee (DM-44.I2): for each due row, in ONE tenant transaction, it locks the row, asks
+// Schedule.Check, enqueues the job under Decision.UniqueKey and stores the new next_run_at. A crash
+// leaves both or neither, and a repeated enqueue of the same occurrence is a duplicate, not a second job.
+// After downtime Check yields one firing and a Next after now, so there is never a burst.
 
 import (
 	"context"
@@ -25,358 +23,404 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/store"
-	"github.com/skenzeriq/activediq/internal/platform/tablekind"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
-	"github.com/skenzeriq/activediq/internal/platform/tenant/provision"
 )
 
-var _ = tablekind.Declare(tablekind.Table{
-	Name:   "public.schedules",
-	Entity: "DM-44",
-	Kind:   tablekind.Tenant,
-})
+// LeaseScheduleTick is the platform lease the worker holds while it ticks, so one node ticks at a time.
+const LeaseScheduleTick = "jobs.schedule_tick"
 
-// LeaseSchedule is the platform lease of the schedule tick.
-const LeaseSchedule = "jobs.schedule"
-
-// Defaults and bounds of Tick.
-const (
-	DefaultTickBatch = 100
-	maxTickBatch     = 1000
-	tenantPage       = 100
-	maxOwnerRefLen   = 200
-	maxScheduleArgs  = 2048
-)
-
-// Schedule errors besides those wrapping ErrInvalid.
+// Schedule store errors.
 var (
-	// ErrScheduleExists is returned by CreateSchedule when the owner already has a schedule.
+	// ErrScheduleNotFound: no schedule with that id exists in the transaction's tenant.
+	ErrScheduleNotFound = errors.New("jobs: no schedule with that id in this tenant")
+	// ErrScheduleExists: the owner (or the id) already has a schedule; Replace changes it in place.
 	ErrScheduleExists = errors.New("jobs: the owner already has a schedule")
-	// ErrNoSchedule is returned when no schedule of this tenant belongs to the owner.
-	ErrNoSchedule = errors.New("jobs: no schedule for that owner in this tenant")
 )
 
-var ownerIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,200}$`)
+var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// OwnerRef is the opaque typed reference to the entity that owns a schedule (an automation policy, a
-// report schedule, a cleanup policy). Kind is a lower-case name such as "reports.schedule".
-type OwnerRef struct {
-	Kind string
-	ID   string
+// ScheduleState is whether a stored schedule fires.
+type ScheduleState string
+
+const (
+	SchedActive ScheduleState = "active"
+	SchedPaused ScheduleState = "paused"
+)
+
+// NewSchedule is what an owner stores.
+type NewSchedule struct {
+	// ID is the schedule's identity (a lower-case UUID); it never changes, however often the recurrence is.
+	ID string
+	// OwnerKind and OwnerID name the owning entity; one owner has at most one schedule.
+	OwnerKind string
+	OwnerID   string
+	// JobKind is the registered tenant job kind enqueued at each occurrence, with Args as typed references.
+	JobKind  string
+	Args     any
+	Schedule Schedule
 }
 
-func (o OwnerRef) validate() error {
-	if !kindPattern.MatchString(o.Kind) || !ownerIDPattern.MatchString(o.ID) {
-		return invalid("owner ref needs a kind of lower-case letters, digits, '_' and '.', and an id of 1..%d letters, digits and ._:-", maxOwnerRefLen)
+// StoredSchedule is a row as read back.
+type StoredSchedule struct {
+	ID, OwnerKind, OwnerID, JobKind string
+	Schedule                        Schedule
+	State                           ScheduleState
+	NextRunAt                       time.Time
+	LastFiredAt                     time.Time // zero until the first firing
+}
+
+// Schedules stores schedules and ticks them. Clock is WallClock so tests drive time.
+type Schedules struct {
+	reg   *Registry
+	clock WallClock
+}
+
+// NewSchedules returns the store over the registry that validates job kinds. A nil clock is the system clock.
+func NewSchedules(reg *Registry, clock WallClock) *Schedules {
+	if clock == nil {
+		clock = SystemClock{}
+	}
+	return &Schedules{reg: reg, clock: clock}
+}
+
+func checkSchedID(id string) error {
+	if !uuidPattern.MatchString(id) {
+		return invalid("schedule id %q is not a lower-case UUID", id)
 	}
 	return nil
 }
 
-// NewSchedule is a schedule to store.
-type NewSchedule struct {
-	Owner    OwnerRef
-	Schedule Schedule
-	// JobKind is the registered tenant job kind a firing enqueues. JobArgs are its typed-reference args
-	// (an object without tenant_id, schedule_id or scheduled_for: the tick adds the last two).
-	JobKind string
-	JobArgs any
+const insertSchedule = `INSERT INTO public.job_schedules (tenant_id, id, owner_kind, owner_id, job_kind, job_args, schedule, next_run_at)
+VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2, $3, $4, $5::jsonb, $6::jsonb, $7)
+ON CONFLICT DO NOTHING`
+
+// Create stores a new active schedule in the caller's transaction (so it commits with the owner's own
+// row) and sets next_run_at to the first occurrence after now. The job kind must be a registered tenant
+// kind and the args acceptable to it; nothing is stored otherwise.
+func (s *Schedules) Create(ctx context.Context, tx store.Tx, n NewSchedule) (StoredSchedule, error) {
+	if err := checkSchedID(n.ID); err != nil {
+		return StoredSchedule{}, err
+	}
+	if !kindPattern.MatchString(n.OwnerKind) || n.OwnerID == "" || len(n.OwnerID) > 100 {
+		return StoredSchedule{}, invalid("owner kind or id is malformed")
+	}
+	// Validate the kind, its scope and its args exactly as an enqueue would, without enqueueing.
+	if _, err := s.checkJob(n.JobKind, n.Args); err != nil {
+		return StoredSchedule{}, err
+	}
+	next, err := n.Schedule.First(s.clock)
+	if err != nil {
+		return StoredSchedule{}, err
+	}
+	args, err := encodeScheduleArgs(n.Args)
+	if err != nil {
+		return StoredSchedule{}, err
+	}
+	sched, err := json.Marshal(n.Schedule)
+	if err != nil {
+		return StoredSchedule{}, invalid("schedule cannot be encoded: %v", err)
+	}
+	tag, err := tx.Exec(ctx, insertSchedule, n.ID, n.OwnerKind, n.OwnerID, n.JobKind, args, string(sched), next)
+	if err != nil {
+		return StoredSchedule{}, mapErr("create schedule", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return StoredSchedule{}, ErrScheduleExists
+	}
+	return s.Get(ctx, tx, n.ID)
 }
 
-const insertSchedule = `INSERT INTO public.schedules (tenant_id, owner_kind, owner_id, recurrence, job_kind, job_args, next_run_at)
-VALUES ($1::uuid, $2, $3, $4::jsonb, $5, $6::jsonb, $7)
-ON CONFLICT (tenant_id, owner_kind, owner_id) DO NOTHING
-RETURNING id::text`
-
-// CreateSchedule stores an active schedule for the tenant of tx, whose first next_run_at is the first
-// occurrence after the clock's now. The schedule and the job kind are validated before any SQL runs.
-func (r *Registry) CreateSchedule(ctx context.Context, tx store.Tx, tid tenant.ID, c WallClock, in NewSchedule) (string, error) {
-	if tid.IsZero() {
-		return "", invalid("a schedule belongs to a tenant")
-	}
-	if err := in.Owner.validate(); err != nil {
-		return "", err
-	}
-	if _, err := r.check(Job{Kind: in.JobKind, Tenant: tid}); err != nil {
-		return "", err
-	}
-	if err := in.Schedule.Validate(); err != nil {
-		return "", err
-	}
-	args, err := scheduleArgs(in.JobArgs)
+// checkJob runs the registry's kind, scope and args checks for a tenant job.
+func (s *Schedules) checkJob(kind string, args any) (Kind, error) {
+	// A throwaway tenant id stands in for the real one only to pass the scope check; no SQL runs.
+	j := Job{Kind: kind, Tenant: tenant.New(), Args: args}
+	k, err := s.reg.check(j)
 	if err != nil {
-		return "", err
+		return Kind{}, err
 	}
-	rec, err := json.Marshal(in.Schedule)
+	enc, err := j.encodeArgs()
 	if err != nil {
-		return "", invalid("schedule cannot be encoded: %v", err)
+		return Kind{}, err
 	}
-	next, err := in.Schedule.First(c)
-	if err != nil {
-		return "", err
+	if k.ValidateArgs != nil {
+		if err := k.ValidateArgs(jsontext.Value(enc)); err != nil {
+			return Kind{}, fmt.Errorf("%w: args of kind %q refused: %w", ErrInvalid, k.Name, err)
+		}
 	}
-	var id string
-	err = tx.QueryRow(ctx, insertSchedule, tid.String(), in.Owner.Kind, in.Owner.ID, string(rec), in.JobKind, args, next.UTC()).Scan(&id)
-	switch {
-	case err == nil:
-		return id, nil
-	case store.IsNoRows(err):
-		return "", ErrScheduleExists
-	}
-	return "", mapErr("create schedule", err)
+	return k, nil
 }
 
-func scheduleArgs(a any) (string, error) {
+// encodeScheduleArgs stores the args without a tenant_id; Enqueue adds the tenant at each firing.
+func encodeScheduleArgs(a any) (string, error) {
 	obj := map[string]jsontext.Value{}
 	if a != nil {
 		b, err := json.Marshal(a)
 		if err != nil {
-			return "", invalid("job args cannot be encoded: %v", err)
+			return "", invalid("args cannot be encoded: %v", err)
 		}
 		if err := json.Unmarshal(b, &obj); err != nil || obj == nil {
-			return "", invalid("job args must encode as a JSON object")
+			return "", invalid("args must encode as a JSON object")
 		}
 	}
-	for _, k := range []string{"tenant_id", "schedule_id", "scheduled_for"} {
-		if _, ok := obj[k]; ok {
-			return "", invalid("job args may not name %q: the tick sets it", k)
-		}
-	}
+	delete(obj, "tenant_id")
 	b, err := json.Marshal(obj, json.Deterministic(true))
 	if err != nil {
-		return "", invalid("job args cannot be encoded: %v", err)
+		return "", invalid("args cannot be encoded: %v", err)
 	}
-	if len(b) > maxScheduleArgs {
-		return "", invalid("job args are %d bytes; at most %d", len(b), maxScheduleArgs)
+	if len(b) > MaxArgsBytes-64 { // room for the tenant_id Enqueue adds
+		return "", invalid("args are %d bytes; at most %d (arguments are typed references, not data)", len(b), MaxArgsBytes-64)
 	}
 	return string(b), nil
 }
 
-const pauseSchedule = `UPDATE public.schedules SET state = 'paused', updated_at = now() WHERE owner_kind = $1 AND owner_id = $2`
+const replaceSchedule = `UPDATE public.job_schedules SET schedule = $2::jsonb, next_run_at = $3, updated_at = now()
+WHERE id = $1::uuid`
 
-// PauseSchedule stops the owner's schedule from firing. Pausing a paused schedule is a no-op.
-func PauseSchedule(ctx context.Context, tx store.Tx, o OwnerRef) error {
-	if err := o.validate(); err != nil {
-		return err
+// Replace swaps the recurrence of an existing schedule in place: the row keeps its id, owner and history
+// and no second row is created. next_run_at becomes the first occurrence of the NEW recurrence after now
+// (the old next_run_at belongs to the old recurrence, so Check against it would keep the old time).
+func (s *Schedules) Replace(ctx context.Context, tx store.Tx, id string, sc Schedule) (StoredSchedule, error) {
+	if err := checkSchedID(id); err != nil {
+		return StoredSchedule{}, err
 	}
-	tag, err := tx.Exec(ctx, pauseSchedule, o.Kind, o.ID)
-	return oneSchedule("pause schedule", tag, err)
-}
-
-const resumeSchedule = `UPDATE public.schedules SET state = 'active', next_run_at = $3, updated_at = now() WHERE owner_kind = $1 AND owner_id = $2 AND state = 'paused'`
-const scheduleOf = `SELECT recurrence::text, state FROM public.schedules WHERE owner_kind = $1 AND owner_id = $2 FOR UPDATE`
-
-// ResumeSchedule makes a paused schedule active again, with next_run_at the first occurrence after now
-// (the downtime of a pause is not replayed). Resuming an active schedule is a no-op.
-func ResumeSchedule(ctx context.Context, tx store.Tx, c WallClock, o OwnerRef) error {
-	if err := o.validate(); err != nil {
-		return err
-	}
-	var rec, state string
-	if err := tx.QueryRow(ctx, scheduleOf, o.Kind, o.ID).Scan(&rec, &state); err != nil {
-		if store.IsNoRows(err) {
-			return ErrNoSchedule
-		}
-		return mapErr("read schedule", err)
-	}
-	if state == "active" {
-		return nil
-	}
-	var s Schedule
-	if err := json.Unmarshal([]byte(rec), &s); err != nil {
-		return invalid("the stored schedule cannot be read")
-	}
-	next, err := s.First(c)
+	next, err := sc.First(s.clock)
 	if err != nil {
-		return err
+		return StoredSchedule{}, err
 	}
-	_, err = tx.Exec(ctx, resumeSchedule, o.Kind, o.ID, next.UTC())
+	b, err := json.Marshal(sc)
 	if err != nil {
-		return mapErr("resume schedule", err)
+		return StoredSchedule{}, invalid("schedule cannot be encoded: %v", err)
 	}
-	return nil
-}
-
-const deleteSchedule = `DELETE FROM public.schedules WHERE owner_kind = $1 AND owner_id = $2`
-
-// DeleteSchedule removes the owner's schedule (it is deleted with its owner).
-func DeleteSchedule(ctx context.Context, tx store.Tx, o OwnerRef) error {
-	if err := o.validate(); err != nil {
-		return err
-	}
-	tag, err := tx.Exec(ctx, deleteSchedule, o.Kind, o.ID)
-	return oneSchedule("delete schedule", tag, err)
-}
-
-func oneSchedule(op string, tag interface{ RowsAffected() int64 }, err error) error {
+	tag, err := tx.Exec(ctx, replaceSchedule, id, string(b), next)
 	if err != nil {
-		return mapErr(op, err)
+		return StoredSchedule{}, mapErr("replace schedule", err)
 	}
 	if tag.RowsAffected() != 1 {
-		return ErrNoSchedule
+		return StoredSchedule{}, ErrScheduleNotFound
+	}
+	return s.Get(ctx, tx, id)
+}
+
+const setScheduleState = `UPDATE public.job_schedules SET state = $2, next_run_at = $3, updated_at = now() WHERE id = $1::uuid`
+
+// Pause stops a schedule firing; Resume starts it again at the first occurrence after now (a resumed
+// schedule does not fire for the time it was paused, DM-44.I2).
+func (s *Schedules) Pause(ctx context.Context, tx store.Tx, id string) error {
+	cur, err := s.Get(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	return s.setState(ctx, tx, id, SchedPaused, cur.NextRunAt)
+}
+
+// Resume: see Pause.
+func (s *Schedules) Resume(ctx context.Context, tx store.Tx, id string) error {
+	cur, err := s.Get(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	next, err := cur.Schedule.First(s.clock)
+	if err != nil {
+		return err
+	}
+	return s.setState(ctx, tx, id, SchedActive, next)
+}
+
+func (s *Schedules) setState(ctx context.Context, tx store.Tx, id string, st ScheduleState, next time.Time) error {
+	tag, err := tx.Exec(ctx, setScheduleState, id, string(st), next)
+	if err != nil {
+		return mapErr("set schedule state", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrScheduleNotFound
 	}
 	return nil
 }
 
-// TickResult says what one Tick did.
+// Delete removes a schedule (DM-44: deleted with its owner).
+func (s *Schedules) Delete(ctx context.Context, tx store.Tx, id string) error {
+	if err := checkSchedID(id); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `DELETE FROM public.job_schedules WHERE id = $1::uuid`, id)
+	if err != nil {
+		return mapErr("delete schedule", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrScheduleNotFound
+	}
+	return nil
+}
+
+const selectSchedule = `SELECT id::text, owner_kind, owner_id, job_kind, schedule, state, next_run_at, last_fired_at
+FROM public.job_schedules WHERE id = $1::uuid`
+
+// Get reads one schedule of the transaction's tenant.
+func (s *Schedules) Get(ctx context.Context, tx store.Tx, id string) (StoredSchedule, error) {
+	if err := checkSchedID(id); err != nil {
+		return StoredSchedule{}, err
+	}
+	st, err := scanSchedule(tx.QueryRow(ctx, selectSchedule, id))
+	if store.IsNoRows(err) {
+		return StoredSchedule{}, ErrScheduleNotFound
+	}
+	if err != nil {
+		return StoredSchedule{}, mapErr("read schedule", err)
+	}
+	return st, nil
+}
+
+type rowScanner interface{ Scan(dest ...any) error }
+
+func scanSchedule(r rowScanner) (StoredSchedule, error) {
+	var st StoredSchedule
+	var raw jsontext.Value
+	var state string
+	var fired *time.Time
+	if err := r.Scan(&st.ID, &st.OwnerKind, &st.OwnerID, &st.JobKind, &raw, &state, &st.NextRunAt, &fired); err != nil {
+		return StoredSchedule{}, err
+	}
+	if err := json.Unmarshal(raw, &st.Schedule); err != nil {
+		return StoredSchedule{}, fmt.Errorf("a stored schedule is unreadable: %w", err)
+	}
+	st.State = ScheduleState(state)
+	st.NextRunAt = st.NextRunAt.UTC()
+	if fired != nil {
+		st.LastFiredAt = fired.UTC()
+	}
+	return st, nil
+}
+
+// TickResult counts what one tick did for a tenant.
 type TickResult struct {
-	// Ran is false when another node holds the lease.
-	Ran bool
-	// Fired is the number of jobs enqueued (a firing whose job already existed counts too).
-	Fired int
-	// Paused is the number of schedules paused because they cannot be evaluated or name a job kind that is
-	// not registered; each is logged by ID. They stay paused until their owner fixes and resumes them.
-	Paused int
+	Fired      int // jobs enqueued
+	Duplicates int // due occurrences whose job already existed; next_run_at still advanced
+	Failed     int // schedules that could not be fired this tick; they stay due and are retried
 }
 
-type fixedClock time.Time
+const dueIDs = `SELECT id::text FROM public.job_schedules
+WHERE state = 'active' AND next_run_at <= $1 ORDER BY next_run_at, id LIMIT $2`
 
-func (f fixedClock) Now() time.Time { return time.Time(f) }
+const lockDue = `SELECT id::text, owner_kind, owner_id, job_kind, schedule, state, next_run_at, last_fired_at,
+  job_args
+FROM public.job_schedules WHERE id = $1::uuid AND state = 'active' AND next_run_at <= $2 FOR UPDATE SKIP LOCKED`
 
-const dueSchedules = `SELECT id::text, owner_kind, owner_id, recurrence::text, job_kind, job_args::text, next_run_at
-FROM public.schedules WHERE state = 'active' AND next_run_at <= $1
-ORDER BY next_run_at, id LIMIT $2 FOR UPDATE SKIP LOCKED`
-const advanceSchedule = `UPDATE public.schedules SET next_run_at = $2, last_fired_at = now(), updated_at = now() WHERE id = $1::uuid`
-const parkSchedule = `UPDATE public.schedules SET state = 'paused', updated_at = now() WHERE id = $1::uuid`
+const advanceSchedule = `UPDATE public.job_schedules SET next_run_at = $2, last_fired_at = $3, updated_at = now() WHERE id = $1::uuid`
 
-// Tick fires what is due. It runs only while holding the LeaseSchedule lease for holder, so one node ticks
-// cluster-wide; ran is false when another node has it. batch bounds the schedules fired per tenant per
-// tick (0 means DefaultTickBatch): the rest are still due and fire on the next tick.
-func (r *Registry) Tick(ctx context.Context, db *store.DB, c WallClock, holder string, batch int) (TickResult, error) {
-	if batch == 0 {
-		batch = DefaultTickBatch
+// Tick fires up to limit due schedules of one tenant. Each runs in its own transaction, so one schedule
+// that cannot fire never blocks the others; its error is logged by id and counted in Failed.
+func (s *Schedules) Tick(ctx context.Context, db *store.DB, tid tenant.ID, limit int) (TickResult, error) {
+	if limit < 1 || limit > maxBatch {
+		return TickResult{}, invalid("tick limit %d is outside 1..%d", limit, maxBatch)
 	}
-	if batch < 0 || batch > maxTickBatch {
-		return TickResult{}, invalid("tick batch %d is outside 1..%d", batch, maxTickBatch)
-	}
-	l, ok, err := AcquireLease(ctx, db, LeaseSchedule, holder, maintenanceTTL)
-	if err != nil || !ok {
-		return TickResult{}, err
-	}
-	// One instant for the whole tick, so the due test and the decisions agree.
-	now := fixedClock(c.Now())
-	res := TickResult{Ran: true}
-	err = r.tickTenants(ctx, db, &l, now, holder, batch, &res)
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	if rerr := ReleaseLease(rctx, db, l); rerr != nil && !errors.Is(rerr, ErrLeaseLost) && err == nil {
-		err = rerr
-	}
-	return res, err
-}
-
-func (r *Registry) tickTenants(ctx context.Context, db *store.DB, l *Lease, now fixedClock, holder string, batch int, res *TickResult) error {
-	var after tenant.ID
-	for {
-		page, err := provision.ListTenants(ctx, db, after, tenantPage)
+	var ids []string
+	err := db.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
+		ids = nil
+		rows, err := tx.Query(ctx, dueIDs, s.clock.Now().UTC(), limit)
 		if err != nil {
 			return err
 		}
-		for _, tid := range page {
-			// A lapsed lease means another node may be ticking: stop (the row locks keep it safe anyway).
-			nl, err := RenewLease(ctx, db, *l, maintenanceTTL)
-			if err != nil {
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
 				return err
 			}
-			*l = nl
-			fired, paused, err := r.tickTenant(ctx, db, tid, now, batch)
-			res.Fired += fired
-			res.Paused += paused
-			if err != nil {
-				return fmt.Errorf("jobs: schedule tick: %w", err)
-			}
+			ids = append(ids, id)
 		}
-		if len(page) < tenantPage {
+		return rows.Err()
+	})
+	if err != nil {
+		return TickResult{}, mapErr("list due schedules", err)
+	}
+	var res TickResult
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+		fired, dup, err := s.fire(ctx, db, tid, id)
+		switch {
+		case err != nil:
+			res.Failed++
+			slog.Error("jobs: a due schedule could not be fired", "tenant_id", tid.String(), "schedule", id, "err", err)
+		case dup:
+			res.Duplicates++
+		case fired:
+			res.Fired++
+		}
+	}
+	return res, nil
+}
+
+// fire handles one due row in one transaction: lock, Check, enqueue under the occurrence's unique key,
+// store the next occurrence. fired is false when another node holds the row or it is no longer due.
+func (s *Schedules) fire(ctx context.Context, db *store.DB, tid tenant.ID, id string) (fired, dup bool, err error) {
+	err = db.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
+		fired, dup = false, false
+		var st StoredSchedule
+		var raw, args jsontext.Value
+		var state string
+		var last *time.Time
+		row := tx.QueryRow(ctx, lockDue, id, s.clock.Now().UTC())
+		if err := row.Scan(&st.ID, &st.OwnerKind, &st.OwnerID, &st.JobKind, &raw, &state, &st.NextRunAt, &last, &args); err != nil {
+			if store.IsNoRows(err) {
+				return nil // another node has it, or it was paused, replaced or fired meanwhile
+			}
+			return err
+		}
+		if err := json.Unmarshal(raw, &st.Schedule); err != nil {
+			return fmt.Errorf("the stored schedule is unreadable: %w", err)
+		}
+		d, err := st.Schedule.Check(s.clock, st.NextRunAt)
+		if err != nil {
+			return err
+		}
+		if !d.Due {
 			return nil
 		}
-		after = page[len(page)-1]
-	}
-}
-
-// tickTenant fires one tenant's due schedules in one transaction: the enqueue and the new next_run_at
-// commit together or not at all.
-func (r *Registry) tickTenant(ctx context.Context, db *store.DB, tid tenant.ID, now fixedClock, batch int) (fired, paused int, err error) {
-	err = db.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
-		fired, paused = 0, 0 // the transaction may be retried
-		type row struct {
-			id, ownerKind, ownerID, rec, jobKind, args string
-			next                                       time.Time
+		var a map[string]jsontext.Value
+		if err := json.Unmarshal(args, &a); err != nil {
+			return fmt.Errorf("the stored job args are unreadable: %w", err)
 		}
-		var due []row
-		rows, err := tx.Query(ctx, dueSchedules, time.Time(now).UTC(), batch)
+		res, err := s.reg.Enqueue(ctx, tx, Job{Kind: st.JobKind, Tenant: tid, Args: a, UniqueKey: d.UniqueKey(id)})
 		if err != nil {
-			return mapErr("read due schedules", err)
+			return err
 		}
-		for rows.Next() {
-			var x row
-			if err := rows.Scan(&x.id, &x.ownerKind, &x.ownerID, &x.rec, &x.jobKind, &x.args, &x.next); err != nil {
-				rows.Close()
-				return mapErr("read due schedules", err)
-			}
-			due = append(due, x)
+		if _, err := tx.Exec(ctx, advanceSchedule, id, d.Next, s.clock.Now().UTC()); err != nil {
+			return err
 		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return mapErr("read due schedules", err)
-		}
-		for _, x := range due {
-			var s Schedule
-			var d Decision
-			cerr := json.Unmarshal([]byte(x.rec), &s)
-			if cerr == nil {
-				d, cerr = s.Check(now, x.next)
-			}
-			var j Job
-			if cerr == nil && d.Due {
-				j, cerr = scheduledJob(tid, x.id, x.jobKind, x.args, d)
-				if cerr == nil {
-					_, cerr = r.check(j)
-				}
-			}
-			if cerr != nil {
-				// Permanent: it would be due, and fail, on every tick, and starve the schedules behind it.
-				if err := parkRow(ctx, tx, x.id, x.ownerKind); err != nil {
-					return err
-				}
-				paused++
-				continue
-			}
-			if !d.Due {
-				continue
-			}
-			if _, err := r.Enqueue(ctx, tx, j); err != nil {
-				if !errors.Is(err, ErrInvalid) { // refused before any SQL: the stored job can never be enqueued
-					return err
-				}
-				if err := parkRow(ctx, tx, x.id, x.ownerKind); err != nil {
-					return err
-				}
-				paused++
-				continue
-			}
-			if _, err := tx.Exec(ctx, advanceSchedule, x.id, d.Next.UTC()); err != nil {
-				return mapErr("advance schedule", err)
-			}
-			fired++
-		}
+		fired, dup = !res.Duplicate, res.Duplicate
 		return nil
 	})
-	return fired, paused, err
+	if err != nil {
+		return false, false, mapErr("fire schedule", err)
+	}
+	return fired, dup, nil
 }
 
-func parkRow(ctx context.Context, tx store.Tx, id, ownerKind string) error {
-	slog.Warn("jobs: schedule cannot fire and was paused", "schedule_id", id, "owner_kind", ownerKind)
-	if _, err := tx.Exec(ctx, parkSchedule, id); err != nil {
-		return mapErr("pause schedule", err)
-	}
-	return nil
+// ScheduleTick is what the Worker ticks: the Schedules store and the tenants to tick for. Tenants is
+// asked on every tick, so a deployment that hosts more than one tenant can grow without a restart; the
+// single-install server returns its one tenant.
+type ScheduleTick struct {
+	Schedules *Schedules
+	Tenants   func(ctx context.Context) ([]tenant.ID, error)
 }
 
-func scheduledJob(tid tenant.ID, id, kind, args string, d Decision) (Job, error) {
-	obj := map[string]jsontext.Value{}
-	if err := json.Unmarshal([]byte(args), &obj); err != nil {
-		return Job{}, invalid("stored job args cannot be read")
+// Once runs one pass over every tenant; it returns the totals.
+func (t ScheduleTick) Once(ctx context.Context, db *store.DB, batch int) (TickResult, error) {
+	tids, err := t.Tenants(ctx)
+	if err != nil {
+		return TickResult{}, fmt.Errorf("jobs: list tenants to tick: %w", err)
 	}
-	obj["schedule_id"], _ = json.Marshal(id)
-	obj["scheduled_for"], _ = json.Marshal(d.ScheduledFor.UTC().Format(time.RFC3339))
-	return Job{Kind: kind, Tenant: tid, Args: obj, UniqueKey: d.UniqueKey(id)}, nil
+	var total TickResult
+	for _, tid := range tids {
+		r, err := t.Schedules.Tick(ctx, db, tid, batch)
+		total.Fired += r.Fired
+		total.Duplicates += r.Duplicates
+		total.Failed += r.Failed
+		if err != nil {
+			return total, err
+		}
+	}
+	return total, nil
 }

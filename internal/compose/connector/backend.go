@@ -78,9 +78,8 @@ func openBackend(ctx context.Context, loc Local, log *slog.Logger) (*backend, er
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(loc.DataDir, 0o700); err != nil {
-		return nil, errors.New("connector: data_dir unusable")
-	}
+	// The state directory was created or verified (parent included) by run before this; the baseline and
+	// records are opened through ownerfile.Dir on every use, which repeats the parent check (T-1339).
 	sess, err := ad.Open(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("connector: open directory session: code %s", ad.CodeOf(err))
@@ -130,8 +129,8 @@ func openBackend(ctx context.Context, loc Local, log *slog.Logger) (*backend, er
 	if err != nil {
 		return nil, errors.New("connector: write gate")
 	}
-	epoch := rights.NewEpochState(rights.FileBaselineStore{Path: filepath.Join(loc.DataDir, baselineFile)},
-		rights.FileRecordSink{Path: filepath.Join(loc.DataDir, recordsFile)}, nil)
+	epoch := rights.NewEpochState(rights.FileBaselineStore{Dir: loc.DataDir, Name: baselineFile},
+		rights.FileRecordSink{Dir: loc.DataDir, Name: recordsFile}, nil)
 	svc, err := service.New(prov, service.Deps{Gate: gate, Epoch: epoch, Self: self, ConnectionID: loc.ConnectionID, Log: log})
 	if err != nil {
 		return nil, errors.New("connector: service")

@@ -1184,8 +1184,9 @@ func TestActivationStaticHalfWaitsForTheSubject(t *testing.T) {
 }
 
 // The P3 command is `make fitness-p3`, which runs `go test -run <regexp>`; that exits 0 when the regexp
-// matches no test, and a Makefile target that stopped depending on lab-up would skip the lab. So the
-// shipped target must bring the lab up, run both halves, and name test functions that exist (T-1463).
+// matches no test, and a Makefile target that stopped booting the lab would skip it. So the shipped target
+// must bring the lab up for its run (and take it down again), run both halves, and name test functions that
+// exist (T-1463).
 func TestShippedP3CommandBringsUpTheLabAndNamesRealTests(t *testing.T) {
 	cfg, err := LoadConfig("../../..", defaultManifest)
 	if err != nil {
@@ -1214,10 +1215,10 @@ func TestShippedP3CommandBringsUpTheLabAndNamesRealTests(t *testing.T) {
 	if m == nil {
 		t.Fatal("lab/lab.mk has no fitness-p3 target")
 	}
-	if !strings.Contains(m[1], "lab-up") {
-		t.Errorf("fitness-p3 does not depend on lab-up: %q", m[1])
+	if !strings.Contains(string(mk), "\nlab-up:") || strings.Count(string(mk), "$(LAB_BOOT)") != 2 {
+		t.Error("lab-up and fitness-p3 no longer share the one lab boot")
 	}
-	for _, want := range []string{"./tools/fitness/safeprim -p3", "-tags lab", "./internal/compose/connector/"} {
+	for _, want := range []string{"lab_for_run $(LAB_PROJECT)", "( $(LAB_BOOT) )", "./tools/fitness/safeprim -p3", "-tags lab", "./internal/compose/connector/"} {
 		if !strings.Contains(m[2], want) {
 			t.Errorf("fitness-p3 recipe lacks %q:\n%s", want, m[2])
 		}

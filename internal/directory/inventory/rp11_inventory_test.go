@@ -198,6 +198,8 @@ func rp11World(t *testing.T, s *storetest.Server, e *env, src report.Dataset) {
 		rpPrincipals(t, e, reg, c, cols, now, at)
 	case inventory.DatasetObjectChanges:
 		rpObjectChanges(t, e, reg, c, cols, now, at)
+	case inventory.DatasetObjectChangeMembers:
+		rpObjectChangeMembers(t, e, reg, c, cols, now, at)
 	case inventory.DatasetPrinters:
 		rpPrinters(t, e, reg, c, cols, now, at)
 	default:
@@ -474,6 +476,14 @@ func rpGroupMembers(t *testing.T, e *env, reg *reportsql.Registry, c inventory.C
 	// base-group holds base-user through the out-of-scope group, and itself again through the loop
 	if len(res.rows) != 2 || res.count != 2 {
 		t.Fatalf("rows = %d, count = %d, want 2 and 2 (the member and the cycle finding)", len(res.rows), res.count)
+	}
+	// The answer must not depend on the plan: autovacuum/analyze timing (host load) flips the join method
+	// between runs, so every method is forced in turn and must return the same two rows (T-2025).
+	for _, plan := range []string{"enable_nestloop", "enable_hashjoin", "enable_mergejoin", "enable_indexscan", "enable_seqscan"} {
+		forced := e.run(t, reg, hQuery{dataset: inventory.DatasetGroupMembers, cols: cols, scope: scopeOf(c, baseG, baseU), now: now, plan: []string{"SET LOCAL " + plan + " = off"}})
+		if len(forced.rows) != len(res.rows) || forced.count != res.count {
+			t.Errorf("with %s off: rows = %d, count = %d, want %d and %d", plan, len(forced.rows), forced.count, len(res.rows), res.count)
+		}
 	}
 	// A group_members row is about two objects, both in scope; group_dn and member_dn each render one of
 	// them (§3.3 DN disclosure rule, applied to both own-object DN columns). Nothing else may.

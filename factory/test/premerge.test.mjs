@@ -560,6 +560,16 @@ const JOBS = {
     moved: 'internal/platform/fleetca/sign.go:34 FCS-1 [key-use]: the server CA key is unsealed outside SignServerLeaf',
     other: 'migrations/0090.sql:4 FCS-5 [tenant-id]: fleet_server_ca is installation scope: no tenant_id column',
   },
+  'fitness-merge-order': {
+    line: 'M5: FAIL T-1002 (9f3c2ab01) merged before its dependency T-1001 reached main',
+    moved: 'M5: FAIL T-1002 (0d41e7c55) merged before its dependency T-1001 reached main',
+    other: 'M5: FAIL T-1003 (51aa90be2) merged before its dependency T-1001 reached main',
+  },
+  'fitness-search': {
+    line: 'internal/modules/inventory/x.go:20 SE1 [scope-renderer]: ReadScope.Terms is called outside store/reportsql',
+    moved: 'internal/modules/inventory/x.go:27 SE1 [scope-renderer]: ReadScope.Terms is called outside store/reportsql',
+    other: 'internal/store/search/q.go:9 SE2 [like-operand]: the pattern bound to LIKE is not store.LikePattern',
+  },
   'fitness-reports': {
     line: 'internal/modules/reports/run/x.go:20 RP2 [readscope]: ReadScope.Terms is called outside authz and reportsql',
     moved: 'internal/modules/reports/run/x.go:25 RP2 [readscope]: ReadScope.Terms is called outside authz and reportsql',
@@ -847,6 +857,19 @@ test('through the gate, one finding added to any make ci job is refused naming t
   } finally { f.cleanup(); }
 });
 
+test('T-1495: a failing target with no recognised finding keys its last line; a changed line is new, an unchanged one passes', () => {
+  const log = (line) => `${line}\nmake: *** [tools/ci/ci.mk:9: sbom] Error 1\n`;
+  const base = extractFindings(log('syft: unexpected format at 12:3'));
+  assert.deepEqual(newFindings(base, extractFindings(log('syft: unexpected format at 99:7'))), []);
+  assert.deepEqual(newFindings(base, extractFindings(log('syft: something else broke'))).map((f) => f.key), ['FAILED sbom: syft: something else broke']);
+  // the line belongs to its own target only; a recognised finding suppresses the fallback
+  const two = extractFindings('boom a\nmake: *** [x.mk:1: a] Error 1\nboom b\nmake: *** [x.mk:2: b] Error 1\n');
+  assert.deepEqual([...two.keys()].sort(), ['FAILED a', 'FAILED a: boom a', 'FAILED b', 'FAILED b: boom b']);
+  assert.deepEqual([...extractFindings('a.go:1: m\nmake: *** [x.mk:1: a] Error 1\n').keys()].sort(), ['FAILED a', 'a.go: m']);
+  // no output before the make line (nested make): only the target
+  assert.deepEqual([...extractFindings('make[1]: Leaving directory\nmake: *** [x.mk:1: a] Error 1\n').keys()], ['FAILED a']);
+});
+
 test('a fixed finding shrinks the baseline, and putting it back is refused: the baseline never grows silently', async () => {
   const f = setup({ main: [OLD1, OLD2] });
   try {
@@ -982,7 +1005,9 @@ test('a failing lint-api keeps its rules, also next to a passing report, and a c
   }
   assert.equal(extractFindings(failed).get('lint-api: operation-tags'), 2);
   const cut = `${failed.slice(0, failed.indexOf('| Quality Score'))}\nmake: *** [tools/ci/ci.mk:42: lint-api] Error 1\n`;
-  assert.deepEqual([...extractFindings(cut).keys()], ['FAILED lint-api']);
+  // T-1495: its unrecognised last line is keyed as well, so a changed cut-off reads as new
+  assert.equal(extractFindings(cut).get('FAILED lint-api'), 1);
+  assert.deepEqual([...extractFindings(cut).keys()].filter((k) => !k.startsWith('FAILED lint-api: ')), ['FAILED lint-api']);
 });
 
 test('fitness-group-member keys a file, a document and a directory; fitness-merge-order keys each failed subtest', () => {

@@ -392,6 +392,11 @@ claude -p "<rendered templates/worker-prompt.md>" \
   pre-merge gate itself is untouched. Test: `factory/test/dep-merge.test.mjs`.
 - If the repository has no commits, or `isolation` is `none`, workers run in the main checkout and
   `max_parallel` is forced to 1 for code-bearing types.
+  **Leftovers of a run.** A check takes down the lab it booted (`lab/bin/lab-for-run.sh`); when a scratch worktree is
+  dropped and a lab of it is still there (a run killed outright), `lib/scratchlab.mjs` removes its containers, network,
+  volumes and image tag by the compose project derived from that directory. `host p6` removes its own networks when told
+  to stop, and the next run removes those of runs that were killed outright. A scratch worktree abandoned by a dead
+  dispatcher is not dropped, so its lab stays until removed by hand.
   **Gate headroom (T-1617):** while a gate run is in flight (`merge_gates` in dispatcher state, one per gate lane) the dispatcher
   holds `pre_merge.reserved_slots` (default 2) of the `max_parallel` worker slots back (`workerSlots` in
   `lib/candidates.mjs`; always at least one remains), so raising `max_parallel` never starves the gate's
@@ -442,9 +447,9 @@ present state: on 2026-12-03 one that no longer compiled cost a train of eight i
 
 | Matter | Rule (live values) |
 | --- | --- |
-| what runs | the `checks` named from `pre_done.checks` (`gen-check`, `gen-modules-check`, `lint-go`, `lab-test-windows-unit`) that the merge result's changed paths select, one after another, at `nice` 15; a red check is compared with `main`; nothing is committed |
-| how much | `parallel` 2 tickets at once, down the line until `lookahead` 16 are admitted or being checked, `budget_minutes` 9 each; also during a gate run, a full run of `main` and a drain |
-| verdict | holds for that branch commit for `max_age_hours` 12, while `main` changes none of the ticket's files, their directories or a build file; a pre-done pass of the same commit counts |
+| what runs | the `checks` named from `pre_done.checks` (`gen-check`, `gen-modules-check`, `lint-go`, `lab-test-windows-unit`, `fitness-safeprim`, `fitness-modules`, `fitness-operation`, `fitness-small`) that the merge result's changed paths select, one after another, at `nice` 15; a red check is compared with `main`; nothing is committed |
+| how much | `parallel` 2 tickets at once, down the line until `lookahead` 16 are admitted or being checked, `budget_minutes` 25 each; also during a gate run, a full run of `main` and a drain |
+| verdict | holds for that branch commit for `max_age_hours` 12, while `main` changes none of the ticket's files, their directories or a build file; a pre-done pass of the same commit counts; a pass made before a check was added to the list is made again |
 | refused | sent back to the owner with the findings, no strike, at most `reopen.per_hour` 4 and `max_open` 6 at once; others stay `done`, in no train |
 | no verdict | retried `retries` 2 times, `retry_minutes` 30 apart, then the ticket may go to the gate alone |
 | the gate | `gate-first` tickets go without a check; an idle gate with fewer than `fill` 8 admitted waits up to `fill_wait_minutes` 10 while checks run |
@@ -469,9 +474,23 @@ The result is an ordinary `make` command with the package lists as variables, so
 
 **Trains.** `lib/affectedtrain.mjs`: the front ticket always goes; another joins only when it adds at most 3 minutes or half of what a gate of its own would take, up to `max_tickets` (half of it while under 85 % of the last 20 verdicts passed, 2 under 60 %) and an estimate of `train_minutes`. Times come from `factory/affected-timings.json` (`bin/affected-timings <log dir>` rewrites the package times).
 
-**PostgreSQL test slots.** The gate, affected-only or full, uses the pool `gate` (12, `ACTIVEDIQ_GATE_PG_MAX`). A full run of `main` beside it uses the pool `main` (6, `ACTIVEDIQ_MAIN_PG_MAX`), so the gate never queues behind it. Pre-screens and the pre-done check share the workers' unnamed pool.
+**PostgreSQL test slots.** The gate, affected-only or full, uses the pool `gate` (12, `ACTIVEDIQ_GATE_PG_MAX`). With `beside_gate: true` a full run of `main` beside it uses the pool `main` (6, `ACTIVEDIQ_MAIN_PG_MAX`), so the gate never queues behind it; taking turns (live), it is alone and uses the pool `gate`. Pre-screens and the pre-done check share the workers' unnamed pool.
 
-**The safety net** (`lib/safetynet.mjs`, `post_merge_verify`; live: all of `make -k -j3 -O ci`, timeout 240, cooldown 15, `beside_gate: true`, `nice: 10`, `max_no_verdict: 2`, `max_unverified_hours: 24`, `raise_ticket: true`). It runs whenever `main` is ahead of the last full run, beside a gate run (pre-screens pause for it), at lower CPU priority. With `beside_gate: false` it waits for an idle gate and, after `max_wait_minutes`, holds new gate runs until it is done.
+**The safety net** (`lib/safetynet.mjs`, `post_merge_verify`; live: all of `make -k -j3 -O ci`, timeout 240, cooldown 15, `beside_gate: true`, `max_wait_minutes: 240`, `nice: 10`, `max_no_verdict: 2`, `max_unverified_hours: 24`, `raise_ticket: true`).
+
+**With `beside_gate: false` the full run and the gate take turns** (off since 2026-12-04: a full run alone took over 90 minutes and nothing merged meanwhile; live is `beside_gate: true`). The two then never run at the same time.
+
+| When | Who has the machine |
+| --- | --- |
+| `main` has been ahead of the last full run for less than `max_wait_minutes` | the gate, run after run. The full run starts only if the gate is idle with nothing on the way (no admission check running, no batch filling), or merging is drained |
+| it has been that long | the full run claims the next turn: the gate run in flight finishes and lands (a refused train goes on being cut up), no new one starts, then the full run. So it starts at most `max_wait_minutes` plus one gate lane after `main` first moved |
+| it has been twice that long | no further part of a refused train is gated; the tickets stay done, with no strike |
+| the full run is going | the full run; no gate run and no automatic merge starts. `timeout_minutes` bounds it, re-runs included, and the hung-run detector (`pre_merge.stall_minutes`) stops it earlier if nothing moves |
+| it ended | the gate, at least until `cooldown_minutes` is over (keep that above `pre_merge.admission.fill_wait_minutes`) |
+| a commit was red and `main` still sits on it | after the cooldown the second run claims the next turn |
+| `max_no_verdict` runs in a row ended without a result | the full gate is on; the full run claims a turn only `max_wait_minutes` after the last attempt ended |
+
+A full gate run that lands exactly the tree it judged is itself a full run of the new `main`: while the fallback is on this usually restarts the clock, and no separate run is needed. A dispatcher that just started, or a cooldown that just ran out, may let one more gate run start before the claim is noted. Admission and pre-done checks go on beside either run. With `affected_only: null` nothing holds a gate run back for the full run: they can then overlap again. With `beside_gate: true` the full run starts beside a gate run (pre-screens pause for it), with PostgreSQL slots of its own.
 
 | Outcome of a full run | Effect |
 | --- | --- |
@@ -488,7 +507,7 @@ The fallback lives in `state/affected-gate.json` (`fallback`, `green`, `noVerdic
 
 **Measured before switching on (2026-12-02, 24 cores, other agents' runs beside most of these).** Gate runs on past tickets: a web-only change 1.9 min; a 31-job change with 11 Go packages 39.5 min (33 candidate, 6 for `fitness-profiles` again on the red `main`); an 85-package change with `ci-proof` 62.6 min (46 candidate, 16 for `fitness-profiles` and `ci-proof` on the red `main`). A full run of `make -k -j3 -O ci`: 41.8 min, every Go test included. That run recorded one package reading files the source analysis had not connected to it (`tools/fitness/agenthost`).
 
-**Rollback:** `affected_only: null`; to also restore the earlier flow set `prescreen_ahead: true`, `prescreen_idle: true`, `screened_only: {"unscreened_after_minutes": 360, "retries": 2, "retry_minutes": 30}`, `train_prescreened_max: 8`, `train_fill: {"min": 4, "wait_minutes": 45}`, `train_check_argv: ["bash", "factory/bin/light-filter.sh", "group"]`, and `post_merge_verify` to `make -k ci-full`, 150, 60, `beside_gate: false`.
+**Rollback:** `affected_only: null`; to also restore the earlier flow set `prescreen_ahead: true`, `prescreen_idle: true`, `screened_only: {"unscreened_after_minutes": 360, "retries": 2, "retry_minutes": 30}`, `train_prescreened_max: 8`, `train_fill: {"min": 4, "wait_minutes": 45}`, `train_check_argv: ["bash", "factory/bin/light-filter.sh", "group"]`, and `post_merge_verify` to `make -k ci-full`, 150, 60, `beside_gate: false`. To run the two side by side again: `post_merge_verify.beside_gate: true` (and `nice: 10`); read on the next tick, no restart.
 
 ### Deferral expiry watch (`lib/deferralwatch.mjs`, `dispatcher.deferral_watch`)
 
