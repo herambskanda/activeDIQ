@@ -151,7 +151,7 @@ fitapi() { go run ./tools/fitness/api -root "$fa" -checks "$fa_checks" "$@"; }
 fresh_fa_tree
 must_pass "fitness-api on a clean contract tree" fitapi
 must_pass "fitness-api prints A1, A3-A8 and A10-A14 as active and A2, A9 as inactive (<missing input>)" bash -c "go run ./tools/fitness/api -root '$fa' -checks '$fa_checks' | awk '/^fitness-api A(1|3|4|5|6|7|8|10|11|12|13|14) /{a++; if (\$0 !~ / active/) bad=1} /^fitness-api A(2|9) /{n++; if (\$0 !~ /inactive \(.+\)/) bad=1} END{exit (bad || n != 2 || a != 12)}'"
-must_pass "fitness-api on the repository itself lists all fourteen checks" bash -c "go run ./tools/fitness/api | grep -c '^fitness-api A' | grep -qx 14"
+must_pass "fitness-api on the repository itself lists all fifteen checks" bash -c "go run ./tools/fitness/api | grep -c '^fitness-api A' | grep -qx 15"
 fresh_fa_tree; mkdir -p "$fa/api/openapi/extra"; printf 'a: b\n' >"$fa/api/openapi/extra/stray.yaml"
 must_fail_with "fitness-api A1 on a file outside the rule 1 places" 'api/openapi/extra/stray.yaml: \[ADR-0004 A1\] outside the rule 1 places' fitapi
 fresh_fa_tree; printf 'components:\n  schemas:\n    Ghost:\n      type: string\n' >"$fa/api/openapi/modules/ghost.yaml"

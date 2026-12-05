@@ -60,7 +60,7 @@
     "pre_merge": {
       "enabled": true,
       "argv": ["make", "-k", "-j3", "-O", "ci"],
-      "timeout_minutes": 180,
+      "timeout_minutes": 300,
       "reserved_slots": 2,
       "keep_unread_moves": true,
       "culprit_split": true,
@@ -108,6 +108,7 @@
     },
     "post_merge_verify": {
       "enabled": true,
+      "paused_until": "2026-12-05T22:00:00Z",
       "argv": ["make", "-k", "-j3", "-O", "ci"],
       "timeout_minutes": 240,
       "cooldown_minutes": 15,

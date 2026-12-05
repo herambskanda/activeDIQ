@@ -25,10 +25,12 @@ const (
 
 // attestationHandlers wires the TM-D17 attestation: the real token-exchange and Graph adapters over the
 // egress client, the shared authorizer, and the callback gate. It returns false when the install has not
-// configured an attestation app registration, so the module registers no route for it.
+// configured an attestation app registration: the handlers are still returned (DB only, Attester nil) so the
+// connections routes that need no attestation (getConnectionSummary) stay mounted; the attestation routes
+// then answer 404.
 func attestationHandlers(deps platform.Deps) (*AttestHandlers, bool, error) {
 	if deps.Attestation.ClientID == "" {
-		return nil, false, nil
+		return &AttestHandlers{DB: txRunner(deps)}, true, nil
 	}
 	hc, err := egress.New(egress.Config{})
 	if err != nil {
@@ -47,7 +49,7 @@ func attestationHandlers(deps platform.Deps) (*AttestHandlers, bool, error) {
 	if err != nil {
 		return nil, false, fmt.Errorf("connections: attester: %w", err)
 	}
-	return &AttestHandlers{Attester: at, Gate: &WindowGate{}}, true, nil
+	return &AttestHandlers{Attester: at, Gate: &WindowGate{}, DB: txRunner(deps)}, true, nil
 }
 
 // connectionAuthorizer adapts the operation Authorizer's two-step question to the single call the
@@ -75,4 +77,13 @@ func (s sessionStepUp) Fresh(ctx context.Context, t tenant.ID, sessionID string)
 		return false, nil
 	}
 	return s.u.FreshSession(ctx, t, sessionID)
+}
+
+// txRunner is deps.DB as a TxRunner, or a true nil interface when no store is wired (a nil *store.DB inside the
+// interface would not compare equal to nil and the summary would dereference it instead of refusing).
+func txRunner(deps platform.Deps) TxRunner {
+	if deps.DB == nil {
+		return nil
+	}
+	return deps.DB
 }

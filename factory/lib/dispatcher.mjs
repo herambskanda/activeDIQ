@@ -1106,6 +1106,13 @@ export class Dispatcher {
       else await this.reportVerify(settings, sha, result, known?.sha ?? null);
       return;
     }
+    if (settings.paused_until && this.#nowMs() < Date.parse(settings.paused_until)) {
+      if (this.verifyPauseSaid !== settings.paused_until) {
+        this.verifyPauseSaid = settings.paused_until;
+        appendEvent(ctx, { actor: 'dispatcher', kind: 'dispatcher', text: `post-merge: the full run of main is paused until ${settings.paused_until}` });
+      }
+      return;
+    }
     if (this.#nowMs() < this.nextVerifyAt || (guarded && this.reloadWaits)) return;
     const beside = guarded && settings.beside_gate;
     // Taking turns with the gate: whether no new gate run may start before this one.

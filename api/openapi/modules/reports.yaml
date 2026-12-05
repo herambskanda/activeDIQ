@@ -1032,6 +1032,7 @@ paths:
         Preview it first with previewCreateReportSchedule (same body and parameters; nothing is written). The ActiveDIQ-Operation-Id it answers is the undo handle
         for undoReportScheduleOperation.
       x-permission: reports.schedule
+      x-activediq-action: reports.schedule.create
       x-activediq-stability: preview
       x-activediq-limits:
         class: write
@@ -1157,6 +1158,7 @@ paths:
         Preview it first with previewUpdateReportSchedule (same body and parameters; nothing is written). The ActiveDIQ-Operation-Id it answers is the undo handle
         for undoReportScheduleOperation.
       x-permission: reports.schedule
+      x-activediq-action: reports.schedule.update
       x-activediq-stability: preview
       x-activediq-limits:
         class: write
@@ -1243,6 +1245,7 @@ paths:
         Preview it first with previewDeleteReportSchedule (same parameters, including If-Match; nothing is written). The ActiveDIQ-Operation-Id it answers is the undo handle
         for undoReportScheduleOperation.
       x-permission: reports.schedule
+      x-activediq-action: reports.schedule.delete
       x-activediq-stability: preview
       x-activediq-limits:
         class: write
@@ -1301,6 +1304,7 @@ paths:
         Preview it first with previewPauseReportSchedule (same parameters; nothing is written). The ActiveDIQ-Operation-Id it answers is the undo handle
         for undoReportScheduleOperation.
       x-permission: reports.schedule
+      x-activediq-action: reports.schedule.pause
       x-activediq-stability: preview
       x-activediq-limits:
         class: write
@@ -1366,6 +1370,7 @@ paths:
         Preview it first with previewResumeReportSchedule (same parameters and body; nothing is written). The ActiveDIQ-Operation-Id it answers is the undo handle
         for undoReportScheduleOperation.
       x-permission: reports.schedule
+      x-activediq-action: reports.schedule.resume
       x-activediq-stability: preview
       x-activediq-limits:
         class: write
@@ -1446,6 +1451,7 @@ paths:
         Preview it first with previewReassignReportSchedule (same body and parameters; nothing is written). The ActiveDIQ-Operation-Id it answers is the undo handle
         for undoReportScheduleOperation.
       x-permission: reports.schedule.manage_all
+      x-activediq-action: reports.schedule.reassign
       x-activediq-stability: preview
       x-activediq-limits:
         class: write

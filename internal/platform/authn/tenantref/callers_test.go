@@ -28,6 +28,7 @@ var permitted = map[string]string{
 	"internal/modules/agentfleet/actions.go":         "runner payload tenant, set in Plan from app.tenant_id of the runner transaction (tenantFrom)",
 	"internal/modules/compliance/hold.go":            "app.tenant_id of the runner transaction in Plan; payload tenant set in Plan",
 	"internal/modules/connections/reconfirm.go":      "runner payload tenant, set in Plan from app.tenant_id",
+	"internal/modules/connections/summary.go":        "p.Tenant (authenticated principal from apihost.PrincipalFrom; count runs inside WithTenant; security-reviewed in T-1923)",
 	"internal/modules/directory/handlers.go":         "p.Tenant (authenticated principal from apihost.PrincipalFrom)",
 	"internal/modules/directory/search.go":           "p.Tenant (authenticated session principal from apihost.PrincipalFrom; security-reviewed in T-1096)",
 	"internal/modules/helpdesk/handlers.go":          "p.Tenant (authenticated console session principal from apihost.PrincipalFrom; tokens refused)",
