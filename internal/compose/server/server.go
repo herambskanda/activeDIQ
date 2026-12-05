@@ -349,7 +349,12 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	defer cancel()
 	workerErr := make(chan error, 1)
 	go func() {
-		workerErr <- runWorker(wctx, db, jreg, jobs.WorkerConfig{Holder: holder, ShutdownGrace: cfg.ShutdownGrace})
+		// The schedule tick (T-1877) fires stored DM-44 schedules for the install tenant.
+		ticker := &jobs.ScheduleTick{
+			Schedules: jobs.NewSchedules(jreg, nil),
+			Tenants:   func(context.Context) ([]tenant.ID, error) { return []tenant.ID{tid}, nil },
+		}
+		workerErr <- runWorker(wctx, db, jreg, jobs.WorkerConfig{Holder: holder, ShutdownGrace: cfg.ShutdownGrace, Schedules: ticker})
 	}()
 	// Queue the directory sync for every active AD connection now and on the interval.
 	supDone := make(chan struct{})

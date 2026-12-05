@@ -115,13 +115,14 @@ func TestPatchSetWithUnresolvedValueFailsClosed(t *testing.T) {
 	})
 }
 
-// An add that names no GUID only under-grants, so the group keeps what it had and is not re-read.
-func TestPatchUnresolvedAddNeedsNoRead(t *testing.T) {
+// An add that names no GUID only under-grants, so the group keeps what it had, and is read to name the new member
+// (T-2038: Windows DirSync names members by DN only).
+func TestPatchUnresolvedAddIsReadKeepingEdges(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		ap := applier(t)
 		e.seedExtra(t, ap)
 		rep := e.apply(t, ap, t1, live(grpExtr, "", 0, cadd("member", noGUID)))
-		e.wantNeedsRead(t, rep)
+		e.wantNeedsRead(t, rep, grpExtr)
 		if rep.MembersUnresolved != 1 {
 			t.Errorf("report: %+v", rep)
 		}

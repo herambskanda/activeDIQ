@@ -83,7 +83,7 @@ function save(ctx, id, entry) {
   return entry;
 }
 
-/** Keep the result of a check made on `{head, main}`. */
+/** Keep the result of a check made on `{head, main}` with `on.checks`. */
 export function recordAdmission(ctx, id, on, result) {
   const state = result.state === 'skip' ? 'pass' : result.state;
   const before = readAdmission(ctx)[id];
@@ -114,9 +114,11 @@ export async function admissionStatus(ctx, admission, ticket, head, main) {
   let entry = readAdmission(ctx)[ticket.id];
   // A pre-done pass of this very commit is the same check and more.
   const pre = ticket.pre_done;
-  const passed = pre?.state === 'pass' && pre.head === head && pre.main ? { state: 'pass', head, main: pre.main, at: pre.at, count: 0 } : null;
+  const passed = pre?.state === 'pass' && pre.head === head && pre.main ? { state: 'pass', head, main: pre.main, at: pre.at, count: 0, checks: admission.checks } : null;
   if (entry?.head !== head || (passed && Date.parse(passed.at) > Date.parse(entry.at))) entry = passed;
   if (!entry) return { state: 'due' };
+  // A pass says nothing about a check added to the list since it was made.
+  if (entry.state === 'pass' && !admission.checks.every((c) => entry.checks?.includes(c))) return { state: 'due', entry };
   const age = ctx.now().getTime() - Date.parse(entry.at);
   if (entry.state === 'incomplete') {
     if (entry.count > admission.retries) return { state: age < admission.max_age_hours * 3_600_000 ? 'solo' : 'due', entry };

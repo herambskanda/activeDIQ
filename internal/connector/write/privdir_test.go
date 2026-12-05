@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// privDir is a state directory as ownerfile.EnsureDir makes it: OpenAppend and ReadFile refuse a
+// privDir is a state directory as ownerfile.CreateDir makes it: OpenAppend and ReadFile refuse a
 // parent with group or other access (T-1218), and t.TempDir() is 0755 under the process umask.
 func privDir(t testing.TB) string {
 	t.Helper()
