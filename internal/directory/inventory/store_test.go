@@ -47,12 +47,18 @@ type env struct {
 
 func (e *env) conn(t *testing.T, tid tenant.ID, kind connection.Kind, tr connection.Transport) inventory.ConnectionID {
 	t.Helper()
-	c, err := connection.NewRegistry(e.db).Create(context.Background(), tid,
-		connection.New{Kind: kind, DisplayName: "c", CredentialID: cred, Transport: tr})
+	// Plain SQL, not connection.Registry: a test that applies only the earlier migrations has a connections
+	// table without the columns later migrations added, which Registry's column list would select.
+	var id string
+	err := e.db.WithTenant(context.Background(), tid, func(ctx context.Context, tx store.Tx) error {
+		return tx.QueryRow(ctx, `INSERT INTO public.connections (tenant_id, kind, display_name, credential_id, transport_security)
+			VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1, 'c', $2::uuid, NULLIF($3, ''))
+			RETURNING id::text`, string(kind), cred, string(tr)).Scan(&id)
+	})
 	if err != nil {
 		t.Fatalf("seed connection: %v", err)
 	}
-	return inventory.ConnectionID(c.ID)
+	return inventory.ConnectionID(id)
 }
 
 // exec runs fixture SQL in the tenant's transaction (row-level security is forced). The writer of these tables is another ticket.

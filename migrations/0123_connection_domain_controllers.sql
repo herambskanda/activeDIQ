@@ -1,4 +1,4 @@
--- 0121_connection_domain_controllers: DM-15 persistence (T-2156). Owner: internal/directory/connection.
+-- 0123_connection_domain_controllers: DM-15 persistence (T-2156). Owner: internal/directory/connection.
 --
 -- domain_controllers: the DCs of a connection as the last sync cycle saw them, so connection health
 -- (dcReachable / dcTotal, lag thresholds; T-1851) is answered from the database with no live directory call.
