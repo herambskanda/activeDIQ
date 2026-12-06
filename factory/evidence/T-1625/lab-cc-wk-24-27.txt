@@ -1,0 +1,14 @@
+=== RUN   TestWKAccountKinds
+=== RUN   TestWKAccountKinds/CC-WK-26_enable_user_and_computer
+=== RUN   TestWKAccountKinds/CC-WK-26_second_writer_changes_another_bit
+=== RUN   TestWKAccountKinds/CC-WK-27_disable_keeps_other_bits,_retry_is_ALREADY_APPLIED
+=== RUN   TestWKAccountKinds/group_is_ClassNotAllowed
+=== RUN   TestWKAccountKinds/CC-WK-24/25_unlock
+--- PASS: TestWKAccountKinds (32.25s)
+    --- PASS: TestWKAccountKinds/CC-WK-26_enable_user_and_computer (6.41s)
+    --- PASS: TestWKAccountKinds/CC-WK-26_second_writer_changes_another_bit (2.17s)
+    --- PASS: TestWKAccountKinds/CC-WK-27_disable_keeps_other_bits,_retry_is_ALREADY_APPLIED (9.12s)
+    --- PASS: TestWKAccountKinds/group_is_ClassNotAllowed (3.00s)
+    --- PASS: TestWKAccountKinds/CC-WK-24/25_unlock (5.74s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/connector/write	33.340s

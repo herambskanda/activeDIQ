@@ -1,0 +1,130 @@
+{
+  "objectGuid": {
+    "value": "hAiJEgMoSyy86dK6OkCUAA=="
+  },
+  "state": "OBJECT_STATE_LIVE",
+  "dn": {
+    "displayDn": "CN=del843502,OU=t1320-843502,DC=win,DC=activediq,DC=test"
+  },
+  "parentGuid": {
+    "value": "eecWKA7VSLis7DlyyKVnDA=="
+  },
+  "attributes": [
+    {
+      "name": "accountexpires",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "time": {
+            "sentinel": "TIME_SENTINEL_MAX"
+          }
+        }
+      ]
+    },
+    {
+      "name": "description",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "text": "t1320"
+        }
+      ]
+    },
+    {
+      "name": "displayname",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "text": "Ramán, del843502"
+        }
+      ]
+    },
+    {
+      "name": "name",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "text": "del843502"
+        }
+      ]
+    },
+    {
+      "name": "objectclass",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "text": "top"
+        },
+        {
+          "text": "person"
+        },
+        {
+          "text": "organizationalPerson"
+        },
+        {
+          "text": "user"
+        }
+      ]
+    },
+    {
+      "name": "objectsid",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "sid": {
+            "value": "AQUAAAAAAAUVAAAA+Dq3tTpOfba5tfeLbiwAAA=="
+          }
+        }
+      ]
+    },
+    {
+      "name": "primarygroupid",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "int32Value": 513
+        }
+      ]
+    },
+    {
+      "name": "pwdlastset",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "time": {
+            "sentinel": "TIME_SENTINEL_ZERO"
+          }
+        }
+      ]
+    },
+    {
+      "name": "samaccountname",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "text": "t1320d843502"
+        }
+      ]
+    },
+    {
+      "name": "useraccountcontrol",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "int32Value": 546
+        }
+      ]
+    },
+    {
+      "name": "whencreated",
+      "op": "CHANGE_OP_SET",
+      "values": [
+        {
+          "time": {
+            "at": "2026-11-14T06:57:52Z"
+          }
+        }
+      ]
+    }
+  ]
+}

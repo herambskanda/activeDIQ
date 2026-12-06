@@ -1,6 +1,7 @@
 package reportsql
 
 import (
+	"github.com/jackc/pgx/v5/pgtype"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,14 @@ type Inputs struct {
 	// Limit, when positive, caps the rows read (the run path passes its row cap plus one). The
 	// smaller of Limit and the preset's Top applies.
 	Limit int
+	// ServiceAccountPatterns are the tenant's logon-name patterns for the probable-service-account
+	// signal (spec 6.7). They are LikePatterns, already escaped, and travel as one text[] bind: never
+	// SQL text. Empty means the pattern leg never fires.
+	ServiceAccountPatterns []store.LikePattern
+	// Args are the run's resolved Days and HourMask parameters (report.ResolveArgs), by parameter name.
+	// A fragment's {arg.<name>} is bound from here as a numbered parameter, never written as text; a
+	// declared arg with no value fails the compile (ErrNoArg).
+	Args map[string]report.ParamValue
 }
 
 type outCol struct {
@@ -36,8 +45,12 @@ type Query struct {
 	nReq    int
 	nHidden int
 	reasons []string
+	// grouped is set on a Query built from a report.Query with a Group; Exec then reads group_total.
+	grouped *groupMeta
 	// search is set on a Query built by CompileSearch: it is run by ExecSearch, not Exec.
 	search *searchMeta
+	// tree is set on a Query built by CompileTree: it is run by ExecTree.
+	tree *treeMeta
 }
 
 // ScopeReasons says why the scope renders narrower than the assignments suggest: the reasons the
@@ -66,6 +79,11 @@ type builder struct {
 	plan    *scopePlan
 	relSQL  map[report.AnchorID]string
 	reasons []string
+	svcPats []string
+	svcSQL  string
+	args0   map[string]report.ParamValue
+	// tenantWide: the runner holds the dataset's permission tenant-wide (store and tenant rows).
+	tenantWide bool
 }
 
 func (b *builder) bind(cast string, v any) string {
@@ -85,6 +103,14 @@ func (b *builder) bindList(cast string, v any) string {
 	return "$" + strconv.Itoa(len(b.args)) + "::" + cast
 }
 
+// svcParam binds the service-account patterns once, as text[]. An empty list binds an empty array.
+func (b *builder) svcParam() string {
+	if b.svcSQL == "" {
+		b.svcSQL = b.bindList("text[]", b.svcPats)
+	}
+	return b.svcSQL
+}
+
 func (b *builder) nowParam() string {
 	if b.nowSQL == "" {
 		b.nowSQL = b.bind("timestamptz", b.now)
@@ -99,7 +125,18 @@ func newBuilder(ds Dataset, scope authz.ReadScope, in Inputs) (*builder, error) 
 	if in.Now.IsZero() {
 		return nil, ErrNoNow
 	}
-	b := &builder{d: ds.d, idx: map[argKey]int{}, now: in.Now.UTC(), relSQL: map[report.AnchorID]string{}}
+	if need := ds.d.src.RequiresPermission; need != "" && scope.Permission() != need {
+		return nil, ErrPermissionRequired // fail closed: a scope for another permission says nothing about this one
+	}
+	b := &builder{d: ds.d, idx: map[argKey]int{}, now: in.Now.UTC(), relSQL: map[report.AnchorID]string{}, args0: in.Args}
+	b.svcPats = make([]string, 0, len(in.ServiceAccountPatterns))
+	for _, p := range in.ServiceAccountPatterns {
+		v, err := p.Value()
+		if err != nil {
+			return nil, ErrInvalidQuery
+		}
+		b.svcPats = append(b.svcPats, v.(string))
+	}
 	var err error
 	if b.plan, err = b.planScope(scope); err != nil {
 		return nil, err
@@ -109,6 +146,7 @@ func newBuilder(ds Dataset, scope authz.ReadScope, in Inputs) (*builder, error) 
 		produced = append(produced, string(r))
 	}
 	b.reasons = append(produced, b.reasons...)
+	b.tenantWide = scope.TenantWide()
 	return b, nil
 }
 
@@ -136,7 +174,7 @@ func compile(q report.Query, ds Dataset, scope authz.ReadScope, in Inputs, count
 	}
 	out := Query{}
 	var sel []string
-	if !count {
+	if !count && q.Group == nil {
 		rk, err := b.expand(d.rowKey)
 		if err != nil {
 			return Query{}, err
@@ -209,7 +247,7 @@ func compile(q report.Query, ds Dataset, scope authz.ReadScope, in Inputs, count
 			continue
 		}
 		ca, alias := d.anchors[a.ID], `"`+string(a.ID)+`"`
-		where = append(where, "("+b.scopeSQL(ca, alias)+")")
+		where = append(where, "("+b.rowScopeSQL(a.ID, ca, alias)+")")
 		if n := b.narrowSQL(q.Narrowing, ca, alias); n != "" {
 			where = append(where, "("+n+")")
 		}
@@ -236,6 +274,9 @@ func compile(q report.Query, ds Dataset, scope authz.ReadScope, in Inputs, count
 		return Query{}, ErrPerDCInSQL
 	}
 
+	if q.Group != nil {
+		return b.compileGrouped(q, in, count, from.String(), where)
+	}
 	var sb strings.Builder
 	if count {
 		sb.WriteString("SELECT count(*)")
@@ -277,16 +318,75 @@ func (b *builder) expand(f *frag) (string, error) {
 		case report.SlotNow:
 			sb.WriteString(b.nowParam())
 		case report.SlotRel:
+			if !afterFromOrJoin(sb.String()) {
+				// A column reference ({rel.x}.col, or a bare {rel.x}): the alias of the subselect that
+				// the FROM or JOIN of the same fragment wrote (fragcheck requires one).
+				if _, ok := b.d.anchors[p.ID]; !ok {
+					if _, ok := b.d.rels[p.ID]; !ok {
+						return "", ErrInvalidQuery
+					}
+				}
+				sb.WriteString(`"` + string(p.ID) + `"`)
+				continue
+			}
 			s, err := b.relation(p.ID)
 			if err != nil {
 				return "", err
 			}
 			sb.WriteString(s)
+		case report.SlotSvcPatterns:
+			sb.WriteString(b.svcParam())
 		case report.SlotInScope:
 			sb.WriteString(`"` + string(p.ID) + `".in_scope`)
+		case report.SlotArg:
+			s, err := b.argParam(p.Arg)
+			if err != nil {
+				return "", err
+			}
+			sb.WriteString(s)
 		}
 	}
 	return sb.String(), nil
+}
+
+// afterFromOrJoin says whether the SQL written so far ends in the keyword FROM or JOIN, which is where
+// {rel.<id>} stands for the subselect the compiler builds; anywhere else it names that subselect's alias.
+func afterFromOrJoin(written string) bool {
+	w := strings.TrimRight(written, " \t\r\n")
+	for _, kw := range []string{"from", "join"} {
+		if len(w) >= len(kw) && strings.EqualFold(w[len(w)-len(kw):], kw) {
+			if len(w) == len(kw) {
+				return true
+			}
+			c := w[len(w)-len(kw)-1]
+			return !(c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '.')
+		}
+	}
+	return false
+}
+
+// argParam binds the run's value for {arg.<name>}. The registry already refused an undeclared name and a
+// kind other than Days or HourMask; the value's kind is checked again here against the declaration.
+func (b *builder) argParam(name string) (string, error) {
+	var kind report.ParamKind
+	found := false
+	for _, a := range b.d.src.Args {
+		if a.Name == name {
+			kind, found = a.Kind, true
+		}
+	}
+	v, ok := b.args0[name]
+	if !found || !ok || v.Kind() != kind {
+		return "", ErrNoArg
+	}
+	switch kind {
+	case report.ParamDays:
+		return b.bind("bigint", v.Days()), nil
+	case report.ParamHourMask:
+		m := v.Mask()
+		return b.bindList("bit(168)", pgtype.Bits{Bytes: m.Bytes(), Len: report.HoursPerWeek, Valid: true}), nil
+	}
+	return "", ErrNoArg
 }
 
 // relation builds {rel.<id>}: a subselect the compiler writes itself (contract §3.3).
@@ -304,7 +404,7 @@ func (b *builder) relation(id report.AnchorID) (string, error) {
 		scope := b.scopeSQL(a, alias)
 		switch a.src.Mode {
 		case report.FilterAnchor:
-			s = "(SELECT " + a.project + " FROM " + a.table + " AS " + alias + " WHERE " + scope + ") AS " + alias
+			s = "(SELECT " + a.project + " FROM " + a.table + " AS " + alias + " WHERE " + b.scopePredicate(a, alias) + ") AS " + alias
 		case report.MaskAnchor:
 			cols := append([]string{}, a.projectCols...)
 			for _, c := range a.identityCols {
@@ -470,6 +570,9 @@ func (b *builder) cmp(c report.Cmp) (string, error) {
 	if c.Param != "" {
 		return "", ErrInvalidQuery
 	}
+	if c.FloorColumn != "" && c.Op != report.OpWithinLastDays && c.Op != report.OpOlderThanDays && c.Op != report.OpWithinNextDays {
+		return "", ErrBadOperator
+	}
 	e, err := b.rawExpr(col)
 	if err != nil {
 		return "", err
@@ -517,7 +620,20 @@ func (b *builder) cmp(c report.Cmp) (string, error) {
 		if c.Value.Type() != report.TypeInt || c.Value.Int() < 0 || c.Value.Int() > 3660 {
 			return "", ErrBadValue
 		}
-		span := "(" + b.bind("bigint", c.Value.Int()) + " * interval '24 hours')"
+		days := b.bind("bigint", c.Value.Int())
+		if c.FloorColumn != "" {
+			fcol, ok := b.d.cols[c.FloorColumn]
+			if !ok || fcol.src.Type != report.TypeInt || fcol.src.IsPerDC() {
+				return "", ErrBadValue
+			}
+			fe, err := b.rawExpr(fcol)
+			if err != nil {
+				return "", err
+			}
+			// The per-row floor raises the bound day count; a NULL floor raises nothing.
+			days = "GREATEST(" + days + ", COALESCE(" + fe + ", 0))"
+		}
+		span := "(" + days + " * interval '24 hours')"
 		now := b.nowParam()
 		switch c.Op {
 		case report.OpWithinLastDays:
@@ -619,15 +735,7 @@ func (b *builder) orderBy(keys []report.SortKey) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if c.src.Type == report.TypeEnum {
-			var sb strings.Builder
-			sb.WriteString("CASE " + e)
-			for _, ev := range c.src.Enum {
-				sb.WriteString(" WHEN " + b.bind("text", ev.ID) + " THEN " + strconv.Itoa(ev.SortRank))
-			}
-			sb.WriteString(" END")
-			e = sb.String()
-		}
+		e = b.enumRank(c, e)
 		dir := "ASC"
 		if k.Dir == report.Desc {
 			dir = "DESC"
@@ -636,4 +744,18 @@ func (b *builder) orderBy(keys []report.SortKey) (string, error) {
 	}
 	parts = append(parts, "1")
 	return strings.Join(parts, ", "), nil
+}
+
+// enumRank orders an enum expression by its declared SortRank; any other column is unchanged.
+func (b *builder) enumRank(c *column, e string) string {
+	if c.src.Type != report.TypeEnum {
+		return e
+	}
+	var sb strings.Builder
+	sb.WriteString("CASE " + e)
+	for _, ev := range c.src.Enum {
+		sb.WriteString(" WHEN " + b.bind("text", ev.ID) + " THEN " + strconv.Itoa(ev.SortRank))
+	}
+	sb.WriteString(" END")
+	return sb.String()
 }

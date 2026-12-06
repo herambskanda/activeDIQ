@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/skenzeriq/activediq/internal/directory/client"
 	"strings"
 	"time"
 
@@ -21,7 +22,8 @@ type readJob struct {
 	tid      tenant.ID
 	conn     connection.ID
 	ref      *connectorv1.ConnectionRef
-	cc       connectorv1.ConnectorClient
+	cc       client.Reader
+	secrets  []string // schema-flagged secret attributes, dropped from the request
 	key      Key
 	lease    jobs.Lease
 	nc       inventory.GUID
@@ -30,6 +32,26 @@ type readJob struct {
 
 	// observed is the as-of of the read: the start of the main pass.
 	observed time.Time
+	// fullReadDSA is the DC the read was served by, recorded on the cursor with the last batch.
+	fullReadDSA string
+	// listPin is the DC a reconcile listing must be served by (the cursor's full-read DSA).
+	listPin *connectorv1.Guid
+	// policy is the head's policy, set when the main pass delivered the head entry.
+	policy *inventory.DomainPolicy
+	// psoContainer and psos record what the main pass saw of the PSO set: whether the Password Settings
+	// Container was visible to the bind and how many PSOs it delivered.
+	psoContainer bool
+	psos         int
+
+	// kind and started are what the cycle's DM-26 row records; dsa is the DC the read was pinned to (empty
+	// until the pre-scan has been served) and obs the observation of that DC made by the main pass.
+	kind    CycleKind
+	started time.Time
+	dsa     string
+	obs     []DcObservation
+	// deferFinish leaves the domain's pass and cursor alone, even on the last batch: the caller finishes the
+	// read in a transaction of its own after it has reconciled (IncrementalCycle).
+	deferFinish bool
 }
 
 // prescan is what the first pass learns about a domain: the parent link of every object and the groups' SIDs.
@@ -52,7 +74,7 @@ func (r *readJob) run(ctx context.Context) error {
 	if err := r.stillAllowed(ctx); err != nil {
 		return err
 	}
-	mp, err := NewMapper(Config{NC: r.nc, Groups: pre.groups})
+	mp, err := NewMapper(Config{NC: r.nc, SchemaSecrets: r.secrets, Groups: pre.groups})
 	if err != nil {
 		return err
 	}
@@ -61,12 +83,24 @@ func (r *readJob) run(ctx context.Context) error {
 	if v := pre.pin.GetValue(); len(v) == 16 {
 		dsa = textOf(v)
 	}
+	r.fullReadDSA = dsa
+	r.dsa = dsa
 
 	buf := make([]inventory.Observation, 0, inventory.IngestBatchSize)
 	err = func() error {
-		_, err := r.stream(ctx, searchSpec{attrs: mp.Attributes(), pageSize: r.pageSize, pin: pre.pin}, func(en *connectorv1.DirectoryEntry) error {
+		done, err := r.stream(ctx, searchSpec{attrs: mp.Attributes(), pageSize: r.pageSize, pin: pre.pin}, func(en *connectorv1.DirectoryEntry) error {
 			r.rep.Entries++
-			o, ok, err := r.mapEntry(mp, pre, en, dsa)
+			if g := en.GetObjectGuid().GetValue(); len(g) == 16 && textOf(g) == string(r.nc) {
+				p := domainPolicyOf(en)
+				r.policy = &p
+			}
+			switch psoKindOf(en) {
+			case psoContainerEntry:
+				r.psoContainer = true
+			case psoEntry:
+				r.psos++
+			}
+			o, ok, err := r.mapEntry(ctx, mp, pre, en, dsa)
 			if err != nil {
 				return err
 			}
@@ -79,6 +113,9 @@ func (r *readJob) run(ctx context.Context) error {
 			}
 			// More may follow: this batch is not the last. If the stream then ends exactly here, the last
 			// batch is an empty one that carries the pass and the cursor.
+			if err := r.readPasswordChanges(ctx, buf, pre.pin); err != nil {
+				return err
+			}
 			if err := r.flush(ctx, buf, false); err != nil {
 				return err
 			}
@@ -86,15 +123,21 @@ func (r *readJob) run(ctx context.Context) error {
 			buf = buf[:0]
 			return nil
 		})
+		if err == nil {
+			r.obs = observationsOf(dsa, done)
+		}
 		return err
 	}()
 	if err != nil {
 		return r.wrap(err, "read")
 	}
-	if err := r.flush(ctx, buf, true); err != nil {
+	if err := r.readPasswordChanges(ctx, buf, pre.pin); err != nil {
 		return err
 	}
-	r.rep.Completed = true
+	if err := r.flush(ctx, buf, !r.deferFinish); err != nil {
+		return err
+	}
+	r.rep.Completed = !r.deferFinish
 	return nil
 }
 
@@ -158,7 +201,7 @@ func groupSID(en *connectorv1.DirectoryEntry) []byte {
 
 // mapEntry maps one entry of the main pass. ok is false for an entry that was refused as malformed (counted,
 // and skipped without aborting the batch). Any other error aborts the read.
-func (r *readJob) mapEntry(mp *Mapper, pre *prescan, en *connectorv1.DirectoryEntry, dsa string) (inventory.Observation, bool, error) {
+func (r *readJob) mapEntry(ctx context.Context, mp *Mapper, pre *prescan, en *connectorv1.DirectoryEntry, dsa string) (inventory.Observation, bool, error) {
 	m, err := mp.Map(en)
 	if err != nil {
 		var me *Error
@@ -166,7 +209,14 @@ func (r *readJob) mapEntry(mp *Mapper, pre *prescan, en *connectorv1.DirectoryEn
 			return inventory.Observation{}, false, err
 		}
 		r.rep.Refused++
-		r.rep.RefusedBy[RefusalKey{Attr: me.Attr, Code: me.Code}]++
+		k := RefusalKey{Attr: me.Attr, Code: me.Code}
+		r.rep.RefusedBy[k]++
+		if len(r.rep.RefusedEntries) < MaxRefusedEntries {
+			id, _ := entryGUID(en.GetObjectGuid(), "objectGUID") // "" when the GUID itself is the fault
+			r.rep.RefusedEntries = append(r.rep.RefusedEntries, RefusedEntry{Object: id, RefusalKey: k})
+		} else {
+			r.rep.RefusedOmitted++
+		}
 		return inventory.Observation{}, false, nil
 	}
 	o := m.Observation
@@ -185,10 +235,26 @@ func (r *readJob) mapEntry(mp *Mapper, pre *prescan, en *connectorv1.DirectoryEn
 			// without it has none. The set is complete (and empty), so edges from an earlier read are removed.
 			o.MembersComplete = true
 		}
+		unresolved := m.MembersUnresolved
+		if !o.MembersComplete && ranged(en) {
+			// The search never follows attr;range=: finish the member list with Read before the group is
+			// ingested, so the ingester sees the whole set and drops removed members.
+			full, err := r.completeMembers(ctx, mp, en, dsa)
+			if err != nil {
+				return inventory.Observation{}, false, err
+			}
+			if full != nil {
+				o.Members, o.MembersComplete = full.Observation.Members, full.Observation.MembersComplete
+				unresolved = full.MembersUnresolved
+				if o.MembersComplete {
+					r.rep.GroupsCompleted++
+				}
+			}
+		}
 		if !o.MembersComplete {
 			r.rep.GroupsPartial++
 		}
-		r.rep.MembersUnresolved += m.MembersUnresolved
+		r.rep.MembersUnresolved += unresolved
 	}
 	if m.PrimaryGroup == PrimaryGroupUnresolved {
 		r.rep.PrimaryGroupUnresolved++
@@ -285,12 +351,26 @@ func (r *readJob) flush(ctx context.Context, obs []inventory.Observation, last b
 			Now: r.e.utc(), MoreBatches: !last}
 		if last {
 			c.PassNCs = []inventory.GUID{r.nc}
+			c.Refusals = []inventory.PassRefusals{r.refusals()}
 		}
 		if res, err = r.e.Ingester.Ingest(ctx, tx, c); err != nil {
 			return err
 		}
+		if last && r.policy != nil && r.e.Policies != nil {
+			r.policy.PSOsReadAt = psoReadAt(r.psoContainer, r.psos, r.observed)
+			if err := r.e.Policies.SetDomainPolicy(ctx, tx, inventory.ConnectionID(r.conn), r.nc, *r.policy, r.observed); err != nil {
+				return err
+			}
+		}
 		if last {
-			if _, err := r.e.Cursors.CompleteScan(ctx, tx, r.key, r.lease, r.observed); err != nil {
+			if _, err := r.e.Cursors.CompleteScan(ctx, tx, r.key, r.lease, r.observed, r.fullReadDSA); err != nil {
+				return err
+			}
+			// DM-26.I1: the complete row commits with the batch that commits the pass and the cursor, so its
+			// data_as_of is exactly that commit and a rollback leaves no complete row.
+			if _, err := r.e.Cycles.Record(ctx, tx, CycleRecord{Key: r.key, Kind: r.kind, StartedAt: r.started, CompletedAt: r.e.utc(),
+				ObjectsRead: r.rep.Entries, ObjectsChanged: r.rep.Inserted + r.rep.Updated + res.Inserted + res.Updated,
+				DC: r.dsa, Result: ResultComplete, Observations: r.obs}); err != nil {
 				return err
 			}
 		}
@@ -305,5 +385,17 @@ func (r *readJob) flush(ctx context.Context, obs []inventory.Observation, last b
 	r.rep.Stale += res.Stale
 	r.rep.Members += res.Members
 	r.rep.PrimaryGroups += res.PrimaryGroups
+	r.rep.AncestryOverBudget += res.AncestryOverBudget
 	return nil
+}
+
+// refusals is the domain's refused entries as the inventory's finding: GUID, attribute name and code,
+// never a value (the report holds none).
+func (r *readJob) refusals() inventory.PassRefusals {
+	p := inventory.PassRefusals{NC: r.nc, Count: r.rep.Refused, Omitted: r.rep.RefusedOmitted,
+		Entries: make([]inventory.RefusedEntry, 0, len(r.rep.RefusedEntries))}
+	for _, e := range r.rep.RefusedEntries {
+		p.Entries = append(p.Entries, inventory.RefusedEntry{Object: e.Object, Attr: e.Attr, Code: string(e.Code)})
+	}
+	return p
 }

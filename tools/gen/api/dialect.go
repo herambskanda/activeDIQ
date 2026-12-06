@@ -30,8 +30,9 @@ type Schema struct {
 	AddlFalse   bool
 	AddlTrue    bool
 	Items       *Schema
-	OneOf       []string // variant component names
-	Discr       string   // discriminator property name
+	OneOf       []string          // variant component names
+	Discr       string            // discriminator property name
+	Mapping     map[string]string // discriminator mapping: kind const -> variant component name
 	Min, Max    *int64
 	MinLen      *int
 	MaxLen      *int
@@ -97,7 +98,8 @@ type Operation struct {
 	Scope                 string
 	Stability, Sunset     string
 	Anonymous             string
-	PeerIP                bool // x-activediq-peer-ip: the Input carries the TCP peer address
+	Action                string // x-activediq-action: the EP-3 Action ID an Action-backed write submits (ADR-0004 rule 14)
+	PeerIP                bool   // x-activediq-peer-ip: the Input carries the TCP peer address
 	Deprecated            bool
 	Class                 string
 	MaxBody               int64
@@ -393,6 +395,13 @@ func (p *parser) parseSchema(raw any, where string, top bool) *Schema {
 			p.fail(where, "oneOf needs a discriminator whose propertyName is \"kind\"")
 		} else {
 			s.Discr = "kind"
+			if mp, ok := disc["mapping"].(Doc); ok {
+				s.Mapping = map[string]string{}
+				for k, v := range mp {
+					ref, _ := v.(string)
+					s.Mapping[k] = ref[strings.LastIndex(ref, "/")+1:]
+				}
+			}
 			for k := range disc {
 				if k != "propertyName" && k != "mapping" {
 					p.fail(where, "discriminator key %q is outside the dialect", k)

@@ -114,7 +114,7 @@ func UpdateSettings() (operation.Action, error) {
 	var st settings.Store
 	return operation.Define(operation.Typed[SettingsInput, settingsPayload, SettingsOutcome]{
 		Descriptor: operation.Descriptor{
-			ID: UpdateSettingsActionID, Version: 1, Permission: PermUpdateSettings,
+			ID: UpdateSettingsActionID, Version: 1, Permission: PermUpdateSettings, ScopeClass: authz.ScopeTenant,
 			Input:  "#/components/schemas/NotifySettingsUpdate",
 			Target: operation.TargetStore, Reversibility: operation.Reversible, AuditKind: AuditSettingsUpdated,
 			StepUp: true, ControlPlane: true,

@@ -10,7 +10,7 @@ import (
 )
 
 func TestObjectsBySID(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		u1, u2 := adUser(usr1, nc1), adUser(usr2, nc1)

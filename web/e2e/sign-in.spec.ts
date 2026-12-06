@@ -15,9 +15,16 @@ const failed = {
   }),
 };
 
+// An empty universal-search answer (POST /directory/search): the Users screen asks it for the typed text.
+const emptySearch = {
+  groups: [{ type: "users", items: [] }],
+  refine: false,
+  asOf: "2026-11-01T10:00:00Z",
+};
+
 async function answer(page: Page) {
   let signedIn = false;
-  const seen: { csrf: string | null; url: string }[] = [];
+  const seen: { csrf: string | null; q: string }[] = [];
   await page.route("**/api/v1/auth/csrf", (route) =>
     signedIn
       ? route.fulfill({ json: { header: "X-CSRF-Token", value: "csrf-e2e" } })
@@ -36,12 +43,12 @@ async function answer(page: Page) {
     signedIn = true;
     return route.fulfill({ status: 204 });
   });
-  await page.route("**/api/v1/directory/users?*", (route) => {
+  await page.route("**/api/v1/directory/search", (route) => {
     seen.push({
       csrf: route.request().headers()["x-csrf-token"] ?? null,
-      url: route.request().url(),
+      q: (route.request().postDataJSON() as { q: string }).q,
     });
-    return route.fulfill({ json: { items: [] } });
+    return route.fulfill({ json: emptySearch });
   });
   return seen;
 }
@@ -74,7 +81,7 @@ test("no session shows the sign-in screen; signing in returns to the requested p
   await expect(page).toHaveURL(/\/directory\/users\?q=ada$/);
   await expect(page.getByRole("heading", { name: "Users" })).toBeVisible();
   await expect.poll(() => seen.length).toBeGreaterThan(0);
-  expect(seen[0]?.url).toContain("q=ada");
+  expect(seen[0]?.q).toBe("ada");
 });
 
 test("a security key signs in as the second factor (T-0772)", async ({ page }) => {
@@ -123,9 +130,7 @@ test("a security key signs in as the second factor (T-0772)", async ({ page }) =
     signedIn = true;
     return route.fulfill({ status: 204 });
   });
-  await page.route("**/api/v1/directory/users?*", (route) =>
-    route.fulfill({ json: { items: [] } }),
-  );
+  await page.route("**/api/v1/directory/search", (route) => route.fulfill({ json: emptySearch }));
 
   await page.goto("/directory/users?q=ada");
   await page.getByLabel("Account name").fill("breakglass");

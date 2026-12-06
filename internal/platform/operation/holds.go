@@ -8,6 +8,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 // HoldReason is why the kernel holds an operation for approval (rule 8). Kernel holds come first and
@@ -52,6 +53,7 @@ type Settings interface {
 // ErrNoApprovalPath when a hold is needed and nothing could ever approve it.
 type holdInput struct {
 	d            Descriptor
+	input        Input // the persisted validated Input; nil for a SecretInput Action
 	req          Request
 	items        int
 	worst        Reversibility
@@ -67,7 +69,7 @@ func kernelHold(in holdInput) HoldReason {
 	switch {
 	case in.req.Origin == OriginUndo && in.req.UndoNeededApproval:
 		return HoldUndoNeededAppr
-	case in.d.StepUp && !in.req.FreshStepUp && !canStepUp(chain):
+	case !in.req.FreshStepUp && !canStepUp(chain) && in.d.NeedsStepUp(in.input):
 		return HoldStepUp
 	case in.req.MaxObjects > 0 && in.items > in.req.MaxObjects && in.req.Origin == OriginAutomation:
 		return HoldBlastRadius
@@ -122,6 +124,8 @@ type Alert struct {
 	Reason    string
 	Operation string
 	Principal authority.PrincipalID
+	// Tenant is the tenant the alert is about; the alerter reaches that tenant's owners (platform_action).
+	Tenant tenant.ID
 	// The fields below are set by the tier0_after_write alert (ADR-0005 rule 7): the objects with
 	// their bases (empty = unclassified), which source found them, the DC the finding was read on,
 	// the step, and the initiator chain behind the write.

@@ -15,6 +15,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
+	"github.com/skenzeriq/activediq/internal/directory/writechange"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -143,8 +144,8 @@ func (r *rig) builder(t *testing.T) Tier0Builder {
 }
 
 func adOp() WriteOp {
-	tg := authority.TargetRef{Connection: adConn, GUID: objGUID, Class: "user", NC: ncGUID}
-	return WriteOp{DigestKind: "user.set", Target: tg, Attrs: testAttrs}
+	tg := authority.TargetRef{Connection: adConn, GUID: objGUID, NC: ncGUID}
+	return WriteOp{DigestKind: "ad.object.update", Target: tg, Attrs: testAttrs}
 }
 
 func link(state inventory.State, tier0 bool, bases ...inventory.Basis) inventory.Link {
@@ -456,10 +457,10 @@ func TestWriteCarriesStatementAtPlanAndApplyAndRefusalNeverReachesAudit(t *testi
 			r.corr.links = []inventory.Link{link(st, true, "E1")}
 			ctr := &refusingConnector{}
 			c := New(WithTransport(ctr), WithFacts(&facts{}), WithTier0Builder(r.builder(t)))
-			tg := authority.TargetRef{Connection: adConn, GUID: objGUID, Class: "user", NC: ncGUID}
+			tg := authority.TargetRef{Connection: adConn, GUID: objGUID, NC: ncGUID}
 			var werr error
 			withStepOf(t, tg, authority.Pins{ncGUID: "dc1.corp.example"}, func(ctx context.Context, s step.Step) {
-				_, werr = c.Write(ctx, s, WriteOp{DigestKind: "user.set", Target: tg, Attrs: testAttrs})
+				_, werr = c.Write(ctx, s, WriteOp{DigestKind: "ad.object.update", Target: tg, Attrs: testAttrs})
 			})
 			if len(ctr.plans) != 1 {
 				t.Fatalf("plans %d", len(ctr.plans))
@@ -491,9 +492,9 @@ func TestApplyBuildsAFreshContext(t *testing.T) {
 	r.corr.links = []inventory.Link{link(inventory.StateMatched, false)}
 	ctr := &refusingConnector{}
 	c := New(WithTransport(ctr), WithFacts(&facts{}), WithTier0Builder(r.builder(t)))
-	tg := authority.TargetRef{Connection: adConn, GUID: objGUID, Class: "user", NC: ncGUID}
+	tg := authority.TargetRef{Connection: adConn, GUID: objGUID, NC: ncGUID}
 	withStepOf(t, tg, authority.Pins{ncGUID: "dc1.corp.example"}, func(ctx context.Context, s step.Step) {
-		if _, err := c.Write(ctx, s, WriteOp{DigestKind: "user.set", Target: tg, Attrs: testAttrs}); err != nil {
+		if _, err := c.Write(ctx, s, WriteOp{DigestKind: "ad.object.update", Target: tg, Attrs: testAttrs}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -532,5 +533,84 @@ func TestNonTier0PeerWithoutFactsAsOfIsStale(t *testing.T) {
 	r.corr.links = []inventory.Link{l}
 	if _, err := r.builder(t).Build(context.Background(), StagePlan, adOp()); !isReason(err, ReasonStaleFacts) {
 		t.Fatalf("zero GateCheckedAt: %v", err)
+	}
+}
+
+// A restore touches its deleted target and its new parent (contract §8.10.3 kind 6); each gets a statement,
+// the target's built like any other, with its peers and evidence (T-1644).
+func TestRestoreStatesTargetAndNewParent(t *testing.T) {
+	const np = "6f1c2a40-0000-4000-8000-0000000000b2"
+	r := newRig()
+	r.corr.links = []inventory.Link{link(inventory.StateMatched, false)}
+	op := WriteOp{DigestKind: DigestObjectRestore, Target: authority.TargetRef{Connection: adConn, GUID: objGUID, NC: ncGUID},
+		Attrs: []step.Attr{one(AttrNewParent, np), one(AttrNewParentNC, ncGUID), one(AttrRDN, "Bob")}}
+	got, err := r.builder(t).Build(context.Background(), StageApply, op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Context.Statements) != 2 {
+		t.Fatalf("statements = %d, want the target and the new parent", len(got.Context.Statements))
+	}
+	for i, want := range []string{objGUID, np} {
+		if id, _ := parseUUID(want); !bytes.Equal(got.Context.Statements[i].GetObject().GetValue(), id) {
+			t.Fatalf("statement %d is about the wrong object", i)
+		}
+	}
+	if len(got.Context.Statements[0].GetPeers().GetPeers()) != 1 {
+		t.Fatal("the deleted target keeps its peers: dropping one would weaken a tier0 peer")
+	}
+	op.Attrs = op.Attrs[:2] // no rdn
+	if _, err := r.builder(t).Build(context.Background(), StageApply, op); err == nil {
+		t.Fatal("a restore with no valid change is not sent")
+	}
+}
+
+// T-1830: a move also touches the new parent; the connector refuses a context that
+// lacks its statement (step 6), so the server states the target and the new parent.
+func TestBuildStatesNewParentOfMove(t *testing.T) {
+	const newParent = "6f1c2a40-0000-4000-8000-0000000000b7"
+	tg := authority.TargetRef{Connection: adConn, GUID: objGUID, NC: ncGUID}
+	attrs := func(extra ...step.Attr) []step.Attr {
+		return append([]step.Attr{{Name: AttrNewParent, Values: []string{newParent}}, {Name: AttrNewParentNC, Values: []string{ncGUID}}}, extra...)
+	}
+	for name, op := range map[string]WriteOp{
+		"move": {DigestKind: DigestObjectMove, Target: tg, Attrs: attrs()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig()
+			got, err := r.builder(t).Build(context.Background(), StagePlan, op)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var objs []string
+			for _, s := range got.Context.Statements {
+				objs = append(objs, formatUUID(s.GetObject().GetValue()))
+			}
+			if len(objs) != 2 || objs[0] != objGUID || objs[1] != newParent {
+				t.Fatalf("statements for %v, want target and new parent", objs)
+			}
+		})
+	}
+	// a malformed new parent is refused, not skipped
+	r := newRig()
+	bad := WriteOp{DigestKind: DigestObjectMove, Target: tg, Attrs: []step.Attr{{Name: AttrNewParent, Values: []string{"nope"}}, {Name: AttrNewParentNC, Values: []string{ncGUID}}}}
+	if _, err := r.builder(t).Build(context.Background(), StagePlan, bad); !isReason(err, ReasonBadRef) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// Kinds 11 and 12 touch the group and the member: both get a correlation statement (contract §8.10.3).
+func TestTouchedGroupKindsIncludeMember(t *testing.T) {
+	const grp, mem = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+	op := WriteOp{DigestKind: writechange.KeyGroupMemberAdd,
+		Target: authority.TargetRef{Connection: "33333333-3333-3333-3333-333333333333", GUID: grp, Class: "group"},
+		Attrs:  []step.Attr{{Name: writechange.AttrMember, Values: []string{mem}}, {Name: writechange.AttrMemberClass, Values: []string{"user"}}}}
+	_, objs, err := touched(op)
+	if err != nil || len(objs) != 2 || string(objs[0]) != grp || string(objs[1]) != mem {
+		t.Fatalf("%v %v", objs, err)
+	}
+	op.Attrs = nil
+	if _, _, err := touched(op); err == nil {
+		t.Fatal("a group kind without a member GUID was accepted")
 	}
 }

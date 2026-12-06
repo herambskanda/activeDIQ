@@ -1,0 +1,28 @@
+# T-1724: nightly fuzz for fitness-connector-repl RX4 (connector-contract v1.3, X8).
+# Each of the five replxml fuzz targets runs for 10 minutes (make fitness-connector-repl-nightly).
+# A crash fails the run and the log names the input; the next step prints the new crash files so the
+# input can be committed to internal/connector/ad/replxml/testdata/fuzz/ before the fix merges.
+# Runbook: knowledge/development/runbooks/ci-and-build.md
+name: fitness-nightly
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  connector-repl-fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+      - name: RX4 nightly fuzz, 10 minutes per target
+        run: make fitness-connector-repl-nightly
+      - name: Print crash inputs
+        if: failure()
+        run: |
+          git ls-files --others --exclude-standard -- 'internal/connector/ad/replxml/testdata/fuzz' |
+            while read -r f; do echo "== $f (commit this file)"; cat "$f"; done

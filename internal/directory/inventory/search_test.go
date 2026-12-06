@@ -67,7 +67,7 @@ func (e *env) keys(t *testing.T, guid string) []string {
 }
 
 func Test_search_keys_follow_the_object_in_its_transaction(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		u := sSrchUser(1, "praman", "Priya Raman")
@@ -136,7 +136,7 @@ func (e *env) countIn(ctx context.Context, tx store.Tx, sql string) (n int) {
 }
 
 func Test_search_exact_prefix_fuzzy_classes(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		sr := e.searcher(t)
@@ -196,7 +196,7 @@ func Test_search_exact_prefix_fuzzy_classes(t *testing.T) {
 }
 
 func Test_search_is_trimmed_by_the_scope(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		sr := e.searcher(t)
@@ -228,7 +228,7 @@ func Test_search_is_trimmed_by_the_scope(t *testing.T) {
 }
 
 func Test_search_ceiling_withholds_a_class_whole(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		sr := e.searcherW(t, inventory.WithCeiling(100))
@@ -278,7 +278,7 @@ func Test_search_ceiling_withholds_a_class_whole(t *testing.T) {
 }
 
 func Test_search_text_is_a_bound_parameter(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		sr := e.searcher(t)
@@ -321,7 +321,7 @@ func Test_search_text_is_a_bound_parameter(t *testing.T) {
 }
 
 func Test_search_stores_no_secret_attribute(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		const secret = "S3cr3t-Value-Zq9"
@@ -350,7 +350,7 @@ func Test_search_stores_no_secret_attribute(t *testing.T) {
 }
 
 func Test_search_backfill_indexes_each_object_once(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		var obs []inventory.Observation
@@ -418,7 +418,7 @@ func Test_search_request_cannot_choose_the_ceiling(t *testing.T) {
 			t.Errorf("SearchRequest.%s: a request must not carry the ceiling", f.Name)
 		}
 	}
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		sr := e.searcher(t) // production W
@@ -442,7 +442,7 @@ func Test_search_request_cannot_choose_the_ceiling(t *testing.T) {
 }
 
 func Test_search_ceiling_is_validated_at_construction(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		for _, w := range []int{0, -1, reportsql.MaxSearchCeiling + 1} {
 			err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {

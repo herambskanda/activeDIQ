@@ -1,0 +1,15 @@
+import { it } from "vitest";
+import { writeFileSync } from "node:fs";
+import { isRefusedQuery } from "./palette-wiring";
+const digits = (s:string)=> (s.normalize("NFKC").match(/\p{Nd}/gu)??[]).length;
+const pw=(g:number[],s:string)=>{let n=0;return g.map(x=>Array.from({length:x},()=>String((n++)%10)).join("")).join(s)};
+it("x",()=>{
+  const out:string[]=[];
+  for (const g of [[6,6,6,6,6,6,6,6],[7,7,7,7,7,7,7,1],[8,8,8,8,8,8],[12,12,12,12],Array(48).fill(1)]) for (const s of [".","_","/",":"]) {
+    const p=pw(g,s); let worst=0, sentMax="";
+    for(let i=1;i<=p.length;i++){const pre=p.slice(0,i); if(!isRefusedQuery(pre)&&digits(pre)>worst){worst=digits(pre);sentMax=pre}}
+    out.push(`${g.slice(0,3).join(",")} sep=${s} maxDigitsSent=${worst} (${sentMax})`);
+  }
+  out.push("ip refused: "+isRefusedQuery("192.168.1.10"));
+  writeFileSync(process.env.OUT!,out.join("\n"));
+});

@@ -14,7 +14,15 @@ import (
 )
 
 func goodKrb() Kerberos {
-	return Kerberos{Principal: "svc-activediq$", Realm: "LAB.ACTIVEDIQ.TEST", Keytab: secret.FromBytes([]byte{5, 2}), KDCs: []string{"dc1.lab.activediq.test", "10.0.0.5:88"}}
+	kt := keytab.New()
+	if err := kt.AddEntry("svc-activediq$", "LAB.ACTIVEDIQ.TEST", "pw", time.Now(), 1, 18); err != nil {
+		panic(err)
+	}
+	raw, err := kt.Marshal()
+	if err != nil {
+		panic(err)
+	}
+	return Kerberos{Principal: "svc-activediq$", Realm: "LAB.ACTIVEDIQ.TEST", Keytab: secret.FromBytes(raw), KDCs: []string{"dc1.lab.activediq.test", "10.0.0.5:88"}}
 }
 
 func TestKerberosValidate(t *testing.T) {
@@ -165,5 +173,27 @@ func TestOpenRejectsBothOrNeitherIdentity(t *testing.T) {
 	}
 	if _, err := open(ctx, Config{Servers: []string{"dc1:636"}}, false); err == nil {
 		t.Error("neither set accepted")
+	}
+}
+
+// T-1020: the integrated (SSPI) identity carries no secret material and exists on Windows only.
+func TestKerberosIntegratedValidate(t *testing.T) {
+	bad := []Kerberos{
+		{Integrated: true, Principal: "svc$"},
+		{Integrated: true, Realm: "CORP.EXAMPLE"},
+		{Integrated: true, KDCs: []string{"dc1"}},
+		{Integrated: true, Keytab: secret.FromBytes([]byte("x"))},
+	}
+	for i, k := range bad {
+		if err := k.validate(); err == nil {
+			t.Errorf("case %d: accepted", i)
+		}
+	}
+	err := Kerberos{Integrated: true}.validate()
+	if integratedSupported && err != nil {
+		t.Errorf("windows: %v", err)
+	}
+	if !integratedSupported && err == nil {
+		t.Error("integrated identity accepted off Windows")
 	}
 }

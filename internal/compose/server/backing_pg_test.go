@@ -36,8 +36,7 @@ type bkEnv struct {
 
 func bkSetup(t *testing.T, s *storetest.Server) *bkEnv {
 	t.Helper()
-	d := s.NewDatabase(t)
-	d.Migrate(t)
+	d := s.NewMigratedDatabase(t)
 	db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 	if err != nil {
 		t.Fatal(err)

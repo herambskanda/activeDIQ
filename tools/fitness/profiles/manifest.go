@@ -52,6 +52,21 @@ type Config struct {
 
 	// Activation table.
 	Activation []Activation `json:"activation"`
+	// DeferralWarnDays is how many days before its expiry a valid deferral prints a warning (T-2593).
+	// The warning never fails the job and never extends anything; 0 switches it off. Absent means
+	// DefaultDeferralWarnDays. The factory's daily deferral watch reads the same field.
+	DeferralWarnDays *int `json:"deferralWarnDays,omitempty"`
+}
+
+// DefaultDeferralWarnDays is the warning window when the manifest does not set deferralWarnDays.
+const DefaultDeferralWarnDays = 14
+
+// WarnDays is the deferral warning window in days; 0 means off.
+func (c *Config) WarnDays() int {
+	if c.DeferralWarnDays == nil {
+		return DefaultDeferralWarnDays
+	}
+	return *c.DeferralWarnDays
 }
 
 // ExternalTerm is one registered external term: an exact Microsoft Graph property or segment name,
@@ -75,6 +90,11 @@ type Activation struct {
 	Subject string   `json:"subject"` // what the check guards, for the printed table
 	Paths   []string `json:"paths"`   // any existing path (a glob; "dir/*" matches a sub-directory) activates the check
 	Command []string `json:"command"` // the implemented check, run from the repository root; empty = not implemented
+	// Static is the half of the check that has landed while Command (the whole check) has not. It runs
+	// from the repository root as soon as the row's subject exists, must pass, and does not end a
+	// deferral: only Command does. P3 uses it for the import and unseal fences (ADR-0002 P3 bullets 2
+	// and 3) while the transport conformance suite (bullet 1) is deferred.
+	Static []string `json:"static,omitempty"`
 	// Deferral is a time-boxed, ADR-approved gap between the subject landing and its check (ADR-0002
 	// erratum E-3). It is valid only while the row has no command, the ticket is well formed, the
 	// expiry has not passed and the ADR's "Activation deferrals" table lists the same check, ticket
@@ -119,6 +139,9 @@ func LoadConfig(root, rel string) (*Config, error) {
 	}
 	if _, err := regexp.Compile(c.ProfileEnvRegexp); err != nil {
 		return nil, fmt.Errorf("%s: profileEnvRegexp: %w", rel, err)
+	}
+	if c.DeferralWarnDays != nil && *c.DeferralWarnDays < 0 {
+		return nil, fmt.Errorf("%s: deferralWarnDays must be 0 (off) or more", rel)
 	}
 	for _, p := range c.BranchAllow {
 		if _, err := regexp.Compile(p); err != nil {

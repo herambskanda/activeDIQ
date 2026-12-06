@@ -1,0 +1,20 @@
+=== RUN   TestPlatformActionWritesBothChainsInOneTransaction
+=== RUN   TestPlatformActionWritesBothChainsInOneTransaction/pg16
+=== RUN   TestPlatformActionWritesBothChainsInOneTransaction/pg18
+--- PASS: TestPlatformActionWritesBothChainsInOneTransaction (68.08s)
+    --- PASS: TestPlatformActionWritesBothChainsInOneTransaction/pg16 (37.14s)
+    --- PASS: TestPlatformActionWritesBothChainsInOneTransaction/pg18 (30.93s)
+=== RUN   TestTamperedPlatformChainFailsVerification
+=== RUN   TestTamperedPlatformChainFailsVerification/pg16
+=== RUN   TestTamperedPlatformChainFailsVerification/pg18
+--- PASS: TestTamperedPlatformChainFailsVerification (1.27s)
+    --- PASS: TestTamperedPlatformChainFailsVerification/pg16 (0.79s)
+    --- PASS: TestTamperedPlatformChainFailsVerification/pg18 (0.48s)
+=== RUN   TestPlatformChainGuards
+=== RUN   TestPlatformChainGuards/pg16
+=== RUN   TestPlatformChainGuards/pg18
+--- PASS: TestPlatformChainGuards (1.38s)
+    --- PASS: TestPlatformChainGuards/pg16 (0.70s)
+    --- PASS: TestPlatformChainGuards/pg18 (0.68s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/platform/audit	103.891s
