@@ -11,7 +11,7 @@ proves from the events that every top-level test listed for the package started 
 other test started; zero or two runs, or a part that vanished, fail the run with `EXACTLY-ONCE: ...` lines and exit 1.
 The text it prints is the `go test` text a failure has (`--- FAIL:` blocks, `panic:`, `FAIL<TAB>pkg<TAB>time`), so
 the gate's baseline comparison, retry of failed jobs and culprit finder read it as for an unsplit package. In gate mode
-the other packages use `-p LIGHT_REST_P` (default 3). At most LIGHT_SPLIT_WORKERS (3) parts plus `-p` (3) other
+the other packages use `-p LIGHT_REST_P` (default 3; `make test-go` sets it to cores minus headroom, T-1615). At most LIGHT_SPLIT_WORKERS (3) parts plus `-p` (3) other
 packages run at once: 6 `go test` processes at the very most, and 3 while only the parts remain.
 
 Environment: LIGHT_SPLIT (package path endings to split; empty = split nothing), LIGHT_SPLIT_PARTS (default 3),
@@ -143,7 +143,7 @@ def main(packages, once=False):
         else:
             rest.append(package)
     if not split and not LIMIT:
-        return 1 if run(BASE + ['-p', '3'] + rest) else 0
+        return 1 if run(BASE + ['-p', str(number('LIGHT_REST_P', 3))] + rest) else 0
     for package, names, cut in split:
         print(f'light: {package}: {sum(map(len, cut))} tests in {len(cut)} parts', flush=True)
         jobs += [(package, names, BASE + ['-run', '^(%s)$' % '|'.join(part), package]) for part in cut]

@@ -66,6 +66,8 @@ var (
 	// later tests report that error at once instead of paying for (or using) another half-built server.
 	servers = map[string]*Server{}
 	failed  = map[string]error{}
+
+	isolated bool // MainIsolated: ignore the gate's shared servers
 )
 
 // Main runs the package's tests and then removes every container the tests started.
@@ -77,6 +79,14 @@ func Main(m *testing.M) int {
 		s.stop()
 	}
 	return code
+}
+
+// MainIsolated is Main for a package whose tests change cluster-wide state (roles, role memberships and
+// attributes: Database.Break): it never uses the gate's shared server (StartShared) and starts its own
+// containers, so those changes cannot reach a test package running at the same time.
+func MainIsolated(m *testing.M) int {
+	isolated = true
+	return Main(m)
 }
 
 // Versions returns the PostgreSQL major versions the tests run against.
@@ -136,22 +146,21 @@ func start(t *testing.T, version string) *Server {
 	if err := failed[version]; err != nil {
 		t.Fatalf("storetest: %v", err)
 	}
-	if _, err := exec.LookPath("docker"); err != nil {
-		unavailable(t, "docker not found")
+	if !isolated {
+		s, err := attachShared(version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s != nil {
+			servers[version] = s
+			return s
+		}
 	}
-	if out, err := exec.Command("docker", "info", "--format", "{{.ServerVersion}}").CombinedOutput(); err != nil {
-		unavailable(t, "the Docker daemon is not reachable: "+strings.TrimSpace(string(out)))
+	if why := dockerUnavailable(); why != "" {
+		unavailable(t, why)
 	}
-	image := os.Getenv("ACTIVEDIQ_TEST_PG_IMAGE_" + version)
-	if image == "" {
-		image = images[version]
-	}
-	if image == "" {
-		t.Fatalf("storetest: no PostgreSQL image known for major version %q (known: 16, 18)", version)
-	}
-	s := &Server{Version: version, Image: image, adminPass: randHex(12), ownerPass: randHex(12), appPass: randHex(12)}
-	if err := s.provision(context.Background()); err != nil {
-		s.stop()
+	s, err := launch(version, false)
+	if err != nil {
 		failed[version] = err
 		t.Fatalf("storetest: %v", err)
 	}
@@ -159,8 +168,37 @@ func start(t *testing.T, version string) *Server {
 	return s
 }
 
+// dockerUnavailable returns why Docker cannot be used, or "".
+func dockerUnavailable() string {
+	if _, err := exec.LookPath("docker"); err != nil {
+		return "docker not found"
+	}
+	if out, err := exec.Command("docker", "info", "--format", "{{.ServerVersion}}").CombinedOutput(); err != nil {
+		return "the Docker daemon is not reachable: " + strings.TrimSpace(string(out))
+	}
+	return ""
+}
+
+// launch starts one container of the major version and creates the roles. shared raises max_connections
+// for a server that many test packages use at once (see StartShared).
+func launch(version string, shared bool) (*Server, error) {
+	image := os.Getenv("ACTIVEDIQ_TEST_PG_IMAGE_" + version)
+	if image == "" {
+		image = images[version]
+	}
+	if image == "" {
+		return nil, fmt.Errorf("no PostgreSQL image known for major version %q (known: 16, 18)", version)
+	}
+	s := &Server{Version: version, Image: image, adminPass: randHex(12), ownerPass: randHex(12), appPass: randHex(12)}
+	if err := s.provision(context.Background(), shared); err != nil {
+		s.stop()
+		return nil, err
+	}
+	return s, nil
+}
+
 // provision starts the container, waits for PostgreSQL and creates the roles. On error the caller stops s.
-func (s *Server) provision(ctx context.Context) error {
+func (s *Server) provision(ctx context.Context, shared bool) error {
 	harnessdocker.Reap()       // containers a killed earlier run left behind
 	harnessdocker.Acquire(ctx) // host-wide cap on processes running these containers; stop gives it back
 	s.slot = true
@@ -170,6 +208,9 @@ func (s *Server) provision(ctx context.Context) error {
 	runArgs = append(runArgs, harnessdocker.DataArgs(s.Image)...)
 	runArgs = append(runArgs, "-e", "POSTGRES_PASSWORD="+s.adminPass, "-p", "127.0.0.1::5432", s.Image,
 		"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off")
+	if shared {
+		runArgs = append(runArgs, "-c", "max_connections=1000")
+	}
 	out, err := exec.CommandContext(ctx, "docker", runArgs...).Output()
 	if err != nil {
 		var exit *exec.ExitError

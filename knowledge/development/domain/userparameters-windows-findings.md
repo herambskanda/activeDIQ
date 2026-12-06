@@ -1,7 +1,7 @@
 ---
 title: "userParameters on Windows: captured fixtures and the settled [UNVERIFIED] list (V1/V2)"
 date: 2026-11-13
-updated: 2026-11-13
+updated: 2026-11-15
 status: draft
 owner: devops-engineer
 ticket: T-1890
@@ -32,7 +32,7 @@ Data: `testdata/tsprops/windows/` (`captures.json` raw, `records.jsonl` TSP-W01.
 ## Other facts the decoder needs
 
 - Windows-written `ReservedData` is the UTF-16 text `CtxCfgPresent` padded with spaces to 96 bytes, **not** RAS data. Configuring dial-in with a callback number (`msNPAllowDialin`, `msRADIUSCallbackNumber`) left the blob byte-for-byte equal in shape to a non-dial-in one (TSP-W15 vs W04): those settings live in their own attributes.
-- **Windows' readers ignore the whole blob** when `CtxCfgFlags1` is absent (PROBE-NOFLAGS), when the first `CtxCfgPresent` is wrong (DUP4), and with all-zero `ReservedData` or zeros with a single non-zero first/last byte or unit (PROBE-RES-ZERO/-FIRSTBYTE/-LASTBYTE/-U0020ONLY/-U0201ONLY). All-space and 1..96-byte `ReservedData` are honoured. The rule behind this is **unknown**; the DC stores all of them losslessly. So a blob the spec calls valid can be one Windows ignores (TSP-W18). Property order and hex case do not matter (PROBE-ORDER-*, -UPPERHEX).
+- **Windows' readers ignore the whole blob** when `CtxCfgFlags1` is absent (PROBE-NOFLAGS), when the first `CtxCfgPresent` is wrong (DUP4), and with all-zero `ReservedData` or zeros with a single non-zero first/last byte or unit (PROBE-RES-ZERO/-FIRSTBYTE/-LASTBYTE/-U0020ONLY/-U0201ONLY). All-space and 1..96-byte `ReservedData` are honoured. The rule is pinned below (T-2122, KD-1); the DC stores all of them losslessly. So a blob the spec calls valid can be one Windows ignores (TSP-W18). Property order and hex case do not matter (PROBE-ORDER-*, -UPPERHEX).
 - Property `Type` is always 1; ADSI writes `CtxCfgPresent` first, `CtxCfgFlags1` second or last (order varies).
 - ADSI accepted a 230-character home path and rejected 255 and longer (generic "directory property cannot be found in the cache" error); TSP-W12 holds 196 and 230 characters. Largest `ValueLength` seen: 924 hex digits (`CtxWFProfilePathW`), inside the spec's 2,048 bound.
 - The LDAP octets are the UTF-8 of the UTF-16 code units, as spec trap 1 says; all 18 records decode strictly, including the surrogate pairs of TSP-W14.
@@ -43,3 +43,33 @@ Data: `testdata/tsprops/windows/` (`captures.json` raw, `records.jsonl` TSP-W01.
 2. A `windows_effective` flag on each record tells T-1566 and QA which blobs Windows itself ignores.
 3. Re-capture on Windows Server 2019/2022 and an RDS-session check of inherit bits and the twin precedence.
 4. V4 (compare each report row with the ADUC tabs) still needs a GUI session; the fixture users `tspw01..tspw18` stay on dc1 in `OU=tspfix` (disabled, no password) for it.
+
+## ReservedData rule (T-2122, KD-1, Windows Server 2025 build 26100 only)
+
+**Rule observed: Windows honours the blob only if none of the 48 UTF-16 code units of `ReservedData` is U+0000.** One zero unit anywhere makes the readers
+ignore the whole blob (every `CtxShadow` etc. reads as default); the value of the other units does not matter.
+
+Evidence, `testdata/tsprops/windows/reserved-ws2025.json` (221 probes on dc1, `probe-reserved-data run`, domain/forest level 2025; WTS `Shadowing` and ADSI
+`EnableRemoteControl` agreed on every probe; all blobs were stored byte-for-byte):
+
+| Probe family | Result |
+| --- | --- |
+| `PREFIX-n`: first n units U+0020, rest zero (n=1..48) | ignored for n=1..47; **honoured only at n=48** |
+| `SUFFIX-n`: last n units U+0020, rest zero (n=1..47) | all ignored |
+| `HOLE-k`: all U+0020 except unit k = 0 (k=0..47) | all 48 ignored, including first and last unit |
+| `ONE-k`: only unit k non-zero (k=0..47) | all 48 ignored |
+| `ALLUNIT-v`: all 48 units = v, 13 values from U+0001 to U+FFFF (incl. U+0100, U+2000, U+D7FF, U+FFFF) | all honoured |
+| `BYTEHOLE-LO/HI-k`: units U+4141 with one unit's low byte (U+4100) or high byte (U+0041) zero, k at both ends and middle | all 12 honoured: a zero **byte** is fine, a zero **unit** is not |
+| `BYTES-1-96`, 96 x 0x41, printable-ASCII ramp | honoured |
+| controls: Windows default (`CtxCfgPresent` + spaces) / all zero | honoured / ignored |
+
+Reading: a unit-wise "contains NUL" test, not a content, length-of-text or position test. This fits the readers treating the string as NUL-terminated
+(UTF-16 `wcslen`-style): a NUL inside `ReservedData` ends the string before the signature at unit 48, so the signature check fails. That mechanism is an
+**inference**, not observed; the observed fact is the NUL-unit boundary. Consequences: TSP-W18 (all-zero) is ignored because of it, and a blob with `ReservedData` of any
+text without NUL (including binary RAS-style bytes) is valid. **Emulation proposal for the architect decision:** `windows_effective = gate_ok && flags present &&
+no U+0000 among the 48 ReservedData units`; this is cheap and total. Not covered: shorter or longer than 96-byte `ReservedData` is not expressible (fixed layout), and
+RDS session-host behaviour was not observable on a DC.
+
+**2019/2022 re-capture: not done.** No Windows Server 2019/2022 DC exists in the lab (dc1 is the only host workers may touch, A-0025; T-1811 is the backlog item
+for a 2019 VM). Until then the rule is **version-scoped to Server 2025 build 26100**. Re-run command: see runbook §21 "ReservedData validity probes"; it writes
+`reserved-ws2019.json` / `reserved-ws2022.json` and `summarize` diffs by eye against the table above.
