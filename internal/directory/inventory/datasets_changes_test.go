@@ -68,7 +68,7 @@ func changeWorld(t *testing.T, e *env, c inventory.ConnectionID) (map[string]tru
 
 // AC1 and AC4: each change appears once with its kind and the observed time; a kind filter returns only its rows.
 func Test_object_changes_ground_truth_and_kind_filter(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		c := e.adA

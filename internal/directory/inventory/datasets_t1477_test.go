@@ -29,7 +29,7 @@ func Test_IsClusterSPN(t *testing.T) {
 
 // T-1477 acceptance 1 and 2: manager GUID and name under scope, OU path from ancestry.
 func Test_users_manager_and_ou_path(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		e.hStructure(t, e.adA)
@@ -113,7 +113,7 @@ func Test_users_manager_and_ou_path(t *testing.T) {
 // T-1477 acceptance 3: cluster virtual objects are told by the stored SPN class, a plain computer with a
 // similar SPN is not, and an unread SPN is unknown (NULL), never "not a cluster".
 func Test_computers_cluster_object(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		e.hStructure(t, e.adA)

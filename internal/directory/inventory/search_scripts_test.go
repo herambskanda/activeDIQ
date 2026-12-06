@@ -38,7 +38,7 @@ func Test_search_fuzzy_kind_list_matches_the_trigger(t *testing.T) {
 	if len(fuzzy) != 2 || fuzzy[0] != searchkey.KindName || fuzzy[1] != searchkey.KindSAM {
 		t.Fatalf("fuzzy-eligible kinds %v, want name and sam", fuzzy)
 	}
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		def := e.strings(t, `SELECT prosrc FROM pg_proc WHERE oid = 'public.inventory_search_trigrams_sync()'::regprocedure`)
 		if len(def) != 1 {
@@ -54,7 +54,7 @@ func Test_search_fuzzy_kind_list_matches_the_trigger(t *testing.T) {
 // [UNVERIFIED]. Each script gets a misspelling of a seeded name; the result is recorded in the test log
 // and asserted, so a change of image shows here.
 func Test_search_fuzzy_per_script(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		sr := e.searcher(t)
@@ -128,7 +128,7 @@ const smallCeiling = 100
 // probes directory_objects once per candidate by (tenant_id, connection, object) (rule 16, T-1345). Under FORCE
 // row security, as the runtime role, with tenant B ten times the size of tenant A.
 func Test_search_plan_uses_the_indexes(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		var obs []inventory.Observation

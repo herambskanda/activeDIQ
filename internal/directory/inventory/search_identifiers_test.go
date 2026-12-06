@@ -18,7 +18,7 @@ const seededRecoveryPassword = "123456-234567-345678-456789-567891-678912-789123
 
 // T-1129 AC1: every identifier shape the 2a sync set could not serve finds its object, in the right class.
 func Test_search_serves_the_synced_identifiers(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		sr := e.searcher(t)
@@ -91,7 +91,7 @@ func Test_search_serves_the_synced_identifiers(t *testing.T) {
 // T-1129 AC2: nothing secret reaches inventory or its search keys, whatever the entry carried, and a
 // recovery password typed into the search box is refused before any read.
 func Test_search_keys_never_hold_a_recovery_password(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		c := sSrchUser(2, "web02$", "WEB02")
@@ -124,7 +124,7 @@ func Test_search_keys_never_hold_a_recovery_password(t *testing.T) {
 // The backfill derives the same keys as the writer from the stored row, so a tenant synced before T-1129
 // gains the new kinds on the next backfill without another sync.
 func Test_backfill_rebuilds_the_identifier_keys(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		u := sSrchUser(1, "praman", "Priya Raman")

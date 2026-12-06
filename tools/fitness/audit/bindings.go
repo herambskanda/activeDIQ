@@ -152,7 +152,7 @@ func firstLines(s string, n int) string {
 // is not a run against today's database image.
 func goTest(ctx context.Context, root, pkg string, tests []string) ([]byte, error) {
 	re := "^(" + strings.Join(tests, "|") + ")$"
-	cmd := exec.CommandContext(ctx, "go", "test", "-json", "-count=1", "-run", re, pkg)
+	cmd := exec.CommandContext(ctx, "go", "test", "-json", "-count=1", "-timeout", "30m", "-run", re, pkg)
 	cmd.Dir = root
 	out, err := cmd.Output()
 	return out, err

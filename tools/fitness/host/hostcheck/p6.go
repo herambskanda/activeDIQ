@@ -418,7 +418,9 @@ func (r *p6run) startDC(ctx context.Context, ip netip.Addr) (id string, ca []byt
 		}
 	}
 	svcPW = labPassword()
-	envs := []string{"-e", "LAB_TIER=small", "-e", "LAB_ADMIN_PASSWORD=" + labPassword(), "-e", "LAB_USER_PASSWORD=" + labPassword(), "-e", "LAB_SVC_PASSWORD=" + svcPW, "-e", "LAB_SEED_VERSION=p6-" + r.nonce}
+	envs := []string{"-e", "LAB_TIER=small", "-e", "LAB_ADMIN_PASSWORD=" + labPassword(), "-e", "LAB_USER_PASSWORD=" + labPassword(), "-e", "LAB_SVC_PASSWORD=" + svcPW, "-e", "LAB_SEED_VERSION=p6-" + r.nonce,
+		// A throwaway DC: no fsync per write, as in lab/docker-compose.yml (a slow disk takes ~0.6 s for one).
+		"-e", "TDB_NO_FSYNC=1"}
 	vols := []string{"-v", state + ":/var/lib/samba", "-v", snap + ":/snapshots"}
 	// The seed script binds over ldaps://dc1.lab.activediq.test, so that name must resolve to the container itself.
 	initArgs := append(append([]string{"run", "--rm", "--network", "none", "--hostname", "dc1.lab.activediq.test", "--add-host", "dc1.lab.activediq.test:127.0.0.1", "--cap-add", "SYS_ADMIN"}, append(vols, envs...)...), img, "init")
