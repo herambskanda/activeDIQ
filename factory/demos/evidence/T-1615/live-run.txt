@@ -4,3 +4,5 @@ ok  	github.com/skenzeriq/activediq/internal/directory/connection	65.588s
 ok  	github.com/skenzeriq/activediq/internal/directory/client	0.243s
 re-verify d914255f6 2026-12-05T20:28:56Z
 nproc=24; gotest unit ok; headroom 4->-p 20, 100->-p 1, x->exit 2; SharedServer test PASS 22.95s on real Docker PG
+re-verify d29c17aa6 2026-12-06T00:34:24Z
+nproc=24; gotest+storetest ok; headroom 4->-p 20, 100->-p 1, x->exit 2; shared PG 16,18 started, per-test DB
