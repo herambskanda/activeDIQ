@@ -341,12 +341,13 @@ func groupMemberKind(k connectorv1.WriteKind) bool {
 }
 
 func (op WriteOp) derive() (wire, error) {
-	if op.DigestKind == "" || op.Target.Connection == "" {
-		return wire{}, ErrInvalidOp
-	}
+	// An empty key is just another unregistered key (contract §9.8 CC-WK-31): kind is checked first.
 	row, ok := kindTable[op.DigestKind]
 	if !ok || row.Kind == connectorv1.WriteKind_WRITE_KIND_UNSPECIFIED {
 		return wire{}, ErrUnknownKind
+	}
+	if op.Target.Connection == "" {
+		return wire{}, ErrInvalidOp
 	}
 	kind := row.Kind
 	var change *connectorv1.WriteChange

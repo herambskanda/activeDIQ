@@ -87,12 +87,6 @@ func TestObjectChangeRefusesMalformedAttrs(t *testing.T) {
 func TestUnregisteredKindsAreUnknown(t *testing.T) {
 	for _, k := range []string{"ad.object.createUser", "AD.object.move", "ad.object.Create", "ad.user.reset", ""} {
 		_, err := objOp(k).derive()
-		if k == "" {
-			if !errors.Is(err, ErrInvalidOp) {
-				t.Errorf("empty: %v", err)
-			}
-			continue
-		}
 		if !errors.Is(err, ErrUnknownKind) {
 			t.Errorf("%q: %v", k, err)
 		}

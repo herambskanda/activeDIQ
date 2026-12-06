@@ -28,11 +28,6 @@ func TestCCWK31UnknownKinds(t *testing.T) {
 			op := goodOp()
 			op.DigestKind = key
 			_, err := c.Write(ctx, s, op)
-			if key == "" && errors.Is(err, ErrInvalidOp) {
-				// Known deviation, bug T-1635: the spec says ErrUnknownKind. Still asserted: refused, no transport.
-				t.Logf("%s: known-bug T-1635: got ErrInvalidOp, spec wants ErrUnknownKind", name)
-				return
-			}
 			if !errors.Is(err, ErrUnknownKind) {
 				t.Errorf("%s: got %v, want ErrUnknownKind", name, err)
 			}
