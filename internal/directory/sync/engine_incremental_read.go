@@ -21,7 +21,7 @@ func (c *incCycle) readNeeded(ctx context.Context, need []inventory.GUID, pin *c
 	if err != nil {
 		return nil, err
 	}
-	cc, pageSize, err := c.e.connect(ctx, c.conn, c.ref, []Domain{{NC: c.nc, Kind: NCDomain}})
+	cc, pageSize, err := c.e.connect(ctx, c.tid, c.conn, c.ref, []Domain{{NC: c.nc, Kind: NCDomain}})
 	if err != nil {
 		return nil, err
 	}
