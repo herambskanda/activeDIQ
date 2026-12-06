@@ -346,5 +346,4 @@ func TestPatchRefusedChangeOfPrincipalEndsPrimaryGroupEdge(t *testing.T) {
 			t.Errorf("old primary group granted after the read")
 		}
 	})
->>>>>>> main
 }
