@@ -34,6 +34,26 @@
       "table": "public.update_verifier_floor",
       "reason": "The update verifier's rollback floor is install-level: one monotone row shared by the server, connector and agent update paths, read before and outside any tenant transaction, so it has no tenant_id and no RLS. The guard trigger refuses any lowering and the runtime role cannot DELETE or TRUNCATE it (ENH-07, TM-D12 rule 2). Any tenant transaction can read it, so only its owning package may name it in SQL.",
       "owner": "internal/platform/updateverify/floorpg"
+    },
+    {
+      "table": "public.platform_audit_head",
+      "reason": "The installation-scope platform audit chain (ADR-0009 section 6, T-0829): chain head (the one mutable table; its row lock serialises appenders). It belongs to no tenant, so it has no tenant_id and no RLS (ADR-0002 rule 4); a platform Action writes its tenant record and its platform record in one tenant transaction, which needs the table reachable from it. The runtime role can only INSERT (and, for the head, move it forward through a trigger). Any tenant transaction can read it, so only its owning package may name it in SQL.",
+      "owner": "internal/platform/audit"
+    },
+    {
+      "table": "public.platform_audit_event",
+      "reason": "The installation-scope platform audit chain (ADR-0009 section 6, T-0829): chained events. It belongs to no tenant, so it has no tenant_id and no RLS (ADR-0002 rule 4); a platform Action writes its tenant record and its platform record in one tenant transaction, which needs the table reachable from it. The runtime role can only INSERT (and, for the head, move it forward through a trigger). Any tenant transaction can read it, so only its owning package may name it in SQL.",
+      "owner": "internal/platform/audit"
+    },
+    {
+      "table": "public.platform_audit_checkpoint",
+      "reason": "The installation-scope platform audit chain (ADR-0009 section 6, T-0829): signed checkpoints. It belongs to no tenant, so it has no tenant_id and no RLS (ADR-0002 rule 4); a platform Action writes its tenant record and its platform record in one tenant transaction, which needs the table reachable from it. The runtime role can only INSERT (and, for the head, move it forward through a trigger). Any tenant transaction can read it, so only its owning package may name it in SQL.",
+      "owner": "internal/platform/audit"
+    },
+    {
+      "table": "public.platform_audit_checkpoint_key",
+      "reason": "The installation-scope platform audit chain (ADR-0009 section 6, T-0829): checkpoint signing keys, private key sealed under the installation DEK. It belongs to no tenant, so it has no tenant_id and no RLS (ADR-0002 rule 4); a platform Action writes its tenant record and its platform record in one tenant transaction, which needs the table reachable from it. The runtime role can only INSERT (and, for the head, move it forward through a trigger). Any tenant transaction can read it, so only its owning package may name it in SQL.",
+      "owner": "internal/platform/audit"
     }
   ],
   "securityDefiner": [
@@ -215,6 +235,41 @@
       "package": "internal/platform/notify/settings",
       "function": "noTenantTx",
       "reason": "Test helper: runs a transaction with no tenant context to prove that Store.Get refuses it with ErrNoTenant (DM-82). It is in a _test.go file and ships in no binary.",
+      "withPlatform": true,
+      "mintsTenantID": false
+    },
+    {
+      "package": "internal/platform/audit",
+      "function": "PlatformCheckpointer.Sign",
+      "reason": "The installation-scope platform audit chain (ADR-0009 section 6, T-0829) belongs to no tenant, so its checkpoint signing and export run outside a tenant context under WithPlatform. They read and write only the platform chain's own rows under the reserved platform scope ID and take no principal or request value; only a platform-registered caller reaches them.",
+      "withPlatform": true,
+      "mintsTenantID": false
+    },
+    {
+      "package": "internal/platform/audit",
+      "function": "PlatformCheckpointer.ExportPlatform",
+      "reason": "The installation-scope platform audit chain (ADR-0009 section 6, T-0829) belongs to no tenant, so its checkpoint signing and export run outside a tenant context under WithPlatform. They read and write only the platform chain's own rows under the reserved platform scope ID and take no principal or request value; only a platform-registered caller reaches them.",
+      "withPlatform": true,
+      "mintsTenantID": false
+    },
+    {
+      "package": "internal/platform/audit",
+      "function": "platformTenantID",
+      "reason": "Parses the reserved platform scope constant (PlatformScopeID, a compile-time value, never a request value or identity input) into the tenant.ID the installation-scope key context and chain rows are keyed by (ADR-0009 section 6, ADR-0002 rule 5).",
+      "withPlatform": false,
+      "mintsTenantID": true
+    },
+    {
+      "package": "internal/platform/audit",
+      "function": "rig.platformSetup",
+      "reason": "Test helper: opens a platform-scope transaction to seed the platform chain's installation key for the audit tests. It is in a _test.go file and ships in no binary.",
+      "withPlatform": true,
+      "mintsTenantID": false
+    },
+    {
+      "package": "internal/platform/audit",
+      "function": "TestPlatformChainGuards",
+      "reason": "Test: reads the platform chain under WithPlatform to prove its guards refuse tampering. It is in a _test.go file and ships in no binary.",
       "withPlatform": true,
       "mintsTenantID": false
     },

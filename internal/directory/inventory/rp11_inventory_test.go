@@ -140,7 +140,7 @@ func firstKey(res hResult) string {
 func Test_dataset_reveals_nothing_outside_scope(t *testing.T) {
 	for _, src := range inventory.Datasets() {
 		t.Run(string(src.ID), func(t *testing.T) {
-			storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+			eachVersion(t, func(t *testing.T, s *storetest.Server) {
 				e := setup(t, s)
 				rp11World(t, s, e, src)
 			})

@@ -46,6 +46,20 @@ function commit(f, files, message) {
 const red = (f) => listEntities(f.ctx, 'tickets').filter((t) => (t.tags ?? []).includes('main-red'));
 
 describe('the full run of main', () => {
+  test('paused_until: nothing runs before that time, and it runs again by itself afterwards', async () => {
+    const { f, run } = setup({ verify: { paused_until: '2099-01-01T00:00:00Z' } });
+    await run();
+    assert.equal(readAffectedState(f.ctx).green, null);
+    assert.equal(readRecentEvents(f.ctx, 50).filter((e) => /paused until/.test(e.text)).length, 1);
+    f.ctx.config.dispatcher.post_merge_verify.paused_until = '2000-01-01T00:00:00Z'; // the fixture clock is not the wall clock
+    await run();
+    assert.equal(readAffectedState(f.ctx).green.sha, git(f.root, 'rev-parse', 'HEAD').trim());
+  });
+
+  test('paused_until must be a date-time', () => {
+    assert.throws(() => postMergeVerifySettings({ dispatcher: { post_merge_verify: { paused_until: 'tonight' } } }), /paused_until/);
+  });
+
   test('green: it becomes the last green run and its result is a full result of the tree', async () => {
     const { f, run } = setup();
     await run();

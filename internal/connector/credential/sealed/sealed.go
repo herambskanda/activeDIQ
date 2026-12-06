@@ -511,16 +511,16 @@ type TenantRunner interface {
 	WithTenant(ctx context.Context, id tenant.ID, fn func(ctx context.Context, tx store.Tx) error) error
 }
 
-// Source is the credential.Source of the sealed kinds. It opens the tenant transaction itself, so the
+// Source is the credential.EntraSource of the sealed kinds. It opens the tenant transaction itself, so the
 // DEK is unwrapped and the key unsealed inside it and nowhere else.
 type Source struct {
 	DB    TenantRunner
 	Store *Store
 }
 
-var _ credential.Source = (*Source)(nil)
+var _ credential.EntraSource = (*Source)(nil)
 
-// EntraCertificate implements credential.Source.
+// EntraCertificate implements credential.EntraSource.
 func (s *Source) EntraCertificate(ctx context.Context, t tenant.ID, connectionID, id string) (credential.EntraCertificate, error) {
 	if s == nil || s.DB == nil || s.Store == nil {
 		return credential.EntraCertificate{}, fail(credential.StoreFailed, errors.New("sealed: source not wired"))

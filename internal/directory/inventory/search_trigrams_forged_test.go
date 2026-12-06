@@ -118,7 +118,7 @@ func Test_search_forged_postings_never_surface_another_tenants_key(t *testing.T)
 	// only the explicit k.tenant_id qual of the recheck stands between A's forged posting and B's key.
 	for _, mode := range []string{"force rls", "key table without rls"} {
 		t.Run(mode, func(t *testing.T) {
-			storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+			eachVersion(t, func(t *testing.T, s *storetest.Server) {
 				e := setup(t, s)
 				e.hStructure(t, e.adA)
 				// Positive control: a fuzzy hit of A's own.
@@ -195,7 +195,7 @@ func Test_search_forged_postings_never_surface_another_tenants_key(t *testing.T)
 // AC2: what the runtime role may not do to the postings. A posting for tenant B, an UPDATE and a TRUNCATE are
 // refused, with the SQLSTATE asserted.
 func Test_search_postings_refuse_cross_tenant_writes_and_update_truncate(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		if _, err := e.populate(t, e.adA, hBase, sSrchUser(1, "praman", "Priya Raman")); err != nil {

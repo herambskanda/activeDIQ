@@ -64,7 +64,7 @@ func (e *env) attrs(t *testing.T, c inventory.ConnectionID, g string) (attrs str
 }
 
 func TestGroupFacts_stored_together(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		at := t1.Add(-time.Hour).In(time.FixedZone("x", 3600)) // computed before the cycle, non-UTC input
 		if _, err := e.populate(t, e.adA, t1, typedAD(sADG, false, at)); err != nil {
@@ -106,7 +106,7 @@ func TestGroupFacts_stored_together(t *testing.T) {
 }
 
 func TestGroupFacts_refused(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		now := t1.Add(-time.Hour)
 		fact := typedAD(sADG, false, now)
@@ -134,7 +134,7 @@ func TestGroupFacts_refused(t *testing.T) {
 
 // AC4: a fixture produced only through the typed fields reaches the expected verdicts.
 func TestGroupFacts_judge_verdicts(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		const adOpen, adClosed, enPriv, enPub, enDyn = "aaaaaaaa-0000-4000-8000-0000000000f1", "aaaaaaaa-0000-4000-8000-0000000000f2",

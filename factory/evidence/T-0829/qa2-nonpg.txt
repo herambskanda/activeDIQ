@@ -1,0 +1,6 @@
+ok  	github.com/skenzeriq/activediq/internal/platform/operation	0.011s
+ok  	github.com/skenzeriq/activediq/internal/modules/connections	0.030s [no tests to run]
+--- PASS: TestPlatformActionWritesBothRecords (0.00s)
+--- PASS: TestPlatformAuditFailureLeavesNeitherRecordNorWrite (0.00s)
+--- PASS: TestRequiresTenantConsentUnderFakeSaaSProfile (0.00s)
+ok  	github.com/skenzeriq/activediq/internal/platform/operation	0.027s

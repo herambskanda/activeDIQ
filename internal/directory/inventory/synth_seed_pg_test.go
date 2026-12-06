@@ -20,7 +20,7 @@ func TestLabSyntheticLoaderIsIdempotentAndFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		if err := e.d.ExecOwner(ctx, string(src)); err != nil {
@@ -81,7 +81,7 @@ func TestLabSyntheticLoaderTiming(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		if err := e.d.ExecOwner(ctx, string(src)); err != nil {

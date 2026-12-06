@@ -158,7 +158,7 @@ func Test_search_fuzzy_reads_only_the_tenants_own_postings(t *testing.T) {
 	if v, err := strconv.Atoi(os.Getenv("ACTIVEDIQ_SEARCH_LARGE_OBJECTS")); err == nil && v > 0 {
 		n = v
 	}
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		const w = inventory.DefaultSearchCeiling
 		const repeatRuns = 3
 		e := setup(t, s)

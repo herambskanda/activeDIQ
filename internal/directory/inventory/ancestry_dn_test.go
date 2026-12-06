@@ -115,7 +115,7 @@ func (e *env) checkDNs(t *testing.T, f *forest, c inventory.ConnectionID) {
 
 // Acceptance 1: every descendant's dn ends with the OU's new dn after a move, with its dn key.
 func TestMoveRewritesDescendantsDN(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		f := newForest()
 		obs := []inventory.Observation{head(), f.at(ouA, inventory.KindOU, nc1), f.at(ouB, inventory.KindOU, ouA)}
@@ -147,7 +147,7 @@ func TestMoveRewritesDescendantsDN(t *testing.T) {
 
 // A move that fails part-way or whose transaction rolls back leaves every dn and key as it was.
 func TestMoveDNRolledBackWithMove(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		f := newForest()
 		obs := []inventory.Observation{head(), f.at(ouA, inventory.KindOU, nc1), f.at(ouB, inventory.KindOU, ouA)}
