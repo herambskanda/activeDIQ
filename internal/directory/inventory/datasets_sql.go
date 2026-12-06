@@ -48,10 +48,10 @@ const (
 	// psoOver: a PSO of the account's naming context named more targets than the applies budget (TM-D32), so
 	// the stored edges are not the whole set and no account of the domain can be said to have no PSO.
 	psoOver = "EXISTS (SELECT 1 FROM {rel.psoval} WHERE psoval.connection_id = {t}.connection_id AND psoval.nc_guid = {t}.nc_guid AND psoval.applies_over_budget)"
-	// resInner is one row: status (0 domain policy, 1 PSO, 2 unresolved), the PSO, the effective max
+	// resFull is one row: status (0 domain policy, 1 PSO, 2 unresolved), the PSO, the effective max
 	// password age and lockout duration in seconds (NULL: not read; 0: forever), and why, the cause
 	// when the status is 2 (NULL otherwise).
-	resInner = "WITH g(guid) AS (" +
+	resWalk = "g(guid) AS (" +
 		"SELECT clo.group_guid FROM {rel.clo} WHERE clo.connection_id = {t}.connection_id AND clo.member_guid = {t}.object_guid" +
 		" AND clo.edge_kind IN ('direct', 'primary_group', 'nested')" +
 		"), cand AS (" +
@@ -60,7 +60,15 @@ const (
 		" UNION ALL " +
 		"SELECT applies.pso_guid, uuid_send(applies.pso_guid), 2 FROM {rel.applies}" +
 		" WHERE applies.connection_id = {t}.connection_id AND applies.target_guid IN (SELECT guid FROM g)" +
-		"), shaky AS (" +
+		"), "
+	// resNoWalk replaces the walk when no PSO applies in the connection: an empty candidate set. Every
+	// status and cause branch below stays the one resFull uses (NULL levels, unread PSO set, shaky
+	// closure), so the two plans cannot differ except by the walk itself.
+	resNoWalk = "cand AS (SELECT NULL::uuid AS pso_guid, uuid_send(NULL::uuid) AS b, 0 AS tier WHERE false" +
+		"), "
+	resFull = "WITH " + resWalk + resRest
+	resFast = "WITH " + resNoWalk + resRest
+	resRest = "shaky AS (" +
 		// Uncorrelated, so the planner evaluates the connection set once (a hashed subplan), not once per user.
 		"SELECT {t}.connection_id IN (SELECT dirty.connection_id FROM {rel.dirty}" +
 		" UNION ALL SELECT applies.connection_id FROM {rel.applies} JOIN {rel.clo} ON clo.connection_id = applies.connection_id" +
@@ -89,6 +97,18 @@ const (
 		" (SELECT maxage FROM best) AS pmax, (SELECT lockdur FROM best) AS plock" +
 		" FROM (SELECT 1 AS one) o LEFT JOIN {rel.dom} ON dom.connection_id = {t}.connection_id AND dom.nc_guid = {t}.nc_guid) s"
 
+	// hasPSOs: a password settings object applies to something in the user's connection. With none, no
+	// candidate can exist, so the group walk and the candidate ranking are skipped: resFast gives the same
+	// row resFull would (a PSO-less domain resolves to the domain policy, or to unresolved when an input is
+	// unread). One test per user replaces about a millisecond of recursive walk (T-1181).
+	hasPSOs = "EXISTS (SELECT 1 FROM {rel.applies} WHERE applies.connection_id = {t}.connection_id)"
+	// A user is resolved by resFull when a PSO applies somewhere in its connection and by resFast when none does;
+	// the choice is a CASE around the whole subselect, so the unchosen branch is never rescanned per row (a
+	// UNION ALL of the two cost the same rescan of the walk for every user, 1 ms each).
+	resPick1 = "CASE WHEN " + hasPSOs + " THEN (SELECT "
+	resPick2 = " FROM (" + resFull + ") res) ELSE (SELECT "
+	resPick3 = " FROM (" + resFast + ") res) END"
+
 	// lockPre: the lockout inputs are read and the account can be locked out at all.
 	lockPre = notTrustNormal + " AND ({t}.inputs_read & 1) <> 0 AND {t}.lockout_time IS NOT NULL"
 	lockEnd = "{t}.lockout_time + res.lockdur * interval '1 second'"
@@ -97,21 +117,23 @@ const (
 		" WHEN (" + uac + " & " + trustMask + ") <> 0 THEN 'not_applicable'" +
 		" WHEN ({t}.inputs_read & 1) = 0 THEN " + unknown +
 		" WHEN {t}.lockout_time IS NULL THEN 'not_locked'" +
-		" ELSE (SELECT CASE WHEN res.lockdur IS NULL THEN " + unknown + " WHEN res.lockdur = 0 THEN 'locked'" +
-		" WHEN {now} <= " + lockEnd + " THEN 'locked' ELSE 'not_locked' END FROM (" + resInner + ") res) END"
+		" ELSE (" + resPick1 + "CASE WHEN res.lockdur IS NULL THEN " + unknown + " WHEN res.lockdur = 0 THEN 'locked'" +
+		" WHEN {now} <= " + lockEnd + " THEN 'locked' ELSE 'not_locked' END" + resPick2 + "CASE WHEN res.lockdur IS NULL THEN " + unknown + " WHEN res.lockdur = 0 THEN 'locked'" +
+		" WHEN {now} <= " + lockEnd + " THEN 'locked' ELSE 'not_locked' END" + resPick3 + ") END"
 
-	lockoutEndsSQL = "CASE WHEN " + lockPre + " THEN (SELECT CASE WHEN res.lockdur > 0 AND {now} <= " + lockEnd + " THEN " + lockEnd +
-		" END FROM (" + resInner + ") res) END"
+	lockoutEndsSQL = "CASE WHEN " + lockPre + " THEN (" + resPick1 + "CASE WHEN res.lockdur > 0 AND {now} <= " + lockEnd + " THEN " + lockEnd +
+		" END" + resPick2 + "CASE WHEN res.lockdur > 0 AND {now} <= " + lockEnd + " THEN " + lockEnd +
+		" END" + resPick3 + ") END"
 
 	// cause is the reason of an unknown policy-dependent state: the status-2 cause, else the interval
-	// that was not read (the domain's or the winning PSO's). res is the resInner row.
+	// that was not read (the domain's or the winning PSO's). res is the resFull row.
 	cause = "COALESCE(res.why, CASE res.status WHEN 0 THEN 'domain_policy_not_read' ELSE 'pso_interval_not_read' END)"
 
 	lockReasonSQL = "CASE WHEN " + uac + " IS NULL THEN 'uac_not_read'" +
 		" WHEN (" + uac + " & " + trustMask + ") <> 0 THEN 'none'" +
 		" WHEN ({t}.inputs_read & 1) = 0 THEN 'lockout_time_not_read'" +
 		" WHEN {t}.lockout_time IS NULL THEN 'none'" +
-		" ELSE (SELECT CASE WHEN res.lockdur IS NULL THEN " + cause + " ELSE 'none' END FROM (" + resInner + ") res) END"
+		" ELSE (" + resPick1 + "CASE WHEN res.lockdur IS NULL THEN " + cause + " ELSE 'none' END" + resPick2 + "CASE WHEN res.lockdur IS NULL THEN " + cause + " ELSE 'none' END" + resPick3 + ") END"
 
 	pwdStateSQL = "CASE WHEN " + uac + " IS NULL THEN " + unknown +
 		" WHEN (" + uac + " & " + trustMask + ") <> 0 THEN 'not_applicable'" +
@@ -119,21 +141,22 @@ const (
 		" WHEN (" + uac + " & 262144) <> 0 THEN 'not_applicable_smartcard'" +
 		" WHEN ({t}.inputs_read & 2) = 0 THEN " + unknown +
 		" WHEN {t}.pwd_last_set IS NULL THEN 'must_change'" +
-		" ELSE (SELECT CASE WHEN res.maxage IS NULL THEN " + unknown + " WHEN res.maxage = 0 THEN 'never_policy'" +
-		" WHEN {now} > {t}.pwd_last_set + res.maxage * interval '1 second' THEN 'expired' ELSE 'expires' END FROM (" + resInner + ") res) END"
+		" ELSE (" + resPick1 + "CASE WHEN res.maxage IS NULL THEN " + unknown + " WHEN res.maxage = 0 THEN 'never_policy'" +
+		" WHEN {now} > {t}.pwd_last_set + res.maxage * interval '1 second' THEN 'expired' ELSE 'expires' END" + resPick2 + "CASE WHEN res.maxage IS NULL THEN " + unknown + " WHEN res.maxage = 0 THEN 'never_policy'" +
+		" WHEN {now} > {t}.pwd_last_set + res.maxage * interval '1 second' THEN 'expired' ELSE 'expires' END" + resPick3 + ") END"
 
 	pwdReasonSQL = "CASE WHEN " + uac + " IS NULL THEN 'uac_not_read'" +
 		" WHEN (" + uac + " & " + trustMask + ") <> 0 OR (" + uac + " & 65536) <> 0 OR (" + uac + " & 262144) <> 0 THEN 'none'" +
 		" WHEN ({t}.inputs_read & 2) = 0 THEN 'pwd_last_set_not_read'" +
 		" WHEN {t}.pwd_last_set IS NULL THEN 'none'" +
-		" ELSE (SELECT CASE WHEN res.maxage IS NULL THEN " + cause + " ELSE 'none' END FROM (" + resInner + ") res) END"
+		" ELSE (" + resPick1 + "CASE WHEN res.maxage IS NULL THEN " + cause + " ELSE 'none' END" + resPick2 + "CASE WHEN res.maxage IS NULL THEN " + cause + " ELSE 'none' END" + resPick3 + ") END"
 
 	// pwdPre: the password inputs are read, the row reaches the age rule, and pwdLastSet is set.
 	pwdPre = notTrustNormal + " AND (" + uac + " & 65536) = 0 AND (" + uac + " & 262144) = 0 AND ({t}.inputs_read & 2) <> 0 AND {t}.pwd_last_set IS NOT NULL"
 	pwdEnd = "{t}.pwd_last_set + res.maxage * interval '1 second'"
 
-	pwdExpiresAtSQL = "CASE WHEN " + pwdPre + " THEN (SELECT CASE WHEN res.maxage > 0 THEN " + pwdEnd + " END FROM (" + resInner + ") res) END"
-	pwdDaysSQL      = "CASE WHEN " + pwdPre + " THEN (SELECT CASE WHEN res.maxage > 0 THEN floor(extract(epoch FROM (" + pwdEnd + " - {now})) / 86400) END FROM (" + resInner + ") res) END"
+	pwdExpiresAtSQL = "CASE WHEN " + pwdPre + " THEN (" + resPick1 + "CASE WHEN res.maxage > 0 THEN " + pwdEnd + " END" + resPick2 + "CASE WHEN res.maxage > 0 THEN " + pwdEnd + " END" + resPick3 + ") END"
+	pwdDaysSQL      = "CASE WHEN " + pwdPre + " THEN (" + resPick1 + "CASE WHEN res.maxage > 0 THEN floor(extract(epoch FROM (" + pwdEnd + " - {now})) / 86400) END" + resPick2 + "CASE WHEN res.maxage > 0 THEN floor(extract(epoch FROM (" + pwdEnd + " - {now})) / 86400) END" + resPick3 + ") END"
 
 	accountExpiredSQL = "CASE WHEN ({t}.inputs_read & 4) = 0 THEN " + unknown + " WHEN {t}.account_expires IS NULL THEN 'never'" +
 		" WHEN {now} > {t}.account_expires THEN 'expired' ELSE 'not_expired' END"
@@ -158,10 +181,13 @@ const (
 
 	outside = "'(policy outside your scope)'"
 
-	policySourceSQL = "(SELECT CASE res.status WHEN 0 THEN 'Domain policy' WHEN 1 THEN COALESCE((" +
+	policySourceSQL = "(" + resPick1 + "CASE res.status WHEN 0 THEN 'Domain policy' WHEN 1 THEN COALESCE((" +
 		"SELECT CASE WHEN {in_scope.pso} THEN substring(pso.rdn from position('=' in pso.rdn) + 1) ELSE " + outside + " END" +
 		" FROM {rel.pso} WHERE pso.connection_id = {t}.connection_id AND pso.object_guid = res.pso), " + outside + ")" +
-		" ELSE 'Unknown (policy not resolved)' END FROM (" + resInner + ") res)"
+		" ELSE 'Unknown (policy not resolved)' END" + resPick2 + "CASE res.status WHEN 0 THEN 'Domain policy' WHEN 1 THEN COALESCE((" +
+		"SELECT CASE WHEN {in_scope.pso} THEN substring(pso.rdn from position('=' in pso.rdn) + 1) ELSE " + outside + " END" +
+		" FROM {rel.pso} WHERE pso.connection_id = {t}.connection_id AND pso.object_guid = res.pso), " + outside + ")" +
+		" ELSE 'Unknown (policy not resolved)' END" + resPick3 + ")"
 
 	notKrbtgt = "substring({t}.sid from length({t}.sid) - 3) IS DISTINCT FROM decode('f6010000', 'hex')"
 

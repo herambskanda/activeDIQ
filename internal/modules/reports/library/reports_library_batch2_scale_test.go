@@ -154,6 +154,9 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 				}
 				return
 			}()}})
+		if os.Getenv("ADIQ_SCALE_PLANS_ONLY") != "" { // the plans below, without the timed runs
+			runs = nil
+		}
 		for _, r := range runs {
 			start := time.Now()
 			rows, err := e.runB2(t, l, r.id, r.preset, r.rp, scope, now)
@@ -175,11 +178,23 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 				}
 			}
 		}
+		timing := "OFF" // per-node times cost clock reads; ADIQ_SCALE_TIMING=1 asks for them
+		if os.Getenv("ADIQ_SCALE_TIMING") != "" {
+			timing = "ON"
+		}
+		planWidth := 170 // ADIQ_SCALE_PLAN_WIDTH widens the lines, for a long filter
+		if n, err := strconv.Atoi(os.Getenv("ADIQ_SCALE_PLAN_WIDTH")); err == nil && n > 0 {
+			planWidth = n
+		}
 		all := os.Getenv("ADIQ_SCALE_PLANS") != "" // every plan line, not only the scans of the objects table
 		if testing.Verbose() {                     // the plans behind the slowest timings
-			for _, k := range [][2]string{{"ou-01", "all"}, {"pwd-01", "never"}, {"usr-12", "all_managers"}} {
+			for _, k := range [][2]string{{"ou-01", "all"}, {"pwd-01", "never"}, {"grp-02", "members"}, {"grp-01", "no_members"}, {"usr-12", "all_managers"}} {
 				d, _ := l.Definition(k[0], 0)
-				q, err := report.Resolve(d.Def, k[1], report.RunParams{}, d.Dataset)
+				rp := report.RunParams{}
+				if k[0] == "grp-02" {
+					rp.Subjects = []authz.ObjectID{rpID(hGUID(2, 1))}
+				}
+				q, err := report.Resolve(d.Def, k[1], rp, d.Dataset)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -189,7 +204,7 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 				}
 				text, args := cq.Statement()
 				_ = e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
-					rows, err := tx.Query(ctx, "EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) "+text, args...)
+					rows, err := tx.Query(ctx, "EXPLAIN (ANALYZE, COSTS OFF, TIMING "+timing+") "+text, args...)
 					if err != nil {
 						return err
 					}
@@ -200,7 +215,7 @@ func Test_reports_library_batch2_at_scale(t *testing.T) {
 							return err
 						}
 						if all || strings.Contains(line, "Scan on directory_objects") || strings.Contains(line, "Execution Time") || strings.Contains(line, "Bitmap Index") {
-							t.Logf("plan %s/%s: %.170s", k[0], k[1], line)
+							t.Logf("plan %s/%s: %.*s", k[0], k[1], planWidth, line)
 						}
 					}
 					return rows.Err()
@@ -288,12 +303,15 @@ func (e *env) planOf(t *testing.T, l *library.Library, id, preset string, rp rep
 // over each report's presets, and the measured number of sequential scans of directory_objects (a plan with more
 // has regressed). Several presets are still costly (ou-01 is a correlated count per OU, pwd-01 compares per
 // user); a budget is a regression guard, not a promise that the plan is good. Recalibrate with the PLAN log lines.
+// T-1181: grp-02/grp-03 price the closure join higher (34-68M, 0.1-0.4 s measured at 20k users, one scan); usr-12,
+// usr-13, grp-06 and cmp-04 had no budget on main.
 var planBudgets = map[string]struct {
 	cost     float64
 	seqScans int
 }{
 	"pwd-01": {1.3e9, 1}, "pwd-02": {6e3, 1},
-	"grp-01": {1.6e7, 3}, "grp-02": {1.8e7, 1}, "grp-03": {9e6, 1}, "grp-04": {2.3e5, 1},
+	"grp-01": {1.6e7, 3}, "grp-02": {1.4e8, 1}, "grp-03": {6.9e7, 1}, "grp-04": {4.7e5, 1},
+	"usr-12": {1.8e6, 1}, "usr-13": {6.4e6, 1}, "grp-06": {9.2e5, 1}, "cmp-04": {4.9e5, 1},
 	"cmp-01": {6.1e3, 1}, "cmp-02": {6.9e3, 1},
 	"ctc-01": {4.5e3, 1}, "ou-01": {4.6e8, 10},
 }

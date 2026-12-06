@@ -104,7 +104,7 @@ func (b *builder) compileGrouped(q report.Query, in Inputs, count bool, from str
 	out.nReq = len(out.out)
 
 	var sb strings.Builder
-	sb.WriteString("SELECT " + strings.Join(inner, ", ") + from)
+	sb.WriteString("SELECT " + strings.Join(inner, ", ") + from + b.rollupJoins()) // after the inner list: a grouped column may read a rollup
 	sb.WriteString(" WHERE " + strings.Join(where, " AND "))
 	if len(g.Keys) > 0 {
 		ords := make([]string, len(g.Keys))

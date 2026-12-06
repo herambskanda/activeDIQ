@@ -1,0 +1,346 @@
+=== RUN   Test_reports_library_batch2_at_scale
+=== RUN   Test_reports_library_batch2_at_scale/pg16
+=== PAUSE Test_reports_library_batch2_at_scale/pg16
+=== RUN   Test_reports_library_batch2_at_scale/pg18
+=== PAUSE Test_reports_library_batch2_at_scale/pg18
+=== CONT  Test_reports_library_batch2_at_scale/pg16
+=== CONT  Test_reports_library_batch2_at_scale/pg18
+    reports_library_batch2_scale_test.go:53: flush 1000 took 13.524s
+=== NAME  Test_reports_library_batch2_at_scale/pg16
+    reports_library_batch2_scale_test.go:53: flush 1000 took 25.57s
+=== NAME  Test_reports_library_batch2_at_scale/pg18
+    reports_library_batch2_scale_test.go:53: flush 1000 took 13.924s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 14.221s
+=== NAME  Test_reports_library_batch2_at_scale/pg16
+    reports_library_batch2_scale_test.go:53: flush 1000 took 26.657s
+=== NAME  Test_reports_library_batch2_at_scale/pg18
+    reports_library_batch2_scale_test.go:53: flush 1000 took 15.514s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 14.281s
+=== NAME  Test_reports_library_batch2_at_scale/pg16
+    reports_library_batch2_scale_test.go:53: flush 1000 took 26.703s
+=== NAME  Test_reports_library_batch2_at_scale/pg18
+    reports_library_batch2_scale_test.go:53: flush 1000 took 14.435s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 14.418s
+=== NAME  Test_reports_library_batch2_at_scale/pg16
+    reports_library_batch2_scale_test.go:53: flush 1000 took 27.743s
+=== NAME  Test_reports_library_batch2_at_scale/pg18
+    reports_library_batch2_scale_test.go:53: flush 1000 took 14.336s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 14.169s
+=== NAME  Test_reports_library_batch2_at_scale/pg16
+    reports_library_batch2_scale_test.go:53: flush 1000 took 26.384s
+=== NAME  Test_reports_library_batch2_at_scale/pg18
+    reports_library_batch2_scale_test.go:53: flush 1000 took 14.554s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 14.123s
+=== NAME  Test_reports_library_batch2_at_scale/pg16
+    reports_library_batch2_scale_test.go:53: flush 1000 took 26.436s
+=== NAME  Test_reports_library_batch2_at_scale/pg18
+    reports_library_batch2_scale_test.go:53: flush 1000 took 13.847s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 14.342s
+=== NAME  Test_reports_library_batch2_at_scale/pg16
+    reports_library_batch2_scale_test.go:53: flush 1000 took 26.536s
+=== NAME  Test_reports_library_batch2_at_scale/pg18
+    reports_library_batch2_scale_test.go:53: flush 1000 took 14.931s
+=== NAME  Test_reports_library_batch2_at_scale/pg16
+    reports_library_batch2_scale_test.go:53: flush 1000 took 27.408s
+=== NAME  Test_reports_library_batch2_at_scale/pg18
+    reports_library_batch2_scale_test.go:53: flush 1000 took 14.84s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 13.935s
+=== NAME  Test_reports_library_batch2_at_scale/pg16
+    reports_library_batch2_scale_test.go:53: flush 1000 took 26.913s
+=== NAME  Test_reports_library_batch2_at_scale/pg18
+    reports_library_batch2_scale_test.go:53: flush 1000 took 14.862s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 14.043s
+=== NAME  Test_reports_library_batch2_at_scale/pg16
+    reports_library_batch2_scale_test.go:53: flush 1000 took 26.406s
+=== NAME  Test_reports_library_batch2_at_scale/pg18
+    reports_library_batch2_scale_test.go:53: flush 1000 took 14.042s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 19.276s
+=== NAME  Test_reports_library_batch2_at_scale/pg16
+    reports_library_batch2_scale_test.go:53: flush 1000 took 25.099s
+=== NAME  Test_reports_library_batch2_at_scale/pg18
+    reports_library_batch2_scale_test.go:53: flush 1000 took 14.686s
+=== NAME  Test_reports_library_batch2_at_scale/pg16
+    reports_library_batch2_scale_test.go:53: flush 1000 took 27.085s
+=== NAME  Test_reports_library_batch2_at_scale/pg18
+    reports_library_batch2_scale_test.go:53: flush 1000 took 13.98s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 17.557s
+=== NAME  Test_reports_library_batch2_at_scale/pg16
+    reports_library_batch2_scale_test.go:53: flush 1000 took 32.373s
+=== NAME  Test_reports_library_batch2_at_scale/pg18
+    reports_library_batch2_scale_test.go:53: flush 1000 took 18.88s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 16.641s
+=== NAME  Test_reports_library_batch2_at_scale/pg16
+    reports_library_batch2_scale_test.go:53: flush 1000 took 29.247s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 28.355s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 36.349s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 27.005s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 28.346s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 26.582s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 29.951s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 27.616s
+=== NAME  Test_reports_library_batch2_at_scale/pg18
+    reports_library_batch2_scale_test.go:53: flush 1000 took 3m52.273s
+=== NAME  Test_reports_library_batch2_at_scale/pg16
+    reports_library_batch2_scale_test.go:53: flush 1000 took 26.978s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 29.021s
+=== NAME  Test_reports_library_batch2_at_scale/pg18
+    reports_library_batch2_scale_test.go:53: flush 100 took 39.247s
+    reports_library_batch2_scale_test.go:116: setup and load of 26100 objects took 10m54s
+    reports_library_batch2_scale_test.go:165: PLAN pwd-01/expired cost=543435678 seqscans=1
+    reports_library_batch2_scale_test.go:170: pwd-01/expired (0 subjects): 9250 rows in 1.01s
+    reports_library_batch2_scale_test.go:165: PLAN pwd-01/soon cost=1156333105 seqscans=1
+    reports_library_batch2_scale_test.go:170: pwd-01/soon (0 subjects): 3500 rows in 1.014s
+    reports_library_batch2_scale_test.go:165: PLAN pwd-01/never cost=543435328 seqscans=1
+    reports_library_batch2_scale_test.go:170: pwd-01/never (0 subjects): 0 rows in 359ms
+    reports_library_batch2_scale_test.go:165: PLAN pwd-01/must_change cost=543435328 seqscans=1
+    reports_library_batch2_scale_test.go:170: pwd-01/must_change (0 subjects): 0 rows in 289ms
+    reports_library_batch2_scale_test.go:165: PLAN pwd-02/changed cost=3553 seqscans=1
+    reports_library_batch2_scale_test.go:170: pwd-02/changed (0 subjects): 7500 rows in 196ms
+    reports_library_batch2_scale_test.go:165: PLAN pwd-02/unchanged cost=3515 seqscans=1
+    reports_library_batch2_scale_test.go:170: pwd-02/unchanged (0 subjects): 0 rows in 37ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-01/all cost=2002012 seqscans=2
+    reports_library_batch2_scale_test.go:170: grp-01/all (0 subjects): 1000 rows in 1.039s
+    reports_library_batch2_scale_test.go:165: PLAN grp-01/security cost=1003436 seqscans=2
+    reports_library_batch2_scale_test.go:170: grp-01/security (0 subjects): 1000 rows in 885ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-01/distribution cost=1003436 seqscans=2
+    reports_library_batch2_scale_test.go:170: grp-01/distribution (0 subjects): 0 rows in 31ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-01/type_scope cost=2002215 seqscans=2
+    reports_library_batch2_scale_test.go:170: grp-01/type_scope (0 subjects): 1000 rows in 807ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-01/no_members cost=7732183 seqscans=3
+    reports_library_batch2_scale_test.go:170: grp-01/no_members (0 subjects): 0 rows in 234ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-01/managed cost=1002591 seqscans=2
+    reports_library_batch2_scale_test.go:170: grp-01/managed (0 subjects): 0 rows in 20ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-01/unmanaged cost=1002591 seqscans=2
+    reports_library_batch2_scale_test.go:170: grp-01/unmanaged (0 subjects): 1000 rows in 677ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-01/top cost=1227979 seqscans=2
+    reports_library_batch2_scale_test.go:170: grp-01/top (0 subjects): 25 rows in 663ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-01/recently_created cost=1002591 seqscans=2
+    reports_library_batch2_scale_test.go:170: grp-01/recently_created (0 subjects): 0 rows in 22ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-04/users cost=210075 seqscans=1
+    reports_library_batch2_scale_test.go:170: grp-04/users (0 subjects): 0 rows in 88ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-04/computers cost=210075 seqscans=1
+    reports_library_batch2_scale_test.go:170: grp-04/computers (0 subjects): 5000 rows in 182ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-01/all cost=3012 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-01/all (0 subjects): 5000 rows in 141ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-01/enabled cost=2640 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-01/enabled (0 subjects): 0 rows in 21ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-01/disabled cost=2640 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-01/disabled (0 subjects): 0 rows in 19ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-01/workstation cost=3488 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-01/workstation (0 subjects): 3333 rows in 98ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-01/domain_controller cost=3488 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-01/domain_controller (0 subjects): 0 rows in 48ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-01/delegation cost=3390 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-01/delegation (0 subjects): 0 rows in 21ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-01/os cost=3074 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-01/os (0 subjects): 5000 rows in 136ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-01/recently_created cost=2835 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-01/recently_created (0 subjects): 0 rows in 21ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-02/inactive cost=3302 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-02/inactive (0 subjects): 0 rows in 23ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-02/active cost=3861 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-02/active (0 subjects): 0 rows in 34ms
+    reports_library_batch2_scale_test.go:165: PLAN ctc-01/all cost=2292 seqscans=1
+    reports_library_batch2_scale_test.go:170: ctc-01/all (0 subjects): 0 rows in 14ms
+    reports_library_batch2_scale_test.go:165: PLAN ctc-01/mail_enabled cost=2358 seqscans=1
+    reports_library_batch2_scale_test.go:170: ctc-01/mail_enabled (0 subjects): 0 rows in 14ms
+    reports_library_batch2_scale_test.go:165: PLAN ctc-01/recently_created cost=2488 seqscans=1
+    reports_library_batch2_scale_test.go:170: ctc-01/recently_created (0 subjects): 0 rows in 20ms
+    reports_library_batch2_scale_test.go:165: PLAN ou-01/all cost=5831 seqscans=2
+    reports_library_batch2_scale_test.go:170: ou-01/all (0 subjects): 101 rows in 74ms
+    reports_library_batch2_scale_test.go:165: PLAN ou-01/empty cost=5825 seqscans=2
+    reports_library_batch2_scale_test.go:170: ou-01/empty (0 subjects): 100 rows in 77ms
+    reports_library_batch2_scale_test.go:165: PLAN ou-01/users_only cost=5825 seqscans=2
+    reports_library_batch2_scale_test.go:170: ou-01/users_only (0 subjects): 0 rows in 84ms
+    reports_library_batch2_scale_test.go:165: PLAN ou-01/computers_only cost=5825 seqscans=2
+    reports_library_batch2_scale_test.go:170: ou-01/computers_only (0 subjects): 0 rows in 84ms
+    reports_library_batch2_scale_test.go:165: PLAN ou-01/recently_created cost=6023 seqscans=2
+    reports_library_batch2_scale_test.go:170: ou-01/recently_created (0 subjects): 0 rows in 16ms
+    reports_library_batch2_scale_test.go:165: PLAN usr-12/all_managers cost=881648 seqscans=1
+    reports_library_batch2_scale_test.go:170: usr-12/all_managers (0 subjects): 2000 rows in 2.015s
+    reports_library_batch2_scale_test.go:174: usr-12: no plan budget
+    reports_library_batch2_scale_test.go:165: PLAN usr-13/more_than_one cost=1660140 seqscans=1
+    reports_library_batch2_scale_test.go:170: usr-13/more_than_one (0 subjects): 20000 rows in 1.122s
+    reports_library_batch2_scale_test.go:174: usr-13: no plan budget
+    reports_library_batch2_scale_test.go:165: PLAN usr-13/with_primary cost=1134737 seqscans=1
+    reports_library_batch2_scale_test.go:170: usr-13/with_primary (0 subjects): 20000 rows in 911ms
+    reports_library_batch2_scale_test.go:174: usr-13: no plan budget
+    reports_library_batch2_scale_test.go:165: PLAN usr-13/effective cost=3188762 seqscans=1
+    reports_library_batch2_scale_test.go:170: usr-13/effective (0 subjects): 20000 rows in 1.666s
+    reports_library_batch2_scale_test.go:174: usr-13: no plan budget
+    reports_library_batch2_scale_test.go:165: PLAN grp-06/only_domain_users cost=458703 seqscans=1
+    reports_library_batch2_scale_test.go:170: grp-06/only_domain_users (0 subjects): 0 rows in 243ms
+    reports_library_batch2_scale_test.go:174: grp-06: no plan budget
+    reports_library_batch2_scale_test.go:165: PLAN cmp-04/dns_host_name cost=240889 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-04/dns_host_name (0 subjects): 200 rows in 45ms
+    reports_library_batch2_scale_test.go:174: cmp-04: no plan budget
+    reports_library_batch2_scale_test.go:165: PLAN usr-12/manager_based cost=308706 seqscans=1
+    reports_library_batch2_scale_test.go:170: usr-12/manager_based (2 subjects): 20 rows in 128ms
+    reports_library_batch2_scale_test.go:174: usr-12: no plan budget
+    reports_library_batch2_scale_test.go:165: PLAN grp-02/members cost=34012934 seqscans=1
+    reports_library_batch2_scale_test.go:170: grp-02/members (1 subjects): 41 rows in 135ms
+    reports_library_batch2_scale_test.go:176: grp-02/members plan cost 34012934 (budget 18000000), 1 seq scans of directory_objects (budget 1): check the query plan
+    reports_library_batch2_scale_test.go:165: PLAN grp-02/detailed cost=68021678 seqscans=1
+    reports_library_batch2_scale_test.go:170: grp-02/detailed (1 subjects): 369 rows in 161ms
+    reports_library_batch2_scale_test.go:176: grp-02/detailed plan cost 68021678 (budget 18000000), 1 seq scans of directory_objects (budget 1): check the query plan
+    reports_library_batch2_scale_test.go:165: PLAN grp-02/detailed cost=68021969 seqscans=1
+    reports_library_batch2_scale_test.go:170: grp-02/detailed (20 subjects): 4430 rows in 379ms
+    reports_library_batch2_scale_test.go:176: grp-02/detailed plan cost 68021969 (budget 18000000), 1 seq scans of directory_objects (budget 1): check the query plan
+    reports_library_batch2_scale_test.go:165: PLAN grp-02/users cost=67853411 seqscans=1
+    reports_library_batch2_scale_test.go:170: grp-02/users (1 subjects): 360 rows in 148ms
+    reports_library_batch2_scale_test.go:176: grp-02/users plan cost 67853411 (budget 18000000), 1 seq scans of directory_objects (budget 1): check the query plan
+    reports_library_batch2_scale_test.go:165: PLAN grp-03/groups_for_users cost=34035285 seqscans=1
+    reports_library_batch2_scale_test.go:170: grp-03/groups_for_users (1 subjects): 2 rows in 143ms
+    reports_library_batch2_scale_test.go:176: grp-03/groups_for_users plan cost 34035285 (budget 9000000), 1 seq scans of directory_objects (budget 1): check the query plan
+    reports_library_batch2_scale_test.go:165: PLAN grp-03/groups_for_users cost=34035576 seqscans=1
+    reports_library_batch2_scale_test.go:170: grp-03/groups_for_users (100 subjects): 971 rows in 173ms
+    reports_library_batch2_scale_test.go:176: grp-03/groups_for_users plan cost 34035576 (budget 9000000), 1 seq scans of directory_objects (budget 1): check the query plan
+    reports_library_batch2_scale_test.go:218: plan ou-01/all:         ->  Seq Scan on directory_objects t (actual rows=101.00 loops=1)
+    reports_library_batch2_scale_test.go:218: plan ou-01/all:                                 ->  Seq Scan on directory_objects sub (actual rows=26103.00 loops=1)
+    reports_library_batch2_scale_test.go:218: plan ou-01/all: Execution Time: 102.442 ms
+    reports_library_batch2_scale_test.go:218: plan pwd-01/never:   ->  Seq Scan on directory_objects t (actual rows=0.00 loops=1)
+    reports_library_batch2_scale_test.go:218: plan pwd-01/never: Execution Time: 8622.431 ms
+    reports_library_batch2_scale_test.go:218: plan grp-02/members:                     ->  Parallel Seq Scan on directory_objects mbr (actual rows=13051.50 loops=2)
+    reports_library_batch2_scale_test.go:218: plan grp-02/members: Execution Time: 1588.675 ms
+    reports_library_batch2_scale_test.go:218: plan grp-01/no_members:   ->  Seq Scan on directory_objects t (actual rows=0.00 loops=1)
+    reports_library_batch2_scale_test.go:218: plan grp-01/no_members:           ->  Seq Scan on directory_objects mgr (never executed)
+    reports_library_batch2_scale_test.go:218: plan grp-01/no_members:                       ->  Seq Scan on directory_objects mem_2 (actual rows=26103.00 loops=1)
+    reports_library_batch2_scale_test.go:218: plan grp-01/no_members: Execution Time: 2168.491 ms
+    reports_library_batch2_scale_test.go:218: plan usr-12/all_managers:   ->  Seq Scan on directory_objects t (actual rows=2000.00 loops=1)
+    reports_library_batch2_scale_test.go:218: plan usr-12/all_managers: Execution Time: 994.045 ms
+=== NAME  Test_reports_library_batch2_at_scale/pg16
+    reports_library_batch2_scale_test.go:53: flush 1000 took 39.184s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 28.088s
+    reports_library_batch2_scale_test.go:53: flush 1000 took 4m5.628s
+    reports_library_batch2_scale_test.go:53: flush 100 took 21.704s
+    reports_library_batch2_scale_test.go:116: setup and load of 26100 objects took 16m25s
+    reports_library_batch2_scale_test.go:165: PLAN pwd-01/expired cost=543435678 seqscans=1
+    reports_library_batch2_scale_test.go:170: pwd-01/expired (0 subjects): 9250 rows in 1.024s
+    reports_library_batch2_scale_test.go:165: PLAN pwd-01/soon cost=1156333105 seqscans=1
+    reports_library_batch2_scale_test.go:170: pwd-01/soon (0 subjects): 3500 rows in 1.006s
+    reports_library_batch2_scale_test.go:165: PLAN pwd-01/never cost=543435328 seqscans=1
+    reports_library_batch2_scale_test.go:170: pwd-01/never (0 subjects): 0 rows in 295ms
+    reports_library_batch2_scale_test.go:165: PLAN pwd-01/must_change cost=543435328 seqscans=1
+    reports_library_batch2_scale_test.go:170: pwd-01/must_change (0 subjects): 0 rows in 378ms
+    reports_library_batch2_scale_test.go:165: PLAN pwd-02/changed cost=3553 seqscans=1
+    reports_library_batch2_scale_test.go:170: pwd-02/changed (0 subjects): 7500 rows in 172ms
+    reports_library_batch2_scale_test.go:165: PLAN pwd-02/unchanged cost=3515 seqscans=1
+    reports_library_batch2_scale_test.go:170: pwd-02/unchanged (0 subjects): 0 rows in 90ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-01/all cost=2002012 seqscans=2
+    reports_library_batch2_scale_test.go:170: grp-01/all (0 subjects): 1000 rows in 778ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-01/security cost=1003436 seqscans=2
+    reports_library_batch2_scale_test.go:170: grp-01/security (0 subjects): 1000 rows in 762ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-01/distribution cost=1003436 seqscans=2
+    reports_library_batch2_scale_test.go:170: grp-01/distribution (0 subjects): 0 rows in 26ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-01/type_scope cost=2002215 seqscans=2
+    reports_library_batch2_scale_test.go:170: grp-01/type_scope (0 subjects): 1000 rows in 867ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-01/no_members cost=7732183 seqscans=3
+    reports_library_batch2_scale_test.go:170: grp-01/no_members (0 subjects): 0 rows in 174ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-01/managed cost=1002591 seqscans=2
+    reports_library_batch2_scale_test.go:170: grp-01/managed (0 subjects): 0 rows in 27ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-01/unmanaged cost=1002591 seqscans=2
+    reports_library_batch2_scale_test.go:170: grp-01/unmanaged (0 subjects): 1000 rows in 858ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-01/top cost=1227979 seqscans=2
+    reports_library_batch2_scale_test.go:170: grp-01/top (0 subjects): 25 rows in 635ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-01/recently_created cost=1002591 seqscans=2
+    reports_library_batch2_scale_test.go:170: grp-01/recently_created (0 subjects): 0 rows in 23ms
+    reports_library_batch2_scale_test.go:165: PLAN grp-04/users cost=232915 seqscans=1
+    reports_library_batch2_scale_test.go:170: grp-04/users (0 subjects): 0 rows in 111ms
+    reports_library_batch2_scale_test.go:176: grp-04/users plan cost 232915 (budget 230000), 1 seq scans of directory_objects (budget 1): check the query plan
+    reports_library_batch2_scale_test.go:165: PLAN grp-04/computers cost=232915 seqscans=1
+    reports_library_batch2_scale_test.go:170: grp-04/computers (0 subjects): 5000 rows in 221ms
+    reports_library_batch2_scale_test.go:176: grp-04/computers plan cost 232915 (budget 230000), 1 seq scans of directory_objects (budget 1): check the query plan
+    reports_library_batch2_scale_test.go:165: PLAN cmp-01/all cost=3012 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-01/all (0 subjects): 5000 rows in 157ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-01/enabled cost=2640 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-01/enabled (0 subjects): 0 rows in 18ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-01/disabled cost=2640 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-01/disabled (0 subjects): 0 rows in 17ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-01/workstation cost=3488 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-01/workstation (0 subjects): 3333 rows in 115ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-01/domain_controller cost=3488 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-01/domain_controller (0 subjects): 0 rows in 33ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-01/delegation cost=3390 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-01/delegation (0 subjects): 0 rows in 21ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-01/os cost=3074 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-01/os (0 subjects): 5000 rows in 145ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-01/recently_created cost=2835 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-01/recently_created (0 subjects): 0 rows in 41ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-02/inactive cost=3302 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-02/inactive (0 subjects): 0 rows in 36ms
+    reports_library_batch2_scale_test.go:165: PLAN cmp-02/active cost=3861 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-02/active (0 subjects): 0 rows in 24ms
+    reports_library_batch2_scale_test.go:165: PLAN ctc-01/all cost=2292 seqscans=1
+    reports_library_batch2_scale_test.go:170: ctc-01/all (0 subjects): 0 rows in 19ms
+    reports_library_batch2_scale_test.go:165: PLAN ctc-01/mail_enabled cost=2358 seqscans=1
+    reports_library_batch2_scale_test.go:170: ctc-01/mail_enabled (0 subjects): 0 rows in 14ms
+    reports_library_batch2_scale_test.go:165: PLAN ctc-01/recently_created cost=2488 seqscans=1
+    reports_library_batch2_scale_test.go:170: ctc-01/recently_created (0 subjects): 0 rows in 12ms
+    reports_library_batch2_scale_test.go:165: PLAN ou-01/all cost=8506 seqscans=2
+    reports_library_batch2_scale_test.go:170: ou-01/all (0 subjects): 101 rows in 87ms
+    reports_library_batch2_scale_test.go:165: PLAN ou-01/empty cost=8501 seqscans=2
+    reports_library_batch2_scale_test.go:170: ou-01/empty (0 subjects): 100 rows in 83ms
+    reports_library_batch2_scale_test.go:165: PLAN ou-01/users_only cost=8501 seqscans=2
+    reports_library_batch2_scale_test.go:170: ou-01/users_only (0 subjects): 0 rows in 77ms
+    reports_library_batch2_scale_test.go:165: PLAN ou-01/computers_only cost=8501 seqscans=2
+    reports_library_batch2_scale_test.go:170: ou-01/computers_only (0 subjects): 0 rows in 71ms
+    reports_library_batch2_scale_test.go:165: PLAN ou-01/recently_created cost=8699 seqscans=2
+    reports_library_batch2_scale_test.go:170: ou-01/recently_created (0 subjects): 0 rows in 16ms
+    reports_library_batch2_scale_test.go:165: PLAN usr-12/all_managers cost=881648 seqscans=1
+    reports_library_batch2_scale_test.go:170: usr-12/all_managers (0 subjects): 2000 rows in 163ms
+    reports_library_batch2_scale_test.go:174: usr-12: no plan budget
+    reports_library_batch2_scale_test.go:165: PLAN usr-13/more_than_one cost=1660140 seqscans=1
+    reports_library_batch2_scale_test.go:170: usr-13/more_than_one (0 subjects): 20000 rows in 1.231s
+    reports_library_batch2_scale_test.go:174: usr-13: no plan budget
+    reports_library_batch2_scale_test.go:165: PLAN usr-13/with_primary cost=1134737 seqscans=1
+    reports_library_batch2_scale_test.go:170: usr-13/with_primary (0 subjects): 20000 rows in 1.006s
+    reports_library_batch2_scale_test.go:174: usr-13: no plan budget
+    reports_library_batch2_scale_test.go:165: PLAN usr-13/effective cost=3188762 seqscans=1
+    reports_library_batch2_scale_test.go:170: usr-13/effective (0 subjects): 20000 rows in 1.971s
+    reports_library_batch2_scale_test.go:174: usr-13: no plan budget
+    reports_library_batch2_scale_test.go:165: PLAN grp-06/only_domain_users cost=458703 seqscans=1
+    reports_library_batch2_scale_test.go:170: grp-06/only_domain_users (0 subjects): 0 rows in 337ms
+    reports_library_batch2_scale_test.go:174: grp-06: no plan budget
+    reports_library_batch2_scale_test.go:165: PLAN cmp-04/dns_host_name cost=240889 seqscans=1
+    reports_library_batch2_scale_test.go:170: cmp-04/dns_host_name (0 subjects): 200 rows in 45ms
+    reports_library_batch2_scale_test.go:174: cmp-04: no plan budget
+    reports_library_batch2_scale_test.go:165: PLAN usr-12/manager_based cost=308706 seqscans=1
+    reports_library_batch2_scale_test.go:170: usr-12/manager_based (2 subjects): 20 rows in 134ms
+    reports_library_batch2_scale_test.go:174: usr-12: no plan budget
+    reports_library_batch2_scale_test.go:165: PLAN grp-02/members cost=34012934 seqscans=1
+    reports_library_batch2_scale_test.go:170: grp-02/members (1 subjects): 41 rows in 212ms
+    reports_library_batch2_scale_test.go:176: grp-02/members plan cost 34012934 (budget 18000000), 1 seq scans of directory_objects (budget 1): check the query plan
+    reports_library_batch2_scale_test.go:165: PLAN grp-02/detailed cost=68021678 seqscans=1
+    reports_library_batch2_scale_test.go:170: grp-02/detailed (1 subjects): 369 rows in 205ms
+    reports_library_batch2_scale_test.go:176: grp-02/detailed plan cost 68021678 (budget 18000000), 1 seq scans of directory_objects (budget 1): check the query plan
+    reports_library_batch2_scale_test.go:165: PLAN grp-02/detailed cost=68021969 seqscans=1
+    reports_library_batch2_scale_test.go:170: grp-02/detailed (20 subjects): 4430 rows in 377ms
+    reports_library_batch2_scale_test.go:176: grp-02/detailed plan cost 68021969 (budget 18000000), 1 seq scans of directory_objects (budget 1): check the query plan
+    reports_library_batch2_scale_test.go:165: PLAN grp-02/users cost=67853411 seqscans=1
+    reports_library_batch2_scale_test.go:170: grp-02/users (1 subjects): 360 rows in 255ms
+    reports_library_batch2_scale_test.go:176: grp-02/users plan cost 67853411 (budget 18000000), 1 seq scans of directory_objects (budget 1): check the query plan
+    reports_library_batch2_scale_test.go:165: PLAN grp-03/groups_for_users cost=34035285 seqscans=1
+    reports_library_batch2_scale_test.go:170: grp-03/groups_for_users (1 subjects): 2 rows in 175ms
+    reports_library_batch2_scale_test.go:176: grp-03/groups_for_users plan cost 34035285 (budget 9000000), 1 seq scans of directory_objects (budget 1): check the query plan
+    reports_library_batch2_scale_test.go:165: PLAN grp-03/groups_for_users cost=34035576 seqscans=1
+    reports_library_batch2_scale_test.go:170: grp-03/groups_for_users (100 subjects): 971 rows in 225ms
+    reports_library_batch2_scale_test.go:176: grp-03/groups_for_users plan cost 34035576 (budget 9000000), 1 seq scans of directory_objects (budget 1): check the query plan
+    reports_library_batch2_scale_test.go:218: plan ou-01/all:         ->  Seq Scan on directory_objects t (actual rows=101 loops=1)
+    reports_library_batch2_scale_test.go:218: plan ou-01/all:                                                   ->  Parallel Seq Scan on directory_objects sub (actual rows=13052 loops=2)
+    reports_library_batch2_scale_test.go:218: plan ou-01/all: Execution Time: 64.541 ms
+    reports_library_batch2_scale_test.go:218: plan pwd-01/never:   ->  Seq Scan on directory_objects t (actual rows=0 loops=1)
+    reports_library_batch2_scale_test.go:218: plan pwd-01/never: Execution Time: 13877.455 ms
+    reports_library_batch2_scale_test.go:218: plan grp-02/members:                     ->  Parallel Seq Scan on directory_objects mbr (actual rows=13052 loops=2)
+    reports_library_batch2_scale_test.go:218: plan grp-02/members: Execution Time: 2330.214 ms
+    reports_library_batch2_scale_test.go:218: plan grp-01/no_members:   ->  Seq Scan on directory_objects t (actual rows=0 loops=1)
+    reports_library_batch2_scale_test.go:218: plan grp-01/no_members:           ->  Seq Scan on directory_objects mgr (never executed)
+    reports_library_batch2_scale_test.go:218: plan grp-01/no_members:                       ->  Seq Scan on directory_objects mem_2 (actual rows=26103 loops=1)
+    reports_library_batch2_scale_test.go:218: plan grp-01/no_members: Execution Time: 2421.444 ms
+    reports_library_batch2_scale_test.go:218: plan usr-12/all_managers:   ->  Seq Scan on directory_objects t (actual rows=2000 loops=1)
+    reports_library_batch2_scale_test.go:218: plan usr-12/all_managers: Execution Time: 1482.993 ms
+--- FAIL: Test_reports_library_batch2_at_scale (20.48s)
+    --- FAIL: Test_reports_library_batch2_at_scale/pg18 (693.57s)
+    --- FAIL: Test_reports_library_batch2_at_scale/pg16 (1036.90s)
+FAIL
+FAIL	github.com/skenzeriq/activediq/internal/modules/reports/library	1054.936s
+FAIL

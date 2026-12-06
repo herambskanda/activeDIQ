@@ -1,0 +1,5 @@
+=== RUN   Test_reports_library_batch2_at_scale
+    reports_library_batch2_scale_test.go:28: scale test: opt-in with ADIQ_SCALE_FULL=1 (make test-scale)
+--- SKIP: Test_reports_library_batch2_at_scale (0.00s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/modules/reports/library	0.018s

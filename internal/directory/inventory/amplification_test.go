@@ -311,9 +311,9 @@ func Test_ancestry_rewrite_cycle_budget(t *testing.T) {
 	})
 }
 
-// ---- the policy CTE (resInner) ----------------------------------------------------------------------
+// ---- the policy CTE (resFull) ----------------------------------------------------------------------
 
-// Cyclic and 128-deep nesting under a user: resInner walks groups with UNION (a visited set), so the ring
+// Cyclic and 128-deep nesting under a user: resFull reads the group closure, so the ring
 // ends, and it resolves the PSO of the top group inside the report timeout. T-1073 replaces the walk with
 // the closure; until then this is the proof that the walk terminates on attacker-shaped nesting.
 func Test_policy_cte_terminates_on_deep_and_cyclic_nesting(t *testing.T) {
