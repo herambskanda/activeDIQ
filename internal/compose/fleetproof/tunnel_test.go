@@ -203,6 +203,19 @@ func revokedProof(t *testing.T, srv *storetest.Server) {
 		t.Fatal("sibling got no open")
 	}
 	id := open.GetCallId()
+	// Answer only once the whole request is here, as a component does: a close that overtakes the
+	// caller's own send ends the call without its response being read (INTERNAL), and made this test flaky.
+	for half := false; !half; {
+		select {
+		case fr, ok := <-sibIn:
+			if !ok {
+				t.Fatal("the sibling's tunnel ended before the request arrived")
+			}
+			half = fr.GetCallId() == id && fr.GetHalfClose() != nil
+		case <-time.After(5 * time.Second):
+			t.Fatal("sibling got no half_close")
+		}
+	}
 	for _, fr := range []*fleetv1.TunnelFrame{
 		{CallId: id, Body: &fleetv1.TunnelFrame_Data{Data: &fleetv1.CallData{}}},
 		{CallId: id, Body: &fleetv1.TunnelFrame_Close{Close: &fleetv1.CallClose{}}},

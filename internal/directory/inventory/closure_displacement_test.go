@@ -50,7 +50,8 @@ const rowVersions = `SELECT group_guid::text || '/' || ctid::text || '/' || xmin
 // after the attacker joins, the stored decision equals a from-scratch one after every refresh, and a
 // one-member change to the large group is still fast.
 func Test_group_closure_no_displacement(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	requireScaleFull(t)
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		defer inventory.SetClosureBudget(1000, 2500)()
 		e := setup(t, s)
 		c := e.adA

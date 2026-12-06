@@ -45,7 +45,7 @@ func ancGUID(prefix, i int) string { return fmt.Sprintf("%08x-0000-4000-8000-%01
 // updates and truncated chains, in two tenants: the edge set equals unnest(ancestry) after every step, and one
 // tenant's writes never change the other's edges.
 func Test_AN1_edges_equal_the_ancestry_arrays_under_random_writes(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		seed := int64(2295)
 		rng := rand.New(rand.NewSource(seed))
@@ -125,7 +125,7 @@ func (e *env) ancSnapshot(t *testing.T, tid tenant.ID) string {
 // The migration over a populated database: the backfill equals the arrays for both tenants, FORCE is back on, and the
 // structure and privileges are as ADR-0018 and the security review (T-2294) say.
 func Test_migration_0094_backfills_and_is_shaped_as_the_ADR_says(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setupFS(t, s, migrationsFS(t, func(n string) bool { return n < ancMig }))
 		for _, x := range []struct {
 			tid  tenant.ID

@@ -2703,6 +2703,18 @@
           "name": "before",
           "type": "message activediq.connector.v1.DirectoryEntry",
           "card": "singular"
+        },
+        {
+          "number": 9,
+          "name": "plan_class",
+          "type": "enum activediq.connector.v1.PlanClass",
+          "card": "singular"
+        },
+        {
+          "number": 10,
+          "name": "plan_class_reason",
+          "type": "string",
+          "card": "singular"
         }
       ]
     },
@@ -4990,6 +5002,27 @@
         {
           "number": 2,
           "name": "PER_DC_SCOPE_ALL"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.PlanClass",
+      "values": [
+        {
+          "number": 0,
+          "name": "PLAN_CLASS_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "PLAN_CLASS_REVERSIBLE"
+        },
+        {
+          "number": 2,
+          "name": "PLAN_CLASS_LOSSY"
+        },
+        {
+          "number": 3,
+          "name": "PLAN_CLASS_IRREVERSIBLE"
         }
       ]
     },

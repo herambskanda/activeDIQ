@@ -6,8 +6,8 @@ status: draft
 owner: heramb
 author: product-manager
 ticket: T-0067
-epic: E-012
-milestone: M2
+epic: E-002
+milestone: M2a
 parity: [ADM-083, ADM-084, ADM-085, ADM-086, ADM-087, ADM-089, ADM-099, ADM-100, ADM-101]
 scope: locked
 sources_last_checked: 2026-10-02
@@ -90,7 +90,7 @@ all read on 2026-10-02. Edition and category counts are from the
 
 **Not in this ticket's parity list, stated so nobody assumes it:** ADM-092 (other reports),
 ADM-093 (compliance sets), ADM-096 (report from CSV), ADM-097 (builder, 2c), ADM-098 (act on
-results, 2b), ADM-102 (report-level delegation) and ADM-103 (dashboard widgets). Each is E-012 or
+results, 2b), ADM-102 (report-level delegation) and ADM-103 (dashboard widgets). Each is E-002 or
 E-011 scope that is groomed at its checkpoint (m2-plan §1). §6.3 lists where ADM-092 reports go.
 
 ## 4. What we do better
@@ -432,10 +432,15 @@ walk:
 
 ### 6.7 Probable service accounts (E2)
 
-A user is "probable service account" when it has a `servicePrincipalName` **or** both
-`DONT_EXPIRE_PASSWORD` is set and its logon name matches a tenant-editable pattern list. The
-default list is empty at install, so the default signal is the SPN. Signals come from the benchmark's
-T18 list (SPN, never-expires password, naming pattern). Rules:
+A user is "probable service account" when any one of three legs fires: it has a
+`servicePrincipalName`, `DONT_EXPIRE_PASSWORD` is set, or its logon name matches a tenant-editable
+pattern list (T-1476 settled the legs as independent; an earlier draft required the flag and a
+pattern together). A pattern is literal text matched case-insensitively anywhere in the logon name
+(`%`, `_`, quotes and backslashes are ordinary characters); the list is per tenant and empty at
+install. `krbtgt` is never flagged. The reason column names the leg, first match wins:
+`spn_set`, `password_never_expires`, `name_pattern`. A leg whose input was not read is unknown, and
+the signal is unknown only when no known leg fired. Signals come from the benchmark's T18 list
+(SPN, never-expires password, naming pattern). Rules:
 - on USR-03 (Inactive Users) and PWD-01 (expired and soon-to-expire) the group is **hidden by
   default** and the header says "7 probable service accounts hidden · Show";
 - every flagged row shows its reason ("servicePrincipalName set"); none is deleted from the data;
@@ -765,8 +770,8 @@ agents are `n/a` for every FR: reports have no behaviour on them at 2a.
 | --- | --- | --- |
 | Report builder, LDAP-filter import, cloning shipped reports (ADM-097) | 2c (domain-model Q5) | Spec is separate |
 | Act on results (ADM-098) | 2b | The report grid selects nothing at 2a |
-| Compliance report sets (ADM-093) | Later E-012 slice | Needs the second slice first |
-| Report from CSV (ADM-096) | Later E-012 slice | |
+| Compliance report sets (ADM-093) | Later E-002 slice | Needs the second slice first |
+| Report from CSV (ADM-096) | Later E-002 slice | |
 | Report-category delegation (ADM-102), dashboard widgets (ADM-103) | 2b / 2c grooming | |
 | Entra and M365 reports (ADM-094) | Hybrid slice, 2c | No Entra rows in 2a datasets |
 | Second slice of AD reports (§6.3) | Follow-up spec | |

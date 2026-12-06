@@ -1,0 +1,3 @@
+go test -count=1 -timeout 30m -run '^(Test_search_scope_matches_read_oracle|Test_search_text_is_a_bound_parameter|Test_search_stores_no_secret_attribute|Test_search_work_is_bounded|Test_search_plan_uses_the_indexes|Test_search_fuzzy_reads_only_the_tenants_own_postings|Test_compiled_scope_matches_read_oracle|Test_derived_columns_match_reference|Test_dataset_reveals_nothing_outside_scope)$' ./internal/directory/inventory
+ok  	github.com/skenzeriq/activediq/internal/directory/inventory	479.173s
+exit 0

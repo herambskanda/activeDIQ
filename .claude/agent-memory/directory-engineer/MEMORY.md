@@ -52,6 +52,7 @@
 - [user attrs lessons](user-attrs-lessons.md) — T-1111: FORCE RLS lift in migration, change-history flood hazard, photo flags only
 - [descendant dn lessons](descendant-dn-lessons.md) — T-0988: dn pass before ancestry UPDATE, key delete/insert trap, dn.Rebase
 - [incremental cycle lessons](incremental-lessons.md) — T-1198: Reconcile moves fencing token, whole FeedCookie stored, deferFinish, patch-path dn gap
+- [plan class lessons](plan-class-lessons.md) — T-1642: regen recipe worked, deleteTx fake, guard in unit rig, fail-closed class
 - [DirSync tombstone lessons](dirsync-tombstone-lessons.md) — T-2056: extended-DN control, LCRPRC on Deleted Objects, ldbmodify splice, lab-up 16 min
 - [read marker lessons](read-marker-lessons.md) — T-2216: observed/not_observed only, enumLabels trap, inventory test timeout
 - [per-DC count lessons](perdc-count-lessons.md) — T-1499: Describe-based DCsInScope, Services.PerDC wiring, reports tests hang without Postgres
@@ -59,3 +60,4 @@
 - [EP-11 provider lessons](ep11-provider-lessons.md) — T-1005: facets, loaded-host lab run traps, refusal pkg
 - [DC-log join lessons](dcjoin-lessons.md) — T-1636: smbcontrol all, runner ctx gaps, enable/disable skipped, lab rig recipe
 - [PSC visibility lessons](psc-visibility-lessons.md) — T-1936: container hidden from svc, lab ACE needs READ_CONTROL for V7
+- [svc-account lessons](svc-account-lessons.md) — T-1476: tenant text reaches fragments via a bound slot; slow-suite traps
