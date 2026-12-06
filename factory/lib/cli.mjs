@@ -8,7 +8,7 @@ import {
   EVENT_KINDS, appendEvent, ensureStateDirs, getEntity, listEntities, listRecentRuns, openStore, readMergeDrain, requireEntity, resolveHome, setControl, setMergeDrain,
 } from './store.mjs';
 import {
-  addNote, advanceTicket, blockTicket, cancelTicket, createTicket, markReady, rejectTicket, setTicketFields, unblockTicket,
+  addNote, advanceTicket, claimTicket, blockTicket, cancelTicket, createTicket, markReady, rejectTicket, setTicketFields, unblockTicket,
 } from './tickets.mjs';
 import {
   acknowledgeNotice, answerDecision, createDecision, markApplied, parseDuration, parseOptionSpec, vetoNotice, withdrawDecision,
@@ -51,6 +51,7 @@ const USAGE = `usage: factory <command>
              [--depends T-1,T-2] [--decisions D-1] [--tags a,b] [--parity ADM-1] [--summary S]
              [--body-file F] [--ac "…"]... [--status backlog|ready]
   ticket list [--status S] [--owner R] [--epic E] | show ID | ready ID | note ID --by ROLE "text"
+  ticket claim ID --by ROLE [--note N]   ready → in_progress for a hand-run ticket (no worker, worktree or branch); same blockers as the dispatcher's claim
   ticket advance|reject|block|unblock|cancel ID --by ROLE --note "…"
   ticket unblock ID --to-ready …   park in ready; the claim gate holds it until its dependencies are on main
   ticket set ID field=value …       priority owner epic milestone effort_override tags depends_on decisions
@@ -218,6 +219,16 @@ const COMMANDS = {
   'ticket note': { options: { by: str }, run: (c) => {
     const t = addNote(c.ctx, c.pos[0], who(c.values, c.env), c.pos.slice(1).join(' '));
     c.print(t, () => `noted ${t.id}`);
+  } },
+  'ticket claim': { options: { by: str, note: str }, run: async (c) => {
+    // T-2661: the dispatcher's claim for a hand-run ticket. Creates no worktree or branch and launches nothing.
+    const by = who(c.values, c.env);
+    const id = c.pos[0];
+    const ticket = requireEntity(c.ctx, 'tickets', id, 'ticket');
+    const unmerged = await unmergedBranches(c.ctx, ticket.depends_on ?? []);
+    const t = claimTicket(c.ctx, id, by, unmerged);
+    appendEvent(c.ctx, { actor: by, kind: 'ticket', ticket: id, text: `${id} claimed by ${by} (hand-run)${c.values.note ? `: ${c.values.note.slice(0, 160)}` : ''}` });
+    c.print(t, () => `${t.id} claimed: now ${t.status} (${t.stage_role})`);
   } },
   'ticket advance': { options: { by: str, note: str }, run: (c) => advanceCommand(c) },
   'ticket reject': { options: { by: str, note: str }, run: (c) => transitionCommand(c, rejectTicket, 'rejected') },
@@ -428,7 +439,7 @@ async function stoppable(body) {
 
 const SUBCOMMAND_GROUPS = new Set(['deferrals', 'ticket', 'decision', 'action', 'feedback', 'epic', 'milestone', 'handoff', 'memory']);
 /** Commands whose first positional argument is an entity id. */
-const NEEDS_ID = /^(ticket (show|ready|note|advance|reject|block|unblock|cancel|set)|decision (show|answer|applied|withdraw|ack|veto)|action done|feedback triage|epic (show|set)|milestone (show|set)|handoff (new|latest)|premerge|predone)$/;
+const NEEDS_ID = /^(ticket (show|ready|claim|note|advance|reject|block|unblock|cancel|set)|decision (show|answer|applied|withdraw|ack|veto)|action done|feedback triage|epic (show|set)|milestone (show|set)|handoff (new|latest)|premerge|predone)$/;
 
 function lookup(argv) {
   if (!argv.length || argv[0] === 'help' || argv[0] === '--help' || argv[0] === '-h') return { help: true };

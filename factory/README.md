@@ -216,6 +216,7 @@ ticket list [--status S] [--owner R] [--epic E] [--json]
 ticket show ID [--json]
 ticket ready ID                      backlog → ready (checks Definition of Ready fields)
 ticket note ID --by ROLE "text"
+ticket claim ID --by ROLE [--note N]   ready → in_progress for a hand-run ticket; same blockers as the dispatcher's claim; makes no worktree or branch, launches nothing
 ticket advance ID --by ROLE --note "what was done"
 ticket reject ID --by ROLE --note "what must change"
 ticket block ID --by ROLE --note "why"     |  ticket unblock ID --by ROLE --note "…" [--to-ready]
