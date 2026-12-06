@@ -233,7 +233,7 @@ func expectedFromOracle(t *testing.T, u snapUser, now time.Time) map[report.Colu
 func TestAccountStateLabEngineMatchesDCOracle(t *testing.T) {
 	snap := loadSnapshot(t)
 	now := time.Unix(0, (snap.NowFiletime-116444736000000000)*100).UTC()
-	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+	eachVersion(t, func(t *testing.T, srv *storetest.Server) {
 		e := setup(t, srv)
 		reg := e.registry(t)
 		e.hStructure(t, e.adA)
