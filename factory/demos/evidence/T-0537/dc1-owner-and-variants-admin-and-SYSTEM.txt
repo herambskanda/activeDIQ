@@ -1,0 +1,70 @@
+# QA scratch test TestQAKeepAndInspect (not committed): owner, protected flag, inherited-ACL refusal, record-sink DACL repair; as Administrator and as SYSTEM
+with-dc1-lock: holding dc1 lock /tmp/claude-1000/activediq-dc1.lock (pid 792672, waited 0s)
+sha256 CDD9D9B155242B1DFDBFC3783F9E6099CF3EE6D4BCEB0B019B205F789C6C9158
+=== AS Administrator (elevated token)
+=== RUN   TestQAKeepAndInspect
+    qa_extra_windows_test.go:33: process token user: S-1-5-21-3048684280-3061665338-2348266937-500
+    qa_extra_windows_test.go:36: icacls baseline.json
+        C:\lab\t0537\keep-admin\baseline.json WINLAB\Administrator:(F)
+                                              NT AUTHORITY\SYSTEM:(F)
+        
+        Successfully processed 1 files; Failed processing 0 files
+    qa_extra_windows_test.go:43: baseline.json owner=S-1-5-32-544 protected=true
+    qa_extra_windows_test.go:36: icacls records.log
+        C:\lab\t0537\keep-admin\records.log WINLAB\Administrator:(F)
+                                            NT AUTHORITY\SYSTEM:(F)
+        
+        Successfully processed 1 files; Failed processing 0 files
+    qa_extra_windows_test.go:43: records.log owner=S-1-5-32-544 protected=true
+    qa_extra_windows_test.go:51: Load(inherited-ACL file) err=rights: baseline file is not restricted to the service identity: ownerfile: file is not restricted to the service identity: inherited-baseline.json
+    qa_extra_windows_test.go:55: records.log widened:
+        C:\lab\t0537\keep-admin\records.log BUILTIN\Users:(R)
+                                            WINLAB\Administrator:(F)
+                                            NT AUTHORITY\SYSTEM:(F)
+        
+        Successfully processed 1 files; Failed processing 0 files
+    qa_extra_windows_test.go:60: records.log after next append:
+        C:\lab\t0537\keep-admin\records.log WINLAB\Administrator:(F)
+                                            NT AUTHORITY\SYSTEM:(F)
+        
+        Successfully processed 1 files; Failed processing 0 files
+--- PASS: TestQAKeepAndInspect (0.20s)
+PASS
+
+exit=0
+=== Get-Acl owner of kept files
+baseline.json  owner=BUILTIN\Administrators  inheritanceDisabled=True
+inherited-baseline.json  owner=BUILTIN\Administrators  inheritanceDisabled=False
+records.log  owner=BUILTIN\Administrators  inheritanceDisabled=True
+=== AS SYSTEM (LocalSystem service)
+nt authority\system
+=== RUN   TestQAKeepAndInspect
+    qa_extra_windows_test.go:33: process token user: S-1-5-18
+    qa_extra_windows_test.go:36: icacls baseline.json
+        C:\lab\t0537\keep-system\baseline.json NT AUTHORITY\SYSTEM:(F)
+        
+        Successfully processed 1 files; Failed processing 0 files
+    qa_extra_windows_test.go:43: baseline.json owner=S-1-5-18 protected=true
+    qa_extra_windows_test.go:36: icacls records.log
+        C:\lab\t0537\keep-system\records.log NT AUTHORITY\SYSTEM:(F)
+        
+        Successfully processed 1 files; Failed processing 0 files
+    qa_extra_windows_test.go:43: records.log owner=S-1-5-18 protected=true
+    qa_extra_windows_test.go:51: Load(inherited-ACL file) err=rights: baseline file is not restricted to the service identity: ownerfile: file is not restricted to the service identity: inherited-baseline.json
+    qa_extra_windows_test.go:55: records.log widened:
+        C:\lab\t0537\keep-system\records.log BUILTIN\Users:(R)
+                                             NT AUTHORITY\SYSTEM:(F)
+        
+        Successfully processed 1 files; Failed processing 0 files
+    qa_extra_windows_test.go:60: records.log after next append:
+        C:\lab\t0537\keep-system\records.log NT AUTHORITY\SYSTEM:(F)
+        
+        Successfully processed 1 files; Failed processing 0 files
+--- PASS: TestQAKeepAndInspect (0.10s)
+PASS
+exit=0
+
+baseline.json  owner=NT AUTHORITY\SYSTEM  inheritanceDisabled=True
+inherited-baseline.json  owner=NT AUTHORITY\SYSTEM  inheritanceDisabled=False
+records.log  owner=NT AUTHORITY\SYSTEM  inheritanceDisabled=True
+
