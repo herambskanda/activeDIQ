@@ -14,6 +14,12 @@ const MaxLinks = 1000
 // MaxDesignationRefs bounds the objects of one DesignationsFor call (a touched set).
 const MaxDesignationRefs = 5000
 
+// ParentSource reads the stored parent of an object (directory_objects.parent_guid). found is false when
+// inventory has no row for the object or it has no parent.
+type ParentSource interface {
+	ParentOf(ctx context.Context, tid tenant.ID, ref Ref) (parent GUID, found bool, err error)
+}
+
 // CorrelationSource is the DM-20 read port. directory/client builds CorrelationStatements from it.
 type CorrelationSource interface {
 	// CorrelationsFor returns every correlation of ref, from either side, in every state except

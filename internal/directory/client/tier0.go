@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"github.com/skenzeriq/activediq/internal/directory/writechange"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +12,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
+	"github.com/skenzeriq/activediq/internal/directory/writechange"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
@@ -59,6 +60,7 @@ type Tier0Sources struct {
 	HybridLinks  HybridLinks
 	Overrides    OverrideSource
 	Revision     RevisionSource
+	Parents      ParentSource
 	// Refresh is optional (see LiveRefresher).
 	Refresh LiveRefresher
 	// Now is the clock; nil means time.Now.
@@ -73,7 +75,7 @@ var errTier0Sources = errors.New("client: Tier0 builder needs a tenant and every
 func CheckTier0Sources(s Tier0Sources) error {
 	switch {
 	case s.Connections == nil, s.Correlations == nil, s.Designations == nil,
-		s.HybridLinks == nil, s.Overrides == nil, s.Revision == nil:
+		s.HybridLinks == nil, s.Overrides == nil, s.Revision == nil, s.Parents == nil:
 		return errTier0Sources
 	}
 	return nil
@@ -104,6 +106,21 @@ func (b *tier0Builder) Build(ctx context.Context, _ Stage, op WriteOp) (Tier0, e
 	conn, objs, err := touched(op)
 	if err != nil {
 		return Tier0{}, err
+	}
+	if op.DigestKind == DigestObjectMove {
+		// The connector's TouchedLive adds the target's current parent to a move (step 6), so it needs its
+		// own statement. Inventory knows it; a target inventory cannot place is refused, not guessed.
+		old, found, err := b.Parents.ParentOf(ctx, b.Tenant, inventory.Ref{Connection: conn, Object: objs[0]})
+		if err != nil {
+			return Tier0{}, ctxErr(ReasonSourceUnavailable, err)
+		}
+		oref := inventory.Ref{Connection: conn, Object: old}
+		if !found || !oref.Valid() {
+			return Tier0{}, ctxErr(ReasonInconsistent, nil)
+		}
+		if !slices.Contains(objs, old) {
+			objs = append(objs, old)
+		}
 	}
 	own, err := b.Connections.Get(ctx, b.Tenant, connection.ID(conn))
 	if err != nil {
