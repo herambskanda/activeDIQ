@@ -854,6 +854,15 @@ user with a per-run random password (never printed) to test the ordinary-user re
 and `WIN_LAB_DC_ADDR`. The fixture users stay on dc1 for ADUC comparison (spec V4); `Remove-ADOrganizationalUnit tspfix -Recursive` clears them. Findings:
 `knowledge/development/domain/userparameters-windows-findings.md`. No new tool; pywinrm/requests-ntlm are already in the licence register.
 
+### ReservedData validity probes (T-2122, KD-1)
+
+`lab/windows/bin/probe-reserved-data run` (under `with-dc1-lock`; `WIN_LAB_ENV` must point at the lab env file) rewrites one throwaway, disabled,
+password-less user (`tsprd`, deleted at the end) through 221 `ReservedData` patterns by plain LDAP modify and reads each through `WTSQueryUserConfig`
+(Shadowing sentinel 4) and ADSI. Output `testdata/tsprops/windows/reserved-ws<year>.json`; `probe-reserved-data summarize FILE` prints the boundary offline and
+`probe-reserved-data selftest` (offline, no DC) checks the probe set. The run takes about 4 minutes. **Re-capture on Server 2019/2022**: the tool is
+OS-agnostic, but A-0025 authorises WinRM to `dc1` only; run it on a 2019/2022 DC once a human has built one (backlog T-1811 builds a 2019 VM) and the
+CEO/director extends A-0025 to it. Result: findings doc §"ReservedData rule".
+
 ## T-1641: running the CC-WK W cases for kinds 1-3
 
 `internal/connector/write/wk_windows_lab_test.go` (tags `lab windowslab`) runs CC-WK-01, 03, 05, 09, 10 against dc1 as `svc-activediq` in a scratch OU under `OU=Managed`; it removes the scratch tree and re-opens the deny ACEs on exit. Run it under the lock, from a worktree with the env file and CA of the main checkout:

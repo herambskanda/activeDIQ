@@ -10,7 +10,7 @@ from pathlib import Path
 LAB = Path(__file__).resolve().parent.parent
 REPO = LAB.parent.parent
 OLD = "192.168.1." + "9"  # assembled so this file does not match its own scan
-DRIVERS = ["agent-verify", "agent-unenrolled-verify", "agent-tunnel-events-verify", "identity-verify", "gssapi-lab", "dc1-clock", "dc1-policy", "dc1-evidence", "skeleton-proof-evidence", "capture-tsprops", "fs1-lab", "t1880-surrogate-write", "repl-rights-lab", "account-state-windows", "dc1-schema-lync", "group-oracle-seed", "go-test-dc1", "sspi-lab", "restore-verify"]
+DRIVERS = ["agent-verify", "agent-unenrolled-verify", "agent-tunnel-events-verify", "identity-verify", "gssapi-lab", "dc1-clock", "dc1-policy", "dc1-evidence", "skeleton-proof-evidence", "capture-tsprops", "fs1-lab", "t1880-surrogate-write", "repl-rights-lab", "account-state-windows", "dc1-schema-lync", "group-oracle-seed", "go-test-dc1", "sspi-lab", "restore-verify", "probe-reserved-data"]
 HOOK = """import socket
 def _no(*a, **k):
     open(%r, "a").write("connect\\n"); raise OSError("network blocked by test")
@@ -34,6 +34,8 @@ class DcAddrRequired(unittest.TestCase):
             args = ["now"]
         elif name == "fs1-lab":
             args = ["check"]  # positional only; load_env (the address gate) runs first
+        elif name == "probe-reserved-data":
+            args = ["run"]
         elif name == "capture-tsprops":
             args = ["capture", "--out", str(d / "out")]  # no --log; the address gate runs in cmd_capture
         elif name in ("agent-unenrolled-verify", "agent-tunnel-events-verify", "identity-verify"):

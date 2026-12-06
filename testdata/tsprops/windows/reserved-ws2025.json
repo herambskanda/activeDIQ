@@ -1,0 +1,1995 @@
+{
+ "levels": "Windows2025Domain/Windows2025Forest",
+ "os": "Microsoft Windows Server 2025 Standard Evaluation build 26100 10.0.26100",
+ "probes": {
+  "ALLUNIT-0001": {
+   "adsi_remote_control": 4,
+   "desc": "all 48 units = U+0001",
+   "family": "unitvalue",
+   "honoured": true,
+   "id": "ALLUNIT-0001",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "ALLUNIT-0020": {
+   "adsi_remote_control": 4,
+   "desc": "all 48 units = U+0020",
+   "family": "unitvalue",
+   "honoured": true,
+   "id": "ALLUNIT-0020",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "ALLUNIT-0041": {
+   "adsi_remote_control": 4,
+   "desc": "all 48 units = U+0041",
+   "family": "unitvalue",
+   "honoured": true,
+   "id": "ALLUNIT-0041",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "ALLUNIT-00FF": {
+   "adsi_remote_control": 4,
+   "desc": "all 48 units = U+00FF",
+   "family": "unitvalue",
+   "honoured": true,
+   "id": "ALLUNIT-00FF",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "ALLUNIT-0100": {
+   "adsi_remote_control": 4,
+   "desc": "all 48 units = U+0100",
+   "family": "unitvalue",
+   "honoured": true,
+   "id": "ALLUNIT-0100",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "ALLUNIT-0201": {
+   "adsi_remote_control": 4,
+   "desc": "all 48 units = U+0201",
+   "family": "unitvalue",
+   "honoured": true,
+   "id": "ALLUNIT-0201",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "ALLUNIT-2000": {
+   "adsi_remote_control": 4,
+   "desc": "all 48 units = U+2000",
+   "family": "unitvalue",
+   "honoured": true,
+   "id": "ALLUNIT-2000",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "ALLUNIT-4141": {
+   "adsi_remote_control": 4,
+   "desc": "all 48 units = U+4141",
+   "family": "unitvalue",
+   "honoured": true,
+   "id": "ALLUNIT-4141",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "ALLUNIT-7FFF": {
+   "adsi_remote_control": 4,
+   "desc": "all 48 units = U+7FFF",
+   "family": "unitvalue",
+   "honoured": true,
+   "id": "ALLUNIT-7FFF",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "ALLUNIT-D7FF": {
+   "adsi_remote_control": 4,
+   "desc": "all 48 units = U+D7FF",
+   "family": "unitvalue",
+   "honoured": true,
+   "id": "ALLUNIT-D7FF",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "ALLUNIT-E000": {
+   "adsi_remote_control": 4,
+   "desc": "all 48 units = U+E000",
+   "family": "unitvalue",
+   "honoured": true,
+   "id": "ALLUNIT-E000",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "ALLUNIT-FFFD": {
+   "adsi_remote_control": 4,
+   "desc": "all 48 units = U+FFFD",
+   "family": "unitvalue",
+   "honoured": true,
+   "id": "ALLUNIT-FFFD",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "ALLUNIT-FFFF": {
+   "adsi_remote_control": 4,
+   "desc": "all 48 units = U+FFFF",
+   "family": "unitvalue",
+   "honoured": true,
+   "id": "ALLUNIT-FFFF",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "BYTEHOLE-HI-00": {
+   "adsi_remote_control": 4,
+   "desc": "all U+4141, but the high byte of unit 0 is 0 (U+0041)",
+   "family": "bytehole",
+   "honoured": true,
+   "id": "BYTEHOLE-HI-00",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "BYTEHOLE-HI-01": {
+   "adsi_remote_control": 4,
+   "desc": "all U+4141, but the high byte of unit 1 is 0 (U+0041)",
+   "family": "bytehole",
+   "honoured": true,
+   "id": "BYTEHOLE-HI-01",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "BYTEHOLE-HI-23": {
+   "adsi_remote_control": 4,
+   "desc": "all U+4141, but the high byte of unit 23 is 0 (U+0041)",
+   "family": "bytehole",
+   "honoured": true,
+   "id": "BYTEHOLE-HI-23",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "BYTEHOLE-HI-24": {
+   "adsi_remote_control": 4,
+   "desc": "all U+4141, but the high byte of unit 24 is 0 (U+0041)",
+   "family": "bytehole",
+   "honoured": true,
+   "id": "BYTEHOLE-HI-24",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "BYTEHOLE-HI-46": {
+   "adsi_remote_control": 4,
+   "desc": "all U+4141, but the high byte of unit 46 is 0 (U+0041)",
+   "family": "bytehole",
+   "honoured": true,
+   "id": "BYTEHOLE-HI-46",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "BYTEHOLE-HI-47": {
+   "adsi_remote_control": 4,
+   "desc": "all U+4141, but the high byte of unit 47 is 0 (U+0041)",
+   "family": "bytehole",
+   "honoured": true,
+   "id": "BYTEHOLE-HI-47",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "BYTEHOLE-LO-00": {
+   "adsi_remote_control": 4,
+   "desc": "all U+4141, but the low byte of unit 0 is 0 (U+4100)",
+   "family": "bytehole",
+   "honoured": true,
+   "id": "BYTEHOLE-LO-00",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "BYTEHOLE-LO-01": {
+   "adsi_remote_control": 4,
+   "desc": "all U+4141, but the low byte of unit 1 is 0 (U+4100)",
+   "family": "bytehole",
+   "honoured": true,
+   "id": "BYTEHOLE-LO-01",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "BYTEHOLE-LO-23": {
+   "adsi_remote_control": 4,
+   "desc": "all U+4141, but the low byte of unit 23 is 0 (U+4100)",
+   "family": "bytehole",
+   "honoured": true,
+   "id": "BYTEHOLE-LO-23",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "BYTEHOLE-LO-24": {
+   "adsi_remote_control": 4,
+   "desc": "all U+4141, but the low byte of unit 24 is 0 (U+4100)",
+   "family": "bytehole",
+   "honoured": true,
+   "id": "BYTEHOLE-LO-24",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "BYTEHOLE-LO-46": {
+   "adsi_remote_control": 4,
+   "desc": "all U+4141, but the low byte of unit 46 is 0 (U+4100)",
+   "family": "bytehole",
+   "honoured": true,
+   "id": "BYTEHOLE-LO-46",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "BYTEHOLE-LO-47": {
+   "adsi_remote_control": 4,
+   "desc": "all U+4141, but the low byte of unit 47 is 0 (U+4100)",
+   "family": "bytehole",
+   "honoured": true,
+   "id": "BYTEHOLE-LO-47",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "BYTES-1-96": {
+   "adsi_remote_control": 4,
+   "desc": "bytes 1..96 (T-1890 PROBE-RES-RAS)",
+   "family": "bytes",
+   "honoured": true,
+   "id": "BYTES-1-96",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "BYTES-ASCII-A": {
+   "adsi_remote_control": 4,
+   "desc": "96 x 0x41",
+   "family": "bytes",
+   "honoured": true,
+   "id": "BYTES-ASCII-A",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "BYTES-ASCII-RAMP": {
+   "adsi_remote_control": 4,
+   "desc": "bytes 0x20..0x7f twice (printable ASCII ramp)",
+   "family": "bytes",
+   "honoured": true,
+   "id": "BYTES-ASCII-RAMP",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "CONTROL-WINDOWS-DEFAULT": {
+   "adsi_remote_control": 4,
+   "desc": "what Windows writes: 'CtxCfgPresent' padded with spaces",
+   "family": "control",
+   "honoured": true,
+   "id": "CONTROL-WINDOWS-DEFAULT",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "CONTROL-ZERO": {
+   "adsi_remote_control": 1,
+   "desc": "all zero (known ignored on WS2025)",
+   "family": "control",
+   "honoured": false,
+   "id": "CONTROL-ZERO",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-00": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 0 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-00",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-01": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 1 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-01",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-02": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 2 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-02",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-03": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 3 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-03",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-04": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 4 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-04",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-05": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 5 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-05",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-06": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 6 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-06",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-07": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 7 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-07",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-08": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 8 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-08",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-09": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 9 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-09",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-10": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 10 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-10",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-11": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 11 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-11",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-12": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 12 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-12",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-13": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 13 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-13",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-14": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 14 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-14",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-15": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 15 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-15",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-16": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 16 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-16",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-17": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 17 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-17",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-18": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 18 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-18",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-19": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 19 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-19",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-20": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 20 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-20",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-21": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 21 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-21",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-22": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 22 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-22",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-23": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 23 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-23",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-24": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 24 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-24",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-25": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 25 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-25",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-26": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 26 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-26",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-27": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 27 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-27",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-28": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 28 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-28",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-29": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 29 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-29",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-30": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 30 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-30",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-31": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 31 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-31",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-32": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 32 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-32",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-33": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 33 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-33",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-34": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 34 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-34",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-35": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 35 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-35",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-36": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 36 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-36",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-37": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 37 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-37",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-38": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 38 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-38",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-39": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 39 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-39",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-40": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 40 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-40",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-41": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 41 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-41",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-42": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 42 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-42",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-43": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 43 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-43",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-44": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 44 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-44",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-45": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 45 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-45",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-46": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 46 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-46",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "HOLE-47": {
+   "adsi_remote_control": 1,
+   "desc": "all U+0020 except unit 47 = 0",
+   "family": "hole",
+   "honoured": false,
+   "id": "HOLE-47",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-00": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 0 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-00",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-01": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 1 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-01",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-02": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 2 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-02",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-03": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 3 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-03",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-04": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 4 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-04",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-05": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 5 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-05",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-06": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 6 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-06",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-07": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 7 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-07",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-08": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 8 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-08",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-09": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 9 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-09",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-10": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 10 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-10",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-11": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 11 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-11",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-12": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 12 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-12",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-13": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 13 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-13",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-14": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 14 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-14",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-15": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 15 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-15",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-16": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 16 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-16",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-17": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 17 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-17",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-18": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 18 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-18",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-19": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 19 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-19",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-20": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 20 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-20",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-21": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 21 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-21",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-22": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 22 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-22",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-23": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 23 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-23",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-24": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 24 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-24",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-25": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 25 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-25",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-26": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 26 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-26",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-27": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 27 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-27",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-28": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 28 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-28",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-29": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 29 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-29",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-30": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 30 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-30",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-31": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 31 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-31",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-32": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 32 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-32",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-33": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 33 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-33",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-34": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 34 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-34",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-35": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 35 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-35",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-36": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 36 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-36",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-37": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 37 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-37",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-38": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 38 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-38",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-39": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 39 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-39",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-40": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 40 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-40",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-41": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 41 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-41",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-42": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 42 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-42",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-43": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 43 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-43",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-44": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 44 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-44",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-45": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 45 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-45",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-46": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 46 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-46",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "ONE-47": {
+   "adsi_remote_control": 1,
+   "desc": "only unit 47 = U+0020, rest 0",
+   "family": "one",
+   "honoured": false,
+   "id": "ONE-47",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-01": {
+   "adsi_remote_control": 1,
+   "desc": "first 1 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-01",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-02": {
+   "adsi_remote_control": 1,
+   "desc": "first 2 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-02",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-03": {
+   "adsi_remote_control": 1,
+   "desc": "first 3 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-03",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-04": {
+   "adsi_remote_control": 1,
+   "desc": "first 4 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-04",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-05": {
+   "adsi_remote_control": 1,
+   "desc": "first 5 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-05",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-06": {
+   "adsi_remote_control": 1,
+   "desc": "first 6 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-06",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-07": {
+   "adsi_remote_control": 1,
+   "desc": "first 7 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-07",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-08": {
+   "adsi_remote_control": 1,
+   "desc": "first 8 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-08",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-09": {
+   "adsi_remote_control": 1,
+   "desc": "first 9 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-09",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-10": {
+   "adsi_remote_control": 1,
+   "desc": "first 10 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-10",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-11": {
+   "adsi_remote_control": 1,
+   "desc": "first 11 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-11",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-12": {
+   "adsi_remote_control": 1,
+   "desc": "first 12 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-12",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-13": {
+   "adsi_remote_control": 1,
+   "desc": "first 13 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-13",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-14": {
+   "adsi_remote_control": 1,
+   "desc": "first 14 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-14",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-15": {
+   "adsi_remote_control": 1,
+   "desc": "first 15 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-15",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-16": {
+   "adsi_remote_control": 1,
+   "desc": "first 16 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-16",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-17": {
+   "adsi_remote_control": 1,
+   "desc": "first 17 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-17",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-18": {
+   "adsi_remote_control": 1,
+   "desc": "first 18 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-18",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-19": {
+   "adsi_remote_control": 1,
+   "desc": "first 19 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-19",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-20": {
+   "adsi_remote_control": 1,
+   "desc": "first 20 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-20",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-21": {
+   "adsi_remote_control": 1,
+   "desc": "first 21 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-21",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-22": {
+   "adsi_remote_control": 1,
+   "desc": "first 22 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-22",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-23": {
+   "adsi_remote_control": 1,
+   "desc": "first 23 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-23",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-24": {
+   "adsi_remote_control": 1,
+   "desc": "first 24 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-24",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-25": {
+   "adsi_remote_control": 1,
+   "desc": "first 25 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-25",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-26": {
+   "adsi_remote_control": 1,
+   "desc": "first 26 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-26",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-27": {
+   "adsi_remote_control": 1,
+   "desc": "first 27 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-27",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-28": {
+   "adsi_remote_control": 1,
+   "desc": "first 28 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-28",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-29": {
+   "adsi_remote_control": 1,
+   "desc": "first 29 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-29",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-30": {
+   "adsi_remote_control": 1,
+   "desc": "first 30 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-30",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-31": {
+   "adsi_remote_control": 1,
+   "desc": "first 31 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-31",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-32": {
+   "adsi_remote_control": 1,
+   "desc": "first 32 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-32",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-33": {
+   "adsi_remote_control": 1,
+   "desc": "first 33 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-33",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-34": {
+   "adsi_remote_control": 1,
+   "desc": "first 34 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-34",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-35": {
+   "adsi_remote_control": 1,
+   "desc": "first 35 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-35",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-36": {
+   "adsi_remote_control": 1,
+   "desc": "first 36 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-36",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-37": {
+   "adsi_remote_control": 1,
+   "desc": "first 37 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-37",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-38": {
+   "adsi_remote_control": 1,
+   "desc": "first 38 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-38",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-39": {
+   "adsi_remote_control": 1,
+   "desc": "first 39 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-39",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-40": {
+   "adsi_remote_control": 1,
+   "desc": "first 40 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-40",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-41": {
+   "adsi_remote_control": 1,
+   "desc": "first 41 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-41",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-42": {
+   "adsi_remote_control": 1,
+   "desc": "first 42 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-42",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-43": {
+   "adsi_remote_control": 1,
+   "desc": "first 43 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-43",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-44": {
+   "adsi_remote_control": 1,
+   "desc": "first 44 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-44",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-45": {
+   "adsi_remote_control": 1,
+   "desc": "first 45 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-45",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-46": {
+   "adsi_remote_control": 1,
+   "desc": "first 46 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-46",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-47": {
+   "adsi_remote_control": 1,
+   "desc": "first 47 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": false,
+   "id": "PREFIX-47",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "PREFIX-48": {
+   "adsi_remote_control": 4,
+   "desc": "first 48 units U+0020, rest 0",
+   "family": "prefix",
+   "honoured": true,
+   "id": "PREFIX-48",
+   "stored": true,
+   "wts_shadowing": "4"
+  },
+  "SUFFIX-01": {
+   "adsi_remote_control": 1,
+   "desc": "last 1 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-01",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-02": {
+   "adsi_remote_control": 1,
+   "desc": "last 2 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-02",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-03": {
+   "adsi_remote_control": 1,
+   "desc": "last 3 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-03",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-04": {
+   "adsi_remote_control": 1,
+   "desc": "last 4 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-04",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-05": {
+   "adsi_remote_control": 1,
+   "desc": "last 5 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-05",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-06": {
+   "adsi_remote_control": 1,
+   "desc": "last 6 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-06",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-07": {
+   "adsi_remote_control": 1,
+   "desc": "last 7 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-07",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-08": {
+   "adsi_remote_control": 1,
+   "desc": "last 8 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-08",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-09": {
+   "adsi_remote_control": 1,
+   "desc": "last 9 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-09",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-10": {
+   "adsi_remote_control": 1,
+   "desc": "last 10 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-10",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-11": {
+   "adsi_remote_control": 1,
+   "desc": "last 11 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-11",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-12": {
+   "adsi_remote_control": 1,
+   "desc": "last 12 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-12",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-13": {
+   "adsi_remote_control": 1,
+   "desc": "last 13 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-13",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-14": {
+   "adsi_remote_control": 1,
+   "desc": "last 14 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-14",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-15": {
+   "adsi_remote_control": 1,
+   "desc": "last 15 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-15",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-16": {
+   "adsi_remote_control": 1,
+   "desc": "last 16 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-16",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-17": {
+   "adsi_remote_control": 1,
+   "desc": "last 17 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-17",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-18": {
+   "adsi_remote_control": 1,
+   "desc": "last 18 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-18",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-19": {
+   "adsi_remote_control": 1,
+   "desc": "last 19 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-19",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-20": {
+   "adsi_remote_control": 1,
+   "desc": "last 20 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-20",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-21": {
+   "adsi_remote_control": 1,
+   "desc": "last 21 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-21",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-22": {
+   "adsi_remote_control": 1,
+   "desc": "last 22 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-22",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-23": {
+   "adsi_remote_control": 1,
+   "desc": "last 23 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-23",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-24": {
+   "adsi_remote_control": 1,
+   "desc": "last 24 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-24",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-25": {
+   "adsi_remote_control": 1,
+   "desc": "last 25 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-25",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-26": {
+   "adsi_remote_control": 1,
+   "desc": "last 26 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-26",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-27": {
+   "adsi_remote_control": 1,
+   "desc": "last 27 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-27",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-28": {
+   "adsi_remote_control": 1,
+   "desc": "last 28 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-28",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-29": {
+   "adsi_remote_control": 1,
+   "desc": "last 29 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-29",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-30": {
+   "adsi_remote_control": 1,
+   "desc": "last 30 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-30",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-31": {
+   "adsi_remote_control": 1,
+   "desc": "last 31 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-31",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-32": {
+   "adsi_remote_control": 1,
+   "desc": "last 32 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-32",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-33": {
+   "adsi_remote_control": 1,
+   "desc": "last 33 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-33",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-34": {
+   "adsi_remote_control": 1,
+   "desc": "last 34 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-34",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-35": {
+   "adsi_remote_control": 1,
+   "desc": "last 35 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-35",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-36": {
+   "adsi_remote_control": 1,
+   "desc": "last 36 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-36",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-37": {
+   "adsi_remote_control": 1,
+   "desc": "last 37 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-37",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-38": {
+   "adsi_remote_control": 1,
+   "desc": "last 38 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-38",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-39": {
+   "adsi_remote_control": 1,
+   "desc": "last 39 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-39",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-40": {
+   "adsi_remote_control": 1,
+   "desc": "last 40 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-40",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-41": {
+   "adsi_remote_control": 1,
+   "desc": "last 41 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-41",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-42": {
+   "adsi_remote_control": 1,
+   "desc": "last 42 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-42",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-43": {
+   "adsi_remote_control": 1,
+   "desc": "last 43 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-43",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-44": {
+   "adsi_remote_control": 1,
+   "desc": "last 44 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-44",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-45": {
+   "adsi_remote_control": 1,
+   "desc": "last 45 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-45",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-46": {
+   "adsi_remote_control": 1,
+   "desc": "last 46 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-46",
+   "stored": true,
+   "wts_shadowing": "1"
+  },
+  "SUFFIX-47": {
+   "adsi_remote_control": 1,
+   "desc": "last 47 units U+0020, rest 0",
+   "family": "suffix",
+   "honoured": false,
+   "id": "SUFFIX-47",
+   "stored": true,
+   "wts_shadowing": "1"
+  }
+ }
+}
