@@ -56,6 +56,7 @@ func TestOwnerKeyMatchesTableOwner(t *testing.T) {
 		"objects_naming_formats":     "objects",
 		"authz_assignment_templates": "authz",
 		"authz_assignment_sites":     "authz",
+		"directory_credentials":      "credential",
 	}
 	ents, err := migrations.FS.ReadDir(".")
 	if err != nil {
