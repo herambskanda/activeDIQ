@@ -63,6 +63,7 @@
       "timeout_minutes": 300,
       "reserved_slots": 2,
       "keep_unread_moves": true,
+      "test_pg_in_memory": true,
       "culprit_split": true,
       "affected_only": { "train_minutes": 55, "max_tickets": 8 },
       "admission": { "checks": ["gen-check", "gen-modules-check", "lint-go", "lab-test-windows-unit", "fitness-safeprim", "fitness-modules", "fitness-operation", "fitness-small"], "budget_minutes": 25, "env": { "GOMAXPROCS": "6" } },

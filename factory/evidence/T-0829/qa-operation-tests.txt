@@ -1,0 +1,12 @@
+--- PASS: TestPlatformActionWritesBothRecords (0.00s)
+--- PASS: TestPlatformAuditFailureLeavesNeitherRecordNorWrite (0.00s)
+--- PASS: TestPlatformActionWithoutSinkFailsClosed (0.00s)
+--- PASS: TestRequiresTenantConsentUnderFakeSaaSProfile (0.00s)
+    --- PASS: TestRequiresTenantConsentUnderFakeSaaSProfile/other_plan (0.00s)
+    --- PASS: TestRequiresTenantConsentUnderFakeSaaSProfile/no_step-up (0.00s)
+    --- PASS: TestRequiresTenantConsentUnderFakeSaaSProfile/operator_itself (0.00s)
+    --- PASS: TestRequiresTenantConsentUnderFakeSaaSProfile/not_an_owner (0.00s)
+    --- PASS: TestRequiresTenantConsentUnderFakeSaaSProfile/no_co-signature (0.00s)
+    --- PASS: TestRequiresTenantConsentUnderFakeSaaSProfile/valid_co-signature (0.00s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/platform/operation	0.034s

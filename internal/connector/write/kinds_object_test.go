@@ -77,7 +77,7 @@ func TestPrepareEditsDenyList(t *testing.T) {
 	}
 	// An allowed attribute passes and keeps the schema's spelling.
 	es, r := prepareEdits(schema, []*connectorv1.AttributeEdit{set("DISPLAYNAME", "x")}, false)
-	if r != nil || len(es) != 1 || es[0].name != "displayName" {
+	if r != nil || len(es) != 1 || es[0].attr.Name() != "displayName" {
 		t.Fatalf("allowed edit: %v %v", es, r)
 	}
 }
@@ -566,20 +566,34 @@ func TestStepFourShapeLeavesObjectKindsToShapeCheck(t *testing.T) {
 	}
 }
 
-// CC-TS-07: userParameters (Terminal Services blob) is never written, whatever the spelling.
+// CC-TS-07: userParameters (Terminal Services blob) is never written, whatever the spelling. The deny
+// check is called directly (CheckAttribute), not through EditableAttr's NotFilterable side effect.
 func TestUserParameters_deny_listed(t *testing.T) {
+	renamed := fakeSchema{
+		attrs: map[string]string{"tsblob": "tsBlob", "1.2.840.113556.1.4.138": "tsBlob"},
+		oids:  map[string]string{"tsblob": "1.2.840.113556.1.4.138"},
+	}
+	rows := []struct {
+		desc string
+		sch  AttrSchema
+	}{
+		{"userParameters", schema}, {"userparameters", schema}, {"USERPARAMETERS", schema},
+		{"1.2.840.113556.1.4.138", schema}, {"userParameters;binary", schema},
+		{"tsBlob", renamed}, {"1.2.840.113556.1.4.138", renamed}, {"tsBlob;binary", renamed},
+	}
+	for _, r := range rows {
+		a, err := CheckAttribute(r.desc, r.sch)
+		if !errors.Is(err, ErrAttributeNotAllowed) || !a.IsZero() {
+			t.Errorf("CheckAttribute(%q) = %q, %v; want ErrAttributeNotAllowed", r.desc, a.Name(), err)
+		}
+	}
+	// And through prepareEdits for both kinds.
 	for _, name := range []string{"userParameters", "userparameters", "USERPARAMETERS", "1.2.840.113556.1.4.138", "userParameters;binary"} {
 		for _, createInitial := range []bool{false, true} {
 			_, r := prepareEdits(schema, []*connectorv1.AttributeEdit{set(name, "x")}, createInitial)
 			if code(r) != connectorv1.ErrorCode_ERROR_CODE_ATTRIBUTE_NOT_ALLOWED {
 				t.Errorf("%q create=%v: got %v, want ATTRIBUTE_NOT_ALLOWED", name, createInitial, code(r))
 			}
-		}
-	}
-	// The deny check itself, not through EditableAttr.
-	for _, n := range []string{"userParameters", "USERPARAMETERS"} {
-		if !isDenied(n) {
-			t.Errorf("isDenied(%q) = false", n)
 		}
 	}
 }
@@ -597,7 +611,7 @@ func TestUserParameters_renamed_refused_by_OID(t *testing.T) {
 }
 
 func TestDenyList_userParameters_OID_row(t *testing.T) {
-	if !isDeniedOID("1.2.840.113556.1.4.138") {
+	if _, ok := deniedOIDs["1.2.840.113556.1.4.138"]; !ok {
 		t.Fatal("the userParameters OID row is missing from the deny-list")
 	}
 	if !isDenied("1.2.840.113556.1.4.138") {

@@ -205,6 +205,7 @@ func (s *Server) provision(ctx context.Context, shared bool) error {
 	// No --rm: a container that exits must stay long enough for its log to reach the error. stop removes it.
 	runArgs := append([]string{"run", "-d"}, harnessdocker.RunArgs()...)
 	runArgs = append(runArgs, harnessdocker.InitArgs()...)
+	runArgs = append(runArgs, harnessdocker.DataArgs(s.Image)...)
 	runArgs = append(runArgs, "-e", "POSTGRES_PASSWORD="+s.adminPass, "-p", "127.0.0.1::5432", s.Image,
 		"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off")
 	if shared {

@@ -474,7 +474,7 @@ The result is an ordinary `make` command with the package lists as variables, so
 
 **Trains.** `lib/affectedtrain.mjs`: the front ticket always goes; another joins only when it adds at most 3 minutes or half of what a gate of its own would take, up to `max_tickets` (half of it while under 85 % of the last 20 verdicts passed, 2 under 60 %) and an estimate of `train_minutes`. Times come from `factory/affected-timings.json` (`bin/affected-timings <log dir>` rewrites the package times).
 
-**PostgreSQL test slots.** The gate, affected-only or full, uses the pool `gate` (12, `ACTIVEDIQ_GATE_PG_MAX`). With `beside_gate: true` a full run of `main` beside it uses the pool `main` (6, `ACTIVEDIQ_MAIN_PG_MAX`), so the gate never queues behind it; taking turns (live), it is alone and uses the pool `gate`. Pre-screens and the pre-done check share the workers' unnamed pool.
+**PostgreSQL test slots.** The gate, affected-only or full, uses the pool `gate` (12, `ACTIVEDIQ_GATE_PG_MAX`). With `beside_gate: true` a full run of `main` beside it uses the pool `main` (6, `ACTIVEDIQ_MAIN_PG_MAX`), so the gate never queues behind it; taking turns (live), it is alone and uses the pool `gate`. Pre-screens and the pre-done check share the workers' unnamed pool. With `pre_merge.test_pg_in_memory: true` (live) every check the factory runs keeps those databases in memory, a tmpfs of at most 2 GB each (`ACTIVEDIQ_TEST_PG_TMPFS=1`, `internal/testlab/harnessdocker`); `false` puts them back on the disk.
 
 **The safety net** (`lib/safetynet.mjs`, `post_merge_verify`; live: all of `make -k -j3 -O ci`, timeout 240, cooldown 15, `beside_gate: true`, `max_wait_minutes: 240`, `nice: 10`, `max_no_verdict: 2`, `max_unverified_hours: 24`, `raise_ticket: true`).
 
