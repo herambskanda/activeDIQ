@@ -769,6 +769,10 @@ sign-in API, runs `web/e2e/live-user-search.spec.ts` and records dc1's side with
 Needs `WIN_LAB_ENV` and `WIN_LAB_CA` as absolute paths (the env and CA files are gitignored and live in the main checkout), docker, go, node with the
 Playwright browser, and `pip install pywinrm requests-ntlm`. The script refuses to run outside `with-dc1-lock`. First record: `windows-lab-runs/T-0765-live-boot-20261101.md`.
 
+## 27. Server-as-a-Windows-service proof (T-1022)
+
+`lab/windows/bin/svchost-verify --log knowledge/development/runbooks/windows-lab-runs/T-1022-svchost-<date>.log` (needs `WIN_LAB_ENV`, `pip install pywinrm requests-ntlm`, `go`; takes the dc1 lock itself). It builds `lab/windows/svchost-probe` (the real `internal/platform/svchost` around a stub role) and `cmd/server` for windows/amd64, installs service `activeDIQServer` as the virtual account `NT SERVICE\activeDIQServer` with event source `activeDIQ Server` (message file `EventCreate.exe`), and checks start, `sc stop`, events 200/201, a failing role (202), a role that ignores stop (25 s grace, 202), and the real server failing closed (202) while dc1 LDAP stays up. It removes the service, source and `C:\lab\svc` afterwards. The probe exists because the real server cannot boot on Windows until the key providers of T-0527 exist; re-run with the real server once they do.
+
 ## 20. Channel-binding acceptance: binds succeed at signing required + CBT Always, and dc1 logs no 2887/3039/3074/3075 (T-0148)
 
 `lab/windows/bin/gssapi-lab accept` is the TM-TB3-T3 acceptance. Run it like every dc1 proof, under the lock, with
