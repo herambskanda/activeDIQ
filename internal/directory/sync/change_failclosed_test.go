@@ -306,7 +306,8 @@ func TestPatchClearedMandatoryAttributeIsRefused(t *testing.T) {
 			})
 		}
 	}
-=======
+}
+
 // T-1340: the primary_group edge is an authorization input too (Membership.parents walks it). A refused change
 // of a stored user may have moved primaryGroupID, so the edge ends until the read re-derives it.
 func TestPatchRefusedChangeOfPrincipalEndsPrimaryGroupEdge(t *testing.T) {
