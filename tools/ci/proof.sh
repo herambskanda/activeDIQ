@@ -994,16 +994,11 @@ import "sr.test/internal/platform/store/reportsql"
 
 func Compile(s reportsql.Search) string { return s.CompileSearch() }
 GO
-  # the three listed exceptions (the real files exist on main); a stale one fails the job
+  # the two listed exceptions (the real files exist on main); a stale one fails the job
   sr_put internal/compose/server/localaccount.go <<'GO'
 package server
 
 const countRoles = "SELECT count(*) FROM public.authz_roles"
-GO
-  sr_put internal/directory/inventory/closure.go <<'GO'
-package inventory
-
-const privileged = "SELECT g.guid FROM groups g WHERE g.sid ~ '^S-1-5-21-.*-512$'"
 GO
   sr_put tools/fitness/tenancy/probes.go <<'GO'
 package main
