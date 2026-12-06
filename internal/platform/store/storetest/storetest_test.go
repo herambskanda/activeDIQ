@@ -11,14 +11,17 @@ import (
 // TestStopRemovesContainerAndAnonymousVolume proves T-0377: after a harness server stops, neither the
 // container nor the image's anonymous data volume remains, and the container carried the harness label.
 func TestStopRemovesContainerAndAnonymousVolume(t *testing.T) {
-	// This is about the volume a database on the disk leaves, so not in memory, and on a server of its own.
+	// launch, not start: under the gate start attaches to the shared server, which this test must not stop.
+	// This is about the volume a database on the disk leaves, so not in memory.
 	t.Setenv(harnessdocker.MemoryEnv, "")
-	v := Versions()[0]
-	if old := servers[v]; old != nil {
-		old.stop()
-		delete(servers, v)
+	if why := dockerUnavailable(); why != "" {
+		unavailable(t, why)
 	}
-	s := start(t, v)
+	s, err := launch(Versions()[0], false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.stop)
 	id := s.id
 	out, err := exec.Command("docker", "inspect", "-f",
 		`{{index .Config.Labels "activediq.harness"}} {{range .Mounts}}{{.Name}} {{end}}`, id).CombinedOutput()

@@ -18,7 +18,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/tenant/tenanttest"
 )
 
-func TestMain(m *testing.M) { os.Exit(storetest.Main(m)) }
+func TestMain(m *testing.M) { os.Exit(storetest.MainIsolated(m)) }
 
 // testTable is a tenant table in the shape ADR-0002 prescribes, created by the migration role as a
 // later migration would. It exists only in these tests (fixtures live only in tests).

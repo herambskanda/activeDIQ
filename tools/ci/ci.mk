@@ -81,8 +81,8 @@ REPORTS_FLAGS ?=
 KEYS_FLAGS ?=
 FLEETCA_FLAGS ?=
 
-test-go: web-install ## Go tests; package parallelism bounded (-p 3) because PG-backed packages each start an embedded PostgreSQL and starve under full parallelism (T-0550). 45m per part or package (unchanged). T-2619: internal/directory/inventory and internal/directory/sync run as 3 parts each (factory/bin/split-go-test.py --exactly-once; names from `go test -list` on this tree, the run fails if a test started zero or two times), at most 3 parts at once beside -p 3 for the other packages (6 go test processes at the very most)
-	python3 factory/bin/split-go-test.py --exactly-once --only=$(GO_TEST_ONLY) --only-packages='$(GO_TEST_ONLY_PKGS)' $(GO_TEST_PKGS)
+test-go: web-install ## Go tests; -p for the other packages = cores minus ACTIVEDIQ_CI_HEADROOM (default 3, for the dispatcher's agent workers), one shared PostgreSQL per version with a database per test, started by tools/ci/gotest (T-1615, replaces the fixed -p 3 of T-0550). 45m per part or package (unchanged). T-2619: internal/directory/inventory and internal/directory/sync run as 3 parts each (factory/bin/split-go-test.py --exactly-once; names from `go test -list` on this tree, the run fails if a test started zero or two times), at most 3 parts at once beside -p for the other packages
+	go run ./tools/ci/gotest -- python3 factory/bin/split-go-test.py --exactly-once --only=$(GO_TEST_ONLY) --only-packages='$(GO_TEST_ONLY_PKGS)' $(GO_TEST_PKGS)
 
 SCALE_TIMEOUT ?= 45m
 
