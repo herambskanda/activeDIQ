@@ -92,3 +92,6 @@ lab/.account-state/
 # Go build output from a bare `go build ./pkg`
 /operation
 .search-latency.lock
+
+# Built installers (T-1214): make build-server-msi writes obj/msi/; never committed
+/obj/
