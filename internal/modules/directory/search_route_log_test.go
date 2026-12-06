@@ -26,6 +26,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/directory/search"
+	"github.com/skenzeriq/activediq/internal/directory/search/searchtest"
 	"github.com/skenzeriq/activediq/internal/modules/directory"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitest"
@@ -93,10 +94,7 @@ func searchRouteServer(t *testing.T, sc routeScopes, ix routeIndex, logs *logBuf
 	old := slog.Default()
 	slog.SetDefault(log)
 	t.Cleanup(func() { slog.SetDefault(old) })
-	cur, err := search.NewEphemeralCursors()
-	if err != nil {
-		t.Fatal(err)
-	}
+	cur := searchtest.New(1)
 	svc := &search.Service{DB: routeTenants{}, Scopes: sc, Index: ix, Cursors: cur, Log: log}
 	tag := directory.Handlers{Searcher: svc, Log: log}.Bind()
 	doc, err := apihost.LoadDocument()

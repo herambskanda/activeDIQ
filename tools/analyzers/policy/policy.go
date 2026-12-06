@@ -189,6 +189,7 @@ var TestSupport = []string{
 	"internal/platform/corpus/corpustest",           // corpus fixtures for tests (T-1679)
 	"internal/platform/module/moduletest",           // module-registry test kit (T-1679)
 	"internal/platform/export/pdf/pdftest",          // PDF test helpers (T-1679)
+	"internal/directory/search/searchtest",          // fixed cursor key doubles for the search Service; a product import would sign cursors with a known key (T-1182)
 	"internal/directory/odata/odatatest",            // fake OData directory server (T-1679)
 	"internal/directory/client/clienttest",          // fake directory client (T-1679)
 	"internal/directory/connection/connectiontest",  // fake directory connection (T-1679)

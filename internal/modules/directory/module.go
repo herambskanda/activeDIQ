@@ -13,6 +13,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
+	"github.com/skenzeriq/activediq/internal/platform/keys"
 	"github.com/skenzeriq/activediq/internal/platform/module"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/report"
@@ -69,8 +70,12 @@ func (m *Module) handlers() (Handlers, error) {
 	if m.dir.Connection == nil || m.deps.DB == nil || m.deps.ReadScopes == nil {
 		return Handlers{}, fmt.Errorf("directory: module needs the connection registry, the store and the read-scope producer")
 	}
+	// A nil *keys.KeySource must not reach buildSearch as a typed-nil interface (its nil guard would never fire).
+	if m.deps.Keys == nil {
+		return Handlers{}, fmt.Errorf("directory: universal search needs key custody for the cursor key")
+	}
 	scopes := txScopes{db: m.deps.DB, rs: m.deps.ReadScopes}
-	ss, err := buildSearch(m.deps.DB, scopes)
+	ss, err := buildSearch(m.deps.DB, scopes, m.deps.Keys)
 	if err != nil {
 		return Handlers{}, err
 	}
@@ -103,12 +108,14 @@ func (s txScopes) ReadScope(ctx context.Context, tid tenant.ID, chain authority.
 // buildSearch composes universal search (ADR-0011): the inventory index registered against the live schema,
 // the one read-scope producer through the T-0987 port, the inventory's freshness, and a cursor key.
 //
-// The cursor key is random per process: a "show all" cursor lives until the server restarts and is refused
-// (400 cursor_invalid) on another node. Paging across nodes needs a key from key custody; that is a
-// follow-up, and until then a refused cursor only costs the admin a new search.
-func buildSearch(db *store.DB, scopes search.ReadScopes) (*search.Service, error) {
+// The cursor key comes from key custody (cursorKeys): a "show all" cursor survives a restart and pages on
+// any node. Without key custody wired the module refuses to build search, never falls back to a local key.
+func buildSearch(db *store.DB, scopes search.ReadScopes, deks tenantDEKs) (*search.Service, error) {
 	if scopes == nil {
 		return nil, fmt.Errorf("directory: universal search needs the read-scope producer")
+	}
+	if deks == nil {
+		return nil, fmt.Errorf("directory: universal search needs key custody for the cursor key")
 	}
 	sch, err := catalogSchema(db)
 	if err != nil {
@@ -118,11 +125,7 @@ func buildSearch(db *store.DB, scopes search.ReadScopes) (*search.Service, error
 	if err != nil {
 		return nil, fmt.Errorf("directory: universal search: %w", err)
 	}
-	cur, err := search.NewEphemeralCursors()
-	if err != nil {
-		return nil, fmt.Errorf("directory: universal search: %w", err)
-	}
-	return &search.Service{DB: db, Scopes: scopes, Index: idx, Fresh: searchFreshness{r: inventory.NewReader(db, nil)}, Cursors: cur}, nil
+	return &search.Service{DB: db, Scopes: scopes, Index: idx, Fresh: searchFreshness{r: inventory.NewReader(db, nil)}, Cursors: cursorKeys{db: db, deks: deks}}, nil
 }
 
 // catalogSchema reads the live schema catalogue the search index compiles against. Register has no
@@ -156,4 +159,38 @@ func (f searchFreshness) AsOf(ctx context.Context, tid tenant.ID, cs []authz.Obj
 		return time.Time{}, err
 	}
 	return res.Label.AsOf, nil
+}
+
+// tenantDEKs is the read side of key custody: *keys.KeySource.
+type tenantDEKs interface {
+	DEK(ctx context.Context, tx store.Tx, tid tenant.ID, version uint32) (keys.DEK, error)
+}
+
+// cursorKeyPurpose is the derivation purpose of the search cursor HMAC key.
+const cursorKeyPurpose = "search.cursor.hmac.v1"
+
+// cursorKeys is search.CursorKeys over key custody: a subkey of the tenant's active DEK (HKDF), so it is the
+// same on every node and after a restart, differs per tenant, and is independent of every other use of the
+// DEK. Nothing is cached: a shredded or rotated DEK takes effect on the next search, and the DEK lives only
+// for the derivation. A rotation retires the cursors in flight; the admin searches again.
+type cursorKeys struct {
+	db   *store.DB
+	deks tenantDEKs
+}
+
+var _ search.CursorKeys = cursorKeys{}
+
+// CursorKey implements search.CursorKeys.
+func (k cursorKeys) CursorKey(ctx context.Context, tid tenant.ID) ([]byte, error) {
+	var key []byte
+	err := k.db.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
+		dek, err := k.deks.DEK(ctx, tx, tid, 0)
+		if err != nil {
+			return err
+		}
+		defer dek.Destroy()
+		key, err = dek.Derive(tid, cursorKeyPurpose, 32)
+		return err
+	})
+	return key, err
 }

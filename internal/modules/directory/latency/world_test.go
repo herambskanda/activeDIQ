@@ -28,6 +28,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/directory/search"
+	"github.com/skenzeriq/activediq/internal/directory/search/searchtest"
 	"github.com/skenzeriq/activediq/internal/modules/directory"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitest"
@@ -399,10 +400,7 @@ func (w *world) newServer(ceil int) *server {
 	}); err != nil {
 		w.t.Fatal(err)
 	}
-	cur, err := search.NewEphemeralCursors()
-	if err != nil {
-		w.t.Fatal(err)
-	}
+	cur := searchtest.New(1)
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	svc := &search.Service{DB: w.db, Scopes: w.scopes(), Index: ix, Cursors: cur, Log: quiet}
 	hd := directory.Handlers{Searcher: svc, Log: quiet}

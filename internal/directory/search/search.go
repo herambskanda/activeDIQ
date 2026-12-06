@@ -89,7 +89,7 @@ type Service struct {
 	Scopes  ReadScopes
 	Index   Index
 	Fresh   Freshness
-	Cursors Cursors
+	Cursors CursorKeys
 	Log     *slog.Logger
 	Now     func() time.Time
 	// Timeout bounds one search; zero means DefaultTimeout.
@@ -239,11 +239,38 @@ func (s *Service) Search(ctx context.Context, c Call) (Result, error) {
 		}
 	}
 
+	// The cursor key is read at most once, and only when a cursor is verified or minted.
+	var cur *Cursors
+	cursors := func() (Cursors, error) {
+		if cur != nil {
+			return *cur, nil
+		}
+		if s.Cursors == nil {
+			return Cursors{}, ErrUnavailable
+		}
+		k, err := s.Cursors.CursorKey(ctx, c.Tenant)
+		if err == nil {
+			var cs Cursors
+			cs, err = NewCursors(k)
+			cur = &cs
+		}
+		clear(k)
+		if err != nil {
+			s.log().Error("directory search: cursor key unavailable", "error_class", "key")
+			return Cursors{}, ErrUnavailable
+		}
+		return *cur, nil
+	}
+
 	bind := cursorBinding{Query: prepared, Classes: classSet(parsed), Type: c.Type, Scopes: scopes}
 	var after *reportsql.SearchAfter
 	sent := 0
 	if c.Cursor != "" {
-		a, n, err := s.Cursors.Verify(c.Cursor, bind)
+		cs, err := cursors()
+		if err != nil {
+			return Result{}, err
+		}
+		a, n, err := cs.Verify(c.Cursor, bind)
 		if err != nil {
 			s.log().Info("directory search refused", "reason", CodeCursor)
 			return Result{}, err
@@ -281,12 +308,12 @@ func (s *Service) Search(ctx context.Context, c Call) (Result, error) {
 		return Result{}, s.indexError(ctx, err)
 	}
 
-	return s.assemble(ctx, c, scopes, types, prepared, bind, sent, res, meta)
+	return s.assemble(ctx, c, scopes, types, prepared, bind, sent, res, meta, cursors)
 }
 
 // assemble turns an index answer into the grouped result: freshness, presentation, counts and the next
 // cursor of each group that has more.
-func (s *Service) assemble(ctx context.Context, c Call, scopes reportsql.SearchScopes, types []reportsql.SearchType, prepared string, bind cursorBinding, sent int, res inventory.SearchResult, meta map[inventory.SearchRef]inventory.SearchMeta) (Result, error) {
+func (s *Service) assemble(ctx context.Context, c Call, scopes reportsql.SearchScopes, types []reportsql.SearchType, prepared string, bind cursorBinding, sent int, res inventory.SearchResult, meta map[inventory.SearchRef]inventory.SearchMeta, cursors func() (Cursors, error)) (Result, error) {
 	var err error
 	out := Result{Refine: res.Refine}
 	if s.Fresh != nil {
@@ -326,7 +353,11 @@ func (s *Service) assemble(ctx context.Context, c Call, scopes reportsql.SearchS
 				default:
 					b := bind
 					b.Type = t
-					if g.NextCursor, err = s.Cursors.Sign(last[t], total, b); err != nil {
+					cs, kerr := cursors()
+					if kerr != nil {
+						return Result{}, kerr
+					}
+					if g.NextCursor, err = cs.Sign(last[t], total, b); err != nil {
 						s.log().Error("directory search: cursor signing failed", "error_class", "internal")
 						return Result{}, err
 					}
@@ -450,8 +481,11 @@ func (s *Service) Recent(ctx context.Context, c Call) (Result, error) {
 	if err != nil {
 		return Result{}, s.indexError(ctx, err)
 	}
-	return s.assemble(ctx, c, scopes, types, "", cursorBinding{}, 0, res, meta)
+	return s.assemble(ctx, c, scopes, types, "", cursorBinding{}, 0, res, meta, noCursors)
 }
+
+// noCursors is the cursor source of a read that never pages (the recents palette): it mints nothing.
+func noCursors() (Cursors, error) { return Cursors{}, ErrUnavailable }
 
 // RecordOpened remembers that the caller opened an object page. The page's own authorisation has already
 // happened; a caller without an account (a token) records nothing.
