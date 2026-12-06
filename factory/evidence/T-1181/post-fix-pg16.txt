@@ -1,0 +1,29 @@
+=== RUN   Test_ou_subtree_counts_in_scope_only
+=== RUN   Test_ou_subtree_counts_in_scope_only/pg16
+--- PASS: Test_ou_subtree_counts_in_scope_only (930.98s)
+    --- PASS: Test_ou_subtree_counts_in_scope_only/pg16 (930.98s)
+=== RUN   Test_pso_fast_path_matches_full_plan
+=== RUN   Test_pso_fast_path_matches_full_plan/pg16
+=== RUN   Test_pso_fast_path_matches_full_plan/pg16/level_unread
+=== RUN   Test_pso_fast_path_matches_full_plan/pg16/level_low,_PSOs_unread
+=== RUN   Test_pso_fast_path_matches_full_plan/pg16/level_ok,_PSOs_unread
+=== RUN   Test_pso_fast_path_matches_full_plan/pg16/dirty_closure
+=== RUN   Test_pso_fast_path_matches_full_plan/pg16/clean
+=== RUN   Test_pso_fast_path_matches_full_plan/pg16/level_unread_(PSO_present)
+=== RUN   Test_pso_fast_path_matches_full_plan/pg16/level_low,_PSOs_unread_(PSO_present)
+=== RUN   Test_pso_fast_path_matches_full_plan/pg16/level_ok,_PSOs_unread_(PSO_present)
+=== RUN   Test_pso_fast_path_matches_full_plan/pg16/dirty_closure_(PSO_present)
+=== RUN   Test_pso_fast_path_matches_full_plan/pg16/clean_(PSO_present)
+--- PASS: Test_pso_fast_path_matches_full_plan (125.05s)
+    --- PASS: Test_pso_fast_path_matches_full_plan/pg16 (125.05s)
+        --- PASS: Test_pso_fast_path_matches_full_plan/pg16/level_unread (6.51s)
+        --- PASS: Test_pso_fast_path_matches_full_plan/pg16/level_low,_PSOs_unread (25.86s)
+        --- PASS: Test_pso_fast_path_matches_full_plan/pg16/level_ok,_PSOs_unread (69.84s)
+        --- PASS: Test_pso_fast_path_matches_full_plan/pg16/dirty_closure (4.27s)
+        --- PASS: Test_pso_fast_path_matches_full_plan/pg16/clean (2.49s)
+        --- PASS: Test_pso_fast_path_matches_full_plan/pg16/level_unread_(PSO_present) (2.93s)
+        --- PASS: Test_pso_fast_path_matches_full_plan/pg16/level_low,_PSOs_unread_(PSO_present) (3.81s)
+        --- PASS: Test_pso_fast_path_matches_full_plan/pg16/level_ok,_PSOs_unread_(PSO_present) (2.85s)
+        --- PASS: Test_pso_fast_path_matches_full_plan/pg16/dirty_closure_(PSO_present) (3.84s)
+        --- PASS: Test_pso_fast_path_matches_full_plan/pg16/clean_(PSO_present) (2.64s)
+PASS

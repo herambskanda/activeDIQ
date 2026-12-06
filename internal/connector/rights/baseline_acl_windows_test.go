@@ -9,6 +9,7 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/skenzeriq/activediq/internal/platform/ownerfile"
 	"golang.org/x/sys/windows"
 )
 
@@ -42,12 +43,12 @@ func widenForTest(t *testing.T, p string) {
 
 // Acceptance 1 (T-0537): run on the Windows lab (make lab ... / a Windows host); logs icacls output.
 func TestWindowsBaselineAndRecordDACL(t *testing.T) {
-	d := t.TempDir()
+	d := stateDir(t)
 	bp, rp := filepath.Join(d, "baseline.json"), filepath.Join(d, "records.log")
-	if err := (FileBaselineStore{bp}).Save(&Baseline{VerificationID: "v1"}); err != nil {
+	if err := (FileBaselineStore{d, "baseline.json"}).Save(&Baseline{VerificationID: "v1"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := (FileRecordSink{rp}).WriteShrink(t.Context(), ShrinkRecord{Event: "tier0_set_shrink"}); err != nil {
+	if err := (FileRecordSink{d, "records.log"}).WriteShrink(t.Context(), ShrinkRecord{Event: "tier0_set_shrink"}); err != nil {
 		t.Fatal(err)
 	}
 	self, err := windows.GetCurrentProcessToken().GetTokenUser()
@@ -84,7 +85,7 @@ func TestWindowsBaselineAndRecordDACL(t *testing.T) {
 		}
 	}
 	// Positive path (T-0577 QA): a file the store just wrote loads and round-trips.
-	got, err := (FileBaselineStore{bp}).Load()
+	got, err := (FileBaselineStore{d, "baseline.json"}).Load()
 	if err != nil {
 		t.Fatalf("Load of own baseline: %v", err)
 	}
@@ -93,7 +94,25 @@ func TestWindowsBaselineAndRecordDACL(t *testing.T) {
 	}
 	// Negative path: widened DACL is refused with the typed error.
 	widenForTest(t, bp)
-	if _, err := (FileBaselineStore{bp}).Load(); !errors.Is(err, ErrBaselineUnsafe) {
+	if _, err := (FileBaselineStore{d, "baseline.json"}).Load(); !errors.Is(err, ErrBaselineUnsafe) {
 		t.Fatalf("Load of widened baseline: got %v, want ErrBaselineUnsafe", err)
+	}
+}
+
+// T-1339 AC1 (Windows lab): a state directory whose parent lets BUILTIN\Users create or delete
+// children is refused by Load, Save and the sink, and nothing is written. Run on the Windows lab.
+func TestWindowsFileStoresRefuseUntrustedParent(t *testing.T) {
+	dir := stateDir(t)
+	if out, err := exec.Command("icacls", filepath.Dir(dir), "/grant", "*S-1-5-32-545:(OI)(CI)(M)").CombinedOutput(); err != nil {
+		t.Fatalf("icacls grant: %v\n%s", err, out)
+	}
+	if err := (FileBaselineStore{dir, "baseline.json"}).Save(&Baseline{VerificationID: "v1"}); !errors.Is(err, ownerfile.ErrParentUnsafe) {
+		t.Fatalf("Save: got %v", err)
+	}
+	if _, err := (FileBaselineStore{dir, "baseline.json"}).Load(); !errors.Is(err, ErrBaselineUnsafe) {
+		t.Fatalf("Load: got %v", err)
+	}
+	if err := (FileRecordSink{dir, "records.log"}).WriteShrink(t.Context(), ShrinkRecord{Event: "tier0_set_shrink"}); !errors.Is(err, ErrBaselineUnsafe) {
+		t.Fatalf("sink: got %v", err)
 	}
 }

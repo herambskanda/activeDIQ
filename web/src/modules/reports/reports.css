@@ -141,3 +141,164 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.rp-subjects {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--diq-space-3);
+  margin-block: var(--diq-space-4);
+  max-inline-size: 40rem;
+}
+.rp-subjects > :first-child {
+  inline-size: 100%;
+}
+
+/* The change-history row detail pane (inside DetailDock). */
+.rp-detail__sec {
+  display: flex;
+  flex-direction: column;
+  gap: var(--diq-space-2);
+}
+.rp-detail__h {
+  margin: 0;
+  font-size: var(--diq-text-micro);
+  font-weight: var(--diq-weight-semibold);
+  letter-spacing: var(--diq-tracking-label);
+  text-transform: uppercase;
+  color: var(--diq-text-2);
+}
+.rp-detail__kv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--diq-space-1) var(--diq-space-4);
+  margin: 0;
+}
+.rp-detail__kv dt {
+  color: var(--diq-text-2);
+}
+.rp-detail__kv dd {
+  margin: 0;
+}
+.rp-detail__counts,
+.rp-detail__sides {
+  margin: 0;
+}
+.rp-detail__sides {
+  display: flex;
+  gap: var(--diq-space-2);
+}
+.rp-detail__names {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rp-detail__foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-2);
+  align-items: center;
+}
+
+/* Export, schedule sheet, schedules list and detail (T-0967). */
+/* Export, schedule and schedules list (T-0967). */
+.rp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-3);
+  align-items: center;
+  margin: var(--diq-space-3) 0;
+}
+.rp-actions > .diq-hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+.rp-exports {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rp-exports p {
+  margin: var(--diq-space-1) 0;
+}
+.rp-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--diq-space-4);
+  padding: var(--diq-space-4);
+}
+.rp-sheet__h {
+  margin: 0 0 var(--diq-space-2);
+  font-size: var(--diq-text-micro);
+  letter-spacing: var(--diq-tracking-label);
+  text-transform: uppercase;
+  color: var(--diq-text-2);
+}
+.rp-sheet__actions {
+  display: flex;
+  gap: var(--diq-space-3);
+}
+.rp-preview,
+.rp-diff {
+  margin: 0;
+}
+.rp-diff > div {
+  display: grid;
+  grid-template-columns: minmax(8ch, 1fr) minmax(0, 3fr);
+  gap: var(--diq-space-3);
+  padding: var(--diq-space-1) 0;
+  border-bottom: var(--diq-border) solid var(--diq-line);
+}
+.rp-diff dt {
+  color: var(--diq-text-2);
+}
+.rp-diff dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.rp-diff del {
+  color: var(--diq-text-2);
+}
+.rp-diff ins {
+  text-decoration: none;
+  font-weight: var(--diq-weight-medium);
+}
+.rp-problems {
+  margin: 0;
+  padding-inline-start: var(--diq-space-4);
+  color: var(--diq-crit);
+}
+.rp-error {
+  margin: 0;
+  color: var(--diq-crit);
+}
+.rp-bulk {
+  display: flex;
+  gap: var(--diq-space-3);
+  align-items: center;
+  margin: 0 0 var(--diq-space-3);
+}
+.rp-recipients {
+  inline-size: 100%;
+  border-collapse: collapse;
+}
+.rp-recipients th,
+.rp-recipients td {
+  padding: var(--diq-space-2);
+  text-align: start;
+  vertical-align: top;
+  border-bottom: var(--diq-border) solid var(--diq-line);
+}
+.rp-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rp-file {
+  margin-bottom: var(--diq-space-4);
+}
+.rp-file__name {
+  margin: 0 0 var(--diq-space-2);
+  font-size: var(--diq-text-body);
+}

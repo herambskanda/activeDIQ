@@ -16,7 +16,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Focus is never removed: a 2 px cobalt ring on every focusable element (WCAG 2.4.7, 2.4.11, 1.4.11). */
+/* Focus is never removed: a 2 px teal ring on every focusable element (WCAG 2.4.7, 2.4.11, 1.4.11). */
 :focus-visible {
   outline: var(--diq-focus-width) solid var(--diq-focus);
   outline-offset: var(--diq-focus-offset);

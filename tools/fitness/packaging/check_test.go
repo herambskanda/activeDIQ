@@ -183,3 +183,34 @@ func TestBuiltMsiTables(t *testing.T) {
 		}
 	}
 }
+
+// T-1214: a set ADIQ_SERVER_MSI with no msidump must fail, not skip.
+func TestBuiltMsiFailsWithoutMsidump(t *testing.T) {
+	msi := filepath.Join(t.TempDir(), "Server.msi")
+	if err := os.WriteFile(msi, []byte("not read: msidump is absent"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir()) // an empty directory: no msidump
+	v := checkBuiltMsi(msi)
+	if len(v) != 1 || !strings.Contains(v[0], "msidump is not installed") || !strings.Contains(v[0], "msitools") {
+		t.Fatalf("want one clear msidump-missing failure, got %v", v)
+	}
+	if v := checkBuiltMsi(""); len(v) != 0 {
+		t.Fatalf("an unset ADIQ_SERVER_MSI is 'not asked' here (main's -require-built-msi enforces it), got %v", v)
+	}
+	if v := checkBuiltMsi(filepath.Join(t.TempDir(), "missing.msi")); len(v) != 1 || !strings.Contains(v[0], "ADIQ_SERVER_MSI") {
+		t.Fatalf("a named MSI that does not exist must fail, got %v", v)
+	}
+}
+
+func TestRequireBuiltMsi(t *testing.T) {
+	if v := requireBuiltMsi(true, ""); len(v) != 1 || !strings.Contains(v[0], "ADIQ_SERVER_MSI is not set") {
+		t.Fatalf("CI/release asked for the built-MSI check and none was named: want a failure, got %v", v)
+	}
+	if v := requireBuiltMsi(true, "x.msi"); len(v) != 0 {
+		t.Fatalf("an MSI was named: %v", v)
+	}
+	if v := requireBuiltMsi(false, ""); len(v) != 0 {
+		t.Fatalf("not required: %v", v)
+	}
+}

@@ -1,0 +1,70 @@
+=== NAME  Test_reports_library_batch2_at_scale/pg16
+    reports_library_batch2_scale_test.go:49: flush 1000 took 1m18.464s
+    reports_library_batch2_scale_test.go:49: flush 100 took 9.665s
+    reports_library_batch2_scale_test.go:112: setup and load of 26100 objects took 5m37s
+    reports_library_batch2_scale_test.go:167: pwd-01/expired (0 subjects): 9250 rows in 963ms
+    reports_library_batch2_scale_test.go:167: pwd-01/soon (0 subjects): 3500 rows in 1.089s
+    reports_library_batch2_scale_test.go:167: pwd-01/never (0 subjects): 0 rows in 348ms
+    reports_library_batch2_scale_test.go:167: pwd-01/must_change (0 subjects): 0 rows in 370ms
+    reports_library_batch2_scale_test.go:167: pwd-02/changed (0 subjects): 7500 rows in 162ms
+    reports_library_batch2_scale_test.go:167: pwd-02/unchanged (0 subjects): 0 rows in 39ms
+    reports_library_batch2_scale_test.go:167: grp-01/all (0 subjects): 1000 rows in 715ms
+    reports_library_batch2_scale_test.go:167: grp-01/security (0 subjects): 1000 rows in 881ms
+    reports_library_batch2_scale_test.go:167: grp-01/distribution (0 subjects): 0 rows in 24ms
+    reports_library_batch2_scale_test.go:167: grp-01/type_scope (0 subjects): 1000 rows in 880ms
+    reports_library_batch2_scale_test.go:167: grp-01/no_members (0 subjects): 0 rows in 185ms
+    reports_library_batch2_scale_test.go:167: grp-01/managed (0 subjects): 0 rows in 24ms
+    reports_library_batch2_scale_test.go:167: grp-01/unmanaged (0 subjects): 1000 rows in 991ms
+    reports_library_batch2_scale_test.go:167: grp-01/top (0 subjects): 25 rows in 665ms
+    reports_library_batch2_scale_test.go:167: grp-01/recently_created (0 subjects): 0 rows in 29ms
+    reports_library_batch2_scale_test.go:167: grp-04/users (0 subjects): 0 rows in 112ms
+    reports_library_batch2_scale_test.go:167: grp-04/computers (0 subjects): 5000 rows in 185ms
+    reports_library_batch2_scale_test.go:167: cmp-01/all (0 subjects): 5000 rows in 134ms
+    reports_library_batch2_scale_test.go:167: cmp-01/enabled (0 subjects): 0 rows in 18ms
+    reports_library_batch2_scale_test.go:167: cmp-01/disabled (0 subjects): 0 rows in 18ms
+    reports_library_batch2_scale_test.go:167: cmp-01/workstation (0 subjects): 3333 rows in 87ms
+    reports_library_batch2_scale_test.go:167: cmp-01/domain_controller (0 subjects): 0 rows in 39ms
+    reports_library_batch2_scale_test.go:167: cmp-01/delegation (0 subjects): 0 rows in 24ms
+    reports_library_batch2_scale_test.go:167: cmp-01/os (0 subjects): 5000 rows in 144ms
+    reports_library_batch2_scale_test.go:167: cmp-01/recently_created (0 subjects): 0 rows in 18ms
+    reports_library_batch2_scale_test.go:167: cmp-02/inactive (0 subjects): 0 rows in 25ms
+    reports_library_batch2_scale_test.go:167: cmp-02/active (0 subjects): 0 rows in 26ms
+    reports_library_batch2_scale_test.go:167: ctc-01/all (0 subjects): 0 rows in 20ms
+    reports_library_batch2_scale_test.go:167: ctc-01/mail_enabled (0 subjects): 0 rows in 20ms
+    reports_library_batch2_scale_test.go:167: ctc-01/recently_created (0 subjects): 0 rows in 15ms
+    reports_library_batch2_scale_test.go:167: ou-01/all (0 subjects): 101 rows in 86ms
+    reports_library_batch2_scale_test.go:167: ou-01/empty (0 subjects): 100 rows in 91ms
+    reports_library_batch2_scale_test.go:167: ou-01/users_only (0 subjects): 0 rows in 82ms
+    reports_library_batch2_scale_test.go:167: ou-01/computers_only (0 subjects): 0 rows in 114ms
+    reports_library_batch2_scale_test.go:167: ou-01/recently_created (0 subjects): 0 rows in 22ms
+    reports_library_batch2_scale_test.go:167: usr-12/all_managers (0 subjects): 2000 rows in 170ms
+    reports_library_batch2_scale_test.go:167: usr-13/more_than_one (0 subjects): 20000 rows in 1.214s
+    reports_library_batch2_scale_test.go:167: usr-13/with_primary (0 subjects): 20000 rows in 1.148s
+    reports_library_batch2_scale_test.go:167: usr-13/effective (0 subjects): 20000 rows in 1.813s
+    reports_library_batch2_scale_test.go:167: grp-06/only_domain_users (0 subjects): 0 rows in 268ms
+    reports_library_batch2_scale_test.go:167: cmp-04/dns_host_name (0 subjects): 200 rows in 77ms
+    reports_library_batch2_scale_test.go:167: usr-12/manager_based (2 subjects): 20 rows in 203ms
+    reports_library_batch2_scale_test.go:167: grp-02/members (1 subjects): 41 rows in 199ms
+    reports_library_batch2_scale_test.go:167: grp-02/detailed (1 subjects): 369 rows in 208ms
+    reports_library_batch2_scale_test.go:167: grp-02/detailed (20 subjects): 4430 rows in 437ms
+    reports_library_batch2_scale_test.go:167: grp-02/users (1 subjects): 360 rows in 195ms
+    reports_library_batch2_scale_test.go:167: grp-03/groups_for_users (1 subjects): 2 rows in 219ms
+    reports_library_batch2_scale_test.go:167: grp-03/groups_for_users (100 subjects): 971 rows in 254ms
+    reports_library_batch2_scale_test.go:212: plan ou-01/all:         ->  Seq Scan on directory_objects t (actual rows=101 loops=1)
+    reports_library_batch2_scale_test.go:212: plan ou-01/all:                                                   ->  Parallel Seq Scan on directory_objects sub (actual rows=13052 loops=2)
+    reports_library_batch2_scale_test.go:212: plan ou-01/all: Execution Time: 65.953 ms
+    reports_library_batch2_scale_test.go:212: plan pwd-01/never:   ->  Seq Scan on directory_objects t (actual rows=0 loops=1)
+    reports_library_batch2_scale_test.go:212: plan pwd-01/never: Execution Time: 11715.652 ms
+    reports_library_batch2_scale_test.go:212: plan grp-02/members:                           ->  Parallel Seq Scan on directory_objects mbr (actual rows=13052 loops=2)
+    reports_library_batch2_scale_test.go:212: plan grp-02/members: Execution Time: 2119.955 ms
+    reports_library_batch2_scale_test.go:212: plan grp-01/no_members:   ->  Seq Scan on directory_objects t (actual rows=0 loops=1)
+    reports_library_batch2_scale_test.go:212: plan grp-01/no_members:           ->  Seq Scan on directory_objects mgr (never executed)
+    reports_library_batch2_scale_test.go:212: plan grp-01/no_members:                       ->  Seq Scan on directory_objects mem_2 (actual rows=26103 loops=1)
+    reports_library_batch2_scale_test.go:212: plan grp-01/no_members: Execution Time: 2101.242 ms
+    reports_library_batch2_scale_test.go:212: plan usr-12/all_managers:   ->  Seq Scan on directory_objects t (actual rows=2000 loops=1)
+    reports_library_batch2_scale_test.go:212: plan usr-12/all_managers: Execution Time: 1340.126 ms
+--- PASS: Test_reports_library_batch2_at_scale (12.54s)
+    --- PASS: Test_reports_library_batch2_at_scale/pg18 (257.46s)
+    --- PASS: Test_reports_library_batch2_at_scale/pg16 (377.55s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/modules/reports/library	405.097s

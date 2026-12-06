@@ -2,6 +2,7 @@ package write
 
 import (
 	"context"
+	"github.com/skenzeriq/activediq/internal/connector/provider"
 	"os"
 	"runtime"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/connector/tier0"
+	"github.com/skenzeriq/activediq/internal/directory/accountkind"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/dn"
 	"github.com/skenzeriq/activediq/internal/directory/sd"
@@ -87,13 +89,40 @@ func TestNonTier0IsUnsupported(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("%v", got)
 	}
+	// T-1624 wired kinds 4 to 6, so Describe reports PLAN and APPLY SUPPORTED (CC-WK-30); the
+	// unspecified kind used above is still not in the table.
 	for _, c := range got {
-		if c.GetState() != connectorv1.SupportState_SUPPORT_STATE_UNSUPPORTED {
+		// CC-WK-30: SUPPORTED once the first kinds are wired (T-1583); a kind with no row, and
+		// WRITE_KIND_UNSPECIFIED above, still answers CAPABILITY_UNSUPPORTED.
+		if c.GetState() != connectorv1.SupportState_SUPPORT_STATE_SUPPORTED {
 			t.Errorf("%s reported %s", c.GetOperation(), c.GetState())
 		}
 	}
-	if len(operations) != 0 {
-		t.Fatal("the operation table must be empty until a kind ticket adds a row")
+	// Kinds 1-3 (object create, update, delete; T-1623), kinds 4-6 (object move, rename, restore; T-1624) and
+	// the four account kinds (T-1583) are the registered rows; a new kind ticket adds its own.
+	want := map[connectorv1.WriteKind]bool{
+		connectorv1.WriteKind_WRITE_KIND_OBJECT_CREATE: true, connectorv1.WriteKind_WRITE_KIND_OBJECT_UPDATE: true,
+		connectorv1.WriteKind_WRITE_KIND_OBJECT_DELETE: true, connectorv1.WriteKind_WRITE_KIND_OBJECT_MOVE: true,
+		connectorv1.WriteKind_WRITE_KIND_OBJECT_RENAME: true, connectorv1.WriteKind_WRITE_KIND_OBJECT_RESTORE: true,
+	}
+	for _, sp := range accountkind.Specs() {
+		want[sp.Kind] = true
+	}
+	// Kinds 11 and 12 (group member add and remove; T-1913); kind 13 is an accountkind spec.
+	want[connectorv1.WriteKind_WRITE_KIND_GROUP_MEMBER_ADD] = true
+	want[connectorv1.WriteKind_WRITE_KIND_GROUP_MEMBER_REMOVE] = true
+	if len(operations) != len(want) || len(want) != 13 {
+		t.Fatalf("operation table holds %d kinds, want 13 (kinds 1-6, the five account kinds and kinds 11-12)", len(operations))
+	}
+	for k := range operations {
+		if !want[k.Kind] || k.Provider != connectorv1.ProviderKind_PROVIDER_KIND_AD {
+			t.Errorf("unexpected kind %s/%s in the operation table", k.Provider, k.Kind)
+		}
+	}
+	for k := range want {
+		if _, ok := operations[adKey(k)]; !ok {
+			t.Errorf("kind %s has no operation row", k)
+		}
 	}
 }
 
@@ -234,19 +263,19 @@ func TestEvidenceBoundToObject(t *testing.T) {
 		return &connectorv1.Tier0Context{Statements: []*connectorv1.CorrelationStatement{peersStmt(id, t0time, goodPeer(false))}}
 	}
 	r := newRig(t, &run)
-	r.prov.anchors[id] = Anchors{Source: [][]byte{[]byte("someone else")}}
+	r.prov.anchors[id] = provider.Anchors{Source: [][]byte{[]byte("someone else")}}
 	_, err := r.h.Plan(context.Background(), planReq(id, mkCtx()))
 	wantTier0(t, err, connectorv1.Tier0RefusalStage_TIER0_REFUSAL_STAGE_CONTEXT_CONTRADICTED)
 
 	r = newRig(t, &run)
-	r.prov.anchors[id] = Anchors{Source: [][]byte{[]byte("anchor")}}
+	r.prov.anchors[id] = provider.Anchors{Source: [][]byte{[]byte("anchor")}}
 	_, err = r.h.Plan(context.Background(), planReq(id, mkCtx()))
 	if connErr(t, err).GetCode() != connectorv1.ErrorCode_ERROR_CODE_CAPABILITY_UNSUPPORTED {
 		t.Fatalf("matching evidence: %v", err)
 	}
 
 	r = newRig(t, &run)
-	r.prov.anchErr = ErrNoAnchors
+	r.prov.anchErr = provider.ErrNoAnchors
 	_, err = r.h.Plan(context.Background(), planReq(id, mkCtx()))
 	wantTier0(t, err, connectorv1.Tier0RefusalStage_TIER0_REFUSAL_STAGE_LIVE_REREAD)
 }
@@ -319,7 +348,7 @@ func TestRatchetAppendFailureClosesGate(t *testing.T) {
 }
 
 func TestFileBaselineIsDurableAndPrivate(t *testing.T) {
-	fb := &FileBaseline{Path: t.TempDir() + "/baseline.jsonl", Recorder: &memRecorder{}}
+	fb := &FileBaseline{Path: privDir(t) + "/baseline.jsonl", Recorder: &memRecorder{}}
 	if err := fb.Append(connID, []Mark{{Object: mk(1), Basis: tier0.C16, Source: "request", Revision: 3}}); err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +356,7 @@ func TestFileBaselineIsDurableAndPrivate(t *testing.T) {
 	if err != nil || st.Mode().Perm() != 0o600 || st.Size() == 0 {
 		t.Fatalf("%v %v", st, err)
 	}
-	bad := &FileBaseline{Path: t.TempDir() + "/missing-dir/x", Recorder: &memRecorder{}}
+	bad := &FileBaseline{Path: privDir(t) + "/missing-dir/x", Recorder: &memRecorder{}}
 	if bad.Append(connID, []Mark{{Object: mk(1), Basis: tier0.C16}}) == nil {
 		t.Fatal("append to an unwritable path must fail")
 	}
@@ -441,7 +470,7 @@ func withTestOp(r *rig, touched ...byte) *recordedOp {
 	rec := &recordedOp{}
 	k := connectorv1.WriteKind(1)
 	r.prov.guard = &stubGuard{} // allows; the guard's own tests are in propwrite_test.go
-	r.h.ops = map[connectorv1.WriteKind]WriteOp{k: {
+	r.h.ops = map[opKey]WriteOp{adKey(k): {
 		PropertyWrite: declare(adUpdateTitle, nil),
 		Touched: func(target guidT, _ *connectorv1.WriteChange) ([]guidT, error) {
 			out := []guidT{target}
@@ -475,7 +504,7 @@ func TestKnownKindTouchedSetAndStep9(t *testing.T) {
 	tgt, second := mk(40), mk(41)
 	mkReq := func(c *connectorv1.Tier0Context) *connectorv1.ApplyRequest {
 		q := applyReq(tgt, c)
-		q.Kind = 1
+		q.Kind, q.Change = 1, testChange()
 		return q
 	}
 	// second touched object has no statement: CONTEXT_MISSING at step 6, op never reached.
@@ -523,10 +552,10 @@ func TestStep9ReportsBasis(t *testing.T) {
 	tgt := mk(43)
 	withTestOp(r)
 	q := applyReq(tgt, ctxFor(tgt))
-	q.Kind = 1
+	q.Kind, q.Change = 1, testChange()
 	// Replace the fake's behaviour after the write: tier0 with C2, no error.
-	r.h.ops[1] = func() WriteOp {
-		w := r.h.ops[1]
+	r.h.ops[adKey(1)] = func() WriteOp {
+		w := r.h.ops[adKey(1)]
 		inner := w.Apply
 		w.Apply = func(ctx context.Context, a Authorised, req *connectorv1.ApplyRequest) (*connectorv1.ApplyResponse, error) {
 			r.prov.tier0[tgt] = []Basis{tier0.C2}
@@ -550,7 +579,7 @@ func TestPlanThroughKnownKind(t *testing.T) {
 	rec := withTestOp(r)
 	tgt := mk(42)
 	q := planReq(tgt, ctxFor(tgt))
-	q.Kind = 1
+	q.Kind, q.Change = 1, testChange()
 	resp, err := r.h.Plan(context.Background(), q)
 	if err != nil || rec.plan != 1 || len(resp.GetTier0().GetEvaluated()) != 1 || resp.GetTier0().GetVerificationId() == nil {
 		t.Fatalf("%v %v %d", resp, err, rec.plan)
@@ -608,14 +637,14 @@ func TestStep9UsesDesignatedSet(t *testing.T) {
 	r := newRig(t, &run)
 	withTestOp(r)
 	q := applyReq(tgt, ctxFor(tgt))
-	q.Kind = 1
-	w := r.h.ops[1]
+	q.Kind, q.Change = 1, testChange()
+	w := r.h.ops[adKey(1)]
 	inner := w.Apply
 	w.Apply = func(ctx context.Context, a Authorised, req *connectorv1.ApplyRequest) (*connectorv1.ApplyResponse, error) {
 		r.prov.members = map[guid.GUID][]guid.GUID{grp: {tgt}} // joins during the write window
 		return inner(ctx, a, req)
 	}
-	r.h.ops[1] = w
+	r.h.ops[adKey(1)] = w
 	resp, err := r.h.Apply(context.Background(), q)
 	if err != nil {
 		t.Fatal(err)
@@ -633,7 +662,7 @@ func TestFileBaselineWidenedIsRecorded(t *testing.T) {
 		t.Skip("DACL widening is covered by the ownerfile windows tests")
 	}
 	rec := &memRecorder{}
-	fb := &FileBaseline{Path: t.TempDir() + "/baseline.jsonl", Recorder: rec}
+	fb := &FileBaseline{Path: privDir(t) + "/baseline.jsonl", Recorder: rec}
 	m := []Mark{{Object: mk(1), Basis: tier0.C16, Source: "request"}}
 	if err := fb.Append(connID, m); err != nil {
 		t.Fatal(err)
@@ -669,7 +698,7 @@ func TestFileBaselineWidenedIsRecorded(t *testing.T) {
 
 // json/v2 omitempty keeps numeric 0; the baseline line must still omit a zero revision (v1 bytes).
 func TestFileBaselineOmitsZeroRevision(t *testing.T) {
-	fb := &FileBaseline{Path: t.TempDir() + "/baseline.jsonl", Recorder: &memRecorder{}}
+	fb := &FileBaseline{Path: privDir(t) + "/baseline.jsonl", Recorder: &memRecorder{}}
 	if err := fb.Append(connID, []Mark{{Object: mk(1), Basis: tier0.C16, Source: "run"}, {Object: mk(2), Basis: tier0.C16, Source: "request", Revision: 3}}); err != nil {
 		t.Fatal(err)
 	}

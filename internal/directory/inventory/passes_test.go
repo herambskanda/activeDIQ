@@ -85,7 +85,7 @@ func (e *env) suspend(t *testing.T, c inventory.ConnectionID) {
 // AC-09: a quiet domain, no changes for 24 hours, successful passes: the watermark is the last pass and
 // the state is not stale.
 func TestFreshnessQuietDomainIsNotStale(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		now := t1.Add(24 * time.Hour)
 		// The last (and only) change was observed 24 hours ago; passes ran since, finding nothing.
@@ -124,7 +124,7 @@ func TestFreshnessQuietDomainIsNotStale(t *testing.T) {
 // AC-10: resync_required and paused (the NC's own, or the connection's suspension) are stale with age and
 // cause, and the other NCs are still reported.
 func TestFreshnessResyncAndPausedAreStaleAndOthersStillReported(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		now := t1.Add(10 * time.Hour)
 		okAt, rsAt, pzAt := now.Add(-3*time.Minute), now.Add(-3*time.Hour), now.Add(-90*time.Minute)
@@ -173,7 +173,7 @@ func TestFreshnessResyncAndPausedAreStaleAndOthersStillReported(t *testing.T) {
 
 // A suspended connection reads as paused without any write to inventory, and a recent pass does not hide it.
 func TestFreshnessSuspendedConnectionIsPaused(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		now := t1.Add(time.Hour)
 		if err := e.pass(t, e.adA, nc1, now.Add(-time.Minute)); err != nil {
@@ -189,7 +189,7 @@ func TestFreshnessSuspendedConnectionIsPaused(t *testing.T) {
 
 // AC-11: a connection that never completed a first sync is skipped and not in the oldest watermark.
 func TestFreshnessNeverSyncedIsSkipped(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		now := t1.Add(time.Hour)
 		synced := now.Add(-10 * time.Minute)
@@ -223,7 +223,7 @@ func TestFreshnessNeverSyncedIsSkipped(t *testing.T) {
 
 // AC-08: several covered NCs, as_of is the oldest covered watermark, whichever connection holds it.
 func TestFreshnessAsOfIsTheOldestCoveredWatermark(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		now := t1.Add(time.Hour)
 		other := e.conn(t, e.a, connection.KindADForest, connection.TransportLDAPS)
@@ -247,7 +247,7 @@ func TestFreshnessAsOfIsTheOldestCoveredWatermark(t *testing.T) {
 }
 
 func TestRecordPassIsMonotonicAndValidated(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		at := t1
 		if err := e.pass(t, e.adA, nc1, at); err != nil {
@@ -301,7 +301,7 @@ func TestRecordPassIsMonotonicAndValidated(t *testing.T) {
 }
 
 func TestFreshnessFailsClosed(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		now := t1
@@ -339,7 +339,7 @@ func TestFreshnessFailsClosed(t *testing.T) {
 
 // Ingest records the pass on the last batch only, for a quiet cycle as well, and a failed cycle records none.
 func TestIngestRecordsPassOnLastBatchOnly(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ing := inventory.Ingester{Classifier: stubClassifier{at: t1}}
 		run := func(c inventory.Cycle) error {
@@ -377,6 +377,56 @@ func TestIngestRecordsPassOnLastBatchOnly(t *testing.T) {
 		}
 		if r := e.fresh(t, t1.Add(2*time.Hour), 0, e.adA); !r.Label.AsOf.Equal(t1.Add(30 * time.Minute)) {
 			t.Fatalf("rolled back: %+v", r.Label)
+		}
+	})
+}
+
+// T-1879: a pass's refused entries are a finding next to Freshness; a clean newer pass clears it, an older
+// pass never replaces a newer one, and only the closed shape (GUID, attribute name, code) can be stored.
+func TestRefusalFindingLifecycleAndShape(t *testing.T) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		rec := func(c inventory.ConnectionID, p inventory.PassRefusals, at time.Time) error {
+			return e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error { return w.RecordRefusals(ctx, tx, c, p, at) })
+		}
+		read := func() []inventory.RefusalFinding {
+			fs, err := e.r.RefusalFindings(context.Background(), e.a, []inventory.ConnectionID{e.adA})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return fs
+		}
+		ent := []inventory.RefusedEntry{{Object: usr1, Attr: "userAccountControl", Code: "type"}, {Attr: "objectGUID", Code: "bad_guid"}}
+		if err := rec(e.adA, inventory.PassRefusals{NC: nc1, Count: 7, Omitted: 5, Entries: ent}, t1); err != nil {
+			t.Fatal(err)
+		}
+		fs := read()
+		if len(fs) != 1 || fs[0].Count != 7 || fs[0].Omitted != 5 || len(fs[0].Entries) != 2 || fs[0].Entries[0] != ent[0] || fs[0].Entries[1] != ent[1] {
+			t.Fatalf("finding = %+v", fs)
+		}
+		// An older pass changes nothing.
+		if err := rec(e.adA, inventory.PassRefusals{NC: nc1}, t1.Add(-time.Hour)); err != nil || len(read()) != 1 {
+			t.Fatalf("older pass: %v %+v", err, read())
+		}
+		// Another tenant sees none.
+		if fs, err := e.r.RefusalFindings(context.Background(), e.b, []inventory.ConnectionID{e.adB}); err != nil || len(fs) != 0 {
+			t.Fatalf("tenant B: %+v %v", fs, err)
+		}
+		// A clean newer pass clears it.
+		if err := rec(e.adA, inventory.PassRefusals{NC: nc1}, t1.Add(time.Hour)); err != nil || len(read()) != 0 {
+			t.Fatalf("clean pass: %v %+v", err, read())
+		}
+		// Only the closed shape is stored: a value-shaped attribute or code, an inconsistent count, a bad GUID.
+		for name, p := range map[string]inventory.PassRefusals{
+			"value as attr": {NC: nc1, Count: 1, Entries: []inventory.RefusedEntry{{Attr: "CN=Bob Smith,DC=x", Code: "type"}}},
+			"value as code": {NC: nc1, Count: 1, Entries: []inventory.RefusedEntry{{Attr: "dn", Code: "Secret Value 42"}}},
+			"bad guid":      {NC: nc1, Count: 1, Entries: []inventory.RefusedEntry{{Object: "nope", Attr: "dn", Code: "type"}}},
+			"count":         {NC: nc1, Count: 3, Entries: ent},
+			"too many":      {NC: nc1, Count: 1001, Entries: make([]inventory.RefusedEntry, 1001)},
+		} {
+			if err := rec(e.adA, p, t1.Add(2*time.Hour)); !errors.Is(err, inventory.ErrInvalid) {
+				t.Fatalf("%s: %v, want ErrInvalid", name, err)
+			}
 		}
 	})
 }

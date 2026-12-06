@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { collectContributions, matchRoute, type PaletteEntry, type WebModule } from "./modules";
+import {
+  collectContributions,
+  matchRoute,
+  type PaletteEntry,
+  type Registrar,
+  type WebModule,
+} from "./modules";
 
 const Screen = () => null;
 const mod = (id: string, ...paths: string[]): WebModule => ({
@@ -147,5 +153,26 @@ describe("matchRoute", () => {
   it("does not match the prefix itself, a sibling or nothing", () => {
     expect(matchRoute(routes, "/c/x")).toBeUndefined();
     expect(matchRoute(routes, "/ab")).toBeUndefined();
+  });
+});
+
+describe("nav entries", () => {
+  const mod = (id: string, reg: (r: Registrar) => void): WebModule => ({ id, register: reg });
+  const Dummy = Screen;
+  it("collects entries in order and rejects a duplicate id or an unregistered route", () => {
+    const ok = mod("a", (r) => {
+      r.route({ path: "/a", component: Dummy });
+      r.nav({ id: "a.one", label: "A", route: "/a", requires: "a.run" });
+    });
+    expect(collectContributions([ok]).nav).toEqual([
+      { id: "a.one", label: "A", route: "/a", requires: "a.run" },
+    ]);
+    const dup = mod("b", (r) => {
+      r.route({ path: "/b", component: Dummy });
+      r.nav({ id: "a.one", label: "B", route: "/b" });
+    });
+    expect(() => collectContributions([ok, dup])).toThrow(/already registered/);
+    const dead = mod("c", (r) => r.nav({ id: "c.x", label: "C", route: "/nowhere" }));
+    expect(() => collectContributions([dead])).toThrow(/no module registered/);
   });
 });

@@ -141,8 +141,9 @@ func (s *Service) execute(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, 
 	if !ok || def.SHA256 != r.DefinitionSHA256 {
 		return &runFailure{reason: FailDefinitionRetired}
 	}
-	if def.Def.PerDC != nil {
-		return &runFailure{reason: FailInternal} // per-DC runs are row B8's
+	perDC := def.Def.PerDC != nil
+	if perDC && (s.PerDC == nil || s.PerDCDCs == nil) {
+		return &runFailure{reason: FailConnectionUnavailable} // no way to read the DCs is wired
 	}
 	rp, err := s.Codec.Decode(r.Params, def.Def)
 	if err != nil {
@@ -152,7 +153,7 @@ func (s *Service) execute(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, 
 	if err != nil {
 		return err
 	}
-	if q.Hash() != r.QueryHash || q.PerDCWhere != nil {
+	if q.Hash() != r.QueryHash || (q.PerDCWhere != nil && !perDC) {
 		return &runFailure{reason: FailInternal}
 	}
 	cols := make([]report.Column, len(q.Columns))
@@ -161,7 +162,7 @@ func (s *Service) execute(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, 
 		if !ok {
 			return &runFailure{reason: FailInternal}
 		}
-		if _, perDC := c.Source.(report.PerDC); perDC {
+		if c.IsPerDC() && !perDC {
 			return &runFailure{reason: FailInternal}
 		}
 		cols[i] = c
@@ -190,14 +191,25 @@ func (s *Service) execute(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, 
 		if err != nil {
 			return err
 		}
-		err = s.store(ctx, jt, tid, r, attempt, def, q, cols, colIDs, fp0, fr, now, rowCap)
+		var pd *perDCStage
+		sq := q
+		if perDC {
+			if pd, sq, err = newPerDCStage(def, q); err != nil {
+				return err
+			}
+			pd.cap = s.perDCCap()
+		}
+		err = s.store(ctx, jt, tid, r, attempt, def, sq, cols, colIDs, fp0, fr, now, rowCap, pd)
 		if errors.Is(err, errScopeMoved) && try < 2 {
 			continue
 		}
 		if errors.Is(err, errScopeMoved) {
 			return &runFailure{reason: FailInternal}
 		}
-		return err
+		if err != nil || pd == nil {
+			return err
+		}
+		return s.readDCs(ctx, jt, r, attempt, def, q, cols, colIDs, pd, fr)
 	}
 }
 
@@ -224,8 +236,10 @@ func (s *Service) covered(scope authz.ReadScope, narrowed []authz.ObjectID) []au
 }
 
 // store is T2: one transaction holds the snapshot, the rows and the final state.
+//
+// A per-DC run (pd set) stops after the candidates are stored and leaves the run running: reports.md §6.5 stage 1.
 func (s *Service) store(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, r Run, attempt int, def Definition, q report.Query,
-	cols []report.Column, colIDs []string, fp0 [32]byte, fr FreshnessRecord, now time.Time, rowCap int) error {
+	cols []report.Column, colIDs []string, fp0 [32]byte, fr FreshnessRecord, now time.Time, rowCap int, pd *perDCStage) error {
 	return jt.Run(ctx, func(ctx context.Context, t store.Tx) error {
 		// 2.1 the scope, now
 		scope, err := s.scopeOf(ctx, t, tid, r.Chain)
@@ -243,8 +257,18 @@ func (s *Service) store(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, r 
 			return errStopped
 		}
 		// 2.3 freshness was read before this snapshot opened, so as_of never claims newer data
-		// 2.4 compile
-		cq, err := reportsql.Compile(q, def.SQL, scope, reportsql.Inputs{Now: now, Limit: rowCap + 1})
+		// 2.4 compile; a change-history run also reads what its row detail freezes (detail.go)
+		var fz *freezer
+		if pd == nil {
+			if fz, q, err = newFreezer(def, q); err != nil {
+				return err
+			}
+		}
+		pats, err := s.patterns(ctx, t)
+		if err != nil {
+			return err
+		}
+		cq, err := reportsql.Compile(q, def.SQL, scope, reportsql.Inputs{Now: now, Limit: rowCap + 1, ServiceAccountPatterns: pats})
 		switch {
 		case errors.Is(err, reportsql.ErrScopeTooLarge):
 			return &runFailure{reason: FailScopeTooLarge}
@@ -255,26 +279,43 @@ func (s *Service) store(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, r 
 		dig := export.NewDigester(colIDs)
 		hidden := map[string]int64{}
 		var stored, hiddenN, ordinal int64
-		var keys, cells, sorts []string
+		var keys, cells, sorts, details []string
 		var ords []int64
 		flush := func(ctx context.Context) error {
 			if len(keys) == 0 {
 				return nil
 			}
-			if _, err := t.Exec(ctx, insertRows, r.ID.String(), keys, ords, cells, sorts); err != nil {
+			var err error
+			if fz != nil {
+				_, err = t.Exec(ctx, insertRowsDetail, r.ID.String(), keys, ords, cells, sorts, details)
+			} else {
+				_, err = t.Exec(ctx, insertRows, r.ID.String(), keys, ords, cells, sorts)
+			}
+			if err != nil {
 				return err
 			}
-			keys, ords, cells, sorts = keys[:0], ords[:0], cells[:0], sorts[:0]
+			keys, ords, cells, sorts, details = keys[:0], ords[:0], cells[:0], sorts[:0], details[:0]
 			return nil
 		}
 		delivered, err := reportsql.Exec(ctx, t, cq, BatchSize, func(ctx context.Context, rows []report.Row) error {
 			for _, row := range rows {
-				if g := firstHidden(row.Hidden); g >= 0 {
+				if g := firstHidden(row.Hidden, q.Hidden); g >= 0 {
 					hidden[q.Hidden[g].ID]++
 					hiddenN++
 					continue
 				}
-				cj, err := jsonv2.Marshal(row.Cells)
+				// A listed group is counted for the header and its row stays.
+				for g, in := range row.Hidden {
+					if in && q.Hidden[g].Listed {
+						hidden[q.Hidden[g].ID]++
+					}
+				}
+				if pd != nil {
+					if err := pd.candidate(row, len(cols)); err != nil {
+						return err
+					}
+				}
+				cj, err := jsonv2.Marshal(row.Cells[:len(cols)])
 				if err != nil {
 					return err
 				}
@@ -289,9 +330,16 @@ func (s *Service) store(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, r 
 					return err
 				}
 				keys, ords, cells, sorts = append(keys, row.Key), append(ords, ordinal), append(cells, string(cj)), append(sorts, string(sj))
+				if fz != nil {
+					dj, err := fz.detail(row)
+					if err != nil {
+						return err
+					}
+					details = append(details, dj)
+				}
 				ordinal++
 				stored++
-				dig.Row(typed(row.Cells))
+				dig.Row(typed(row.Cells[:len(cols)]))
 			}
 			return flush(ctx)
 		})
@@ -307,50 +355,67 @@ func (s *Service) store(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, r 
 		if delivered > int64(rowCap) {
 			// Refuse and explain (FR-18): count the whole result in this doomed transaction for the message.
 			total := delivered
-			if cc, err := reportsql.CompileCount(q, def.SQL, scope, reportsql.Inputs{Now: now}); err == nil {
+			if cc, err := reportsql.CompileCount(q, def.SQL, scope, reportsql.Inputs{Now: now, ServiceAccountPatterns: pats}); err == nil {
 				if n, err := reportsql.Count(ctx, t, cc); err == nil {
 					total = n
 				}
 			}
 			return &runFailure{reason: FailRowCapExceeded, detail: map[string]int64{"cap": int64(rowCap), "rows": total}}
 		}
-		// 2.7 finish in the same transaction
-		hj, _ := jsonv2.Marshal(hidden)
-		fj, _ := jsonv2.Marshal(fr)
+		if err := s.freezeMembers(ctx, t, r, fz, scope, now); err != nil {
+			return err
+		}
 		sa := ScopeApplied{Summary: scope.Summary(), Reasons: cq.ScopeReasons()}
 		if stored == 0 {
 			sa.EmptyReason = emptyReason(cq.ScopeReasons())
 		}
+		if pd != nil {
+			// A per-DC run commits its candidates here and reads the DCs next (§6.5).
+			pd.hidden, pd.hiddenN, pd.stored, pd.sa, pd.fp, pd.scope = hidden, hiddenN, stored, sa, fp, scope
+			return nil
+		}
+		// 2.7 finish in the same transaction
+		hj, _ := jsonv2.Marshal(hidden)
+		fj, _ := jsonv2.Marshal(fr)
 		saj, _ := jsonv2.Marshal(sa)
 		asOf := now
 		if fr.AsOf != nil {
 			asOf = *fr.AsOf
 		}
 		sum := dig.Sum()
-		tag, err := t.Exec(ctx, succeedRun, r.ID.String(), attempt, stored, stored+hiddenN, string(hj), sum[:], asOf, string(fj), string(saj), now, now.Add(ResultRetention))
+		keep, err := RetentionIn(ctx, t)
+		if err != nil {
+			return err
+		}
+		tag, err := t.Exec(ctx, succeedRun, r.ID.String(), attempt, stored, stored+hiddenN, string(hj), sum[:], asOf, string(fj), string(saj), now, now.Add(keep))
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() != 1 {
 			return errStopped
 		}
-		return s.Audit.Append(ctx, t, audit.Event{ID: "run:" + r.ID.String() + ":completed", Kind: KindCompleted, At: now, Actor: r.Chain,
-			Target: authority.TargetRef{GUID: r.ID.String(), Class: "report_run"}, Component: Component, Outcome: audit.Success,
-			Details: sortDetails([]chain.Detail{
-				{Key: "definition", Value: r.DefinitionID + "@" + strconv.Itoa(r.DefinitionVer)},
-				{Key: "digest", Value: hexOf(sum[:])},
-				{Key: "preset", Value: r.Preset},
-				{Key: "query_hash", Value: hexOf(r.QueryHash[:])},
-				{Key: "row_count", Value: strconv.FormatInt(stored, 10)},
-				{Key: "run_id", Value: r.ID.String()},
-				{Key: "scope_fingerprint", Value: hexOf(fp[:])},
-			})})
+		return s.appendCompleted(ctx, t, r, now, sum, stored, fp)
 	})
 }
 
-func firstHidden(h []bool) int {
+// appendCompleted is the completed event of a run (reports.md §10); extra details are per-DC coverage.
+func (s *Service) appendCompleted(ctx context.Context, t store.Tx, r Run, now time.Time, sum [32]byte, rows int64, fp [32]byte, extra ...chain.Detail) error {
+	return s.Audit.Append(ctx, t, audit.Event{ID: "run:" + r.ID.String() + ":completed", Kind: KindCompleted, At: now, Actor: r.Chain,
+		Target: authority.TargetRef{GUID: r.ID.String(), Class: "report_run"}, Component: Component, Outcome: audit.Success,
+		Details: sortDetails(append([]chain.Detail{
+			{Key: "definition", Value: r.DefinitionID + "@" + strconv.Itoa(r.DefinitionVer)},
+			{Key: "digest", Value: hexOf(sum[:])},
+			{Key: "preset", Value: r.Preset},
+			{Key: "query_hash", Value: hexOf(r.QueryHash[:])},
+			{Key: "row_count", Value: strconv.FormatInt(rows, 10)},
+			{Key: "run_id", Value: r.ID.String()},
+			{Key: "scope_fingerprint", Value: hexOf(fp[:])},
+		}, extra...))})
+}
+
+func firstHidden(h []bool, groups []report.HiddenGroup) int {
 	for i, x := range h {
-		if x {
+		if x && !groups[i].Listed {
 			return i
 		}
 	}
@@ -429,4 +494,11 @@ func LabelText(state string, stale []StaleEntry) string {
 		return "Stale"
 	}
 	return "Not synced yet"
+}
+
+func (s *Service) patterns(ctx context.Context, t store.Tx) ([]store.LikePattern, error) {
+	if s.Patterns == nil {
+		return nil, nil
+	}
+	return s.Patterns.Load(ctx, t)
 }

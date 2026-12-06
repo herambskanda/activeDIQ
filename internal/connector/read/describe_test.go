@@ -3,9 +3,11 @@ package read_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/skenzeriq/activediq/internal/connector/ad"
+	"github.com/skenzeriq/activediq/internal/connector/provider"
 	"github.com/skenzeriq/activediq/internal/connector/read"
 	"github.com/skenzeriq/activediq/internal/connector/write"
 	"github.com/skenzeriq/activediq/internal/directory/attr/sid"
@@ -27,6 +29,9 @@ type describing struct {
 
 func (d *describing) Topology(context.Context) (*ad.Topology, error) { return d.top, d.err }
 
+// IsSamba answers true, the label of a source that cannot tell (rule 7 never reports SUPPORTED then).
+func (d *describing) IsSamba(context.Context) (bool, error) { return true, nil }
+
 func describeReq() *connectorv1.DescribeRequest {
 	return &connectorv1.DescribeRequest{Connection: &connectorv1.ConnectionRef{ConnectionId: "c1", DirectoryIdentity: ident}}
 }
@@ -45,12 +50,31 @@ func TestDescribeServesNamingContextsAndLimits(t *testing.T) {
 		},
 		Limits: ad.ServerLimits{MaxPageSize: 1000, MaxValueRange: 1500},
 	}}
-	resp, err := start(t, d).Describe(context.Background(), describeReq())
+	resp, err := start(t, d, read.WithOperations(write.Capabilities)).Describe(context.Background(), describeReq())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if resp.GetContract() != "activediq.connector.v1" || resp.GetProviderKind() != connectorv1.ProviderKind_PROVIDER_KIND_AD {
 		t.Errorf("contract/provider = %q / %v", resp.GetContract(), resp.GetProviderKind())
+	}
+	// T-1583 AC1: APPLY and PLAN are SUPPORTED through Describe, naming the four account kinds.
+	var seen int
+	for _, o := range resp.GetOperations() {
+		if o.GetOperation() != connectorv1.Operation_OPERATION_PLAN && o.GetOperation() != connectorv1.Operation_OPERATION_APPLY {
+			continue
+		}
+		seen++
+		if o.GetState() != connectorv1.SupportState_SUPPORT_STATE_SUPPORTED {
+			t.Errorf("%v = %v", o.GetOperation(), o.GetState())
+		}
+		for _, k := range []string{"USER_PASSWORD_RESET", "USER_UNLOCK", "ACCOUNT_ENABLE", "ACCOUNT_DISABLE"} {
+			if !strings.Contains(o.GetReason(), k) {
+				t.Errorf("%v reason %q lacks %s", o.GetOperation(), o.GetReason(), k)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Errorf("operations = %v", resp.GetOperations())
 	}
 	if resp.GetLimits().GetMaxPageSize() != 1000 || resp.GetLimits().GetMaxValueRange() != 1500 {
 		t.Errorf("limits = %v", resp.GetLimits())
@@ -68,7 +92,7 @@ func TestDescribeServesNamingContextsAndLimits(t *testing.T) {
 		}
 	}
 	dom := ncs[0]
-	if got := string(dom.GetNcGuid().GetValue()); got != string(write.GUIDToWire(g(domGUID)).GetValue()) {
+	if got := string(dom.GetNcGuid().GetValue()); got != string(provider.GUIDToWire(g(domGUID)).GetValue()) {
 		t.Errorf("domain nc_guid is not the wire form of the objectGUID")
 	}
 	if string(dom.GetDomainSid().GetValue()) != string(s.Bytes()) || dom.GetDnsName() != "lab.test" || dom.GetNetbiosName() != "LAB" ||
@@ -85,7 +109,7 @@ func TestDescribeRefusals(t *testing.T) {
 	other := &connectorv1.DirectoryIdentity{Identity: &connectorv1.DirectoryIdentity_AdForest{AdForest: &connectorv1.AdForestIdentity{
 		ForestRootNcGuid: &connectorv1.Guid{Value: []byte("fedcba9876543210")}}}}
 	for name, c := range map[string]struct {
-		src  read.Source
+		src  provider.Provider
 		req  *connectorv1.DescribeRequest
 		want connectorv1.ErrorCode
 	}{
@@ -93,7 +117,7 @@ func TestDescribeRefusals(t *testing.T) {
 		"identity mismatch":       {good, &connectorv1.DescribeRequest{Connection: &connectorv1.ConnectionRef{ConnectionId: "c1", DirectoryIdentity: other}}, connectorv1.ErrorCode_ERROR_CODE_DIRECTORY_IDENTITY_MISMATCH},
 		"source without topology": {&src{dsa: dsaA}, describeReq(), connectorv1.ErrorCode_ERROR_CODE_CAPABILITY_UNSUPPORTED},
 		"directory unreachable":   {&describing{src: &src{dsa: dsaA}, err: ad.NewError(ad.CodeUnreachable)}, describeReq(), connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC},
-		"other DC after":          {&describing{src: &src{dsa: dsaA, dcAfter: dsaB}, top: &ad.Topology{}}, describeReq(), connectorv1.ErrorCode_ERROR_CODE_UNREACHABLE_DC},
+		"other DC after":          {&describing{src: &src{dsa: dsaA, dcAfter: dsaB}, top: &ad.Topology{}}, describeReq(), connectorv1.ErrorCode_ERROR_CODE_DC_PIN_MISMATCH},
 	} {
 		t.Run(name, func(t *testing.T) {
 			resp, err := start(t, c.src).Describe(context.Background(), c.req)

@@ -23,7 +23,7 @@ up)
   mkdir -p "$dir"; chmod 700 "$dir"; dir="$(cd "$dir" && pwd)"
   # 1. The console is embedded in the server binary (ADR-0001 tier W): build it unless the caller already did.
   if [ -z "$(find "$root/internal/webui/dist" -mindepth 1 ! -name .gitkeep -print -quit)" ]; then
-    (cd "$root" && make web-embed)
+    (cd "$root" && make web-embed) >&2   # build noise to stderr: stdout is only the directory (DIR=$(… up))
   fi
   # 2. The lab build: the only build that has `account add-passkey` (labpasskey_lab.go).
   (cd "$root" && go build -tags lab -o "$dir/server" ./cmd/server)
@@ -31,8 +31,17 @@ up)
   pgpass="$(openssl rand -hex 16)"; apppass="$(openssl rand -hex 16)"; ownpass="$(openssl rand -hex 16)"
   cid="$(docker run -d --rm -e POSTGRES_PASSWORD="$pgpass" -p 127.0.0.1::5432 "$PG_IMAGE")"
   echo "$cid" > "$dir/pg.cid"
-  for _ in $(seq 1 60); do docker exec "$cid" pg_isready -U postgres -q 2>/dev/null && break; sleep 1; done
-  docker exec "$cid" pg_isready -U postgres -q || die "PostgreSQL did not come up"
+  # The official postgres image starts a throwaway server to run initdb scripts, stops it, then
+  # starts the real one. pg_isready can pass against that throwaway server, so a client connecting
+  # right after can get "terminating connection due to administrator command" when it shuts down.
+  # Wait for "ready to accept connections" to appear twice in the log (init server, then real one)
+  # before trusting pg_isready.
+  pg_ready_count() { docker logs "$cid" 2>&1 | grep -c 'ready to accept connections' || true; }
+  for _ in $(seq 1 60); do
+    [ "$(pg_ready_count)" -ge 2 ] && docker exec "$cid" pg_isready -U postgres -q 2>/dev/null && break
+    sleep 1
+  done
+  [ "$(pg_ready_count)" -ge 2 ] || die "PostgreSQL did not come up"
   psql_() { docker exec -i "$cid" psql -v ON_ERROR_STOP=1 -q -U postgres "$@"; }
   psql_ -d postgres <<SQL
 CREATE ROLE activediq_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '$ownpass';
@@ -41,17 +50,51 @@ CREATE ROLE activediq_catrust NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPA
 GRANT activediq_catrust TO activediq_owner;
 CREATE DATABASE activediq OWNER activediq_owner;
 SQL
+  # lo_create and the other large-object functions are executable by PUBLIC and only the superuser may revoke
+  # that; the runtime role must not reach them (T-1352, store.Open refuses it).
+  psql_ -d activediq <<'SQL'
+DO $lo$
+DECLARE f record;
+BEGIN
+  FOR f IN SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args FROM pg_proc p
+    WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE 'lo\_%' OR p.proname IN ('loread', 'lowrite'))
+  LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION pg_catalog.%I(%s) FROM PUBLIC', f.proname, f.args);
+  END LOOP;
+END
+$lo$;
+SQL
+  # pg_notify, pg_logical_emit_message and the session-level advisory locks are open to PUBLIC too and are channels
+  # shared by every tenant (T-2558); the migration runner keeps pg_advisory_lock(bigint).
+  psql_ -d activediq <<'SQL'
+DO $ch$
+DECLARE f record;
+BEGIN
+  FOR f IN SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args FROM pg_proc p
+    WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname IN ('pg_notify', 'pg_logical_emit_message')
+      OR p.proname ~ '^pg_(try_)?advisory_lock(_shared)?$')
+  LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION pg_catalog.%I(%s) FROM PUBLIC', f.proname, f.args);
+  END LOOP;
+END
+$ch$;
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO activediq_owner;
+SQL
   for f in $(ls "$root"/migrations/*.sql | sort); do
     docker exec -i "$cid" psql -v ON_ERROR_STOP=1 -q -U activediq_owner -d activediq < "$f" >/dev/null || die "migration $(basename "$f") failed"
   done
   port="$(docker port "$cid" 5432/tcp | head -1 | sed 's/.*://')"
   # 4. The installation KEK (passphrase provider) and the server settings.
   mkdir -p "$dir/kek" "$dir/tls"; chmod 700 "$dir/kek" "$dir/tls"
+  # The lab chooses its custody model explicitly in the env file below (FF-KEY-3: shipped config never defaults it).
   openssl rand -hex 24 > "$dir/kek.pass"; chmod 600 "$dir/kek.pass"
   apiport="$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
+  # The lab harness provisions a passphrase keystore (kek.pass above), so it names that provider itself, per boot.
+  # It is a harness choice, not a default of the product (keys-custody-design: no default custody model).
+  kek_provider=passphrase
   cat > "$dir/env" <<ENV
 export ACTIVEDIQ_DATABASE_DSN='postgres://activediq_app:$apppass@127.0.0.1:$port/activediq?sslmode=disable'
-export ACTIVEDIQ_KEK_PROVIDER=passphrase
+export ACTIVEDIQ_KEK_PROVIDER=$kek_provider
 export ACTIVEDIQ_KEK_DIR='$dir/kek'
 export ACTIVEDIQ_KEK_PASSPHRASE_FILE='$dir/kek.pass'
 export ACTIVEDIQ_API_ADDR=127.0.0.1:$apiport
@@ -64,7 +107,7 @@ ENV
   chmod 600 "$dir/env"
   # shellcheck disable=SC1090,SC1091
   . "$dir/env"
-  "$dir/server" kek init
+  "$dir/server" kek init >&2
   # 5. Start it; wait for the readiness probe (this is process start-up, not test synchronisation).
   "$dir/server" > "$dir/server.log" 2>&1 &
   echo $! > "$dir/server.pid"

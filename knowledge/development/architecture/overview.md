@@ -55,6 +55,7 @@ ratified ADR disagree, the ADR wins.
 - [Threat model](threat-model.md) and [safe primitives](safe-primitives.md): why the connector is the only path.
 - [Module pages](modules/README.md): one page per feature module.
 - ADRs in `knowledge/development/decisions/`: stack, deployment, module system, API contract, operation pipeline.
+- [Factory merge workflow](factory-merge-workflow.md): stacked branches and merge order (ADR-0012).
 
 ## The console in the server binary (T-0686)
 
@@ -63,3 +64,7 @@ ratified ADR disagree, the ADR wins.
 `compose/server` passes it to `apihost.WithConsole`: a GET/HEAD outside `/api/` gets the file, or
 `index.html` for an extension-less client route, under a strict CSP; `/api/*` stays problem+json. A
 binary built without the console serves the API alone.
+
+## Windows service host (T-1022, WA4)
+
+On the `windows` profile `cmd/server` runs as the service `activeDIQServer` (`cmd/server/run_windows.go` → `internal/platform/svchost`). `svchost.Serve` is the portable lifecycle core (stop cancels the role's context and waits up to 25 s, under the SCM's 30 s timeout); `svc_windows.go` adapts it to the SCM and writes the Application log under source `activeDIQ Server`: 200 started, 201 stopped on request, 202 role failed (non-zero service exit code). From a console the same binary runs in the foreground. **Today the server role cannot complete boot on Windows:** the only built KEK provider (`passphrase`) refuses Windows (no DACL check, `kekopen_windows.go`), so the service starts, logs 200, fails closed with 202 and stops; the full role needs the Windows key providers of T-0527. The service lifecycle itself is lab-proved on WS2025 (`windows-lab-runs/T-1022-svchost-*.log`). The source and the service registration belong to the server MSI (T-0928); until it exists neither is installed, and a missing source degrades to no log lines, never to a failed start. Linux keeps `run_other.go` (SIGTERM, PID 1 of the container).

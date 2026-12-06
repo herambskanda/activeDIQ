@@ -38,7 +38,7 @@ func (e *env) registry(t *testing.T) *reportsql.Registry {
 }
 
 func Test_inventory_datasets_register(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		for _, id := range []string{"inventory.users", "inventory.computers"} {
@@ -52,7 +52,7 @@ func Test_inventory_datasets_register(t *testing.T) {
 // A dataset column that reads a secret attribute is refused at registration (D8, TM-TB15-T3), for every
 // name the writer refuses; the keys the inventory datasets read pass the same predicate.
 func Test_secret_attribute_keys_are_refused(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		var sc reportsql.Schema
 		if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) (err error) { sc, err = reportsql.CatalogSchema(ctx, tx); return }); err != nil {
@@ -118,6 +118,7 @@ func (e *env) policyTx(t *testing.T, fn func(ctx context.Context, tx store.Tx, w
 
 func days(n int64) *filetime.Interval { return &filetime.Interval{Ticks: n * 86400 * 10_000_000} }
 func mins(n int64) *filetime.Interval { return &filetime.Interval{Ticks: n * 60 * 10_000_000} }
+func lvl(n int) *int                  { return &n }
 func forever() *filetime.Interval     { return &filetime.Interval{Forever: true} }
 
 // hStructure writes the NC head, the OU the users live in and the container the PSOs live in. Both
@@ -126,7 +127,7 @@ func (e *env) hStructure(t *testing.T, c inventory.ConnectionID) {
 	t.Helper()
 	obs := []inventory.Observation{
 		{Object: inventory.GUID(hDom), NC: inventory.GUID(hDom), Kind: inventory.KindOther, Class: "domainDNS", State: inventory.ObjLive},
-		{Object: inventory.GUID(hOU), NC: inventory.GUID(hDom), Kind: inventory.KindOU, Class: "organizationalUnit", State: inventory.ObjLive,
+		{Object: inventory.GUID(hOU), NC: inventory.GUID(hDom), Kind: inventory.KindOU, Class: "organizationalUnit", State: inventory.ObjLive, DN: "OU=People,DC=example,DC=test", RDN: "OU=People",
 			Parent: inventory.GUID(hDom), Ancestry: []inventory.GUID{inventory.GUID(hDom)}},
 		{Object: inventory.GUID(hSys), NC: inventory.GUID(hDom), Kind: inventory.KindContainer, Class: "container", State: inventory.ObjLive,
 			Parent: inventory.GUID(hDom), Ancestry: []inventory.GUID{inventory.GUID(hDom)}},
@@ -147,6 +148,7 @@ type hUser struct {
 	pwdLastSet time.Time
 	expires    time.Time
 	spn        *bool
+	rodc       bool   // msDS-SecondaryKrbTgtNumber set
 	primary    string // a group GUID
 	kind       inventory.Kind
 	class      string
@@ -171,7 +173,7 @@ func (u hUser) obs() inventory.Observation {
 	return inventory.Observation{Object: inventory.GUID(u.guid), NC: inventory.GUID(hDom), Kind: k, Class: cl, State: inventory.ObjLive,
 		Parent: inventory.GUID(parent), Ancestry: anc, DN: "CN=" + u.sam + ",OU=People,DC=example,DC=test", RDN: "CN=" + u.sam,
 		SID: hSID(u.rid), SAMAccountName: u.sam, UserAccountControl: u.uac, InputsRead: u.read,
-		LockoutTime: u.lockout, PwdLastSet: u.pwdLastSet, AccountExpires: u.expires, HasSPN: u.spn,
+		LockoutTime: u.lockout, PwdLastSet: u.pwdLastSet, AccountExpires: u.expires, HasSPN: u.spn, RODCKrbtgt: &u.rodc,
 		PrimaryGroup: inventory.GUID(u.primary), WhenCreated: hBase.Add(-24 * time.Hour)}
 }
 
@@ -212,6 +214,10 @@ type hQuery struct {
 	limit   int
 	scope   authz.ReadScope
 	now     time.Time
+	// patterns are the tenant's service-account name patterns (reportsql.Inputs).
+	patterns []store.LikePattern
+	// plan, when set, is run as SET LOCAL statements before the query: it pins the planner (T-2025).
+	plan []string
 }
 
 type hResult struct {
@@ -235,7 +241,11 @@ func (e *env) run(t *testing.T, reg *reportsql.Registry, q hQuery) hResult {
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	in := reportsql.Inputs{Now: q.now, Limit: q.limit}
+	if e.firstScope == nil {
+		sc := q.scope
+		e.firstScope = &sc
+	}
+	in := reportsql.Inputs{Now: q.now, Limit: q.limit, ServiceAccountPatterns: q.patterns}
 	rowsQ, err := reportsql.Compile(rq, ds, q.scope, in)
 	if err != nil {
 		t.Fatalf("Compile: %v", err)
@@ -250,6 +260,11 @@ func (e *env) run(t *testing.T, reg *reportsql.Registry, q hQuery) hResult {
 		res.sql, res.args = append(res.sql, sql), append(res.args, args)
 	}
 	err = e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
+		for _, st := range q.plan {
+			if _, err := tx.Exec(ctx, st); err != nil {
+				return err
+			}
+		}
 		_, err := reportsql.Exec(ctx, tx, rowsQ, 500, func(_ context.Context, rows []report.Row) error {
 			for _, row := range rows {
 				k := strings.ToLower(row.Key)
@@ -278,7 +293,7 @@ func (e *env) run(t *testing.T, reg *reportsql.Registry, q hQuery) hResult {
 func cellKey(c report.Cell) string { return c.Tag() + ":" + string(c.DigestValue()) }
 
 func Test_inventory_users_smoke(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		e.hStructure(t, e.adA)
@@ -287,7 +302,7 @@ func Test_inventory_users_smoke(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.policyTx(t, func(ctx context.Context, tx store.Tx, w inventory.PolicyWriter) error {
-			return w.SetDomainPolicy(ctx, tx, e.adA, inventory.GUID(hDom), inventory.DomainPolicy{MaxPwdAge: days(42), LockoutDuration: mins(30), PSOsReadAt: hBase}, hBase)
+			return w.SetDomainPolicy(ctx, tx, e.adA, inventory.GUID(hDom), inventory.DomainPolicy{MaxPwdAge: days(42), LockoutDuration: mins(30), PSOsReadAt: hBase, FunctionalLevel: lvl(7)}, hBase)
 		})
 		cols := []report.ColumnID{"sam_account_name", "locked_out", "lockout_ends_at", "password_state", "password_expires_at", "days_to_password_expiry", "account_expired", "policy_source", "probable_service_account"}
 		res := e.run(t, reg, hQuery{dataset: inventory.DatasetUsers, cols: cols, scope: e.scopeNC(e.adA), now: hBase.Add(24 * time.Hour),

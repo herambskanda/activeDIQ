@@ -9,7 +9,11 @@ import (
 // call whose argument is not constant. A Fragment is never built from a request.
 //
 // Slots, filled by reportsql: {t} the base alias, {now} the run's bound now, {rel.<id>} a declared
-// relation, {in_scope.<anchor>} a MaskAnchor's scope flag. A fragment names no table.
+// relation, {in_scope.<anchor>} a MaskAnchor's scope flag,
+// {roll.<rollup>.<count>} a count the compiler aggregated once for the whole statement (Rollup),
+// {arg.<name>} a run input of kind Days or HourMask declared in Dataset.Args, bound as a numbered
+// parameter, {svc_patterns} the tenant's service-account name patterns as one bound text[] of escaped
+// LIKE patterns (read it with ILIKE ANY). A fragment names no table.
 type Fragment struct{ text string }
 
 // SQL builds a Fragment. text must be a compile-time constant.
@@ -26,18 +30,23 @@ func (f Fragment) String() string { return f.text }
 type SlotKind uint8
 
 const (
-	SlotLiteral SlotKind = iota // constant SQL text
-	SlotBase                    // {t}
-	SlotNow                     // {now}
-	SlotRel                     // {rel.<id>}
-	SlotInScope                 // {in_scope.<anchor>}
+	SlotLiteral     SlotKind = iota // constant SQL text
+	SlotBase                        // {t}
+	SlotNow                         // {now}
+	SlotRel                         // {rel.<id>}
+	SlotInScope                     // {in_scope.<anchor>}
+	SlotRoll                        // {roll.<rollup>.<count>}: the row's count from a Rollup, 0 when it has none
+	SlotArg                         // {arg.<name>}: a run input bound as $n (F-1)
+	SlotSvcPatterns                 // {svc_patterns}: the run's bound text[] of LIKE patterns
 )
 
 // Part is one piece of a parsed fragment: literal SQL, or a slot with its anchor/relation ID.
 type Part struct {
 	Kind SlotKind
 	Text string   // SlotLiteral only
-	ID   AnchorID // SlotRel and SlotInScope
+	ID   AnchorID // SlotRel, SlotInScope and SlotRoll (the rollup)
+	Name Ident    // SlotRoll: the count
+	Arg  string   // SlotArg
 }
 
 // Parts splits the fragment into literal text and slots. It returns an error for anything §3.3
@@ -108,12 +117,23 @@ func parseSlot(name string) (Part, error) {
 		return Part{Kind: SlotBase}, nil
 	case "now":
 		return Part{Kind: SlotNow}, nil
+	case "svc_patterns":
+		return Part{Kind: SlotSvcPatterns}, nil
 	}
 	if id, ok := strings.CutPrefix(name, "rel."); ok && AnchorID(id).Valid() {
 		return Part{Kind: SlotRel, ID: AnchorID(id)}, nil
 	}
+	if rest, ok := strings.CutPrefix(name, "roll."); ok {
+		id, cnt, found := strings.Cut(rest, ".")
+		if found && AnchorID(id).Valid() && Ident(cnt).Valid() {
+			return Part{Kind: SlotRoll, ID: AnchorID(id), Name: Ident(cnt)}, nil
+		}
+	}
 	if id, ok := strings.CutPrefix(name, "in_scope."); ok && AnchorID(id).Valid() {
 		return Part{Kind: SlotInScope, ID: AnchorID(id)}, nil
+	}
+	if n, ok := strings.CutPrefix(name, "arg."); ok && paramNamePattern.MatchString(n) {
+		return Part{Kind: SlotArg, Arg: n}, nil
 	}
 	return Part{}, verrf(CodeInvalidDataset, "fragment", "unknown slot {%s}", name)
 }

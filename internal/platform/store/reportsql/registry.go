@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/report"
 )
 
@@ -56,6 +57,13 @@ type rel struct {
 	where   *frag
 }
 
+// rollup is a report.Rollup over a built anchor, its kind and state columns quoted.
+type rollup struct {
+	src         report.Rollup
+	anchor      *anchor
+	kind, state string
+}
+
 type column struct {
 	src  report.Column
 	attr string // quoted column, Attr and JSONAttr
@@ -75,6 +83,7 @@ type dataset struct {
 	joins     []join
 	anchors   map[report.AnchorID]*anchor
 	rels      map[report.AnchorID]*rel
+	rolls     map[report.AnchorID]*rollup
 	cols      map[report.ColumnID]*column
 }
 
@@ -114,6 +123,20 @@ func (r *Registry) Dataset(id report.DatasetID) (Dataset, bool) {
 	return Dataset{d: d}, true
 }
 
+// Visible lists the datasets a runner may see, in registration order. A dataset whose RequiresPermission
+// the runner does not hold is left out entirely: hidden, not greyed (spec §5.3). held answers for the
+// runner; a nil held holds nothing.
+func (r *Registry) Visible(held func(authz.Permission) bool) []report.DatasetID {
+	var out []report.DatasetID
+	for _, id := range r.order {
+		need := r.ds[id].src.RequiresPermission
+		if need == "" || (held != nil && held(need)) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // IDs lists the registered datasets in registration order.
 func (r *Registry) IDs() []report.DatasetID { return slices.Clone(r.order) }
 
@@ -128,7 +151,7 @@ func buildDataset(opt Options, src report.Dataset) (*dataset, error) {
 		}
 	}
 	d := &dataset{src: src, base: quote(src.Base.Table),
-		anchors: map[report.AnchorID]*anchor{}, rels: map[report.AnchorID]*rel{}, cols: map[report.ColumnID]*column{}}
+		anchors: map[report.AnchorID]*anchor{}, rels: map[report.AnchorID]*rel{}, rolls: map[report.AnchorID]*rollup{}, cols: map[report.ColumnID]*column{}}
 	tableNames := map[string]bool{}
 	for _, t := range sch.Tables() {
 		tableNames[strings.ToLower(t)] = true
@@ -143,7 +166,11 @@ func buildDataset(opt Options, src report.Dataset) (*dataset, error) {
 			rowAnchors[a.ID] = true
 		}
 	}
-	env := &fragEnv{tables: tableNames, rowAnchors: rowAnchors, ids: map[string]bool{"t": true}}
+	args := map[string]report.ParamKind{}
+	for _, a := range src.Args {
+		args[a.Name] = a.Kind
+	}
+	env := &fragEnv{tables: tableNames, rowAnchors: rowAnchors, ids: map[string]bool{"t": true}, args: args, secretKey: opt.SecretKey}
 	dsTables := map[string]bool{string(src.Base.Table): true}
 	for _, t := range src.Tables {
 		dsTables[t] = true
@@ -151,6 +178,9 @@ func buildDataset(opt Options, src report.Dataset) (*dataset, error) {
 	for _, a := range src.Anchors {
 		env.ids[strings.ToLower(string(a.ID))] = true
 		dsTables[string(a.Table)] = true
+	}
+	for _, r := range src.Rollups {
+		env.ids[strings.ToLower(string(r.ID))] = true
 	}
 	for _, r := range src.Rels {
 		env.ids[strings.ToLower(string(r.ID))] = true
@@ -161,6 +191,14 @@ func buildDataset(opt Options, src report.Dataset) (*dataset, error) {
 	env.isColumn = func(name string) bool {
 		for t := range dsTables {
 			if _, ok := sch.Column(t, name); ok {
+				return true
+			}
+		}
+		return false
+	}
+	env.isJSON = func(name string) bool {
+		for t := range dsTables {
+			if k, ok := sch.Column(t, name); ok && k == KindJSON {
 				return true
 			}
 		}
@@ -186,6 +224,9 @@ func buildDataset(opt Options, src report.Dataset) (*dataset, error) {
 		aliases = append(aliases, string(a.ID))
 	}
 	for _, r := range src.Rels {
+		aliases = append(aliases, string(r.ID))
+	}
+	for _, r := range src.Rollups {
 		aliases = append(aliases, string(r.ID))
 	}
 	for _, id := range aliases {
@@ -217,6 +258,15 @@ func buildDataset(opt Options, src report.Dataset) (*dataset, error) {
 	if ta, ok := d.anchors["t"]; ok && ta.src.Table != src.Base.Table {
 		return nil, errors.New(`anchor "t" must be over the base table`)
 	}
+	if sc := src.ScopeClass; sc != "" {
+		ta, ok := d.anchors["t"]
+		if !ok || ta.src.Mode != report.RowAnchor {
+			return nil, errors.New(`a scope_class dataset needs a RowAnchor "t" over the base table`)
+		}
+		if k, ok := sch.Column(string(src.Base.Table), string(sc)); !ok || (k != KindEnum && k != KindText) {
+			return nil, fmt.Errorf("scope class column %q is not an enum or text column of %q", sc, src.Base.Table)
+		}
+	}
 	joined := map[report.AnchorID]bool{}
 	for i, j := range src.Base.Joins {
 		on, err := mkFrag(fmt.Sprintf("base.joins[%d]", i), j.On)
@@ -233,6 +283,21 @@ func buildDataset(opt Options, src report.Dataset) (*dataset, error) {
 		if a.Mode == report.RowAnchor && a.ID != "t" && !joined[a.ID] {
 			return nil, fmt.Errorf("RowAnchor %q is not joined into the FROM, so its scope could not be applied", a.ID)
 		}
+	}
+	for i, r := range src.Rollups {
+		a := d.anchors[r.Anchor]
+		ro := &rollup{src: r, anchor: a}
+		for _, c := range []struct {
+			dst *string
+			col report.Ident
+		}{{&ro.kind, r.Kind}, {&ro.state, r.State}} {
+			k, ok := sch.Column(string(a.src.Table), string(c.col))
+			if !ok || k != KindText && k != KindEnum {
+				return nil, fmt.Errorf("rollups[%d] %q: table %q has no text column %q", i, r.ID, a.src.Table, c.col)
+			}
+			*c.dst = quote(c.col)
+		}
+		d.rolls[r.ID] = ro
 	}
 	for i, r := range src.Rels {
 		cr := &rel{src: r, table: quote(r.Table)}

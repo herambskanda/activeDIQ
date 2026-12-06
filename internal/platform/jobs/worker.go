@@ -41,8 +41,13 @@ type WorkerConfig struct {
 	// RescueEvery and CleanEvery are the maintenance timers; both run under their platform lease.
 	// Defaults 30 s and 1 h. Retention is how long a finished job is kept. Default 7 days.
 	RescueEvery, CleanEvery, Retention time.Duration
-	// Batch bounds one Rescue or Clean pass. Default 500.
+	// Batch bounds one Rescue, Clean or schedule-tick pass. Default 500.
 	Batch int
+	// Schedules, when set, is ticked every TickEvery under the LeaseScheduleTick platform lease: each due
+	// stored schedule enqueues its job once (schedules.go). Nil means this worker fires no schedules.
+	Schedules *ScheduleTick
+	// TickEvery is the schedule tick period. Default 15 s.
+	TickEvery time.Duration
 
 	// Clock and Jitter are for tests. Jitter returns a value in [0, 1).
 	Clock  Clock
@@ -76,6 +81,7 @@ func (c *WorkerConfig) defaults() error {
 	def(&c.ShutdownGrace, 30*time.Second)
 	def(&c.RescueEvery, 30*time.Second)
 	def(&c.CleanEvery, time.Hour)
+	def(&c.TickEvery, 15*time.Second)
 	def(&c.Retention, 7*24*time.Hour)
 	switch {
 	case c.Concurrency < 1 || c.Concurrency > maxBatch:
@@ -84,7 +90,7 @@ func (c *WorkerConfig) defaults() error {
 		return invalid("worker batch %d is outside 1..%d", c.Batch, maxBatch)
 	case c.PollMin <= 0 || c.PollMax < c.PollMin:
 		return invalid("worker poll interval needs 0 < PollMin <= PollMax")
-	case c.ShutdownGrace <= 0 || c.RescueEvery <= 0 || c.CleanEvery <= 0 || c.Retention < 0:
+	case c.ShutdownGrace <= 0 || c.RescueEvery <= 0 || c.CleanEvery <= 0 || c.TickEvery <= 0 || c.Retention < 0:
 		return invalid("worker durations must be positive")
 	}
 	if c.Clock == nil {
@@ -123,6 +129,13 @@ func (w *Worker) Run(ctx context.Context) error {
 
 	var maint sync.WaitGroup
 	maint.Add(2)
+	if w.cfg.Schedules != nil {
+		maint.Add(1)
+		go func() {
+			defer maint.Done()
+			w.every(ctx, w.cfg.TickEvery, w.tick)
+		}()
+	}
 	go func() {
 		defer maint.Done()
 		w.every(ctx, w.cfg.RescueEvery, w.rescue)
@@ -256,5 +269,20 @@ func (w *Worker) clean(ctx context.Context) {
 		slog.Error("jobs: clean failed", "err", err)
 	case ran && n > 0:
 		slog.Info("jobs: cleaned finished jobs", "deleted", n)
+	}
+}
+
+func (w *Worker) tick(ctx context.Context) {
+	var res TickResult
+	ran, err := withLease(ctx, w.db, LeaseScheduleTick, w.cfg.Holder, func(ctx context.Context) error {
+		var e error
+		res, e = w.cfg.Schedules.Once(ctx, w.db, w.cfg.Batch)
+		return e
+	})
+	switch {
+	case err != nil && ctx.Err() == nil:
+		slog.Error("jobs: schedule tick failed", "err", err)
+	case ran && (res.Fired > 0 || res.Duplicates > 0):
+		slog.Info("jobs: fired due schedules", "fired", res.Fired, "duplicates", res.Duplicates)
 	}
 }

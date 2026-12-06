@@ -1,0 +1,27 @@
+    reports_library_batch2_scale_test.go:170: pwd-01/expired (0 subjects): 1850 rows in 253ms
+    reports_library_batch2_scale_test.go:170: pwd-01/soon (0 subjects): 700 rows in 289ms
+    reports_library_batch2_scale_test.go:170: pwd-01/never (0 subjects): 0 rows in 126ms
+    reports_library_batch2_scale_test.go:170: pwd-01/must_change (0 subjects): 0 rows in 113ms
+    reports_library_batch2_scale_test.go:170: grp-01/all (0 subjects): 1000 rows in 236ms
+    reports_library_batch2_scale_test.go:170: grp-01/security (0 subjects): 1000 rows in 233ms
+    reports_library_batch2_scale_test.go:170: grp-01/distribution (0 subjects): 0 rows in 11ms
+    reports_library_batch2_scale_test.go:170: grp-01/type_scope (0 subjects): 1000 rows in 201ms
+    reports_library_batch2_scale_test.go:170: grp-01/no_members (0 subjects): 0 rows in 40ms
+    reports_library_batch2_scale_test.go:170: grp-01/managed (0 subjects): 0 rows in 25ms
+    reports_library_batch2_scale_test.go:170: grp-01/unmanaged (0 subjects): 1000 rows in 233ms
+    reports_library_batch2_scale_test.go:170: grp-01/top (0 subjects): 25 rows in 147ms
+    reports_library_batch2_scale_test.go:170: grp-01/recently_created (0 subjects): 0 rows in 10ms
+    reports_library_batch2_scale_test.go:170: ou-01/all (0 subjects): 101 rows in 36ms
+    reports_library_batch2_scale_test.go:170: ou-01/empty (0 subjects): 100 rows in 30ms
+    reports_library_batch2_scale_test.go:170: ou-01/users_only (0 subjects): 0 rows in 29ms
+    reports_library_batch2_scale_test.go:170: ou-01/computers_only (0 subjects): 0 rows in 44ms
+    reports_library_batch2_scale_test.go:170: ou-01/recently_created (0 subjects): 0 rows in 10ms
+    reports_library_batch2_scale_test.go:170: grp-02/members (1 subjects): 9 rows in 60ms
+    reports_library_batch2_scale_test.go:170: grp-02/detailed (1 subjects): 81 rows in 91ms
+    reports_library_batch2_scale_test.go:170: grp-02/detailed (20 subjects): 958 rows in 96ms
+    reports_library_batch2_scale_test.go:170: grp-02/users (1 subjects): 72 rows in 79ms
+    reports_library_batch2_scale_test.go:170: grp-03/groups_for_users (1 subjects): 2 rows in 57ms
+    reports_library_batch2_scale_test.go:170: grp-03/groups_for_users (100 subjects): 971 rows in 117ms
+--- PASS: Test_reports_library_batch2_at_scale (4.55s)
+    --- PASS: Test_reports_library_batch2_at_scale/pg16 (235.09s)
+ok  	github.com/skenzeriq/activediq/internal/modules/reports/library	246.887s

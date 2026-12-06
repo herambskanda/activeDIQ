@@ -286,6 +286,8 @@ func TestPublicURLMustBeADomain(t *testing.T) {
 		"https://diq.example.com\"><x", "https://diq.exa'mple.com", "https://diq.example.com;evil", "https://*.example.com",
 		"https://-diq.example.com", "https://diq-.example.com", "https://diq_ex.com", "https://diq.exa mple.com",
 		"https://" + strings.Repeat("a", 64) + ".example.com",
+		// T-1013: xn-- labels that are not valid punycode A-labels.
+		"https://xn--zz.example.com", "https://xn--.example.com", "https://xn--a-.example.com", "https://diq.xn--zz",
 		"https://" + strings.Repeat(strings.Repeat("a", 60)+".", 5) + "com",
 	} {
 		_, err := config.Load(env(map[string]string{config.EnvPublicURL: bad}))

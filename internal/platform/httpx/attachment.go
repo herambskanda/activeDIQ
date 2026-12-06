@@ -26,6 +26,7 @@ const (
 	XLSX
 	HTML
 	PDF
+	PNG // a chart image (ADR-0014); a download, never a message attachment (mail embeds it inline)
 )
 
 var formats = map[Format]struct{ ext, mediaType string }{
@@ -33,6 +34,7 @@ var formats = map[Format]struct{ ext, mediaType string }{
 	XLSX: {".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
 	HTML: {".html", "text/html; charset=utf-8"},
 	PDF:  {".pdf", "application/pdf"},
+	PNG:  {".png", "image/png"},
 }
 
 // Typed errors. Both are returned before any header is written.
@@ -41,8 +43,9 @@ var (
 	ErrUnknownFormat = errors.New("httpx: unknown download format")
 	// ErrMissingStyleHash: an HTML download needs the SHA-256 of its single <style> block for its CSP.
 	ErrMissingStyleHash = errors.New("httpx: an HTML attachment needs WithStyleSHA256")
-	// ErrPartFormat: HTML is not attached to a message; its sandboxing policy is a response header.
-	ErrPartFormat = errors.New("httpx: HTML is not a message attachment format")
+	// ErrPartFormat: HTML and PNG are not attached to a message; HTML's sandboxing policy is a response header
+	// and a chart image travels inline (mail.Message.Chart).
+	ErrPartFormat = errors.New("httpx: HTML and PNG are not message attachment formats")
 )
 
 // MaxBaseRunes caps the base name (R5). A longer base is cut on a rune boundary: a label, not an input.
@@ -133,14 +136,14 @@ func partFileName(base string) string {
 // outgoing message, with the same file-name mapping and format table as Headers (EM-11): the
 // disposition is attachment, the name is the O3-mapped base plus the format's extension, and the
 // media type comes from the format. No resulting header line exceeds 998 octets (O7, EM-12): the
-// base is cut to MaxPartEncodedBase encoded octets. HTML is refused (ErrPartFormat). On error it sets
+// base is cut to MaxPartEncodedBase encoded octets. HTML and PNG are refused (ErrPartFormat). On error it sets
 // nothing.
 func PartHeaders(h textproto.MIMEHeader, base string, f Format) error {
 	spec, ok := formats[f]
 	if !ok {
 		return ErrUnknownFormat
 	}
-	if f == HTML {
+	if f == HTML || f == PNG {
 		return ErrPartFormat
 	}
 	name := partFileName(base) + spec.ext

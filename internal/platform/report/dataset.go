@@ -3,6 +3,8 @@ package report
 import (
 	"fmt"
 	"slices"
+
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 )
 
 // Dataset is a registered, read-only source of report rows (EP-8). It names tables its owner owns
@@ -14,10 +16,32 @@ type Dataset struct {
 	RowKey    Fragment        // unique per row within a run: object GUID, or an edge key
 	Anchors   []Anchor        // at least one RowAnchor; every RowAnchor must be in scope for the row to exist
 	Rels      []Rel           // every other relation a fragment may read, through {rel.<id>}
+	Rollups   []Rollup        // per-object counts computed in one pass, read through {roll.<id>.<count>}
 	Columns   []Column        //
 	Freshness FreshnessSource // which watermark says how current the rows are
 	Tables    []string        // every table any anchor or rel names; Boot checks the owner map
+	Args      []Arg           // the run inputs a fragment reads through {arg.<name>}
+	// RequiresPermission is a dataset-level gate in addition to reports.run: a runner that does not hold
+	// it does not see the dataset at all (hidden, not greyed) and cannot run it. Empty means none.
+	RequiresPermission authz.Permission
+	// ScopeClass names the base-table enum column (ScopeDirectory, ScopeStore, ScopeTenant) that trims
+	// rows by who may see them. Empty means every row is a directory row. It needs RequiresPermission.
+	ScopeClass Ident
 }
+
+// Arg declares a run input a fragment of the dataset reads as {arg.<Name>} (F-1). It is the
+// definition's parameter of that name; the value is bound, never text. Kind is Days or HourMask.
+type Arg struct {
+	Name string
+	Kind ParamKind
+}
+
+// The values of a ScopeClass column (audit-dataset-history spec §5.3).
+const (
+	ScopeDirectory = "directory" // visible when the runner's delegation scope covers the object
+	ScopeStore     = "store"     // our own configuration: only a runner holding the permission tenant-wide
+	ScopeTenant    = "tenant"    // no target: only a runner holding the permission tenant-wide
+)
 
 // Relation is the dataset's FROM.
 type Relation struct {
@@ -77,6 +101,38 @@ type Rel struct {
 	Where   Fragment
 }
 
+// RollupAxis says which objects a Rollup credits a row of its anchor to.
+type RollupAxis uint8
+
+const (
+	rollupInvalid   RollupAxis = iota
+	RollupAncestors            // every object in the row's ancestry: the subtree counts of a container
+	RollupParent               // the row's parent only: the direct children of a container
+)
+
+// Rollup counts, in one grouped pass over a FilterAnchor, how many of its live rows lie under each
+// object (by Axis), split by kind. It replaces a correlated count per base row, which the planner
+// answers with a scan of the anchor per row. The compiler joins the pass to the FROM only when a
+// fragment reads one of its counts; the anchor's scope applies, so a count holds in-scope rows only.
+// The anchor must project Kind and State.
+type Rollup struct {
+	ID     AnchorID
+	Anchor AnchorID
+	Axis   RollupAxis
+	Kind   Ident // the anchor's kind column
+	State  Ident // the anchor's state column
+	Live   string
+	Counts []RollupCount
+}
+
+// RollupCount is one count of a Rollup: the rows whose kind is in Kinds (or, with Except, not in
+// Kinds); no Kinds counts every live row.
+type RollupCount struct {
+	ID     Ident
+	Kinds  []string
+	Except bool
+}
+
 // EnumValue is one choice of an enum column.
 type EnumValue struct {
 	ID       string
@@ -99,6 +155,11 @@ type Column struct {
 	Default     bool
 	Count       bool     // Derived only: counts other objects; RP11 compares it
 	UnknownWhen ColumnID // Derived non-enum only: the state column whose unknown_input_missing makes this cell unknown
+
+	// Grouping flags (reports.md §3.2, EB-5); all false by default. Dataset.Validate enforces their rules.
+	Groupable bool // may be a Group key or a count_distinct target
+	Numeric   bool // TypeInt: sum, avg, min and max may read it
+	Multi     bool // TypeTextList: one cell holds many values, so it is never Groupable
 }
 
 // ColumnSource is sealed: Attr, JSONAttr, Derived or PerDC.
@@ -117,10 +178,15 @@ type JSONAttr struct {
 // Derived is evaluated in the query from constant SQL with slots.
 type Derived struct{ SQL Fragment }
 
-// PerDC is filled after the query from a live per-DC read, never from SQL (contract §6.5).
+// PerDC is filled after the query from a live per-DC read, never from SQL (contract §6.5). Part says
+// which part of the read the column shows; the zero value is the aggregate itself.
 type PerDC struct {
 	Attr PerDCAttr
 	Agg  PerDCAgg
+	Part PerDCPart
+	// Of is the attribute whose aggregate picks the DC for PartAtWinner (the failure count on the DC of the
+	// latest failed logon); it is unused by every other part.
+	Of PerDCAttr
 }
 
 func (Attr) columnSource()     {}
@@ -136,6 +202,7 @@ const (
 	FreshNCWatermark                 // the last successful sync pass of the covered naming contexts
 	FreshPolicyRead                  // the last read of the policy inputs
 	FreshPerDC                       // a live per-DC read
+	FreshProjection                  // the watermark of a derived projection table (history.audit_events)
 	freshEnd
 )
 
@@ -174,6 +241,14 @@ func (d Dataset) Validate() error {
 	}
 	if d.Freshness <= freshInvalid || d.Freshness >= freshEnd {
 		return bad("freshness", "no freshness source")
+	}
+	if d.ScopeClass != "" {
+		if !d.ScopeClass.Valid() {
+			return bad("scopeClass", "invalid column %q", d.ScopeClass)
+		}
+		if d.RequiresPermission == "" {
+			return bad("scopeClass", "a scope_class dataset must name RequiresPermission")
+		}
 	}
 	if len(d.Tables) == 0 {
 		return bad("tables", "no tables listed")
@@ -259,6 +334,14 @@ func (d Dataset) Validate() error {
 			}
 		}
 	}
+	rolls := map[AnchorID]map[Ident]bool{} // filled by the rollups loop below, before any fragment is checked
+	argKinds := map[string]bool{}
+	for i, a := range d.Args {
+		if !paramNamePattern.MatchString(a.Name) || argKinds[a.Name] || a.Kind != ParamDays && a.Kind != ParamHourMask {
+			return bad(fmt.Sprintf("args[%d]", i), "arg %q is malformed, duplicated or not a Days or HourMask kind", a.Name)
+		}
+		argKinds[a.Name] = true
+	}
 	// Fragments: every slot must be declared, and only MaskAnchors have in_scope.
 	checkFrag := func(path string, f Fragment) error {
 		parts, err := f.Parts()
@@ -274,6 +357,14 @@ func (d Dataset) Validate() error {
 			case SlotRel:
 				if _, isAnchor := anchors[pt.ID]; !(rels[pt.ID] || isAnchor && pt.ID != "t") {
 					return bad(path, "{rel.%s} is not declared", pt.ID)
+				}
+			case SlotRoll:
+				if !rolls[pt.ID][pt.Name] {
+					return bad(path, "{roll.%s.%s} is not declared", pt.ID, pt.Name)
+				}
+			case SlotArg:
+				if !argKinds[pt.Arg] {
+					return bad(path, "{arg.%s} is not declared in Dataset.Args", pt.Arg)
 				}
 			case SlotInScope:
 				if a, ok := anchors[pt.ID]; !ok || a.Mode != MaskAnchor {
@@ -298,6 +389,38 @@ func (d Dataset) Validate() error {
 		}
 		if err := checkFrag(p, j.On); err != nil {
 			return err
+		}
+	}
+	for i, r := range d.Rollups {
+		p := fmt.Sprintf("rollups[%d]", i)
+		if !r.ID.Valid() {
+			return bad(p, "invalid rollup ID %q", r.ID)
+		}
+		if _, dup := ids[r.ID]; dup {
+			return bad(p, "rollup ID %q is already used", r.ID)
+		}
+		ids[r.ID] = "a rollup"
+		if a, ok := anchors[r.Anchor]; !ok || a.Mode != FilterAnchor {
+			return bad(p, "rollup %q needs a FilterAnchor", r.ID)
+		} else {
+			for _, c := range []Ident{r.Kind, r.State} {
+				if !slices.Contains(a.Project, c) {
+					return bad(p, "anchor %q does not project %q", a.ID, c)
+				}
+			}
+		}
+		if r.Axis <= rollupInvalid || r.Axis > RollupParent || r.Live == "" || len(r.Counts) == 0 {
+			return bad(p, "rollup %q needs an axis, a live state and counts", r.ID)
+		}
+		rolls[r.ID] = map[Ident]bool{}
+		for _, c := range r.Counts {
+			if !c.ID.Valid() || rolls[r.ID][c.ID] {
+				return bad(p, "invalid or duplicate count %q", c.ID)
+			}
+			if c.Except && len(c.Kinds) == 0 {
+				return bad(p, "count %q excepts no kind", c.ID)
+			}
+			rolls[r.ID][c.ID] = true
 		}
 	}
 	for i, r := range d.Rels {
@@ -378,11 +501,14 @@ func (d Dataset) validateColumns(checkFrag func(string, Fragment) error) error {
 				return err
 			}
 		case PerDC:
-			if !s.Attr.Valid() || !s.Agg.Valid() {
-				return bad(p, "column %q: invalid per-DC source", c.ID)
+			if err := s.check(c.Type); err != nil {
+				return bad(p, "column %q: %v", c.ID, err)
 			}
 		default:
 			return bad(p, "column %q has no source", c.ID)
+		}
+		if err := c.checkGrouping(p); err != nil {
+			return err
 		}
 		_, derived := c.Source.(Derived)
 		if c.Count && !derived {

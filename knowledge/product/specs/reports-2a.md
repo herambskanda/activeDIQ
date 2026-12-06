@@ -1,13 +1,13 @@
 ---
 title: "Spec: Canned reports at checkpoint 2a: library slice, run, scope, export, schedule"
 date: 2026-10-02
-updated: 2026-11-04
+updated: 2026-11-07
 status: draft
 owner: heramb
 author: product-manager
 ticket: T-0067
-epic: E-012
-milestone: M2
+epic: E-002
+milestone: M2a
 parity: [ADM-083, ADM-084, ADM-085, ADM-086, ADM-087, ADM-089, ADM-099, ADM-100, ADM-101]
 scope: locked
 sources_last_checked: 2026-10-02
@@ -90,7 +90,7 @@ all read on 2026-10-02. Edition and category counts are from the
 
 **Not in this ticket's parity list, stated so nobody assumes it:** ADM-092 (other reports),
 ADM-093 (compliance sets), ADM-096 (report from CSV), ADM-097 (builder, 2c), ADM-098 (act on
-results, 2b), ADM-102 (report-level delegation) and ADM-103 (dashboard widgets). Each is E-012 or
+results, 2b), ADM-102 (report-level delegation) and ADM-103 (dashboard widgets). Each is E-002 or
 E-011 scope that is groomed at its checkpoint (m2-plan §1). §6.3 lists where ADM-092 reports go.
 
 ## 4. What we do better
@@ -291,10 +291,13 @@ hold a stale value: the row shows "as of <time> from <DC>".
 | 7 | Otherwise | Expires on that date (shown with days remaining) |
 
 The effective maximum age is the PSO's `msDS-MaximumPasswordAge` if a PSO applies, else the domain's
-`maxPwdAge`. Only the minimum signed 64-bit value is documented as "never" for a maximum age (MS-ADTS). A stored 0
-is **Unknown (input missing)** until the Windows lab records what each tool writes (LAB-PW-09, LAB-PW-11);
-the earlier text treated 0 as "never", which Samba does but Microsoft does not document (T-1016). A stored
-0 or the minimum value for a *lockout duration* is documented as "until an admin unlocks". Order 4 is the
+`maxPwdAge`. Only the minimum signed 64-bit value is documented as "never" for a maximum age (MS-ADTS), and LAB-PW-11
+(Windows Server 2025 dc1, T-1549, `knowledge/development/runbooks/windows-lab-runs/T-1549-lab-pw-11-20261106.md`)
+confirmed it: `Set-ADDefaultDomainPasswordPolicy -MaxPasswordAge 0`, `net accounts /maxpwage:unlimited` and
+`New-ADFineGrainedPasswordPolicy -MaxPasswordAge 0` all store the minimum value, and an LDAP write of 0 is refused
+by the DC. A raw stored 0 therefore does not come from Windows; it stays **Unknown (input missing)** (Samba
+treats it as never, Microsoft does not, T-1016). A stored 0 or the minimum value for a *lockout duration* is
+documented as "until an admin unlocks". Order 4 is the
 DC's own password-expired bit, which is set for `pwdLastSet = 0`: the counts reconcile as
 `count(DC bit) = must change + expired` over non-exempt users (LAB-PW-05).
 
@@ -347,6 +350,10 @@ Consequences the reports must honour:
   on". The Never Logged On preset carries that caveat, and USR-04 is the exact answer. RODC-served
   logons may not have reached a writable DC
   ([RODC behaviour](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-R2-and-2008/dd736126(v=ws.10)));
+- the Inactive threshold has a **per-domain floor**, `max(30, that domain's msDS-LogonTimeSyncInterval)`
+  (usr-03 v2, T-1485): a domain with a 45-day interval is never told an account is inactive at 30
+  days. A domain whose interval was not read uses 30. The header counts the rows in domains where
+  the threshold was raised and the rows in domains whose interval was not read;
 - smartcard-only and Kerberos-only logons are `[UNVERIFIED]` `[LAB: Windows]` (domain-model note).
 
 **Computer activity (CMP-02).** "Last activity" is the later of the replicated logon and
@@ -357,7 +364,14 @@ definition `[UNVERIFIED as a Microsoft definition]`. The report states its cavea
 - Samba and other Linux joins rotate on their own schedule
   ([smb.conf](https://www.samba.org/samba/docs/current/man-html/smb.conf.5.html), default 7 days for
   winbind), so an unrotated join looks stale;
-- gMSA and cluster objects are excluded from Inactive and shown as a count with a link;
+- gMSA and cluster objects are excluded from Inactive and shown as a count with a link. A cluster
+  object is a computer with a `servicePrincipalName` whose class (text before the first `/`) is
+  `MSClusterVirtualServer` or `MSServerCluster`, compared case-insensitively
+  ([KB 302389](https://mskb.pkisolutions.com/kb/302389),
+  [Microsoft Failover Clustering blog](https://techcommunity.microsoft.com/blog/failoverclustering/identifying-stale-cluster-computer-objects/371687)).
+  `MSServerClusterMgmtAPI` is not a marker: cluster nodes carry it `[UNVERIFIED]`. Detection is by SPN, so a
+  prestaged object with no SPN yet, or an AD-detached cluster, is not found; the header says "detected by
+  SPN". That a real Windows cluster writes these SPNs is `[LAB: Windows]` `[UNVERIFIED]` (T-1477);
 - if both values are absent or `pwdLastSet` is 0, the activity falls back to `whenCreated`.
 
 ### 6.5 Per-DC reports: USR-04 and PWD-03
@@ -403,7 +417,9 @@ walk:
 - group nesting may cycle (DM-17.I3). The traversal keeps a visited set. A cycle is listed as a
   finding row "Circular nesting: A → B → A" and never loops or hides members;
 - a foreign security principal is shown as "External principal (unresolved)" with its SID, and is
-  not expanded unless that forest is a connection (DM-17.I4);
+  not expanded unless that forest is a connection (DM-17.I4). When it is, the principal resolves by
+  SID to that forest's object and shows its real name if the runner's scope covers it; otherwise it
+  stays masked and the group is flagged "includes members outside the covered domains";
 - a member from another domain of the same forest is an ordinary row;
 - **domain coverage:** the header lists the domains the run covered. A group whose members live in
   a domain outside the runner's scope or the inventory is flagged "includes members outside the
@@ -418,10 +434,15 @@ walk:
 
 ### 6.7 Probable service accounts (E2)
 
-A user is "probable service account" when it has a `servicePrincipalName` **or** both
-`DONT_EXPIRE_PASSWORD` is set and its logon name matches a tenant-editable pattern list. The
-default list is empty at install, so the default signal is the SPN. Signals come from the benchmark's
-T18 list (SPN, never-expires password, naming pattern). Rules:
+A user is "probable service account" when any one of three legs fires: it has a
+`servicePrincipalName`, `DONT_EXPIRE_PASSWORD` is set, or its logon name matches a tenant-editable
+pattern list (T-1476 settled the legs as independent; an earlier draft required the flag and a
+pattern together). A pattern is literal text matched case-insensitively anywhere in the logon name
+(`%`, `_`, quotes and backslashes are ordinary characters); the list is per tenant and empty at
+install. `krbtgt` is never flagged. The reason column names the leg, first match wins:
+`spn_set`, `password_never_expires`, `name_pattern`. A leg whose input was not read is unknown, and
+the signal is unknown only when no known leg fired. Signals come from the benchmark's T18 list
+(SPN, never-expires password, naming pattern). Rules:
 - on USR-03 (Inactive Users) and PWD-01 (expired and soon-to-expire) the group is **hidden by
   default** and the header says "7 probable service accounts hidden · Show";
 - every flagged row shows its reason ("servicePrincipalName set"); none is deleted from the data;
@@ -685,8 +706,15 @@ quoted in §8.4). Values are still never recorded.
 ## 9. Security and audit considerations
 
 - **Directory privileges.** Reports read the inventory and, for USR-04 and PWD-03, call
-  `ReadPerDC` under the connector's existing read rights. No new directory right is requested.
-  No report writes to a directory.
+  `ReadPerDC` under the connector's existing read rights. No new directory right is requested,
+  **with one exception: SYS-03 (DC replication status, reports-2 second slice §7.3)** has an
+  optional, off-by-default right, the control access right "Monitor Active Directory Replication"
+  on the head of each partition the report covers (DECISION TM-D31,
+  [threat model §6.3](../../development/architecture/threat-model.md) R14). It is requested only
+  when the tenant enables SYS-03's live read, is named on the connection screen with its reason,
+  and is generated by the hardening wizard; it is not Get-Changes and not Administrators
+  membership. Without it SYS-03 shows every DC as "Not reported". No report requests any right on
+  `CN=Deleted Objects`. No report writes to a directory.
 - **Tier-0.** Reports may list Tier-0 objects (Domain Admins and similar), since `tier0` limits
   writes only (DM-35.I5). GRP-02 on a privileged group is the expected audit use.
 - **Safe primitives.** Report SQL comes only from `store/reportsql` with registry identifiers and
@@ -744,8 +772,8 @@ agents are `n/a` for every FR: reports have no behaviour on them at 2a.
 | --- | --- | --- |
 | Report builder, LDAP-filter import, cloning shipped reports (ADM-097) | 2c (domain-model Q5) | Spec is separate |
 | Act on results (ADM-098) | 2b | The report grid selects nothing at 2a |
-| Compliance report sets (ADM-093) | Later E-012 slice | Needs the second slice first |
-| Report from CSV (ADM-096) | Later E-012 slice | |
+| Compliance report sets (ADM-093) | Later E-002 slice | Needs the second slice first |
+| Report from CSV (ADM-096) | Later E-002 slice | |
 | Report-category delegation (ADM-102), dashboard widgets (ADM-103) | 2b / 2c grooming | |
 | Entra and M365 reports (ADM-094) | Hybrid slice, 2c | No Entra rows in 2a datasets |
 | Second slice of AD reports (§6.3) | Follow-up spec | |
@@ -1343,3 +1371,4 @@ cited in §6.4–§6.6 and §10. Items the consult could not source carry `[UNVE
 - 2026-10-31 · T-1016 · domain corrections only, no scope, FR or AC change: §6.4 lockout is inclusive, a stored 0 max age is Unknown, the DC's expired bit includes must-change; D7 points to DM-16 and the lab rows
 - 2026-11-04 · T-1023 · FR-09 and AC-49 revised to match modules/reports.md §14 item 3 (policy resolved in the query from the D4 tables; only `now` is bound); added AC-49a (PSO precedence and unresolvable cases) and AC-49b (PSO outside read scope). Review fixes: §6.4 no longer says policy is bound; PSO resolution rules and tie-break named; out-of-scope label defined. No scope change
 - 2026-11-04 · T-0981 · aligned with DECISION TM-D30 ([review](../../development/architecture/reports-schedules-security-review.md) §2): external-delivery step-up (SX-1, SX-2, SX-4), account-address classification (SX-5), confirmed-external at fire (SX-6, narrows §8.4 check 3), `manage_all` is see/pause/reassign only (R1, R2), resume confirms every external recipient (R5), SX-8 audit fields, empty allowed-domains state; added FR-26a–FR-26d and AC-51–AC-57
+- 2026-11-07 · T-1511 · §9 "Directory privileges" amended for SYS-03's optional, off-by-default replication-monitoring right (TM-D31); no FR or AC change

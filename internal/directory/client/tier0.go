@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
+	"github.com/skenzeriq/activediq/internal/directory/writechange"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
@@ -58,6 +60,7 @@ type Tier0Sources struct {
 	HybridLinks  HybridLinks
 	Overrides    OverrideSource
 	Revision     RevisionSource
+	Parents      ParentSource
 	// Refresh is optional (see LiveRefresher).
 	Refresh LiveRefresher
 	// Now is the clock; nil means time.Now.
@@ -72,7 +75,7 @@ var errTier0Sources = errors.New("client: Tier0 builder needs a tenant and every
 func CheckTier0Sources(s Tier0Sources) error {
 	switch {
 	case s.Connections == nil, s.Correlations == nil, s.Designations == nil,
-		s.HybridLinks == nil, s.Overrides == nil, s.Revision == nil:
+		s.HybridLinks == nil, s.Overrides == nil, s.Revision == nil, s.Parents == nil:
 		return errTier0Sources
 	}
 	return nil
@@ -96,13 +99,28 @@ func NewTier0Builder(s Tier0Sources) (Tier0Builder, error) {
 type tier0Builder struct{ Tier0Sources }
 
 // Build builds the context for the operation's target. The connector derives the touched set from the
-// typed change; until a kind carries a typed change, the touched set is the target (for a create, its
-// planned parent), and a kind that touches more extends touched() with the same statement shape. The
+// typed change; the server states the target (for a create, its
+// planned parent) and, for a move or restore, the new parent; a kind that touches more extends touched(). The
 // context is built from scratch at every stage: Apply does not reuse Plan's.
 func (b *tier0Builder) Build(ctx context.Context, _ Stage, op WriteOp) (Tier0, error) {
 	conn, objs, err := touched(op)
 	if err != nil {
 		return Tier0{}, err
+	}
+	if op.DigestKind == DigestObjectMove {
+		// The connector's TouchedLive adds the target's current parent to a move (step 6), so it needs its
+		// own statement. Inventory knows it; a target inventory cannot place is refused, not guessed.
+		old, found, err := b.Parents.ParentOf(ctx, b.Tenant, inventory.Ref{Connection: conn, Object: objs[0]})
+		if err != nil {
+			return Tier0{}, ctxErr(ReasonSourceUnavailable, err)
+		}
+		oref := inventory.Ref{Connection: conn, Object: old}
+		if !found || !oref.Valid() {
+			return Tier0{}, ctxErr(ReasonInconsistent, nil)
+		}
+		if !slices.Contains(objs, old) {
+			objs = append(objs, old)
+		}
 	}
 	own, err := b.Connections.Get(ctx, b.Tenant, connection.ID(conn))
 	if err != nil {
@@ -153,7 +171,56 @@ func touched(op WriteOp) (inventory.ConnectionID, []inventory.GUID, error) {
 	if !ref.Valid() {
 		return "", nil, ctxErr(ReasonBadRef, nil)
 	}
-	return ref.Connection, []inventory.GUID{ref.Object}, nil
+	objs := []inventory.GUID{ref.Object}
+	if op.DigestKind == DigestObjectRestore {
+		// The connector's touched set for a restore is the deleted target and the new parent (§8.10.3
+		// kind 6, "the new parent is a touched object, live"); each needs its own statement (steps 3 and 6).
+		// The target's statement is built like any other: the connector classifies a deleted target from
+		// its fixed read set and never compares its evidence with anchors (a deleted object has none to
+		// re-read), so the peers and evidence stay in the statement and a tier0 peer still refuses.
+		ch, err := op.restoreChange()
+		if err != nil {
+			return "", nil, ctxErr(ReasonBadRef, err)
+		}
+		np := strings.ToLower(formatUUID(ch.GetObjectRestore().GetNewParent().GetObject().GetValue()))
+		pref := inventory.Ref{Connection: ref.Connection, Object: inventory.GUID(np)}
+		if !pref.Valid() {
+			return "", nil, ctxErr(ReasonBadRef, nil)
+		}
+		if pref.Object != ref.Object {
+			objs = append(objs, pref.Object)
+		}
+	}
+	if op.DigestKind == DigestObjectMove {
+		// A move also touches the new parent (connector Touched, step 6): it needs its own statement (T-1830).
+		v, err := op.objectAttrs(AttrNewParent, AttrNewParentNC)
+		if err != nil {
+			return "", nil, ctxErr(ReasonBadRef, err)
+		}
+		np := inventory.Ref{Connection: ref.Connection, Object: inventory.GUID(v[AttrNewParent])}
+		if !np.Valid() {
+			return "", nil, ctxErr(ReasonBadRef, nil)
+		}
+		if np.Object != ref.Object {
+			objs = append(objs, np.Object)
+		}
+	}
+	if op.DigestKind == writechange.KeyGroupMemberAdd || op.DigestKind == writechange.KeyGroupMemberRemove {
+		// Kinds 11 and 12 touch the group (the target) and the member: each needs its own correlation
+		// statement and Tier-0 verdict (contract §8.10.3). The member's GUID is a digested attribute.
+		var member string
+		for _, a := range op.Attrs {
+			if a.Name == writechange.AttrMember && len(a.Values) == 1 {
+				member = strings.ToLower(a.Values[0])
+			}
+		}
+		mref := inventory.Ref{Connection: ref.Connection, Object: inventory.GUID(member)}
+		if !mref.Valid() {
+			return "", nil, ctxErr(ReasonBadRef, nil)
+		}
+		objs = append(objs, mref.Object)
+	}
+	return ref.Connection, objs, nil
 }
 
 func kinds(k connection.Kind) (own, peer connectorv1.ProviderKind, err error) {
