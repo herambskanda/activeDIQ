@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,17 +110,26 @@ func (f *fakeRefresh) RefreshCorrelations(context.Context, tenant.ID, inventory.
 	return t0Now, nil
 }
 
+// fakeParents is the inventory's parent_guid by object; a missing object is "not found".
+type fakeParents map[inventory.GUID]inventory.GUID
+
+func (f fakeParents) ParentOf(_ context.Context, _ tenant.ID, ref inventory.Ref) (inventory.GUID, bool, error) {
+	p, ok := f[ref.Object]
+	return p, ok, nil
+}
+
 type rig struct {
-	corr  *fakeCorr
-	des   fakeDes
-	links fakeLinks
-	ov    fakeOv
-	ref   *fakeRefresh
-	conns fakeConns
+	corr    *fakeCorr
+	des     fakeDes
+	links   fakeLinks
+	ov      fakeOv
+	ref     *fakeRefresh
+	conns   fakeConns
+	parents fakeParents
 }
 
 func newRig() *rig {
-	return &rig{corr: &fakeCorr{}, conns: fakeConns{
+	return &rig{corr: &fakeCorr{}, parents: fakeParents{objGUID: oldParent}, conns: fakeConns{
 		adConn:    {ID: adConn, Kind: connection.KindADForest, DirectoryIdentity: "6f1c2a40-0000-4000-8000-0000000000c9"},
 		entraConn: {ID: entraConn, Kind: connection.KindEntraTenant, DirectoryIdentity: "6f1c2a40-0000-4000-8000-0000000000c8"},
 	}}
@@ -132,7 +142,7 @@ func (r *rig) builder(t *testing.T) Tier0Builder {
 		t.Fatal(err)
 	}
 	s := Tier0Sources{Tenant: tid, Connections: r.conns, Correlations: r.corr, Designations: r.des, HybridLinks: r.links,
-		Overrides: r.ov, Revision: fakeRev{}, Now: func() time.Time { return t0Now }}
+		Overrides: r.ov, Revision: fakeRev{}, Parents: r.parents, Now: func() time.Time { return t0Now }}
 	if r.ref != nil {
 		s.Refresh = r.ref
 	}
@@ -536,6 +546,92 @@ func TestNonTier0PeerWithoutFactsAsOfIsStale(t *testing.T) {
 	}
 }
 
+// T-1830: a move also touches the new parent; the connector refuses a context that
+// lacks its statement (step 6), so the server states the target and the new parent.
+func TestBuildStatesNewParentOfMove(t *testing.T) {
+	const newParent = "6f1c2a40-0000-4000-8000-0000000000b7"
+	tg := authority.TargetRef{Connection: adConn, GUID: objGUID, NC: ncGUID}
+	attrs := func(extra ...step.Attr) []step.Attr {
+		return append([]step.Attr{{Name: AttrNewParent, Values: []string{newParent}}, {Name: AttrNewParentNC, Values: []string{ncGUID}}}, extra...)
+	}
+	for name, op := range map[string]WriteOp{
+		"move": {DigestKind: DigestObjectMove, Target: tg, Attrs: attrs()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig()
+			got, err := r.builder(t).Build(context.Background(), StagePlan, op)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var objs []string
+			for _, s := range got.Context.Statements {
+				objs = append(objs, formatUUID(s.GetObject().GetValue()))
+			}
+			want := []string{objGUID, newParent, oldParent} // TouchedLive adds the old parent (T-2141)
+			if !slices.Equal(objs, want) {
+				t.Fatalf("statements for %v, want %v", objs, want)
+			}
+		})
+	}
+	// a malformed new parent is refused, not skipped
+	r := newRig()
+	bad := WriteOp{DigestKind: DigestObjectMove, Target: tg, Attrs: []step.Attr{{Name: AttrNewParent, Values: []string{"nope"}}, {Name: AttrNewParentNC, Values: []string{ncGUID}}}}
+	if _, err := r.builder(t).Build(context.Background(), StagePlan, bad); !isReason(err, ReasonBadRef) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// T-2141: a move states target, new parent and old parent, the three objects the connector's Plan
+// checks (write.TestMoveChecksBothParents). An old parent inventory cannot name refuses the write.
+const oldParent = "6f1c2a40-0000-4000-8000-0000000000a1"
+
+func TestMoveStatesOldParentFromInventory(t *testing.T) {
+	const newParent = "6f1c2a40-0000-4000-8000-0000000000b7"
+	op := WriteOp{DigestKind: DigestObjectMove, Target: authority.TargetRef{Connection: adConn, GUID: objGUID, NC: ncGUID},
+		Attrs: []step.Attr{{Name: AttrNewParent, Values: []string{newParent}}, {Name: AttrNewParentNC, Values: []string{ncGUID}}}}
+	r := newRig()
+	got, err := r.builder(t).Build(context.Background(), StageApply, op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var objs []string
+	for _, s := range got.Context.Statements {
+		objs = append(objs, formatUUID(s.GetObject().GetValue()))
+	}
+	if want := []string{objGUID, newParent, oldParent}; !slices.Equal(objs, want) {
+		t.Fatalf("statements for %v, want %v", objs, want)
+	}
+	// a move within one parent states it once
+	r = newRig()
+	r.parents[objGUID] = newParent
+	got, err = r.builder(t).Build(context.Background(), StagePlan, op)
+	if err != nil || len(got.Context.Statements) != 2 {
+		t.Fatalf("same-parent move: %v %v", got.Context, err)
+	}
+	// target unknown to inventory: refused, nothing guessed
+	r = newRig()
+	r.parents = fakeParents{}
+	if _, err := r.builder(t).Build(context.Background(), StagePlan, op); !isReason(err, ReasonInconsistent) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// Kinds 11 and 12 touch the group and the member: both get a correlation statement (contract §8.10.3).
+func TestTouchedGroupKindsIncludeMember(t *testing.T) {
+	const grp, mem = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+	op := WriteOp{DigestKind: writechange.KeyGroupMemberAdd,
+		Target: authority.TargetRef{Connection: "33333333-3333-3333-3333-333333333333", GUID: grp, Class: "group"},
+		Attrs:  []step.Attr{{Name: writechange.AttrMember, Values: []string{mem}}, {Name: writechange.AttrMemberClass, Values: []string{"user"}}}}
+	_, objs, err := touched(op)
+	if err != nil || len(objs) != 2 || string(objs[0]) != grp || string(objs[1]) != mem {
+		t.Fatalf("%v %v", objs, err)
+	}
+	op.Attrs = nil
+	if _, _, err := touched(op); err == nil {
+		t.Fatal("a group kind without a member GUID was accepted")
+	}
+}
+
 // A restore touches its deleted target and its new parent (contract §8.10.3 kind 6); each gets a statement,
 // the target's built like any other, with its peers and evidence (T-1644).
 func TestRestoreStatesTargetAndNewParent(t *testing.T) {
@@ -562,21 +658,5 @@ func TestRestoreStatesTargetAndNewParent(t *testing.T) {
 	op.Attrs = op.Attrs[:2] // no rdn
 	if _, err := r.builder(t).Build(context.Background(), StageApply, op); err == nil {
 		t.Fatal("a restore with no valid change is not sent")
-	}
-}
-
-// Kinds 11 and 12 touch the group and the member: both get a correlation statement (contract §8.10.3).
-func TestTouchedGroupKindsIncludeMember(t *testing.T) {
-	const grp, mem = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
-	op := WriteOp{DigestKind: writechange.KeyGroupMemberAdd,
-		Target: authority.TargetRef{Connection: "33333333-3333-3333-3333-333333333333", GUID: grp, Class: "group"},
-		Attrs:  []step.Attr{{Name: writechange.AttrMember, Values: []string{mem}}, {Name: writechange.AttrMemberClass, Values: []string{"user"}}}}
-	_, objs, err := touched(op)
-	if err != nil || len(objs) != 2 || string(objs[0]) != grp || string(objs[1]) != mem {
-		t.Fatalf("%v %v", objs, err)
-	}
-	op.Attrs = nil
-	if _, _, err := touched(op); err == nil {
-		t.Fatal("a group kind without a member GUID was accepted")
 	}
 }

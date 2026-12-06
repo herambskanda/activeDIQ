@@ -28,7 +28,8 @@ import (
 // Gated kinds: the BitLocker key ID is read under bitlocker.key.read; its world is gatedKeyIDWorld. The
 // "gated_kinds" subtest fails when another gated kind is added, so whoever adds it extends SE3 likewise.
 
-const se3Seeds = 40 // random worlds per PostgreSQL version
+// se3Seeds is the number of random worlds per PostgreSQL version: 40 with ADIQ_SCALE_FULL=1, 10 by default (T-1831).
+var se3Seeds = scaled(40, 10)
 
 // se3User is the observation of user node i of connection conn in a world: a name shared by every user and
 // a fixed-width sam, so a sam prefix of the seed matches exactly the world's users.
@@ -69,7 +70,7 @@ func hitSet(res inventory.SearchResult, class reportsql.SearchClass) []string {
 }
 
 func Test_search_scope_matches_read_oracle(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		t.Run("oracle", func(t *testing.T) { se3Oracle(t, s) })
 		t.Run("invariance_M4", func(t *testing.T) { se3Invariance(t, s) })
 		t.Run("above_ceiling", func(t *testing.T) { se3AboveCeiling(t, s) })

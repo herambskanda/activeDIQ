@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/authz/authztest"
@@ -36,7 +37,7 @@ func fsp(guid string, rid uint32) inventory.Observation {
 // disabled member: each once, with its Via path, the cycle as a finding, and the principal unresolved
 // (AC-20). The oracle is an independent walk over the model (the tokenGroups comparison needs the lab).
 func Test_group_members_nested_cycle_fsp(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		c := e.adA
@@ -131,7 +132,7 @@ func sortedKeys(m map[string]bool) []string {
 // A user whose primary group is not Domain Users shows it, and a group whose only members are
 // primary-group users is not empty (AC-19). Ground truth is the model, not the dataset.
 func Test_primary_group_user_and_group_without_member_values(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		c := e.adA
@@ -172,7 +173,7 @@ func Test_primary_group_user_and_group_without_member_values(t *testing.T) {
 // Groups with 1,501 and 6,000 direct members count as many, with the measured times (AC-21).
 func Test_group_member_counts_at_scale(t *testing.T) {
 	requireScaleFull(t)
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		c := e.adA
@@ -258,7 +259,7 @@ func (e *env) under(o inventory.Observation, parent string, chain ...string) inv
 
 // subtree counts of an OU with objects partly out of scope count the in-scope objects only (AC-5).
 func Test_ou_subtree_counts_in_scope_only(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		c := e.adA
@@ -340,6 +341,69 @@ func Test_ou_rollup_joined_only_when_read(t *testing.T) {
 		}
 		if got := compile("rdn", "child_objects"); strings.Count(got, "LEFT JOIN (SELECT") != 1 {
 			t.Errorf("a child count joins only the kids rollup: %s", got)
+		}
+	})
+}
+
+// A foreign security principal resolves by SID to the object of another inventoried forest (DM-17.I4): the
+// member shows that identity when the runner's scope covers it, and stays masked when it does not, while the
+// group is flagged as having members outside the scope without the flag or any cell naming them.
+func Test_group_members_fsp_resolves_across_connections(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		reg := e.registry(t)
+		c, other := e.adA, e.conn(t, e.a, connection.KindADForest, connection.TransportLDAPS)
+		e.hStructure(t, c)
+		e.hStructure(t, other)
+		gA, f, fNone, remote := hGUID(2, 1), hGUID(5, 1), hGUID(5, 2), hGUID(1, 7)
+		if _, err := e.populate(t, c, hBase.Add(time.Hour), fsp(f, 9001), fsp(fNone, 9002), hGroup(gA, "A", 2001, f, fNone)); err != nil {
+			t.Fatal(err)
+		}
+		// the same SID as the FSP, in the other forest; a second FSP in the other forest must never be a match
+		if _, err := e.populate(t, other, hBase.Add(time.Hour), hUser{guid: remote, sam: "remote.user", rid: 9001, uac: i64(uacNormal), read: 15}.obs()); err != nil {
+			t.Fatal(err)
+		}
+		both := authztest.ReadScope(authz.ScopeGrant{Include: []authz.ScopeTerm{
+			{Kind: authz.TermNamingContext, Connection: rpID(string(c)), Root: rpID(hDom)},
+			{Kind: authz.TermNamingContext, Connection: rpID(string(other)), Root: rpID(hDom)}}})
+		now := hBase.Add(24 * time.Hour)
+		cols := []report.ColumnID{"member_name", "member_unresolved", "member_kind", "member_sid"}
+		for _, tc := range []struct {
+			name             string
+			scope            authz.ReadScope
+			wantName         string
+			wantUnresolved   string
+			wantOutsideScope string
+		}{
+			{"in scope", both, "remote.user", "false", "false"},
+			{"out of scope", e.scopeNC(c), "External principal (unresolved)", "true", "true"},
+		} {
+			res := e.run(t, reg, hQuery{dataset: inventory.DatasetGroupMembers, cols: cols, scope: tc.scope, now: now})
+			row := res.rows[strings.ToLower(gA+"|"+f)]
+			if got := cellStr(row, "member_name"); got != tc.wantName {
+				t.Errorf("%s: member_name = %q, want %q", tc.name, got, tc.wantName)
+			}
+			if got := cellStr(row, "member_unresolved"); got != tc.wantUnresolved {
+				t.Errorf("%s: member_unresolved = %q, want %q", tc.name, got, tc.wantUnresolved)
+			}
+			if got := cellStr(res.rows[strings.ToLower(gA+"|"+fNone)], "member_name"); got != "External principal (unresolved)" {
+				t.Errorf("%s: an FSP with no match elsewhere = %q, want it unresolved", tc.name, got)
+			}
+			g := e.run(t, reg, hQuery{dataset: inventory.DatasetGroups, cols: []report.ColumnID{"sam_account_name", "includes_members_outside_inventory"}, scope: tc.scope, now: now})
+			if got := cellStr(g.rows[strings.ToLower(gA)], "includes_members_outside_inventory"); got != tc.wantOutsideScope {
+				t.Errorf("%s: includes_members_outside_inventory = %q, want %q", tc.name, got, tc.wantOutsideScope)
+			}
+			// the masked run must not carry the other forest's identity in any cell or in the statement text
+			if !strings.Contains(tc.name, "out") {
+				continue
+			}
+			for k, r := range res.rows {
+				for col, cell := range r {
+					if strings.Contains(fmt.Sprint(cell), "remote.user") {
+						t.Errorf("out of scope: row %s column %s leaks the out-of-scope identity", k, col)
+					}
+				}
+			}
 		}
 	})
 }

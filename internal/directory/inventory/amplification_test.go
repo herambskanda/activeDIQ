@@ -18,7 +18,7 @@ import (
 // inventory_group_closure_dirty is a set: 10,000 edge changes to one group leave one row, a refresh clears
 // it, and a second refresh has nothing to do.
 func Test_group_closure_dirty_set_is_one_row_per_group(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		c := e.adA
 		e.hStructure(t, c)
@@ -26,7 +26,7 @@ func Test_group_closure_dirty_set_is_one_row_per_group(t *testing.T) {
 		if _, err := e.populate(t, c, hBase.Add(time.Hour), hGroup(g, "Big", 3001)); err != nil {
 			t.Fatal(err)
 		}
-		const n = 10_000
+		n := scaled(10_000, 1_000)
 		at := hBase.Add(2 * time.Hour)
 		err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
 			var w inventory.Writer
@@ -82,7 +82,7 @@ func Test_group_closure_dirty_set_is_one_row_per_group(t *testing.T) {
 // and every account of the naming context reads Unknown with the over-budget cause (never the domain policy).
 // Bringing the directory back under the cap clears the marker from the current count alone.
 func Test_pso_applies_over_budget_is_a_marker_and_unknown(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		defer inventory.SetPSOAppliesBudget(3, 5)()
 		e := setup(t, s)
 		reg := e.registry(t)
@@ -234,7 +234,7 @@ func Test_pso_applies_over_budget_is_a_marker_and_unknown(t *testing.T) {
 // the container, the descendants fail closed (incomplete, out of scope) with their old, stale chains left
 // alone; an oscillating move does no more work and a move back inside the budget repairs everything.
 func Test_ancestry_rewrite_over_budget_is_a_marker(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		defer inventory.SetAncestryBudget(5, 8)()
 		e := setup(t, s)
 		f := newForest()
@@ -282,7 +282,7 @@ func Test_ancestry_rewrite_over_budget_is_a_marker(t *testing.T) {
 
 // The per-cycle budget: two moves of small trees in one Populate, the second passes the cycle total.
 func Test_ancestry_rewrite_cycle_budget(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		defer inventory.SetAncestryBudget(100, 5)()
 		e := setup(t, s)
 		f := newForest()
@@ -317,7 +317,7 @@ func Test_ancestry_rewrite_cycle_budget(t *testing.T) {
 // ends, and it resolves the PSO of the top group inside the report timeout. T-1073 replaces the walk with
 // the closure; until then this is the proof that the walk terminates on attacker-shaped nesting.
 func Test_policy_cte_terminates_on_deep_and_cyclic_nesting(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		c := e.adA

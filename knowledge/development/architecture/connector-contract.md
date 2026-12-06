@@ -6,7 +6,7 @@ status: review
 owner: heramb
 author: directory-engineer
 ticket: T-0064
-amended_by: T-0236 (§8.1 C17/C18 live rows, CC-WRITE-15, author solution-architect), T-0091 (v1.1, author solution-architect), T-0122 (v1.2, author solution-architect: TM-D23 rules 7-11), T-0230 (§8.9, author security-architect: TM-D25 rule 7 guard input), T-0240 (§8.9, author security-architect: group-based licensing, canonical keys), T-1124 (v1.3, author solution-architect: §5.6 `ReadReplicationStatus`, §5.7 replication-metadata decoder, §9.4a), T-1581 (v1.4, author solution-architect: §8.10 the first ten `WriteKind` values, `SecretValue`, CC-WK-01..31), T-1621 (§8.9 `DELETE` op, §8.10.9 security review, author security-architect), T-1567 (v1.5, author solution-architect: §5.9 `attr/tsprops` read-only `userParameters` decoder and `TsPropertiesValue`, wire-value identity gate, `NOT_CONFIRMED` readability proof, `not_filterable` schema flag, §8.10.4 OID-resolved deny-list and `AllowedAttr`, §9.4b CC-TS-01..10, fitness TS1-TS8; rounds 2 and 3 after review: shared `wirevalue` builder, as-built T-1623 deny-list and its delta, rights-check token set), T-1643 (§8.1 basis C20, §8.10.3 kinds 7/9/10, CC-WK-27/28/36-40, TM-D34, author security-architect), T-1730 (§8.10.3 kind 6 step-7 read mechanics, §8.10.9 R2 conflict resolved, §8.4 R15 (b) findings, CC-WK-32..35, author security-architect), T-1751 (§8.10.3 kind 6 step 4a, §8.10.9 R2 amendment, CC-WK-41..44, author security-architect), T-1632 (§8.10.9 DELETE as built; security review: delete of a manager also checked as CLEAR_MANAGER; author directory-engineer), T-1899 (v1.6, author solution-architect: §8.10 kinds 11-13 `GROUP_MEMBER_ADD`, `GROUP_MEMBER_REMOVE`, `COMPUTER_ACCOUNT_RESET`, CC-WK-45..62, §5.3a `ReadHeader.child_count` for OU delete, fitness GM1-GM4), T-1909 (§5.9.1 `Millis`, T7 Windows findings: ANSI/`W` twin rule, little-endian, inherit precedence, missing `CtxCfgFlags1`; author solution-architect), T-1735 (§8.4 R15 (b) rows as built: codes, `AD_RIGHT_KIND_LIST_CONTENTS`, author directory-engineer)
+amended_by: T-0236 (§8.1 C17/C18 live rows, CC-WRITE-15, author solution-architect), T-0091 (v1.1, author solution-architect), T-0122 (v1.2, author solution-architect: TM-D23 rules 7-11), T-0230 (§8.9, author security-architect: TM-D25 rule 7 guard input), T-0240 (§8.9, author security-architect: group-based licensing, canonical keys), T-1124 (v1.3, author solution-architect: §5.6 `ReadReplicationStatus`, §5.7 replication-metadata decoder, §9.4a), T-1581 (v1.4, author solution-architect: §8.10 the first ten `WriteKind` values, `SecretValue`, CC-WK-01..31), T-1621 (§8.9 `DELETE` op, §8.10.9 security review, author security-architect), T-1567 (v1.5, author solution-architect: §5.9 `attr/tsprops` read-only `userParameters` decoder and `TsPropertiesValue`, wire-value identity gate, `NOT_CONFIRMED` readability proof, `not_filterable` schema flag, §8.10.4 OID-resolved deny-list and `AllowedAttr`, §9.4b CC-TS-01..10, fitness TS1-TS8; rounds 2 and 3 after review: shared `wirevalue` builder, as-built T-1623 deny-list and its delta, rights-check token set), T-1643 (§8.1 basis C20, §8.10.3 kinds 7/9/10, CC-WK-27/28/36-40, TM-D34, author security-architect), T-1730 (§8.10.3 kind 6 step-7 read mechanics, §8.10.9 R2 conflict resolved, §8.4 R15 (b) findings, CC-WK-32..35, author security-architect), T-1751 (§8.10.3 kind 6 step 4a, §8.10.9 R2 amendment, CC-WK-41..44, author security-architect), T-1632 (§8.10.9 DELETE as built; security review: delete of a manager also checked as CLEAR_MANAGER; author directory-engineer), T-1899 (v1.6, author solution-architect: §8.10 kinds 11-13 `GROUP_MEMBER_ADD`, `GROUP_MEMBER_REMOVE`, `COMPUTER_ACCOUNT_RESET`, CC-WK-45..62, §5.3a `ReadHeader.child_count` for OU delete, fitness GM1-GM4), T-1909 (§5.9.1 `Millis`, T7 Windows findings: ANSI/`W` twin rule, little-endian, inherit precedence, missing `CtxCfgFlags1`; author solution-architect), T-1735 (§8.4 R15 (b) rows as built: codes, `AD_RIGHT_KIND_LIST_CONTENTS`, author directory-engineer), T-1757 (§8.10.3 kind 6 read set and §8.10.9 R2: `sAMAccountName`, author directory-engineer)
 binding_sources: blueprint §7.1-7.2, safe-primitives §3.6-3.7, domain-model DM-10, DM-13..DM-20, DM-24, DM-25, threat-model §6.2-§6.6 (TM-D1, TM-D2, TM-D4, TM-D5, TM-D23), §16.1 TM-R14..R17, §6.3 R1/R2 and TM-TB3-*, ADR-0005 rules 2, 4, 5, 7
 ---
 
@@ -866,8 +866,8 @@ Each failure is a `STALE_COOKIE` raised **before any batch**:
 | Cookie age (now minus `issued_at`) is at or beyond the smaller of `tombstoneLifetime` and `msDS-deletedObjectLifetime`, less a margin | `COOKIE_TOO_OLD` |
 | `format_version` unknown to this build | `COOKIE_FORMAT_UNKNOWN` |
 
-The DC is also asked, and may itself reject the cookie (`0000203D`, `protocolError`; Samba answers
-`unsupportedCriticalExtension` for an unparsable one): `SERVER_REJECTED`. Classification is on the
+The DC is also asked, and may itself reject the cookie (Windows, observed T-1282: a truncated cookie gives LDAP result 2 `protocolError` whose diagnostic text is `0000203D`; a garbage cookie gives result 12 `unavailableCriticalExtension`, diagnostic `00000057`; Samba gives 2 or 12, as does Windows depending on the corruption.
+A cookie with only its last bytes altered is accepted, so corruption is not always detectable): `SERVER_REJECTED`. Classification is on the
 LDAP result code, never on the Windows text. Replays and near-full resyncs after a wrong-DC cookie
 are the third outcome in DM-19.I4 and cannot be detected; the pre-checks exist so that is only
 reachable by a DNS change that the `dsa_guid` check missed. The margin is provisional (the larger of
@@ -1347,7 +1347,7 @@ T-0577):**
   (`write.NewFileBaseline` refuses a nil one) and is checked **before** the file is touched: a
   recorder-less append fails and leaves the file as found, so the finding is never lost by
   narrowing the file first. The connector composition wires the slog recorder (local log). The
-  Windows event-log sink for this event is **not yet implemented** (T-0837), so only the local-log
+  Windows event-log sink for this event is **not yet implemented** (T-1686), so only the local-log
   half runs today.
 
   **POSIX hard-link guarantee and what it depends on (T-1218).** A link count read from a file
@@ -1858,7 +1858,7 @@ field is a DN.
      absent makes the target `tier0`, basis `UNKNOWN`. (Measured on Windows Server 2025 for user, computer, group, contact and OU, T-1734: every class returned
      its set; contact and OU have no `objectSid` or UAC, as listed. CC-WK-35 W keeps it as a regression case.)
      *Optional set (T-1734: `msDS-AllowedToActOnBehalfOfOtherIdentity` and the computer's `isCriticalSystemObject` FALSE retained and readable; `sIDHistory` and `msDS-SecondaryKrbTgtNumber` retention `[UNVERIFIED — LAB: Windows]`, LDAP refuses to write either, so the lab cannot make the object):* `sIDHistory`, `memberOf`, `adminCount`, `msDS-AllowedToDelegateTo`,
-     `msDS-AllowedToActOnBehalfOfOtherIdentity`, `msDS-SecondaryKrbTgtNumber`, `isCriticalSystemObject`. An absent optional
+     `msDS-AllowedToActOnBehalfOfOtherIdentity`, `msDS-SecondaryKrbTgtNumber`, `isCriticalSystemObject`, `sAMAccountName` (T-1757: retained across a native CN rename, so C14 `AZUREADSSOACC$` and C4 `krbtgt`/`krbtgt_*` match on it as well as on `msDS-LastKnownRDN`; absent and unproven is `tier0` `UNKNOWN`). An absent optional
      attribute is **unreadable, `tier0` basis `UNKNOWN`**, unless the retained `nTSecurityDescriptor` from the same response,
      evaluated with the classifier's effective-rights helper (the one C17 uses) for the connection identity's token, grants
      Read Property on that attribute (its `schemaIDGUID`, its property set's `rightsGuid`, or all properties; GUIDs from the
@@ -2145,7 +2145,13 @@ left to the DC to refuse.
   As built, the check compares names only. A schema snapshot that gives OID 1.2.840.113556.1.4.138
   another ldapDisplayName would pass. The list gains an attributeID column, and step 4 refuses when
   the resolved attribute's OID **or** its lower-cased name is listed.
-- **`write.CheckAttribute(desc, schema) (AllowedAttr, error)` and the token** (**T-1740**). Steps
+- **`write.CheckAttribute(desc, schema) (AllowedAttr, error)` and the token** (**T-1740, done**; the
+  as-built list below is the pre-T-1740 shape, now behind `CheckAttribute` in `write/attr.go`;
+  `isDenied` is unexported and called only from it; `prepareEdits` calls it; `edit` carries an
+  `AllowedAttr`; the fixed system names the product writes itself stay literals inside `write/ops`,
+  which is the LDAP-send layer and not a `WriteOp` body; TS2(e) is the `attrtoken` analyzer in
+  `tools/analyzers`, fixtures in its `testdata`; there is no `psx` package yet, so its half of the
+  rule is covered by fixture only). Steps
   1-4 move behind one entry point. `AllowedAttr` has only an unexported constructor, and a `WriteOp`
   body or a `psx` operation takes `AllowedAttr`, never a bare `string` (TS2(e) runs from T-1740).
   T-1740 also reconciles §8.10.9's "a numeric OID is `ATTRIBUTE_NOT_ALLOWED`" with the code, which
@@ -2249,7 +2255,7 @@ contains no value, DN or directory response (CC-WRITE-13).
 | Kind | Windows DC | Samba AD | Entra |
 | --- | --- | --- | --- |
 | 1 create, 2 update, 3 delete, 4 move, 5 rename | Supported (W) | Supported (S) | `CAPABILITY_UNSUPPORTED`; Entra provisioning is its own kinds (M2b Entra slice) |
-| 6 restore | Supported with the Recycle Bin (W) | `CAPABILITY_UNSUPPORTED` (T-1628, measured on 4.22.11: controls 417 and 2064 are advertised, but the Recycle Bin cannot be enabled over LDAP (`enableOptionalFeature` is refused to a domain admin; only a system session enables it) and with it on the undelete modify fails on `isRecycled`; with it off a tombstone reanimates without links). Kinds 4-6 are wired (T-1624): the old parent of a move is read live (`WriteOp.TouchedLive`); kind 6 step 7 is `ADProvider.ClassifyDeleted` (`WriteOp.DeletedTarget`) with the TM-D33 mechanics: container grant check, one critical-417 + 2065 + SD 0x7 + extended-DN target read, the must-be-present and optional-proof rules, and the `member` cross-check. Not proven grant is `INSUFFICIENT_RIGHTS`, never `OBJECT_NOT_FOUND`. CC-WK-16, 17, 18 and 32..35 (W) are Windows-lab only | `CAPABILITY_UNSUPPORTED` |
+| 6 restore | Supported with the Recycle Bin (W) | `CAPABILITY_UNSUPPORTED` (T-1628, measured on 4.22.11: controls 417 and 2064 are advertised, but the Recycle Bin cannot be enabled over LDAP (`enableOptionalFeature` is refused to a domain admin; only a system session enables it) and with it on the undelete modify fails on `isRecycled`; with it off a tombstone reanimates without links). Kinds 4-6 are wired (T-1624): the old parent of a move is read live (`WriteOp.TouchedLive`); kind 6 step 7 is `ADProvider.ClassifyDeleted` (`WriteOp.DeletedTarget`) with the TM-D33 mechanics: container grant check, one critical-417 + 2065 + SD 0x7 + extended-DN target read, the must-be-present and optional-proof rules, and the `member` cross-check. Not proven grant is `INSUFFICIENT_RIGHTS`, never `OBJECT_NOT_FOUND`. CC-WK-12, 14 (W), 16, 17 (partly) and 18 (W) **measured on dc1 (WS2025, Recycle Bin on) by T-1640** ([log](../runbooks/windows-lab-runs/T-1640-object-restore.log.txt)): move and rename pass; a deleted user restores to its last-known parent and to a new parent with `description`, `department` and the group link back, read-back confirmed, the repeat is `ALREADY_APPLIED`; restore is `TIER0_REFUSED` for a deleted Domain Admins member (C2), a deleted account with `userAccountControl` 8192 (C8 here, not C5), `TRUSTED_FOR_DELEGATION` (C12), `adminCount=1` (C3), and into the Domain Controllers OU; `OBJECT_NOT_FOUND` for an unknown GUID; with the container as found (owner SYSTEM) it is `INSUFFICIENT_RIGHTS`. Not exercised, because the Recycle Bin cannot be switched off and the lifetime is 180 days: "Recycle Bin off" and "past `msDS-deletedObjectLifetime`" of CC-WK-17, an RODC computer, and a truly unreadable `memberOf`. CC-WK-32..35 (W) remain T-1736 | `CAPABILITY_UNSUPPORTED` |
 | 7 reset | Supported (W); policy hints confirmed on Windows Server 2025 (T-0076) | Supported, **hint ignored** (T-1628, measured on 4.22.11): `2239` is not in `supportedControl`, yet a reset carrying it, critical or not, succeeds, and with history 3 and minimum age 1 day the same password was accepted again; so history and minimum age are not enforced on an admin reset on Samba. A Samba pass proves nothing about CC-WK password policy: those cases are W | `CAPABILITY_UNSUPPORTED` (Graph `passwordProfile` is a separate kind, TM-Q14) |
 | 8 unlock | Supported (W) | Supported (T-1628, measured): `replace lockoutTime 0` and delete-old + add-0 both unlock and reset `badPwdCount`; stale old value fails `noSuchAttribute`; a non-zero write is wrongly accepted (see §8.10.3 kind 8) | `CAPABILITY_UNSUPPORTED` |
 | 9, 10 enable, disable | Supported (W, S) | Supported (S) | `CAPABILITY_UNSUPPORTED` (Graph `accountEnabled` is a separate kind) |
@@ -2313,7 +2319,7 @@ The show-deleted control OID `1.2.840.113556.1.4.417` is confirmed (T-1628, §8.
 object's retained attributes **and its group links**, so it re-grants every retained membership.
 Add to the fixed read set: `msDS-AllowedToDelegateTo` and `msDS-AllowedToActOnBehalfOfOtherIdentity`
 (C12), `msDS-SecondaryKrbTgtNumber` and `msDS-LastKnownRDN` (C4, and C14 by the pre-deletion name, since a
-deleted object's `name` is mangled), `adminCount`, the `isCriticalSystemObject` flag, and the retained
+deleted object's `name` is mangled), `sAMAccountName` (**amended T-1757**: C4 and C14 also match the retained account name, because a native rename of the CN before deletion changes the last known RDN but not `sAMAccountName`, which the live rules c4 and c14 match), `adminCount`, the `isCriticalSystemObject` flag, and the retained
 `nTSecurityDescriptor` (the owner and the callback ACEs of C17/C18 on the object itself, read as
 a typed descriptor, never SDDL). C5 is judged on `userAccountControl` alone when `nTDSDSA` is unreadable
 (`SERVER_TRUST_ACCOUNT` or `PARTIAL_SECRETS_ACCOUNT` is `tier0` without corroboration). Any item
@@ -2390,9 +2396,11 @@ keys, attribute names `set:`, `add:`, `del:`, `clr:` and the typed value prefixe
   or kind 7) run first, before any directory call (CC-WK-29). A second arm is not expressible (`oneof`).
 - **Vet runs before the property guard.** Deny-list, limits and shape of the edits are checked from the
   typed change alone (`WriteOp.Vet`), so a denied attribute is `ATTRIBUTE_NOT_ALLOWED` and never a
-  Tier-0 or rule refusal that would disclose designation state. Attribute names must be
-  ldapDisplayNames of the schema snapshot: a numeric OID or an option (`;binary`) is
-  `ATTRIBUTE_NOT_ALLOWED`.
+  Tier-0 or rule refusal that would disclose designation state. An option (`;binary`) is
+  `ATTRIBUTE_NOT_ALLOWED`. *Amended by T-1740:* a numeric OID is **not** refused as such. `CheckAttribute`
+  resolves it through the schema snapshot's OID alias to the ldapDisplayName and applies the list to
+  the name and to the OID, so a listed attribute is refused in either spelling and an OID the snapshot
+  does not know is refused as unknown. The code was right and the earlier wording was the shorthand.
 - **No `isSingleValued` in the schema snapshot,** so `NotMultiValued` is the DC's refusal and surfaces
   as `INVALID_ARGUMENT` `DirectoryRefused`, not as a connector pre-check.
 - **Kind 3 and the guard.** The target is removed by the write, so step 9 (re-evaluation after the
@@ -2430,9 +2438,14 @@ keys, attribute names `set:`, `add:`, `del:`, `clr:` and the typed value prefixe
   be zeroed; the connector clears its own copies and records this as a residual.
 - **Rule ids added** (all `INVALID_ARGUMENT`): `DuplicateAttribute`, `EditShape`, `ValueSyntax`,
   `RdnRequired`, `RdnInvalid`, `CreateFields`, `TargetRequired`.
-- **Not carried yet:** `PlanResponse` has no reversibility or class field, so the Lossy or Irreversible
-  class of kind 3 (CC-WK-11, Recycle Bin on or off) is not reported by Plan. Follow-up ticket filed
-  below (G).
+- **Plan class (v1.7, T-1642).** `PlanResponse.plan_class` (`PlanClass`: UNSPECIFIED, REVERSIBLE, LOSSY,
+  IRREVERSIBLE; field 9) and `plan_class_reason` (field 10) are an additive minor revision. Only kind 3
+  sets them: `LOSSY` / `recycle_bin_enabled` when the Recycle Bin Feature object
+  (`CN=Recycle Bin Feature,CN=Optional Features,CN=Directory Service,CN=Windows NT,CN=Services,<configNC>`)
+  has a value in `msDS-EnabledFeatureBL`; `IRREVERSIBLE` / `recycle_bin_disabled` when it has none or the
+  object is absent (Samba); `IRREVERSIBLE` / `recycle_bin_unknown` when the read fails (fail closed:
+  never promise a restore that was not confirmed). Every other kind leaves it UNSPECIFIED and its
+  Descriptor worst case stands. Server-side consumption (preview, gate, API) is a separate ticket.
 
 Follow-ups: (F, T-1641) Windows-lab run of the W cases (CC-WK-01, 03, 05, 09, 10 on a Windows DC);
 (G, T-1642) proto minor revision for the Plan class of kind 3 plus the Recycle Bin read
@@ -2589,7 +2602,7 @@ properties. AC-TS07 runs end to end as TS8 (T-1733). These are the contract-leve
 | CC-FEED-08 | `highest_committed_usn_before` raised above the DC's | `STALE_COOKIE` `USN_ROLLBACK` before any batch | S |
 | CC-FEED-09 | Edited `issuer.dsa_guid` | `STALE_COOKIE` `ISSUER_MISMATCH` | S |
 | CC-FEED-10 | `issued_at` set to the smaller lifetime minus the margin, and just inside it | `COOKIE_TOO_OLD` at and beyond the boundary, a normal batch just inside | S |
-| CC-FEED-11 | Corrupted `provider_state` | `STALE_COOKIE` `SERVER_REJECTED` (Samba: unsupported critical extension; Windows: `0000203D`); classified on the result code | S; W for the Windows code |
+| CC-FEED-11 | Corrupted `provider_state` | `STALE_COOKIE` `SERVER_REJECTED` (result 2 or 12 on both; Windows puts `0000203D` in the diagnostic text only, never the result code); classified on the result code | S; W for the Windows code |
 | CC-FEED-12 | Unknown `format_version` | `STALE_COOKIE` `COOKIE_FORMAT_UNKNOWN` | S |
 | CC-FEED-13 | The issuing DC is down | `UNREACHABLE_DC` (retry the same DC), not `STALE_COOKIE`; no silent switch | S |
 | CC-FEED-14 | Cut-off stream | kill the stream after a batch: the caller's last committed cookie resumes, and the union of both runs equals an uninterrupted run (property test) | S |
@@ -2628,7 +2641,7 @@ properties. AC-TS07 runs end to end as TS8 (T-1733). These are the contract-leve
 | Tombstone visibility to a non-admin in an object-security feed; ACL-driven visibility; removal encoding of link values; restore and `invocationId` | Samba's code path differs; a Samba pass proves nothing | W (CC-FEED-04, 19 to 22) |
 | Multiple DCs: failover, per-DC maxima, partial coverage, replication lag | no (one DC) | 2dc tier (T-0049), then W |
 | RODC behaviour, `fSMORoleOwner` staleness | no | W |
-| Windows error text and `0000203D` | no | W |
+| Windows diagnostic text (`0000203D`, `00000057`); the result codes (2, 12) are proven on both | partial | W |
 | Entra delta, throttling, token expiry | no | E (Entra test tenant) |
 | 50,000-user and 50,000-member scale | partial | scale tier (T-0049) |
 
@@ -2901,7 +2914,7 @@ Job `fitness-connector-repl` (owner `devops-engineer`, follow-up ticket below). 
 | RX5 | proto (`fitness-proto` P9) | `ReadReplicationStatusRequest` has a `string`, `bytes` or `Dn` field, an `Any`, a `bool` named like a binary or raw switch, or `ReplicationAttribute` loses a value or reuses a number; the RPC is not server-streaming; `OPERATION_READ_REPLICATION_STATUS` is not 9; `reserved_test.go` RPC count is not ten | §5.6 rules 3, 9; contract rules 1, 2, 4, 5 |
 | RX6 | test | `TestReadReplicationStatus_no_repsFrom`: the attribute names the LDAP layer may request for this call are exactly the four in `ReplicationAttribute`; `repsFrom` and `repsTo` appear in no non-test file of `internal/connector/**` | §5.6 rule 3 |
 
-**RX1 allow-list (T-1724).** `tools/fitness/connectorrepl/xmlusers.txt` currently names two files outside `replxml` that import `encoding/xml`, neither of which reads an `msDS-Repl*` value: `internal/agentmodules/addc/render.go` (Windows event XML from `EvtRender` on the agent host) and `internal/platform/authn/sso/saml/document.go` (SAML assertions, FIT-SSO-1). RX1 fails when a file is listed there but not named on this page, when a file outside the list imports `encoding/xml`, and when a listed file no longer does. The job also runs RX2 to RX4 and RX6 statically and through bound tests; RX5 is in `fitness-proto` (rule `RX5`). `make fitness-connector-repl` is part of `make fitness`; `make fitness-connector-repl-fuzz` (60 s per target) is part of `make ci`; `make fitness-connector-repl-nightly` (10 min per target) runs in `.github/workflows/fitness-nightly.yml`.
+**RX1 allow-list (T-1724).** `tools/fitness/connectorrepl/xmlusers.txt` currently names three files outside `replxml` that import `encoding/xml`, none of which reads an `msDS-Repl*` value: `internal/agentmodules/addc/render.go` (Windows event XML from `EvtRender` on the agent host) and `internal/platform/authn/sso/saml/document.go` (SAML assertions, FIT-SSO-1), and `internal/platform/chartimg/draw.go` (writes chart SVG for the HTML export with `xml.Encoder` tokens so every value is escaped; it parses nothing, T-2135). RX1 fails when a file is listed there but not named on this page, when a file outside the list imports `encoding/xml`, and when a listed file no longer does. The job also runs RX2 to RX4 and RX6 statically and through bound tests; RX5 is in `fitness-proto` (rule `RX5`). `make fitness-connector-repl` is part of `make fitness`; `make fitness-connector-repl-fuzz` (60 s per target) is part of `make ci`; `make fitness-connector-repl-nightly` (10 min per target) runs in `.github/workflows/fitness-nightly.yml`.
 
 
 ## Fitness functions added in v1.5 (T-1567)

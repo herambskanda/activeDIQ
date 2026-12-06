@@ -145,7 +145,7 @@ func (e *env) forest(t *testing.T) {
 }
 
 func Test_CompileTree_over_the_one_scope_renderer(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.forest(t)
 		c := string(e.adA)

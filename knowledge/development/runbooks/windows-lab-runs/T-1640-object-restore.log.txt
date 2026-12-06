@@ -1,0 +1,47 @@
+# T-1640 raw lab output, dc1 192.168.1.250. Throwaway objects only (OU=wk1*); passwords are never printed.
+## Recycle Bin: 2
+## Deleted Objects container as found:
+Insufficient access rights to perform the operation.
+
+
+The command failed to complete successfully.
+
+## Phase 1: no grant (owner SYSTEM)
+$ go test -count=1 -v -tags lab windowslab ./internal/connector/write -run ^TestWinRestoreNoGrant$ -timeout 20m
+=== RUN   TestWinRestoreNoGrant
+--- PASS: TestWinRestoreNoGrant (1.17s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/connector/write	1.195s
+
+exit 0
+
+## Phase 2: dsacls /takeownership (Domain Admins owns the container)
+                          WRITE PROPERTY
+                              READ PROPERTY
+
+The command completed successfully
+$ go test -count=1 -v -tags lab windowslab ./internal/connector/write -run ^(TestWinObjectMove|TestWinObjectRename|TestWinRestore|TestWinRestoreTier0Refused)$ -timeout 20m
+=== RUN   TestWinObjectMove
+--- PASS: TestWinObjectMove (11.44s)
+=== RUN   TestWinObjectRename
+--- PASS: TestWinObjectRename (13.93s)
+=== RUN   TestWinRestore
+    object_windowslab_test.go:212: old: restored under CN=wk16old834556,OU=wk16old834556,DC=win,DC=activediq,DC=test; description/department kept; memberOf [CN=wk16grp834556,OU=wk16old834556,DC=win,DC=activediq,DC=test] (group link back: true)
+    object_windowslab_test.go:212: new: restored under CN=wk16new834556,OU=wk16new834556,DC=win,DC=activediq,DC=test; description/department kept; memberOf [CN=wk16grp834556,OU=wk16old834556,DC=win,DC=activediq,DC=test] (group link back: true)
+--- PASS: TestWinRestore (23.66s)
+=== RUN   TestWinRestoreTier0Refused
+    object_windowslab_test.go:279: domain-admin-member: ERROR_CODE_TIER0_REFUSED object:{value:"\xcd\x17-/\xb12C\x0f\x97\x96\xe6\xd5\x0c\x87\xcdb"} basis:TIER0_BASIS_C2_PROTECTED_GROUP_MEMBER stage:TIER0_REFUSAL_STAGE_LIVE_REREAD
+    object_windowslab_test.go:279: dc-computer: ERROR_CODE_TIER0_REFUSED object:{value:"$8)\xf7\xd7\xf4E\x1c\x99u\x13\xa0\x91\xb0\xf5D"} basis:TIER0_BASIS_C8_SENSITIVE_SYSTEM_OBJECT stage:TIER0_REFUSAL_STAGE_LIVE_REREAD
+    object_windowslab_test.go:279: trusted-for-delegation: ERROR_CODE_TIER0_REFUSED object:{value:"e\x89wM\xb74D\xfb\xaa=\x90r\xe0\x98\xeb\x93"} basis:TIER0_BASIS_C12_DELEGATION_RISK stage:TIER0_REFUSAL_STAGE_LIVE_REREAD
+    object_windowslab_test.go:279: adminCount-1: ERROR_CODE_TIER0_REFUSED object:{value:"\x10\x19\xa6\xb3o\x87I@\xb17E\x99܋\xd6x"} basis:TIER0_BASIS_C3_ADMIN_SD_HOLDER stage:TIER0_REFUSAL_STAGE_LIVE_REREAD
+--- PASS: TestWinRestoreTier0Refused (6.30s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/connector/write	55.375s
+
+exit 0
+
+## Container written back as found (0x5): True success
+Insufficient access rights to perform the operation.
+
+
+The command failed to complete successfully.

@@ -47,12 +47,18 @@ type env struct {
 
 func (e *env) conn(t *testing.T, tid tenant.ID, kind connection.Kind, tr connection.Transport) inventory.ConnectionID {
 	t.Helper()
-	c, err := connection.NewRegistry(e.db).Create(context.Background(), tid,
-		connection.New{Kind: kind, DisplayName: "c", CredentialID: cred, Transport: tr})
+	// Plain SQL, not connection.Registry: a test that applies only the earlier migrations has a connections
+	// table without the columns later migrations added, which Registry's column list would select.
+	var id string
+	err := e.db.WithTenant(context.Background(), tid, func(ctx context.Context, tx store.Tx) error {
+		return tx.QueryRow(ctx, `INSERT INTO public.connections (tenant_id, kind, display_name, credential_id, transport_security)
+			VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1, 'c', $2::uuid, NULLIF($3, ''))
+			RETURNING id::text`, string(kind), cred, string(tr)).Scan(&id)
+	})
 	if err != nil {
 		t.Fatalf("seed connection: %v", err)
 	}
-	return inventory.ConnectionID(c.ID)
+	return inventory.ConnectionID(id)
 }
 
 // exec runs fixture SQL in the tenant's transaction (row-level security is forced). The writer of these tables is another ticket.
@@ -124,7 +130,7 @@ var (
 
 // Acceptance 1: every state, from either side, with peer tier0, bases, anchor and SID evidence.
 func TestCorrelationsForReturnsEveryStateFromEitherSide(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		ad := func(g string) inventory.Ref { return inventory.Ref{Connection: e.adA, Object: inventory.GUID(g)} }
@@ -181,7 +187,7 @@ func TestCorrelationsForReturnsEveryStateFromEitherSide(t *testing.T) {
 
 // Acceptance 2: removed is hidden (above, its peer is not returned); a store error is an error.
 func TestCorrelationsForFailsClosed(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ref := inventory.Ref{Connection: e.adA, Object: adG1}
 		if _, err := links(e.r.CorrelationsFor(context.Background(), tenant.ID{}, ref)); !errors.Is(err, inventory.ErrNoTenant) {
@@ -209,7 +215,7 @@ func TestCorrelationsForFailsClosed(t *testing.T) {
 // The database refuses a correlation whose tier0 flag disagrees with its bases, or that is matched
 // without a gate time: the writer cannot store what a reader would misread.
 func TestSchemaRefusesIncoherentRows(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		bad := func(name, state, reason, set string, args ...any) {
 			q := fmt.Sprintf(`INSERT INTO public.correlations (tenant_id, ad_connection_id, ad_object_guid, entra_connection_id, entra_object_guid, state, candidate_reason, match, ad_sid, %s)
@@ -228,7 +234,7 @@ func TestSchemaRefusesIncoherentRows(t *testing.T) {
 
 // Acceptance 3: designations of a connection, direct and through a designated group, tenant-scoped.
 func TestDesignationsForScopedByTenantAndConnection(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		des := func(tid tenant.ID, c inventory.ConnectionID, g string) {
@@ -285,7 +291,7 @@ func TestDesignationsForScopedByTenantAndConnection(t *testing.T) {
 // is corrupt: the reader returns ErrCorrupt and nothing, from either side, never a mis-oriented link
 // (the tier0 facts of the AD object must never be read as the peer's).
 func TestCorrelationsForRefusesWrongConnections(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		ad2 := e.conn(t, e.a, connection.KindADForest, connection.TransportLDAPS)

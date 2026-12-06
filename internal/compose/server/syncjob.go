@@ -38,7 +38,7 @@ func buildSync(db *store.DB, conns *connection.Registry, csrc client.ConnectorSo
 		return nil, fmt.Errorf("server: sync job: %w", err)
 	}
 	doms := connectionDomains{conns: conns}
-	eng := &dsync.Engine{Tenants: db, Conns: conns, Domains: doms, Source: rsrc,
+	eng := &dsync.Engine{Tenants: db, Conns: conns, DCs: conns, Domains: doms, Source: rsrc,
 		Ingester: dsync.NewIngester(), Cursors: dsync.Store{}, Reconciler: dsync.NewIngester(), FeedCursors: dsync.Store{},
 		Passes: inventory.Writer{}, Cycles: dsync.Cycles{}, Policies: inventory.PolicyWriter{}, Log: slog.Default()}
 	feed, err := client.NewChangeFeedReader(conns, csrc, doms)

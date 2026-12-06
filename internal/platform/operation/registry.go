@@ -30,6 +30,10 @@ func (d Descriptor) validate() error {
 		return fmt.Errorf("%w: %q has no reversibility class", ErrInvalid, d.ID)
 	case d.StepUp && d.StepUpWhen != nil:
 		return fmt.Errorf("%w: %q sets both StepUp and StepUpWhen; they are mutually exclusive", ErrInvalid, d.ID)
+	case d.PlatformAudit && !d.StepUp:
+		return fmt.Errorf("%w: %q is a platform Action and needs StepUp (ADR-0009 §5)", ErrInvalid, d.ID)
+	case d.RequiresTenantConsent && !d.PlatformAudit:
+		return fmt.Errorf("%w: %q requires tenant consent and so must be a PlatformAudit Action", ErrInvalid, d.ID)
 	}
 	switch d.Target {
 	case TargetAD, TargetEntra, TargetStore:

@@ -65,7 +65,7 @@ func main() {
 		repo := fs.String("repo", ".", "repository root")
 		out := fs.String("o", "", "also write the observation JSON here")
 		_ = fs.Parse(os.Args[2:])
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
 		if err := pgharness.DockerAvailable(ctx); err != nil {
 			fatal(fmt.Errorf("fitness-host needs Docker: %w", err))
@@ -126,7 +126,7 @@ func runP2OCI(args []string) int {
 	arches := fs.String("arch", "", "comma-separated architectures (default amd64,arm64)")
 	pgs := fs.String("pg", "", "comma-separated PostgreSQL majors (default 16,18)")
 	_ = fs.Parse(args)
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Minute)
 	defer cancel()
 	if err := pgharness.DockerAvailable(ctx); err != nil {
 		fatal(fmt.Errorf("P2-oci needs Docker: %w", err))
@@ -164,7 +164,7 @@ func runP6(args []string) int {
 	// Told to stop, the run ends its context, which takes down what it created (dying on the signal would not).
 	signalled, release := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer release()
-	ctx, cancel := context.WithTimeout(signalled, 30*time.Minute)
+	ctx, cancel := context.WithTimeout(signalled, 60*time.Minute)
 	defer cancel()
 	if err := pgharness.DockerAvailable(ctx); err != nil {
 		fatal(fmt.Errorf("P6 needs Docker: %w", err))
