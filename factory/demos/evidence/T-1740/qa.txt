@@ -1,0 +1,5 @@
+go test -count=1 -race ./internal/connector/write/... ./tools/analyzers/... : all ok (QA run 2026-12-04)
+internal/connector/write/denylist.go:55:func isDenied(canonical string) bool {
+internal/connector/write/kinds_object_test.go:617:	if !isDenied("1.2.840.113556.1.4.138") {
+internal/connector/write/attr.go:50:	if opts || isDenied(base) {
+internal/connector/write/attr.go:54:	if err != nil || name == "" || isDenied(name) || isDenied(schema.AttrOID(name)) {

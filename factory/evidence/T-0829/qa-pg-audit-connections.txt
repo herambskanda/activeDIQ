@@ -1,0 +1,25 @@
+--- PASS: TestPlatformActionWritesBothChainsInOneTransaction (75.14s)
+    --- PASS: TestPlatformActionWritesBothChainsInOneTransaction/pg16 (41.80s)
+    --- PASS: TestPlatformActionWritesBothChainsInOneTransaction/pg18 (33.34s)
+--- PASS: TestTamperedPlatformChainFailsVerification (3.33s)
+    --- PASS: TestTamperedPlatformChainFailsVerification/pg16 (2.41s)
+    --- PASS: TestTamperedPlatformChainFailsVerification/pg18 (0.92s)
+--- PASS: TestPlatformChainGuards (3.76s)
+    --- PASS: TestPlatformChainGuards/pg16 (2.47s)
+    --- PASS: TestPlatformChainGuards/pg18 (1.29s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/platform/audit	99.522s
+--- PASS: TestOverrideDenied (74.56s)
+    --- PASS: TestOverrideDenied/pg16 (39.15s)
+    --- PASS: TestOverrideDenied/pg18 (35.42s)
+--- PASS: TestOverrideSucceeds (3.33s)
+    --- PASS: TestOverrideSucceeds/pg16 (2.42s)
+    --- PASS: TestOverrideSucceeds/pg18 (0.91s)
+--- PASS: TestOverrideRefusesNonHumanRequesters (4.31s)
+    --- PASS: TestOverrideRefusesNonHumanRequesters/pg16 (2.47s)
+    --- PASS: TestOverrideRefusesNonHumanRequesters/pg18 (1.84s)
+--- PASS: TestOverrideThroughRealAuthorizer (3.69s)
+    --- PASS: TestOverrideThroughRealAuthorizer/pg16 (2.73s)
+    --- PASS: TestOverrideThroughRealAuthorizer/pg18 (0.96s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/modules/connections	101.802s

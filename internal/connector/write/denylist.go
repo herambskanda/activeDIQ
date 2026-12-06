@@ -42,11 +42,6 @@ var deniedOIDs = map[string]struct{}{
 	"1.2.840.113556.1.4.138": {}, // userParameters
 }
 
-func isDeniedOID(oid string) bool {
-	_, ok := deniedOIDs[oid]
-	return ok
-}
-
 // Limits of OBJECT_UPDATE and OBJECT_CREATE.initial (contract §8.10.3). Constants, not settings.
 const (
 	maxEdits        = 64
@@ -55,8 +50,10 @@ const (
 	maxOctetsLength = 32 << 10
 )
 
+// isDenied is called only by CheckAttribute (attr.go). It matches a name (case-insensitively) or an
+// attributeID OID.
 func isDenied(canonical string) bool {
-	if isDeniedOID(canonical) {
+	if _, ok := deniedOIDs[canonical]; ok {
 		return true
 	}
 	_, ok := deniedAttrs[strings.ToLower(canonical)]

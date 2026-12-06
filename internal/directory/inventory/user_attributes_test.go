@@ -19,7 +19,7 @@ var userAttrCols = map[report.ColumnID]string{
 // T-1111 AC1/AC2: a user with every attribute and one with none. Each registered column equals the synced
 // value, a user without the attribute has an empty cell, and a photo is only a boolean.
 func Test_user_attribute_columns_equal_the_synced_values(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		e.hStructure(t, e.adA)
@@ -116,7 +116,7 @@ func Test_user_attribute_columns_carry_no_secret_or_binary(t *testing.T) {
 // T-2216 AC1/AC2: a seeded unread attribute stores as not_observed, distinguishable from a row with no
 // marker (NULL); the existing columns are unchanged.
 func Test_user_read_state_columns(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		e.hStructure(t, e.adA)

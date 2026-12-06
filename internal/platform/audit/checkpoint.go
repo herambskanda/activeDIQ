@@ -149,15 +149,18 @@ type duePolicy func(newEvents uint64, sinceLast time.Duration) bool
 func (c *Checkpointer) sign(ctx context.Context, db *store.DB, id tenant.ID, due duePolicy) (cp chain.Checkpoint, recorded bool, err error) {
 	var made []chain.Checkpoint
 	err = db.WithTenant(ctx, id, func(ctx context.Context, tx store.Tx) error {
-		if e := lockSigner(ctx, tx, id); e != nil {
+		sc, e := c.scope(id)
+		if e != nil {
 			return e
 		}
-		var e error
+		if e := lockSigner(ctx, tx, sc); e != nil {
+			return e
+		}
 		made, e = c.signBoundariesInTx(ctx, tx, id)
 		if e != nil {
 			return e
 		}
-		head, ok, e := c.signHeadInTx(ctx, tx, id, due)
+		head, ok, e := signHeadInTx(ctx, tx, sc, due)
 		if e != nil {
 			return e
 		}
@@ -184,10 +187,13 @@ func (c *Checkpointer) sign(ctx context.Context, db *store.DB, id tenant.ID, due
 func (c *Checkpointer) SignBoundaries(ctx context.Context, db *store.DB, id tenant.ID) ([]chain.Checkpoint, error) {
 	var made []chain.Checkpoint
 	err := db.WithTenant(ctx, id, func(ctx context.Context, tx store.Tx) error {
-		if e := lockSigner(ctx, tx, id); e != nil {
+		sc, e := c.scope(id)
+		if e != nil {
 			return e
 		}
-		var e error
+		if e := lockSigner(ctx, tx, sc); e != nil {
+			return e
+		}
 		made, e = c.signBoundariesInTx(ctx, tx, id)
 		return e
 	})
@@ -213,13 +219,17 @@ func (c *Checkpointer) anchor(ctx context.Context, cps []chain.Checkpoint) error
 // the partition's last event, unless a checkpoint already sits there. Checkpoints chain by seq, so the
 // boundary must be signed before any later checkpoint: Sign calls this before it signs the head.
 func (c *Checkpointer) signBoundariesInTx(ctx context.Context, tx store.Tx, id tenant.ID) ([]chain.Checkpoint, error) {
+	sc, err := c.scope(id)
+	if err != nil {
+		return nil, err
+	}
 	var now time.Time
 	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 		return nil, fmt.Errorf("audit: read clock: %w", err)
 	}
 	var made []chain.Checkpoint
 	for {
-		last, haveLast, err := latestCheckpoint(ctx, tx, id)
+		last, haveLast, err := latestCheckpoint(ctx, tx, sc)
 		if err != nil {
 			return nil, err
 		}
@@ -255,7 +265,7 @@ func (c *Checkpointer) signBoundariesInTx(ctx context.Context, tx store.Tx, id t
 		if seq < created {
 			return made, nil
 		}
-		cp, err := c.signAt(ctx, tx, id, seq, hash, last, haveLast)
+		cp, err := signAt(ctx, tx, sc, seq, hash, last, haveLast)
 		if err != nil {
 			return nil, err
 		}
@@ -263,76 +273,17 @@ func (c *Checkpointer) signBoundariesInTx(ctx context.Context, tx store.Tx, id t
 	}
 }
 
-// lockSigner allows one signer per tenant at a time, whatever the lease says: the checkpoint chain is a
-// list (each names its predecessor), so two signers that read the same predecessor would fork it. The lock
-// is held to the commit, so the head and the predecessor read afterwards are the ones this checkpoint
-// extends. A worker whose lease lapsed mid-run therefore cannot leave a gap or a fork (T-0304).
-func lockSigner(ctx context.Context, tx store.Tx, id tenant.ID) error {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('audit.checkpoint/' || $1::text, 0))`, id.String()); err != nil {
-		return fmt.Errorf("audit: serialise checkpoint signers: %w", err)
-	}
-	return nil
-}
-
-// signHeadInTx signs the head if anything was appended since the latest checkpoint; otherwise it returns
-// that checkpoint with ok false.
-func (c *Checkpointer) signHeadInTx(ctx context.Context, tx store.Tx, id tenant.ID, due duePolicy) (cp chain.Checkpoint, ok bool, err error) {
-	var head struct {
-		seq  uint64
-		hash []byte
-	}
-	if err := tx.QueryRow(ctx, `SELECT seq, hash FROM audit_head WHERE tenant_id = $1::uuid`, id.String()).Scan(&head.seq, &head.hash); err != nil {
-		if store.IsNoRows(err) {
-			return chain.Checkpoint{}, false, ErrNoHead
-		}
-		return chain.Checkpoint{}, false, fmt.Errorf("audit: read head: %w", err)
-	}
-	last, haveLast, err := latestCheckpoint(ctx, tx, id)
+// scope is the tenant's chain scope with this checkpointer's key opener.
+func (c *Checkpointer) scope(id tenant.ID) (chainScope, error) {
+	sc, err := tenantScope(id)
 	if err != nil {
-		return chain.Checkpoint{}, false, err
+		return sc, err
 	}
-	if head.seq == 0 || (haveLast && last.Seq == head.seq) {
-		return last, false, nil
+	sc.openKey = func(ctx context.Context, tx store.Tx) (string, ed25519.PrivateKey, error) {
+		keyID, _, priv, err := c.currentKey(ctx, tx, id)
+		return keyID, priv, err
 	}
-	if due != nil && haveLast {
-		var since time.Duration
-		var secs float64
-		if err := tx.QueryRow(ctx, `SELECT extract(epoch FROM clock_timestamp() - $1::timestamptz)`, last.SignedAt).Scan(&secs); err != nil {
-			return chain.Checkpoint{}, false, fmt.Errorf("audit: read clock: %w", err)
-		}
-		since = time.Duration(secs * float64(time.Second))
-		if !due(head.seq-last.Seq, since) {
-			return last, false, nil
-		}
-	}
-	cp, err = c.signAt(ctx, tx, id, head.seq, head.hash, last, haveLast)
-	return cp, err == nil, err
-}
-
-// signAt signs the event (seq, hash), chained to the latest checkpoint, and records it.
-func (c *Checkpointer) signAt(ctx context.Context, tx store.Tx, id tenant.ID, seq uint64, hash []byte, last chain.Checkpoint, haveLast bool) (chain.Checkpoint, error) {
-	keyID, _, priv, err := c.currentKey(ctx, tx, id)
-	if err != nil {
-		return chain.Checkpoint{}, err
-	}
-	defer clear(priv)
-	cp := chain.Checkpoint{Tenant: uuidBytes(id), Seq: seq, KeyID: keyID}
-	copy(cp.Hash[:], hash)
-	if haveLast {
-		cp.PrevSeq, cp.PrevHash = last.Seq, last.Hash
-	}
-	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&cp.SignedAt); err != nil {
-		return chain.Checkpoint{}, fmt.Errorf("audit: read clock: %w", err)
-	}
-	cp.SignedAt = cp.SignedAt.UTC().Truncate(time.Microsecond)
-	if err := cp.Sign(priv); err != nil {
-		return chain.Checkpoint{}, err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO audit_checkpoint (tenant_id, seq, hash, signed_at, key_id, prev_checkpoint_seq, prev_checkpoint_hash, signature)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)`, id.String(), cp.Seq, cp.Hash[:], cp.SignedAt, cp.KeyID, cp.PrevSeq, cp.PrevHash[:], cp.Signature); err != nil {
-		return chain.Checkpoint{}, fmt.Errorf("audit: record checkpoint: %w", err)
-	}
-	return cp, nil
+	return sc, nil
 }
 
 // currentKey opens the tenant's newest checkpoint key. The caller clears the returned private key.
@@ -355,39 +306,14 @@ func (c *Checkpointer) currentKey(ctx context.Context, tx store.Tx, id tenant.ID
 	return keyID, int(ord), ed25519.NewKeyFromSeed(seed), nil
 }
 
-func latestCheckpoint(ctx context.Context, tx store.Tx, id tenant.ID) (chain.Checkpoint, bool, error) {
-	cps, err := ListCheckpoints(ctx, tx, id, 0, 0, 1, true)
-	if err != nil || len(cps) == 0 {
-		return chain.Checkpoint{}, false, err
-	}
-	return cps[0], true, nil
-}
-
-const listCheckpoints = `SELECT seq, hash, signed_at, key_id, prev_checkpoint_seq, prev_checkpoint_hash, signature
-	FROM audit_checkpoint WHERE tenant_id = $1::uuid AND seq > $2 AND ($3 = 0 OR seq <= $3)
-	ORDER BY CASE WHEN $5::boolean THEN -seq ELSE seq END LIMIT $4`
-
 // ListCheckpoints reads checkpoints with after < seq <= upTo (upTo 0: no upper bound), oldest first, at
 // most limit; newest first when newestFirst. The forwarding job reads by this seq watermark.
 func ListCheckpoints(ctx context.Context, tx store.Tx, id tenant.ID, after, upTo uint64, limit int, newestFirst bool) ([]chain.Checkpoint, error) {
-	rows, err := tx.Query(ctx, listCheckpoints, id.String(), after, upTo, limit, newestFirst)
+	sc, err := tenantScope(id)
 	if err != nil {
-		return nil, fmt.Errorf("audit: list checkpoints: %w", err)
+		return nil, err
 	}
-	defer rows.Close()
-	var out []chain.Checkpoint
-	for rows.Next() {
-		cp := chain.Checkpoint{Tenant: uuidBytes(id)}
-		var h, ph []byte
-		if err := rows.Scan(&cp.Seq, &h, &cp.SignedAt, &cp.KeyID, &cp.PrevSeq, &ph, &cp.Signature); err != nil {
-			return nil, fmt.Errorf("audit: read checkpoint: %w", err)
-		}
-		copy(cp.Hash[:], h)
-		copy(cp.PrevHash[:], ph)
-		cp.SignedAt = cp.SignedAt.UTC()
-		out = append(out, cp)
-	}
-	return out, rows.Err()
+	return listCheckpointRows(ctx, tx, sc, after, upTo, limit, newestFirst)
 }
 
 // Rotate signs a final checkpoint under the current key, then retires it and introduces a new one, both

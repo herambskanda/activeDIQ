@@ -29,7 +29,7 @@ func hasEnum(c report.Cell, v string) bool { return strings.HasSuffix(cellKey(c)
 // AC1/AC2: all four values read back as stored; an unreadable descriptor (typed error, recorded as
 // NotConfirmed with a time) and a row never read are Not confirmed, never No deny ACE.
 func Test_inventory_users_password_change_state(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		at := hBase.Add(time.Minute)
@@ -59,7 +59,7 @@ func Test_inventory_users_password_change_state(t *testing.T) {
 
 // AC3: the next pass follows a changed descriptor and advances the as-of.
 func Test_inventory_users_password_change_follows_next_pass(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		t1, t2 := hBase.Add(time.Minute), hBase.Add(2*time.Hour)
@@ -78,7 +78,7 @@ func Test_inventory_users_password_change_follows_next_pass(t *testing.T) {
 }
 
 func Test_inventory_password_change_observation_is_validated(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		noTime := pwUser(1, "a", sd.PasswordChangeBlocked, time.Time{})
