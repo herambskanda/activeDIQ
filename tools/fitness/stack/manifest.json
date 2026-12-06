@@ -374,6 +374,21 @@
         "reason": "durable baseline-file replace: rename_unix.go (rename plus a parent-directory fsync) versus rename_windows.go (MoveFileEx with MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH); a directory fsync does not exist on Windows, so there is no portable form (T-0329, T-0577)"
       },
       {
+        "path": "cmd/server",
+        "adr": "0001-technology-stack.md",
+        "reason": "Windows service entry point for the server role (run_windows.go, SCM) versus a console path elsewhere (run_other.go); the SCM API has no portable form (T-1022)"
+      },
+      {
+        "path": "internal/platform/svchost",
+        "adr": "0001-technology-stack.md",
+        "reason": "Windows service host for the server role: svc_windows.go uses golang.org/x/sys/windows/svc and the event-log writer; no portable form exists (T-1022)"
+      },
+      {
+        "path": "lab/windows/svchost-probe",
+        "adr": "0001-technology-stack.md",
+        "reason": "lab-only Windows service probe for the server service host (T-1022); built with x/sys/windows/svc; never shipped"
+      },
+      {
         "path": "lab/windows/agent-harness/svcstub",
         "adr": "0001-technology-stack.md",
         "reason": "lab-only stand-in Windows service (T-0613) built with golang.org/x/sys/windows/svc; the SCM service-control API has no portable form; never shipped"
