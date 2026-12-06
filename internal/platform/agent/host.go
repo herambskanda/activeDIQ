@@ -42,10 +42,19 @@ type (
 // sinkOnly is the only view of the outbox a module gets. A module that type-asserts its EventSink
 // finds a struct with Append and Flush and nothing else: no Next, Ack, Close, and no reachable
 // file. The host never hands a module a concrete *os.File, net.Conn or *Outbox.
-type sinkOnly struct{ o *Outbox }
+type sinkOnly struct {
+	o    *Outbox
+	poke func() // wakes the sender after a successful Append; coalesced, never blocks
+}
 
-func (s sinkOnly) Append(ev *hostapi.Event) (uint64, error) { return s.o.Append(ev) }
-func (s sinkOnly) Flush() error                             { return s.o.Flush() }
+func (s sinkOnly) Append(ev *hostapi.Event) (uint64, error) {
+	seq, err := s.o.Append(ev)
+	if err == nil {
+		s.poke()
+	}
+	return seq, err
+}
+func (s sinkOnly) Flush() error { return s.o.Flush() }
 
 // Module is an agent module (addc today). The host owns its lifecycle and its policy.
 type Module interface {
@@ -106,6 +115,9 @@ type Host struct {
 	sendMu sync.Mutex
 	client agentv1.EventIngestClient
 	wake   chan struct{}
+	// appendWake is poked per appended event. Unlike wake it honours the sender's error backoff, so
+	// a failing server is not retried once per event.
+	appendWake chan struct{}
 }
 
 // Open prepares the data directory, the outbox and the policy store. It starts nothing.
@@ -146,7 +158,7 @@ func Open(cfg Config) (*Host, error) {
 		_ = ob.Close()
 		return nil, serr
 	}
-	h := &Host{cfg: cfg, log: log, now: now, outbox: ob, store: store, blobs: blobs, v: v, stateErr: serr, wake: make(chan struct{}, 1)}
+	h := &Host{cfg: cfg, log: log, now: now, outbox: ob, store: store, blobs: blobs, v: v, stateErr: serr, wake: make(chan struct{}, 1), appendWake: make(chan struct{}, 1)}
 	if serr != nil {
 		log.Error("stored policy state was unreadable and was set aside; waiting for the server to deliver a keyset and a policy")
 	}
@@ -176,6 +188,13 @@ func (h *Host) SetEventClient(c agentv1.EventIngestClient) {
 	h.poke()
 }
 
+func (h *Host) pokeAppend() {
+	select {
+	case h.appendWake <- struct{}{}:
+	default:
+	}
+}
+
 func (h *Host) poke() {
 	select {
 	case h.wake <- struct{}{}:
@@ -186,7 +205,7 @@ func (h *Host) poke() {
 // Run starts the module with the installed policy (if any) and the sender, and blocks until ctx is
 // done. It returns after the module has stopped and the outbox is closed.
 func (h *Host) Run(ctx context.Context) error {
-	d := ModuleDeps{Events: sinkOnly{h.outbox}, Blobs: h.blobs, Log: h.log, Now: h.now, Source: h.cfg.Source}
+	d := ModuleDeps{Events: sinkOnly{o: h.outbox, poke: h.pokeAppend}, Blobs: h.blobs, Log: h.log, Now: h.now, Source: h.cfg.Source}
 	h.mu.Lock()
 	if h.policy != nil {
 		if err := h.cfg.Module.Activate(*h.policy); err != nil {

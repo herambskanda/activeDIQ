@@ -116,9 +116,13 @@ var (
 
 // Audit kinds. The events are about the delivery, not the message.
 const (
-	KindQueued  audit.Kind = "notify.delivery.queued"
-	KindSent    audit.Kind = "notify.delivery.sent"
-	KindGivenUp audit.Kind = "notify.delivery.given_up"
+	KindQueued audit.Kind = "notify.delivery.queued"
+	// KindAttempted is appended, and committed, before the SMTP transaction starts, so a message that
+	// left the relay is attributable even if its outcome is never recorded (a re-claim sends again and
+	// appends a second event for the same Delivery).
+	KindAttempted audit.Kind = "notify.delivery.attempted"
+	KindSent      audit.Kind = "notify.delivery.sent"
+	KindGivenUp   audit.Kind = "notify.delivery.given_up"
 )
 
 // Deliveries stores DM-84 rows. It holds no state beyond the audit sink; every method runs in the

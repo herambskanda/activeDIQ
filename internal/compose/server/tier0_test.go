@@ -38,8 +38,14 @@ type t0Rev struct{}
 
 func (t0Rev) Tier0Revision(context.Context, tenant.ID) (uint64, error) { return 7, nil }
 
+type t0Parents struct{}
+
+func (t0Parents) ParentOf(context.Context, tenant.ID, inventory.Ref) (inventory.GUID, bool, error) {
+	return "", false, nil
+}
+
 func t0Sources(c *t0Conns, inv *inventory.Fake) tier0Sources {
-	return tier0Sources{Connections: c, Correlations: inv, Designations: inv, HybridLinks: c, Overrides: c, Revision: t0Rev{}}
+	return tier0Sources{Connections: c, Correlations: inv, Designations: inv, HybridLinks: c, Overrides: c, Revision: t0Rev{}, Parents: t0Parents{}}
 }
 
 func t0Op() client.WriteOp {

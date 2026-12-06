@@ -57,6 +57,10 @@ type (
 	CycleWriter interface {
 		Record(ctx context.Context, tx store.Tx, rec CycleRecord) (Recorded, error)
 	}
+	// DomainControllers stores a connection's DCs as a cycle saw them (*connection.Registry).
+	DomainControllers interface {
+		RecordDomainControllers(ctx context.Context, tid tenant.ID, id connection.ID, obs []connection.DCObservation, at time.Time) error
+	}
 	// Domains lists the domain naming contexts the admin manages on a connection (DM-14.I1, FR-24). The
 	// engine reads exactly these and nothing else; it re-checks that each is a domain NC.
 	Domains interface {
@@ -282,6 +286,8 @@ type Engine struct {
 	Applier     *Applier
 	FeedCursors FeedCursors
 	Passes      PassMarker
+	// DCs records the DCs each cycle's Describe listed (*connection.Registry); nil records nothing.
+	DCs DomainControllers
 	// Clock is the time source; nil is time.Now.
 	Clock func() time.Time
 	// Log receives one summary line per domain: counts and fixed codes, never a directory value. Nil

@@ -49,6 +49,7 @@ directory_credentials	credential	config
 directory_object_changes	inventory	system
 directory_object_member_changes	inventory	system
 directory_objects	inventory	system
+domain_controllers	connection	system
 enrollment_tokens	fleet	config
 fleet_ca	fleet	system
 fleet_server_ca	fleet	system
