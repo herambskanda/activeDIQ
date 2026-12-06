@@ -250,11 +250,13 @@ func (p *ConnectorPerDC) readOne(ctx context.Context, req *connectorv1.ReadPerDC
 		return notFoundPerDC(obj, err)
 	}
 	var (
-		results  []report.PerDCResult
-		seen     = map[string]bool{}
-		claimed  *connectorv1.PerDcSummary
-		needSet  = attrSet(attrs)
-		answered uint32
+		results   []report.PerDCResult
+		seenGUID  = map[string]bool{}
+		seenHost  = map[string]bool{}
+		seenLabel = map[string]bool{}
+		claimed   *connectorv1.PerDcSummary
+		needSet   = attrSet(attrs)
+		answered  uint32
 	)
 	for {
 		m, err := st.Recv()
@@ -276,10 +278,21 @@ func (p *ConnectorPerDC) readOne(ctx context.Context, req *connectorv1.ReadPerDC
 			if err != nil {
 				return report.PerDCObject{}, report.PerDCSummary{}, err
 			}
-			if seen[key] {
-				return report.PerDCObject{}, report.PerDCSummary{}, ErrReadProtocol // one answer per DC
+			// One answer per DC: a repeated DSA GUID, or a repeated hostname (even under a different
+			// GUID, which is two identities claiming one name), is a protocol error.
+			// The display label must be unique too: a hostname spelled like another DC's GUID text.
+			label := strings.ToLower(r.DC)
+			if (key.guid != "" && seenGUID[key.guid]) || (key.host != "" && seenHost[key.host]) || seenLabel[label] {
+				return report.PerDCObject{}, report.PerDCSummary{}, ErrReadProtocol
 			}
-			seen[key] = true
+			seenLabel[label] = true
+			seenLabel[label] = true
+			if key.guid != "" {
+				seenGUID[key.guid] = true
+			}
+			if key.host != "" {
+				seenHost[key.host] = true
+			}
 			if r.Err == "" {
 				answered++
 			}
@@ -351,12 +364,16 @@ func contextErr(err error) error {
 	return nil
 }
 
+// dcKey identifies a DC for the one-answer-per-DC check: the DSA GUID when it is a valid 16-byte
+// value, and the dot-trimmed, lower-cased hostname when there is one. Either may be empty, not both.
+type dcKey struct{ guid, host string }
+
 // foldDC turns one DC's PerDcResult into a report.PerDCResult. A DC that answered with values we can
 // not accept is an errored result (code "invalid_value" or "incomplete_values"), never a guess and
 // never a silent drop. The key identifies the DC for the one-answer-per-DC check.
-func foldDC(r *connectorv1.PerDcResult, want map[connectorv1.PerDcAttribute]report.PerDCAttr) (report.PerDCResult, string, error) {
+func foldDC(r *connectorv1.PerDcResult, want map[connectorv1.PerDcAttribute]report.PerDCAttr) (report.PerDCResult, dcKey, error) {
 	if r == nil {
-		return report.PerDCResult{}, "", ErrReadProtocol
+		return report.PerDCResult{}, dcKey{}, ErrReadProtocol
 	}
 	id := r.GetDc()
 	if id == nil {
@@ -367,15 +384,21 @@ func foldDC(r *connectorv1.PerDcResult, want map[connectorv1.PerDcAttribute]repo
 			id = e.GetDc()
 		}
 	}
-	name := id.GetDnsHostname()
+	// A trailing dot is the same DNS name ("dc1.corp." is "dc1.corp").
+	name := strings.TrimSuffix(id.GetDnsHostname(), ".")
 	dsa := id.GetDsaGuid().GetValue()
-	if name == "" && len(dsa) == 16 && !allZero(dsa) {
-		name = formatUUID(dsa)
+	var key dcKey
+	if len(dsa) == 16 && !allZero(dsa) {
+		key.guid = formatUUID(dsa)
+	}
+	if name == "" {
+		name = key.guid
+	} else {
+		key.host = strings.ToLower(name)
 	}
 	if !plainDCName(name) {
-		return report.PerDCResult{}, "", ErrReadProtocol
+		return report.PerDCResult{}, dcKey{}, ErrReadProtocol
 	}
-	key := strings.ToLower(name)
 	out := report.PerDCResult{DC: name}
 	switch o := r.GetOutcome().(type) {
 	case *connectorv1.PerDcResult_Error:
@@ -388,7 +411,7 @@ func foldDC(r *connectorv1.PerDcResult, want map[connectorv1.PerDcAttribute]repo
 			out.Values = vals
 		}
 	default:
-		return report.PerDCResult{}, "", ErrReadProtocol
+		return report.PerDCResult{}, dcKey{}, ErrReadProtocol
 	}
 	return out, key, nil
 }
@@ -463,7 +486,8 @@ func errCode(c connectorv1.ErrorCode) string {
 
 // plainDCName accepts a DNS host name or a GUID text and nothing that could be markup or a control.
 func plainDCName(s string) bool {
-	if s == "" || len(s) > maxDCNameLen {
+	// No empty label: a leading dot, "..", or a trailing dot left after the single root dot is trimmed.
+	if s == "" || len(s) > maxDCNameLen || strings.HasPrefix(s, ".") || strings.HasSuffix(s, ".") || strings.Contains(s, "..") {
 		return false
 	}
 	for _, r := range s {
