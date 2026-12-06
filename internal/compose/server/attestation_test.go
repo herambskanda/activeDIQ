@@ -18,14 +18,15 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/store/owners"
 )
 
-// Unconfigured, the attestation is not offered: no tag, so its routes answer a problem.
-func Test_attestation_unmounted_without_config(t *testing.T) {
+// Unconfigured, the attestation is not offered: its routes answer 404 (Attester nil) while the tag stays
+// mounted for getConnectionSummary, which needs no attestation.
+func Test_attestation_unconfigured_still_mounts_summary(t *testing.T) {
 	att, err := attestationConfig(config.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	c, _, err := bootModules(context.Background(), platform.Deps{Audit: nopSink{}, Attestation: att}, capability.NewSet(), directory.Services{}, owners.Lookup)
-	if err != nil || len(connectionTags(c.API())) != 0 {
+	if err != nil || len(connectionTags(c.API())) != 1 {
 		t.Fatalf("tags %d err %v", len(connectionTags(c.API())), err)
 	}
 }

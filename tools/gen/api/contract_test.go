@@ -171,6 +171,7 @@ func TestDialectRefusesWhatRule2Bans(t *testing.T) {
 		{"format binary inside JSON", edit{"modules/widgets.yaml", "          format: email", "          format: binary"}, []string{"binary"}},
 		{"unknown x- key on a schema", edit{"modules/widgets.yaml", "      description: A request object, every optional and required form.", "      x-go-type: foo.Bar"}, []string{"x-go-type"}},
 		{"unknown x- key on an operation", edit{"modules/widgets.yaml", "      operationId: getWidget\n", "      operationId: getWidget\n      x-codegen-bar: 1\n"}, []string{"x-codegen-bar"}},
+		{"x-activediq-action that is not an Action ID", edit{"modules/widgets.yaml", "      operationId: getWidget\n", "      operationId: getWidget\n      x-activediq-action: Widgets\n"}, []string{"x-activediq-action", "Action ID"}},
 		{"integer without bounds", edit{"modules/widgets.yaml", "          minimum: 0\n          maximum: 100\n        enabled:", "          minimum: 0\n        enabled:"}, []string{"maximum"}},
 		{"integer beyond 2^53", edit{"modules/widgets.yaml", "          maximum: 100\n        enabled:", "          maximum: 9007199254740993\n        enabled:"}, []string{"2^53"}},
 		{"pattern that does not compile", edit{"modules/widgets.yaml", "pattern: ^[a-z][a-z0-9-]*$", "pattern: ^(?=a)[a-z]*$"}, []string{"pattern"}},

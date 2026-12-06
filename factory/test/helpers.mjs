@@ -65,6 +65,7 @@ export function makeFactory({ config, agents = AGENTS } = {}) {
   cfg.dispatcher.pre_done = { enabled: false }; // fixture repos have no `make` checks; the pre-done tests switch it on
   cfg.dispatcher.post_merge_verify = { ...cfg.dispatcher.post_merge_verify, enabled: false }; // same reason; the verify's own tests switch it on
   cfg.dispatcher.post_merge_verify.raise_ticket = false; // the live config raises a P0 ticket when main goes red; fixture tests count tickets, and the raise's own tests switch it on
+  delete cfg.dispatcher.post_merge_verify.paused_until; // a temporary pause in the live config
   cfg.dispatcher.hold_ready = false; // the live config holds ready tickets while the merge queue drains; fixtures launch them
   cfg.dispatcher.park_new_work = false; // and it parks the work it does start; tests that want either switch it on
   delete cfg.dispatcher.park_max_parallel; // the live setting may hold parked work at 0; tests use the default

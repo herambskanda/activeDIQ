@@ -319,6 +319,23 @@ message PlanResponse {
   // The before-state of the attributes the change touches, for the planned diff (DM-42).
   // Secret attributes never appear (SecretAttrs).
   DirectoryEntry before = 8;
+  // Contract v1.7 (T-1642, CC-WK-11): the reversibility class Plan found for THIS target. Unset
+  // (UNSPECIFIED) means the kind does not report one and the Descriptor's worst case stands.
+  // OBJECT_DELETE: LOSSY when the AD Recycle Bin is enabled, IRREVERSIBLE when it is not or when the
+  // connector could not tell (fail closed to the worse class).
+  PlanClass plan_class = 9;
+  // Why, for the preview and the gate: a stable machine reason id, never free text from the directory.
+  // OBJECT_DELETE: "recycle_bin_enabled", "recycle_bin_disabled" or "recycle_bin_unknown".
+  string plan_class_reason = 10;
+}
+
+// Reversibility class of one planned step (ADR-0005 rule 1), as the connector found it live.
+enum PlanClass {
+  PLAN_CLASS_UNSPECIFIED = 0;
+  PLAN_CLASS_REVERSIBLE = 1;
+  // An inverse exists but loses something (non-replicated attributes, a time window).
+  PLAN_CLASS_LOSSY = 2;
+  PLAN_CLASS_IRREVERSIBLE = 3;
 }
 
 message ApplyRequest {

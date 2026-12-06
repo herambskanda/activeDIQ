@@ -12,7 +12,7 @@ import (
 // first appearance is not an edit; a real edit in the same pass still is, and so is a later change of the
 // new key.
 func Test_object_changes_ignore_keys_newly_requested_by_the_sync_set(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+	eachVersion(t, func(t *testing.T, srv *storetest.Server) {
 		e := setup(t, srv)
 		c := e.adA
 		e.hStructure(t, c)

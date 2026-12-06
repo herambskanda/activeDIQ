@@ -16,7 +16,7 @@ import (
 // or a PSO-linked group over budget) and no direct PSO exists, the policy is unresolved, never the
 // domain policy; a direct PSO still wins.
 func Test_users_policy_fails_closed_on_untrusted_closure(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		e.hStructure(t, e.adA)

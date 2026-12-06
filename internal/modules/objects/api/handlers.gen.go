@@ -1279,37 +1279,37 @@ func (o EnableUser202) ResponseHeaders() map[string]string {
 }
 func (EnableUser202) isEnableUserOutput() {}
 
-// ListOperationCatalogueInput is the decoded input of listOperationCatalogue: path, query and header parameters, then the body.
-type ListOperationCatalogueInput struct {
+// ListActionCatalogueInput is the decoded input of listActionCatalogue: path, query and header parameters, then the body.
+type ListActionCatalogueInput struct {
 }
 
-func (in *ListOperationCatalogueInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+func (in *ListActionCatalogueInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
 	_ = r
 }
 
-func (in *ListOperationCatalogueInput) BodyTarget() any { return nil }
+func (in *ListActionCatalogueInput) BodyTarget() any { return nil }
 
-func (in *ListOperationCatalogueInput) Validate(errs *apitypes.Errors) {
+func (in *ListActionCatalogueInput) Validate(errs *apitypes.Errors) {
 	_ = errs
 }
 
-func (in *ListOperationCatalogueInput) DestroySecrets() {}
+func (in *ListActionCatalogueInput) DestroySecrets() {}
 
-// ListOperationCatalogueOutput is one of the responses listOperationCatalogue declares. Errors are returned as the error value.
-type ListOperationCatalogueOutput interface {
+// ListActionCatalogueOutput is one of the responses listActionCatalogue declares. Errors are returned as the error value.
+type ListActionCatalogueOutput interface {
 	apihost.Response
-	isListOperationCatalogueOutput()
+	isListActionCatalogueOutput()
 }
 
-// ListOperationCatalogue200 is the 200 response.
-type ListOperationCatalogue200 struct {
-	Body OperationCatalogue
+// ListActionCatalogue200 is the 200 response.
+type ListActionCatalogue200 struct {
+	Body ActionCatalogue
 }
 
-func (ListOperationCatalogue200) StatusCode() int                    { return 200 }
-func (o ListOperationCatalogue200) ResponseBody() any                { return o.Body }
-func (ListOperationCatalogue200) ResponseHeaders() map[string]string { return nil }
-func (ListOperationCatalogue200) isListOperationCatalogueOutput()    {}
+func (ListActionCatalogue200) StatusCode() int                    { return 200 }
+func (o ListActionCatalogue200) ResponseBody() any                { return o.Body }
+func (ListActionCatalogue200) ResponseHeaders() map[string]string { return nil }
+func (ListActionCatalogue200) isListActionCatalogueOutput()       {}
 
 // MoveComputerInput is the decoded input of moveComputer: path, query and header parameters, then the body.
 type MoveComputerInput struct {
@@ -7084,7 +7084,7 @@ type Handlers interface {
 	DeleteUser(ctx context.Context, in DeleteUserInput) (DeleteUserOutput, error)
 	DisableUser(ctx context.Context, in DisableUserInput) (DisableUserOutput, error)
 	EnableUser(ctx context.Context, in EnableUserInput) (EnableUserOutput, error)
-	ListOperationCatalogue(ctx context.Context, in ListOperationCatalogueInput) (ListOperationCatalogueOutput, error)
+	ListActionCatalogue(ctx context.Context, in ListActionCatalogueInput) (ListActionCatalogueOutput, error)
 	MoveComputer(ctx context.Context, in MoveComputerInput) (MoveComputerOutput, error)
 	MoveContact(ctx context.Context, in MoveContactInput) (MoveContactOutput, error)
 	MoveGroup(ctx context.Context, in MoveGroupInput) (MoveGroupOutput, error)
@@ -7386,18 +7386,18 @@ func Bind(h Handlers) apihost.TagHandlers {
 				return out, nil
 			}),
 		apihost.NewRoute(apihost.RouteMeta{
-			OperationID: "listOperationCatalogue", Tag: "objects", Method: "GET", Path: "/operations/catalogue",
+			OperationID: "listActionCatalogue", Tag: "objects", Method: "GET", Path: "/operations/catalogue",
 			Permission: "directory.read", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
 			Class: "read", MaxBody: 0, Body: apihost.BodyNone, MediaType: "", Secret: false,
 		},
-			func() apihost.Input { return new(ListOperationCatalogueInput) },
+			func() apihost.Input { return new(ListActionCatalogueInput) },
 			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
-				out, err := h.ListOperationCatalogue(ctx, *in.(*ListOperationCatalogueInput))
+				out, err := h.ListActionCatalogue(ctx, *in.(*ListActionCatalogueInput))
 				if err != nil {
 					return nil, err
 				}
 				if out == nil {
-					return nil, fmt.Errorf("ListOperationCatalogue returned no output and no error")
+					return nil, fmt.Errorf("ListActionCatalogue returned no output and no error")
 				}
 				return out, nil
 			}),

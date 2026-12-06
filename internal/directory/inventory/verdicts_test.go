@@ -16,7 +16,7 @@ import (
 // T-1239: the guards of ReplaceTier0Verdicts. A refused set must leave the previous rows (the caller's
 // transaction rolls back), and a repeated object keeps its first entry.
 func Test_ReplaceTier0Verdicts_guards(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		asOf := time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
 		vid := hGUID(0x9a, 1)

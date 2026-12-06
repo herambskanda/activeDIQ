@@ -16,7 +16,7 @@ import (
 // key-read permission; a directory.read-only caller sees exactly what they see in a world with no key-ID keys;
 // and no recovery password reaches the object row or the keys.
 func Test_search_bitlocker_key_id_is_gated(t *testing.T) {
-	storetest.EachVersion(t, gatedKeyIDWorld)
+	eachVersion(t, gatedKeyIDWorld)
 }
 
 // gatedKeyIDWorld is the SE3 world for the gated key kind (also run by Test_search_scope_matches_read_oracle).

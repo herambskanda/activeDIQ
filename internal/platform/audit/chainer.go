@@ -1,12 +1,10 @@
 package audit
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"sort"
-	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit/chain"
 	"github.com/skenzeriq/activediq/internal/platform/personal"
@@ -30,7 +28,7 @@ var (
 )
 
 // pending is what Append buffers in the transaction's slot until the commit hook chains it.
-type pending struct{ events []Event }
+type pending struct{ events, platform []Event }
 
 // Chainer implements Sink with the per-tenant hash chain (ADR-0005 rule 11). Append buffers; the commit
 // hook it installs on the store chains, so the chain's order is commit order and has no gaps.
@@ -105,109 +103,32 @@ func toEnvelope(ev Event) (chain.Envelope, error) {
 // beforeCommit chains the transaction's buffered events (ADR-0005 rule 11, steps 1 to 4).
 func (c *Chainer) beforeCommit(ctx context.Context, tx store.Tx, tid tenantpkg.ID) error {
 	p, ok := c.slot.Take(tx)
-	if !ok || len(p.events) == 0 {
+	if !ok || (len(p.events) == 0 && len(p.platform) == 0) {
 		return nil
 	}
+	if len(p.events) > 0 {
+		if err := c.chainTenant(ctx, tx, tid, p.events); err != nil {
+			return err
+		}
+	}
+	if len(p.platform) > 0 {
+		return c.chainPlatform(ctx, tx, p.platform)
+	}
+	return nil
+}
+
+// chainTenant chains a tenant transaction's buffered events (ADR-0005 rule 11, steps 1 to 4).
+func (c *Chainer) chainTenant(ctx context.Context, tx store.Tx, tid tenantpkg.ID, events []Event) error {
 	if tid.IsZero() {
 		return ErrNoTenantTx
 	}
-	tenantID := tid.String()
-	tenant, err := chain.ParseUUID(tenantID)
+	sc, err := tenantScope(tid)
 	if err != nil {
 		return ErrNoTenantTx
 	}
-	var iso string
-	if err := tx.QueryRow(ctx, `SELECT current_setting('transaction_isolation')`).Scan(&iso); err != nil {
-		return fmt.Errorf("audit: read isolation: %w", err)
-	}
-	if iso != "read committed" {
-		return ErrIsolation
-	}
-	var seq uint64
-	var hashB []byte
-	var at time.Time
-	err = tx.QueryRow(ctx, `SELECT seq, hash, at FROM audit_head WHERE tenant_id = $1::uuid FOR UPDATE`, tenantID).Scan(&seq, &hashB, &at)
-	switch {
-	case store.IsNoRows(err):
-		return ErrNoHead
-	case err != nil:
-		return fmt.Errorf("audit: lock chain head: %w", err)
-	}
-	var prev chain.Hash
-	copy(prev[:], hashB)
-	head := seq
-
-	seen := map[string][]byte{}
-	for _, ev := range p.events {
-		// The event's identity is its content without the fields the chain assigns (tenant, seq, at).
-		env, _ := toEnvelope(ev) // refs are minted per attempt (random value IDs), so identity excludes them
-		ident, err := env.Marshal()
-		if err != nil {
-			return fmt.Errorf("audit: encode event: %w", err)
-		}
-		if prior, ok := seen[ev.ID]; ok {
-			if !bytes.Equal(prior, ident) {
-				return fmt.Errorf("%w: %q", ErrEventIDReused, ev.ID)
-			}
-			continue
-		}
-		seen[ev.ID] = ident
-		var stored []byte
-		err = tx.QueryRow(ctx, `SELECT envelope FROM audit_event WHERE tenant_id = $1::uuid AND event_id = $2`, tenantID, ev.ID).Scan(&stored)
-		switch {
-		case err == nil:
-			// A retried append after an ambiguous COMMIT is the same event; anything else under this
-			// ID would be silently lost, so it fails the transaction.
-			old, perr := chain.ParseEnvelope(stored)
-			if perr != nil {
-				return fmt.Errorf("audit: stored event %q: %w", ev.ID, perr)
-			}
-			old.Tenant, old.Seq, old.At = [16]byte{}, 0, time.Time{}
-			old.Snapshots = nil
-			for i := range old.Changes {
-				old.Changes[i].Before, old.Changes[i].After = nil, nil
-			}
-			oldIdent, merr := old.Marshal()
-			if merr != nil {
-				return fmt.Errorf("audit: stored event %q: %w", ev.ID, merr)
-			}
-			if !bytes.Equal(oldIdent, ident) {
-				return fmt.Errorf("%w: %q", ErrEventIDReused, ev.ID)
-			}
-			continue
-		case !store.IsNoRows(err):
-			return fmt.Errorf("audit: check event id: %w", err)
-		}
-		if err := tx.QueryRow(ctx, `SELECT greatest(clock_timestamp(), $1::timestamptz)`, at).Scan(&at); err != nil {
-			return fmt.Errorf("audit: read clock: %w", err)
-		}
-		at = at.UTC().Truncate(time.Microsecond)
-		if err := withRefs(ctx, tx, tid, ev, &env); err != nil {
-			return err
-		}
-		env.Tenant, env.Seq, env.At = tenant, seq+1, at
-		raw, err := env.Marshal()
-		if err != nil {
-			return fmt.Errorf("audit: encode event: %w", err)
-		}
-		h := chain.Link(tenant, env.Seq, prev, chain.BodyHash(raw))
-		if _, err := tx.Exec(ctx, `INSERT INTO audit_event (tenant_id, seq, at, event_id, kind, envelope, prev_hash, hash)
-			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)`, tenantID, env.Seq, at, ev.ID, string(ev.Kind), raw, prev[:], h[:]); err != nil {
-			return fmt.Errorf("audit: insert event: %w", err)
-		}
-		prev, seq = h, env.Seq
-	}
-	if seq == head {
-		return nil
-	}
-	tag, err := tx.Exec(ctx, `UPDATE audit_head SET seq = $2, hash = $3, at = $4 WHERE tenant_id = $1::uuid AND seq = $5`, tenantID, seq, prev[:], at, head)
-	if err != nil {
-		return fmt.Errorf("audit: advance chain head: %w", err)
-	}
-	if tag.RowsAffected() != 1 {
-		return ErrStaleHead
-	}
-	return nil
+	return chainEvents(ctx, tx, sc, events, func(ev Event, env *chain.Envelope) error {
+		return withRefs(ctx, tx, tid, ev, env)
+	})
 }
 
 // Record kinds under which the Chainer files values in the personal side store.

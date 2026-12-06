@@ -59,7 +59,7 @@ func enUser(g string, syncEnabled *bool) inventory.Observation {
 }
 
 func TestPopulateADCycleWithEdges(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		var members []inventory.GUID
@@ -115,7 +115,7 @@ func TestPopulateADCycleWithEdges(t *testing.T) {
 }
 
 func TestPopulateStaleAndInvalid(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		u := adUser(usr1, nc1)
 		if _, err := e.populate(t, e.adA, t2, u); err != nil {
@@ -173,7 +173,7 @@ func TestPopulateStaleAndInvalid(t *testing.T) {
 
 // DM-16.I9 and the database guard.
 func TestCloudSeenAtOnlyMovesForward(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		yes, no := true, false
 		// synced first: not cloud-seen. Cloud-only: seen. Cloud-managed synced: seen.
@@ -219,7 +219,7 @@ func TestCloudSeenAtOnlyMovesForward(t *testing.T) {
 }
 
 func TestAnchorMatchesAcrossADConnections(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		adA2 := inventory.ConnectionID(e.conn(t, e.a, "ad_forest", "ldaps"))
@@ -269,7 +269,7 @@ func TestAnchorMatchesAcrossADConnections(t *testing.T) {
 }
 
 func TestAnchorMatchesCountsOnlyUserKinds(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		anchor, _ := guid.Parse(usr1)
 		others := []struct {
