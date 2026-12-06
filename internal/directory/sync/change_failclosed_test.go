@@ -298,6 +298,10 @@ func TestPatchClearedMandatoryAttributeIsRefused(t *testing.T) {
 					e.wantNeedsRead(t, rep, obj)
 					after := e.row(t, obj)
 					for k, v := range before {
+						// T-1340: a refused change of a principal clears its stored primaryGroupID (fail closed until the read).
+						if k == "primary_group_id" {
+							continue
+						}
 						if fmt.Sprint(after[k]) != fmt.Sprint(v) {
 							t.Errorf("column %s changed: %v -> %v", k, v, after[k])
 						}
