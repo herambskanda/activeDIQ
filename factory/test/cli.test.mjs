@@ -5,9 +5,9 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { runCli } from '../lib/cli.mjs';
-import { getEntity, listEntities, putEntity } from '../lib/store.mjs';
+import { getEntity, listEntities, putEntity, readRecentEvents } from '../lib/store.mjs';
 import { claimTicket } from '../lib/tickets.mjs';
-import { FACTORY_BIN, git, initRepo, makeLiveFactory, useFakeClaude, waitFor } from './helpers.mjs';
+import { FACTORY_BIN, commitAll, git, initRepo, makeLiveFactory, useFakeClaude, waitFor } from './helpers.mjs';
 
 const exec = promisify(execFile);
 
@@ -377,5 +377,80 @@ test('ticket set decisions, decision ack/veto, and a written handoff outranks an
     assert.match((await s.run(['handoff', 'latest', t.id])).out, /2026-01-01T00-00-00-000Z\.md/);
     fs.rmSync(path.join(dir, '2026-01-01T00-00-00-000Z.md'));
     assert.match((await s.run(['handoff', 'latest', t.id])).out, /auto-snapshot\.md/, 'falls back to the snapshot');
+  } finally { s.cleanup(); }
+});
+
+test('ticket claim: ready -> in_progress for a hand-run ticket, naming who claimed it (T-2661)', async () => {
+  const s = session();
+  try {
+    initRepo(s.root);
+    await s.run(NEW_TICKET);
+    await s.run(['ticket', 'ready', 'T-0001']);
+    assert.equal((await s.run(['ticket', 'claim', 'T-0001'])).code, 2, 'no --by and no FACTORY_ROLE');
+    const r = await s.run(['ticket', 'claim', 'T-0001', '--by', 'lead', '--note', 'hand-run']);
+    assert.equal(r.code, 0, r.err);
+    const t = getEntity(s.ctx, 'tickets', 'T-0001');
+    assert.deepEqual([t.status, t.stage_role], ['in_progress', 'backend-engineer']);
+    assert.deepEqual([t.history.at(-1).by, t.history.at(-1).from, t.history.at(-1).to], ['lead', 'ready', 'in_progress']);
+    assert.ok(readRecentEvents(s.ctx, 50).some((e) => e.actor === 'lead' && /T-0001 claimed by lead/.test(e.text)));
+    assert.equal(git(s.root, 'branch', '--list', 'factory/*'), '', 'no branch created');
+    assert.equal(listEntities(s.ctx, 'runs').length, 0, 'no worker launched');
+    // it can now advance
+    assert.equal((await s.run(['ticket', 'advance', 'T-0001', '--by', 'lead', '--note', 'done'])).code, 0);
+  } finally { s.cleanup(); }
+});
+
+test('ticket claim refuses unfinished or unmerged dependencies and unanswered decisions, leaving the ticket unchanged (T-2661)', async () => {
+  const s = session();
+  try {
+    initRepo(s.root);
+    await s.run(NEW_TICKET);
+    await s.run([...NEW_TICKET.slice(0, 3), 'Second', ...NEW_TICKET.slice(4), '--depends', 'T-0001']);
+    await s.run(['ticket', 'ready', 'T-0002']);
+    const before = JSON.stringify(getEntity(s.ctx, 'tickets', 'T-0002'));
+    const unfinished = await s.run(['ticket', 'claim', 'T-0002', '--by', 'lead']);
+    assert.equal(unfinished.code, 1);
+    assert.match(unfinished.err, /T-0002 waits for T-0001/);
+
+    // T-0001 done, but its branch is ahead of main
+    putEntity(s.ctx, 'tickets', { ...getEntity(s.ctx, 'tickets', 'T-0001'), status: 'done' });
+    git(s.root, 'checkout', '-q', '-b', 'factory/T-0001');
+    fs.writeFileSync(path.join(s.root, 'x.txt'), 'x');
+    commitAll(s.root, 'work');
+    git(s.root, 'checkout', '-q', 'main');
+    const unmerged = await s.run(['ticket', 'claim', 'T-0002', '--by', 'lead']);
+    assert.equal(unmerged.code, 1);
+    assert.match(unmerged.err, /T-0002 waits for the merge of T-0001/);
+    assert.equal(JSON.stringify(getEntity(s.ctx, 'tickets', 'T-0002')), before);
+
+    // unanswered decision
+    git(s.root, 'merge', '-q', 'factory/T-0001');
+    const dn = await s.run(['decision', 'new', '--kind', 'directional', '--title', 'D', '--question', 'Q?', '--option', 'a|A|x', '--option', 'b|B|y']);
+    assert.equal(dn.code, 0, dn.err);
+    assert.equal((await s.run(['ticket', 'set', 'T-0002', 'decisions=D-0001'])).code, 0);
+    const decision = await s.run(['ticket', 'claim', 'T-0002', '--by', 'lead']);
+    assert.equal(decision.code, 1);
+    assert.match(decision.err, /T-0002 waits for decision D-0001/);
+    assert.equal(getEntity(s.ctx, 'tickets', 'T-0002').status, 'ready');
+  } finally { s.cleanup(); }
+});
+
+test('ticket claim refuses a ticket that is not ready (T-2661)', async () => {
+  const s = session();
+  try {
+    initRepo(s.root);
+    await s.run(NEW_TICKET);
+    const backlog = await s.run(['ticket', 'claim', 'T-0001', '--by', 'lead']);
+    assert.equal(backlog.code, 1);
+    assert.match(backlog.err, /"backlog", not ready/);
+    await s.run(['ticket', 'ready', 'T-0001']);
+    await s.run(['ticket', 'claim', 'T-0001', '--by', 'lead']);
+    const again = await s.run(['ticket', 'claim', 'T-0001', '--by', 'other']);
+    assert.equal(again.code, 1);
+    assert.match(again.err, /"in_progress", not ready/);
+    assert.equal(getEntity(s.ctx, 'tickets', 'T-0001').history.filter((h) => h.note === 'claimed').length, 1);
+    putEntity(s.ctx, 'tickets', { ...getEntity(s.ctx, 'tickets', 'T-0001'), status: 'done' });
+    assert.equal((await s.run(['ticket', 'claim', 'T-0001', '--by', 'lead'])).code, 1);
+    assert.equal(getEntity(s.ctx, 'tickets', 'T-0001').status, 'done');
   } finally { s.cleanup(); }
 });
