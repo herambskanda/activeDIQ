@@ -145,7 +145,8 @@ class ExternalMode(unittest.TestCase):
         self.ca = self.d / "ca.pem"; self.ca.write_text("pem")
         self.base = dict(os.environ, PATH=f"{b}:{os.environ['PATH']}", STUB_LOG=str(self.log), WIN_LAB_MODE="external",
                          WIN_LAB_DC_ADDR="10.9.8.7", WIN_LAB_TLS_NAME="dc1.win.activediq.test", WIN_LAB_CA=str(self.ca),
-                         WIN_LAB_ENV=str(self.envf), WIN_LAB_LOGDIR=str(self.d / "logs"), WIN_LAB_STATE=str(self.d / "st"))
+                         WIN_LAB_ENV=str(self.envf), WIN_LAB_LOGDIR=str(self.d / "logs"), WIN_LAB_STATE=str(self.d / "st"),
+                         DIQ_DC1_LOCK=str(self.d / "dc1.lock"), DIQ_DC1_LOCK_WAIT="5")  # never the shared dc1 lock (T-1804)
 
     def ctl(self, *a, **kw):
         return subprocess.run([str(CTL), *a], env=dict(self.base, **kw), capture_output=True, text=True, timeout=60)
