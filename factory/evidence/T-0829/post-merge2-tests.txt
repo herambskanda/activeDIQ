@@ -1,0 +1,6 @@
+ok  	github.com/skenzeriq/activediq/migrations	260.255s
+ok  	github.com/skenzeriq/activediq/internal/platform/audit	264.109s
+ok  	github.com/skenzeriq/activediq/internal/platform/operation	572.257s
+ok  	github.com/skenzeriq/activediq/internal/modules/connections	116.965s
+ok  	github.com/skenzeriq/activediq/internal/compose/server	218.579s
+done

@@ -50,7 +50,7 @@ func printerWorld(e *env, c inventory.ConnectionID) (obs []inventory.Observation
 // T-1719 AC1: one row per printQueue, each column equals the synced attribute, an attribute that was not read
 // is an empty cell, and the server's OU ancestry is in the dn.
 func Test_printers_ground_truth(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		e.hStructure(t, e.adA)
@@ -99,7 +99,7 @@ func Test_printers_ground_truth(t *testing.T) {
 // T-1719 AC2: a printer is trimmed by its server's ancestry; a printer whose server is not in the inventory has
 // an unknown ancestry and grants nothing, even to a scope that holds the whole naming context's OU.
 func Test_printers_trimmed_by_server_ancestry(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		e.hStructure(t, e.adA)
@@ -132,7 +132,7 @@ func Test_printers_trimmed_by_server_ancestry(t *testing.T) {
 
 // T-1719 AC3: a directory with no printQueue objects gives zero rows and a zero count; the as-of is the sync's.
 func Test_printers_none_published(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		e.hStructure(t, e.adA)
@@ -166,7 +166,7 @@ func Test_printers_columns_carry_no_secret(t *testing.T) {
 // T-1719: migration 0082 over a populated database. A printQueue stored as "other" before it is left alone (the
 // resync reclassifies it), incremental cursors go to resync_required with no cookie, and the kind is accepted.
 func Test_migration_0082_admits_printqueue_and_requires_a_resync(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		const mig = "0082_inventory_printqueue_kind.sql"
 		e := setupFS(t, s, migrationsFS(t, func(n string) bool {
 			return n < mig || strings.HasSuffix(n, policyGatesMigSuffix) || strings.HasSuffix(n, clusterSPNMigSuffix) || strings.HasSuffix(n, changeDetailMigSuffix)

@@ -32,7 +32,10 @@
 // and the train is halved then. Without any certain culprit they still veto (halve) as before.
 
 const MODULE = 'github.com/skenzeriq/activediq/';
-const AGGREGATE = /^FAILED [\w.-]+$/; // `make` target roll-ups, a consequence of the specific findings
+// `make` target roll-ups, a consequence of the specific findings. With `: <last line>` it is the stand-in of a red job
+// that printed nothing recognised (T-1495): it tells the ratchet a failure changed, and blames nobody by itself.
+const AGGREGATE = /^FAILED [\w.-]+(?:: .*)?$/;
+const FAILED_LINE = /^FAILED ([\w.-]+)(?:: .*)?$/; // the target of either form
 const PKG_FAIL = /^FAIL (\S+\/\S+)$/; // `go test` package roll-up: FAIL github.com/.../internal/foo
 const TEST_FAIL = /^FAIL \S/; // FAIL TestName, FAIL lock stuck…: explained by a package roll-up when one exists
 const LOCATED = /^((?:[\w.@+-]+\/)*[\w.@+-]+)(?::\d+)?: /; // path[:line]: message   (file or directory)
@@ -260,7 +263,7 @@ export function scopeTriage(findings, members, scopes, outputOf) {
   const impossible = [];
   const rest = [];
   for (const line of lines) {
-    const target = /^FAILED (\S+)$/.exec(line)?.[1];
+    const target = FAILED_LINE.exec(line)?.[1];
     const out = target
       ? (ROLL_UP.has(target) ? parts.length > 0 && parts.every((t) => nobody.includes(t)) : nobody.includes(target))
       : theirs.has(keyed(line)) && !namesMemberFile(line);
@@ -269,7 +272,7 @@ export function scopeTriage(findings, members, scopes, outputOf) {
   const likely = new Map();
   for (const [target, own] of owners) {
     const printed = outputOf(target);
-    const mine = rest.filter((l) => l === `FAILED ${target}` || printed.has(keyed(l)));
+    const mine = rest.filter((l) => FAILED_LINE.exec(l)?.[1] === target || printed.has(keyed(l)));
     if (own.length !== 1 || mine.some(namesMemberFile)) continue; // a named file decides on its own
     likely.set(own[0].id, [...(likely.get(own[0].id) ?? []), ...mine]);
   }

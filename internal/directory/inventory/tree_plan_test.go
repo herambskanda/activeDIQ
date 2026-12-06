@@ -77,7 +77,7 @@ func containsWord(s, w string) bool {
 }
 
 func Test_CompileTree_work_is_bounded(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		const we, limit = 100, 5
 		e := setup(t, s)
 		for _, ix := range []string{treeIndex, treeRootsIndex} {

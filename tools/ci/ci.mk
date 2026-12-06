@@ -2,7 +2,7 @@
 # Standard: knowledge/development/standards/ci-gates.md · Runbook: knowledge/development/runbooks/ci-and-build.md
 # Every gate below has a failing run proving it catches a violation: `make ci-proof` (part of `make ci`).
 
-.PHONY: fitness-chartimg fitness-connector-repl fitness-connector-repl-fuzz fitness-connector-repl-nightly fitness-platform-scope fitness-modules prescreen prescreen-proof test-scale fitness-p2-oci fitness-p6 gen-modules gen-modules-check fitness-sso fitness-reports fitness-search fitness-search-nightly fitness-fleet-ca-scope fitness-objectid fitness-grantbootstrap ci ci-fast ci-full gen-proto gen-check lint lint-go lint-web fmt test test-go test-web fitness fitness-stack fitness-tenancy fitness-domain-keys fitness-profiles fitness-proto fitness-safeprim fitness-corpus fitness-oracles fitness-api fitness-oracles-windows fitness-oracles-lab fitness-fuzz-nightly fitness-nightly search-latency search-latency-pg16 search-latency-pg18 fuzz-saml build build-web web-install ci-proof fitness-operation fitness-audit fitness-disclosure fitness-packaging fitness-host fitness-agent-host fitness-built-msi fitness-built-msi-release fitness-update fitness-update-offline fitness-keys fitness-fleet-ca-scope workflows-check fitness-merge-order fitness-group-member
+.PHONY: fitness-chartimg fitness-connector-repl fitness-connector-repl-fuzz fitness-connector-repl-nightly fitness-platform-scope fitness-modules prescreen prescreen-proof test-scale test-inventory test-inventory-gate fitness-p2-oci fitness-p6 gen-modules gen-modules-check fitness-sso fitness-reports fitness-search fitness-search-nightly fitness-fleet-ca-scope fitness-objectid fitness-grantbootstrap ci ci-fast ci-full gen-proto gen-check lint lint-go lint-web fmt test test-go test-web fitness fitness-stack fitness-tenancy fitness-domain-keys fitness-profiles fitness-proto fitness-safeprim fitness-corpus fitness-oracles fitness-api fitness-oracles-windows fitness-oracles-lab fitness-fuzz-nightly fitness-nightly search-latency search-latency-pg16 search-latency-pg18 fuzz-saml build build-web web-install ci-proof fitness-operation fitness-audit fitness-disclosure fitness-packaging fitness-host fitness-agent-host fitness-built-msi fitness-built-msi-release fitness-update fitness-update-offline fitness-keys fitness-fleet-ca-scope workflows-check fitness-merge-order fitness-group-member
 
 # T-2313 (merge plan step 3.1): the cheap, Docker-free checks first. NOT a prerequisite of ci, ci-fast or
 # ci-full (it would run twice); every check below is also run by `make ci`. Nothing is removed from ci.
@@ -88,6 +88,21 @@ SCALE_TIMEOUT ?= 45m
 
 test-scale: ## T-2008: the opt-in scale job (ADIQ_SCALE_FULL=1): group_member_counts, closure fan-out budget and batch-2 reports at 25,000 objects on PostgreSQL 16 and 18, with its own timeout ($(SCALE_TIMEOUT)); not part of `make ci`, whose inventory run must stay under 400 s
 	ADIQ_SCALE_FULL=1 go test -count=1 -timeout $(SCALE_TIMEOUT) ./internal/directory/inventory -run 'Test_group_member_counts_at_scale|Test_group_closure_fanout_is_bounded|Test_reports_library_batch2_at_scale' -v
+
+# T-1831: internal/directory/inventory is database-bound (~200 tests) and a bare `go test` of it hits Go's default
+# 600 s timeout on a loaded host. These two targets give it its own 30m timeout and split the gate-bound tests
+# (pg16 + pg18, bound by fitness-search / fitness-reports) from the rest (newest PostgreSQL only). The names must
+# equal gateBound in internal/directory/inventory/scale_gate_test.go (Test_makefile_gate_list_matches checks it).
+INVENTORY_TIMEOUT ?= 30m
+INVENTORY_GATE_TESTS = Test_search_scope_matches_read_oracle Test_search_text_is_a_bound_parameter Test_search_stores_no_secret_attribute Test_search_work_is_bounded Test_search_plan_uses_the_indexes Test_search_fuzzy_reads_only_the_tenants_own_postings Test_compiled_scope_matches_read_oracle Test_derived_columns_match_reference Test_dataset_reveals_nothing_outside_scope
+INVENTORY_GATE_RE = ^($(subst $(space),|,$(strip $(INVENTORY_GATE_TESTS))))$$
+space := $(subst ,, )
+
+test-inventory: ## T-1831: the inventory package without the gate-bound tests, 30m timeout
+	go test -count=1 -timeout $(INVENTORY_TIMEOUT) -skip '$(INVENTORY_GATE_RE)' ./internal/directory/inventory
+
+test-inventory-gate: ## T-1831: only the gate-bound inventory tests (pg16 + pg18), 30m timeout
+	go test -count=1 -timeout $(INVENTORY_TIMEOUT) -run '$(INVENTORY_GATE_RE)' ./internal/directory/inventory
 
 test-web: web-install
 	npm --prefix web run --silent test

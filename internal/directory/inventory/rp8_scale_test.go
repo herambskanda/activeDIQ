@@ -23,7 +23,7 @@ func Test_password_state_reads_closure_at_scale(t *testing.T) {
 		t.Skip("set ADIQ_PSO_SCALE_USERS (200000 for the T-1073 measurement)")
 	}
 	const groups, psos = 200, 20
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		reg := e.registry(t)
 		e.hStructure(t, e.adA)

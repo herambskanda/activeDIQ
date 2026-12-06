@@ -14,8 +14,8 @@ import (
 // 5.3x the flat one (312 MB against 59 MB at 260k rows). Both cases are measured in the same table, in bytes
 // (pg_column_size of the whole row), and both must hold the same number of rows.
 func Test_group_closure_deep_chain_costs_what_a_flat_fan_costs(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		const members, depth = 400, 127
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
+		members, depth := scaled(400, 100), 127
 		e := setup(t, s)
 		c := e.adA
 		e.hStructure(t, c)

@@ -120,7 +120,7 @@ func (e *env) analyze(t *testing.T, scope authz.ReadScope, text string, w int, w
 }
 
 func Test_search_work_is_bounded(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		const w = 100
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
