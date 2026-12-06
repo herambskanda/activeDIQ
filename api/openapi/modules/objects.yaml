@@ -5335,7 +5335,7 @@ paths:
   /operations/catalogue:
     get:
       tags: [objects]
-      operationId: listOperationCatalogue
+      operationId: listActionCatalogue
       summary: List the Actions the caller may start
       description: >-
         The registered Actions (operation.Catalogue(), ADR-0003 F4) the caller holds the permission of, in Action ID order, for the command palette and for
@@ -5352,7 +5352,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: modules/objects.yaml#/components/schemas/OperationCatalogue
+                $ref: modules/objects.yaml#/components/schemas/ActionCatalogue
         "401":
           $ref: shared/problems.yaml#/components/responses/Unauthenticated
         "403":
@@ -5557,7 +5557,7 @@ components:
         enabled: {type: boolean}
         name: {type: string, minLength: 1, maxLength: 64}
 
-    OperationCatalogueEntry:
+    ActionCatalogueEntry:
       type: object
       required: [action, version, permission, target, reversibility, stepUp]
       properties:
@@ -5567,9 +5567,9 @@ components:
         target: {type: string, maxLength: 32, description: Where the Action writes (directory or store). Clients accept values they do not know.}
         reversibility: {$ref: shared/operation.yaml#/components/schemas/OperationReversibilityValue}
         stepUp: {type: boolean}
-    OperationCatalogue:
+    ActionCatalogue:
       type: object
       required: [actions]
       properties:
-        actions: {type: array, maxItems: 1000, items: {$ref: modules/objects.yaml#/components/schemas/OperationCatalogueEntry}}
+        actions: {type: array, maxItems: 1000, items: {$ref: modules/objects.yaml#/components/schemas/ActionCatalogueEntry}}
 

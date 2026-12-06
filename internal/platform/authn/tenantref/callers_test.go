@@ -20,6 +20,7 @@ const importSuffix = "internal/platform/authn/tenantref"
 // query (the unauthenticated attestation callback is a registry-listed mint instead).
 var permitted = map[string]string{
 	"internal/compose/server/authzaudit.go":          "p.Tenant (authenticated principal handed to Authorizer.Allow by the apihost chain)",
+	"internal/connector/credential/credential.go":    "authority context set by the runner (job tenant; no argument can name one; security-reviewed in T-1493)",
 	"internal/compose/server/console.go":             "p.Tenant (authenticated session)",
 	"internal/platform/authn/authn.go":               "p.Tenant (authenticated session principal from apihost.PrincipalFrom; token principals refused)",
 	"internal/compose/server/tier0.go":               "authority.TenantFrom (set by the runner)",
@@ -28,6 +29,7 @@ var permitted = map[string]string{
 	"internal/modules/agentfleet/actions.go":         "runner payload tenant, set in Plan from app.tenant_id of the runner transaction (tenantFrom)",
 	"internal/modules/compliance/hold.go":            "app.tenant_id of the runner transaction in Plan; payload tenant set in Plan",
 	"internal/modules/connections/reconfirm.go":      "runner payload tenant, set in Plan from app.tenant_id",
+	"internal/modules/connections/summary.go":        "p.Tenant (authenticated principal from apihost.PrincipalFrom; count runs inside WithTenant; security-reviewed in T-1923)",
 	"internal/modules/directory/handlers.go":         "p.Tenant (authenticated principal from apihost.PrincipalFrom)",
 	"internal/modules/directory/search.go":           "p.Tenant (authenticated session principal from apihost.PrincipalFrom; security-reviewed in T-1096)",
 	"internal/modules/helpdesk/handlers.go":          "p.Tenant (authenticated console session principal from apihost.PrincipalFrom; tokens refused)",

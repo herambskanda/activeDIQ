@@ -1,0 +1,33 @@
+=== RUN   TestPlatformActionWritesBothRecords
+--- PASS: TestPlatformActionWritesBothRecords (0.00s)
+=== RUN   TestPlatformAuditFailureLeavesNeitherRecordNorWrite
+2026/12/04 16:03:44 ERROR audit.record_failed kind=settings.thing.changed operation=op-1 principal=alice target=row-1 outcome=failure reason=audit_failed
+--- PASS: TestPlatformAuditFailureLeavesNeitherRecordNorWrite (0.00s)
+=== RUN   TestTenantAuditFailureLeavesNoPlatformRecord
+2026/12/04 16:03:44 ERROR audit.record_failed kind=settings.thing.changed operation=op-1 principal=alice target=row-1 outcome=failure reason=audit_failed
+--- PASS: TestTenantAuditFailureLeavesNoPlatformRecord (0.00s)
+=== RUN   TestPlatformActionWithoutSinkFailsClosed
+2026/12/04 16:03:44 ERROR audit.record_failed kind=settings.thing.changed operation=op-1 principal=alice target="" outcome=failure reason=platform_audit_unavailable
+--- PASS: TestPlatformActionWithoutSinkFailsClosed (0.00s)
+=== RUN   TestDeniedPlatformActionIsOnBothChains
+--- PASS: TestDeniedPlatformActionIsOnBothChains (0.00s)
+=== RUN   TestRequiresTenantConsentUnderFakeConsentPolicy
+=== RUN   TestRequiresTenantConsentUnderFakeConsentPolicy/no_step-up
+=== RUN   TestRequiresTenantConsentUnderFakeConsentPolicy/operator_itself
+=== RUN   TestRequiresTenantConsentUnderFakeConsentPolicy/not_an_owner
+=== RUN   TestRequiresTenantConsentUnderFakeConsentPolicy/no_co-signature
+=== RUN   TestRequiresTenantConsentUnderFakeConsentPolicy/other_plan
+=== RUN   TestRequiresTenantConsentUnderFakeConsentPolicy/valid_co-signature
+--- PASS: TestRequiresTenantConsentUnderFakeConsentPolicy (0.00s)
+    --- PASS: TestRequiresTenantConsentUnderFakeConsentPolicy/no_step-up (0.00s)
+    --- PASS: TestRequiresTenantConsentUnderFakeConsentPolicy/operator_itself (0.00s)
+    --- PASS: TestRequiresTenantConsentUnderFakeConsentPolicy/not_an_owner (0.00s)
+    --- PASS: TestRequiresTenantConsentUnderFakeConsentPolicy/no_co-signature (0.00s)
+    --- PASS: TestRequiresTenantConsentUnderFakeConsentPolicy/other_plan (0.00s)
+    --- PASS: TestRequiresTenantConsentUnderFakeConsentPolicy/valid_co-signature (0.00s)
+=== RUN   TestRequiresTenantConsentIsInertWithoutConsentPolicy
+--- PASS: TestRequiresTenantConsentIsInertWithoutConsentPolicy (0.00s)
+=== RUN   TestDescriptorPlatformRules
+--- PASS: TestDescriptorPlatformRules (0.00s)
+PASS
+ok  	github.com/skenzeriq/activediq/internal/platform/operation	0.020s

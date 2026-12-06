@@ -46,7 +46,7 @@ func (e *env) recents(t *testing.T, sr *inventory.Searcher, scope reportsql.Sear
 // AC1: A then B opened; the empty palette lists B, A; an object moved out of the scope is not listed; and
 // the list is the account's own.
 func Test_recents_list_newest_first_and_never_out_of_scope(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		e.account(t, acctOne)
@@ -102,7 +102,7 @@ func Test_recents_list_newest_first_and_never_out_of_scope(t *testing.T) {
 
 // The store is bounded: only the newest reportsql.MaxRecents stay.
 func Test_recents_are_bounded(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		e.account(t, acctOne)
@@ -131,7 +131,7 @@ func Test_recents_are_bounded(t *testing.T) {
 // AC2: a query that prefix-matches a recent object and another ranks the recent one first, but never above
 // an exact match; the other account's recents do not rank.
 func Test_search_ranks_recent_objects_after_exact(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		e.account(t, acctOne)

@@ -97,8 +97,8 @@ func NewTier0Builder(s Tier0Sources) (Tier0Builder, error) {
 type tier0Builder struct{ Tier0Sources }
 
 // Build builds the context for the operation's target. The connector derives the touched set from the
-// typed change; until a kind carries a typed change, the touched set is the target (for a create, its
-// planned parent), and a kind that touches more extends touched() with the same statement shape. The
+// typed change; the server states the target (for a create, its
+// planned parent) and, for a move or restore, the new parent; a kind that touches more extends touched(). The
 // context is built from scratch at every stage: Apply does not reuse Plan's.
 func (b *tier0Builder) Build(ctx context.Context, _ Stage, op WriteOp) (Tier0, error) {
 	conn, objs, err := touched(op)
@@ -172,6 +172,20 @@ func touched(op WriteOp) (inventory.ConnectionID, []inventory.GUID, error) {
 		}
 		if pref.Object != ref.Object {
 			objs = append(objs, pref.Object)
+		}
+	}
+	if op.DigestKind == DigestObjectMove {
+		// A move also touches the new parent (connector Touched, step 6): it needs its own statement (T-1830).
+		v, err := op.objectAttrs(AttrNewParent, AttrNewParentNC)
+		if err != nil {
+			return "", nil, ctxErr(ReasonBadRef, err)
+		}
+		np := inventory.Ref{Connection: ref.Connection, Object: inventory.GUID(v[AttrNewParent])}
+		if !np.Valid() {
+			return "", nil, ctxErr(ReasonBadRef, nil)
+		}
+		if np.Object != ref.Object {
+			objs = append(objs, np.Object)
 		}
 	}
 	if op.DigestKind == writechange.KeyGroupMemberAdd || op.DigestKind == writechange.KeyGroupMemberRemove {

@@ -59,11 +59,10 @@ func contributionViolations(ops []apihost.Operation, byModule map[module.ID][]st
 // builder and deletes the entry, and an entry whose tag is now registered fails as stale, so the
 // list can only shrink. M3 in fitness-modules fails until the same moves land.
 var m14Pending = map[string]string{
-	"directory":   "T-1865",
-	"connections": "T-1867",
-	"reports":     "T-1866",
-	"objects":     "T-2337",
-	"uiprefs":     "T-2082",
+	"directory": "T-1865",
+	"reports":   "T-1866",
+	"objects":   "T-2337",
+	"uiprefs":   "T-2082",
 }
 
 func Test_M14_registrar_contributions_cover_the_contract(t *testing.T) {

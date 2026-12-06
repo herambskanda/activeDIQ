@@ -281,6 +281,37 @@ func TestPlanUnresolvedRemovalAndRefusalKeepTheObject(t *testing.T) {
 	}
 }
 
+// T-1342: a CLEARED on an identity or system attribute AD never removes from a live object is a feed we cannot
+// trust: it is refused and the object is read, and the stored row is not touched.
+func TestPatchClearedMandatoryAttributeIsRefused(t *testing.T) {
+	for _, attr := range []string{"objectSid", "sAMAccountName", "userAccountControl", "whenCreated", "primaryGroupID"} {
+		for _, obj := range []uint64{priya, grpExtr} {
+			t.Run(fmt.Sprintf("%s/%d", attr, obj), func(t *testing.T) {
+				each(t, func(t *testing.T, e *env) {
+					ap := applier(t)
+					e.seed(t, ap)
+					before := e.row(t, obj)
+					rep := e.apply(t, ap, t1, live(obj, "", 0, cclear(attr)))
+					if rep.Refused != 1 || rep.Updated != 0 {
+						t.Fatalf("report: %+v", rep)
+					}
+					e.wantNeedsRead(t, rep, obj)
+					after := e.row(t, obj)
+					for k, v := range before {
+						// T-1340: a refused change of a principal clears its stored primaryGroupID (fail closed until the read).
+						if k == "primary_group_id" {
+							continue
+						}
+						if fmt.Sprint(after[k]) != fmt.Sprint(v) {
+							t.Errorf("column %s changed: %v -> %v", k, v, after[k])
+						}
+					}
+				})
+			})
+		}
+	}
+}
+
 // T-1340: the primary_group edge is an authorization input too (Membership.parents walks it). A refused change
 // of a stored user may have moved primaryGroupID, so the edge ends until the read re-derives it.
 func TestPatchRefusedChangeOfPrincipalEndsPrimaryGroupEdge(t *testing.T) {

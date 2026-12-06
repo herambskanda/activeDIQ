@@ -13,7 +13,7 @@ import (
 // ANALYZE (a fresh sync) with a 127-deep chain of groups over a 2,000-member group must take a one-member
 // change within the store's 30 s statement timeout. With the recursive SQL join this took 150 s.
 func Test_group_closure_upward_walk_needs_no_statistics(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		const members, depth = 2000, 127
 		defer inventory.SetClosureBudget(1_000_000, 2_000_000)()
 		e := setup(t, s)

@@ -72,7 +72,7 @@ func Test_search_probe_50k(t *testing.T) {
 	if os.Getenv("ACTIVEDIQ_SEARCH_PROBE") != "1" {
 		t.Skip("opt-in: ACTIVEDIQ_SEARCH_PROBE=1")
 	}
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		var out strings.Builder
 		say := func(f string, a ...any) {
 			line := fmt.Sprintf(f, a...)

@@ -180,7 +180,7 @@ func assertFuzzyPlan(t *testing.T, plan *planNode) {
 
 // AC2: the postings are exactly show_trgm over the name and sam keys, whichever writer touches the keys.
 func Test_search_trigrams_follow_every_writer(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		u1, u2 := sSrchUser(1, "praman", "Priya Raman"), sSrchUser(2, "jdoe", "Jóhn Döe, Jr.")
@@ -261,7 +261,7 @@ func Test_search_trigrams_follow_every_writer(t *testing.T) {
 // objects the fuzzy class can match equal the index-free oracle of $q <% key over every name and sam key. The
 // float4-sensitive cases (0.56 with n = 25, 0.7 with n = 10, 0.3 with n = 10) are built in.
 func Test_search_fuzzy_candidates_lose_nothing(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		e.hStructure(t, e.adA)
 		if _, err := e.populate(t, e.adA, hBase, sSrchUser(1, "seed", "Seed Person")); err != nil {

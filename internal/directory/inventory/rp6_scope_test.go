@@ -28,9 +28,12 @@ import (
 
 const (
 	rp6Perm  authz.Permission = "reports.run"
-	rp6Seeds                  = 80 // random worlds per PostgreSQL version
-	rp6Scope                  = 6  // random scopes per world
+	rp6Scope                  = 6 // random scopes per world
 )
+
+// rp6Seeds is the number of random worlds per PostgreSQL version: 80 with ADIQ_SCALE_FULL=1, a quarter of that
+// by default to keep the package inside the test timeout (T-1831).
+var rp6Seeds = scaled(80, 20)
 
 type rpNode struct {
 	guid   string
@@ -463,7 +466,7 @@ func (e *env) rpRun(t *testing.T, r rpRun, scope authz.ReadScope, now time.Time)
 }
 
 func Test_compiled_scope_matches_read_oracle(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		conns := [2]inventory.ConnectionID{
 			e.conn(t, e.a, connection.KindADForest, connection.TransportLDAPS),
