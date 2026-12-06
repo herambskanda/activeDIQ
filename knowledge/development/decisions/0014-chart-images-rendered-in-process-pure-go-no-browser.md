@@ -10,7 +10,7 @@ owner: heramb
 author: solution-architect
 kind: technical
 ticket: T-2108
-fitness: fitness-chartimg CI1–CI5 (to be built; follow-up tickets below)
+fitness: fitness-chartimg CI1–CI5 (tool built by T-2134; CI2–CI5 pending until platform/chartimg lands, T-2135)
 ---
 
 # ADR-0014: Chart images are drawn in-process by one pure-Go renderer
@@ -127,7 +127,7 @@ notice, which the existing third-party-notices bundle carries.
 | CI1 | A chart image is produced anywhere but `platform/chartimg`, or the package imports `os/exec`, `net`, `os` file APIs, `syscall`, `unsafe`, `C`, `chromedp` or any browser/JS-engine module; or has a `_windows.go`/`_linux.go`/OS build tag; or reads system fonts | AST/import scan in `tools/fitness/chartimg`, same style as `fitness-profiles` |
 | CI2 | The golden corpus (every chart type × states: empty, single group, all "(none)", 1,000 groups, long label, markup label, wide-glyph label) renders to different pixels than the committed goldens | Test runs on `linux/amd64`; the same test runs on a `windows/amd64` job and on `linux/arm64` (emulated is acceptable); each emits `sha256(RGBA)` per case |
 | CI3 | **Cross-profile comparison** exceeds the tolerance in Decision 9: windows vs linux amd64 must be byte-equal on pixels; arm64 within the stated bounds | `tools/fitness/chartimg compare <dirA> <dirB>` over the per-case outputs the CI jobs upload; this is the AC-GC-13 evidence |
-| CI4 | The rasteriser's assembly and generic paths disagree on the corpus, or the build does not pin the path | Run the corpus with and without the `purego`-style generic path `[UNVERIFIED which tag x/image/vector honours: the T-build ticket must confirm]` and compare |
+| CI4 | The rasteriser's assembly and generic paths disagree on the corpus, or the build does not pin the path | Run the corpus with and without the `purego`-style generic path (confirmed by T-2134 from `x/image@v0.48.0/vector`: `-tags noasm` or `appengine` selects the generic path; arm64 has no assembly; see the [runbook](../runbooks/fitness-chartimg.md)) and compare |
 | CI5 | A PDF export's embedded chart pixels, a PNG export and the mail inline image from the same run differ, or a scheduled mail for a run with a chart carries no inline image | Integration test over `platform/export` and the delivery encoder; plus the licence/F4 check that the Plex files' SHA-256 and OFL texts match the manifest |
 
 Until CI1–CI5 are green on main, this ADR stays `ratified`, not `accepted`.
