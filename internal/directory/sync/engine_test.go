@@ -3,6 +3,7 @@ package sync_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
@@ -223,15 +227,17 @@ func (e *env) rig(t *testing.T, f *fakeConnector, ncs ...uint64) *rig {
 	r := &rig{e: e, fake: f, src: &connSource{cc: f}, list: &managedDomains{list: domainsOf(ncs...)}, logs: &bytes.Buffer{}, holder: "engine", held: map[string]jobs.Lease{}}
 	r.ingest = &ingestLog{inner: dsync.NewIngester()}
 	r.eng = &dsync.Engine{Tenants: e.db, Conns: connection.NewRegistry(e.db), Domains: r.list, Source: r.src, Ingester: r.ingest,
-		Cursors: dsync.Store{}, Log: slog.New(slog.NewJSONHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+		Cursors: dsync.Store{}, Cycles: dsync.Cycles{}, Log: slog.New(slog.NewJSONHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}
 	return r
 }
 
 // leases hands the engine a per-NC lease; a lease this rig took on an earlier run is released first (the
-// job that owns the engine does that between runs), so every run gets a fresh, higher fencing token.
+// job that owns the engine does that between runs), so every run gets a fresh, higher fencing token. The rig
+// renews nothing, so a run that follows a long one finds its old lease expired (ErrLeaseLost): that lease is
+// free already, and the acquire below still refuses one another holder has taken.
 func (r *rig) leases(ctx context.Context, name string) (jobs.Lease, error) {
 	if old, ok := r.held[name]; ok {
-		if err := jobs.ReleaseLease(ctx, r.e.db, old); err != nil {
+		if err := jobs.ReleaseLease(ctx, r.e.db, old); err != nil && !errors.Is(err, jobs.ErrLeaseLost) {
 			return jobs.Lease{}, err
 		}
 	}
@@ -241,6 +247,40 @@ func (r *rig) leases(ctx context.Context, name string) (jobs.Lease, error) {
 	}
 	r.held[name] = l
 	return l, nil
+}
+
+// TestRigLeasesAfterALapse: a reconcile test's passes can be more than the rig's lease TTL apart, because the
+// pass before them is long. The rig's lease has then expired and is free, so the next run takes it again under a
+// higher token. A lease another holder has taken is still refused.
+func TestRigLeasesAfterALapse(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		r := e.rig(t, newFake(twoDomains().doms...), ncA)
+		name, err := dsync.LeaseName(e.key(t, gtext(ncA)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		first, err := r.leases(context.Background(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Releasing sets expires_at to now: the row an expired lease leaves.
+		if err := jobs.ReleaseLease(context.Background(), e.db, first); err != nil {
+			t.Fatal(err)
+		}
+		next, err := r.leases(context.Background(), name)
+		if err != nil || next.Token <= first.Token {
+			t.Fatalf("after a lapse: token %d after %d, %v", next.Token, first.Token, err)
+		}
+		if err := jobs.ReleaseLease(context.Background(), e.db, next); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := jobs.AcquireLease(context.Background(), e.db, name, "other", time.Minute); err != nil || !ok {
+			t.Fatalf("takeover: %v %v", ok, err)
+		}
+		if l, err := r.leases(context.Background(), name); err == nil {
+			t.Fatalf("the rig took a lease another holder has: token %d", l.Token)
+		}
+	})
 }
 
 func (r *rig) run(ctx context.Context) (dsync.Report, error) {
@@ -681,13 +721,42 @@ func TestFullCycleSkipsMalformedEntries(t *testing.T) {
 		if n := e.count(t, `SELECT count(*) FROM public.directory_objects WHERE connection_id = $1::uuid`, string(e.conn)); n != 497 {
 			t.Fatalf("rows = %d, want 497", n)
 		}
+		// T-1250: the refused objects are named by GUID and reason, not only counted.
+		if len(dr.RefusedEntries) != 3 || dr.RefusedOmitted != 0 {
+			t.Fatalf("refused entries = %+v", dr.RefusedEntries)
+		}
+		seen := map[inventory.GUID]bool{}
+		for _, re := range dr.RefusedEntries {
+			if re.Object == "" || seen[re.Object] || re.Attr != "userAccountControl" || re.Code != dsync.CodeType {
+				t.Fatalf("refused entry = %+v", re)
+			}
+			seen[re.Object] = true
+		}
+		// T-1879: the same entries are a sync health finding, read through the inventory (outside this
+		// package), by GUID + attribute + code and nothing else.
+		fs, err := inventory.NewReader(e.db, nil).RefusalFindings(context.Background(), e.a, []inventory.ConnectionID{e.conn})
+		if err != nil || len(fs) != 1 || fs[0].NC != inventory.GUID(gtext(ncA)) || fs[0].Count != 3 || fs[0].Omitted != 0 || len(fs[0].Entries) != 3 {
+			t.Fatalf("findings = %+v, %v", fs, err)
+		}
+		for _, fe := range fs[0].Entries {
+			if !seen[fe.Object] || fe.Attr != "userAccountControl" || fe.Code != string(dsync.CodeType) {
+				t.Fatalf("finding entry = %+v", fe)
+			}
+		}
+		raw, _ := json.Marshal(fs)
+		for _, leak := range []string{"BADUSER-SECRET", "not-a-number", "user0", "DC=d"} {
+			if strings.Contains(string(raw), leak) {
+				t.Fatalf("the finding carries a directory value %q: %s", leak, raw)
+			}
+		}
 		out := r.logs.String()
 		for _, leak := range []string{"BADUSER-SECRET", "not-a-number", "user0", "DC=d"} {
 			if strings.Contains(out, leak) {
 				t.Fatalf("the log carries a directory value %q:\n%s", leak, out)
 			}
 		}
-		if !strings.Contains(out, `"refused":3`) || !strings.Contains(out, "refused.userAccountControl.type") {
+		if !strings.Contains(out, "refused_object.2") || !strings.Contains(out, "userAccountControl.type") ||
+			!strings.Contains(out, `"refused":3`) || !strings.Contains(out, "refused.userAccountControl.type") {
 			t.Fatalf("the log does not carry the refusal counts:\n%s", out)
 		}
 	})
@@ -858,6 +927,106 @@ func TestFullCycleLogsOnlyAFixedClass(t *testing.T) {
 		}
 		if !strings.Contains(out, `"error_phase":"store"`) || !strings.Contains(out, `"error_class":"other"`) {
 			t.Fatalf("the log carries no fixed error class:\n%s", out)
+		}
+	})
+}
+
+// T-1879: a cycle that refuses nothing records no finding (no false-positive health degradation).
+func TestFullCycleCleanDomainRecordsNoRefusalFinding(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		f := newFake(flatDomain(ncA, 50))
+		r := e.rig(t, f, ncA)
+		rep, err := r.run(context.Background())
+		if err != nil || rep.Domains[0].Refused != 0 {
+			t.Fatalf("report = %+v, %v", rep, err)
+		}
+		fs, err := inventory.NewReader(e.db, nil).RefusalFindings(context.Background(), e.a, []inventory.ConnectionID{e.conn})
+		if err != nil || len(fs) != 0 {
+			t.Fatalf("findings = %+v, %v", fs, err)
+		}
+	})
+}
+
+// A group past the DC's value limit arrives as its first range; the engine finishes it with Read, so every
+// edge is stored and nothing is partial.
+func TestFullCycleCompletesRangedMembers(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		fo := newForest()
+		fo.build(ncA, 1, 3500, 3200)
+		fake := newFake(fo.doms...)
+		r := e.rig(t, fake, ncA)
+		rep, err := r.run(context.Background())
+		if err != nil {
+			t.Fatalf("FullCycle: %v", err)
+		}
+		d := rep.Domains[0]
+		if d.GroupsPartial != 0 || d.GroupsCompleted != 1 {
+			t.Fatalf("partial=%d completed=%d, want 0 and 1", d.GroupsPartial, d.GroupsCompleted)
+		}
+		if len(fake.memberReads) != 1 || fake.memberReads[0].pin != gtext(fake.dsa) || len(fake.memberReads[0].attrs) != 1 || fake.memberReads[0].attrs[0] != "member" {
+			t.Fatalf("reads = %+v", fake.memberReads)
+		}
+		if n := e.count(t, `SELECT count(*) FROM public.links WHERE connection_id = $1::uuid AND link_attr = 'member' AND state = 'active' AND source_guid = $2::uuid`, string(e.conn), gtext(ncA+11)); n != 3200 {
+			t.Fatalf("member edges of the big group = %d, want 3200", n)
+		}
+	})
+}
+
+// A member list the connector cut off at its cap is not whole: the group stays partial.
+func TestFullCycleKeepsATruncatedGroupPartial(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		fo := newForest()
+		fo.build(ncA, 1, 3500, 3200)
+		fake := newFake(fo.doms...)
+		fake.readTruncate = true
+		r := e.rig(t, fake, ncA)
+		rep, err := r.run(context.Background())
+		if err != nil {
+			t.Fatalf("FullCycle: %v", err)
+		}
+		if d := rep.Domains[0]; d.GroupsPartial != 1 || d.GroupsCompleted != 0 {
+			t.Fatalf("partial=%d completed=%d, want 1 and 0", d.GroupsPartial, d.GroupsCompleted)
+		}
+	})
+}
+
+// TestFullCycleDropsSchemaSecrets is T-1242: a customer flags description confidential; the connector would
+// refuse any request naming it (SECRET_ATTRIBUTE), so the engine loads the set from DescribeSchema and
+// leaves it out. The read succeeds and no search names the attribute.
+func TestFullCycleDropsSchemaSecrets(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		f := newFake(twoDomains().doms...)
+		f.secrets = []string{"description"}
+		r := e.rig(t, f, ncA, ncB)
+		if _, err := r.run(context.Background()); err != nil {
+			t.Fatalf("FullCycle with description flagged secret: %v", err)
+		}
+		searches, _ := f.calls()
+		if len(searches) == 0 {
+			t.Fatal("no search was made")
+		}
+		for _, s := range searches {
+			for _, a := range s.attrs {
+				if strings.EqualFold(a, "description") {
+					t.Fatalf("a search requested the secret attribute: %v", s.attrs)
+				}
+			}
+		}
+	})
+}
+
+// TestFullCycleFailsWithoutTheSchema: a DescribeSchema failure fails the cycle before any search.
+func TestFullCycleFailsWithoutTheSchema(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		f2 := newFake(twoDomains().doms...)
+		f2.schemaErr = status.Error(codes.Unavailable, "down")
+		r2 := e.rig(t, f2, ncA, ncB)
+		_, err := r2.run(context.Background())
+		if !errors.Is(err, dsync.ErrConnector) {
+			t.Fatalf("schema failure = %v, want ErrConnector", err)
+		}
+		if s2, _ := f2.calls(); len(s2) != 0 {
+			t.Fatalf("%d searches ran without the secret set", len(s2))
 		}
 	})
 }

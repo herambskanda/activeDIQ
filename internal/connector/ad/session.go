@@ -52,6 +52,15 @@ type Config struct {
 	SecretAudit func(SecretReadEvent) error
 }
 
+// ForDC returns c for a session with one named DC, for the per-DC read: it dials that host only, so it
+// never falls back to another DC, and the TLS name and the Kerberos SPN are that host's own (ServerName
+// cleared), never the configured DC's. The credential, trust roots and KDCs are unchanged; c is not.
+func (c Config) ForDC(host string) Config {
+	c.Servers = []string{host}
+	c.ServerName = ""
+	return c
+}
+
 // Limits.
 const (
 	DefaultPageSize = 500
@@ -74,6 +83,10 @@ type Session struct {
 	schema   *ldapfilter.Schema
 	server   string
 	pageSize uint32
+
+	binMu    sync.Mutex // guards the cached Recycle Bin status (RecycleBin)
+	binKnown bool
+	binOn    bool
 }
 
 // Open connects to the first reachable server in cfg.Servers and binds. It never downgrades: a
@@ -92,6 +105,9 @@ func open(ctx context.Context, cfg Config, gc bool) (*Session, error) {
 			return nil, fail(CodeInvalidArgument, "set either a password credential or a kerberos identity", nil)
 		}
 		if err := cfg.Kerberos.validate(); err != nil {
+			return nil, err
+		}
+		if err := cfg.Kerberos.checkKeytab(); err != nil { // before any network traffic (T-0856)
 			return nil, err
 		}
 	}

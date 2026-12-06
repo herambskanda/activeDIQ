@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skenzeriq/activediq/internal/directory/connection"
-	"github.com/skenzeriq/activediq/internal/modules/directory"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -111,7 +109,7 @@ func TestPrincipalWithoutATenantIsRefusedButNotChained(t *testing.T) {
 	}
 }
 
-// End to end through the API host: GET /directory/users by a caller without directory.read answers 403 and
+// End to end through the API host: GET /directory/explorer/roots by a caller without directory.read answers 403 and
 // leaves one audit event; the handler never runs.
 func TestSearchWithoutDirectoryReadIs403AndAudited(t *testing.T) {
 	doc, err := apihost.LoadDocument()
@@ -126,12 +124,12 @@ func TestSearchWithoutDirectoryReadIs403AndAudited(t *testing.T) {
 	pr := apihost.Principal{ID: "acct-1", Tenant: auditTenant, Kind: apihost.KindSession, SessionID: "s"}
 	base := failClosedPorts(openLimiter{})
 	ports := apihost.Ports{Authn: sessionAuthn{pr}, Authz: newAudited(fixedAuthz{}, tx, sink), Limits: base.Limits, StepUp: base.StepUp}
-	boom := directory.Handlers{Connections: panicConns{}, Search: nil}
-	srv, err := apihost.Build(doc, []apihost.TagHandlers{boom.Bind()}, pol, permissionCatalogue(), ports)
+	boom := &panicRoute{}
+	srv, err := apihost.Build(doc, []apihost.TagHandlers{boom.Bind()}, pol, bootedCatalogue(), ports)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := httptest.NewRequest("GET", "/api/v1/directory/users?q=ann", nil)
+	r := httptest.NewRequest("GET", "/api/v1/directory/explorer/roots", nil)
 	r.RemoteAddr = "203.0.113.7:4444"
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)
@@ -155,13 +153,4 @@ func (openLimiter) AllowIP(context.Context, string, string) (apihost.Decision, e
 }
 func (openLimiter) AllowPrincipal(context.Context, string, apihost.Principal) (apihost.Decision, error) {
 	return apihost.Decision{Allowed: true}, nil
-}
-
-type panicConns struct{}
-
-func (panicConns) List(context.Context, tenant.ID, bool) ([]connection.Connection, error) {
-	panic("handler ran for a caller without directory.read")
-}
-func (panicConns) Health(context.Context, tenant.ID, connection.ID, bool, time.Time) (connection.Health, error) {
-	panic("handler ran for a caller without directory.read")
 }

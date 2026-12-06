@@ -39,6 +39,7 @@
   <div class="wrap">
     <nav class="tabs" id="tabs" role="tablist" aria-label="Sections">
       <button class="tab" role="tab" type="button" id="tab-overview" data-act="tab" data-tab="overview" aria-controls="panel-overview">Overview</button>
+      <button class="tab" role="tab" type="button" id="tab-milestones" data-act="tab" data-tab="milestones" aria-controls="panel-milestones">Milestones</button>
       <button class="tab" role="tab" type="button" id="tab-agents" data-act="tab" data-tab="agents" aria-controls="panel-agents">Agents</button>
       <button class="tab" role="tab" type="button" id="tab-board" data-act="tab" data-tab="board" aria-controls="panel-board">Board</button>
       <button class="tab" role="tab" type="button" id="tab-decisions" data-act="tab" data-tab="decisions" aria-controls="panel-decisions">Decisions<span class="tab-count mono" id="count-decisions" hidden></span></button>
@@ -94,6 +95,13 @@
         </section>
       </div>
     </div>
+  </section>
+
+  <!-- ============ Milestones ============ -->
+  <section id="panel-milestones" class="panel" role="tabpanel" aria-labelledby="tab-milestones" tabindex="-1" hidden>
+    <h1 class="sr-only">Milestones</h1>
+    <nav class="mv-pick" id="mv-pick" aria-label="Choose a milestone"></nav>
+    <div id="mv-body" class="mv-body"></div>
   </section>
 
   <!-- ============ Agents ============ -->

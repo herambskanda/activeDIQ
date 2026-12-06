@@ -23,6 +23,10 @@ const EnvLogLevel = "ACTIVEDIQ_LOG_LEVEL"
 const (
 	// EnvDatabaseDSN is the pgx connection string of the runtime role (never the migration role).
 	EnvDatabaseDSN = "ACTIVEDIQ_DATABASE_DSN"
+	// EnvProfile names the deployment profile manifest (internal/compose/profile) whose capabilities this
+	// process enables. Empty means no capability beyond the self-hosted default: in particular no
+	// tenant-provisioning. An unknown name fails startup (server.capabilities).
+	EnvProfile = "ACTIVEDIQ_PROFILE"
 	// EnvInstanceID names this process in platform leases. It must be unique among running servers and is
 	// validated by the job worker (letters, digits and ._:@-, 1..200). Empty means a random per-process id.
 	EnvInstanceID = "ACTIVEDIQ_INSTANCE_ID"
@@ -92,6 +96,14 @@ const (
 	MaxSetupTTL     = 24 * time.Hour
 	// DefaultAPIAddr binds loopback only. A non-loopback bind needs EnvAPITLSDir (the listener is TLS-only).
 	DefaultAPIAddr = "127.0.0.1:8080"
+	// EnvSyncInterval is how often the server queues a full read for every active AD connection (a Go
+	// duration; default 1h, at least 5m, at most 24h). The install is the tenant of a self-hosted server, so
+	// this is where the tenant shortens the cadence.
+	EnvSyncInterval = "ACTIVEDIQ_SYNC_INTERVAL"
+	// DefaultSyncInterval, MinSyncInterval and MaxSyncInterval bound EnvSyncInterval.
+	DefaultSyncInterval = time.Hour
+	MinSyncInterval     = 5 * time.Minute
+	MaxSyncInterval     = 24 * time.Hour
 	// DefaultAPIBodyBudget is 64 MiB, the same default as apihost.DefaultBodyBudget.
 	DefaultAPIBodyBudget int64 = 64 << 20
 )
@@ -103,6 +115,8 @@ type Config struct {
 	// DatabaseDSN is empty only in tests that never reach the database; the server role refuses it.
 	DatabaseDSN string
 	InstanceID  string
+	// Profile is the configured deployment profile name (EnvProfile); the server resolves it to capabilities.
+	Profile string
 	// ShutdownGrace is the job worker's drain period. The worker may wait it twice (graceful drain, then
 	// the drain after cancelling stragglers), so Load requires 2 x ShutdownGrace < StopTimeout.
 	ShutdownGrace time.Duration
@@ -129,6 +143,8 @@ type Config struct {
 	OpsTokenFile string
 	// SetupTTL is the life of the one-time first-run setup secret.
 	SetupTTL time.Duration
+	// SyncInterval is the cadence of the supervisor that queues the directory sync (EnvSyncInterval).
+	SyncInterval time.Duration
 	// ConnectorConfigPath is the connector role's local configuration file; the connector refuses to run
 	// without it, every other role ignores it.
 	ConnectorConfigPath string
@@ -138,7 +154,8 @@ type Config struct {
 // An invalid value is an error; it is never silently replaced by a default.
 func Load(getenv func(string) string) (Config, error) {
 	c := Config{LogLevel: slog.LevelInfo, ShutdownGrace: DefaultShutdownGrace, StopTimeout: DefaultStopTimeout,
-		APIAddr: DefaultAPIAddr, APIBodyBudget: DefaultAPIBodyBudget, SetupTTL: DefaultSetupTTL, Nodes: 1, PrincipalStore: PrincipalStorePostgres}
+		APIAddr: DefaultAPIAddr, APIBodyBudget: DefaultAPIBodyBudget, SetupTTL: DefaultSetupTTL, Nodes: 1, PrincipalStore: PrincipalStorePostgres,
+		SyncInterval: DefaultSyncInterval}
 	if v := getenv(EnvLogLevel); v != "" {
 		if err := c.LogLevel.UnmarshalText([]byte(v)); err != nil {
 			return Config{}, fmt.Errorf("%s: %w", EnvLogLevel, err)
@@ -146,6 +163,7 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	c.DatabaseDSN = getenv(EnvDatabaseDSN)
 	c.InstanceID = getenv(EnvInstanceID)
+	c.Profile = getenv(EnvProfile)
 	var err error
 	if c.ShutdownGrace, err = duration(getenv, EnvShutdownGrace, c.ShutdownGrace); err != nil {
 		return Config{}, err
@@ -158,6 +176,12 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if c.SetupTTL > MaxSetupTTL {
 		return Config{}, fmt.Errorf("%s: at most %s, got %s", EnvSetupTTL, MaxSetupTTL, c.SetupTTL)
+	}
+	if c.SyncInterval, err = duration(getenv, EnvSyncInterval, c.SyncInterval); err != nil {
+		return Config{}, err
+	}
+	if c.SyncInterval < MinSyncInterval || c.SyncInterval > MaxSyncInterval {
+		return Config{}, fmt.Errorf("%s: between %s and %s, got %s", EnvSyncInterval, MinSyncInterval, MaxSyncInterval, c.SyncInterval)
 	}
 	if v := getenv(EnvAPIAddr); v != "" {
 		c.APIAddr = v

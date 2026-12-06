@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -25,7 +26,7 @@ type RetentionResult struct{ Expired, RowsDeleted, RecordsDeleted, ExportsExpire
 const (
 	// succeeded runs past their expiry become expired; the rows follow in batches
 	expireRuns = `UPDATE public.report_runs SET state = 'expired' WHERE state = 'succeeded' AND expires_at <= $1`
-	// an export whose file is past its expiry is flipped; blob.Sweep removes the artefact itself
+	// an export whose file is past its expiry is flipped; the retention job then calls blob.Sweep (sweepBlobs) to remove the artefact itself
 	expireExports = `UPDATE public.report_exports SET state = 'expired' WHERE state = 'succeeded' AND expires_at <= $1
   RETURNING id::text, format, row_count, encode(digest, 'hex')`
 	// an export record that holds no file is kept as long as a run record, then goes
@@ -164,6 +165,9 @@ func (s *Service) RetentionKind() jobs.Kind {
 			if _, err := s.Retention(ctx, c.Tenant, s.now()); err != nil {
 				return err
 			}
+			if err := s.sweepBlobs(ctx); err != nil {
+				return err
+			}
 			return tx.Run(ctx, func(ctx context.Context, t store.Tx) error {
 				return s.scheduleRetention(ctx, t, c.Tenant, s.now().Add(24*time.Hour))
 			})
@@ -180,4 +184,20 @@ func (s *Service) scheduleRetention(ctx context.Context, tx store.Tx, tid tenant
 	_, err := s.Jobs.Enqueue(ctx, tx, jobs.Job{Kind: RetentionKind, Tenant: tid, Args: struct{}{},
 		UniqueKey: "day:" + at.UTC().Format("2006-01-02"), RunAt: at})
 	return err
+}
+
+// sweepBlobs removes the expired export files from the blob store: platform-wide and idempotent, so a
+// repeat or a second node does no harm. A no-op when no blob store is configured.
+func (s *Service) sweepBlobs(ctx context.Context) error {
+	if s.Blobs == nil {
+		return nil
+	}
+	res, err := s.Blobs.Sweep(ctx)
+	if res.Removed+res.Abandoned > 0 {
+		s.log().Info("reports retention: blob sweep", "removed", res.Removed, "abandoned", res.Abandoned)
+	}
+	if err != nil {
+		return fmt.Errorf("reports retention: blob sweep: %w", err)
+	}
+	return nil
 }

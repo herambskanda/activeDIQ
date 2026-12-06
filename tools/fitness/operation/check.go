@@ -44,10 +44,14 @@ func (v Violation) String() string {
 	switch v.Check {
 	case "O1", "O2":
 		return fmt.Sprintf("%s: %s [rule 2] %s", v.Pos, v.Check, v.Msg)
+	case "O3":
+		return fmt.Sprintf("%s: %s [rule 10] %s", v.Pos, v.Check, v.Msg)
 	case "O4":
 		return fmt.Sprintf("%s: %s [rule 3] %s", v.Pos, v.Check, v.Msg)
 	case "O8":
 		return fmt.Sprintf("%s: %s [pipeline behaviour] %s", v.Pos, v.Check, v.Msg)
+	case "I2":
+		return fmt.Sprintf("%s: %s [ADM-134 invariant I-2] %s", v.Pos, v.Check, v.Msg)
 	}
 	return fmt.Sprintf("%s: %s [rule 13] %s", v.Pos, v.Check, v.Msg)
 }

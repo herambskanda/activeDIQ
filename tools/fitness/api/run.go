@@ -20,9 +20,9 @@ type Report struct {
 // be read as "the contract is fully checked".
 func (r *Report) Summary() string {
 	if r.inactive == 0 && r.partial == 0 {
-		return fmt.Sprintf("fitness-api: %d of 14 checks active, none inactive", r.active)
+		return fmt.Sprintf("fitness-api: %d of %d checks active, none inactive", r.active, len(checks))
 	}
-	return fmt.Sprintf("fitness-api: %d of 14 checks active (%d of them with an inactive part), %d INACTIVE: ADR-0004 stays ratified, not accepted, until none is", r.active, r.partial, r.inactive)
+	return fmt.Sprintf("fitness-api: %d of %d checks active (%d of them with an inactive part), %d INACTIVE: ADR-0004 stays ratified, not accepted, until none is", r.active, len(checks), r.partial, r.inactive)
 }
 
 // Run loads the tree and runs the active checks named in sel (all when nil).

@@ -483,3 +483,46 @@ func TestOnlyOnboardingPinsC13Groups(t *testing.T) {
 		}
 	})
 }
+
+type fakeT0 struct {
+	calls int
+	conn  connection.ID
+	set   []connection.Tier0Member
+}
+
+func (f *fakeT0) RecordTier0Set(_ context.Context, _ store.Tx, c connection.ID, _ connection.VerificationID, _ time.Time, set []connection.Tier0Member) error {
+	f.calls, f.conn, f.set = f.calls+1, c, set
+	return nil
+}
+
+// T-1239: a completed run hands its tier0 set to the recorder in the run's transaction; a run that did not
+// complete leaves the previous set alone.
+func TestCompletedRunStoresItsTier0Set(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		cl, t0 := &fakeClient{}, &fakeT0{}
+		svc, err := connection.NewService(e.reg, cl, &recorder{}, connection.WithTier0Recorder(t0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := context.Background()
+		c, err := e.reg.Create(ctx, e.a, forest("corp"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := passing()
+		r.Tier0Set = []connection.Tier0Member{{Object: "01020304-0506-0708-090a-0b0c0d0e0f34", Bases: []string{"C5"}}}
+		cl.set(r, nil)
+		if _, err := svc.Activate(ctx, e.a, c.ID, human("alice")); err != nil {
+			t.Fatal(err)
+		}
+		if t0.calls != 1 || t0.conn != c.ID || len(t0.set) != 1 {
+			t.Fatalf("recorder after a pass: %+v", t0)
+		}
+		cl.set(connection.VerifyResult{}, errors.New("stream broke"))
+		_, _ = svc.Verify(ctx, e.a, c.ID, connection.KindManual, human("alice"))
+		if t0.calls != 1 {
+			t.Fatalf("a run that did not complete replaced the set: %d calls", t0.calls)
+		}
+	})
+}

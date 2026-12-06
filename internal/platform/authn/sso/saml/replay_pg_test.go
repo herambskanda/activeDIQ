@@ -28,8 +28,7 @@ type pgRig struct {
 
 func eachPG(t *testing.T, fn func(t *testing.T, r *pgRig)) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
-		d := s.NewDatabase(t)
-		d.Migrate(t)
+		d := s.NewMigratedDatabase(t)
 		open := func() (*store.DB, *saml.PGReplayCache) {
 			db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 			if err != nil {

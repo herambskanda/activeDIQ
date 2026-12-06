@@ -31,19 +31,27 @@ func (m memConns) Get(context.Context, tenant.ID, connection.ID) (connection.Con
 	return m.c, nil
 }
 
+// memCycles records nothing: the DB-free memory test has no transaction to record into.
+type memCycles struct{}
+
+func (memCycles) Record(context.Context, store.Tx, dsync.CycleRecord) (dsync.Recorded, error) {
+	return dsync.Recorded{}, nil
+}
+
 type memCursors struct{}
 
 func (memCursors) Claim(_ context.Context, _ store.Tx, k dsync.Key, _ jobs.Lease) (dsync.Cursor, error) {
 	return dsync.Cursor{Key: k, State: dsync.StateInitialSync}, nil
 }
 
-func (memCursors) CompleteScan(_ context.Context, _ store.Tx, k dsync.Key, _ jobs.Lease, at time.Time) (dsync.Cursor, error) {
+func (memCursors) CompleteScan(_ context.Context, _ store.Tx, k dsync.Key, _ jobs.Lease, at time.Time, _ string) (dsync.Cursor, error) {
 	return dsync.Cursor{Key: k, State: dsync.StateIncremental, LastFullSync: at}, nil
 }
 
 type countingIngest struct {
 	batches, objects, biggest, lastMore int
 	passes                              int
+	overBudget                          int
 }
 
 func (c *countingIngest) Ingest(_ context.Context, _ store.Tx, cy inventory.Cycle) (inventory.Ingested, error) {
@@ -53,7 +61,7 @@ func (c *countingIngest) Ingest(_ context.Context, _ store.Tx, cy inventory.Cycl
 	if !cy.MoreBatches {
 		c.passes += len(cy.PassNCs)
 	}
-	return inventory.Ingested{}, nil
+	return inventory.Ingested{Populated: inventory.Populated{AncestryOverBudget: c.overBudget}}, nil
 }
 
 // flatDomain generates n objects in stream order, children before parents: n-2 users under one OU, then the
@@ -103,7 +111,7 @@ func heapGrowthWith(t *testing.T, n, maxPrescan int) (peak uint64, ing *counting
 		}
 	}
 	eng := &dsync.Engine{Tenants: memTenants{}, Domains: &managedDomains{list: domainsOf(ncA)}, Source: &connSource{cc: f},
-		Ingester: ing, Cursors: memCursors{}, MaxPrescanObjects: maxPrescan,
+		Ingester: ing, Cursors: memCursors{}, Cycles: memCycles{}, MaxPrescanObjects: maxPrescan,
 		Conns: memConns{connection.Connection{ID: "00000000-0000-4000-8000-0000000000c1", Kind: connection.KindADForest,
 			State: connection.StateActive, DirectoryIdentity: connection.DirectoryIdentity(forestRoot)}}}
 	lease := func(_ context.Context, name string) (jobs.Lease, error) {
@@ -186,5 +194,142 @@ func TestFullCycleRefusesDomainOverCeiling(t *testing.T) {
 	// exactly at the ceiling is allowed
 	if _, _, err := heapGrowthWith(t, 1_000, 1_000); err != nil {
 		t.Fatalf("domain at the ceiling: %v", err)
+	}
+}
+
+type policyCall struct {
+	nc       inventory.GUID
+	conn     inventory.ConnectionID
+	p        inventory.DomainPolicy
+	observed time.Time
+}
+
+type recordingPolicies struct {
+	calls []policyCall
+	err   error
+}
+
+func (r *recordingPolicies) SetDomainPolicy(_ context.Context, _ store.Tx, c inventory.ConnectionID, nc inventory.GUID, p inventory.DomainPolicy, at time.Time) error {
+	r.calls = append(r.calls, policyCall{nc: nc, conn: c, p: p, observed: at})
+	return r.err
+}
+
+func (r *recordingPolicies) SetPSO(context.Context, store.Tx, inventory.ConnectionID, inventory.GUID, inventory.GUID, inventory.PSO, time.Time) error {
+	return r.err
+}
+func (r *recordingPolicies) SetPSOApplies(context.Context, store.Tx, inventory.ConnectionID, inventory.GUID, inventory.GUID, time.Time) error {
+	return r.err
+}
+func (r *recordingPolicies) RemovePSOApplies(context.Context, store.Tx, inventory.ConnectionID, inventory.GUID, inventory.GUID, time.Time) error {
+	return r.err
+}
+func (r *recordingPolicies) SetPSOAppliesRead(context.Context, store.Tx, inventory.ConnectionID, inventory.GUID, int) error {
+	return r.err
+}
+
+func policyEngine(f *fakeConnector, pol dsync.PolicyStore, ing *countingIngest) *dsync.Engine {
+	return &dsync.Engine{Tenants: memTenants{}, Domains: &managedDomains{list: domainsOf(ncA)}, Source: &connSource{cc: f},
+		Ingester: ing, Cursors: memCursors{}, Cycles: memCycles{}, Policies: pol,
+		Conns: memConns{connection.Connection{ID: "00000000-0000-4000-8000-0000000000c1", Kind: connection.KindADForest,
+			State: connection.StateActive, DirectoryIdentity: connection.DirectoryIdentity(forestRoot)}}}
+}
+
+func policyLease(_ context.Context, name string) (jobs.Lease, error) {
+	return jobs.Lease{Name: name, Holder: "mem", Token: 1}, nil
+}
+
+// TestFullCycleStoresDomainPolicyOnce is T-1936: the full sync reads the domain head's lockout/password
+// policy and hands it to the policy store exactly once per domain, with the decoded values; with no store
+// wired nothing is written and the sync still completes.
+func TestFullCycleStoresDomainPolicyOnce(t *testing.T) {
+	const cid = "00000000-0000-4000-8000-0000000000c1"
+	pol := &recordingPolicies{}
+	ing := &countingIngest{}
+	rep, err := policyEngine(newFake(flatDomain(ncA, 450)), pol, ing).FullCycle(context.Background(), tenant.New(), cid, policyLease)
+	if err != nil || len(rep.Domains) != 1 || !rep.Domains[0].Completed {
+		t.Fatalf("FullCycle: %v %+v", err, rep.Domains)
+	}
+	if len(pol.calls) != 1 {
+		t.Fatalf("SetDomainPolicy calls = %d, want 1 (one per domain)", len(pol.calls))
+	}
+	c := pol.calls[0]
+	if string(c.nc) != gtext(ncA) || string(c.conn) != cid || c.observed.IsZero() {
+		t.Fatalf("call = %+v", c)
+	}
+	if c.p.LockoutDuration == nil || c.p.LockoutDuration.Ticks != 1800*10_000_000 {
+		t.Fatalf("lockout duration = %+v", c.p.LockoutDuration)
+	}
+	if c.p.MaxPwdAge == nil || !c.p.MaxPwdAge.Forever {
+		t.Fatalf("max pwd age = %+v", c.p.MaxPwdAge)
+	}
+	if c.p.FunctionalLevel == nil || *c.p.FunctionalLevel != 7 {
+		t.Fatalf("functional level = %v", c.p.FunctionalLevel)
+	}
+	if c.p.LogonSyncIntervalDays == nil || *c.p.LogonSyncIntervalDays != 14 {
+		t.Fatalf("logon sync interval = %v", c.p.LogonSyncIntervalDays)
+	}
+	if !c.p.PSOsReadAt.IsZero() {
+		t.Fatalf("no Password Settings Container was delivered, so the PSO set is not read: %v", c.p.PSOsReadAt)
+	}
+	if ing.passes != 1 {
+		t.Fatalf("passes = %d", ing.passes)
+	}
+
+	// No store wired: the sync completes and writes no policy.
+	if _, err := policyEngine(newFake(flatDomain(ncA, 10)), nil, &countingIngest{}).FullCycle(context.Background(), tenant.New(), cid, policyLease); err != nil {
+		t.Fatalf("FullCycle without Policies: %v", err)
+	}
+}
+
+// A policy store that fails fails the domain's last batch: the policy and the pass commit together or not
+// at all, so a half-synced domain never claims to be complete.
+func TestFullCycleFailsWhenPolicyStoreFails(t *testing.T) {
+	pol := &recordingPolicies{err: fmt.Errorf("db down")}
+	rep, err := policyEngine(newFake(flatDomain(ncA, 10)), pol, &countingIngest{}).FullCycle(context.Background(), tenant.New(), "00000000-0000-4000-8000-0000000000c1", policyLease)
+	if len(pol.calls) != 1 {
+		t.Fatalf("calls = %d", len(pol.calls))
+	}
+	if err == nil && (len(rep.Domains) == 0 || rep.Domains[0].Completed) {
+		t.Fatalf("a failed policy write must not complete the domain: %+v", rep.Domains)
+	}
+}
+
+// pwdSettingsDomain is flatDomain with the Password Settings Container delivered in place of its first
+// user and, when psos > 0, that many msDS-PasswordSettings objects in place of the next users.
+func pwdSettingsDomain(nc uint64, n, psos int) *fdom {
+	d := flatDomain(nc, n)
+	base := d.at
+	head := fmt.Sprintf("DC=d%d,DC=test", nc)
+	d.at = func(i int) fnode {
+		switch {
+		case i == 0:
+			return fnode{n: nc + 900, parent: nc, class: []string{"top", "msDS-PasswordSettingsContainer"}, dn: "CN=Password Settings Container,CN=System," + head}
+		case i >= 1 && i <= psos:
+			return fnode{n: nc + 900 + uint64(i), parent: nc + 900, class: []string{"top", "msDS-PasswordSettings"}, dn: fmt.Sprintf("CN=pso%d,CN=Password Settings Container,CN=System,%s", i, head)}
+		}
+		return base(i)
+	}
+	return d
+}
+
+// TestFullCycleMarksPSOSetRead is T-1936: a delivered, empty Password Settings Container is the proof that
+// the domain has no PSO, so the stored policy carries PSOsReadAt == observed; with one PSO delivered the
+// edges are not read (T-1957), so it stays zero rather than guessing.
+func TestFullCycleMarksPSOSetRead(t *testing.T) {
+	const cid = "00000000-0000-4000-8000-0000000000c1"
+	run := func(psos int) policyCall {
+		t.Helper()
+		pol := &recordingPolicies{}
+		rep, err := policyEngine(newFake(pwdSettingsDomain(ncA, 50, psos)), pol, &countingIngest{}).FullCycle(context.Background(), tenant.New(), cid, policyLease)
+		if err != nil || len(rep.Domains) != 1 || !rep.Domains[0].Completed || len(pol.calls) != 1 {
+			t.Fatalf("FullCycle: %v %+v calls=%d", err, rep.Domains, len(pol.calls))
+		}
+		return pol.calls[0]
+	}
+	if c := run(0); c.p.PSOsReadAt.IsZero() || !c.p.PSOsReadAt.Equal(c.observed) {
+		t.Fatalf("empty visible container: PSOsReadAt = %v, observed = %v", c.p.PSOsReadAt, c.observed)
+	}
+	if c := run(1); !c.p.PSOsReadAt.IsZero() {
+		t.Fatalf("a PSO exists: PSOsReadAt must stay zero, got %v", c.p.PSOsReadAt)
 	}
 }

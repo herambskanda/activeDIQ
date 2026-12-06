@@ -41,7 +41,7 @@ func (e *env) form(t *testing.T, f inventory.Formation) (inventory.Formed, error
 // Acceptance 1: the writer forms matched only when the gate passes, stores the candidate reason
 // otherwise, and the read API sees it from both sides.
 func TestFormStoresGateVerdict(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		f := formation(e, adG1, enG1)
@@ -97,7 +97,7 @@ func TestFormStoresGateVerdict(t *testing.T) {
 
 // The install-time population is candidate until the tenant's first attestation, then matched.
 func TestFormInstallTimePopulation(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		f := formation(e, adG1, enG1)
 		f.Gate.Takeover = inventory.TakeoverOpen
@@ -113,7 +113,7 @@ func TestFormInstallTimePopulation(t *testing.T) {
 }
 
 func TestFormRefusesBadInput(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		bad := map[string]func(*inventory.Formation){
 			"same connection":     func(f *inventory.Formation) { f.Entra.Connection = f.AD.Connection },
@@ -157,7 +157,7 @@ func TestFormRefusesBadInput(t *testing.T) {
 
 // Acceptance 2: the GroupSource returns transitive membership, terminates on a cycle, and is tenant scoped.
 func TestGroupSourceTransitive(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		const (
@@ -241,7 +241,7 @@ func TestGroupSourceTransitive(t *testing.T) {
 // Acceptance 4: removal is a soft delete, DELETE is revoked, a removed designation no longer protects
 // and can be designated again.
 func TestDesignationSoftDelete(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		const obj = "aaaaaaaa-0000-4000-8000-0000000000c1"
@@ -306,7 +306,7 @@ func links(c inventory.Correlations, err error) ([]inventory.Link, error) { retu
 // T-0378 acceptance 1: an object with no correlation still gets the time the job last evaluated its
 // connection; zero only before any run completed; the time only moves forward.
 func TestCorrelationsForCarriesEvaluationAsOf(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		ref := inventory.Ref{Connection: e.adA, Object: adG1}
@@ -348,7 +348,7 @@ func TestCorrelationsForCarriesEvaluationAsOf(t *testing.T) {
 
 // T-0378 acceptance 2: a peer recorded NOT tier0 still carries the as-of of that status.
 func TestNonTier0LinkCarriesFactsAsOf(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		f := formation(e, adG1, enG1)
 		if _, err := e.form(t, f); err != nil {
@@ -369,7 +369,7 @@ func TestNonTier0LinkCarriesFactsAsOf(t *testing.T) {
 // newer as-of stays recorded. The older run's Remove and RecordEvaluation share a transaction, the
 // stale refusal rolls it back, and the link and its as-of are unchanged.
 func TestStaleRunRollsBack(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		f := formation(e, adG1, enG1)
 		if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
@@ -399,7 +399,7 @@ func TestStaleRunRollsBack(t *testing.T) {
 // T-0480: a live read moves the object's own tier0 fact and facts_as_of, only forward, only in its
 // tenant, and never invents a basis.
 func TestRecordLiveFacts(t *testing.T) {
-	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		ctx := context.Background()
 		f := formation(e, adG1, enG1)

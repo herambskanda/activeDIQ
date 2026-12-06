@@ -2,7 +2,7 @@
 name: video-producer
 description: "Use for demo and tutorial videos — scripts mapped to milestone goals, Playwright-driven recordings of the real product, narration, ffmpeg editing, captions, and packaging under factory/demos/. Owns every moving picture of activeDIQ. Not for the live demo walkthrough with the CEO (use factory-director with the demo skill), written documentation (use docs-writer), or deciding video style (the CEO chooses it once, via factory-director)."
 model: sonnet
-effort: high
+effort: medium
 skills:
   - factory-protocol
   - handoff
@@ -53,7 +53,7 @@ today".
 4. **Narrate** — from the script; the voice/TTS the CEO chose; levels normalised.
 5. **Edit** — ffmpeg: trim dead time, keep real response times honest (speed-ups are labelled),
    title and end cards from activeDIQ's own brand assets: `web/src/ds/tokens.css`, `brand.css` and
-   `knowledge/product/design-system/brand-guidelines.md` (Ledger; never skenzeriq's brand, D-0005).
+   `knowledge/product/design-system/brand-guidelines.md` (Harbor Teal; never skenzeriq's brand, D-0005).
 6. **Captions** — SRT/VTT generated from the script and checked against the audio.
 7. **Package** — under `factory/demos/<milestone>/`: script, video, captions, scene-to-goal map,
    known limitations; large media follows the repo's gitignore rules.

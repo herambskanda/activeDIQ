@@ -321,13 +321,13 @@ func TestF2PlatformAdapterMayNameAnOS(t *testing.T) {
 
 func TestF2ToolchainDirectivesAgree(t *testing.T) {
 	f := newFixture(t)
-	f.write("svc/go.mod", "module svc.test\n\ngo 1.27.0\n\ntoolchain go1.27.3\n")
+	f.write("svc/go.mod", "module svc.test\n\ngo 1.27.0\n\ntoolchain go1.27.4\n")
 	f.m.Exceptions.ExtraGoModules = []Exception{{Path: "svc", ADR: "0001-technology-stack.md"}}
 	want(t, f.run("F2", true), "F2", "svc/go.mod", "differs from go1.27.0")
 	f.write("svc/go.mod", "module svc.test\n\ngo 1.27.0\n")
 	none(t, f.run("F2", true))
-	f.write("go.mod", "module fx.test\n\ngo 1.27.0\n\ntoolchain go1.27.3\n")
-	f.write("svc/go.mod", "module svc.test\n\ngo 1.27.0\n\ntoolchain go1.27.3\n")
+	f.write("go.mod", "module fx.test\n\ngo 1.27.0\n\ntoolchain go1.27.4\n")
+	f.write("svc/go.mod", "module svc.test\n\ngo 1.27.0\n\ntoolchain go1.27.4\n")
 	none(t, f.run("F2", true))
 }
 

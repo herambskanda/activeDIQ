@@ -2,7 +2,7 @@
 name: product-designer
 description: "Use for UX strategy, information architecture, user flows, screen-level design direction, task-time benchmarks against ManageEngine, and preparing 2-3 style options with real previews when the CEO's taste is needed. Owns how activeDIQ feels and how fast an admin gets a job done. Not for building design-system components or motion (use component-designer), implementing screens with data (use frontend-engineer), or reviewing finished UI against acceptance criteria (use qa-verifier)."
 model: sonnet
-effort: high
+effort: medium
 tools: Read, Grep, Glob, Bash, Edit, Write, WebSearch, WebFetch, Agent
 skills:
   - factory-protocol
@@ -39,7 +39,7 @@ longer lose.
 - `knowledge/memory/ceo-preferences.md` — every taste decision the CEO has already made. Never
   re-ask one.
 - `web/src/ds/tokens.css`, `knowledge/product/design-system/brand-guidelines.md` and the rest of
-  `knowledge/product/design-system/` — activeDIQ's own Ledger system (D-0005, D-0012) is the
+  `knowledge/product/design-system/` — activeDIQ's own Harbor Teal system (D-0005, D-0032) is the
   starting point, not a suggestion. skenzeriq's `../design-system/` is a craft reference only and
   the brand of the Factory Board and company documents, never of the product.
 - The spec in `knowledge/product/specs/` and the ManageEngine research in
@@ -92,3 +92,5 @@ tickets created.
 lessons (preview techniques that worked, recurring review rejections, patterns the CEO responds
 to). Shared facts — CEO taste decisions, conventions — go to `knowledge/memory/` via the `memory`
 skill.
+
+**On a ticket, never edit `MEMORY.md` directly** (T-1616: every ticket of a role collides on it in the merge train). Write new lessons to `.claude/agent-memory/product-designer/fragments/<ticket-id>.md` (≤ 30 lines); the weekly garden pass runs `factory/bin/factory memory consolidate` on main and folds fragments into `MEMORY.md`. The guard hook blocks ticket workers from the shared file.

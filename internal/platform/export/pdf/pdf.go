@@ -5,9 +5,9 @@
 //
 // Data enters only as text runs: every string is written as a hex string, so no cell can end a string,
 // start an operator or open a name (rule 2). Text uses the standard Helvetica and Helvetica-Bold fonts,
-// which every reader supplies, so nothing is embedded or fetched. A character the standard font has no
-// glyph for is drawn with a visible fallback glyph and carries its real code point in a /ToUnicode map,
-// so extracted text equals the input (rule 5, PDF-13). Cc, Cf, U+2028 and U+2029 are drawn as the
+// which every reader supplies. A character they lack is drawn from a per-document subset of an embedded
+// Noto face (embedded.go) when one has it, else with a visible fallback glyph; either way a /ToUnicode
+// map carries the real code point, so extracted text equals the input (rule 5, PDF-13). Cc, Cf, U+2028 and U+2029 are drawn as the
 // visible token ⟨U+XXXX⟩ (O3, O6).
 //
 // Layout is fixed before the rows stream: A4 landscape, a fixed column width per column, the header row
@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"fmt"
+	"image"
 	"io"
 	"strconv"
 	"strings"
@@ -73,7 +74,18 @@ type Options struct {
 	About []export.AboutLine
 	// Location is the time zone Time cells are shown in, with its abbreviation; nil means UTC.
 	Location *time.Location
+	// Chart, when not nil, is drawn on page 1 under the About block as a Flate image XObject of its
+	// pixels (ADR-0014 decision 5), 1 point per 2 pixels, scaled down to fit a page. The writer takes
+	// pixels only: no PNG, JPEG or any other embedded file format reaches the PDF. Alpha is flattened
+	// onto white. An image larger than MaxChartPixels is refused by NewWriter.
+	Chart image.Image
 }
+
+// MaxChartPixels bounds the embedded chart (ADR-0014 decision 8: 2,400 x 1,600).
+const MaxChartPixels = 2400 * 1600
+
+// ErrChartSize is returned by NewWriter for an empty or oversized chart image.
+var ErrChartSize = fmt.Errorf("pdf: chart image is empty or larger than %d pixels", MaxChartPixels)
 
 // Writer streams a PDF. It is not safe for concurrent use.
 type Writer struct {
@@ -101,7 +113,8 @@ type Writer struct {
 	table  bool    // the header row repeats on a new page
 	fresh  bool    // nothing but the header is on this page yet
 
-	fonts fontRegistry
+	fonts   fontRegistry
+	chartID int // object number of the chart image, 0 until it is placed
 }
 
 var _ export.Encoder = (*Writer)(nil)
@@ -119,6 +132,12 @@ const (
 func NewWriter(w io.Writer, o Options) (*Writer, error) {
 	if len(o.About) > export.MaxAboutLines {
 		return nil, export.ErrTooManyColumns
+	}
+	if o.Chart != nil {
+		b := o.Chart.Bounds()
+		if b.Empty() || b.Dx()*b.Dy() > MaxChartPixels {
+			return nil, ErrChartSize
+		}
 	}
 	max := o.MaxRows
 	if max <= 0 || max > MaxRows {
@@ -426,6 +445,52 @@ func (p *Writer) drawTitleAndAbout() {
 	if len(p.o.About) > 0 || p.o.Title != "" {
 		p.y -= 8
 	}
+	p.drawChart()
+}
+
+// drawChart places the chart under the About block, starting a page if it does not fit the room left
+// (the page then carries only the chart, and the table follows). It is written once.
+func (p *Writer) drawChart() {
+	if p.o.Chart == nil || p.chartID != 0 || p.err != nil {
+		return
+	}
+	b := p.o.Chart.Bounds()
+	w, h := float64(b.Dx())/2, float64(b.Dy())/2 // 2 pixels per point
+	maxW, fullH := pageW-2*margin, pageH-2*margin-footerH
+	if w > maxW {
+		h, w = h*maxW/w, maxW
+	}
+	if h > fullH {
+		w, h = w*fullH/h, fullH
+	}
+	if p.y-h < p.bottom() {
+		p.flushPage()
+		p.pageNo++
+		p.page.Reset()
+		p.y = pageH - margin
+	}
+	// Raw RGB, alpha flattened onto white, so the same pixels give the same bytes everywhere.
+	rgb := make([]byte, 0, b.Dx()*b.Dy()*3)
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			r, g, bl, a := p.o.Chart.At(x, y).RGBA() // premultiplied, 16 bit
+			rgb = append(rgb, flat(r, a), flat(g, a), flat(bl, a))
+		}
+	}
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	zw.Write(rgb)
+	zw.Close()
+	p.chartID = p.newID()
+	p.obj(p.chartID, "<< /Type /XObject /Subtype /Image /Width "+strconv.Itoa(b.Dx())+" /Height "+strconv.Itoa(b.Dy())+
+		" /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length "+strconv.Itoa(z.Len())+" >>\nstream\n", z.Bytes(), "\nendstream")
+	fmt.Fprintf(&p.page, "q %.2f 0 0 %.2f %.2f %.2f cm /Im1 Do Q\n", w, h, margin, p.y-h)
+	p.y -= h + 8
+}
+
+// flat is a premultiplied 16-bit channel composited onto white, as 8 bits.
+func flat(c, a uint32) byte {
+	return byte((c + (0xffff - a)) >> 8)
 }
 
 // drawRow lays one row out and draws it, across pages if it is taller than the room left.
@@ -503,8 +568,17 @@ func (p *Writer) emitLine(l line, x, y, size float64) {
 	if len(l.g) == 0 {
 		return
 	}
+	stroked := false
+	for _, g := range l.g {
+		stroked = stroked || g.bold && g.font >= cidBase
+	}
+	if stroked {
+		// Bold on an embedded Regular face: fill and stroke in black, inside q/Q so the cell border's
+		// stroke state is untouched.
+		p.page.WriteString("q 0 G " + num(size*boldStroke) + " w\n")
+	}
 	p.page.WriteString("BT " + num(x) + " " + num(y) + " Td")
-	font := -1
+	font, mode := -1, 0
 	var hex strings.Builder
 	flush := func() {
 		if hex.Len() > 0 {
@@ -513,17 +587,34 @@ func (p *Writer) emitLine(l line, x, y, size float64) {
 		}
 	}
 	for _, g := range l.g {
-		if g.font != font {
+		m := 0
+		if g.bold && g.font >= cidBase {
+			m = 2
+		}
+		if g.font != font || m != mode {
 			flush()
-			p.page.WriteString(" /" + fontName(g.font) + " " + num(size) + " Tf")
-			font = g.font
+			if g.font != font {
+				p.page.WriteString(" /" + fontName(g.font) + " " + num(size) + " Tf")
+				font = g.font
+			}
+			if m != mode {
+				p.page.WriteString(" " + strconv.Itoa(m) + " Tr")
+				mode = m
+			}
 		}
 		const digits = "0123456789ABCDEF"
-		hex.WriteByte(digits[g.code>>4])
+		if g.font >= cidBase {
+			hex.WriteByte(digits[g.code>>12])
+			hex.WriteByte(digits[g.code>>8&15])
+		}
+		hex.WriteByte(digits[g.code>>4&15])
 		hex.WriteByte(digits[g.code&15])
 	}
 	flush()
 	p.page.WriteString(" ET\n")
+	if stroked {
+		p.page.WriteString("Q\n")
+	}
 }
 
 func num(f float64) string {
@@ -556,6 +647,7 @@ func ref(id int) string { return strconv.Itoa(id) + " 0 R" }
 func (p *Writer) writeTail() {
 	// Fonts: the two base fonts, then each fallback font with its ToUnicode map.
 	fontIDs := make([]int, 0, 2+len(p.fonts.fb))
+	var cidIDs []int
 	for _, bold := range []bool{false, true} {
 		id := p.newID()
 		name := "Helvetica"
@@ -568,12 +660,31 @@ func (p *Writer) writeTail() {
 	for _, f := range p.fonts.fb {
 		fontIDs = append(fontIDs, p.writeFallback(f))
 	}
+	for _, cf := range p.fonts.cid {
+		if cf == nil {
+			continue
+		}
+		id, err := p.writeCID(cf)
+		if err != nil && p.err == nil {
+			p.err = err
+		}
+		cidIDs = append(cidIDs, cidBase+cf.idx, id)
+	}
 	var res strings.Builder
 	res.WriteString("<< /Font <<")
 	for i, id := range fontIDs {
 		res.WriteString(" /" + fontName(i) + " " + ref(id))
 	}
-	res.WriteString(" >> /ProcSet [/PDF /Text] >>")
+	for i := 0; i < len(cidIDs); i += 2 {
+		res.WriteString(" /" + fontName(cidIDs[i]) + " " + ref(cidIDs[i+1]))
+	}
+	res.WriteString(" >>")
+	if p.chartID != 0 {
+		res.WriteString(" /XObject << /Im1 " + ref(p.chartID) + " >> /ProcSet [/PDF /Text /ImageC]")
+	} else {
+		res.WriteString(" /ProcSet [/PDF /Text]")
+	}
+	res.WriteString(" >>")
 	p.obj(idResources, res.String(), nil, "")
 
 	var kids strings.Builder
@@ -695,13 +806,15 @@ func utf16HexDigits(r rune) string {
 // 1/1000 em. nl marks a hard line break; space marks a break opportunity.
 type glyph struct {
 	font  int
-	code  byte
+	code  uint16 // one byte in a standard or fallback font, a glyph id in an embedded face
 	w     float64
 	nl    bool
 	space bool
+	bold  bool
 }
 
-// fontName is the resource name of font index i: 0 regular, 1 bold, 2... fallback fonts.
+// fontName is the resource name of font index i: 0 regular, 1 bold, 2... fallback fonts, cidBase...
+// the embedded faces.
 func fontName(i int) string { return "F" + strconv.Itoa(i+1) }
 
 // winAnsi is the code of every rune the standard fonts draw with WinAnsiEncoding.
@@ -737,6 +850,7 @@ type fbEntry struct {
 
 type fontRegistry struct {
 	fb  []*fallbackFont
+	cid [2]*cidFace         // embedded faces in use (index into faceDefs)
 	idx [2]map[rune]fbEntry // per weight
 	cur [2]int              // fallback font being filled, -1 none
 	n   [2]int              // distinct fallback runes per weight
@@ -807,14 +921,18 @@ func (p *Writer) glyphs(s string, bold, newlines bool) (out []glyph, changed boo
 	}
 	add := func(r rune) {
 		if c, ok := winAnsi[r]; ok {
-			out = append(out, glyph{font: b2i(bold), code: c, w: float64(w[c]), space: r == ' '})
+			out = append(out, glyph{font: b2i(bold), code: uint16(c), w: float64(w[c]), space: r == ' '})
+			return
+		}
+		if font, gid, adv, ok := p.fonts.embedded(r); ok {
+			out = append(out, glyph{font: font, code: gid, w: adv, bold: bold})
 			return
 		}
 		font, code, rep := p.fonts.fallback(r, bold)
 		if rep {
 			changed = true
 		}
-		out = append(out, glyph{font: font, code: code, w: float64(glyphFor(r).width(bold))})
+		out = append(out, glyph{font: font, code: uint16(code), w: float64(glyphFor(r).width(bold))})
 	}
 	rs := []rune(s)
 	for i := 0; i < len(rs); i++ {

@@ -13,6 +13,7 @@ import (
 	"maps"
 	"math/rand/v2"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
@@ -56,27 +57,41 @@ type Authorizer interface {
 
 // Config wires a Runner. Every field except Facts, Gate, Now, NewID and Component is required.
 type Config struct {
-	DB        TxRunner
-	Audit     audit.Sink
-	Authz     Authorizer
-	Registry  *Registry
-	Facts     LiveFacts // nil: authorisation reads no directory facts (Store Actions)
-	Gate      Gate      // nil: the kernel default, PermissionOnly
-	Now       func() time.Time
-	NewID     func() string
-	Component string
+	DB       TxRunner
+	Audit    audit.Sink
+	Authz    Authorizer
+	Registry *Registry
+	Facts    LiveFacts // nil: authorisation reads no directory facts (Store Actions)
+	// TemplateAuthz backs PlanContext.Templates (ADR-0015 D1). nil: every Template check is refused.
+	TemplateAuthz TemplateAuthz
+	Gate          Gate // nil: the kernel default, PermissionOnly
+	Now           func() time.Time
+	NewID         func() string
+	Component     string
+	// SecretAttr says whether a directory attribute name (a plain descr) is a known secret attribute
+	// (AG-9). Required: a runner with no list would let a password into the plan and the audit trail, so
+	// NewRunner refuses a nil. The kernel cannot import the attribute catalogue; the composition root
+	// passes secretattr.IsStatic (and, once the connector supplies it, the schema-driven half).
+	SecretAttr func(name string) bool
 
 	// The fields below are used by the persisted Directory path. SubmitDirectory needs Jobs, Keys and
 	// Pinner (when an Action writes to AD); the others are optional.
 
-	Jobs       *jobs.Registry // enqueues the chunk jobs at approved -> queued
-	Keys       DEKSource      // seals transient secrets
-	Pinner     Pinner         // pins one writable DC per naming context (rule 5)
-	Settings   Settings       // tenant settings read by the kernel hold rules
-	Provenance Provenance     // the sock-puppet check of rule 8
-	Alerts     Alerter
-	Lease      time.Duration // a step claim's lease; default 2 minutes
-	Slots      int           // concurrent writes per (connection, DC); default 4
+	Jobs        *jobs.Registry   // enqueues the chunk jobs at approved -> queued
+	Keys        DEKSource        // seals transient secrets
+	Credentials CredentialSource // names the DM-11 credential of a connection for step audit events; required with Pinner
+	Pinner      Pinner           // pins one writable DC per naming context (rule 5)
+	Sites       SiteHints        // optional: AD sites to prefer when pinning (ADM-133); nil: none
+	Settings    Settings         // tenant settings read by the kernel hold rules
+	Provenance  Provenance       // the sock-puppet check of rule 8
+	Alerts      Alerter
+	// Consent is the profile's tenant-consent check (ADR-0009 §7.3); nil for self-hosted, where
+	// RequiresTenantConsent is inert. PlatformAudit records PlatformAudit Actions on the platform chain
+	// (ADR-0009 §6); a PlatformAudit Action fails closed on a runner without one.
+	Consent       ConsentPolicy
+	PlatformAudit audit.PlatformSink
+	Lease         time.Duration // a step claim's lease; default 2 minutes
+	Slots         int           // concurrent writes per (connection, DC); default 4
 	// Attempts is the transient-error attempt limit of one step; default 5. Backoff is the base delay.
 	Attempts int
 	Backoff  time.Duration
@@ -84,6 +99,35 @@ type Config struct {
 	// re-drives it; AbandonAfter is how long an unsubmitted plan lives. Defaults 5 minutes and 7 days.
 	StallWindow  time.Duration
 	AbandonAfter time.Duration
+
+	// OnApplied, when set, is called in the transaction that records a step as applied, with what the step
+	// wrote (T-2591: the change history links an observed change to the operation behind it). It sees names
+	// only, never a value. An error fails the recording of the step like any other write of that transaction,
+	// so a hook returns an error only for a database failure and skips what it cannot use.
+	OnApplied func(ctx context.Context, q store.Tx, a AppliedStep) error
+}
+
+// AppliedStep is what a directory step wrote, as OnApplied sees it.
+type AppliedStep struct {
+	Tenant     tenant.ID
+	Operation  string
+	Item, Step int
+	Target     authority.TargetRef
+	// Kind is the step's write kind (the plan's Kind) and Attributes the names of the attributes of its
+	// diff, in plan order. A secret value is in neither.
+	Kind       string
+	Attributes []string
+	// Values are the non-secret values the step wrote, by Attributes name (a secret change has none).
+	// Member-change steps carry the member GUID under the name "~member".
+	Values map[string][]string
+	// AppliedAt is when the step was recorded as applied, the end of its write window.
+	AppliedAt time.Time
+	// Requester is the principal the operation was requested by.
+	Requester authority.Principal
+	// StartedAt is when the step was claimed, which is before the write began. On a recovered re-claim it is
+	// the later claim, so a write of an earlier attempt can precede it: that change is then not linked
+	// (notRecorded), which fails safe.
+	StartedAt time.Time
 }
 
 // Runner runs Actions through the pipeline. It is safe for concurrent use.
@@ -96,6 +140,12 @@ type Runner struct {
 func NewRunner(cfg Config) (*Runner, error) {
 	if cfg.DB == nil || cfg.Audit == nil || cfg.Authz == nil || cfg.Registry == nil {
 		return nil, fmt.Errorf("%w: runner needs DB, Audit, Authz and Registry", ErrInvalid)
+	}
+	if cfg.SecretAttr == nil {
+		return nil, fmt.Errorf("%w: runner needs SecretAttr, the secret-attribute predicate (AG-9)", ErrInvalid)
+	}
+	if cfg.Pinner != nil && cfg.Credentials == nil {
+		return nil, fmt.Errorf("%w: a runner that writes to a directory needs a CredentialSource", ErrInvalid)
 	}
 	if cfg.Gate == nil {
 		cfg.Gate = PermissionOnly{}
@@ -152,6 +202,9 @@ type Request struct {
 	Input       Input
 	Operation   step.OperationID
 	FreshStepUp bool // the submitter completed a fresh MFA (TM-D16)
+	// Consent is the tenant-owner's co-signature of this plan, for a RequiresTenantConsent Action under a
+	// profile that asks for it (ADR-0009 §7.3).
+	Consent *TenantConsent
 	// Pins are the DCs pinned per naming context for this operation (rule 5), chosen by the caller of
 	// the runner, never by an Action.
 	Pins authority.Pins
@@ -173,6 +226,13 @@ type Request struct {
 	Secrets map[int]secret.Secret
 	// SecretTTL bounds the secrets' life; zero means 24 hours, and the cap is 72 hours.
 	SecretTTL time.Duration
+
+	// Confirmed is what the caller confirmed after reading the preview (SubmitStore, RunStore). A
+	// submit whose confirmations differ from what its own plan needs is refused, so a person never
+	// consents to a different set than the one applied.
+	Confirmed []Confirmation
+	// UndoOf is the operation this one undoes; set only by UndoStore.
+	UndoOf string
 }
 
 // StepResult is the recorded result of one step.
@@ -187,6 +247,15 @@ type Result struct {
 	PlanHash  string
 	NoChange  bool
 	Steps     []StepResult
+	// State and Hold are set by SubmitStore and UndoStore: the persisted operation's state, and why
+	// it waits when Held (awaiting_approval). A held operation has run nothing.
+	State OperationState
+	Hold  HoldReason
+	Held  bool
+	// Action is the Action that ran (UndoStore: the family's restore Action).
+	Action ActionID
+	// Undoes is the operation an UndoStore run undid.
+	Undoes string
 }
 
 // Record attempts when the outcome of a failed or denied run is recorded (rule 6).
@@ -232,6 +301,11 @@ type run struct {
 	changes  []audit.Change
 	reason   string
 	outcome  audit.Outcome
+	// persist: SubmitStore. The run writes the operation, its items and steps (rule 3), holds instead of
+	// failing ErrHeld, and holds a non-interactive caller's step-up instead of denying it.
+	persist bool
+	// beforeCommit runs in the apply transaction after the last step (UndoStore marks the original undone).
+	beforeCommit func(ctx context.Context, tx store.Tx) error
 }
 
 func (u *run) denied(reason string, err error) error {
@@ -246,28 +320,28 @@ func (u *run) failed(reason string, err error) error {
 
 func (u *run) exec(ctx context.Context) (Result, error) {
 	r := u.r
-	if u.d.StepUp && !u.req.FreshStepUp {
-		return Result{}, u.denied("step_up_required", ErrDenied)
+	if !u.req.FreshStepUp && (!u.persist || canStepUp(u.req.Actor)) && u.d.NeedsStepUp(u.req.Input) {
+		return Result{}, u.denied("step_up_required", ErrStepUpRequired)
 	}
-	// Plan: before the transaction that writes. The plan transaction is READ ONLY.
-	var steps []StepPlan
-	err := r.cfg.DB.WithTenant(ctx, u.req.Tenant, func(ctx context.Context, tx store.Tx) error {
-		if _, err := tx.Exec(ctx, "SET TRANSACTION READ ONLY"); err != nil {
-			return fmt.Errorf("plan transaction: %w", err)
-		}
-		var perr error
-		steps, perr = u.act.Plan(ctx, PlanContext{Tx: tx, Facts: u.pinnedFacts(), Pins: maps.Clone(u.req.Pins)}, u.req.Input)
-		return perr
-	})
+	if err := u.platformReady(); err != nil {
+		return Result{}, err
+	}
+	steps, err := u.planSteps(ctx)
 	if err != nil {
-		return Result{}, u.failed("plan_failed", err)
+		return Result{}, err
 	}
-	if err := u.checkPlan(steps); err != nil {
-		return Result{}, u.failed("plan_invalid", err)
+	if err := u.checkConsent(ctx); err != nil {
+		return Result{}, err
 	}
 	res := Result{Operation: u.req.Operation, PlanHash: u.planHash}
 	if len(steps) == 0 {
 		res.NoChange = true
+		if u.persist {
+			if err := u.persistNoChange(ctx); err != nil {
+				return Result{}, err
+			}
+			res.State = OpNoChange
+		}
 		return res, nil
 	}
 	// Authorise every target at Plan on live facts. A refusal fails the whole run.
@@ -276,21 +350,36 @@ func (u *run) exec(ctx context.Context) (Result, error) {
 		if _, err := u.authorise(ctx, sp.Target); err != nil {
 			return Result{}, err
 		}
+		if err := u.authoriseAlso(ctx, sp); err != nil {
+			return Result{}, err
+		}
+	}
+	if err := u.checkConfirmations(steps); err != nil {
+		return Result{}, err
 	}
 	// Gate: fails closed.
-	route, err := r.cfg.Gate.Route(ctx, PlanSummary{Action: u.d, Steps: steps, PlanHash: u.planHash, Irreversible: worst(steps) == Irreversible})
+	hold, route, err := u.routeOf(ctx, steps)
 	if err != nil {
 		return Result{}, u.failed("gate_error", errors.Join(errGate, err))
 	}
-	switch route.Kind {
-	case RouteAllow:
-	case RouteHold:
-		// A held operation needs its persisted plan and the approval flow (rule 8); nothing runs.
-		return Result{}, u.failed("held", ErrHeld)
-	case RouteDeny:
+	switch {
+	case route.Kind == RouteDeny:
 		return Result{}, u.denied("gate_denied", ErrDenied)
-	default:
+	case route.Kind != RouteAllow && route.Kind != RouteHold:
 		return Result{}, u.failed("gate_error", errGate)
+	case hold != HoldNone || route.Kind == RouteHold:
+		if !u.persist {
+			// Without a persisted plan there is nothing for an approval to release (rule 8).
+			return Result{}, u.failed("held", ErrHeld)
+		}
+		if hold == HoldNone {
+			hold = HoldGate
+		}
+		if err := u.persistHeld(ctx, steps, hold, route.Ref); err != nil {
+			return Result{}, err
+		}
+		res.State, res.Hold, res.Held = OpAwaitingApproval, hold, true
+		return res, nil
 	}
 	// Apply: one transaction for every step, so the state change and the success events commit together.
 	err = r.cfg.DB.WithTenant(ctx, u.req.Tenant, func(ctx context.Context, tx store.Tx) error {
@@ -303,12 +392,71 @@ func (u *run) exec(ctx context.Context) (Result, error) {
 			}
 			res.Steps = append(res.Steps, sr)
 		}
+		if u.beforeCommit != nil {
+			if err := u.beforeCommit(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if u.persist {
+			return u.persistSucceeded(ctx, tx, steps, res.Steps)
+		}
 		return nil
 	})
 	if err != nil {
 		return Result{}, err
 	}
+	if u.persist {
+		res.State = OpSucceeded
+	}
+	u.alertOwners(ctx)
 	return res, nil
+}
+
+// planSteps is Plan in a READ ONLY transaction plus the contract check. A typed refusal (PlanRefusal)
+// is a denied attempt carrying the Action's code; any other Plan error is a failed plan.
+func (u *run) planSteps(ctx context.Context) ([]StepPlan, error) {
+	var steps []StepPlan
+	err := u.r.cfg.DB.WithTenant(ctx, u.req.Tenant, func(ctx context.Context, tx store.Tx) error {
+		if _, err := tx.Exec(ctx, "SET TRANSACTION READ ONLY"); err != nil {
+			return fmt.Errorf("plan transaction: %w", err)
+		}
+		var perr error
+		steps, perr = u.act.Plan(ctx, PlanContext{Tx: tx, Facts: u.pinnedFacts(), Pins: maps.Clone(u.req.Pins), Tenant: u.req.Tenant, Actor: u.req.Actor, Templates: u.r.templateGate(u.req.Actor, u.req.Tenant)}, u.req.Input)
+		return perr
+	})
+	if err != nil {
+		var pr *PlanRefusal
+		if errors.As(err, &pr) && pr.valid() {
+			u.failTgt = pr.Target
+			return nil, u.denied(pr.Code, err)
+		}
+		return nil, u.failed("plan_failed", err)
+	}
+	if err := u.checkPlan(steps); err != nil {
+		return nil, u.failed("plan_invalid", err)
+	}
+	return steps, nil
+}
+
+// routeOf applies the kernel holds (persisted path only) and the gate to a checked plan.
+func (u *run) routeOf(ctx context.Context, steps []StepPlan) (HoldReason, Route, error) {
+	hold := HoldNone
+	if u.persist {
+		irrev := false
+		if u.r.cfg.Settings != nil {
+			var err error
+			if irrev, err = u.r.cfg.Settings.ApprovalForIrreversible(ctx); err != nil {
+				return HoldNone, Route{}, err
+			}
+		}
+		hold = kernelHold(holdInput{d: u.d, req: u.req, items: len(steps), worst: worst(steps), irrevSetting: irrev})
+	}
+	route, err := u.r.cfg.Gate.Route(ctx, PlanSummary{Action: u.d, Steps: steps, PlanHash: u.planHash,
+		Irreversible: worst(steps) == Irreversible, HoldReason: hold, Origin: u.req.Origin, Requester: u.req.Actor.Requester})
+	if err != nil {
+		return HoldNone, Route{}, err
+	}
+	return hold, route, nil
 }
 
 func (u *run) applyOne(ctx context.Context, tx store.Tx, idx int, sp StepPlan) (StepResult, error) {
@@ -335,6 +483,10 @@ func (u *run) applyOne(ctx context.Context, tx store.Tx, idx int, sp StepPlan) (
 	if _, err := st.Recheck(ctx, facts); err != nil {
 		return StepResult{}, u.denied("denied", err)
 	}
+	// Rule 7: every further object the step needs authority over is read live now, too.
+	if err := u.authoriseAlso(ctx, sp); err != nil {
+		return StepResult{}, err
+	}
 	out, err := u.act.Apply(ctx, st, sp)
 	if err != nil {
 		return StepResult{}, u.failed("apply_failed", err)
@@ -348,10 +500,13 @@ func (u *run) applyOne(ctx context.Context, tx store.Tx, idx int, sp StepPlan) (
 	}
 	ev := u.event(audit.Success, "applied", key, sp.Target)
 	ev.Changes = changesOf(sp.Target, sp.Diff)
+	if u.req.UndoOf != "" {
+		ev.Details = detail("undoes", u.req.UndoOf)
+	}
 	if idx > 0 {
 		ev.ID = u.eventID + fmt.Sprintf("-%d", idx)
 	}
-	if err := r.cfg.Audit.Append(ctx, tx, ev); err != nil {
+	if err := u.appendBoth(ctx, tx, ev); err != nil {
 		return StepResult{}, u.failed("audit_failed", err)
 	}
 	return StepResult{Key: key, Outcome: out}, nil
@@ -403,6 +558,22 @@ func (p pinnedReader) Facts(ctx context.Context, q authority.FactsQuery) (author
 	return p.port.Facts(ctx, maps.Clone(p.pins), q)
 }
 
+// authoriseAlso authorises the objects an AlsoAuthorizer Action names besides the step's target.
+func (u *run) authoriseAlso(ctx context.Context, sp StepPlan) error {
+	aa, ok := u.act.(AlsoAuthorizer)
+	if !ok {
+		return nil
+	}
+	for _, x := range aa.AlsoAuthorize(sp) {
+		u.failTgt = x
+		if _, err := u.authorise(ctx, x); err != nil {
+			return err
+		}
+	}
+	u.failTgt = sp.Target
+	return nil
+}
+
 func (u *run) authorise(ctx context.Context, t authority.TargetRef) (authority.Facts, error) {
 	q := u.r.cfg.Authz.FactsQuery(u.req.Actor, u.d.Permission, t)
 	f, err := u.liveFacts(ctx, q, t)
@@ -413,6 +584,22 @@ func (u *run) authorise(ctx context.Context, t authority.TargetRef) (authority.F
 		return f, u.denied("denied", err)
 	}
 	return f, nil
+}
+
+// diffAttrName is the directory attribute a Diff label names. The write-change digest labels an edit
+// "<op>:<attribute>" (set, clear, add, remove) and a create's control fields "~<name>"
+// (internal/directory/writechange); the attribute is the part after the prefix. Anything else is the
+// label itself, so a spelled-out alias such as an OID or ";binary" still fails the plain-name check.
+func diffAttrName(label string) string {
+	if rest, ok := strings.CutPrefix(label, "~"); ok {
+		return rest
+	}
+	for _, p := range []string{"set:", "clear:", "add:", "remove:"} {
+		if rest, ok := strings.CutPrefix(label, p); ok {
+			return rest
+		}
+	}
+	return label
 }
 
 // checkPlan enforces the contract on what Plan returned and computes the plan hash.
@@ -426,6 +613,17 @@ func (u *run) checkPlan(steps []StepPlan) error {
 			return fmt.Errorf("%w: step %d of %q targets class %q, the descriptor declares %q", ErrInvalid, i, u.d.ID, sp.Target.Class, u.d.TargetClass)
 		}
 		for j := range sp.Diff {
+			// The directory accepts aliases of one attribute (its OID, "name;binary", padded names), so the
+			// list check below is only sound for a plain name. Refuse every other spelling, Secret or not.
+			attr := diffAttrName(sp.Diff[j].Attribute)
+			if !secret.IsPlainAttrName(attr) {
+				return fmt.Errorf("%w: step %d of %q plans a change to attribute %q, which is not a plain attribute name", ErrInvalid, i, u.d.ID, sp.Diff[j].Attribute)
+			}
+			// Fail closed: a known secret attribute must be declared Secret by the Action author. Redacting
+			// it silently here would hide the mistake and leave the next code path to leak the value.
+			if !sp.Diff[j].Secret && u.r.cfg.SecretAttr(attr) {
+				return fmt.Errorf("%w: step %d of %q plans a change to secret attribute %q without Secret set", ErrInvalid, i, u.d.ID, sp.Diff[j].Attribute)
+			}
 			if sp.Diff[j].Secret { // a secret value is never held in a plan, diff or event
 				sp.Diff[j].Before, sp.Diff[j].After = nil, nil
 			}
@@ -493,7 +691,7 @@ func (u *run) recordFailure(ctx context.Context, cause error) error {
 	var last error
 	for attempt := 0; attempt < recordAttempts; attempt++ {
 		last = u.r.cfg.DB.WithTenant(rctx, u.req.Tenant, func(ctx context.Context, tx store.Tx) error {
-			return u.r.cfg.Audit.Append(ctx, tx, ev)
+			return u.appendBoth(ctx, tx, ev)
 		})
 		if last == nil {
 			return cause

@@ -31,9 +31,13 @@
 // them; a cancelled body records nothing (Interrupted) so its claim lapses and Rescue requeues it.
 //
 // Schedule (schedule.go) is the DM-44 recurrence value: next occurrence in an IANA zone with the DST rules,
-// the one-hour floor, and a missed run firing once. It holds no state; the stored table and tick are not here.
+// the one-hour floor, and a missed run firing once. It holds no state.
 //
-// Not here: running platform jobs, the stored schedule table and tick, and the per-tenant quota and claim fairness that must exist before the saas
+// Schedules (schedules.go) stores a Schedule per owning entity in job_schedules and ticks what is due: one
+// tenant transaction per due row locks it, enqueues the owner's job kind under Decision.UniqueKey and stores
+// the next occurrence, so a crash never fires twice. The Worker ticks it when WorkerConfig.Schedules is set.
+//
+// Not here: running platform jobs, and the per-tenant quota and claim fairness that must exist before the saas
 // profile hosts a second tenant (T-0214).
 package jobs
 

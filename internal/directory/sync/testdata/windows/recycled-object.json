@@ -1,0 +1,23 @@
+{
+  "objectGuid": {
+    "value": "+SPIfr8VQ5u4ngHuDBoN2A=="
+  },
+  "state": "OBJECT_STATE_RECYCLED",
+  "dn": {
+    "displayDn": "CN=u0537\\0ADEL:f923c87e-bf15-439b-b89e-01ee0c1a0dd8,CN=Deleted Objects,DC=win,DC=activediq,DC=test"
+  },
+  "attributes": [
+    {
+      "name": "accountexpires",
+      "op": "CHANGE_OP_CLEARED"
+    },
+    {
+      "name": "primarygroupid",
+      "op": "CHANGE_OP_CLEARED"
+    },
+    {
+      "name": "pwdlastset",
+      "op": "CHANGE_OP_CLEARED"
+    }
+  ]
+}

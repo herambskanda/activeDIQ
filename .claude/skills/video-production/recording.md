@@ -71,7 +71,7 @@ addEventListener('DOMContentLoaded', () => {
   Object.assign(dot.style, {
     position: 'fixed', zIndex: 2147483647, pointerEvents: 'none',
     width: '22px', height: '22px', margin: '-11px 0 0 -11px', borderRadius: '50%',
-    background: 'rgba(10, 92, 176, 0.28)', border: '2px solid #0A5CB0',   /* --diq-signal; raw value OK: recording tool, not product UI */
+    background: 'rgba(15, 118, 110, 0.28)', border: '2px solid #0F766E',   /* --diq-signal; raw value OK: recording tool, not product UI */
     transition: 'transform 120ms cubic-bezier(.2,.7,.2,1)', left: '-50px', top: '-50px'
   });
   document.body.appendChild(dot);
@@ -83,8 +83,8 @@ addEventListener('DOMContentLoaded', () => {
 
 ## Title card template (`cards/<clip>-<nn>.html`)
 
-Cards are activeDIQ's own brand (Ledger, D-0005 and D-0012): `web/src/ds/tokens.css` plus
-`brand.css`, light warm paper by default, the wordmark and the ledger rule.
+Cards are activeDIQ's own brand (Harbor Teal, D-0005 and D-0032): `web/src/ds/tokens.css` plus
+`brand.css`, light slate-neutral ground by default, the wordmark and the ledger rule.
 
 ```html
 <!doctype html>
