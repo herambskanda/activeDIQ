@@ -303,12 +303,15 @@ func (e *env) planOf(t *testing.T, l *library.Library, id, preset string, rp rep
 // over each report's presets, and the measured number of sequential scans of directory_objects (a plan with more
 // has regressed). Several presets are still costly (ou-01 is a correlated count per OU, pwd-01 compares per
 // user); a budget is a regression guard, not a promise that the plan is good. Recalibrate with the PLAN log lines.
+// T-1181: grp-02/grp-03 price the closure join higher (34-68M, 0.1-0.4 s measured at 20k users, one scan); usr-12,
+// usr-13, grp-06 and cmp-04 had no budget on main.
 var planBudgets = map[string]struct {
 	cost     float64
 	seqScans int
 }{
 	"pwd-01": {1.3e9, 1}, "pwd-02": {6e3, 1},
-	"grp-01": {1.6e7, 3}, "grp-02": {1.8e7, 1}, "grp-03": {9e6, 1}, "grp-04": {2.3e5, 1},
+	"grp-01": {1.6e7, 3}, "grp-02": {1.4e8, 1}, "grp-03": {6.9e7, 1}, "grp-04": {4.7e5, 1},
+	"usr-12": {1.8e6, 1}, "usr-13": {6.4e6, 1}, "grp-06": {9.2e5, 1}, "cmp-04": {4.9e5, 1},
 	"cmp-01": {6.1e3, 1}, "cmp-02": {6.9e3, 1},
 	"ctc-01": {4.5e3, 1}, "ou-01": {4.6e8, 10},
 }
