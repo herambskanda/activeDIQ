@@ -67,6 +67,19 @@ must_fail_with "go test on a failing test" "deliberate" bash -c "cd '$tmp/gotest
 printf 'package x\n\nimport "testing"\n\nfunc TestPasses(t *testing.T) {}\n' >"$tmp/gotest/x_test.go"
 must_pass "go test" bash -c "cd '$tmp/gotest' && go test ./..."
 
+# --- gate test runner (T-1615): -p tracks the cores, a failing test still fails the gate -----------
+# ACTIVEDIQ_TEST_PG_SHARED_16 is set to a dummy so the runner does not start Docker for the fixture.
+go build -o "$tmp/gotest-runner" ./tools/ci/gotest
+gate_go() { (cd "$tmp/gotest" && ACTIVEDIQ_TEST_PG_SHARED_16=x ACTIVEDIQ_CI_HEADROOM="${HEADROOM:-}" "$tmp/gotest-runner" ./...); }
+printf 'package x\n\nimport "testing"\n\nfunc TestFails(t *testing.T) { t.Fatal("deliberate") }\n' >"$tmp/gotest/x_test.go"
+must_fail_with "the gate test runner on a failing test" "deliberate" gate_go
+printf 'package x\n\nimport "testing"\n\nfunc TestPasses(t *testing.T) {}\n' >"$tmp/gotest/x_test.go"
+must_pass "the gate test runner" gate_go
+cores=$(nproc); want=$(( cores > 3 ? cores - 3 : 1 ))
+must_fail_with "the gate test runner with a malformed headroom" "non-negative integer" env HEADROOM=lots bash -c "$(declare -f gate_go); tmp='$tmp' gate_go"
+gate_out=$(gate_go 2>&1)
+if grep -qE -- "-p $want( |$)" <<<"$gate_out"; then echo "ok: the gate test runner sets -p $want ($cores cores minus 3)"; else echo "PROOF FAILED: the gate test runner did not set -p $want"; fails=$((fails + 1)); fi
+
 # --- fitness-modules (the CLI, end to end) ----------------------------------------------------
 fit="$tmp/fit"
 mkdir -p "$fit/internal/platform/kernel" "$fit/internal/directory"
@@ -1458,6 +1471,32 @@ sed -i 's/chmod 0700/chmod 0755/' "$pk/packaging/linux-oci/prepare-tls-dir.sh"
 must_fail_with "fitness-packaging on a prepare script that loosens the mode" 'mode 0700' go run ./tools/fitness/packaging "$pk"
 cp "$root/packaging/linux-oci/prepare-tls-dir.sh" "$pk/packaging/linux-oci/"
 must_pass "fitness-packaging" go run ./tools/fitness/packaging "$pk"
+
+# T-1214: the built-MSI half of fitness-packaging, on real MSIs (msibuild) read by the real msidump. The
+# source check passes on $pk, so only the built tables can fail these. A missing msidump / unset path must fail.
+sm="$tmp/servermsi"; mkdir -p "$sm"
+sm_cond='Installed OR (MsiNTProductType <> 2)'; sm_msg='activeDIQ Server cannot be installed on a domain controller. Install it on a member server.'
+mk_server_msi() { # <name> <launch-condition-row-or-empty> <InstallExecuteSequence rows>
+  local n=$1 d="$sm/$1"; mkdir -p "$d"
+  ( cd "$d" \
+    && printf 'Condition\tDescription\r\ns255\tl255\r\nLaunchCondition\tCondition\r\n%b' "$2" >LaunchCondition.idt \
+    && printf 'Action\tCondition\tSequence\r\ns72\tS255\tI2\r\nInstallExecuteSequence\tAction\r\n%b' "$3" >InstallExecuteSequence.idt \
+    && msibuild "$n.msi" -i LaunchCondition.idt InstallExecuteSequence.idt ) >"$d/build.log" 2>&1 || { echo "PROOF FAILED: building server MSI $n"; cat "$d/build.log"; fails=$((fails + 1)); }
+}
+sm_row="$sm_cond\t$sm_msg\r\n"
+mk_server_msi good "$sm_row" 'LaunchConditions\t\t410\r\nCostFinalize\t\t1000\r\n'
+mk_server_msi suppressed "$sm_row" 'CostFinalize\t\t1000\r\n'
+mk_server_msi conditioned "$sm_row" 'LaunchConditions\tNOT REMOVE\t410\r\nCostFinalize\t\t1000\r\n'
+mk_server_msi norow '' 'LaunchConditions\t\t410\r\nCostFinalize\t\t1000\r\n'
+server_msi() { ADIQ_SERVER_MSI="$1" go run ./tools/fitness/packaging -require-built-msi "$pk"; }
+must_pass "fitness-packaging on a built server MSI whose LaunchConditions runs" server_msi "$sm/good/good.msi"
+must_fail_with "fitness-packaging on a built MSI with LaunchConditions suppressed" 'LaunchConditions is missing from InstallExecuteSequence' server_msi "$sm/suppressed/suppressed.msi"
+must_fail_with "fitness-packaging on a built MSI whose LaunchConditions is conditioned" 'LaunchConditions action in InstallExecuteSequence is conditioned' server_msi "$sm/conditioned/conditioned.msi"
+must_fail_with "fitness-packaging on a built MSI without the domain-controller LaunchCondition row" 'no domain-controller refusal row' server_msi "$sm/norow/norow.msi"
+must_fail_with "fitness-packaging when -require-built-msi is given and ADIQ_SERVER_MSI is unset" 'ADIQ_SERVER_MSI is not set' env -u ADIQ_SERVER_MSI go run ./tools/fitness/packaging -require-built-msi "$pk"
+# No msidump on PATH: build the binary first, then run it with a PATH that holds nothing.
+go build -o "$sm/packaging" ./tools/fitness/packaging
+must_fail_with "fitness-packaging with ADIQ_SERVER_MSI set and msidump not installed" 'msidump is not installed' env PATH="$sm/emptybin" ADIQ_SERVER_MSI="$sm/good/good.msi" "$sm/packaging" "$pk"
 
 # --- fitness-host (T-0136, TM-F-HOST) -----------------------------------------------------------
 ht="$tmp/host"; mkdir -p "$ht"; hf="$root/tools/fitness/host/testdata/clean-windows.json"

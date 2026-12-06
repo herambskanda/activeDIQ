@@ -6,8 +6,8 @@ status: draft
 owner: heramb
 author: product-manager
 ticket: T-0067
-epic: E-012
-milestone: M2
+epic: E-002
+milestone: M2a
 parity: [ADM-083, ADM-084, ADM-085, ADM-086, ADM-087, ADM-089, ADM-099, ADM-100, ADM-101]
 scope: locked
 sources_last_checked: 2026-10-02
@@ -90,7 +90,7 @@ all read on 2026-10-02. Edition and category counts are from the
 
 **Not in this ticket's parity list, stated so nobody assumes it:** ADM-092 (other reports),
 ADM-093 (compliance sets), ADM-096 (report from CSV), ADM-097 (builder, 2c), ADM-098 (act on
-results, 2b), ADM-102 (report-level delegation) and ADM-103 (dashboard widgets). Each is E-012 or
+results, 2b), ADM-102 (report-level delegation) and ADM-103 (dashboard widgets). Each is E-002 or
 E-011 scope that is groomed at its checkpoint (m2-plan §1). §6.3 lists where ADM-092 reports go.
 
 ## 4. What we do better
@@ -417,7 +417,9 @@ walk:
 - group nesting may cycle (DM-17.I3). The traversal keeps a visited set. A cycle is listed as a
   finding row "Circular nesting: A → B → A" and never loops or hides members;
 - a foreign security principal is shown as "External principal (unresolved)" with its SID, and is
-  not expanded unless that forest is a connection (DM-17.I4);
+  not expanded unless that forest is a connection (DM-17.I4). When it is, the principal resolves by
+  SID to that forest's object and shows its real name if the runner's scope covers it; otherwise it
+  stays masked and the group is flagged "includes members outside the covered domains";
 - a member from another domain of the same forest is an ordinary row;
 - **domain coverage:** the header lists the domains the run covered. A group whose members live in
   a domain outside the runner's scope or the inventory is flagged "includes members outside the
@@ -770,8 +772,8 @@ agents are `n/a` for every FR: reports have no behaviour on them at 2a.
 | --- | --- | --- |
 | Report builder, LDAP-filter import, cloning shipped reports (ADM-097) | 2c (domain-model Q5) | Spec is separate |
 | Act on results (ADM-098) | 2b | The report grid selects nothing at 2a |
-| Compliance report sets (ADM-093) | Later E-012 slice | Needs the second slice first |
-| Report from CSV (ADM-096) | Later E-012 slice | |
+| Compliance report sets (ADM-093) | Later E-002 slice | Needs the second slice first |
+| Report from CSV (ADM-096) | Later E-002 slice | |
 | Report-category delegation (ADM-102), dashboard widgets (ADM-103) | 2b / 2c grooming | |
 | Entra and M365 reports (ADM-094) | Hybrid slice, 2c | No Entra rows in 2a datasets |
 | Second slice of AD reports (§6.3) | Follow-up spec | |

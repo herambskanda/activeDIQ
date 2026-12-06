@@ -340,3 +340,30 @@ func (o *overAck) SubmitEvents(ctx context.Context, in *agentv1.SubmitEventsRequ
 	}
 	return r, err
 }
+
+func TestSenderAppendWakesSenderBeforeIdleTick(t *testing.T) {
+	h := openHost(t, privDir(t), &fakeModule{})
+	f := &fakeIngest{}
+	h.SetEventClient(f)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { h.sendLoop(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	time.Sleep(50 * time.Millisecond) // let the loop settle into its idle wait
+
+	sink := sinkOnly{o: h.outbox, poke: h.pokeAppend}
+	if _, err := sink.Append(&agentv1.AgentEvent{Kind: agentv1.EventKind_EVENT_KIND_EVENT, Channel: "security", EventRecordId: 1}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(400 * time.Millisecond) // well under idleEvery
+	for time.Now().Before(deadline) {
+		f.mu.Lock()
+		n := len(f.got)
+		f.mu.Unlock()
+		if n == 1 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("event not submitted before the idle tick")
+}

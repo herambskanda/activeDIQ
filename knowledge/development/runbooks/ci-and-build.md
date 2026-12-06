@@ -361,7 +361,7 @@ What it enforces: a booted install is judged on eight named cases (threat-model 
   fs1 as the control (must install). It runs msiexec, then `Get-HostObservation.ps1` observes the leftovers itself
   (install directory, service), so `installed` is measured, not taken from the driver. The MSI source is
   `packaging/windows/msi/Server.wxs` (a LaunchCondition on `MsiNTProductType`, which runs before any change).
-  `make fitness-packaging` parses `Server.wxs` as XML and asserts structure (exactly one `Launch` with the DC condition directly under `Package`; no sequence tables, custom actions, `SetProperty`, preprocessor instructions or authored `MsiNTProductType`/`Installed`, whatever the quoting or comments); with `ADIQ_SERVER_MSI=<built msi>` and `msitools` it also checks the built `LaunchCondition` and `InstallExecuteSequence` tables. The lab driver quotes and validates its msiexec paths because `Start-Process -ArgumentList` does no quoting. The driver ran on dc1 on 2026-10-30 (Windows Server 2025): the MSI exited 1603 with the DC message, left nothing, and HOST-DC-REFUSED is ok there ([run log](windows-lab-runs/T-0635-msi-refuses-dc-20261030.md)). The fs1 control install has not run on Windows yet (T-0849). The setup secret is issued server-side
+  `make fitness-packaging` parses `Server.wxs` as XML and asserts structure (exactly one `Launch` with the DC condition directly under `Package`; no sequence tables, custom actions, `SetProperty`, preprocessor instructions or authored `MsiNTProductType`/`Installed`, whatever the quoting or comments); `make fitness-packaging` first runs `make build-server-msi` (T-1214: `tools/wix/build-msi.sh` builds `Server.wxs` to `obj/msi/ActiveDIQ-Server.msi` with the pinned WiX under Wine; needs Docker, git-ignored) and then runs the check with `ADIQ_SERVER_MSI` on that MSI and `-require-built-msi`, so the built `LaunchCondition` and `InstallExecuteSequence` tables are always checked with `msidump` (`apt-get install msitools`). A `Server.wxs` with `LaunchConditions` suppressed fails the job (checked 2026-11-04: WiX warns WIX1008, the source check and the built-table check both fail). A set `ADIQ_SERVER_MSI` with no `msidump`, or `-require-built-msi` with the variable unset, **fails**; it never skips. The release workflow runs the same target before Publish; the server MSI is not published yet (it joins `dist/` once `fitness-built-msi`, which today judges the agent MSI's service rules, can judge a server MSI and the release signs it). Proof: `tools/ci/proof.sh` builds real MSIs with `msibuild` (clean passes; suppressed, conditioned and missing-row fail) and the unset-variable and no-`msidump` cases. The lab driver quotes and validates its msiexec paths because `Start-Process -ArgumentList` does no quoting. The driver ran on dc1 on 2026-10-30 (Windows Server 2025): the MSI exited 1603 with the DC message, left nothing, and HOST-DC-REFUSED is ok there ([run log](windows-lab-runs/T-0635-msi-refuses-dc-20261030.md)). The fs1 control install has not run on Windows yet (T-0849). The setup secret is issued server-side
   (T-0636: the server generates it and stores only its SHA-256); the MSI does not write one. The Windows probe for
   HOST-SETUP-SECRET-SINGLE-USE is T-0706.
 - **Results:** `ok`, `FAIL` (build fails), `INACTIVE` (the collector could not observe it: the subject does not exist
@@ -552,6 +552,29 @@ that as an error and retries, instead of calling it the next ticket's conflict a
 (T-0941 was reopened twice that way). Finish or abort that merge by hand (`git -C <root> merge --abort`
 once its index is writable); every pending merge then proceeds on the next pass.
 
+## Go test parallelism and the shared PostgreSQL (T-1615)
+
+`make test-go` runs `go run ./tools/ci/gotest -- python3 factory/bin/split-go-test.py ...` (the T-2619 exactly-once splitter), not a bare `go test`. Without `--` the runner runs `go test -p N` itself. The wrapped splitter takes its package parallelism from `LIGHT_REST_P`, which the runner sets to the same cores-minus-headroom value unless you set it:
+
+- **`-p` tracks the cores**: `GOMAXPROCS` (cgroup-aware) minus headroom for the dispatcher's concurrent
+  agent workers. Headroom is `ACTIVEDIQ_CI_HEADROOM` (default 3; on a 12-core box `-p 9`; `0` on a dedicated
+  runner). Never below 1. A malformed value fails the run. Pass `-p N` yourself to override. The old fixed
+  `-p 3` (T-0550) existed because every PG-backed package started its own containers and starved.
+- **One PostgreSQL per version per gate run** (16 and 18; `ACTIVEDIQ_TEST_PG_VERSIONS` narrows). The runner
+  starts them (`storetest.StartShared`, `max_connections=1000`), exports `ACTIVEDIQ_TEST_PG_SHARED_<v>`
+  (address and per-run generated passwords; never printed, never committed) and removes them at the end.
+  Every test still gets its own database (`NewDatabase`, dropped at cleanup), so parallel packages share a
+  server and never data. Without the variable a package starts its own container as before
+  (`go test ./pkg` by hand still works).
+- **Packages that change cluster-wide state** (roles, memberships: `Database.Break`) must use
+  `storetest.MainIsolated` in `TestMain`; they start their own containers. Today: `internal/platform/store`.
+  A new test that alters a role or `pg_hba` and uses plain `storetest.Main` will break other packages
+  intermittently; that is the symptom to look for.
+- Orphans: containers carry the harness labels and the runner's pid; the next run reaps those of a dead owner.
+- Proof: `tools/ci/proof.sh` (gate test runner section) checks a failing test fails the runner, a malformed
+  headroom is refused and `-p` is cores minus 3; `storetest.TestSharedServerGivesEachPackageItsOwnDatabase`
+  checks two attached packages get one server and two databases.
+
 ### fitness-api A15 (Action surface, ADR-0004 rule 14; T-0976)
 
 - Add `x-activediq-action: <owner>.<noun>.<verb>` to each Action-backed write, then give it the preview twin
@@ -579,7 +602,7 @@ once its index is writable); every pending merge then proceeds on the next pass.
 
 `internal/directory/inventory` runs about 93 database tests on PostgreSQL 16 and 18; with the three scale tests it hit the 600 s
 test timeout. `Test_group_member_counts_at_scale`, `Test_group_closure_fanout_is_bounded` and `Test_reports_library_batch2_at_scale`
-skip unless `ADIQ_SCALE_FULL=1` (`requireScaleFull` in `scale_gate_test.go`). `make ci` does not set it; the package currently takes ~900 s wall (wait-bound, not scale-test-bound; T-2047 trims the search_* tests; `make ci` uses -timeout 30m) and the 400 s target
+skip unless `ADIQ_SCALE_FULL=1` (`requireScaleFull` in `scale_gate_test.go`). `make ci` does not set it; the package currently takes ~900 s wall (wait-bound, not scale-test-bound; T-2047 trims the search_* tests; `make ci` uses -timeout 45m) and the 400 s target
 applies once T-2047 lands. Run the scale job with `make test-scale` (own timeout, `SCALE_TIMEOUT`); it is a prerequisite of `make fitness-nightly`, so the nightly job runs it (run it by hand before a release too)
 on the runner that has Docker or the embedded PostgreSQL. A new test that loads more than a few thousand objects calls `requireScaleFull`.
 

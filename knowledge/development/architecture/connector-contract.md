@@ -866,8 +866,8 @@ Each failure is a `STALE_COOKIE` raised **before any batch**:
 | Cookie age (now minus `issued_at`) is at or beyond the smaller of `tombstoneLifetime` and `msDS-deletedObjectLifetime`, less a margin | `COOKIE_TOO_OLD` |
 | `format_version` unknown to this build | `COOKIE_FORMAT_UNKNOWN` |
 
-The DC is also asked, and may itself reject the cookie (`0000203D`, `protocolError`; Samba answers
-`unsupportedCriticalExtension` for an unparsable one): `SERVER_REJECTED`. Classification is on the
+The DC is also asked, and may itself reject the cookie (Windows, observed T-1282: a truncated cookie gives LDAP result 2 `protocolError` whose diagnostic text is `0000203D`; a garbage cookie gives result 12 `unavailableCriticalExtension`, diagnostic `00000057`; Samba gives 2 or 12, as does Windows depending on the corruption.
+A cookie with only its last bytes altered is accepted, so corruption is not always detectable): `SERVER_REJECTED`. Classification is on the
 LDAP result code, never on the Windows text. Replays and near-full resyncs after a wrong-DC cookie
 are the third outcome in DM-19.I4 and cannot be detected; the pre-checks exist so that is only
 reachable by a DNS change that the `dsa_guid` check missed. The margin is provisional (the larger of
@@ -1347,7 +1347,7 @@ T-0577):**
   (`write.NewFileBaseline` refuses a nil one) and is checked **before** the file is touched: a
   recorder-less append fails and leaves the file as found, so the finding is never lost by
   narrowing the file first. The connector composition wires the slog recorder (local log). The
-  Windows event-log sink for this event is **not yet implemented** (T-0837), so only the local-log
+  Windows event-log sink for this event is **not yet implemented** (T-1686), so only the local-log
   half runs today.
 
   **POSIX hard-link guarantee and what it depends on (T-1218).** A link count read from a file
@@ -2255,7 +2255,7 @@ contains no value, DN or directory response (CC-WRITE-13).
 | Kind | Windows DC | Samba AD | Entra |
 | --- | --- | --- | --- |
 | 1 create, 2 update, 3 delete, 4 move, 5 rename | Supported (W) | Supported (S) | `CAPABILITY_UNSUPPORTED`; Entra provisioning is its own kinds (M2b Entra slice) |
-| 6 restore | Supported with the Recycle Bin (W) | `CAPABILITY_UNSUPPORTED` (T-1628, measured on 4.22.11: controls 417 and 2064 are advertised, but the Recycle Bin cannot be enabled over LDAP (`enableOptionalFeature` is refused to a domain admin; only a system session enables it) and with it on the undelete modify fails on `isRecycled`; with it off a tombstone reanimates without links). Kinds 4-6 are wired (T-1624): the old parent of a move is read live (`WriteOp.TouchedLive`); kind 6 step 7 is `ADProvider.ClassifyDeleted` (`WriteOp.DeletedTarget`) with the TM-D33 mechanics: container grant check, one critical-417 + 2065 + SD 0x7 + extended-DN target read, the must-be-present and optional-proof rules, and the `member` cross-check. Not proven grant is `INSUFFICIENT_RIGHTS`, never `OBJECT_NOT_FOUND`. CC-WK-16, 17, 18 and 32..35 (W) are Windows-lab only | `CAPABILITY_UNSUPPORTED` |
+| 6 restore | Supported with the Recycle Bin (W) | `CAPABILITY_UNSUPPORTED` (T-1628, measured on 4.22.11: controls 417 and 2064 are advertised, but the Recycle Bin cannot be enabled over LDAP (`enableOptionalFeature` is refused to a domain admin; only a system session enables it) and with it on the undelete modify fails on `isRecycled`; with it off a tombstone reanimates without links). Kinds 4-6 are wired (T-1624): the old parent of a move is read live (`WriteOp.TouchedLive`); kind 6 step 7 is `ADProvider.ClassifyDeleted` (`WriteOp.DeletedTarget`) with the TM-D33 mechanics: container grant check, one critical-417 + 2065 + SD 0x7 + extended-DN target read, the must-be-present and optional-proof rules, and the `member` cross-check. Not proven grant is `INSUFFICIENT_RIGHTS`, never `OBJECT_NOT_FOUND`. CC-WK-12, 14 (W), 16, 17 (partly) and 18 (W) **measured on dc1 (WS2025, Recycle Bin on) by T-1640** ([log](../runbooks/windows-lab-runs/T-1640-object-restore.log.txt)): move and rename pass; a deleted user restores to its last-known parent and to a new parent with `description`, `department` and the group link back, read-back confirmed, the repeat is `ALREADY_APPLIED`; restore is `TIER0_REFUSED` for a deleted Domain Admins member (C2), a deleted account with `userAccountControl` 8192 (C8 here, not C5), `TRUSTED_FOR_DELEGATION` (C12), `adminCount=1` (C3), and into the Domain Controllers OU; `OBJECT_NOT_FOUND` for an unknown GUID; with the container as found (owner SYSTEM) it is `INSUFFICIENT_RIGHTS`. Not exercised, because the Recycle Bin cannot be switched off and the lifetime is 180 days: "Recycle Bin off" and "past `msDS-deletedObjectLifetime`" of CC-WK-17, an RODC computer, and a truly unreadable `memberOf`. CC-WK-32..35 (W) remain T-1736 | `CAPABILITY_UNSUPPORTED` |
 | 7 reset | Supported (W); policy hints confirmed on Windows Server 2025 (T-0076) | Supported, **hint ignored** (T-1628, measured on 4.22.11): `2239` is not in `supportedControl`, yet a reset carrying it, critical or not, succeeds, and with history 3 and minimum age 1 day the same password was accepted again; so history and minimum age are not enforced on an admin reset on Samba. A Samba pass proves nothing about CC-WK password policy: those cases are W | `CAPABILITY_UNSUPPORTED` (Graph `passwordProfile` is a separate kind, TM-Q14) |
 | 8 unlock | Supported (W) | Supported (T-1628, measured): `replace lockoutTime 0` and delete-old + add-0 both unlock and reset `badPwdCount`; stale old value fails `noSuchAttribute`; a non-zero write is wrongly accepted (see §8.10.3 kind 8) | `CAPABILITY_UNSUPPORTED` |
 | 9, 10 enable, disable | Supported (W, S) | Supported (S) | `CAPABILITY_UNSUPPORTED` (Graph `accountEnabled` is a separate kind) |
@@ -2438,9 +2438,14 @@ keys, attribute names `set:`, `add:`, `del:`, `clr:` and the typed value prefixe
   be zeroed; the connector clears its own copies and records this as a residual.
 - **Rule ids added** (all `INVALID_ARGUMENT`): `DuplicateAttribute`, `EditShape`, `ValueSyntax`,
   `RdnRequired`, `RdnInvalid`, `CreateFields`, `TargetRequired`.
-- **Not carried yet:** `PlanResponse` has no reversibility or class field, so the Lossy or Irreversible
-  class of kind 3 (CC-WK-11, Recycle Bin on or off) is not reported by Plan. Follow-up ticket filed
-  below (G).
+- **Plan class (v1.7, T-1642).** `PlanResponse.plan_class` (`PlanClass`: UNSPECIFIED, REVERSIBLE, LOSSY,
+  IRREVERSIBLE; field 9) and `plan_class_reason` (field 10) are an additive minor revision. Only kind 3
+  sets them: `LOSSY` / `recycle_bin_enabled` when the Recycle Bin Feature object
+  (`CN=Recycle Bin Feature,CN=Optional Features,CN=Directory Service,CN=Windows NT,CN=Services,<configNC>`)
+  has a value in `msDS-EnabledFeatureBL`; `IRREVERSIBLE` / `recycle_bin_disabled` when it has none or the
+  object is absent (Samba); `IRREVERSIBLE` / `recycle_bin_unknown` when the read fails (fail closed:
+  never promise a restore that was not confirmed). Every other kind leaves it UNSPECIFIED and its
+  Descriptor worst case stands. Server-side consumption (preview, gate, API) is a separate ticket.
 
 Follow-ups: (F, T-1641) Windows-lab run of the W cases (CC-WK-01, 03, 05, 09, 10 on a Windows DC);
 (G, T-1642) proto minor revision for the Plan class of kind 3 plus the Recycle Bin read
@@ -2597,7 +2602,7 @@ properties. AC-TS07 runs end to end as TS8 (T-1733). These are the contract-leve
 | CC-FEED-08 | `highest_committed_usn_before` raised above the DC's | `STALE_COOKIE` `USN_ROLLBACK` before any batch | S |
 | CC-FEED-09 | Edited `issuer.dsa_guid` | `STALE_COOKIE` `ISSUER_MISMATCH` | S |
 | CC-FEED-10 | `issued_at` set to the smaller lifetime minus the margin, and just inside it | `COOKIE_TOO_OLD` at and beyond the boundary, a normal batch just inside | S |
-| CC-FEED-11 | Corrupted `provider_state` | `STALE_COOKIE` `SERVER_REJECTED` (Samba: unsupported critical extension; Windows: `0000203D`); classified on the result code | S; W for the Windows code |
+| CC-FEED-11 | Corrupted `provider_state` | `STALE_COOKIE` `SERVER_REJECTED` (result 2 or 12 on both; Windows puts `0000203D` in the diagnostic text only, never the result code); classified on the result code | S; W for the Windows code |
 | CC-FEED-12 | Unknown `format_version` | `STALE_COOKIE` `COOKIE_FORMAT_UNKNOWN` | S |
 | CC-FEED-13 | The issuing DC is down | `UNREACHABLE_DC` (retry the same DC), not `STALE_COOKIE`; no silent switch | S |
 | CC-FEED-14 | Cut-off stream | kill the stream after a batch: the caller's last committed cookie resumes, and the union of both runs equals an uninterrupted run (property test) | S |
@@ -2636,7 +2641,7 @@ properties. AC-TS07 runs end to end as TS8 (T-1733). These are the contract-leve
 | Tombstone visibility to a non-admin in an object-security feed; ACL-driven visibility; removal encoding of link values; restore and `invocationId` | Samba's code path differs; a Samba pass proves nothing | W (CC-FEED-04, 19 to 22) |
 | Multiple DCs: failover, per-DC maxima, partial coverage, replication lag | no (one DC) | 2dc tier (T-0049), then W |
 | RODC behaviour, `fSMORoleOwner` staleness | no | W |
-| Windows error text and `0000203D` | no | W |
+| Windows diagnostic text (`0000203D`, `00000057`); the result codes (2, 12) are proven on both | partial | W |
 | Entra delta, throttling, token expiry | no | E (Entra test tenant) |
 | 50,000-user and 50,000-member scale | partial | scale tier (T-0049) |
 

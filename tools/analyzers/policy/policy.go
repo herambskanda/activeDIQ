@@ -177,6 +177,7 @@ var TestSupport = []string{
 	"internal/platform/jobs/jobstest",               // fleet-wide claim lapse: a product import could double-run jobs
 	"internal/testlab",                              // lab environment discovery (.lab.env, LDAPS dial to the lab DC); imported by *_test.go and storetest only (T-0800)
 	"internal/testlab/harnessdocker",                // docker run/rm/reap of harness Postgres containers, fixed argv (T-0377, T-0800)
+	"internal/connector/credential/credentialtest",  // in-memory unsealed Entra keys; a product import bypasses DM-11 sealing (T-1493)
 	"internal/connector/labadmin",                   // lab-only LDAP admin that builds hostile DNs by hand in lab tests (T-0800)
 	"internal/platform/authz/authztest",             // forges authz.ReadScope; production must never import (T-1679)
 	"internal/platform/keys/keystest",               // fake KMS: a product import would run with fake key custody (T-1679)
