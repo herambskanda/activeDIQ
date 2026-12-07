@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"log/slog"
 	"net"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/compose/config"
 	"github.com/skenzeriq/activediq/internal/connector/labadmin"
 	"github.com/skenzeriq/activediq/internal/connector/provider"
+	"github.com/skenzeriq/activediq/internal/connector/service"
 	"github.com/skenzeriq/activediq/internal/directory/attr/guid"
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
@@ -191,8 +193,31 @@ func TestLabConnectorRecoversAfterDCRestart(t *testing.T) {
 			}
 			time.Sleep(time.Second)
 		}
+		// The new session's verify handler records into the same book the process started with.
+		if last := build.gate.Check(string(id), true, nil); !last.Open || bytes.Equal(last.VerificationID, gate.VerificationID) {
+			t.Errorf("write gate after the verification on the new session = %+v, want it open with a new verification", last)
+		}
 		if pw == "" || strings.Contains(logs.String(), pw) {
 			t.Error("service password empty or present in the logs")
 		}
 	})
+}
+
+// A password the DC refuses is reported as such by the opener, which is what gives the Redialer its long
+// wait. One bad bind; the lab has no lockout threshold this could reach.
+func TestLabOpenReportsARefusedPassword(t *testing.T) {
+	le := testlab.Load(t)
+	specs, err := labSpecs(envOf(map[string]string{"LAB_LDAPS_PORT": le.Port, "LAB_SVC_PASSWORD": "not-the-password", "LAB_CA": le.CAPath}))
+	if err != nil || len(specs) != 1 {
+		t.Fatalf("lab specs = %d, %v", len(specs), err)
+	}
+	build, err := newLabBuild(specs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if _, err := build.open(ctx); !errors.Is(err, service.ErrCredentialRefused) {
+		t.Fatalf("open with a wrong password = %v, want service.ErrCredentialRefused", err)
+	}
 }

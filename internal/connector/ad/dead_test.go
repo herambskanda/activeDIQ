@@ -35,11 +35,27 @@ func TestSessionDeadAfterCancelledCall(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { _, err := s.RootDSE(ctx); done <- err }()
-	_ = s.Dead() // must not wait for the request in flight
 	if err := <-done; err == nil {
 		t.Fatal("a call that was never answered succeeded")
 	}
 	waitDead(t, s)
+}
+
+// A request holds s.mu for its whole round trip; the owner must still be able to ask.
+func TestSessionDeadDoesNotWaitForARequestInFlight(t *testing.T) {
+	s := replSession(t, startFakeUpstream(t, 0))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	done := make(chan bool, 1)
+	go func() { done <- s.Dead() }()
+	select {
+	case dead := <-done:
+		if dead {
+			t.Fatal("a live session is dead")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Dead() waited for the session lock")
+	}
 }
 
 func TestSessionDeadAfterServerClosesTheIdleConnection(t *testing.T) {
