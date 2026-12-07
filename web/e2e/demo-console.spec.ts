@@ -15,6 +15,7 @@ import { randomBytes } from "node:crypto";
 
 import { expect, test } from "@playwright/test";
 
+import { waitForFirstSync } from "./support/first-sync";
 import { addPasskey, createLocalAccount, newPasskey } from "./support/lab-server";
 import { pinnedSpkiArgs } from "./support/pinned-tls";
 import { holdCredential, virtualAuthenticator } from "./support/virtual-authenticator";
@@ -39,7 +40,7 @@ test("hand-run demo: sign in with the lab passkey, find the real user", async ({
   page,
   context,
 }) => {
-  test.setTimeout(scripted ? 120_000 : 0); // a person takes as long as they like
+  test.setTimeout(scripted ? 150_000 : 0); // sign-in plus the first-sync wait (at most 90 s); a person takes as long as they like
   const key = newPasskey();
   const acct = await createLocalAccount(`demo-${randomBytes(4).toString("hex")}`);
   await addPasskey(acct.id, key, "demo passkey");
@@ -84,6 +85,8 @@ test("hand-run demo: sign in with the lab passkey, find the real user", async ({
   const box = page.getByRole("searchbox", { name: "Search users" });
   await expect(box).toBeVisible();
   await page.screenshot({ path: `${evidence}/2-console.png` });
+  // The search reads the synced inventory, which the start-up sync fills: wait (at most 90 s) until it lists the user.
+  await waitForFirstSync(page, sam);
   const answered = page.waitForResponse(
     (r) =>
       r.request().method() === "POST" &&

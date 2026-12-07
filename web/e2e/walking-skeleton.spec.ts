@@ -17,6 +17,7 @@ import { randomBytes } from "node:crypto";
 
 import { expect, test } from "@playwright/test";
 
+import { waitForFirstSync } from "./support/first-sync";
 import { createLocalAccount, nextStepCode } from "./support/lab-server";
 import { pinnedSpkiArgs } from "./support/pinned-tls";
 
@@ -41,6 +42,7 @@ interface SearchItem {
 }
 
 test(`typing ${sam} in the console finds the real ${lab} user`, async ({ page }) => {
+  test.setTimeout(150_000); // sign-in plus the first-sync wait (at most 90 s)
   // A console account made through the server's own command; it gets directory.read on the lab connection.
   const acct = await createLocalAccount(`skel-${randomBytes(4).toString("hex")}`);
 
@@ -56,6 +58,10 @@ test(`typing ${sam} in the console finds the real ${lab} user`, async ({ page })
   const box = page.getByRole("searchbox", { name: "Search users" });
   await expect(box).toBeVisible();
   await page.screenshot({ path: `${evidence}/${lab}-1-signed-in-idle.png` });
+
+  // The search reads the synced inventory, which the start-up sync fills: wait (at most 90 s) until it lists the user.
+  // The helper ends back on /directory/users, so the fill below sends a new request.
+  await waitForFirstSync(page, sam);
 
   // 2. Type the name. The answer comes from the real API; wait for exactly that response.
   const answered = page.waitForResponse(
