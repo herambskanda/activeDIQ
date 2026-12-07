@@ -17,7 +17,7 @@ export LAB_TIER
 # project network, so lab-destroy cannot remove it (T-1858). Remove them by compose labels.
 LAB_RUN_CLEAN = docker ps -aq --filter label=com.docker.compose.project=$(LAB_PROJECT) --filter label=com.docker.compose.oneoff=True | xargs -r docker rm -f >/dev/null
 
-.PHONY: fitness-p3 lab-up lab-reset lab-rebuild lab-down lab-destroy lab-status lab-logs lab-shell lab-test lab-test-unit lab-test-live lab-test-connector lab-test-account-state lab-test-sync lab-test-groups lab-test-fullcycle entra-lab-bootstrap entra-lab-verify
+.PHONY: fitness-p3 lab-up lab-reset lab-rebuild lab-down lab-destroy lab-status lab-logs lab-shell lab-test lab-test-unit lab-test-live lab-test-connector lab-test-account-state lab-test-sync lab-test-groups lab-test-fullcycle lab-test-redial entra-lab-bootstrap entra-lab-verify
 
 # The boot itself, shared by `lab-up` and by the checks that boot a lab for their own run (lab/bin/lab-for-run.sh).
 define LAB_BOOT
@@ -95,6 +95,10 @@ lab-test-sync: ## sync mapper bounds vs the lab schema's rangeUpper (T-1250)
 
 lab-test-fullcycle: ## T-1243: sync.full through the real connector vs LDAP ground truth (objects, ancestry, ranged members, account state; standard tier, ~minutes)
 	go test -count=1 -timeout 30m -tags lab -run TestLabFullCycleGroundTruthSamba -v ./internal/compose/server/
+
+# M1-F3. Stops and starts the lab DC, so it is opt-in and not part of `make ci` or a plain `go test -tags lab`.
+lab-test-redial: ## The lab connector recovers after a DC restart (restarts the lab DC; run after any change to session.go or redial.go)
+	set -a; . $(LAB_ENV); set +a; ADIQ_LAB_DESTRUCTIVE=1 go test -p 1 -count=1 -timeout 20m -tags lab -v -run '^TestLab.*DCRestart' ./internal/compose/server/
 
 lab-test: lab-test-unit lab-test-live ## All lab tests
 
