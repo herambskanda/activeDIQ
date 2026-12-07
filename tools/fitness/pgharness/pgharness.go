@@ -83,7 +83,9 @@ func DockerAvailable(ctx context.Context) error {
 }
 
 // StartServer starts PostgreSQL <version> in a throw-away container on a random loopback port, waits
-// until it accepts TCP connections and creates the two roles. The caller must Stop it.
+// until it accepts TCP connections and creates the two roles. The caller must Stop it. ctx bounds the wait
+// for a slot (give it no short deadline: it is infrastructure, see harnessdocker.StartTimeout); the start
+// itself is bounded by harnessdocker.StartTimeout from the moment the slot is held.
 func StartServer(ctx context.Context, version string, extraBootstrap []string) (*Server, error) {
 	image := os.Getenv("FITNESS_TENANCY_IMAGE_" + version)
 	if image == "" {
@@ -97,8 +99,15 @@ func StartServer(ctx context.Context, version string, extraBootstrap []string) (
 		ownerRole: DefaultOwnerRole, appRole: DefaultRuntimeRole, extraBoot: extraBootstrap,
 	}
 	// fsync and friends off: the container is thrown away, and the probes write thousands of rows.
-	harnessdocker.Reap()       // containers a killed earlier run left behind
-	harnessdocker.Acquire(ctx) // host-wide cap on processes running these containers; Stop gives it back
+	harnessdocker.Reap() // containers a killed earlier run left behind
+	// Host-wide cap on processes running these containers; Stop gives it back. The start deadline
+	// (harnessdocker.StartTimeout) counts from here, not from the caller's start: a wait for a slot is not
+	// start time. No slot is an error, never a go-ahead without one.
+	ctx, cancel, err := harnessdocker.AcquireForStart(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
 	s.slot = true
 	// No --rm: a container that exits must stay long enough for its log to reach the error. Stop removes it.
 	runArgs := append([]string{"run", "-d"}, harnessdocker.RunArgs()...)

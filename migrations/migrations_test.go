@@ -14,7 +14,7 @@ import (
 	"github.com/skenzeriq/activediq/migrations"
 )
 
-func TestMain(m *testing.M) { os.Exit(storetest.Main(m)) }
+func TestMain(m *testing.M) { os.Exit(storetest.MainIsolated(m)) }
 
 var name = regexp.MustCompile(`^\d{4}_[a-z0-9]+_[a-z0-9_]+\.sql$`)
 

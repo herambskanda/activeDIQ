@@ -140,6 +140,9 @@ func TestTrustReaderRoleAndFunctionCatalog(t *testing.T) {
 		e := setupEnroll(t, s)
 		ctx := context.Background()
 		e.initCAs(t)
+		// Another migrated database in the same cluster owns its own copy of every catrust object: on a
+		// shared server the count below must see only this database's (and the cluster-wide) ones.
+		s.NewMigratedDatabase(t)
 		c, err := e.d.Admin(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -187,7 +190,8 @@ func TestTrustReaderRoleAndFunctionCatalog(t *testing.T) {
 		var owned, createOn, appMember int
 		if err := c.QueryRow(ctx, `SELECT
 			(SELECT count(*) FROM pg_shdepend d WHERE d.refclassid = 'pg_authid'::regclass AND d.deptype = 'o'
-			   AND d.refobjid = 'activediq_catrust'::regrole),
+			   AND d.refobjid = 'activediq_catrust'::regrole
+			   AND d.dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))),
 			(SELECT count(*) FROM pg_namespace n WHERE has_schema_privilege('activediq_catrust', n.oid, 'CREATE')),
 			(SELECT count(*) FROM pg_auth_members m WHERE m.roleid = 'activediq_catrust'::regrole AND m.member = 'activediq_app'::regrole)`).
 			Scan(&owned, &createOn, &appMember); err != nil {

@@ -14,10 +14,10 @@ import (
 const slotChild = "ACTIVEDIQ_PGHARNESS_SLOT_CHILD"
 
 // A test process that holds the only PostgreSQL slot and runs a program that starts a server through this
-// package (a fitness tool, a child test binary) must not wait for itself. The child may wait an hour for a
-// slot, so it finishes in time only by sharing its parent's.
+// package (a fitness tool, a child test binary) must not wait for itself. The child would wait for a slot until
+// its context ends, so it finishes in time only by sharing its parent's.
 func TestServerInAChildOfASlotHolderStarts(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), harnessdocker.StartTimeout+5*time.Minute)
 	defer cancel()
 	if os.Getenv(slotChild) != "" {
 		s, err := StartServer(context.Background(), "18", nil)
@@ -36,8 +36,9 @@ func TestServerInAChildOfASlotHolderStarts(t *testing.T) {
 	t.Setenv(harnessdocker.SlotDirEnv, t.TempDir())
 	t.Setenv(harnessdocker.PoolEnv, "")
 	t.Setenv(harnessdocker.MaxEnv, "1")
-	t.Setenv(harnessdocker.WaitEnv, "1h")
-	harnessdocker.Acquire(context.Background())
+	if err := harnessdocker.Acquire(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	defer harnessdocker.Release()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
 	cmd.Env = append(os.Environ(), slotChild+"=1")

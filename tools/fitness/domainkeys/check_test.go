@@ -39,10 +39,15 @@ func testServer(t *testing.T, version string) *pgharness.Server {
 		}
 		t.Skipf("SKIPPED, NOT PROVEN: %v (the fitness-domain-keys database tests need Docker; CI refuses to skip)", err)
 	}
-	s, err := pgharness.StartServer(ctx, version, nil)
+	// Starting the container is infrastructure: its wait for a slot and its start are bounded by
+	// harnessdocker.StartTimeout and the package's go test timeout, not by the 3 minutes the assertions get.
+	s, err := pgharness.StartServer(context.Background(), version, nil)
 	if err != nil {
 		t.Fatalf("start PostgreSQL %s: %v", version, err)
 	}
+	// The role setup below is an assertion-side step: it gets a bound of its own, counted from the start.
+	ctx, cancel = context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
 	// Cluster-level roles the fixtures grant to: the retention role, and a role that must never hold anything.
 	c, err := s.ConnectAdmin(ctx)
 	if err != nil {
