@@ -1,0 +1,66 @@
+---
+title: M1 known limitations
+date: 2026-12-07
+updated: 2026-12-07
+status: draft
+owner: factory-director
+---
+
+# M1: known limitations, cuts and deferrals
+
+Read this before you accept M1. The demo itself is in [`script.md`](script.md). Every epic's state is in
+[`epics.md`](epics.md). Both are not repeated here. "Tracker" means `workflow/trackers/M1.md`, the M1 orchestrator's
+working log (sections are named below).
+
+## Connector reconnect (M1-F3)
+
+| What | Impact | Tracked or addressed |
+|---|---|---|
+| The lab connector re-dials after a DC restart (F3 Part A). It does **not** detect a silent network cut (no TCP close). | A cable pull or firewall drop is not noticed. Demo and customers: only a clean restart is covered. | Tracker, "Wave 1 approval pages", M1-F3. |
+| It does not recognise a refused keytab. A refused keytab is retried on the 2 to 10 s backoff. | A stale keytab (key version changed) keeps retrying. Remake it per `script.md`. | Same. |
+| After a refused password (LDAP 49) the lab connector stops binding until the server restarts (refused-credential latch). Kerberos refusals keep the 2 to 10 s backoff. | A lab server with a fixed password still needs a restart. | Tracker, "R1 progress review" entry, 2026-12-07. |
+| The **production** connector has the same reconnect defect. After a DC outage the server does not reconnect by itself. | Real customers would need a restart after a DC outage. | CEO answer C1: first M2 item. Tracker, "CEO answers, 2026-12-07". |
+
+## Speed
+
+| What | Impact | Tracked or addressed |
+|---|---|---|
+| First sync runs at about 17 objects/s. The standard Samba tier (5,022 users) took about 6 min 15 s (S2 rehearsal). | Search is **empty until the first sync completes**. On a big directory the first screen shows nothing for minutes. | Tracker, M1-F4 S2 notes. M2 performance item. The rehearsal uses `LAB_TIER=small` (about 37 s). |
+
+## Tests and fitness
+
+| What | Impact | Tracked or addressed |
+|---|---|---|
+| Six tests are flaky under load: `internal/platform/jobs` `run_test.go:188`; `tools/fitness/audit` `audit_test.go:83` and `:148`; `internal/compose/server` `worker_internal_test.go:143`; `internal/testlab/harnessdocker` `harnessdocker_test.go:59`; `tools/fitness/keycustody` `check_test.go:393`; `internal/directory/sync` `job_test.go:264` (`TestSyncFullRenewsAndAbortsOnLoss/pg16`). | A green `make ci` is not proof of stability. No retries were added, on purpose. | Tracker, "Orchestrator handoff (activediq-d2)", item 4. Follow-up after M1. |
+| The P2-msi fitness deferral expires **2027-01-30**. | After that date `fitness-profiles` fails unless the MSI profile exists or the deferral is renewed. | `tools/fitness/profiles/manifest.json`; `script.md` scene 1. |
+| `fitness-profiles` `Tree.Consts` skips `_test.go` files. | A checker gap: a constant defined in a test file is not seen. | Tracker, "Orchestrator takeover #4", 14:50 entry. Follow-up. |
+| `make fitness-keys` lists pending parts by design. They are **not a pass**: FF-KEY-6 audit and problem-body fields; FF-KEY-4 non-exportable provider; the transition property test. | Key custody is partly enforced. | Tracker, 18:05 entry (`make fitness-keys` on main). |
+
+## Product behaviour
+
+| What | Impact | Tracked or addressed |
+|---|---|---|
+| Fuzzy search shows close matches with no "similar" label. | Per ADR-0011 rule 8 (fuzzy class always runs). Typing `no-such-user-zz` can still return a near match. Not a defect. | Tracker, handoff item 3 answer. M2 UX note. |
+
+## Demo criteria
+
+| What | Impact | Tracked or addressed |
+|---|---|---|
+| Criterion 5, ManageEngine ADManager Plus baseline timings, moved to M2. | M2 budgets about 2 h of the CEO's time on a fresh trial. | CEO answer C2. [`epics.md`](epics.md) E1.8. |
+| Criterion 6, partner discovery, deferred. | The questionnaire is refreshed, not sent. It is sent only after the Windows rehearsal and with the CEO's OK on the final text. | CEO answer C3. `script.md` scene 6. |
+| Criterion 3 fallbacks: 3b Graph + Exchange sign-in smoke test and 3c effective-permissions test were not run. 3d LAPS is `[UNVERIFIED]`. | Nothing is claimed about a Microsoft login from Linux or about computed rights. | Recorded in `script.md` scene 4 and `epics.md` E1.4. |
+
+## Not part of M1, noted for M2
+
+These two facts come from the orchestrator's brief for this package. I did not find them in the tracker `[UNVERIFIED]`.
+
+- A scheduled report e-mail cannot send. No renderer is wired.
+- A production build cannot add a domain.
+
+## Windows rehearsal (dc1): filled by S3
+
+- Build SHA: [TODO: S3 fills]
+- Scenes 2 and 3 on dc1, `--retries=0`, twice in a row: [TODO: S3 fills]
+- Keytab log scan by hand (16 key bytes appended as hex): [TODO: S3 fills]
+- F3 Windows regression check: [TODO: S3 fills]
+- Deviations and new limits found: [TODO: S3 fills]
