@@ -314,7 +314,6 @@ export function Reports({
   return (
     <div className="pt rp" key={resetKey}>
       <div className="pt__meter" role="status">
-        <span className="pt__tag">Prototype · sample data</span>
         <span>
           Interactions: <strong>{total}</strong>
         </span>
