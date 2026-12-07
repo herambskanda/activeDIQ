@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,11 +17,11 @@ import (
 
 func TestSlotsCapHoldersAndFreeOnRelease(t *testing.T) {
 	dir := t.TempDir()
-	a := acquireSlot(t.Context(), dir, 2, 10*time.Millisecond, time.Hour)
-	b := acquireSlot(t.Context(), dir, 2, 10*time.Millisecond, time.Hour)
+	a := mustSlot(t, t.Context(), dir, 2)
+	b := mustSlot(t, t.Context(), dir, 2)
 
 	got := make(chan func(), 1)
-	go func() { got <- acquireSlot(t.Context(), dir, 2, 10*time.Millisecond, time.Hour) }()
+	go func() { got <- mustSlot(t, t.Context(), dir, 2) }()
 	select {
 	case <-got:
 		t.Fatal("a third holder got a slot while both of 2 were taken")
@@ -41,7 +42,7 @@ func TestSlotsZeroMeansNoLimit(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		for i := 0; i < 5; i++ {
-			acquireSlot(t.Context(), dir, 0, time.Hour, time.Hour)
+			mustSlot(t, t.Context(), dir, 0)
 		}
 		close(done)
 	}()
@@ -60,11 +61,11 @@ func TestAcquireNestsPerProcess(t *testing.T) {
 	t.Setenv(PoolEnv, "") // the merge gate runs this with a pool of its own, which would move the slots
 	t.Setenv(MaxEnv, "1")
 
-	Acquire(t.Context())
-	Acquire(t.Context()) // the second container of the same process: must not block on the first
+	mustAcquire(t, t.Context())
+	mustAcquire(t, t.Context()) // the second container of the same process: must not block on the first
 	Release()
 	other := make(chan func(), 1)
-	go func() { other <- acquireSlot(t.Context(), dir, 1, 10*time.Millisecond, time.Hour) }()
+	go func() { other <- mustSlot(t, t.Context(), dir, 1) }()
 	select {
 	case <-other:
 		t.Fatal("the slot was given back while the process still had a container")
@@ -89,21 +90,75 @@ func TestMaxSlotsFromEnv(t *testing.T) {
 	}
 }
 
-func TestSlotWaitIsBounded(t *testing.T) {
+// A slot-less go-ahead would let the host-wide cap be exceeded and the container start stall: a wait that
+// ends with the context is an error that names the wait, never a no-op slot.
+func TestAcquireNeverReturnsWithoutASlot(t *testing.T) {
 	dir := t.TempDir()
-	held := acquireSlot(t.Context(), dir, 1, 10*time.Millisecond, time.Hour)
+	held := mustSlot(t, t.Context(), dir, 1)
 	defer held()
-	start := time.Now()
-	acquireSlot(t.Context(), dir, 1, 10*time.Millisecond, 300*time.Millisecond)()
-	if d := time.Since(start); d < 300*time.Millisecond || d > 10*time.Second {
-		t.Fatalf("waited %s for a taken slot with a bound of 300ms", d)
-	}
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	start = time.Now()
-	acquireSlot(ctx, dir, 1, 10*time.Millisecond, time.Hour)()
+	start := time.Now()
+	release, err := acquireSlot(ctx, dir, 1, 10*time.Millisecond)
+	if err == nil || release != nil {
+		t.Fatalf("a taken slot returned a go-ahead (release=%v, err=%v)", release != nil, err)
+	}
+	if !strings.Contains(err.Error(), "PostgreSQL slot") || !strings.Contains(err.Error(), "waited") {
+		t.Errorf("the error does not name the wait: %v", err)
+	}
 	if d := time.Since(start); d > 10*time.Second {
 		t.Fatalf("waited %s past the end of the context", d)
+	}
+}
+
+// With no deadline at all the wait goes on until the slot is free (no quarter-of-the-deadline cut-off).
+func TestAcquireWaitsPastAQuarterOfTheDeadline(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(SlotDirEnv, dir)
+	t.Setenv(PoolEnv, "")
+	t.Setenv(MaxEnv, "1")
+	held := mustSlot(t, t.Context(), dir, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- Acquire(ctx) }()
+	time.Sleep(1500 * time.Millisecond) // more than deadline/4
+	select {
+	case err := <-done:
+		t.Fatalf("Acquire returned after a quarter of the deadline while the slot was taken: %v", err)
+	default:
+	}
+	held()
+	if err := <-done; err != nil {
+		t.Fatalf("Acquire did not get the slot once it was free: %v", err)
+	}
+	Release()
+}
+
+func TestUnusableSlotDirIsAnErrorNotNoLimit(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if release, err := acquireSlot(t.Context(), filepath.Join(file, "slots"), 1, time.Millisecond); err == nil || release != nil {
+		t.Fatalf("an unusable slot directory gave a go-ahead (err=%v)", err)
+	}
+}
+
+func mustSlot(t *testing.T, ctx context.Context, dir string, n int) func() {
+	t.Helper()
+	release, err := acquireSlot(ctx, dir, n, 10*time.Millisecond)
+	if err != nil {
+		t.Error(err)
+		return func() {}
+	}
+	return release
+}
+
+func mustAcquire(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if err := Acquire(ctx); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -121,7 +176,9 @@ func TestNamedPoolHasSlotsOfItsOwn(t *testing.T) {
 // through a process in between (go run, go test). The child may wait an hour, so only sharing can end it.
 func TestChildOfASlotHolderDoesNotWait(t *testing.T) {
 	if os.Getenv("ACTIVEDIQ_SLOT_TEST_CHILD") != "" {
-		Acquire(context.Background())
+		if err := Acquire(context.Background()); err != nil {
+			panic(err)
+		}
 		Release()
 		return
 	}
@@ -129,8 +186,7 @@ func TestChildOfASlotHolderDoesNotWait(t *testing.T) {
 	t.Setenv(SlotDirEnv, dir)
 	t.Setenv(PoolEnv, "")
 	t.Setenv(MaxEnv, "1")
-	t.Setenv(WaitEnv, "1h")
-	Acquire(t.Context())
+	mustAcquire(t, t.Context())
 	defer Release()
 	for name, argv := range map[string][]string{
 		"child":      {os.Args[0], "-test.run=^" + t.Name() + "$"},

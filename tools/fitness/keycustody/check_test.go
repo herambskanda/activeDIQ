@@ -381,7 +381,9 @@ func server(t *testing.T) *pgharness.Server {
 		}
 		t.Skipf("SKIPPED, NOT PROVEN: %v", err)
 	}
-	s, err := pgharness.StartServer(ctx, "18", nil)
+	// Starting the container is infrastructure: its wait for a slot and its start are bounded by
+	// harnessdocker.StartTimeout and the package's go test timeout, not by the 3 minutes the assertions get.
+	s, err := pgharness.StartServer(context.Background(), "18", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

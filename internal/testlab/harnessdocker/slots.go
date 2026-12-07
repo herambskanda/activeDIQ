@@ -20,13 +20,12 @@ import (
 // process that needs PG16 and PG18 never waits while already holding a slot. The kernel drops a flock
 // when its process dies, so a killed run never keeps a slot.
 //
-// The limit smooths the load; it is not a guarantee, and it can never stop a run:
-//   - a process whose ancestor holds a slot shares it (a test that runs another test binary or a fitness
-//     tool would otherwise wait for its own parent);
-//   - a process waits at most WaitEnv in total, and never more than a quarter of the time its context has
-//     left, then goes on without a slot. So no cycle of waiters can deadlock. The wait does count against
-//     `go test -timeout` (the timer runs from before the first test, and cmd/go kills the binary itself), so
-//     it is kept small against the shortest timeout in use, 10m (make prescreen).
+// The limit smooths the load and it is a hard one: Acquire returns only when this process holds a slot, shares
+// an ancestor's, or the limit is configured off (MaxEnv=0); it never goes on without one. If the slots stay
+// taken until ctx ends (the test's own deadline, in the end the package's `go test -timeout`) it returns an
+// error that names the wait, so a run fails loudly instead of overloading the daemon. No cycle of waiters can
+// deadlock: a process whose ancestor holds a slot shares it (a test that runs another test binary or a fitness
+// tool would otherwise wait for its own parent).
 const (
 	// MaxEnv sets the number of slots; 0 means no limit. The default matches `go test -p 3`, so one
 	// run is not slowed down and only concurrent runs queue.
@@ -34,39 +33,56 @@ const (
 	// PoolEnv names a pool with slots of its own. The merge gate sets it (factory/lib/premerge.mjs), so it
 	// never queues behind workers and quick checks, which share the unnamed pool.
 	PoolEnv = "ACTIVEDIQ_TEST_PG_POOL"
-	// WaitEnv bounds the total time one process waits for a slot (a Go duration; 0 = do not wait).
-	WaitEnv = "ACTIVEDIQ_TEST_PG_WAIT"
 	// SlotDirEnv overrides the directory that holds the slot lock files (a named pool appends its name).
 	SlotDirEnv = "ACTIVEDIQ_TEST_PG_SLOT_DIR"
 
-	defaultMax  = 3
-	defaultWait = 2 * time.Minute
-	pollEvery   = 500 * time.Millisecond
-	noticeAt    = 30 * time.Second
+	// StartTimeout bounds one container start (docker run, port, readiness, roles), counted from the moment
+	// the slot is held. It is an infrastructure bound only: on this shared daemon `docker run -d` was seen
+	// taking over 135 s under a full `make ci`. It is below the 45m `go test -timeout` of every package that
+	// starts a container (ci.mk), and no assertion runs under it: callers give each assertion its own bound.
+	StartTimeout = 10 * time.Minute
+
+	defaultMax = 3
+	pollEvery  = 500 * time.Millisecond
+	noticeAt   = 30 * time.Second
 )
 
 var (
 	slotMu      sync.Mutex
 	slotRefs    int
 	slotRelease func()
-	slotWaited  time.Duration // by this process, over all its acquisitions
 )
 
-// Acquire waits until this process holds a PostgreSQL slot, shares an ancestor's, or has waited as long as
-// it may (see above). Calls nest: pair each with Release.
-func Acquire(ctx context.Context) {
+// Acquire waits until this process holds a PostgreSQL slot or shares an ancestor's, and returns an error if
+// ctx ends first or the slots cannot be used. Calls nest: pair each successful call with Release.
+func Acquire(ctx context.Context) error {
 	slotMu.Lock()
 	defer slotMu.Unlock()
 	if slotRefs == 0 {
-		budget := max(maxWait()-slotWaited, 0)
-		if deadline, ok := ctx.Deadline(); ok {
-			budget = min(budget, max(time.Until(deadline)/4, 0))
+		release, err := acquireSlot(ctx, slotDir(), maxSlots(), pollEvery)
+		if err != nil {
+			return err
 		}
-		start := time.Now()
-		slotRelease = acquireSlot(ctx, slotDir(), maxSlots(), pollEvery, budget)
-		slotWaited += time.Since(start)
+		slotRelease = release
 	}
 	slotRefs++
+	return nil
+}
+
+// AcquireForStart is Acquire plus the container-start context: the returned context ends StartTimeout after
+// the slot is held, not StartTimeout after ctx began, so time queued for a slot never eats into the start.
+// On error no slot is held; on success the caller calls cancel when the start is over and Release when the
+// last container is removed.
+func AcquireForStart(ctx context.Context) (context.Context, context.CancelFunc, error) {
+	return acquireForStart(ctx, Acquire, time.Now)
+}
+
+func acquireForStart(ctx context.Context, acquire func(context.Context) error, now func() time.Time) (context.Context, context.CancelFunc, error) {
+	if err := acquire(ctx); err != nil {
+		return nil, nil, err
+	}
+	startCtx, cancel := context.WithDeadline(ctx, now().Add(StartTimeout))
+	return startCtx, cancel, nil
 }
 
 // Release undoes one Acquire; the slot is given back when the last one is undone.
@@ -94,19 +110,6 @@ func maxSlots() int {
 		return defaultMax
 	}
 	return n
-}
-
-func maxWait() time.Duration {
-	v := strings.TrimSpace(os.Getenv(WaitEnv))
-	if v == "" {
-		return defaultWait
-	}
-	d, err := time.ParseDuration(v)
-	if err != nil || d < 0 {
-		fmt.Fprintf(os.Stderr, "harnessdocker: ignoring %s=%q (want a duration such as 90s); using %s\n", WaitEnv, v, defaultWait)
-		return defaultWait
-	}
-	return d
 }
 
 var poolName = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
