@@ -92,9 +92,9 @@ test(`typing ${sam} in the console finds the real ${lab} user`, async ({ page })
   const none = page.waitForResponse(
     (r) =>
       r.url().includes("/api/v1/directory/search") &&
-      r.request().postData()?.includes("no-such-user-zz") === true,
+      r.request().postData()?.includes("qqzxkv") === true,
   );
-  await box.fill("no-such-user-zz");
+  await box.fill("qqzxkv");
   expect((await none).status()).toBe(200);
   await expect(page.getByText("No users match")).toBeVisible();
   await expect(row).toHaveCount(0);

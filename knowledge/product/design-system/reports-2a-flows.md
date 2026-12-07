@@ -10,7 +10,7 @@ decisions: [D-0005, D-0012, D-0032]
 
 # 2a report flows: design and prototype
 
-**What it is.** The screen-level design of the 2a report flows for [reports-2a.md](../specs/reports-2a.md) §5, §6.2, §8.2 to §8.4, as a clickable Storybook prototype on the activeDIQ tokens (Ledger when built, Harbor Teal since D-0032) plus this note. The frontend tickets build from it; nothing is left to decide except the items under _Open items_. Every name, count, address and DC in the prototype is **sample data** (`web/src/prototype/reports/fixtures.ts`), labelled "Prototype · sample data" on screen. The prototype is not part of the console bundle.
+**What it is.** The screen-level design of the 2a report flows for [reports-2a.md](../specs/reports-2a.md) §5, §6.2, §8.2 to §8.4, as a clickable Storybook prototype on the activeDIQ tokens (Ledger when built, Harbor Teal since D-0032) plus this note. The frontend tickets build from it; nothing is left to decide except the items under _Open items_. Every name, count, address and DC in the prototype is **sample data** (`web/src/prototype/reports/fixtures.ts`). The prototype is not part of the console bundle.
 
 **Run it.** `cd web && npm run storybook`, then **Prototype / Reports 2a / End To End**. Press `/`, type `domain admins nested`, Enter, `E`, `X` (T19). For T20: `/`, `password never expires`, Enter, `S`, pick **Monthly**, type a recipient, Save. The counter at the top counts interactions in total and "from the open report". Story ids are `prototype-reports-2a--<kebab-name>`. 49 stories; axe: 0 violations on all of them. 51 screenshots (48 stories plus the end states `T19-export-done`, `T20-saved` and `schedules-bulk-pause-confirm`) are in `factory/demos/evidence/T-0867/<kebab-name>.png`.
 
