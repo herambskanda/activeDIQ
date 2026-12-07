@@ -79,6 +79,7 @@ type ContextDialer interface {
 type Session struct {
 	mu       sync.Mutex
 	conn     *ldap.Conn
+	link     *ldap.Conn // conn as built, never reassigned, so Dead needs no lock
 	cfg      Config
 	schema   *ldapfilter.Schema
 	server   string
@@ -148,7 +149,7 @@ func open(ctx context.Context, cfg Config, gc bool) (*Session, error) {
 		}
 		bindCred, krb := cfg.Credential, cfg.Kerberos
 		cfg.Credential, cfg.Kerberos = Credential{}, nil // the Session never holds the secret
-		s := &Session{conn: conn, cfg: cfg, schema: sc, server: net.JoinHostPort(host, port), pageSize: ps}
+		s := &Session{conn: conn, link: conn, cfg: cfg, schema: sc, server: net.JoinHostPort(host, port), pageSize: ps}
 		if err := s.bindAs(ctx, host, bindCred, krb); err != nil {
 			conn.Close()
 			// A rejected credential is not a reason to hammer the next DC (lockout).
@@ -221,7 +222,7 @@ func (s *Session) bind(ctx context.Context, cred Credential) error {
 			return fail(CodeCanceled, "", ctx.Err())
 		}
 		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
-			return fail(CodeBindFailed, "invalid credentials", nil)
+			return &Error{Code: CodeBindFailed, Detail: "invalid credentials", refused: true}
 		}
 		return fail(CodeBindFailed, ldapCode(err), nil)
 	}
@@ -260,6 +261,11 @@ func (s *Session) watch(ctx context.Context, conn *ldap.Conn) func() {
 	}()
 	return func() { close(done); <-exited }
 }
+
+// Dead reports that the connection is gone: the DC closed it (a restart, an idle disconnect), a
+// cancelled request closed it, or the Session was closed. A dead Session never comes back. It does
+// not wait for a request in flight. A link that goes silent without closing is not detected.
+func (s *Session) Dead() bool { return s.link == nil || s.link.IsClosing() }
 
 // Server is the host:port this session is bound to.
 func (s *Session) Server() string { return s.server }
@@ -332,7 +338,7 @@ func (s *Session) loadSecretAttrsFromDC(ctx context.Context, host string, cred C
 	if err != nil {
 		return fail(CodeUnreachable, "schema read on the domain controller port", err)
 	}
-	h := &Session{conn: conn, cfg: s.cfg, schema: s.schema, server: net.JoinHostPort(host, "636"), pageSize: s.pageSize}
+	h := &Session{conn: conn, link: conn, cfg: s.cfg, schema: s.schema, server: net.JoinHostPort(host, "636"), pageSize: s.pageSize}
 	defer h.Close()
 	if err := h.bindAs(ctx, host, cred, krb); err != nil {
 		return err
