@@ -71,7 +71,7 @@ func waitDCHealthy(t *testing.T, le *testlab.Env, within time.Duration) {
 // M1-F3 AC1 (was T-0847): a lab-build server keeps serving its in-process connector after the lab DC
 // restarts, with no server restart.
 func TestLabConnectorRecoversAfterDCRestart(t *testing.T) {
-	if os.Getenv(destructiveEnv) != "1" {
+	if os.Getenv("ADIQ_LAB_DESTRUCTIVE") != "1" {
 		t.Skip("restarts the lab DC: run `make lab-test-redial` (" + destructiveEnv + "=1)")
 	}
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
