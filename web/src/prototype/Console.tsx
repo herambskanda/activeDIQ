@@ -128,7 +128,6 @@ export function Console({ initial = {}, latencyMs = 120, failFirstSearch = false
   return (
     <div className="pt" key={resetKey}>
       <div className="pt__meter" role="status">
-        <span className="pt__tag">Prototype · sample data</span>
         <span>
           Interactions this task: <strong>{total}</strong> of {T01_BUDGET} (T01 budget, top-20
           benchmark)

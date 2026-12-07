@@ -1,7 +1,7 @@
 ---
 title: Roadmap skeleton (M1–M5)
 date: 2026-10-02
-updated: 2026-10-02
+updated: 2026-12-07
 status: draft
 owner: heramb
 ---
@@ -83,11 +83,11 @@ Row counts per milestone (must / should / could), from the CSV:
 | E1.2 Lab | Samba 4 compose for CI. A Terraform/Packer Azure lab with WS2016–WS2025 DCs (`[CEO-PENDING Q5]` spend). An Entra/M365 test tenant. A golden-fixture recorder. A Windows CI runner | FEAS §5.3–5.7 |
 | E1.3 ME lab installs | ADMP build 8043 first, then ADAP and ADSSP. Study the export and DB formats for the importers. Counsel review is `[CEO-PENDING Q5]` | MIG §9 |
 | E1.4 v1-gating spikes (**exit gates**, FD-10) | (a) LDAP bind under signing + CBT "Always" on WS2025 and Samba with no 2887/3039/3074 events. (b) Graph + EXO cert-auth smoke test from a Linux container. (c) Effective-permissions golden tests for ENH-08. (d) Windows LAPS decryption from Linux `[UNVERIFIED]` | FEAS §6.2, §6.3 Phase 0, §1.1 |
-| E1.5 Later long-pole spikes (**started, not gating M1**) | Password filter in audit mode; credential provider V2; event ingest at 5k eps synthetic; GPO parsing of 50 real GPOs. **Microsoft LSA plug-in signing enrolment in week 1** `[CEO-PENDING Q5]` | FEAS §6.2 |
+| E1.5 Later long-pole spikes (**moved out of M1, 2026-12-07**; none was started. Only the LSA signing item stays, as research) | Password filter in audit mode; credential provider V2; event ingest at 5k eps synthetic; GPO parsing of 50 real GPOs. **Microsoft LSA plug-in signing enrolment in week 1** `[CEO-PENDING Q5]` | FEAS §6.2 |
 | E1.6 Foundation skeletons | Tenant + RBAC core, safe-primitive library, directory connector, job engine (dry-run/diff/approve/execute/verify), event-pipeline skeleton, public API + OpenAPI codegen | FEAS §6.1 #1–5, #7 |
 | E1.7 Design direction | activeDIQ's own brand and tokens (D-0005: a separate brand). Directions are previewed in T-0042 and the design system is built in T-0043. A task-first console concept (ENH-01). Interaction budgets for the top-20 admin and help-desk tasks. The help-desk reset + caller-verification flow (ENH-09). A Storybook prototype; fixtures are allowed only in Storybook and tests (factory/OPERATING-MODEL.md quality rules) | STRAT §11, §13 Q7; D-0005 |
-| E1.8 UX baseline | Time 10 common tasks on the lab ADMP 8043 install. This is the "before" for every later demo, and it re-measures ADM §4.2's indicative page weights `[TODO]` | CV §6.2; ADM §4.2 |
-| E1.9 Partner discovery | Send the [discovery questionnaire](../partnerships/partner-discovery-questionnaire.md) to the named accounts `[CEO-PENDING Q1]`. File profiles in `partnerships/`. Re-weight the v1 must rows from real usage | MATRIX research gap #1; STRAT §10.1 |
+| E1.8 UX baseline (**moved to M2, CEO C2, 2026-12-07**) | Time 10 common tasks on the lab ADMP 8043 install. This is the "before" for every later demo, and it re-measures ADM §4.2's indicative page weights `[TODO]` | CV §6.2; ADM §4.2 |
+| E1.9 Partner discovery (**deferred**: questionnaire refreshed, not sent; it goes out after the M1 Windows demo passes, with the CEO's OK on the final text) | Send the [discovery questionnaire](../partnerships/partner-discovery-questionnaire.md) to the named accounts `[CEO-PENDING Q1]`. File profiles in `partnerships/`. Re-weight the v1 must rows from real usage | MATRIX research gap #1; STRAT §10.1 |
 | E1.10 Security programme start | Threat model v0, SBOM in CI, disclosure policy draft (ENH-10). Choose the pentest vendor `[CEO-PENDING Q4]` | CV §6.2; FEAS §6.3 |
 
 **Main parity IDs.** No parity features ship in M1. The foundations underpin ADM-003/004 (search
@@ -98,11 +98,20 @@ and explorer, in the skeleton), ADM-212 (domain connection) and I360-002 (AD syn
 2. In the walking skeleton, typing a name in the real UI finds the real user on a WS2025 lab DC
    with LDAP signing and CBT enforced. The service account has no Domain Admin membership.
 3. E1.4 gates are green, or each has an explicit fallback decision (FEAS §6.3 Phase-0 exit rule).
+   *Status 2026-12-07:* (a) met, (d) fallback of 2026-11-02; **(b) Graph + EXO certificate smoke
+   test and (c) effective-permissions golden test have recorded fallbacks** (deferred: after M1
+   acceptance, and to the milestone that ships ENH-08), for the CEO to accept at the M1 sitting.
+   See decisions-log 2026-12-07.
 4. A clickable design-direction prototype exists for the console and the help-desk reset flow,
    with interaction budgets stated. The CEO accepts or redirects the look.
-5. The ADMP baseline task timings are recorded.
-6. Discovery is back from at least one account `[CEO-PENDING Q1]`, and v1-scope-options moves to
-   `review`.
+5. ~~The ADMP baseline task timings are recorded.~~ **Moved to M2** (CEO C2, 2026-12-07): M2 exit
+   criterion 4 needs it, and M2 must budget about 2 h of CEO time on a fresh ADMP trial.
+6. ~~Discovery is back from at least one account `[CEO-PENDING Q1]`, and v1-scope-options moves to
+   `review`.~~ **Deferred** (CEO Q-B, 2026-12-07): not met. The questionnaire is refreshed but
+   not sent; it goes out after the Windows demo passes, once the CEO has OK'd the final text.
+   `v1-scope-options.md` stays `draft`.
+
+M1 epic by epic (done, moved or dropped, with reasons): `factory/demos/M1/epics.md`.
 
 ---
 
@@ -152,8 +161,9 @@ importers after the features they import into (ENH-02 dependency).
    in the audit trail.
 3. **POC #4, directory scope**: an auditor question about directory state or activeDIQ-made
    changes is answered in under 1 minute. The audit-event version is M3.
-4. Reset + unlock in ≤3 interactions (ADM §7c). The M1 baseline task set is timed in activeDIQ
-   and compared task by task with ADMP 8043.
+4. Reset + unlock in ≤3 interactions (ADM §7c). The baseline task set is timed on a fresh ADMP
+   8043 trial (moved here from M1, C2: about 2 h of CEO time) and in activeDIQ, and compared task
+   by task.
 5. A bulk modification is undone and the prior values are restored. Attributes that cannot be
    reverted are flagged **before** execution.
 6. The lab ADMP 8043 configuration is imported, and every item is classified in the fidelity

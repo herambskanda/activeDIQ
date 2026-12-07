@@ -1,7 +1,7 @@
 ---
 title: Partner Discovery Questionnaire (ManageEngine AD estates)
 date: 2026-10-02
-updated: 2026-10-02
+updated: 2026-12-07
 status: draft
 owner: heramb
 ---
@@ -19,6 +19,9 @@ owner: heramb
   [pilot](../service/pilot-offer-outline.md).
 - Partner names and answers are stored only under `knowledge/business/partnerships/`
   (CLAUDE.md rule 8).
+- **Status:** draft, not sent. Reviewed 2026-12-07 (M1-F4 S1); the CEO approved the wording with three
+  edits and a short first-call path, and sees the final text again before anything is sent, after the
+  M1 Windows demo passes (decisions-log 2026-12-07).
 - Part A deliberately makes no claims about ManageEngine or about activeDIQ. It only asks
   questions [CV §6.3].
 
@@ -40,6 +43,9 @@ Source key for Part B:
 > anything you'd rather discuss live. Please don't include passwords, personal data or
 > confidential configuration exports in your replies; we'll arrange a secure channel if
 > samples are needed.
+
+> **Short on time?** For a first call of about 20 minutes, questions 1, 2, 3, 5, 7, 10, 34, 36, 37
+> and 40 are the ones that matter most; we will follow up on the rest.
 
 ### 1. Environment and scale
 1. How many AD forests and domains (including child domains) do you run, with how many domain
@@ -129,8 +135,9 @@ Source key for Part B:
     not worth it for you?
 
 ### 10. Constraints: hosting, security, procurement
-37. Which deployment models are acceptable: vendor-hosted SaaS with an outbound-only connector
-    on-site, self-hosted (Windows or Linux), air-gapped? Any data-residency requirements?
+37. How would you want to run a tool like this: on a server you operate yourselves (a Windows
+    Server installer, or Linux with containers), vendor-hosted with an outbound-only connector
+    on-site, or fully air-gapped? We ask so we can plan. Any data-residency requirements?
 38. What does your security review of a new vendor involve (questionnaires, SOC 2 / ISO 27001,
     penetration-test report, architecture review)? Would an agent or a password-filter
     component on domain controllers be acceptable?
@@ -148,7 +155,7 @@ Source key for Part B:
 | 1 | ADMP licenses every child domain separately [ADMP §1.5 #1]; DC OS sets our support floor (WS2016+ question) [FEAS App. A #1] | Scope sheet; pricing; feasibility |
 | 2 | We plan to meter enabled human identities only [AD360C §8.1]; sizes the pilot and import volume | Pricing (CEO); MIG-01 sizing |
 | 3 | Most targets are hybrid; Entra licence tier limits audit depth [ADAP §1.6 #6]; Connect Sync must upgrade by 7 Apr 2027 [LAND §7.1 #6] | Scope; hybrid health-check door-opener |
-| 4 | Decides whether macOS/Linux logon agents (Phase 3 [FEAS §6.3]) and cached-credential/VPN flows [ADSS-009, 010] are needed | ADSSP migration timing |
+| 4 | Decides whether macOS/Linux logon agents (E4.9 [roadmap-skeleton.md]) and cached-credential/VPN flows [ADSS-009, 010] are needed | ADSSP migration timing |
 | 5 | Shows which ManageEngine products and builds we replace and which suite ties hold them [CV §5.2]; build numbers drive importer versions | MIG-02 adapters; wave plan |
 | 6 | Licence counts show their real spend and the add-ons we must cover in-tier [AD360C §6.6, §8.1] | TCO comparison; packaging |
 | 7 | Renewal and maintenance dates are the switching window [CV §5.4]; the cutover must land before them [playbook R7] | Timeline; co-term decision (CEO) |
@@ -157,7 +164,7 @@ Source key for Part B:
 | 10 | The top tasks become the timed task benchmark against ADMP [CV §6.2; LAND §6] | Pilot success criteria |
 | 11 | ADMP CSV needs LDAP headers and DN syntax [ADM-011]; we must accept their existing files unchanged | MIG-04 |
 | 12 | Templates and naming formats are sunk configuration [CV §5.2]; counts size the rebuild effort | MIG-02 effort estimate |
-| 13 | M365 provisioning is a day-one ADMP expectation [ADMP §7a]; Exchange Online sits in our Phase 3 [FEAS §6.3] | Scope gap check |
+| 13 | M365 provisioning is a day-one ADMP expectation [ADMP §7a]; Exchange Online mailbox work is E5.2 and an Exchange helper (E2.14) is built only if a pilot has on-prem or hybrid Exchange [roadmap-skeleton.md] | Scope gap check |
 | 14 | Delegation is a core reason ADMP is bought [ADMP §7a]; scoping model maps to our roles | MIG-02 roles |
 | 15 | Per-technician pricing leads some customers to share admin accounts [CV §5.3]; asked neutrally | MIG-16; security narrative |
 | 16 | Workflows (ADM-116–123) have no documented export [ADMP §2.7]; ITSM-driven requests need our connectors | MIG-02; integration scope |
@@ -172,7 +179,7 @@ Source key for Part B:
 | 25 | Alert noise is a known pain [CV §2.2 X11]; SIEM parsers must keep working [ADAP §7a] | MIG-02; SIEM field mapping |
 | 26 | Re-enrollment is the decisive end-user switching cost [ADSSP §0 #6] | MIG-09 sizing |
 | 27 | Roughly half the enrollment surface migrates with zero user effort, depending on methods [ADSSP §8a] | Re-enrollment plan; authenticator priority |
-| 28 | Endpoint and VPN MFA need the credential provider and RADIUS (Phase 2) [FEAS §6.3]; NPS dependency [ADSSP W11] | ADSSP wave timing |
+| 28 | Endpoint and VPN MFA need the credential provider (E4.5) and RADIUS [roadmap-skeleton.md; FEAS §6.3]; NPS dependency [ADSSP W11] | ADSSP wave timing |
 | 29 | Agent replacement goes through their existing deployment tool [ADSS-132] | MIG-11 |
 | 30 | Password filter is a long pole needing Microsoft LSA signing [FEAS §0, §1.7] | Scope; timing |
 | 31 | ServiceNow and HR connectors must exist before an ITSM- or HR-driven customer can cut over [playbook §4.1] | Integration backlog |
@@ -181,7 +188,7 @@ Source key for Part B:
 | 34 | Tests our UX thesis against their words; the UI is the #1 complaint (≈28) [CV §2.2 X1] | Pilot success criteria; demo script |
 | 35 | Surfaces leapfrog priorities (preview/undo, report builder, unified console) [ADMP §7c] | Roadmap input |
 | 36 | Defines the must-have list and deal-breakers for the scope sheet | Scope sheet; go/no-go |
-| 37 | SaaS acceptance and data residency are open questions [FEAS App. A #5]; deployment profiles [FEAS §4.3] | Deployment ADR input |
-| 38 | Enterprise buyers will run a security review of us [CV §5.4]; DC agent acceptance is open [FEAS App. A #2] | Security pack; architecture |
+| 37 | Deployment is decided: ADR-0002 (ratified) gives two self-hosted profiles and SaaS by composition. The answer sets SaaS timing and residency needs (E5.6, CEO fork), not the first deployment [FEAS App. A #5] | SaaS timing (E5.6); data-residency list |
+| 38 | Enterprise buyers will run a security review of us [CV §5.4]; DC agent acceptance is open [FEAS App. A #2]; ADR-0006 (DC agent as a virtual service account) is still `proposed` | Security pack; ADR-0006 input |
 | 39 | Sets the sales-cycle timeline and contract shape [CV §5.4] | Forecast; pilot timing |
 | 40 | Qualifies the partner for a pilot and the people and environment we need | [pilot-offer-outline.md](../service/pilot-offer-outline.md) |

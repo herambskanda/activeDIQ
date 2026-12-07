@@ -1,53 +1,75 @@
 ---
-title: M1 demo script — Foundation & direction
+title: M1 demo script, Foundation and direction
 date: 2026-10-29
-updated: 2026-11-07
+updated: 2026-12-07
 status: draft
 owner: factory-director
 ---
 
-# M1 demo — Foundation & direction
+# M1 demo: Foundation and direction
 
-This script is incomplete: the director adds the other scenes when the milestone nears demo-ready. Scene 4 below is the design-prototype scene (roadmap demo criterion 4, ticket T-0672).
+**Goal.** Show the CEO, live, that the foundation stands and the direction is set: the architecture decisions are binding, a name typed
+in the real console finds the real user on a hardened Windows lab DC, the gates that are not proven have recorded fallbacks,
+and the clickable prototype shows the look and the interaction budgets. The CEO then accepts M1 or redirects.
 
-## Scene 4 — A clickable design prototype with interaction budgets
-- **Proves:** T-0672: "the stories for search, object view and the help-desk reset flow are clickable end to end"; the reset + unlock stage from the user page stays within 3 interactions.
-- **Run:** `cd web && npm run storybook`, open **Prototype / Console / End To End**. Design note: [`knowledge/product/design-system/console-prototype.md`](../../../knowledge/product/design-system/console-prototype.md). Budgets for all 20 tasks: [`top-admin-tasks-benchmark.md` §2.1](../../../knowledge/product/specs/top-admin-tasks-benchmark.md).
-- **Steps:** 1. Press `/`, type `priya r`, Enter. 2. Press `R`. 3. Type `482916` (the sample code shown in the sheet), Enter. 4. Read the counter at the top: 6 of 7, 3 of 3 from the user page. 5. Open **Reset Protected Account**, **Reset Permission Denied** and **Reset No Factor Fallback** to see the safeguards.
-- **Expected on screen:** the new passphrase with a phonetic read-out, an "unlocked" banner, and a History row.
-- **Narration:** Everything is sample data. The point is how few steps a help-desk call takes, and what the tool refuses to do.
-- **CEO decision:** accept the look and flow, or redirect (criterion 4).
+**Format.** Live (CEO C5, 2026-12-07): no recording, no `demo.mp4`. Every number on screen comes from the run itself.
+
+| | |
+|---|---|
+| Where | the build host, at its desktop (a visible Chromium); Storybook in a second browser tab |
+| Runtime | about 35 minutes: scene 1 (5), 2 (3, the run is shown, not waited for), 3 (10), 4 (7), 5 (7), 6 (3) |
+| Build SHA | **not set yet.** Set at S3 (Windows rehearsal) to the exact `git rev-parse HEAD` of the demo tree, and re-check before the sitting |
+| Rehearsed | Samba: S2. Windows dc1: S3. **Neither is recorded here until it has been seen to pass** |
+| QA tally | scenes 1 to 6: pending (QA agent record is added in S5) |
+| Related | [`epics.md`](epics.md) (every M1 epic: done or moved), `known-limitations.md` and `how-to-try.md` (written in S5) |
+
+The search page in these scenes reads the **synced inventory**, not a live LDAP query (T-1474, `web/src/modules/README.md`). After a
+fresh boot the first sync can still be running.
+
+---
+
+## Scene 1: The decisions are binding (criterion 1)
+- **Proves:** ADR-0001 (technology stack) is `accepted` and ADR-0002 (deployment model) is `ratified`, each with a fitness function that runs in CI.
+- **Show:** the `status:` line of [`0001-technology-stack.md`](../../../knowledge/development/decisions/0001-technology-stack.md) (fitness `fitness-stack`) and of [`0002-deployment-model.md`](../../../knowledge/development/decisions/0002-deployment-model.md) (fitness function section: `fitness-tenancy`, `fitness-profiles`). Run `make fitness-stack` in the repository root: it ends without `FAIL`.
+- **Say:** two self-hosted profiles (Windows installer, Linux/Docker) from one codebase, multi-tenant from migration 1, SaaS by composition, standalone from UEM. One deferral, P2-msi, expires 2027-01-30 (`tools/fitness/profiles/manifest.json`).
+- **Expected:** both ADRs show their status; `fitness-stack` passes. Record the date and the SHA when it was seen to pass: ______ (S3).
+- **CEO decision:** none; criterion 1.
 - **QA:** pending.
 
-## Scene 2 — The walking skeleton: type a name in the console, find the real user
-- **Proves:** T-0671 (roadmap demo criterion 2): the real console calls the real API, which reads a real lab DC with a service account that is not a Domain Admin.
-- **Run:** `lab/e2e/run-skeleton-proof.sh samba` (any host with Docker, after `make lab-up`) or `lab/e2e/run-skeleton-proof.sh windows` (VM 119; see runbook `windows-lab.md` §14).
-- **Evidence:** [`factory/demos/evidence/T-0671/`](../evidence/T-0671/). Windows lab (dc1, VM 119, WS2025): screen video [`windows-run.webm`](../evidence/T-0671/windows-run.webm) (sign-in, type `lab-user-01`, the real user appears; no lab password on screen), screenshots `windows-1-signed-in-idle.png`, `windows-2-found.png`, `windows-3-no-match.png`, `windows-server.log.txt` (scanned: no lab password), and the dc1 proof before the run [`windows-dc1-before.txt`](../evidence/T-0671/windows-dc1-before.txt) and after it [`windows-dc1-proof.txt`](../evidence/T-0671/windows-dc1-proof.txt): LDAPServerIntegrity=2 and LdapEnforceChannelBindingTokens=2 both times, `svc-activediq` token = Domain Users + Users only (Domain Admin: NO, Tier-0 groups: none), no events 2887/3039/3074/3075 in the run window. The server's own bind is a simple bind over verified LDAPS (D-0020): it does not use channel binding; channel binding on the GSSAPI path is proven by T-0148. Samba lab: `samba-2-found.png`, `samba-server.log.txt`.
+## Scene 2: The walking skeleton, scripted (criterion 2)
+- **Proves:** the real console calls the real API, which reads a real lab DC with a service account that is not a Domain Admin. On Windows the server binds with the `svc-activediq` **keytab** (Kerberos with channel binding, T-1267), not a password.
+- **Run:** `lab/e2e/run-skeleton-proof.sh windows` (dc1; holds the dc1 lock; first step `dc1-policy check`, which stops the run unless LDAP signing and channel binding are both at 2) or `lab/e2e/run-skeleton-proof.sh samba` (after `make lab-up`). Output: `factory/demos/evidence/M1/` (set `ADIQ_E2E_EVIDENCE_DIR`; never overwrite the old runs under `T-0671/` and `T-1350/`).
+- **The server log is saved only after two scans:** no lab password is in it (fixed-string), and none of the keytab's contents is in it (`lab/e2e/keytab-log-scan.py`, run with `python3 -I`: refuses the whole file in base64 and any 16-byte window of the keytab that is not all printable text, raw or as hex). The scan is tested offline by `lab/windows/tests/test_keytab_log_scan.sh`. **At S3, run it once by hand on a copy of the real server log with 16 key bytes of the real keytab appended as hex and write the outcome here:** ______.
+- **Evidence from older builds** (the page then read live LDAP; shown only as history): `factory/demos/evidence/T-0671/` and `T-1350/`. Fresh evidence: ______ (S3).
+- **Say:** dc1 (Windows Server 2025) enforces signing and channel binding; before and after the run `windows-dc1-proof.txt` shows `LDAPServerIntegrity=2`, `LdapEnforceChannelBindingTokens=2`, the service account is Domain Users + Users only, and the Directory Service log has no events 2887, 3039, 3074 or 3075 in the run window. The Kerberos + channel-binding bind itself is proven by T-0148 and T-0566, and the lab server now uses the same bind (T-1267). The older note that the skeleton uses a simple bind (D-0020) no longer applies on Windows; the Samba lab keeps its password bind.
+- **Expected:** `walking-skeleton` passes with `--retries=0`, twice in a row from a clean boot, and the real user `lab-user-01` is on screen.
 - **CEO decision:** accept the skeleton, or redirect (criterion 2).
 - **QA:** pending.
 
-## Live demo — boot the real server against dc1 and find lab-user-01 by hand (T-1350)
-- **Proves:** the same thing as Scene 2, but a person does it: a real lab-built server on dc1 (VM 119, Windows Server 2025, LDAP signing and channel binding enforced), the real console, `lab-user-01` typed by hand, the real user on screen.
-- **Where:** the build host (`khushi@` the lab box), at its desktop: the browser is a visible Chromium on that host. Needs Docker, Go, Node, a desktop session (`echo $DISPLAY` is not empty), `npm ci --prefix web` done once and `make playwright-install` done once. The server's certificate is trusted by that browser only (its key is pinned); another browser will warn.
-- **Sign-in, honestly:** the console signs in with a password, then a passkey (or a TOTP code). There is no passkey registration screen yet (T-0573), so the demo uses a **lab passkey**: the helper makes a throw-away console account and a passkey for it, puts the private half in Chromium's virtual authenticator, and types the account name and password for you. You click **Use a security key**. Nothing secret is printed: the account password is random, typed by the helper, and shown masked; the dc1 service-account password is read from the lab env file into an environment variable and is never echoed.
+## Scene 3: The hand run: boot the real server on dc1 and find the user yourself
+- **Proves:** the same as scene 2, but a person does it: a lab-built server on dc1 (VM 119), the real console, `lab-user-01` typed by hand, the real user on screen.
+- **Where:** the build host at its desktop (`echo $DISPLAY` is not empty). Needs Docker, Go, Node, `npm ci --prefix web` once and `make playwright-install` once. The server's certificate is trusted by that browser only; another browser will warn.
+- **Sign-in, honestly:** the console signs in with a password, then a passkey or an authenticator code. There is no passkey registration screen yet (T-0573), so the demo uses a **lab passkey**: the helper makes a throw-away console account and a passkey for it, holds the private half in Chromium's virtual authenticator, and types the account name and password for you (masked). You click **Use a security key**. The dc1 service identity is a keytab file read from the main checkout; no password is exported, and nothing secret is printed.
 
 **Before you start (30 s)**
-1. dc1 answers: `ip neigh show 192.168.1.250` shows `lladdr bc:24:11:6e:fd:32`, and `nc -zw3 192.168.1.250 636 && echo up` prints `up`. If not, see "If dc1 does not answer" below.
-2. Nobody else is using dc1: step 2 takes the shared dc1 lock and tells you who holds it if it is busy (it waits up to an hour).
+1. dc1 answers: `ip neigh show 192.168.1.250` shows `lladdr bc:24:11:6e:fd:32`, and `nc -zw3 192.168.1.250 636 && echo up` prints `up`. If not, see "If dc1 does not answer".
+2. The keytab exists: `test -s /home/khushi/AD/activeDIQ/lab/windows/.win-lab-svc.keytab && echo keytab present`. If not, or if dc1 was rebuilt: `lab/windows/bin/gssapi-lab keytab` (under the dc1 lock; rehearsed in S3).
+3. Nobody else uses dc1: step 2 below takes the shared dc1 lock and tells you who holds it (it waits up to an hour).
 
-**Commands** (run from the repository root, one terminal; paste in order)
+**Commands** (repository root of the demo tree, one terminal, in order)
 
 ```bash
-# 1. Where the lab credentials live: the MAIN checkout (gitignored files; never copy them into a worktree).
+# 1. Lab files live in the MAIN checkout (gitignored; never copy them into a worktree). Only paths are exported.
 MAIN=/home/khushi/AD/activeDIQ
 export WIN_LAB_DC_ADDR=192.168.1.250 WIN_LAB_TLS_NAME=dc1.win.activediq.test WIN_LAB_CA="$MAIN/lab/windows/.win-lab-ca.pem"
-export WIN_LAB_SVC_PASSWORD="$(sed -n 's/^WIN_LAB_SVC_PASSWORD=//p' "$MAIN/lab/windows/.win-lab.env" | head -1 | tr -d '"')"
-test -n "$WIN_LAB_SVC_PASSWORD" && echo "lab env loaded (value not shown)"
+export WIN_LAB_SVC_KEYTAB="$MAIN/lab/windows/.win-lab-svc.keytab"
+unset WIN_LAB_SVC_PASSWORD
+test -s "$WIN_LAB_SVC_KEYTAB" && echo "keytab found (contents not shown)"
 
-# 2. Take the dc1 lock for the whole demo. This opens a new shell; everything below runs inside it, `exit` releases the lock.
-DIQ_DC1_LOCK_WHO="M1 live demo (T-1350) $(id -un)" lab/windows/bin/with-dc1-lock -- bash
+# 2. Take the dc1 lock for the whole demo. This opens a new shell; `exit` releases the lock.
+DIQ_DC1_LOCK_WHO="M1 live demo $(id -un)" lab/windows/bin/with-dc1-lock -- bash
 
-# 3. Boot the real server (builds the console and the lab server, starts PostgreSQL in Docker, activates the dc1 connection, listens).
+# 3. Boot the real server (builds the console and the lab server, starts PostgreSQL in Docker, binds to dc1, listens).
 DEMO=$(lab/e2e/boot-lab-server.sh up)      # about 1-3 minutes; prints the directory it used
 . "$DEMO/env"                              # ADIQ_BASE_URL=https://localhost:<port>, the server binary, its certificate
 
@@ -56,27 +78,65 @@ cd web && ADIQ_DEMO=1 npx playwright test demo-console --retries=0; cd ..
 ```
 
 **What you do and see**
-1. A Chromium window opens on the sign-in screen, the name and masked password already filled, and stops at **Use a security key**. The terminal says which window to use.
-2. Click **Use a security key**. The console opens on **Users** with the search box.
-3. Type `lab-user-01`. One row appears, **Enabled**, from dc1. Type `no-such-user-zz` to show the empty state.
-4. Close the Chromium window when you are done (the `npx playwright` command then ends).
+1. A Chromium window opens on the sign-in screen, the name and masked password filled in, and stops at **Use a security key**.
+2. Click **Use a security key**. The console opens on **Users**.
+3. **If the list is empty, the first sync is still running: wait and reload.** (The page reads the synced inventory; the first sync after a boot takes from under a minute to several minutes, depending on the directory size.) Type `lab-user-01`. One row appears, **Enabled**, from dc1. Type `no-such-user-zz` to show the empty state.
+4. Close the Chromium window when you are done; the `npx playwright` command then ends.
 
-**Stop the demo** (always; it leaves a PostgreSQL container and the server running otherwise)
+**Stop the demo** (always: it leaves a PostgreSQL container and the server running otherwise)
 ```bash
 lab/e2e/boot-lab-server.sh down "$DEMO"    # stops the server, removes the PostgreSQL container
 exit                                       # leaves the locked shell: dc1 is free for the others
-rm -rf "$DEMO"                             # optional: the per-boot database password and KEK passphrase live there
+rm -rf "$DEMO"                             # the per-boot database password and KEK passphrase live there
 ```
-If the terminal was closed first: `docker ps --filter ancestor=postgres:16-alpine` shows the container, `docker stop <id>` removes it, and `pkill -f 'tmp.*/server$'` is NOT safe on a shared host: kill only the pid in `$DEMO/server.pid`.
+If the terminal was closed first: `docker ps --filter ancestor=postgres:16-alpine` shows the container, `docker stop <id>` removes it, and kill only the pid in `$DEMO/server.pid` (a `pkill` by name is not safe on a shared host).
 
-**If dc1 does not answer** (boot prints `the server exited` or the log says it cannot reach the directory)
-1. `ping -c1 192.168.1.250 >/dev/null; ip neigh show 192.168.1.250`. A healthy dc1 prints `lladdr bc:24:11:6e:fd:32 REACHABLE` (or `STALE`, which is fine). `FAILED` or `INCOMPLETE`: the VM is off or asleep. Start it (`lab/proxmox/bin/proxmox-lab start 119`, runbook `windows-lab.md` §10) and wait about two minutes for Active Directory to come up, then try again.
-2. A **different** MAC at 192.168.1.250: the address moved (it has before, A-0032) and something else holds it. Do not use it. Find dc1: `ip neigh | grep -i bc:24:11:6e:fd:32` prints its current IP; export that as `WIN_LAB_DC_ADDR` and go back to step 3.
-3. Still nothing: `lab/windows/bin/dc1-policy check` (under the lock) says whether dc1 is serving LDAPS with signing required; the server log is `$DEMO/server.log` (it never contains the lab password).
+**If dc1 does not answer** (boot prints `the server exited`, or the log says it cannot reach the directory)
+1. `ping -c1 192.168.1.250 >/dev/null; ip neigh show 192.168.1.250`. A healthy dc1 prints `lladdr bc:24:11:6e:fd:32 REACHABLE` (or `STALE`). `FAILED` or `INCOMPLETE`: the VM is off. Start it (`lab/proxmox/bin/proxmox-lab start 119`, runbook [`windows-lab.md`](../../../knowledge/development/runbooks/windows-lab.md) section 10) and wait about two minutes for Active Directory.
+2. A **different** MAC at 192.168.1.250: the address moved (it has, A-0032). Do not use it. `ip neigh | grep -i bc:24:11:6e:fd:32` prints dc1's current IP; export it as `WIN_LAB_DC_ADDR` and go back to step 3.
+3. Still nothing: `lab/windows/bin/dc1-policy check` (under the lock) says whether dc1 serves LDAPS with signing required. The server log is `$DEMO/server.log` (it holds neither the password nor the keytab contents).
+4. The server boots but says the bind was refused: the keytab is stale (its key version no longer matches dc1). Remake it with `lab/windows/bin/gssapi-lab keytab` under the lock, then boot again. A server whose bind was refused stays refused until it is restarted (M1-F3).
 
-**Rehearsal without a person** (QA and the evidence): the same commands, with step 4 replaced by
-`ADIQ_DEMO_SCRIPTED=1 ADIQ_E2E_EVIDENCE_DIR=../factory/demos/evidence/T-1350 ADIQ_DEMO=1 xvfb-run -a npx playwright test demo-console --retries=0`.
-The spec then clicks the key and types the name itself, records a video, and fails unless the real user is in the API response and on screen.
-- **Evidence:** [`factory/demos/evidence/T-1350/`](../evidence/T-1350/)
+**Fallback if the live run fails on the day:** the scripted run (below) on the same boot, or the evidence of the last good rehearsal in `factory/demos/evidence/M1/`.
+
+**Rehearsal without a person** (QA and evidence): the same commands, with step 4 replaced by
+`ADIQ_DEMO_SCRIPTED=1 ADIQ_E2E_EVIDENCE_DIR=../factory/demos/evidence/M1 ADIQ_DEMO=1 xvfb-run -a npx playwright test demo-console --retries=0`.
+The spec clicks the key and types the name itself, records a video, and fails unless the real user is in the API response and on screen. After S2 it waits for the first sync (bound 90 s, the same as `tools/fitness/host/hostcheck/p6.go`).
+- **Evidence:** `factory/demos/evidence/M1/` (S3); the old hand-run path from T-1350 is in `factory/demos/evidence/T-1350/`.
 - **CEO decision:** accept the hand-run path, or redirect.
+- **QA:** pending. A person closing the window (the real hand run) has been exercised only by the scripted spec so far; the one hand run is done in S3.
+
+## Scene 4: The gates, and what stands in for the ones not proven (criterion 3)
+Show [`decisions-log.md`](../../../knowledge/memory/decisions-log.md), entries of 2026-12-07. Say plainly which is proven and which is a fallback.
+
+| Gate | State | What to say |
+|---|---|---|
+| 3a LDAP signing and channel binding under "Always" on WS2025 and Samba | **Proven** | T-0148 and T-0566 acceptance runs (`knowledge/development/runbooks/windows-lab-runs/`); scene 2 shows dc1 at signing 2, CBT 2 and no 2887/3039/3074 events |
+| 3b Graph + Exchange Online certificate sign-in from a Linux container | **Not run. Fallback:** deferred past M1 | There is no Entra tenant (deferred, A-0026) and no Exchange code yet; T-0440 ran against a fake Microsoft server and T-0302 is a deny list, so neither proves it. Nothing is claimed about a Microsoft login from Linux. The smoke test is the first Entra action after M1 acceptance; the tenant action is re-filed then |
+| 3c Effective permissions against Windows (ENH-08 golden test) | **Not run. Fallback:** deferred to the milestone that ships ENH-08 | Only attribute reads are proven (`internal/connector/ad/windows_lab_dcrights_test.go`). The 1,000-case comparison with Windows Effective Access that the feasibility study asks for was never run. M1 claims attribute reads, nothing about computed rights |
+| 3d Windows LAPS decryption from Linux | **Fallback (2026-11-02)** | Still `[UNVERIFIED]`; resolved before any feature shows a LAPS password |
+
+The 2026-11-02 log entry said every other gate was green; that was wrong for 3b and unproven for 3c, and the entry is corrected in the log (2026-12-07). Say so first.
+- **CEO decision:** accept the three fallbacks (3b, 3c, 3d), or redirect. Whatever is said is written in the log verbatim.
+- **QA:** pending.
+
+## Scene 5: The clickable prototype (criterion 4)
+- **Proves:** the stories for search, the user page and the help-desk reset are clickable end to end, within the interaction budgets. The CEO has already accepted the look (Q-A, 2026-12-07): Harbor Teal, the search-first home. The banner no longer carries the "PROTOTYPE · SAMPLE DATA" label; the interaction counter stays.
+- **Run:** `cd web && npm run storybook`, open **Prototype / Console / End To End**. Design note: [`console-prototype.md`](../../../knowledge/product/design-system/console-prototype.md). Budgets for all 20 tasks: [`top-admin-tasks-benchmark.md` section 2.1](../../../knowledge/product/specs/top-admin-tasks-benchmark.md).
+- **Steps:** 1. Press `/`, type `priya r`, wait for the row, Enter. 2. Press `R`. 3. Type `482916` (the sample code shown in the sheet), Enter. 4. Read the counter at the top: **6 of 7** for the whole task (ManageEngine: 8), **3 of 3** from the user page. 5. Close the sheet (Esc) and press **Restart**: the counter returns to 0 of 7. 6. Open **Reset Protected Account**, **Reset Permission Denied** and **Reset No Factor Fallback** to see the safeguards.
+- **Expected on screen:** the new passphrase with a phonetic read-out, an "unlocked" banner, a History row. Every name, code and number is sample data from `web/src/prototype/fixtures.ts`; it is not the product screen.
+- **Checked in S1 (2026-12-07, Storybook build, headless Chromium at 1440 x 900):** the counter read 1, 3 and 6 of 7 and 3 of 3 from the user page as above; Restart brought it to 0; every control tried on the home and the reset stories changed the screen (tabs, copy link, new code, cancel, approval requests, close, copy password, hide, done); no console errors. Screenshots: `/home/khushi/AD/workflow/logs/f4-s1/`. An automated test (`web/src/prototype/Console.test.tsx`) covers the missing label, the counter and the 3-interaction reset. A full pass over the UI checklist (themes, widths, axe) is the QA agent's, in S5.
+- **CEO decision:** the look is accepted; confirm the flow and the budgets, or redirect.
+- **QA:** pending (S5).
+
+## Scene 6: Close
+1. M1 against the six criteria, using the table in [`epics.md`](epics.md): 1 met; 2 re-proved today (scenes 2 and 3); 3 with the fallbacks of scene 4; 4 look accepted; **5 moved to M2** (the ADManager Plus timing needs a fresh trial, about 2 h of the CEO's time); **6 deferred** (the partner questionnaire is refreshed, not sent).
+2. Moved out of M1 with reasons, in `epics.md`: E1.2 golden-fixture recorder and Windows CI runner, E1.3 ADAP/ADSSP installs and importer study, E1.5 (LSA signing is research only), E1.8, E1.10 pentest vendor and per-merge SBOM. T-1653 and T-2626 are dropped.
+3. **Known limits to say out loud** (the full list is `known-limitations.md`, S5):
+   - After a domain controller outage, the production server does not reconnect by itself; the lab server does (M1-F3). The production fix is the first M2 item (C1).
+   - A lab server whose service password was refused needs a restart after the password is fixed. Kerberos refusals still back off 2 to 10 s and retry.
+   - A silent network cut (no TCP close) is not detected; a refused keytab is not recognised as such and is retried on the backoff.
+   - First sync speed: the S2 rehearsal measured about 6 min 15 s for the standard Samba tier (5,022 users, about 17 objects/s) and about 37 s for the small tier (S2 record; to be confirmed by S5). The bounded wait in the tests is 90 s, so rehearsal uses the small tier; an M2 performance item.
+4. **Questions for the CEO:** (a) Accept M1, with the fallbacks 3b, 3c, 3d? (b) Confirm the flow and budgets of the prototype (the look is accepted). (c) The partner questionnaire goes out only after your OK on the final text: say yes or change it.
+5. After acceptance: the Entra tenant action is re-filed (A-0026); the answers are written to `decisions-log.md` verbatim.
 - **QA:** pending.

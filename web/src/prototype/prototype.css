@@ -22,14 +22,6 @@
 .pt__meter strong {
   color: var(--diq-text);
 }
-.pt__tag {
-  font-weight: var(--diq-weight-semibold);
-  letter-spacing: var(--diq-tracking-label);
-  text-transform: uppercase;
-  color: var(--diq-warn);
-  background: var(--diq-warn-bg);
-  padding: 2px var(--diq-space-2);
-}
 .pt__top {
   height: var(--diq-topbar-h);
   display: flex;
