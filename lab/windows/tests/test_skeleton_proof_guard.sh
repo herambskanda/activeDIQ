@@ -11,6 +11,8 @@
 #   4. order: the first thing run under the lock is `dc1-policy check`, before the lab env is read or anything is booted
 #   5. no `|| true` / continue-on-error on the call (static read of the script)
 #   6. the Samba run does not need dc1 and does not call dc1-policy
+#   7. (M1-F4 S1) the server gets the keytab (WIN_LAB_SVC_KEYTAB, default beside the env file) and no service password
+#   8. (M1-F4 S1) a server log holding keytab bytes is refused and not saved; a missing keytab stops the run before boot
 # Sabotage: SCRIPT=<path to a copy without the guard> must make cases 1, 2 and 4 FAIL (see the advance note).
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -21,9 +23,11 @@ fails=0
 ok()  { echo "ok   $*"; }
 bad() { echo "FAIL $*"; fails=$((fails+1)); }
 
+# DIQ_DC1_PREFLIGHT_DONE=1 below: the real with-dc1-lock would run dc1-preflight (not copied into the tree; it needs the network).
 # A throwaway repo tree: <T>/tree/lab/{e2e,windows/bin} + web/, stubs record into $T/calls.
 TREE="$T/tree"; mkdir -p "$TREE/lab/e2e" "$TREE/lab/windows/bin" "$TREE/web" "$T/stubs"
 cp "$SCRIPT" "$TREE/lab/e2e/run-skeleton-proof.sh"
+cp "$REPO/lab/e2e/keytab-log-scan.py" "$TREE/lab/e2e/keytab-log-scan.py"
 cp "$REPO/lab/windows/bin/with-dc1-lock" "$TREE/lab/windows/bin/with-dc1-lock"
 cat > "$TREE/lab/windows/bin/dc1-policy" <<'EOF'
 #!/usr/bin/env bash
@@ -38,7 +42,7 @@ EOF
 cat > "$TREE/lab/e2e/boot-lab-server.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "boot-lab-server $1" >> "$STUB_CALLS"
-if [ "$1" = up ]; then mkdir -p "$2"; echo "server started" > "$2/server.log"; : > "$2/env"; fi
+if [ "$1" = up ]; then mkdir -p "$2"; echo "server started" > "$2/server.log"; [ -z "${STUB_LOG_EXTRA:-}" ] || cat "$STUB_LOG_EXTRA" >> "$2/server.log"; : > "$2/env"; fi
 exit 0
 EOF
 cat > "$TREE/lab/windows/bin/skeleton-proof-evidence" <<'EOF'
@@ -48,16 +52,19 @@ EOF
 cat > "$T/stubs/npx" <<'EOF'
 #!/usr/bin/env bash
 echo "npx $*" >> "$STUB_CALLS"
+echo "env keytab=${WIN_LAB_SVC_KEYTAB:-} svcpw=${WIN_LAB_SVC_PASSWORD:+set}" >> "$STUB_CALLS"
 exit 0
 EOF
 chmod +x "$TREE"/lab/windows/bin/* "$TREE/lab/e2e/"*.sh "$T/stubs/npx"
 # A lab env file whose reading is observable: the guard must run before the script touches it.
 LABENV="$T/win-lab.env"; printf 'WIN_LAB_SVC_PASSWORD="svc-secret-for-test"\nWIN_LAB_ADMIN_PASSWORD="adm-secret-for-test"\n' > "$LABENV"
 : > "$T/ca.pem"
+# The lab keytab beside the env file (what `gssapi-lab keytab` writes): random bytes, 0600.
+python3 -I -c 'import os,sys;open(sys.argv[1],"wb").write(b"\x05\x02WIN.TEST"+os.urandom(64))' "$T/.win-lab-svc.keytab"; chmod 600 "$T/.win-lab-svc.keytab"
 
 run_windows() {  # $1 = STUB_DC1; sets rc, out (stdout+stderr), $T/calls
   : > "$T/calls"
-  out="$(env -u DIQ_DC1_LOCK_HELD STUB_CALLS="$T/calls" STUB_DC1="$1" DIQ_DC1_LOCK="$T/dc1.lock" DIQ_DC1_LOCK_WAIT=30 \
+  out="$(env -u DIQ_DC1_LOCK_HELD DIQ_DC1_PREFLIGHT_DONE=1 STUB_CALLS="$T/calls" STUB_DC1="$1" DIQ_DC1_LOCK="$T/dc1.lock" DIQ_DC1_LOCK_WAIT=30 \
          PATH="$T/stubs:$PATH" WIN_LAB_ENV="$LABENV" WIN_LAB_CA="$T/ca.pem" \
          ADIQ_E2E_EVIDENCE_DIR="$T/evidence" \
          bash "$TREE/lab/e2e/run-skeleton-proof.sh" windows 2>&1)"
@@ -103,6 +110,32 @@ env_ln="$(grep -n 'sed -n .s/^WIN_LAB_SVC_PASSWORD' "$SCRIPT" | head -1 | cut -d
 if grep -q 'samba)' "$SCRIPT"; then
   sed -n '/^samba)/,/^  ;;/p' "$SCRIPT" | grep -q 'dc1-policy' && bad "the samba branch calls dc1-policy" || ok "the samba branch does not call dc1-policy"
 fi
+
+# 7. keytab, not password
+run_windows 2/2
+grep -q "^env keytab=$T/.win-lab-svc.keytab svcpw=$" "$T/calls" \
+  && ok "the server env has WIN_LAB_SVC_KEYTAB (default beside the env file) and no WIN_LAB_SVC_PASSWORD" \
+  || bad "server env wrong: $(grep '^env ' "$T/calls")"
+OTHER="$T/other.keytab"; cp "$T/.win-lab-svc.keytab" "$OTHER"
+: > "$T/calls"
+out="$(env -u DIQ_DC1_LOCK_HELD DIQ_DC1_PREFLIGHT_DONE=1 STUB_CALLS="$T/calls" STUB_DC1=2/2 DIQ_DC1_LOCK="$T/dc1.lock" DIQ_DC1_LOCK_WAIT=30 PATH="$T/stubs:$PATH" \
+       WIN_LAB_ENV="$LABENV" WIN_LAB_CA="$T/ca.pem" WIN_LAB_SVC_KEYTAB="$OTHER" WIN_LAB_SVC_PASSWORD=ambient-secret ADIQ_E2E_EVIDENCE_DIR="$T/evidence" \
+       bash "$TREE/lab/e2e/run-skeleton-proof.sh" windows 2>&1)"; rc=$?
+grep -q "^env keytab=$OTHER svcpw=$" "$T/calls" && ok "WIN_LAB_SVC_KEYTAB set by the caller is kept; an ambient service password is dropped" || bad "override/unset wrong: $(grep '^env ' "$T/calls") rc=$rc"
+
+# 8. the log scan and the missing keytab
+head -c 16 "$T/.win-lab-svc.keytab" >/dev/null
+python3 -I -c 'import sys;d=open(sys.argv[1],"rb").read();sys.stdout.buffer.write(d[20:36]+b"\n")' "$T/.win-lab-svc.keytab" > "$T/leak.txt"
+rm -rf "$T/evidence"; : > "$T/calls"
+out="$(env -u DIQ_DC1_LOCK_HELD DIQ_DC1_PREFLIGHT_DONE=1 STUB_CALLS="$T/calls" STUB_DC1=2/2 STUB_LOG_EXTRA="$T/leak.txt" DIQ_DC1_LOCK="$T/dc1.lock" DIQ_DC1_LOCK_WAIT=30 PATH="$T/stubs:$PATH" \
+       WIN_LAB_ENV="$LABENV" WIN_LAB_CA="$T/ca.pem" ADIQ_E2E_EVIDENCE_DIR="$T/evidence" bash "$TREE/lab/e2e/run-skeleton-proof.sh" windows 2>&1)"; rc=$?
+[ "$rc" != 0 ] && ok "keytab bytes in the server log: exit $rc" || bad "keytab bytes in the log but the script exited 0"
+[ ! -e "$T/evidence/windows-server.log.txt" ] && ok "the leaking log was not saved" || bad "the leaking log was saved"
+mv "$T/.win-lab-svc.keytab" "$T/kt.moved"; : > "$T/calls"
+out="$(env -u DIQ_DC1_LOCK_HELD DIQ_DC1_PREFLIGHT_DONE=1 STUB_CALLS="$T/calls" STUB_DC1=2/2 DIQ_DC1_LOCK="$T/dc1.lock" DIQ_DC1_LOCK_WAIT=30 PATH="$T/stubs:$PATH" \
+       WIN_LAB_ENV="$LABENV" WIN_LAB_CA="$T/ca.pem" ADIQ_E2E_EVIDENCE_DIR="$T/evidence2" bash "$TREE/lab/e2e/run-skeleton-proof.sh" windows 2>&1)"; rc=$?
+[ "$rc" != 0 ] && grep -q 'gssapi-lab keytab' <<<"$out" && ok "no keytab: stops with the remedy named" || bad "no-keytab case wrong (rc=$rc): $out"
+grep -q '^boot-lab-server' "$T/calls" && bad "the server booted without a keytab" || ok "nothing booted without a keytab"
 
 echo
 [ "$fails" = 0 ] && echo "all skeleton-proof guard cases passed" || echo "$fails case(s) FAILED"

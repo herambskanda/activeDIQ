@@ -6,11 +6,13 @@
 #   lab/e2e/run-skeleton-proof.sh samba     the Samba lab of this worktree (make lab-up)
 #
 # windows needs, from the MAIN checkout (gitignored, absolute): WIN_LAB_ENV, WIN_LAB_CA; WIN_LAB_DC_ADDR,
-# WIN_LAB_TLS_NAME default to 192.168.1.250 / dc1.win.activediq.test. The run holds with-dc1-lock for its whole
+# WIN_LAB_TLS_NAME default to 192.168.1.250 / dc1.win.activediq.test. The server binds with the svc-activediq keytab
+# (T-1267, as lab/e2e/live-user-search.sh does): WIN_LAB_SVC_KEYTAB defaults to .win-lab-svc.keytab beside WIN_LAB_ENV
+# (made by lab/windows/bin/gssapi-lab keytab); no service password reaches the server. The run holds with-dc1-lock for its whole
 # length (runbook windows-lab.md section 10) and also writes the read-only dc1 proof. Its first step under the lock is
 # lab/windows/bin/dc1-policy check (T-1273): dc1 not at LDAPServerIntegrity=2 / CBT=2 stops the run before the server boots.
 # Evidence lands in factory/demos/evidence/T-0671/ (override: ADIQ_E2E_EVIDENCE_DIR). The server log is saved only
-# after a scan proves none of the lab passwords is in it.
+# after a scan proves none of the lab passwords, and none of the keytab's contents (lab/e2e/keytab-log-scan.py), is in it.
 set -euo pipefail
 mode="${1:-}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -32,15 +34,18 @@ windows)
   export WIN_LAB_DC_ADDR="${WIN_LAB_DC_ADDR:-192.168.1.250}" WIN_LAB_TLS_NAME="${WIN_LAB_TLS_NAME:-dc1.win.activediq.test}"
   svcpw="$(sed -n 's/^WIN_LAB_SVC_PASSWORD=//p' "$WIN_LAB_ENV" | head -1 | tr -d '"')"
   adminpw="$(sed -n 's/^WIN_LAB_ADMIN_PASSWORD=//p' "$WIN_LAB_ENV" | head -1 | tr -d '"')"
-  [ -n "$svcpw" ] || die "WIN_LAB_SVC_PASSWORD missing from $WIN_LAB_ENV"
-  export WIN_LAB_SVC_PASSWORD="$svcpw"
+  # The service password is only read to scan the log for it; the server gets the keytab instead (T-1267).
+  unset WIN_LAB_SVC_PASSWORD
+  export WIN_LAB_SVC_KEYTAB="${WIN_LAB_SVC_KEYTAB:-$(dirname "$WIN_LAB_ENV")/.win-lab-svc.keytab}"
+  [ -s "$WIN_LAB_SVC_KEYTAB" ] || die "no keytab at $WIN_LAB_SVC_KEYTAB: run lab/windows/bin/gssapi-lab keytab"
+  keytab="$WIN_LAB_SVC_KEYTAB"
   ;;
 samba)
   [ -f "$root/lab/.lab.env" ] || die "no lab/.lab.env: run make lab-up"
   # shellcheck disable=SC1091
   set -a; . "$root/lab/.lab.env"; set +a
   export LAB_CA="$root/lab/.lab-ca.pem"
-  svcpw="$LAB_SVC_PASSWORD"; adminpw="$LAB_ADMIN_PASSWORD"
+  svcpw="$LAB_SVC_PASSWORD"; adminpw="$LAB_ADMIN_PASSWORD"; keytab=""
   # The Samba seed has no lab-user-01 (the Windows lab's name); create it, idempotently, in the managed OU.
   if ! docker exec "$LAB_CONTAINER" samba-tool user show lab-user-01 >/dev/null 2>&1; then
     docker exec "$LAB_CONTAINER" samba-tool user create lab-user-01 --random-password --userou=OU=Managed >/dev/null
@@ -72,6 +77,10 @@ rc=0
 for s in "$svcpw" "$adminpw"; do
   if [ -n "$s" ] && grep -qF -- "$s" "$dir/server.log"; then die "a lab password is in the server log: not saving it"; fi
 done
+# A fixed-string grep cannot find key bytes: the scan looks for the keytab's contents, raw, hex and base64 (python3 -I).
+if [ -n "$keytab" ]; then
+  python3 -I "$root/lab/e2e/keytab-log-scan.py" "$keytab" "$dir/server.log" || die "keytab contents are in the server log (or the scan could not run): not saving it"
+fi
 grep -v '^$' "$dir/server.log" > "$ADIQ_E2E_EVIDENCE_DIR/$mode-server.log.txt"
 if [ "$mode" = windows ]; then
   python3 "$root/lab/windows/bin/skeleton-proof-evidence" > "$ADIQ_E2E_EVIDENCE_DIR/windows-dc1-proof.txt" || rc=1
