@@ -119,6 +119,7 @@ type Server struct {
 	Image   string
 
 	id, addr  string
+	shared    bool // attached to the gate's shared server (attachShared): cluster-wide state is every package's
 	slot      bool // this server holds a harnessdocker PostgreSQL slot until stop
 	adminPass string
 	ownerPass string
@@ -716,6 +717,9 @@ func ChannelBreaches() []Breach {
 // cluster-level roles and grants it touches never leak into the next test.
 func (d *Database) Break(t testing.TB, b Breach) {
 	t.Helper()
+	if d.s.shared {
+		t.Fatalf("storetest: Break changes roles and grants of the whole cluster; on the gate's shared server it reaches every package running at the same time. This package's TestMain must call storetest.MainIsolated")
+	}
 	ctx := context.Background()
 	run := func(stmts []string) error {
 		c, err := d.Admin(ctx)
