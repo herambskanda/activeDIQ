@@ -9,9 +9,10 @@ dc1 = VM 119, 192.168.1.250, Windows Server 2025. Times are UTC, from dc1's cloc
 | `live-user-search/` | `lab/e2e/live-user-search.sh` under the dc1 lock | **FAILED** (see below). The dc1 side passed: policy enforced, events 2887/3039/3074 all 0, service account in no admin group |
 | `hand-walk/` | one hand walk of the script.md scene 3 path, a Playwright-driven visible Chromium (virtual lab passkey), one boot, about 6 min 20 s | passed; screenshots only |
 
-`live-user-search` failed because `web/e2e/live-user-search.spec.ts` types the name once and waits 5 s, with no first-sync wait (S2 added the wait only to
-`walking-skeleton.spec.ts` and `demo-console.spec.ts`). On dc1 the first sync takes about 6 minutes, so the search was still empty. This is a test defect, not a product
-defect; it was not fixed here (S3 changes docs and evidence only). The run is kept, not re-run for a pass.
+`live-user-search` failed in this run. `web/e2e/live-user-search.spec.ts` then had no first-sync wait (S2 added it only to
+`walking-skeleton.spec.ts` and `demo-console.spec.ts`); 801f741de added it, and the rerun passed: see `../s3-2026-12-07-live-search/`.
+**Cause not proven:** the first sync on dc1 took about 6 minutes in the hand walk, but in `skeleton-1` the scoped search returned 12,558 entries
+2 s after start, so a still-running sync may not explain this failure. The run is kept as failed evidence, not re-run in place.
 
 Not committed: the Playwright videos (`windows-run.webm`), because their frames were not reviewed for secrets. Every text file here was scanned for the
 lab passwords from the env file (fixed strings) and with `lab/e2e/keytab-log-scan.py` against the real keytab: no hit.
