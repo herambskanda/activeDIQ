@@ -150,22 +150,32 @@ func TestCounterWindowReset(t *testing.T) {
 }
 
 // The window slides: attempts each spaced under the window still accumulate, though the first is
-// older than the window by the time of the last.
+// older than the window by the time of the last. Each gap is two thirds of the window, so a take may be
+// delayed by a third of it (2 s) on a loaded host before the count would restart; the two gaps together
+// are well over the window, so a fixed window would have reset.
 func TestCounterWindowSliding(t *testing.T) {
+	const (
+		window = 6 * time.Second
+		gap    = 4 * time.Second
+	)
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
-		c := e.node(t, fixedThreshold{n: 3, obs: 2 * time.Second, known: true}, 0)
+		c := e.node(t, fixedThreshold{n: 3, obs: window, known: true}, 0)
 		ctx := context.Background()
+		first := time.Now()
 		if err := c.Take(ctx, e.a, "corp", key1); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(1200 * time.Millisecond)
+		time.Sleep(gap)
 		if err := c.Take(ctx, e.a, "corp", key1); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(1200 * time.Millisecond) // 2.4s after the first: a fixed window would have reset
+		time.Sleep(gap)
 		if err := c.Take(ctx, e.a, "corp", key1); !errors.Is(err, ErrADAttemptsRefused) {
 			t.Fatalf("third attempt = %v; want refused (window must slide)", err)
+		}
+		if el := time.Since(first); el <= window {
+			t.Fatalf("only %v passed since the first attempt; the test proves nothing unless it exceeds the %v window", el, window)
 		}
 	})
 }

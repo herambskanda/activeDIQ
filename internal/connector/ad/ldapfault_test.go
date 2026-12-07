@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -231,6 +232,19 @@ type fakeUpstream struct {
 	rangeNoEnd bool
 	replDenied map[string]bool
 	searches   []searchRec
+	// M1-F3: silent reads requests and never answers; bindCode is the BindResponse result; conns are the
+	// accepted connections, so closeConns can drop them the way a restarting DC does.
+	silent   atomic.Bool
+	bindCode int64
+	conns    []net.Conn
+}
+
+func (f *fakeUpstream) closeConns() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.conns {
+		c.Close()
+	}
 }
 
 type searchRec struct {
@@ -345,6 +359,9 @@ func startFakeUpstream(t *testing.T, entries int) *fakeUpstream {
 			if err != nil {
 				return
 			}
+			f.mu.Lock()
+			f.conns = append(f.conns, c)
+			f.mu.Unlock()
 			go f.serve(c)
 		}
 	}()
@@ -366,12 +383,15 @@ func (f *fakeUpstream) serve(c net.Conn) {
 		if !ok {
 			return
 		}
+		if f.silent.Load() {
+			continue
+		}
 		var out []*ber.Packet
 		switch op {
 		case opUnbindReq:
 			return
 		case opBindReq:
-			out = append(out, resultMsg(id, opBindResp))
+			out = append(out, resultCode(id, opBindResp, f.bindCode))
 		case opSearchReq:
 			attrs, ctrls := searchDetail(pkt)
 			f.mu.Lock()

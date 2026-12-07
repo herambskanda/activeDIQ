@@ -2,6 +2,7 @@ package main
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -9,7 +10,8 @@ import (
 // (per line, multi-token, k8s, reg add, splats, aliases...) leaves every syntax nobody listed undetected, and
 // three tickets in a row patched a new one. So in shipped config (packaging/, Dockerfile*, *.env, helm.yaml)
 // every occurrence of the variable name is a violation unless it is one of the allowlisted safe forms below.
-// A false positive fails closed: reword, or add a reviewed allow comment.
+// A false positive fails closed: reword, or add a reviewed allow comment. A name spelled with escapes,
+// continuations or splices (spelling.go) has no allowlist but that comment.
 //
 // Allowlist, judged per occurrence of the name (case-insensitive: Windows variable names are):
 //  1. a line carrying `fitness-allow(FF-KEY-3): T-<id>` (a reviewed exception; the ticket id is the review);
@@ -45,11 +47,19 @@ var (
 	testPath  = regexp.MustCompile(`(?i)\bTest-Path\s+(?:-(?:Literal)?Path\s+)?["']?Env:\\?$`)
 	psEnvPre  = regexp.MustCompile(`(?i)\$env:$`)
 	psEnvBr   = regexp.MustCompile(`(?i)\$\{env:$`)
-	psAssign  = regexp.MustCompile(`^\s*(?:[+\-*/%]?=)`)
+	// psAssign: what follows $env:NAME when it is written: closing parentheses and further variables of a
+	// multiple assignment, then =, an operator= or ??=. Block comments are removed first (psWrites).
+	psAssign = regexp.MustCompile(`^(?:\s*(?:\)|,\s*(?:\[[\w.\[\]]*\]\s*)*(?:\$\{[^}]*\}|\$[\w:.]+(?:\[[^\]\n]*\])*)))*\s*(?:\?\?|[+\-*/%])?=`)
+	// psValue: the reference is itself the right-hand side of an assignment, so a following comma builds a list
+	// of values (a parameter list), not a multiple assignment.
+	psValue   = regexp.MustCompile(`(?i)=\s*[@(\s]*\$\{?env:$`)
+	psComment = regexp.MustCompile(`(?s)<#.*?#>`)
 	setNull   = regexp.MustCompile(`(?i)\bSetEnvironmentVariable\(\s*["']$`)
 	setNullP  = regexp.MustCompile(`(?i)^["']\s*,\s*(?:\$null|""|'')\s*[,)]`)
 
-	xmlComment = regexp.MustCompile(`(?s)<!--.*?-->`)
+	// xmlLex lexes CDATA sections, processing instructions and comments with one leftmost alternation, so
+	// markup inside a CDATA section or a PI can never open a comment (T-2587); only comment matches are blanked.
+	xmlLex     = regexp.MustCompile(`(?s)<!\[CDATA\[.*?\]\]>|<\?.*?\?>|<!--.*?-->`)
 	xmlElement = regexp.MustCompile(`(?s)<[A-Za-z][\w:.-]*((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*/?>`)
 	xmlAttr    = regexp.MustCompile(`([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
 	propRef    = regexp.MustCompile(`^\[([A-Za-z_][A-Za-z0-9_.]*)\]$`)
@@ -68,16 +78,20 @@ type xmlTag struct {
 	attrs  []xmlAttrVal
 }
 
-// parseXML blanks XML comments (newlines kept so offsets and lines stay true) and returns the start tags with
+// parseXML blanks XML comments, but not CDATA or PI text (newlines kept so offsets and lines stay true) and returns the start tags with
 // their attributes. Elements whose attributes do not parse (unquoted values) are not valid XML for WiX either.
 func parseXML(src string) (string, []xmlTag) {
-	blank := xmlComment.ReplaceAllStringFunc(src, func(c string) string {
-		return strings.Map(func(r rune) rune {
-			if r == '\n' {
-				return r
+	blank := xmlLex.ReplaceAllStringFunc(src, func(c string) string {
+		if !strings.HasPrefix(c, "<!--") {
+			return c
+		}
+		b := []byte(c)
+		for i := range b {
+			if b[i] != '\n' {
+				b[i] = ' '
 			}
-			return ' '
-		}, c)
+		}
+		return string(b)
 	})
 	var tags []xmlTag
 	for _, m := range xmlElement.FindAllStringSubmatchIndex(blank, -1) {
@@ -95,35 +109,62 @@ func parseXML(src string) (string, []xmlTag) {
 	return blank, tags
 }
 
-// providerViolations returns the 1-based lines of every occurrence of the provider variable's name in src that
-// is not on the allowlist. others holds the other files under packaging/: the WiX required-property form also
-// needs that none of them names the property.
-func providerViolations(src string, others []packFile) []int {
+// providerViolations returns the 1-based lines of every occurrence of the provider variable's name in src (the
+// file at path) that is not on the allowlist. others holds the other files under packaging/: the WiX
+// required-property form also needs that none of them names the property.
+func providerViolations(path, src string, others []packFile) []int {
 	// Comments are blanked for tag-finding but their text is still scanned for occurrences: a comment naming
 	// the variable is judged like any other line.
 	blank, tags := parseXML(src)
-	w := &wixCtx{others: others}
+	w := &wixCtx{others: others, src: src}
+	isXMLSource := isXML(path, src)
+	// An allowed occurrence is judged a second time with every continuation joined and block comments gone.
+	again := decoded(src, isXMLSource, true, true).rewrite(psComment, func([]string) string { return " " })
+	againBlank, againTags := parseXML(again.text)
 	var lines []int
 	seen := map[int]bool{}
-	for _, loc := range providerName.FindAllStringIndex(src, -1) {
-		i, j := loc[0], loc[1]
-		if i > 0 && identChar.MatchString(src[i-1:i]) || j < len(src) && identChar.MatchString(src[j:j+1]) {
-			continue // a different name that merely contains this one (…_PROVIDER_FILE)
-		}
-		ls := strings.LastIndex(src[:i], "\n") + 1
-		le := len(src)
-		if k := strings.Index(src[j:], "\n"); k >= 0 {
-			le = j + k
-		}
-		if occurrenceAllowed(src, blank, tags, w, i, j, ls, le) {
-			continue
-		}
+	add := func(i int) {
 		if n := 1 + strings.Count(src[:i], "\n"); !seen[n] {
 			seen[n] = true
 			lines = append(lines, n)
 		}
 	}
+	judged := map[int]bool{}
+	for _, loc := range providerName.FindAllStringIndex(src, -1) {
+		i, j := loc[0], loc[1]
+		if i > 0 && identChar.MatchString(src[i-1:i]) || j < len(src) && identChar.MatchString(src[j:j+1]) {
+			continue // a different name that merely contains this one (…_PROVIDER_FILE)
+		}
+		judged[i] = true
+		ls, le := lineBounds(src, i, j)
+		ok := occurrenceAllowed(src, blank, tags, w, i, j, ls, le)
+		if ok && !allowMarker.MatchString(src[ls:le]) {
+			if k, found := slices.BinarySearch(again.at, i); found && k+j-i <= len(again.text) && strings.EqualFold(again.text[k:k+j-i], src[i:j]) {
+				als, ale := lineBounds(again.text, k, k+j-i)
+				ok = occurrenceAllowed(again.text, againBlank, againTags, w, k, k+j-i, als, ale)
+			}
+		}
+		if !ok {
+			add(i)
+		}
+	}
+	for _, i := range spelledAt(src, isXMLSource, findProvider) {
+		if ls, le := lineBounds(src, i, i); !judged[i] && !allowMarker.MatchString(src[ls:le]) {
+			add(i)
+		}
+	}
+	slices.Sort(lines)
 	return lines
+}
+
+// lineBounds returns the start and end of the line holding src[i:j].
+func lineBounds(src string, i, j int) (int, int) {
+	ls := strings.LastIndex(src[:i], "\n") + 1
+	le := len(src)
+	if k := strings.Index(src[j:], "\n"); k >= 0 {
+		le = j + k
+	}
+	return ls, le
 }
 
 func occurrenceAllowed(src, blank string, tags []xmlTag, w *wixCtx, i, j, ls, le int) bool {
@@ -172,9 +213,9 @@ func occurrenceAllowed(src, blank string, tags []xmlTag, w *wixCtx, i, j, ls, le
 	case testPath.MatchString(pre):
 		return true
 	case psEnvPre.MatchString(pre):
-		return !psAssign.MatchString(psNext(src, le, post))
+		return !psWrites(pre, src[j:])
 	case psEnvBr.MatchString(pre) && strings.HasPrefix(post, "}"):
-		return !psAssign.MatchString(psNext(src, le, post[1:]))
+		return !psWrites(pre, src[j+1:])
 	}
 	return false
 }
@@ -208,14 +249,47 @@ func joinContinued(src string, le int, post string) string {
 	return post
 }
 
-// psNext additionally pulls in the next line when nothing follows $env:NAME, so '$env:NAME' newline '= "x"' is
-// judged as an assignment.
-func psNext(src string, le int, post string) string {
-	if strings.TrimSpace(post) == "" {
-		next, _ := nextLine(src, le)
-		return post + " " + next
+// psHead returns the first lines of rest with block comments (which may span lines) replaced by a space. Only
+// these lines can hold the assignment; longer continuations are caught by the second judgement.
+func psHead(rest string) string {
+	var b strings.Builder
+	for lines := 0; rest != "" && lines < 10; {
+		if strings.HasPrefix(rest, "<#") {
+			if end := strings.Index(rest[2:], "#>"); end >= 0 {
+				b.WriteByte(' ')
+				rest = rest[end+4:]
+				continue
+			}
+		}
+		if rest[0] == '\n' {
+			lines++
+		}
+		b.WriteByte(rest[0])
+		rest = rest[1:]
 	}
-	return post
+	return b.String()
+}
+
+// psWrites is true when rest, the source following a $env:NAME reference preceded on its line by pre, assigns to
+// it. Backtick continuations and a list broken after a comma are joined, and the next line is pulled in when
+// nothing follows the reference, so '$env:NAME' newline '= "x"' is judged as an assignment.
+func psWrites(pre, rest string) bool {
+	rest = psHead(rest)
+	post, tail, _ := strings.Cut(rest, "\n")
+	for n := 0; n < 8; n++ {
+		t := strings.TrimRight(post, " \t\r")
+		if t != "" && !strings.HasSuffix(t, "`") && !strings.HasSuffix(t, ",") {
+			break
+		}
+		var next string
+		next, tail, _ = strings.Cut(tail, "\n")
+		post = strings.TrimSuffix(t, "`") + " " + next
+		if t == "" {
+			break
+		}
+	}
+	m := psAssign.FindString(post)
+	return m != "" && !(psValue.MatchString(pre) && strings.Contains(m, ","))
 }
 
 // tagAllowed judges an occurrence inside an XML start tag: it must be the whole value of a name-like attribute
@@ -273,6 +347,7 @@ func elemName(blank string, t xmlTag) string {
 // Burn bundle (MsiProperty), and custom-action sources (.cs/.vbs/.js/.ps1) that set Session["PROP"]; any of
 // them could give the required property a default.
 type packFile struct {
+	path    string
 	content string
 	wix     bool // *.wxs / *.wxi
 }
@@ -280,6 +355,8 @@ type packFile struct {
 // wixCtx carries the other files under packaging/, the WiX ones parsed once on first use.
 type wixCtx struct {
 	others []packFile
+	src    string          // the judged source as written
+	odd    map[string]bool // property -> spelled in a way the raw checks cannot judge
 	parsed []wixDoc
 	done   bool
 }
@@ -300,6 +377,25 @@ func (w *wixCtx) docs() []wixDoc {
 		w.done = true
 	}
 	return w.parsed
+}
+
+// spelledOddly is true when a normalised view spells prop anywhere under packaging/ other than as a plain word
+// of the judged source: an escape or a splice is not a form the raw checks can judge.
+func (w *wixCtx) spelledOddly(prop string) bool {
+	if odd, ok := w.odd[prop]; ok {
+		return odd
+	}
+	blank, _ := parseXML(w.src)
+	words := wordAt(blank, prop)
+	odd := slices.ContainsFunc(spelledAt(w.src, true, findWord(prop)), func(at int) bool { return !slices.Contains(words, at) }) ||
+		slices.ContainsFunc(w.others, func(o packFile) bool {
+			return len(spelledAt(o.content, o.wix || isXML(o.path, o.content), findWord(prop))) > 0
+		})
+	if w.odd == nil {
+		w.odd = map[string]bool{}
+	}
+	w.odd[prop] = odd
+	return odd
 }
 
 // unresolvable is true for an attribute value WiX would rewrite before use (an XML character or entity
@@ -347,16 +443,6 @@ func wordAt(s, prop string) []int {
 	}
 }
 
-// utf16le spells s as UTF-16LE, how a compiled custom-action DLL stores a wide string literal.
-func utf16le(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		b.WriteRune(r)
-		b.WriteByte(0)
-	}
-	return b.String()
-}
-
 // wixRequires is true when the WiX form Value="[prop]" really is the counterpart of ${VAR:?msg}: the operator
 // must supply prop and nothing in what we ship can give it a default. Deny by default (T-1767): rather than
 // listing the elements that set a property (SetProperty, CustomAction, Publish, MsiProperty, script CAs, … —
@@ -366,8 +452,9 @@ func utf16le(s string) string {
 //   - inside the Condition of a <Launch> that requires prop (at least one such condition, not negated);
 //   - the whole Value="[prop]" of an element whose Name/Id/Key/Variable is the provider setting.
 //
-// Comments in WiX sources are inert and blanked; everything else, CDATA script bodies included, is scanned. Every
-// other file under packaging/ must not contain the word at all (as text or as a UTF-16LE literal in a binary).
+// Comments in WiX sources are inert and blanked; everything else, CDATA script bodies included, is scanned, as
+// written and in the normalised views of spelling.go. Every other file under packaging/ must not spell the word
+// at all (a binary or UTF-16 file there is refused outright by unreadable).
 // WiX sources whose compiled text differs from the scanned text (wixOpaque) fail closed. Residual risk, named in
 // keys-custody-design §7: a custom action that computes the name at run time (string concatenation in a script,
 // a prebuilt DLL) cannot be found by any static scan.
@@ -375,20 +462,24 @@ func wixRequires(blank string, tags []xmlTag, w *wixCtx, prop string) bool {
 	if wixOpaque(blank, tags, prop) {
 		return false
 	}
+	if w.spelledOddly(prop) {
+		return false
+	}
+	words := wordAt(blank, prop)
 	for _, d := range w.docs() {
 		if wixOpaque(d.blank, d.tags, prop) || len(wordAt(d.blank, prop)) > 0 {
 			return false
 		}
 	}
 	for _, o := range w.others {
-		if !o.wix && (len(wordAt(o.content, prop)) > 0 || strings.Contains(o.content, utf16le(prop))) {
+		if !o.wix && len(wordAt(o.content, prop)) > 0 {
 			return false
 		}
 	}
 	negated := regexp.MustCompile(`(?i)\bNOT\s*\(?\s*` + regexp.QuoteMeta(prop) + `\b`)
 	ref := "[" + prop + "]"
 	declared, required := false, false
-	for _, at := range wordAt(blank, prop) {
+	for _, at := range words {
 		var tag *xmlTag
 		var attr *xmlAttrVal
 		for ti := range tags {

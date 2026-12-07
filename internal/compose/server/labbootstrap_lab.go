@@ -208,7 +208,16 @@ func labDisplayName(sp labSpec) string { return "lab: " + sp.Name }
 
 // openLab opens the lab session and serves it, verification and reads, from an in-process connector.
 func openLab(ctx context.Context, sp labSpec) (client.LabConnector, func(), error) {
-	srv, closeSrv, err := openLabServer(ctx, sp)
+	b, err := newLabBuild(sp)
+	if err != nil {
+		return client.LabConnector{}, nil, err
+	}
+	return b.inProcess(ctx)
+}
+
+// inProcess serves b's connector over an in-memory pipe.
+func (b *labBuild) inProcess(ctx context.Context) (client.LabConnector, func(), error) {
+	srv, closeSrv, err := b.serve(ctx)
 	if err != nil {
 		return client.LabConnector{}, nil, err
 	}
@@ -221,15 +230,42 @@ func openLab(ctx context.Context, sp labSpec) (client.LabConnector, func(), erro
 }
 
 // openLabServer opens the lab session and builds the connector's served side over it: the connector service
-// (verification, reads, plan and apply) over it. openLab dials it in process; the tunnel e2e serves it over a fleet tunnel.
-func openLabServer(ctx context.Context, sp labSpec) (*service.Service, func(), error) {
+// (verification, reads, plan and apply), re-dialled when the session dies (a DC restart). openLab dials it
+// in process; the tunnel e2e serves it over a fleet tunnel.
+func openLabServer(ctx context.Context, sp labSpec) (*service.Redialer, func(), error) {
+	b, err := newLabBuild(sp)
+	if err != nil {
+		return nil, nil, err
+	}
+	return b.serve(ctx)
+}
+
+func (b *labBuild) serve(ctx context.Context) (*service.Redialer, func(), error) {
+	r, err := service.NewRedialer(ctx, b.open)
+	if err != nil {
+		return nil, nil, err
+	}
+	return r, r.Close, nil
+}
+
+// labBuild is what one lab connector keeps for the life of the process: a re-dial is not a restart, so
+// the write gate, the rights baseline and the pins outlive the directory session.
+type labBuild struct {
+	cfg      ad.Config
+	bindName string
+	gate     *write.GateBook
+	epoch    *rights.EpochState
+	pins     *labPinStore
+}
+
+func newLabBuild(sp labSpec) (*labBuild, error) {
 	pem, err := os.ReadFile(sp.CAPath)
 	if err != nil {
-		return nil, nil, errors.New("CA file unreadable")
+		return nil, errors.New("CA file unreadable")
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(pem) {
-		return nil, nil, errors.New("CA file is not valid PEM")
+		return nil, errors.New("CA file is not valid PEM")
 	}
 	cfg := ad.Config{Servers: []string{sp.Server}, ServerName: sp.ServerName, RootCAs: pool, PageSize: 500}
 	if sp.Kerberos != nil {
@@ -237,9 +273,25 @@ func openLabServer(ctx context.Context, sp labSpec) (*service.Service, func(), e
 	} else {
 		cfg.Credential = ad.Credential{BindName: sp.BindName, Password: sp.Password}
 	}
-	sess, err := ad.Open(ctx, cfg)
+	// The verification handler: the real rights check over the session. Its epoch baseline and records
+	// are held in memory and go with the process: a lab connector has no host to keep them, and the
+	// file store would (rightly) refuse a temp directory under the world-writable /tmp (T-1339).
+	gate, err := write.NewGateBook(labBaseline{}, nil)
 	if err != nil {
-		return nil, nil, fmt.Errorf("open directory session: code %s", ad.CodeOf(err))
+		return nil, errors.New("lab write gate")
+	}
+	return &labBuild{cfg: cfg, bindName: sp.BindName, gate: gate,
+		epoch: rights.NewEpochState(&labMemBaseline{}, labMemSink{}, nil), pins: &labPinStore{}}, nil
+}
+
+// open is one directory session and the connector service over it. Its errors carry codes, never values.
+func (b *labBuild) open(ctx context.Context) (service.Backend, error) {
+	sess, err := ad.Open(ctx, b.cfg)
+	if err != nil {
+		if ad.CredentialRefused(err) {
+			return service.Backend{}, fmt.Errorf("open directory session: code %s: %w", ad.CodeOf(err), service.ErrCredentialRefused)
+		}
+		return service.Backend{}, fmt.Errorf("open directory session: code %s", ad.CodeOf(err))
 	}
 	ok := false
 	defer func() {
@@ -250,47 +302,39 @@ func openLabServer(ctx context.Context, sp labSpec) (*service.Service, func(), e
 	// The directory identity is the forest root NC head's objectGUID, read from the DC.
 	rd, err := sess.RootDSE(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("rootDSE: code %s", ad.CodeOf(err))
+		return service.Backend{}, fmt.Errorf("rootDSE: code %s", ad.CodeOf(err))
 	}
 	ref, err := dn.ParseObjectRef(rd.RootDomainNamingContext)
 	if err != nil {
-		return nil, nil, errors.New("root naming context is not a DN")
+		return service.Backend{}, errors.New("root naming context is not a DN")
 	}
 	head, err := sess.Read(ctx, ref, []string{"objectGUID"}, ad.ReadOptions{})
 	if err != nil {
-		return nil, nil, fmt.Errorf("read forest root: code %s", ad.CodeOf(err))
+		return service.Backend{}, fmt.Errorf("read forest root: code %s", ad.CodeOf(err))
 	}
 	g, err := head.GUID()
 	if err != nil {
-		return nil, nil, errors.New("forest root has no objectGUID")
+		return service.Backend{}, errors.New("forest root has no objectGUID")
 	}
 	ident := &connectorv1.DirectoryIdentity{Identity: &connectorv1.DirectoryIdentity_AdForest{AdForest: &connectorv1.AdForestIdentity{ForestRootNcGuid: provider.GUIDToWire(g)}}}
 
-	self, err := selfRef(ctx, sess, ref, sp.BindName)
+	self, err := selfRef(ctx, sess, ref, b.bindName)
 	if err != nil {
-		return nil, nil, err
+		return service.Backend{}, err
 	}
-	// The verification handler: the real rights check over this session. Its epoch baseline and records
-	// are held in memory and go with the process: a lab connector has no host to keep them, and the
-	// file store would (rightly) refuse a temp directory under the world-writable /tmp (T-1339).
-	gate, err := write.NewGateBook(labBaseline{}, nil)
-	if err != nil {
-		return nil, nil, errors.New("lab write gate")
-	}
-	epoch := rights.NewEpochState(&labMemBaseline{}, labMemSink{}, nil)
-	prov := adprov.NewADProvider(sess, nil, ident, &labPinStore{})
+	prov := adprov.NewADProvider(sess, nil, ident, b.pins)
 	prov.Self = self
 	// As in the shipping connector (compose/connector): one short-lived session per named DC with the lab's
 	// identity. Without it ReadPerDC answers CAPABILITY_UNSUPPORTED and USR-04 and PWD-03 fail (T-2553).
 	prov.OpenDC = func(ctx context.Context, host string) (*ad.Session, error) {
-		return ad.Open(ctx, cfg.ForDC(host))
+		return ad.Open(ctx, b.cfg.ForDC(host))
 	}
-	svc, err := service.New(prov, service.Deps{Gate: gate, Epoch: epoch, Self: self})
+	svc, err := service.New(prov, service.Deps{Gate: b.gate, Epoch: b.epoch, Self: self})
 	if err != nil {
-		return nil, nil, errors.New("connector service")
+		return service.Backend{}, errors.New("connector service")
 	}
 	ok = true
-	return svc, func() { sess.Close() }, nil
+	return service.Backend{Server: svc.Server(), Dead: sess.Dead, Close: func() { sess.Close() }, Identity: ident, Self: self}, nil
 }
 
 // labMemBaseline is the in-memory rights.BaselineStore of a lab connector.

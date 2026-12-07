@@ -39,6 +39,8 @@ type Error struct {
 	Detail string // fixed text, e.g. a rule id or an LDAP result code number; never a value
 	cause  error
 	result int // LDAP result code of a failed search, 0 when not known (never text)
+	// refused: the DC answered the password bind with invalid credentials.
+	refused bool
 }
 
 func (e *Error) Error() string {
@@ -62,6 +64,14 @@ func CodeOf(err error) Code {
 		return e.Code
 	}
 	return ""
+}
+
+// CredentialRefused reports that the DC refused the password of a bind, as opposed to a bind that
+// failed because the DC was unreachable or not ready. Binding again with the same credential counts
+// towards account lockout. A refused keytab is not recognised.
+func CredentialRefused(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.refused
 }
 
 // NewError returns the package error for a code, for adapters and test doubles of the directory

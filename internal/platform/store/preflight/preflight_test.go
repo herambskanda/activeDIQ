@@ -15,7 +15,7 @@ import (
 	"github.com/skenzeriq/activediq/migrations"
 )
 
-func TestMain(m *testing.M) { os.Exit(storetest.Main(m)) }
+func TestMain(m *testing.M) { os.Exit(storetest.MainIsolated(m)) }
 
 // rows answers the preflight queries in order from canned values: no database, so the branches that
 // a real server cannot be put into (a superuser-only extension) are still pinned.

@@ -283,7 +283,7 @@ func TestDatabaseGuards(t *testing.T) {
 		}
 		for name, sql := range map[string]string{
 			"extend expiry":       `UPDATE public.enrollment_tokens SET expires_at = expires_at + interval '1 hour'`,
-			"swap hash":           `UPDATE public.enrollment_tokens SET token_hash = '\x00'::bytea || substring(token_hash from 2)`,
+			"swap hash":           `UPDATE public.enrollment_tokens SET token_hash = set_byte(token_hash, 0, (get_byte(token_hash, 0) + 1) % 256)`,
 			"delete token":        `DELETE FROM public.enrollment_tokens`,
 			"delete component":    `DELETE FROM public.components`,
 			"skip a transition":   `UPDATE public.components SET state = 'active'`,

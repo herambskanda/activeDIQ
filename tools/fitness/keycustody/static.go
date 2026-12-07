@@ -221,7 +221,9 @@ func checkFFKey3(root string, files []goFile) ([]Violation, error) {
 				return err
 			}
 			ext := strings.ToLower(filepath.Ext(p))
-			pack[p] = packFile{string(b), ext == ".wxs" || ext == ".wxi"}
+			pack[p] = packFile{p, string(b), ext == ".wxs" || ext == ".wxi"}
+			rel, _ := filepath.Rel(root, p)
+			vs = append(vs, checkReadable(filepath.ToSlash(rel), string(b))...)
 		}
 		return nil
 	}); err != nil {
@@ -259,7 +261,10 @@ func checkFFKey3(root string, files []goFile) ([]Violation, error) {
 					others = append(others, ws)
 				}
 			}
-			for _, n := range providerViolations(string(b), others) {
+			if top != "packaging" { // packaging/ was judged above, skipped directory names included
+				vs = append(vs, checkReadable(rel, string(b))...)
+			}
+			for _, n := range providerViolations(p, string(b), others) {
 				vs = append(vs, Violation{"FF-KEY-3", "provider-default", rel + ":" + strconv.Itoa(n), "the KEK provider setting is named in shipped config in a form that is not on the allowlist (empty, required-without-default, pass-through, a read, a WiX required property, or a reviewed allow comment); there is no default custody model"})
 			}
 		}
@@ -273,6 +278,14 @@ func checkFFKey3(root string, files []goFile) ([]Violation, error) {
 		return nil
 	})
 	return vs, err
+}
+
+// checkReadable reports a shipped file whose bytes the provider scan cannot trust.
+func checkReadable(rel, src string) []Violation {
+	if why := unreadable(rel, src); why != "" {
+		return []Violation{{"FF-KEY-3", "provider-default", rel + ":1", why}}
+	}
+	return nil
 }
 
 // nodeIsStructField is true for every *ast.Field found by Inspect that has names; interface methods and

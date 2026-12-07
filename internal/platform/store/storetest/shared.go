@@ -65,7 +65,7 @@ func attachShared(version string) (*Server, error) {
 	if len(p) != 4 || p[0] == "" {
 		return nil, fmt.Errorf("storetest: %s%s is malformed", sharedEnvPrefix, version)
 	}
-	s := &Server{Version: version, addr: p[0], adminPass: p[1], ownerPass: p[2], appPass: p[3]}
+	s := &Server{Version: version, addr: p[0], adminPass: p[1], ownerPass: p[2], appPass: p[3], shared: true}
 	if err := s.waitReady(context.Background()); err != nil {
 		return nil, err
 	}
