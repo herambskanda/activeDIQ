@@ -1984,6 +1984,14 @@ fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '<Wix><Package><Property
 must_fail_with "fitness-keys FF-KEY-3 on a WiX SetProperty hidden between two CDATA sections (T-2587)" 'packaging/windows/msi/Server.wxs:[0-9]+ FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging/windows"; printf '$env:ACTIVEDIQ_KEK_PROVIDER ??= "passphrase"\n' >"$kct/packaging/windows/install.ps1"
 must_fail_with "fitness-keys FF-KEY-3 on a PowerShell ??= default (M1-F1)" 'packaging/windows/install.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows"; printf '\377\376$\000a\000=\0001\000\n\000' >"$kct/packaging/windows/install.ps1"
+must_fail_with "fitness-keys FF-KEY-3 on a UTF-16 shipped file (M1-F1, T-2586)" 'packaging/windows/install.ps1:1 FF-KEY-3 \[provider-default\]: cannot be scanned' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf '%s\n' '"ACTIVEDIQ_KEK_PROVIDER": passphrase' >"$kct/packaging/compose.yaml"
+must_fail_with "fitness-keys FF-KEY-3 on an escaped provider name (M1-F1, T-2584)" 'packaging/compose.yaml:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging"; printf 'ENV ACTIVEDIQ_KEK_PRO\\\n# note\nVIDER=passphrase\n' >"$kct/packaging/Dockerfile.server"
+must_fail_with "fitness-keys FF-KEY-3 on a provider name split by a line continuation (M1-F1, T-2601)" 'packaging/Dockerfile.server:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
+fresh_kc; mkdir -p "$kct/packaging/windows/msi"; printf '%s\n' '<Wix><Package><Property Id="KEKPROVIDER" Secure="yes" /><Launch Condition="Installed OR KEKPROVIDER" Message="Choose a provider." /><Environment Name="ACTIVEDIQ_KEK_PROVIDER" Value="[KEKPROVIDER]" Action="set" /><CustomAction Id="c" Script="jscript"><![CDATA[Session.Property("\x4BEKPROVIDER") = "passphrase";]]></CustomAction></Package></Wix>' >"$kct/packaging/windows/msi/Server.wxs"
+must_fail_with "fitness-keys FF-KEY-3 on the WiX required property named by escape in a CDATA script (M1-F1)" 'packaging/windows/msi/Server.wxs:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; printf 'package keys\n\nfunc (k *KeySource) Lazy() { _ = `insert into tenant_keys (a) values (1)` }\n' >"$kct/internal/platform/keys/lazy.go"
 must_fail_with "fitness-keys FF-KEY-5 on an INSERT reachable from the KeySource" 'FF-KEY-5 \[insert-site\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; printf 'package keys\n\nvar _ = tablekind.Declare(tablekind.Table{Name: "public.tenant_keys", Entity: "DM-02", Kind: tablekind.Tenant})\n\nfunc Provision() { _ = `INSERT INTO tenant_keys` }\n' >"$kct/internal/platform/keys/store.go"
