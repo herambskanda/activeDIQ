@@ -16,7 +16,7 @@ import (
 )
 
 // ErrCredentialRefused is what an opener wraps when the DC refused the connector's credential, so the
-// Redialer waits long enough not to lock the account out.
+// Redialer latches it and never binds again until the process restarts, so it cannot lock the account out.
 var ErrCredentialRefused = errors.New("service: the directory refused the connector's credential")
 
 var errOtherDirectory = errors.New("service: the new session is for another forest or account")
