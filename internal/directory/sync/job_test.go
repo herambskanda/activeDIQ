@@ -266,14 +266,12 @@ func TestSyncFullRenewsAndAbortsOnLoss(t *testing.T) {
 			once.Do(func() {
 				deadline := time.Now().Add(2 * time.Minute)
 				for {
-					v, err := e.query(`SELECT count(*)::text FROM public.platform_leases
-WHERE name LIKE 'sync.cursor.%' AND expires_at > now() AND updated_at > acquired_at
-AND now() > acquired_at + $1 * interval '1 millisecond'`, ttl.Milliseconds())
+					v, err := jobstest.RenewedPastTTL(e.query, cursorLeases(t), ttl)
 					if err != nil {
 						t.Errorf("poll the lease: %v", err)
 						return
 					}
-					if len(v) == 1 && v[0] != "0" {
+					if v != "" && v != "0" {
 						return
 					}
 					if time.Now().After(deadline) {
