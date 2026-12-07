@@ -1,6 +1,6 @@
 ---
 title: CEO preferences
-updated: 2026-11-11
+updated: 2026-12-07
 budget: 120 lines
 ---
 
@@ -42,6 +42,7 @@ CEO unless they state otherwise.
 - 2026-10-02 · Replace ADManager Plus first; hybrid (Entra/M365) from v1; self-hosted first but SaaS-ready; standalone from UEM for now; 5 signature enhancements, not 3 or 8 — ambitious but pilot-date-aware. (D-0001…D-0004)
 
 ## Taste
+- 2026-12-07 · Accepted the clickable console prototype's look (Harbor Teal, search-first home, budgets 6/5/3 vs ManageEngine 8) as is, answering "a but remove the text prototype sample data". The banner label "PROTOTYPE · SAMPLE DATA" is gone; the interaction counter stays. With real renders and a recommendation they again answered in one short line. A demo screen should not carry a self-labelling tag that the CEO sees as noise. (M1 criterion 4, decisions-log 2026-12-07)
 - 2026-10-02 · **[Historical: colour, radii and shadow rules superseded by D-0032 Harbor Teal; density and restraint stand] activeDIQ looked like "Ledger"**: dense, light warm paper, cobalt `#0A5CB0`, IBM Plex Sans/Mono, labelled left rail, 32 px rows, flat hairlines and 2 px radii. Density and restraint win over distinctiveness; the impact preview and the Tier 0 states should be the loudest things on screen. Do not drift toward cards, soft shadows or loud accents (B and C were not chosen). (D-0012)
 - 2026-10-02 · activeDIQ does **not** use the skenzeriq look (Electric Indigo, Geist, ink/paper). Its palette, type, mark and UI style come from the previews in T-0042. skenzeriq's design system stays the craft reference (grid, accessibility, patterns) and the brand for company documents. (D-0005, notice D-0008)
 
