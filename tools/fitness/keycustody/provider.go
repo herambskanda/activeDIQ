@@ -45,11 +45,16 @@ var (
 	testPath  = regexp.MustCompile(`(?i)\bTest-Path\s+(?:-(?:Literal)?Path\s+)?["']?Env:\\?$`)
 	psEnvPre  = regexp.MustCompile(`(?i)\$env:$`)
 	psEnvBr   = regexp.MustCompile(`(?i)\$\{env:$`)
-	psAssign  = regexp.MustCompile(`^\s*(?:[+\-*/%]?=)`)
+	// psAssign: what follows $env:NAME when it is written: closing parentheses and further variables of a
+	// multiple assignment, then =, an operator= or ??=. Block comments are removed first (psWrites).
+	psAssign  = regexp.MustCompile(`^(?:\s*(?:\)|,\s*(?:\$\{[^}]*\}|\$[\w:.\[\]]+)))*\s*(?:\?\?|[+\-*/%])?=`)
+	psComment = regexp.MustCompile(`(?s)<#.*?#>`)
 	setNull   = regexp.MustCompile(`(?i)\bSetEnvironmentVariable\(\s*["']$`)
 	setNullP  = regexp.MustCompile(`(?i)^["']\s*,\s*(?:\$null|""|'')\s*[,)]`)
 
-	xmlComment = regexp.MustCompile(`(?s)<!--.*?-->`)
+	// xmlLex lexes CDATA sections, processing instructions and comments with one leftmost alternation, so
+	// markup inside a CDATA section or a PI can never open a comment (T-2587); only comment matches are blanked.
+	xmlLex     = regexp.MustCompile(`(?s)<!\[CDATA\[.*?\]\]>|<\?.*?\?>|<!--.*?-->`)
 	xmlElement = regexp.MustCompile(`(?s)<[A-Za-z][\w:.-]*((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*/?>`)
 	xmlAttr    = regexp.MustCompile(`([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
 	propRef    = regexp.MustCompile(`^\[([A-Za-z_][A-Za-z0-9_.]*)\]$`)
@@ -68,10 +73,13 @@ type xmlTag struct {
 	attrs  []xmlAttrVal
 }
 
-// parseXML blanks XML comments (newlines kept so offsets and lines stay true) and returns the start tags with
+// parseXML blanks XML comments, but not CDATA or PI text (newlines kept so offsets and lines stay true) and returns the start tags with
 // their attributes. Elements whose attributes do not parse (unquoted values) are not valid XML for WiX either.
 func parseXML(src string) (string, []xmlTag) {
-	blank := xmlComment.ReplaceAllStringFunc(src, func(c string) string {
+	blank := xmlLex.ReplaceAllStringFunc(src, func(c string) string {
+		if !strings.HasPrefix(c, "<!--") {
+			return c
+		}
 		return strings.Map(func(r rune) rune {
 			if r == '\n' {
 				return r
@@ -172,9 +180,9 @@ func occurrenceAllowed(src, blank string, tags []xmlTag, w *wixCtx, i, j, ls, le
 	case testPath.MatchString(pre):
 		return true
 	case psEnvPre.MatchString(pre):
-		return !psAssign.MatchString(psNext(src, le, post))
+		return !psWrites(src[j:])
 	case psEnvBr.MatchString(pre) && strings.HasPrefix(post, "}"):
-		return !psAssign.MatchString(psNext(src, le, post[1:]))
+		return !psWrites(src[j+1:])
 	}
 	return false
 }
@@ -208,14 +216,21 @@ func joinContinued(src string, le int, post string) string {
 	return post
 }
 
-// psNext additionally pulls in the next line when nothing follows $env:NAME, so '$env:NAME' newline '= "x"' is
-// judged as an assignment.
-func psNext(src string, le int, post string) string {
-	if strings.TrimSpace(post) == "" {
-		next, _ := nextLine(src, le)
-		return post + " " + next
+// psWrites is true when rest, the source following a $env:NAME reference, assigns to it. Block comments are
+// removed first (they may span lines), backtick continuations are joined, and the next line is pulled in when
+// nothing follows the reference, so '$env:NAME' newline '= "x"' is judged as an assignment.
+func psWrites(rest string) bool {
+	rest = psComment.ReplaceAllString(rest, " ")
+	le := len(rest)
+	if k := strings.Index(rest, "\n"); k >= 0 {
+		le = k
 	}
-	return post
+	post := joinContinued(rest, le, rest[:le])
+	if strings.TrimSpace(post) == "" {
+		next, _ := nextLine(rest, le)
+		post += " " + next
+	}
+	return psAssign.MatchString(post)
 }
 
 // tagAllowed judges an occurrence inside an XML start tag: it must be the whole value of a name-like attribute
