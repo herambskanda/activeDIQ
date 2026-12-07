@@ -36,7 +36,9 @@ func testServer(t *testing.T, version string) *Server {
 		}
 		t.Skipf("SKIPPED, NOT PROVEN: %v (the fitness-tenancy tests need Docker; CI refuses to skip)", err)
 	}
-	s, err := StartServer(ctx, version, nil)
+	// Starting the container is infrastructure: its wait for a slot and its start are bounded by
+	// harnessdocker.StartTimeout and the package's go test timeout, not by the 3 minutes the assertions get.
+	s, err := StartServer(context.Background(), version, nil)
 	if err != nil {
 		t.Fatalf("start PostgreSQL %s: %v", version, err)
 	}
