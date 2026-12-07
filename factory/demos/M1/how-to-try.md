@@ -9,8 +9,9 @@ owner: factory-director
 # How to rerun the M1 demo
 
 This page lists the entry points. The full steps, expected screens and recovery are in [`script.md`](script.md). Limits are in
-[`known-limitations.md`](known-limitations.md). Every command below was checked to exist in this tree; **this page's procedures were not
-run by the author** (docs only). The rehearsals are recorded in `script.md`.
+[`known-limitations.md`](known-limitations.md). Every command below was checked to exist in this tree; the Samba path below was run
+once in S3 (2026-12-07) and passed (small tier, `lab-up` 64 s, proof 34 s, `lab-down` ran). The Windows path and the prototype were not re-run from this
+page. The rehearsals are recorded in `script.md`.
 
 ## Prerequisites
 
@@ -34,7 +35,7 @@ Expected: it ends without `FAIL`. Optional: `make fitness-keys` (pending parts a
 Use the small tier. The standard tier takes about 6 min 15 s to sync, and the test wait is 90 s.
 
 ```bash
-LAB_TIER=small make lab-up                      # about 3 to 4 min the first time
+LAB_TIER=small make lab-up                      # 64 s when the images were cached; allow 3 to 4 min the first time
 lab/e2e/run-skeleton-proof.sh samba             # boots the real server, signs in, finds lab-user-01
 make lab-down                                   # stop the lab; use make lab-reset to restore the seed
 ```

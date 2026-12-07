@@ -52,15 +52,15 @@ working log (sections are named below).
 
 ## Not part of M1, noted for M2
 
-These two facts come from the orchestrator's brief for this package. I did not find them in the tracker `[UNVERIFIED]`.
+These two facts come from the orchestrator's briefing, `/home/khushi/AD/workflow/context/m1-briefing.md` ("Open items that are easy to lose"), which cites a code audit of 2026-12-07 (code read only; no ticket found). S3 did not re-verify them against the code.
 
 - A scheduled report e-mail cannot send. No renderer is wired.
 - A production build cannot add a domain.
 
 ## Windows rehearsal (dc1): filled by S3
 
-- Build SHA: [TODO: S3 fills]
-- Scenes 2 and 3 on dc1, `--retries=0`, twice in a row: [TODO: S3 fills]
-- Keytab log scan by hand (16 key bytes appended as hex): [TODO: S3 fills]
-- F3 Windows regression check: [TODO: S3 fills]
-- Deviations and new limits found: [TODO: S3 fills]
+- Build SHA: main `46e3b1f44d89bf50de9f9224da7c347c54dafdf9`; run from a worktree that adds only docs and a test fix (`63eb72bc4`).
+- Scenes 2 and 3 on dc1, `--retries=0`, twice in a row: scene 2 (`run-skeleton-proof.sh windows`) passed twice in a row, keytab accepted, dc1 at signing 2 / CBT 2, no 2887/3039/3074, service account not an admin. Scene 3 was walked once (Playwright-driven, not by a person): passed, with the differences listed below. **`lab/e2e/live-user-search.sh` failed** (its spec has no first-sync wait; a test defect, not a product one). Evidence: `factory/demos/evidence/M1/s3-2026-12-07/`.
+- Keytab log scan by hand (16 key bytes appended as hex): refused (exit 1, in lower and upper case); the unchanged log passed (exit 0). Nothing secret printed.
+- F3 Windows regression check: **not tested.** Neither `script.md` nor the F4 and F3 plans define a dc1 procedure, and the F3 plan (section AD-lab proof) says the shared DC must not be restarted; the re-dial tests (`make lab-test-redial`) restart the Samba lab DC only. The 900 s idle disconnect on a Windows DC is also untested. Needs the user's yes to restart dc1.
+- Deviations and new limits found: (1) On dc1 the first sync took about 6 min (about 12,500 objects); until then the page says "The directory inventory has not synced yet." while the user row already shows. (2) The Users table shows no display name and an empty Status column for `lab-user-01`, even after the sync ended, so "Enabled" is not on screen (`script.md` corrected). (3) `no-such-user-zz` returns `lab-user-01` through the fuzzy class, so there is no empty-state to show (`script.md` corrected). (4) `lab/e2e/live-user-search.sh` fails on dc1 as above and is not part of the demo path. (5) `how-to-try.md` Samba path was run once (small tier, `lab-up` took 64 s, not 3 to 4 min, as the images were cached; proof passed; `make lab-down` ran).
