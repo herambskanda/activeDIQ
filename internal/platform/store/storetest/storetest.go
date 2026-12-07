@@ -34,6 +34,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -58,6 +59,9 @@ var images = map[string]string{
 }
 
 // readyTimeout bounds how long a new container may take to answer. A variable so a test can expire it.
+// evictTimeout bounds how long template() waits for the sessions of the template to end.
+const evictTimeout = 30 * time.Second
+
 var readyTimeout = harnessdocker.ReadyTimeout
 
 var (
@@ -119,6 +123,7 @@ type Server struct {
 	Image   string
 
 	id, addr  string
+	shared    bool // attached to the gate's shared server (attachShared): cluster-wide state is every package's
 	slot      bool // this server holds a harnessdocker PostgreSQL slot until stop
 	adminPass string
 	ownerPass string
@@ -437,8 +442,43 @@ func (s *Server) template(ctx context.Context) (string, error) {
 		d.drop(ctx)
 		return "", err
 	}
+	// ALLOW_CONNECTIONS false keeps new sessions out but leaves the open ones (the migration session may not
+	// have exited yet), and CREATE DATABASE ... TEMPLATE refuses a source with sessions (SQLSTATE 55006).
+	if err := s.evictSessions(ctx, d.Name); err != nil {
+		d.drop(ctx)
+		return "", err
+	}
 	s.tmpl = d.Name
 	return s.tmpl, nil
+}
+
+// evictSessions ends every session on the database db, which must already refuse connections, and returns
+// when pg_stat_activity shows none. It polls until ctx ends or evictTimeout passes.
+func (s *Server) evictSessions(ctx context.Context, db string) error {
+	ctx, cancel := context.WithTimeout(ctx, evictTimeout)
+	defer cancel()
+	c, err := s.connect(ctx, "postgres", s.adminPass, "postgres")
+	if err != nil {
+		return err
+	}
+	defer c.Close(context.Background())
+	for {
+		if _, err := c.Exec(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, db); err != nil {
+			return fmt.Errorf("evict sessions of %s: %w", db, err)
+		}
+		var left int
+		if err := c.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, db).Scan(&left); err != nil {
+			return fmt.Errorf("evict sessions of %s: %w", db, err)
+		}
+		if left == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("evict sessions of %s: %d still connected: %w", db, left, ctx.Err())
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 // clone copies the template. CREATE DATABASE ... TEMPLATE copies everything inside the database (objects,
@@ -716,6 +756,9 @@ func ChannelBreaches() []Breach {
 // cluster-level roles and grants it touches never leak into the next test.
 func (d *Database) Break(t testing.TB, b Breach) {
 	t.Helper()
+	if d.s.shared {
+		t.Fatalf("storetest: Break changes roles and grants of the whole cluster; on the gate's shared server it reaches every package running at the same time. This package's TestMain must call storetest.MainIsolated")
+	}
 	ctx := context.Background()
 	run := func(stmts []string) error {
 		c, err := d.Admin(ctx)

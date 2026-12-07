@@ -31,6 +31,9 @@ func TestSharedServerGivesEachPackageItsOwnDatabase(t *testing.T) {
 	if err != nil || b == nil {
 		t.Fatalf("attach b: %v %v", b, err)
 	}
+	if !a.shared || !b.shared {
+		t.Fatal("an attached server must be marked shared")
+	}
 	if a.addr != b.addr {
 		t.Fatalf("one server expected, got %s and %s", a.addr, b.addr)
 	}
