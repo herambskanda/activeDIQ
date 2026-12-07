@@ -25,7 +25,6 @@ const (
 	openTimeout  = 10 * time.Second
 	firstBackoff = 2 * time.Second
 	maxBackoff   = 10 * time.Second
-	refusedWait  = 5 * time.Minute
 )
 
 // Backend is one directory session and the connector served over it.
@@ -43,7 +42,7 @@ type Backend struct {
 // Redialer is a ConnectorServer that opens a new directory session when the current one has died: a
 // DC restart, an idle disconnect, a cancelled request. A call that finds the session dead is served on
 // a new one. No call is ever retried, read or write. Only a request starts an open: one at a time,
-// with a backoff after a failure.
+// with a backoff after a failure, and none at all after a refused credential.
 type Redialer struct {
 	connectorv1.UnimplementedConnectorServer // ReadReplicationStatus, which Service does not serve either
 
@@ -59,6 +58,7 @@ type Redialer struct {
 	cur     *Backend
 	opening *attempt
 	retryAt time.Time
+	refused bool // the DC refused the credential: no more binds until restart
 	backoff time.Duration
 	closed  bool
 }
@@ -123,7 +123,7 @@ func (r *Redialer) session(ctx context.Context) (connectorv1.ConnectorServer, er
 	dead := r.cur
 	r.cur = nil
 	a := r.opening
-	if a == nil && !r.now().Before(r.retryAt) {
+	if a == nil && !r.refused && !r.now().Before(r.retryAt) {
 		a = &attempt{done: make(chan struct{})}
 		r.opening = a
 		go r.reopen(a)
@@ -164,7 +164,7 @@ func (r *Redialer) reopen(a *attempt) {
 	case closed:
 	case err != nil:
 		if errors.Is(err, ErrCredentialRefused) {
-			r.retryAt = r.now().Add(refusedWait)
+			r.refused = true
 		} else {
 			r.backoff = min(max(2*r.backoff, firstBackoff), maxBackoff)
 			r.retryAt = r.now().Add(r.backoff)

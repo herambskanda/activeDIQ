@@ -357,17 +357,21 @@ func TestRedialRefusedCredentialDoesNotHammerTheDC(t *testing.T) {
 	f.set(func() { f.fail = fmt.Errorf("code BIND_FAILED: %w", ErrCredentialRefused) })
 	f.session(0).dead.Store(true)
 	wantUnreachable(t, f.read(context.Background()))
-	for range 29 { // 4 min 50 s of steady traffic
+	for range 29 { // steady traffic
 		f.advance(10 * time.Second)
 		wantUnreachable(t, f.read(context.Background()))
 	}
 	if f.opens.Load() != 2 {
-		t.Fatalf("binds = %d, want none after the refusal within 5 min", f.opens.Load()-1)
+		t.Fatalf("binds = %d, want none after the refusal", f.opens.Load()-1)
 	}
-	f.advance(10 * time.Second)
-	wantUnreachable(t, f.read(context.Background()))
-	if f.opens.Load() != 3 {
-		t.Fatalf("opens = %d, want one more try after 5 min", f.opens.Load())
+	// A wait would only slow a lockout: the counter resets after the reset window since the last
+	// failed bind, so a bind every wait never lets it reset. A refusal stands until restart.
+	for range 3 {
+		f.advance(24 * time.Hour)
+		wantUnreachable(t, f.read(context.Background()))
+	}
+	if f.opens.Load() != 2 {
+		t.Fatalf("opens = %d, want no bind after a refusal, however long the wait", f.opens.Load())
 	}
 }
 
