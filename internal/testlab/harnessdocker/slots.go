@@ -42,6 +42,12 @@ const (
 	// starts a container (ci.mk), and no assertion runs under it: callers give each assertion its own bound.
 	StartTimeout = 10 * time.Minute
 
+	// SlotWaitLimit bounds the wait for a slot when the caller's context has no deadline of its own: the
+	// `go run ./tools/fitness/...` checks and tools/ci/gotest run outside any `go test -timeout`, so a slot
+	// that never frees would hang the gate. Past it the wait ends in an error naming the wait. A context with
+	// a deadline (a test's own, in the end the package's `go test -timeout`) is never lengthened or shortened.
+	SlotWaitLimit = 30 * time.Minute
+
 	defaultMax = 3
 	pollEvery  = 500 * time.Millisecond
 	noticeAt   = 30 * time.Second
@@ -59,6 +65,8 @@ func Acquire(ctx context.Context) error {
 	slotMu.Lock()
 	defer slotMu.Unlock()
 	if slotRefs == 0 {
+		ctx, cancel := boundSlotWait(ctx, slotWaitLimit)
+		defer cancel()
 		release, err := acquireSlot(ctx, slotDir(), maxSlots(), pollEvery)
 		if err != nil {
 			return err
@@ -67,6 +75,17 @@ func Acquire(ctx context.Context) error {
 	}
 	slotRefs++
 	return nil
+}
+
+// slotWaitLimit is SlotWaitLimit, a variable so a test can shorten it.
+var slotWaitLimit = SlotWaitLimit
+
+// boundSlotWait gives a context without a deadline the limit; one that has a deadline is returned as is.
+func boundSlotWait(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, limit)
 }
 
 // AcquireForStart is Acquire plus the container-start context: the returned context ends StartTimeout after

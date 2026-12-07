@@ -203,3 +203,44 @@ func TestChildOfASlotHolderDoesNotWait(t *testing.T) {
 		}
 	}
 }
+
+// A context with no deadline (go run fitness tools, tools/ci/gotest) must not wait for a slot forever.
+func TestAcquireWithoutDeadlineEndsInAnError(t *testing.T) {
+	t.Setenv(MaxEnv, "1")
+	t.Setenv(SlotDirEnv, t.TempDir())
+	held := mustSlot(t, t.Context(), slotDir(), 1)
+	defer held()
+	old := slotWaitLimit
+	slotWaitLimit = 150 * time.Millisecond
+	defer func() { slotWaitLimit = old }()
+	done := make(chan error, 1)
+	go func() { done <- Acquire(context.Background()) }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "waited") {
+			t.Fatalf("want an error naming the wait, got %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Acquire with a deadline-less context did not end")
+	}
+	slotMu.Lock()
+	refs := slotRefs
+	slotMu.Unlock()
+	if refs != 0 {
+		t.Fatalf("a failed Acquire left %d refs", refs)
+	}
+}
+
+func TestBoundSlotWaitKeepsAnExistingDeadline(t *testing.T) {
+	ctx, c := context.WithTimeout(t.Context(), time.Hour)
+	defer c()
+	got, cancel := boundSlotWait(ctx, time.Second)
+	defer cancel()
+	want, _ := ctx.Deadline()
+	if d, ok := got.Deadline(); !ok || !d.Equal(want) {
+		t.Fatalf("deadline changed: %v", d)
+	}
+	if SlotWaitLimit >= 45*time.Minute {
+		t.Fatalf("SlotWaitLimit %s must be below the 45m package timeout", SlotWaitLimit)
+	}
+}
