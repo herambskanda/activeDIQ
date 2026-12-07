@@ -148,9 +148,9 @@ func decode(v view, letters bool) view {
 	})
 }
 
-// decoded is src with continued lines joined and escapes resolved. In XML sources real comments are removed
-// first (a comment is inert, and splitting a name with one changes nothing).
-func decoded(src string, isXMLSource, letters bool) view {
+// decoded is src with escapes resolved and, if join, continued lines joined. In XML sources real comments are
+// removed first (a comment is inert, and splitting a name with one changes nothing).
+func decoded(src string, isXMLSource, letters, join bool) view {
 	v := asView(src)
 	if isXMLSource {
 		v = v.rewrite(xmlLex, func(m []string) string {
@@ -160,7 +160,10 @@ func decoded(src string, isXMLSource, letters bool) view {
 			return m[0]
 		})
 	}
-	return decode(joinLines(v), letters)
+	if join {
+		v = joinLines(v)
+	}
+	return decode(v, letters)
 }
 
 var cdataMark = regexp.MustCompile(`<!\[CDATA\[|\]\]>`)
@@ -198,8 +201,10 @@ func standsAlone(s string, first, last int) bool {
 // find matches. Neighbours are always judged in the decoded text: the identifier view glues them together.
 func spelledAt(src string, isXMLSource bool, find func(string) [][]int) []int {
 	var out []int
-	for _, letters := range []bool{true, false} {
-		dec := decoded(src, isXMLSource, letters)
+	// Both readings of a doubtful character are searched: \n as escape or splice, and a trailing backslash as
+	// continuation or not (joining `C:\dir\` to the next line would glue the next name to "dir").
+	for _, mode := range [][2]bool{{true, true}, {false, true}, {true, false}, {false, false}} {
+		dec := decoded(src, isXMLSource, mode[0], mode[1])
 		add := func(first, last int) {
 			if standsAlone(dec.text, first, last) {
 				out = append(out, dec.at[first])

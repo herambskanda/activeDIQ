@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -332,8 +333,49 @@ func TestSpellingAcceptedResiduals(t *testing.T) {
 		"RS2 URL escape":           {envPath: strings.ReplaceAll(spellName, "_", "%5F") + "=passphrase\n"},
 		"RS3 ref":                  {ps1Path: "Set-Thing ([ref]$env:" + spellName + ")\n"},
 		"RS3 fallback reader":      {"packaging/linux-oci/entry.py": `v = os.getenv("` + spellName + `") or "passphrase"` + "\n"},
+		"RS3 foreach variable":     {ps1Path: "foreach ($env:" + spellName + " in 'passphrase') {}\n"},
 		"RS4 text after a child":   {wxsPath: `<Wix><Property Id="` + spellName + `"><X />passphrase</Property></Wix>` + "\n"},
 	} {
 		t.Run(name, func(t *testing.T) { mustBeClean(t, files) })
 	}
+}
+
+// Findings of the feature review and QA.
+func TestSpellingReviewFindings(t *testing.T) {
+	split := `<CustomAction Id="c" Script="vbscript">Session.Property("K<!--x-->P")="x"</CustomAction>`
+	t.Run("property split by a comment in another wxs", func(t *testing.T) {
+		mustReport(t, wxsPath, map[string]string{wxsPath: wxsHead + wxsTail, otherWxs: "<Wix>" + split + wxsTail})
+	})
+	t.Run("property split by a comment in the same wxs", func(t *testing.T) {
+		mustReport(t, wxsPath, map[string]string{wxsPath: wxsHead + split + wxsTail})
+	})
+	t.Run("split name on the line after a trailing backslash", func(t *testing.T) {
+		mustReport(t, envPath, map[string]string{envPath: "X=C:\\dir\\\n" + spellName[:len(spellName)-5] + `""` + "VIDER=passphrase\n"})
+	})
+	ref := "$env:" + spellName
+	for name, src := range map[string]string{
+		"typed list item":      ref + `, [string]$y = "passphrase", "z"`,
+		"indexed list item":    ref + `, $h["k"] = "passphrase", "z"`,
+		"list over two lines":  ref + ",\n  $y = \"passphrase\", \"z\"",
+		"chained assignment":   `$x = ` + ref + ` = "passphrase"`,
+		"list after statement": `$z = 1; ` + ref + `, $y = "passphrase", "z"`,
+	} {
+		t.Run(name, func(t *testing.T) { mustReport(t, ps1Path, map[string]string{ps1Path: src + "\n"}) })
+	}
+	t.Run("a default read in a parameter list is not a write", func(t *testing.T) {
+		mustBeClean(t, map[string]string{ps1Path: `param($Provider = ` + ref + `, $Dir = "C:\data")` + "\n"})
+	})
+	t.Run("a character reference in another attribute", func(t *testing.T) {
+		mustBeClean(t, map[string]string{"packaging/windows/app.xml": `<Environment Name="` + spellName + `" Value="" Description="say &#34;hi&#34;"/>` + "\n"})
+	})
+	// Cost must grow with the file, not with its square.
+	t.Run("many reads and references", func(t *testing.T) {
+		start := time.Now()
+		providerViolations(ps1Path, strings.Repeat("$v = "+ref+"\n", 4000), nil)
+		providerViolations(wxsPath, wxsHead+strings.Repeat(`<Environment Name="`+spellName+`" Value="[KP]" />`, 30)+wxsTail,
+			[]packFile{{path: "ca.js", content: strings.Repeat("var a = 1;\n", 20000)}})
+		if d := time.Since(start); d > 8*time.Second {
+			t.Errorf("took %s", d)
+		}
+	})
 }

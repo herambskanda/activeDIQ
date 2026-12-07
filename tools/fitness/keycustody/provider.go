@@ -49,7 +49,10 @@ var (
 	psEnvBr   = regexp.MustCompile(`(?i)\$\{env:$`)
 	// psAssign: what follows $env:NAME when it is written: closing parentheses and further variables of a
 	// multiple assignment, then =, an operator= or ??=. Block comments are removed first (psWrites).
-	psAssign  = regexp.MustCompile(`^(?:\s*(?:\)|,\s*(?:\$\{[^}]*\}|\$[\w:.\[\]]+)))*\s*(?:\?\?|[+\-*/%])?=`)
+	psAssign = regexp.MustCompile(`^(?:\s*(?:\)|,\s*(?:\[[\w.\[\]]*\]\s*)*(?:\$\{[^}]*\}|\$[\w:.]+(?:\[[^\]\n]*\])*)))*\s*(?:\?\?|[+\-*/%])?=`)
+	// psValue: the reference is itself the right-hand side of an assignment, so a following comma builds a list
+	// of values (a parameter list), not a multiple assignment.
+	psValue   = regexp.MustCompile(`(?i)=\s*[@(\s]*\$\{?env:$`)
 	psComment = regexp.MustCompile(`(?s)<#.*?#>`)
 	setNull   = regexp.MustCompile(`(?i)\bSetEnvironmentVariable\(\s*["']$`)
 	setNullP  = regexp.MustCompile(`(?i)^["']\s*,\s*(?:\$null|""|'')\s*[,)]`)
@@ -113,10 +116,15 @@ func providerViolations(path, src string, others []packFile) []int {
 	// Comments are blanked for tag-finding but their text is still scanned for occurrences: a comment naming
 	// the variable is judged like any other line.
 	blank, tags := parseXML(src)
-	w := &wixCtx{others: others}
+	w := &wixCtx{others: others, src: src}
 	isXMLSource := isXML(path, src)
 	// An allowed occurrence is judged a second time with every continuation joined and block comments gone.
-	again := decoded(src, isXMLSource, true).rewrite(psComment, func([]string) string { return " " })
+	// In XML only the lines are joined: resolving &#34; there would break a tag that XML reads as intact.
+	again := joinLines(asView(src))
+	if !isXMLSource {
+		again = decoded(src, false, true, true)
+	}
+	again = again.rewrite(psComment, func([]string) string { return " " })
 	againBlank, againTags := parseXML(again.text)
 	var lines []int
 	seen := map[int]bool{}
@@ -136,7 +144,7 @@ func providerViolations(path, src string, others []packFile) []int {
 		ls, le := lineBounds(src, i, j)
 		ok := occurrenceAllowed(src, blank, tags, w, i, j, ls, le)
 		if ok && !allowMarker.MatchString(src[ls:le]) {
-			if k, found := slices.BinarySearch(again.at, i); found && providerName.FindString(again.text[k:]) != "" {
+			if k, found := slices.BinarySearch(again.at, i); found && k+j-i <= len(again.text) && strings.EqualFold(again.text[k:k+j-i], src[i:j]) {
 				als, ale := lineBounds(again.text, k, k+j-i)
 				ok = occurrenceAllowed(again.text, againBlank, againTags, w, k, k+j-i, als, ale)
 			}
@@ -210,9 +218,9 @@ func occurrenceAllowed(src, blank string, tags []xmlTag, w *wixCtx, i, j, ls, le
 	case testPath.MatchString(pre):
 		return true
 	case psEnvPre.MatchString(pre):
-		return !psWrites(src[j:])
+		return !psWrites(pre, src[j:])
 	case psEnvBr.MatchString(pre) && strings.HasPrefix(post, "}"):
-		return !psWrites(src[j+1:])
+		return !psWrites(pre, src[j+1:])
 	}
 	return false
 }
@@ -246,21 +254,47 @@ func joinContinued(src string, le int, post string) string {
 	return post
 }
 
-// psWrites is true when rest, the source following a $env:NAME reference, assigns to it. Block comments are
-// removed first (they may span lines), backtick continuations are joined, and the next line is pulled in when
+// psHead returns the first lines of rest with block comments (which may span lines) replaced by a space. Only
+// these lines can hold the assignment; longer continuations are caught by the second judgement.
+func psHead(rest string) string {
+	var b strings.Builder
+	for lines := 0; rest != "" && lines < 10; {
+		if strings.HasPrefix(rest, "<#") {
+			if end := strings.Index(rest[2:], "#>"); end >= 0 {
+				b.WriteByte(' ')
+				rest = rest[end+4:]
+				continue
+			}
+		}
+		if rest[0] == '\n' {
+			lines++
+		}
+		b.WriteByte(rest[0])
+		rest = rest[1:]
+	}
+	return b.String()
+}
+
+// psWrites is true when rest, the source following a $env:NAME reference preceded on its line by pre, assigns to
+// it. Backtick continuations and a list broken after a comma are joined, and the next line is pulled in when
 // nothing follows the reference, so '$env:NAME' newline '= "x"' is judged as an assignment.
-func psWrites(rest string) bool {
-	rest = psComment.ReplaceAllString(rest, " ")
-	le := len(rest)
-	if k := strings.Index(rest, "\n"); k >= 0 {
-		le = k
+func psWrites(pre, rest string) bool {
+	rest = psHead(rest)
+	post, tail, _ := strings.Cut(rest, "\n")
+	for n := 0; n < 8; n++ {
+		t := strings.TrimRight(post, " \t\r")
+		if t != "" && !strings.HasSuffix(t, "`") && !strings.HasSuffix(t, ",") {
+			break
+		}
+		var next string
+		next, tail, _ = strings.Cut(tail, "\n")
+		post = strings.TrimSuffix(t, "`") + " " + next
+		if t == "" {
+			break
+		}
 	}
-	post := joinContinued(rest, le, rest[:le])
-	if strings.TrimSpace(post) == "" {
-		next, _ := nextLine(rest, le)
-		post += " " + next
-	}
-	return psAssign.MatchString(post)
+	m := psAssign.FindString(post)
+	return m != "" && !(psValue.MatchString(pre) && strings.Contains(m, ","))
 }
 
 // tagAllowed judges an occurrence inside an XML start tag: it must be the whole value of a name-like attribute
@@ -326,6 +360,8 @@ type packFile struct {
 // wixCtx carries the other files under packaging/, the WiX ones parsed once on first use.
 type wixCtx struct {
 	others []packFile
+	src    string          // the judged source as written
+	odd    map[string]bool // property -> spelled in a way the raw checks cannot judge
 	parsed []wixDoc
 	done   bool
 }
@@ -346,6 +382,25 @@ func (w *wixCtx) docs() []wixDoc {
 		w.done = true
 	}
 	return w.parsed
+}
+
+// spelledOddly is true when a normalised view spells prop anywhere under packaging/ other than as a plain word
+// of the judged source: an escape or a splice is not a form the raw checks can judge.
+func (w *wixCtx) spelledOddly(prop string) bool {
+	if odd, ok := w.odd[prop]; ok {
+		return odd
+	}
+	blank, _ := parseXML(w.src)
+	words := wordAt(blank, prop)
+	odd := slices.ContainsFunc(spelledAt(w.src, true, findWord(prop)), func(at int) bool { return !slices.Contains(words, at) }) ||
+		slices.ContainsFunc(w.others, func(o packFile) bool {
+			return len(spelledAt(o.content, o.wix || isXML(o.path, o.content), findWord(prop))) > 0
+		})
+	if w.odd == nil {
+		w.odd = map[string]bool{}
+	}
+	w.odd[prop] = odd
+	return odd
 }
 
 // unresolvable is true for an attribute value WiX would rewrite before use (an XML character or entity
@@ -412,19 +467,17 @@ func wixRequires(blank string, tags []xmlTag, w *wixCtx, prop string) bool {
 	if wixOpaque(blank, tags, prop) {
 		return false
 	}
-	words := wordAt(blank, prop)
-	for _, at := range spelledAt(blank, true, findWord(prop)) {
-		if !slices.Contains(words, at) {
-			return false // spelled with an escape or a splice: not a form we can judge
-		}
+	if w.spelledOddly(prop) {
+		return false
 	}
+	words := wordAt(blank, prop)
 	for _, d := range w.docs() {
-		if wixOpaque(d.blank, d.tags, prop) || len(wordAt(d.blank, prop)) > 0 || len(spelledAt(d.blank, true, findWord(prop))) > 0 {
+		if wixOpaque(d.blank, d.tags, prop) || len(wordAt(d.blank, prop)) > 0 {
 			return false
 		}
 	}
 	for _, o := range w.others {
-		if !o.wix && (len(wordAt(o.content, prop)) > 0 || len(spelledAt(o.content, isXML(o.path, o.content), findWord(prop))) > 0) {
+		if !o.wix && len(wordAt(o.content, prop)) > 0 {
 			return false
 		}
 	}

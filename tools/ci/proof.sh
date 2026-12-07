@@ -1986,7 +1986,7 @@ fresh_kc; mkdir -p "$kct/packaging/windows"; printf '$env:ACTIVEDIQ_KEK_PROVIDER
 must_fail_with "fitness-keys FF-KEY-3 on a PowerShell ??= default (M1-F1)" 'packaging/windows/install.ps1:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging/windows"; printf '\377\376$\000a\000=\0001\000\n\000' >"$kct/packaging/windows/install.ps1"
 must_fail_with "fitness-keys FF-KEY-3 on a UTF-16 shipped file (M1-F1, T-2586)" 'packaging/windows/install.ps1:1 FF-KEY-3 \[provider-default\]: cannot be scanned' "$kcbin" -root "$kct" -static-only
-fresh_kc; mkdir -p "$kct/packaging"; printf '%s\n' '"ACTIVEDIQ_KEK_PROVIDER": passphrase' >"$kct/packaging/compose.yaml"
+fresh_kc; mkdir -p "$kct/packaging"; printf '%s\n' '"ACTIVEDIQ\u005FKEK_PROVIDER": passphrase' >"$kct/packaging/compose.yaml"
 must_fail_with "fitness-keys FF-KEY-3 on an escaped provider name (M1-F1, T-2584)" 'packaging/compose.yaml:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
 fresh_kc; mkdir -p "$kct/packaging"; printf 'ENV ACTIVEDIQ_KEK_PRO\\\n# note\nVIDER=passphrase\n' >"$kct/packaging/Dockerfile.server"
 must_fail_with "fitness-keys FF-KEY-3 on a provider name split by a line continuation (M1-F1, T-2601)" 'packaging/Dockerfile.server:1 FF-KEY-3 \[provider-default\]' "$kcbin" -root "$kct" -static-only
