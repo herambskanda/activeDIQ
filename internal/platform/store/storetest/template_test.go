@@ -2,6 +2,7 @@ package storetest
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"regexp"
@@ -130,6 +131,10 @@ func snapshot(t *testing.T, d *Database) (lines, dump []string) {
 
 	out, err := exec.Command("docker", "exec", d.s.id, "pg_dump", "-U", "postgres", "--create", d.Name).Output()
 	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			t.Fatalf("pg_dump: %v: %s", err, ee.Stderr)
+		}
 		t.Fatalf("pg_dump: %v", err)
 	}
 	for _, l := range strings.Split(strings.ReplaceAll(string(out), d.Name, "{db}"), "\n") {
@@ -218,5 +223,6 @@ func TestClonesAreIndependent(t *testing.T) {
 	})
 }
 
-// TestMain removes the containers the package's tests leave running.
-func TestMain(m *testing.M) { os.Exit(Main(m)) }
+// TestMain removes the containers the package's tests leave running. MainIsolated: TestClonedDatabaseEqualsMigrated
+// runs pg_dump inside the server's container (docker exec), which a shared server attached by address has not.
+func TestMain(m *testing.M) { os.Exit(MainIsolated(m)) }
