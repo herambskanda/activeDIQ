@@ -119,12 +119,7 @@ func providerViolations(path, src string, others []packFile) []int {
 	w := &wixCtx{others: others, src: src}
 	isXMLSource := isXML(path, src)
 	// An allowed occurrence is judged a second time with every continuation joined and block comments gone.
-	// In XML only the lines are joined: resolving &#34; there would break a tag that XML reads as intact.
-	again := joinLines(asView(src))
-	if !isXMLSource {
-		again = decoded(src, false, true, true)
-	}
-	again = again.rewrite(psComment, func([]string) string { return " " })
+	again := decoded(src, isXMLSource, true, true).rewrite(psComment, func([]string) string { return " " })
 	againBlank, againTags := parseXML(again.text)
 	var lines []int
 	seen := map[int]bool{}

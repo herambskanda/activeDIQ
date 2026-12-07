@@ -365,9 +365,13 @@ func TestSpellingReviewFindings(t *testing.T) {
 	t.Run("a default read in a parameter list is not a write", func(t *testing.T) {
 		mustBeClean(t, map[string]string{ps1Path: `param($Provider = ` + ref + `, $Dir = "C:\data")` + "\n"})
 	})
-	t.Run("a character reference in another attribute", func(t *testing.T) {
-		mustBeClean(t, map[string]string{"packaging/windows/app.xml": `<Environment Name="` + spellName + `" Value="" Description="say &#34;hi&#34;"/>` + "\n"})
-	})
+	// XML resolves character references before the consumer (a Task Scheduler command line) sees the text.
+	for _, eq := range []string{"&#61;", "&#32;=", "&#x3D;"} {
+		t.Run("escaped assignment in element text "+eq, func(t *testing.T) {
+			p := "packaging/windows/task.xml"
+			mustReport(t, p, map[string]string{p: "<Task><Exec><Arguments>-Command " + ref + " " + eq + " 'passphrase'</Arguments></Exec></Task>\n"})
+		})
+	}
 	// Cost must grow with the file, not with its square.
 	t.Run("many reads and references", func(t *testing.T) {
 		start := time.Now()
