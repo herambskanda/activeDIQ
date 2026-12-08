@@ -36,6 +36,29 @@ func (e *env) node(t *testing.T, th LockoutThresholds, window time.Duration) *AD
 	return &ADAttempts{DB: db, Thresholds: th, Window: window}
 }
 
+// ageAttempts moves every stored window_start back by d, as if d of wall-clock time had passed since the
+// last take. The counter reads the database clock, which a test cannot inject, so the window tests age the
+// stored row instead of sleeping: their outcome does not depend on how fast a loaded host runs the takes.
+func (e *env) ageAttempts(t *testing.T, d time.Duration) {
+	t.Helper()
+	ctx := context.Background()
+	c, err := e.d.Owner(ctx) // the table forces row-level security, so even the owner sees a tenant's rows only
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+	if _, err := c.Exec(ctx, `SELECT set_config('app.tenant_id', $1, false)`, e.a.String()); err != nil {
+		t.Fatal(err)
+	}
+	tag, err := c.Exec(ctx, `UPDATE public.authn_ad_attempts SET window_start = window_start - make_interval(secs => $1::float8)`, d.Seconds())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("aged %d counter rows; want exactly 1 (the test would prove nothing)", tag.RowsAffected())
+	}
+}
+
 // Acceptance 1: threshold 5, four attempts reach the directory, the fifth is refused.
 func TestCounterStopsBelowThreshold(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
@@ -128,7 +151,7 @@ func TestCounterFailClosed(t *testing.T) {
 func TestCounterWindowReset(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
-		c := e.node(t, fixedThreshold{n: 3, obs: time.Second, known: true}, 0)
+		c := e.node(t, fixedThreshold{n: 3, obs: time.Hour, known: true}, 0)
 		for i := 1; i <= 2; i++ {
 			if err := c.Take(context.Background(), e.a, "corp", key1); err != nil {
 				t.Fatalf("attempt %d: %v", i, err)
@@ -137,7 +160,7 @@ func TestCounterWindowReset(t *testing.T) {
 		if err := c.Take(context.Background(), e.a, "corp", key1); !errors.Is(err, ErrADAttemptsRefused) {
 			t.Fatalf("third attempt = %v; want refused", err)
 		}
-		time.Sleep(1200 * time.Millisecond)
+		e.ageAttempts(t, 2*time.Hour) // past the window, without waiting for it
 		for i := 1; i <= 2; i++ {
 			if err := c.Take(context.Background(), e.a, "corp", key1); err != nil {
 				t.Fatalf("attempt %d after the window: %v", i, err)
@@ -150,32 +173,28 @@ func TestCounterWindowReset(t *testing.T) {
 }
 
 // The window slides: attempts each spaced under the window still accumulate, though the first is
-// older than the window by the time of the last. Each gap is two thirds of the window, so a take may be
-// delayed by a third of it (2 s) on a loaded host before the count would restart; the two gaps together
-// are well over the window, so a fixed window would have reset.
+// older than the window by the time of the last. Each gap is two thirds of the window and the stored row
+// is aged by it, so the two gaps together are over the window (a fixed window would have reset) however
+// slowly the takes themselves run.
 func TestCounterWindowSliding(t *testing.T) {
 	const (
-		window = 6 * time.Second
-		gap    = 4 * time.Second
+		window = time.Hour
+		gap    = 40 * time.Minute
 	)
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
 		c := e.node(t, fixedThreshold{n: 3, obs: window, known: true}, 0)
 		ctx := context.Background()
-		first := time.Now()
 		if err := c.Take(ctx, e.a, "corp", key1); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(gap)
+		e.ageAttempts(t, gap)
 		if err := c.Take(ctx, e.a, "corp", key1); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(gap)
+		e.ageAttempts(t, gap)
 		if err := c.Take(ctx, e.a, "corp", key1); !errors.Is(err, ErrADAttemptsRefused) {
 			t.Fatalf("third attempt = %v; want refused (window must slide)", err)
-		}
-		if el := time.Since(first); el <= window {
-			t.Fatalf("only %v passed since the first attempt; the test proves nothing unless it exceeds the %v window", el, window)
 		}
 	})
 }
@@ -184,12 +203,12 @@ func TestCounterWindowSliding(t *testing.T) {
 func TestCounterObservationWindowGoverns(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e := setup(t, s)
-		c := e.node(t, fixedThreshold{n: 2, obs: 3 * time.Second, known: true}, 100*time.Millisecond)
+		c := e.node(t, fixedThreshold{n: 2, obs: time.Hour, known: true}, 100*time.Millisecond)
 		ctx := context.Background()
 		if err := c.Take(ctx, e.a, "corp", key1); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(500 * time.Millisecond) // past Window, inside the observation window
+		e.ageAttempts(t, time.Second) // past Window, inside the observation window
 		if err := c.Take(ctx, e.a, "corp", key1); !errors.Is(err, ErrADAttemptsRefused) {
 			t.Fatalf("second attempt = %v; want refused", err)
 		}
