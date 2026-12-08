@@ -41,7 +41,7 @@ working log (sections are named below).
 | What | Impact | Tracked or addressed |
 |---|---|---|
 | Fuzzy search shows close matches with no "similar" label. | Per ADR-0011 rule 8 (fuzzy class always runs). Typing `no-such-user-zz` can still return a near match. Not a defect. | Tracker, handoff item 3 answer. M2 UX note. |
-| Universal search at 50,000 objects misses its 200 ms p95 budget (ADR-0011 SE6). Measured on main 30765fa07 on 2026-12-08 on a quiet host (load about 1.5): p95 about 230 to 490 ms for exact, prefix and fuzzy1, admin and scoped, on pg16 and pg18. | The nightly `fitness-search` and `search-latency` checks stay red until it is fixed. The M1 demo directory (dc1, about 12,500 objects) is below that size. | Bug T-2627 (P1), fixed first in M2a. The user accepted this as an M1 known limitation on 2026-12-08. Evidence: `factory/demos/evidence/T-1102/search-latency-pg16.txt` and `search-latency-pg18.txt`. |
+| Universal search at 50,000 objects misses its 200 ms p95 budget (ADR-0011 SE6). Measured on main 30765fa07 on 2026-12-08 on a quiet host (load about 1.5): p95 232 to 412 ms for exact, prefix and fuzzy1, admin and scoped, on pg16 and pg18; also over budget: nomatch on pg16 (215 and 216 ms) and the admin ceiling (250 ms on pg16, 202 ms on pg18). | The nightly `fitness-search` and `search-latency` checks stay red until it is fixed. The M1 demo directory (dc1, about 12,500 objects) is below that size. | Bug T-2627 (P1), fixed first in M2a. The user accepted this as an M1 known limitation on 2026-12-08. Evidence: `factory/demos/evidence/T-1102/search-latency-pg16.txt` and `search-latency-pg18.txt`. |
 
 ## Demo criteria
 
