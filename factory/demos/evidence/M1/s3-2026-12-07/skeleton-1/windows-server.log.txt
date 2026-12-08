@@ -1,0 +1,20 @@
+2026/12/07 22:23:42 INFO server: first-run setup secret issued; read it as the installing administrator with `activediq-server setup show` file=/tmp/tmp.J8tbWQijYw/tls/setup/setup-secret expires=2026-12-07T23:23:42Z
+2026/12/07 22:23:42 INFO api tag not mounted: no module contributes it tag=objects
+2026/12/07 22:23:42 INFO api tag not mounted: no module contributes it tag=uiprefs
+2026/12/07 22:23:42 INFO tenant created by first-run bootstrap tenant_id=221c9dfe-a114-4a1e-897e-d1ce8af13b2e
+2026/12/07 22:23:50 INFO server: lab connection active (in-process connector) lab=win connection_id=1dc16f68-14f9-4526-acc8-b7afce9bc1f5 tenant_id=221c9dfe-a114-4a1e-897e-d1ce8af13b2e
+2026/12/07 22:23:50 INFO server: api listening (TLS) addr=127.0.0.1:38251 tls_cert_sha256=CC:BA:F2:02:30:7D:04:25:04:3B:C8:D9:F7:04:BE:53:7B:94:C2:33:B5:D6:A4:53:30:C3:B5:00:96:B4:99:FD
+2026/12/07 22:23:50 INFO server: job worker started
+2026/12/07 22:23:50 WARN sync: incremental cycle nc=418231cb-912c-46cb-992e-4e502ea6acc8 completed=false primed=false paused=false resyncs=[] stale_reason=RESYNC_REASON_UNSPECIFIED reconciled=false batches=0 changes=0 created=0 updated=0 stale=0 refused=0 needs_read=0 read=0 read_missing=0 read_refused=0 members_unresolved=0 error_phase=cycle error_class=source
+2026/12/07 22:23:50 INFO sync: incremental: lease held by another node; nothing read tenant=221c9dfe-a114-4a1e-897e-d1ce8af13b2e connection=1dc16f68-14f9-4526-acc8-b7afce9bc1f5 job=13 attempt=1 nc=418231cb-912c-46cb-992e-4e502ea6acc8
+2026/12/07 22:23:50 INFO sync: incremental pass finished tenant=221c9dfe-a114-4a1e-897e-d1ce8af13b2e connection=1dc16f68-14f9-4526-acc8-b7afce9bc1f5 job=13 attempt=1 domains=1 completed=0
+2026/12/07 22:23:52 WARN connector: scoped search withheld unreadable entries withheld=38 returned=12558
+2026/12/07 22:23:55 INFO directory search rune_length=11 shapes=sam+host classes=exact+prefix+fuzzy paged=false
+2026/12/07 22:23:58 INFO directory search rune_length=11 shapes=sam+host classes=exact+prefix+fuzzy paged=false
+2026/12/07 22:24:00 INFO directory search rune_length=11 shapes=sam+host classes=exact+prefix+fuzzy paged=false
+2026/12/07 22:24:02 INFO directory search rune_length=11 shapes=sam+host classes=exact+prefix+fuzzy paged=false
+2026/12/07 22:24:04 INFO directory search rune_length=11 shapes=sam+host classes=exact+prefix+fuzzy paged=false
+2026/12/07 22:24:06 INFO directory search rune_length=11 shapes=sam+host classes=exact+prefix+fuzzy paged=false
+2026/12/07 22:24:09 INFO directory search rune_length=11 shapes=sam+host classes=exact+prefix+fuzzy paged=false
+2026/12/07 22:24:09 INFO directory search rune_length=11 shapes=sam+host classes=exact+prefix+fuzzy paged=false
+2026/12/07 22:24:10 INFO directory search rune_length=6 shapes=sam+host classes=exact+prefix+fuzzy paged=false

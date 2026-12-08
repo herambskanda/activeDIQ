@@ -42,7 +42,7 @@ if [ "$status" = 0 ]; then
   # 2. Mint a session through the real sign-in API.
   python3 "$root/lab/e2e/mint_session.py" "$dir/server" "$ADIQ_BASE_URL" "$ADIQ_E2E_CA" "e2e-$(openssl rand -hex 3)" "$dir/session" 2>&1 | tee -a "$ev/summary.txt" || status=1
   # 3. The E2E in the real console (only with a session).
-  [ "$status" != 0 ] || ( cd "$root/web" && ADIQ_E2E_SESSION="$(cat "$dir/session")" ADIQ_E2E_USER_NAME="$USER_NAME" ADIQ_E2E_USER_SAM="$USER_SAM" \
+  [ "$status" != 0 ] || ( cd "$root/web" && ADIQ_E2E_SESSION="$(cat "$dir/session")" ADIQ_E2E_USER_NAME="$USER_NAME" ADIQ_E2E_USER_SAM="$USER_SAM" ADIQ_E2E_FIRST_SYNC_MS="${ADIQ_E2E_FIRST_SYNC_MS:-600000}" \
       ADIQ_E2E_EVIDENCE_DIR="$ev" npx playwright test live-user-search ) 2>&1 | tee "$ev/playwright.log" || status=1
   grep -E "server:|activat|lab bootstrap|listening" "$dir/server.log" | grep -viE "password|secret|token" | tail -n 30 > "$ev/server.log" || true
 fi

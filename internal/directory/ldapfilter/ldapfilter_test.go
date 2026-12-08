@@ -365,6 +365,12 @@ func FuzzFilter(f *testing.F) {
 		}
 		sub, err := Render(Substring(cn, string(in), []string{string(in)}, string(in)), testSchema)
 		if err != nil {
+			// The only legitimate refusal: the substring carries the value three times, so its
+			// text is 4+3*len(data)+2+1 bytes (stars, "(cn=", ")") and may exceed MaxFilterBytes
+			// although the single-value filter fitted. Anything else is a defect.
+			if Code(err) == FilterTooLong && 3*len(data)+7 > MaxFilterBytes {
+				return
+			}
 			t.Fatalf("substring of a renderable value: %v", err)
 		}
 		inner := strings.TrimSuffix(strings.TrimPrefix(string(sub), "(cn="), ")")

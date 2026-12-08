@@ -253,11 +253,35 @@ func TestSyncFullRenewsAndAbortsOnLoss(t *testing.T) {
 		fo := twoDomains()
 		f := newFake(fo.doms...)
 		r := e.rig(t, f, ncA)
-		j := e.jobRig(t, r.eng, "node-1", 600*time.Millisecond)
+		// The TTL is generous (renewal every TTL/3 = 1.3 s, so a renewal may be starved for nearly 4 s before
+		// the lease lapses) so a loaded host cannot make the lease lapse between two renewals.
+		const ttl = 4 * time.Second
+		j := e.jobRig(t, r.eng, "node-1", ttl)
 
-		// A read longer than the TTL: the renewal keeps the lease.
+		// A read longer than the TTL: the renewal keeps the lease. The read does not sleep a fixed time: it
+		// holds until the database shows the lease is past its original TTL (now > acquired_at + TTL), still
+		// live, and renewed at least once (updated_at > acquired_at). That is the property, observed.
 		var once gosync.Once
-		f.onBatch = func() { once.Do(func() { time.Sleep(1500 * time.Millisecond) }) }
+		f.onBatch = func() {
+			once.Do(func() {
+				deadline := time.Now().Add(2 * time.Minute)
+				for {
+					v, err := jobstest.RenewedPastTTL(e.query, cursorLeases(t), ttl)
+					if err != nil {
+						t.Errorf("poll the lease: %v", err)
+						return
+					}
+					if v != "" && v != "0" {
+						return
+					}
+					if time.Now().After(deadline) {
+						t.Errorf("the lease was not observed renewed past its TTL within the deadline")
+						return
+					}
+					time.Sleep(50 * time.Millisecond)
+				}
+			})
+		}
 		j.enqueue(t)
 		res, err := j.exec(t)
 		if err != nil || res != jobs.Completed {

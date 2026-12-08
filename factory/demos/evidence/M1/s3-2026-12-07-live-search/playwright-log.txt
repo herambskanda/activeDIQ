@@ -1,0 +1,6 @@
+
+Running 1 test using 1 worker
+
+  ✓  1 [chromium] › e2e/live-user-search.spec.ts:47:1 › typing a seeded name lists the real user (15.0s)
+
+  1 passed (16.2s)

@@ -8,6 +8,7 @@ package jobstest
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/store"
 )
@@ -106,7 +107,10 @@ func JobArgText(q Query, kind, key string) ([]string, error) {
 const (
 	activeLeaseNamesSQL   = `SELECT name FROM public.platform_leases WHERE name LIKE $1 ESCAPE '\' AND expires_at > now()`
 	activeLeaseHoldersSQL = `SELECT holder FROM public.platform_leases WHERE name LIKE $1 ESCAPE '\' AND expires_at > now() GROUP BY holder`
-	expireLeasesSQL       = `UPDATE public.platform_leases SET expires_at = now() - interval '1 second' WHERE name LIKE $1 ESCAPE '\'`
+	renewedPastTTLSQL     = `SELECT count(*)::text FROM public.platform_leases
+WHERE name LIKE $1 ESCAPE '\' AND expires_at > now() AND updated_at > acquired_at
+AND now() > acquired_at + $2 * interval '1 millisecond'`
+	expireLeasesSQL = `UPDATE public.platform_leases SET expires_at = now() - interval '1 second' WHERE name LIKE $1 ESCAPE '\'`
 )
 
 // ActiveLeaseNames returns the names of the active (not yet expired) leases whose name matches the
@@ -133,6 +137,17 @@ func ExpireLeases(exec Exec, pattern store.LikePattern) error {
 // (a Postgres interval literal such as "23 hours") from now.
 func CountQueuedBeyond(q Query, kind, interval string) (string, error) {
 	v, err := q(`SELECT count(*)::text FROM public.jobs WHERE kind = $1 AND state = 'available' AND run_at > now() + $2::interval`, kind, interval)
+	if err != nil || len(v) != 1 {
+		return "", err
+	}
+	return v[0], nil
+}
+
+// RenewedPastTTL returns how many leases whose name matches the LIKE pattern are still live, have been
+// renewed at least once (updated_at > acquired_at) and are now past their original TTL
+// (now() > acquired_at + ttl): the observable proof that renewal, not a long TTL, kept them.
+func RenewedPastTTL(q Query, pattern store.LikePattern, ttl time.Duration) (string, error) {
+	v, err := q(renewedPastTTLSQL, pattern, ttl.Milliseconds())
 	if err != nil || len(v) != 1 {
 		return "", err
 	}

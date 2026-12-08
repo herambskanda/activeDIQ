@@ -1,0 +1,75 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 [chromium] › e2e/live-user-search.spec.ts:42:1 › typing a seeded name lists the real user (5.6s)
+  ✘  2 [chromium] › e2e/live-user-search.spec.ts:42:1 › typing a seeded name lists the real user (retry #1) (5.8s)
+
+
+  1) [chromium] › e2e/live-user-search.spec.ts:42:1 › typing a seeded name lists the real user ─────
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('row', { name: /lab-user-01/ })
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" getByRole('row', { name: /lab-user-01/ }) with timeout 5000ms
+      - waiting for getByRole('row', { name: /lab-user-01/ })
+
+
+      54 |   await page.getByRole("searchbox", { name: "Search users" }).fill(name ?? "");
+      55 |   const row = page.getByRole("row", { name: new RegExp(sam ?? "") });
+    > 56 |   await expect(row).toBeVisible();
+         |                     ^
+      57 |   await expect(page).toHaveURL(/\/directory\/users\?q=/);
+      58 |   await page.screenshot({ path: `${EVIDENCE}/live-results.png` });
+      59 | });
+        at /home/khushi/AD/.leads/f4-s35/web/e2e/live-user-search.spec.ts:56:21
+
+    Error Context: test-results/live-user-search-typing-a-seeded-name-lists-the-real-user-chromium/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/live-user-search-typing-a-seeded-name-lists-the-real-user-chromium/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/live-user-search-typing-a-seeded-name-lists-the-real-user-chromium/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('row', { name: /lab-user-01/ })
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" getByRole('row', { name: /lab-user-01/ }) with timeout 5000ms
+      - waiting for getByRole('row', { name: /lab-user-01/ })
+
+
+      54 |   await page.getByRole("searchbox", { name: "Search users" }).fill(name ?? "");
+      55 |   const row = page.getByRole("row", { name: new RegExp(sam ?? "") });
+    > 56 |   await expect(row).toBeVisible();
+         |                     ^
+      57 |   await expect(page).toHaveURL(/\/directory\/users\?q=/);
+      58 |   await page.screenshot({ path: `${EVIDENCE}/live-results.png` });
+      59 | });
+        at /home/khushi/AD/.leads/f4-s35/web/e2e/live-user-search.spec.ts:56:21
+
+    Error Context: test-results/live-user-search-typing-a-seeded-name-lists-the-real-user-chromium-retry1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/live-user-search-typing-a-seeded-name-lists-the-real-user-chromium-retry1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/live-user-search-typing-a-seeded-name-lists-the-real-user-chromium-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  1 failed
+    [chromium] › e2e/live-user-search.spec.ts:42:1 › typing a seeded name lists the real user ──────
