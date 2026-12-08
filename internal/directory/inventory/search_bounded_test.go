@@ -17,6 +17,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/reportsql"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 // SE5 (ADR-0011 rule 13): the work of a search is bounded by the ceiling, not by how much the scope hides.
@@ -119,6 +120,19 @@ func (e *env) analyze(t *testing.T, scope authz.ReadScope, text string, w int, w
 	return plan
 }
 
+// seedBulk is exec for the bulk fixture inserts of the search and tree plan tests: it lifts the transaction's statement_timeout (the
+// store default is meant for product queries, not for a 40k-row INSERT under the full CI load). Only seeding
+// runs through it; every statement the assertions measure keeps the store's timeout.
+func (e *env) seedBulk(tid tenant.ID, sql string, args ...any) error {
+	return e.db.WithTenant(context.Background(), tid, func(ctx context.Context, tx store.Tx) error {
+		if err := store.SetStatementTimeout(ctx, tx, 10*time.Minute); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, sql, args...)
+		return err
+	})
+}
+
 func Test_search_work_is_bounded(t *testing.T) {
 	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		const w = 100
@@ -137,13 +151,13 @@ func Test_search_work_is_bounded(t *testing.T) {
 		}
 		// A directory_objects table of realistic size, so that the join is planned as a join: filler users
 		// that match nothing.
-		if err := e.exec(e.a, `INSERT INTO public.directory_objects (tenant_id, connection_id, object_guid, nc_guid, kind, object_class, parent_guid, ancestry, ancestry_complete, display_name, observed_at, state)
+		if err := e.seedBulk(e.a, `INSERT INTO public.directory_objects (tenant_id, connection_id, object_guid, nc_guid, kind, object_class, parent_guid, ancestry, ancestry_complete, display_name, observed_at, state)
 			SELECT o.tenant_id, o.connection_id, gen_random_uuid(), o.nc_guid, 'user', 'user', o.parent_guid, o.ancestry, true, 'Filler ' || g, o.observed_at, 'live'
 			FROM (SELECT * FROM public.directory_objects WHERE kind = 'user' LIMIT 1) o CROSS JOIN generate_series(1, 20000) g`); err != nil {
 			t.Fatal(err)
 		}
 		// ... and keys for them, so the key table is not so small that a scan is the natural plan.
-		if err := e.exec(e.a, `INSERT INTO public.inventory_search_keys (tenant_id, connection_id, object_guid, key_kind, key, norm_version)
+		if err := e.seedBulk(e.a, `INSERT INTO public.inventory_search_keys (tenant_id, connection_id, object_guid, key_kind, key, norm_version)
 			SELECT tenant_id, connection_id, object_guid, 1, lower(display_name), 1 FROM public.directory_objects WHERE starts_with(display_name, 'Filler ')
 			UNION ALL SELECT tenant_id, connection_id, object_guid, 3, 'f' || substr(display_name, 8), 1 FROM public.directory_objects WHERE starts_with(display_name, 'Filler ')`); err != nil {
 			t.Fatal(err)
@@ -159,7 +173,7 @@ func Test_search_work_is_bounded(t *testing.T) {
 			if total <= have {
 				return
 			}
-			if err := e.exec(e.a, `INSERT INTO public.inventory_search_keys (tenant_id, connection_id, object_guid, key_kind, key, norm_version)
+			if err := e.seedBulk(e.a, `INSERT INTO public.inventory_search_keys (tenant_id, connection_id, object_guid, key_kind, key, norm_version)
 				SELECT o.tenant_id, o.connection_id, o.object_guid, 1, 'sezo hidden ' || g::text, 1
 				FROM (SELECT *, row_number() OVER (ORDER BY object_guid) AS rn FROM public.directory_objects WHERE starts_with(display_name, 'Other Hidden ')) o
 				JOIN generate_series($1::int, $2::int) g ON o.rn = 1 + mod(g, 20)`, have+1, total); err != nil {
