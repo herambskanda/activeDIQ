@@ -68,3 +68,25 @@ func TestLoadLabExpectAllowsOnlyInappropriateMatching(t *testing.T) {
 		}
 	}
 }
+
+func TestClassifyLabKeepsExpectedRefusalsOutOfVerified(t *testing.T) {
+	expect := map[string]uint16{"LF-51": ldap.LDAPResultInappropriateMatching}
+	cases := []Case{
+		{Record: recordID("LF-01"), Output: "(cn=a)"},
+		{Record: recordID("LF-51"), Output: "(cn~=sm)"},
+		{Record: recordID("LF-52"), Output: "(cn=b)"},
+	}
+	passed, expected, failures := classifyLab(expect, cases, func(c Case) error {
+		if c.Record.ID == "LF-51" {
+			return ldapErr(18)
+		}
+		return nil
+	})
+	if len(failures) != 0 || strings.Join(passed, ",") != "LF-01,LF-52" || strings.Join(expected, ",") != "LF-51" {
+		t.Fatalf("passed=%v expected=%v failures=%v", passed, expected, failures)
+	}
+	_, _, failures = classifyLab(expect, cases, func(Case) error { return nil })
+	if len(failures) != 1 || strings.Contains(failures[0], "refuses the rendered filter") || !strings.HasPrefix(failures[0], "LF-51: ") {
+		t.Fatalf("expected-code mismatch message: %v", failures)
+	}
+}

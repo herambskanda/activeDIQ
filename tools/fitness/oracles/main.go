@@ -50,7 +50,7 @@ func main() {
 	}
 	var err error
 	var checked int
-	var failures, passed []string
+	var failures, passed, expected []string
 	var u string
 	switch sub {
 	case "pslit":
@@ -89,8 +89,8 @@ func main() {
 		u = "ldapfilter"
 		var cases []Case
 		if cases, _, err = loadCases(*root, u, *source, *reports); err == nil {
-			passed, failures, err = checkLab(*root, cases)
-			checked = len(passed) + len(failures)
+			passed, expected, failures, err = checkLab(*root, cases)
+			checked = len(passed) + len(expected) + len(failures)
 		}
 	default:
 		fmt.Fprintf(os.Stderr, "oracles: unknown oracle %q\n", sub)

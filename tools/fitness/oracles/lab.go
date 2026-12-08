@@ -20,18 +20,18 @@ import (
 // result Samba returns for that record (LF-51: `~=` is refused with 18 Inappropriate Matching). It proves the DC parses what we render; it cannot prove what the filter
 // matches on a Windows DC (safe-primitives §9 lists the Windows-only rows). Credentials are read from
 // the per-run, uncommitted lab/.lab.env.
-func checkLab(root string, cases []Case) (passed, failures []string, err error) {
+func checkLab(root string, cases []Case) (passed, expected, failures []string, err error) {
 	env, err := readEnv(filepath.Join(root, "lab", ".lab.env"))
 	if err != nil {
-		return nil, nil, fmt.Errorf("the lab is not up (%v): run `make lab-up` first", err)
+		return nil, nil, nil, fmt.Errorf("the lab is not up (%v): run `make lab-up` first", err)
 	}
 	ca, err := os.ReadFile(filepath.Join(root, "lab", ".lab-ca.pem"))
 	if err != nil {
-		return nil, nil, fmt.Errorf("no lab CA (%v): run `make lab-up` first", err)
+		return nil, nil, nil, fmt.Errorf("no lab CA (%v): run `make lab-up` first", err)
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(ca) {
-		return nil, nil, errors.New("lab CA is not valid PEM")
+		return nil, nil, nil, errors.New("lab CA is not valid PEM")
 	}
 	port := env["LAB_LDAPS_PORT"]
 	if port == "" {
@@ -39,32 +39,51 @@ func checkLab(root string, cases []Case) (passed, failures []string, err error) 
 	}
 	conn, err := ldap.DialURL("ldaps://localhost:"+port, ldap.DialWithTLSConfig(&tls.Config{RootCAs: pool, ServerName: "localhost", MinVersion: tls.VersionTLS12}))
 	if err != nil {
-		return nil, nil, fmt.Errorf("cannot reach the lab DC on ldaps://localhost:%s: %w", port, err)
+		return nil, nil, nil, fmt.Errorf("cannot reach the lab DC on ldaps://localhost:%s: %w", port, err)
 	}
 	defer conn.Close()
 	if err := conn.Bind("svc-activediq@lab.activediq.test", env["LAB_SVC_PASSWORD"]); err != nil {
-		return nil, nil, fmt.Errorf("lab bind failed: %w", err)
+		return nil, nil, nil, fmt.Errorf("lab bind failed: %w", err)
 	}
 	expect, err := loadLabExpect(root, "samba", renderedCases(cases))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
+	passed, expected, failures = classifyLab(expect, cases, func(c Case) error {
+		req := ldap.NewSearchRequest("DC=lab,DC=activediq,DC=test", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 10, false, c.Output, []string{"1.1"}, nil)
+		_, serr := conn.Search(req)
+		return serr
+	})
+	if len(passed)+len(expected)+len(failures) == 0 {
+		return nil, nil, nil, errors.New("no ldapfilter record with a rendered output to send")
+	}
+	return passed, expected, failures, nil
+}
+
+// classifyLab sends each rendered case through search and sorts the answers. passed: the DC accepted the
+// filter (these may be marked verified). expected: the DC returned exactly the expected refusal code from
+// the lab-expect file; that is ok for the exit code but proves nothing about what the filter matches, so
+// it is never marked verified. failures: anything else.
+func classifyLab(expect map[string]uint16, cases []Case, search func(Case) error) (passed, expected, failures []string) {
 	for _, c := range cases {
 		if c.Output == "" {
 			continue
 		}
-		req := ldap.NewSearchRequest("DC=lab,DC=activediq,DC=test", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 10, false, c.Output, []string{"1.1"}, nil)
-		_, serr := conn.Search(req)
-		if ok, why := labVerdict(expect, c.Record.ID, serr); ok {
+		serr := search(c)
+		ok, why := labVerdict(expect, c.Record.ID, serr)
+		_, isExpected := expect[c.Record.ID]
+		switch {
+		case ok && isExpected:
+			expected = append(expected, c.Record.ID)
+		case ok:
 			passed = append(passed, c.Record.ID)
-		} else {
+		case isExpected:
+			failures = append(failures, fmt.Sprintf("%s: the lab DC did not return the expected refusal for the rendered filter %s: %s", c.Record.ID, quoteASCII(c.Output), why))
+		default:
 			failures = append(failures, fmt.Sprintf("%s: the lab DC refuses the rendered filter %s: %s", c.Record.ID, quoteASCII(c.Output), why))
 		}
 	}
-	if len(passed)+len(failures) == 0 {
-		return nil, nil, errors.New("no ldapfilter record with a rendered output to send")
-	}
-	return passed, failures, nil
+	return passed, expected, failures
 }
 
 func renderedCases(cases []Case) []Case {
