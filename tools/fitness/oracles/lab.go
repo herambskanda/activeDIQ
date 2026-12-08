@@ -16,7 +16,8 @@ import (
 // checkLab is the FF-SP6 Samba lab row for P1: every rendered filter is sent to the running lab DC
 // (T-0012, `make lab-up`) over LDAPS with certificate verification on, as a base-scope search of the
 // domain root, and the DC must accept it (success or noSuchObject; a filter error, protocol error or
-// operations error fails). It proves the DC parses what we render; it cannot prove what the filter
+// operations error fails), unless testdata/safe-primitives/ldapfilter.lab-expect.json names the exact
+// result Samba returns for that record (LF-51: `~=` is refused with 18 Inappropriate Matching). It proves the DC parses what we render; it cannot prove what the filter
 // matches on a Windows DC (safe-primitives §9 lists the Windows-only rows). Credentials are read from
 // the per-run, uncommitted lab/.lab.env.
 func checkLab(root string, cases []Case) (passed, failures []string, err error) {
@@ -44,24 +45,36 @@ func checkLab(root string, cases []Case) (passed, failures []string, err error) 
 	if err := conn.Bind("svc-activediq@lab.activediq.test", env["LAB_SVC_PASSWORD"]); err != nil {
 		return nil, nil, fmt.Errorf("lab bind failed: %w", err)
 	}
+	expect, err := loadLabExpect(root, "samba", renderedCases(cases))
+	if err != nil {
+		return nil, nil, err
+	}
 	for _, c := range cases {
 		if c.Output == "" {
 			continue
 		}
 		req := ldap.NewSearchRequest("DC=lab,DC=activediq,DC=test", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 10, false, c.Output, []string{"1.1"}, nil)
 		_, serr := conn.Search(req)
-		var le *ldap.Error
-		switch {
-		case serr == nil, errors.As(serr, &le) && le.ResultCode == ldap.LDAPResultNoSuchObject:
+		if ok, why := labVerdict(expect, c.Record.ID, serr); ok {
 			passed = append(passed, c.Record.ID)
-		default:
-			failures = append(failures, fmt.Sprintf("%s: the lab DC refuses the rendered filter %s: %v", c.Record.ID, quoteASCII(c.Output), serr))
+		} else {
+			failures = append(failures, fmt.Sprintf("%s: the lab DC refuses the rendered filter %s: %s", c.Record.ID, quoteASCII(c.Output), why))
 		}
 	}
 	if len(passed)+len(failures) == 0 {
 		return nil, nil, errors.New("no ldapfilter record with a rendered output to send")
 	}
 	return passed, failures, nil
+}
+
+func renderedCases(cases []Case) []Case {
+	var out []Case
+	for _, c := range cases {
+		if c.Output != "" {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func readEnv(path string) (map[string]string, error) {
