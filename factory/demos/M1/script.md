@@ -1,7 +1,7 @@
 ---
 title: M1 demo script, Foundation and direction
 date: 2026-10-29
-updated: 2026-12-07
+updated: 2026-12-08
 status: draft
 owner: factory-director
 ---
@@ -104,7 +104,7 @@ If the terminal was closed first: `docker ps --filter ancestor=postgres:16-alpin
 The spec clicks the key and types the name itself, records a video, and fails unless the real user is in the API response and on screen. After S2 it waits for the first sync (bound 90 s, the same as `tools/fitness/host/hostcheck/p6.go`).
 - **Evidence:** `factory/demos/evidence/M1/` (S3); the old hand-run path from T-1350 is in `factory/demos/evidence/T-1350/`.
 - **CEO decision:** accept the hand-run path, or redirect.
-- **S3 hand walk (2026-12-07):** Status: "no person did the walk; the robot runs stand in" (user decision 2026-12-08). The commands above are how a person would do it. One scripted walk of the steps above on dc1 against this build, in a visible Chromium driven by Playwright (the lab passkey; the person-clicks-and-closes part was not done by a person). Boot, sign-in, "Use a security key", Users list, `lab-user-01` found, then `no-such-user-zz` as described above. Screenshots: `factory/demos/evidence/M1/s3-2026-12-07/` (README there), `hand-walk/` (`walk-3-empty-first-sync.png` is the empty list before the first sync). Two earlier walks the same night were cut short while the first sync still ran; the third ended at 3 minutes with the note still showing; the fourth waited until the sync note changed (about 6 min 10 s after the first row). A real person closing the window was not exercised.
+- **S3 scripted walk, no person (2026-12-07):** Status: "no person did the walk; the robot runs stand in" (user decision 2026-12-08). The commands above are how a person would do it. One scripted walk of the steps above on dc1 against this build, in a visible Chromium driven by Playwright (the lab passkey; the person-clicks-and-closes part was not done by a person). Boot, sign-in, "Use a security key", Users list, `lab-user-01` found, then `no-such-user-zz` as described above. Screenshots: `factory/demos/evidence/M1/s3-2026-12-07/` (README there), `hand-walk/` (`walk-3-empty-first-sync.png` is the empty list before the first sync). Two earlier walks the same night were cut short while the first sync still ran; the third ended at 3 minutes with the note still showing; the fourth waited until the sync note changed (about 6 min 10 s after the first row). A real person closing the window was not exercised.
 - **QA (S5):** pass with deviations, all in `known-limitations.md`. Screenshots viewed: `hand-walk/walk-4-found.png` (lab-user-01 row, DN from dc1, empty display name and Status, "Directory inventory as of Dec 7, 2026, 10:34 PM"), `walk-5-empty-state.png` (`no-such-user-zz` shows 1 user found, lab-user-01: fuzzy match, as documented), the pre-sync note in `s3-2026-12-07-live-search/live-results.png`. No person did the walk (user decision 2026-12-08); a person closing the window was not exercised.
 
 ## Scene 4: The gates, and what stands in for the ones not proven (criterion 3)
@@ -131,7 +131,7 @@ The 2026-11-02 log entry said every other gate was green; that was wrong for 3b 
 - **QA (S5):** partial pass. Only the S1 evidence exists (counter 1/3/6 of 7 and 3 of 3, every control tried, no console errors); `Console.test.tsx` re-run on HEAD: 3 passed. Storybook was not re-opened and the themes, widths and axe pass of the UI checklist was **not tested** in S5.
 
 ## Scene 6: Close
-1. M1 against the six criteria, using the table in [`epics.md`](epics.md): 1 met; 2 re-proved today (scenes 2 and 3); 3 with the fallbacks of scene 4; 4 look accepted; **5 moved to M2** (the ADManager Plus timing needs a fresh trial, about 2 h of the CEO's time); **6 deferred** (the questionnaire is ready and unsent: no partner exists yet).
+1. M1 against the six criteria, using the table in [`epics.md`](epics.md): 1 met; 2 re-proved today (scene 2's two retries=0 skeleton proofs; the scripted walk of scene 3 is supporting only); 3 with the fallbacks of scene 4; 4 look accepted; **5 moved to M2** (the ADManager Plus timing needs a fresh trial, about 2 h of the CEO's time); **6 deferred** (the questionnaire is ready and unsent: no partner exists yet).
 2. Moved out of M1 with reasons, in `epics.md`: E1.2 golden-fixture recorder and Windows CI runner, E1.3 ADAP/ADSSP installs and importer study, E1.5 (LSA signing is research only), E1.8, E1.10 pentest vendor and per-merge SBOM. T-1653 and T-2626 are dropped.
 3. **Known limits to say out loud** (the full list is `known-limitations.md`, S5):
    - After a domain controller outage, the production server does not reconnect by itself; the lab server does (M1-F3). The production fix is the first M2 item (C1).

@@ -1,7 +1,7 @@
 ---
 title: M1 known limitations
 date: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 status: draft
 owner: factory-director
 ---
@@ -61,7 +61,7 @@ working log (sections are named below).
 
 ## Not part of M1, noted for M2
 
-These two facts come from the orchestrator's briefing, `/home/khushi/AD/workflow/context/m1-briefing.md` ("Open items that are easy to lose"), which cites a code audit of 2026-12-07 (code read only; no ticket found). S3 did not re-verify them against the code.
+These two facts come from the orchestrator's briefing, the m1-briefing, "Open items that are easy to lose" (internal record, 2026-12-08), which cites a code audit of 2026-12-07 (code read only; no ticket found). S3 did not re-verify them against the code.
 
 - A scheduled report e-mail cannot send. No renderer is wired.
 - A production build cannot add a domain.
