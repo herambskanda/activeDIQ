@@ -58,6 +58,9 @@ func loadLabExpect(root, platform string, cases []Case) (map[string]uint16, erro
 		if code == ldap.LDAPResultSuccess {
 			return nil, fmt.Errorf("%s: %s expects success; omit the entry instead", labExpectFile, id)
 		}
+		if code != ldap.LDAPResultInappropriateMatching {
+			return nil, fmt.Errorf("%s: %s expects result %d; only result 18 (inappropriateMatching) may be an expected code", labExpectFile, id, code)
+		}
 	}
 	if m == nil {
 		m = map[string]uint16{}

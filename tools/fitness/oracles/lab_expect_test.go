@@ -56,3 +56,15 @@ func TestLoadLabExpectIsStrict(t *testing.T) {
 }
 
 func recordID(id string) corpus.Record { return corpus.Record{ID: id} }
+
+func TestLoadLabExpectAllowsOnlyInappropriateMatching(t *testing.T) {
+	for _, code := range []string{"1", "2", "53", "87"} {
+		root := t.TempDir()
+		dir := filepath.Join(root, "testdata", "safe-primitives")
+		_ = os.MkdirAll(dir, 0o755)
+		_ = os.WriteFile(filepath.Join(dir, "ldapfilter.lab-expect.json"), []byte(`{"samba":{"LF-01":`+code+`}}`), 0o644)
+		if _, err := loadLabExpect(root, "samba", []Case{{Record: recordID("LF-01")}}); err == nil || !strings.Contains(err.Error(), "only result 18") {
+			t.Errorf("code %s must be refused with a clear error, got %v", code, err)
+		}
+	}
+}
