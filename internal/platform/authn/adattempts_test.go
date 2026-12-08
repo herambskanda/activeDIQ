@@ -42,14 +42,11 @@ func (e *env) node(t *testing.T, th LockoutThresholds, window time.Duration) *AD
 func (e *env) ageAttempts(t *testing.T, d time.Duration) {
 	t.Helper()
 	ctx := context.Background()
-	c, err := e.d.Owner(ctx) // the table forces row-level security, so even the owner sees a tenant's rows only
+	c, err := e.d.OwnerForTenant(ctx, e.a.String()) // the table forces row-level security: the owner sees only this tenant's rows
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close(ctx)
-	if _, err := c.Exec(ctx, `SELECT set_config('app.tenant_id', $1, false)`, e.a.String()); err != nil {
-		t.Fatal(err)
-	}
 	tag, err := c.Exec(ctx, `UPDATE public.authn_ad_attempts SET window_start = window_start - make_interval(secs => $1::float8)`, d.Seconds())
 	if err != nil {
 		t.Fatal(err)
