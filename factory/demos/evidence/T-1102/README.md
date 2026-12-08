@@ -66,3 +66,7 @@ Ceiling class p95, admin / scoped: pg16 172.3 / 145.9 ms, pg18 148.5 / 126.7 ms.
 W=8,000 is 196.7 ms in this sweep but 216.4 ms in the earlier quiet run, so W=7,000 is the largest value that held in
 every sweep. The `T-1303-*` files are the earlier sweeps. exact, prefix, fuzzy1 and nomatch classes stay over budget:
 that is T-1180, not a ceiling effect.
+
+## Re-run on main 30765fa07 (2026-12-08)
+
+`search-latency-pg16.txt` and `search-latency-pg18.txt` are now a re-run on main 30765fa07 on 2026-12-08, on a quiet host (load about 1.5). The 200 ms p95 budget is still missed at 50,000 objects: p95 232 to 412 ms for exact, prefix and fuzzy1, admin and scoped, on pg16 and pg18; also nomatch on pg16 (215 and 216 ms) and the admin ceiling (250 ms on pg16, 202 ms on pg18). The two .txt files do not carry the commit or date themselves; this note is their record. Bug T-2627 (P1), fixed first in M2a. Accepted as an M1 known limitation on 2026-12-08.

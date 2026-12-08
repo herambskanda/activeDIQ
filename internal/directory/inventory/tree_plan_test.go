@@ -91,7 +91,7 @@ func Test_CompileTree_work_is_bounded(t *testing.T) {
 		)
 		c := string(e.adA)
 		ins := func(from, to int, prefix string, complete bool) {
-			if err := e.exec(e.a, `INSERT INTO public.directory_objects (tenant_id, connection_id, object_guid, nc_guid, kind, object_class, parent_guid, ancestry, ancestry_complete, rdn, display_name, observed_at, state)
+			if err := e.seedBulk(e.a, `INSERT INTO public.directory_objects (tenant_id, connection_id, object_guid, nc_guid, kind, object_class, parent_guid, ancestry, ancestry_complete, rdn, display_name, observed_at, state)
 				SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, ('10000000-0000-4000-8000-' || lpad(g::text, 12, '0'))::uuid, $2::uuid,
 				  'user', 'user', $3::uuid, ARRAY[$3::uuid, $4::uuid], $5, $6 || lpad(g::text, 8, '0'), '', now(), 'live'
 				FROM generate_series($7::int, $8::int) g`, c, tg(1), tg(nP), tg(nD), complete, prefix, from, to); err != nil {
@@ -99,7 +99,7 @@ func Test_CompileTree_work_is_bounded(t *testing.T) {
 			}
 		}
 		// filler: a directory_objects of realistic size under another container, and containers to root.
-		if err := e.exec(e.a, `INSERT INTO public.directory_objects (tenant_id, connection_id, object_guid, nc_guid, kind, object_class, parent_guid, ancestry, ancestry_complete, rdn, display_name, observed_at, state)
+		if err := e.seedBulk(e.a, `INSERT INTO public.directory_objects (tenant_id, connection_id, object_guid, nc_guid, kind, object_class, parent_guid, ancestry, ancestry_complete, rdn, display_name, observed_at, state)
 			SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, ('20000000-0000-4000-8000-' || lpad(g::text, 12, '0'))::uuid, $2::uuid,
 			  CASE WHEN g % 10 = 0 THEN 'ou' ELSE 'user' END, 'x', $3::uuid, ARRAY[$3::uuid], true, 'cn=f' || g, '', now(), 'live'
 			FROM generate_series(1, 20000) g`, c, tg(1), tg(nD)); err != nil {

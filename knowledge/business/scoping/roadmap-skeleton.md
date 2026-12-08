@@ -1,7 +1,7 @@
 ---
 title: Roadmap skeleton (M1–M5)
 date: 2026-10-02
-updated: 2026-12-07
+updated: 2026-12-08
 status: draft
 owner: heramb
 ---
@@ -13,7 +13,7 @@ The v1 feature set and the factory decisions behind it (FD-##) are in
 [v1-scope-options.md](v1-scope-options.md). That file is the scope lock; this one sequences it.
 
 Milestone IDs match the Factory Board:
-- **M1 "Foundation & direction"** (current, active);
+- **M1 "Foundation & direction"** (accepted 2026-12-08; 3b moved to M2; see decisions-log);
 - **M2 "Core management parity — pilot-ready"**;
 - **M3–M5**: the later phases. Their names below are **factory proposals**; the CEO may rename them.
 
@@ -48,7 +48,7 @@ Milestone IDs match the Factory Board:
 
 | Milestone | Phase | Goal the CEO judges in the demo | ME product replaceable at exit | Size (Estimate) | Blocked by |
 |---|---|---|---|---|---|
-| **M1 Foundation & direction** *(active)* | Phase 0 | "The architecture is decided, the lab is real, the product has a look, and we know what our partners use" | — | 8–10 fw | Q1 (discovery), Q5 (spend/legal) |
+| **M1 Foundation & direction** *(accepted 2026-12-08; 3b moved to M2)* | Phase 0 | "The architecture is decided, the lab is real, the product has a look, and we know what our partners use" | — | 8–10 fw | Q1 (discovery), Q5 (spend/legal) |
 | **M2 Core management parity — pilot-ready** | P1 + ADMP P2 pulls | "A partner's AD team can do its ADManager Plus work in activeDIQ, faster, with preview and undo, and could switch ADMP off" | **ADManager Plus** (conditions: v1-scope §4) | 25–40 fw | Q2, Q3, Q4 before the first pilot |
 | M3 *Change auditing & closed loop* (proposed name) | P2 (rest) | "Any change to AD or Entra, made anywhere, is seen, attributed and can be undone, and ADAP's history comes with us" | **ADAudit Plus** (except NAS, P4 tail) | ≈ 25–45 fw | DC-agent acceptance `[DISCOVERY]`; agent module contract (D-0003) |
 | M4 *Self-service & MFA* (proposed name) | P3 | "Users fix their own passwords from the logon screen, nobody re-enrolls, and native password changes obey our policy" | **ADSelfService Plus** (except P4 items) | ≈ 30–50 fw | LSA signing lead time; IdP fork `[CEO-FORK]` |
@@ -66,7 +66,9 @@ Row counts per milestone (must / should / could), from the CSV:
 
 ---
 
-## M1 — Foundation & direction *(active)*
+## M1 — Foundation & direction *(accepted 2026-12-08; 3b moved to M2)*
+
+**Acceptance (2026-12-08, CEO via the user, by delegation; see decisions-log).** Criterion 2 met (person walk 11:04 plus robot runs: two retries=0 skeleton proofs on dc1). Criterion 3: 3b, 3c and 3d in M2 (3b went back into M1 at 09:51, then the user moved it to M2 at 12:3x; A-0026 needed for 3b). Criterion 4 accepted. Criterion 5 moved to M2. Criterion 6 deferred until the CEO names a partner.
 
 **Goal (demo).** The CEO sees four things:
 1. the binding architecture decisions;

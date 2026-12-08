@@ -170,7 +170,7 @@ func Test_search_fuzzy_reads_only_the_tenants_own_postings(t *testing.T) {
 		e.fillProbe(t, e.a, 1, n)
 		// A directory_objects table of realistic size, as in SE5: on a table of 2,000 rows a Seq Scan is the natural
 		// plan for the hits join, and AC4 forbids it only where the planner has a reason to choose the index.
-		if err := e.exec(e.a, `INSERT INTO public.directory_objects (tenant_id, connection_id, object_guid, nc_guid, kind, object_class, parent_guid, ancestry, ancestry_complete, display_name, observed_at, state)
+		if err := e.seedBulk(e.a, `INSERT INTO public.directory_objects (tenant_id, connection_id, object_guid, nc_guid, kind, object_class, parent_guid, ancestry, ancestry_complete, display_name, observed_at, state)
 			SELECT o.tenant_id, o.connection_id, gen_random_uuid(), o.nc_guid, 'user', 'user', o.parent_guid, o.ancestry, true, 'Filler ' || g, o.observed_at, 'live'
 			FROM (SELECT * FROM public.directory_objects WHERE kind = 'user' LIMIT 1) o CROSS JOIN generate_series(1, 20000) g`); err != nil {
 			t.Fatal(err)
