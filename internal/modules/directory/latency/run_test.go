@@ -396,6 +396,10 @@ func (w *world) explain(scope authz.ReadScope, text string, ceil int) planFacts 
 	sql, args := cq.Statement()
 	var doc []byte
 	if err := w.db.WithTenant(ctx, w.tid, func(ctx context.Context, tx store.Tx) error {
+		// The handler's search transaction runs with JIT off (reportsql.ExecSearch, T-2627 S2): so does the probe.
+		if err := store.DisableJIT(ctx, tx); err != nil {
+			return err
+		}
 		if p.Fuzzy != "" {
 			restore, err := store.SetTrigramThreshold(ctx, tx, fuzzyThreshold)
 			if err != nil {
