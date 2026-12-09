@@ -593,10 +593,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Read the mail settings
+         * @description Returns the tenant's allowed recipient domains and its SMTP relay, as the Mail settings screen shows them. The answer holds no secret: a relay login is reported only as the user name (when one is set) and passwordSet, never the password. An absent relay means no mail server is set; reports and security alerts are then not e-mailed. A plain read needs the permission notify.settings.read and no step-up. Built-in roles that hold it: tenant owner and platform administrator; the helpdesk operator and the tier 0 administrator are refused with 403. Changing the settings is a separate permission (notify.settings.update, owner only), so a platform administrator sees the values read-only.
+         */
+        get: operations["getNotifySettings"];
         /**
          * Replace the mail settings
-         * @description Replaces the tenant's allowed recipient domains and SMTP relay, as the Action notify.settings.update. The body is the whole new state: a domain not listed is removed, and an absent relay clears the relay. A domain is a plain DNS name, matched exactly after IDNA; it never admits its subdomains. An empty list makes every address external. Plaintext SMTP (security none) needs plaintextOptIn true, and TLS security needs it false or absent. The change is audited with the previous and the new values; no credential is part of the settings. Needs a fresh multi-factor check: 401 StepUpRequired otherwise. The permission is held by the tenant owner and by no built-in role. Each accepted call writes a new settings version, even when the body equals the stored settings. A concurrent change of the settings answers 409.
+         * @description Replaces the tenant's allowed recipient domains and SMTP relay, as the Action notify.settings.update. The body is the whole new state: a domain not listed is removed, and an absent relay clears the relay. A domain is a plain DNS name, matched exactly after IDNA; it never admits its subdomains. An empty list makes every address external. Plaintext SMTP (security none) needs plaintextOptIn true, and TLS security needs it false or absent. The change is audited with the previous and the new values (field names for any secret, never its value). Needs a fresh multi-factor check: 401 StepUpRequired otherwise. The permission is held by the tenant owner and by no built-in role. Each accepted call writes a new settings version, even when the body equals the stored settings. A concurrent change of the settings answers 409.
          */
         put: operations["updateNotifySettings"];
         post?: never;
@@ -3707,6 +3711,30 @@ export interface components {
          * @enum {string}
          */
         NotifyRelaySecurity: "starttls" | "tls" | "none";
+        /** @description The SMTP relay as stored, with no secret. */
+        NotifyRelayView: {
+            from: string;
+            host: string;
+            /** @description True when a relay password is stored. The password itself is never returned. */
+            passwordSet: boolean;
+            plaintextOptIn: boolean;
+            /** @description The effective port (the default for the security mode when none was given). */
+            port: number;
+            security: components["schemas"]["NotifyRelayViewSecurity"];
+            /** @description The relay login name. Absent when no login is set. */
+            username?: string;
+        };
+        /**
+         * @description As NotifyRelaySecurity, for answers. starttls upgrades a plaintext connection and refuses to continue without it; tls is implicit TLS; none is plaintext.
+         * @enum {string}
+         */
+        NotifyRelayViewSecurity: "starttls" | "tls" | "none" | (string & {});
+        /** @description The mail settings as stored. Never a secret: the relay login password is reported only as passwordSet. */
+        NotifySettings: {
+            /** @description Recipient domains that count as internal. At most 200. */
+            allowedDomains: string[];
+            relay?: components["schemas"]["NotifyRelayView"];
+        };
         /** @description The settings version written. */
         NotifySettingsResult: {
             version: number;
@@ -7355,6 +7383,30 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    getNotifySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current mail settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifySettings"];
+                };
+            };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];

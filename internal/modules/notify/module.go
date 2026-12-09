@@ -43,6 +43,9 @@ func (m *Module) Register(r *module.Registrar) error {
 	if err := r.Permission(PermUpdateSettings); err != nil {
 		return err
 	}
+	if err := r.Permission(PermReadSettings); err != nil {
+		return err
+	}
 	a, err := UpdateSettings()
 	if err != nil {
 		return err
