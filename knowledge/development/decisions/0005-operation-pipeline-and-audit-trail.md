@@ -1070,6 +1070,10 @@ Every new field is zero for a single Action and omitted from encodings; `stepDes
 
 Build: the kernel change (A1 to A6), the migration, `step.Subject` and `FromSubject`, `FactsQuery.Union`. Fitness: O4 property test, O5, O7, O8 clauses, O10 and `proof.sh` fixtures. Map: `architecture/modules` page for `operation` (composite, Subject, binding table). Review: security-architect on A2, A4 to A6. Docs: e2-7 §14.1 gains item 9 (done in the same commit).
 
+## Note 2026-12-09 (M2c-F5 S0): the migration importer adds nothing to the kernel
+
+Short note only; no rule changes. [e2-11](../../product/specs/e2-11-migration-importer.md) applies an imported proposal by running the owning modules' Actions through this pipeline (e2-11 §6.3): there is no migration-private privilege path and no new kernel edge. Fidelity rows, proposals and bindings are inert and carry write class `config` or lower under rule 10. The **ownership lock** (`execution_owner`, the refuse-at-Plan and refuse-at-Apply guard, the switch Action, AC-19 and AC-20) is **not** decided here: its amendment text belongs to M2d-F5, which owns all of MIG-14, and rebases on the M2c-F0 composite amendment above. e2-11 §6.8a "Who may write `external`" (a migration-proposal origin, or an actor holding `migration.ownership.switch` audited like a switch) is the input that amendment must honour.
+
 ## Amendment 2026-12-09 (M2d-F1): approval gate
 
 **Status:** ratified 2026-12-09 with conditions by the M2d orchestrator in the factory-director role (the factory is off; `procedures/m2-sessions.md`), after M2b confirmed no blocking conflict (tracker `trackers/M2d.md`, Decisions 09:05). This block writes the ratified text from [e2-8](../../product/specs/e2-8-approval-workflows.md) §6a (K1 to K8 and K10; K9 is the permission catalog and is not an ADR rule) and does not ratify it again. `security-architect` agreement is required on K3, K4 and K5 and is recorded in the decisions log, not here. It becomes `accepted` for rule 8 when O14 to O17 and O27 below run green in `make ci` on `main`.
