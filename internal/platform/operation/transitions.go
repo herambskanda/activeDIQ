@@ -120,8 +120,10 @@ var declaredEdges = []Edge{
 	// OperationItem (DM-42)
 	edge(KindItem, ItemPending, ItemPlanned),
 	edge(KindItem, ItemPending, ItemSkipped),
+	// blocked also when another item of its coupled group was refused (reason group_blocked; groupBlock)
 	edge(KindItem, ItemPending, ItemBlocked),
 	edge(KindItem, ItemPlanned, ItemRunning),
+	// cancelled also when an earlier-phase item of its coupled group failed or was cancelled (reason predecessor_failed; coupledCascade)
 	edge(KindItem, ItemPlanned, ItemCancelled),
 	edge(KindItem, ItemRunning, ItemSucceeded),
 	edge(KindItem, ItemRunning, ItemFailed),
@@ -130,6 +132,7 @@ var declaredEdges = []Edge{
 	edge(KindItem, ItemFailed, ItemUndone),
 	// Step (DM-42 steps[])
 	edge(KindStep, StepPlanned, StepApplying),
+	// not_run also when its item was cancelled, including by the coupled-group cascade (coupledCascade)
 	edge(KindStep, StepPlanned, StepNotRun),
 	edge(KindStep, StepApplying, StepApplied),
 	edge(KindStep, StepApplying, StepFailed),
@@ -258,4 +261,80 @@ func Transition(kind Kind, from, to string) error {
 		e.To = Unknown
 	}
 	return e
+}
+
+// Reasons of the coupled item group (ADR-0005 amendment 2026-12-09, A3 and A5).
+const (
+	// ReasonGroupBlocked is the reason of an item blocked at Plan because another item of its coupled
+	// group was refused. It is neutral: it never decides a classification, the culprit's own reason does.
+	ReasonGroupBlocked = "group_blocked"
+	// ReasonPredecessorFailed is the reason of a planned item cancelled because an earlier-phase item of
+	// its coupled group failed or was cancelled.
+	ReasonPredecessorFailed = "predecessor_failed"
+)
+
+// itemState is one item of a coupled group as the two pure functions below see it: its phase (rule 1),
+// its state, the reason of a blocked or cancelled item, and the states of its steps.
+type itemState struct {
+	Phase  int
+	State  ItemState
+	Reason string
+	Steps  []StepState
+}
+
+// groupBlock is the all-or-nothing rule at Plan (A3), over the items of one group after every target
+// was authorised. The items are the outcome of that pass: planned, skipped (an empty diff) or blocked.
+// If any item is blocked, every other non-skipped item becomes blocked with ReasonGroupBlocked and no
+// steps; a skipped item stays skipped (nothing to change is not a refusal), and a blocked item keeps its
+// own reason, so the culprit's reason is the only one that is not ReasonGroupBlocked. A group with no
+// blocked item is returned unchanged. The blocking happens before an item is stored, so the edge it
+// stands for is `pending -> blocked`. It does no I/O, reads no state and returns a copy.
+func groupBlock(items []itemState) []itemState {
+	out := make([]itemState, len(items))
+	blocked := false
+	for i, it := range items {
+		out[i] = it
+		out[i].Steps = append([]StepState(nil), it.Steps...)
+		blocked = blocked || it.State == ItemBlocked
+	}
+	if !blocked {
+		return out
+	}
+	for i := range out {
+		if out[i].State == ItemPlanned {
+			out[i].State, out[i].Reason, out[i].Steps = ItemBlocked, ReasonGroupBlocked, nil
+		}
+	}
+	return out
+}
+
+// coupledCascade is the failed-predecessor rule at a phase boundary (A5), over the items of one group.
+// Every planned item whose group has a failed or cancelled item in an earlier phase becomes cancelled
+// with ReasonPredecessorFailed, and each of its planned steps becomes not_run (`planned -> cancelled` and
+// `planned -> not_run`, both declared). A skipped predecessor cancels nothing, items of the same phase do
+// not cancel each other, and an item that is running or finished is never touched: a step in flight is
+// not cancelled. It does no I/O and returns a copy.
+func coupledCascade(items []itemState) []itemState {
+	cut, found := 0, false
+	for _, it := range items {
+		if it.State == ItemFailed || it.State == ItemCancelled {
+			if !found || it.Phase < cut {
+				cut, found = it.Phase, true
+			}
+		}
+	}
+	out := make([]itemState, len(items))
+	for i, it := range items {
+		out[i] = it
+		out[i].Steps = append([]StepState(nil), it.Steps...)
+		if found && it.State == ItemPlanned && it.Phase > cut {
+			out[i].State, out[i].Reason = ItemCancelled, ReasonPredecessorFailed
+			for j, s := range out[i].Steps {
+				if s == StepPlanned {
+					out[i].Steps[j] = StepNotRun
+				}
+			}
+		}
+	}
+	return out
 }

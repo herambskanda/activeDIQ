@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -428,5 +429,204 @@ func TestValidDSAGUID(t *testing.T) {
 		if got := validDSAGUID(g); got != want {
 			t.Errorf("validDSAGUID(%q) = %v, want %v", g, got, want)
 		}
+	}
+}
+
+// ---- the coupled group (ADR-0005 amendment 2026-12-09, A3, A5, A9 O4 extended) ----
+
+// groupSeeds is the seed list of the group property tests: fixed seeds, one random seed, and a replay
+// switch, as TestPropertyRandomEvents does.
+func groupSeeds(t *testing.T) []int64 {
+	t.Helper()
+	if s := os.Getenv("OPERATION_PROP_SEED"); s != "" {
+		v, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []int64{v}
+	}
+	return []int64{1, 20261209, time.Now().UnixNano()}
+}
+
+var blockReasons = []string{"denied", "tier0", "facts_unavailable", "no_pin", "owner_only"}
+
+func cloneItems(in []itemState) []itemState {
+	out := make([]itemState, len(in))
+	for i, it := range in {
+		out[i] = it
+		out[i].Steps = append([]StepState(nil), it.Steps...)
+	}
+	return out
+}
+
+func sameItems(a, b []itemState) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Phase != b[i].Phase || a[i].State != b[i].State || a[i].Reason != b[i].Reason || !slices.Equal(a[i].Steps, b[i].Steps) {
+			return false
+		}
+	}
+	return true
+}
+
+// genPlanOutcome builds one coupled group as evaluateItems leaves it: 2 to 6 items in 1 to 4 phases,
+// each planned, skipped (empty diff) or blocked with a reason of its own.
+func genPlanOutcome(rng *rand.Rand) []itemState {
+	n, phases := 2+rng.Intn(5), 1+rng.Intn(4)
+	items := make([]itemState, n)
+	for i := range items {
+		items[i] = itemState{Phase: rng.Intn(phases), Steps: []StepState{StepPlanned}}
+		switch rng.Intn(4) {
+		case 0:
+			items[i].State, items[i].Steps = ItemSkipped, nil
+		case 1:
+			items[i].State, items[i].Reason, items[i].Steps = ItemBlocked, blockReasons[rng.Intn(len(blockReasons))], nil
+		default:
+			items[i].State = ItemPlanned
+		}
+	}
+	return items
+}
+
+// genRunOutcome builds a group at a phase boundary, in states the runner can reach: phases run in
+// order, so once an item of a phase has failed or been cancelled, no later phase has started.
+func genRunOutcome(rng *rand.Rand) []itemState {
+	n, phases := 2+rng.Intn(5), 1+rng.Intn(4)
+	items := make([]itemState, n)
+	for i := range items {
+		items[i].Phase = rng.Intn(phases)
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Phase < items[j].Phase })
+	bad := -1 // the earliest phase holding a failed or cancelled item
+	for i := range items {
+		var choices []ItemState
+		if bad >= 0 && items[i].Phase > bad {
+			choices = []ItemState{ItemPlanned, ItemPlanned, ItemSkipped}
+		} else {
+			choices = []ItemState{ItemPlanned, ItemSkipped, ItemRunning, ItemSucceeded, ItemFailed, ItemCancelled}
+		}
+		items[i].State = choices[rng.Intn(len(choices))]
+		switch items[i].State {
+		case ItemPlanned:
+			items[i].Steps = []StepState{StepPlanned, StepPlanned}
+		case ItemRunning:
+			items[i].Steps = []StepState{StepApplying, StepPlanned}
+		case ItemSucceeded:
+			items[i].Steps = []StepState{StepVerified}
+		case ItemFailed:
+			items[i].Steps = []StepState{StepFailed, StepNotRun}
+		case ItemCancelled:
+			items[i].Steps = []StepState{StepNotRun}
+		}
+		if (items[i].State == ItemFailed || items[i].State == ItemCancelled) && (bad < 0 || items[i].Phase < bad) {
+			bad = items[i].Phase
+		}
+	}
+	rng.Shuffle(len(items), func(i, j int) { items[i], items[j] = items[j], items[i] })
+	return items
+}
+
+// earlierBad reports whether an item of an earlier phase than items[i] is failed or cancelled.
+func earlierBad(items []itemState, i int) bool {
+	for j := range items {
+		if items[j].Phase < items[i].Phase && (items[j].State == ItemFailed || items[j].State == ItemCancelled) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestPropertyCoupledGroup drives the two pure functions over random groups. The oracle for which
+// edges they may use is the ADR text parsed here, as in TestPropertyRandomEvents.
+func TestPropertyCoupledGroup(t *testing.T) {
+	adr := loadADR(t)
+	oracle := map[Edge]bool{}
+	for _, e := range adr.edges {
+		oracle[e] = true
+	}
+	for _, seed := range groupSeeds(t) {
+		t.Run("seed="+strconv.FormatInt(seed, 10), func(t *testing.T) {
+			t.Logf("seed %d (replay with OPERATION_PROP_SEED=%d)", seed, seed)
+			rng := rand.New(rand.NewSource(seed))
+			for n := 0; n < 5000; n++ {
+				// groupBlock: one refusal blocks the group, all or nothing.
+				in := genPlanOutcome(rng)
+				keep := cloneItems(in)
+				out := groupBlock(in)
+				if !sameItems(in, keep) {
+					t.Fatalf("groupBlock changed its input: %+v", keep)
+				}
+				anyBlocked := false
+				for _, it := range in {
+					anyBlocked = anyBlocked || it.State == ItemBlocked
+				}
+				for i, it := range out {
+					switch {
+					case anyBlocked && it.State == ItemPlanned:
+						t.Fatalf("an item stayed planned while another is blocked: in=%+v out=%+v", in, out)
+					case in[i].State == ItemSkipped && it.State != ItemSkipped:
+						t.Fatalf("a skipped item was blocked: in=%+v out=%+v", in, out)
+					case in[i].State == ItemBlocked && (it.State != ItemBlocked || it.Reason != in[i].Reason):
+						t.Fatalf("a culprit lost its own reason: in=%+v out=%+v", in, out)
+					case in[i].State == ItemPlanned && anyBlocked && (it.State != ItemBlocked || it.Reason != ReasonGroupBlocked):
+						t.Fatalf("a planned item of a blocked group is not group_blocked: in=%+v out=%+v", in, out)
+					case !anyBlocked && (it.State != in[i].State || it.Reason != in[i].Reason):
+						t.Fatalf("a group with no refusal changed: in=%+v out=%+v", in, out)
+					}
+					if it.State != in[i].State && !oracle[Edge{KindItem, string(ItemPending), string(it.State)}] {
+						t.Fatalf("groupBlock needs the undeclared edge pending -> %s", it.State)
+					}
+				}
+				// group_blocked is neutral: the reasons that decide are the culprits' own, and a second
+				// pass over the result changes nothing and adds no reason.
+				if again := groupBlock(out); !sameItems(again, out) {
+					t.Fatalf("groupBlock is not idempotent: %+v then %+v", out, again)
+				}
+				culprits := map[string]bool{}
+				for _, it := range in {
+					if it.State == ItemBlocked {
+						culprits[it.Reason] = true
+					}
+				}
+				for _, it := range out {
+					if it.State == ItemBlocked && it.Reason != ReasonGroupBlocked && !culprits[it.Reason] {
+						t.Fatalf("groupBlock invented the reason %q", it.Reason)
+					}
+				}
+
+				// coupledCascade: a failed or cancelled predecessor cancels the later planned items.
+				run := genRunOutcome(rng)
+				keep = cloneItems(run)
+				got := coupledCascade(run)
+				if !sameItems(run, keep) {
+					t.Fatalf("coupledCascade changed its input: %+v", keep)
+				}
+				for i, it := range got {
+					cut := run[i].State == ItemPlanned && earlierBad(run, i)
+					switch {
+					case cut && (it.State != ItemCancelled || it.Reason != ReasonPredecessorFailed):
+						t.Fatalf("a planned successor of a failed predecessor was not cancelled: run=%+v got=%+v", run, got)
+					case cut && slices.ContainsFunc(it.Steps, func(s StepState) bool { return s != StepNotRun }):
+						t.Fatalf("a cascaded cancel left a step other than not_run: %+v", it)
+					case !cut && (it.State != run[i].State || it.Reason != run[i].Reason || !slices.Equal(it.Steps, run[i].Steps)):
+						t.Fatalf("an item that is not a cut successor changed (a skipped or same-phase predecessor cancels nothing): run=%+v got=%+v", run, got)
+					case (it.State == ItemRunning || it.State == ItemSucceeded) && earlierBad(got, i):
+						t.Fatalf("an item is %s while an earlier-phase item is failed or cancelled: %+v", it.State, got)
+					case it.State == ItemPlanned && earlierBad(got, i):
+						t.Fatalf("a planned item is left behind a failed predecessor: %+v", got)
+					}
+					if cut {
+						if !oracle[Edge{KindItem, string(ItemPlanned), string(ItemCancelled)}] || !oracle[Edge{KindStep, string(StepPlanned), string(StepNotRun)}] {
+							t.Fatal("the cascade uses an edge the ADR does not declare")
+						}
+					}
+				}
+				if again := coupledCascade(got); !sameItems(again, got) {
+					t.Fatalf("coupledCascade is not idempotent: %+v then %+v", got, again)
+				}
+			}
+		})
 	}
 }
