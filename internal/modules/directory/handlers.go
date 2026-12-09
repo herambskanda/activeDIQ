@@ -23,6 +23,7 @@ type ReadScopes interface {
 // principal's ReadScope for directory.read by the search service.
 type Handlers struct {
 	explorerPending
+	objectPending
 	// Searcher answers searchDirectory (universal search over the inventory, T-1096). Nil refuses every search.
 	Searcher UniversalSearch
 	Log      *slog.Logger

@@ -449,6 +449,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/directory/objects/{kind}/{objectGuid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one directory object for the object page
+         * @description One user, group, computer or contact by objectGUID, read from the synced inventory (never a live directory call), for the object page (IA 6). kind in the path is users, groups, computers or contacts; it is checked against the stored kind and a mismatch is a 404. The answer carries only what the page renders: identity, state (live or deleted), the last known distinguished name as text, the kind-specific fields, and the freshness of the inventory behind it (asOf; stale names the connections whose last sync failed). A deleted object answers with its last known header and no attributes.
+         *     Hidden is absent (decision 2 of spec directory-object-page.md). A GUID that does not exist, one outside the caller's directory.read scope, one of another tenant and one whose stored kind does not match the path all answer the same 404 problem. Never 403 for an object. Only the per-request instance and traceId differ.
+         *     connection picks one row in the transient case of a GUID live in two connections. Without it, ambiguous is true when two admitted live rows remained and the newest was chosen. A search hit carries no connection id, so search links omit it. Reads are not audited.
+         */
+        get: operations["getDirectoryObject"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/directory/objects/{kind}/{objectGuid}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the observed changes of one directory object
+         * @description One keyset page of the object's observed changes, newest first (observedAt, then changeId), for the History tab and the Overview's recent changes. Rows are the changes the sync observed (source change); source audit is reserved for a later slice and is never returned today. The time is when activeDIQ observed the change, never a domain controller's clock.
+         *     Trimming (decisions 1 and 3). History is trimmed by the object's current row under the caller's directory.read scope, by the same renderer as search and reports; an object that moved out of scope hides all its history. Member counts are in-scope only; members outside scope are counted (membersAddedOutOfScope, membersRemovedOutOfScope) and never named. A missing, hidden, other-tenant or wrong-kind object answers the same 404 as getDirectoryObject.
+         *     actor is never blank (decision 4): kind notRecorded for a change made outside activeDIQ, kind activediq with the requesting principal for a change linked to an activeDIQ operation. Credential and permission changes list attribute names only; no value is ever returned. dn is the distinguished name after a moved or renamed change, as text; no previous DN exists (decision 10).
+         *     changeKind (repeatable) is the type facet and q the filter box; q is typed text matched against attribute names and the DN, never a filter expression. A cursor is opaque, signed, and bound to the tenant, the object and the caller's scope; any mismatch is 400 cursor_invalid and reads nothing. limit is 50 when absent, at most 100. Reads are not audited.
+         */
+        get: operations["listDirectoryObjectHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/directory/objects/groups/{objectGuid}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the members of one group (first 100)
+         * @description The first 100 members of one group by name, direct or effective (nested, with the via path), for the group's Members tab. There is no paging past 100 (cut 3 of the plan): more is true when further members exist and the page shows "Showing 100 of N" from the counts. directCount and effectiveCount are counted over members the caller may see; members outside scope are neither named nor counted in an item, and there is no total over the unscoped group (LF-39). A disabled member says so (enabled false). A group that is missing, hidden or of another tenant answers the same 404 as getDirectoryObject. connection and ambiguous work as for getDirectoryObject.
+         */
+        get: operations["listDirectoryGroupMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/directory/search": {
         parameters: {
             query?: never;
@@ -3363,6 +3428,80 @@ export interface components {
         DelegationId: string;
         /** @description Permission names, each of the form family.noun.verb. Duplicates are collapsed. */
         DelegationPermissions: string[];
+        /** @description One object for the object page, from the inventory. Carries only the fields the page renders. The distinguished name is shown as text and is the last known one. Optional fields are absent when the kind has no such field or the directory holds no value; the page then says "Not set". */
+        DirectoryObject: {
+            /** Format: date-time */
+            accountExpiresAt?: string;
+            /** @description True when the GUID had more than one admitted live row and the newest was chosen. Absent otherwise. */
+            ambiguous?: boolean;
+            /**
+             * Format: date-time
+             * @description The oldest last-sync time of the connections behind the object. Null when nothing has synced yet.
+             */
+            asOf: string | null;
+            company?: string;
+            connection: components["schemas"]["DirectoryObjectConnection"];
+            department?: string;
+            displayName: string;
+            /** @description The last known distinguished name, as text only. */
+            dn: string;
+            /** @description Absent when the kind has no such state. */
+            enabled?: boolean;
+            /** @description Groups only, as in the groups dataset. */
+            groupScope?: string;
+            groupType?: string;
+            kind: components["schemas"]["DirectoryObjectKind"];
+            /** Format: date-time */
+            lastSyncedAt?: string;
+            /** @description Users only, when the inventory holds it. Null when unknown. */
+            locked?: boolean;
+            mail?: string;
+            /** @description The manager's name when the manager is in the caller's scope; absent otherwise. */
+            manager?: string;
+            name: string;
+            /** Format: uuid */
+            objectGuid: string;
+            office?: string;
+            /** @description Computers only. */
+            operatingSystem?: string;
+            /** @description The name of the container the object sits in. */
+            parentName?: string;
+            /** Format: date-time */
+            passwordExpiresAt?: string;
+            samAccountName?: string;
+            /** @description The objectSid in text form, shown under More identifiers. */
+            sid?: string;
+            stale?: components["schemas"]["DirectoryObjectStale"];
+            state: components["schemas"]["DirectoryObjectState"];
+            title?: string;
+            upn?: string;
+        };
+        DirectoryObjectConnection: {
+            /** Format: uuid */
+            id: string;
+            /** @description The connection's display name (the domain). */
+            name: string;
+        };
+        /**
+         * @description The stored kind of the object. users in the URL covers user and inetorgperson.
+         * @enum {string}
+         */
+        DirectoryObjectKind: "user" | "inetorgperson" | "group" | "computer" | "contact" | (string & {});
+        /**
+         * @description The kind segment of an object page URL.
+         * @enum {string}
+         */
+        DirectoryObjectPathKind: "users" | "groups" | "computers" | "contacts";
+        /** @description Present when the last sync of one or more connections behind this object failed; the data shown is from the last good sync. */
+        DirectoryObjectStale: {
+            /** @description Names of the connections that could not be reached, from the freshness label. */
+            connections: string[];
+        };
+        /**
+         * @description live, or deleted (the object row is kept with its last known name and DN; its attributes are not retained).
+         * @enum {string}
+         */
+        DirectoryObjectState: "live" | "deleted" | (string & {});
         /** @description One status chip of a hit. kind says which; at or days carry its value when it has one. */
         DirectorySearchChip: {
             /**
@@ -3552,6 +3691,16 @@ export interface components {
             /** Format: uuid */
             parentGuid: string;
         };
+        GroupMember: {
+            /** @description False marks a disabled member ("still counts"). Null when the kind has no such state. */
+            enabled: boolean | null;
+            kind: components["schemas"]["ExplorerKind"];
+            name: string;
+            /** Format: uuid */
+            objectGuid: string;
+            /** @description For an effective member, the nested groups it comes through, outermost first. Empty for a direct member. */
+            viaPath: string[];
+        };
         GroupMemberBody: {
             /** Format: uuid */
             connectionId: string;
@@ -3566,6 +3715,21 @@ export interface components {
          * @enum {string}
          */
         GroupMemberClass: "user" | "group" | "computer" | "contact";
+        /** @description The first 100 members, the scoped counts and the freshness. No total over the unscoped group. */
+        GroupMembers: {
+            ambiguous?: boolean;
+            /** Format: date-time */
+            asOf: string | null;
+            /** @description Direct members the caller may see. */
+            directCount: number;
+            /** @description Effective (nested) members the caller may see. */
+            effectiveCount: number;
+            items: components["schemas"]["GroupMember"][];
+            /** @description True when members beyond the first 100 exist. */
+            more: boolean;
+        };
+        /** @enum {string} */
+        GroupMembersView: "direct" | "effective";
         /**
          * @description The scope of a new group. A closed request enum.
          * @enum {string}
@@ -3721,6 +3885,43 @@ export interface components {
         ObjectAttributeSet: {
             [key: string]: string;
         };
+        /** @description One observed change. observedAt is when activeDIQ saw it, never a domain controller's clock. attributesChanged are names only, never values. dn is the one stored distinguished name, after a moved or renamed change; there is no previous DN. The four member counts are for group changes. */
+        ObjectChange: {
+            actor: components["schemas"]["ObjectChangeActor"];
+            attributesChanged: string[];
+            /** Format: uuid */
+            changeId: string;
+            changeKind: components["schemas"]["ObjectChangeKind"];
+            /** @description The distinguished name after the change, for moved and renamed rows only; null otherwise. Text only. */
+            dn: string | null;
+            /** @description Members added that the caller may see. */
+            membersAdded: number;
+            /** @description Members added outside the caller scope, counted and never named. */
+            membersAddedOutOfScope: number;
+            membersRemoved: number;
+            membersRemovedOutOfScope: number;
+            /** Format: date-time */
+            observedAt: string;
+            source: components["schemas"]["ObjectChangeSource"];
+        };
+        /** @description Who made the change. Never blank. notRecorded: made outside activeDIQ and the directory does not record who. activediq: made through an activeDIQ operation; principal is the requesting principal as stored. */
+        ObjectChangeActor: {
+            kind: components["schemas"]["ObjectChangeActorKind"];
+            /** @description Present only when kind is activediq. */
+            principal?: string;
+        };
+        /** @enum {string} */
+        ObjectChangeActorKind: "notRecorded" | "activediq" | (string & {});
+        /**
+         * @description The kind of an observed change. credential and permissions list attribute names only.
+         * @enum {string}
+         */
+        ObjectChangeKind: "created" | "edited" | "moved" | "renamed" | "deleted" | "credential" | "permissions" | "unknown" | (string & {});
+        /**
+         * @description Where the row came from. change is an observed ChangeRecord. audit is reserved for AuditEvents (cut 1) and is not returned yet.
+         * @enum {string}
+         */
+        ObjectChangeSource: "change" | "audit" | (string & {});
         ObjectDeleteBody: {
             cascade?: boolean;
             /** Format: uuid */
@@ -3728,6 +3929,34 @@ export interface components {
             /** Format: uuid */
             namingContext: string;
         };
+        /** @description One keyset page of changes, newest first. */
+        ObjectHistory: {
+            /** @description True when the GUID had more than one admitted live row and the newest was chosen. Absent otherwise. */
+            ambiguous?: boolean;
+            items: components["schemas"]["ObjectChange"][];
+            /** @description Pass back unchanged for the next page. Null on the last page. */
+            nextCursor: string | null;
+            object: components["schemas"]["ObjectHistoryHeader"];
+            retention: components["schemas"]["ObjectHistoryRetention"];
+        };
+        /** @description The object row behind the history: enough to title the tab, also for a deleted object. */
+        ObjectHistoryHeader: {
+            dn: string;
+            kind: components["schemas"]["DirectoryObjectKind"];
+            name: string;
+            state: components["schemas"]["DirectoryObjectState"];
+        };
+        /** @description Why a timeline may be short or empty. sinceFirstSync: history is kept from the first sync of this domain (retention partitioning is not built). */
+        ObjectHistoryRetention: {
+            policy: components["schemas"]["ObjectHistoryRetentionPolicy"];
+            /**
+             * Format: date-time
+             * @description When the first sync of the object's domain completed. Null when not known.
+             */
+            since: string | null;
+        };
+        /** @enum {string} */
+        ObjectHistoryRetentionPolicy: "sinceFirstSync" | (string & {});
         ObjectMoveBody: {
             /** Format: uuid */
             connectionId: string;
@@ -6194,6 +6423,8 @@ export interface components {
         DefinitionVersion: number;
         /** @description The destination. */
         DestinationId: string;
+        /** @description The object kind the page serves. Checked against the stored kind; a mismatch is a 404. */
+        DirectoryObjectKind: components["schemas"]["DirectoryObjectPathKind"];
         /** @description Narrows to one AD connection. */
         ExplorerConnectionId: string;
         /** @description The objectGUID of the container or object. A DN is never accepted. */
@@ -6208,6 +6439,8 @@ export interface components {
         Key: components["schemas"]["UiPreferenceKey"];
         /** @description Which side of a membership change the names are paged from. Absent is added. Ignored for a row that is not a membership change. */
         MembershipSide: components["schemas"]["ReportMembershipSide"];
+        /** @description Narrows to one AD connection. Needed only when a GUID is live in two connections. */
+        ObjectConnection: string;
         /** @description The object's objectGUID. A DN is never a key. */
         ObjectGuid: string;
         /** @description The ETag of the object version being changed, as read. A stale value answers precondition-failed; an absent one precondition-required. */
@@ -7113,6 +7346,222 @@ export interface operations {
             400: components["responses"]["Validation"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+            501: components["responses"]["NotImplemented"];
+            503: components["responses"]["ExplorerUnavailable"];
+        };
+    };
+    getDirectoryObject: {
+        parameters: {
+            query?: {
+                /** @description Narrows to one AD connection. Needed only when a GUID is live in two connections. */
+                connection?: components["parameters"]["ObjectConnection"];
+            };
+            header?: never;
+            path: {
+                /** @description The object kind the page serves. Checked against the stored kind; a mismatch is a 404. */
+                kind: components["parameters"]["DirectoryObjectKind"];
+                /** @description The objectGUID of the container or object. A DN is never accepted. */
+                objectGuid: components["parameters"]["ExplorerObjectGuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The object, with the freshness of the inventory behind it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "asOf": "2026-11-14T09:11:04Z",
+                     *       "connection": {
+                     *         "id": "0b6f2c9e-18a4-4d73-8e5a-7c3d9f1e2a64",
+                     *         "name": "corp.example.test"
+                     *       },
+                     *       "department": "Finance",
+                     *       "displayName": "Pat Example",
+                     *       "dn": "CN=Pat Example,OU=Staff,DC=corp,DC=example,DC=test",
+                     *       "enabled": true,
+                     *       "kind": "user",
+                     *       "lastSyncedAt": "2026-11-14T09:11:04Z",
+                     *       "mail": "pat.example@corp.example.test",
+                     *       "name": "Pat Example",
+                     *       "objectGuid": "3f9c1e52-7a4b-4d0e-9b1a-0c5e8d2a6f10",
+                     *       "parentName": "Staff",
+                     *       "samAccountName": "pexample",
+                     *       "state": "live",
+                     *       "title": "Analyst",
+                     *       "upn": "pexample@corp.example.test"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["DirectoryObject"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+            501: components["responses"]["NotImplemented"];
+            503: components["responses"]["ExplorerUnavailable"];
+        };
+    };
+    listDirectoryObjectHistory: {
+        parameters: {
+            query?: {
+                /** @description The type facet. Repeat the parameter to select several ObjectChangeKind values; absent means all. An unknown value is a 400 kind_invalid. */
+                changeKind?: string[];
+                /** @description Narrows to one AD connection. Needed only when a GUID is live in two connections. */
+                connection?: components["parameters"]["ObjectConnection"];
+                /** @description The nextCursor of the previous page, with the same object, connection, changeKind and q. */
+                cursor?: string;
+                /** @description The page size. 50 when absent. */
+                limit?: number;
+                /** @description The filter box. Typed text matched, as a bound pattern, against attribute names and the distinguished name. */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The object kind the page serves. Checked against the stored kind; a mismatch is a 404. */
+                kind: components["parameters"]["DirectoryObjectKind"];
+                /** @description The objectGUID of the container or object. A DN is never accepted. */
+                objectGuid: components["parameters"]["ExplorerObjectGuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of changes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "actor": {
+                     *             "kind": "notRecorded"
+                     *           },
+                     *           "attributesChanged": [],
+                     *           "changeId": "6d0a4c1e-52b7-4f93-8a2e-9b1c3d5e7f01",
+                     *           "changeKind": "moved",
+                     *           "dn": "CN=Pat Example,OU=Sales,DC=corp,DC=example,DC=test",
+                     *           "membersAdded": 0,
+                     *           "membersAddedOutOfScope": 0,
+                     *           "membersRemoved": 0,
+                     *           "membersRemovedOutOfScope": 0,
+                     *           "observedAt": "2026-11-14T10:42:00Z",
+                     *           "source": "change"
+                     *         },
+                     *         {
+                     *           "actor": {
+                     *             "kind": "activediq",
+                     *             "principal": "CORP\\operator"
+                     *           },
+                     *           "attributesChanged": [
+                     *             "title",
+                     *             "department"
+                     *           ],
+                     *           "changeId": "2c7e9a10-4b6d-4e58-b3f1-0a8d6c4e2b95",
+                     *           "changeKind": "edited",
+                     *           "dn": null,
+                     *           "membersAdded": 0,
+                     *           "membersAddedOutOfScope": 0,
+                     *           "membersRemoved": 0,
+                     *           "membersRemovedOutOfScope": 0,
+                     *           "observedAt": "2026-11-14T09:10:00Z",
+                     *           "source": "change"
+                     *         }
+                     *       ],
+                     *       "nextCursor": "Y3Vyc29yLTAxLW9wYXF1ZS1leGFtcGxl",
+                     *       "object": {
+                     *         "dn": "CN=Pat Example,OU=Sales,DC=corp,DC=example,DC=test",
+                     *         "kind": "user",
+                     *         "name": "Pat Example",
+                     *         "state": "live"
+                     *       },
+                     *       "retention": {
+                     *         "policy": "sinceFirstSync",
+                     *         "since": "2026-10-02T08:00:00Z"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ObjectHistory"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+            501: components["responses"]["NotImplemented"];
+            503: components["responses"]["ExplorerUnavailable"];
+        };
+    };
+    listDirectoryGroupMembers: {
+        parameters: {
+            query?: {
+                /** @description Narrows to one AD connection. Needed only when a GUID is live in two connections. */
+                connection?: components["parameters"]["ObjectConnection"];
+                /** @description direct (the default) or effective. */
+                view?: components["schemas"]["GroupMembersView"];
+            };
+            header?: never;
+            path: {
+                /** @description The objectGUID of the container or object. A DN is never accepted. */
+                objectGuid: components["parameters"]["ExplorerObjectGuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The first members, the counts and the freshness */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "asOf": "2026-11-14T09:11:04Z",
+                     *       "directCount": 2,
+                     *       "effectiveCount": 3,
+                     *       "items": [
+                     *         {
+                     *           "enabled": true,
+                     *           "kind": "user",
+                     *           "name": "Pat Example",
+                     *           "objectGuid": "3f9c1e52-7a4b-4d0e-9b1a-0c5e8d2a6f10",
+                     *           "viaPath": []
+                     *         },
+                     *         {
+                     *           "enabled": false,
+                     *           "kind": "user",
+                     *           "name": "Sam Sample",
+                     *           "objectGuid": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+                     *           "viaPath": [
+                     *             "Finance Team"
+                     *           ]
+                     *         }
+                     *       ],
+                     *       "more": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["GroupMembers"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
             501: components["responses"]["NotImplemented"];

@@ -9,6 +9,818 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
 )
 
+// DirectoryObject: One object for the object page, from the inventory. Carries only the fields the page renders. The distinguished name is shown as text and is the last known one. Optional fields are absent when the kind has no such field or the directory holds no value; the page then says "Not set".
+type DirectoryObject struct {
+	AccountExpiresAt *apitypes.Timestamp `json:"accountExpiresAt,omitzero"`
+	// True when the GUID had more than one admitted live row and the newest was chosen. Absent otherwise.
+	Ambiguous *bool `json:"ambiguous,omitzero"`
+	// The oldest last-sync time of the connections behind the object. Null when nothing has synced yet.
+	AsOf        *apitypes.Timestamp       `json:"asOf"`
+	Company     *string                   `json:"company,omitzero"`
+	Connection  DirectoryObjectConnection `json:"connection"`
+	Department  *string                   `json:"department,omitzero"`
+	DisplayName string                    `json:"displayName"`
+	// The last known distinguished name, as text only.
+	DN string `json:"dn"`
+	// Absent when the kind has no such state.
+	Enabled *bool `json:"enabled,omitzero"`
+	// Groups only, as in the groups dataset.
+	GroupScope   *string             `json:"groupScope,omitzero"`
+	GroupType    *string             `json:"groupType,omitzero"`
+	Kind         DirectoryObjectKind `json:"kind"`
+	LastSyncedAt *apitypes.Timestamp `json:"lastSyncedAt,omitzero"`
+	// Users only, when the inventory holds it. Null when unknown.
+	Locked *bool   `json:"locked,omitzero"`
+	Mail   *string `json:"mail,omitzero"`
+	// The manager's name when the manager is in the caller's scope; absent otherwise.
+	Manager    *string       `json:"manager,omitzero"`
+	Name       string        `json:"name"`
+	ObjectGUID apitypes.UUID `json:"objectGuid"`
+	Office     *string       `json:"office,omitzero"`
+	// Computers only.
+	OperatingSystem *string `json:"operatingSystem,omitzero"`
+	// The name of the container the object sits in.
+	ParentName        *string             `json:"parentName,omitzero"`
+	PasswordExpiresAt *apitypes.Timestamp `json:"passwordExpiresAt,omitzero"`
+	SamAccountName    *string             `json:"samAccountName,omitzero"`
+	// The objectSid in text form, shown under More identifiers.
+	SID   *string               `json:"sid,omitzero"`
+	Stale *DirectoryObjectStale `json:"stale,omitzero"`
+	State DirectoryObjectState  `json:"state"`
+	Title *string               `json:"title,omitzero"`
+	UPN   *string               `json:"upn,omitzero"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *DirectoryObject) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = DirectoryObject{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "accountExpiresAt":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.AccountExpiresAt); err != nil {
+				return err
+			}
+		case "ambiguous":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Ambiguous); err != nil {
+				return err
+			}
+		case "asOf":
+			v.p.Mark(2, false)
+			if err := json.UnmarshalDecode(d, &v.AsOf); err != nil {
+				return err
+			}
+		case "company":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Company); err != nil {
+				return err
+			}
+		case "connection":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(4, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Connection); err != nil {
+				return err
+			}
+		case "department":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(5, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Department); err != nil {
+				return err
+			}
+		case "displayName":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(6, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.DisplayName); err != nil {
+				return err
+			}
+		case "dn":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(7, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.DN); err != nil {
+				return err
+			}
+		case "enabled":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(8, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Enabled); err != nil {
+				return err
+			}
+		case "groupScope":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(9, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.GroupScope); err != nil {
+				return err
+			}
+		case "groupType":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(10, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.GroupType); err != nil {
+				return err
+			}
+		case "kind":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(11, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Kind); err != nil {
+				return err
+			}
+		case "lastSyncedAt":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(12, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.LastSyncedAt); err != nil {
+				return err
+			}
+		case "locked":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(13, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Locked); err != nil {
+				return err
+			}
+		case "mail":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(14, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Mail); err != nil {
+				return err
+			}
+		case "manager":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(15, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Manager); err != nil {
+				return err
+			}
+		case "name":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(16, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Name); err != nil {
+				return err
+			}
+		case "objectGuid":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(17, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ObjectGUID); err != nil {
+				return err
+			}
+		case "office":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(18, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Office); err != nil {
+				return err
+			}
+		case "operatingSystem":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(19, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.OperatingSystem); err != nil {
+				return err
+			}
+		case "parentName":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(20, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ParentName); err != nil {
+				return err
+			}
+		case "passwordExpiresAt":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(21, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.PasswordExpiresAt); err != nil {
+				return err
+			}
+		case "samAccountName":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(22, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.SamAccountName); err != nil {
+				return err
+			}
+		case "sid":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(23, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.SID); err != nil {
+				return err
+			}
+		case "stale":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(24, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Stale); err != nil {
+				return err
+			}
+		case "state":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(25, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.State); err != nil {
+				return err
+			}
+		case "title":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(26, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Title); err != nil {
+				return err
+			}
+		case "upn":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(27, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.UPN); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *DirectoryObject) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// accountExpiresAt
+	if v.p.Decoded() && v.p.IsNull(0) {
+		errs.NullNotAllowed(at, "accountExpiresAt")
+	}
+	// ambiguous
+	if v.p.Decoded() && v.p.IsNull(1) {
+		errs.NullNotAllowed(at, "ambiguous")
+	}
+	// asOf
+	if v.p.Decoded() && !v.p.Has(2) {
+		errs.Required(at, "asOf")
+	}
+	// company
+	if v.p.Decoded() && v.p.IsNull(3) {
+		errs.NullNotAllowed(at, "company")
+	}
+	if v.Company != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("company"), string((*v.Company)), 0, 1024)
+	}
+	// connection
+	if v.p.Decoded() {
+		if !v.p.Has(4) {
+			errs.Required(at, "connection")
+		}
+		if v.p.IsNull(4) {
+			errs.NullNotAllowed(at, "connection")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(4) && !v.p.IsNull(4)) {
+		v.Connection.Validate(at.AppendToken("connection"), errs)
+	}
+	// department
+	if v.p.Decoded() && v.p.IsNull(5) {
+		errs.NullNotAllowed(at, "department")
+	}
+	if v.Department != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("department"), string((*v.Department)), 0, 1024)
+	}
+	// displayName
+	if v.p.Decoded() {
+		if !v.p.Has(6) {
+			errs.Required(at, "displayName")
+		}
+		if v.p.IsNull(6) {
+			errs.NullNotAllowed(at, "displayName")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(6) && !v.p.IsNull(6)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("displayName"), string(v.DisplayName), 0, 1024)
+	}
+	// dn
+	if v.p.Decoded() {
+		if !v.p.Has(7) {
+			errs.Required(at, "dn")
+		}
+		if v.p.IsNull(7) {
+			errs.NullNotAllowed(at, "dn")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(7) && !v.p.IsNull(7)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("dn"), string(v.DN), 0, 4096)
+	}
+	// enabled
+	if v.p.Decoded() && v.p.IsNull(8) {
+		errs.NullNotAllowed(at, "enabled")
+	}
+	// groupScope
+	if v.p.Decoded() && v.p.IsNull(9) {
+		errs.NullNotAllowed(at, "groupScope")
+	}
+	if v.GroupScope != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("groupScope"), string((*v.GroupScope)), 0, 32)
+	}
+	// groupType
+	if v.p.Decoded() && v.p.IsNull(10) {
+		errs.NullNotAllowed(at, "groupType")
+	}
+	if v.GroupType != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("groupType"), string((*v.GroupType)), 0, 32)
+	}
+	// kind
+	if v.p.Decoded() {
+		if !v.p.Has(11) {
+			errs.Required(at, "kind")
+		}
+		if v.p.IsNull(11) {
+			errs.NullNotAllowed(at, "kind")
+		}
+	}
+	// lastSyncedAt
+	if v.p.Decoded() && v.p.IsNull(12) {
+		errs.NullNotAllowed(at, "lastSyncedAt")
+	}
+	// locked
+	if v.p.Decoded() && v.p.IsNull(13) {
+		errs.NullNotAllowed(at, "locked")
+	}
+	// mail
+	if v.p.Decoded() && v.p.IsNull(14) {
+		errs.NullNotAllowed(at, "mail")
+	}
+	if v.Mail != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("mail"), string((*v.Mail)), 0, 1024)
+	}
+	// manager
+	if v.p.Decoded() && v.p.IsNull(15) {
+		errs.NullNotAllowed(at, "manager")
+	}
+	if v.Manager != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("manager"), string((*v.Manager)), 0, 1024)
+	}
+	// name
+	if v.p.Decoded() {
+		if !v.p.Has(16) {
+			errs.Required(at, "name")
+		}
+		if v.p.IsNull(16) {
+			errs.NullNotAllowed(at, "name")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(16) && !v.p.IsNull(16)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("name"), string(v.Name), 0, 1024)
+	}
+	// objectGuid
+	if v.p.Decoded() {
+		if !v.p.Has(17) {
+			errs.Required(at, "objectGuid")
+		}
+		if v.p.IsNull(17) {
+			errs.NullNotAllowed(at, "objectGuid")
+		}
+	}
+	// office
+	if v.p.Decoded() && v.p.IsNull(18) {
+		errs.NullNotAllowed(at, "office")
+	}
+	if v.Office != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("office"), string((*v.Office)), 0, 1024)
+	}
+	// operatingSystem
+	if v.p.Decoded() && v.p.IsNull(19) {
+		errs.NullNotAllowed(at, "operatingSystem")
+	}
+	if v.OperatingSystem != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("operatingSystem"), string((*v.OperatingSystem)), 0, 256)
+	}
+	// parentName
+	if v.p.Decoded() && v.p.IsNull(20) {
+		errs.NullNotAllowed(at, "parentName")
+	}
+	if v.ParentName != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("parentName"), string((*v.ParentName)), 0, 1024)
+	}
+	// passwordExpiresAt
+	if v.p.Decoded() && v.p.IsNull(21) {
+		errs.NullNotAllowed(at, "passwordExpiresAt")
+	}
+	// samAccountName
+	if v.p.Decoded() && v.p.IsNull(22) {
+		errs.NullNotAllowed(at, "samAccountName")
+	}
+	if v.SamAccountName != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("samAccountName"), string((*v.SamAccountName)), 0, 256)
+	}
+	// sid
+	if v.p.Decoded() && v.p.IsNull(23) {
+		errs.NullNotAllowed(at, "sid")
+	}
+	if v.SID != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("sid"), string((*v.SID)), 0, 256)
+	}
+	// stale
+	if v.p.Decoded() && v.p.IsNull(24) {
+		errs.NullNotAllowed(at, "stale")
+	}
+	if v.Stale != nil {
+		(*v.Stale).Validate(at.AppendToken("stale"), errs)
+	}
+	// state
+	if v.p.Decoded() {
+		if !v.p.Has(25) {
+			errs.Required(at, "state")
+		}
+		if v.p.IsNull(25) {
+			errs.NullNotAllowed(at, "state")
+		}
+	}
+	// title
+	if v.p.Decoded() && v.p.IsNull(26) {
+		errs.NullNotAllowed(at, "title")
+	}
+	if v.Title != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("title"), string((*v.Title)), 0, 1024)
+	}
+	// upn
+	if v.p.Decoded() && v.p.IsNull(27) {
+		errs.NullNotAllowed(at, "upn")
+	}
+	if v.UPN != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("upn"), string((*v.UPN)), 0, 1024)
+	}
+}
+
+// DirectoryObjectConnection is the DirectoryObjectConnection schema.
+type DirectoryObjectConnection struct {
+	ID apitypes.UUID `json:"id"`
+	// The connection's display name (the domain).
+	Name string `json:"name"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *DirectoryObjectConnection) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = DirectoryObjectConnection{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "id":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ID); err != nil {
+				return err
+			}
+		case "name":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Name); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *DirectoryObjectConnection) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// id
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "id")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "id")
+		}
+	}
+	// name
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "name")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "name")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("name"), string(v.Name), 0, 256)
+	}
+}
+
+// DirectoryObjectKind: The stored kind of the object. users in the URL covers user and inetorgperson.
+type DirectoryObjectKind string
+
+const (
+	DirectoryObjectKindUser          DirectoryObjectKind = "user"
+	DirectoryObjectKindInetorgperson DirectoryObjectKind = "inetorgperson"
+	DirectoryObjectKindGroup         DirectoryObjectKind = "group"
+	DirectoryObjectKindComputer      DirectoryObjectKind = "computer"
+	DirectoryObjectKindContact       DirectoryObjectKind = "contact"
+)
+
+// Valid reports whether v is a value this build knows. Clients and responses may carry others
+// (the enum is open), so no generated code rejects an unknown value.
+func (v DirectoryObjectKind) Valid() bool {
+	switch v {
+	case DirectoryObjectKindUser, DirectoryObjectKindInetorgperson, DirectoryObjectKindGroup, DirectoryObjectKindComputer, DirectoryObjectKindContact:
+		return true
+	}
+	return false
+}
+
+// DirectoryObjectPathKind: The kind segment of an object page URL.
+type DirectoryObjectPathKind string
+
+const (
+	DirectoryObjectPathKindUsers     DirectoryObjectPathKind = "users"
+	DirectoryObjectPathKindGroups    DirectoryObjectPathKind = "groups"
+	DirectoryObjectPathKindComputers DirectoryObjectPathKind = "computers"
+	DirectoryObjectPathKindContacts  DirectoryObjectPathKind = "contacts"
+)
+
+// Valid reports whether v is one of the closed set of values.
+func (v DirectoryObjectPathKind) Valid() bool {
+	switch v {
+	case DirectoryObjectPathKindUsers, DirectoryObjectPathKindGroups, DirectoryObjectPathKindComputers, DirectoryObjectPathKindContacts:
+		return true
+	}
+	return false
+}
+
+// Validate records a violation when v is not in the set.
+func (v DirectoryObjectPathKind) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	if !v.Valid() {
+		errs.AddBody(at, apitypes.CodeEnum, "value is not one of the allowed values")
+	}
+}
+
+// DirectoryObjectStale: Present when the last sync of one or more connections behind this object failed; the data shown is from the last good sync.
+type DirectoryObjectStale struct {
+	// Names of the connections that could not be reached, from the freshness label.
+	Connections []string `json:"connections"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *DirectoryObjectStale) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = DirectoryObjectStale{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "connections":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.Connections); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *DirectoryObjectStale) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// connections
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "connections")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "connections")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("connections"), len(v.Connections), 0, 16, apitypes.CodeMaxItems)
+		for i := range v.Connections {
+			apitypes.CheckLen(errs, apitypes.InBody, apitypes.Index(at.AppendToken("connections"), i), string(v.Connections[i]), 0, 256)
+		}
+	}
+}
+
+// DirectoryObjectState: live, or deleted (the object row is kept with its last known name and DN; its attributes are not retained).
+type DirectoryObjectState string
+
+const (
+	DirectoryObjectStateLive    DirectoryObjectState = "live"
+	DirectoryObjectStateDeleted DirectoryObjectState = "deleted"
+)
+
+// Valid reports whether v is a value this build knows. Clients and responses may carry others
+// (the enum is open), so no generated code rejects an unknown value.
+func (v DirectoryObjectState) Valid() bool {
+	switch v {
+	case DirectoryObjectStateLive, DirectoryObjectStateDeleted:
+		return true
+	}
+	return false
+}
+
 // DirectorySearchChip: One status chip of a hit. kind says which; at or days carry its value when it has one.
 type DirectorySearchChip struct {
 	// When it happened or will happen (locked, accountExpires, deleted).
@@ -1872,6 +2684,337 @@ func (v ExplorerView) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 	}
 }
 
+// GroupMember is the GroupMember schema.
+type GroupMember struct {
+	// False marks a disabled member ("still counts"). Null when the kind has no such state.
+	Enabled    *bool         `json:"enabled"`
+	Kind       ExplorerKind  `json:"kind"`
+	Name       string        `json:"name"`
+	ObjectGUID apitypes.UUID `json:"objectGuid"`
+	// For an effective member, the nested groups it comes through, outermost first. Empty for a direct member.
+	ViaPath []string `json:"viaPath"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *GroupMember) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = GroupMember{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "enabled":
+			v.p.Mark(0, false)
+			if err := json.UnmarshalDecode(d, &v.Enabled); err != nil {
+				return err
+			}
+		case "kind":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Kind); err != nil {
+				return err
+			}
+		case "name":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Name); err != nil {
+				return err
+			}
+		case "objectGuid":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ObjectGUID); err != nil {
+				return err
+			}
+		case "viaPath":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(4, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.ViaPath); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *GroupMember) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// enabled
+	if v.p.Decoded() && !v.p.Has(0) {
+		errs.Required(at, "enabled")
+	}
+	// kind
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "kind")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "kind")
+		}
+	}
+	// name
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "name")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "name")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("name"), string(v.Name), 0, 1024)
+	}
+	// objectGuid
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "objectGuid")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "objectGuid")
+		}
+	}
+	// viaPath
+	if v.p.Decoded() {
+		if !v.p.Has(4) {
+			errs.Required(at, "viaPath")
+		}
+		if v.p.IsNull(4) {
+			errs.NullNotAllowed(at, "viaPath")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(4) && !v.p.IsNull(4)) {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("viaPath"), len(v.ViaPath), 0, 128, apitypes.CodeMaxItems)
+		for i := range v.ViaPath {
+			apitypes.CheckLen(errs, apitypes.InBody, apitypes.Index(at.AppendToken("viaPath"), i), string(v.ViaPath[i]), 0, 1024)
+		}
+	}
+}
+
+// GroupMembers: The first 100 members, the scoped counts and the freshness. No total over the unscoped group.
+type GroupMembers struct {
+	Ambiguous *bool               `json:"ambiguous,omitzero"`
+	AsOf      *apitypes.Timestamp `json:"asOf"`
+	// Direct members the caller may see.
+	DirectCount int64 `json:"directCount"`
+	// Effective (nested) members the caller may see.
+	EffectiveCount int64         `json:"effectiveCount"`
+	Items          []GroupMember `json:"items"`
+	// True when members beyond the first 100 exist.
+	More bool `json:"more"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *GroupMembers) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = GroupMembers{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "ambiguous":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Ambiguous); err != nil {
+				return err
+			}
+		case "asOf":
+			v.p.Mark(1, false)
+			if err := json.UnmarshalDecode(d, &v.AsOf); err != nil {
+				return err
+			}
+		case "directCount":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.DirectCount); err != nil {
+				return err
+			}
+		case "effectiveCount":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.EffectiveCount); err != nil {
+				return err
+			}
+		case "items":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(4, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.Items); err != nil {
+				return err
+			}
+		case "more":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(5, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.More); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *GroupMembers) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// ambiguous
+	if v.p.Decoded() && v.p.IsNull(0) {
+		errs.NullNotAllowed(at, "ambiguous")
+	}
+	// asOf
+	if v.p.Decoded() && !v.p.Has(1) {
+		errs.Required(at, "asOf")
+	}
+	// directCount
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "directCount")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "directCount")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("directCount"), int64(v.DirectCount), 0, 100000000)
+	}
+	// effectiveCount
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "effectiveCount")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "effectiveCount")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(3) && !v.p.IsNull(3)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("effectiveCount"), int64(v.EffectiveCount), 0, 100000000)
+	}
+	// items
+	if v.p.Decoded() {
+		if !v.p.Has(4) {
+			errs.Required(at, "items")
+		}
+		if v.p.IsNull(4) {
+			errs.NullNotAllowed(at, "items")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(4) && !v.p.IsNull(4)) {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("items"), len(v.Items), 0, 100, apitypes.CodeMaxItems)
+		for i := range v.Items {
+			v.Items[i].Validate(apitypes.Index(at.AppendToken("items"), i), errs)
+		}
+	}
+	// more
+	if v.p.Decoded() {
+		if !v.p.Has(5) {
+			errs.Required(at, "more")
+		}
+		if v.p.IsNull(5) {
+			errs.NullNotAllowed(at, "more")
+		}
+	}
+}
+
+// GroupMembersView is the GroupMembersView schema.
+type GroupMembersView string
+
+const (
+	GroupMembersViewDirect    GroupMembersView = "direct"
+	GroupMembersViewEffective GroupMembersView = "effective"
+)
+
+// Valid reports whether v is one of the closed set of values.
+func (v GroupMembersView) Valid() bool {
+	switch v {
+	case GroupMembersViewDirect, GroupMembersViewEffective:
+		return true
+	}
+	return false
+}
+
+// Validate records a violation when v is not in the set.
+func (v GroupMembersView) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	if !v.Valid() {
+		errs.AddBody(at, apitypes.CodeEnum, "value is not one of the allowed values")
+	}
+}
+
 // HybridClassification: How the user stands in the cross-directory correlation (DM-20) under TM-D17, computed from the stored correlation and the Entra connection's takeover protection. not_hybrid: no correlation is recorded. candidate, matched, broken: the strongest recorded state (matched over candidate over broken). unknown: the facts could not be read; treat as no authority. Only a matched correlation can carry authority, and only while takeover protection is attested and neither side is Tier 0.
 type HybridClassification struct {
 	CarriesAuthority bool `json:"carriesAuthority"`
@@ -1987,6 +3130,790 @@ const (
 func (v HybridState) Valid() bool {
 	switch v {
 	case HybridStateNotHybrid, HybridStateCandidate, HybridStateMatched, HybridStateBroken, HybridStateUnknown:
+		return true
+	}
+	return false
+}
+
+// ObjectChange: One observed change. observedAt is when activeDIQ saw it, never a domain controller's clock. attributesChanged are names only, never values. dn is the one stored distinguished name, after a moved or renamed change; there is no previous DN. The four member counts are for group changes.
+type ObjectChange struct {
+	Actor             ObjectChangeActor `json:"actor"`
+	AttributesChanged []string          `json:"attributesChanged"`
+	ChangeID          apitypes.UUID     `json:"changeId"`
+	ChangeKind        ObjectChangeKind  `json:"changeKind"`
+	// The distinguished name after the change, for moved and renamed rows only; null otherwise. Text only.
+	DN *string `json:"dn"`
+	// Members added that the caller may see.
+	MembersAdded int64 `json:"membersAdded"`
+	// Members added outside the caller scope, counted and never named.
+	MembersAddedOutOfScope   int64              `json:"membersAddedOutOfScope"`
+	MembersRemoved           int64              `json:"membersRemoved"`
+	MembersRemovedOutOfScope int64              `json:"membersRemovedOutOfScope"`
+	ObservedAt               apitypes.Timestamp `json:"observedAt"`
+	Source                   ObjectChangeSource `json:"source"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *ObjectChange) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = ObjectChange{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "actor":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Actor); err != nil {
+				return err
+			}
+		case "attributesChanged":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.AttributesChanged); err != nil {
+				return err
+			}
+		case "changeId":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ChangeID); err != nil {
+				return err
+			}
+		case "changeKind":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ChangeKind); err != nil {
+				return err
+			}
+		case "dn":
+			v.p.Mark(4, false)
+			if err := json.UnmarshalDecode(d, &v.DN); err != nil {
+				return err
+			}
+		case "membersAdded":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(5, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.MembersAdded); err != nil {
+				return err
+			}
+		case "membersAddedOutOfScope":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(6, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.MembersAddedOutOfScope); err != nil {
+				return err
+			}
+		case "membersRemoved":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(7, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.MembersRemoved); err != nil {
+				return err
+			}
+		case "membersRemovedOutOfScope":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(8, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.MembersRemovedOutOfScope); err != nil {
+				return err
+			}
+		case "observedAt":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(9, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ObservedAt); err != nil {
+				return err
+			}
+		case "source":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(10, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Source); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *ObjectChange) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// actor
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "actor")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "actor")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		v.Actor.Validate(at.AppendToken("actor"), errs)
+	}
+	// attributesChanged
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "attributesChanged")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "attributesChanged")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("attributesChanged"), len(v.AttributesChanged), 0, 256, apitypes.CodeMaxItems)
+		for i := range v.AttributesChanged {
+			apitypes.CheckLen(errs, apitypes.InBody, apitypes.Index(at.AppendToken("attributesChanged"), i), string(v.AttributesChanged[i]), 0, 256)
+		}
+	}
+	// changeId
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "changeId")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "changeId")
+		}
+	}
+	// changeKind
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "changeKind")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "changeKind")
+		}
+	}
+	// dn
+	if v.p.Decoded() && !v.p.Has(4) {
+		errs.Required(at, "dn")
+	}
+	if v.DN != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("dn"), string((*v.DN)), 0, 4096)
+	}
+	// membersAdded
+	if v.p.Decoded() {
+		if !v.p.Has(5) {
+			errs.Required(at, "membersAdded")
+		}
+		if v.p.IsNull(5) {
+			errs.NullNotAllowed(at, "membersAdded")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(5) && !v.p.IsNull(5)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("membersAdded"), int64(v.MembersAdded), 0, 100000000)
+	}
+	// membersAddedOutOfScope
+	if v.p.Decoded() {
+		if !v.p.Has(6) {
+			errs.Required(at, "membersAddedOutOfScope")
+		}
+		if v.p.IsNull(6) {
+			errs.NullNotAllowed(at, "membersAddedOutOfScope")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(6) && !v.p.IsNull(6)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("membersAddedOutOfScope"), int64(v.MembersAddedOutOfScope), 0, 100000000)
+	}
+	// membersRemoved
+	if v.p.Decoded() {
+		if !v.p.Has(7) {
+			errs.Required(at, "membersRemoved")
+		}
+		if v.p.IsNull(7) {
+			errs.NullNotAllowed(at, "membersRemoved")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(7) && !v.p.IsNull(7)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("membersRemoved"), int64(v.MembersRemoved), 0, 100000000)
+	}
+	// membersRemovedOutOfScope
+	if v.p.Decoded() {
+		if !v.p.Has(8) {
+			errs.Required(at, "membersRemovedOutOfScope")
+		}
+		if v.p.IsNull(8) {
+			errs.NullNotAllowed(at, "membersRemovedOutOfScope")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(8) && !v.p.IsNull(8)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("membersRemovedOutOfScope"), int64(v.MembersRemovedOutOfScope), 0, 100000000)
+	}
+	// observedAt
+	if v.p.Decoded() {
+		if !v.p.Has(9) {
+			errs.Required(at, "observedAt")
+		}
+		if v.p.IsNull(9) {
+			errs.NullNotAllowed(at, "observedAt")
+		}
+	}
+	// source
+	if v.p.Decoded() {
+		if !v.p.Has(10) {
+			errs.Required(at, "source")
+		}
+		if v.p.IsNull(10) {
+			errs.NullNotAllowed(at, "source")
+		}
+	}
+}
+
+// ObjectChangeActor: Who made the change. Never blank. notRecorded: made outside activeDIQ and the directory does not record who. activediq: made through an activeDIQ operation; principal is the requesting principal as stored.
+type ObjectChangeActor struct {
+	Kind ObjectChangeActorKind `json:"kind"`
+	// Present only when kind is activediq.
+	Principal *string `json:"principal,omitzero"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *ObjectChangeActor) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = ObjectChangeActor{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "kind":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Kind); err != nil {
+				return err
+			}
+		case "principal":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Principal); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *ObjectChangeActor) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// kind
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "kind")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "kind")
+		}
+	}
+	// principal
+	if v.p.Decoded() && v.p.IsNull(1) {
+		errs.NullNotAllowed(at, "principal")
+	}
+	if v.Principal != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("principal"), string((*v.Principal)), 0, 256)
+	}
+}
+
+// ObjectChangeActorKind is the ObjectChangeActorKind schema.
+type ObjectChangeActorKind string
+
+const (
+	ObjectChangeActorKindNotRecorded ObjectChangeActorKind = "notRecorded"
+	ObjectChangeActorKindActivediq   ObjectChangeActorKind = "activediq"
+)
+
+// Valid reports whether v is a value this build knows. Clients and responses may carry others
+// (the enum is open), so no generated code rejects an unknown value.
+func (v ObjectChangeActorKind) Valid() bool {
+	switch v {
+	case ObjectChangeActorKindNotRecorded, ObjectChangeActorKindActivediq:
+		return true
+	}
+	return false
+}
+
+// ObjectChangeKind: The kind of an observed change. credential and permissions list attribute names only.
+type ObjectChangeKind string
+
+const (
+	ObjectChangeKindCreated     ObjectChangeKind = "created"
+	ObjectChangeKindEdited      ObjectChangeKind = "edited"
+	ObjectChangeKindMoved       ObjectChangeKind = "moved"
+	ObjectChangeKindRenamed     ObjectChangeKind = "renamed"
+	ObjectChangeKindDeleted     ObjectChangeKind = "deleted"
+	ObjectChangeKindCredential  ObjectChangeKind = "credential"
+	ObjectChangeKindPermissions ObjectChangeKind = "permissions"
+	ObjectChangeKindUnknown     ObjectChangeKind = "unknown"
+)
+
+// Valid reports whether v is a value this build knows. Clients and responses may carry others
+// (the enum is open), so no generated code rejects an unknown value.
+func (v ObjectChangeKind) Valid() bool {
+	switch v {
+	case ObjectChangeKindCreated, ObjectChangeKindEdited, ObjectChangeKindMoved, ObjectChangeKindRenamed, ObjectChangeKindDeleted, ObjectChangeKindCredential, ObjectChangeKindPermissions, ObjectChangeKindUnknown:
+		return true
+	}
+	return false
+}
+
+// ObjectChangeSource: Where the row came from. change is an observed ChangeRecord. audit is reserved for AuditEvents (cut 1) and is not returned yet.
+type ObjectChangeSource string
+
+const (
+	ObjectChangeSourceChange ObjectChangeSource = "change"
+	ObjectChangeSourceAudit  ObjectChangeSource = "audit"
+)
+
+// Valid reports whether v is a value this build knows. Clients and responses may carry others
+// (the enum is open), so no generated code rejects an unknown value.
+func (v ObjectChangeSource) Valid() bool {
+	switch v {
+	case ObjectChangeSourceChange, ObjectChangeSourceAudit:
+		return true
+	}
+	return false
+}
+
+// ObjectHistory: One keyset page of changes, newest first.
+type ObjectHistory struct {
+	// True when the GUID had more than one admitted live row and the newest was chosen. Absent otherwise.
+	Ambiguous *bool          `json:"ambiguous,omitzero"`
+	Items     []ObjectChange `json:"items"`
+	// Pass back unchanged for the next page. Null on the last page.
+	NextCursor *string                `json:"nextCursor"`
+	Object     ObjectHistoryHeader    `json:"object"`
+	Retention  ObjectHistoryRetention `json:"retention"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *ObjectHistory) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = ObjectHistory{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "ambiguous":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Ambiguous); err != nil {
+				return err
+			}
+		case "items":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.Items); err != nil {
+				return err
+			}
+		case "nextCursor":
+			v.p.Mark(2, false)
+			if err := json.UnmarshalDecode(d, &v.NextCursor); err != nil {
+				return err
+			}
+		case "object":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Object); err != nil {
+				return err
+			}
+		case "retention":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(4, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Retention); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *ObjectHistory) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// ambiguous
+	if v.p.Decoded() && v.p.IsNull(0) {
+		errs.NullNotAllowed(at, "ambiguous")
+	}
+	// items
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "items")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "items")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("items"), len(v.Items), 0, 100, apitypes.CodeMaxItems)
+		for i := range v.Items {
+			v.Items[i].Validate(apitypes.Index(at.AppendToken("items"), i), errs)
+		}
+	}
+	// nextCursor
+	if v.p.Decoded() && !v.p.Has(2) {
+		errs.Required(at, "nextCursor")
+	}
+	if v.NextCursor != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("nextCursor"), string((*v.NextCursor)), 1, 512)
+	}
+	// object
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "object")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "object")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(3) && !v.p.IsNull(3)) {
+		v.Object.Validate(at.AppendToken("object"), errs)
+	}
+	// retention
+	if v.p.Decoded() {
+		if !v.p.Has(4) {
+			errs.Required(at, "retention")
+		}
+		if v.p.IsNull(4) {
+			errs.NullNotAllowed(at, "retention")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(4) && !v.p.IsNull(4)) {
+		v.Retention.Validate(at.AppendToken("retention"), errs)
+	}
+}
+
+// ObjectHistoryHeader: The object row behind the history: enough to title the tab, also for a deleted object.
+type ObjectHistoryHeader struct {
+	DN    string               `json:"dn"`
+	Kind  DirectoryObjectKind  `json:"kind"`
+	Name  string               `json:"name"`
+	State DirectoryObjectState `json:"state"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *ObjectHistoryHeader) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = ObjectHistoryHeader{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "dn":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.DN); err != nil {
+				return err
+			}
+		case "kind":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Kind); err != nil {
+				return err
+			}
+		case "name":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Name); err != nil {
+				return err
+			}
+		case "state":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.State); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *ObjectHistoryHeader) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// dn
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "dn")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "dn")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("dn"), string(v.DN), 0, 4096)
+	}
+	// kind
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "kind")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "kind")
+		}
+	}
+	// name
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "name")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "name")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("name"), string(v.Name), 0, 1024)
+	}
+	// state
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "state")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "state")
+		}
+	}
+}
+
+// ObjectHistoryRetention: Why a timeline may be short or empty. sinceFirstSync: history is kept from the first sync of this domain (retention partitioning is not built).
+type ObjectHistoryRetention struct {
+	Policy ObjectHistoryRetentionPolicy `json:"policy"`
+	// When the first sync of the object's domain completed. Null when not known.
+	Since *apitypes.Timestamp `json:"since"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *ObjectHistoryRetention) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = ObjectHistoryRetention{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "policy":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Policy); err != nil {
+				return err
+			}
+		case "since":
+			v.p.Mark(1, false)
+			if err := json.UnmarshalDecode(d, &v.Since); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *ObjectHistoryRetention) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// policy
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "policy")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "policy")
+		}
+	}
+	// since
+	if v.p.Decoded() && !v.p.Has(1) {
+		errs.Required(at, "since")
+	}
+}
+
+// ObjectHistoryRetentionPolicy is the ObjectHistoryRetentionPolicy schema.
+type ObjectHistoryRetentionPolicy string
+
+const (
+	ObjectHistoryRetentionPolicySinceFirstSync ObjectHistoryRetentionPolicy = "sinceFirstSync"
+)
+
+// Valid reports whether v is a value this build knows. Clients and responses may carry others
+// (the enum is open), so no generated code rejects an unknown value.
+func (v ObjectHistoryRetentionPolicy) Valid() bool {
+	switch v {
+	case ObjectHistoryRetentionPolicySinceFirstSync:
 		return true
 	}
 	return false
