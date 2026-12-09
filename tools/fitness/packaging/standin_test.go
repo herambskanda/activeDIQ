@@ -110,6 +110,7 @@ func Test_itsm_no_inbound_route(t *testing.T) {
 		{"anonymous allow-list row", "api/openapi/policy.yaml", "anonymous:\n  - {method: POST, path: /api/v1/itsm/events}\n", "policy.yaml"},
 		{"route outside the document", "api/openapi/policy.yaml", "nonApiRoutes:\n  - {method: POST, path: /servicenow}\n", "policy.yaml"},
 		{"module mounts a route", "internal/modules/itsm/connection/h.go", "package connection\n\nimport \"net/http\"\n\nfunc f(m *http.ServeMux) { m.HandleFunc(\"/x\", nil) }\n", "route"},
+		{"module mounts a handler on a mux value", "internal/modules/itsm/connection/h.go", "package connection\n\nimport \"net/http\"\n\nfunc f(m *http.ServeMux) { m.Handle(\"/x\", nil) }\n", "route"},
 		{"module opens a listener", "internal/modules/itsm/poll/l.go", "package poll\n\nimport \"net\"\n\nfunc f() { _, _ = net.Listen(\"tcp\", \":0\") }\n", "route"},
 		{"document gone", "api/openapi/openapi.yaml", "", "missing"},
 		{"unparsable document", "api/openapi/modules/itsm.yaml", "paths: [\n", "itsm.yaml"},

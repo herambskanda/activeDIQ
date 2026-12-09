@@ -276,6 +276,9 @@ type view struct {
 
 func parseView(w http.ResponseWriter, r *http.Request, table string, p url.Values) (view, bool) {
 	v := view{base: "http://" + r.Host}
+	if r.TLS != nil {
+		v.base = "https://" + r.Host
+	}
 	if s := p.Get("sysparm_fields"); s != "" {
 		v.fields = strings.Split(s, ",")
 		for _, name := range v.fields {

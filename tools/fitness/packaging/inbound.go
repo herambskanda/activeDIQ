@@ -79,7 +79,8 @@ func checkNoInboundITSM(root string) []string {
 	}
 
 	type row struct {
-		Path string `yaml:"path"`
+		Path      string `yaml:"path"`
+		Operation string `yaml:"operation"`
 	}
 	var policy struct {
 		Anonymous     []row `yaml:"anonymous"`
@@ -89,8 +90,8 @@ func checkNoInboundITSM(root string) []string {
 	if readYAML("api/openapi/policy.yaml", &policy) {
 		for _, rows := range [][]row{policy.Anonymous, policy.Authenticated, policy.NonAPIRoutes} {
 			for _, r := range rows {
-				if itsmPathRe.MatchString(r.Path) {
-					bad("api/openapi/policy.yaml allows " + r.Path + " without an itsm permission")
+				if itsmPathRe.MatchString(r.Path) || strings.Contains(strings.ToLower(r.Operation), "itsm") {
+					bad("api/openapi/policy.yaml allows " + r.Path + r.Operation + " without an itsm permission")
 				}
 			}
 		}
@@ -123,10 +124,10 @@ func checkNoInboundITSM(root string) []string {
 			}
 			pkg, _ := sel.X.(*ast.Ident)
 			name := sel.Sel.Name
-			serves := name == "HandleFunc" || strings.HasPrefix(name, "ListenAndServe")
+			serves := name == "HandleFunc" || name == "Handle" || strings.HasPrefix(name, "ListenAndServe")
 			if pkg != nil {
 				serves = serves || (pkg.Name == "net" && strings.HasPrefix(name, "Listen")) ||
-					(pkg.Name == "http" && (name == "Handle" || name == "Serve" || name == "ServeTLS" || name == "Server" || name == "NewServeMux"))
+					(pkg.Name == "http" && (name == "Serve" || name == "ServeTLS" || name == "Server" || name == "NewServeMux"))
 			}
 			if serves {
 				bad(fset.Position(sel.Pos()).String() + ": the module mounts a route or opens a listener (" + name + "); its routes come from the OpenAPI document only")

@@ -232,6 +232,9 @@ func validateTicket(t *Ticket) error {
 	return nil
 }
 
+// scriptedUser is who a ticket created or edited outside the integration reads as.
+const scriptedUser = "standin.user"
+
 // CreateTicket adds a ticket stamped with the stand-in clock. Empty SysID, Number, Request, State and
 // Approval are filled in. It returns the ticket's sys_id.
 func (f *Fake) CreateTicket(t Ticket) (string, error) {
@@ -248,6 +251,9 @@ func (f *Fake) CreateTicket(t Ticket) (string, error) {
 	}
 	if t.Approval == "" {
 		t.Approval = "not requested"
+	}
+	if t.UpdatedBy == "" {
+		t.UpdatedBy = scriptedUser
 	}
 	if err := validateTicket(&t); err != nil {
 		return "", err
@@ -274,6 +280,7 @@ func (f *Fake) UpdateTicket(sysID string, edit func(*Ticket)) error {
 	}
 	t := *old
 	t.Variables = slices.Clone(old.Variables)
+	t.UpdatedBy = scriptedUser // edit may name another user
 	edit(&t)
 	t.SysID, t.UpdatedOn = sysID, f.now()
 	if err := validateTicket(&t); err != nil {

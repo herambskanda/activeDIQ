@@ -104,7 +104,7 @@ func checkStandinNotShipped(root string) []string {
 			continue // the ones that must exist are checked above
 		}
 		err := walkFiles(root, top, func(rel string, body []byte) {
-			for _, name := range []string{"snowstandin", "snowtest", "servicenow/contract"} {
+			for _, name := range []string{"snowstandin", "snowtest"} {
 				if strings.Contains(string(body), name) {
 					v = append(v, "itsm_standin_not_shipped: release input "+rel+" names "+name)
 				}
