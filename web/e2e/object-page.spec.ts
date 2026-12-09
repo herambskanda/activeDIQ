@@ -42,7 +42,9 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/api/v1/auth/session", (route) =>
     route.fulfill({ json: { permissions: ["directory.read"] } }),
   );
-  await page.route("**/api/v1/account/profile", (route) => route.fulfill({ json: { language: "en" } }));
+  await page.route("**/api/v1/account/profile", (route) =>
+    route.fulfill({ json: { language: "en" } }),
+  );
 });
 
 function watch(page: Page) {
@@ -58,7 +60,9 @@ async function noSeriousViolations(page: Page) {
   expect(violations.filter((v) => v.impact === "critical" || v.impact === "serious")).toEqual([]);
 }
 
-test("loaded: header, Overview values from the API, Not known for null locked, keyboard tabs, axe", async ({ page }) => {
+test("loaded: header, Overview values from the API, Not known for null locked, keyboard tabs, axe", async ({
+  page,
+}) => {
   const bad = watch(page);
   await page.route(API, (r) => r.fulfill({ json: obj() }));
   await page.goto(PATH);
@@ -66,28 +70,48 @@ test("loaded: header, Overview values from the API, Not known for null locked, k
   await expect(page.getByRole("navigation", { name: /breadcrumb/i })).toBeVisible();
   await expect(page.getByText("praman@corp.example.test").first()).toBeVisible();
   await expect(page.getByText("Account Manager")).toBeVisible();
-  const lockedRow = page.locator("dt", { hasText: /^Locked/ }).locator("xpath=following-sibling::dd[1]");
+  const lockedRow = page
+    .locator("dt", { hasText: /^Locked/ })
+    .locator("xpath=following-sibling::dd[1]");
   await expect(lockedRow).toHaveText(/not known/i);
-  await expect(page.getByText(/locked/i).filter({ has: page.locator("xpath=self::*[contains(@class,'chip')]") })).toHaveCount(0);
+  await expect(
+    page
+      .getByText(/locked/i)
+      .filter({ has: page.locator("xpath=self::*[contains(@class,'chip')]") }),
+  ).toHaveCount(0);
   await noSeriousViolations(page);
   await page.screenshot({ path: `${EVIDENCE}/overview.png`, fullPage: true });
   // keyboard: arrow moves between tabs, tab id lands in the URL
   const tabs = page.getByRole("tab");
   await tabs.first().focus();
   await page.keyboard.press("ArrowRight");
-  await expect(page.getByRole("tab", { name: "Attributes" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "Attributes" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   await expect(page).toHaveURL(/tab=attributes/);
   await expect(page.getByRole("tabpanel")).toBeVisible();
   await noSeriousViolations(page);
   await page.screenshot({ path: `${EVIDENCE}/attributes.png`, fullPage: true });
   await page.reload();
-  await expect(page.getByRole("tab", { name: "Attributes" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "Attributes" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   expect(bad).toEqual([]);
 });
 
 test("unset fields say Not set; locked true shows a chip; ambiguous note", async ({ page }) => {
   await page.route(API, (r) =>
-    r.fulfill({ json: obj({ title: undefined, mail: undefined, locked: true, ambiguous: true, enabled: false }) }),
+    r.fulfill({
+      json: obj({
+        title: undefined,
+        mail: undefined,
+        locked: true,
+        ambiguous: true,
+        enabled: false,
+      }),
+    }),
   );
   await page.goto(`${PATH}?tab=attributes`);
   await expect(page.getByText(/not set/i).first()).toBeVisible();
@@ -97,7 +121,9 @@ test("unset fields say Not set; locked true shows a chip; ambiguous note", async
 });
 
 test("stale banner names the connection and the last sync time", async ({ page }) => {
-  await page.route(API, (r) => r.fulfill({ json: obj({ stale: { connections: ["emea.example.test"] } }) }));
+  await page.route(API, (r) =>
+    r.fulfill({ json: obj({ stale: { connections: ["emea.example.test"] } }) }),
+  );
   await page.goto(PATH);
   await expect(page.getByText(/emea\.example\.test/).first()).toBeVisible();
   await expect(page.getByText(/last sync/i).first()).toBeVisible();
@@ -121,7 +147,9 @@ test("loading shows a skeleton for a slow read", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "Priya Raman" })).toBeVisible();
 });
 
-test("not found: one screen, Back to search works, no Your-access link, no existence claim", async ({ page }) => {
+test("not found: one screen, Back to search works, no Your-access link, no existence claim", async ({
+  page,
+}) => {
   const bad = watch(page);
   await page.route(API, (r) => r.fulfill(problem(404, "Not found")));
   await page.goto(PATH);
@@ -137,7 +165,10 @@ test("not found: one screen, Back to search works, no Your-access link, no exist
 
 test("malformed GUID in the URL: not found without an API call", async ({ page }) => {
   let calls = 0;
-  await page.route(API, (r) => { calls++; return r.fulfill({ json: obj() }); });
+  await page.route(API, (r) => {
+    calls++;
+    return r.fulfill({ json: obj() });
+  });
   await page.goto("/directory/users/not-a-guid");
   await expect(page.getByText(/not found, or you do not have access/i)).toBeVisible();
   expect(calls).toBe(0);
@@ -145,7 +176,9 @@ test("malformed GUID in the URL: not found without an API call", async ({ page }
 
 test("500 shows trace ID and Try again recovers", async ({ page }) => {
   let n = 0;
-  await page.route(API, (r) => (++n === 1 ? r.fulfill(problem(500, "boom")) : r.fulfill({ json: obj() })));
+  await page.route(API, (r) =>
+    ++n === 1 ? r.fulfill(problem(500, "boom")) : r.fulfill({ json: obj() }),
+  );
   await page.goto(PATH);
   await expect(page.getByText("trace-e2e")).toBeVisible();
   await noSeriousViolations(page);
@@ -155,10 +188,18 @@ test("500 shows trace ID and Try again recovers", async ({ page }) => {
 });
 
 test("403 and 401 and 429 and network failure each have a clear state", async ({ page }) => {
-  for (const [status, text] of [[403, /permission/i], [401, /session has ended/i], [429, /too many/i]] as const) {
+  for (const [status, text] of [
+    [403, /permission/i],
+    [401, /session has ended/i],
+    [429, /too many/i],
+  ] as const) {
     await page.unrouteAll({ behavior: "ignoreErrors" });
-    await page.route("**/api/v1/auth/csrf", (r) => r.fulfill({ json: { header: "X-CSRF-Token", value: "c" } }));
-    await page.route("**/api/v1/auth/session", (r) => r.fulfill({ json: { permissions: ["directory.read"] } }));
+    await page.route("**/api/v1/auth/csrf", (r) =>
+      r.fulfill({ json: { header: "X-CSRF-Token", value: "c" } }),
+    );
+    await page.route("**/api/v1/auth/session", (r) =>
+      r.fulfill({ json: { permissions: ["directory.read"] } }),
+    );
     await page.route("**/api/v1/account/profile", (r) => r.fulfill({ json: { language: "en" } }));
     await page.route(API, (r) => r.fulfill(problem(status, "x")));
     await page.goto(PATH);
@@ -181,9 +222,14 @@ test("copy buttons copy the value and say Copied", async ({ page, context }) => 
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("CN=Priya Raman");
 });
 
-test("connection query is passed through; widths 1440, 1024, 390 and dark have no overflow", async ({ page }) => {
+test("connection query is passed through; widths 1440, 1024, 390 and dark have no overflow", async ({
+  page,
+}) => {
   let seen = "";
-  await page.route(API, (r) => { seen = r.request().url(); return r.fulfill({ json: obj() }); });
+  await page.route(API, (r) => {
+    seen = r.request().url();
+    return r.fulfill({ json: obj() });
+  });
   await page.goto(`${PATH}?connection=00000000-0000-4000-8000-0000000000c1`);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   expect(seen).toContain("connection=00000000-0000-4000-8000-0000000000c1");
@@ -191,7 +237,9 @@ test("connection query is passed through; widths 1440, 1024, 390 and dark have n
     await page.emulateMedia({ colorScheme: scheme });
     for (const w of [1440, 1024, 390]) {
       await page.setViewportSize({ width: w, height: 900 });
-      const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      const over = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      );
       expect(over, `${scheme} ${w}`).toBeLessThanOrEqual(0);
       await page.screenshot({ path: `${EVIDENCE}/${scheme}-${w}.png`, fullPage: true });
     }
