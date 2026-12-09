@@ -1890,6 +1890,10 @@ operation stays `awaiting_approval` and an assignee's Run releases it, FR-29) an
 `tenant-owner` or `workflow.admin` withdrawal through K5 `withdrawn_by_admin`: the operation is `rejected`,
 the Request `withdrawn`, FR-15) are added. The kernel path `ExpireRequest` (K5) ends an open Request for
 the reasons `expired`, `sla`, `withdrawn_by_admin`, `source_changed`, `source_closed` and `feature_disabled`.
+The edges from every open state (`submitted`, `in_review`, `in_approval`, `approved`, `awaiting_run`,
+`executing`) to `closed` and to `cancelled` are added: the K7 completion consumer writes them when the
+Operation ends without a gate callback (`plan_failed` at the final re-plan, requester withdrawal after
+`Runner.Cancel`, a run read only after it ended).
 
 ### DM-66 ApprovalDecision · T · append-only · owner `modules/workflow`
 **Definition.** One reviewer's or approver's decision on one stage.
