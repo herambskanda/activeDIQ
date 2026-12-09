@@ -138,7 +138,7 @@ func (h Handlers) GetDirectoryObject(ctx context.Context, in api.GetDirectoryObj
 		return nil, apitypes.NotFound("")
 	case err != nil:
 		h.log().Error("directory object read failed", "error_class", "read")
-		return nil, apitypes.DirectoryUnavailable("")
+		return nil, apitypes.ExplorerUnavailable("")
 	}
 	body, err := objectBody(v)
 	if err != nil {
