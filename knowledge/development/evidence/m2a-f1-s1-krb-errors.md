@@ -11,7 +11,7 @@ ticket: M2a-F1 S1
 
 Pinned library: `github.com/go-krb5/krb5 v0.1.1-0.20260926041222-f89757a5d4ed`. Lab: Samba AD DC
 (`make lab-up`), keytab bind through `ad.Open` (SASL GSSAPI over LDAPS). Raw run:
-`workflow/logs/m2a-f1-s1-labspike2.log`. No principal, realm, key or host appears below: only numeric
+`workflow/logs/m2a-f1-s1-labspike4.log`. No principal, realm, key or host appears below: only numeric
 KDC codes and the library's fixed wording.
 
 ## Finding 1: the typed KRB-ERROR does not survive
