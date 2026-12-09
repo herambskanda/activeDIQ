@@ -7,8 +7,8 @@
 --                        the importer on for a tenant (F5 S15), and widens the grant then.
 --   migration_job_keys   the per-job key of one quarantined upload, wrapped under the tenant DEK (the keys
 --                        custody service, job id as associated data), with the job's TTL. Written outside the
---                        operation kernel because it can only reduce access: it creates a key and destroys
---                        one. "Destroyed" is an empty key_wrapped with destroyed_at set (the same shape as a
+--                        operation kernel, by Upload after the job is recorded (the kernel must never see the wrapped
+--                        key), because it can only reduce access: it creates a key and destroys one. "Destroyed" is an empty key_wrapped with destroyed_at set (the same shape as a
 --                        shredded tenant_keys row); a trigger makes it final and lets the TTL only shrink.
 --                        A job's own state change stays a step-bound Action (migration.job.abort).
 

@@ -1,11 +1,11 @@
 ---
 title: "Module: migration (intake)"
 date: 2026-11-14
-updated: 2026-11-16
+updated: 2026-12-09
 status: review
 owner: heramb
 author: backend-engineer
-ticket: T-2060, T-2062, T-2105
+ticket: T-2060, T-2062, T-2105, M2c-F5 S1
 tier: server
 ---
 
@@ -50,6 +50,14 @@ tier: server
 - **Tier0 fails closed.** `Tier0Resolver` decides whether a scope GUID is or sits under tier0; an error, a malformed GUID or no resolver at all makes the item `not_supported`. `Register` currently passes **no resolver**, so every directory-scoped grant is `not_supported` until the real resolver (tier0 designations, `ad-expert` on the set) is wired: follow-up ticket.
 - **Inert:** no authorisation path reads the two tables; test `proposal_is_inert` checks the evaluator's decision and `authz_assignments` are unchanged.
 - **CSV export:** `Service.ExportFidelityCSV` (requires `migration.import` via `Service.Authz`, deny by default) writes through the shared `export/csv` encoder, so formula leads are neutralised.
+
+## Importer switch, job key and TTL (M2c-F5 S1, migration 0126)
+
+- **Tables.** `migration_settings` (DM-95): the tenant's importer switch, default off, no row means off; the runtime role only reads it until the settings Action lands (S15). `migration_job_keys` (DM-91): one row per quarantined upload, the job's random 256-bit key wrapped under the tenant DEK (job id and DEK version in the associated data), its TTL and `expires_at`, and the destruction record (`destroyed_at`, `destroy_reason` `user|ttl|job_end`, `blob_deleted_at`). Both are tenant tables with forced RLS; `migration_job_keys` is write-class `system`, insert and shred only (a guard trigger makes destruction final and lets the TTL only shrink).
+- **Key custody.** Upload makes the key, seals the stream into frames under it (`sealWriter`: AES-256-GCM via `keys.Seal`, sequence number and a final flag in the associated data), submits the job, and **then** writes the key row in its own tenant transaction. The key is **never** a field of an Action input or payload, so no kernel table (`operations.input`, `operation_steps.plan`), audit event or log can hold it (test `TestActionInputsCarryNoKeyMaterial`, PG `job_key_never_in_kernel_audit_or_logs`). If the key row cannot be written the job is left without a key: its object cannot be decrypted, and Upload ends it. `OpenQuarantine` is the server-internal reader: it refuses a destroyed key (`ErrJobKeyDestroyed`), an expired one (`ErrJobExpired`, at the instant, not at the next sweep), and bytes after the final frame.
+- **Header check.** `CheckSecretHeader` reads the first 64 KiB (`HeaderWindow`) in memory before a quarantine object is opened: every cell of every complete CSV record, every `th` and `td` of HTML; a window that cannot show a complete record or row is refused. A refused secret column becomes a `rejected` job (`limit_hit=secret_column`, label normalised, no file text) with its audit event, and counts against the rejected-upload budget.
+- **Action `migration.job.abort`** (audit `migration.job.aborted` with `reason` `user` or `ttl`; stored end state `cancelled`): ends an active job and destroys its key in one transaction. `Service.AbortJob` then deletes the object.
+- **TTL sweep.** `Service.AbortExpired(ctx, tenant, actor)` shreds the key and deletes the object of every job past its TTL, ends the job, and retries the object delete of destroyed keys whose `blob_deleted_at` is still null. It needs a composition-root job, which does not exist yet (ticket for S3 wiring): `Service.SweepScheduled` is false until that job is registered, and while false Upload refuses with `ErrImporterDisabled` whatever the switch row says (`Service.importerOn` is the one gate).
 
 ## Not here (follow-ups)
 

@@ -2111,12 +2111,6 @@ applies it (spec §6.3).
 **Invariants.** I1 at most one per item; its `class` is part of the foreign key to the fidelity row, so an item that
 is `manual` or `not_supported` cannot have one. I2 insert-only for the runtime role.
 
-### DM-95 MigrationSettings · T · owner `modules/migration`
-**Definition.** A tenant's importer settings. Today one value: `importer_enabled`, the feature switch of the
-migration importer (default off; no row means off). Every importer operation that takes a file checks it.
-**Key attributes:** `importer_enabled` · `updated_at`.
-**Invariants.** I1 the runtime role can only read it until the settings Action lands (F5 S15).
-
 ### DM-94 HealthFinding · T · owner `platform/health`
 **Definition.** A condition a producer asks the tenant owner to look at (for example an abandoned TOTP
 enrolment notice, ENH-09 AC-ENR-10), raised under a stable key and cleared by the producer when the
@@ -2127,6 +2121,12 @@ condition ends. The console lists the open ones. A cleared finding stays as hist
 idempotent and a re-raise after a clear opens a new row. I2 raise and clear each append an audit event in
 the same transaction, and only when they change something. I3 `message` is fixed producer text: no secret,
 no personal or directory value. I4 the runtime role cannot delete.
+
+### DM-95 MigrationSettings · T · owner `modules/migration`
+**Definition.** A tenant's importer settings. Today one value: `importer_enabled`, the feature switch of the
+migration importer (default off; no row means off). Every importer operation that takes a file checks it.
+**Key attributes:** `importer_enabled` · `updated_at`.
+**Invariants.** I1 the runtime role can only read it until the settings Action lands (F5 S15).
 
 ---
 
