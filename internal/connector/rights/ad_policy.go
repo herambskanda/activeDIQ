@@ -92,8 +92,8 @@ var expectations = map[v1.RightsFamily][]expectation{
 	// msLAPS-Password and msLAPS-EncryptedPassword). The rights are held on the managed OUs and are
 	// inherited by the computers and msFVE-RecoveryInformation children; the Domain Controllers OU
 	// is not a managed root, so msLAPS-EncryptedDSRMPassword is never expected. A missing right is
-	// CodeMissingFamily with Family R10/R11 and the attribute GUID as fingerprint qualifier, which
-	// OBJ7/OBJ8 map to a named degraded result (MissingReadRight).
+	// CodeMissingFamily with Family R10/R11 (fingerprint qualifier: family, right kind and attribute
+	// GUID, contract §8.4), which OBJ7/OBJ8 map to a named degraded result (MissingReadRight).
 	v1.RightsFamily_RIGHTS_FAMILY_AD_R10_LAPS_READ: {
 		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, attr: "ms-Mcs-AdmPwd"},
 		{kind: v1.AdRightKind_AD_RIGHT_KIND_CONTROL_ACCESS, bit: dsControlAccess, attr: "msLAPS-Password"},

@@ -59,6 +59,8 @@ const (
 	CodeMissingRead         = "missing.read_domain"
 	CodeMissingReports      = "missing.read_reports"
 	CodeMissingFamily       = "missing.family_right"
+	CodeReportsNotChecked   = "v8.reports_not_checked"
+	CodeRootTier0Skipped    = "v9.root_tier0_skipped"
 	CodeUnverifiedAD        = "unverified.ad"
 )
 
@@ -122,6 +124,10 @@ type ADResult struct {
 	Identity          *v1.AdObservedIdentity
 	// Tier0Set is the connector's computed set plus the designated and correlated inputs, with bases.
 	Tier0Set []*v1.Tier0Member
+	// FamilyEvidence names each family and root whose expectations were judged, and RootEvaluations
+	// what was done with each managed root (contract §8.4). Absence is never a pass.
+	FamilyEvidence  []*v1.FamilyEvidence
+	RootEvaluations []*v1.RootEvaluation
 	// Tier0Findings are the classifier's onboarding observations (DNSADMINS_MISSING).
 	Tier0Findings []tier0.Finding
 	// C13Groups are the C13 group GUIDs this snapshot found. The caller pins them at first discovery
@@ -171,6 +177,24 @@ type adCheck struct {
 	famSet  map[v1.RightsFamily]bool
 	schName map[string]*provider.SchemaObject // by lower-case name+kind; nil = not found
 	schID   map[adguid.GUID]*provider.SchemaObject
+
+	setKnown   bool // the tier0 set was computed: without it no root is evidence
+	roots      []*v1.RootEvaluation
+	evidence   []*v1.FamilyEvidence
+	headJudged map[adguid.GUID]bool // domain heads whose DACL answered R9 (r15b completes the evidence)
+}
+
+// unique returns gs without repeats, in order.
+func unique(gs []adguid.GUID) []adguid.GUID {
+	seen := map[adguid.GUID]bool{}
+	var out []adguid.GUID
+	for _, g := range gs {
+		if !seen[g] {
+			seen[g] = true
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 // snapshotHook replaces the tier0 classifier for tests of StreamAD, which builds its own ADInput.
@@ -185,11 +209,13 @@ var errNoIdentity = errors.New("rights: the connector identity could not be read
 
 // VerifyAD runs V7 (steps 1, 2, 3, 5), V8 and V9 as the connector identity.
 func VerifyAD(ctx context.Context, d provider.RightsDirectory, in ADInput) (*ADResult, error) {
+	// One root or domain named twice is one: a repeat would repeat findings and evidence.
+	in.ManagedRoots, in.ManagedDomains = unique(in.ManagedRoots), unique(in.ManagedDomains)
 	nm, err := d.Naming(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("naming contexts: %w", err)
 	}
-	c := &adCheck{ctx: ctx, d: d, in: in, nm: nm, errs: map[v1.VerificationCheck]error{},
+	c := &adCheck{ctx: ctx, d: d, in: in, nm: nm, errs: map[v1.VerificationCheck]error{}, headJudged: map[adguid.GUID]bool{},
 		set: map[string]*member{}, famSet: map[v1.RightsFamily]bool{},
 		schName: map[string]*provider.SchemaObject{}, schID: map[adguid.GUID]*provider.SchemaObject{}}
 	for _, f := range in.EnabledFamilies {
@@ -250,6 +276,7 @@ func VerifyAD(ctx context.Context, d provider.RightsDirectory, in ADInput) (*ADR
 		// Without the set, steps 1-3 cannot be decided: refuse to pass (FR-11).
 		c.cannot(v7, nil, serr)
 	} else {
+		c.setKnown = true
 		res.Tier0Findings = set.Findings()
 		res.C13Groups = set.C13Groups()
 		for _, g := range set.Members() {
@@ -274,6 +301,7 @@ func VerifyAD(ctx context.Context, d provider.RightsDirectory, in ADInput) (*ADR
 	c.r15b()
 
 	res.Findings = c.out
+	res.FamilyEvidence, res.RootEvaluations = c.evidence, c.roots
 	sort.SliceStable(res.Findings, func(i, j int) bool {
 		a, b := res.Findings[i], res.Findings[j]
 		if a.Check != b.Check {
@@ -411,11 +439,15 @@ func (c *adCheck) add(f *v1.RightsFinding, obj adguid.GUID, qualifier string) {
 	f.ObjectDomainSid = c.domainSid()
 	// The fingerprint names the exposure (check, code, object, qualifier). Two ACEs that give the same
 	// trustee the same right on the same Tier-0 object (inheritance variants, say) are one exposure
-	// and one finding: the server stores one finding per fingerprint per run (DM-24.I4). MISSING
-	// findings are not collapsed here: their qualifier does not tell two rights on one object type
-	// apart (create-child and delete-child of users), which is a recipe question, not a duplicate.
+	// and one finding: the server stores one finding per fingerprint per run (DM-24.I4). A missing
+	// family right is qualified by family, right kind and object type (contract §8.4), so two rights
+	// on one object type stay apart and an identical one is collapsed. Other MISSING findings are not.
+	if f.Code == CodeMissingFamily {
+		r := f.GetRight().GetAd()
+		qualifier = f.GetFamily().String() + "/" + r.GetKind().String() + "/" + guidText(r.GetObjectType())
+	}
 	f.Fingerprint = Fingerprint(f, qualifier)
-	if f.Kind == v1.FindingKind_FINDING_KIND_EXCESSIVE_RIGHT || f.Kind == v1.FindingKind_FINDING_KIND_TIER0_GROUP_MEMBERSHIP {
+	if f.Kind == v1.FindingKind_FINDING_KIND_EXCESSIVE_RIGHT || f.Kind == v1.FindingKind_FINDING_KIND_TIER0_GROUP_MEMBERSHIP || f.Code == CodeMissingFamily {
 		if c.seenFP == nil {
 			c.seenFP = map[string]bool{}
 		}

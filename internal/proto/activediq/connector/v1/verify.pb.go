@@ -953,6 +953,64 @@ func (VerificationRunKind) EnumDescriptor() ([]byte, []int) {
 	return file_activediq_connector_v1_verify_proto_rawDescGZIP(), []int{12}
 }
 
+// What the connector did with one managed root of the request (contract §8.4).
+type RootOutcome int32
+
+const (
+	RootOutcome_ROOT_OUTCOME_UNSPECIFIED RootOutcome = 0
+	RootOutcome_ROOT_OUTCOME_EVALUATED   RootOutcome = 1
+	// A tier0 object: judged by V7, never evidence for a family.
+	RootOutcome_ROOT_OUTCOME_TIER0_SKIPPED RootOutcome = 2
+	// The DACL could not be read or parsed, or the run could not decide whether the root is tier0.
+	RootOutcome_ROOT_OUTCOME_UNREADABLE RootOutcome = 3
+	RootOutcome_ROOT_OUTCOME_NOT_FOUND  RootOutcome = 4
+)
+
+// Enum value maps for RootOutcome.
+var (
+	RootOutcome_name = map[int32]string{
+		0: "ROOT_OUTCOME_UNSPECIFIED",
+		1: "ROOT_OUTCOME_EVALUATED",
+		2: "ROOT_OUTCOME_TIER0_SKIPPED",
+		3: "ROOT_OUTCOME_UNREADABLE",
+		4: "ROOT_OUTCOME_NOT_FOUND",
+	}
+	RootOutcome_value = map[string]int32{
+		"ROOT_OUTCOME_UNSPECIFIED":   0,
+		"ROOT_OUTCOME_EVALUATED":     1,
+		"ROOT_OUTCOME_TIER0_SKIPPED": 2,
+		"ROOT_OUTCOME_UNREADABLE":    3,
+		"ROOT_OUTCOME_NOT_FOUND":     4,
+	}
+)
+
+func (x RootOutcome) Enum() *RootOutcome {
+	p := new(RootOutcome)
+	*p = x
+	return p
+}
+
+func (x RootOutcome) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RootOutcome) Descriptor() protoreflect.EnumDescriptor {
+	return file_activediq_connector_v1_verify_proto_enumTypes[13].Descriptor()
+}
+
+func (RootOutcome) Type() protoreflect.EnumType {
+	return &file_activediq_connector_v1_verify_proto_enumTypes[13]
+}
+
+func (x RootOutcome) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RootOutcome.Descriptor instead.
+func (RootOutcome) EnumDescriptor() ([]byte, []int) {
+	return file_activediq_connector_v1_verify_proto_rawDescGZIP(), []int{13}
+}
+
 type AdRight struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Kind  AdRightKind            `protobuf:"varint,1,opt,name=kind,proto3,enum=activediq.connector.v1.AdRightKind" json:"kind,omitempty"`
@@ -2607,6 +2665,114 @@ func (x *CheckResult) GetError() *ConnectorError {
 	return nil
 }
 
+// A write or read family whose expected rights the connector actually judged on one root's DACL,
+// pass or miss (contract §8.4). No entry means the family was not checked there, never that it
+// holds. For R9 the root is the domain NC head and both the head DACL and the Deleted Objects
+// container were judged.
+type FamilyEvidence struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Family        RightsFamily           `protobuf:"varint,1,opt,name=family,proto3,enum=activediq.connector.v1.RightsFamily" json:"family,omitempty"`
+	Root          *Guid                  `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FamilyEvidence) Reset() {
+	*x = FamilyEvidence{}
+	mi := &file_activediq_connector_v1_verify_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FamilyEvidence) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FamilyEvidence) ProtoMessage() {}
+
+func (x *FamilyEvidence) ProtoReflect() protoreflect.Message {
+	mi := &file_activediq_connector_v1_verify_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FamilyEvidence.ProtoReflect.Descriptor instead.
+func (*FamilyEvidence) Descriptor() ([]byte, []int) {
+	return file_activediq_connector_v1_verify_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *FamilyEvidence) GetFamily() RightsFamily {
+	if x != nil {
+		return x.Family
+	}
+	return RightsFamily_RIGHTS_FAMILY_UNSPECIFIED
+}
+
+func (x *FamilyEvidence) GetRoot() *Guid {
+	if x != nil {
+		return x.Root
+	}
+	return nil
+}
+
+type RootEvaluation struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Root          *Guid                  `protobuf:"bytes,1,opt,name=root,proto3" json:"root,omitempty"`
+	Outcome       RootOutcome            `protobuf:"varint,2,opt,name=outcome,proto3,enum=activediq.connector.v1.RootOutcome" json:"outcome,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RootEvaluation) Reset() {
+	*x = RootEvaluation{}
+	mi := &file_activediq_connector_v1_verify_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RootEvaluation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RootEvaluation) ProtoMessage() {}
+
+func (x *RootEvaluation) ProtoReflect() protoreflect.Message {
+	mi := &file_activediq_connector_v1_verify_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RootEvaluation.ProtoReflect.Descriptor instead.
+func (*RootEvaluation) Descriptor() ([]byte, []int) {
+	return file_activediq_connector_v1_verify_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *RootEvaluation) GetRoot() *Guid {
+	if x != nil {
+		return x.Root
+	}
+	return nil
+}
+
+func (x *RootEvaluation) GetOutcome() RootOutcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return RootOutcome_ROOT_OUTCOME_UNSPECIFIED
+}
+
 type VerificationCompleted struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	Verdict          VerificationVerdict    `protobuf:"varint,1,opt,name=verdict,proto3,enum=activediq.connector.v1.VerificationVerdict" json:"verdict,omitempty"`
@@ -2630,13 +2796,17 @@ type VerificationCompleted struct {
 	// and rejects a run that lacks it, or carries the other directory kind, fail-closed
 	// (client.ErrIdentityMissing / ErrIdentityMismatch). Identifiers only, never names.
 	DirectoryIdentity *DirectoryIdentity `protobuf:"bytes,8,opt,name=directory_identity,json=directoryIdentity,proto3" json:"directory_identity,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// AD, contract §8.4: one entry per family and root judged.
+	FamilyEvidence []*FamilyEvidence `protobuf:"bytes,9,rep,name=family_evidence,json=familyEvidence,proto3" json:"family_evidence,omitempty"`
+	// AD, contract §8.4: exactly one entry per distinct managed root of the request.
+	RootEvaluations []*RootEvaluation `protobuf:"bytes,10,rep,name=root_evaluations,json=rootEvaluations,proto3" json:"root_evaluations,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *VerificationCompleted) Reset() {
 	*x = VerificationCompleted{}
-	mi := &file_activediq_connector_v1_verify_proto_msgTypes[21]
+	mi := &file_activediq_connector_v1_verify_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2648,7 +2818,7 @@ func (x *VerificationCompleted) String() string {
 func (*VerificationCompleted) ProtoMessage() {}
 
 func (x *VerificationCompleted) ProtoReflect() protoreflect.Message {
-	mi := &file_activediq_connector_v1_verify_proto_msgTypes[21]
+	mi := &file_activediq_connector_v1_verify_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2661,7 +2831,7 @@ func (x *VerificationCompleted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerificationCompleted.ProtoReflect.Descriptor instead.
 func (*VerificationCompleted) Descriptor() ([]byte, []int) {
-	return file_activediq_connector_v1_verify_proto_rawDescGZIP(), []int{21}
+	return file_activediq_connector_v1_verify_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *VerificationCompleted) GetVerdict() VerificationVerdict {
@@ -2720,6 +2890,20 @@ func (x *VerificationCompleted) GetDirectoryIdentity() *DirectoryIdentity {
 	return nil
 }
 
+func (x *VerificationCompleted) GetFamilyEvidence() []*FamilyEvidence {
+	if x != nil {
+		return x.FamilyEvidence
+	}
+	return nil
+}
+
+func (x *VerificationCompleted) GetRootEvaluations() []*RootEvaluation {
+	if x != nil {
+		return x.RootEvaluations
+	}
+	return nil
+}
+
 type VerifyConnectionResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Event:
@@ -2735,7 +2919,7 @@ type VerifyConnectionResponse struct {
 
 func (x *VerifyConnectionResponse) Reset() {
 	*x = VerifyConnectionResponse{}
-	mi := &file_activediq_connector_v1_verify_proto_msgTypes[22]
+	mi := &file_activediq_connector_v1_verify_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2747,7 +2931,7 @@ func (x *VerifyConnectionResponse) String() string {
 func (*VerifyConnectionResponse) ProtoMessage() {}
 
 func (x *VerifyConnectionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_activediq_connector_v1_verify_proto_msgTypes[22]
+	mi := &file_activediq_connector_v1_verify_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2760,7 +2944,7 @@ func (x *VerifyConnectionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyConnectionResponse.ProtoReflect.Descriptor instead.
 func (*VerifyConnectionResponse) Descriptor() ([]byte, []int) {
-	return file_activediq_connector_v1_verify_proto_rawDescGZIP(), []int{22}
+	return file_activediq_connector_v1_verify_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *VerifyConnectionResponse) GetEvent() isVerifyConnectionResponse_Event {
@@ -2967,7 +3151,13 @@ const file_activediq_connector_v1_verify_proto_rawDesc = "" +
 	"\x05check\x18\x01 \x01(\x0e2).activediq.connector.v1.VerificationCheckR\x05check\x12>\n" +
 	"\aoutcome\x18\x02 \x01(\x0e2$.activediq.connector.v1.CheckOutcomeR\aoutcome\x12A\n" +
 	"\x05error\x18\x03 \x01(\v2&.activediq.connector.v1.ConnectorErrorH\x00R\x05error\x88\x01\x01B\b\n" +
-	"\x06_error\"\xe9\x03\n" +
+	"\x06_error\"\x80\x01\n" +
+	"\x0eFamilyEvidence\x12<\n" +
+	"\x06family\x18\x01 \x01(\x0e2$.activediq.connector.v1.RightsFamilyR\x06family\x120\n" +
+	"\x04root\x18\x02 \x01(\v2\x1c.activediq.connector.v1.GuidR\x04root\"\x81\x01\n" +
+	"\x0eRootEvaluation\x120\n" +
+	"\x04root\x18\x01 \x01(\v2\x1c.activediq.connector.v1.GuidR\x04root\x12=\n" +
+	"\aoutcome\x18\x02 \x01(\x0e2#.activediq.connector.v1.RootOutcomeR\aoutcome\"\x8d\x05\n" +
 	"\x15VerificationCompleted\x12E\n" +
 	"\averdict\x18\x01 \x01(\x0e2+.activediq.connector.v1.VerificationVerdictR\averdict\x12;\n" +
 	"\x06checks\x18\x02 \x03(\v2#.activediq.connector.v1.CheckResultR\x06checks\x12=\n" +
@@ -2976,7 +3166,10 @@ const file_activediq_connector_v1_verify_proto_rawDesc = "" +
 	"\x12tier0_member_count\x18\x05 \x01(\rR\x10tier0MemberCount\x12.\n" +
 	"\x13write_gate_openable\x18\x06 \x01(\bR\x11writeGateOpenable\x120\n" +
 	"\x14tier0_inputs_dropped\x18\a \x01(\rR\x12tier0InputsDropped\x12X\n" +
-	"\x12directory_identity\x18\b \x01(\v2).activediq.connector.v1.DirectoryIdentityR\x11directoryIdentity\"\xc3\x02\n" +
+	"\x12directory_identity\x18\b \x01(\v2).activediq.connector.v1.DirectoryIdentityR\x11directoryIdentity\x12O\n" +
+	"\x0ffamily_evidence\x18\t \x03(\v2&.activediq.connector.v1.FamilyEvidenceR\x0efamilyEvidence\x12Q\n" +
+	"\x10root_evaluations\x18\n" +
+	" \x03(\v2&.activediq.connector.v1.RootEvaluationR\x0frootEvaluations\"\xc3\x02\n" +
 	"\x18VerifyConnectionResponse\x12D\n" +
 	"\x06header\x18\x01 \x01(\v2*.activediq.connector.v1.VerificationHeaderH\x00R\x06header\x12C\n" +
 	"\bfindings\x18\x02 \x01(\v2%.activediq.connector.v1.FindingsChunkH\x00R\bfindings\x12D\n" +
@@ -3112,7 +3305,13 @@ const file_activediq_connector_v1_verify_proto_rawDesc = "" +
 	"\x1cVERIFICATION_RUN_KIND_RESUME\x10\x03\x12+\n" +
 	"'VERIFICATION_RUN_KIND_CREDENTIAL_CHANGE\x10\x04\x12#\n" +
 	"\x1fVERIFICATION_RUN_KIND_SCHEDULED\x10\x05\x12 \n" +
-	"\x1cVERIFICATION_RUN_KIND_MANUAL\x10\x06BRZPgithub.com/skenzeriq/activediq/internal/proto/activediq/connector/v1;connectorv1b\x06proto3"
+	"\x1cVERIFICATION_RUN_KIND_MANUAL\x10\x06*\xa0\x01\n" +
+	"\vRootOutcome\x12\x1c\n" +
+	"\x18ROOT_OUTCOME_UNSPECIFIED\x10\x00\x12\x1a\n" +
+	"\x16ROOT_OUTCOME_EVALUATED\x10\x01\x12\x1e\n" +
+	"\x1aROOT_OUTCOME_TIER0_SKIPPED\x10\x02\x12\x1b\n" +
+	"\x17ROOT_OUTCOME_UNREADABLE\x10\x03\x12\x1a\n" +
+	"\x16ROOT_OUTCOME_NOT_FOUND\x10\x04BRZPgithub.com/skenzeriq/activediq/internal/proto/activediq/connector/v1;connectorv1b\x06proto3"
 
 var (
 	file_activediq_connector_v1_verify_proto_rawDescOnce sync.Once
@@ -3126,8 +3325,8 @@ func file_activediq_connector_v1_verify_proto_rawDescGZIP() []byte {
 	return file_activediq_connector_v1_verify_proto_rawDescData
 }
 
-var file_activediq_connector_v1_verify_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
-var file_activediq_connector_v1_verify_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_activediq_connector_v1_verify_proto_enumTypes = make([]protoimpl.EnumInfo, 14)
+var file_activediq_connector_v1_verify_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_activediq_connector_v1_verify_proto_goTypes = []any{
 	(RightsFamily)(0),                 // 0: activediq.connector.v1.RightsFamily
 	(VerificationCheck)(0),            // 1: activediq.connector.v1.VerificationCheck
@@ -3142,121 +3341,130 @@ var file_activediq_connector_v1_verify_proto_goTypes = []any{
 	(IdentityAttribute)(0),            // 10: activediq.connector.v1.IdentityAttribute
 	(EffectiveRightsAttributeName)(0), // 11: activediq.connector.v1.EffectiveRightsAttributeName
 	(VerificationRunKind)(0),          // 12: activediq.connector.v1.VerificationRunKind
-	(*AdRight)(nil),                   // 13: activediq.connector.v1.AdRight
-	(*EntraRight)(nil),                // 14: activediq.connector.v1.EntraRight
-	(*EntraAppPermission)(nil),        // 15: activediq.connector.v1.EntraAppPermission
-	(*EntraDirectoryRole)(nil),        // 16: activediq.connector.v1.EntraDirectoryRole
-	(*EntraKeyCredential)(nil),        // 17: activediq.connector.v1.EntraKeyCredential
-	(*EntraPasswordCredential)(nil),   // 18: activediq.connector.v1.EntraPasswordCredential
-	(*RightRef)(nil),                  // 19: activediq.connector.v1.RightRef
-	(*RightSource)(nil),               // 20: activediq.connector.v1.RightSource
-	(*AceSource)(nil),                 // 21: activediq.connector.v1.AceSource
-	(*EffectiveRightsAttribute)(nil),  // 22: activediq.connector.v1.EffectiveRightsAttribute
-	(*MembershipPath)(nil),            // 23: activediq.connector.v1.MembershipPath
-	(*MembershipHop)(nil),             // 24: activediq.connector.v1.MembershipHop
-	(*RightsFinding)(nil),             // 25: activediq.connector.v1.RightsFinding
-	(*VerifyConnectionRequest)(nil),   // 26: activediq.connector.v1.VerifyConnectionRequest
-	(*ObservedIdentity)(nil),          // 27: activediq.connector.v1.ObservedIdentity
-	(*AdObservedIdentity)(nil),        // 28: activediq.connector.v1.AdObservedIdentity
-	(*EntraObservedIdentity)(nil),     // 29: activediq.connector.v1.EntraObservedIdentity
-	(*VerificationHeader)(nil),        // 30: activediq.connector.v1.VerificationHeader
-	(*FindingsChunk)(nil),             // 31: activediq.connector.v1.FindingsChunk
-	(*Tier0SetChunk)(nil),             // 32: activediq.connector.v1.Tier0SetChunk
-	(*CheckResult)(nil),               // 33: activediq.connector.v1.CheckResult
-	(*VerificationCompleted)(nil),     // 34: activediq.connector.v1.VerificationCompleted
-	(*VerifyConnectionResponse)(nil),  // 35: activediq.connector.v1.VerifyConnectionResponse
-	(*Guid)(nil),                      // 36: activediq.connector.v1.Guid
-	(*timestamppb.Timestamp)(nil),     // 37: google.protobuf.Timestamp
-	(*Sid)(nil),                       // 38: activediq.connector.v1.Sid
-	(Tier0Basis)(0),                   // 39: activediq.connector.v1.Tier0Basis
-	(*ConnectionRef)(nil),             // 40: activediq.connector.v1.ConnectionRef
-	(*Tier0Member)(nil),               // 41: activediq.connector.v1.Tier0Member
-	(*ConnectorError)(nil),            // 42: activediq.connector.v1.ConnectorError
-	(*DirectoryIdentity)(nil),         // 43: activediq.connector.v1.DirectoryIdentity
+	(RootOutcome)(0),                  // 13: activediq.connector.v1.RootOutcome
+	(*AdRight)(nil),                   // 14: activediq.connector.v1.AdRight
+	(*EntraRight)(nil),                // 15: activediq.connector.v1.EntraRight
+	(*EntraAppPermission)(nil),        // 16: activediq.connector.v1.EntraAppPermission
+	(*EntraDirectoryRole)(nil),        // 17: activediq.connector.v1.EntraDirectoryRole
+	(*EntraKeyCredential)(nil),        // 18: activediq.connector.v1.EntraKeyCredential
+	(*EntraPasswordCredential)(nil),   // 19: activediq.connector.v1.EntraPasswordCredential
+	(*RightRef)(nil),                  // 20: activediq.connector.v1.RightRef
+	(*RightSource)(nil),               // 21: activediq.connector.v1.RightSource
+	(*AceSource)(nil),                 // 22: activediq.connector.v1.AceSource
+	(*EffectiveRightsAttribute)(nil),  // 23: activediq.connector.v1.EffectiveRightsAttribute
+	(*MembershipPath)(nil),            // 24: activediq.connector.v1.MembershipPath
+	(*MembershipHop)(nil),             // 25: activediq.connector.v1.MembershipHop
+	(*RightsFinding)(nil),             // 26: activediq.connector.v1.RightsFinding
+	(*VerifyConnectionRequest)(nil),   // 27: activediq.connector.v1.VerifyConnectionRequest
+	(*ObservedIdentity)(nil),          // 28: activediq.connector.v1.ObservedIdentity
+	(*AdObservedIdentity)(nil),        // 29: activediq.connector.v1.AdObservedIdentity
+	(*EntraObservedIdentity)(nil),     // 30: activediq.connector.v1.EntraObservedIdentity
+	(*VerificationHeader)(nil),        // 31: activediq.connector.v1.VerificationHeader
+	(*FindingsChunk)(nil),             // 32: activediq.connector.v1.FindingsChunk
+	(*Tier0SetChunk)(nil),             // 33: activediq.connector.v1.Tier0SetChunk
+	(*CheckResult)(nil),               // 34: activediq.connector.v1.CheckResult
+	(*FamilyEvidence)(nil),            // 35: activediq.connector.v1.FamilyEvidence
+	(*RootEvaluation)(nil),            // 36: activediq.connector.v1.RootEvaluation
+	(*VerificationCompleted)(nil),     // 37: activediq.connector.v1.VerificationCompleted
+	(*VerifyConnectionResponse)(nil),  // 38: activediq.connector.v1.VerifyConnectionResponse
+	(*Guid)(nil),                      // 39: activediq.connector.v1.Guid
+	(*timestamppb.Timestamp)(nil),     // 40: google.protobuf.Timestamp
+	(*Sid)(nil),                       // 41: activediq.connector.v1.Sid
+	(Tier0Basis)(0),                   // 42: activediq.connector.v1.Tier0Basis
+	(*ConnectionRef)(nil),             // 43: activediq.connector.v1.ConnectionRef
+	(*Tier0Member)(nil),               // 44: activediq.connector.v1.Tier0Member
+	(*ConnectorError)(nil),            // 45: activediq.connector.v1.ConnectorError
+	(*DirectoryIdentity)(nil),         // 46: activediq.connector.v1.DirectoryIdentity
 }
 var file_activediq_connector_v1_verify_proto_depIdxs = []int32{
 	6,  // 0: activediq.connector.v1.AdRight.kind:type_name -> activediq.connector.v1.AdRightKind
-	36, // 1: activediq.connector.v1.AdRight.object_type:type_name -> activediq.connector.v1.Guid
-	15, // 2: activediq.connector.v1.EntraRight.app_permission:type_name -> activediq.connector.v1.EntraAppPermission
-	16, // 3: activediq.connector.v1.EntraRight.directory_role:type_name -> activediq.connector.v1.EntraDirectoryRole
-	17, // 4: activediq.connector.v1.EntraRight.key_credential:type_name -> activediq.connector.v1.EntraKeyCredential
-	36, // 5: activediq.connector.v1.EntraRight.owner:type_name -> activediq.connector.v1.Guid
-	18, // 6: activediq.connector.v1.EntraRight.password_credential:type_name -> activediq.connector.v1.EntraPasswordCredential
-	36, // 7: activediq.connector.v1.EntraAppPermission.app_role_id:type_name -> activediq.connector.v1.Guid
-	36, // 8: activediq.connector.v1.EntraAppPermission.resource_app_id:type_name -> activediq.connector.v1.Guid
-	36, // 9: activediq.connector.v1.EntraDirectoryRole.role_definition_id:type_name -> activediq.connector.v1.Guid
+	39, // 1: activediq.connector.v1.AdRight.object_type:type_name -> activediq.connector.v1.Guid
+	16, // 2: activediq.connector.v1.EntraRight.app_permission:type_name -> activediq.connector.v1.EntraAppPermission
+	17, // 3: activediq.connector.v1.EntraRight.directory_role:type_name -> activediq.connector.v1.EntraDirectoryRole
+	18, // 4: activediq.connector.v1.EntraRight.key_credential:type_name -> activediq.connector.v1.EntraKeyCredential
+	39, // 5: activediq.connector.v1.EntraRight.owner:type_name -> activediq.connector.v1.Guid
+	19, // 6: activediq.connector.v1.EntraRight.password_credential:type_name -> activediq.connector.v1.EntraPasswordCredential
+	39, // 7: activediq.connector.v1.EntraAppPermission.app_role_id:type_name -> activediq.connector.v1.Guid
+	39, // 8: activediq.connector.v1.EntraAppPermission.resource_app_id:type_name -> activediq.connector.v1.Guid
+	39, // 9: activediq.connector.v1.EntraDirectoryRole.role_definition_id:type_name -> activediq.connector.v1.Guid
 	8,  // 10: activediq.connector.v1.EntraDirectoryRole.assignment:type_name -> activediq.connector.v1.EntraRoleAssignmentKind
-	36, // 11: activediq.connector.v1.EntraKeyCredential.key_id:type_name -> activediq.connector.v1.Guid
-	37, // 12: activediq.connector.v1.EntraKeyCredential.start:type_name -> google.protobuf.Timestamp
-	37, // 13: activediq.connector.v1.EntraKeyCredential.end:type_name -> google.protobuf.Timestamp
+	39, // 11: activediq.connector.v1.EntraKeyCredential.key_id:type_name -> activediq.connector.v1.Guid
+	40, // 12: activediq.connector.v1.EntraKeyCredential.start:type_name -> google.protobuf.Timestamp
+	40, // 13: activediq.connector.v1.EntraKeyCredential.end:type_name -> google.protobuf.Timestamp
 	9,  // 14: activediq.connector.v1.EntraKeyCredential.holder:type_name -> activediq.connector.v1.EntraCredentialHolder
-	36, // 15: activediq.connector.v1.EntraPasswordCredential.key_id:type_name -> activediq.connector.v1.Guid
-	37, // 16: activediq.connector.v1.EntraPasswordCredential.start:type_name -> google.protobuf.Timestamp
-	37, // 17: activediq.connector.v1.EntraPasswordCredential.end:type_name -> google.protobuf.Timestamp
+	39, // 15: activediq.connector.v1.EntraPasswordCredential.key_id:type_name -> activediq.connector.v1.Guid
+	40, // 16: activediq.connector.v1.EntraPasswordCredential.start:type_name -> google.protobuf.Timestamp
+	40, // 17: activediq.connector.v1.EntraPasswordCredential.end:type_name -> google.protobuf.Timestamp
 	9,  // 18: activediq.connector.v1.EntraPasswordCredential.holder:type_name -> activediq.connector.v1.EntraCredentialHolder
-	13, // 19: activediq.connector.v1.RightRef.ad:type_name -> activediq.connector.v1.AdRight
+	14, // 19: activediq.connector.v1.RightRef.ad:type_name -> activediq.connector.v1.AdRight
 	7,  // 20: activediq.connector.v1.RightRef.delegation:type_name -> activediq.connector.v1.DelegationSetting
-	14, // 21: activediq.connector.v1.RightRef.entra:type_name -> activediq.connector.v1.EntraRight
-	21, // 22: activediq.connector.v1.RightSource.ace:type_name -> activediq.connector.v1.AceSource
-	22, // 23: activediq.connector.v1.RightSource.effective_attribute:type_name -> activediq.connector.v1.EffectiveRightsAttribute
-	23, // 24: activediq.connector.v1.RightSource.membership:type_name -> activediq.connector.v1.MembershipPath
+	15, // 21: activediq.connector.v1.RightRef.entra:type_name -> activediq.connector.v1.EntraRight
+	22, // 22: activediq.connector.v1.RightSource.ace:type_name -> activediq.connector.v1.AceSource
+	23, // 23: activediq.connector.v1.RightSource.effective_attribute:type_name -> activediq.connector.v1.EffectiveRightsAttribute
+	24, // 24: activediq.connector.v1.RightSource.membership:type_name -> activediq.connector.v1.MembershipPath
 	10, // 25: activediq.connector.v1.RightSource.identity_attribute:type_name -> activediq.connector.v1.IdentityAttribute
-	36, // 26: activediq.connector.v1.RightSource.entra_assignment:type_name -> activediq.connector.v1.Guid
+	39, // 26: activediq.connector.v1.RightSource.entra_assignment:type_name -> activediq.connector.v1.Guid
 	0,  // 27: activediq.connector.v1.RightSource.expected_by:type_name -> activediq.connector.v1.RightsFamily
-	36, // 28: activediq.connector.v1.AceSource.on_object:type_name -> activediq.connector.v1.Guid
-	36, // 29: activediq.connector.v1.AceSource.inherited_from:type_name -> activediq.connector.v1.Guid
-	38, // 30: activediq.connector.v1.AceSource.trustee:type_name -> activediq.connector.v1.Sid
-	36, // 31: activediq.connector.v1.AceSource.trustee_group:type_name -> activediq.connector.v1.Guid
+	39, // 28: activediq.connector.v1.AceSource.on_object:type_name -> activediq.connector.v1.Guid
+	39, // 29: activediq.connector.v1.AceSource.inherited_from:type_name -> activediq.connector.v1.Guid
+	41, // 30: activediq.connector.v1.AceSource.trustee:type_name -> activediq.connector.v1.Sid
+	39, // 31: activediq.connector.v1.AceSource.trustee_group:type_name -> activediq.connector.v1.Guid
 	11, // 32: activediq.connector.v1.EffectiveRightsAttribute.name:type_name -> activediq.connector.v1.EffectiveRightsAttributeName
-	24, // 33: activediq.connector.v1.MembershipPath.hops:type_name -> activediq.connector.v1.MembershipHop
-	36, // 34: activediq.connector.v1.MembershipHop.group:type_name -> activediq.connector.v1.Guid
-	38, // 35: activediq.connector.v1.MembershipHop.sid:type_name -> activediq.connector.v1.Sid
+	25, // 33: activediq.connector.v1.MembershipPath.hops:type_name -> activediq.connector.v1.MembershipHop
+	39, // 34: activediq.connector.v1.MembershipHop.group:type_name -> activediq.connector.v1.Guid
+	41, // 35: activediq.connector.v1.MembershipHop.sid:type_name -> activediq.connector.v1.Sid
 	1,  // 36: activediq.connector.v1.RightsFinding.check:type_name -> activediq.connector.v1.VerificationCheck
 	5,  // 37: activediq.connector.v1.RightsFinding.kind:type_name -> activediq.connector.v1.FindingKind
 	4,  // 38: activediq.connector.v1.RightsFinding.severity:type_name -> activediq.connector.v1.FindingSeverity
-	36, // 39: activediq.connector.v1.RightsFinding.object:type_name -> activediq.connector.v1.Guid
-	38, // 40: activediq.connector.v1.RightsFinding.object_domain_sid:type_name -> activediq.connector.v1.Sid
-	19, // 41: activediq.connector.v1.RightsFinding.right:type_name -> activediq.connector.v1.RightRef
-	20, // 42: activediq.connector.v1.RightsFinding.source:type_name -> activediq.connector.v1.RightSource
-	39, // 43: activediq.connector.v1.RightsFinding.object_tier0_basis:type_name -> activediq.connector.v1.Tier0Basis
+	39, // 39: activediq.connector.v1.RightsFinding.object:type_name -> activediq.connector.v1.Guid
+	41, // 40: activediq.connector.v1.RightsFinding.object_domain_sid:type_name -> activediq.connector.v1.Sid
+	20, // 41: activediq.connector.v1.RightsFinding.right:type_name -> activediq.connector.v1.RightRef
+	21, // 42: activediq.connector.v1.RightsFinding.source:type_name -> activediq.connector.v1.RightSource
+	42, // 43: activediq.connector.v1.RightsFinding.object_tier0_basis:type_name -> activediq.connector.v1.Tier0Basis
 	0,  // 44: activediq.connector.v1.RightsFinding.family:type_name -> activediq.connector.v1.RightsFamily
-	40, // 45: activediq.connector.v1.VerifyConnectionRequest.connection:type_name -> activediq.connector.v1.ConnectionRef
+	43, // 45: activediq.connector.v1.VerifyConnectionRequest.connection:type_name -> activediq.connector.v1.ConnectionRef
 	12, // 46: activediq.connector.v1.VerifyConnectionRequest.run_kind:type_name -> activediq.connector.v1.VerificationRunKind
-	36, // 47: activediq.connector.v1.VerifyConnectionRequest.verification_id:type_name -> activediq.connector.v1.Guid
+	39, // 47: activediq.connector.v1.VerifyConnectionRequest.verification_id:type_name -> activediq.connector.v1.Guid
 	0,  // 48: activediq.connector.v1.VerifyConnectionRequest.enabled_families:type_name -> activediq.connector.v1.RightsFamily
-	36, // 49: activediq.connector.v1.VerifyConnectionRequest.managed_domains:type_name -> activediq.connector.v1.Guid
-	36, // 50: activediq.connector.v1.VerifyConnectionRequest.managed_roots:type_name -> activediq.connector.v1.Guid
-	36, // 51: activediq.connector.v1.VerifyConnectionRequest.designated_tier0:type_name -> activediq.connector.v1.Guid
-	41, // 52: activediq.connector.v1.VerifyConnectionRequest.correlated_tier0:type_name -> activediq.connector.v1.Tier0Member
-	36, // 53: activediq.connector.v1.VerifyConnectionRequest.pinned_c13:type_name -> activediq.connector.v1.Guid
-	28, // 54: activediq.connector.v1.ObservedIdentity.ad:type_name -> activediq.connector.v1.AdObservedIdentity
-	29, // 55: activediq.connector.v1.ObservedIdentity.entra:type_name -> activediq.connector.v1.EntraObservedIdentity
-	36, // 56: activediq.connector.v1.AdObservedIdentity.object_guid:type_name -> activediq.connector.v1.Guid
-	38, // 57: activediq.connector.v1.AdObservedIdentity.object_sid:type_name -> activediq.connector.v1.Sid
-	36, // 58: activediq.connector.v1.EntraObservedIdentity.app_id:type_name -> activediq.connector.v1.Guid
-	36, // 59: activediq.connector.v1.EntraObservedIdentity.service_principal_id:type_name -> activediq.connector.v1.Guid
-	36, // 60: activediq.connector.v1.EntraObservedIdentity.application_object_id:type_name -> activediq.connector.v1.Guid
-	36, // 61: activediq.connector.v1.VerificationHeader.verification_id:type_name -> activediq.connector.v1.Guid
-	37, // 62: activediq.connector.v1.VerificationHeader.started_at:type_name -> google.protobuf.Timestamp
-	27, // 63: activediq.connector.v1.VerificationHeader.identity:type_name -> activediq.connector.v1.ObservedIdentity
-	25, // 64: activediq.connector.v1.FindingsChunk.findings:type_name -> activediq.connector.v1.RightsFinding
-	41, // 65: activediq.connector.v1.Tier0SetChunk.members:type_name -> activediq.connector.v1.Tier0Member
+	39, // 49: activediq.connector.v1.VerifyConnectionRequest.managed_domains:type_name -> activediq.connector.v1.Guid
+	39, // 50: activediq.connector.v1.VerifyConnectionRequest.managed_roots:type_name -> activediq.connector.v1.Guid
+	39, // 51: activediq.connector.v1.VerifyConnectionRequest.designated_tier0:type_name -> activediq.connector.v1.Guid
+	44, // 52: activediq.connector.v1.VerifyConnectionRequest.correlated_tier0:type_name -> activediq.connector.v1.Tier0Member
+	39, // 53: activediq.connector.v1.VerifyConnectionRequest.pinned_c13:type_name -> activediq.connector.v1.Guid
+	29, // 54: activediq.connector.v1.ObservedIdentity.ad:type_name -> activediq.connector.v1.AdObservedIdentity
+	30, // 55: activediq.connector.v1.ObservedIdentity.entra:type_name -> activediq.connector.v1.EntraObservedIdentity
+	39, // 56: activediq.connector.v1.AdObservedIdentity.object_guid:type_name -> activediq.connector.v1.Guid
+	41, // 57: activediq.connector.v1.AdObservedIdentity.object_sid:type_name -> activediq.connector.v1.Sid
+	39, // 58: activediq.connector.v1.EntraObservedIdentity.app_id:type_name -> activediq.connector.v1.Guid
+	39, // 59: activediq.connector.v1.EntraObservedIdentity.service_principal_id:type_name -> activediq.connector.v1.Guid
+	39, // 60: activediq.connector.v1.EntraObservedIdentity.application_object_id:type_name -> activediq.connector.v1.Guid
+	39, // 61: activediq.connector.v1.VerificationHeader.verification_id:type_name -> activediq.connector.v1.Guid
+	40, // 62: activediq.connector.v1.VerificationHeader.started_at:type_name -> google.protobuf.Timestamp
+	28, // 63: activediq.connector.v1.VerificationHeader.identity:type_name -> activediq.connector.v1.ObservedIdentity
+	26, // 64: activediq.connector.v1.FindingsChunk.findings:type_name -> activediq.connector.v1.RightsFinding
+	44, // 65: activediq.connector.v1.Tier0SetChunk.members:type_name -> activediq.connector.v1.Tier0Member
 	1,  // 66: activediq.connector.v1.CheckResult.check:type_name -> activediq.connector.v1.VerificationCheck
 	2,  // 67: activediq.connector.v1.CheckResult.outcome:type_name -> activediq.connector.v1.CheckOutcome
-	42, // 68: activediq.connector.v1.CheckResult.error:type_name -> activediq.connector.v1.ConnectorError
-	3,  // 69: activediq.connector.v1.VerificationCompleted.verdict:type_name -> activediq.connector.v1.VerificationVerdict
-	33, // 70: activediq.connector.v1.VerificationCompleted.checks:type_name -> activediq.connector.v1.CheckResult
-	37, // 71: activediq.connector.v1.VerificationCompleted.completed_at:type_name -> google.protobuf.Timestamp
-	43, // 72: activediq.connector.v1.VerificationCompleted.directory_identity:type_name -> activediq.connector.v1.DirectoryIdentity
-	30, // 73: activediq.connector.v1.VerifyConnectionResponse.header:type_name -> activediq.connector.v1.VerificationHeader
-	31, // 74: activediq.connector.v1.VerifyConnectionResponse.findings:type_name -> activediq.connector.v1.FindingsChunk
-	32, // 75: activediq.connector.v1.VerifyConnectionResponse.tier0_set:type_name -> activediq.connector.v1.Tier0SetChunk
-	34, // 76: activediq.connector.v1.VerifyConnectionResponse.completed:type_name -> activediq.connector.v1.VerificationCompleted
-	77, // [77:77] is the sub-list for method output_type
-	77, // [77:77] is the sub-list for method input_type
-	77, // [77:77] is the sub-list for extension type_name
-	77, // [77:77] is the sub-list for extension extendee
-	0,  // [0:77] is the sub-list for field type_name
+	45, // 68: activediq.connector.v1.CheckResult.error:type_name -> activediq.connector.v1.ConnectorError
+	0,  // 69: activediq.connector.v1.FamilyEvidence.family:type_name -> activediq.connector.v1.RightsFamily
+	39, // 70: activediq.connector.v1.FamilyEvidence.root:type_name -> activediq.connector.v1.Guid
+	39, // 71: activediq.connector.v1.RootEvaluation.root:type_name -> activediq.connector.v1.Guid
+	13, // 72: activediq.connector.v1.RootEvaluation.outcome:type_name -> activediq.connector.v1.RootOutcome
+	3,  // 73: activediq.connector.v1.VerificationCompleted.verdict:type_name -> activediq.connector.v1.VerificationVerdict
+	34, // 74: activediq.connector.v1.VerificationCompleted.checks:type_name -> activediq.connector.v1.CheckResult
+	40, // 75: activediq.connector.v1.VerificationCompleted.completed_at:type_name -> google.protobuf.Timestamp
+	46, // 76: activediq.connector.v1.VerificationCompleted.directory_identity:type_name -> activediq.connector.v1.DirectoryIdentity
+	35, // 77: activediq.connector.v1.VerificationCompleted.family_evidence:type_name -> activediq.connector.v1.FamilyEvidence
+	36, // 78: activediq.connector.v1.VerificationCompleted.root_evaluations:type_name -> activediq.connector.v1.RootEvaluation
+	31, // 79: activediq.connector.v1.VerifyConnectionResponse.header:type_name -> activediq.connector.v1.VerificationHeader
+	32, // 80: activediq.connector.v1.VerifyConnectionResponse.findings:type_name -> activediq.connector.v1.FindingsChunk
+	33, // 81: activediq.connector.v1.VerifyConnectionResponse.tier0_set:type_name -> activediq.connector.v1.Tier0SetChunk
+	37, // 82: activediq.connector.v1.VerifyConnectionResponse.completed:type_name -> activediq.connector.v1.VerificationCompleted
+	83, // [83:83] is the sub-list for method output_type
+	83, // [83:83] is the sub-list for method input_type
+	83, // [83:83] is the sub-list for extension type_name
+	83, // [83:83] is the sub-list for extension extendee
+	0,  // [0:83] is the sub-list for field type_name
 }
 
 func init() { file_activediq_connector_v1_verify_proto_init() }
@@ -3292,7 +3500,7 @@ func file_activediq_connector_v1_verify_proto_init() {
 		(*ObservedIdentity_Entra)(nil),
 	}
 	file_activediq_connector_v1_verify_proto_msgTypes[20].OneofWrappers = []any{}
-	file_activediq_connector_v1_verify_proto_msgTypes[22].OneofWrappers = []any{
+	file_activediq_connector_v1_verify_proto_msgTypes[24].OneofWrappers = []any{
 		(*VerifyConnectionResponse_Header)(nil),
 		(*VerifyConnectionResponse_Findings)(nil),
 		(*VerifyConnectionResponse_Tier0Set)(nil),
@@ -3303,8 +3511,8 @@ func file_activediq_connector_v1_verify_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_activediq_connector_v1_verify_proto_rawDesc), len(file_activediq_connector_v1_verify_proto_rawDesc)),
-			NumEnums:      13,
-			NumMessages:   23,
+			NumEnums:      14,
+			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -398,7 +398,7 @@ func count(r *ADResult, code string) int {
 func TestPass(t *testing.T) {
 	w := newWorld(t)
 	r := w.run(t, ADInput{})
-	if r.Verdict != v1.VerificationVerdict_VERIFICATION_VERDICT_PASS || !r.WriteGateOpenable || len(r.Findings) != 0 {
+	if r.Verdict != v1.VerificationVerdict_VERIFICATION_VERDICT_PASS || !r.WriteGateOpenable || len(r.Findings) != 1 || r.Findings[0].Code != CodeReportsNotChecked {
 		t.Fatalf("%v %v", r.Verdict, codes(r))
 	}
 	if len(r.Checks) != 3 || len(r.Tier0Set) != 2 {
@@ -477,11 +477,11 @@ func TestDesignatedAndCorrelatedGroups(t *testing.T) {
 	w.put(w.id, "memberOf", "CN=Ops,CN=Users,DC=lab,DC=test")
 	w.tokens = append(w.tokens, domS+"-1300")
 	r := w.run(t, ADInput{Correlated: []adguid.GUID{g}})
-	if len(r.Findings) != 1 || r.Findings[0].ObjectTier0Basis[0] != tier0.C16 {
+	if m := onlyKind(r, v1.FindingKind_FINDING_KIND_TIER0_GROUP_MEMBERSHIP); len(m) != 1 || m[0].ObjectTier0Basis[0] != tier0.C16 {
 		t.Fatalf("%v", codes(r))
 	}
 	r = w.run(t, ADInput{Designated: []adguid.GUID{g}})
-	if len(r.Findings) != 1 || r.Findings[0].ObjectTier0Basis[0] != tier0.Designated {
+	if m := onlyKind(r, v1.FindingKind_FINDING_KIND_TIER0_GROUP_MEMBERSHIP); len(m) != 1 || m[0].ObjectTier0Basis[0] != tier0.Designated {
 		t.Fatalf("%v", codes(r))
 	}
 }

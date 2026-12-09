@@ -3,6 +3,7 @@ package rights
 import (
 	"errors"
 	"github.com/skenzeriq/activediq/internal/connector/provider"
+	"slices"
 	"sort"
 
 	"github.com/skenzeriq/activediq/internal/connector/ad"
@@ -46,7 +47,7 @@ func (c *adCheck) v8() {
 			c.cannot(v8, &dg, err)
 		}
 	}
-	c.v8Reports(doms)
+	c.v8Reports()
 }
 
 // reportAttrs are the attributes whose absence from a read hides a relationship: directReports is
@@ -59,13 +60,17 @@ var reportClasses = []string{"user", "contact", "computer"}
 // v8Reports: Read on directReports and manager for user, contact and computer in the managed
 // scope. LDAP leaves out an attribute the bound identity cannot read, so without the right a
 // manager looks like it has no reports and the delete check passes when it must refuse. The scope
-// roots' DACLs are judged (the domain NC heads when no root is managed): an inheritable allow for
-// the identity's token, with no applicable deny, per attribute and class. A DACL that cannot be
-// read or parsed is COULD_NOT_VERIFY, never a pass.
-func (c *adCheck) v8Reports(doms []adguid.GUID) {
-	scope := c.in.ManagedRoots
-	if len(scope) == 0 {
-		scope = doms
+// roots' DACLs are judged: an inheritable allow for the identity's token, with no applicable deny,
+// per attribute and class. A DACL that cannot be read or parsed is COULD_NOT_VERIFY, never a pass.
+// With no managed root nothing is read in their place and the run says so (v8.reports_not_checked,
+// INFO: visible, and closes neither the write gate nor activation).
+func (c *adCheck) v8Reports() {
+	if len(c.in.ManagedRoots) == 0 {
+		f := &v1.RightsFinding{Check: v8, Kind: v1.FindingKind_FINDING_KIND_COULD_NOT_VERIFY,
+			Severity: v1.FindingSeverity_FINDING_SEVERITY_INFO, Code: CodeReportsNotChecked}
+		f.Fingerprint = Fingerprint(f, "no_managed_root")
+		c.out = append(c.out, Finding{RightsFinding: f})
+		return
 	}
 	type target struct {
 		attr  *provider.SchemaObject
@@ -92,7 +97,7 @@ func (c *adCheck) v8Reports(doms []adguid.GUID) {
 			}
 		}
 	}
-	for _, sg := range scope {
+	for _, sg := range c.in.ManagedRoots {
 		if _, isT0 := c.set[sg.String()]; isT0 {
 			continue // a tier0 root is judged in V7, as V9 does
 		}
@@ -172,6 +177,18 @@ func (c *adCheck) lowestWriteFamily() v1.RightsFamily {
 }
 
 func (c *adCheck) v9() {
+	// Every managed root gets exactly one outcome, UNREADABLE until its DACL was judged, so an early
+	// return leaves no root looking checked.
+	roots := make([]*v1.RootEvaluation, len(c.in.ManagedRoots))
+	for i, rg := range c.in.ManagedRoots {
+		roots[i] = &v1.RootEvaluation{Root: pbGuid(rg), Outcome: v1.RootOutcome_ROOT_OUTCOME_UNREADABLE}
+		if _, isT0 := c.set[rg.String()]; isT0 {
+			roots[i].Outcome = v1.RootOutcome_ROOT_OUTCOME_TIER0_SKIPPED
+			c.add(&v1.RightsFinding{Check: v9, Kind: v1.FindingKind_FINDING_KIND_COULD_NOT_VERIFY,
+				Severity: v1.FindingSeverity_FINDING_SEVERITY_WARN, Code: CodeRootTier0Skipped}, rg, "")
+		}
+	}
+	c.roots = roots
 	// Resolve the never-delegate attributes and the dMSA class once.
 	never := map[adguid.GUID]string{}
 	for _, n := range neverDelegateAttrs {
@@ -192,12 +209,13 @@ func (c *adCheck) v9() {
 		dsa = o
 	}
 	fam := c.lowestWriteFamily()
-	for _, rg := range c.in.ManagedRoots {
-		if _, isT0 := c.set[rg.String()]; isT0 {
+	for i, rg := range c.in.ManagedRoots {
+		if roots[i].Outcome == v1.RootOutcome_ROOT_OUTCOME_TIER0_SKIPPED {
 			continue // a tier0 object is judged, and blocks, in V7
 		}
-		d, ok := c.readDACL(rg)
-		if !ok {
+		d, outcome := c.readDACL(rg)
+		if d == nil {
+			roots[i].Outcome = outcome
 			continue
 		}
 		for _, g := range d.grants(c.own, true) {
@@ -212,20 +230,30 @@ func (c *adCheck) v9() {
 					Code: CodeExcessOU + k.slug, Right: adRight(k.kind, k.typ, k.mask, name), Source: aceSource(rg, g.ace), Family: fam}, rg, aceQualifier(g.ace))
 			}
 		}
-		c.missing(rg, d, false)
+		judged := c.missing(rg, d, false)
+		// Without the tier0 set nothing says this root is not tier0: it stays unevaluated.
+		if !c.setKnown {
+			continue
+		}
+		roots[i].Outcome = outcome
+		for _, f := range judged {
+			c.evidence = append(c.evidence, &v1.FamilyEvidence{Family: f, Root: pbGuid(rg)})
+		}
 	}
+	// R9 is held on the domain NC head, with no tier0 skip. Its evidence needs the Deleted Objects
+	// check too, so r15b writes it.
 	for _, dg := range c.in.ManagedDomains {
 		if c.famSet[v1.RightsFamily_RIGHTS_FAMILY_AD_R9_RECYCLE_BIN_RESTORE] {
-			if d, ok := c.readDACL(dg); ok {
-				c.missing(dg, d, true)
+			if d, _ := c.readDACL(dg); d != nil {
+				c.headJudged[dg] = slices.Contains(c.missing(dg, d, true), v1.RightsFamily_RIGHTS_FAMILY_AD_R9_RECYCLE_BIN_RESTORE)
 			}
 		}
 	}
 }
 
 // readDACL reads an object's DACL. A denied or missing object is a V9 warning; any other error is
-// COULD_NOT_VERIFY.
-func (c *adCheck) readDACL(g adguid.GUID) (*descriptor, bool) {
+// COULD_NOT_VERIFY. The descriptor is nil unless the outcome is EVALUATED.
+func (c *adCheck) readDACL(g adguid.GUID) (*descriptor, v1.RootOutcome) {
 	e, err := c.d.Read(c.ctx, dn.GUIDRef(g), []string{"nTSecurityDescriptor"}, ad.ReadOptions{SD: ad.DefaultSDFlags()})
 	if err != nil {
 		if isDeniedRead(err) {
@@ -233,22 +261,25 @@ func (c *adCheck) readDACL(g adguid.GUID) (*descriptor, bool) {
 				Code: CodeMissingRead, Right: adRight(v1.AdRightKind_AD_RIGHT_KIND_READ_PROPERTY, nil, dsReadProp, ""),
 				Source: &v1.RightSource{Source: &v1.RightSource_ExpectedBy{ExpectedBy: v1.RightsFamily_RIGHTS_FAMILY_AD_R1_INVENTORY}},
 				Family: v1.RightsFamily_RIGHTS_FAMILY_AD_R1_INVENTORY}, g, "")
-			return nil, false
+			if notFound(err) {
+				return nil, v1.RootOutcome_ROOT_OUTCOME_NOT_FOUND
+			}
+			return nil, v1.RootOutcome_ROOT_OUTCOME_UNREADABLE
 		}
 		c.cannot(v9, &g, err)
-		return nil, false
+		return nil, v1.RootOutcome_ROOT_OUTCOME_UNREADABLE
 	}
 	raw := e.Raw("nTSecurityDescriptor")
 	if len(raw) != 1 {
 		c.cannot(v9, &g, errors.New("nTSecurityDescriptor not returned"))
-		return nil, false
+		return nil, v1.RootOutcome_ROOT_OUTCOME_UNREADABLE
 	}
 	d, err := parseSD(raw[0])
 	if err != nil {
 		c.cannot(v9, &g, err)
-		return nil, false
+		return nil, v1.RootOutcome_ROOT_OUTCOME_UNREADABLE
 	}
-	return d, true
+	return d, v1.RootOutcome_ROOT_OUTCOME_EVALUATED
 }
 
 type ouKind struct {
@@ -322,8 +353,9 @@ func covers(gs []grant, e expectation, typ adguid.GUID) bool {
 }
 
 // missing reports, per enabled family, each expected right the identity does not hold on the object.
-// The token (baseline SIDs included) decides: what the identity effectively has.
-func (c *adCheck) missing(obj adguid.GUID, d *descriptor, domain bool) {
+// The token (baseline SIDs included) decides: what the identity effectively has. It returns the
+// families it judged here: at least one expectation compared and none left unanswered.
+func (c *adCheck) missing(obj adguid.GUID, d *descriptor, domain bool) (judged []v1.RightsFamily) {
 	gs := d.grants(c.tokens, true)
 	var fams []int
 	for f := range c.famSet {
@@ -332,6 +364,7 @@ func (c *adCheck) missing(obj adguid.GUID, d *descriptor, domain bool) {
 	sort.Ints(fams)
 	for _, fi := range fams {
 		f := v1.RightsFamily(fi)
+		compared, unanswered := false, false
 		for _, e := range expectations[f] {
 			if e.onDomain != domain {
 				continue
@@ -351,6 +384,7 @@ func (c *adCheck) missing(obj adguid.GUID, d *descriptor, domain bool) {
 				}
 				if err != nil {
 					c.cannot(v9, &obj, err)
+					unanswered = true
 					continue
 				}
 				if o == nil {
@@ -358,12 +392,17 @@ func (c *adCheck) missing(obj adguid.GUID, d *descriptor, domain bool) {
 				}
 				typ, name = o.ID, o.Name
 			}
+			compared = true
 			if covers(gs, e, typ) {
 				continue
 			}
 			c.add(&v1.RightsFinding{Check: v9, Kind: v1.FindingKind_FINDING_KIND_MISSING_RIGHT, Severity: v1.FindingSeverity_FINDING_SEVERITY_WARN,
 				Code: CodeMissingFamily, Family: f, Right: adRight(e.kind, &typ, e.bit, name),
-				Source: &v1.RightSource{Source: &v1.RightSource_ExpectedBy{ExpectedBy: f}}}, obj, typ.String())
+				Source: &v1.RightSource{Source: &v1.RightSource_ExpectedBy{ExpectedBy: f}}}, obj, "")
+		}
+		if compared && !unanswered {
+			judged = append(judged, f)
 		}
 	}
+	return judged
 }
