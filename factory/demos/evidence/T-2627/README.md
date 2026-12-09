@@ -7,7 +7,7 @@ Run: `ACTIVEDIQ_SEARCH_LARGE_OBJECTS=50000 ACTIVEDIQ_SEARCH_LARGE_OUT=factory/de
 Raw tables with per-node time, rows, loops and buffers: `search-profile-pg16.txt`, `search-profile-pg18.txt`.
 Setup is the SE6 benchmark's own: app role, tenant set, container limited to 4 CPUs and 8 GB, ANALYZE of keys and objects, no VACUUM.
 Host: 24 CPUs, shared, load 11.5 (pg16) and 5.9 (pg18) at start, so absolute numbers carry noise. 15 queries per class and caller; medians in ms.
-"Statement" is planning + execution under EXPLAIN (ANALYZE, BUFFERS), the handler's exec mode (QueryExecModeExec); EXPLAIN adds some instrumentation cost.
+"Statement" is planning + execution under EXPLAIN (ANALYZE, BUFFERS), the handler's exec mode (QueryExecModeExec) in the recorded run. The committed test uses pgx's default mode instead, because fitness-tenancy T5 forbids importing pgx in tests (found after the run); execution and JIT are planned the same, a re-run may differ in planning time by a few ms. EXPLAIN adds some instrumentation cost.
 
 | pg | caller | class | handler | statement | JIT (inside execution) | planning | posting rows |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |

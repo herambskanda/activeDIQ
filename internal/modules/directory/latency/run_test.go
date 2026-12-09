@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/report"
@@ -404,8 +403,9 @@ func (w *world) explain(scope authz.ReadScope, text string, ceil int) planFacts 
 			}
 			defer restore()
 		}
-		// The handler's own exec mode (reportsql.ExecSearch), so the plan is the one the handler gets.
-		return tx.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, SETTINGS, FORMAT JSON) "+sql, append([]any{pgx.QueryExecModeExec}, args...)...).Scan(&doc)
+		// The default exec mode: pgx stays inside internal/platform/store (fitness-tenancy T5). The handler plans
+		// with QueryExecModeExec; both plan the bound statement afresh, so the plan is the same.
+		return tx.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, SETTINGS, FORMAT JSON) "+sql, args...).Scan(&doc)
 	}); err != nil {
 		w.t.Fatalf("explain %q: %v", text, err)
 	}
