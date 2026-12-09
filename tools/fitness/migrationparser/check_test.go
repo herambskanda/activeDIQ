@@ -177,3 +177,16 @@ func TestMZ1_FuzzTargets(t *testing.T) {
 	vs, _ = run(t, f)
 	wantRule(t, vs, "MZ1") // shorter than 10 minutes
 }
+
+const specPath = "knowledge/product/specs/e2-11-migration-importer.md"
+
+func TestMS1_SpecMustNotSayDumpIsDeleted(t *testing.T) {
+	f := serverOnly()
+	f[specPath] = "## 9. Security\nA dump upload is deleted at job end.\n"
+	vs, _ := run(t, f)
+	wantRule(t, vs, "MS1")
+	f[specPath] = "## 9. Security\nA dump is never stored.\n"
+	if vs, _ := run(t, f); len(vs) != 0 {
+		t.Fatalf("%q", vs)
+	}
+}

@@ -25,6 +25,7 @@ const (
 	ciMk        = "tools/ci/ci.mk"
 	nightlyMake = "fitness-migration-fuzz-nightly"
 	minFuzz     = 10 * time.Minute
+	specFile    = "knowledge/product/specs/e2-11-migration-importer.md"
 )
 
 // formats are the importer formats that need a FF-SP5 target now. The dump format joins in S13.
@@ -240,6 +241,10 @@ func Check(root string) (violations, pending []string, err error) {
 		pending = append(pending, "MZ1 FF-SP5 importer fuzz targets and nightly run (no parser yet: S3; dump format S13)")
 	} else {
 		vs = append(vs, checkFuzz(root, files)...)
+	}
+	// MS1: the spec must not say a dump is deleted from quarantine: a dump never reaches the blob store (AC-14a).
+	if b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(specFile))); err == nil && strings.Contains(string(b), "A dump upload is deleted at job end") {
+		add("MS1", specFile, "§9 says a dump upload is deleted at job end: a dump is parsed through a pipe and never stored (§2a item 1, AC-14a)")
 	}
 	sort.Strings(vs)
 	return vs, pending, nil

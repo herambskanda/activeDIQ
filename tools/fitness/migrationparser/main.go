@@ -12,6 +12,8 @@
 //	MZ1  FF-SP5 for the importer formats: a FuzzParse<FORMAT> target per format (csv, xlsx, html; the
 //	     dump format joins with its slice, S13), seeded, not skipped, run nightly for at least 10 minutes
 //
+//	MS1  e2-11 §9 does not say a dump upload is deleted (a dump is never stored, AC-14a)
+//
 // Parts whose subject does not exist yet (MP2, MP4, MZ1 until the parser lands in S2 and S3) are
 // printed as pending: not a pass. They turn active by themselves when the code appears (the convention of
 // fitness-group-member and fitness-keys). MP1 and the server half of MP3 are active today.
