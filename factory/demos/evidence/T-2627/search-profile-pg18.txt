@@ -1,0 +1,302 @@
+search profile · PostgreSQL 18 · 50000 objects · ceiling W=7000 · GOMAXPROCS=4 · host CPUs=24 · host load 5.85
+seed written through inventory.Populator in 14m41.609s
+
+relation          pages  all-visible pages  reltuples (visibility map state after the benchmark's preparation)
+  directory_objects                      3509       3496        50754
+  inventory_search_keys                  6146       6132       416000
+  inventory_search_trigrams             11438      11438      1555372
+  inventory_search_trigrams_pkey        15667          0      1555372
+
+== admin / exact · 15 queries · medians in ms
+handler end to end 243.9 · statement (planning + execution, EXPLAIN-instrumented) 201.3 · handler minus statement 42.6
+planning 6.9 · execution 194.3 · JIT 121.6 · posting rows read 60973
+first query "fbifi4@emea.example.test": JIT functions 114 · posting scan "Index Only Scan inventory_search_trigrams_pkey" · heap fetches 35 · seq scans [] · settings map[]
+  node                               relation         cte                   ms      rows    loops      hit     read
+  Sort                                                                  115.79         1        1      400        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.11         1        1        4        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.03         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.04         1        1        4        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.03         1        1        4        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.02         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.04         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.02         0        1        3        0
+  Limit                                               m_fuzzy            23.16         0        1      364        0
+  Limit                                               m_fuzzy            23.15         0        1      364        0
+  Nested Loop                                         m_fuzzy            23.14         0        1      364        0
+  Aggregate                                           m_fuzzy            23.14         0        1      364        0
+  Index Only Scan inventory_search_trigrams_pkey trigrams         m_fuzzy             7.46     24899        1      364        0
+  Index Scan inventory_search_keys_tenant_key_id_key keys             m_fuzzy             0.00         0        0        0        0
+  Result                                              ceil              115.39         1        1      388        0
+  Aggregate                                           ceil               23.17         1        1      364        0
+  CTE Scan                                            ceil               23.16         0        1      364        0
+  Nested Loop                                                           115.75         1        1      400        0
+  CTE Scan                                                              115.39         1        1      388        0
+  Index Scan directory_objects_by_guid directory_objects                     0.04         3        3       12        0
+
+== admin / prefix · 15 queries · medians in ms
+handler end to end 269.0 · statement (planning + execution, EXPLAIN-instrumented) 182.8 · handler minus statement 86.2
+planning 5.6 · execution 177.7 · JIT 100.3 · posting rows read 28839
+first query "chinshik": JIT functions 156 · posting scan "Index Only Scan inventory_search_trigrams_pkey" · heap fetches 58 · seq scans [] · settings map[]
+  node                               relation         cte                   ms      rows    loops      hit     read
+  Sort                                                                  277.41        18        1    18960        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.07         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.04         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.02         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.02         0        1        3        0
+  Limit                                               m_prefix            1.05       275        1      301        0
+  Append                                              m_prefix            0.96       275        1      301        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.02         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.02         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.03         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.07         7        1       10        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.34       134        1      138        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.02         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.21       134        1      135        0
+  Limit                                               m_fuzzy            66.96      2053        1     9332        0
+  Limit                                               m_fuzzy            66.52      2053        1     9332        0
+  Nested Loop                                         m_fuzzy            66.14      2053        1     9332        0
+  Aggregate                                           m_fuzzy            25.61      2250        1      332        0
+  Index Only Scan inventory_search_trigrams_pkey trigrams         m_fuzzy             8.11     24169        1      332        0
+  Limit                                               m_fuzzy            38.25      2048     2250     9000        0
+  Index Scan inventory_search_keys_tenant_key_id_key keys             m_fuzzy            36.00      2048     2250     9000        0
+  Result                                              ceil              199.73         1        1     9648        0
+  Aggregate                                           ceil                1.39         1        1      301        0
+  CTE Scan                                            ceil                1.30       275        1      301        0
+  Aggregate                                           ceil               69.11         1        1     9332        0
+  CTE Scan                                            ceil               68.64      2053        1     9332        0
+  Nested Loop                                                           277.31        18        1    18960        0
+  CTE Scan                                                              199.73         1        1     9648        0
+  WindowAgg                                                              77.55        18        1     9312        0
+  Incremental Sort                                                       77.36      1317        1     9312        0
+  Subquery Scan                                                          75.24      1317        1     9312        0
+  WindowAgg                                                              75.06      1317        1     9312        0
+  Sort                                                                   74.31      1317        1     9312        0
+  Subquery Scan                                                          73.46      1317        1     9312        0
+  Unique                                                                 72.86      1317        1     9312        0
+  Sort                                                                   72.18      2328        1     9312        0
+  Nested Loop                                                            66.71      2328        1     9312        0
+  Nested Loop                                                            23.85      2328        1     9312        0
+  Append                                                                  2.24      2328        1        0        0
+  Subquery Scan                                                           1.64      2053        1        0        0
+  Result                                                                  1.24      2053        1        0        0
+  CTE Scan                                                                0.72      2053        1        0        0
+  Limit                                                                  20.95      2328     2328     9312        0
+  Result                                                                 18.62      2328     2328     9312        0
+  Index Scan directory_objects_by_guid directory_objects                    16.30      2328     2328     9312        0
+
+== admin / fuzzy1 · 15 queries · medians in ms
+handler end to end 224.5 · statement (planning + execution, EXPLAIN-instrumented) 161.7 · handler minus statement 62.8
+planning 4.6 · execution 158.1 · JIT 90.7 · posting rows read 48586
+first query "zibnaysh jartrun": JIT functions 0 · posting scan "Index Only Scan inventory_search_trigrams_pkey" · heap fetches 84 · seq scans [] · settings map[]
+  node                               relation         cte                   ms      rows    loops      hit     read
+  Sort                                                                   34.53        12        1     1369        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.04         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Limit                                               m_fuzzy            24.08       122        1      875        0
+  Limit                                               m_fuzzy            24.05       122        1      875        0
+  Nested Loop                                         m_fuzzy            24.03       122        1      875        0
+  Aggregate                                           m_fuzzy            21.36       131        1      351        0
+  Index Only Scan inventory_search_trigrams_pkey trigrams         m_fuzzy             6.50     21163        1      351        0
+  Limit                                               m_fuzzy             2.62       122      131      524        0
+  Index Scan inventory_search_keys_tenant_key_id_key keys             m_fuzzy             2.36       122      131      524        0
+  Result                                              ceil               24.27         1        1      881        0
+  Aggregate                                           ceil               24.20         1        1      875        0
+  CTE Scan                                            ceil               24.17       122        1      875        0
+  Nested Loop                                                            34.46        12        1     1369        0
+  CTE Scan                                                               24.27         1        1      881        0
+  WindowAgg                                                              10.17        12        1      488        0
+  Incremental Sort                                                       10.11       103        1      488        0
+  Subquery Scan                                                           9.58       103        1      488        0
+  WindowAgg                                                               9.53       103        1      488        0
+  Sort                                                                    9.35       103        1      488        0
+  Subquery Scan                                                           9.23       103        1      488        0
+  Unique                                                                  9.17       103        1      488        0
+  Sort                                                                    9.11       122        1      488        0
+  Nested Loop                                                             8.74       122        1      488        0
+  Nested Loop                                                             2.65       122        1      488        0
+  Limit                                                                   2.20       122      122      488        0
+  Result                                                                  2.07       122      122      488        0
+  Index Scan directory_objects_by_guid directory_objects                     1.59       122      122      488        0
+
+== admin / nomatch · 15 queries · medians in ms
+handler end to end 14.9 · statement (planning + execution, EXPLAIN-instrumented) 9.6 · handler minus statement 5.3
+planning 4.6 · execution 2.5 · JIT 0.0 · posting rows read 1896
+first query "74243q999": JIT functions 0 · posting scan "Index Only Scan inventory_search_trigrams_pkey" · heap fetches 2 · seq scans [] · settings map[]
+  node                               relation         cte                   ms      rows    loops      hit     read
+  Sort                                                                    2.01         6        1      189        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.03         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.00         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.00         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.00         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Limit                                               m_fuzzy             1.35        11        1      103        0
+  Limit                                               m_fuzzy             1.35        11        1      103        0
+  Nested Loop                                         m_fuzzy             1.35        11        1      103        0
+  Aggregate                                           m_fuzzy             1.16        13        1       51        0
+  Index Only Scan inventory_search_trigrams_pkey trigrams         m_fuzzy             0.47      1896        1       51        0
+  Index Scan inventory_search_keys_tenant_key_id_key keys             m_fuzzy             0.17        11       13       52        0
+  Result                                              ceil                1.54         1        1      145        0
+  Aggregate                                           ceil                1.36         1        1      103        0
+  CTE Scan                                            ceil                1.36        11        1      103        0
+  Nested Loop                                                             1.97         6        1      189        0
+  CTE Scan                                                                1.54         1        1      145        0
+  Index Scan directory_objects_by_guid directory_objects                     0.08        11       11       44        0
+
+== scoped / exact · 15 queries · medians in ms
+handler end to end 247.7 · statement (planning + execution, EXPLAIN-instrumented) 231.5 · handler minus statement 16.2
+planning 7.0 · execution 227.6 · JIT 144.1 · posting rows read 60973
+first query "fbifi4@emea.example.test": JIT functions 114 · posting scan "Index Only Scan inventory_search_trigrams_pkey" · heap fetches 35 · seq scans [] · settings map[]
+  node                               relation         cte                   ms      rows    loops      hit     read
+  Sort                                                                  118.79         1        1      388        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.08         1        1        4        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.02         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.03         1        1        4        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.02         1        1        4        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.02         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.02         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.02         0        1        3        0
+  Limit                                               m_fuzzy            18.22         0        1      364        0
+  Limit                                               m_fuzzy            18.21         0        1      364        0
+  Nested Loop                                         m_fuzzy            18.21         0        1      364        0
+  Aggregate                                           m_fuzzy            18.20         0        1      364        0
+  Index Only Scan inventory_search_trigrams_pkey trigrams         m_fuzzy             5.57     24899        1      364        0
+  Index Scan inventory_search_keys_tenant_key_id_key keys             m_fuzzy             0.00         0        0        0        0
+  Result                                              ceil              118.59         1        1      388        0
+  Aggregate                                           ceil               18.25         1        1      364        0
+  CTE Scan                                            ceil               18.22         0        1      364        0
+  Nested Loop                                                           118.74         1        1      388        0
+  CTE Scan                                                              118.59         1        1      388        0
+  Index Scan directory_objects_by_guid directory_objects                     0.00         0        0        0        0
+
+== scoped / prefix · 15 queries · medians in ms
+handler end to end 210.1 · statement (planning + execution, EXPLAIN-instrumented) 151.3 · handler minus statement 58.8
+planning 5.1 · execution 145.9 · JIT 92.2 · posting rows read 28839
+first query "chinshik": JIT functions 156 · posting scan "Index Only Scan inventory_search_trigrams_pkey" · heap fetches 58 · seq scans [] · settings map[]
+  node                               relation         cte                   ms      rows    loops      hit     read
+  Sort                                                                  243.45        18        1    15216        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.08         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.03         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.02         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.02         0        1        3        0
+  Limit                                               m_prefix            1.06       275        1      301        0
+  Append                                              m_prefix            0.99       275        1      301        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.02         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.03         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.02         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.06         7        1       10        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.38       134        1      138        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.03         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.20       134        1      135        0
+  Limit                                               m_fuzzy            69.94      2053        1     9332        0
+  Limit                                               m_fuzzy            69.53      2053        1     9332        0
+  Nested Loop                                         m_fuzzy            69.13      2053        1     9332        0
+  Aggregate                                           m_fuzzy            26.76      2250        1      332        0
+  Index Only Scan inventory_search_trigrams_pkey trigrams         m_fuzzy             7.96     24169        1      332        0
+  Limit                                               m_fuzzy            40.50      2048     2250     9000        0
+  Index Scan inventory_search_keys_tenant_key_id_key keys             m_fuzzy            36.00      2048     2250     9000        0
+  Result                                              ceil              218.25         1        1     9648        0
+  Aggregate                                           ceil                1.39         1        1      301        0
+  CTE Scan                                            ceil                1.32       275        1      301        0
+  Aggregate                                           ceil               72.13         1        1     9332        0
+  CTE Scan                                            ceil               71.69      2053        1     9332        0
+  Nested Loop                                                           243.29        18        1    15216        0
+  CTE Scan                                                              218.24         1        1     9648        0
+  WindowAgg                                                              25.02        18        1     5568        0
+  Incremental Sort                                                       24.91       214        1     5568        0
+  Subquery Scan                                                          24.06       214        1     5568        0
+  WindowAgg                                                              23.99       214        1     5568        0
+  Sort                                                                   23.69       214        1     5568        0
+  Subquery Scan                                                          23.45       214        1     5568        0
+  Unique                                                                 23.24       214        1     5568        0
+  Sort                                                                   23.03       394        1     5568        0
+  Nested Loop                                                            22.02       394        1     5568        0
+  Nested Loop                                                            14.13       394        1     5568        0
+  Append                                                                  1.96      2328        1        0        0
+  Subquery Scan                                                           1.44      2053        1        0        0
+  Result                                                                  1.05      2053        1        0        0
+  CTE Scan                                                                0.57      2053        1        0        0
+  Limit                                                                  11.64       396     2328     5568        0
+  Result                                                                 11.64       396     2328     5568        0
+  Index Scan directory_objects_by_guid directory_objects                     8.35       390     1392     5568        0
+
+== scoped / fuzzy1 · 15 queries · medians in ms
+handler end to end 215.1 · statement (planning + execution, EXPLAIN-instrumented) 157.5 · handler minus statement 57.6
+planning 5.7 · execution 148.9 · JIT 94.0 · posting rows read 48586
+first query "zibnaysh jartrun": JIT functions 0 · posting scan "Index Only Scan inventory_search_trigrams_pkey" · heap fetches 84 · seq scans [] · settings map[]
+  node                               relation         cte                   ms      rows    loops      hit     read
+  Sort                                                                   21.58         8        1     1193        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.04         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Limit                                               m_fuzzy            19.70       122        1      875        0
+  Limit                                               m_fuzzy            19.67       122        1      875        0
+  Nested Loop                                         m_fuzzy            19.65       122        1      875        0
+  Aggregate                                           m_fuzzy            16.88       131        1      351        0
+  Index Only Scan inventory_search_trigrams_pkey trigrams         m_fuzzy             4.87     21163        1      351        0
+  Limit                                               m_fuzzy             2.62       122      131      524        0
+  Index Scan inventory_search_keys_tenant_key_id_key keys             m_fuzzy             2.49       122      131      524        0
+  Result                                              ceil               19.89         1        1      881        0
+  Aggregate                                           ceil               19.82         1        1      875        0
+  CTE Scan                                            ceil               19.79       122        1      875        0
+  Nested Loop                                                            21.52         8        1     1193        0
+  CTE Scan                                                               19.89         1        1      881        0
+  WindowAgg                                                               1.61         8        1      312        0
+  Incremental Sort                                                        1.59        15        1      312        0
+  Subquery Scan                                                           1.54        15        1      312        0
+  WindowAgg                                                               1.53        15        1      312        0
+  Sort                                                                    1.50        15        1      312        0
+  Subquery Scan                                                           1.48        15        1      312        0
+  Unique                                                                  1.46        15        1      312        0
+  Sort                                                                    1.45        17        1      312        0
+  Nested Loop                                                             1.40        17        1      312        0
+  Nested Loop                                                             0.92        17        1      312        0
+  Limit                                                                   0.73        17      122      312        0
+  Result                                                                  0.73        17      122      312        0
+  Index Scan directory_objects_by_guid directory_objects                     0.62        17       78      312        0
+
+== scoped / nomatch · 15 queries · medians in ms
+handler end to end 18.4 · statement (planning + execution, EXPLAIN-instrumented) 12.2 · handler minus statement 6.1
+planning 8.5 · execution 3.8 · JIT 0.0 · posting rows read 1896
+first query "74243q999": JIT functions 0 · posting scan "Index Only Scan inventory_search_trigrams_pkey" · heap fetches 2 · seq scans [] · settings map[]
+  node                               relation         cte                   ms      rows    loops      hit     read
+  Sort                                                                    2.65         3        1      169        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.03         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.02         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_exact             0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.00         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.02         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Index Scan inventory_search_keys_by_key keys             m_prefix            0.01         0        1        3        0
+  Limit                                               m_fuzzy             1.95        11        1      103        0
+  Limit                                               m_fuzzy             1.94        11        1      103        0
+  Nested Loop                                         m_fuzzy             1.94        11        1      103        0
+  Aggregate                                           m_fuzzy             1.54        13        1       51        0
+  Index Only Scan inventory_search_trigrams_pkey trigrams         m_fuzzy             0.49      1896        1       51        0
+  Index Scan inventory_search_keys_tenant_key_id_key keys             m_fuzzy             0.35        11       13       52        0
+  Result                                              ceil                2.14         1        1      145        0
+  Aggregate                                           ceil                1.96         1        1      103        0
+  CTE Scan                                            ceil                1.96        11        1      103        0
+  Nested Loop                                                             2.60         3        1      169        0
+  CTE Scan                                                                2.14         1        1      145        0
+  Index Scan directory_objects_by_guid directory_objects                     0.09         3        6       24        0
