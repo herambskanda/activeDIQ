@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/store"
+	"github.com/skenzeriq/activediq/internal/platform/store/reportsql"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 )
 
@@ -101,7 +103,7 @@ func profile(t *testing.T, s *storetest.Server, n, ceil int) {
 			for i := 0; i < 5; i++ {
 				srv.post(caller, c.texts[(k+i)%len(c.texts)], 0)
 			}
-			var hand, stmt, plan, jit, exec, post []float64
+			var hand, stmt, plan, jit, exec, post, inSearch, inMeta, inTx []float64
 			timeouts := 0
 			var first planFacts
 			for i := 0; i < k; i++ {
@@ -110,6 +112,10 @@ func profile(t *testing.T, s *storetest.Server, n, ceil int) {
 				if code != 200 && !timedOut(code, body) {
 					t.Fatalf("%s %s %q: status %d", caller, c.name, text, code)
 				}
+				// The handler's own steps, timed one by one in one tenant transaction (same order as search.Service):
+				// the search statement, the metadata read, and what is left of the transaction (begin, tenant, commit).
+				ts, tm, tt := w.components(srv, sc[caller], text)
+				inSearch, inMeta, inTx = append(inSearch, ts), append(inMeta, tm), append(inTx, tt)
 				f := w.explain(sc[caller], text, ceil)
 				if i == 0 {
 					first = f
@@ -132,6 +138,7 @@ func profile(t *testing.T, s *storetest.Server, n, ceil int) {
 			}
 			say("timed-out 503 responses excluded from the handler median: %d of %d", timeouts, k)
 			say("handler end to end %.1f · statement (planning + execution, EXPLAIN-instrumented) %.1f · handler minus statement %.1f", median(hand), median(stmt), median(hand)-median(stmt))
+			say("handler steps in one transaction (JIT off) · Index.Search %.1f · SearchMetadata %.1f · transaction overhead %.1f", median(inSearch), median(inMeta), median(inTx))
 			say("planning %.1f · execution %.1f · JIT %.1f · posting rows read %.0f", median(plan), median(exec), median(jit), median(post))
 			say("first query %q: JIT functions %.0f · posting scan %q · heap fetches %.0f · seq scans %v · settings %v", c.texts[0], first.jitFuncs, first.postScan, first.postHeapFetches, first.seqScans, first.settings)
 			say("  %-34s %-16s %-14s %9s %9s %8s %8s %8s", "node", "relation", "cte", "ms", "rows", "loops", "hit", "read")
@@ -144,4 +151,30 @@ func profile(t *testing.T, s *storetest.Server, n, ceil int) {
 			}
 		}
 	}
+}
+
+// components runs what the handler's transaction runs, step by step, and returns milliseconds for Index.Search,
+// SearchMetadata, and the rest of the transaction (begin, tenant setting, commit). Freshness and the HTTP layer are
+// outside it: what is left of the handler time is theirs.
+func (w *world) components(srv *server, scope authz.ReadScope, text string) (search, meta, rest float64) {
+	ctx := context.Background()
+	t0 := time.Now()
+	var ds, dm time.Duration
+	if err := w.db.WithTenant(ctx, w.tid, func(ctx context.Context, tx store.Tx) error {
+		a := time.Now()
+		res, err := srv.ix.Search(ctx, tx, w.tid, reportsql.SearchScopes{"directory.read": scope}, inventory.SearchRequest{Text: text, GroupLimit: 5})
+		ds = time.Since(a)
+		if err != nil {
+			return err
+		}
+		b := time.Now()
+		_, err = srv.ix.SearchMetadata(ctx, tx, w.tid, scope, time.Now(), res.Hits)
+		dm = time.Since(b)
+		return err
+	}); err != nil {
+		w.t.Fatalf("components %q: %v", text, err)
+	}
+	total := time.Since(t0)
+	ms := func(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
+	return ms(ds), ms(dm), ms(total - ds - dm)
 }
