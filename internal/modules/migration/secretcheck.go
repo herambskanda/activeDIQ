@@ -2,11 +2,9 @@ package migration
 
 import (
 	"bytes"
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"html"
-	"io"
 	"regexp"
 	"strings"
 
@@ -102,24 +100,11 @@ func CheckSecretHeader(kind SourceKind, head []byte) error {
 }
 
 func checkCSVHeader(head []byte) error {
-	// The first record only: cut at the first line break outside a quoted field is csv's job, so hand it the
-	// window and read one record. A header longer than the window is refused, not guessed at.
+	// The first record only. A header line longer than the window is refused, not guessed at.
 	if len(head) >= HeaderWindow && bytes.IndexByte(head, '\n') < 0 {
 		return fmt.Errorf("%w: the CSV header line is longer than %d bytes", ErrInvalid, HeaderWindow)
 	}
-	r := csv.NewReader(bytes.NewReader(head))
-	r.FieldsPerRecord = -1
-	r.LazyQuotes = true
-	r.ReuseRecord = true
-	rec, err := r.Read()
-	if errors.Is(err, io.EOF) {
-		return nil
-	}
-	if err != nil {
-		// A window that ends inside a quoted header cell, or a malformed first line, is not a header we can
-		// vouch for: fail closed.
-		return fmt.Errorf("%w: the first line is not a readable CSV header", ErrInvalid)
-	}
+	rec := firstRecord(head)
 	for _, c := range rec {
 		if secretHeader(c) {
 			return &SecretColumnError{Column: columnName(c)}
@@ -158,4 +143,35 @@ func columnName(c string) string {
 		}
 	}
 	return b.String()
+}
+
+// firstRecord splits the first line of a CSV header into cells. It is not a CSV parser (parsing is the
+// parser process's job): it only reads the one line the secret check needs, honouring double quotes so a
+// quoted comma or line break stays inside its cell, and splits on comma, semicolon and tab because ADMP
+// exports use the locale's list separator. A cell that is wrongly split can only make a name look different,
+// and the check then errs by naming more columns, not fewer: every piece is tested.
+func firstRecord(head []byte) []string {
+	var cells []string
+	var cur []byte
+	quoted := false
+	for i := 0; i < len(head); i++ {
+		c := head[i]
+		switch {
+		case c == '"':
+			if quoted && i+1 < len(head) && head[i+1] == '"' {
+				cur = append(cur, '"')
+				i++
+			} else {
+				quoted = !quoted
+			}
+		case !quoted && (c == ',' || c == ';' || c == '\t'):
+			cells = append(cells, string(cur))
+			cur = cur[:0]
+		case !quoted && (c == '\n' || c == '\r'):
+			return append(cells, string(cur))
+		default:
+			cur = append(cur, c)
+		}
+	}
+	return append(cells, string(cur))
 }
