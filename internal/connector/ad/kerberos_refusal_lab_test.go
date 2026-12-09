@@ -82,8 +82,8 @@ func TestLabKeytabUnknownPrincipalIsRefused(t *testing.T) {
 
 // The Samba KDC accepts the pre-authentication (the key is right) and encrypts the AS-REP under the
 // kvno it holds. A keytab entry with another kvno cannot open it: go-krb5 fails with no KDC code, and
-// the connector must still call that a refusal (the keytab does not match the account).
-func TestLabKeytabWrongKvnoIsRefused(t *testing.T) {
+// the connector must call that transient, never a latch (rotation or replication lag looks the same).
+func TestLabKeytabWrongKvnoIsTransient(t *testing.T) {
 	err := openWithKeytab(t, func(kt *keytab.Keytab, _ *Kerberos) {
 		for i := range kt.Entries {
 			kt.Entries[i].KVNO8 = 77
@@ -91,8 +91,8 @@ func TestLabKeytabWrongKvnoIsRefused(t *testing.T) {
 		}
 	})
 	logCase(t, err)
-	if err == nil || !CredentialRefused(err) {
-		t.Fatalf("a keytab that cannot open the AS-REP must be a refusal: %v", err)
+	if err == nil || CredentialRefused(err) || CredentialUnclassified(err) {
+		t.Fatalf("a keytab that cannot open the AS-REP must be transient: %v", err)
 	}
 }
 

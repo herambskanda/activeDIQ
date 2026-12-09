@@ -30,12 +30,13 @@ it returns a fixed `Detail` with at most the numeric code.
 | --- | --- | --- | --- |
 | Wrong key (key bytes differ) | `KDC_Error ... KRB Error: (24) KDC_ERR_PREAUTH_FAILED` after the pre-auth retry | 24 | refused, `kdc code 24` |
 | Unknown principal | `KDC_Error ... KRB Error: (6) KDC_ERR_C_PRINCIPAL_UNKNOWN` | 6 | refused, `kdc code 6` |
-| Wrong kvno (right key, other kvno in the keytab) | `AS_REP is not valid or client password/keytab incorrect < ... matching key not found in keytab` | none: raised client-side after the KDC accepted the pre-auth | refused, `reply not decryptable` |
+| Wrong kvno (right key, other kvno in the keytab) | `AS_REP is not valid or client password/keytab incorrect < ... matching key not found in keytab` | none: raised client-side after the KDC accepted the pre-auth | transient: backoff, never latches (`reply not decryptable`) |
 | KDC down (nothing listening) | `communication error with KDC via TCP: ...` | none | `gssapi handshake failed`: neither refused nor unclassified |
 | Clock skew | not reproducible on Samba (no clock control in the lab). A fake KDC answering `KRB_AP_ERR_SKEW` (37) is covered by `TestHandshakeClassifiesKDCError`. | 37 | transient: neither refused nor unclassified |
 
-The wrong-kvno row matters: the KDC did not count a failed pre-authentication, but a re-bind every 2 to 10 s
-would never succeed either, so it latches like the others.
+The wrong-kvno row is transient (orchestrator decision, 2026-12-09): the KDC did not count a failed
+pre-authentication, and a key rotation or replication lag gives the same text with a correct keytab, so it
+backs off and never latches. KDC codes 24 and 6 still latch.
 
 ## Corrections to the plan table (decision 2)
 
@@ -46,6 +47,6 @@ The plan listed code numbers from memory; the pinned library constants (`iana/er
 
 ## Pinning
 
-- `TestLabKeytabWrongKeyIsRefused`, `TestLabKeytabUnknownPrincipalIsRefused`, `TestLabKeytabWrongKvnoIsRefused`
+- `TestLabKeytabWrongKeyIsRefused`, `TestLabKeytabUnknownPrincipalIsRefused`, `TestLabKeytabWrongKvnoIsTransient`
   and `TestLabKDCDownIsNeitherRefusedNorUnclassified` (build tag `lab`) fail when a library bump changes any row.
-- `TestKRBErrorCodeExtraction` and `TestReplyNotDecryptableIsRefused` pin the text formats without a lab.
+- `TestKRBErrorCodeExtraction` and `TestReplyNotDecryptableIsTransient` pin the text formats without a lab.

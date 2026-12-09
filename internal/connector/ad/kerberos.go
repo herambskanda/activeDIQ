@@ -299,8 +299,10 @@ var krbCodeRe = regexp.MustCompile(`KRB Error: (?:\((\d{1,9})\)|Unknown ErrorCod
 
 // krbErrorCode returns the KDC error code behind err. The pinned go-krb5 flattens a KRB-ERROR from
 // the AS exchange into a krberror string (no Unwrap), so the typed value is used where it survives
-// and the leading "KRB Error:" text otherwise. The first match is the KDC's code: any KDC-supplied
-// e-text follows it. ok is false when err carries no KDC code (a network failure, say).
+// and the "KRB Error:" text otherwise. The library puts the principal and SPN text before the KDC's
+// own error, so the LAST match is the KDC's code, never a look-alike inside a principal name (the
+// KDC's own e-text follows its code, but the KDC already chooses the code, so it gains nothing).
+// ok is false when err carries no KDC code (a network failure, say).
 func krbErrorCode(err error) (int32, bool) {
 	if err == nil {
 		return 0, false
@@ -309,10 +311,11 @@ func krbErrorCode(err error) (int32, bool) {
 	if errors.As(err, &ke) {
 		return ke.ErrorCode, true
 	}
-	m := krbCodeRe.FindStringSubmatch(err.Error())
-	if m == nil {
+	all := krbCodeRe.FindAllStringSubmatch(err.Error(), -1)
+	if len(all) == 0 {
 		return 0, false
 	}
+	m := all[len(all)-1]
 	digits := m[1]
 	if digits == "" {
 		digits = m[2]
@@ -325,8 +328,9 @@ func krbErrorCode(err error) (int32, bool) {
 }
 
 // replyNotDecryptable is the pinned go-krb5's text when the KDC accepted the pre-authentication but the
-// keytab holds no key for the kvno and etype of the AS-REP (client/as_xchange.go): the keytab does not
-// match the account. The lab test TestLabKeytabWrongKvnoIsRefused pins it to the library version.
+// keytab holds no key for the kvno and etype of the AS-REP (client/as_xchange.go). It is transient, not
+// a refusal: a key rotation or replication lag gives the same text with a correct keytab, and the KDC
+// counted no failed pre-authentication. The lab test TestLabKeytabWrongKvnoIsTransient pins it.
 const replyNotDecryptable = "AS_REP is not valid or client password/keytab incorrect"
 
 // classifyHandshakeError turns a non-LDAP handshake failure into the package error. The text is
@@ -336,9 +340,7 @@ func classifyHandshakeError(err error) error {
 	code, ok := krbErrorCode(err)
 	if !ok {
 		if strings.Contains(err.Error(), replyNotDecryptable) {
-			e := fail(CodeBindFailed, "kerberos credential refused (reply not decryptable)", nil).(*Error)
-			e.refused = true
-			return e
+			return fail(CodeBindFailed, "kerberos reply not decryptable", nil)
 		}
 		return fail(CodeBindFailed, "gssapi handshake failed", nil)
 	}
