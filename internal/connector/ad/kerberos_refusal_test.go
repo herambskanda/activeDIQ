@@ -220,3 +220,20 @@ func TestKRBErrorCodeExtraction(t *testing.T) {
 		}
 	}
 }
+
+// A KDC that accepts the pre-authentication but whose reply the keytab cannot open (no entry for
+// the kvno and etype the KDC used) fails inside go-krb5 with no KDC code. It is a credential
+// failure, not a network one: the keytab on disk does not match the account. The text below is what
+// the pinned library returns (recorded on Samba in the lab test TestLabKeytabWrongKvnoIsRefused).
+func TestReplyNotDecryptableIsRefused(t *testing.T) {
+	raw := errors.New(`service ticket for "ldap/dc1.example": [Root cause: Decrypting_Error] KRBMessage_Handling_Error: AS Exchange Error: AS_REP is not valid or client password/keytab incorrect < Decrypting_Error: error decrypting EncPart of AS_REP < Decrypting_Error: error decrypting AS_REP encrypted part: matching key not found in keytab. Looking for "svc" realm: EXAMPLE kvno: 3 etype: 18`)
+	err := classifyHandshakeError(raw)
+	if !CredentialRefused(err) || CredentialUnclassified(err) || CodeOf(err) != CodeBindFailed {
+		t.Fatalf("want a refusal, got %v", err)
+	}
+	for _, leak := range []string{"svc", "EXAMPLE", "dc1", "kvno"} {
+		if strings.Contains(err.Error(), leak) {
+			t.Errorf("error text carries %q: %v", leak, err)
+		}
+	}
+}

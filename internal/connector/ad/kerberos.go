@@ -324,12 +324,22 @@ func krbErrorCode(err error) (int32, bool) {
 	return int32(n), true
 }
 
+// replyNotDecryptable is the pinned go-krb5's text when the KDC accepted the pre-authentication but the
+// keytab holds no key for the kvno and etype of the AS-REP (client/as_xchange.go): the keytab does not
+// match the account. The lab test TestLabKeytabWrongKvnoIsRefused pins it to the library version.
+const replyNotDecryptable = "AS_REP is not valid or client password/keytab incorrect"
+
 // classifyHandshakeError turns a non-LDAP handshake failure into the package error. The text is
 // fixed and value-free: only a numeric KDC code is added, never the library's text, which carries
 // the principal, realm and SPN.
 func classifyHandshakeError(err error) error {
 	code, ok := krbErrorCode(err)
 	if !ok {
+		if strings.Contains(err.Error(), replyNotDecryptable) {
+			e := fail(CodeBindFailed, "kerberos credential refused (reply not decryptable)", nil).(*Error)
+			e.refused = true
+			return e
+		}
 		return fail(CodeBindFailed, "gssapi handshake failed", nil)
 	}
 	n := strconv.Itoa(int(code))
