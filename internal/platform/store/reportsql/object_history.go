@@ -47,6 +47,9 @@ var (
 // historyChangeKinds is the closed set of change kinds a filter may name (migration 0118).
 var historyChangeKinds = []string{"created", "edited", "moved", "renamed", "deleted", "credential", "permissions", "unknown"}
 
+// ValidObjectChangeKind reports whether k is a change kind a history filter may name.
+func ValidObjectChangeKind(k string) bool { return slices.Contains(historyChangeKinds, k) }
+
 // NewObjectHistorySource checks every identifier against the schema and quotes it once. Both anchors are over
 // directory_objects.
 func NewObjectHistorySource(sch Schema, objects, members report.Anchor) (ObjectHistorySource, error) {
