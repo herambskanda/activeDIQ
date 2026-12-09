@@ -2284,5 +2284,27 @@ must_fail_with "compat-files on a deleted help-desk grant test" "No such file|FA
 must_fail_with "compat-files on an emptied pin list" "missing or empty" tools/ci/compat-files.sh "$cf"
 must_pass "compat-files on this tree" tools/ci/compat-files.sh
 
+# The same edit committed together with its pin line: only the merge-base comparison catches it.
+cg="$tmp/compat-git"
+mkdir -p "$cg/internal/platform/operation" "$cg/internal/modules/helpdesk"
+cp internal/platform/operation/o8_compat_files.sha256 "$cg/internal/platform/operation/"
+cp internal/modules/helpdesk/grant_test.go "$cg/internal/modules/helpdesk/"
+cgit() { git -C "$cg" -c user.name=proof -c user.email=proof@example.invalid "$@"; }
+cgit init -q -b main && cgit add -A && cgit commit -q -m base && cgit checkout -q -b topic
+must_pass "compat-files on a clean branch with git history" tools/ci/compat-files.sh "$cg"
+echo "// an edit that makes a composite change pass" >>"$cg/internal/modules/helpdesk/grant_test.go"
+(cd "$cg" && sha256sum internal/modules/helpdesk/grant_test.go >internal/platform/operation/o8_compat_files.sha256)
+cgit commit -q -am "edit file and its pin together"
+must_fail_with "compat-files on a file edited together with its pin line" "pin removed or changed since the merge base" tools/ci/compat-files.sh "$cg"
+cgit reset -q --hard main
+echo "// x" >>"$cg/internal/modules/helpdesk/grant_test.go"
+(cd "$cg" && sha256sum internal/modules/helpdesk/grant_test.go >internal/platform/operation/o8_compat_files.sha256)
+must_fail_with "compat-files on an uncommitted edit whose pin line was replaced" "pin removed or changed since the merge base" tools/ci/compat-files.sh "$cg"
+cgit reset -q --hard main
+echo "0000000000000000000000000000000000000000000000000000000000000000  internal/modules/helpdesk/other_test.go" >>"$cg/internal/platform/operation/o8_compat_files.sha256"
+: >"$cg/internal/modules/helpdesk/other_test.go"
+sed -i 's/^0\{64\}/'"$(sha256sum <"$cg/internal/modules/helpdesk/other_test.go" | cut -d' ' -f1)"'/' "$cg/internal/platform/operation/o8_compat_files.sha256"
+must_pass "compat-files when a new pinned file is only added" tools/ci/compat-files.sh "$cg"
+
 if [ "$fails" -ne 0 ]; then echo "ci-proof: $fails proof(s) failed" >&2; exit 1; fi
 echo "ci-proof: every gate rejects its violation and accepts clean input"
