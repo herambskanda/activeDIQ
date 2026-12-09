@@ -192,3 +192,29 @@ func TestReadObject_Ambiguous(t *testing.T) {
 		}
 	})
 }
+
+// C2: the container's name comes from the object's own row through the masked path, so a scope that reaches the
+// object but not its container (a subtree rooted at the object itself) never learns the container's name.
+func TestReadObject_ParentNameNotFromHiddenParent(t *testing.T) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		e.hStructure(t, e.adA)
+		u := hUser{guid: hGUID(1, 1), sam: "pexample", rid: 2001, read: 15}.obs()
+		if _, err := e.populate(t, e.adA, hBase, u); err != nil {
+			t.Fatal(err)
+		}
+		r := e.objectReader(t)
+		own := authztest.ReadScope(authz.ScopeGrant{Include: []authz.ScopeTerm{{Kind: authz.TermSubtree, Connection: rpID(string(e.adA)), Root: rpID(hGUID(1, 1))}}})
+		got, err := e.readObject(t, r, e.a, own, objReq("users", hGUID(1, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.ParentName != "" {
+			t.Errorf("parent name %q leaked to a scope that does not reach the container", got.ParentName)
+		}
+		inScope, err := e.readObject(t, r, e.a, e.scopeOU(e.adA), objReq("users", hGUID(1, 1)))
+		if err != nil || inScope.ParentName != "People" {
+			t.Errorf("in scope: %q, %v", inScope.ParentName, err)
+		}
+	})
+}

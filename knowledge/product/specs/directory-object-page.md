@@ -374,9 +374,9 @@ Test paths are repo-relative; "pg" tests need Postgres. S1 delivers 26 to 28 and
 | --- | --- | --- |
 | 1 | A user in scope, `GET /directory/objects/users/{guid}`: 200 with the kind fields | `TestReadObject_InScope` (`internal/directory/inventory/object_test.go`, pg) |
 | 2 | An object outside scope: 404 whose body, without `instance` and `traceId`, equals that of a missing GUID | `TestReadObject_ScopeMissEqualsMissing` (pg, Strict) |
-| 3 | A GUID of another tenant: the same 404 | `TestReadObject_OtherTenant` (pg, RLS) |
-| 4 | A token principal: 403 as search | `TestGetDirectoryObject_TokenRefused` (`internal/modules/directory/object_handler_test.go`) |
-| 5 | A group GUID under `/users/`: 404 | `TestReadObject_KindMismatch` |
+| 3 | A GUID of another tenant: the same 404 | `TestReadObject_ScopeMissEqualsMissing`, case `other_tenant` (pg, RLS) |
+| 4 | A token principal: 403 as search | `TestGetDirectoryObjectRefusesBeforeTheServiceIsReached` (`internal/modules/directory/object_handler_test.go`) |
+| 5 | A group GUID under `/users/`: 404 | `TestReadObject_ScopeMissEqualsMissing`, cases `wrong_kind` and `computer_url` |
 | 6 | 120 changes, limit 50: three pages, newest first, no repeat, no gap, including rows sharing one `observed_at` | `TestCompileObjectHistory_KeysetNoGap`, `TestListObjectChanges_Paging` (pg) |
 | 7 | A cursor from caller A presented by caller B with another scope: 400 `cursor_invalid`, nothing read | `TestListObjectChanges_CursorBoundToScope` (Strict) |
 | 8 | An object moved out of scope: history 404, no earlier row | `TestListObjectChanges_MovedOutOfScope` (Strict) |
@@ -408,7 +408,7 @@ Test paths are repo-relative; "pg" tests need Postgres. S1 delivers 26 to 28 and
 | 34 | A GUID live in two connections: `ambiguous: true` and the newest without `connection`; with it, that row and no flag | `TestReadObject_Ambiguous`, `TestListObjectChanges_Ambiguous` |
 | 35 | A group change with 3 members added, 1 out of scope: counts 2 and 1 not shown, no name out of scope | `TestListObjectChanges_MemberCounts` |
 | 36 | A stale connection: the Stale banner names it and shows the last sync time | `object-page.test.tsx` |
-| 37 | Security conditions C1 to C3: freshness scoped to the object, parent name from the object's own row, `ambiguous` counts admitted rows only | `TestReadObject_FreshnessScopedToObject`, `TestReadObject_ParentNameNotFromHiddenParent`, `TestReadObject_AmbiguousCountsAdmittedOnly` (pg; added by this spec) |
+| 37 | Security conditions C1 to C3: freshness scoped to the object, parent name from the object's own row, `ambiguous` counts admitted rows only | `TestObjectServiceFreshnessIsScopedToTheObject` (`object_handler_test.go`), `TestReadObject_ParentNameNotFromHiddenParent`, `TestReadObject_Ambiguous` (its last case: one admitted connection is not ambiguous) (pg) |
 
 ## 15. Slices and tickets
 
