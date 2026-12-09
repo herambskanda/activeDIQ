@@ -1,17 +1,21 @@
 package ad
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/go-krb5/krb5/client"
 	"github.com/go-krb5/krb5/config"
 	krb5gssapi "github.com/go-krb5/krb5/gssapi"
+	"github.com/go-krb5/krb5/iana/errorcode"
 	"github.com/go-krb5/krb5/iana/etypeID"
 	"github.com/go-krb5/krb5/keytab"
+	"github.com/go-krb5/krb5/messages"
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/skenzeriq/activediq/internal/connector/ad/gssapi"
@@ -260,7 +264,84 @@ func gssapiHandshake(conn *ldap.Conn, k Kerberos, kt *keytab.Keytab, conf *confi
 		if le, ok := err.(*ldap.Error); ok {
 			return fail(CodeBindFailed, "ldap result "+fmt.Sprint(int(le.ResultCode)), nil)
 		}
-		return fail(CodeBindFailed, "gssapi handshake failed", nil)
+		return classifyHandshakeError(err)
 	}
 	return nil
+}
+
+// kdcClass is how a KDC KRB-ERROR is treated by the caller.
+type kdcClass int
+
+const (
+	kdcUnlisted  kdcClass = iota // not in the table: back off, count, latch after repeats
+	kdcRefused                   // the credential is refused: binding again counts towards lockout
+	kdcTransient                 // not the credential's fault: back off
+)
+
+// classifyKDCCode is the closed table of KRB-ERROR codes (RFC 4120 section 7.5.9), confirmed against
+// the pinned go-krb5 constants and the Samba lab (evidence: knowledge/development/evidence/m2a-f1-s1-krb-errors.md).
+func classifyKDCCode(code int32) kdcClass {
+	switch code {
+	case errorcode.KDC_ERR_C_PRINCIPAL_UNKNOWN, errorcode.KDC_ERR_C_OLD_MAST_KVNO, errorcode.KDC_ERR_CLIENT_REVOKED,
+		errorcode.KDC_ERR_KEY_EXPIRED, errorcode.KDC_ERR_PREAUTH_FAILED, errorcode.KRB_AP_ERR_BAD_INTEGRITY,
+		// go-krb5 answers a PREAUTH_REQUIRED itself, so one that reaches us persisted after its retry.
+		errorcode.KDC_ERR_ETYPE_NOSUPP, errorcode.KDC_ERR_PREAUTH_REQUIRED:
+		return kdcRefused
+	case errorcode.KRB_AP_ERR_SKEW, errorcode.KDC_ERR_S_PRINCIPAL_UNKNOWN, errorcode.KDC_ERR_SVC_UNAVAILABLE:
+		return kdcTransient
+	}
+	return kdcUnlisted
+}
+
+// krbCodeRe matches the text of messages.KRBError.Error: "KRB Error: (24) KDC_ERR_..." or, for a code
+// the library does not know, "KRB Error: Unknown ErrorCode 99".
+var krbCodeRe = regexp.MustCompile(`KRB Error: (?:\((\d{1,9})\)|Unknown ErrorCode (\d{1,9}))`)
+
+// krbErrorCode returns the KDC error code behind err. The pinned go-krb5 flattens a KRB-ERROR from
+// the AS exchange into a krberror string (no Unwrap), so the typed value is used where it survives
+// and the leading "KRB Error:" text otherwise. The first match is the KDC's code: any KDC-supplied
+// e-text follows it. ok is false when err carries no KDC code (a network failure, say).
+func krbErrorCode(err error) (int32, bool) {
+	if err == nil {
+		return 0, false
+	}
+	var ke messages.KRBError
+	if errors.As(err, &ke) {
+		return ke.ErrorCode, true
+	}
+	m := krbCodeRe.FindStringSubmatch(err.Error())
+	if m == nil {
+		return 0, false
+	}
+	digits := m[1]
+	if digits == "" {
+		digits = m[2]
+	}
+	n, perr := strconv.ParseInt(digits, 10, 32)
+	if perr != nil {
+		return 0, false
+	}
+	return int32(n), true
+}
+
+// classifyHandshakeError turns a non-LDAP handshake failure into the package error. The text is
+// fixed and value-free: only a numeric KDC code is added, never the library's text, which carries
+// the principal, realm and SPN.
+func classifyHandshakeError(err error) error {
+	code, ok := krbErrorCode(err)
+	if !ok {
+		return fail(CodeBindFailed, "gssapi handshake failed", nil)
+	}
+	n := strconv.Itoa(int(code))
+	switch classifyKDCCode(code) {
+	case kdcRefused:
+		e := fail(CodeBindFailed, "kerberos credential refused (kdc code "+n+")", nil).(*Error)
+		e.refused = true
+		return e
+	case kdcTransient:
+		return fail(CodeBindFailed, "kerberos kdc error (kdc code "+n+")", nil)
+	}
+	e := fail(CodeBindFailed, "kerberos kdc error not classified (kdc code "+n+")", nil).(*Error)
+	e.unclassified = true
+	return e
 }
