@@ -102,6 +102,7 @@ func profile(t *testing.T, s *storetest.Server, n, ceil int) {
 				srv.post(caller, c.texts[(k+i)%len(c.texts)], 0)
 			}
 			var hand, stmt, plan, jit, exec, post []float64
+			timeouts := 0
 			var first planFacts
 			for i := 0; i < k; i++ {
 				text := c.texts[i]
@@ -113,7 +114,12 @@ func profile(t *testing.T, s *storetest.Server, n, ceil int) {
 				if i == 0 {
 					first = f
 				}
-				hand = append(hand, float64(d.Microseconds())/1000)
+				// A timed-out 503 is not a latency sample: it is counted and left out of the handler median.
+				if code != 200 {
+					timeouts++
+				} else {
+					hand = append(hand, float64(d.Microseconds())/1000)
+				}
 				stmt = append(stmt, f.planMS+f.execTimeMS)
 				plan = append(plan, f.planMS)
 				exec = append(exec, f.execTimeMS)
@@ -121,6 +127,10 @@ func profile(t *testing.T, s *storetest.Server, n, ceil int) {
 				post = append(post, f.postRows)
 			}
 			say("\n== %s / %s · %d queries · medians in ms", caller, c.name, k)
+			if len(hand) == 0 {
+				t.Fatalf("%s %s: every query timed out", caller, c.name)
+			}
+			say("timed-out 503 responses excluded from the handler median: %d of %d", timeouts, k)
 			say("handler end to end %.1f · statement (planning + execution, EXPLAIN-instrumented) %.1f · handler minus statement %.1f", median(hand), median(stmt), median(hand)-median(stmt))
 			say("planning %.1f · execution %.1f · JIT %.1f · posting rows read %.0f", median(plan), median(exec), median(jit), median(post))
 			say("first query %q: JIT functions %.0f · posting scan %q · heap fetches %.0f · seq scans %v · settings %v", c.texts[0], first.jitFuncs, first.postScan, first.postHeapFetches, first.seqScans, first.settings)
