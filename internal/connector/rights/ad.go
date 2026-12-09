@@ -424,6 +424,17 @@ func (c *adCheck) cannot(check v1.VerificationCheck, obj *adguid.GUID, err error
 		f.Object = pbGuid(*obj)
 		f.ObjectDomainSid = c.domainSid()
 	}
+	// The server refuses a run holding a finding without a fingerprint, or two with one. seenFP is
+	// shared with add(): a fingerprint covers the code, and only cannot() emits CodeUnverifiedAD, so
+	// neither can suppress the other's finding.
+	f.Fingerprint = Fingerprint(f, "")
+	if c.seenFP == nil {
+		c.seenFP = map[string]bool{}
+	}
+	if c.seenFP[string(f.Fingerprint)] {
+		return
+	}
+	c.seenFP[string(f.Fingerprint)] = true
 	c.out = append(c.out, Finding{RightsFinding: f})
 }
 

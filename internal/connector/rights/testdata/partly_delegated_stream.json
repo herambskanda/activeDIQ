@@ -1,0 +1,285 @@
+[
+ {
+  "header": {
+   "verificationId": {
+    "value": "AAAAYwAAAAAAAAAAAAAAww=="
+   },
+   "checkListVersion": "1",
+   "startedAt": "2023-11-14T22:13:20Z",
+   "identity": {
+    "ad": {
+     "objectGuid": {
+      "value": "AAAADgAAAAAAAAAAAAAApQ=="
+     },
+     "objectSid": {
+      "value": "AQUAAAAAAAUVAAAAAQAAAAIAAAADAAAAUQQAAA=="
+     }
+    }
+   }
+  }
+ },
+ {
+  "findings": {
+   "findings": [
+    {
+     "check": "VERIFICATION_CHECK_V8_READ_SUFFICIENCY",
+     "kind": "FINDING_KIND_COULD_NOT_VERIFY",
+     "severity": "FINDING_SEVERITY_BLOCK",
+     "code": "unverified.ad",
+     "object": {
+      "value": "AAAAEwAAAAAAAAAAAAAApQ=="
+     },
+     "objectDomainSid": {
+      "value": "AQQAAAAAAAUVAAAAAQAAAAIAAAADAAAA"
+     },
+     "fingerprint": "ya9t2PFv9KiaLGEjad3MF0AG8ISjz+2KEoEwGxxQcdc="
+    },
+    {
+     "check": "VERIFICATION_CHECK_V9_EXCESS_IN_MANAGED_OUS",
+     "kind": "FINDING_KIND_MISSING_RIGHT",
+     "severity": "FINDING_SEVERITY_WARN",
+     "code": "missing.family_right",
+     "object": {
+      "value": "AAAAEgAAAAAAAAAAAAAApQ=="
+     },
+     "objectDomainSid": {
+      "value": "AQQAAAAAAAUVAAAAAQAAAAIAAAADAAAA"
+     },
+     "right": {
+      "ad": {
+       "kind": "AD_RIGHT_KIND_CREATE_CHILD",
+       "objectType": {
+        "value": "AAAAEAAAAAAAAAAAAAAApQ=="
+       },
+       "accessMask": 1,
+       "objectTypeName": "user"
+      }
+     },
+     "source": {
+      "expectedBy": "RIGHTS_FAMILY_AD_R3_USER_LIFECYCLE"
+     },
+     "family": "RIGHTS_FAMILY_AD_R3_USER_LIFECYCLE",
+     "fingerprint": "uqFlpr0VKP+yXpHYED++cH4kk22ckAoxmTQ0nDn3DTE="
+    },
+    {
+     "check": "VERIFICATION_CHECK_V9_EXCESS_IN_MANAGED_OUS",
+     "kind": "FINDING_KIND_MISSING_RIGHT",
+     "severity": "FINDING_SEVERITY_WARN",
+     "code": "missing.family_right",
+     "object": {
+      "value": "AAAAEgAAAAAAAAAAAAAApQ=="
+     },
+     "objectDomainSid": {
+      "value": "AQQAAAAAAAUVAAAAAQAAAAIAAAADAAAA"
+     },
+     "right": {
+      "ad": {
+       "kind": "AD_RIGHT_KIND_DELETE_CHILD",
+       "objectType": {
+        "value": "AAAAEAAAAAAAAAAAAAAApQ=="
+       },
+       "accessMask": 2,
+       "objectTypeName": "user"
+      }
+     },
+     "source": {
+      "expectedBy": "RIGHTS_FAMILY_AD_R3_USER_LIFECYCLE"
+     },
+     "family": "RIGHTS_FAMILY_AD_R3_USER_LIFECYCLE",
+     "fingerprint": "ATvUv+L3p4ELUgI9RXlXCfSJJeERLIR9e/lLhqKKhc4="
+    },
+    {
+     "check": "VERIFICATION_CHECK_V9_EXCESS_IN_MANAGED_OUS",
+     "kind": "FINDING_KIND_MISSING_RIGHT",
+     "severity": "FINDING_SEVERITY_WARN",
+     "code": "missing.family_right",
+     "object": {
+      "value": "AAAAEgAAAAAAAAAAAAAApQ=="
+     },
+     "objectDomainSid": {
+      "value": "AQQAAAAAAAUVAAAAAQAAAAIAAAADAAAA"
+     },
+     "right": {
+      "ad": {
+       "kind": "AD_RIGHT_KIND_CONTROL_ACCESS",
+       "objectType": {
+        "value": "ACmVcCRtEdCnaACqAG4FKQ=="
+       },
+       "accessMask": 256
+      }
+     },
+     "source": {
+      "expectedBy": "RIGHTS_FAMILY_AD_R5_PASSWORD_RESET"
+     },
+     "family": "RIGHTS_FAMILY_AD_R5_PASSWORD_RESET",
+     "fingerprint": "6CoWsp9ox267bQJLEHla3WTPU4PFFSZrYr/QmiTziO0="
+    },
+    {
+     "check": "VERIFICATION_CHECK_V9_EXCESS_IN_MANAGED_OUS",
+     "kind": "FINDING_KIND_MISSING_RIGHT",
+     "severity": "FINDING_SEVERITY_WARN",
+     "code": "missing.family_right",
+     "object": {
+      "value": "AAAAEgAAAAAAAAAAAAAApQ=="
+     },
+     "objectDomainSid": {
+      "value": "AQQAAAAAAAUVAAAAAQAAAAIAAAADAAAA"
+     },
+     "right": {
+      "ad": {
+       "kind": "AD_RIGHT_KIND_CONTROL_ACCESS",
+       "objectType": {
+        "value": "ACmVcCRtEdCnaACqAG4FKQ=="
+       },
+       "accessMask": 256
+      }
+     },
+     "source": {
+      "expectedBy": "RIGHTS_FAMILY_AD_R7_COMPUTERS"
+     },
+     "family": "RIGHTS_FAMILY_AD_R7_COMPUTERS",
+     "fingerprint": "k0H03OIWrZ3r4CJS1N0f1h22IMmLzm3RTYoc6lp2pQw="
+    },
+    {
+     "check": "VERIFICATION_CHECK_V9_EXCESS_IN_MANAGED_OUS",
+     "kind": "FINDING_KIND_MISSING_RIGHT",
+     "severity": "FINDING_SEVERITY_WARN",
+     "code": "missing.family_right",
+     "object": {
+      "value": "AAAAEgAAAAAAAAAAAAAApQ=="
+     },
+     "objectDomainSid": {
+      "value": "AQQAAAAAAAUVAAAAAQAAAAIAAAADAAAA"
+     },
+     "right": {
+      "ad": {
+       "kind": "AD_RIGHT_KIND_CREATE_CHILD",
+       "objectType": {
+        "value": "AAAAEQAAAAAAAAAAAAAApQ=="
+       },
+       "accessMask": 1,
+       "objectTypeName": "computer"
+      }
+     },
+     "source": {
+      "expectedBy": "RIGHTS_FAMILY_AD_R7_COMPUTERS"
+     },
+     "family": "RIGHTS_FAMILY_AD_R7_COMPUTERS",
+     "fingerprint": "FDD84r4XCZGEus20CZA5Ni1vFrem5DOoJSL2qW1+QCU="
+    },
+    {
+     "check": "VERIFICATION_CHECK_V9_EXCESS_IN_MANAGED_OUS",
+     "kind": "FINDING_KIND_COULD_NOT_VERIFY",
+     "severity": "FINDING_SEVERITY_BLOCK",
+     "code": "unverified.ad",
+     "object": {
+      "value": "AAAAEwAAAAAAAAAAAAAApQ=="
+     },
+     "objectDomainSid": {
+      "value": "AQQAAAAAAAUVAAAAAQAAAAIAAAADAAAA"
+     },
+     "fingerprint": "ufCd7PuBLuwLUPc78bVDSO4a4kBW1fEV66V210uqMHU="
+    }
+   ]
+  }
+ },
+ {
+  "tier0Set": {
+   "members": [
+    {
+     "object": {
+      "value": "AAAADAAAAAAAAAAAAAAApQ=="
+     },
+     "basis": [
+      "TIER0_BASIS_C1_PROTECTED_GROUP"
+     ]
+    },
+    {
+     "object": {
+      "value": "AAAADQAAAAAAAAAAAAAApQ=="
+     },
+     "basis": [
+      "TIER0_BASIS_C3_ADMIN_SD_HOLDER"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "completed": {
+   "verdict": "VERIFICATION_VERDICT_COULD_NOT_VERIFY",
+   "checks": [
+    {
+     "check": "VERIFICATION_CHECK_V5_IDENTITY",
+     "outcome": "CHECK_OUTCOME_PASS"
+    },
+    {
+     "check": "VERIFICATION_CHECK_V7_OVER_PRIVILEGE",
+     "outcome": "CHECK_OUTCOME_PASS"
+    },
+    {
+     "check": "VERIFICATION_CHECK_V8_READ_SUFFICIENCY",
+     "outcome": "CHECK_OUTCOME_COULD_NOT_VERIFY",
+     "error": {
+      "code": "ERROR_CODE_PROVIDER_FAILURE",
+      "retry": "RETRY_ADVICE_SAME_DC_AFTER_BACKOFF",
+      "message": "an Entra read for this check failed"
+     }
+    },
+    {
+     "check": "VERIFICATION_CHECK_V9_EXCESS_IN_MANAGED_OUS",
+     "outcome": "CHECK_OUTCOME_COULD_NOT_VERIFY",
+     "error": {
+      "code": "ERROR_CODE_PROVIDER_FAILURE",
+      "retry": "RETRY_ADVICE_SAME_DC_AFTER_BACKOFF",
+      "message": "an Entra read for this check failed"
+     }
+    }
+   ],
+   "completedAt": "2023-11-14T22:13:20Z",
+   "findingCount": 7,
+   "tier0MemberCount": 2,
+   "directoryIdentity": {
+    "adForest": {
+     "forestRootNcGuid": {
+      "value": "AAAABwAAAAAAAAAAAAAAww=="
+     }
+    }
+   },
+   "familyEvidence": [
+    {
+     "family": "RIGHTS_FAMILY_AD_R3_USER_LIFECYCLE",
+     "root": {
+      "value": "AAAAEgAAAAAAAAAAAAAApQ=="
+     }
+    },
+    {
+     "family": "RIGHTS_FAMILY_AD_R5_PASSWORD_RESET",
+     "root": {
+      "value": "AAAAEgAAAAAAAAAAAAAApQ=="
+     }
+    },
+    {
+     "family": "RIGHTS_FAMILY_AD_R7_COMPUTERS",
+     "root": {
+      "value": "AAAAEgAAAAAAAAAAAAAApQ=="
+     }
+    }
+   ],
+   "rootEvaluations": [
+    {
+     "root": {
+      "value": "AAAAEgAAAAAAAAAAAAAApQ=="
+     },
+     "outcome": "ROOT_OUTCOME_EVALUATED"
+    },
+    {
+     "root": {
+      "value": "AAAAEwAAAAAAAAAAAAAApQ=="
+     },
+     "outcome": "ROOT_OUTCOME_UNREADABLE"
+    }
+   ]
+  }
+ }
+]
