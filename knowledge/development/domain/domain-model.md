@@ -1819,15 +1819,14 @@ parameters, data-source rows, or the triggering object) · `steps[]` (Action ID,
 after the previous step) · options (`controlled`, `skip_changed_by_last_run`, `max_objects`) ·
 `execution_owner` (`activediq`, or `external` during migration, MIG-14) · `version` · `state`.
 **Invariants.** I1 Every run produces Operations (X9). Automation is never a side door. I2 It acts
-as itself: the policy is a RoleAssignment subject (DM-36), so its reach is explicit, and DM-36.I1
-stops it from exceeding its grantor's reach. I3 If a run plans more than `max_objects` items, it
+as itself and never on its own authority alone: every run's chain is Requester = the policy owner (a person, who activated it and granted it), Via = the policy, whose RoleAssignment (DM-36) is issued at activation and never exceeds the owner's reach (DM-36.I1); effective authority is the intersection. I3 If a run plans more than `max_objects` items, it
 holds for approval instead of applying (blast-radius guard). The approval is a Request on the
 workflow whose definition matches the hold, or else the kernel's single approval by an account
 holding `operation.approve` over every item's scope that is neither the policy owner nor in the
 initiator chain (ADR-0005 rule 8). I4 While in `shadow`, it plans and
 compares but never applies.
-**Lifecycle.** `draft → shadow → active ⇄ paused → archived` (`shadow` is optional). It is flagged
-`orphaned` when its owner is no longer active. It keeps running, and tenant owners are notified.
+**Lifecycle.** `draft → shadow → active ⇄ paused → archived` (`shadow` is optional). It becomes
+`orphaned` when its owner is inactive, loses the permissions the version needs, or its grant is missing: its grant is revoked, held runs expire (`policy_inactive`), firings are recorded as skipped and their people kept pending, shadow still runs, and tenant owners and `lifecycle.policy.define` holders are alerted daily until a `lifecycle.policy.define` holder takes it over with step-up. An orphaned policy never runs.
 
 ### DM-61 PolicyProgress · T · owner `modules/lifecycle`
 **Definition.** One object's position in a multi-step policy, such as disable → move after 30
