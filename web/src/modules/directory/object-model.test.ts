@@ -1,0 +1,92 @@
+import { describe, expect, it } from "vitest";
+
+import { ApiError } from "../../api/client";
+import { objectFailureOf, objectRouteOf, objectTabOf, overviewRows } from "./object-model";
+
+const GUID = "3f9c1e52-7a4b-4d0e-9b1a-0c5e8d2a6f10";
+
+describe("objectRouteOf", () => {
+  it("reads the kind and a canonical GUID from /directory/users/{guid}", () => {
+    expect(objectRouteOf(`/directory/users/${GUID}`)).toEqual({ kind: "users", guid: GUID });
+    expect(objectRouteOf(`/directory/users/${GUID.toUpperCase()}`)).toEqual({
+      kind: "users",
+      guid: GUID,
+    });
+  });
+  it("refuses everything else, so no request is made for it", () => {
+    for (const p of [
+      "/directory/users",
+      "/directory/users/",
+      "/directory/users/not-a-guid",
+      `/directory/users/${GUID}/extra`,
+      `/directory/users/CN=Pat,DC=x`,
+      `/directory/users/{${GUID}}`,
+      `/directory/ous/${GUID}`,
+    ]) {
+      expect(objectRouteOf(p), p).toBeUndefined();
+    }
+  });
+});
+
+describe("objectTabOf", () => {
+  it("defaults to overview and knows only the built tabs", () => {
+    expect(objectTabOf(null)).toBe("overview");
+    expect(objectTabOf("attributes")).toBe("attributes");
+    expect(objectTabOf("history")).toBe("overview");
+    expect(objectTabOf("zzz")).toBe("overview");
+  });
+});
+
+const problem = (status: number, extra: Record<string, unknown> = {}) =>
+  new ApiError({ type: "about:blank", title: "t", status, ...extra }, status);
+
+describe("objectFailureOf", () => {
+  it("maps each status to one kind and never to the object's identity", () => {
+    expect(objectFailureOf(problem(404)).kind).toBe("not-found");
+    expect(objectFailureOf(problem(401)).kind).toBe("unauthenticated");
+    expect(objectFailureOf(problem(403)).kind).toBe("denied");
+    expect(objectFailureOf(problem(429)).kind).toBe("rate-limited");
+    expect(objectFailureOf(problem(500)).kind).toBe("error");
+    expect(objectFailureOf(problem(503)).kind).toBe("error");
+    expect(objectFailureOf(problem(501)).kind).toBe("error");
+    expect(objectFailureOf(new TypeError("fetch failed")).kind).toBe("unreachable");
+  });
+  it("carries the trace ID and the not-found copy does not claim the object exists", () => {
+    const f = objectFailureOf(problem(404, { traceId: "tr-1" }));
+    expect(f.traceId).toBe("tr-1");
+    expect(`${f.title} ${f.detail}`).toMatch(/not found/i);
+    expect(`${f.title} ${f.detail}`).toMatch(/access/i);
+  });
+});
+
+describe("overviewRows", () => {
+  const base = {
+    objectGuid: GUID,
+    kind: "user",
+    state: "live",
+    displayName: "Pat Example",
+    name: "Pat Example",
+    dn: "CN=Pat,DC=x",
+    connection: { id: GUID, name: "corp.example.test" },
+    asOf: null,
+    locked: null,
+  } as const;
+  it("shows what is stored and says 'Not known' or 'Not set' for what is not, never a guess", () => {
+    const rows = Object.fromEntries(
+      overviewRows(base).flatMap((c) => c.rows.map((r) => [r.label, r.value])),
+    );
+    expect(rows["Enabled"]).toBe("Not known");
+    expect(rows["Locked"]).toBe("Not known");
+    expect(rows["Title"]).toBe("Not set");
+    expect(rows["Account expires"]).toBe("Not set");
+  });
+  it("shows booleans as Yes and No", () => {
+    const rows = Object.fromEntries(
+      overviewRows({ ...base, enabled: true, locked: false }).flatMap((c) =>
+        c.rows.map((r) => [r.label, r.value]),
+      ),
+    );
+    expect(rows["Enabled"]).toBe("Yes");
+    expect(rows["Locked"]).toBe("No");
+  });
+});
