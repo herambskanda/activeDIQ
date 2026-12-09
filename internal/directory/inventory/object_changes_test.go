@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -396,6 +399,68 @@ func TestListObjectChanges_RefusesBadRequest(t *testing.T) {
 		var nilReader *inventory.ObjectHistoryReader
 		if _, err := nilReader.ListObjectChanges(context.Background(), nil, e.a, e.scopeNC(e.adA), chReq("users", hGUID(1, 1))); !errors.Is(err, inventory.ErrNotConfigured) {
 			t.Errorf("nil reader: %v", err)
+		}
+	})
+}
+
+// Decision 9: no migration. With one object holding thousands of changes among tens of thousands of others,
+// the first page reads the per-object index in order and examines about one page of rows, never the whole
+// object, and never scans the change table.
+func TestListObjectChanges_PlanUsesTheObjectIndex(t *testing.T) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e, r := historyFixture(t, s)
+		if err := e.exec(e.a, `INSERT INTO public.directory_object_changes (tenant_id, connection_id, change_id, object_guid, change_kind, object_kind, attributes_changed, observed_at)
+			SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, gen_random_uuid(), $2::uuid, 'edited', 'user', ARRAY['title'], $3::timestamptz + (g || ' seconds')::interval
+			FROM generate_series(1, 6000) g`, string(e.adA), hGUID(1, 1), hBase); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.exec(e.a, `INSERT INTO public.directory_object_changes (tenant_id, connection_id, change_id, object_guid, change_kind, object_kind, attributes_changed, observed_at)
+			SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, gen_random_uuid(), $2::uuid, 'edited', 'group', ARRAY['description'], $3::timestamptz + (g || ' seconds')::interval
+			FROM generate_series(1, 30000) g`, string(e.adA), hGUID(2, 1), hBase); err != nil {
+			t.Fatal(err)
+		}
+		sql, args, err := r.HistoryStatement(e.scopeNC(e.adA), chReq("users", hGUID(1, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan []string
+		if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
+			if _, err := tx.Exec(ctx, `ANALYZE public.directory_object_changes`); err != nil {
+				t.Logf("analyze: %v", err)
+			}
+			rows, err := tx.Query(ctx, "EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) "+sql, args...)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var l string
+				if err := rows.Scan(&l); err != nil {
+					return err
+				}
+				plan = append(plan, l)
+			}
+			return rows.Err()
+		}); err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(plan, "\n")
+		t.Log("\n" + text)
+		if strings.Contains(text, "Seq Scan on directory_object_changes") {
+			t.Errorf("the change table is scanned:\n%s", text)
+		}
+		if !strings.Contains(text, "directory_object_changes_by_object") {
+			t.Errorf("the per-object index is not used:\n%s", text)
+		}
+		// The scan of the changes stops near the page: an Index Scan that read the whole object would show rows=6000.
+		for _, l := range plan {
+			if strings.Contains(l, "directory_object_changes_by_object") {
+				if m := regexp.MustCompile(`rows=(\d+)`).FindStringSubmatch(l); m != nil {
+					if n, _ := strconv.Atoi(m[1]); n > 200 {
+						t.Errorf("the index scan read %d rows for a page of 50: %s", n, l)
+					}
+				}
+			}
 		}
 	})
 }
