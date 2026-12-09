@@ -150,12 +150,9 @@ type keyInput struct {
 	ExpiresAt time.Time
 }
 
-// insertJobKey stores the wrapped per-job key of a job in the transaction of its submission.
-func insertJobKey(ctx context.Context, s step.Step, tenantID, jobID string, k keyInput) error {
-	tx := s.Tx()
-	if tx == nil {
-		return errors.New("migration: no step transaction")
-	}
+// insertJobKey stores the wrapped per-job key of a job. Upload calls it in its own tenant transaction after
+// the job is recorded: the key never passes through the operation kernel (spec §6.4a.6).
+func insertJobKey(ctx context.Context, tx store.Tx, tenantID, jobID string, k keyInput) error {
 	if _, err := tx.Exec(ctx, `INSERT INTO public.migration_job_keys (tenant_id, job_id, key_wrapped, key_version, ttl_seconds, expires_at)
 		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6)`,
 		tenantID, jobID, k.Wrapped, int32(k.Version), int32(k.TTL/time.Second), k.ExpiresAt.UTC()); err != nil {
@@ -166,13 +163,13 @@ func insertJobKey(ctx context.Context, s step.Step, tenantID, jobID string, k ke
 
 // getJobKey reads the wrapped key of a job. found is false when the job has no key row (never keyed:
 // a rejected job, or a job submitted without an upload). An empty wrapped key is a destroyed one.
-func getJobKey(ctx context.Context, tx store.Tx, jobID string) (wrapped []byte, version uint32, found bool, err error) {
+func getJobKey(ctx context.Context, tx store.Tx, jobID string) (wrapped []byte, version uint32, expiresAt time.Time, found bool, err error) {
 	var v int32
-	err = tx.QueryRow(ctx, `SELECT key_wrapped, key_version FROM public.migration_job_keys WHERE job_id = $1::uuid`, jobID).Scan(&wrapped, &v)
+	err = tx.QueryRow(ctx, `SELECT key_wrapped, key_version, expires_at FROM public.migration_job_keys WHERE job_id = $1::uuid`, jobID).Scan(&wrapped, &v, &expiresAt)
 	if store.IsNoRows(err) {
-		return nil, 0, false, nil
+		return nil, 0, time.Time{}, false, nil
 	}
-	return wrapped, uint32(v), err == nil, err
+	return wrapped, uint32(v), expiresAt, err == nil, err
 }
 
 // shredJobKey destroys the job's key: the wrapped key is emptied and the destruction recorded, in one
@@ -205,6 +202,27 @@ func markBlobDeleted(ctx context.Context, tx store.Tx, jobID string, now time.Ti
 	_, err := tx.Exec(ctx, `UPDATE public.migration_job_keys SET blob_deleted_at = $2
 		WHERE job_id = $1::uuid AND blob_deleted_at IS NULL`, jobID, now.UTC())
 	return err
+}
+
+// orphanBlobJobs lists up to limit jobs of the tenant whose key is destroyed but whose quarantine object
+// delete was never recorded: a delete that failed after the key was shredded, retried by the sweep.
+func orphanBlobJobs(ctx context.Context, tx store.Tx, tenantID string, limit int) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT job_id::text FROM public.migration_job_keys
+		WHERE tenant_id = $1::uuid AND destroyed_at IS NOT NULL AND blob_deleted_at IS NULL
+		ORDER BY 1 LIMIT $2`, tenantID, int32(limit))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // expiredJobs lists up to limit active jobs of the tenant whose TTL has passed at now. A job with no key

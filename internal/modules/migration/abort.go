@@ -106,7 +106,7 @@ func AbortJob() (operation.Action, error) {
 			if err != nil {
 				return operation.Verdict{}, err
 			}
-			wrapped, _, keyFound, err := getJobKey(ctx, s.Tx(), p.Payload.JobID)
+			wrapped, _, _, keyFound, err := getJobKey(ctx, s.Tx(), p.Payload.JobID)
 			if err != nil {
 				return operation.Verdict{}, err
 			}

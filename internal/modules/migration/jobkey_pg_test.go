@@ -3,8 +3,12 @@ package migration_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -168,14 +172,49 @@ func TestJobKey(t *testing.T) {
 			if e.blob.begun != 0 || len(e.blob.objects) != 0 {
 				t.Fatalf("a quarantine object was opened: %+v", e.blob)
 			}
-			if n := e.count(t, "migration_jobs"); n != 0 {
-				t.Fatalf("jobs = %d", n)
+			// A refusal is audited and budgeted (security review C4): one rejected job and one event per
+			// refused file, no key row, no object, and not a byte of the file in the event.
+			if n := e.count(t, "migration_jobs"); n != 2 {
+				t.Fatalf("jobs = %d, want the 2 refusals", n)
+			}
+			if n := e.countWhere(t, "migration_jobs", "state = 'rejected' AND limit_hit = 'secret_column'"); n != 2 {
+				t.Fatalf("rejected secret_column jobs = %d", n)
 			}
 			if n := e.count(t, "migration_job_keys"); n != 0 {
 				t.Fatalf("key rows = %d", n)
 			}
-			if len(e.rec.evs) != before {
-				t.Fatalf("audit grew %d -> %d, the refused file left a trace", before, len(e.rec.evs))
+			if len(e.rec.evs) != before+2 {
+				t.Fatalf("audit grew %d -> %d, want one event per refusal", before, len(e.rec.evs))
+			}
+			for i, label := range []string{"laps password", "recovery password"} {
+				ev := e.rec.evs[before+i]
+				if ev.Kind != migration.AuditJobSubmitted || !hasChange(ev, "secret_column", label) || !hasChange(ev, "limit_hit", "secret_column") {
+					t.Fatalf("event %d = %s %+v", i, ev.Kind, ev.Changes)
+				}
+				raw, _ := json.Marshal(ev)
+				if bytes.Contains(raw, []byte(canary)) {
+					t.Fatalf("event %d carries a value of the file", i)
+				}
+			}
+		})
+
+		// The refusals count against the rejected-upload budget: past it Upload is refused before a byte is read.
+		t.Run("secret_column_refusals_spend_the_rejected_budget", func(t *testing.T) {
+			e := setup(t, s)
+			p := e.project(t)
+			up := func(src io.Reader) error {
+				_, err := e.svc.Upload(ctx, e.tid, chain("ann"), e.blob, migration.UploadInput{
+					ProjectID: p, SourceKind: migration.SourceCSV, ADMPBuild: "1", DeclaredSize: -1, Body: src})
+				return err
+			}
+			for i := 0; i < migration.MaxRejectedPerWindow; i++ {
+				if err := up(strings.NewReader("Name,Password\r\nPC1," + canary + "\r\n")); !errors.Is(err, migration.ErrSecretColumn) {
+					t.Fatalf("refusal %d: %v", i, err)
+				}
+			}
+			src := &countingReader{r: strings.NewReader("Name\r\nPC1\r\n")}
+			if err := up(src); !errors.Is(err, migration.ErrRejectedBudget) || src.n != 0 {
+				t.Fatalf("after the budget: err = %v read = %d", err, src.n)
 			}
 		})
 
@@ -435,6 +474,95 @@ func TestJobKey(t *testing.T) {
 			}
 		})
 
+		// The importer is off while the composition root has not scheduled the TTL sweep, even with the
+		// tenant's switch row on (security review C2: fail closed).
+		t.Run("importer_refuses_without_ttl_sweep", func(t *testing.T) {
+			e := setup(t, s)
+			p := e.project(t)
+			e.svc.SweepScheduled = false
+			src := &countingReader{r: strings.NewReader("Name\r\nPC1\r\n")}
+			_, err := e.svc.Upload(ctx, e.tid, chain("ann"), e.blob, migration.UploadInput{ProjectID: p, SourceKind: migration.SourceCSV, ADMPBuild: "1", DeclaredSize: -1, Body: src})
+			if !errors.Is(err, migration.ErrImporterDisabled) || src.n != 0 || e.blob.begun != 0 || e.count(t, "migration_jobs") != 0 {
+				t.Fatalf("err=%v read=%d begun=%d", err, src.n, e.blob.begun)
+			}
+			e.svc.SweepScheduled = true
+			e.upload(t, "ann", migration.SourceCSV, p, "Name\r\nPC1\r\n") // the same switch row now admits it
+		})
+
+		// The TTL holds from its instant, not from the next sweep (security review m1).
+		t.Run("open_quarantine_refuses_an_expired_key", func(t *testing.T) {
+			e := setup(t, s)
+			t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+			now := t0
+			e.svc.Now = func() time.Time { return now }
+			e.svc.QuarantineTTL = 60 * time.Second
+			p := e.project(t)
+			id := e.upload(t, "ann", migration.SourceCSV, p, "Name\r\nPC1\r\n").Job.ID
+			ct := bytes.Clone(e.blob.objects[id].Bytes())
+			now = t0.Add(59 * time.Second)
+			rc, err := e.svc.OpenQuarantine(ctx, e.tid, id, bytes.NewReader(ct))
+			if err != nil {
+				t.Fatalf("open before the TTL: %v", err)
+			}
+			_ = rc.Close()
+			now = t0.Add(61 * time.Second) // no sweep has run
+			if _, err := e.svc.OpenQuarantine(ctx, e.tid, id, bytes.NewReader(ct)); !errors.Is(err, migration.ErrJobExpired) {
+				t.Fatalf("open after the TTL, before the sweep: %v", err)
+			}
+		})
+
+		// An object whose delete failed after the key was shredded is retried by the sweep (review 4).
+		t.Run("sweep_retries_an_orphaned_object_delete", func(t *testing.T) {
+			e := setup(t, s)
+			p := e.project(t)
+			id := e.upload(t, "ann", migration.SourceCSV, p, "Name\r\nPC1\r\n").Job.ID
+			e.blob.failDelete = true
+			if err := e.svc.AbortJob(ctx, e.tid, chain("ann"), id); err == nil {
+				t.Fatal("the abort hid the failed delete")
+			}
+			if ks := e.keyState(t, id); !ks.Destroyed || ks.BlobDeleted {
+				t.Fatalf("key row = %+v, want destroyed and the object still marked present", ks)
+			}
+			if st := e.jobState(t, id); st != "cancelled" {
+				t.Fatalf("state = %s", st)
+			}
+			e.blob.failDelete = false
+			if n, err := e.svc.AbortExpired(ctx, e.tid, sweeper); err != nil || n != 0 {
+				t.Fatalf("sweep: %d %v", n, err)
+			}
+			if _, ok := e.blob.objects[id]; ok {
+				t.Fatal("the sweep did not delete the orphaned object")
+			}
+			if ks := e.keyState(t, id); !ks.BlobDeleted {
+				t.Fatalf("key row = %+v", ks)
+			}
+		})
+
+		// AC-15 (security review C1): the wrapped key lives in migration_job_keys only. It is in no kernel
+		// table, audit event, job row or log line, before the job ends or after.
+		t.Run("job_key_never_in_kernel_audit_or_logs", func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
+			e := setup(t, s)
+			p := e.project(t)
+			id := e.upload(t, "ann", migration.SourceCSV, p, "Name\r\nPC1\r\n").Job.ID
+			wrapped := e.wrappedKey(t, id)
+			if len(wrapped) == 0 {
+				t.Fatal("no wrapped key stored")
+			}
+			e.assertKeyAbsent(t, wrapped, &logs)
+			if err := e.svc.AbortJob(ctx, e.tid, chain("ann"), id); err != nil {
+				t.Fatal(err)
+			}
+			if got := e.wrappedKey(t, id); len(got) != 0 {
+				t.Fatalf("wrapped key after the end: %d bytes", len(got))
+			}
+			e.assertKeyAbsent(t, wrapped, &logs)
+		})
+
 		t.Run("upload_without_a_key_source_is_refused", func(t *testing.T) {
 			e := setup(t, s)
 			p := e.project(t)
@@ -465,4 +593,83 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	c.n += int64(n)
 	return n, err
+}
+
+// countWhere counts a table's rows under a fixed predicate (test constants only).
+func (e *env) countWhere(t *testing.T, table, where string) int {
+	t.Helper()
+	var n int
+	err := e.db.WithTenant(context.Background(), e.tid, func(ctx context.Context, tx store.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*)::int FROM public.`+table+` WHERE `+where).Scan(&n) // test constants
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// wrappedKey reads a job's stored wrapped key with the owner role.
+func (e *env) wrappedKey(t *testing.T, jobID string) []byte {
+	t.Helper()
+	ctx := context.Background()
+	c, err := e.d.OwnerForTenant(ctx, e.tid.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+	var w []byte
+	if err := c.QueryRow(ctx, `SELECT key_wrapped FROM public.migration_job_keys WHERE job_id = $1::uuid`, jobID).Scan(&w); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// assertKeyAbsent fails if the wrapped key, in raw, hex or base64 form, is in any table the operation
+// kernel, the audit trail or the module writes (other than migration_job_keys), in a recorded event, or in
+// the captured log.
+func (e *env) assertKeyAbsent(t *testing.T, wrapped []byte, logs *bytes.Buffer) {
+	t.Helper()
+	ctx := context.Background()
+	needles := []string{hex.EncodeToString(wrapped), base64.StdEncoding.EncodeToString(wrapped),
+		base64.URLEncoding.EncodeToString(wrapped), base64.RawStdEncoding.EncodeToString(wrapped), base64.RawURLEncoding.EncodeToString(wrapped)}
+	c, err := e.d.OwnerForTenant(ctx, e.tid.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+	queries := []string{
+		`SELECT count(*)::int FROM public.operations x WHERE position($1::bytea IN coalesce(x.input, ''::bytea)) > 0 OR strpos(to_jsonb(x)::text, $2::text) > 0 AND $1::bytea IS NOT NULL`,
+		`SELECT count(*)::int FROM public.operation_steps x WHERE strpos(to_jsonb(x)::text, $2::text) > 0 AND $1::bytea IS NOT NULL`,
+		`SELECT count(*)::int FROM public.operation_items x WHERE strpos(to_jsonb(x)::text, $2::text) > 0 AND $1::bytea IS NOT NULL`,
+		`SELECT count(*)::int FROM public.audit_event x WHERE strpos(to_jsonb(x)::text, $2::text) > 0 AND $1::bytea IS NOT NULL`,
+		`SELECT count(*)::int FROM public.migration_jobs x WHERE strpos(to_jsonb(x)::text, $2::text) > 0 AND $1::bytea IS NOT NULL`,
+		`SELECT count(*)::int FROM public.migration_projects x WHERE strpos(to_jsonb(x)::text, $2::text) > 0 AND $1::bytea IS NOT NULL`,
+		`SELECT count(*)::int FROM public.operation_secrets x WHERE $1::bytea IS NOT NULL AND $2::text <> ''`, // a row count: no job key is ever a secret input
+	}
+	for _, q := range queries {
+		for _, needle := range needles {
+			var n int
+			if err := c.QueryRow(ctx, q, wrapped, needle).Scan(&n); err != nil {
+				t.Fatalf("%s: %v", q, err)
+			}
+			if n != 0 {
+				t.Errorf("the wrapped key is in %q (%d rows)", q, n)
+			}
+		}
+	}
+	e.rec.mu.Lock()
+	defer e.rec.mu.Unlock()
+	for i, ev := range e.rec.evs {
+		raw, _ := json.Marshal(ev)
+		for _, needle := range needles {
+			if bytes.Contains(raw, []byte(needle)) || bytes.Contains(raw, wrapped) {
+				t.Errorf("the wrapped key is in recorded event %d", i)
+			}
+		}
+	}
+	for _, needle := range needles {
+		if strings.Contains(logs.String(), needle) {
+			t.Errorf("the wrapped key is in the log")
+		}
+	}
 }

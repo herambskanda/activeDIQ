@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
@@ -101,8 +100,20 @@ func (s *Service) Upload(ctx context.Context, t tenant.ID, actor authority.Chain
 		return UploadResult{}, fmt.Errorf("migration: upload stream: %w", err)
 	}
 	head = head[:hn]
-	if err := CheckSecretHeader(in.SourceKind, head); err != nil {
-		return UploadResult{}, err
+	defer clear(head) // plaintext of the file's first bytes
+	err = CheckSecretHeader(in.SourceKind, head)
+	if err != nil {
+		var sc *SecretColumnError
+		if !errors.As(err, &sc) {
+			return UploadResult{}, err
+		}
+		// A refused secret column is an audited, budgeted event: a rejected job with no byte stored.
+		sub.SizeBytes, sub.Refusal, sub.RefusedLabel = int64(hn), RefusalSecretColumn, sc.Label()
+		j, subErr := s.SubmitJob(ctx, t, actor, sub)
+		if subErr != nil && !errors.Is(subErr, ErrSizeLimit) {
+			return UploadResult{Job: j}, subErr // the budget or a quota: the refusal stands, the record did not
+		}
+		return UploadResult{Job: j}, err
 	}
 	jk, err := s.newJobKey(ctx, t, jobID)
 	if err != nil {
@@ -134,11 +145,25 @@ func (s *Service) Upload(ctx context.Context, t tenant.ID, actor authority.Chain
 	sum := h.Sum(nil)
 	ttl := s.ttl()
 	sub.JobID, sub.SizeBytes, sub.SourceSHA256 = jobID, n, hex.EncodeToString(sum)
-	sub.Key = &JobKeyInput{Wrapped: jk.wrapped, Version: jk.version, TTLSeconds: int(ttl / time.Second), ExpiresAt: s.now().Add(ttl)}
 	j, err := s.SubmitJob(ctx, t, actor, sub)
 	if err != nil {
 		_ = w.Abort()
 		return UploadResult{Job: j}, err
+	}
+	// The wrapped key is stored outside the operation kernel so that no kernel table, plan or payload ever
+	// holds it (spec §6.4a.6, AC-15). If this fails the job is keyless, and nobody can decrypt its object:
+	// delete the object and end the job as the uploader.
+	ki := keyInput{Wrapped: jk.wrapped, Version: jk.version, TTL: ttl, ExpiresAt: s.now().Add(ttl)}
+	if err := s.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+		tid, err := tenantIDOf(ctx, tx)
+		if err != nil {
+			return err
+		}
+		return insertJobKey(ctx, tx, tid, jobID, ki)
+	}); err != nil {
+		_ = w.Abort()
+		_ = s.runAbort(ctx, t, actor, jobID, AbortReasonUser)
+		return UploadResult{Job: j}, fmt.Errorf("migration: store job key: %w", err)
 	}
 	return UploadResult{Job: j, SHA256Matched: declared == "" || declared == sub.SourceSHA256}, nil
 }
@@ -164,7 +189,7 @@ func (s *Service) admit(ctx context.Context, t tenant.ID, actor authority.Chain,
 		if err != nil {
 			return err
 		}
-		if enabled, err = importerEnabled(ctx, tx, tid); err != nil || !enabled {
+		if enabled, err = s.importerOn(ctx, tx, tid); err != nil || !enabled {
 			return err
 		}
 		if open, err = projectOpen(ctx, tx, tid, projectID); err != nil || !open {

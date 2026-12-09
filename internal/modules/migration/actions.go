@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
-	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -111,17 +110,12 @@ type SubmitJobInput struct {
 	SourceSHA256 string `json:"sourceSha256,omitempty"`
 	ADMPBuild    string `json:"admpBuild"`
 	SizeBytes    int64  `json:"sizeBytes"`
-	// Key is the job's wrapped quarantine key and TTL, set by Upload (not by a caller of the API): it is
-	// stored in the transaction that records the job. Nil for a job with no quarantine object.
-	Key *JobKeyInput `json:"key,omitempty"`
-}
-
-// JobKeyInput is the wrapped per-job key of an upload and its TTL (spec §6.4a.6, §2a item 4).
-type JobKeyInput struct {
-	Wrapped    []byte    `json:"wrapped"`
-	Version    uint32    `json:"version"`
-	TTLSeconds int       `json:"ttlSeconds"`
-	ExpiresAt  time.Time `json:"expiresAt"`
+	// Refusal, when set, records an intake refused before any byte was stored: it is the closed set
+	// {RefusalSecretColumn}, set by Upload and not by an API caller. The job is stored `rejected` with that
+	// limit, which counts against the rejected-upload budget, and RefusedLabel is the normalised label
+	// of the column (never raw file text). The job key is not part of this input: see Upload.
+	Refusal      string `json:"refusal,omitempty"`
+	RefusedLabel string `json:"refusedLabel,omitempty"`
 }
 
 type jobPayload struct {
@@ -152,6 +146,12 @@ func SubmitJob() (operation.Action, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%w: %s", operation.ErrInvalid, err.Error())
 			}
+			if in.Refusal != "" {
+				if in.Refusal != RefusalSecretColumn || limit != "" || !refusedLabelRe.MatchString(in.RefusedLabel) {
+					return nil, fmt.Errorf("%w: refusal malformed", operation.ErrInvalid)
+				}
+				limit = in.Refusal
+			}
 			if limit == "" {
 				if b, err := hex.DecodeString(in.SourceSHA256); err != nil || len(b) != 32 || in.SourceSHA256 != hex.EncodeToString(b) {
 					return nil, fmt.Errorf("%w: source SHA-256 must be 64 lower-case hex characters", operation.ErrInvalid)
@@ -178,6 +178,9 @@ func SubmitJob() (operation.Action, error) {
 			if limit != "" {
 				state = "rejected"
 				after = append(after, operation.Change{Attribute: "limit_hit", After: []string{limit}})
+				if in.Refusal != "" {
+					after = append(after, operation.Change{Attribute: "secret_column", After: []string{in.RefusedLabel}})
+				}
 			} else {
 				after = append(after, operation.Change{Attribute: "source_sha256", After: []string{in.SourceSHA256}})
 				// The actor is not known to Plan: the per-user quota is checked in Apply, under the lock.
@@ -187,11 +190,6 @@ func SubmitJob() (operation.Action, error) {
 				}
 				if tn >= MaxActivePerTenant {
 					return nil, &operation.PlanRefusal{Code: "quota_tenant", Target: target}
-				}
-			}
-			if k := in.Key; k != nil {
-				if limit != "" || len(k.Wrapped) == 0 || k.Version == 0 || k.TTLSeconds < 1 || k.TTLSeconds > int(DefaultQuarantineTTL/time.Second) || k.ExpiresAt.IsZero() {
-					return nil, fmt.Errorf("%w: job key malformed", operation.ErrInvalid)
 				}
 			}
 			after = append(after, operation.Change{Attribute: "state", After: []string{state}})
@@ -218,12 +216,6 @@ func SubmitJob() (operation.Action, error) {
 			}
 			if err := insertJob(ctx, s, p.Payload.Tenant, j); err != nil {
 				return JobOutcome{}, err
-			}
-			if k := in.Key; k != nil {
-				ki := keyInput{Wrapped: k.Wrapped, Version: k.Version, TTL: time.Duration(k.TTLSeconds) * time.Second, ExpiresAt: k.ExpiresAt}
-				if err := insertJobKey(ctx, s, p.Payload.Tenant, in.JobID, ki); err != nil {
-					return JobOutcome{}, err
-				}
 			}
 			return JobOutcome{State: j.State}, nil
 		},

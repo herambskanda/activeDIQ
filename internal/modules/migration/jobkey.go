@@ -28,6 +28,7 @@ import (
 
 // Errors of the job key.
 var (
+	ErrJobExpired       = errors.New("migration: the job's quarantine TTL has passed; the quarantine object cannot be read")
 	ErrJobKeyDestroyed  = errors.New("migration: the job key is destroyed; the quarantine object cannot be read")
 	ErrQuarantineFormat = errors.New("migration: the quarantine object is damaged or truncated")
 	ErrTTLAboveDefault  = errors.New("migration: the quarantine TTL may be lowered, never raised above 24 hours")
@@ -233,6 +234,15 @@ func (r *unsealReader) next() error {
 	}
 	r.seq++
 	r.out, r.done = pt, final
+	if final {
+		// Nothing may follow the final frame: bytes appended to an object are damage, not data.
+		var extra [1]byte
+		if _, err := io.ReadFull(r.src, extra[:]); err != io.EOF {
+			clear(pt)
+			r.out = nil
+			return ErrQuarantineFormat
+		}
+	}
 	return nil
 }
 
@@ -260,7 +270,7 @@ func (s *Service) OpenQuarantine(ctx context.Context, t tenant.ID, jobID string,
 	}
 	var out keys.DEK
 	err := s.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
-		wrapped, version, found, err := getJobKey(ctx, tx, jobID)
+		wrapped, version, expiresAt, found, err := getJobKey(ctx, tx, jobID)
 		if err != nil {
 			return err
 		}
@@ -269,6 +279,9 @@ func (s *Service) OpenQuarantine(ctx context.Context, t tenant.ID, jobID string,
 		}
 		if len(wrapped) == 0 {
 			return ErrJobKeyDestroyed
+		}
+		if !s.now().Before(expiresAt) {
+			return ErrJobExpired // the TTL holds from its instant, not from the next sweep
 		}
 		tdek, err := s.Keys.DEK(ctx, tx, t, version)
 		if err != nil {

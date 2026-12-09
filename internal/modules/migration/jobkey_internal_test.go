@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"reflect"
+	"regexp"
 	"testing"
 	"time"
 
@@ -138,11 +140,47 @@ func TestQuarantineDamageIsDetected(t *testing.T) {
 		"final_flag_cleared":     append(append([]byte(nil), ct[:cut[3]]...), append([]byte{0}, ct[cut[3]+1:]...)...),
 		"bit_flipped":            append(append([]byte(nil), ct[:100]...), append([]byte{ct[100] ^ 1}, ct[101:]...)...),
 		"oversized_length":       append([]byte{0, 0xff, 0xff, 0xff, 0xff}, ct[5:]...),
+		"bytes_after_final":      append(append([]byte(nil), ct...), 0),
+		"second_object_appended": append(append([]byte(nil), ct...), ct...),
 	}
 	for name, bad := range cases {
 		if got, err := unsealAll(tid, mk, bad); !errors.Is(err, ErrQuarantineFormat) {
 			t.Errorf("%s: err = %v (read %d bytes), want ErrQuarantineFormat", name, err, len(got))
 		}
+	}
+}
+
+// TestActionInputsCarryNoKeyMaterial: the wrapped job key must never be a field of an Action input or
+// payload, because the operation kernel may persist both (operations.input, operation_steps.plan). It walks
+// every type reachable from them.
+func TestActionInputsCarryNoKeyMaterial(t *testing.T) {
+	bad := regexp.MustCompile(`(?i)key|wrapped|secret`)
+	seen := map[reflect.Type]bool{}
+	var walk func(path string, ty reflect.Type)
+	walk = func(path string, ty reflect.Type) {
+		for ty.Kind() == reflect.Pointer || ty.Kind() == reflect.Slice || ty.Kind() == reflect.Array || ty.Kind() == reflect.Map {
+			if ty.Kind() == reflect.Slice && ty.Elem().Kind() == reflect.Uint8 {
+				t.Errorf("%s is a byte slice: key material could ride in it", path)
+				return
+			}
+			ty = ty.Elem()
+		}
+		if ty.Kind() != reflect.Struct || seen[ty] {
+			return
+		}
+		seen[ty] = true
+		for i := 0; i < ty.NumField(); i++ {
+			f := ty.Field(i)
+			if bad.MatchString(f.Name) {
+				t.Errorf("%s.%s: the name suggests key material", path, f.Name)
+			}
+			walk(path+"."+f.Name, f.Type)
+		}
+	}
+	for name, v := range map[string]any{
+		"SubmitJobInput": SubmitJobInput{}, "AbortJobInput": AbortJobInput{}, "jobPayload": jobPayload{}, "abortPayload": abortPayload{},
+	} {
+		walk(name, reflect.TypeOf(v))
 	}
 }
 

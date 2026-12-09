@@ -23,6 +23,7 @@ type memSink struct {
 	deleted                   []string
 	discard                   bool // do not keep the bytes (the cap test streams 256 MiB)
 	onBegin                   func()
+	failDelete                bool // Delete fails and keeps the object (a store outage)
 }
 
 type memW struct {
@@ -46,6 +47,9 @@ func (m *memSink) Begin(_ context.Context, _, jobID string) (migration.Quarantin
 
 // Delete implements migration.QuarantineDeleter.
 func (m *memSink) Delete(_ context.Context, _, jobID string) error {
+	if m.failDelete {
+		return errors.New("store outage")
+	}
 	delete(m.objects, jobID)
 	m.deleted = append(m.deleted, jobID)
 	return nil

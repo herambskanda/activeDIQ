@@ -32,6 +32,19 @@ type Service struct {
 	QuarantineTTL time.Duration
 	// Now is the clock; nil is time.Now. Tests inject one.
 	Now func() time.Time
+	// SweepScheduled is set only by the composition root, after it has registered the periodic TTL sweep
+	// (AbortExpired). While it is false the importer is off for every tenant, whatever the switch row says:
+	// without the sweep an expired job would keep its quota slot and its object (fail closed). Every gated
+	// operation asks importerOn, never importerEnabled alone.
+	SweepScheduled bool
+}
+
+// importerOn is the importer's gate: the tenant's switch AND a scheduled TTL sweep.
+func (s *Service) importerOn(ctx context.Context, tx store.Tx, tenantID string) (bool, error) {
+	if !s.SweepScheduled {
+		return false, nil
+	}
+	return importerEnabled(ctx, tx, tenantID)
 }
 
 // Validate refuses a configuration the importer must not start with: a TTL above 24 hours (AC-15b) or
@@ -226,8 +239,8 @@ func (s *Service) runAbort(ctx context.Context, t tenant.ID, actor authority.Cha
 }
 
 // deleteBlob removes the job's quarantine object and records it. The key is already destroyed, so a
-// failure here leaves only unreadable ciphertext; the TTL sweep does not retry it (the job has ended), so
-// the error is returned for the caller to log and alert.
+// failure here leaves only unreadable ciphertext; the TTL sweep retries it (orphanBlobJobs), and the error
+// is also returned for the caller to log and alert.
 func (s *Service) deleteBlob(ctx context.Context, t tenant.ID, jobID string) error {
 	if err := s.Blobs.Delete(ctx, t.String(), jobID); err != nil {
 		return fmt.Errorf("migration: delete quarantine object: %w", err)
@@ -267,6 +280,20 @@ func (s *Service) AbortExpired(ctx context.Context, t tenant.ID, actor authority
 		return 0, err
 	}
 	var errs []error
+	// Objects whose delete failed after their key was shredded (a user abort or an earlier sweep): retry.
+	var orphans []string
+	if err := s.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		orphans, err = orphanBlobJobs(ctx, tx, t.String(), sweepBatch)
+		return err
+	}); err != nil {
+		return 0, err
+	}
+	for _, id := range orphans {
+		if err := s.deleteBlob(ctx, t, id); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	ended := 0
 	for _, id := range ids {
 		if err := s.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
