@@ -26,7 +26,9 @@ type Handlers struct {
 	objectPending
 	// Searcher answers searchDirectory (universal search over the inventory, T-1096). Nil refuses every search.
 	Searcher UniversalSearch
-	Log      *slog.Logger
+	// Objects answers getDirectoryObject (M2a-F4 S2). Nil refuses every read.
+	Objects ObjectReads
+	Log     *slog.Logger
 }
 
 var _ api.Handlers = Handlers{}

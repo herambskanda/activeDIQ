@@ -177,12 +177,11 @@ func TestObjectResponsesCarryAmbiguityAndFreshness(t *testing.T) {
 	}
 }
 
-// Until S2 and S3 land the read models, the operations answer 501 and never a made-up object.
-func TestObjectReadsAnswerNotImplementedUntilTheirSlicesLand(t *testing.T) {
+// Until S3 and S5 land the read models, the operations answer 501 and never a made-up object.
+func TestObjectHistoryAndMembersAnswerNotImplementedUntilTheirSlicesLand(t *testing.T) {
 	h := directory.Handlers{}
 	ctx := context.Background()
 	for name, call := range map[string]func() error{
-		"object": func() error { _, err := h.GetDirectoryObject(ctx, api.GetDirectoryObjectInput{}); return err },
 		"history": func() error {
 			_, err := h.ListDirectoryObjectHistory(ctx, api.ListDirectoryObjectHistoryInput{})
 			return err
