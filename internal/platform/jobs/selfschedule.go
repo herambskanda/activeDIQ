@@ -122,9 +122,26 @@ func loopDelay(next time.Duration, jitter, r float64) time.Duration {
 	return min(max(next, MinLoopDelay), MaxLoopDelay)
 }
 
+// liveLoop reads, without waiting, whether the loop has a queued or running job. jobs is a global table, so
+// the transaction's tenant is part of the predicate: another tenant's loop is never reported.
+const liveLoop = `SELECT EXISTS (SELECT 1 FROM public.jobs
+WHERE tenant_id = $1::uuid AND tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+  AND kind = $2 AND unique_key = $3 AND state IN ('available', 'running'))`
+
 // Ensure starts owner's loop in tx, to run now, unless one is queued or running. created says it did.
 // tid must be the transaction's tenant (ErrCrossTenant otherwise).
+//
+// It reads first and does not wait for a run in progress: that run holds an uncommitted update of the job
+// row, and an INSERT on the same key would wait for its whole transaction. A run that is just ending its
+// loop (StopLoop, or an owner it did not see) is still read as live; the sweeper then re-creates the loop.
 func (l *Loop) Ensure(ctx context.Context, tx store.Tx, tid tenant.ID, owner string) (created bool, err error) {
+	var live bool
+	if err := tx.QueryRow(ctx, liveLoop, tid.String(), l.s.Kind, loopKey(tid, owner)).Scan(&live); err != nil {
+		return false, mapErr("find the loop job", err)
+	}
+	if live {
+		return false, nil
+	}
 	return l.enqueue(ctx, tx, tid, owner, time.Time{})
 }
 

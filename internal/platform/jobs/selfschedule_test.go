@@ -5,6 +5,8 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"sort"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -128,6 +130,46 @@ func TestTokenCacheIsKeyedByTenantAndOwner(t *testing.T) {
 	}
 }
 
+// liveLoopTx is a transaction in which the loop already has a live job. It records the statements run.
+type liveLoopTx struct {
+	store.Tx
+	sql []string
+}
+
+func (f *liveLoopTx) QueryRow(_ context.Context, sql string, _ ...any) store.Row {
+	f.sql = append(f.sql, sql)
+	return liveLoopRow{}
+}
+
+type liveLoopRow struct{}
+
+func (liveLoopRow) Scan(dest ...any) error {
+	switch d := dest[0].(type) {
+	case *bool:
+		*d = true
+	case *int64:
+		*d = 1
+	}
+	return nil
+}
+
+// A run holds an uncommitted update of its loop's row, and an INSERT on that key waits for it: Ensure
+// must find the live job by reading and then write nothing.
+func TestEnsureOnlyReadsWhenTheLoopIsLive(t *testing.T) {
+	loop, err := SelfScheduling{Kind: "test.loop", Timeout: time.Minute, Owners: noOwners, Run: noLoopRun}.Register(NewRegistry(), &store.DB{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := &liveLoopTx{}
+	created, err := loop.Ensure(context.Background(), tx, tenant.New(), loopOwnerA)
+	if err != nil || created {
+		t.Fatalf("Ensure = %v, %v; want false, nil", created, err)
+	}
+	if len(tx.sql) != 1 || !strings.HasPrefix(tx.sql[0], "SELECT") {
+		t.Fatalf("statements = %q; want one read and no write", tx.sql)
+	}
+}
+
 // ---- PostgreSQL ------------------------------------------------------------------------------
 
 // loopEnv is a database with a tenant table of loop owners under RLS, as a connections table is.
@@ -160,28 +202,31 @@ func (l *loopEnv) own(t *testing.T, tid tenant.ID, owner string) {
 	}
 }
 
+// listLoopOwners is the test kind's Owners: row-level security limits it to the transaction's tenant.
+func listLoopOwners(ctx context.Context, tx store.Tx) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT id::text FROM public.t_loop_owners ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
 // loop registers the test loop in a new registry, as one server process does.
 func (l *loopEnv) loop(t *testing.T) (*Loop, *Runner) {
 	t.Helper()
 	reg := NewRegistry()
 	loop, err := SelfScheduling{
 		Kind: "test.loop", Timeout: time.Minute, Jitter: 0.1,
-		Owners: func(ctx context.Context, tx store.Tx) ([]string, error) {
-			rows, err := tx.Query(ctx, `SELECT id::text FROM public.t_loop_owners ORDER BY id`)
-			if err != nil {
-				return nil, err
-			}
-			defer rows.Close()
-			var out []string
-			for rows.Next() {
-				var s string
-				if err := rows.Scan(&s); err != nil {
-					return nil, err
-				}
-				out = append(out, s)
-			}
-			return out, rows.Err()
-		},
+		Owners: listLoopOwners,
 		Run: func(context.Context, store.Tx, Claimed, string) (time.Duration, error) {
 			l.runs.Add(1)
 			return l.delay, l.fail
@@ -424,6 +469,72 @@ func Test_poll_job_sweeper_recreates(t *testing.T) {
 		<-done
 		if live := l.live(t); len(live) != 2 {
 			t.Fatalf("after RunSweeper: %v", live)
+		}
+	})
+}
+
+// Ensure (an enable Action) and Sweep must not wait for a run in progress, whose transaction holds an
+// uncommitted update of the loop's row for the whole poll.
+func Test_poll_job_ensure_during_run(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		l := newLoopEnv(t, e)
+		l.own(t, e.a, loopOwnerA)
+		l.own(t, e.b, loopOwnerB)
+		inRun, release := make(chan struct{}), make(chan struct{})
+		finish := sync.OnceFunc(func() { close(release) })
+		defer finish()
+		reg := NewRegistry()
+		loop, err := SelfScheduling{
+			Kind: "test.loop", Timeout: time.Minute,
+			Owners: listLoopOwners,
+			Run: func(context.Context, store.Tx, Claimed, string) (time.Duration, error) {
+				close(inRun)
+				<-release
+				return time.Minute, nil
+			},
+		}.Register(reg, l.db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.ensure(t, loop, e.a, loopOwnerA)
+		c := l.claimOne(t, "test.loop", time.Minute)
+		done := make(chan error, 1)
+		go func() { _, err := NewRunner(l.db, reg).Execute(context.Background(), c); done <- err }()
+		select {
+		case <-inRun:
+		case err := <-done:
+			t.Fatalf("the run ended before Run: %v", err)
+		}
+		// The deadline only bounds the failure: a call that waits for the run can never return before it.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		l.own(t, e.a, loopOwnerB) // a second loop of the same tenant is missing
+		var created bool
+		err = l.db.WithTenant(ctx, e.a, func(ctx context.Context, tx store.Tx) (err error) {
+			created, err = loop.Ensure(ctx, tx, e.a, loopOwnerA)
+			return
+		})
+		if err != nil || created {
+			t.Fatalf("Ensure during a run = %v, %v; want false, nil", created, err)
+		}
+		// The slow loop neither blocks the sweep nor rolls back its tenant's other loops.
+		if n, err := loop.Sweep(ctx); err != nil || n != 2 {
+			t.Fatalf("Sweep during a run = %d, %v; want 2", n, err)
+		}
+		// Another tenant's live loop is still refused, not reported as already running.
+		err = l.db.WithTenant(ctx, e.b, func(ctx context.Context, tx store.Tx) error {
+			_, err := loop.Ensure(ctx, tx, e.a, loopOwnerA)
+			return err
+		})
+		if !errors.Is(err, ErrCrossTenant) {
+			t.Fatalf("B ensuring A's live loop = %v, want ErrCrossTenant", err)
+		}
+		finish()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if live := l.live(t); len(live) != 3 {
+			t.Fatalf("live = %v, want one per tenant and owner", live)
 		}
 	})
 }
