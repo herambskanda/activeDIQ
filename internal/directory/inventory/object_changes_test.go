@@ -450,12 +450,12 @@ func TestListObjectChanges_PlanUsesTheObjectIndex(t *testing.T) {
 		if strings.Contains(text, "Seq Scan on directory_object_changes") {
 			t.Errorf("the change table is scanned:\n%s", text)
 		}
-		if !strings.Contains(text, "directory_object_changes_by_object") {
+		if !strings.Contains(text, "directory_object_changes_by_object_id") {
 			t.Errorf("the per-object index is not used:\n%s", text)
 		}
 		// The scan of the changes stops near the page: an Index Scan that read the whole object would show rows=6000.
 		for _, l := range plan {
-			if strings.Contains(l, "directory_object_changes_by_object") {
+			if strings.Contains(l, "directory_object_changes_by_object_id") {
 				if m := regexp.MustCompile(`rows=(\d+)`).FindStringSubmatch(l); m != nil {
 					if n, _ := strconv.Atoi(m[1]); n > 200 {
 						t.Errorf("the index scan read %d rows for a page of 50: %s", n, l)
