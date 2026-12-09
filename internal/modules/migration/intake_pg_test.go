@@ -18,6 +18,8 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/authz/authztest"
+	"github.com/skenzeriq/activediq/internal/platform/keys"
+	"github.com/skenzeriq/activediq/internal/platform/keys/keystest"
 	"github.com/skenzeriq/activediq/internal/platform/module/moduletest"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -74,11 +76,12 @@ func (r *recorder) last() audit.Event {
 }
 
 type env struct {
-	d   *storetest.Database
-	db  *store.DB
-	tid tenant.ID
-	svc *migration.Service
-	rec *recorder
+	d    *storetest.Database
+	db   *store.DB
+	tid  tenant.ID
+	svc  *migration.Service
+	rec  *recorder
+	blob *memSink // the quarantine store the service deletes from
 }
 
 func chain(id string) authority.Chain {
@@ -95,7 +98,7 @@ func setup(t *testing.T, s *storetest.Server) *env {
 	}
 	t.Cleanup(db.Close)
 	var acts []operation.Action
-	for _, b := range []func() (operation.Action, error){migration.CreateProject, migration.SubmitJob, func() (operation.Action, error) { return migration.RecordFidelity(fakeTier0{}) }} {
+	for _, b := range []func() (operation.Action, error){migration.CreateProject, migration.SubmitJob, migration.AbortJob, func() (operation.Action, error) { return migration.RecordFidelity(fakeTier0{}) }} {
 		a, err := b()
 		if err != nil {
 			t.Fatal(err)
@@ -107,12 +110,38 @@ func setup(t *testing.T, s *storetest.Server) *env {
 		t.Fatal(err)
 	}
 	rec := &recorder{}
+	// The tenant's data key (the per-job key is wrapped under it) and the importer switch, on.
+	kms := keystest.New("migration-test")
+	if err := db.WithTenant(context.Background(), tid, func(ctx context.Context, tx store.Tx) error {
+		return keys.NewStore(kms).Provision(ctx, tx, tid)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e := &env{d: d, db: db, tid: tid, rec: rec, blob: &memSink{}}
+	e.setImporter(t, true)
 	runner, err := operation.NewRunner(operation.Config{SecretAttr: secretattr.IsStatic, DB: db, Audit: rec, Facts: facts{}, Registry: reg, Now: time.Now,
-		Authz: granted{"ann": true, "bob": true, "cy": true, "di": true, "eve": true}})
+		Authz: granted{"ann": true, "bob": true, "cy": true, "di": true, "eve": true, "ttl-sweeper": true}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{d: d, db: db, tid: tid, svc: &migration.Service{Runner: runner, DB: db, Authz: granted{"ann": true, "bob": true, "cy": true, "di": true, "eve": true}}, rec: rec}
+	e.svc = &migration.Service{Runner: runner, DB: db, Authz: granted{"ann": true, "bob": true, "cy": true, "di": true, "eve": true, "ttl-sweeper": true},
+		Keys: keys.NewStore(kms).KeySource(), Blobs: e.blob}
+	return e
+}
+
+// setImporter writes the tenant's importer switch as the owner role: the runtime role may only read it.
+func (e *env) setImporter(t *testing.T, on bool) {
+	t.Helper()
+	ctx := context.Background()
+	c, err := e.d.OwnerForTenant(ctx, e.tid.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+	if _, err := c.Exec(ctx, `INSERT INTO public.migration_settings (tenant_id, importer_enabled) VALUES ($1::uuid, $2)
+		ON CONFLICT (tenant_id) DO UPDATE SET importer_enabled = $2`, e.tid.String(), on); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (e *env) project(t *testing.T) string {

@@ -19,22 +19,36 @@ import (
 type memSink struct {
 	begun, committed, aborted int
 	last                      *bytes.Buffer
+	objects                   map[string]*bytes.Buffer // by job id; Delete and Abort remove an object
+	deleted                   []string
 	discard                   bool // do not keep the bytes (the cap test streams 256 MiB)
 	onBegin                   func()
 }
 
 type memW struct {
-	s *memSink
-	b *bytes.Buffer
+	s     *memSink
+	b     *bytes.Buffer
+	jobID string
 }
 
-func (m *memSink) Begin(context.Context, string, string) (migration.QuarantineWriter, error) {
+func (m *memSink) Begin(_ context.Context, _, jobID string) (migration.QuarantineWriter, error) {
 	m.begun++
 	if m.onBegin != nil {
 		m.onBegin()
 	}
 	m.last = &bytes.Buffer{}
-	return &memW{m, m.last}, nil
+	if m.objects == nil {
+		m.objects = map[string]*bytes.Buffer{}
+	}
+	m.objects[jobID] = m.last
+	return &memW{m, m.last, jobID}, nil
+}
+
+// Delete implements migration.QuarantineDeleter.
+func (m *memSink) Delete(_ context.Context, _, jobID string) error {
+	delete(m.objects, jobID)
+	m.deleted = append(m.deleted, jobID)
+	return nil
 }
 func (w *memW) Write(p []byte) (int, error) {
 	if w.s.discard {
@@ -43,12 +57,18 @@ func (w *memW) Write(p []byte) (int, error) {
 	return w.b.Write(p)
 }
 func (w *memW) Commit() error { w.s.committed++; return nil }
-func (w *memW) Abort() error  { w.s.aborted++; return nil }
+func (w *memW) Abort() error  { w.s.aborted++; delete(w.s.objects, w.jobID); return nil }
 
-// endless yields zeros forever and counts what was read.
+// endless yields a valid CSV header and rows ("a,b" lines) forever and counts what was read.
 type endless struct{ n int64 }
 
-func (e *endless) Read(p []byte) (int, error) { e.n += int64(len(p)); return len(p), nil }
+func (e *endless) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = "a,b\n"[(e.n+int64(i))%4]
+	}
+	e.n += int64(len(p))
+	return len(p), nil
+}
 
 func TestUpload(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
