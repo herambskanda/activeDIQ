@@ -170,8 +170,10 @@ func BuildImageTags(ctx context.Context, repo, tag, arch, goTags string, labels 
 	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), df, 0o600); err != nil {
 		return err
 	}
-	if err := os.Mkdir(filepath.Join(dir, "tls"), 0o700); err != nil {
-		return err
+	for _, d := range []string{"tls", "blobs"} { // the empty directories the Dockerfile copies, owned by the service uid
+		if err := os.Mkdir(filepath.Join(dir, d), 0o700); err != nil {
+			return err
+		}
 	}
 	args := []string{"build", "-q", "--platform", "linux/" + arch, "-t", tag}
 	keys := make([]string, 0, len(labels))
