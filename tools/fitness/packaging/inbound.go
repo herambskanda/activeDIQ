@@ -97,13 +97,17 @@ func checkNoInboundITSM(root string) []string {
 	}
 
 	module := "internal/modules/itsm"
+	// Before the integration is built there is neither contract nor code. Once the contract exists, a missing
+	// module means its code moved out of sight of this walk.
 	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(module))); err != nil {
-		bad(module + " is missing")
+		_, noContract := os.Stat(filepath.Join(root, "api", "openapi", "modules", "itsm.yaml"))
+		if !os.IsNotExist(err) || !os.IsNotExist(noContract) {
+			bad(module + " is missing")
+		}
 		return v
 	}
 	err = walkFiles(root, module, func(rel string, body []byte) {
-		// The stand-in serves a fake instance and is never part of the server (itsm_standin_not_shipped).
-		if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") || inStandin(filepath.ToSlash(filepath.Dir(rel))) {
+		if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
 			return
 		}
 		fset := token.NewFileSet()

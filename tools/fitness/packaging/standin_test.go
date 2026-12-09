@@ -87,6 +87,17 @@ func Test_itsm_no_inbound_route(t *testing.T) {
 	if v := checkNoInboundITSM(standinTree(t, nil)); len(v) != 0 {
 		t.Fatalf("clean fixture: %v", v)
 	}
+	// Before the integration is built there is no itsm contract and no module code, so there is nothing to judge.
+	unbuilt := map[string]string{
+		"api/openapi/modules/itsm.yaml":              "",
+		"internal/modules/itsm/connection/c.go":      "",
+		"internal/modules/itsm/connection/c_test.go": "",
+	}
+	if v := checkNoInboundITSM(standinTree(t, unbuilt)); len(v) != 0 {
+		t.Fatalf("integration not built yet: %v", v)
+	}
+	delete(unbuilt, "api/openapi/modules/itsm.yaml")
+	wantViolation(t, "contract without its module", checkNoInboundITSM(standinTree(t, unbuilt)), "internal/modules/itsm is missing")
 	op := func(path, extra string) string {
 		return "paths:\n  " + path + ":\n    post: {operationId: x" + extra + "}\n"
 	}
