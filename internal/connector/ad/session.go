@@ -50,6 +50,11 @@ type Config struct {
 	// SecretAudit receives one event per ReadSecret call (actor, target GUID, attribute, reason,
 	// outcome — never a value). ReadSecret refuses to run without it.
 	SecretAudit func(SecretReadEvent) error
+	// CloseOnTimeout closes the connection when a request gets no answer within Timeout, so Dead()
+	// becomes true and the owner opens a new session. go-ldap alone fails the request and leaves the
+	// socket open (see closeontimeout.go). Default off: only the connector's production composition
+	// sets it.
+	CloseOnTimeout bool
 }
 
 // ForDC returns c for a session with one named DC, for the per-DC read: it dials that host only, so it
@@ -198,12 +203,17 @@ func dial(ctx context.Context, cfg Config, host, port string) (*ldap.Conn, error
 	if err != nil {
 		return nil, err
 	}
+	tuneKeepAlive(raw) // the idle case; a non-TCP conn from an injected dialer is left alone
 	tlsConn := tls.Client(raw, tc)
 	if err := tlsConn.HandshakeContext(dctx); err != nil {
 		raw.Close()
 		return nil, err
 	}
-	c := ldap.NewConn(tlsConn, true)
+	var link net.Conn = tlsConn
+	if cfg.CloseOnTimeout {
+		link = newDeadlineConn(tlsConn, cfg.Timeout)
+	}
+	c := ldap.NewConn(link, true)
 	c.SetTimeout(cfg.Timeout)
 	c.Start()
 	return c, nil
@@ -263,8 +273,10 @@ func (s *Session) watch(ctx context.Context, conn *ldap.Conn) func() {
 }
 
 // Dead reports that the connection is gone: the DC closed it (a restart, an idle disconnect), a
-// cancelled request closed it, or the Session was closed. A dead Session never comes back. It does
-// not wait for a request in flight. A link that goes silent without closing is not detected.
+// cancelled request closed it, the Session was closed, or (Config.CloseOnTimeout) a request got no
+// answer within Timeout. A dead Session never comes back. It does not wait for a request in flight. An
+// idle link that is cut silently shows as dead after about 25 s (TCP keepalive); with CloseOnTimeout
+// off, a silent cut with a request in flight is not detected.
 func (s *Session) Dead() bool { return s.link == nil || s.link.IsClosing() }
 
 // Server is the host:port this session is bound to.
