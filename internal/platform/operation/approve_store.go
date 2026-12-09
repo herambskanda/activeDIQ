@@ -74,7 +74,7 @@ func (r *Runner) approveStore(ctx context.Context, t tenant.ID, opID, planHash, 
 	if err != nil {
 		return Result{}, err
 	}
-	if err := r.checkApprover(ctx, op, ap, d.StepUp || worst(steps0) == Irreversible); err != nil {
+	if err := r.checkApprover(ctx, op, ap, d.NeedsStepUp(Input(op.Input)) || worst(steps0) == Irreversible); err != nil {
 		return Result{}, err
 	}
 	// operation.approve over every item, on live facts: a Store target reads none (empty facts).
