@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skenzeriq/activediq/internal/modules/itsm/servicenow/contract"
-	"github.com/skenzeriq/activediq/internal/modules/itsm/servicenow/snowtest"
+	"github.com/skenzeriq/activediq/tools/snowstandin/contract"
+	"github.com/skenzeriq/activediq/tools/snowstandin/snowtest"
 )
 
 const (

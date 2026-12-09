@@ -15,8 +15,8 @@ import (
 const (
 	modulePath  = "github.com/skenzeriq/activediq"
 	standinDir  = "tools/snowstandin"
-	snowtestDir = "internal/modules/itsm/servicenow/snowtest"
-	contractDir = "internal/modules/itsm/servicenow/contract"
+	snowtestDir = "tools/snowstandin/snowtest"
+	contractDir = "tools/snowstandin/contract"
 )
 
 var standinDirs = []string{standinDir, snowtestDir, contractDir}

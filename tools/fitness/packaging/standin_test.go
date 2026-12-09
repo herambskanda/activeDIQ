@@ -15,7 +15,7 @@ func standinTree(t *testing.T, extra map[string]string) string {
 	files := map[string]string{
 		"cmd/server/main.go":                         "package main\n\nimport _ \"" + mod + "/internal/compose/server\"\n",
 		"internal/compose/server/server.go":          "package server\n\nimport _ \"net/http\"\n",
-		"tools/snowstandin/main.go":                  "package main\n\nimport _ \"" + mod + "/internal/modules/itsm/servicenow/snowtest\"\n",
+		"tools/snowstandin/main.go":                  "package main\n\nimport _ \"" + mod + "/tools/snowstandin/snowtest\"\n",
 		snowtestDir + "/fake.go":                     "package snowtest\n\nimport _ \"net/http\"\n",
 		"packaging/linux-oci/Dockerfile.server":      "FROM scratch\nCOPY server /activediq-server\n",
 		"tools/release/build.sh":                     "go build ./cmd/agent\n",
@@ -24,7 +24,7 @@ func standinTree(t *testing.T, extra map[string]string) string {
 		"api/openapi/policy.yaml":                    "anonymous:\n  - {method: GET, path: /healthz}\nnonApiRoutes: []\n",
 		"api/openapi/modules/itsm.yaml":              "paths:\n  /itsm/connections:\n    get: {operationId: listItsmConnections, x-permission: itsm.view}\n",
 		"internal/modules/itsm/connection/c.go":      "package connection\n\nimport \"net/http\"\n\nvar _ = http.MethodGet\n",
-		"internal/modules/itsm/connection/c_test.go": "package connection\n\nimport _ \"" + mod + "/internal/modules/itsm/servicenow/snowtest\"\n",
+		"internal/modules/itsm/connection/c_test.go": "package connection\n\nimport _ \"" + mod + "/tools/snowstandin/snowtest\"\n",
 	}
 	for k, v := range extra {
 		files[k] = v
@@ -61,15 +61,15 @@ func Test_itsm_standin_not_shipped(t *testing.T) {
 	}
 	imports := func(pkg, dep string) string { return "package " + pkg + "\n\nimport _ \"" + dep + "\"\n" }
 	cases := []struct{ name, file, body, want string }{
-		{"composition root links the fake", "internal/compose/server/standin.go", imports("server", mod+"/internal/modules/itsm/servicenow/snowtest"), "imports the stand-in"},
+		{"composition root links the fake", "internal/compose/server/standin.go", imports("server", mod+"/tools/snowstandin/snowtest"), "imports the stand-in"},
 		{"binary links the stand-in tool", "cmd/server/standin.go", imports("main", mod+"/tools/snowstandin"), "imports the stand-in"},
-		{"adapter links the contract suite", "internal/modules/itsm/a.go", imports("itsm", mod+"/internal/modules/itsm/servicenow/contract"), "imports the stand-in"},
-		{"a helper tool links the fake", "tools/helper/h.go", imports("helper", mod+"/internal/modules/itsm/servicenow/snowtest"), "imports the stand-in"},
+		{"adapter links the contract suite", "internal/modules/itsm/a.go", imports("itsm", mod+"/tools/snowstandin/contract"), "imports the stand-in"},
+		{"a helper tool links the fake", "tools/helper/h.go", imports("helper", mod+"/tools/snowstandin/snowtest"), "imports the stand-in"},
 		{"third-party module", "tools/snowstandin/dep.go", imports("main", "example.com/servicenow"), "third-party"},
 		{"third-party module in a test", snowtestDir + "/dep_test.go", imports("snowtest", "example.com/mock"), "third-party"},
 		{"image copies it", "packaging/linux-oci/Dockerfile.server", "COPY snowstandin /snowstandin\n", "release input"},
 		{"release script builds it", "tools/release/build.sh", "go build ./tools/snowstandin\n", "release input"},
-		{"release workflow ships the fake", ".github/workflows/release.yml", "run: cp -r internal/modules/itsm/servicenow/snowtest dist/\n", "release input"},
+		{"release workflow ships the fake", ".github/workflows/release.yml", "run: cp -r tools/snowstandin/snowtest dist/\n", "release input"},
 		{"stand-in moved", "tools/snowstandin/main.go", "", "missing"},
 		{"binaries moved", "cmd/server/main.go", "", "missing"},
 		{"release workflow moved", ".github/workflows/release.yml", "", "missing"},
