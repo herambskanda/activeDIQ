@@ -235,3 +235,23 @@ func TestFileFingerprint(t *testing.T) {
 		t.Fatal("a missing file must be an error, not an empty hash")
 	}
 }
+
+// An empty fingerprint means the opener could not read the files before the open: unknown, so the
+// latch must not clear on the next readable fingerprint (fail safe against lockout).
+func TestGuardEmptyFingerprintNeverClears(t *testing.T) {
+	for _, class := range []service.FailureClass{service.CredentialRefused, service.CredentialUnclassified} {
+		f := newGuardFixture(t)
+		for range unlistedLatchAfter {
+			f.g.Record(class, "")
+			if class == service.CredentialRefused {
+				break
+			}
+		}
+		wantLatched(t, f.g, true)
+		f.advance(time.Second)
+		wantLatched(t, f.g, true)
+		f.write(f.keytab, "keytab-2")
+		f.advance(time.Second)
+		wantLatched(t, f.g, true)
+	}
+}

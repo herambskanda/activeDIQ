@@ -28,7 +28,9 @@ const (
 //
 // Clear on change: while latched, Latched re-reads the fingerprint (at most once a second, no timer, no
 // goroutine, no bind) and clears the latch only when it differs from the stored one. A fingerprint that
-// cannot be read changes nothing: the latch stays, which is the safe side for an account lockout.
+// cannot be read changes nothing: the latch stays, which is the safe side for an account lockout. The
+// same holds for a latch recorded with an empty fingerprint (the opener could not read the files before
+// the open): that is "unknown", there is nothing to compare against, so it clears only on restart.
 //
 // Threat note: a KRB-ERROR is unauthenticated, so an attacker who can answer in place of the KDC (on
 // path, or a rogue KDC address in a config the attacker already controls) can make us record a refusal
@@ -112,6 +114,9 @@ func (g *Guard) Latched() (bool, string) {
 	defer g.mu.Unlock()
 	if !g.latched {
 		return false, ""
+	}
+	if g.stored == "" {
+		return true, g.reason
 	}
 	if now := g.now(); now.Sub(g.checkedAt) >= recheckEvery {
 		g.checkedAt = now
