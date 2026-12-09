@@ -24,15 +24,22 @@ func TestUnionMergesAndFailsClosed(t *testing.T) {
 	if _, err := a.Union(other); !errors.Is(err, ErrUnion) {
 		t.Fatalf("different targets = %v", err)
 	}
-	// a root unknown for either permission stays unknown for the merged query
+	// an unanswered root stays in the merged roots and is Unknown for the merged read
 	f := Facts{Roots: map[Root]Membership{r1: Member}}
-	if f.Of(r2) != Unknown {
-		t.Fatal("unanswered root must be Unknown")
-	}
+	found := false
 	for _, r := range u.Roots {
-		if r == r2 && f.Of(r) != Unknown {
-			t.Fatal("merged root lost")
+		if r == r2 {
+			found = true
+			if f.Of(r) != Unknown {
+				t.Fatal("unanswered merged root must be Unknown")
+			}
 		}
+	}
+	if !found {
+		t.Fatal("merged query dropped a root")
+	}
+	if f.Of(r1) != Member {
+		t.Fatal("answered root lost")
 	}
 	// the inputs are not modified
 	if len(a.Roots) != 1 || len(b.Roots) != 2 {

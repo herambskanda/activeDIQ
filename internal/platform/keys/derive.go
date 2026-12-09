@@ -40,7 +40,10 @@ func (d DEK) Derive(t tenant.ID, purpose string, n int) ([]byte, error) {
 const SubjectKeyPurpose = "subject-key"
 
 // SubjectKey returns the tenant's 32-byte key for step.SubjectOfKey: Derive under SubjectKeyPurpose.
-// The caller zeroes it after use and never persists it.
+// It is derived from the tenant's active DEK version. A DEK rotation re-keys: the same input then gives a
+// different req: Subject, so a re-plan after rotation changes the plan hash and approvals lapse (fail
+// closed). Callers never recompute a persisted Subject to compare against it. The caller zeroes the key
+// after use and never persists it.
 func (d DEK) SubjectKey(t tenant.ID) ([]byte, error) { return d.Derive(t, SubjectKeyPurpose, DEKSize) }
 
 func deriveInfo(t tenant.ID, purpose string, version uint32) string {

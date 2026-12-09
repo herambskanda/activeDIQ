@@ -123,31 +123,31 @@ type FactsQuery struct {
 	Ancestry bool
 }
 
-// ErrUnion is returned by Union for an empty list or for queries about different targets.
+// ErrUnion is returned by Union for queries about different targets.
 var ErrUnion = errors.New("authority: facts queries cannot be merged")
 
 // Union merges q with the queries of the same target for several permissions (a composite's own permission and its
 // member's) into one query, so a single live read answers all of them. It fails closed: queries about
-// different targets, return ErrUnion rather than choosing one. Roots are the union in
+// different targets return ErrUnion rather than choosing one. Roots are the union in
 // first-seen order, Tier0 and Ancestry are ORed. Because every root of every query is kept, a root the
 // read cannot answer is Unknown for the merged query and so refuses the step for either permission
 // (Facts.Of).
 func (q FactsQuery) Union(others ...FactsQuery) (FactsQuery, error) {
-	qs := append([]FactsQuery{q}, others...)
+	all := append([]FactsQuery{q}, others...)
 	out := FactsQuery{Target: q.Target}
 	seen := map[Root]bool{}
-	for _, q := range qs {
-		if q.Target != out.Target {
+	for _, one := range all {
+		if one.Target != out.Target {
 			return FactsQuery{}, ErrUnion
 		}
-		for _, r := range q.Roots {
+		for _, r := range one.Roots {
 			if !seen[r] {
 				seen[r] = true
 				out.Roots = append(out.Roots, r)
 			}
 		}
-		out.Tier0 = out.Tier0 || q.Tier0
-		out.Ancestry = out.Ancestry || q.Ancestry
+		out.Tier0 = out.Tier0 || one.Tier0
+		out.Ancestry = out.Ancestry || one.Ancestry
 	}
 	return out, nil
 }

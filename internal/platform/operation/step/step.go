@@ -227,16 +227,17 @@ func (s Step) Recheck(ctx context.Context, f authority.Facts) (Clearance, error)
 	return Clearance{owner: s.s, key: s.s.key, dig: s.s.digest, bind: s.Binding()}, nil
 }
 
-// Check is called by the send path when the RPC goes out: the Clearance must be non-zero, issued to
-// this key, digest, member and Subject, and its Step must not have been revoked since. A Clearance replayed for
-// another step, operation or write is refused.
-func (c Clearance) Check(key Key, d Digest, b Binding) error {
+// Check is called by the send path when the RPC goes out: the Clearance must be non-zero, minted for this
+// very Step (not another Step with the same key, digest and Binding, such as a re-plan), issued to its
+// key, digest, member and Subject, and the Step must not have been revoked since. A Clearance replayed
+// for another step, operation or write is refused.
+func (c Clearance) Check(s Step) error {
 	switch {
 	case c.owner == nil:
 		return ErrZeroStep
 	case c.owner.revoked.Load():
 		return ErrRevoked
-	case c.key != key || c.dig != d || c.bind != b:
+	case s.s != c.owner || c.key != s.Key() || c.dig != s.Digest() || c.bind != s.Binding():
 		return ErrNoClearance
 	}
 	return nil

@@ -1,12 +1,14 @@
 package step
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"regexp"
+	"strings"
 )
 
 // ErrSubject is returned for any Subject or SubjectUse input that is not in the accepted shape. It never
@@ -16,10 +18,10 @@ var ErrSubject = errors.New("step: invalid subject")
 const (
 	// subjectHMACLabel is the versioned domain label at the head of the HMAC input (ADR-0005 A4).
 	subjectHMACLabel = "adq-subject/1"
-	// MinSubjectKey is the shortest tenant subject key SubjectOfKey accepts, the size of the HMAC-SHA-256 key.
-	MinSubjectKey = 32
-	// MaxSubjectInput bounds an operation input key.
-	MaxSubjectInput = 1024
+	// minSubjectKey is the shortest tenant subject key SubjectOfKey accepts, the size of the HMAC-SHA-256 key.
+	minSubjectKey = 32
+	// maxSubjectInput bounds an operation input key.
+	maxSubjectInput = 1024
 
 	uuidPat = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
 )
@@ -49,10 +51,14 @@ func SubjectOfObject(connection, objectGUID string) (Subject, error) {
 
 // SubjectOfKey returns the request-scoped Subject for an operation input key: req:<hex HMAC-SHA-256>
 // over "adq-subject/1" || length || input, keyed with the tenant's subject key (keys.DEK.SubjectKey).
-// The result is deterministic, so a re-plan of the same input gives the same Subject, and it cannot be
-// reversed by enumerating inputs without the key. tenantKey is not retained.
+// The result is deterministic, so a re-plan of the same input gives the same Subject under the same tenant
+// subject key (a DEK rotation re-keys, see keys.DEK.SubjectKey), and it cannot be reversed by enumerating
+// inputs without the key. An all-zero key is refused. tenantKey is not retained.
 func SubjectOfKey(tenantKey []byte, input string) (Subject, error) {
-	if len(tenantKey) < MinSubjectKey || input == "" || len(input) > MaxSubjectInput {
+	if len(tenantKey) < minSubjectKey || input == "" || len(input) > maxSubjectInput {
+		return Subject{}, ErrSubject
+	}
+	if bytes.Equal(tenantKey, make([]byte, len(tenantKey))) {
 		return Subject{}, ErrSubject
 	}
 	m := hmac.New(sha256.New, tenantKey)
@@ -129,7 +135,7 @@ func (u *SubjectUse) UnmarshalText(b []byte) error {
 		*u = UseTarget()
 		return nil
 	}
-	if a, ok := cutPrefix(t, "value:"); ok {
+	if a, ok := strings.CutPrefix(t, "value:"); ok {
 		v, err := UseValue(a)
 		if err != nil {
 			*u = SubjectUse{}
@@ -140,11 +146,4 @@ func (u *SubjectUse) UnmarshalText(b []byte) error {
 	}
 	*u = SubjectUse{}
 	return ErrSubject
-}
-
-func cutPrefix(s, p string) (string, bool) {
-	if len(s) >= len(p) && s[:len(p)] == p {
-		return s[len(p):], true
-	}
-	return "", false
 }
