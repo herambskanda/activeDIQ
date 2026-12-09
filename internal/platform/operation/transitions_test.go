@@ -503,7 +503,9 @@ func genRunOutcome(rng *rand.Rand) []itemState {
 	for i := range items {
 		var choices []ItemState
 		if bad >= 0 && items[i].Phase > bad {
-			choices = []ItemState{ItemPlanned, ItemPlanned, ItemSkipped}
+			// A running item behind a bad predecessor cannot be reached by the runner (phases run in
+			// order), but the pure rule must still never cancel a step in flight (A5, plan S7).
+			choices = []ItemState{ItemPlanned, ItemPlanned, ItemSkipped, ItemRunning}
 		} else {
 			choices = []ItemState{ItemPlanned, ItemSkipped, ItemRunning, ItemSucceeded, ItemFailed, ItemCancelled}
 		}
@@ -575,6 +577,9 @@ func TestPropertyCoupledGroup(t *testing.T) {
 					case !anyBlocked && (it.State != in[i].State || it.Reason != in[i].Reason):
 						t.Fatalf("a group with no refusal changed: in=%+v out=%+v", in, out)
 					}
+					if it.State == ItemBlocked && len(it.Steps) != 0 {
+						t.Fatalf("a blocked item keeps steps; blocked items are never stored with steps (A3): in=%+v out=%+v", in, out)
+					}
 					if it.State != in[i].State && !oracle[Edge{KindItem, string(ItemPending), string(it.State)}] {
 						t.Fatalf("groupBlock needs the undeclared edge pending -> %s", it.State)
 					}
@@ -612,8 +617,10 @@ func TestPropertyCoupledGroup(t *testing.T) {
 						t.Fatalf("a cascaded cancel left a step other than not_run: %+v", it)
 					case !cut && (it.State != run[i].State || it.Reason != run[i].Reason || !slices.Equal(it.Steps, run[i].Steps)):
 						t.Fatalf("an item that is not a cut successor changed (a skipped or same-phase predecessor cancels nothing): run=%+v got=%+v", run, got)
-					case (it.State == ItemRunning || it.State == ItemSucceeded) && earlierBad(got, i):
-						t.Fatalf("an item is %s while an earlier-phase item is failed or cancelled: %+v", it.State, got)
+					case run[i].State == ItemRunning && (it.State != ItemRunning || !slices.Equal(it.Steps, run[i].Steps)):
+						t.Fatalf("a step in flight was cancelled or changed (A5): run=%+v got=%+v", run, got)
+					case it.State != run[i].State && (it.State == ItemRunning || it.State == ItemSucceeded):
+						t.Fatalf("an item became %s through the cascade: %+v", it.State, got)
 					case it.State == ItemPlanned && earlierBad(got, i):
 						t.Fatalf("a planned item is left behind a failed predecessor: %+v", got)
 					}
