@@ -1,7 +1,7 @@
 ---
 title: "ADR-0005: Every write is an Action run by one operation pipeline (plan, gate, apply, verify, undo); a step token is the only key to a write; our audit trail is a per-tenant hash chain, chained at commit, with signed and externally anchored checkpoints and erasable personal values"
 date: 2026-10-02
-updated: 2026-11-01
+updated: 2026-12-09
 status: ratified
 owner: heramb
 kind: technical
@@ -19,6 +19,7 @@ ratified_by: factory-director
 **Deciders:** solution-architect (author). Consulted on 2026-10-02, both concurring with conditions that this text applies (§ Consultation): security-architect on the audit guarantees, erasure, transient secrets and separation of duties; backend-engineer on the job wrapper, chunking, recovery and the commit-time chain. factory-director ratifies. **Ticket:** T-0047. **Parity / scope refs:** ADM-005, ADM-033, ADM-034, ADM-098, ADM-137, ADM-138, ADM-207; ENH-04.
 
 > Amendments (ratified ADRs only):
+> - 2026-12-09 · solution-architect · M2c-F0 · **Composite plan (e2-7 §14.1 items 1 and 9; M2d L1, L7).** A request of several Actions is one Operation, one preview, one approval. `StepPlan` gains `Member`, `Subject` (a request-scoped key, bound write-once to the `objectGUID` when a create succeeds) and `FromSubject`; permission, target class, StepUp, audit kind and reversibility come from the member Descriptor at Plan, at the step token and at the Apply re-check, with the composite's own permission required in addition; members are a static `Composable` allow-list (`composable.json`); blocking is all-or-nothing at Plan and a failed predecessor sends its successor `planned → cancelled`; `PlanChunk` plans whole Subjects. No state, edge or package change (O9 unaffected); new O-cases in § Amendment 2026-12-09. Single-Action operations are the degenerate case and hash unchanged. Proposed; ratification by factory-director pending.
 > - 2026-11-02 · backend-engineer · T-0980 · **Rule 8 clarification (for solution-architect review): `Descriptor.StepUpWhen`.** An Action may carry an input-derived predicate in place of the static `StepUp` flag (TM-D30 SX-1/SX-3). The kernel evaluates it through one function, `Descriptor.NeedsStepUp(Input)`, wherever it read `StepUp`: submit, the kernel hold (`step_up`), Plan and approval. It fails closed: a predicate error, a panic, or an absent Input (a `SecretInput` Action persists none) counts as step-up required. `StepUp` and `StepUpWhen` are mutually exclusive (the registry refuses both) and a predicate Action must have its §7.4 row in `stepUpTable`. No state, edge or package change.
 > - 2026-11-01 · solution-architect · T-1221 · **Rule 10 and O3: a checkable rule for configuration writers, the system-writer allow-list as data, and the class test.** (1) The Step sits at the package boundary. A SQL write to a `config` table needs a guarded root, which is one of three things. It can be an exported function that takes a `step.Step` and writes only in its `Tx()`. It can be an unexported helper called only from guarded functions of its package. Or it can be a `system` row of `tools/fitness/operation/o3-writers.json`, with named `callers` and a closure over the owning package's exported wrappers. Two alternatives were rejected: threading the Step into every SQL function, and whole-program reachability (rule 10, "The O3 rule", gives the reasons). (2) The allow-list is JSON data. It has 25 `system` rows, and adding one is an amendment. It also has 31 `convert` rows, which are pending baseline entries naming T-1228 to T-1232 and T-1246. A `convert` row may stand in a `system` row's `callers` until its ticket deletes it. Every one of the 61 current write sites is classified in rule 10. (3) The system list gains the host-local `init-local` CLI (item 2), connection verification bookkeeping (item 4), the takeover attestation callback (item 9) and the v1 end-user enrolment page (item 10). Items 9 and 10 are stated to widen, with the bounds that make them acceptable, and item 1 is narrowed to the first factor. Item 3 excludes token issue. (4) **The class test** is stated: a table is `config` when the product makes a widening decision to it, from any surface. The no-Step widening writes are a closed set (items 2, 9 and 10). The numbered items are instances of the test, not exceptions to it. Re-running the borderline tables corrects `personal_hold`, `authn_authority_approvals` (migrations 0049, 0048), `correlations` (0006), `enrollment_tokens` (0007), `authn_authenticator_enrollments` (0016) and `authn_webauthn_credentials` (0047) to `config`, and confirms `inventory_servers`, `tier0_designations` and the item 5 approval decisions. `make gen-modules` was run after each correction. Rule 2's configuration-writes bullet and the O3 row are updated to match. There are no state, edge or package changes, so O4 and O9 are unaffected. The check lands in T-0391. Director review rework, same day: the class criterion was restated as a test, item 9 and its row were corrected (the callback also clears `demoted_at`), the dead wrappers were listed as callers, and `SetState`'s callers were aligned. Second review, same day: the own-credential exemption was narrowed to item 1's first factor, so any later own factor add or replace, or own password change, is widening. The test was made surface-independent, with a closed set of no-Step widening writes. Item 10 was added for the end-user enrolment page. Item 9 now states its binding (one unexpired attempt consumed by `state`, and `tid` equal to `directory_identity`). The two factor-credential tables moved to `config`. Third review, same day: a widening decision is defined by a value nobody read or derived, chosen by a principal, an anonymous caller, a host operator or a component, so a write from a surface with no principal is covered, and items 1 to 10 are re-read against it. Adding a caller or a row to a widening category (`bootstrap`, `attestation`, `enduser-enrolment`) is an amendment reviewed by security-architect, checked by O3 against the new `o3-widening` block. Item 1 covers a console account's first factor only and is never item 10; its rationale is restated as trust on first use, with TM-TB1-T13's residual and an audit event and notice. No table changes class. **Ratified 2026-11-01 by factory-director at the fourth T-1221 review, notice D-0019.**
 > - 2026-10-30 · solution-architect · T-0892 · **Rule 10, how a configuration undo is planned.** A Store Action's inverse is its family's `<owner>.<noun>.restore` Action. It is planned for the principal undoing, with the checks of each transition it makes, so undo never lifts a check that the forward change passed. It is refused as `superseded` when the row moved past the version the operation wrote. The HTTP surface (preview twins, `ActiveDIQ-Operation-Id`, family undo pair) is ADR-0004 rule 14. No state, edge or package changes; O8 gains the superseded and transition-check cases through T-0977.
@@ -70,6 +71,9 @@ We will route **every write a principal makes** (to a directory or to activeDIQ'
 
 ### Rule 1: The Action contract (EP-3)
 
+*Amended 2026-12-09 (composite plan): see § Amendment 2026-12-09, A1, A2.*
+
+
 ```go
 // internal/platform/operation (replaces the scaffold's Action in operation.go). Package placement: rule 13.
 type Action interface {
@@ -112,6 +116,9 @@ type Descriptor struct {
 
 ### Rule 2: A step token is the only key to a write, and it opens only the planned write
 
+*Amended 2026-12-09 (composite plan): see § Amendment 2026-12-09, A2.*
+
+
 ```go
 // internal/platform/operation/step: a leaf below every write API (rule 13).
 // Step is minted only by the operation runner, for one claimed step, and dies when Apply or Verify returns.
@@ -146,6 +153,9 @@ func (s Step) Recheck(ctx context.Context, f authority.Facts) (Clearance, error)
 
 ### Rule 3: The operation and item state machines
 
+*Amended 2026-12-09 (composite plan): see § Amendment 2026-12-09, A3, A5, A8.*
+
+
 These tables are the source. Code declares the same transitions in `internal/platform/operation/transitions.go`, and O4 fails if the two differ. DM-41 and DM-42 follow this rule.
 
 ```transitions
@@ -178,9 +188,9 @@ cancelling        -> cancelled          in-flight steps finished; remaining step
 # OperationItem (DM-42)
 pending           -> planned            Plan produced at least one step
 pending           -> skipped            nothing to change (empty diff)
-pending           -> blocked            refused at Plan: authorisation, tier0, validation, a stale input row
+pending           -> blocked            refused at Plan: authorisation, tier0, validation, a stale input row, or another item of its coupled group was refused (reason group_blocked)
 planned           -> running            first step claimed
-planned           -> cancelled          operation cancelled before the item started
+planned           -> cancelled          operation cancelled before the item started, or an earlier-phase item of its coupled group failed or was cancelled (reason predecessor_failed)
 running           -> succeeded          every step verified
 running           -> failed             a step failed or verify_failed; later steps not_run
 running           -> cancelled          operation cancelling; the current step finished, later steps not_run
@@ -188,7 +198,7 @@ succeeded         -> undone             an undo operation verified the inverse o
 failed            -> undone             an undo operation verified the inverse of every verified or verify_failed step, except a tier0_after_write step, whose inverse is blocked: that item stays failed (the undo is partially_succeeded or plan_failed)
 # Step (DM-42 steps[])
 planned           -> applying           claimed: key bound, attempt recorded, DC pinned; committed before the write
-planned           -> not_run            an earlier step did not succeed, or the operation was cancelled
+planned           -> not_run            an earlier step did not succeed, its item was cancelled, or the operation was cancelled
 applying          -> applied            Apply returned, or reconciliation found the planned after-state
 applying          -> failed             denied at the re-check, stale_state, outcome_unknown, permanent error, or retries exhausted
 applying          -> not_run            reconciler only: the operation is cancelling and the before-state shows no write happened
@@ -229,6 +239,9 @@ verify_failed     -> undone             the undo operation's inverse step verifi
 - **Concurrency limits** are kernel defaults, adjustable per connection: four concurrent writes per (connection, DC), four per Entra tenant, and two concurrent chunk jobs per operation.
 
 ### Rule 6: Execution on the job wrapper: chunks, fenced claims, recovery, and when the audit event commits
+
+*Amended 2026-12-09 (composite plan): see § Amendment 2026-12-09, A5, A6.*
+
 
 - **The OperationItem is the system of record; the job is only a driver** (DM-43.I1). `operation` registers these job kinds on `platform/jobs` (EP-5). All are tenant-carrying (ADR-0002 Jobs row):
 
@@ -282,6 +295,9 @@ verify_failed     -> undone             the undo operation's inverse step verifi
   - **The honest residual.** Between the directory write and the recording commit, the change exists in the directory without its outcome event. That lasts until the commit or until reconciliation, and inventory history (DM-18) shows the change meanwhile. The threat model's AG-1 wording is amended to say this (§ Consultation).
 
 ### Rule 7: Authorisation at Plan and again at Apply, against live facts for every scope root kind (TOCTOU)
+
+*Amended 2026-12-09 (composite plan): see § Amendment 2026-12-09, A2, A3.*
+
 
 - **The pipeline performs both checks, never Action code.** Each check is role ∩ delegation scope ∩ token scope (threat model §7.7) for the **initiator chain**, evaluated by `authz` and the delegation module's EP-6 scope evaluator over **live facts** about the target, never over inventory. Time-dependent state is read live too (DM-16.I5a).
 - **One port for every root kind.** The kernel declares the port; `directory/client` implements it and `compose/server` wires it (the ADR-0003 F6 kernel→directory port pattern). It is not ancestry-only:
@@ -342,6 +358,9 @@ verify_failed     -> undone             the undo operation's inverse step verifi
 
 ### Rule 8: The approval gate (EP-4), kernel holds and separation of duties
 
+*Amended 2026-12-09 (composite plan): see § Amendment 2026-12-09, A2, A5.*
+
+
 ```go
 // internal/platform/operation
 type Gate interface {
@@ -378,6 +397,9 @@ type Approvals interface {
 - Every gate outcome writes an audit event: held, approved (with the approver), rejected, or request expired.
 
 ### Rule 9: Inputs, secrets and plan validity
+
+*Amended 2026-12-09 (composite plan): see § Amendment 2026-12-09, A6, A7.*
+
 
 - **The plan hash** is SHA-256 over the canonical encoding (rule 11) of: the Action IDs and versions, every item's target, diff, preconditions, phase and reversibility, and a flag for each secret input. It never covers a secret value. It does not cover the DC pins or `plan_valid_until`, which say how and when the change runs, not what it is (rule 5).
 - **Transient secrets** (security-architect concurs, with the conditions below, § Consultation). Some Action inputs carry a `secret.Secret`, such as a password typed in the console or a CSV password column. Such a secret is stored only in `operation_secret`. The rules for it:
@@ -674,6 +696,9 @@ The runtime role cannot `UPDATE` either table. Only erasure and the retention pu
 
 ### Rule 13: Package placement: the kernel import DAG
 
+*Amended 2026-12-09 (composite plan): see § Amendment 2026-12-09, A1, A9: no change to the dag block.*
+
+
 The write APIs of `authz`, `authn`, `notify`, `audit` and `personal` take a step token, and `operation` calls all of them. That is a Go import cycle unless the types are placed with care. This rule places them. The `dag` block below is the source. O9 compares the imports among the packages it lists with it, and fails on any edge it does not allow. Imports of the standard library, and of kernel infrastructure the block does not list (`keys`, `blob`, `telemetry`, `secret`, `capability`), stay governed by ADR-0003.
 
 ```dag
@@ -887,3 +912,157 @@ factory-director reviewed the draft at commit `5df89a8` on 2026-10-02 and reject
 ## Erratum 2026-11-15 (T-0829, ADR-0009 section 6): one installation-scope platform chain
 
 "One chain per tenant" is the rule for tenant events. ADR-0009 section 6 adds exactly one further chain of **installation scope**, the platform audit chain, for operator events and every `platform` Action. It reuses this rule's envelope, links, genesis (with a fixed scope id, `audit.PlatformScopeID`, in place of a tenant id), signed checkpoints and export bundle, so `cmd/auditverify` verifies it unchanged. Differences, all in `internal/platform/audit/platform.go` and migration 0081: its four tables are registered-global (no `tenant_id`, no RLS), so a `platform` Action commits its tenant record and its platform record in **one** tenant transaction (`Chainer` buffers both and chains both in the one `BeforeCommit` hook, tenant first); its checkpoint private key is sealed under the installation DEK (T-0715), not a tenant DEK; and an event on it carries digests and identifiers only, never attribute values (`ErrPlatformChanges`). Rules 6 and 11 are otherwise unchanged.
+
+## Amendment 2026-12-09 (M2c-F0): composite plan
+
+**Status:** drafted 2026-12-09 by solution-architect; technical, binding on ratification by factory-director (no CEO decision). `security-architect` concurrence is requested for A2, A4 to A6 and A9 below. It becomes `accepted` only when O4 (extended), O5 (extended), O7 (extended), O8 (the new `O8.composite.*` and `O8.compat.*` clauses) and the new O10 run green in `make ci` on `main`.
+**Source:** [e2-7](../../product/specs/e2-7-hybrid-provisioning.md) §14.1 item 1 (coupled item group) and item 9 (per-member authority, static Composable list, Subject chunking), FR-09, FR-10, §8, FIT-1, FIT-2; M2d's input L1 (e2-9 §6a), with L7 and the coverage unit of e2-8 K4. Code claims are against `0566540c3`.
+**Not a state-machine addition.** The three Operation, Item and Step tables get no new edge (A8). That is deliberate, so that the second amendment of e2-7 §14.1 can add `waiting` without touching what is decided here.
+
+### A0. Terms, and what exists today
+
+- **Composite**: an Action whose Plan produces steps of other Actions. **Member**: an Action named in a composite's `Members` list whose own Descriptor says `Composable`. **Subject**: the person, account or request one set of steps is about. **Coupled group**: all items of one operation that share a Subject.
+- **Today** (checked at `0566540c3`): one `Descriptor.Permission` per Action (`operation.go:68`). Plan authorises every target with it (`submit.go:339`, `submit.go:348` for `AlsoAuthorizer` targets) and Apply re-checks with it (`apply.go:192` builds the query, `apply.go:196` the recheck). One `StepPlan` is one item with one step, `step_no` 0 (`submit.go:571`, `submit.go:593`). `ChunkPlanner` returns one step per item (`operation.go:307-316`) and a chunk job plans `[first, first+n)` items (`planchunk.go:145`, `planchunk.go:170`). The plan hash is `{Action, Version, Steps}` (`runner.go:632-641`). The step digest is `digest.Compute(kind, target, attrs)` (`runner.go:657`, `step/digest.go`), which the connector recomputes (rule 2). Phases are global to the operation (`submit.go:807`, `runner.go:632`). The count the blast-radius hold compares is the step count (`holds.go:74`, `stepsummary.go:43`).
+
+### A1. Rule 1 amended: the composite and its members
+
+```go
+// internal/platform/operation (rule 13: no new package, no new edge).
+type Descriptor struct { /* … existing fields … */
+    Composable        bool       // member side: this Action may be planned as a member of a composite
+    Members           []ActionID // composite side: the static allow-list; non-empty only when Target == TargetComposite
+    MaxItemsPerSubject int       // composite side: 1..64, the stride of item numbers and the bound of a chunk (A6)
+}
+const TargetComposite TargetKind = "composite"      // a composite has no target of its own; each step has its member's
+
+type StepPlan struct { /* … existing fields … */
+    Member        ActionID  `json:",omitzero"`  // empty: the operation's own Action (every Action today)
+    MemberVersion int       `json:",omitzero"`  // stamped from the member's Descriptor.Version (rule 9 hashes versions)
+    Subject       step.Subject `json:",omitzero"` // empty: the item is its own group of one
+    FromSubject   bool      `json:",omitzero"`  // the target GUID is taken from the Subject's binding at claim (A4)
+    stamped       bool                          // unexported: set only by PlanContext.Member
+}
+
+// PlanContext.Member is the only way a composite makes member steps. It refuses an id not in the
+// composite's Members, runs the member's own Plan on the same READ ONLY transaction, and stamps Member,
+// MemberVersion and Subject on what the member returned. A member's steps are therefore the member's own
+// diff, validated by the member's own typed Input; the composite supplies inputs, not diffs.
+func (pc PlanContext) Member(ctx context.Context, id ActionID, subject step.Subject, in Input) ([]StepPlan, error)
+
+// operation.DefineComposite builds a composite Action from a Plan function only. It has no Apply,
+// Verify or Inverse of its own: the runner dispatches every step to its member (A2).
+func DefineComposite[In any](d Descriptor, plan func(context.Context, PlanContext, In) ([]StepPlan, error)) Action
+```
+
+- **Single-Action operations are the degenerate case.** `Member`, `MemberVersion`, `Subject` and `FromSubject` are the zero value, serialise to nothing (`omitzero`), and so leave `plan_hash`, the persisted `operation_steps.plan` and every digest byte-for-byte as they are today (A9). `Member == ""` means "the operation's own Action", and each such item is its own group of one.
+- **Where `Composable` lives, and why there is no cycle.** It is a Descriptor field set by the member's owner in its own `Registrar.Action(...)` call, and `Members` is set by the composite's owner. Both fields and `PlanContext.Member` are in `operation`, which both owners already import, so rule 13's `dag` block is unchanged. A composite names its members by `ActionID` string constants it declares itself; it does not import the member's module (ADR-0003 rule 1). `NewRegistry` (`registry.go:53`) resolves the names at boot and refuses (`ErrInvalid`): a name that is not registered; a member with `Composable == false`; a member that is itself a composite; a member whose `Target` is `TargetStore` (a Store step runs in one transaction with its state change, rule 6, so it cannot be a step of a multi-item group); a member with `ControlPlane`, `PlatformAudit` or `RequiresTenantConsent` set, or with a `platform` scope class (a composite must not carry an authority that tokens and automation may never hold); a composite whose `Reversibility` is not the worst of its members; a composite whose `SecretInput` is not true when any member's is; `MaxItemsPerSubject` outside 1..64; `Composable` or `Members` on the wrong side.
+- **The list is data as well as code.** `tools/fitness/operation/composable.json` lists every Action allowed to be `Composable` and, per composite, its exact `Members` (the same device as `o3-writers.json`, rule 10). Adding a row is an amendment-level change reviewed by security-architect; O5 fails when the registry and the file differ (A9, O5).
+- **Hybrid shape.** E2.7's request is one composite with two members: an AD member (`TargetAD`, a create or modify in phase 0) and an Entra member (`TargetEntra`, a membership or licence write in phase 1), one Subject, two items. A composite may mix `TargetAD` and `TargetEntra` members. Pinning (rule 5) follows each step's member target kind, not the composite's (`submit.go:307` and the `pinnedReader` flags at `submit.go:249`, `planchunk.go:166`, `runner.go:530` read `d.Target`; they read the step's member Descriptor instead).
+
+### A2. Rule 1, rule 2 and rule 7 amended: whose Descriptor governs a step
+
+For a step with `Member != ""`, **the member's Descriptor** supplies `Permission`, `TargetClass`, `AuditKind`, `Reversibility` (the class cap `checkPlan` enforces, `runner.go:609-614`) and `StepUp`/`StepUpWhen`; the composite's Descriptor supplies the operation-level facts only (the operation row, `operation.started`, `operation.completed`, the approval, `plan_valid_until`). One function, `stepDescriptor(op, sp) (Action, Descriptor)`, makes the choice, and every site that reads a step-level attribute goes through it: Plan (`submit.go:227-231`, `evaluateItems`, `checkPlan`), the claim and mint (`apply.go:137-141`, `reconcile.go:66-70`, `reconcile.go:136-147`), Verify and Inverse dispatch, and approval (`approve.go:147`). O10 enforces the single choke point.
+
+**The authority of a step is the conjunction, on one live read.** The initiator chain must hold *both* `composite.Permission` and `member.Permission` over the step's target, with the scope checks of rule 7 for each, plus not `tier0`:
+
+- `authoriseTarget` takes the list `[member.Permission, composite.Permission]` for a composite step and `[d.Permission]` otherwise (`submit.go:339`, `submit.go:436`); `recheck` takes the same list. The facts query is the union of `Authz.FactsQuery(chain, p, target)` over the list (a new `authority.FactsQuery.Union`, in the leaf `authority`), so one Facts read answers both and a root that is `unknown` for either refuses the step (fail closed). `mintFor` (`apply.go:191-196`) builds the same union and the same closure, so the token carries both.
+- **No widening.** A composite's permission never implies a member's, an automation policy or token holds a member's permission only if it was granted it, and the composite's holder gains nothing from a member the holder lacks. `Authorize` is called with the chain unchanged (rule 7, "Whose authority"); an approval does not change it.
+- **Targets named by `AlsoAuthorizer`** are asked of the *member* Action and authorised under the member's permission only, as for a single Action today (`submit.go:342-352`); the composite's permission is evaluated on the step's primary target.
+- **Every rule 7 root kind, per member.** The step's target and the root kinds are read through the member's own target kind, so each row of rule 7's table applies to a composite step exactly as to a single Action: `naming_context`, `ou_subtree`, `ou_one_level` (the parent chain by GUID, source and destination for a member that moves), AD `group_members` (including the TM-D18 case: a membership member declares `TargetClass: group`, which `checkPlan` still enforces per step), Entra `group_members`, `administrative_unit`, `entra_tenant`, and `include_correlated` (three facts, two directories, the correlated AD object's naming context pinned although nothing is written there). Both permissions are evaluated against the same facts, so the residual window and `scope_changed` / `tier0_after_write` verification (rule 7) are unchanged and run per step. **An Entra member whose target does not yet exist at Plan is refused at Plan in this amendment** (`Exists` false); authority for it is the second amendment's (e2-7 §14.1 item 6), and nothing here stands in its way (A10).
+- **Tier-0 and the coupled group.** Any member step whose target is `tier0` (or whose facts are `unknown`) blocks every non-skipped item of its group at Plan (A3). It cannot be lifted by a gate. At Apply, a `tier0` or denied re-check fails that step and cancels its successors (A5).
+- **The step token opens only the member's planned write.** The Step carries `Member()` and `Subject()`. The write digest stays `digest.Compute(kind, target, attrs)` so the connector's recomputation (connector contract §8.1 step 5) is unchanged. The runner adds a **binding**, `SHA-256("adq-step-binding/1" ‖ member ‖ member_version ‖ subject ‖ write digest)` (length-prefixed fields, as the digest does), stored in `operation_steps.binding` for composite steps. Before Mint the runner recomputes it from the persisted plan and refuses a mismatch (`applying → failed`, reason `denied`, detail `binding_mismatch`, with a denial event). The Clearance is bound to the step key and write digest as today, and its owner state holds the member, so a Clearance, or a Step, cannot be replayed for the sibling item of the same Subject (the write digest and the key differ) or for another member's step. **The binding is where `Member` and `Subject` enter the step digest**: the connector contract does not change.
+- **Audit records both.** A step event has the *member's* `AuditKind`, and its details carry `composite` (the operation's Action ID), `member`, `member_version` and `subject` (all `public` under A7: Action IDs and an opaque key). `operation.*` events name the composite. The audit kinds stay owned by the member's owner, so rule 1's "AuditKind registered by the same owner" holds per member.
+- **StepUp (L7, falls out here).** Whether a composite needs a fresh MFA is `composite.NeedsStepUp(Input)` **or** any planned step's member `NeedsStepUp(member Input)`. `PlanContext.Member` evaluates the member's predicate on the member's Input at that moment (rule 8's fail-closed evaluation) and the plan records one `step_up` flag per operation. Consequences: the pre-Plan refusal at `submit.go:147` stays for the composite's own predicate; a member-derived requirement found at Plan fails the plan `plan_failed` reason `step_up_required` for an interactive caller without a fresh MFA, and is a kernel `step_up` hold for a token or automation (`holds.go:70-75` reads `in.d.NeedsStepUp` or the plan flag); `Approve` requires a fresh step-up when the flag is set, as it does for `Irreversible` today (`approve.go:149`). A composite author may still declare a `StepUpWhen` to refuse earlier; the kernel does not depend on it.
+- **Reversibility.** The composite's Descriptor is the worst of its members (refused at boot otherwise); each step's class is capped by its member's (`checkPlan`); the operation's worst, which the preview, the gate and the `irreversible` hold read, is `worst(steps)` as today (`runner.go:647`).
+
+### A3. Rule 7 and rule 3 amended: the coupled group blocks at Plan, all or nothing
+
+After `evaluateItems` has authorised every target, one pass over the planned items groups them by non-empty `Subject`. If any item of a group is `blocked` (reason `denied`, `tier0`, `facts_unavailable`, `no_pin` or a `PlanRefusal`), **every other non-skipped item of the group becomes `blocked` with reason `group_blocked`**, the culprit's reason being kept in its own event and as `cause` in the others' (so the T-0477 classification of the completed event, `denied` versus `failure`, reads `cause`). Skipped items (empty diff) stay skipped: nothing to change is not a refusal. Each blocked item gets its denial event (AG-2). The pass is in `evaluateItems`, shared by the inline and chunked paths, and a Plan check of a member that errors (a Plan returning an error) already fails the whole plan. Result for a single-request composite, which is E2.7's case (FR-10): no item is `planned`, at least one is `blocked`, so `planning → plan_failed` (existing edge) and no directory write happens. In a many-Subject operation only the refused Subject is blocked and the rest proceed (`partially_succeeded` at best, rule 3).
+
+### A4. Subject: a request-scoped key, and how it binds to an `objectGUID`
+
+A create item has no `objectGUID` yet, so a Subject cannot be one. `step.Subject` is a comparable struct with unexported fields and two constructors, in the leaf `operation/step` (below every write API; no edge change):
+
+- `step.SubjectOfObject(connection, objectGUID)` for an existing object: the key `dir:<connection>:<guid>`.
+- `step.SubjectOfKey(operationInputKey)` for a request-scoped key: `req:<hex SHA-256 of a caller-supplied stable key>`. **The key must be derived from the input, never generated at Plan** (an HR row key, the request's own id, the item index of the input), so a re-plan of the same input yields the same Subject, the same hash and keeps its approvals. It never contains a name, UPN or mail; `A7` classifies it `public`, and the constructor accepts bytes only, so no string formatting builds it.
+
+Properties: the Subject is in `StepPlan` (so in `plan_hash`, rule 9), in the step binding (A2), in the persisted item row (`operation_items.subject`, `operation_items.member`), and in **the approval's coverage unit** (A5).
+
+**Binding to the `objectGUID`.** `Outcome` gains `Created []CreatedObject{Subject, Connection, GUID}`. When a member's Apply returns a created object for a Subject, the step's recording transaction inserts a write-once row `operation_subjects(tenant_id, operation_id, subject, connection, object_guid, bound_by_step)` (unique per operation and Subject; the runtime role has no `UPDATE` or `DELETE`; tenant key and RLS from the migration) and the step event carries `subject` and `bound_guid`, so the audit trail links the request key to the GUID. The binding is read by later steps:
+
+- A step with `FromSubject = true` (the user whose groups are added, whose manager is set) is planned with a target that has the planned parent and class and **no GUID**, and is authorised at Plan against the *planned parent* (the same facts a create is authorised on). At claim the runner resolves the Subject's GUID from `operation_subjects`, substitutes it in the write, computes the write digest with it, and recomputes the binding over the resolved GUID. The re-check at Apply reads live facts of **that object** (its ancestry, group membership, Tier-0) and authorises it under both permissions, so a step never lands on an object nobody authorised: the plan authorised the destination, the Apply re-check authorises the actual object. A `FromSubject` step with no binding (the create failed, or was `skipped` without binding an existing GUID) is `failed`, reason `subject_unbound`, and normally never starts because its predecessor cascades (A5).
+- Whether an existing object's Subject (`dir:`) and a created one's (`req:`) are the same person is not decided by the kernel: a re-run after a partial failure plans against the live directory, where the user now exists, and uses `SubjectOfObject`.
+- This is the bounded form of a deferred target that the joiner and leaver need now (the target of a later AD step is the object an earlier step creates). The activation digest and the deferred **cloud** target (e2-7 §14.1 item 5) stay with the second amendment and are written to extend `FromSubject`, not to replace it.
+
+### A5. Rule 3 amended: the failed predecessor, and the single approval
+
+- **Coupled predecessor cancel** (e2-7 §14.1 item 1). Within a group, phase orders items (rule 1). When an item of an earlier phase is `failed` or `cancelled`, every item of the same group in a later phase that is still `planned` goes `planned → cancelled` with reason `predecessor_failed`, and its step `planned → not_run`. A `skipped` predecessor does not cancel anything (already in the wanted state; a leaver's disable of an already-disabled account lets the move run). Items of the same phase do not cancel each other. The function `cascadeCoupled(ctx, tx, t, opID)` runs in the recording transaction at the phase boundary: in `settle` after the running check (`apply.go:625`) and before the planned count is read (`apply.go:642`), and in the reconciler before `enqueueNextPhase` (`reconcile.go:269`), so the single terminalisation point of rule 6 is unchanged. A step in flight is never cancelled by it. The transition is made by `setItemState` (the O4 SQL rule holds), and the event is the item's cancel event with `cause` naming the predecessor item.
+- **Result.** A cascaded cancel always accompanies a `failed` item, so the existing result computation (`apply.go:645`: `failed + blocked`) is unaffected and `cancelled` successors need no new counting. Widening `partially_succeeded` to name `cancelled` is e2-7 §14.1 item 3 and belongs to the second amendment.
+- **Not atomic after Plan.** Directory writes are atomic per entry only ([RFC 4511 §4.6](https://www.rfc-editor.org/rfc/rfc4511#section-4.6)), so a group is all-or-nothing at Plan and best-effort-ordered at Apply: the user created in phase 0 stays if phase 1 fails. That is stated in the preview ("later steps will not run if an earlier step fails"), and undo of the applied steps is by the member's `Inverse`, dispatched per step; an operation-level undo of a composite is ADR-0004 rule 14 and e2-7 §14.2 (A10).
+- **One approval (rule 8).** The operation has one plan hash and one approval, as for any operation. `Approve` is unchanged: it refuses the initiator chain, non-interactive principals, a missing step-up when the plan flag (A2) or `Irreversible` applies, and a sock-puppet approver. The approver must hold `operation.approve` over every item, which `loadItemTargets` already reads (`approve.go:71`). **Coverage unit.** M2d's K4 decision set requires the union of decided `Targets` to equal the operation's items. For a composite the unit is the **coverage key**: the item's `Subject` when it has one, else its target. A Subject is covered as a whole, so a decider cannot approve a person's create and not their group adds, and a `req:` Subject (no GUID) is matched by its key. `loadItemTargets` returns coverage keys, and the approval panel and the K4 check compare keys, not GUIDs. The approver is judged by the existing rules only; approval grants no member permission (rule 7).
+- **The gate sees members.** `PlanSummary.Steps` (`gate.go:33`) carries `Member` and `Subject` on each step, so a workflow definition and the approver preview can show what each member will do. `PlanSummary.Items` stays the step count (L2, distinct Subjects, is M2d's).
+
+### A6. Rules 6 and 9 amended: chunking by Subject, and the hash
+
+- **`PlanChunk` plans whole Subjects.** For a composite, `PlanItems(in)` is the number of Subjects and `PlanChunk(first, n)` plans Subjects `[first, first+n)` and returns all their steps, at most `n × MaxItemsPerSubject`; the chunk size in Subjects is `ChunkSize / MaxItemsPerSubject` (at least 1), so a chunk job's memory bound (rule 6) holds. The relaxed check replaces `planchunk.go:170` for composites only. A Subject never straddles chunks, so the group-block pass (A3) is complete within a chunk. Item numbers are `unit × MaxItemsPerSubject + k`, which keeps them unique across chunks and sparse; apply chunking by `item_no / ChunkSize` and `enqueueNextPhase`'s `DISTINCT` (`submit.go:816`) need no change. For an Action that is not a composite nothing changes: `n` items, `first + k`.
+- **A plan with a secret-bearing step is still not chunked** (`submit.go:232`) and a chunked re-plan never keeps an approval (`planchunk.go:32-33`): both unchanged and both M2d's to live with.
+- **Plan hash (rule 9).** The hashed `StepPlan` includes `Member`, `MemberVersion`, `Subject` and `FromSubject` (and `Version` of the composite, as today). For every single-Action step they are absent from the encoding. A chunk's hash is over its steps; the plan hash is the chain of chunk hashes, as today (`planchunk.go:253`).
+- **Dispatch in the runner.** Apply, Verify, Inverse, reconciliation and the verify job take the step's member Action; the composite's own methods are never called (`DefineComposite` makes them refuse). A reconciliation of a lapsed claim applies the member's rules (a member whose step is `Credential` is never re-applied, rule 6).
+- **Storage.** One forward migration: `operation_items.member text NULL`, `operation_items.subject text NULL`, `operation_steps.binding bytea NULL`, and the table `operation_subjects` (tenant key, RLS, write-once as above). Existing rows keep NULL.
+
+### A7. Rule 8 and Rule 9 interplay, in one place
+
+Approval binds the hash; the hash covers every Member, version, Subject and `FromSubject`; so swapping a member, a Subject or a target source invalidates approvals. A composite re-plan with an unchanged hash keeps them, a different Subject set sends it back through the gate. `plan_valid_until` is unchanged (rule 9).
+
+### A8. The `transitions` block: what changes
+
+No edge is added or removed. The text of three rows changes, and O4's table parity (`TestTableMatchesADR`) is edge-based, so it stays green:
+
+```
+pending           -> blocked            refused at Plan: authorisation, tier0, validation, a stale input row, or another item of its coupled group was refused (reason group_blocked)
+planned           -> cancelled          operation cancelled before the item started, or an earlier-phase item of its coupled group failed or was cancelled (reason predecessor_failed)
+planned           -> not_run            an earlier step did not succeed, the item was cancelled, or the operation was cancelled     # Step table
+```
+
+The block in Rule 3 above is edited to these three lines in the same commit. What is new is a **property**, not an edge: `TestPropertyCoupledGroup` (A9, O4).
+
+### A9. New and extended fitness cases
+
+All run under `make fitness-operation` (`go run ./tools/fitness/operation`) or the bound tests it names; each has a failing fixture in `tools/ci/proof.sh`.
+
+| # | Fails when | Where |
+| --- | --- | --- |
+| **O4 (extended)** | `TestPropertyCoupledGroup` (random groups of 2 to 6 items over 1 to 4 phases, random outcomes per item) reaches a state where an item of a group is `running` or `succeeded` after an earlier-phase item of its group was `failed` or `cancelled`; or a `skipped` predecessor cancels a successor; or an item of a group is `planned` while another is `blocked`; or a cascaded cancel leaves a step other than `not_run`; or the cancel is written by anything but `setItemState` (the O4 SQL half already fails any other writer) | `internal/platform/operation/transitions_test.go` (new test), `transitions.go` (comment text only) |
+| **O5 (extended)** | the boot registry test (compose/server, over every module's Actions) finds a composite or member breaking any refusal listed in A1; or `composable.json` differs from the registry in either direction (a `Composable` Action not in the file, a row naming a non-`Composable` Action, a composite whose `Members` differ) | `internal/platform/operation/registry.go` (`NewRegistry` validation), `registry_composite_test.go`, `internal/compose/server` boot test, `tools/fitness/operation/composable.json` |
+| **O7 (extended)** | `operationtest.Contract` for a composite: Plan writes anything; a member's step returned by `pc.Member` lacks the member stamp; a composite Plan returns a step whose `Member` it set itself, or whose member is not in `Members`, and Plan does not fail `ErrInvalid`; a step's class exceeds its member's; the member's own Contract is not also registered (O6 coverage counts members) | `internal/platform/operation/operationtest/composite.go`, `coverage.go` |
+| **O8.composite.not-composable** | a non-`Composable` member, a member outside `Members`, or a `Store` or `ControlPlane` member reaches Apply: the test registers the bad composite through a fake registry bypass attempt and asserts boot refusal, and a forged `StepPlan{Member: …}` asserts `plan_failed` with zero `operation_steps` rows and zero Apply calls on the fake | `internal/platform/operation/composite_pg_test.go` |
+| **O8.composite.permission** | a caller holding the composite's permission but not a member's, or the reverse, gets a step (or Subject) that is not `blocked` `denied` and reaches Apply; or a role holding only a member's permission can run the composite; or the Apply re-check does not refuse after the member permission is revoked between Plan and Apply (`failed` `denied`) | same file |
+| **O8.composite.scope** | the existing O8 scope-removal cases (AD OU, AD `group_members`, Entra AU, Entra `group_members`, `include_correlated` with the correlated AD object moved or the correlation dropped to `candidate`, `unknown` root, `entra_tenant`) are not repeated with a composite whose member is the target, once per root kind, with the composite permission scoped narrower than the member's and the reverse | `o8_scope_pg_test.go` (parametrised), manifest |
+| **O8.composite.group-blocked** | one `tier0` member target in a Subject leaves another of its items `planned`, or any AD write happens, or other Subjects are blocked; a single-Subject operation ends other than `plan_failed`; the completed event's `denied`/`failure` classification ignores `cause` | same file |
+| **O8.composite.predecessor** | a failed phase-0 item (`denied`, `stale_state`, `outcome_unknown`) does not cancel its phase-1 and phase-2 items with `predecessor_failed` and `not_run`, or a Step is minted for a cancelled item, or the operation does not reach `failed` / `partially_succeeded`; joiner (create, add groups, set manager) and leaver (disable, move, remove groups) fixtures against the Samba lab, plus a hybrid fixture (AD item, Entra item) against the Graph fake | same file (`lab` build tag for the Samba arm) |
+| **O8.composite.token** | a Step minted for member A writes member B's planned write, or a Clearance for one item of a Subject is accepted for a sibling, or an edited stored `member`, `subject` or `binding` is not refused `binding_mismatch` | `step/step_test.go`, `composite_pg_test.go` |
+| **O8.composite.audit** | a step event lacks the member's `AuditKind`, `composite`, `member`, `member_version` or `subject`; an operation event names a member; or a `Subject` appears as other than `public` | `composite_pg_test.go`, fitness-audit A7 fixture |
+| **O8.composite.hash-approval** | changing `Member`, `MemberVersion`, `Subject` or `FromSubject` of one step keeps the plan hash or an approval; an approval is released by an approver covering some Subjects only (coverage keys, including a `req:` Subject with no GUID); a `step_up` member does not require a fresh step-up at Approve | same file |
+| **O8.composite.subject-binding** | a created object's GUID is not bound write-once in the step's recording transaction; a second binding is accepted; a `FromSubject` step runs without a binding or lands on an object other than the bound one; the Apply re-check does not authorise the bound object | same file |
+| **O8.composite.chunk** | a Subject straddles two chunks; a chunk returns more than `n × MaxItemsPerSubject` steps; the concatenation of `PlanChunk` over all slices does not equal `Plan`'s steps as a set keyed by (Subject, Member, Target); a killed chunk job re-driven yields another hash; item numbers collide | `planchunk_pg_test.go` |
+| **O8.compat.single-action** | the golden `plan_hash` and step digest of the pinned single-Action fixtures (an `ad.user.update`, a bulk create of 5,000 items, a `SecretInput` reset) differ from the hex pinned from `0566540c3`; or M2b-F5's bulk approve-panel tests or the help-desk grant test (a role holding only `objects.user.resetPassword`) fail or need editing | `composite_compat_test.go`, manifest |
+| **O10 (new, rule 2 and A2)** | in `internal/platform/operation` a selector `.Permission`, `.TargetClass`, `.AuditKind`, `.Reversibility`, `.StepUp` or `.NeedsStepUp` on a `Descriptor` is read outside `stepdesc.go`, `registry.go` and the catalogue, or a `StepPlan` literal outside the package sets `Member`, `MemberVersion`, `Subject` or `FromSubject` (`go/types`, like O1) | `tools/fitness/operation/o10.go`, `o10_test.go`, `main.go`, `tools/ci/proof.sh` |
+
+**O9 (rule 13)** is unchanged: no package and no `dag` row is added; `step.Subject` is in `operation/step`, which already imports `authority`; `authority.FactsQuery.Union` is in `authority`. **Acceptance:** this ADR's acceptance condition (O1 to O9 and A1 to A9) gains O10 and the clauses above.
+
+### A10. Not in this amendment
+
+These stay with the **second dated amendment, written with M2c-F3** (e2-7 §14.1 items 2 to 8), and nothing above blocks them:
+- **Wait step**, `Descriptor.Waits`, `WaitCondition` and the Step `waiting` state (`planned → waiting`, `waiting → verified | not_run`), item `running → cancelled` driven by a gate, and the sweeper exemption. Room is kept by design: the cascade (A5) reads *item* states only, an item with a waiting step is `running`, so its successors stay `planned` until it is terminal and a wait that expires as `failed` cascades naturally; no Step state is named in A5.
+- **Cloud outcomes and `cloud_reason`**, and widening `partially_succeeded` to name `cancelled` (item 3). **Resume** as a new operation, approval carry-over and the resume window (item 4). **Deferred target, activation digest and approval-bound tokens** for a cloud object (item 5): `FromSubject` (A4) is the AD-side form and is meant to be extended. **Plan-time authority for a not-yet-existing Entra object** and the approver re-check at Apply for it (item 6): until then an Entra member whose target does not exist is refused at Plan. **The `plan_valid_until` split** (item 7) and **the `objects.hybrid.*` audit kinds** (item 8).
+- **Operation-level undo of a composite** and its routes (ADR-0004 rule 14, e2-7 §14.2): here only the per-step `Inverse` dispatch is decided.
+
+These belong to **M2d**, not to this amendment: **L2** (`max_objects` counting distinct Subjects and `PlanSummary.Subjects`; it touches `holds.go:74`, and M2b-F5's approve-panel tests must stay green when it lands), **L3** (controlled policies as gate-class holds), **L4** (per-Subject phase ordering at claim time; here phases remain global to the operation, so every phase-0 step of every person runs before any phase-1 step, and the group cascade is already per Subject), **L5** (typed `manager`), **K1 to K10** of e2-8 apart from the coverage-unit definition in A5, and secret-bearing steps inside a chunked composite plan. L7 is covered in A2 because it follows from reading `StepUp` from the member.
+
+### A11. M2b compatibility, stated once
+
+Every new field is zero for a single Action and omitted from encodings; `stepDescriptor` returns the operation's own Action when `Member == ""`; the permission list is `[d.Permission]`; no group is formed without a Subject; `PlanSummary`, `kernelHold`, `stepsummary`, `Approve` and the `transitions` edges are untouched; item numbering and chunking use `first + k` as before. So existing single-Action operations, including M2b's bulk approve panel (`ApproveRequest` call site and `PlanSummary.Items`) and a help-desk role holding only a single-Action permission, behave and hash exactly as before, which O8.compat.single-action pins by golden values.
+
+### A12. Follow-ups this amendment spawns (listed here, ticketed by the coordinator)
+
+Build: the kernel change (A1 to A6), the migration, `step.Subject` and `FromSubject`, `FactsQuery.Union`. Fitness: O4 property test, O5, O7, O8 clauses, O10 and `proof.sh` fixtures. Map: `architecture/modules` page for `operation` (composite, Subject, binding table). Review: security-architect on A2, A4 to A6. Docs: e2-7 §14.1 gains item 9 (done in the same commit).
