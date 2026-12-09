@@ -9,7 +9,7 @@
 # Not included on purpose (need Docker or pwsh, or too slow for 5 minutes): fitness-stack (cross-build matrix, 70-170 s), fitness-packaging, fitness-tenancy, -domain-keys,
 # -keys, -search, -operation, -audit, -host, -update-offline, -api, -reports, -agent-host, fuzz, lab tests, ci-proof.
 PRESCREEN_FITNESS = fitness-sso fitness-proto fitness-safeprim fitness-corpus fitness-objectid fitness-grantbootstrap fitness-disclosure fitness-fleet-ca-scope fitness-merge-order
-PRESCREEN_GOTESTS = TestOnlyPermitted|ImportedOnlyBy|TestRepository|TestMigrationNumbersAreUniqueAndContiguous
+PRESCREEN_GOTESTS = TestOnlyPermitted|ImportedOnlyBy|TestRepository|TestMigrationNumbersAreUniqueAndContiguous|TestObjectHistory_NoHandWrittenScope
 
 prescreen: ## T-2313: the cheap Docker-free checks in <= 5 minutes, run before the 35-50 minute `make ci` (lint-go, generated-file checks, lint-api, static fitness rules, secrets-scan, vuln-scan, workflows-check, the repo-scanning Go tests); keeps going after a failure and lists every red check, exits non-zero if any. Not part of `make ci`
 	@fail=""; \
@@ -127,6 +127,7 @@ fitness-reports: ## T-0873, ADR-0010 / reports contract §9: RP2 (ReadScope.Term
 
 fitness-search: ## T-1126, ADR-0011 Fitness function: SE1 one scope renderer (ReadScope.Terms/.Token only in store/reportsql, Admits/SearchRoots only in authz, CompileSearch only from inventory, RBAC assignment tables named only in rbac/authz/migrations, trigger-guard allow-list), SE2 no LIKE/regex/trigram operator or persistent set_config in search SQL, and the bound tests SE3-SE5 on PostgreSQL 16 and 18 (needs Docker; a missing, failed or skipped one fails); parts whose code has not landed are listed pending, which is not a pass
 	go run ./tools/fitness/search $(SEARCH_FLAGS)
+	go test -count=1 -run TestObjectHistory_NoHandWrittenScope ./tools/fitness/objecthistory
 
 CONNECTOR_REPL_FUZZ_TIME ?= 60s
 
