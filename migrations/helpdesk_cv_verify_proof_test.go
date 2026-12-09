@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 )
 
@@ -22,8 +20,18 @@ func TestHelpdeskCvVerifyProofSurface(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer a.Close(ctx)
+		mustBool := func(want bool, sql string) error {
+			var got bool
+			if err := a.QueryRow(ctx, sql).Scan(&got); err != nil {
+				return err
+			}
+			if got != want {
+				return fmt.Errorf("%s = %v, want %v", sql, got, want)
+			}
+			return nil
+		}
 		const tbl = "public.helpdesk_caller_verifications"
-		if err := mustBool(ctx, a, false, `SELECT has_column_privilege('activediq_app', '`+tbl+`', 'code_mac', 'SELECT')`); err != nil {
+		if err := mustBool(false, `SELECT has_column_privilege('activediq_app', '`+tbl+`', 'code_mac', 'SELECT')`); err != nil {
 			t.Errorf("code_mac: %v", err)
 		}
 		var readable, columns int
@@ -34,11 +42,11 @@ FROM pg_attribute WHERE attrelid = '`+tbl+`'::regclass AND attnum > 0 AND NOT at
 		if columns != readable+1 {
 			t.Errorf("the runtime role reads %d of %d columns, want every column but code_mac", readable, columns)
 		}
-		if err := mustBool(ctx, a, false, `SELECT has_table_privilege('activediq_app', '`+tbl+`', 'SELECT')`); err != nil {
+		if err := mustBool(false, `SELECT has_table_privilege('activediq_app', '`+tbl+`', 'SELECT')`); err != nil {
 			t.Errorf("table-wide SELECT: %v", err)
 		}
 		const fn = `public.helpdesk_cv_verify(uuid,text,bytea)`
-		if err := mustBool(ctx, a, true, `SELECT has_function_privilege('activediq_app', '`+fn+`', 'EXECUTE')`); err != nil {
+		if err := mustBool(true, `SELECT has_function_privilege('activediq_app', '`+fn+`', 'EXECUTE')`); err != nil {
 			t.Errorf("app EXECUTE: %v", err)
 		}
 		var publicExec bool
@@ -63,20 +71,8 @@ FROM pg_attribute WHERE attrelid = '`+tbl+`'::regclass AND attnum > 0 AND NOT at
 		if !pinned {
 			t.Errorf("search_path is not pinned: %v", config)
 		}
-		if err := mustBool(ctx, a, false, `SELECT pg_has_role('activediq_app', 'activediq_owner', 'MEMBER')`); err != nil {
+		if err := mustBool(false, `SELECT pg_has_role('activediq_app', 'activediq_owner', 'MEMBER')`); err != nil {
 			t.Errorf("membership: %v", err)
 		}
 	})
-}
-
-// mustBool runs a one-row boolean query and reports a difference from want.
-func mustBool(ctx context.Context, c *pgx.Conn, want bool, sql string) error {
-	var got bool
-	if err := c.QueryRow(ctx, sql).Scan(&got); err != nil {
-		return err
-	}
-	if got != want {
-		return fmt.Errorf("%s = %v, want %v", sql, got, want)
-	}
-	return nil
 }

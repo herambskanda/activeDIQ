@@ -7,8 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
-
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant/tenanttest"
 )
@@ -23,9 +21,9 @@ const (
 
 // pgCode is the SQLSTATE of a database error, or "".
 func pgCode(err error) string {
-	var pe *pgconn.PgError
-	if errors.As(err, &pe) {
-		return pe.Code
+	var se interface{ SQLState() string }
+	if errors.As(err, &se) {
+		return se.SQLState()
 	}
 	return ""
 }
