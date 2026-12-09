@@ -467,7 +467,7 @@ paths:
       x-activediq-stability: preview
       x-activediq-limits:
         class: read
-      x-activediq-parity: [ADM-005, ADM-008]
+      x-activediq-parity: [ADM-005]
       parameters:
         - $ref: modules/directory.yaml#/components/parameters/DirectoryObjectKind
         - $ref: modules/directory.yaml#/components/parameters/ExplorerObjectGuid

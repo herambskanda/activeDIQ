@@ -11524,8 +11524,7 @@
           "class": "read"
         },
         "x-activediq-parity": [
-          "ADM-005",
-          "ADM-008"
+          "ADM-005"
         ],
         "x-activediq-stability": "preview",
         "x-permission": "directory.read"

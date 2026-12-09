@@ -3,7 +3,9 @@ package directory_test
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -193,6 +195,35 @@ func TestObjectReadsAnswerNotImplementedUntilTheirSlicesLand(t *testing.T) {
 		var p *apitypes.Problem
 		if err := call(); !errors.As(err, &p) || p.Status != 501 {
 			t.Errorf("%s: want a 501 problem, got %v", name, err)
+		}
+	}
+}
+
+// AC26 to AC28 (plan M2a-F4 section 10): the spec defines each operation by objectGuid with its route, the
+// not-found rule, the History rows each caller sees, and the slices that build it. The spec and the contract
+// must not drift apart: every operation and route the contract serves is named in the spec.
+func TestGetDirectoryObject_ContractMatchesSpec(t *testing.T) {
+	raw, err := os.ReadFile("../../../knowledge/product/specs/directory-object-page.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := string(raw)
+	for _, op := range objectOps {
+		if !strings.Contains(spec, "`"+op.id+"`") {
+			t.Errorf("spec does not name %s", op.id)
+		}
+		if !strings.Contains(spec, op.path) {
+			t.Errorf("spec does not give the route %s", op.path)
+		}
+	}
+	for _, must := range []string{"ChangeRecord", "AuditEvent", "notRecorded", "Security review", "You do not have access to this object", "S2", "S7", "T-2467", "T-2468", "T-2469"} {
+		if !strings.Contains(spec, must) {
+			t.Errorf("spec lacks %q", must)
+		}
+	}
+	for i := 1; i <= 10; i++ {
+		if !strings.Contains(spec, "| D"+strconv.Itoa(i)+" |") {
+			t.Errorf("spec lacks decision D%d", i)
 		}
 	}
 }
