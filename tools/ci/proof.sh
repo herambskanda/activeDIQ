@@ -2270,5 +2270,18 @@ must_fail_with "fitness-group-member GM1 on an Action declaring a non-group perm
 sed -i 's/Permission: "objects.user.update"/Permission: "objects.group.nest"/' "$gm/internal/modules/ad/g.go"
 must_pass "fitness-group-member (group Action with the group permission and the group Target)" "$gmbin" -root "$gm"
 
+# --- fitness-migration-parser (M2c-F5 S0, ADR-0002 parser-process amendment, e2-11 AC-05/AC-11), the real CLI on throw-away trees ----
+mpbin="$tmp/fitness-migration-parser"; go build -o "$mpbin" ./tools/fitness/migrationparser
+mp="$tmp/mp"; mkdir -p "$mp/internal/modules/migration"
+printf 'module fx\n\ngo 1.22\n' >"$mp/go.mod"; printf 'package migration\n' >"$mp/internal/modules/migration/a.go"
+must_pass "fitness-migration-parser (server only, parser parts pending)" "$mpbin" -root "$mp"
+printf 'package migration\n\nimport _ "encoding/csv"\n' >"$mp/internal/modules/migration/parse.go"
+must_fail_with "fitness-migration-parser MP1 on an in-process csv parse in the migration module" '\[MP1\]' "$mpbin" -root "$mp"
+printf 'package migration\n\nimport _ "text/template"\n' >"$mp/internal/modules/migration/parse.go"
+must_fail_with "fitness-migration-parser MP3 on a template engine in the migration module (AC-11)" '\[MP3\]' "$mpbin" -root "$mp"
+rm "$mp/internal/modules/migration/parse.go"
+mkdir -p "$mp/internal/migrationparser/csv"; printf 'package csvp\n\nimport _ "net/http"\n' >"$mp/internal/migrationparser/csv/a.go"
+must_fail_with "fitness-migration-parser MP2 on a network import in the parser process" '\[MP2\]' "$mpbin" -root "$mp"
+
 if [ "$fails" -ne 0 ]; then echo "ci-proof: $fails proof(s) failed" >&2; exit 1; fi
 echo "ci-proof: every gate rejects its violation and accepts clean input"
