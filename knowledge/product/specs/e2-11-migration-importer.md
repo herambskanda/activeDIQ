@@ -2,17 +2,17 @@
 title: "Spec: E2.11 ManageEngine (ADMP) migration kit — importers as proposals, hostile-file limits, secret and grantee controls"
 date: 2026-10-28
 updated: 2026-12-09
-status: draft
+status: draft            # review pending: round-2 fixes of 2026-12-09 await re-review
 owner: heramb
 author: product-manager
 ticket: T-0151, T-0633
 epic: E-001
 milestone: M2
-parity: [ADM-012, ADM-015, ADM-017, ADM-019, ADM-020, ADM-097, ADM-101, ADM-104, ADM-105, ADM-106, ADM-125, ADM-139]
+parity: [ADM-012, ADM-015, ADM-017, ADM-018, ADM-019, ADM-020, ADM-097, ADM-100, ADM-101, ADM-104, ADM-105, ADM-106, ADM-113, ADM-116, ADM-117, ADM-118, ADM-119, ADM-120, ADM-121, ADM-122, ADM-123, ADM-125, ADM-126, ADM-127, ADM-128, ADM-129, ADM-130, ADM-131, ADM-132, ADM-133, ADM-135, ADM-139, ADM-158]
 scope: locked
 sources_last_checked: 2026-12-09
 supersedes_draft: 2026-10-28
-reviews: [reviews/2026-11-11-e2-11-architecture-review.md, reviews/2026-11-11-e2-11-security-review.md]
+reviews: [reviews/2026-11-11-e2-11-architecture-review.md, reviews/2026-11-11-e2-11-security-review.md, M2c-E211-review (security-architect, 2026-12-09, round 2)]
 ---
 
 # Spec: E2.11 ManageEngine importer (ENH-02, ADMP part)
@@ -27,12 +27,21 @@ Revision of 2026-12-09 answers the architecture and security reviews of 2026-11-
 **reject**). Section 13 maps every finding to its fix. Changes in one paragraph: the 2c cut is
 explicit (§2a); applying a proposal runs the **owning modules' Actions**, with no migration-private
 privilege path (§6.3); the dump route is a non-restoring `COPY` parser or an extract bundle (§6.10);
-grantees are bound by the applier, never taken from the file (§6.7); the file route has secret
+grantees are bound by a named person in a separate audited step, never taken from the file (§6.7a); the file route has secret
 controls (§6.4a); parsing runs in an isolated process (§7); the lifecycle change-volume limit
 (old §8) moved to E2.9; MIG-04 bulk CSV is E2.3's.
 
+**Round 2 (2026-12-09)** answers the fresh security review of the same day (6 majors, 9 minors, 1 nit;
+rows in §13). Changes in one paragraph: grantee binding is one separate, audited step with its own
+permission (§6.7a); the intake delta to what is built on main is stated as required code change (§2a);
+parser isolation is one process per job with server-side validation of parser output and a global cap
+(§7), with the ADR-0002 amendment a precondition of the demo slice (§12); the ADMP 8043 research (T-2061)
+is cited and what each 2c demo part waits on is listed (§11, §12); every acceptance criterion carries a
+threshold or an `[EST]` with the measurement that sets it (§7, §10); parity IDs are checked against the
+matrix (§2); a cross-tenant criterion is added (AC-33).
+
 Closes TM-F-MIGRATE's spec dependency and binds TM-D21 and TM-TB18-T1…T12. Input to the E-017 build
-tickets. Reviewed by `solution-architect` and `security-architect`. **Tag every build ticket from
+tickets. Review pending: round-2 re-review by `security-architect` and `solution-architect`. **Tag every build ticket from
 this spec `security-sensitive`.** Threat model:
 [threat-model.md §5.18](../../development/architecture/threat-model.md); playbook requirements:
 [manageengine-migration-playbook.md §8](../../business/service/manageengine-migration-playbook.md).
@@ -58,7 +67,9 @@ bulk CSV) is **E2.3's CSV planner**, not defined here; this spec does not define
   [manageengine-ad-customer-voice-and-security.md](../../business/market-research/manageengine-ad-customer-voice-and-security.md)).
 - **What it costs today.** ADMP has no template export and its REST API v2 has no template or
   workflow-approval endpoints; its backup is a proprietary `.ezip` and is not a migration source
-  (matrix ADM-158 note; playbook §4.1). So the customer rebuilds from screenshots. Role-to-person
+  (matrix ADM-158 note; playbook §4.1). So the customer rebuilds from screenshots. ADMP's bundled database is restricted to localhost and
+  its secrets are AES-256 encrypted inside it; no schema is published
+  ([T-2061 findings](../../business/market-research/admp-8043-db-export-eula-findings.md) §2-3). Role-to-person
   mapping is hard because technicians share logins (playbook R8, CV §5.3).
 
 ## 2. Parity baseline
@@ -71,18 +82,21 @@ depends on the target module (§12).
 | Object | Matrix IDs | Input route | Playbook ID | Classified | Applies when |
 | --- | --- | --- | --- | --- | --- |
 | Creation / modification templates, mover rules | ADM-012, ADM-015 | Dump (§6.10); else guided rebuild | MIG-02 | 2c | E2.3 Actions (2b) |
-| Naming macros, custom functions | ADM-017, ADM-019 | Dump (macros); functions never executable | MIG-02 | 2c | E2.3 Actions (2b) |
+| Naming formats, macros, custom functions | ADM-017, ADM-018, ADM-113 (macros), ADM-019 (custom functions) | Dump (macros); functions never executable | MIG-02 | 2c | E2.3 Actions (2b) |
 | Duplicate-prevention rules | ADM-020 | Dump | MIG-02 | 2c | E2.3 Actions (2b) |
-| Technicians, roles, OU/group scope | ADM-125–133, ADM-139 | Technician-inventory report export; dump | MIG-02, MIG-16 | 2c | `authz`/`delegation` Actions (2b) |
-| Workflows, approvals | matrix ADM-116–123 | Dump | MIG-02 | 2c (classify-only) | `workflow` (2d) |
-| Scheduled automations and policies | ADM-104–106 | Dump | MIG-02, MIG-14 | 2c (classify-only) | `lifecycle` (2d) |
-| Custom reports | ADM-097 | Dump | MIG-05 | 2c | E2.6 builder (2c) |
+| Technicians, roles, OU/group scope | ADM-125–130, ADM-132 (technician-specific templates); ADM-131 (cloud delegation) and ADM-133 (site-based) classify `manual` or `not supported`; ADM-139 (technician report) | Technician report export `[UNVERIFIED]`: T-2061 found ADM-139 export formats not documented (lab step L4); dump (gated) | MIG-02, MIG-16 | 2c | `authz`/`delegation` Actions (2b) |
+| Workflows, approvals | ADM-116–123 (ADM-119 SLAs, ADM-122 scheduled execution, ADM-123 failed-object notifications classify per target capability) | Dump | MIG-02 | 2c (classify-only) | `workflow` (2d) |
+| Scheduled automations and policies | ADM-104, ADM-105, ADM-106 (controlled, approval-gated automation) | Dump | MIG-02, MIG-14 | 2c (classify-only) | `lifecycle` (2d) |
+| Custom reports | ADM-097; export formats ADM-100 | Dump | MIG-05 | 2c | E2.6 builder (2c) |
 | Scheduled reports, recipients | ADM-101 | Dump / screenshots | MIG-06 | 2c | `reports.schedule.*` (2a/2c) |
-| Discovery | ADM-135 | AD read | MIG-01 | 2d | n/a (read-only) |
-| Parallel run | ADM-104–115 | Dry-run vs ADMP results | MIG-10 | 2d | n/a (advisory) |
+| Discovery (reads existing native ACL delegation) | ADM-135 (native AD security roles) is the object read; the scan itself has no matrix row `[TODO]` (§11 Q6) | AD read | MIG-01 | 2d | n/a (read-only) |
+| Parallel run | ADM-104–113 (automation rows; ADM-115 is on-demand orchestration, not a parallel-run source) | Dry-run vs ADMP results | MIG-10 | 2d | n/a (advisory) |
+| ADMP product backup (refused as a source) | ADM-158 | `.ezip` refused (§6.4a.5) | MIG-02 | 2c | n/a |
 
-Matrix ID ranges above are as in the 2026-10-28 draft; the build tickets re-check each against the
-matrix before citing. ADMP bulk-CSV rows (ADM-010/011) and the lifecycle HR-source rows
+Parity IDs were re-checked on 2026-12-09 against
+`knowledge/business/competitive-analysis/feature-parity-matrix.csv`, which holds the full list; the
+`.md` table lists a subset, so ADM-019, 106, 113, 118-123, 131-133, 139 and 158 resolve only in the
+CSV. The scan itself (discovery) has no ID. Frontmatter `parity:` equals the IDs in this table. ADMP bulk-CSV rows (ADM-010/011) and the lifecycle HR-source rows
 (ADM-040–045) are **no longer in this spec's parity list** (E2.3 and E2.9 own them).
 
 Report exports are CSV, PDF, XLSX, HTML or CSVDE (ADM-100); whether every format is available for
@@ -95,14 +109,32 @@ proves more, and is not built at 2c (§2a).
 
 | Part | Checkpoint | Notes |
 | --- | --- | --- |
-| Intake, quarantine, size gate, hostile-file limits, parsers (CSV/XLSX/HTML report exports) | 2c | Intake, upload, size gate and quarantine **exist on main** (`internal/modules/migration`); parsers do not |
-| Dump route (§6.10) | 2c, **gated** | Not Ready for build until the build-8043 column allow-list is signed off (§6.10) and the EULA question is answered (§11 Q1) |
+| Intake, quarantine, size gate, hostile-file limits, parsers (CSV/XLSX/HTML report exports) | 2c | Intake, upload, size gate and quarantine **exist on main** (`internal/modules/migration`) for the file kinds; the dump kind and the secret controls need the code changes listed below; parsers do not exist |
+| Dump route (§6.10) | 2c, **gated** | Not Ready for build until the build-8043 column allow-list is signed off (§6.10), the lab install exists (§12) and the EULA question is answered (§11 Q1) |
 | Classification, fidelity rows, fidelity export | 2c | Exist on main (`classify.go` reason codes, `fidelity_action.go` `migration.fidelity.record`, `fidelity_store.go`, `fidelity_export.go`); this spec extends them (§6.2, §6.11) |
 | Inert proposal store | 2c | Exists on main; extended with target action and schema (§6.2) |
 | Ownership **lock** (refusal guard), `execution_owner` field | 2c | Because 2c applies imported report schedules (§6.8a) |
 | Ownership **switch**, comparator, discovery | 2d | §6.8b, §6.9 |
 | Live DB route, API v2 route, sealed credential, egress for them | later (after 2d) | Needs a vetted non-HTTP dial seam (`platform/egress` is HTTP only) |
 | Lifecycle change-volume limits | **E2.9** | Removed from this spec (old §8) |
+
+**Required code changes to what is on main** (a build ticket may not "use what exists" for these;
+`intake.go`, `upload.go`):
+1. **Dump kind.** Today `Upload` streams every kind, `db_dump` included, to a `QuarantineSink`.
+   Required: for `SourceDBDump` `Upload` takes **no** `QuarantineSink`; it hands the request body
+   through a pipe to the isolated parser (§7) and writes only the job record, SHA-256 and size.
+   AC-14a asserts the blob store holds no object for a dump job. A parser death mid-stream aborts
+   the job and the client re-uploads (§6.10.3).
+2. **Secret check before anything is persisted.** The LAPS/secret-column check (§6.4a.1) runs in the
+   upload stream on the header bytes, **before the first blob byte is written**; a matching file is
+   rejected at upload with no object and no derived data. Where a format needs more than the header
+   to decide (XLSX shared strings), the check runs in the isolated parser and the only persisted
+   copy is the quarantine object of item 3.
+3. **Quarantine blob is crypto-shredded.** Each quarantine object is encrypted under a per-job key
+   that is destroyed at job end (§6.4a.6 covers it), not merely deleted.
+4. **TTL.** A job in `quarantined` or `parsing` past its TTL (default 24 h, configurable down only)
+   is aborted, its upload shredded, audit `migration.job.aborted reason=ttl` (§6.14, AC-15b).
+5. **Fidelity export** replaced by the dataset run (§6.11).
 
 ## 3. Enhancements (all v1; each tied to a sourced pain)
 
@@ -171,17 +203,19 @@ general definition:
 | --- | --- | --- |
 | `exact` | Every field, operator and object class maps with the same meaning | Gets a proposal |
 | `changed` | Same intent, different representation or a narrower result; the diff is shown | Gets a proposal |
-| `manual` | A human step makes it importable: an unregistered attribute (one click, "Add `<attribute>` to the sync set"), an unbound grantee (§6.7), an ambiguous or unresolved reference (§6.12), a shared technician login; **and any script-bearing content**, kept as inert escaped text | No proposal until the blocker is cleared |
+| `manual` | A human step makes it importable: an unregistered attribute (one click, "Add `<attribute>` to the sync set"), an unbound grantee (§6.7a), an ambiguous or unresolved reference (§6.12), a shared technician login; **and any script-bearing content**, kept as inert escaped text | No proposal until the blocker is cleared |
 | `not supported` | No equivalent, or never imported: raw SQL, a secret attribute, a cross-dataset reference, the §6.4 list, a capability the provider lacks | Reported, never dropped silently; reason code shown (`classify.go` codes) |
 
 **Re-classify.** A `manual` row whose blocker the admin cleared (sync-set add, technician bound,
 reference resolved) is re-evaluated without a re-upload; the old row version stays in the audit
 trail. A proposal edited after review, or whose target changed since import, re-plans (§6.3).
 
-**Acceptance number (2c).** 100 % of inventory rows are classified exactly once, and the
-`exact + changed` share on the lab ADMP 8043 estate meets a target set from the lab corpus
-`[LAB]`; E2.6 §11.4 names this as E2.11's number. Until the corpus exists the number is an open
-question (§11 Q3), not a guess.
+**Acceptance number (2c).** 100 % of inventory rows are classified exactly once (asserted from the
+first build). The `exact + changed` share on the lab ADMP 8043 estate is a target set from the lab
+corpus `[LAB]`; E2.6 §11.4 names it as E2.11's number. **Until the corpus exists (§11 Q3, §12) the
+share is reported, never asserted**, and AC-29 is gated on it. A grant-bearing row is `manual`, has
+no proposal and shows no apply control until a binder binds it (§6.7a); only then does a proposal
+exist, and it is apply-ready only in that bound state.
 
 **Proposal-target seam.** Each target owner (reports, `reports.schedule`, `delegation`/`authz`,
 E2.3 templates and naming, later `workflow` and `lifecycle`) exposes the same three things for its
@@ -208,14 +242,15 @@ tables, and migration re-implements no privilege check:
 3. **Undo** is the target family's `<owner>.<noun>.restore` (ADR-0005 T-0892 amendment). The HTTP
    surface is a preview twin plus the undo pair (ADR-0004 rule 14). One apply that spans families (a
    technician = scope + role + assignment) uses the operation-level routes of the 2b multi-family
-   work; a composite proposal is **one Operation**, so it lands all or nothing (a scope never lands
+   work (C-07); a composite proposal is **one Operation**, so it lands all or nothing (a scope never lands
    without its role).
 4. Applying is idempotent per (project, source item key): a second apply of the same item is
    refused, not duplicated.
 5. **Separation of duties for grant-bearing proposals** (role assignments, delegation scopes,
-   workflow definitions, automation RoleAssignments). They are excluded from select-all, applied
-   one at a time with the diff open, and the applier must not be the job's uploader unless the
-   applier is `tenant-owner`; that case is recorded in the audit event.
+   workflow definitions, automation RoleAssignments). They are excluded from select-all and applied
+   one at a time with the diff open. Three roles are distinct: **uploader** (creates the job),
+   **binder** (§6.7a) and **applier**. No person holds two of the three unless that person is
+   `tenant-owner`; that case is recorded in the audit event with all three identities.
 6. **Audit provenance.** The owner's Operation event carries `origin = migration proposal <id>,
    job <id>` (TM-TB18-T11). The `migration.*` audit kinds are listed in §9.
 
@@ -229,20 +264,24 @@ in ADMP per playbook §4.1); `.ezip` backups and ADMP configuration files.
 ADMP reports carry secrets: LAPS passwords with history (ADM-060) and BitLocker recovery keys
 (ADM-087), per
 [manageengine-admanager-plus.md](../../business/market-research/manageengine-admanager-plus.md).
-1. **Abort before anything persists** when a header or column matches `SecretAttrs`
-   (safe-primitives §3.7) or a reviewed list of ADMP display labels ("LAPS Password", "Recovery
-   Password", "Password"…). The failure names the column, never a value, and tells the admin to
-   re-export without it.
+1. **Reject at upload, before the first blob byte is written,** when a header or column matches
+   `SecretAttrs` (safe-primitives §3.7) or a reviewed list of ADMP display labels ("LAPS Password",
+   "Recovery Password", "Password"…). The failure names the column, never a value, and tells the
+   admin to re-export without it. What persists is bounded in §2a item 2: no derived data ever, and
+   no raw bytes beyond the encrypted quarantine object. The label list is English; localized exports
+   and low-entropy script passwords can evade it and the shape scan (residual risk, stated in the
+   UI); the mitigation is the job-end crypto-shred (item 6) plus a localized-label review as a
+   build-ticket item.
 2. A **value-level shape scan** (high-entropy tokens; the BitLocker 48-digit recovery format) runs
    on every persisted string. A hit sets the row `not supported` with the value withheld.
-3. **Every upload of every route is deleted at job end** (success, failure or abort). Only
-   extracted, non-secret proposal data survives.
+3. **Every upload of every route is deleted at job end** (success, failure or abort) **or at the
+   job TTL** (§6.14), whichever is first. Only extracted, non-secret proposal data survives.
 4. Script bodies are shown in the console only to `migration.import` holders. Fidelity **exports**
    carry the item name, SHA-256 and length, never the body.
 5. `.ezip`, ADMP configuration files and any file ADMP marks encrypted are refused by magic bytes
    and name.
-6. If a stream must spool, it spools to a per-job file encrypted under a job key that is destroyed
-   at job end (crypto-shred), not merely deleted.
+6. **Quarantine objects and any spool** are encrypted under a per-job key that is destroyed at job
+   end or TTL (crypto-shred), not merely deleted.
 
 ### 6.5 Scripts, filters, macros, templates
 - Script-bearing content: escaped text in the console, class `manual`. activeDIQ has no
@@ -270,10 +309,10 @@ Imported scheduled reports and notifications land **disabled**, with recipients 
 plus step-up on `reports.schedule.*`, audited. The applied schedule's `owner_account_id` is the
 applier, never an ADMP name.
 
-### 6.7 Grantees are bound by the applier, not named by the file
+### 6.7 Grantees are bound by a person, not named by the file
 A role, assignment, workflow approver, automation owner or schedule owner in a proposal is a
-**binding the applier makes**; the file only **suggests** one.
-1. The applier picks from directory-resolved identities: an account bound through the DM-30.I5
+**binding a person makes** in the separate step of §6.7a; the file only **suggests** one.
+1. The binder picks from directory-resolved identities: an account bound through the DM-30.I5
    anchors, or a security group by `objectGUID` satisfying DM-36.I2. A suggestion resolves only by
    exact anchor or GUID, never by UPN, e-mail, `sAMAccountName` or display name alone. Unbound →
    `manual`; ambiguous (two groups with one display name) → `manual`, naming the candidates.
@@ -284,10 +323,26 @@ A role, assignment, workflow approver, automation owner or schedule owner in a p
 4. A technician login used by more than one person (detected, or marked by the admin) yields no
    role proposal until each use is bound to a named person or group (MIG-16). The same binding is
    required for non-shared logins.
-5. Technician mapping is carried **inside the proposal** and shown in the Plan the applier signs,
-   so it is not a separate widening write.
+5. Technician mapping is carried **inside the proposal** (a binding is part of the proposal
+   version, §6.7a) and shown in the Plan the applier signs.
 6. A role proposal holding `request`-mode privileges (DM-34.I2) depends on its workflow proposal
-   and cannot be applied first.
+   and cannot be applied first. At 2c its row state is "waits for workflow (2d)" with no apply
+   control, consistent with AC-30.
+
+### 6.7a Grantee binding (one model)
+Binding is a **separate step** from upload and from apply:
+1. **Who and with what.** A person holding `migration.bind` (new; EP-6; not `control_plane`) and
+   step-up. `migration.import` does not include it.
+2. **Separation of duties** (inside §6.3.5): the binder is not the uploader, and the binder is not the
+   applier, unless that person is `tenant-owner`; the audit records all three.
+3. **Effect.** A grant-bearing row is `manual` (reason `unbound_grantee`) with no proposal. A bind
+   re-classifies it (§6.2) and creates the proposal version holding the binding. The proposal is
+   **apply-ready only in the bound state**; editing a binding creates a new version and re-plans, so
+   `plan_hash` covers the binding (§6.3.2).
+4. **Audit.** Kind `migration.proposal.bound` (§9) carries before and after as canonical DN plus GUID,
+   the file's original string (control characters made visible), binder, uploader and job. A
+   rebind and an unbind are audited the same way.
+5. **Data.** The binding is a write on the proposal store (§6.14), inert until applied.
 
 ### 6.8a Ownership lock (2c)
 Every imported schedule, automation and notification carries `execution_owner` using the domain
@@ -300,7 +355,13 @@ say "manageengine": they need an erratum to `external`.
   carries its own check.
 - The field sits **outside versioned content**: restore cannot unlock, clone inherits the lock.
 - A write that sets `execution_owner = activediq` is a widening decision, so the owner table is
-  write class `config` (ADR-0005 rule 10, T-1221).
+  write class `config` (ADR-0005 rule 10, T-1221). The kernel guard is an **ADR-0005 amendment**
+  (§12 precondition).
+- **Who may write `external`.** The owner's `reports.schedule.*` Action accepts `execution_owner =
+  external` only from an Operation whose origin is a migration proposal (§6.3.6); any other actor
+  creating or editing a schedule gets `activediq`.
+- **At 2c the imported schedules are parked.** Until the 2d switch they stay `external` and disabled,
+  so MIG-06 at 2c lands configuration, not running reports.
 
 ### 6.8b Ownership switch and parallel run (2d)
 Switching is an Action with step-up, audited with actor and time, and reversible; the owner is
@@ -325,16 +386,22 @@ blocks, triggers and `COPY … PROGRAM`, which breaks TM-D21.
    extract-bundle alternative is Q2.)
 2. **Deny-listed and non-allow-listed bytes** are discarded as they stream. They are never
    buffered, logged, echoed in a parse error or written to disk.
-3. **Single pass.** The dump is parsed while it is received, never stored in the blob store. A
-   failed job needs a new upload; in HA the job is pinned to the receiving node. Both are stated
-   in the UI. A spool, if one is unavoidable, follows §6.4a(6).
+3. **Single pass.** The dump is parsed while it is received, through a pipe to the isolated parser,
+   never stored in the blob store (the code change is §2a item 1; AC-14a). A failed job, including a
+   parser that dies mid-stream, is `aborted` and needs a new upload; in HA the job is pinned to the
+   receiving node. Both are stated in the UI. A spool, if one is unavoidable, follows §6.4a(6).
 4. §7 decompression limits apply to any compressed dump entry.
+   **Formats the parser detects and refuses by name:** a plain dump made with `--inserts` or
+   `--column-inserts` (no `COPY` blocks) fails with "unsupported dump format (INSERT statements)";
+   an allow-listed table that yields zero rows is reported as such in the fidelity report, not
+   hidden. The customer takes the dump on the ADMP host, since the bundled database is local-only
+   (T-2061 §3); the default database name and port are `[UNVERIFIED]` in hardened installs.
 5. **Allow-list.** A column-level allow-list per build, established from the 8043 lab schema:
    **every column of the schema is classified** and an unclassified column fails CI; changes need
    `security-architect` approval via CODEOWNERS. The deny list is therefore a consequence, not a
    claim about a schema we have not seen.
-6. **Not Ready for build** until the build-8043 allow-list exists and is signed off, and the EULA
-   question (§11 Q1) is answered.
+6. **Not Ready for build** until the build-8043 allow-list exists and is signed off (needs the lab
+   install, T-2061 L1-L3, L6), and the EULA question (§11 Q1) is answered.
 7. Dump parser has a fuzz target (RT-13, FF-SP5).
 
 ### 6.11 The fidelity report is a report
@@ -361,12 +428,15 @@ whose gate changes and in which direction); any loosening needs `tenant-owner`. 
 
 ### 6.14 Data model and retention
 Entities, all owned by `modules/migration` (DM entries are a C-27 sub-deliverable): **project**,
-**job** (`quarantined → parsing → classified | aborted`), **fidelity row**, **proposal** (`pending
-→ applied | rejected | superseded`). Every table carries the tenant key and a write class under
+**job** (`quarantined → parsing → classified | aborted`; a job in `quarantined` or `parsing` past its
+TTL, default 24 h, configurable down only, becomes `aborted reason=ttl` and its upload is shredded),
+**fidelity row**, **proposal** (`pending → applied | rejected | superseded`; `pending` is apply-ready
+only when bound, §6.7a), **binding** (a proposal-version write, inert). Every table carries the tenant key and a write class under
 ADR-0005 rule 10: fidelity rows and proposals are inert (cannot widen until a target Action
 applies them). Technician mapping lives inside the proposal (§6.7.5). Retention: uploads deleted at
 job end; fidelity rows and recipient lists carry personal data, so a closed project's rows are
-deleted after a retention period set at the build ticket `[OPEN, §11 Q5]`. Only `migration` reads
+deleted at project close unless a retention period is configured (`[OPEN, §11 Q5]`); no
+retention longer than project close without a configured period. Only `migration` reads
 the proposal store (fitness).
 
 ## 7. Hostile-file limits (binding; TM-TB18-T1, T12)
@@ -378,15 +448,23 @@ are confirmed against the lab corpus (the ratio, in particular, against legitima
 
 **Isolation requirement.** Parsers run in a **separate OS process** with no credentials, no database
 role and no network, OS-enforced memory and CPU limits (cgroup/rlimit on Linux, Job Object on
-Windows) and a hard kill at wall time; it returns typed results only and a parser crash cannot reach
-the server. All caps below are counted on **bytes actually produced** (our own depth counter and a
-bounded token reader around the decoder), never on declared sizes or the library defaults. A new
-process role is an ADR-0002 amendment; placement is the module design's call.
+Windows) and a hard kill at the wall time below; a parser crash cannot reach the server.
+- **One fresh process per job, never reused** (no memory or bytes cross a tenant boundary).
+- **Parser output is hostile input.** It returns typed results only, and the server validates every
+  result against a versioned schema before `Classify` sees it (`Declared`, `Credential`, `RawSQL`,
+  `Grants` included); any violation aborts the job and is audited.
+- **Global ceiling** on concurrent parser processes (configuration, default = CPU count), with
+  queueing, on top of the per-tenant and per-user quotas (§6.1).
+- **Precondition.** The new process role needs an **ADR-0002 amendment** (and the kernel guard an
+  ADR-0005 amendment, §6.8a), owner `solution-architect`, ratified before the demo slice (§12).
+  Linux cgroup and Windows Job Object are both required; neither may lag. All caps below are counted on **bytes actually produced** (our own depth counter and a
+bounded token reader around the decoder), never on declared sizes or the library defaults.
+Placement of the process is the module design's call.
 
 | Limit | Value | On breach |
 | --- | --- | --- |
 | Upload size, report/CSV/XLSX/HTML | 256 MiB (built) | Reject at the size gate before any read |
-| Upload size, database dump | 4 GiB, streamed, never stored in the blob store | Reject |
+| Upload size, database dump | 4 GiB, streamed through the pipe (§2a item 1), never stored in the blob store | Reject |
 | Decompressed size per archive | 1 GiB total and ≤ 100:1 ratio per entry, on actual output | Abort job |
 | Archive entries | ≤ 10,000 | Abort job, name the entry (encoded) |
 | Rows per sheet / CSV | 1,000,000 | Abort job at the row |
@@ -395,8 +473,11 @@ process role is an ADR-0002 amendment; placement is the module design's call.
 | Cell / field length | 32,767 characters | Abort job at the cell |
 | XML/HTML nesting depth | 64 | Abort job |
 | **Items / proposals per job** | 100,000 (built: `MaxItemsPerRecord`) | Abort job |
-| Hostile-file effect on the server | A hostile file cannot raise server RSS above X or other requests' p95 above Y (`[EST]`, set from the lab); proven by AC-03 | Abort job |
-| Per-job wall time | 30 min | Hard kill, abort job |
+| Hostile-file effect on the server | Server RSS growth ≤ 128 MiB over baseline and p95 of an unrelated read endpoint ≤ 1.5× its idle p95 during the attack `[EST]`; both confirmed from the lab in Q3; proven by AC-03 | Abort job |
+| Parser peak memory | cgroup/Job limit 512 MiB `[EST]`, set from the lab corpus in Q3; growth linear in row size, not row count (AC-25) | Kill, abort job |
+| Parser wall time | 30 min from the first byte handed to the parser to the last result, **excluding time blocked waiting for client input** | Hard kill, abort job |
+| Idle-read timeout | 60 s with no bytes received | Abort job |
+| Overall upload deadline | 2 h from the first byte, all routes (a 4 GiB dump needs ≥ 4.8 Mbit/s sustained; a 10 Mbit/s link takes ≈ 55 min and fits) | Abort job; the client re-uploads |
 
 **Format rules.**
 - **ZIP/XLSX:** never extract to the filesystem; entries are read in memory. Refuse nested
@@ -443,14 +524,15 @@ activediq, is subject to E2.9's limits. AC-26–28 are retired (§10).
 - **Outbound.** None at 2c. For the live and API routes, only through a vetted dial seam;
   loopback, link-local, metadata and private ranges refused unless allow-listed; Kerberos only, no
   NTLM.
-- **Audit.** Kinds: `migration.job.created|aborted|classified`, `migration.fidelity.recorded`
-  (built), `migration.proposal.applied|rejected|superseded`, `migration.export`, plus the owners'
+- **Audit.** Kinds: `migration.job.created|aborted|classified` (`aborted` carries `reason`, including `ttl`), `migration.fidelity.recorded`
+  (built), `migration.proposal.bound` (§6.7a), `migration.proposal.applied|rejected|superseded`, `migration.export`, plus the owners'
   own kinds carrying provenance (§6.3.6) and, at 2d, the switch. Every run records actor, source
   kind, SHA-256, ADMP build and counts per class. Raw file bytes, script bodies and secrets never
   appear; the configuration diff of an applied proposal is audited as for any `Store` Action.
 - **Tenancy.** Proposals, fidelity rows and per-job blobs carry the tenant key; a fitness function
-  asserts only `migration` reads the proposal store and applying goes only through target Action IDs.
-- **`security-architect` must review:** the dump parser and allow-list, grantee binding, the
+  asserts only `migration` reads the proposal store and applying goes only through target Action IDs;
+  AC-33 proves a second tenant cannot read, apply or detect them.
+- **`security-architect` must review:** the dump parser and allow-list, grantee binding (§6.7a), the
   process isolation, the lock enforcement point, template exclusions.
 
 ## 9a. API surface (contract is a later `api-engineer` spec; ADR-0004 limits)
@@ -463,8 +545,8 @@ activediq, is subject to E2.9's limits. AC-26–28 are retired (§10).
 - **Async job:** `202` then poll the job.
 - **Apply surface** per §6.3: preview twin, `ActiveDIQ-Operation-Id`, undo pair, operation-level
   routes (A15).
-- **Permissions (EP-6):** `migration.import`, `migration.read`, `migration.discover` (2d). There is
-  no `migration.apply`: applying needs the target Actions' permissions. None is `control_plane`;
+- **Permissions (EP-6):** `migration.import`, `migration.read`, `migration.bind` (§6.7a),
+  `migration.discover` (2d). There is no `migration.apply`: applying needs the target Actions' permissions. None is `control_plane`;
   the contract ticket states each `kind` against the DM-33 backstop.
 
 ## 10. Acceptance criteria — TM-TB18 rows
@@ -476,46 +558,49 @@ are placeholders. **Phase** shows when it is verified: 2c, 2d, or live-route (af
 | --- | --- | --- | --- | --- |
 | AC-01 | TB18-T1 | 2c | **Given** an XLSX part and an HTML export each carrying a `DOCTYPE` with an external-entity declaration (a CSV cannot), **when** imported, **then** the job aborts on the `DOCTYPE`, no file or URL is read, and a canary file's content never appears in any proposal or log. | `backend-engineer`; fuzz corpus `test-engineer` |
 | AC-02 | TB18-T1 | 2c | **Given** an XLSX/ZIP with entries named `../x`, `/etc/x`, `C:\x`, a backslash name, a duplicate name, a nested archive and a symlink, **when** imported, **then** the job aborts naming the entry (encoded), nothing is extracted to the filesystem, and nothing is created outside memory. `zip_duplicate_entry_refused`. | `backend-engineer` |
-| AC-03 | TB18-T1, T12 | 2c | **Given** a 1 MiB archive that expands past 1 GiB (or > 100:1), and an archive whose central directory **lies** about sizes, **when** imported, **then** the job aborts on actual output, the parser process is killed and the server holds no parser memory, and other requests stay within the stated p95 (`bomb_kills_parser_not_server`, `zip_declared_size_lies_aborts`). | `test-engineer` |
+| AC-03 | TB18-T1, T12 | 2c | **Given** a 1 MiB archive that expands past 1 GiB (or > 100:1), and an archive whose central directory **lies** about sizes, **when** imported, **then** the job aborts on actual output, the parser process is killed and the server holds no parser memory, and during the attack server RSS growth stays ≤ 128 MiB and an unrelated read endpoint's p95 stays ≤ 1.5× its idle p95 (§7 `[EST]`, confirmed from the lab in Q3) (`bomb_kills_parser_not_server`, `zip_declared_size_lies_aborts`). | `test-engineer` |
 | AC-04 | TB18-T1 | 2c | **Given** files with one row over 1,000,000, one cell of 32,768 characters, nesting depth 65, a row of 1,025 columns, and a file over the total-cells cap, **when** imported, **then** each aborts at the stated limit, no proposal exists, and the failure row gives the location and the limit, not a value. | `backend-engineer` |
 | AC-05 | TB18-T1 | 2c | **Given** each importer format and the dump parser, **when** CI runs nightly, **then** a fuzz target exists and runs ≥ 10 minutes per target with zero crashes (FF-SP5). | `devops-engineer` |
 | AC-06 | TB18-T1 | 2c | **Given** a cell containing `=cmd|' /C calc'!A0`, `<script>` and a 5,000-character string, **when** it appears in the UI and in a fidelity export (CSV, XLSX, PDF, HTML), **then** it is escaped/encoded and inert in each. | `qa-verifier` |
 | AC-06a | TB18-T1 | 2c | **Given** an XLSX with an external link, a DDE field, a formula and a `.xlsm` content type, a UTF-16LE CSV with BOM, an invalid-UTF-8 CSV and a quadratic-input HTML, **when** imported, **then** the external link is never fetched, formulas are never evaluated, `.xlsm` is refused, the UTF-16LE file parses, invalid UTF-8 aborts, and the HTML parses within the cap (`xlsx_external_link_not_fetched`, `xlsm_refused`, `utf16_bom_csv_parses`, `invalid_utf8_aborts`, `html_quadratic_input_within_cap`). | `test-engineer` |
 | AC-07 | TB18-T2 | 2c | **Given** a completed import, **when** the admin reads configuration, **then** no role, delegation, approver, schedule or automation from the import is active, and the tenant behaves identically to before the import. | `qa-verifier` |
-| AC-08 | TB18-T2 | 2c (reports, schedules); 2b (roles, scopes) | **Given** a proposal whose grant needs a privilege the applying admin lacks (over any part of its scope), **when** they apply it, **then** the **target Action's** Plan refuses, names the privilege, and nothing changes; a complete-privilege admin without step-up is also refused; the check is repeated at Apply; no migration-owned privilege code exists (fitness). | `backend-engineer` |
-| AC-08a | TB18-T2 | 2c/2b | **Given** a composite proposal (scope + role + assignment) whose last step is refused, **when** applied, **then** nothing lands; **given** an applied proposal, **when** undone, **then** the owner's `restore` Action reverts it. | `backend-engineer` |
+| AC-08 | TB18-T2 | 2c; reports and schedules proven on the 2c builder, roles and scopes need the 2b Actions and C-07 | **Given** a proposal whose grant needs a privilege the applying admin lacks (over any part of its scope), **when** they apply it, **then** the **target Action's** Plan refuses, names the privilege, and nothing changes; a complete-privilege admin without step-up is also refused; the check is repeated at Apply; no migration-owned privilege code exists (fitness). | `backend-engineer` |
+| AC-08a | TB18-T2 | 2c, needs the 2b Actions and C-07 operation-level routes | **Given** a composite proposal (scope + role + assignment) whose last step is refused, **when** applied, **then** nothing lands; **given** an applied proposal, **when** undone, **then** the owner's `restore` Action reverts it. | `backend-engineer` |
 | AC-08b | TB18-T2 | 2c | **Given** a proposal edited after review, or a target that changed since import, **when** applied, **then** it re-plans and fails with the target's reason; **given** the same item applied twice, **then** the second is refused. | `backend-engineer` |
 | AC-09 | TB18-T2 | 2c | **Given** an export containing `tenant-owner`, an RBAC-administering permission, a connections-administering permission and a scope that is a `tier0` object, **when** classified, **then** each is `not supported` (reason shown), none appears as a proposal. | `backend-engineer`, `ad-expert` on the tier0 set |
 | AC-09a | TB18-T2 | 2c | **Given** a scope that was not tier0 at import and is tier0 at apply, **when** applied, **then** Apply refuses (`tier0_added_after_import_refused_at_apply`). | `backend-engineer` |
-| AC-10 | TB18-T2 | 2c | **Given** a technician login (shared or not), **when** roles are imported, **then** no role proposal exists for it until each use is bound to a directory identity (`role_proposal_unbound_subject_is_manual`). | `qa-verifier` |
-| AC-10a | TB18-T2 | 2c | **Given** an export naming a technician with an attacker e-mail, **when** the applier binds a directory account, **then** no invitation or mail goes to the file's address (canary absent from outbound mail, `invitation_never_uses_file_email`); **given** two groups with one display name, **then** the proposal is `manual` (`group_subject_resolved_by_guid_not_name`); **given** an applied schedule or automation, **then** `owner_account_id` is the applier (`applied_schedule_owner_is_applier`). | `qa-verifier`, `backend-engineer` |
+| AC-10 | TB18-T2 | 2c | **Given** a technician login (shared or not), **when** roles are imported, **then** the row is `manual` (`unbound_grantee`), no proposal exists and no apply control is shown until a holder of `migration.bind` binds each use to a directory identity; **after** the bind a proposal exists in the bound state (`role_proposal_unbound_subject_is_manual`, `bound_proposal_is_apply_ready`). | `qa-verifier` |
+| AC-10a | TB18-T2 | 2c | **Given** an export naming a technician with an attacker e-mail, **when** a binder binds a directory account, **then** no invitation or mail goes to the file's address (canary absent from outbound mail, `invitation_never_uses_file_email`); **given** two groups with one display name, **then** the proposal is `manual` (`group_subject_resolved_by_guid_not_name`); **given** an applied schedule or automation, **then** `owner_account_id` is the applier (`applied_schedule_owner_is_applier`). | `qa-verifier`, `backend-engineer` |
 | AC-10b | TB18-T2 | 2c | **Given** the Plan of a grant-bearing proposal, **when** displayed, **then** each grantee shows canonical DN plus GUID beside the file string with a U+202E name rendered visibly (`bidi_name_rendered_visible`). | `qa-verifier` |
 | AC-10c | TB18-T2 | 2c | **Given** select-all on a list containing grant-bearing proposals, **then** they are not selectable (`grant_proposal_not_bulk_selectable`); **given** the job's uploader, **then** applying a grant-bearing proposal is refused unless tenant-owner, recorded in audit (`uploader_cannot_apply_grant_proposal`). | `backend-engineer` |
 | AC-10d | TB18-T2 | 2c | **Given** a name with filter metacharacters (`x)(cn=*`), **then** it resolves as a literal (`lookup_name_with_filter_metachars_is_literal`); **given** an ambiguous or zero-match name, **then** `manual` (`ambiguous_name_is_manual`). | `directory-engineer` |
+| AC-10e | TB18-T2 | 2c | **Given** a binding attempt by the job's uploader, **or** by the person who will apply, **when** neither is `tenant-owner`, **then** it is refused (`binder_cannot_be_uploader_unless_tenant_owner`, `binder_cannot_be_applier_unless_tenant_owner`); **given** a binding by a third `migration.bind` holder without step-up, **then** refused; **given** a valid bind, **then** audit `migration.proposal.bound` carries before and after canonical DN plus GUID, binder, uploader and job (`binding_audited_with_dn_and_guid`); **given** a binding edited after review, **then** the proposal re-plans and `plan_hash` changes (`rebind_changes_plan_hash`). | `backend-engineer`, `qa-verifier` |
 | AC-11 | TB18-T3 | 2c | **Given** a custom script, a script-backed automation and a custom naming function, **when** imported, **then** each is escaped text classed `manual`; no code path executes it; the CI check finds no script-execution route reachable from importer output. | `backend-engineer`; `security-architect` |
 | AC-12 | TB18-T3 | 2c | **Given** custom-report filters — one valid, one with unbalanced parentheses, one raw SQL, one naming a secret attribute — **when** imported, **then** the first becomes a `ReportAst` per E2.6 §11.2 (via `ParseAdminFilter` with the fixed importer caller), the other three are `not supported`, an unregistered valid attribute is `manual`, and no string-built filter or SQL reaches a directory or database (FF-SP1, SP5). | `directory-engineer` |
 | AC-13 | TB18-T3 | 2c | **Given** a naming macro with an unknown token, **when** imported, **then** the item is `not supported` and named, never approximated. | `backend-engineer` |
 | AC-13a | TB18-T3 | 2c | **Given** a template carrying `ms-DS-ConsistencyGuid`, a `guarded-v1` attribute, `adminCount` and a default password, **when** imported, **then** the first three are `not supported`, the password is dropped (`template_consistencyguid_not_supported`, `template_guarded_attr_not_supported`, `template_default_password_dropped`). | `backend-engineer` |
-| AC-14 | TB18-T4 | 2c, **gated** | **Given** a lab dump containing credential and password tables, **when** the dump route runs, **then** the extracted tables ⊆ the allow-list; a planted deny-listed table's bytes appear nowhere on disk, in the store or in a log (`dump_denied_table_bytes_not_retained`); an unclassified schema column fails CI (`allowlist_unclassified_column_fails_ci`). | `devops-engineer` (CI), `directory-engineer` |
-| AC-14a | TB18-T1, T4 | 2c, **gated** | **Given** a plain dump containing `COPY … FROM PROGRAM`, a `DO` block and a `SECURITY DEFINER` function, **when** imported, **then** nothing executes and no database connection is opened by the job (`dump_with_copy_program_is_inert`); `pg_dump -Fc` and `.bak` are `not supported`; any spool is unreadable after the job (`dump_spool_unreadable_after_job`). | `backend-engineer`, `test-engineer` |
-| AC-15 | TB18-T4 | 2c | **Given** any upload of any route, **when** the job ends (success, failure or abort), **then** the upload no longer exists on disk or in the blob store, and technicians arrive only as bound identities (`upload_deleted_at_job_end_all_routes`). | `qa-verifier` |
-| AC-15a | TB18-T4 | 2c | **Given** a report export with a LAPS-password column, **then** the job aborts before persist naming the column, and the canary password is absent from blob store, DB, logs and audit (`laps_column_export_aborts_before_persist`); **given** a 48-digit BitLocker-shaped value in a cell, **then** the row is `not supported`, value withheld (`bitlocker_key_shape_withheld`); **given** `.ezip` or an ADMP configuration file, **then** refused (`ezip_refused`); **given** a fidelity export of a script item, **then** it carries name, SHA-256 and length, not the body (`fidelity_export_has_no_script_body`). | `qa-verifier`, `backend-engineer` |
+| AC-14 | TB18-T4 | 2c, **gated** | **Given** a lab dump containing credential and password tables, **when** the dump route runs, **then** the extracted tables ⊆ the allow-list; a planted deny-listed table's bytes appear nowhere on disk, in the blob store or in a log (`dump_denied_table_bytes_not_retained`); the blob store holds no object for the dump job (`dump_job_has_no_blob_object`); an unclassified schema column fails CI (`allowlist_unclassified_column_fails_ci`). | `devops-engineer` (CI), `directory-engineer` |
+| AC-14a | TB18-T1, T4 | 2c, **gated** | **Given** a plain dump containing `COPY … FROM PROGRAM`, a `DO` block and a `SECURITY DEFINER` function, **when** imported, **then** nothing executes and no database connection is opened by the job (`dump_with_copy_program_is_inert`); `pg_dump -Fc` and `.bak` are `not supported`; a `--inserts` dump fails "unsupported dump format (INSERT statements)" (`dump_inserts_format_refused`); an allow-listed table with zero rows is reported, not hidden (`zero_row_table_reported`); a parser killed mid-stream leaves the job `aborted`, no blob object and no spool (`dump_parser_death_aborts_job`); any spool is unreadable after the job (`dump_spool_unreadable_after_job`). | `backend-engineer`, `test-engineer` |
+| AC-15 | TB18-T4 | 2c | **Given** any upload of any route, **when** the job ends (success, failure or abort), **then** the upload no longer exists on disk or in the blob store, and its per-job key is destroyed so a retained ciphertext copy cannot be decrypted (`upload_deleted_at_job_end_all_routes`, `quarantine_key_destroyed_at_job_end`); technicians arrive only as bound identities. | `qa-verifier` |
+| AC-15a | TB18-T4 | 2c | **Given** a report export with a LAPS-password column, **then** the upload is rejected before the first blob byte is written, naming the column, and the canary password is absent from blob store, DB, logs and audit (`laps_column_export_aborts_before_persist`); a LAPS-column file whose header the stream check missed (XLSX) leaves only the encrypted quarantine object, destroyed at job end (`laps_canary_gone_after_job`); **given** a 48-digit BitLocker-shaped value in a cell, **then** the row is `not supported`, value withheld (`bitlocker_key_shape_withheld`); **given** `.ezip` or an ADMP configuration file, **then** refused (`ezip_refused`); **given** a fidelity export of a script item, **then** it carries name, SHA-256 and length, not the body (`fidelity_export_has_no_script_body`). | `qa-verifier`, `backend-engineer` |
+| AC-15b | TB18-T4 | 2c | **Given** a job left in `quarantined` or `parsing` past the TTL (24 h default; test with the TTL lowered to 60 s), **then** the job is `aborted reason=ttl`, no upload and no key remain, and audit shows `migration.job.aborted` with the reason (`quarantine_ttl_shreds_upload`); **given** a configuration raising the TTL above its default, **then** boot fails. | `backend-engineer`, `qa-verifier` |
 | AC-16 | TB18-T5 | live-route | Saved DB/API credential absent from every API response, log, audit entry and export (TM-F-SECRETOUT); only read-only select can be issued. | `backend-engineer`, `test-engineer` |
 | AC-17 | TB18-T5 | live-route | A closed project's stored credential is gone. | `qa-verifier` |
 | AC-18 | TB18-T6 | live-route | An ADMP server URL resolving or redirecting to a refused range is refused; no NTLM (TM-F-EGRESS, TM-F-NTLM). | `backend-engineer` |
 | AC-19 | TB18-T7 | 2c (refusal); 2d (comparator) | **Given** an imported schedule with `execution_owner = external`, **when** a run is triggered by schedule, API, run-now, `operation_event` or retry, **then** the kernel refuses at Plan and Apply and the audit shows why (`locked_policy_refused_all_triggers`); a clone inherits the lock (`clone_inherits_lock`); restore cannot unlock (`restore_cannot_unlock`). If report apply has not landed, this is proven with a seeded external-owned schedule. **2d:** a comparator run has no Apply path and writes nothing. | `backend-engineer`; operation fitness O7 |
 | AC-20 | TB18-T7 | 2d | An ownership switch without step-up is refused; with step-up it is recorded with actor and time and reversible; a switch-back between Plan and Apply refuses (`switch_back_between_plan_and_apply_refuses`). | `qa-verifier` |
-| AC-21 | TB18-T8 | 2d | Seeded divergence: every divergence listed with its source; no automatic write follows. | `test-engineer` |
+| AC-21 | TB18-T8 | 2d | **Given** a fixture with N seeded divergences between ADMP results and activeDIQ dry-run, **when** the comparator runs, **then** all N are listed (100 %) each with its source, and zero writes follow (audit and directory unchanged). | `test-engineer` |
 | AC-22 | TB18-T9 | 2c | **Given** an imported scheduled report with an external recipient domain, **when** imported (proposal) and when applied, **then** it is disabled, recipients are shown, the external one is flagged against `notify/settings` allowed domains, and enabling needs DM-73.I2's external-delivery permission plus step-up, audited. | `qa-verifier` |
-| AC-23 | TB18-T10 | 2d | Discovery denied without `migration.discover`; with it, RBAC-trimmed, exports audited. | `qa-verifier` |
+| AC-23 | TB18-T10 | 2d | **Given** a user without `migration.discover`, **then** discovery is denied; **given** a holder, **then** the result is RBAC-trimmed and each export is audited. | `qa-verifier` |
 | AC-23a | TB18-T10 | 2c | **Given** a user without `migration.import` or `migration.read`, **when** they request the proposal list or a fidelity report or export, **then** denied (`fidelity_report_denied_without_permission`); exports are audited. | `qa-verifier` |
 | AC-24 | TB18-T11 | 2c | **Given** any import run, apply or abort, **when** the audit trail is read, **then** each appears with actor, source SHA-256, ADMP build and per-class counts, the applied owner Operation carries `origin = migration proposal/job`, and no raw file content appears. | `qa-verifier` |
-| AC-25 | TB18-T12 | 2c: 1M-row export half; 2d: 100k-object discovery half | **Given** a 1M-row export, **when** run, **then** it completes inside the §7 caps with no unbounded memory growth; **2d:** discovery of 100,000 objects completes, the scan under 30 minutes for 10k objects (MIG-01 `[EST]`). | `test-engineer` |
+| AC-25 | TB18-T12 | 2c: 1M-row export half; 2d: 100k-object discovery half | **Given** a 1M-row export, **when** run, **then** it completes inside the §7 caps within the 30 min parser wall time, with peak parser RSS ≤ the 512 MiB limit (`[EST]`, §7) and growth linear in row size, not row count (checked at 1 MiB and 100 KiB rows with row counts differing 10×); **2d:** discovery of 10,000 objects completes in under 30 minutes (MIG-01 `[EST]`), and 100,000 objects within a time set by the Q3 measurement (`[EST]`). | `test-engineer` |
 | ~~AC-26–28~~ | TB9-T4 | retired | Moved to E2.9 with the lifecycle change-volume limit (§8). | — |
-| AC-29 | none | 2c | **Given** a lab ADMP 8043 import, **when** classified, **then** 100 % of inventory rows are classified exactly once and the `exact + changed` share meets the `[LAB]` target (§6.2); a `manual` row whose blocker is cleared re-classifies without re-upload. | `qa-verifier` |
+| AC-29 | none | 2c, share gated on Q3 and the lab install | **Given** a lab ADMP 8043 import, **when** classified, **then** 100 % of inventory rows are classified exactly once and a `manual` row whose blocker is cleared re-classifies without re-upload; the `exact + changed` share is **reported**. **Gated** on Q3 and the lab corpus: the share is asserted against the `[LAB]` target (§6.2) only once the corpus exists and the target is set. | `qa-verifier` |
 | AC-30 | none | 2c | **Given** a proposal kind with no registered target schema, **then** boot fails (fitness); **given** a kind whose Action is not in the catalogue, **then** the row says "available when <module> ships" and shows no apply control. | `backend-engineer` |
 | AC-31 | none | 2c | **Given** the fidelity report, **then** it is produced by an EP-8 dataset run through `platform/export`, and no migration-private encoder exists (fitness). | `reporting-engineer` |
 | AC-32 | none | 2d | **Given** an imported workflow that overlaps a published stricter definition, **when** applied, **then** it lands `draft`, `auto_execute` off, cannot un-gate an Action (`imported_workflow_cannot_ungate_existing_action`); a `request`-mode role cannot be applied before its workflow (`request_mode_role_blocked_without_workflow`); loosening needs `tenant-owner`. | `backend-engineer` |
+| AC-33 | TM-TB18 tenancy | 2c | **Given** tenant A's job, fidelity row, proposal, binding and export, **when** a user of tenant B (holding every `migration.*` permission in B) requests each by id, lists them, or tries to bind or apply, **then** each returns the same not-found response as a nonexistent id (no existence or timing difference beyond noise), the list is empty, no audit event of A is visible to B, and a parser process never serves two tenants (`cross_tenant_job_not_found`, `cross_tenant_apply_refused`, `parser_process_not_shared_across_jobs`). | `test-engineer`; fitness-tenancy |
 
 Cases applied to the feature as a whole: **empty** (a file with headers only → job completes with
 zero rows and says so); **error** (unreadable file, unsupported ADMP build, unsupported dump format
@@ -534,26 +619,43 @@ DB and API v2 routes (after 2d).
 **Open questions.** None of these is decided here.
 1. **EULA / counsel review (roadmap Q5, G4).** Whether the ADMP trial EULA allows studying the
    database schema for the importer, and whether counsel review is required before the schema
-   study. Human (CEO, legal). **Blocks the dump route (§6.10) only.** The file route does not wait.
+   study. Human (CEO, legal). Facts from T-2061
+   ([findings](../../business/market-research/admp-8043-db-export-eula-findings.md) §5, a set of facts,
+   not legal advice): the licence page has **no clause on database access**; it bars reverse
+   engineering (§5(vi)), modification (§5(v)) and third-party access except employees and contractors
+   (§5(vii)); the customer is the licensee, so a **customer-run dump** is the lowest-exposure shape
+   and an activeDIQ-operated read needs counsel first. Whether the EULA shown at install of 8043
+   matches the web copy is `[UNVERIFIED]` (lab step L5). **Blocks the dump route (§6.10).** The file
+   route needs the lab install only to build its corpus (§12): it is **not** independent of the lab
+   unless the corpus is supplied as customer exports, which is a stated alternative, not the plan.
 2. **Dump versus live DB versus an extract bundle (G7).** Depends on Q1. Both forms stay
    specified: the plain-dump parser (§6.10) and the alternative of a read-only `SELECT` script per
    build that the customer's DBA runs, producing CSVs of allow-listed columns only (credential
    tables never leave ADMP; import then uses the file route). Which ships first is an engineering
    call once Q1 answers.
-3. **The `exact + changed` target and the numeric limits** (`[EST]` in §7): need the lab ADMP 8043
-   corpus. Owner `test-engineer` with `directory-engineer`.
+3. **The `exact + changed` target and the numeric limits** (`[EST]` in §7 and §10): need the lab ADMP
+   8043 corpus, which needs the lab install (T-2061 L1-L4). Owner `test-engineer` with
+   `directory-engineer`. Each `[EST]` is set by this measurement: server RSS growth and unrelated p95
+   under the AC-03 attack; peak parser RSS and wall time on the 1M-row export (AC-25); the
+   `sharedStrings.xml` ratio; discovery time at 10k and 100k objects (2d).
 4. **`request`-mode privilege with no matching WorkflowDefinition** (DM-34.I2 versus ADR-0005 rule 8
    `permission-only`): hold for kernel single approval, never allow. `solution-architect` (security
    follow-up F2), P2; blocks the workflow apply at 2d only.
 5. **Retention period** of closed projects' fidelity rows and recipient lists (personal data).
-   `security-architect` with `backend-engineer`; set at the build ticket.
+   `security-architect` with `backend-engineer`; set at the build ticket. **Fail-safe until set:**
+   deleted at project close (§6.14).
 6. **Hand-offs (not part of this spec):** the lifecycle limit set to E2.9 plus an ADR-0005
    amendment; an E2.6 erratum (`manageengine` → `external`); threat model §5.18 rows for grantee
    nomination, dump replay, file-route secrets, gating weakening and lock-bypass triggers, and
    TM-F-MIGRATE extension (security follow-up F1); `ms-DS-ConsistencyGuid` into `guarded-v1`
-   (carry-over row 2; not a dependency of §6.5).
-7. Do ADMP report exports include the technician report in all formats (ADM-139)? Research for
-   `market-analyst`.
+   (carry-over row 2; not a dependency of §6.5); a `market-analyst` request for a parity row for
+   the discovery scan (§2); the director's filing list: reconcile C-29, A-0024 and A-0036
+   (plan-row and action-id reconciliation, A-n3).
+7. ~~Do ADMP report exports include the technician report in all formats (ADM-139)?~~ **Answered by
+   T-2061 §4:** not documented. Formats are confirmed only for the sibling help-desk audit report
+   (CSV, PDF, XLSX, HTML); CSVDE and XLS appear only on marketing pages. Decision: keep the
+   accept-any-format design (§2); no customer-facing text says a technician export exists until the
+   lab step L4 records it.
 
 ## 12. Dependencies
 
@@ -563,7 +665,9 @@ exists.
 | Importer part | Needs | From |
 | --- | --- | --- |
 | Intake, quarantine, size gate, classification, fidelity rows, inert proposals | Nothing new | on main |
-| Parsers (CSV/XLSX/HTML), isolation, secret controls, limits | Process-role decision (ADR-0002 amendment) | 2c module design |
+| Parsers (CSV/XLSX/HTML), isolation, secret controls, limits | **ADR-0002 amendment** (new process role; Linux cgroup and Windows Job Object), owner `solution-architect` | 2c, precondition |
+| Ownership lock (kernel guard) | **ADR-0005 amendment** (§6.8a), owner `solution-architect` | 2c, precondition |
+| Intake code changes (§2a) | Dump no-quarantine path, header check in stream, per-job key, TTL | 2c, build tickets |
 | Fidelity dataset and export | EP-8 dataset registration, `platform/export` | built |
 | Directory references (§6.12) | FB-6b `inventory.ResolveIdentifiers`, `dn` package | E2.6 FB-6b |
 | Report proposals: apply | E2.6 builder (definition create, validate-only, `ReportAst`) | checkpoint 2c, plan M2c-F1 (slice that lands the server draft and E2.11 landing; M2c-F1 §1 defers "migrated-report landing" to the importer; its single-filter file intake is separate) |
@@ -577,10 +681,25 @@ exists.
 **The 2c demo slice** is the roadmap's sentence: "A lab ADMP 8043 configuration is imported, with a
 fidelity report." Importer-as-proposal: parsers, classification of every item, the fidelity report,
 the lock. **No apply is needed for the demo**; no review finding requires one. Report and schedule
-apply ride on the builder when it lands and are an extension, not the demo. The dump half of the
-demo needs the lab ADMP 8043 install and Q1 answered; without them the demo imports the report
-exports of the lab install through the file route (`[UNVERIFIED]` that the lab exports carry enough
-configuration; checked at C-29).
+apply ride on the builder when it lands and are an extension, not the demo.
+
+**Preconditions of the demo slice (every parser, so the whole demo):** the ADR-0002 amendment (process
+role) ratified, with the isolation fitness running in CI; the ADR-0005 amendment for the lock; the
+§2a code changes merged; the build ticket C-29.
+
+**What each demo part waits on** (T-2061 found no public schema, so every part below that reads real
+ADMP output needs a lab install):
+
+| Demo part | Waits on |
+| --- | --- |
+| Parsers and hostile-file tests on synthetic and fuzz input | nothing outside the factory |
+| Fidelity report, classification, proposals, lock | nothing outside the factory, on synthetic fixtures |
+| Parsing real ADMP report exports (file route corpus) | **Lab 8043 install**: installing the trial may involve a vendor sign-up, so **CEO approval** is required before registering (leaves the building); lab steps L1, L4 |
+| `exact + changed` number (AC-29 share) | The corpus above (Q3) |
+| Dump route (§6.10) | The lab install (L1-L3, L6 allow-list), the **EULA** (roadmap Q5, §11 Q1; capture at L5) and counsel sign-off |
+| "Lab exports carry enough configuration" | `[UNVERIFIED]`; checked at C-29; unknown until L4 |
+
+Without the install the demo shows the fidelity report on synthetic fixtures only and says so.
 
 ## 13. Review disposition
 
@@ -634,3 +753,24 @@ Architecture review (`A-`) and security review (`S-`) of 2026-11-11, both on the
 | S-n3 minimum fuzz time | nit | Fixed AC-05 (10 min per target nightly) |
 | S-F1 threat model rows | follow-up | Recorded §11 Q6; not spec scope |
 | S-F2 `request`-mode with no workflow | follow-up | Recorded §11 Q4; not spec scope |
+
+**Round 2** (fresh review of 2026-12-09, security-architect: 6 majors, 9 minors, 1 nit).
+
+| Finding | Severity | Disposition |
+| --- | --- | --- |
+| F1 grantee binding self-contradictory | major | Fixed with one model, a variant of the review's fix: binding is a **separate step** with its own permission `migration.bind`, not made at Plan time (§6.7a). Reason: it keeps the Plan the applier signs identical to what the binder reviewed and lets the three-person rule (uploader, binder, applier) work. §6.2, §6.7, §6.3.5, §9, §9a, §6.14 and AC-10/10e agree; audit kind `migration.proposal.bound`; no proposal is apply-ready until bound |
+| F2 file-route secrets persisted before the check; stuck job holds them | major | Fixed §2a items 2-4, §6.4a.1/3/6, §6.14 TTL, AC-15a/15b. "Abort before anything persists" replaced by "rejected before the first blob byte" with the exact residual stated |
+| F3 spec says intake exists on main, built code stores dump bytes | major | Fixed §2a (delta listed as required code change), §6.10.3, AC-14a |
+| F4 parser isolation controls open | major | Fixed §7: one fresh process per job, server validates parser output, global ceiling; ADR-0002 and ADR-0005 amendments are preconditions in §12 and the demo |
+| F5 open questions the demo depends on | major | Fixed §11 Q1/Q3/Q7, §12 demo table citing T-2061; AC-29 gated; unsupported claims dropped (§2 technician-export row `[UNVERIFIED]`) |
+| F6 blank thresholds, wall time vs 4 GiB | major | Fixed §7 (`[EST]` values and the measurement that sets each, parser wall time excluding client waits, 60 s idle timeout, 2 h upload deadline), AC-03, AC-21, AC-23, AC-25 |
+| m1 parity IDs | minor | Fixed §2 against the CSV; discovery has no matrix row (noted, §11 Q6); frontmatter equals the table |
+| m2 lock details | minor | Fixed §6.8a (a) who may write `external`, (b) schedules parked until 2d, (c) ADR-0005 amendment in §12 |
+| m3 AC-08 phase | minor | Fixed AC-08/08a: 2c, needing 2b Actions and C-07 |
+| m4 `request`-mode row state at 2c | minor | Fixed §6.7.6 |
+| m5 retention fail-safe | minor | Fixed §6.14, §11 Q5 |
+| m6 `--inserts` dumps, zero rows | minor | Fixed §6.10.4, AC-14a |
+| m7 shape scan residual risk | minor | Fixed §6.4a.1 (stated; crypto-shred; label review as build item) |
+| m8 no cross-tenant AC | minor | Fixed AC-33 (§9 refers to it) |
+| m9 stale "Reviewed by" | minor | Fixed header and `status` note: review pending |
+| n1 record C-29 / A-0024 / A-0036 reconciliation | nit | Recorded §11 Q6 as a director filing item |
