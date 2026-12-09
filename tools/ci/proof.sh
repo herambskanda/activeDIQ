@@ -2270,5 +2270,19 @@ must_fail_with "fitness-group-member GM1 on an Action declaring a non-group perm
 sed -i 's/Permission: "objects.user.update"/Permission: "objects.group.nest"/' "$gm/internal/modules/ad/g.go"
 must_pass "fitness-group-member (group Action with the group permission and the group Target)" "$gmbin" -root "$gm"
 
+# --- O8.compat.single-action guarded test files (ADR-0005 amendment A9, composite plan S0) -------------
+cf="$tmp/compat"
+mkdir -p "$cf/internal/platform/operation" "$cf/internal/modules/helpdesk"
+cp internal/platform/operation/o8_compat_files.sha256 "$cf/internal/platform/operation/"
+cp internal/modules/helpdesk/grant_test.go "$cf/internal/modules/helpdesk/"
+must_pass "compat-files on the pinned test files" tools/ci/compat-files.sh "$cf"
+echo "// an edit that makes a composite change pass" >>"$cf/internal/modules/helpdesk/grant_test.go"
+must_fail_with "compat-files on an edited help-desk grant test" "grant_test.go: FAILED" tools/ci/compat-files.sh "$cf"
+rm "$cf/internal/modules/helpdesk/grant_test.go"
+must_fail_with "compat-files on a deleted help-desk grant test" "No such file|FAILED open" tools/ci/compat-files.sh "$cf"
+: >"$cf/internal/platform/operation/o8_compat_files.sha256"
+must_fail_with "compat-files on an emptied pin list" "missing or empty" tools/ci/compat-files.sh "$cf"
+must_pass "compat-files on this tree" tools/ci/compat-files.sh
+
 if [ "$fails" -ne 0 ]; then echo "ci-proof: $fails proof(s) failed" >&2; exit 1; fi
 echo "ci-proof: every gate rejects its violation and accepts clean input"
