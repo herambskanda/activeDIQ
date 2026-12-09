@@ -150,7 +150,11 @@ func lockLoop(ctx context.Context, tx store.Tx, name string) (bool, error) {
 
 // releaseKey frees the running job's unique key, in the transaction that enqueues its successor and
 // completes it: no other transaction ever sees the loop without a holder of the key.
-const releaseKey = `UPDATE public.jobs SET unique_key = NULL, updated_at = now() ` + fence
+// The predicate is the queue's fence (job, attempt, running, the transaction's tenant), written out here
+// because a statement is one literal (FF-SP3 cannot see that a constant of another file is static).
+const releaseKey = `UPDATE public.jobs SET unique_key = NULL, updated_at = now()
+WHERE id = $1 AND attempt = $2 AND state = 'running'
+  AND tenant_id IS NOT DISTINCT FROM NULLIF(current_setting('app.tenant_id', true), '')::uuid`
 
 // after is the database time delayMS from now (not from the start of the run's transaction).
 const after = `SELECT clock_timestamp() + $1 * interval '1 millisecond'`
