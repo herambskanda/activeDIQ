@@ -77,6 +77,9 @@ func directoryTag(users func(context.Context, apihost.Input) (apihost.Response, 
 		}, func() apihost.Input { return usersInput{} }, notFound)
 	}
 	return apihost.NewTagHandlers("directory",
+		explorer("getDirectoryObject", "/directory/objects/{kind}/{objectGuid}"),
+		explorer("listDirectoryGroupMembers", "/directory/objects/groups/{objectGuid}/members"),
+		explorer("listDirectoryObjectHistory", "/directory/objects/{kind}/{objectGuid}/history"),
 		explorer("getExplorerNode", "/directory/explorer/nodes/{objectGuid}"),
 		explorer("listExplorerChildren", "/directory/explorer/nodes/{objectGuid}/children"),
 		apihost.NewRoute(apihost.RouteMeta{
