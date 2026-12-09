@@ -163,14 +163,13 @@ func (s *Searcher) SearchMetadata(ctx context.Context, tx store.Tx, tid tenant.I
 }
 
 // statusQuery compiles the derived-state read of the user hits and the most rows it can answer.
-func (s *Searcher) statusQuery(scope authz.ReadScope, now time.Time, conns, guids []authz.ObjectID) (reportsql.Query, int, error) {
+func (s *Searcher) statusQuery(scope authz.ReadScope, now time.Time, conns, guids []authz.ObjectID) (cq reportsql.Query, maxRows int, err error) {
 	rq, maxRows, err := s.statusRequest(conns, guids)
 	if err != nil {
-		return reportsql.Query{}, 0, err
+		return cq, 0, err
 	}
-	cq, err := reportsql.Compile(rq, s.users, scope, reportsql.Inputs{Now: now, Limit: maxRows})
-	if err != nil {
-		return reportsql.Query{}, 0, fmt.Errorf("inventory: search status: %w", err)
+	if cq, err = reportsql.Compile(rq, s.users, scope, reportsql.Inputs{Now: now, Limit: maxRows}); err != nil {
+		return cq, 0, fmt.Errorf("inventory: search status: %w", err)
 	}
 	return cq, maxRows, nil
 }
