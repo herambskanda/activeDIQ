@@ -300,7 +300,7 @@ func (r *Runner) evaluateItems(ctx context.Context, t tenant.ID, op opRecord, ac
 	sitesRead := false
 	items := make([]planItem, len(steps))
 	for i, sp := range steps {
-		items[i] = planItem{sp: sp, skipped: len(sp.Diff) == 0}
+		items[i] = planItem{sp: sp, skipped: len(sp.Diff) == 0 && !sp.KindOnly}
 		if items[i].skipped {
 			continue
 		}

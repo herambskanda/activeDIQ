@@ -247,9 +247,17 @@ func build[In any](p ports, sp spec, target func(In) Target, mustChange func(In)
 				return nil, err
 			}
 			pl := payload{Target: t, MustChange: mustChange(in), UAC: st.UserAccountControl, Lockout: st.LockoutTime, PwdLastSet: st.PwdLastSet}
+			// A kind with no attribute and no new credential that the state already shows is a true
+			// no-change: no step (e2-5 FR-07, FR-11).
+			if !sp.secret && !sp.credential {
+				done, err := sp.satisfied(pl, st, time.Time{})
+				if err != nil || done {
+					return nil, err
+				}
+			}
 			sp1 := operation.StepPlan{
 				Target: ref, Kind: sp.key, Reversibility: sp.reversibility, ReversibilityReason: sp.reason,
-				Diff: diffOf(sp, pl), Preconditions: preconditions(sp, st), Credential: sp.secret || sp.credential,
+				Diff: diffOf(sp, pl), KindOnly: !sp.secret, Preconditions: preconditions(sp), Credential: sp.secret || sp.credential,
 			}
 			return []operation.TypedStep[payload]{{Plan: sp1, Payload: pl}}, nil
 		},
@@ -302,13 +310,6 @@ func build[In any](p ports, sp spec, target func(In) Target, mustChange func(In)
 				return zero, operation.ErrIrreversible
 			}
 			if o.NoOp {
-				return zero, ErrNothingToUndo
-			}
-			// Nothing to undo when the before-state already was the after-state (a decoded outcome of
-			// a recovered step carries no NoOp flag).
-			if was, err := sp.satisfied(tp.Payload, client.AccountState{UserAccountControl: tp.Payload.UAC, LockoutTime: tp.Payload.Lockout, PwdLastSet: tp.Payload.PwdLastSet}, time.Time{}); err != nil {
-				return zero, err
-			} else if was {
 				return zero, ErrNothingToUndo
 			}
 			return inverseInput[In](tp.Payload.Target)
@@ -421,8 +422,9 @@ func attrsOf(sp spec, p payload) []step.Attr {
 	return out
 }
 
-// preconditions state the before-state in words the plan view shows. They are not digested.
-func preconditions(sp spec, st client.AccountState) []string {
+// preconditions state the change in words the plan view shows. They are not digested. A state that
+// already shows the after-state plans no step, so they only ever describe a change.
+func preconditions(sp spec) []string {
 	switch sp.id {
 	case ComputerResetID:
 		return []string{
@@ -430,23 +432,11 @@ func preconditions(sp spec, st client.AccountState) []string {
 			"BitLocker recovery information and LAPS passwords are not touched by this Action",
 		}
 	case UnlockID:
-		if st.LockoutTime == "" || st.LockoutTime == "0" {
-			return []string{"account is not locked out: nothing will change"}
-		}
 		return []string{"lockoutTime: set → 0"}
-	case EnableID, DisableID:
-		d, err := disabled(st)
-		switch {
-		case err != nil:
-			return []string{"userAccountControl: unreadable"}
-		case d && sp.id == EnableID:
-			return []string{"ACCOUNTDISABLE: set → cleared"}
-		case !d && sp.id == DisableID:
-			return []string{"ACCOUNTDISABLE: cleared → set"}
-		case d:
-			return []string{"account is already disabled: nothing will change"}
-		}
-		return []string{"account is already enabled: nothing will change"}
+	case EnableID:
+		return []string{"ACCOUNTDISABLE: set → cleared"}
+	case DisableID:
+		return []string{"ACCOUNTDISABLE: cleared → set"}
 	}
 	return nil
 }

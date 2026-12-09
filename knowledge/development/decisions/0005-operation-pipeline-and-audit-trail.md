@@ -1070,3 +1070,14 @@ Build: the kernel change (A1 to A6), the migration, `step.Subject` and `FromSubj
 ## Note 2026-12-09 (M2c-F5 S0): the migration importer adds nothing to the kernel
 
 Short note only; no rule changes. [e2-11](../../product/specs/e2-11-migration-importer.md) applies an imported proposal by running the owning modules' Actions through this pipeline (e2-11 §6.3): there is no migration-private privilege path and no new kernel edge. Fidelity rows, proposals and bindings are inert and carry write class `config` or lower under rule 10. The **ownership lock** (`execution_owner`, the refuse-at-Plan and refuse-at-Apply guard, the switch Action, AC-19 and AC-20) is **not** decided here: its amendment text belongs to M2d-F5, which owns all of MIG-14, and rebases on the M2c-F0 composite amendment above. e2-11 §6.8a "Who may write `external`" (a migration-proposal origin, or an actor holding `migration.ownership.switch` audited like a switch) is the input that amendment must honour.
+
+## Note 2026-12-09 (M2b-F1 S1): a step with no attribute says so (`StepPlan.KindOnly`)
+
+The kernel skipped every step with an empty Diff as no change. Unlock, enable, disable, computer reset and the five deletes
+carry no attribute (the connector refuses one for these kinds), so they were reported as done and never applied.
+
+- `StepPlan.KindOnly` says "the write is the Kind itself, bound to its target by the digest". The one skip rule is now
+  `len(Diff) == 0 && !KindOnly`. It is part of the persisted plan and the plan hash; unset, it is omitted, so other plans hash as before.
+- A true no-change returns **no step** (the operation ends `no_change`). Plan does this for unlock, enable and disable.
+- An Action whose step has an empty Diff must set the marker; `TestNoUnmarkedEmptyDiffSteps` fails for a registered ad Action that does not.
+- Audit events of these kinds name the kind and the target, with no attribute rows. Digests and the connector contract are unchanged.
