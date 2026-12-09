@@ -149,6 +149,9 @@ func profile(t *testing.T, s *storetest.Server, n, ceil int) {
 				label := strings.TrimSpace(nd.typ + " " + nd.index)
 				say("  %-34s %-16s %-14s %9.2f %9.0f %8.0f %8.0f %8.0f", label, strings.TrimPrefix(nd.relation, "inventory_search_"), nd.cte, nd.ms, nd.rows, nd.loops, nd.hit, nd.read)
 			}
+			for _, line := range w.explainStatus(srv, sc[caller], c.texts[0]) {
+				say("  status> %s", line)
+			}
 		}
 	}
 }
@@ -177,4 +180,43 @@ func (w *world) components(srv *server, scope authz.ReadScope, text string) (sea
 	total := time.Since(t0)
 	ms := func(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
 	return ms(ds), ms(dm), ms(total - ds - dm)
+}
+
+// explainStatus is the EXPLAIN (ANALYZE, BUFFERS) text of the derived-state statement SearchMetadata runs for
+// the user hits of text, as the app role with the tenant set and JIT off, as the handler runs it. Empty when
+// the answer holds no user.
+func (w *world) explainStatus(srv *server, scope authz.ReadScope, text string) []string {
+	w.t.Helper()
+	ctx := context.Background()
+	var lines []string
+	if err := w.db.WithTenant(ctx, w.tid, func(ctx context.Context, tx store.Tx) error {
+		if err := store.DisableJIT(ctx, tx); err != nil {
+			return err
+		}
+		res, err := srv.ix.Search(ctx, tx, w.tid, reportsql.SearchScopes{"directory.read": scope}, inventory.SearchRequest{Text: text, GroupLimit: 5})
+		if err != nil {
+			return err
+		}
+		sql, args, ok, err := srv.ix.SearchStatusStatement(scope, time.Now(), res.Hits)
+		if err != nil || !ok {
+			return err
+		}
+		lines = append(lines, "statement: "+strings.Join(strings.Fields(sql), " "))
+		rs, err := tx.Query(ctx, "EXPLAIN (ANALYZE, BUFFERS) "+sql, args...)
+		if err != nil {
+			return err
+		}
+		defer rs.Close()
+		for rs.Next() {
+			var l string
+			if err := rs.Scan(&l); err != nil {
+				return err
+			}
+			lines = append(lines, l)
+		}
+		return rs.Err()
+	}); err != nil {
+		w.t.Fatalf("explain status %q: %v", text, err)
+	}
+	return lines
 }

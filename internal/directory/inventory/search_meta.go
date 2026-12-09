@@ -162,10 +162,8 @@ func (s *Searcher) SearchMetadata(ctx context.Context, tx store.Tx, tid tenant.I
 	return out, s.userStates(ctx, tx, scope, now, userConns, userGUIDs, out)
 }
 
-// userStates reads the locked-out, password and account-expiry states of the user hits through the
-// inventory.users report dataset: the same compiled derivation the user and password reports run, with the
-// caller's scope and the same now. An input the sync did not read comes back Unknown and leaves the status empty.
-func (s *Searcher) userStates(ctx context.Context, tx store.Tx, scope authz.ReadScope, now time.Time, conns, guids []authz.ObjectID, out map[SearchRef]SearchMeta) error {
+// statusQuery compiles the derived-state read of the user hits and the most rows it can answer.
+func (s *Searcher) statusQuery(scope authz.ReadScope, now time.Time, conns, guids []authz.ObjectID) (reportsql.Query, int, error) {
 	// Filter on both columns: a GUID alone can match the same object on another in-scope connection, which
 	// would take a row slot and push the admitted hit's row out. The result is the cross product of the two
 	// distinct sets, so the row cap is its size; extra rows are discarded by the (connection, GUID) lookup below.
@@ -188,11 +186,22 @@ func (s *Searcher) userStates(ctx context.Context, tx store.Tx, scope authz.Read
 			report.Cmp{Column: colConn, Op: report.OpIn, Values: cvals}}}}}}
 	rq, err := report.Resolve(def, "all", report.RunParams{}, s.usersSrc)
 	if err != nil {
-		return fmt.Errorf("inventory: search status: %w", err)
+		return reportsql.Query{}, 0, fmt.Errorf("inventory: search status: %w", err)
 	}
 	cq, err := reportsql.Compile(rq, s.users, scope, reportsql.Inputs{Now: now, Limit: maxRows})
 	if err != nil {
-		return fmt.Errorf("inventory: search status: %w", err)
+		return reportsql.Query{}, 0, fmt.Errorf("inventory: search status: %w", err)
+	}
+	return cq, maxRows, nil
+}
+
+// userStates reads the locked-out, password and account-expiry states of the user hits through the
+// inventory.users report dataset: the same compiled derivation the user and password reports run, with the
+// caller's scope and the same now. An input the sync did not read comes back Unknown and leaves the status empty.
+func (s *Searcher) userStates(ctx context.Context, tx store.Tx, scope authz.ReadScope, now time.Time, conns, guids []authz.ObjectID, out map[SearchRef]SearchMeta) error {
+	cq, maxRows, err := s.statusQuery(scope, now, conns, guids)
+	if err != nil {
+		return err
 	}
 	rows, err := reportsql.ExecAll(ctx, tx, cq, maxRows)
 	if err != nil {
@@ -243,4 +252,34 @@ func (s *Searcher) userStates(ctx context.Context, tx store.Tx, scope authz.Read
 		out[ref] = m
 	}
 	return nil
+}
+
+// SearchStatusStatement is the derived-state statement SearchMetadata would run for the user hits, and its
+// arguments, for plan probes (EXPLAIN in the search latency profile). It runs nothing. ok is false when hits
+// holds no user.
+func (s *Searcher) SearchStatusStatement(scope authz.ReadScope, now time.Time, hits []reportsql.SearchHit) (sql string, args []any, ok bool, err error) {
+	if s == nil {
+		return "", nil, false, ErrNotConfigured
+	}
+	var guids, conns []authz.ObjectID
+	for _, h := range hits {
+		if h.Group != reportsql.TypeUser {
+			continue
+		}
+		o, errO := authz.ParseObjectID(h.Object)
+		c, errC := authz.ParseObjectID(h.Connection)
+		if errO != nil || errC != nil {
+			return "", nil, false, ErrInvalid
+		}
+		guids, conns = append(guids, o), append(conns, c)
+	}
+	if len(guids) == 0 {
+		return "", nil, false, nil
+	}
+	cq, _, err := s.statusQuery(scope, now, conns, guids)
+	if err != nil {
+		return "", nil, false, err
+	}
+	sql, args = cq.Statement()
+	return sql, args, true, nil
 }
