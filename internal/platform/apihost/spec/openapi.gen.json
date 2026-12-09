@@ -1980,8 +1980,11 @@
             "type": "string"
           },
           "locked": {
-            "description": "Users only, when the inventory holds it. Null when unknown.",
-            "type": "boolean"
+            "description": "Whether the account is locked out. Null when the kind has no such state or the sync did not read the inputs; never a guess.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "mail": {
             "maxLength": 1024,
@@ -2050,6 +2053,7 @@
           "displayName",
           "name",
           "dn",
+          "locked",
           "asOf"
         ],
         "type": "object",

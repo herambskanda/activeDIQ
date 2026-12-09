@@ -95,6 +95,7 @@ Made in the plan, adopted here. D1 to D3 and the not-found deviation carry the s
 | D8 | **Reads are not audited**, like search | Volume, and no secret is shown |
 | D9 | **No migration.** `directory_object_changes_by_object` serves the query; S3 adds one index migration only if its plan check shows a sort node on a large object | |
 | D10 | **No previous DN.** A moved or renamed row shows "Moved to `<dn>`" or "Renamed; now `<dn>`" from the one stored DN. Nothing is computed with LAG | The first move after the baseline has no earlier row; a column is a migration and a new ticket |
+| D11 | **Deviation from the plan: the type facet is `changeKind`, not `kind[]`.** `kind` is already the path parameter of both routes, and the contract dialect has no `style` or `explode` keyword, so a repeatable `kind[]` cannot be expressed. The facet is the repeatable query parameter `changeKind` (values of `ObjectChangeKind`; an unknown value is 400 `kind_invalid`). `DirectoryObject.locked` is required and nullable (null: the kind has no such state or the sync did not read the inputs), because the dialect bans an optional nullable member | The plan text and the contract differ in one name; this records which one is built (S1 review, minor) |
 
 ## 6. API
 
@@ -112,7 +113,7 @@ Notes on the contract against the plan:
 - The type facet is the query parameter **`changeKind`** (repeatable), not `kind[]` as the plan wrote: `kind` is already the path parameter, and the contract dialect has no `style` or `explode` keyword. Values are the `ObjectChangeKind` enum; an unknown value is 400 `kind_invalid`.
 - `ObjectChange` has `changeId`, `source` (`change` now; `audit` reserved, cut 1), `changeKind`, `attributesChanged` (names), `observedAt`, `actor`, `dn` (after the change, moved and renamed rows only, else null), and four member counts: `membersAdded`, `membersRemoved`, `membersAddedOutOfScope`, `membersRemovedOutOfScope` (the last two are counts, never names).
 - `retention` is `{policy: sinceFirstSync, since}`: the screen words it "History is kept from the first sync of this domain" (retention partitioning is not built, migration 0078).
-- Optional fields are absent, not null (the contract bans optional-and-nullable). The page shows "Not set" for an absent field.
+- Optional fields are absent, not null (the contract bans optional-and-nullable); the one exception is `locked`, required and nullable (D11). The page shows "Not set" for an absent field.
 - Errors, all problem+json: 400 with `errors[].code` in `cursor_invalid`, `limit_invalid`, `kind_invalid`, `guid_invalid`, `connection_invalid`; 401; 403 without `directory.read` or for a token principal (same refusal as search); 404 `not_found` (D2); 429; 503 with a trace ID. The GUID is parsed to a UUID, never concatenated. A GET has no body, so no Idempotency-Key.
 - Each response carries only fields the page renders.
 

@@ -3453,8 +3453,8 @@ export interface components {
             kind: components["schemas"]["DirectoryObjectKind"];
             /** Format: date-time */
             lastSyncedAt?: string;
-            /** @description Users only, when the inventory holds it. Null when unknown. */
-            locked?: boolean;
+            /** @description Whether the account is locked out. Null when the kind has no such state or the sync did not read the inputs; never a guess. */
+            locked: boolean | null;
             mail?: string;
             /** @description The manager's name when the manager is in the caller's scope; absent otherwise. */
             manager?: string;

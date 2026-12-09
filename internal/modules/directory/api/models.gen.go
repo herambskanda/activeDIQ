@@ -29,8 +29,8 @@ type DirectoryObject struct {
 	GroupType    *string             `json:"groupType,omitzero"`
 	Kind         DirectoryObjectKind `json:"kind"`
 	LastSyncedAt *apitypes.Timestamp `json:"lastSyncedAt,omitzero"`
-	// Users only, when the inventory holds it. Null when unknown.
-	Locked *bool   `json:"locked,omitzero"`
+	// Whether the account is locked out. Null when the kind has no such state or the sync did not read the inputs; never a guess.
+	Locked *bool   `json:"locked"`
 	Mail   *string `json:"mail,omitzero"`
 	// The manager's name when the manager is in the caller's scope; absent otherwise.
 	Manager    *string       `json:"manager,omitzero"`
@@ -220,14 +220,7 @@ func (v *DirectoryObject) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 				return err
 			}
 		case "locked":
-			null, err := apitypes.TakeNull(d)
-			if err != nil {
-				return err
-			}
-			v.p.Mark(13, null)
-			if null {
-				continue
-			}
+			v.p.Mark(13, false)
 			if err := json.UnmarshalDecode(d, &v.Locked); err != nil {
 				return err
 			}
@@ -502,8 +495,8 @@ func (v *DirectoryObject) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 		errs.NullNotAllowed(at, "lastSyncedAt")
 	}
 	// locked
-	if v.p.Decoded() && v.p.IsNull(13) {
-		errs.NullNotAllowed(at, "locked")
+	if v.p.Decoded() && !v.p.Has(13) {
+		errs.Required(at, "locked")
 	}
 	// mail
 	if v.p.Decoded() && v.p.IsNull(14) {

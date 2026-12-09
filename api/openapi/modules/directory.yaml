@@ -1052,7 +1052,7 @@ components:
         One object for the object page, from the inventory. Carries only the fields the page renders. The distinguished name is shown as text and is
         the last known one. Optional fields are absent when the kind has no such field or the directory holds no value; the page then says "Not set".
       type: object
-      required: [objectGuid, kind, connection, state, displayName, name, dn, asOf]
+      required: [objectGuid, kind, connection, state, displayName, name, dn, locked, asOf]
       properties:
         objectGuid:
           type: string
@@ -1093,8 +1093,8 @@ components:
           type: boolean
           description: Absent when the kind has no such state.
         locked:
-          type: boolean
-          description: Users only, when the inventory holds it. Null when unknown.
+          type: [boolean, "null"]
+          description: Whether the account is locked out. Null when the kind has no such state or the sync did not read the inputs; never a guess.
         passwordExpiresAt:
           type: string
           format: date-time
