@@ -50,6 +50,23 @@ func eachPG(t *testing.T, fn func(t *testing.T, r *pgRig)) {
 	})
 }
 
+// expire moves tenant 1's replay row so that it expired at the given past time, as if that time had
+// passed since it was accepted. It writes as the owner (the runtime role cannot UPDATE), so no test
+// depends on a short wall-clock expiry that a loaded host can overrun before the row is written.
+func (r *pgRig) expire(t *testing.T, assertionID string, at time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	c, err := r.d.OwnerForTenant(ctx, r.t1.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+	tag, err := c.Exec(ctx, `UPDATE public.authn_saml_replay SET created_at = $2::timestamptz - interval '1 hour', expires_at = $2 WHERE assertion_id = $1`, assertionID, at.UTC())
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("expire %s: %d rows, %v", assertionID, tag.RowsAffected(), err)
+	}
+}
+
 // Acceptance 1: the same assertion ID posted to two nodes is refused the second time.
 func TestPGReplayTwoNodesRefuseTheSecondPost(t *testing.T) {
 	eachPG(t, func(t *testing.T, r *pgRig) {
@@ -115,13 +132,13 @@ func TestPGReplayRaceHasOneWinner(t *testing.T) {
 func TestPGReplayExpiredRowDoesNotBlockAndUnexpiredIsNotTrimmed(t *testing.T) {
 	eachPG(t, func(t *testing.T, r *pgRig) {
 		ctx := context.Background()
-		if fresh, err := r.nodeA.Remember(ctx, r.t1, "idp-1", "_short", time.Now().Add(1500*time.Millisecond)); err != nil || !fresh {
+		if fresh, err := r.nodeA.Remember(ctx, r.t1, "idp-1", "_short", time.Now().Add(time.Hour)); err != nil || !fresh {
 			t.Fatalf("fresh=%v err=%v", fresh, err)
 		}
 		if fresh, err := r.nodeA.Remember(ctx, r.t1, "idp-1", "_long", time.Now().Add(time.Hour)); err != nil || !fresh {
 			t.Fatalf("fresh=%v err=%v", fresh, err)
 		}
-		time.Sleep(2 * time.Second)
+		r.expire(t, "_short", time.Now().Add(-time.Minute))
 		// Any later call trims the expired row; the unexpired one stays and still refuses.
 		if fresh, err := r.nodeB.Remember(ctx, r.t1, "idp-1", "_other", time.Now().Add(time.Minute)); err != nil || !fresh {
 			t.Fatalf("fresh=%v err=%v", fresh, err)
@@ -235,11 +252,12 @@ func TestPGReplayTenantIsolationAndInsertOnly(t *testing.T) {
 func TestPGReplayAfterTrimIsStillRefused(t *testing.T) {
 	eachPG(t, func(t *testing.T, r *pgRig) {
 		ctx := context.Background()
-		until := time.Now().Add(1500 * time.Millisecond)
-		if fresh, err := r.nodeA.Remember(ctx, r.t1, "idp-1", "_trim", until); err != nil || !fresh {
+		if fresh, err := r.nodeA.Remember(ctx, r.t1, "idp-1", "_trim", time.Now().Add(time.Hour)); err != nil || !fresh {
 			t.Fatalf("fresh=%v err=%v", fresh, err)
 		}
-		time.Sleep(2 * time.Second)
+		// Time passes the assertion's expiry: the stored row and the expiry presented again are both past.
+		until := time.Now().Add(-time.Minute)
+		r.expire(t, "_trim", until)
 		// A later call trims the expired row.
 		if _, err := r.nodeB.Remember(ctx, r.t1, "idp-1", "_other", time.Now().Add(time.Minute)); err != nil {
 			t.Fatal(err)
@@ -263,11 +281,13 @@ func TestPGRememberTxTrimDoesNotSerialise(t *testing.T) {
 	eachPG(t, func(t *testing.T, r *pgRig) {
 		ctx := context.Background()
 		for _, id := range []string{"_e1", "_e2"} {
-			if _, err := r.nodeA.Remember(ctx, r.t1, "idp-1", id, time.Now().Add(1200*time.Millisecond)); err != nil {
+			if _, err := r.nodeA.Remember(ctx, r.t1, "idp-1", id, time.Now().Add(time.Hour)); err != nil {
 				t.Fatal(err)
 			}
 		}
-		time.Sleep(1800 * time.Millisecond)
+		for _, id := range []string{"_e1", "_e2"} {
+			r.expire(t, id, time.Now().Add(-time.Minute))
+		}
 
 		trimmed, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 		var once sync.Once
