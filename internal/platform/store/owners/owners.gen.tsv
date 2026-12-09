@@ -75,9 +75,11 @@ job_schedules	jobs	system
 jobs	jobs	system
 links	inventory	system
 migration_fidelity	migration	config
+migration_job_keys	migration	system
 migration_jobs	migration	config
 migration_projects	migration	config
 migration_proposals	migration	config
+migration_settings	migration	config
 nc_sync_passes	inventory	system
 nc_sync_refusals	inventory	system
 notify_deliveries	notify	system

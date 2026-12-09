@@ -2088,7 +2088,10 @@ is recorded as `rejected` with the limit hit, having never been read.
 **Invariants.** I1 `actor`, `source_kind`, `source_sha256`, `admp_build` and `size_bytes` never change
 after insert (trigger). I2 at most 3 active jobs (`quarantined`, `running`) per tenant and 1 per actor,
 checked under a per-tenant advisory lock. I3 `limit_hit` is set exactly when `state = rejected`, and a
-rejected job has no SHA-256 (nothing was read).
+rejected job has no SHA-256 (nothing was read). I4 (`migration_job_keys`, 0126) an uploaded job's quarantine
+object is encrypted under a per-job key, held only wrapped under the tenant DEK (job id as associated data); it is
+destroyed (empty, `destroyed_at` set, final by trigger) at job end or at the TTL, so a retained ciphertext copy
+cannot be read. I5 the TTL is at most 24 h and can only be shortened (CHECK and trigger).
 
 ### DM-92 MigrationFidelityRow · T · owner `modules/migration`
 **Definition.** The fidelity report (MIG-03) of one import job: exactly one row per parsed item, classed `exact`,
@@ -2107,6 +2110,12 @@ applies it (spec §6.3).
 **Key attributes:** `job_id` · `item_seq` · `class` · `config` · `grants`.
 **Invariants.** I1 at most one per item; its `class` is part of the foreign key to the fidelity row, so an item that
 is `manual` or `not_supported` cannot have one. I2 insert-only for the runtime role.
+
+### DM-95 MigrationSettings · T · owner `modules/migration`
+**Definition.** A tenant's importer settings. Today one value: `importer_enabled`, the feature switch of the
+migration importer (default off; no row means off). Every importer operation that takes a file checks it.
+**Key attributes:** `importer_enabled` · `updated_at`.
+**Invariants.** I1 the runtime role can only read it until the settings Action lands (F5 S15).
 
 ### DM-94 HealthFinding · T · owner `platform/health`
 **Definition.** A condition a producer asks the tenant owner to look at (for example an abandoned TOTP
