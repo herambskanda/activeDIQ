@@ -200,6 +200,7 @@ Product-manager: up to 5 review and 5 approval stages, quorum any/all; 50-manage
 - 2026-12-09 · orchestrator: aligned with M2b bulk ADR-0005 amendment rev 3 (B5 `KernelOwned()`/`bulk_threshold`, B6 `CheckDecider` extracted by M2b + `stepUpRequired`, B6/B16.7 asynchronous final `ApproveRequest`, B8 `approvable` flag); S0 depends on M2b B5, B6, B8
 - 2026-12-09: M2d-F4 (ServiceNow) amendments A1-A6 and AC-27 ratified into §6a K3, K5, K8, FR-01, FR-02, FR-07, FR-09, FR-13, FR-15, FR-20 and AC-27 by the M2d orchestrator (factory-director role), with security-architect concurrence (plans/M2d-F4-spec-check.md, re-check PASS 2026-12-09). The text is taken verbatim from e2-10 §6a.
 - 2026-12-09: FR-27 wording (party reads, ruling plans/M2d-F1-c8-ruling.md); K8, FR-20, AC-27: `external_ticket` copy struck, ticket read through the write-once `external_ref` (ruling plans/M2d-F4-chain-ruling.md).
+- 2026-12-09 · M2d-W1A-DOCS: the ratified K1 to K8 and K10 text written into ADR-0005 (§ Amendment 2026-12-09 (M2d-F1)); the `Route` signature corrected there; K5 gains the sixth reason `feature_disabled` and a caller-transaction form (C8 ruling 4c); TM-TB2-T11 to T16 and TM-WF-PARTY added to the threat model.
 
 ## Appendix A. Acceptance criteria
 

@@ -225,6 +225,7 @@ The ACs are in Appendix A. Setup: accounts acting as admin, uploader, owner and 
 - 2026-12-09 · FR-07 and FR-10 one sentence each, from MIG-14 review (switcher in approver exclusion set; epoch refusal and revalidate on owner change)
 - 2026-12-09 · FR-10: policies only carry the owner (schedules none); a refusal never consumes work (MIG-14 Opus check M5, M7)
 - 2026-12-09: FR-07, FR-08 (orphaned stops), FR-13, §6a L9/L10, §9 abuse case per chain ruling plans/M2d-F23-chain-ruling.md
+- 2026-12-09 · M2d-W1A-DOCS: L3, L8, L9 and L10 written into ADR-0005 (§ Amendment 2026-12-09 (M2d-F2/F3), Proposed); TM-TB9-T17 to T20 added to the threat model.
 
 ## Appendix A. Acceptance criteria
 

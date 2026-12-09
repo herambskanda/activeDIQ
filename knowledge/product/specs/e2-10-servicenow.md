@@ -256,6 +256,7 @@ Product-manager: **D1 catalog request items, not incidents, in M2d.** A RITM car
 - 2026-12-09: N1, FR-13, FR-22, FR-34, AC-46, AC-49 per chain ruling plans/M2d-F4-chain-ruling.md
 - Revision 1, 2026-12-09: review 1 + orchestrator calls (plans/M2d-F4-spec-review-1.md)
 - Revision 2, 2026-12-09: revision 2 after security check (plans/M2d-F4-spec-check.md): H1-H2, M1-M11, L1-L11, A1-A6 exact texts, B2/M1/M8 closed; `[UNVERIFIED]` removed from the OAuth Application User step
+- 2026-12-09 · M2d-W1A-DOCS: ADR-0005 block I1 to I5 written (§ Amendment 2026-12-09 (M2d-F4), Proposed); DM-85 and Operation `external_ref` amended; TM-TB9-T11 to T16, T3 corrected, TM-F-EGRESS cases added. The `external_ref`-to-`external_ticket` clause stays struck from A1 and from e2-8 K8.
 
 ## Appendix A. Acceptance criteria
 
