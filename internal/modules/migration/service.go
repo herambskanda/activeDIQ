@@ -6,6 +6,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
@@ -22,6 +23,41 @@ type Service struct {
 	// Authz authorises Upload (asked before a byte is read) and reads that bypass the Actions (the CSV
 	// export). Nil denies.
 	Authz operation.Authorizer
+	// Keys wraps each upload's per-job key under the tenant DEK; Upload and OpenQuarantine need it.
+	Keys KeySource
+	// Blobs deletes quarantine objects at job end; the TTL sweep and AbortJob need it.
+	Blobs QuarantineDeleter
+	// QuarantineTTL is how long a job may stay quarantined or running: zero means DefaultQuarantineTTL,
+	// and a value above it is refused (down only, spec §2a item 4). Call Validate when composing.
+	QuarantineTTL time.Duration
+	// Now is the clock; nil is time.Now. Tests inject one.
+	Now func() time.Time
+}
+
+// Validate refuses a configuration the importer must not start with: a TTL above 24 hours (AC-15b) or
+// below one second. The composition root calls it once at start, so a bad value stops the boot.
+func (s *Service) Validate() error {
+	switch ttl := s.ttl(); {
+	case ttl > DefaultQuarantineTTL:
+		return ErrTTLAboveDefault
+	case ttl < time.Second:
+		return fmt.Errorf("%w: the quarantine TTL is under one second", ErrInvalid)
+	}
+	return nil
+}
+
+func (s *Service) ttl() time.Duration {
+	if s.QuarantineTTL == 0 {
+		return DefaultQuarantineTTL
+	}
+	return s.QuarantineTTL
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
 }
 
 // Job is the recorded intake of one source.
@@ -152,4 +188,102 @@ func (s *Service) RecordFidelity(ctx context.Context, t tenant.ID, actor authori
 		return FidelityOutcome{}, errors.New("migration: fidelity record outcome unreadable")
 	}
 	return out, nil
+}
+
+// AbortJob ends an active job at an admin's request: the Action moves it to its final state and destroys its
+// key in one transaction; the quarantine object is deleted after. Errors: ErrNoSuchJob, ErrJobNotActive,
+// operation.ErrDenied.
+func (s *Service) AbortJob(ctx context.Context, t tenant.ID, actor authority.Chain, jobID string) error {
+	if s.Blobs == nil {
+		return fmt.Errorf("%w: no quarantine store configured", ErrInvalid)
+	}
+	if err := s.runAbort(ctx, t, actor, jobID, AbortReasonUser); err != nil {
+		return err
+	}
+	return s.deleteBlob(ctx, t, jobID)
+}
+
+func (s *Service) runAbort(ctx context.Context, t tenant.ID, actor authority.Chain, jobID, reason string) error {
+	rq, err := s.req(t, actor, AbortJobActionID, AbortJobInput{JobID: jobID, Reason: reason})
+	if err != nil {
+		return err
+	}
+	if _, err := s.Runner.RunStore(ctx, rq); err != nil {
+		var pr *operation.PlanRefusal
+		switch {
+		case errors.As(err, &pr) && pr.Code == "no_such_job":
+			return ErrNoSuchJob
+		case errors.As(err, &pr) && pr.Code == "job_not_active":
+			return ErrJobNotActive
+		case errors.As(err, &pr) && pr.Code == "ttl_not_expired":
+			return ErrTTLNotExpired
+		case errors.Is(err, operation.ErrInvalid):
+			return fmt.Errorf("%w: %s", ErrInvalid, err.Error())
+		}
+		return err
+	}
+	return nil
+}
+
+// deleteBlob removes the job's quarantine object and records it. The key is already destroyed, so a
+// failure here leaves only unreadable ciphertext; the TTL sweep does not retry it (the job has ended), so
+// the error is returned for the caller to log and alert.
+func (s *Service) deleteBlob(ctx context.Context, t tenant.ID, jobID string) error {
+	if err := s.Blobs.Delete(ctx, t.String(), jobID); err != nil {
+		return fmt.Errorf("migration: delete quarantine object: %w", err)
+	}
+	return s.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+		return markBlobDeleted(ctx, tx, jobID, s.now())
+	})
+}
+
+// sweepBatch bounds one sweep of one tenant so a backlog is worked off over several runs, not one long
+// transaction.
+const sweepBatch = 100
+
+// AbortExpired is the TTL sweep of one tenant (spec §2a item 4, AC-15b). For every job still quarantined or
+// running past its expiry it destroys the job's key first (the shred does not wait on anything), deletes the
+// quarantine object, and then runs migration.job.abort with reason ttl as actor, which ends the job and
+// audits `migration.job.aborted reason=ttl`. A job whose abort is refused or fails stays active and is picked
+// up again by the next sweep, its key already destroyed. It returns how many jobs it ended and the joined
+// errors of those it could not.
+//
+// actor is the chain the abort runs as, supplied by the composition root's job: the Action is authorised
+// like any other, so the principal needs migration.import in the tenant.
+func (s *Service) AbortExpired(ctx context.Context, t tenant.ID, actor authority.Chain) (int, error) {
+	if err := s.Validate(); err != nil {
+		return 0, err
+	}
+	if s.Blobs == nil {
+		return 0, fmt.Errorf("%w: no quarantine store configured", ErrInvalid)
+	}
+	var ids []string
+	now := s.now()
+	if err := s.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		ids, err = expiredJobs(ctx, tx, t.String(), now, sweepBatch)
+		return err
+	}); err != nil {
+		return 0, err
+	}
+	var errs []error
+	ended := 0
+	for _, id := range ids {
+		if err := s.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+			return shredJobKey(ctx, tx, t.String(), id, AbortReasonTTL, now)
+		}); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := s.deleteBlob(ctx, t, id); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := s.runAbort(ctx, t, actor, id, AbortReasonTTL); err != nil {
+			errs = append(errs, fmt.Errorf("job %s: %w", id, err))
+			continue
+		}
+		ended++
+	}
+	return ended, errors.Join(errs...)
 }

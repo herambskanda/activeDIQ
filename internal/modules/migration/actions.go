@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -110,6 +111,17 @@ type SubmitJobInput struct {
 	SourceSHA256 string `json:"sourceSha256,omitempty"`
 	ADMPBuild    string `json:"admpBuild"`
 	SizeBytes    int64  `json:"sizeBytes"`
+	// Key is the job's wrapped quarantine key and TTL, set by Upload (not by a caller of the API): it is
+	// stored in the transaction that records the job. Nil for a job with no quarantine object.
+	Key *JobKeyInput `json:"key,omitempty"`
+}
+
+// JobKeyInput is the wrapped per-job key of an upload and its TTL (spec §6.4a.6, §2a item 4).
+type JobKeyInput struct {
+	Wrapped    []byte    `json:"wrapped"`
+	Version    uint32    `json:"version"`
+	TTLSeconds int       `json:"ttlSeconds"`
+	ExpiresAt  time.Time `json:"expiresAt"`
 }
 
 type jobPayload struct {
@@ -177,6 +189,11 @@ func SubmitJob() (operation.Action, error) {
 					return nil, &operation.PlanRefusal{Code: "quota_tenant", Target: target}
 				}
 			}
+			if k := in.Key; k != nil {
+				if limit != "" || len(k.Wrapped) == 0 || k.Version == 0 || k.TTLSeconds < 1 || k.TTLSeconds > int(DefaultQuarantineTTL/time.Second) || k.ExpiresAt.IsZero() {
+					return nil, fmt.Errorf("%w: job key malformed", operation.ErrInvalid)
+				}
+			}
 			after = append(after, operation.Change{Attribute: "state", After: []string{state}})
 			if limit != "" {
 				in.SourceSHA256 = ""
@@ -201,6 +218,12 @@ func SubmitJob() (operation.Action, error) {
 			}
 			if err := insertJob(ctx, s, p.Payload.Tenant, j); err != nil {
 				return JobOutcome{}, err
+			}
+			if k := in.Key; k != nil {
+				ki := keyInput{Wrapped: k.Wrapped, Version: k.Version, TTL: time.Duration(k.TTLSeconds) * time.Second, ExpiresAt: k.ExpiresAt}
+				if err := insertJobKey(ctx, s, p.Payload.Tenant, in.JobID, ki); err != nil {
+					return JobOutcome{}, err
+				}
 			}
 			return JobOutcome{State: j.State}, nil
 		},

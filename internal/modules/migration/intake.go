@@ -42,6 +42,8 @@ var (
 	ErrQuotaTenant    = errors.New("migration: the tenant already has the maximum number of active migration jobs")
 	ErrRejectedBudget = errors.New("migration: too many rejected uploads for this tenant, retry later")
 	ErrNoSuchProject  = errors.New("migration: no open project with that id in this tenant")
+	// ErrImporterDisabled: the tenant's importer switch is off (the default; DM-95).
+	ErrImporterDisabled = errors.New("migration: the importer is not enabled for this tenant")
 )
 
 // Valid reports whether k is a known source kind.
