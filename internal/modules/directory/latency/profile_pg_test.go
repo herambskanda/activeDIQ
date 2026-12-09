@@ -1,0 +1,137 @@
+package latency_test
+
+// T-2627 slice S1: where the time of one universal search goes at 50,000 objects, under RLS, as the app role.
+// It measures; it asserts nothing about the budget (TestSearchLatency50k does that).
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/skenzeriq/activediq/internal/directory/inventory"
+	"github.com/skenzeriq/activediq/internal/platform/store"
+	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
+)
+
+func TestSearchPlanProfile50k(t *testing.T) {
+	v := os.Getenv("ACTIVEDIQ_SEARCH_LARGE_OBJECTS")
+	if v == "" {
+		t.Skip("needs ACTIVEDIQ_SEARCH_LARGE_OBJECTS=50000 (S1 profile: make search-profile is not defined; run by hand under the Docker lock)")
+	}
+	if n, _ := strconv.Atoi(v); n != 50000 {
+		t.Fatalf("ACTIVEDIQ_SEARCH_LARGE_OBJECTS=%q: the profile is defined at exactly 50000 objects", v)
+	}
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		limitContainer(t, s)
+		profile(t, s, 50000, inventory.DefaultSearchCeiling)
+	})
+}
+
+func median(xs []float64) float64 {
+	s := slices.Clone(xs)
+	slices.Sort(s)
+	return s[len(s)/2]
+}
+
+func profile(t *testing.T, s *storetest.Server, n, ceil int) {
+	var out *os.File
+	if dir := os.Getenv("ACTIVEDIQ_SEARCH_LARGE_OUT"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(dir, "search-profile-pg"+s.Version+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = f
+		defer f.Close()
+	}
+	say := func(f string, a ...any) {
+		line := fmt.Sprintf(f, a...)
+		t.Log(line)
+		if out != nil {
+			fmt.Fprintln(out, line)
+		}
+	}
+	seed := NewSeed(n)
+	w := newWorld(t, s, seed)
+	say("search profile · PostgreSQL %s · %d objects · ceiling W=%d · GOMAXPROCS=%d · host CPUs=%d · host load %s", s.Version, n, ceil, runtime.GOMAXPROCS(0), runtime.NumCPU(), loadAvg())
+	say("seed written through inventory.Populator in %s", w.write(1000).Round(time.Millisecond))
+	w.analyze() // the benchmark's own preparation: ANALYZE of the key and object tables, no VACUUM
+	ctx := context.Background()
+	if err := w.db.WithTenant(ctx, w.tid, func(ctx context.Context, tx store.Tx) error {
+		rs, err := tx.Query(ctx, `SELECT relname, relpages, relallvisible, reltuples::bigint FROM pg_class WHERE relname = ANY($1) ORDER BY relname`,
+			[]string{"inventory_search_keys", "inventory_search_trigrams", "inventory_search_trigrams_pkey", "directory_objects"})
+		if err != nil {
+			return err
+		}
+		defer rs.Close()
+		say("\nrelation          pages  all-visible pages  reltuples (visibility map state after the benchmark's preparation)")
+		for rs.Next() {
+			var name string
+			var pages, vis, tuples int64
+			if err := rs.Scan(&name, &pages, &vis, &tuples); err != nil {
+				return err
+			}
+			say("  %-34s %8d %10d %12d", name, pages, vis, tuples)
+		}
+		return rs.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := w.newServer(ceil)
+	classes := w.workload(25, ceil)
+	sc := w.scopes()
+	const k = 15
+	for _, caller := range []string{"admin", "scoped"} {
+		for _, c := range classes {
+			if !slices.Contains([]string{"exact", "prefix", "fuzzy1", "nomatch"}, c.name) {
+				continue
+			}
+			// Warm this class and caller, so the first query is not a cold cache.
+			for i := 0; i < 5; i++ {
+				srv.post(caller, c.texts[(k+i)%len(c.texts)], 0)
+			}
+			var hand, stmt, plan, jit, exec, post []float64
+			var first planFacts
+			for i := 0; i < k; i++ {
+				text := c.texts[i]
+				code, body, d := srv.post(caller, text, 0)
+				if code != 200 && !timedOut(code, body) {
+					t.Fatalf("%s %s %q: status %d", caller, c.name, text, code)
+				}
+				f := w.explain(sc[caller], text, ceil)
+				if i == 0 {
+					first = f
+				}
+				hand = append(hand, float64(d.Microseconds())/1000)
+				stmt = append(stmt, f.planMS+f.execTimeMS)
+				plan = append(plan, f.planMS)
+				exec = append(exec, f.execTimeMS)
+				jit = append(jit, f.jitMS)
+				post = append(post, f.postRows)
+			}
+			say("\n== %s / %s · %d queries · medians in ms", caller, c.name, k)
+			say("handler end to end %.1f · statement (planning + execution, EXPLAIN-instrumented) %.1f · handler minus statement %.1f", median(hand), median(stmt), median(hand)-median(stmt))
+			say("planning %.1f · execution %.1f · JIT %.1f · posting rows read %.0f", median(plan), median(exec), median(jit), median(post))
+			say("first query %q: JIT functions %.0f · posting scan %q · heap fetches %.0f · seq scans %v · settings %v", c.texts[0], first.jitFuncs, first.postScan, first.postHeapFetches, first.seqScans, first.settings)
+			say("  %-34s %-16s %-14s %9s %9s %8s %8s %8s", "node", "relation", "cte", "ms", "rows", "loops", "hit", "read")
+			for _, nd := range first.nodes {
+				if nd.ms < 0.5 && nd.relation == "" {
+					continue
+				}
+				label := strings.TrimSpace(nd.typ + " " + nd.index)
+				say("  %-34s %-16s %-14s %9.2f %9.0f %8.0f %8.0f %8.0f", label, strings.TrimPrefix(nd.relation, "inventory_search_"), nd.cte, nd.ms, nd.rows, nd.loops, nd.hit, nd.read)
+			}
+		}
+	}
+}
