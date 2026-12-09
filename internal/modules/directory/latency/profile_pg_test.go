@@ -1,7 +1,8 @@
 package latency_test
 
 // T-2627 slice S1: where the time of one universal search goes at 50,000 objects, under RLS, as the app role.
-// It measures; it asserts nothing about the budget (TestSearchLatency50k does that).
+// It measures; it asserts nothing about the budget (TestSearchLatency50k does that), only that the status read
+// does not scan directory_objects.
 
 import (
 	"context"
@@ -94,6 +95,12 @@ func profile(t *testing.T, s *storetest.Server, n, ceil int) {
 	classes := w.workload(25, ceil)
 	sc := w.scopes()
 	const k = 15
+	statusPlans := 0
+	defer func() {
+		if statusPlans == 0 {
+			t.Error("no status plan was read: the scan check above proved nothing")
+		}
+	}()
 	for _, caller := range []string{"admin", "scoped"} {
 		for _, c := range classes {
 			if !slices.Contains([]string{"exact", "prefix", "fuzzy1", "nomatch"}, c.name) {
@@ -151,6 +158,13 @@ func profile(t *testing.T, s *storetest.Server, n, ceil int) {
 			}
 			for _, line := range w.explainStatus(srv, sc[caller], c.texts[0]) {
 				say("  status> %s", line)
+				// The status read names its rows, so it must reach them by index (T-2627 S2).
+				if strings.Contains(line, "Seq Scan on directory_objects t ") {
+					t.Errorf("%s / %s: the status read scans directory_objects: %s", caller, c.name, line)
+				}
+				if strings.Contains(line, "Execution Time") {
+					statusPlans++
+				}
 			}
 		}
 	}

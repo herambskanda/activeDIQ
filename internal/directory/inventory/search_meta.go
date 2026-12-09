@@ -164,14 +164,32 @@ func (s *Searcher) SearchMetadata(ctx context.Context, tx store.Tx, tid tenant.I
 
 // statusQuery compiles the derived-state read of the user hits and the most rows it can answer.
 func (s *Searcher) statusQuery(scope authz.ReadScope, now time.Time, conns, guids []authz.ObjectID) (reportsql.Query, int, error) {
+	rq, maxRows, err := s.statusRequest(conns, guids)
+	if err != nil {
+		return reportsql.Query{}, 0, err
+	}
+	cq, err := reportsql.Compile(rq, s.users, scope, reportsql.Inputs{Now: now, Limit: maxRows})
+	if err != nil {
+		return reportsql.Query{}, 0, fmt.Errorf("inventory: search status: %w", err)
+	}
+	return cq, maxRows, nil
+}
+
+// statusRequest is the report request of the derived-state read and the most rows it can answer. The GUIDs are
+// also its Subjects: the IN filters compile to COALESCE(.. = ANY(..), false), which no index serves, so
+// directory_objects was scanned whole; Subjects adds the bare object_guid = ANY(..) conjunct, which the filter
+// already implies, so the rows are the same. It only narrows: the scope predicate is untouched.
+func (s *Searcher) statusRequest(conns, guids []authz.ObjectID) (report.Query, int, error) {
 	// Filter on both columns: a GUID alone can match the same object on another in-scope connection, which
 	// would take a row slot and push the admitted hit's row out. The result is the cross product of the two
 	// distinct sets, so the row cap is its size; extra rows are discarded by the (connection, GUID) lookup below.
 	gset, cset := map[authz.ObjectID]bool{}, map[authz.ObjectID]bool{}
 	var vals, cvals []report.Value
+	var subjects []authz.ObjectID
 	for i, g := range guids {
 		if !gset[g] {
 			gset[g] = true
+			subjects = append(subjects, g)
 			vals = append(vals, report.GUIDV(g))
 		}
 		if c := conns[i]; !cset[c] {
@@ -186,13 +204,10 @@ func (s *Searcher) statusQuery(scope authz.ReadScope, now time.Time, conns, guid
 			report.Cmp{Column: colConn, Op: report.OpIn, Values: cvals}}}}}}
 	rq, err := report.Resolve(def, "all", report.RunParams{}, s.usersSrc)
 	if err != nil {
-		return reportsql.Query{}, 0, fmt.Errorf("inventory: search status: %w", err)
+		return report.Query{}, 0, fmt.Errorf("inventory: search status: %w", err)
 	}
-	cq, err := reportsql.Compile(rq, s.users, scope, reportsql.Inputs{Now: now, Limit: maxRows})
-	if err != nil {
-		return reportsql.Query{}, 0, fmt.Errorf("inventory: search status: %w", err)
-	}
-	return cq, maxRows, nil
+	rq.Subjects = subjects
+	return rq, maxRows, nil
 }
 
 // userStates reads the locked-out, password and account-expiry states of the user hits through the

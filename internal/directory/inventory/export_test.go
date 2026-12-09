@@ -2,8 +2,11 @@ package inventory
 
 import (
 	"context"
+	"time"
 
+	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/store"
+	"github.com/skenzeriq/activediq/internal/platform/store/reportsql"
 )
 
 // SetClosureBudget lowers the closure row budget for a test and returns the function that restores it.
@@ -81,3 +84,19 @@ func PSOAppliesBudget() (perPSO, perConn int) { return psoApplies.perPSO, psoApp
 
 // AncestryBudgetInForce reports the OU-move rewrite budget in force.
 func AncestryBudgetInForce() (move, cycle int) { return ancestryBudget.move, ancestryBudget.cycle }
+
+// StatusQueries compiles the derived-state read of SearchMetadata twice, as it runs and without its Subjects
+// restriction, so a test can prove the restriction changes no row.
+func (s *Searcher) StatusQueries(scope authz.ReadScope, now time.Time, conns, guids []authz.ObjectID) (restricted, open reportsql.Query, max int, err error) {
+	rq, max, err := s.statusRequest(conns, guids)
+	if err != nil {
+		return restricted, open, 0, err
+	}
+	in := reportsql.Inputs{Now: now, Limit: max}
+	if restricted, err = reportsql.Compile(rq, s.users, scope, in); err != nil {
+		return restricted, open, 0, err
+	}
+	rq.Subjects = nil
+	open, err = reportsql.Compile(rq, s.users, scope, in)
+	return restricted, open, max, err
+}
