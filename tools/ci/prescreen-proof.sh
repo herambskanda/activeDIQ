@@ -92,6 +92,12 @@ ALTER TABLE public.fleet_server_ca ADD COLUMN tenant_id uuid;
 G
 expect_red "fitness-fleet-ca-scope (FCS-5 tenant_id on fleet_server_ca)" "FCS-5" make -s fitness-fleet-ca-scope
 
+put internal/modules/migration/zzproof.go <<'G'
+package migration
+import _ "archive/zip"
+G
+expect_red "fitness-migration-parser (MP1 zip unpacked in the server process)" "MP1" make -s fitness-migration-parser
+
 # fitness-merge-order: the checker's own fixtures (a violating history fails, a clean one passes)
 if node --test factory/test/fitness-merge-order.test.mjs >"$out" 2>&1; then echo "ok: fitness-merge-order checker tests (violating history fails, clean passes) pass"; else echo "PROOF FAILED: fitness-merge-order node tests"; tail -15 "$out"; fails=$((fails + 1)); fi
 

@@ -282,6 +282,16 @@ ADMP reports carry secrets: LAPS passwords with history (ADM-060) and BitLocker 
    and name.
 6. **Quarantine objects and any spool** are encrypted under a per-job key that is destroyed at job
    end or TTL (crypto-shred), not merely deleted.
+   **Where the key lives (S0 decision, ADR-0002 amendment).** The per-job key is a random 256-bit
+   AEAD key generated in the server process, never in the parser process. It is stored only as a
+   wrapped value in a sealed column of the job row (`job_key_wrapped`, wrapped under the tenant DEK
+   by the keys custody service with the job id as associated data), and in server memory while the
+   server decrypts the quarantine object and streams plaintext to the parser over the framed pipe.
+   It is destroyed in the same transaction that moves the job to `classified` or `aborted` (or TTL
+   abort): the column is set empty, the same "empty iff destroyed" shape as a shredded `tenant_keys`
+   row (keys-custody-design), and the in-memory copy is zeroed. A database backup taken before job end
+   still holds the wrapped key; that is why the quarantine object is also deleted at job end and why
+   backups are covered by the tenant crypto-shred and the backup retention, not by this item.
 
 ### 6.5 Scripts, filters, macros, templates
 - Script-bearing content: escaped text in the console, class `manual`. activeDIQ has no
@@ -358,8 +368,11 @@ say "manageengine": they need an erratum to `external`.
   write class `config` (ADR-0005 rule 10, T-1221). The kernel guard is an **ADR-0005 amendment**
   (§12 precondition).
 - **Who may write `external`.** The owner's `reports.schedule.*` Action accepts `execution_owner =
-  external` only from an Operation whose origin is a migration proposal (§6.3.6); any other actor
-  creating or editing a schedule gets `activediq`.
+  external` only from (a) an Operation whose origin is a migration proposal (§6.3.6), or (b) an actor
+  who holds `migration.ownership.switch` (the 2d switch permission, §6.8b), whose write is audited
+  like a switch (same audit kind and step-up as the switch itself, so a hand edit to `external` is
+  never silent). Any other actor creating or editing a schedule gets `activediq`. (C9, controller
+  2026-12-09.)
 - **At 2c the imported schedules are parked.** Until the 2d switch they stay `external` and disabled,
   so MIG-06 at 2c lands configuration, not running reports.
 
@@ -520,7 +533,7 @@ activediq, is subject to E2.9's limits. AC-26–28 are retired (§10).
 - **Database access.** At 2c there is **no database connection** and no credential: the dump is
   parsed as a byte stream (§6.10). The sealed-credential, read-only-transaction and egress controls
   (TM-TB18-T4/T5/T6) apply to the later live route, which gets its own revision; they are not
-  weakened here. A dump upload is deleted at job end.
+  weakened here. A dump is never stored: it streams through a pipe to the isolated parser (§6.10.3, §2a item 1), so there is no dump object in the blob store to delete at job end (AC-14a); only the job record, SHA-256 and size persist.
 - **Outbound.** None at 2c. For the live and API routes, only through a vetted dial seam;
   loopback, link-local, metadata and private ranges refused unless allow-listed; Kerberos only, no
   NTLM.
