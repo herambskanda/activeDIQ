@@ -1462,3 +1462,48 @@ legend.diq-field__label {
   border-top: var(--diq-border) solid var(--diq-line);
   font-size: var(--diq-text-cap);
 }
+
+/* Tabs and Breadcrumb (M2a-F4 S2). The selected tab is marked by a heavier underline as well as colour. */
+.diq-tabs__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-1);
+  border-block-end: var(--diq-border) solid var(--diq-line);
+}
+.diq-tabs__tab {
+  padding: var(--diq-space-2) var(--diq-space-3);
+  color: var(--diq-text-2);
+  font: inherit;
+  background: none;
+  border: 0;
+  border-block-end: var(--diq-space-1) solid transparent;
+  cursor: pointer;
+}
+.diq-tabs__tab:hover {
+  color: var(--diq-text);
+}
+.diq-tabs__tab[aria-selected="true"] {
+  color: var(--diq-signal-text);
+  font-weight: var(--diq-weight-semibold);
+  border-block-end-color: var(--diq-signal);
+}
+.diq-tabs__panel {
+  padding-block: var(--diq-space-4);
+}
+.diq-breadcrumb__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-1) var(--diq-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.diq-breadcrumb__item:not(:last-child)::after {
+  margin-inline-start: var(--diq-space-2);
+  color: var(--diq-text-2);
+  content: "/";
+}
+.diq-breadcrumb__item [aria-current="page"] {
+  color: var(--diq-text);
+  font-weight: var(--diq-weight-semibold);
+}

@@ -108,6 +108,16 @@
         },
         "x-activediq-tag": "platform.notify"
       },
+      "DirectoryObjectKind": {
+        "description": "The object kind the page serves. Checked against the stored kind; a mismatch is a 404.",
+        "in": "path",
+        "name": "kind",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/DirectoryObjectPathKind"
+        },
+        "x-activediq-tag": "directory"
+      },
       "ExplorerConnectionId": {
         "description": "Narrows to one AD connection.",
         "in": "query",
@@ -183,6 +193,17 @@
           "$ref": "#/components/schemas/ReportMembershipSide"
         },
         "x-activediq-tag": "reports"
+      },
+      "ObjectConnection": {
+        "description": "Narrows to one AD connection. Needed only when a GUID is live in two connections.",
+        "in": "query",
+        "name": "connection",
+        "required": false,
+        "schema": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "x-activediq-tag": "directory"
       },
       "ObjectGuid": {
         "description": "The object's objectGUID. A DN is never a key.",
@@ -1899,6 +1920,217 @@
         "type": "array",
         "x-activediq-tag": "delegation"
       },
+      "DirectoryObject": {
+        "description": "One object for the object page, from the inventory. Carries only the fields the page renders. The distinguished name is shown as text and is the last known one. Optional fields are absent when the kind has no such field or the directory holds no value; the page then says \"Not set\".",
+        "properties": {
+          "accountExpiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "ambiguous": {
+            "description": "True when the GUID had more than one admitted live row and the newest was chosen. Absent otherwise.",
+            "type": "boolean"
+          },
+          "asOf": {
+            "description": "The oldest last-sync time of the connections behind the object. Null when nothing has synced yet.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "company": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/DirectoryObjectConnection"
+          },
+          "department": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "displayName": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "dn": {
+            "description": "The last known distinguished name, as text only.",
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Absent when the kind has no such state.",
+            "type": "boolean"
+          },
+          "groupScope": {
+            "description": "Groups only, as in the groups dataset.",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "groupType": {
+            "maxLength": 32,
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DirectoryObjectKind"
+          },
+          "lastSyncedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "locked": {
+            "description": "Whether the account is locked out. Null when the kind has no such state or the sync did not read the inputs; never a guess.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "mail": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "manager": {
+            "description": "The manager's name when the manager is in the caller's scope; absent otherwise.",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "objectGuid": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "office": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "operatingSystem": {
+            "description": "Computers only.",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "parentName": {
+            "description": "The name of the container the object sits in.",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "passwordExpiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "samAccountName": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "sid": {
+            "description": "The objectSid in text form, shown under More identifiers.",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "stale": {
+            "$ref": "#/components/schemas/DirectoryObjectStale"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DirectoryObjectState"
+          },
+          "title": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "upn": {
+            "maxLength": 1024,
+            "type": "string"
+          }
+        },
+        "required": [
+          "objectGuid",
+          "kind",
+          "connection",
+          "state",
+          "displayName",
+          "name",
+          "dn",
+          "locked",
+          "asOf"
+        ],
+        "type": "object",
+        "x-activediq-tag": "directory"
+      },
+      "DirectoryObjectConnection": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "description": "The connection's display name (the domain).",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object",
+        "x-activediq-tag": "directory"
+      },
+      "DirectoryObjectKind": {
+        "description": "The stored kind of the object. users in the URL covers user and inetorgperson.",
+        "enum": [
+          "user",
+          "inetorgperson",
+          "group",
+          "computer",
+          "contact"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "directory"
+      },
+      "DirectoryObjectPathKind": {
+        "description": "The kind segment of an object page URL.",
+        "enum": [
+          "users",
+          "groups",
+          "computers",
+          "contacts"
+        ],
+        "type": "string",
+        "x-activediq-tag": "directory"
+      },
+      "DirectoryObjectStale": {
+        "description": "Present when the last sync of one or more connections behind this object failed; the data shown is from the last good sync.",
+        "properties": {
+          "connections": {
+            "description": "Names of the connections that could not be reached, from the freshness label.",
+            "items": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "type": "array"
+          }
+        },
+        "required": [
+          "connections"
+        ],
+        "type": "object",
+        "x-activediq-tag": "directory"
+      },
+      "DirectoryObjectState": {
+        "description": "live, or deleted (the object row is kept with its last known name and DN; its attributes are not retained).",
+        "enum": [
+          "live",
+          "deleted"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "directory"
+      },
       "DirectorySearchChip": {
         "description": "One status chip of a hit. kind says which; at or days carry its value when it has one.",
         "properties": {
@@ -2498,6 +2730,46 @@
         "type": "object",
         "x-activediq-tag": "objects"
       },
+      "GroupMember": {
+        "properties": {
+          "enabled": {
+            "description": "False marks a disabled member (\"still counts\"). Null when the kind has no such state.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ExplorerKind"
+          },
+          "name": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "objectGuid": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "viaPath": {
+            "description": "For an effective member, the nested groups it comes through, outermost first. Empty for a direct member.",
+            "items": {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            "maxItems": 128,
+            "type": "array"
+          }
+        },
+        "required": [
+          "objectGuid",
+          "kind",
+          "name",
+          "enabled",
+          "viaPath"
+        ],
+        "type": "object",
+        "x-activediq-tag": "directory"
+      },
       "GroupMemberBody": {
         "additionalProperties": false,
         "properties": {
@@ -2536,6 +2808,61 @@
         ],
         "type": "string",
         "x-activediq-tag": "objects"
+      },
+      "GroupMembers": {
+        "description": "The first 100 members, the scoped counts and the freshness. No total over the unscoped group.",
+        "properties": {
+          "ambiguous": {
+            "type": "boolean"
+          },
+          "asOf": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "directCount": {
+            "description": "Direct members the caller may see.",
+            "maximum": 100000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "effectiveCount": {
+            "description": "Effective (nested) members the caller may see.",
+            "maximum": 100000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GroupMember"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "more": {
+            "description": "True when members beyond the first 100 exist.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "directCount",
+          "effectiveCount",
+          "items",
+          "more",
+          "asOf"
+        ],
+        "type": "object",
+        "x-activediq-tag": "directory"
+      },
+      "GroupMembersView": {
+        "enum": [
+          "direct",
+          "effective"
+        ],
+        "type": "string",
+        "x-activediq-tag": "directory"
       },
       "GroupScope": {
         "description": "The scope of a new group. A closed request enum.",
@@ -3036,6 +3363,134 @@
         "type": "object",
         "x-activediq-tag": "objects"
       },
+      "ObjectChange": {
+        "description": "One observed change. observedAt is when activeDIQ saw it, never a domain controller's clock. attributesChanged are names only, never values. dn is the one stored distinguished name, after a moved or renamed change; there is no previous DN. The four member counts are for group changes.",
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/ObjectChangeActor"
+          },
+          "attributesChanged": {
+            "items": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "changeId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "changeKind": {
+            "$ref": "#/components/schemas/ObjectChangeKind"
+          },
+          "dn": {
+            "description": "The distinguished name after the change, for moved and renamed rows only; null otherwise. Text only.",
+            "maxLength": 4096,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "membersAdded": {
+            "description": "Members added that the caller may see.",
+            "maximum": 100000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "membersAddedOutOfScope": {
+            "description": "Members added outside the caller scope, counted and never named.",
+            "maximum": 100000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "membersRemoved": {
+            "maximum": 100000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "membersRemovedOutOfScope": {
+            "maximum": 100000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "observedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ObjectChangeSource"
+          }
+        },
+        "required": [
+          "changeId",
+          "source",
+          "changeKind",
+          "attributesChanged",
+          "observedAt",
+          "actor",
+          "dn",
+          "membersAdded",
+          "membersRemoved",
+          "membersAddedOutOfScope",
+          "membersRemovedOutOfScope"
+        ],
+        "type": "object",
+        "x-activediq-tag": "directory"
+      },
+      "ObjectChangeActor": {
+        "description": "Who made the change. Never blank. notRecorded: made outside activeDIQ and the directory does not record who. activediq: made through an activeDIQ operation; principal is the requesting principal as stored.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ObjectChangeActorKind"
+          },
+          "principal": {
+            "description": "Present only when kind is activediq.",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object",
+        "x-activediq-tag": "directory"
+      },
+      "ObjectChangeActorKind": {
+        "enum": [
+          "notRecorded",
+          "activediq"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "directory"
+      },
+      "ObjectChangeKind": {
+        "description": "The kind of an observed change. credential and permissions list attribute names only.",
+        "enum": [
+          "created",
+          "edited",
+          "moved",
+          "renamed",
+          "deleted",
+          "credential",
+          "permissions",
+          "unknown"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "directory"
+      },
+      "ObjectChangeSource": {
+        "description": "Where the row came from. change is an observed ChangeRecord. audit is reserved for AuditEvents (cut 1) and is not returned yet.",
+        "enum": [
+          "change",
+          "audit"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "directory"
+      },
       "ObjectDeleteBody": {
         "additionalProperties": false,
         "properties": {
@@ -3057,6 +3512,102 @@
         ],
         "type": "object",
         "x-activediq-tag": "objects"
+      },
+      "ObjectHistory": {
+        "description": "One keyset page of changes, newest first.",
+        "properties": {
+          "ambiguous": {
+            "description": "True when the GUID had more than one admitted live row and the newest was chosen. Absent otherwise.",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ObjectChange"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Pass back unchanged for the next page. Null on the last page.",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "object": {
+            "$ref": "#/components/schemas/ObjectHistoryHeader"
+          },
+          "retention": {
+            "$ref": "#/components/schemas/ObjectHistoryRetention"
+          }
+        },
+        "required": [
+          "object",
+          "items",
+          "nextCursor",
+          "retention"
+        ],
+        "type": "object",
+        "x-activediq-tag": "directory"
+      },
+      "ObjectHistoryHeader": {
+        "description": "The object row behind the history: enough to title the tab, also for a deleted object.",
+        "properties": {
+          "dn": {
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DirectoryObjectKind"
+          },
+          "name": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DirectoryObjectState"
+          }
+        },
+        "required": [
+          "kind",
+          "state",
+          "name",
+          "dn"
+        ],
+        "type": "object",
+        "x-activediq-tag": "directory"
+      },
+      "ObjectHistoryRetention": {
+        "description": "Why a timeline may be short or empty. sinceFirstSync: history is kept from the first sync of this domain (retention partitioning is not built).",
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/ObjectHistoryRetentionPolicy"
+          },
+          "since": {
+            "description": "When the first sync of the object's domain completed. Null when not known.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "policy",
+          "since"
+        ],
+        "type": "object",
+        "x-activediq-tag": "directory"
+      },
+      "ObjectHistoryRetentionPolicy": {
+        "enum": [
+          "sinceFirstSync"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "directory"
       },
       "ObjectMoveBody": {
         "additionalProperties": false,
@@ -10638,6 +11189,346 @@
         },
         "x-activediq-parity": [
           "ADM-004"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "directory.read"
+      }
+    },
+    "/directory/objects/groups/{objectGuid}/members": {
+      "get": {
+        "description": "The first 100 members of one group by name, direct or effective (nested, with the via path), for the group's Members tab. There is no paging past 100 (cut 3 of the plan): more is true when further members exist and the page shows \"Showing 100 of N\" from the counts. directCount and effectiveCount are counted over members the caller may see; members outside scope are neither named nor counted in an item, and there is no total over the unscoped group (LF-39). A disabled member says so (enabled false). A group that is missing, hidden or of another tenant answers the same 404 as getDirectoryObject. connection and ambiguous work as for getDirectoryObject.",
+        "operationId": "listDirectoryGroupMembers",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExplorerObjectGuid"
+          },
+          {
+            "$ref": "#/components/parameters/ObjectConnection"
+          },
+          {
+            "description": "direct (the default) or effective.",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/GroupMembersView"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "asOf": "2026-11-14T09:11:04Z",
+                  "directCount": 2,
+                  "effectiveCount": 3,
+                  "items": [
+                    {
+                      "enabled": true,
+                      "kind": "user",
+                      "name": "Pat Example",
+                      "objectGuid": "3f9c1e52-7a4b-4d0e-9b1a-0c5e8d2a6f10",
+                      "viaPath": []
+                    },
+                    {
+                      "enabled": false,
+                      "kind": "user",
+                      "name": "Sam Sample",
+                      "objectGuid": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+                      "viaPath": [
+                        "Finance Team"
+                      ]
+                    }
+                  ],
+                  "more": false
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/GroupMembers"
+                }
+              }
+            },
+            "description": "The first members, the counts and the freshness"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "503": {
+            "$ref": "#/components/responses/ExplorerUnavailable"
+          }
+        },
+        "summary": "List the members of one group (first 100)",
+        "tags": [
+          "directory"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-005"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "directory.read"
+      }
+    },
+    "/directory/objects/{kind}/{objectGuid}": {
+      "get": {
+        "description": "One user, group, computer or contact by objectGUID, read from the synced inventory (never a live directory call), for the object page (IA 6). kind in the path is users, groups, computers or contacts; it is checked against the stored kind and a mismatch is a 404. The answer carries only what the page renders: identity, state (live or deleted), the last known distinguished name as text, the kind-specific fields, and the freshness of the inventory behind it (asOf; stale names the connections whose last sync failed). A deleted object answers with its last known header and no attributes.\nHidden is absent (decision 2 of spec directory-object-page.md). A GUID that does not exist, one outside the caller's directory.read scope, one of another tenant and one whose stored kind does not match the path all answer the same 404 problem. Never 403 for an object. Only the per-request instance and traceId differ.\nconnection picks one row in the transient case of a GUID live in two connections. Without it, ambiguous is true when two admitted live rows remained and the newest was chosen. A search hit carries no connection id, so search links omit it. Reads are not audited.",
+        "operationId": "getDirectoryObject",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DirectoryObjectKind"
+          },
+          {
+            "$ref": "#/components/parameters/ExplorerObjectGuid"
+          },
+          {
+            "$ref": "#/components/parameters/ObjectConnection"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "asOf": "2026-11-14T09:11:04Z",
+                  "connection": {
+                    "id": "0b6f2c9e-18a4-4d73-8e5a-7c3d9f1e2a64",
+                    "name": "corp.example.test"
+                  },
+                  "department": "Finance",
+                  "displayName": "Pat Example",
+                  "dn": "CN=Pat Example,OU=Staff,DC=corp,DC=example,DC=test",
+                  "enabled": true,
+                  "kind": "user",
+                  "lastSyncedAt": "2026-11-14T09:11:04Z",
+                  "mail": "pat.example@corp.example.test",
+                  "name": "Pat Example",
+                  "objectGuid": "3f9c1e52-7a4b-4d0e-9b1a-0c5e8d2a6f10",
+                  "parentName": "Staff",
+                  "samAccountName": "pexample",
+                  "state": "live",
+                  "title": "Analyst",
+                  "upn": "pexample@corp.example.test"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryObject"
+                }
+              }
+            },
+            "description": "The object, with the freshness of the inventory behind it"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "503": {
+            "$ref": "#/components/responses/ExplorerUnavailable"
+          }
+        },
+        "summary": "Get one directory object for the object page",
+        "tags": [
+          "directory"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-005"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "directory.read"
+      }
+    },
+    "/directory/objects/{kind}/{objectGuid}/history": {
+      "get": {
+        "description": "One keyset page of the object's observed changes, newest first (observedAt, then changeId), for the History tab and the Overview's recent changes. Rows are the changes the sync observed (source change); source audit is reserved for a later slice and is never returned today. The time is when activeDIQ observed the change, never a domain controller's clock.\nTrimming (decisions 1 and 3). History is trimmed by the object's current row under the caller's directory.read scope, by the same renderer as search and reports; an object that moved out of scope hides all its history. Member counts are in-scope only; members outside scope are counted (membersAddedOutOfScope, membersRemovedOutOfScope) and never named. A missing, hidden, other-tenant or wrong-kind object answers the same 404 as getDirectoryObject.\nactor is never blank (decision 4): kind notRecorded for a change made outside activeDIQ, kind activediq with the requesting principal for a change linked to an activeDIQ operation. Credential and permission changes list attribute names only; no value is ever returned. dn is the distinguished name after a moved or renamed change, as text; no previous DN exists (decision 10).\nchangeKind (repeatable) is the type facet and q the filter box; q is typed text matched against attribute names and the DN, never a filter expression. A cursor is opaque, signed, and bound to the tenant, the object and the caller's scope; any mismatch is 400 cursor_invalid and reads nothing. limit is 50 when absent, at most 100. Reads are not audited.",
+        "operationId": "listDirectoryObjectHistory",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DirectoryObjectKind"
+          },
+          {
+            "$ref": "#/components/parameters/ExplorerObjectGuid"
+          },
+          {
+            "$ref": "#/components/parameters/ObjectConnection"
+          },
+          {
+            "description": "The nextCursor of the previous page, with the same object, connection, changeKind and q.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "type": "string"
+            }
+          },
+          {
+            "description": "The page size. 50 when absent.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The type facet. Repeat the parameter to select several ObjectChangeKind values; absent means all. An unknown value is a 400 kind_invalid.",
+            "in": "query",
+            "name": "changeKind",
+            "required": false,
+            "schema": {
+              "items": {
+                "maxLength": 32,
+                "type": "string"
+              },
+              "maxItems": 8,
+              "type": "array"
+            }
+          },
+          {
+            "description": "The filter box. Typed text matched, as a bound pattern, against attribute names and the distinguished name.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "items": [
+                    {
+                      "actor": {
+                        "kind": "notRecorded"
+                      },
+                      "attributesChanged": [],
+                      "changeId": "6d0a4c1e-52b7-4f93-8a2e-9b1c3d5e7f01",
+                      "changeKind": "moved",
+                      "dn": "CN=Pat Example,OU=Sales,DC=corp,DC=example,DC=test",
+                      "membersAdded": 0,
+                      "membersAddedOutOfScope": 0,
+                      "membersRemoved": 0,
+                      "membersRemovedOutOfScope": 0,
+                      "observedAt": "2026-11-14T10:42:00Z",
+                      "source": "change"
+                    },
+                    {
+                      "actor": {
+                        "kind": "activediq",
+                        "principal": "CORP\\operator"
+                      },
+                      "attributesChanged": [
+                        "title",
+                        "department"
+                      ],
+                      "changeId": "2c7e9a10-4b6d-4e58-b3f1-0a8d6c4e2b95",
+                      "changeKind": "edited",
+                      "dn": null,
+                      "membersAdded": 0,
+                      "membersAddedOutOfScope": 0,
+                      "membersRemoved": 0,
+                      "membersRemovedOutOfScope": 0,
+                      "observedAt": "2026-11-14T09:10:00Z",
+                      "source": "change"
+                    }
+                  ],
+                  "nextCursor": "Y3Vyc29yLTAxLW9wYXF1ZS1leGFtcGxl",
+                  "object": {
+                    "dn": "CN=Pat Example,OU=Sales,DC=corp,DC=example,DC=test",
+                    "kind": "user",
+                    "name": "Pat Example",
+                    "state": "live"
+                  },
+                  "retention": {
+                    "policy": "sinceFirstSync",
+                    "since": "2026-10-02T08:00:00Z"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectHistory"
+                }
+              }
+            },
+            "description": "One page of changes"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          },
+          "503": {
+            "$ref": "#/components/responses/ExplorerUnavailable"
+          }
+        },
+        "summary": "List the observed changes of one directory object",
+        "tags": [
+          "directory"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-005"
         ],
         "x-activediq-stability": "preview",
         "x-permission": "directory.read"
