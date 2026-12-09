@@ -48,14 +48,18 @@ func TestCheckSecretHeader(t *testing.T) {
 		cleanHeader(t, migration.SourceHTML, "<table><tr><th>Name</th><th>Password Last Set</th></tr>")
 		cleanHeader(t, migration.SourceCSV, "")
 		// A secret-looking value in a row is not a header: the value-level shape scan is the parser's (§6.4a.2).
-		// ...but a cell of a later record is tested like the header: over-refusal costs a re-export, a pass
-		// costs a secret at rest (security review C3). It is refused, not passed.
-		secretCol(t, migration.SourceCSV, "Name,Notes\nPC1,Password\n", "Password")
+		cleanHeader(t, migration.SourceCSV, "Name,Notes\nPC1,Password\n")
+		cleanHeader(t, migration.SourceCSV, "Name,Description\r\nalice,password")
+		cleanHeader(t, migration.SourceCSV, "Name,Description\r\nkiosk,Temporary Password")
+		cleanHeader(t, migration.SourceCSV, "Time,Technician,Attribute,Action\r\n2026-12-01,bob,unicodePwd,Reset")
+		cleanHeader(t, migration.SourceCSV, "Time,Technician,Attribute Changed\r\n2026-12-01,bob,unicodePwd\r\n")
+		cleanHeader(t, migration.SourceHTML, "<table><tr><th>Name</th><th>Description</th></tr><tr><td>alice</td><td>Password</td></tr>")
+		cleanHeader(t, migration.SourceHTML, "<table><tr><td>Name</td><td>Description</td></tr><tr><td>alice</td><td>Password</td></tr>")
 	})
 	// Every bypass found by the code review and the high-risk review, each of which once passed.
 	t.Run("csv_bypasses_are_refused", func(t *testing.T) {
 		secretCol(t, migration.SourceCSV, "Name,a\"b,Password,x\n", "Password")                          // a quote inside a cell does not open quoting
-		secretCol(t, migration.SourceCSV, "Name,a\"b\nPC,Password\n", "Password")                        // ...so it cannot swallow the line break
+		secretCol(t, migration.SourceCSV, "Title a\"b\nName,Password\n", "Password")                     // ...so it cannot swallow the line break
 		secretCol(t, migration.SourceCSV, "LAPS report 2026\r\nName,LAPS Password\r\n", "LAPS Password") // title line
 		secretCol(t, migration.SourceCSV, "\r\n\r\nName,LAPS Password\r\n", "LAPS Password")             // blank first lines
 		secretCol(t, migration.SourceCSV, "Name\rPassword\r", "Password")                                // bare CR line ends

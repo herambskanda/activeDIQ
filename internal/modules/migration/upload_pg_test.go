@@ -119,8 +119,16 @@ func TestUpload(t *testing.T) {
 			if res.Job.State != "quarantined" || !bytes.Equal(res.Job.SourceSHA256, want[:]) || res.Job.SizeBytes != int64(len(body)) {
 				t.Fatalf("job = %+v", res.Job)
 			}
-			if sink.committed != 1 || sink.last.String() != string(body) {
-				t.Fatalf("sink = %+v", sink)
+			if sink.committed != 1 || bytes.Contains(sink.last.Bytes(), body) {
+				t.Fatalf("the sink must hold sealed frames, not plaintext: %+v", sink)
+			}
+			rc, err := e.svc.OpenQuarantine(ctx, e.tid, res.Job.ID, bytes.NewReader(sink.last.Bytes()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(rc)
+			if err != nil || !bytes.Equal(got, body) {
+				t.Fatalf("round trip = %q, %v", got, err)
 			}
 		})
 

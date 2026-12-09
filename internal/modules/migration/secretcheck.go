@@ -100,8 +100,8 @@ func secretHeader(cell string) bool {
 
 // CheckSecretHeader inspects the first bytes of an upload and refuses a header that names a secret column
 // (spec §6.4a.1, AC-15a). head is at most HeaderWindow bytes of the stream. CSV tests every cell of every
-// record that is complete in the window (a title or blank first line must not hide the header), HTML every
-// th and td cell of the window. When the window cannot show a complete record or row the file is refused:
+// record that may be the header (first non-empty, first widest, or holding a header anchor; a title or blank
+// first line must not hide the header), HTML the same for td cells and every th cell. When the window cannot show a complete record or row the file is refused:
 // over-refusal costs a re-export, a pass costs a secret at rest. XLSX is a ZIP: its header lives in
 // compressed shared strings, so the check cannot decide here and runs in the isolated parser instead (§2a
 // item 2); the only copy that exists until then is the encrypted quarantine object. A db_dump has no header.
@@ -134,7 +134,11 @@ func checkCSVHeader(head []byte) error {
 	if full && len(recs) == 0 {
 		return fmt.Errorf("%w: the CSV has no complete line in the first %d bytes", ErrInvalid, HeaderWindow)
 	}
-	for _, rec := range recs {
+	header := headerRows(recs)
+	for i, rec := range recs {
+		if !header[i] {
+			continue // a data row: a value "password" is not a column (the value scan is the parser's, §6.4a.2)
+		}
 		for _, c := range rec {
 			if secretHeader(c) {
 				return &SecretColumnError{Column: columnName(c)}
@@ -144,6 +148,42 @@ func checkCSVHeader(head []byte) error {
 	return nil
 }
 
+// headerAnchors are non-secret column labels (normalised by normLabel) that a header row carries and a data
+// row does not: a record holding one is tested as a header wherever it sits in the window.
+var headerAnchors = map[string]struct{}{
+	"name": {}, "display name": {}, "full name": {}, "user name": {}, "username": {}, "logon name": {},
+	"user logon name": {}, "sam account name": {}, "samaccountname": {}, "computer name": {}, "computer": {},
+	"dns name": {}, "dns host name": {}, "dnshostname": {}, "distinguished name": {}, "distinguishedname": {},
+	"dn": {}, "cn": {}, "common name": {}, "object name": {}, "ou name": {}, "domain": {}, "domain name": {},
+	"group name": {}, "technician": {}, "attribute": {}, "attribute name": {},
+}
+
+// headerRows marks the rows that may be the header: the first row with a non-empty cell, the first row of the
+// window's greatest width (a title line is narrower than its table), every row holding a header anchor, and
+// every row of a single-column window. Marking too many only refuses more; a data row is tested only when it
+// looks like a header, so a user whose description is "password" does not refuse the export.
+func headerRows(rows [][]string) []bool {
+	mark := make([]bool, len(rows))
+	width, wide, first := 0, -1, -1
+	for i, r := range rows {
+		if len(r) > width {
+			width, wide = len(r), i
+		}
+		for _, c := range r {
+			if first < 0 && strings.TrimSpace(c) != "" {
+				first = i
+			}
+			if _, ok := headerAnchors[normLabel(c)]; ok {
+				mark[i] = true
+			}
+		}
+	}
+	for i := range mark {
+		mark[i] = mark[i] || width < 2 || i == wide || i == first
+	}
+	return mark
+}
+
 // tagRe finds the table tags that delimit cells; tagStripRe removes inline tags inside a cell.
 var (
 	tagRe      = regexp.MustCompile(`(?is)</?t[hdr]\b[^>]*>`)
@@ -151,18 +191,28 @@ var (
 	rowEndRe   = regexp.MustCompile(`(?i)</tr\s*>`)
 )
 
-// checkHTMLHeader tests every th and td cell in the window. A cell runs to the next table tag, so an omitted
+// checkHTMLHeader tests every th cell and the td cells of records that may be the header. A cell runs to the next table tag, so an omitted
 // end tag does not hide it. A full window with no row end is refused: the table starts past the window.
 func checkHTMLHeader(head []byte) error {
 	full := len(head) >= HeaderWindow
 	if full && !rowEndRe.Match(head) {
 		return fmt.Errorf("%w: no table row ends in the first %d bytes of the HTML", ErrInvalid, HeaderWindow)
 	}
+	// Cells are grouped into rows; a th cell is always a header cell, a td cell only in a header row.
+	type cell struct {
+		text string
+		th   bool
+	}
+	var rows [][]cell
 	tags := tagRe.FindAllIndex(head, -1)
 	for i, loc := range tags {
 		open := head[loc[0]:loc[1]]
-		if len(open) < 3 || open[1] == '/' || (open[2]|0x20) == 'r' {
-			continue // a closing tag or a tr
+		if len(open) < 3 || open[1] == '/' {
+			continue // a closing tag
+		}
+		if (open[2] | 0x20) == 'r' {
+			rows = append(rows, nil)
+			continue
 		}
 		end := len(head)
 		if i+1 < len(tags) {
@@ -170,9 +220,24 @@ func checkHTMLHeader(head []byte) error {
 		} else if full {
 			continue // cut by the window: a partial cell is not a cell
 		}
-		cell := html.UnescapeString(tagStripRe.ReplaceAllString(string(head[loc[1]:end]), ""))
-		if secretHeader(cell) {
-			return &SecretColumnError{Column: columnName(cell)}
+		if len(rows) == 0 {
+			rows = append(rows, nil)
+		}
+		c := cell{html.UnescapeString(tagStripRe.ReplaceAllString(string(head[loc[1]:end]), "")), (open[2] | 0x20) == 'h'}
+		rows[len(rows)-1] = append(rows[len(rows)-1], c)
+	}
+	texts := make([][]string, len(rows))
+	for i, r := range rows {
+		for _, c := range r {
+			texts[i] = append(texts[i], c.text)
+		}
+	}
+	header := headerRows(texts)
+	for i, r := range rows {
+		for _, c := range r {
+			if (c.th || header[i]) && secretHeader(c.text) {
+				return &SecretColumnError{Column: columnName(c.text)}
+			}
 		}
 	}
 	return nil
