@@ -218,21 +218,32 @@ func Check(root string) (violations, pending []string, err error) {
 	if len(hostSrc) == 0 {
 		pending = append(pending, "MP4 host isolation (internal/modules/migration/parserhost does not exist yet: S2)")
 	} else {
-		var linux, windows bool
+		linuxLits, windowsLits := map[string]bool{}, map[string]bool{}
+		var haveLinux, haveWindows bool
 		for _, g := range hostSrc {
-			b, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(g.rel)))
 			switch {
-			case strings.HasSuffix(g.rel, "_linux.go") && strings.Contains(strings.ToLower(string(b)), "cgroup"):
-				linux = true
-			case strings.HasSuffix(g.rel, "_windows.go") && strings.Contains(string(b), "JobObject"):
-				windows = true
+			case strings.HasSuffix(g.rel, "_linux.go"):
+				haveLinux = true
+				collectTokens(g, linuxLits)
+			case strings.HasSuffix(g.rel, "_windows.go"):
+				haveWindows = true
+				collectTokens(g, windowsLits)
 			}
 		}
-		if !linux {
-			add("MP4", hostDir, "no *_linux.go file that applies a cgroup: the parser process needs memory, pids and cpu limits on Linux")
+		missing := func(have map[string]bool, want []string) []string {
+			var m []string
+			for _, w := range want {
+				if !have[w] {
+					m = append(m, w)
+				}
+			}
+			return m
 		}
-		if !windows {
-			add("MP4", hostDir, "no *_windows.go file that applies a JobObject: the parser process needs memory and process-count limits on Windows")
+		if m := missing(linuxLits, linuxLimits); !haveLinux || len(m) > 0 {
+			add("MP4", hostDir, "no *_linux.go file in code (string literals or identifiers, not comments) naming every cgroup limit; missing %v", m)
+		}
+		if m := missing(windowsLits, windowsLimits); !haveWindows || len(m) > 0 {
+			add("MP4", hostDir, "no *_windows.go file in code (string literals or identifiers, not comments) naming every Job Object limit; missing %v", m)
 		}
 	}
 
@@ -242,9 +253,11 @@ func Check(root string) (violations, pending []string, err error) {
 	} else {
 		vs = append(vs, checkFuzz(root, files)...)
 	}
-	// MS1: the spec must not say a dump is deleted from quarantine: a dump never reaches the blob store (AC-14a).
-	if b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(specFile))); err == nil && strings.Contains(string(b), "A dump upload is deleted at job end") {
-		add("MS1", specFile, "§9 says a dump upload is deleted at job end: a dump is parsed through a pipe and never stored (§2a item 1, AC-14a)")
+	// MS1: e2-11 §9 must not say a dump is deleted from quarantine: a dump never reaches the blob store (AC-14a).
+	if b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(specFile))); err == nil {
+		if sent := dumpDeletedSentence(string(b)); sent != "" {
+			add("MS1", specFile, "§9 says a dump is deleted (%q): a dump is parsed through a pipe and never stored (§2a item 1, AC-14a)", sent)
+		}
 	}
 	sort.Strings(vs)
 	return vs, pending, nil
@@ -353,6 +366,51 @@ func makeRecipe(mk, target string) string {
 				out = append(out, r)
 			}
 			return strings.Join(out, "\n")
+		}
+	}
+	return ""
+}
+
+// linuxLimits and windowsLimits are the concrete limits of the ADR-0002 parser-process amendment, item 4.
+var linuxLimits = []string{"memory.max", "pids.max", "cpu.max", "cgroup.kill"}
+var windowsLimits = []string{"JOB_OBJECT_LIMIT_PROCESS_MEMORY", "JOB_OBJECT_LIMIT_ACTIVE_PROCESS", "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE"}
+
+// collectTokens adds every string literal and identifier of a file (comments are not in the AST walk).
+func collectTokens(g goFile, into map[string]bool) {
+	ast.Inspect(g.file, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.BasicLit:
+			if x.Kind == token.STRING {
+				if v, err := strconv.Unquote(x.Value); err == nil {
+					into[v] = true
+				}
+			}
+		case *ast.Ident:
+			into[x.Name] = true
+		case *ast.SelectorExpr:
+			into[x.Sel.Name] = true
+		}
+		return true
+	})
+}
+
+var sentenceSplit = regexp.MustCompile(`[.;:]\s`)
+
+// dumpDeletedSentence returns a sentence of §9 that mentions a dump and deletion without saying it is never
+// stored, or "".
+func dumpDeletedSentence(spec string) string {
+	i := strings.Index(spec, "## 9. ")
+	if i < 0 {
+		return ""
+	}
+	sec := spec[i+1:]
+	if j := strings.Index(sec, "\n## "); j >= 0 {
+		sec = sec[:j]
+	}
+	for _, s := range sentenceSplit.Split(strings.ReplaceAll(sec, "\n", " "), -1) {
+		l := strings.ToLower(s)
+		if strings.Contains(l, "dump") && strings.Contains(l, "delet") && !strings.Contains(l, "never") && !strings.Contains(l, "no dump object") {
+			return strings.TrimSpace(s)
 		}
 	}
 	return ""

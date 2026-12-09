@@ -2282,6 +2282,16 @@ must_fail_with "fitness-migration-parser MP3 on a template engine in the migrati
 rm "$mp/internal/modules/migration/parse.go"
 mkdir -p "$mp/internal/migrationparser/csv"; printf 'package csvp\n\nimport _ "net/http"\n' >"$mp/internal/migrationparser/csv/a.go"
 must_fail_with "fitness-migration-parser MP2 on a network import in the parser process" '\[MP2\]' "$mpbin" -root "$mp"
+printf 'package csvp\n' >"$mp/internal/migrationparser/csv/a.go"
+mkdir -p "$mp/internal/modules/migration/parserhost"
+printf '//go:build linux\n\npackage parserhost\n\n// cgroup memory.max pids.max cpu.max cgroup.kill\n' >"$mp/internal/modules/migration/parserhost/isolate_linux.go"
+printf '//go:build windows\n\npackage parserhost\n\nvar _ = "JOB_OBJECT_LIMIT_PROCESS_MEMORY JOB_OBJECT_LIMIT_ACTIVE_PROCESS JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE"\n' >"$mp/internal/modules/migration/parserhost/isolate_windows.go"
+must_fail_with "fitness-migration-parser MP4 on a cgroup that exists only in a comment, and a Job Object without its limits" '\[MP4\]' "$mpbin" -root "$mp"
+printf '//go:build linux\n\npackage parserhost\n\nvar _ = []string{"memory.max", "pids.max", "cpu.max", "cgroup.kill"}\n' >"$mp/internal/modules/migration/parserhost/isolate_linux.go"
+printf '//go:build windows\n\npackage parserhost\n\nvar _ = []string{"JOB_OBJECT_LIMIT_PROCESS_MEMORY", "JOB_OBJECT_LIMIT_ACTIVE_PROCESS", "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE"}\n' >"$mp/internal/modules/migration/parserhost/isolate_windows.go"
+must_fail_with "fitness-migration-parser MZ1 on a parser with no importer fuzz target and no nightly run" '\[MZ1\]' "$mpbin" -root "$mp"
+mkdir -p "$mp/knowledge/product/specs"; printf '## 9. Security\nUploaded dumps are deleted when the job ends.\n\n## 9a. API\n' >"$mp/knowledge/product/specs/e2-11-migration-importer.md"
+must_fail_with "fitness-migration-parser MS1 on a reworded dump-deleted line in e2-11 section 9" '\[MS1\]' "$mpbin" -root "$mp"
 
 if [ "$fails" -ne 0 ]; then echo "ci-proof: $fails proof(s) failed" >&2; exit 1; fi
 echo "ci-proof: every gate rejects its violation and accepts clean input"

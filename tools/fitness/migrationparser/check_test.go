@@ -36,8 +36,8 @@ func serverOnly() map[string]string {
 func full() map[string]string {
 	m := serverOnly()
 	m["internal/modules/migration/parserhost/host.go"] = "package parserhost\n\nimport (\n\t\"os/exec\"\n\n\t\"fx/internal/migrationparser/wire\"\n)\n\nvar _ = wire.Frame{}\n\nfunc start(bin string) *exec.Cmd { return exec.Command(bin, \"--stdio\") }\n"
-	m["internal/modules/migration/parserhost/isolate_linux.go"] = "//go:build linux\n\npackage parserhost\n\n// cgroup v2 memory.max, pids.max\nconst cg = \"cgroup\"\n"
-	m["internal/modules/migration/parserhost/isolate_windows.go"] = "//go:build windows\n\npackage parserhost\n\n// JobObject limits\nconst jo = \"JobObject\"\n"
+	m["internal/modules/migration/parserhost/isolate_linux.go"] = "//go:build linux\n\npackage parserhost\n\nvar cg = []string{\"memory.max\", \"pids.max\", \"cpu.max\", \"cgroup.kill\"}\n"
+	m["internal/modules/migration/parserhost/isolate_windows.go"] = "//go:build windows\n\npackage parserhost\n\nvar jo = []string{\"JOB_OBJECT_LIMIT_PROCESS_MEMORY\", \"JOB_OBJECT_LIMIT_ACTIVE_PROCESS\", \"JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE\"}\n"
 	m["internal/migrationparser/wire/wire.go"] = "package wire\n\ntype Frame struct{}\n"
 	m["internal/migrationparser/csv/csv.go"] = "package csvp\n\nimport \"encoding/csv\"\n\nvar _ = csv.NewReader\n"
 	m["cmd/migration-parser/main.go"] = "package main\n\nimport \"os\"\n\nfunc main() { _ = os.Stdin }\n"
@@ -151,9 +151,13 @@ func TestMP4_HostNeedsBothIsolations(t *testing.T) {
 	vs, _ := run(t, f)
 	wantRule(t, vs, "MP4")
 	f = full()
-	f["internal/modules/migration/parserhost/isolate_linux.go"] = "//go:build linux\n\npackage parserhost\n"
+	f["internal/modules/migration/parserhost/isolate_linux.go"] = "//go:build linux\n\npackage parserhost\n\n// cgroup memory.max pids.max cpu.max cgroup.kill\n"
 	vs, _ = run(t, f)
-	wantRule(t, vs, "MP4")
+	wantRule(t, vs, "MP4") // comment-only is not an implementation
+	f = full()
+	f["internal/modules/migration/parserhost/isolate_windows.go"] = "//go:build windows\n\npackage parserhost\n\nvar jo = []string{\"JOB_OBJECT_LIMIT_PROCESS_MEMORY\"}\n"
+	vs, _ = run(t, f)
+	wantRule(t, vs, "MP4") // a limit missing
 }
 
 func TestMZ1_FuzzTargets(t *testing.T) {
@@ -186,6 +190,19 @@ func TestMS1_SpecMustNotSayDumpIsDeleted(t *testing.T) {
 	vs, _ := run(t, f)
 	wantRule(t, vs, "MS1")
 	f[specPath] = "## 9. Security\nA dump is never stored.\n"
+	if vs, _ := run(t, f); len(vs) != 0 {
+		t.Fatalf("%q", vs)
+	}
+}
+
+func TestMS1_RewordedLineFails(t *testing.T) {
+	f := serverOnly()
+	for _, line := range []string{"Uploaded dumps are deleted when the job ends.", "The dump file is deleted from quarantine at job end."} {
+		f[specPath] = "## 9. Security\n" + line + "\n\n## 9a. API\n"
+		vs, _ := run(t, f)
+		wantRule(t, vs, "MS1")
+	}
+	f[specPath] = "## 9. Security\nA dump is never stored, so nothing is deleted.\n\n## 9a. API\nA dump is deleted.\n"
 	if vs, _ := run(t, f); len(vs) != 0 {
 		t.Fatalf("%q", vs)
 	}
