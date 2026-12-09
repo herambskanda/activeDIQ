@@ -167,8 +167,8 @@ func CompileObjectHistory(src ObjectHistorySource, q ObjectHistoryQuery) (Object
 	}
 	sql := "WITH cand AS MATERIALIZED (" + hdr + "), hdr AS (SELECT * FROM cand WHERE rn = 1), " +
 		"lim AS (SELECT c.change_id, c.change_kind, c.attributes_changed, c.observed_at, c.operation_principal, " + shownDN + " AS dn, c.connection_id " +
-		"FROM " + changes + " c JOIN hdr h ON TRUE WHERE " + where +
-		" ORDER BY c.observed_at DESC, c.change_id DESC LIMIT " + b.bind("int", q.Limit+1) + "), " +
+		"FROM hdr h CROSS JOIN LATERAL (SELECT * FROM " + changes + " c WHERE " + where +
+		" ORDER BY c.observed_at DESC, c.change_id DESC LIMIT " + b.bind("int", q.Limit+1) + ") c), " +
 		"page AS (SELECT l.*, mc.added, mc.removed, mc.added_scoped, mc.removed_scoped FROM lim l LEFT JOIN LATERAL (" +
 		"SELECT count(*) FILTER (WHERE m.action = 'add') AS added, count(*) FILTER (WHERE m.action = 'remove') AS removed, " +
 		"count(*) FILTER (WHERE m.action = 'add' AND " + b.scopeSQL(m, M) + ") AS added_scoped, " +

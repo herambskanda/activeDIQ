@@ -357,6 +357,7 @@ func TestListObjectChanges_AmbiguousAndKindMapping(t *testing.T) {
 	eachVersion(t, func(t *testing.T, s *storetest.Server) {
 		e, r := historyFixture(t, s)
 		second := e.conn(t, e.a, connection.KindADForest, connection.TransportLDAPS)
+		e.hStructure(t, second)
 		u := hUser{guid: hGUID(1, 1), sam: "pexample", rid: 2001, read: 15}.obs()
 		if _, err := e.populate(t, second, hBase.Add(time.Hour), u); err != nil {
 			t.Fatal(err)
