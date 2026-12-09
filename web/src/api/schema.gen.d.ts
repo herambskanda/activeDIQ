@@ -595,7 +595,7 @@ export interface paths {
         };
         /**
          * Read the mail settings
-         * @description Returns the tenant's allowed recipient domains and its SMTP relay, as the Mail settings screen shows them. The answer holds no secret: a relay login is reported only as the user name (when one is set) and passwordSet, never the password. An absent relay means no mail server is set; reports and security alerts are then not e-mailed. A plain read needs the permission notify.settings.read and no step-up. Built-in roles that hold it: tenant owner and platform administrator; the helpdesk operator and the tier 0 administrator are refused with 403. Changing the settings is a separate permission (notify.settings.update, owner only), so a platform administrator sees the values read-only.
+         * @description Returns the tenant's allowed recipient domains and its SMTP relay, as the Mail settings screen shows them. The answer holds no secret: a relay login is reported only as the user name (when one is set) and passwordSet, never the password. An absent relay means no mail server is set; reports and security alerts are then not e-mailed. A plain read needs the permission notify.settings.read and no step-up. Built-in roles that hold it: tenant owner and platform administrator; the helpdesk operator and the tier 0 administrator are refused with 403. Changing the settings is a separate permission (notify.settings.update, owner only), so a platform administrator sees the values read-only. Until slice S3 builds the read, this operation answers 501 Not Implemented on purpose (the contract is in place first); it never returns an invented value.
          */
         get: operations["getNotifySettings"];
         /**

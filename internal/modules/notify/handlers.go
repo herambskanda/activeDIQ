@@ -151,7 +151,7 @@ func (h *Handlers) problem(err error) error {
 	return apitypes.Internal("")
 }
 
-// GetNotifySettings implements api.Handlers. The contract (M2a-F5 S1) is in place; the read itself is
+// GetNotifySettings implements api.Handlers. The 501 is INTENTIONAL until slice S3: the contract (M2a-F5 S1) is in place; the read itself is
 // built in slice S3, so until then the operation answers 501 rather than an invented value.
 func (h *Handlers) GetNotifySettings(_ context.Context, _ api.GetNotifySettingsInput) (api.GetNotifySettingsOutput, error) {
 	return nil, apitypes.NotImplemented("reading the mail settings is not built yet")
