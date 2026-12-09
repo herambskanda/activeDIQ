@@ -61,7 +61,9 @@ const (
 	CodeMissingFamily       = "missing.family_right"
 	CodeReportsNotChecked   = "v8.reports_not_checked"
 	CodeRootTier0Skipped    = "v9.root_tier0_skipped"
-	CodeUnverifiedAD        = "unverified.ad"
+	// CodeIdentityInRoot (V7e) is never overridable: the server and the write gate key on it.
+	CodeIdentityInRoot = "v7e.identity_in_root"
+	CodeUnverifiedAD   = "unverified.ad"
 )
 
 const (
@@ -296,6 +298,7 @@ func VerifyAD(ctx context.Context, d provider.RightsDirectory, in ADInput) (*ADR
 		c.c19(set)
 	}
 	c.step5(id)
+	c.v7e()
 	c.v8()
 	c.v9()
 	c.r15b()

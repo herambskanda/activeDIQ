@@ -2780,9 +2780,9 @@ type VerificationCompleted struct {
 	CompletedAt      *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
 	FindingCount     uint32                 `protobuf:"varint,4,opt,name=finding_count,json=findingCount,proto3" json:"finding_count,omitempty"`
 	Tier0MemberCount uint32                 `protobuf:"varint,5,opt,name=tier0_member_count,json=tier0MemberCount,proto3" json:"tier0_member_count,omitempty"`
-	// Whether this run, by itself, opens the connector's write gate: V7/EV3 PASS, or FAIL with
-	// overridable findings only (the server's Tier0Override decides those, contract §8.2). False for
-	// COULD_NOT_VERIFY, NOT_RUN or a FAILED verdict.
+	// Whether this run, by itself, opens the connector's write gate: true for a PASS verdict only.
+	// Admitting overridable findings is the server's Tier0Override decision and the write gate's
+	// (contract §8.2); a v7e.identity_in_root finding is admitted by neither.
 	WriteGateOpenable bool `protobuf:"varint,6,opt,name=write_gate_openable,json=writeGateOpenable,proto3" json:"write_gate_openable,omitempty"`
 	// Contract v1.2 §8.3a (TM-D23 rule 8): the number of entries of the tier0_set_shrink record this
 	// run wrote on the connector host (objects the previous epoch reported as designated or

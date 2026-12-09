@@ -1497,6 +1497,13 @@ domain NC head, with no tier0 skip and no managed root needed: its entry names t
 written only when both the Reanimate-Tombstones check on the head DACL and the Deleted Objects List
 Contents check were answered. R9 is judged only when it is in `enabled_families`.
 
+**V7e, the identity outside every managed root (M2b-F11, built).** With managed roots, the
+connector reads its own object by SID and matches it and each ancestor up to the domain head with
+the roots by `objectGUID`. Inside one: V7 `EXCESSIVE_RIGHT`, block, `v7e.identity_in_root`, object
+the root, fingerprint qualifier the identity's `objectGUID`. An object or ancestor it cannot read
+is `COULD_NOT_VERIFY`. No `Tier0Override` covers V7e: the connector's gate and every server gate
+refuse a run that holds it, whatever its verdict.
+
 **The ticket's "excessive[] and missing[] with object, right and source"** are the
 `RightsFinding`s of kind `EXCESSIVE_RIGHT` and `MISSING_RIGHT`. Each has `object`, `right`
 (`RightRef`) and `source` (`RightSource`). They are one list rather than two, because every finding
@@ -2762,7 +2769,7 @@ is `TIER0_REFUSED` before the kind's code (CC-WK-28).
 | CC-WK-37 | all account kinds | a computer account in the gMSA's `msDS-GroupMSAMembership`; a principal designated `ACTIVEDIQ_SERVICE` in the context; the same context with the designation missing | C20; C20; the third is not refused by the connector (R-T0CTX-1) and is refused by the server guard (server test) | S, W |
 | CC-WK-38 | update, rename, move, delete, restore | the bound principal; a user whose `sIDHistory` holds the bound principal's SID (seeded by directory restore on the lab) | `TIER0_REFUSED` C20 for each kind; no write | S |
 | CC-WK-39 | all account kinds | Who am I fails, returns a `u:` form, a `dn:` form, an ambiguous match, and no match | `u:` and `dn:` resolve to the one object and then CC-WK-36 holds; failure, ambiguity and no match give `TIER0_REFUSED` basis `UNKNOWN` for every account write; reads still work | S, W |
-| CC-WK-40 | VerifyConnection V7e | the identity inside a `managed_root`; outside it with Reset Password, `WRITE_DAC` or an all-properties write on itself; outside it with none; its own object unreadable | Fail (not overridable, an override request is ignored); Warn with fix; Pass; Could not verify | S, W |
+| CC-WK-40 | VerifyConnection V7e | the identity inside a `managed_root`; outside it with Reset Password, `WRITE_DAC` or an all-properties write on itself; outside it with none; its own object unreadable | Fail (not overridable, an override request is ignored); Warn with fix; Pass; Could not verify. Status (M2b-F11 S1b): the inside-root Fail, Pass outside and Could not verify are built; the self-rights Warn is not built | S, W |
 | CC-WK-41 | restore, SID reference (C17) | a deleted user with no group membership, `adminCount` 0, RID >= 1000, holding an explicit allow ACE for DS-Replication-Get-Changes-All (and, separately, only Get-Changes; separately `WRITE_DAC`; separately the owner of AdminSDHolder) on the domain head; Plan and Apply | each `TIER0_REFUSED` basis **C17** naming the object and right, the user not restored; the same user with the ACE removed plans as not `tier0` | W (descriptor retention, SID left unresolved after the delete), S and unit for the match |
 | CC-WK-42 | restore, SID reference (C19, C12, C13) | a deleted user holding an allow ACE with a takeover right on a C13 group, on a DC computer object, on the Domain Controllers OU and on a GPO linked to it (one case each); a deleted user named in a DC's `msDS-AllowedToActOnBehalfOfOtherIdentity`; a deleted C13 group itself | `TIER0_REFUSED` basis C19, C19, C19, C19, C12 and C13 respectively | W, unit for the set builder |
 | CC-WK-43 | restore, `sIDHistory` and unresolved SIDs | a deleted user whose `sIDHistory` holds a SID that is a trustee on the domain head; a trustee SID of a deleted user from another domain that resolves to nothing; a deleted computer; a deleted contact with the same ACE by SID | `TIER0_REFUSED` basis C17 for each by SID equality, resolution never consulted; the contact and computer cases are refused identically | W, unit |

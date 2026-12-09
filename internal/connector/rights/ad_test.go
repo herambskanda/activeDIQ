@@ -305,6 +305,9 @@ func newWorld(t *testing.T) *world {
 	// The bound root NC head (guidN(7), the testDirectory() forest root): V8's first-run default.
 	root := guidN(7)
 	f.byGUID[root.String()] = ad.NewEntry("DC=lab,DC=test", map[string][][]byte{"objectGUID": {root.Bytes()}, "nTSecurityDescriptor": {headSD()}})
+	// The identity's ancestors, which V7e walks (fixed GUIDs, so the counter above stays put).
+	f.byDN["cn=users,dc=lab,dc=test"] = ad.NewEntry("CN=Users,DC=lab,DC=test", map[string][][]byte{"objectGUID": {guidN(8).Bytes()}})
+	f.byDN["dc=lab,dc=test"] = f.byGUID[root.String()]
 	w.set = tier0.NewADSet()
 	w.set.Add(w.daG, tier0.C1)
 	w.set.Add(w.t0G, tier0.C3)

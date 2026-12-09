@@ -488,9 +488,9 @@ message VerificationCompleted {
   google.protobuf.Timestamp completed_at = 3;
   uint32 finding_count = 4;
   uint32 tier0_member_count = 5;
-  // Whether this run, by itself, opens the connector's write gate: V7/EV3 PASS, or FAIL with
-  // overridable findings only (the server's Tier0Override decides those, contract §8.2). False for
-  // COULD_NOT_VERIFY, NOT_RUN or a FAILED verdict.
+  // Whether this run, by itself, opens the connector's write gate: true for a PASS verdict only.
+  // Admitting overridable findings is the server's Tier0Override decision and the write gate's
+  // (contract §8.2); a v7e.identity_in_root finding is admitted by neither.
   bool write_gate_openable = 6;
   // Contract v1.2 §8.3a (TM-D23 rule 8): the number of entries of the tier0_set_shrink record this
   // run wrote on the connector host (objects the previous epoch reported as designated or
