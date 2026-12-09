@@ -45,14 +45,14 @@ func TestRevokedStepAndClearanceDie(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Check(key, d); err != nil {
+	if err := c.Check(key, d, Binding{}); err != nil {
 		t.Fatalf("fresh clearance: %v", err)
 	}
 	revoke()
 	if !errors.Is(s.Valid(), ErrRevoked) {
 		t.Fatalf("revoked step Valid = %v", s.Valid())
 	}
-	if err := c.Check(key, d); !errors.Is(err, ErrRevoked) {
+	if err := c.Check(key, d, Binding{}); !errors.Is(err, ErrRevoked) {
 		t.Fatalf("clearance of a revoked step = %v", err)
 	}
 	if _, err := s.Recheck(context.Background(), authority.Facts{}); !errors.Is(err, ErrRevoked) {
@@ -64,17 +64,17 @@ func TestClearanceReplayRefused(t *testing.T) {
 	d := Compute("modify", authority.TargetRef{GUID: "g"}, nil)
 	s, _ := mint(t, Key{Operation: "op1"}, d, ok)
 	c, _ := s.Recheck(context.Background(), authority.Facts{})
-	if err := c.Check(Key{Operation: "op2"}, d); !errors.Is(err, ErrNoClearance) {
+	if err := c.Check(Key{Operation: "op2"}, d, Binding{}); !errors.Is(err, ErrNoClearance) {
 		t.Fatalf("other operation = %v", err)
 	}
-	if err := c.Check(Key{Operation: "op1", Item: 1}, d); !errors.Is(err, ErrNoClearance) {
+	if err := c.Check(Key{Operation: "op1", Item: 1}, d, Binding{}); !errors.Is(err, ErrNoClearance) {
 		t.Fatalf("other item = %v", err)
 	}
 	other := Compute("modify", authority.TargetRef{GUID: "other"}, nil)
-	if err := c.Check(Key{Operation: "op1"}, other); !errors.Is(err, ErrNoClearance) {
+	if err := c.Check(Key{Operation: "op1"}, other, Binding{}); !errors.Is(err, ErrNoClearance) {
 		t.Fatalf("other digest = %v", err)
 	}
-	if err := (Clearance{}).Check(Key{}, Digest{}); !errors.Is(err, ErrZeroStep) {
+	if err := (Clearance{}).Check(Key{}, Digest{}, Binding{}); !errors.Is(err, ErrZeroStep) {
 		t.Fatalf("zero clearance = %v", err)
 	}
 }

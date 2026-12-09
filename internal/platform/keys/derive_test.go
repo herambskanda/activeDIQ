@@ -51,3 +51,26 @@ func TestDeriveRefusesBadInput(t *testing.T) {
 		t.Fatal("zero DEK derived")
 	}
 }
+
+func TestSubjectKeyDiffersPerTenantAndIsNotAnotherPurpose(t *testing.T) {
+	d, _ := DEKFromBytes(1, bytes.Repeat([]byte{9}, DEKSize))
+	ta, tb := tenant.New(), tenant.New()
+	a, err := d.SubjectKey(ta)
+	if err != nil || len(a) != DEKSize {
+		t.Fatalf("subject key: %v %d", err, len(a))
+	}
+	b, _ := d.SubjectKey(tb)
+	if bytes.Equal(a, b) {
+		t.Fatal("two tenants derived the same subject key")
+	}
+	again, _ := d.SubjectKey(ta)
+	if !bytes.Equal(a, again) {
+		t.Fatal("not deterministic")
+	}
+	if other, _ := d.Derive(ta, "other-purpose", DEKSize); bytes.Equal(a, other) {
+		t.Fatal("subject key equals another purpose")
+	}
+	if SubjectKeyPurpose != "subject-key" {
+		t.Fatal("purpose label changed: every derived Subject would change")
+	}
+}
