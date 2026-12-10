@@ -97,7 +97,7 @@ func (s *Service) ActivateAs(ctx context.Context, tid tenant.ID, id ID, actor au
 		if err := s.sink.Append(ctx, tx, s.activatedEvent(actor, c, fast.Verification.ID, audit.Success, "")); err != nil {
 			return err
 		}
-		if err := s.activated(ctx, tx, tid, c); err != nil {
+		if err := s.activated(ctx, tx, tid, c, actor); err != nil {
 			return err
 		}
 		return s.schedule(ctx, tx, tid)
@@ -484,7 +484,7 @@ func (s *Service) record(ctx context.Context, tx store.Tx, tid tenant.ID, conn C
 			if err := s.sink.Append(ctx, tx, s.activatedEvent(actor, c, v.ID, audit.Success, "")); err != nil {
 				return err
 			}
-			if err := s.activated(ctx, tx, tid, c); err != nil {
+			if err := s.activated(ctx, tx, tid, c, actor); err != nil {
 				return err
 			}
 			return s.schedule(ctx, tx, tid)
@@ -511,11 +511,11 @@ func (s *Service) record(ctx context.Context, tx store.Tx, tid tenant.ID, conn C
 }
 
 // activated tells the activation hook, in the activation's transaction, that c became active.
-func (s *Service) activated(ctx context.Context, tx store.Tx, tid tenant.ID, c Connection) error {
+func (s *Service) activated(ctx context.Context, tx store.Tx, tid tenant.ID, c Connection, by authority.Chain) error {
 	if s.onAct == nil {
 		return nil
 	}
-	if err := s.onAct.ConnectionActivated(ctx, tx, tid, c); err != nil {
+	if err := s.onAct.ConnectionActivated(ctx, tx, tid, c, by); err != nil {
 		return &hookError{err}
 	}
 	return nil

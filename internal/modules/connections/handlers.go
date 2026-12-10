@@ -262,6 +262,9 @@ func wrongState() *apitypes.Problem {
 	return p
 }
 
+// reasonRoleChanged is the code of an activation refused because the role it grants was edited.
+const reasonRoleChanged = "activation_role_changed"
+
 // refused is the 409 of a refused activation: the reason code and every check that did not pass.
 func refused(reason string, v connection.Verification) *apitypes.Problem {
 	var es apitypes.Errors
@@ -351,7 +354,13 @@ func (h *AttestHandlers) ActivateConnection(ctx context.Context, in api.Activate
 		out, err := svc.ActivateAs(ctx, tid, c.ID, chain, vid)
 		var denied *connection.ActivationDeniedError
 		var ae *connection.ActivationError
+		var role *connection.ActivationRoleError
 		switch {
+		case errors.As(err, &role):
+			p := apitypes.Conflict("the role " + role.Role + " no longer carries only its intended permissions; restore or rename it, then activate")
+			code := reasonRoleChanged
+			p.Code = &code
+			return nil, p
 		case errors.As(err, &denied):
 			return nil, apitypes.Forbidden("activation needs the permission " + denied.Privilege + " on this connection")
 		case errors.As(err, &ae) && ae.Code == connection.ReasonWrongState:

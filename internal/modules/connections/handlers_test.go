@@ -135,7 +135,7 @@ func (r *routesRefs) BindCredential(ctx context.Context, st step.Step, c connect
 
 type routesHook struct{ fail error }
 
-func (h *routesHook) ConnectionActivated(context.Context, store.Tx, tenant.ID, connection.Connection) error {
+func (h *routesHook) ConnectionActivated(context.Context, store.Tx, tenant.ID, connection.Connection, authority.Chain) error {
 	return h.fail
 }
 
@@ -522,6 +522,17 @@ func TestActivateNeedsStepUp(t *testing.T) {
 		e.do(t, "POST", "/"+id+"/activate", routesKey(2), "").want(t, 401)
 		if e.state(t, id) != connection.StateDraft || e.conn.calls != 0 {
 			t.Fatal("activation ran without a step-up")
+		}
+	})
+}
+
+func TestActivateEditedRole409(t *testing.T) {
+	routesRun(t, func(t *testing.T, e *routesEnv) {
+		id := e.create(t, 1)
+		e.hook.fail = &connection.ActivationRoleError{Role: "console-directory-reader"}
+		a := e.do(t, "POST", "/"+id+"/activate", routesKey(2), "").want(t, 409)
+		if !strings.Contains(a.raw, "activation_role_changed") || e.state(t, id) != connection.StateDraft {
+			t.Fatalf("state %s: %s", e.state(t, id), a.raw)
 		}
 	})
 }

@@ -138,7 +138,7 @@ func refusedDraftWith(t *testing.T, s *storetest.Server, mk func(*testing.T, *st
 	if !errors.Is(err, connection.ErrActivationRefused) {
 		t.Fatalf("setup activation: %v", err)
 	}
-	act, err := connections.Tier0OverrideAcknowledge()
+	act, err := connections.Tier0OverrideAcknowledge(connection.ActivationHooks{})
 	if err != nil {
 		t.Fatal(err)
 	}

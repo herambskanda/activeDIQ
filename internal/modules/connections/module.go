@@ -68,7 +68,7 @@ func (m *Module) Register(r *module.Registrar) error {
 			return err
 		}
 	}
-	a, err := Tier0OverrideAcknowledge()
+	a, err := Tier0OverrideAcknowledge(m.dir.Lifecycle)
 	if err != nil {
 		return err
 	}

@@ -272,7 +272,8 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	}
 	// Modules and platform packages contribute job kinds to this registry (created above); the worker runs it.
 	// The directory sync (T-1192): sync.full over the engine, and the supervisor that queues it. Its
-	// activation hook goes to the connection service, so a newly active connection is read at once.
+	// activation hook goes to the connection service, after the activator's grant, so a newly active
+	// connection is read at once and its activator can see it.
 	holder := cfg.InstanceID
 	if holder == "" {
 		holder = nodeHolder()
@@ -285,7 +286,12 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	connKernel, err := buildConnections(db, ok.Chainer, dirClient, jreg, connection.WithActivationHook(syncKernel.Jobs))
+	grant, err := newActivationGrant(authzr, ok.Chainer, slog.Default())
+	if err != nil {
+		return err
+	}
+	connKernel, err := buildConnections(db, ok.Chainer, dirClient, jreg,
+		connection.WithActivationHook(connection.ActivationHooks{grant, syncKernel.Jobs}))
 	if err != nil {
 		return err
 	}

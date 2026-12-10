@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 
+	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -19,6 +20,14 @@ type ActivationDeniedError struct{ Privilege string }
 
 func (e *ActivationDeniedError) Error() string {
 	return "connection: activation denied: missing " + e.Privilege
+}
+
+// ActivationRoleError is how an ActivationHook refuses because a role it would grant no longer carries
+// only its intended permissions (someone edited it, or took its name). Role is a role name, safe to show.
+type ActivationRoleError struct{ Role string }
+
+func (e *ActivationRoleError) Error() string {
+	return "connection: activation refused: role " + e.Role + " is not as intended"
 }
 
 // hookError marks a failure of the activation hook, as opposed to one of the activation itself.
@@ -45,12 +54,12 @@ func (l *LateService) Get() *Service {
 
 // ConnectionActivated implements ActivationHook with the bound service's hook, for an activation that
 // does not go through Service.Activate (the Tier-0 override).
-func (l *LateService) ConnectionActivated(ctx context.Context, tx store.Tx, tid tenant.ID, c Connection) error {
+func (l *LateService) ConnectionActivated(ctx context.Context, tx store.Tx, tid tenant.ID, c Connection, by authority.Chain) error {
 	s := l.Get()
 	if s == nil {
 		return errors.New("connection: no service bound")
 	}
-	return s.activated(ctx, tx, tid, c)
+	return s.activated(ctx, tx, tid, c, by)
 }
 
 // ErrCredentialUnusable: the named credential does not exist, is retired or is bound to another connection.

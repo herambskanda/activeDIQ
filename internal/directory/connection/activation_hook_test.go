@@ -7,6 +7,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -14,14 +15,16 @@ import (
 
 type hookRec struct {
 	got  []connection.ID
+	by   []authority.Chain
 	fail error
 }
 
-func (h *hookRec) ConnectionActivated(_ context.Context, _ store.Tx, _ tenant.ID, c connection.Connection) error {
+func (h *hookRec) ConnectionActivated(_ context.Context, _ store.Tx, _ tenant.ID, c connection.Connection, by authority.Chain) error {
 	if h.fail != nil {
 		return h.fail
 	}
 	h.got = append(h.got, c.ID)
+	h.by = append(h.by, by)
 	return nil
 }
 
@@ -76,6 +79,39 @@ func TestActivationHookRunsOnlyForARealActivation(t *testing.T) {
 		}
 		if len(h.got) != 1 || h.got[0] != c.ID {
 			t.Fatalf("hook calls = %v, want one for %s", h.got, c.ID)
+		}
+	})
+}
+
+// Every member of the fan-out receives the activator's chain, in order, and the first failure stops it.
+func TestActivationHookFanOutPassesChain(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		ctx := context.Background()
+		cl := &fakeClient{}
+		cl.set(passing(), nil)
+		first, second := &hookRec{}, &hookRec{}
+		svc, err := connection.NewService(e.reg, cl, &recorder{}, connection.WithActivationHook(connection.ActivationHooks{first, second}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := e.reg.Create(ctx, e.a, forest("corp"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		first.fail = &connection.ActivationDeniedError{Privilege: "directory.read"}
+		var denied *connection.ActivationDeniedError
+		if _, err := svc.Activate(ctx, e.a, c.ID, human("alice")); !errors.As(err, &denied) || len(second.got) != 0 {
+			t.Fatalf("a failing member: %v, later calls %v", err, second.got)
+		}
+		first.fail = nil
+		if _, err := svc.Activate(ctx, e.a, c.ID, human("alice")); err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range []*hookRec{first, second} {
+			if len(h.by) != 1 || h.by[0].Requester != human("alice").Requester {
+				t.Fatalf("chains = %+v", h.by)
+			}
 		}
 	})
 }
