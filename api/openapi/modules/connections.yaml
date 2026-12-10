@@ -226,7 +226,9 @@ paths:
         first. A refused activation leaves the connection in draft and answers 409: code is the refusal
         reason and errors names each check that did not pass (pointer /checks/V7, code the check's reason,
         detail its title). A connection that is not a draft answers 409 wrong_state. An activator who may not
-        be granted what activation grants answers 403 naming the privilege, and nothing is activated. A run
+        be granted what activation grants answers 403 naming the privilege, and nothing is activated. If a
+        role that activation grants no longer carries only its intended permissions, the answer is 409
+        activation_role_changed and nothing is activated. A run
         that did not complete answers 503. The Idempotency-Key is the request ID of the audit events: a retry
         with the same key never starts a second inline verification. Needs a fresh step-up.
       x-permission: connections.manage

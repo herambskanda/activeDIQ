@@ -115,3 +115,39 @@ func TestActivationHookFanOutPassesChain(t *testing.T) {
 		}
 	})
 }
+
+type schedRec struct{ n int }
+
+func (r *schedRec) ScheduleCheck(context.Context, store.Tx, tenant.ID) error {
+	r.n++
+	return nil
+}
+
+// An activation outside Service.Activate (the Tier-0 override) goes through LateService, which tells the
+// hook and starts the scheduled check; a refusing hook starts nothing.
+func TestLateServiceActivationSchedulesTheCheck(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		h, sched := &hookRec{}, &schedRec{}
+		svc, err := connection.NewService(e.reg, &fakeClient{}, &recorder{}, connection.WithActivationHook(h), connection.WithScheduler(sched))
+		if err != nil {
+			t.Fatal(err)
+		}
+		late := &connection.LateService{}
+		late.Bind(svc)
+		tell := func() error {
+			return e.db.WithTenant(context.Background(), e.a, func(ctx context.Context, tx store.Tx) error {
+				return late.ConnectionActivated(ctx, tx, e.a, connection.Connection{}, human("alice"))
+			})
+		}
+		h.fail = &connection.ActivationDeniedError{Privilege: "objects.read"}
+		var denied *connection.ActivationDeniedError
+		if err := tell(); !errors.As(err, &denied) || sched.n != 0 {
+			t.Fatalf("refused: %v, scheduled %d", err, sched.n)
+		}
+		h.fail = nil
+		if err := tell(); err != nil || len(h.got) != 1 || sched.n != 1 {
+			t.Fatalf("activated: %v, told %d, scheduled %d", err, len(h.got), sched.n)
+		}
+	})
+}

@@ -327,6 +327,10 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err := startThrottlePurge(ctx, db, jreg, console.Local, tid); err != nil {
 		return err
 	}
+	// The connection check cadence also recovers runs stranded in verifying, so it cannot wait for an activation.
+	if err := startConnectionChecks(ctx, db, connKernel, tid); err != nil {
+		return err
+	}
 	// The sync_cycles retention window (T-1304, DM-26 I4), daily for the install tenant, next to sync.full.
 	if err := startSyncRetention(ctx, db, jreg, tid); err != nil {
 		return err

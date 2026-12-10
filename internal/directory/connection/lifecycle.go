@@ -52,14 +52,17 @@ func (l *LateService) Get() *Service {
 	return l.p.Load()
 }
 
-// ConnectionActivated implements ActivationHook with the bound service's hook, for an activation that
-// does not go through Service.Activate (the Tier-0 override).
+// ConnectionActivated implements ActivationHook with the bound service's hook and starts the scheduled
+// check, for an activation that does not go through Service.Activate (the Tier-0 override).
 func (l *LateService) ConnectionActivated(ctx context.Context, tx store.Tx, tid tenant.ID, c Connection, by authority.Chain) error {
 	s := l.Get()
 	if s == nil {
 		return errors.New("connection: no service bound")
 	}
-	return s.activated(ctx, tx, tid, c, by)
+	if err := s.activated(ctx, tx, tid, c, by); err != nil {
+		return err
+	}
+	return s.schedule(ctx, tx, tid)
 }
 
 // ErrCredentialUnusable: the named credential does not exist, is retired or is bound to another connection.

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -113,6 +114,10 @@ func (s *Service) ActivateAs(ctx context.Context, tid tenant.ID, id ID, actor au
 		aerr := s.reg.with(rctx, tid, func(ctx context.Context, tx store.Tx) error {
 			return s.sink.Append(ctx, tx, s.activatedEvent(actor, fast.Connection, fast.Verification.ID, audit.Denied, reasonHookRefused))
 		})
+		if aerr != nil {
+			// The caller maps the refusal to a 403 or 409 and never sees this one.
+			slog.Error("connection: refused activation not audited", "tenant", tid.String(), "connection", string(id), "err", aerr)
+		}
 		return VerifyOutcome{}, errors.Join(he.err, aerr)
 	}
 	var ae *ActivationError
@@ -399,6 +404,11 @@ func (s *Service) settle(ctx context.Context, tid tenant.ID, conn Connection, ki
 			refused, out = nil, VerifyOutcome{}
 			return s.record(ctx, tx, tid, conn, kind, vid, started, actor, r, true, &out, &refused)
 		})
+		if rerr != nil {
+			// The caller maps the refusal to a 403 or 409 and never sees this one. The connection stays
+			// verifying until the stranded-run sweep returns it to draft.
+			slog.Error("connection: refused activation run not recorded", "tenant", tid.String(), "connection", string(conn.ID), "err", rerr)
+		}
 		return VerifyOutcome{}, errors.Join(he.err, rerr)
 	}
 	if err != nil {

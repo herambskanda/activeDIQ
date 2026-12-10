@@ -186,8 +186,6 @@ func Tier0OverrideAcknowledge(hook connection.ActivationHook) (operation.Action,
 // ReasonHumanRequired is the stable reason for refusing an override from a non-human requester.
 const ReasonHumanRequired = "human_required"
 
-// requireHuman refuses unless the requester is a human: an override is the installation operator's
-// acknowledgement, and step-up is a fresh MFA, which only a person can do (TM-D1, TM §7.4).
 // tellActivated runs the activation hook and turns its refusals into the Action's denial.
 func tellActivated(ctx context.Context, hook connection.ActivationHook, tx store.Tx, tenantText string, c connection.Connection, by authority.Chain) error {
 	tid, err := tenantref.TenantFromText(tenantText)
@@ -206,6 +204,8 @@ func tellActivated(ctx context.Context, hook connection.ActivationHook, tx store
 	return err
 }
 
+// requireHuman refuses unless the requester is a human: an override is the installation operator's
+// acknowledgement, and step-up is a fresh MFA, which only a person can do (TM-D1, TM §7.4).
 func requireHuman(c authority.Chain) error {
 	if c.Requester.Kind != authority.Human {
 		return fmt.Errorf("%w: %s", operation.ErrDenied, ReasonHumanRequired)
