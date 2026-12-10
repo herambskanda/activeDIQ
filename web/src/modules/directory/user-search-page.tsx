@@ -11,11 +11,13 @@ import {
   Table,
   TextInput,
 } from "../../ds/components";
+import { RouteLink } from "./route-link";
 import "./search-results.css";
 import { t } from "./messages";
 import {
   chipView,
   disambiguatorOf,
+  hitHref,
   identifiersOf,
   PAGE_SIZE,
   type SearchHit,
@@ -232,7 +234,14 @@ function columnsOf(showDomain: boolean): readonly Column<SearchHit>[] {
       key: "name",
       header: t("colDisplayNameShort"),
       rowHeader: true,
-      cell: (u) => u.displayName,
+      cell: (u) => {
+        const href = hitHref(u);
+        return href === undefined ? (
+          u.displayName
+        ) : (
+          <RouteLink to={href}>{u.displayName}</RouteLink>
+        );
+      },
       title: (u) => u.displayName,
     },
     {

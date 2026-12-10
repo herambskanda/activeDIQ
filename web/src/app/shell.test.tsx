@@ -580,7 +580,7 @@ describe("T-1101 AC 4: Destination routing for Show all and Exact hits", () => {
     hasSession = true;
   });
 
-  it("opens /search?q= on Show all and /directory/users?q= on exact user hit", async () => {
+  it("opens /search?q= on Show all and the object page on exact user hit", async () => {
     vi.useFakeTimers();
     searchHandler = () =>
       json(200, {
@@ -620,13 +620,12 @@ describe("T-1101 AC 4: Destination routing for Show all and Exact hits", () => {
       vi.advanceTimersByTime(300);
     });
 
-    // Click exact hit -> lands on /directory/users?q=alovelace
+    // Click exact hit -> lands on that user's object page
     const exactRow = document.querySelector<HTMLElement>('[role="option"]');
     await act(async () => {
       exactRow?.click();
     });
-    expect(window.location.pathname).toBe("/directory/users");
-    expect(new URLSearchParams(window.location.search).get("q")).toBe("alovelace");
+    expect(window.location.pathname + window.location.search).toBe("/directory/users/u-exact");
   });
 });
 
@@ -1058,7 +1057,7 @@ describe("T-1101 AC 4: Show all N", () => {
     expect(new URLSearchParams(window.location.search).get("type")).toBe("users");
   });
 
-  it("opens a user without a sAMAccountName by its UPN, and a name containing ' · ' correctly", async () => {
+  it("opens the object page of a user without a sAMAccountName and a name containing ' · '", async () => {
     vi.useFakeTimers();
     searchHandler = () =>
       json(200, {
@@ -1090,7 +1089,6 @@ describe("T-1101 AC 4: Show all N", () => {
     await typeQuery("odd");
     const row = document.querySelector<HTMLElement>('[role="option"]');
     await act(async () => row?.click());
-    expect(window.location.pathname).toBe("/directory/users");
-    expect(new URLSearchParams(window.location.search).get("q")).toBe("odd@corp.test");
+    expect(window.location.pathname + window.location.search).toBe("/directory/users/u-x");
   });
 });
