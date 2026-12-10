@@ -205,3 +205,74 @@ func TestAddForeignKeyUnderForcedRLSNeedsTheWindow(t *testing.T) {
 		}
 	})
 }
+
+// Upgrade proof for the help-desk verify migration (M2b-FIX0, F-M2b-3): a database at the migration before it,
+// with an issued and a verified challenge in two tenants, upgrades through it; the issued one then verifies
+// through helpdesk_cv_verify as the runtime role and the verified one is spent (the UPDATE Authorise runs). The
+// admin role bypasses RLS and the guard's owner check, so it seeds the rows exactly as an old build left them.
+func TestMigration0126UpgradeKeepsOpenChallenges(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		ctx := context.Background()
+		d := s.NewDatabase(t)
+		if err := d.Apply(ctx, sequence(t, func(n string) bool { return n < "0126" })); err != nil {
+			t.Fatal(err)
+		}
+		a, err := d.Admin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer a.Close(ctx)
+		exec := func(q string, args ...any) {
+			t.Helper()
+			if _, err := a.Exec(ctx, q, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mac := func(b byte) []byte {
+			m := make([]byte, 32)
+			for i := range m {
+				m[i] = b
+			}
+			return m
+		}
+		id := func(tenant, kind int) string {
+			return fmt.Sprintf("00000000-0000-4000-8000-%04d%04d0000", tenant, kind)
+		}
+		for i := 0; i < 2; i++ {
+			tid := id(i, 1)
+			exec(`INSERT INTO public.tenants (id, name) VALUES ($1::uuid, 'upgrade')`, tid)
+			ins := func(cid, guid string) {
+				exec(`INSERT INTO public.helpdesk_caller_verifications (tenant_id, id, technician_id, connection_id, object_guid, factor,
+  destination_masked, code_mac, trigger, created_at, expires_at)
+VALUES ($1::uuid, $2::uuid, 'tech', $3::uuid, $4::uuid, 'email_otp', 'j***@example.com', $5, 'sheet_open', clock_timestamp(), clock_timestamp() + interval '4 minutes')`,
+					tid, cid, id(i, 2), guid, mac(byte(7+i)))
+			}
+			ins(id(i, 3), id(i, 4)) // stays issued
+			ins(id(i, 5), id(i, 6)) // will be verified before the upgrade
+			exec(`UPDATE public.helpdesk_caller_verifications SET state = 'verified', attempts = 1, verified_at = clock_timestamp(),
+  authorised_until = clock_timestamp() + interval '5 minutes' WHERE id = $1::uuid`, id(i, 5))
+		}
+		if err := d.Apply(ctx, sequence(t, func(n string) bool { return n >= "0126" })); err != nil {
+			t.Fatalf("upgrade of a database with open challenges: %v", err)
+		}
+		app, err := d.App(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer app.Close(ctx)
+		for i := 0; i < 2; i++ {
+			if _, err := app.Exec(ctx, `SELECT set_config('app.tenant_id', $1, false)`, id(i, 1)); err != nil {
+				t.Fatal(err)
+			}
+			var outcome string
+			if err := app.QueryRow(ctx, `SELECT outcome FROM public.helpdesk_cv_verify($1::uuid, 'tech', $2)`, id(i, 3), mac(byte(7+i))).Scan(&outcome); err != nil || outcome != "verified" {
+				t.Errorf("tenant %d: the open challenge: outcome %q (%v)", i, outcome, err)
+			}
+			tag, err := app.Exec(ctx, `UPDATE public.helpdesk_caller_verifications SET state = 'consumed', consumed_at = clock_timestamp(), consumed_operation = 'op'
+WHERE tenant_id = $1::uuid AND id = $2::uuid AND state = 'verified'`, id(i, 1), id(i, 5))
+			if err != nil || tag.RowsAffected() != 1 {
+				t.Errorf("tenant %d: the verified challenge was not spendable: %v", i, err)
+			}
+		}
+	})
+}
