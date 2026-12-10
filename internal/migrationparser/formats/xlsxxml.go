@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -138,7 +139,8 @@ func (a *archive) sheets() ([]string, error) {
 	if err := a.walkPart("xl/workbook.xml", true, func(t xml.Token) error {
 		if e, ok := t.(xml.StartElement); ok && e.Name.Local == "sheet" {
 			target, ok := targets[attr(e, "id")]
-			if !ok || len(out) >= len(targets) {
+			// A part listed twice would be read again for each entry, outside the expansion cap.
+			if !ok || slices.Contains(out, target) {
 				return reject("xlsx_malformed")
 			}
 			out = append(out, target)

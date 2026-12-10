@@ -165,6 +165,13 @@ func TestSharedStringsNumbersAndCachedFormulaValues(t *testing.T) {
 	refused(t, "xlsx", book(sheet(`<row><c t="s"><v>7</v></c></row>`), shared), "xlsx_malformed")
 }
 
+func TestSheetPartListedTwiceIsRefused(t *testing.T) {
+	start := strings.Index(workbook, "<sheet ")
+	end := start + strings.Index(workbook[start:], "/>") + 2
+	twice := part{"xl/workbook.xml", workbook[:end] + workbook[start:end] + workbook[end:]}
+	refused(t, "xlsx", book(sheet(inline("Name"), inline("Alpha")), twice), "xlsx_malformed")
+}
+
 func TestExternalLinkAndDDEAreNeverResolved(t *testing.T) {
 	link := part{"xl/externalLinks/externalLink1.xml", `<externalLink><ddeLink ddeService="cmd" ddeTopic="/C calc"/></externalLink>`}
 	rels := part{"xl/_rels/workbook.xml.rels", strings.Replace(workbookRels, "</Relationships>",
