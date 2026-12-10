@@ -16,7 +16,8 @@ import (
 
 // Audit kinds this service emits, registered by the owner of the lifecycle (EP-7). None carries a
 // finding, an object GUID, a SID, a qualifier or a fingerprint (DM-24.I5): they name run IDs, the
-// verdict, each check's outcome, a count and a salted digest.
+// verdict, each check's outcome, a count and a salted digest. (AuditManagedRootsChanged, which records
+// configuration and no finding, does name the root GUIDs.)
 const (
 	AuditVerificationCompleted audit.Kind = "connection.verification.completed"
 	AuditActivated             audit.Kind = "connection.activated"
@@ -42,6 +43,7 @@ type Service struct {
 	sched  Scheduler
 	t0     Tier0Recorder
 	onAct  ActivationHook
+	roots  RootProbe
 }
 
 // NewService binds the registry, the connector client and the audit sink. All three are required: a
