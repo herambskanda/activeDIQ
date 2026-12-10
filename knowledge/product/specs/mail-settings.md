@@ -102,7 +102,7 @@ appear only when their operations exist.
 | `updateNotifySettings` | `PUT /notify/settings` | `notify.settings.update` | Unchanged; step-up. |
 
 `notify.settings.read` is registered as a permission by the notify module and is granted to `platform-administrator` in slice S3
-(`rbac.BuiltInRoles`); the tenant owner already holds every permission. The handler is built in S3; until then
+(`rbac.BuiltInRoles`); the tenant owner already holds every permission. The handler is built in S3.
 Existing tenants receive the grant at the next start through `rbac.SeedBuiltIns`.
 
 ## 5. Decisions 1 to 12 (recorded from the plan, section 3)
