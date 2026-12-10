@@ -1,6 +1,6 @@
 //go:build windows
 
-package parserhost
+package proc
 
 import (
 	"errors"
@@ -65,7 +65,7 @@ func appContainerSID() (*windows.SID, error) {
 }
 
 // newJob makes the Job Object of one child with every limit set.
-func newJob(l Limits) (windows.Handle, error) {
+func newJob(l ParserLimits) (windows.Handle, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return 0, fmt.Errorf("create the job object: %w", err)
@@ -93,19 +93,18 @@ func newJob(l Limits) (windows.Handle, error) {
 }
 
 type windowsChild struct {
-	mu            sync.Mutex // guards the handles against kill after finish
+	mu            sync.Mutex // guards the handles against kill after Finish
 	job, process  windows.Handle
 	in, out, errR *os.File
-	diag          *diagnostics
 	copied        chan struct{}
 	limit         int64
 	once          sync.Once
 }
 
-func (c *windowsChild) stdin() io.WriteCloser { return c.in }
-func (c *windowsChild) stdout() io.Reader     { return c.out }
+func (c *windowsChild) Stdin() io.WriteCloser { return c.in }
+func (c *windowsChild) Stdout() io.Reader     { return c.out }
 
-func (c *windowsChild) kill() {
+func (c *windowsChild) Kill() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.job != 0 {
@@ -113,10 +112,10 @@ func (c *windowsChild) kill() {
 	}
 }
 
-func (c *windowsChild) finish() (clean bool, limit, diagnostic string, err error) {
+func (c *windowsChild) Finish() (clean bool, hit Hit, err error) {
 	c.once.Do(func() {
 		if ev, werr := windows.WaitForSingleObject(c.process, 2_000); werr != nil || ev != windows.WAIT_OBJECT_0 {
-			c.kill()
+			c.Kill()
 			_, err = windows.WaitForSingleObject(c.process, windows.INFINITE)
 		}
 		var code uint32
@@ -125,7 +124,7 @@ func (c *windowsChild) finish() (clean bool, limit, diagnostic string, err error
 		if !clean && windows.QueryInformationJobObject(c.job, windows.JobObjectExtendedLimitInformation,
 			uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil) == nil &&
 			int64(info.PeakProcessMemoryUsed) >= c.limit-c.limit/10 {
-			limit = LimitMemory
+			hit = HitMemory
 		}
 		c.mu.Lock()
 		err = errors.Join(err, windows.CloseHandle(c.job), windows.CloseHandle(c.process))
@@ -136,7 +135,7 @@ func (c *windowsChild) finish() (clean bool, limit, diagnostic string, err error
 		_ = c.out.Close()
 		_ = c.errR.Close()
 	})
-	return clean, limit, c.diag.String(), err
+	return clean, hit, err
 }
 
 // pipe returns a pipe of which only the child's end is inheritable.
@@ -165,9 +164,9 @@ func environment(vars []string) []uint16 {
 	return append(block, 0)
 }
 
-// launch creates the parser suspended in an AppContainer, puts it into its Job Object, verifies both and
+// startParser creates the parser suspended in an AppContainer, puts it into its Job Object, verifies both and
 // only then lets it run its first instruction.
-func launch(binary string, l Limits) (child, error) {
+func startParser(binary string, l ParserLimits, stderr io.Writer) (Parser, error) {
 	sid, err := appContainerSID()
 	if err != nil {
 		return nil, err
@@ -177,7 +176,7 @@ func launch(binary string, l Limits) (child, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &windowsChild{job: job, diag: &diagnostics{}, copied: make(chan struct{}), limit: l.MemoryBytes}
+	c := &windowsChild{job: job, copied: make(chan struct{}), limit: l.MemoryBytes}
 	var childEnds []windows.Handle
 	var parents []*os.File
 	ok := false
@@ -260,7 +259,7 @@ func launch(binary string, l Limits) (child, error) {
 	c.process, c.in, c.out, c.errR = pi.Process, parents[0], parents[1], parents[2]
 	go func() {
 		defer close(c.copied)
-		_, _ = io.Copy(c.diag, c.errR)
+		_, _ = io.Copy(stderr, c.errR)
 	}()
 	return c, nil
 }

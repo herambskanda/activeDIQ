@@ -1,6 +1,6 @@
 //go:build linux
 
-package parserhost
+package proc
 
 import (
 	"crypto/rand"
@@ -18,8 +18,6 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
-
-	"github.com/skenzeriq/activediq/internal/platform/confine"
 )
 
 const (
@@ -95,38 +93,37 @@ type linuxChild struct {
 	group string
 	in    *os.File
 	out   *os.File
-	diag  *diagnostics
 	once  sync.Once
 }
 
-func (c *linuxChild) stdin() io.WriteCloser { return c.in }
-func (c *linuxChild) stdout() io.Reader     { return c.out }
+func (c *linuxChild) Stdin() io.WriteCloser { return c.in }
+func (c *linuxChild) Stdout() io.Reader     { return c.out }
 
-// kill writes cgroup.kill, which ends every process of the group at once. After finish removed the group
+// Kill writes cgroup.kill, which ends every process of the group at once. After finish removed the group
 // there is nothing left to end.
-func (c *linuxChild) kill() {
+func (c *linuxChild) Kill() {
 	_ = os.WriteFile(filepath.Join(c.group, "cgroup.kill"), []byte("1"), 0o200)
 }
 
-func (c *linuxChild) finish() (clean bool, limit, diagnostic string, err error) {
+func (c *linuxChild) Finish() (clean bool, hit Hit, err error) {
 	c.once.Do(func() {
 		// A process that has closed its output may still be exiting: wait first, kill after a grace.
-		grace := time.AfterFunc(2*time.Second, c.kill)
+		grace := time.AfterFunc(2*time.Second, c.Kill)
 		werr := c.cmd.Wait()
 		grace.Stop()
 		clean = werr == nil
 		switch {
 		case event(c.group, "memory.events", "oom_kill") > 0:
-			limit = LimitMemory
+			hit = HitMemory
 		case event(c.group, "pids.events", "max") > 0 && !clean:
-			limit = LimitProcesses
+			hit = HitProcesses
 		}
-		c.kill()
+		c.Kill()
 		_ = c.in.Close()
 		_ = c.out.Close()
 		err = removeGroup(c.group)
 	})
-	return clean, limit, c.diag.String(), err
+	return clean, hit, err
 }
 
 func event(group, file, key string) int {
@@ -155,7 +152,7 @@ func removeGroup(group string) (err error) {
 }
 
 // newGroup makes the cgroup of one child with every limit set. Any limit that cannot be set refuses.
-func newGroup(l Limits) (string, error) {
+func newGroup(l ParserLimits) (string, error) {
 	base, err := delegatedCgroup()
 	if err != nil {
 		return "", err
@@ -197,15 +194,19 @@ func writeControl(path, value string) error {
 	return errors.Join(err, f.Close())
 }
 
-// launch starts the launcher stage, born in its cgroup, which enters the new namespaces and becomes the
-// parser (confine.Stage).
-func launch(binary string, l Limits) (child, error) {
+// stageCommand is the one command StartParser runs on Linux: this program again, as the launcher stage,
+// with a constant argv and the checked parser path.
+func stageCommand(binary string) *exec.Cmd { return exec.Command("/proc/self/exe", stageArg, binary) }
+
+// startParser starts the launcher stage, born in its cgroup, which enters the new namespaces and becomes
+// the parser (Stage).
+func startParser(binary string, l ParserLimits, stderr io.Writer) (Parser, error) {
 	group, err := newGroup(l)
 	if err != nil {
 		return nil, err
 	}
-	c := &linuxChild{group: group, diag: &diagnostics{}}
-	fail := func(err error, files ...*os.File) (child, error) {
+	c := &linuxChild{group: group}
+	fail := func(err error, files ...*os.File) (Parser, error) {
 		for _, f := range files {
 			_ = f.Close()
 		}
@@ -225,10 +226,10 @@ func launch(binary string, l Limits) (child, error) {
 	if err != nil {
 		return fail(err, inR, inW)
 	}
-	cmd := exec.Command("/proc/self/exe", confine.StageArg, binary)
+	cmd := stageCommand(binary)
 	cmd.Env = []string{"GOMAXPROCS=" + strconv.Itoa(l.CPUs), "GOMEMLIMIT=" + strconv.FormatInt(l.MemoryBytes/10*9, 10)}
 	cmd.Dir = "/"
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, c.diag
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, stderr
 	cmd.WaitDelay = 5 * time.Second
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(dir.Fd()), Pdeathsig: syscall.SIGKILL, Setsid: true}
 	if err := cmd.Start(); err != nil {

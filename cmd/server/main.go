@@ -10,8 +10,8 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
 	"github.com/skenzeriq/activediq/internal/compose/server"
-	"github.com/skenzeriq/activediq/internal/platform/confine"
 	"github.com/skenzeriq/activediq/internal/platform/dchost"
+	"github.com/skenzeriq/activediq/internal/platform/proc"
 	"github.com/skenzeriq/activediq/internal/platform/prochardening"
 )
 
@@ -25,7 +25,7 @@ func main() {
 	if code := dchost.Enforce(os.Stderr); code != 0 {
 		os.Exit(code)
 	}
-	confine.Stage(os.Args) // the launcher of an import's confined parser: no configuration, no secret
+	proc.Stage(os.Args) // the launcher of an import's confined parser: no configuration, no secret
 	if len(os.Args) > 1 && os.Args[1] == "kek" {
 		os.Exit(runKEK(os.Args[2:]))
 	}

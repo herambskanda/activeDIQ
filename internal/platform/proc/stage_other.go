@@ -1,6 +1,6 @@
 //go:build !linux
 
-package confine
+package proc
 
 // Stage does nothing on this system.
 func Stage([]string) {}

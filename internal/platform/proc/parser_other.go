@@ -1,9 +1,12 @@
 //go:build !linux && !windows
 
-package parserhost
+package proc
 
-import "errors"
+import (
+	"errors"
+	"io"
+)
 
-func launch(string, Limits) (child, error) {
+func startParser(string, ParserLimits, io.Writer) (Parser, error) {
 	return nil, errors.New("no parser sandbox exists for this operating system")
 }

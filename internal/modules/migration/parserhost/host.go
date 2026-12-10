@@ -6,8 +6,8 @@
 // with ErrUnavailable; there is no unconfined path. A limit that is hit, a parser that dies and output
 // that breaks the schema are a *Breach: the child is killed and the caller aborts the job.
 //
-// Linux: a cgroup v2 group per child (isolate_linux.go) and the launcher stage of
-// internal/platform/confine, which puts it in new user, pid, network, mount, IPC and UTS namespaces. Windows: a Job Object and an AppContainer token (isolate_windows.go).
+// The process itself, its OS sandbox and its limits are internal/platform/proc, the only home of process
+// APIs; this package is the only caller of proc.StartParser.
 package parserhost
 
 import (
@@ -105,21 +105,13 @@ var (
 
 // Config configures a Host.
 type Config struct {
-	// Binary is the absolute path of the parser binary. It is statically linked (CGO_ENABLED=0): on Linux
-	// it is the only file in the child's root.
+	// Binary is the absolute path of the parser binary, named proc.ParserBinaryName(). It is statically
+	// linked (CGO_ENABLED=0): on Linux it is the only file in the child's root.
 	Binary string
 	Limits Limits
 	// MaxConcurrent is the most parsers at once; further jobs queue. Zero, or more than the CPU count,
 	// is the CPU count.
 	MaxConcurrent int
-}
-
-// BinaryName is the file name of the parser binary, shipped next to the server binary.
-func BinaryName() string {
-	if runtime.GOOS == "windows" {
-		return "activediq-migration-parser.exe"
-	}
-	return "activediq-migration-parser"
 }
 
 // Host starts parser processes. It is safe for concurrent use.

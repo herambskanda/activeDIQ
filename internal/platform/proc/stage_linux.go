@@ -1,6 +1,6 @@
 //go:build linux
 
-package confine
+package proc
 
 import (
 	"errors"
@@ -19,7 +19,7 @@ import (
 const stageExit = 125
 
 // innerArg marks the second stage, the one inside the new namespaces.
-const innerArg = StageArg + "-inner"
+const innerArg = stageArg + "-inner"
 
 // Stage is the launcher stage. The program that starts confined children calls it with os.Args at the
 // start of main: it returns when args do not select the stage, and otherwise never returns.
@@ -30,17 +30,19 @@ const innerArg = StageArg + "-inner"
 // child's binary and nothing else, drops every capability, sets no_new_privs and executes the binary. Any
 // step that fails ends the process.
 func Stage(args []string) {
-	if len(args) != 3 {
+	if len(args) != 3 || args[1] != stageArg && args[1] != innerArg {
 		return
 	}
 	var err error
+	if !parserBinary(args[2]) {
+		fmt.Fprintln(os.Stderr, "sandbox:", ErrNotParserBinary)
+		os.Exit(stageExit)
+	}
 	switch args[1] {
-	case StageArg:
+	case stageArg:
 		err = enterNamespaces(args[2]) // only returns on failure
 	case innerArg:
 		err = isolate(args[2]) // only returns on failure
-	default:
-		return
 	}
 	fmt.Fprintln(os.Stderr, "sandbox:", err)
 	os.Exit(stageExit)

@@ -1,8 +1,10 @@
 //go:build linux
 
-// Command probe stands in for the parser binary in the sandbox integration test: it speaks the protocol
-// through the real parser skeleton and, told by the file's content, does what a compromised parser would.
-package main
+package parserhost_test
+
+// The probe stands in for the parser binary in the sandbox integration test: this test binary, copied
+// under the parser's name. It speaks the protocol through the real parser skeleton and, told by the
+// file's content, does what a compromised parser would.
 
 import (
 	"fmt"
@@ -20,8 +22,8 @@ import (
 	"github.com/skenzeriq/activediq/internal/migrationparser/wire"
 )
 
-func main() {
-	if err := migrationparser.Serve(os.Stdin, os.Stdout, map[string]migrationparser.ParseFunc{"csv": parse}); err != nil {
+func probeMain() {
+	if err := migrationparser.Serve(os.Stdin, os.Stdout, map[string]migrationparser.ParseFunc{"csv": probeParse}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -31,7 +33,7 @@ func fact(emit func(wire.Record) error, ref string, value any) error {
 	return emit(wire.Record{Ref: ref, Kind: "probe", Name: fmt.Sprint(value), Declared: wire.DeclaredExact})
 }
 
-func parse(r io.Reader, emit func(wire.Record) error) error {
+func probeParse(r io.Reader, emit func(wire.Record) error) error {
 	raw, err := io.ReadAll(r)
 	if err != nil {
 		return err

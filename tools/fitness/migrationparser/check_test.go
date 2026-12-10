@@ -35,9 +35,10 @@ func serverOnly() map[string]string {
 // full is a tree with every part landed and clean.
 func full() map[string]string {
 	m := serverOnly()
-	m["internal/modules/migration/parserhost/host.go"] = "package parserhost\n\nimport (\n\t\"os/exec\"\n\n\t\"fx/internal/migrationparser/wire\"\n)\n\nvar _ = wire.Frame{}\n\nfunc start(bin string) *exec.Cmd { return exec.Command(bin, \"--stdio\") }\n"
-	m["internal/modules/migration/parserhost/isolate_linux.go"] = "//go:build linux\n\npackage parserhost\n\nvar cg = []string{\"memory.max\", \"pids.max\", \"cpu.max\", \"cgroup.kill\"}\n"
-	m["internal/modules/migration/parserhost/isolate_windows.go"] = "//go:build windows\n\npackage parserhost\n\nvar jo = []string{\"JOB_OBJECT_LIMIT_PROCESS_MEMORY\", \"JOB_OBJECT_LIMIT_ACTIVE_PROCESS\", \"JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE\"}\n"
+	m["internal/modules/migration/parserhost/host.go"] = "package parserhost\n\nimport (\n\t\"fx/internal/migrationparser/wire\"\n\t\"fx/internal/platform/proc\"\n)\n\nvar _ = wire.Frame{}\n\nvar _ = proc.StartParser\n"
+	m["internal/platform/proc/proc.go"] = "package proc\n\nimport \"os/exec\"\n\nfunc StartParser(bin string) *exec.Cmd { return exec.Command(bin, \"--stdio\") }\n"
+	m["internal/platform/proc/parser_linux.go"] = "//go:build linux\n\npackage proc\n\nvar cg = []string{\"memory.max\", \"pids.max\", \"cpu.max\", \"cgroup.kill\"}\n"
+	m["internal/platform/proc/parser_windows.go"] = "//go:build windows\n\npackage proc\n\nvar jo = []string{\"JOB_OBJECT_LIMIT_PROCESS_MEMORY\", \"JOB_OBJECT_LIMIT_ACTIVE_PROCESS\", \"JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE\"}\n"
 	m["internal/migrationparser/wire/wire.go"] = "package wire\n\ntype Frame struct{}\n"
 	m["internal/migrationparser/csv/csv.go"] = "package csvp\n\nimport \"encoding/csv\"\n\nvar _ = csv.NewReader\n"
 	m["cmd/migration-parser/main.go"] = "package main\n\nimport \"os\"\n\nfunc main() { _ = os.Stdin }\n"
@@ -195,26 +196,57 @@ func TestMP3_ScriptExecutionRoutes(t *testing.T) {
 	f := full()
 	f["internal/modules/migration/other.go"] = "package migration\n\nimport _ \"os/exec\"\n"
 	vs, _ := run(t, f)
-	wantRule(t, vs, "MP3") // os/exec only in parserhost
-	f = full()
-	f["internal/modules/migration/parserhost/sh.go"] = "package parserhost\n\nimport \"os/exec\"\n\nvar _ = exec.Command(\"sh\", \"-c\", \"x\")\n"
-	vs, _ = run(t, f)
-	wantRule(t, vs, "MP3")
+	wantRule(t, vs, "MP3") // os/exec only in platform/proc
+	for path, body := range map[string]string{
+		"internal/modules/migration/parserhost/sh.go": "package parserhost\n\nimport \"os/exec\"\n",
+		"internal/platform/proc/sh.go":                "package proc\n\nimport \"os/exec\"\n\nvar _ = exec.Command(\"sh\", \"-c\", \"x\")\n",
+	} {
+		f = full()
+		f[path] = body
+		vs, _ = run(t, f)
+		wantRule(t, vs, "MP3")
+	}
+}
+
+func TestMP3_OnlyTheHostStartsTheParser(t *testing.T) {
+	for name, body := range map[string]string{
+		"plain":      "import \"fx/internal/platform/proc\"\n\nvar _ = proc.StartParser\n",
+		"aliased":    "import p \"fx/internal/platform/proc\"\n\nvar _ = p.StartParser\n",
+		"dot import": "import . \"fx/internal/platform/proc\"\n\nvar _ = StartParser\n",
+	} {
+		f := full()
+		f["internal/modules/objects/x.go"] = "package objects\n\n" + body
+		vs, _ := run(t, f)
+		if len(vs) == 0 {
+			t.Errorf("%s: no violation", name)
+			continue
+		}
+		wantRule(t, vs, "MP3")
+	}
+	f := full()
+	f["cmd/server/main.go"] = "package main\n\nimport \"fx/internal/platform/proc\"\n\nvar _ = proc.Stage\n"
+	if vs, _ := run(t, f); len(vs) != 0 {
+		t.Fatalf("the launcher stage is not a start of the parser: %q", vs)
+	}
 }
 
 func TestMP4_HostNeedsBothIsolations(t *testing.T) {
 	f := full()
-	delete(f, "internal/modules/migration/parserhost/isolate_windows.go")
+	delete(f, "internal/platform/proc/parser_windows.go")
 	vs, _ := run(t, f)
 	wantRule(t, vs, "MP4")
 	f = full()
-	f["internal/modules/migration/parserhost/isolate_linux.go"] = "//go:build linux\n\npackage parserhost\n\n// cgroup memory.max pids.max cpu.max cgroup.kill\n"
+	f["internal/platform/proc/parser_linux.go"] = "//go:build linux\n\npackage proc\n\n// cgroup memory.max pids.max cpu.max cgroup.kill\n"
 	vs, _ = run(t, f)
 	wantRule(t, vs, "MP4") // comment-only is not an implementation
 	f = full()
-	f["internal/modules/migration/parserhost/isolate_windows.go"] = "//go:build windows\n\npackage parserhost\n\nvar jo = []string{\"JOB_OBJECT_LIMIT_PROCESS_MEMORY\"}\n"
+	f["internal/platform/proc/parser_windows.go"] = "//go:build windows\n\npackage proc\n\nvar jo = []string{\"JOB_OBJECT_LIMIT_PROCESS_MEMORY\"}\n"
 	vs, _ = run(t, f)
 	wantRule(t, vs, "MP4") // a limit missing
+	f = full()
+	f["internal/modules/migration/parserhost/host.go"] = "package parserhost\n"
+	vs, _ = run(t, f)
+	wantRule(t, vs, "MP4") // the host does not start its parser through proc
 }
 
 func TestMZ1_FuzzTargets(t *testing.T) {

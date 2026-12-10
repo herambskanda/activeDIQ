@@ -296,13 +296,14 @@ PARSER_SANDBOX_DIR := $(CURDIR)/dist/parser-sandbox
 
 test-parser-sandbox: ## M2c-F5 S2: the parser sandbox integration tests (connect and write fail inside the child, breaches kill it) in a privileged throw-away container with no network, because a plain `go test` skips them where unprivileged user namespaces or a delegated cgroup are missing; here a skip is a failure. Needs Docker. This proves the sandbox as root of a privileged container, not as an unprivileged service user
 	CGO_ENABLED=0 go test -c -o '$(PARSER_SANDBOX_DIR)/parserhost.test' ./internal/modules/migration/parserhost
-	CGO_ENABLED=0 go build -o '$(PARSER_SANDBOX_DIR)/probe' ./internal/modules/migration/parserhost/testdata/probe
-	CGO_ENABLED=0 go build -o '$(PARSER_SANDBOX_DIR)/parser' ./cmd/migration-parser
+	mkdir -p '$(PARSER_SANDBOX_DIR)/probe' '$(PARSER_SANDBOX_DIR)/parser'
+	cp '$(PARSER_SANDBOX_DIR)/parserhost.test' '$(PARSER_SANDBOX_DIR)/probe/activediq-migration-parser'
+	CGO_ENABLED=0 go build -o '$(PARSER_SANDBOX_DIR)/parser/activediq-migration-parser' ./cmd/migration-parser
 	docker run --rm --privileged --network none --cgroupns private -v '$(PARSER_SANDBOX_DIR):/t:ro' \
-	  -e ACTIVEDIQ_REQUIRE_PARSER_SANDBOX=1 -e ACTIVEDIQ_TEST_PROBE=/t/probe -e ACTIVEDIQ_TEST_PARSER=/t/parser \
+	  -e ACTIVEDIQ_REQUIRE_PARSER_SANDBOX=1 -e ACTIVEDIQ_TEST_PROBE=/t/probe/activediq-migration-parser -e ACTIVEDIQ_TEST_PARSER=/t/parser/activediq-migration-parser \
 	  --entrypoint /t/parserhost.test $(PARSER_SANDBOX_IMAGE) -test.v -test.count=1
 
-fitness-migration-parser: ## M2c-F5 S0, ADR-0002 parser-process amendment and e2-11 AC-05/AC-11: MP1 the server imports no parser package (only internal/migrationparser/wire) and internal/modules/migration no archive, compression, csv, xml or html library; MP2 the parser process imports no network, os/exec, database or file-system write; MP3 no plugin, template or script-engine import, os/exec only in parserhost, no shell in an argv; MP4 parserhost has a cgroup (_linux.go) and a JobObject (_windows.go) file; MZ1 FuzzParseCSV/XLSX/HTML exist, are seeded and not skipped, and make fitness-migration-fuzz-nightly runs them 10 minutes each from the nightly workflow; lists parts whose code has not landed as pending, which is not a pass
+fitness-migration-parser: ## M2c-F5 S0, ADR-0002 parser-process amendment and e2-11 AC-05/AC-11: MP1 the server imports no parser package (only internal/migrationparser/wire) and internal/modules/migration no archive, compression, csv, xml or html library; MP2 the parser process imports no network, os/exec, database or file-system write; MP3 no plugin, template or script-engine import, no process API in the module (it is internal/platform/proc), only parserhost calls proc.StartParser, no shell in an argv; MP4 parserhost starts the parser through proc, which has a cgroup (_linux.go) and a JobObject (_windows.go) file; MZ1 FuzzParseCSV/XLSX/HTML exist, are seeded and not skipped, and make fitness-migration-fuzz-nightly runs them 10 minutes each from the nightly workflow; lists parts whose code has not landed as pending, which is not a pass
 	go test ./tools/fitness/migrationparser
 	go run ./tools/fitness/migrationparser
 
