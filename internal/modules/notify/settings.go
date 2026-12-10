@@ -21,6 +21,7 @@ import (
 const (
 	UpdateSettingsActionID operation.ActionID = "notify.settings.update"
 	PermUpdateSettings     authz.Permission   = "notify.settings.update"
+	PermReadSettings       authz.Permission   = "notify.settings.read"
 	AuditSettingsUpdated   audit.Kind         = "notify.settings.updated"
 
 	// TargetClassSettings is the class of the target the permission is checked at: the tenant's mail settings.

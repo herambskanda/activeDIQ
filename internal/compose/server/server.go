@@ -166,6 +166,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return fmt.Errorf("server: egress: %w", err)
 	}
+	warnNoBlobDir(slog.Default(), cfg.BlobDir)
 	lateScopes := &rbac.LateReadScopes{}
 	deps := platform.Deps{DB: db, Jobs: jreg, Audit: ok.Chainer, Authz: authzr, ReadScopes: lateScopes, BlobDir: cfg.BlobDir,
 		StepUp: console.StepUp, Attestation: attest,

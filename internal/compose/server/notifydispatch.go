@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
+	"github.com/skenzeriq/activediq/internal/compose/config"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/egress"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
@@ -52,4 +54,13 @@ func startNotifyDispatch(ctx context.Context, db *store.DB, j *dispatchjob.Jobs,
 		return fmt.Errorf("server: schedule notify dispatch: %w", err)
 	}
 	return nil
+}
+
+// warnNoBlobDir logs, once at start-up, that report exports are off while no blob directory is set, and which
+// setting turns them on. Without it the first sign is a 503 on the first export (M2a-F5 S2).
+func warnNoBlobDir(l *slog.Logger, blobDir string) {
+	if blobDir != "" {
+		return
+	}
+	l.Warn("server: report exports are off: no blob directory is configured; set " + config.EnvBlobDir + " to an absolute directory the server can write")
 }

@@ -3278,6 +3278,88 @@
         "type": "string",
         "x-activediq-tag": "notify"
       },
+      "NotifyRelayView": {
+        "additionalProperties": false,
+        "description": "The SMTP relay as stored, with no secret.",
+        "properties": {
+          "from": {
+            "maxLength": 254,
+            "minLength": 3,
+            "type": "string"
+          },
+          "host": {
+            "maxLength": 253,
+            "minLength": 1,
+            "type": "string"
+          },
+          "passwordSet": {
+            "description": "True when a relay password is stored. The password itself is never returned.",
+            "type": "boolean"
+          },
+          "plaintextOptIn": {
+            "type": "boolean"
+          },
+          "port": {
+            "description": "The effective port (the default for the security mode when none was given).",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "security": {
+            "$ref": "#/components/schemas/NotifyRelayViewSecurity"
+          },
+          "username": {
+            "description": "The relay login name. Absent when no login is set.",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "port",
+          "security",
+          "from",
+          "plaintextOptIn",
+          "passwordSet"
+        ],
+        "type": "object",
+        "x-activediq-tag": "notify"
+      },
+      "NotifyRelayViewSecurity": {
+        "description": "As NotifyRelaySecurity, for answers. starttls upgrades a plaintext connection and refuses to continue without it; tls is implicit TLS; none is plaintext.",
+        "enum": [
+          "starttls",
+          "tls",
+          "none"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "notify"
+      },
+      "NotifySettings": {
+        "additionalProperties": false,
+        "description": "The mail settings as stored. Never a secret: the relay login password is reported only as passwordSet.",
+        "properties": {
+          "allowedDomains": {
+            "description": "Recipient domains that count as internal. At most 200.",
+            "items": {
+              "maxLength": 253,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "relay": {
+            "$ref": "#/components/schemas/NotifyRelayView"
+          }
+        },
+        "required": [
+          "allowedDomains"
+        ],
+        "type": "object",
+        "x-activediq-tag": "notify"
+      },
       "NotifySettingsResult": {
         "description": "The settings version written.",
         "properties": {
@@ -12243,8 +12325,48 @@
       }
     },
     "/notify/settings": {
+      "get": {
+        "description": "Returns the tenant's allowed recipient domains and its SMTP relay, as the Mail settings screen shows them. The answer holds no secret: a relay login is reported only as the user name (when one is set) and passwordSet, never the password. An absent relay means no mail server is set; reports and security alerts are then not e-mailed. A plain read needs the permission notify.settings.read and no step-up. Built-in roles that hold it: tenant owner and platform administrator; the helpdesk operator and the tier 0 administrator are refused with 403. Changing the settings is a separate permission (notify.settings.update, owner only), so a platform administrator sees the values read-only. Until slice S3 builds the read, this operation answers 501 Not Implemented on purpose (the contract is in place first); it never returns an invented value.",
+        "operationId": "getNotifySettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifySettings"
+                }
+              }
+            },
+            "description": "The current mail settings"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "Read the mail settings",
+        "tags": [
+          "notify"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-205"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "notify.settings.read"
+      },
       "put": {
-        "description": "Replaces the tenant's allowed recipient domains and SMTP relay, as the Action notify.settings.update. The body is the whole new state: a domain not listed is removed, and an absent relay clears the relay. A domain is a plain DNS name, matched exactly after IDNA; it never admits its subdomains. An empty list makes every address external. Plaintext SMTP (security none) needs plaintextOptIn true, and TLS security needs it false or absent. The change is audited with the previous and the new values; no credential is part of the settings. Needs a fresh multi-factor check: 401 StepUpRequired otherwise. The permission is held by the tenant owner and by no built-in role. Each accepted call writes a new settings version, even when the body equals the stored settings. A concurrent change of the settings answers 409.",
+        "description": "Replaces the tenant's allowed recipient domains and SMTP relay, as the Action notify.settings.update. The body is the whole new state: a domain not listed is removed, and an absent relay clears the relay. A domain is a plain DNS name, matched exactly after IDNA; it never admits its subdomains. An empty list makes every address external. Plaintext SMTP (security none) needs plaintextOptIn true, and TLS security needs it false or absent. The change is audited with the previous and the new values (field names for any secret, never its value). Needs a fresh multi-factor check: 401 StepUpRequired otherwise. The permission is held by the tenant owner and by no built-in role. Each accepted call writes a new settings version, even when the body equals the stored settings. A concurrent change of the settings answers 409.",
         "operationId": "updateNotifySettings",
         "requestBody": {
           "content": {
@@ -23660,7 +23782,7 @@
       "name": "helpdesk"
     },
     {
-      "description": "The tenant's mail settings. Allowed recipient domains and the SMTP relay; control-plane permission notify.settings.update, fresh step-up required.",
+      "description": "The tenant's mail settings. Allowed recipient domains and the SMTP relay; read with notify.settings.read; changes need the control-plane permission notify.settings.update and a fresh step-up.",
       "name": "notify"
     },
     {
