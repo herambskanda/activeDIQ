@@ -8,11 +8,11 @@ import (
 	"os"
 
 	"github.com/skenzeriq/activediq/internal/migrationparser"
+	"github.com/skenzeriq/activediq/internal/migrationparser/formats"
 )
 
 func main() {
-	// No format parser is registered yet: every job is answered with format_not_supported.
-	if err := migrationparser.Serve(os.Stdin, os.Stdout, map[string]migrationparser.ParseFunc{}); err != nil {
+	if err := migrationparser.Serve(os.Stdin, os.Stdout, formats.All()); err != nil {
 		fmt.Fprintln(os.Stderr, "migration-parser:", err)
 		os.Exit(1)
 	}

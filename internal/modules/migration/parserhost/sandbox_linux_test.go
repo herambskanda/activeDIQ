@@ -78,7 +78,7 @@ func sandboxed(t *testing.T) string {
 
 func run(h *parserhost.Host, input string) (map[string]string, error) {
 	got := map[string]string{}
-	err := h.Run(context.Background(), "job-1", "csv", strings.NewReader(input), func(r wire.Record) error {
+	err := h.Run(context.Background(), "job-1", wire.Job{Kind: "csv"}, strings.NewReader(input), func(r wire.Record) error {
 		got[r.Ref] = r.Name
 		return nil
 	})
@@ -176,14 +176,18 @@ func noGroupLeft(t *testing.T) {
 	}
 }
 
-// The shipped parser binary starts in the sandbox and refuses every format until its parser exists.
+// The shipped parser binary starts in the sandbox and parses a file there.
 func TestSandbox_ShippedBinary(t *testing.T) {
 	sandboxed(t)
 	bin := build(t, "ACTIVEDIQ_TEST_PARSER", "github.com/skenzeriq/activediq/cmd/migration-parser", "build")
-	err := newHost(t, bin, parserhost.Limits{}).Run(t.Context(), "job-2", "xlsx", strings.NewReader("PK"), func(wire.Record) error { return nil })
-	var b *parserhost.Breach
-	if !errors.As(err, &b) || b.Code != wire.CodeFormatNotSupported {
-		t.Fatalf("err = %v", err)
+	job := wire.Job{Kind: "csv", Secrets: wire.Secrets{Attrs: []string{"unicodePwd"}, Labels: []string{"password"}}}
+	var names []string
+	err := newHost(t, bin, parserhost.Limits{}).Run(t.Context(), "job-2", job, strings.NewReader("Name\r\nPC1\r\n"), func(r wire.Record) error {
+		names = append(names, r.Name)
+		return nil
+	})
+	if err != nil || len(names) != 1 || names[0] != "PC1" {
+		t.Fatalf("%q %v", names, err)
 	}
 }
 
@@ -198,7 +202,7 @@ func TestUnavailableRefusesWithoutReadingTheFile(t *testing.T) {
 		t.Fatalf("probe = %v", err)
 	}
 	src := &untouched{}
-	err := h.Run(t.Context(), "job-3", "csv", src, func(wire.Record) error { t.Fatal("a record"); return nil })
+	err := h.Run(t.Context(), "job-3", wire.Job{Kind: "csv"}, src, func(wire.Record) error { t.Fatal("a record"); return nil })
 	if !errors.Is(err, parserhost.ErrUnavailable) || src.read {
 		t.Fatalf("err = %v, source read = %v", err, src.read)
 	}

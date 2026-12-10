@@ -12,11 +12,14 @@ import (
 )
 
 // ParseFunc parses one file format. It reads the file from r and calls emit once per item. A *Rejected
-// error is reported to the host with its code.
-type ParseFunc func(r io.Reader, emit func(wire.Record) error) error
+// error is reported to the host with its code and location.
+type ParseFunc func(r io.Reader, job wire.Job, emit func(wire.Record) error) error
 
 // Rejected is a parser's typed refusal of a file.
-type Rejected struct{ Code string }
+type Rejected struct {
+	Code  string
+	Where wire.Location
+}
 
 func (e *Rejected) Error() string { return "migrationparser: file rejected: " + e.Code }
 
@@ -53,7 +56,7 @@ func Serve(in io.Reader, out io.Writer, parsers map[string]ParseFunc) error {
 		return send(wire.TypeError, wire.Failure{Code: wire.CodeFormatNotSupported})
 	}
 	n := 0
-	err = parse(body, func(r wire.Record) error {
+	err = parse(body, job, func(r wire.Record) error {
 		n++
 		return send(wire.TypeRecord, r)
 	})
@@ -63,7 +66,7 @@ func Serve(in io.Reader, out io.Writer, parsers map[string]ParseFunc) error {
 	var rej *Rejected
 	switch {
 	case errors.As(err, &rej):
-		return send(wire.TypeError, wire.Failure{Code: rej.Code})
+		return send(wire.TypeError, wire.Failure{Code: rej.Code, Where: rej.Where})
 	case err != nil:
 		return err
 	}

@@ -35,8 +35,11 @@ var parserReasons = map[string]bool{
 	parserhost.ParserDied: true, parserhost.ParserRejected: true,
 }
 
-// parserAbortKey marks the context of an abort that ParseJob itself runs.
+// parserAbortKey marks the context of an abort that ParseJob itself runs, and carries what only that path
+// may write into the audit event: the parser's refusal code and location (never a value of the file).
 type parserAbortKey struct{}
+
+type parserAbort struct{ reason, code, location string }
 
 // abortReasonAllowed: user and ttl are what a caller may say. A parser reason is accepted only from the
 // server's own parse path, so that no request can write "memory" into the audit of a job it ended itself.
@@ -44,7 +47,8 @@ func abortReasonAllowed(ctx context.Context, reason string) bool {
 	if reason == AbortReasonTTL || reason == AbortReasonUser {
 		return true
 	}
-	return parserReasons[reason] && ctx.Value(parserAbortKey{}) == reason
+	p, ok := ctx.Value(parserAbortKey{}).(parserAbort)
+	return ok && parserReasons[reason] && p.reason == reason
 }
 
 // AbortJobInput names the job and why it ends. Reason ttl is refused unless the TTL sweep has already
@@ -118,13 +122,22 @@ func AbortJob() (operation.Action, error) {
 					return nil, &operation.PlanRefusal{Code: "ttl_not_expired", Target: target}
 				}
 			}
+			diff := []operation.Change{
+				{Attribute: "state", Before: []string{j.State}, After: []string{"cancelled"}},
+				{Attribute: "reason", After: []string{in.Reason}},
+			}
+			if p, ok := ctx.Value(parserAbortKey{}).(parserAbort); ok && p.reason == in.Reason {
+				if p.code != "" {
+					diff = append(diff, operation.Change{Attribute: "code", After: []string{p.code}})
+				}
+				if p.location != "" {
+					diff = append(diff, operation.Change{Attribute: "location", After: []string{p.location}})
+				}
+			}
 			return []operation.TypedStep[abortPayload]{{
 				Plan: operation.StepPlan{
 					Target: target, Kind: string(AbortJobActionID),
-					Diff: []operation.Change{
-						{Attribute: "state", Before: []string{j.State}, After: []string{"cancelled"}},
-						{Attribute: "reason", After: []string{in.Reason}},
-					},
+					Diff:                diff,
 					Reversibility:       operation.Irreversible,
 					ReversibilityReason: "the upload and its key are destroyed; a job is not resumed",
 				},

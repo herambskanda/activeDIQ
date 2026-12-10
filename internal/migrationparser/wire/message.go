@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -16,8 +17,9 @@ type Hello struct {
 
 // Job tells the parser what it is about to read. It carries no tenant, job or file name.
 type Job struct {
-	Version int    `json:"version"`
-	Kind    string `json:"kind"`
+	Version int     `json:"version"`
+	Kind    string  `json:"kind"`
+	Secrets Secrets `json:"secrets,omitzero"`
 }
 
 // Done ends a successful parse. Records is the number of Record frames sent.
@@ -27,7 +29,57 @@ type Done struct {
 
 // Failure is a parser's typed refusal of a file. Code is from a closed vocabulary and never content.
 type Failure struct {
-	Code string `json:"code"`
+	Code  string   `json:"code"`
+	Where Location `json:"where,omitzero"`
+}
+
+// Location says where a file was refused. It never holds a value of the file.
+type Location struct {
+	// Entry is an archive entry name, quoted to printable ASCII by the parser: it is attacker text.
+	Entry string `json:"entry,omitzero"`
+	// Label is the entry of the secret list that matched.
+	Label  string `json:"label,omitzero"`
+	Sheet  int    `json:"sheet,omitzero"`
+	Row    int    `json:"row,omitzero"`
+	Column int    `json:"column,omitzero"`
+}
+
+// MaxEntry bounds Location.Entry.
+const MaxEntry = 256
+
+var labelRe = regexp.MustCompile(`^[a-z0-9 ]{0,100}$`)
+
+// Valid reports whether a Location received from a parser is within its bounds.
+func (l Location) Valid() bool {
+	if len(l.Entry) > MaxEntry || !labelRe.MatchString(l.Label) || l.Sheet < 0 || l.Row < 0 || l.Column < 0 {
+		return false
+	}
+	for i := range len(l.Entry) {
+		if l.Entry[i] < 0x20 || l.Entry[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+// String is the location as recorded in the audit trail; "" when there is none.
+func (l Location) String() string {
+	var p []string
+	if l.Entry != "" {
+		p = append(p, "entry="+l.Entry)
+	}
+	for _, n := range []struct {
+		name string
+		v    int
+	}{{"sheet", l.Sheet}, {"row", l.Row}, {"column", l.Column}} {
+		if n.v > 0 {
+			p = append(p, fmt.Sprintf("%s=%d", n.name, n.v))
+		}
+	}
+	if l.Label != "" {
+		p = append(p, "label="+l.Label)
+	}
+	return strings.Join(p, " ")
 }
 
 // CodeFormatNotSupported is the Failure of a kind the parser binary has no parser for.

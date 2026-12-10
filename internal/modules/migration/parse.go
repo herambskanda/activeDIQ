@@ -17,7 +17,7 @@ import (
 // ParserRunner parses a file outside this process: *parserhost.Host in the product. This module never
 // parses a byte of an imported file itself (AC-11).
 type ParserRunner interface {
-	Run(ctx context.Context, jobID, kind string, source io.Reader, emit func(wire.Record) error) error
+	Run(ctx context.Context, jobID string, parse wire.Job, source io.Reader, emit func(wire.Record) error) error
 }
 
 // ParseJob hands one job's quarantined file to a parser process and gives emit each item it returns,
@@ -74,13 +74,13 @@ func (s *Service) ParseJob(ctx context.Context, t tenant.ID, actor authority.Cha
 	}
 	defer plain.Close()
 
-	err = s.Parser.Run(ctx, jobID, job.Kind, plain, func(r wire.Record) error { return emit(itemOf(r)) })
+	err = s.Parser.Run(ctx, jobID, wire.Job{Kind: job.Kind, Secrets: SecretColumns()}, plain, func(r wire.Record) error { return emit(itemOf(r)) })
 	var breach *parserhost.Breach
 	if !errors.As(err, &breach) {
 		return err
 	}
 	// The end of the job does not depend on the caller still waiting.
-	end := context.WithValue(context.WithoutCancel(ctx), parserAbortKey{}, breach.Limit)
+	end := context.WithValue(context.WithoutCancel(ctx), parserAbortKey{}, parserAbort{breach.Limit, breach.Code, breach.Where.String()})
 	if aerr := s.runAbort(end, t, actor, jobID, breach.Limit); aerr != nil {
 		return errors.Join(err, fmt.Errorf("migration: abort the job: %w", aerr))
 	}

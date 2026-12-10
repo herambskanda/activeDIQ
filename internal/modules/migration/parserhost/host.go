@@ -85,6 +85,7 @@ const (
 type Breach struct {
 	Limit string // one of the names above
 	Code  string // the parser's code when Limit is ParserRejected
+	Where wire.Location
 }
 
 func (b *Breach) Error() string {
@@ -225,8 +226,8 @@ func (h *Host) release(jobID string) {
 //
 // Errors: ErrUnavailable (refused, nothing parsed), *Breach (the job is to be aborted), ctx.Err(), the
 // error of source or of emit.
-func (h *Host) Run(ctx context.Context, jobID, kind string, source io.Reader, emit func(wire.Record) error) error {
-	switch kind {
+func (h *Host) Run(ctx context.Context, jobID string, parse wire.Job, source io.Reader, emit func(wire.Record) error) error {
+	switch parse.Kind {
 	case "csv", "xlsx", "html":
 	default:
 		return ErrKind
@@ -258,7 +259,8 @@ func (h *Host) Run(ctx context.Context, jobID, kind string, source io.Reader, em
 		defer close(fed)
 		in := c.stdin()
 		defer in.Close()
-		job, err := wire.Encode(wire.Job{Version: wire.Version, Kind: kind})
+		parse.Version = wire.Version
+		job, err := wire.Encode(parse)
 		if err != nil || wire.Write(in, wire.TypeJob, job) != nil {
 			return // the child is gone; the reader says why
 		}
@@ -375,10 +377,10 @@ func (h *Host) collect(out io.Reader, endSent func() bool, emit func(wire.Record
 			return nil
 		case wire.TypeError:
 			var f wire.Failure
-			if wire.Decode(p, &f) != nil || !wire.ValidCode(f.Code) {
+			if wire.Decode(p, &f) != nil || !wire.ValidCode(f.Code) || !f.Where.Valid() {
 				return &Breach{Limit: OutputInvalid}
 			}
-			return &Breach{Limit: ParserRejected, Code: f.Code}
+			return &Breach{Limit: ParserRejected, Code: f.Code, Where: f.Where}
 		default:
 			return &Breach{Limit: OutputInvalid}
 		}

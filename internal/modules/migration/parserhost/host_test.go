@@ -60,7 +60,7 @@ func serve(parse migrationparser.ParseFunc) func(io.Reader, io.Writer) error {
 	}
 }
 
-func count(r io.Reader, emit func(wire.Record) error) error {
+func count(r io.Reader, _ wire.Job, emit func(wire.Record) error) error {
 	b, err := io.ReadAll(r)
 	if err != nil {
 		return err
@@ -69,7 +69,7 @@ func count(r io.Reader, emit func(wire.Record) error) error {
 }
 
 func do(h *Host, src io.Reader) (names []string, err error) {
-	err = h.Run(context.Background(), "job", "csv", src, func(r wire.Record) error {
+	err = h.Run(context.Background(), "job", wire.Job{Kind: "csv"}, src, func(r wire.Record) error {
 		names = append(names, r.Name)
 		return nil
 	})
@@ -128,6 +128,8 @@ func TestOutputIsRefusedUnlessItMatchesTheSchema(t *testing.T) {
 		"after done":        {{"done", `{"records":0}`}, {"record", ok}},
 		"second hello":      {{"hello", `{"version":1}`}},
 		"bad error code":    {{"error", `{"code":"Has Content"}`}},
+		"raw entry name":    {{"error", `{"code":"zip_ratio","where":{"entry":"a\u000ab"}}`}},
+		"label with text":   {{"error", `{"code":"secret_column","where":{"label":"Hunter2!"}}`}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := fake(t, Limits{}, func(in io.Reader, out io.Writer) error {
@@ -169,7 +171,7 @@ func TestSourceAndConsumerErrorsAreNotBreaches(t *testing.T) {
 	if !errors.Is(err, boom) || errors.As(err, &b) {
 		t.Fatalf("source: %v", err)
 	}
-	err = h.Run(context.Background(), "job", "csv", strings.NewReader("a"), func(wire.Record) error { return boom })
+	err = h.Run(context.Background(), "job", wire.Job{Kind: "csv"}, strings.NewReader("a"), func(wire.Record) error { return boom })
 	if !errors.Is(err, boom) || errors.As(err, &b) {
 		t.Fatalf("emit: %v", err)
 	}
@@ -183,7 +185,7 @@ func TestOneParserPerJobAndAQueueBehindTheCeiling(t *testing.T) {
 	release := make(chan struct{})
 	running := make(chan struct{})
 	var once sync.Once
-	h := fake(t, Limits{}, serve(func(r io.Reader, _ func(wire.Record) error) error {
+	h := fake(t, Limits{}, serve(func(r io.Reader, _ wire.Job, _ func(wire.Record) error) error {
 		once.Do(func() { close(running) })
 		<-release
 		_, err := io.Copy(io.Discard, r)
@@ -197,7 +199,7 @@ func TestOneParserPerJobAndAQueueBehindTheCeiling(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	err := h.Run(ctx, "other", "csv", strings.NewReader("a"), func(wire.Record) error { return nil })
+	err := h.Run(ctx, "other", wire.Job{Kind: "csv"}, strings.NewReader("a"), func(wire.Record) error { return nil })
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("queued job: %v", err)
 	}
@@ -209,7 +211,7 @@ func TestOneParserPerJobAndAQueueBehindTheCeiling(t *testing.T) {
 
 func TestKindAndLimits(t *testing.T) {
 	h := fake(t, Limits{}, serve(count))
-	if err := h.Run(context.Background(), "j", "db_dump", strings.NewReader(""), nil); !errors.Is(err, ErrKind) {
+	if err := h.Run(context.Background(), "j", wire.Job{Kind: "db_dump"}, strings.NewReader(""), nil); !errors.Is(err, ErrKind) {
 		t.Fatalf("db_dump: %v", err)
 	}
 	if h.limits != DefaultLimits() || h.limits.MemoryBytes != 512<<20 || h.limits.WallTime != 30*time.Minute {

@@ -33,7 +33,7 @@ func fact(emit func(wire.Record) error, ref string, value any) error {
 	return emit(wire.Record{Ref: ref, Kind: "probe", Name: fmt.Sprint(value), Declared: wire.DeclaredExact})
 }
 
-func probeParse(r io.Reader, emit func(wire.Record) error) error {
+func probeParse(r io.Reader, _ wire.Job, emit func(wire.Record) error) error {
 	raw, err := io.ReadAll(r)
 	if err != nil {
 		return err

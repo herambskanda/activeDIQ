@@ -21,12 +21,12 @@ type runner struct {
 	read string
 }
 
-func (r *runner) Run(_ context.Context, _, kind string, source io.Reader, emit func(wire.Record) error) error {
+func (r *runner) Run(_ context.Context, _ string, job wire.Job, source io.Reader, emit func(wire.Record) error) error {
 	b, err := io.ReadAll(source)
 	if err != nil {
 		return err
 	}
-	r.read = kind + ":" + string(b)
+	r.read = job.Kind + ":" + string(b)
 	if err := emit(wire.Record{Ref: "r1", Kind: "report", Name: "n", Declared: wire.DeclaredExact}); err != nil {
 		return err
 	}
