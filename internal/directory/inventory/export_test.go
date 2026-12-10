@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"context"
+	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/report"
@@ -95,4 +96,20 @@ func (r *ObjectHistoryReader) HistoryStatement(scope authz.ReadScope, req Object
 	}
 	sql, args := st.Statement()
 	return sql, args, nil
+}
+
+// StatusQueries compiles the derived-state read of SearchMetadata twice, as it runs and without its Subjects
+// restriction, so a test can prove the restriction changes no row.
+func (s *Searcher) StatusQueries(scope authz.ReadScope, now time.Time, conns, guids []authz.ObjectID) (restricted, open reportsql.Query, max int, err error) {
+	rq, max, err := s.statusRequest(conns, guids)
+	if err != nil {
+		return restricted, open, 0, err
+	}
+	in := reportsql.Inputs{Now: now, Limit: max}
+	if restricted, err = reportsql.Compile(rq, s.users, scope, in); err != nil {
+		return restricted, open, 0, err
+	}
+	rq.Subjects = nil
+	open, err = reportsql.Compile(rq, s.users, scope, in)
+	return restricted, open, max, err
 }
