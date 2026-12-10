@@ -2,9 +2,11 @@ package connection_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
+	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -31,7 +33,8 @@ func TestActivationHookRunsOnlyForARealActivation(t *testing.T) {
 		ctx := context.Background()
 		cl := &fakeClient{}
 		h := &hookRec{}
-		svc, err := connection.NewService(e.reg, cl, &recorder{}, connection.WithActivationHook(h))
+		rec := &recorder{}
+		svc, err := connection.NewService(e.reg, cl, rec, connection.WithActivationHook(h))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -48,21 +51,25 @@ func TestActivationHookRunsOnlyForARealActivation(t *testing.T) {
 			t.Fatalf("a refused activation told the hook: %v", h.got)
 		}
 
+		// A refusing hook, on an activation that verifies inline: the run is kept, the connection is a
+		// draft again (never stranded in verifying) and the denial is audited.
 		cl.set(passing(), nil)
-		h.fail = context.DeadlineExceeded
-		if _, err := svc.Activate(ctx, e.a, c.ID, human("alice")); err == nil {
-			t.Fatal("a failing hook did not fail the activation")
-		}
-		if got, err := e.reg.Get(ctx, e.a, c.ID); err != nil || got.State == connection.StateActive {
-			t.Fatalf("the activation was not rolled back with its hook: %v %v", got.State, err)
+		h.fail = &connection.ActivationDeniedError{Privilege: "objects.read"}
+		var denied *connection.ActivationDeniedError
+		for _, id := range []connection.ID{c.ID, c.ID} { // inline run, then the fresh-result path
+			if _, err := svc.Activate(ctx, e.a, id, human("alice")); !errors.As(err, &denied) {
+				t.Fatalf("hook refusal = %v", err)
+			}
+			got, err := e.reg.Get(ctx, e.a, id)
+			if err != nil || got.State != connection.StateDraft || got.LastVerificationID == "" {
+				t.Fatalf("after a refusing hook: %v %q %v", got.State, got.LastVerificationID, err)
+			}
+			if last := rec.evs[len(rec.evs)-1]; last.Kind != connection.AuditActivated || last.Outcome != audit.Denied {
+				t.Fatalf("last audit event = %s %v, want a denied activation", last.Kind, last.Outcome)
+			}
 		}
 
-		// The stranded run is returned to draft (the sweep does this in production); the next activation
-		// succeeds and the hook hears of it exactly once.
 		h.fail = nil
-		if _, err := e.reg.Transition(ctx, e.a, c.ID, connection.StateVerifying, connection.StateDraft); err != nil {
-			t.Fatal(err)
-		}
 		cl.set(passing(), nil)
 		if _, err := svc.Activate(ctx, e.a, c.ID, human("alice")); err != nil {
 			t.Fatal(err)

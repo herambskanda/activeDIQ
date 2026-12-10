@@ -162,6 +162,26 @@ func (s *Store) CreateEntra(ctx context.Context, st step.Step, tid tenant.ID, in
 	return s.createEntra(ctx, st.Tx(), tid, in)
 }
 
+// CreateConnectorLocal inserts a connector_local reference under the given id, in the Step's
+// transaction: the keytab it stands for lives on the connector host, so the row holds no secret. It is
+// born pending and unbound; the caller binds it.
+func (s *Store) CreateConnectorLocal(ctx context.Context, st step.Step, tid tenant.ID, id string) error {
+	if err := st.Valid(); err != nil {
+		return err
+	}
+	if tid.IsZero() {
+		return fail(credential.Invalid, nil)
+	}
+	if err := checkID(id); err != nil {
+		return err
+	}
+	if _, err := st.Tx().Exec(ctx, `INSERT INTO public.directory_credentials (tenant_id, id, kind, state)
+		VALUES ($1::uuid, $2::uuid, 'connector_local', 'pending')`, tid.String(), id); err != nil {
+		return dbErr(err)
+	}
+	return nil
+}
+
 // AttachCertificate is the Step-taking write of AttachCertificate: it runs in the Step's transaction (ADR-0005 rule 10).
 func (s *Store) AttachCertificate(ctx context.Context, st step.Step, id string, certDER []byte) (credential.Metadata, error) {
 	if err := st.Valid(); err != nil {

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
+	"github.com/skenzeriq/activediq/internal/connector/credential/sealed"
 	"github.com/skenzeriq/activediq/internal/directory"
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
@@ -173,6 +174,9 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 		Facts: dirClient, Keys: keys.NewStore(kekp).KeySource(), Throttle: ps, Mail: &mail.Sender{Dialer: mailEgress},
 		Runner: ok.Runner, OwnerStatus: accountOwnerStatus{}, Deliveries: deliveries, Accounts: accountMail{}}
 	dirSvc := directoryServices(db)
+	// The connection routes: the credential binding now, the lifecycle service once the sync kernel exists.
+	dirSvc.Lifecycle = &connection.LateService{}
+	dirSvc.Credentials = credentialRefs{&sealed.Store{Keys: keys.NewStore(kekp).KeySource()}}
 	dirSvc.Source, dirSvc.Reads = csrc, reads // the connector transport the directory module's user search reads over
 	perDCTr, err := client.NewGRPCPerDCTransport(csrc)
 	if err != nil {
@@ -284,6 +288,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
+	dirSvc.Lifecycle.Bind(connKernel.Service)
 	// The tenant, its data key and its audit genesis exist before anything listens or the worker claims.
 	tid, err := bootstrapTenant(ctx, cfg, db, ok.Chainer, kekp, jreg)
 	if err != nil {

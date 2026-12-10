@@ -17,13 +17,26 @@ import (
 // ModuleID is the module's ID, its OpenAPI tag and its web module ID.
 const ModuleID module.ID = "connections"
 
+// ReadPermission reads the connections and their health. No step-up: it is a read and carries no secret.
+const ReadPermission authz.Permission = "connections.read"
+
+// ManagePermission creates and activates a directory connection. It needs a fresh step-up: creating or
+// changing a connection or its credential re-points A2 (TM section 7.4, policy.yaml stepUp).
+const ManagePermission authz.Permission = "connections.manage"
+
+// VerifyPermission starts the onboarding verification of a draft connection (spec FR-16). No step-up: the
+// run writes nothing to the directory.
+const VerifyPermission authz.Permission = "connections.verify"
+
 // Module is the connections module.
-type Module struct{ deps platform.Deps }
+type Module struct {
+	deps platform.Deps
+	dir  directory.Services
+}
 
 // New builds the module. Every module constructor receives the same two values (ADR-0003 rule 4).
 func New(deps platform.Deps, dir directory.Services) *Module {
-	_ = dir
-	return &Module{deps: deps}
+	return &Module{deps: deps, dir: dir}
 }
 
 // ID implements module.Module.
@@ -44,6 +57,8 @@ func (m *Module) Register(r *module.Registrar) error {
 		return err
 	}
 	if ok {
+		h.Registry, h.Lifecycle, h.Inventory = m.dir.Connection, m.dir.Lifecycle, m.dir.Inventory
+		h.Runner, h.StepUp = m.deps.Runner, sessionStepUp{m.deps.StepUp}
 		if err := r.API(api.Bind(h)); err != nil {
 			return err
 		}
@@ -82,6 +97,13 @@ func (m *Module) Register(r *module.Registrar) error {
 		if err := r.Action(l); err != nil {
 			return err
 		}
+	}
+	cr, err := CreateConnectionAction(m.dir.Credentials)
+	if err != nil {
+		return err
+	}
+	if err := r.Action(cr); err != nil {
+		return err
 	}
 	return nil
 }

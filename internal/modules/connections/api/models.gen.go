@@ -252,8 +252,8 @@ func (v *Connection) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 
 // ConnectionCreate: What createConnection needs. transport is required for ad_forest and must be absent for entra_tenant. There is no field for a secret.
 type ConnectionCreate struct {
-	// The directory credential to bind, by id. A reference, never material.
-	CredentialID apitypes.UUID             `json:"credentialId"`
+	// The directory credential to bind, by id. A reference, never material. Omit it for an AD forest to have the server generate a connector-local reference. Required for an Entra tenant.
+	CredentialID *apitypes.UUID            `json:"credentialId,omitzero"`
 	DisplayName  string                    `json:"displayName"`
 	Kind         ConnectionKindInput       `json:"kind"`
 	Transport    *ConnectionTransportInput `json:"transport,omitzero"`
@@ -336,13 +336,8 @@ func (v *ConnectionCreate) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 // null on a non-nullable member, bounds, patterns and closed enums.
 func (v *ConnectionCreate) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 	// credentialId
-	if v.p.Decoded() {
-		if !v.p.Has(0) {
-			errs.Required(at, "credentialId")
-		}
-		if v.p.IsNull(0) {
-			errs.NullNotAllowed(at, "credentialId")
-		}
+	if v.p.Decoded() && v.p.IsNull(0) {
+		errs.NullNotAllowed(at, "credentialId")
 	}
 	// displayName
 	if v.p.Decoded() {
@@ -1370,18 +1365,19 @@ func (v *VerificationCheck) Validate(at jsontext.Pointer, errs *apitypes.Errors)
 	}
 }
 
-// VerificationKind: Why the run happened. verifyConnection records onboarding runs.
+// VerificationKind: Why the run happened. verifyConnection records onboarding runs; activateConnection records an activation run when it has to verify inline.
 type VerificationKind string
 
 const (
 	VerificationKindOnboarding VerificationKind = "onboarding"
+	VerificationKindActivation VerificationKind = "activation"
 )
 
 // Valid reports whether v is a value this build knows. Clients and responses may carry others
 // (the enum is open), so no generated code rejects an unknown value.
 func (v VerificationKind) Valid() bool {
 	switch v {
-	case VerificationKindOnboarding:
+	case VerificationKindOnboarding, VerificationKindActivation:
 		return true
 	}
 	return false

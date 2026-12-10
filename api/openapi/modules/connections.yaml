@@ -12,10 +12,11 @@ paths:
       description: >-
         Creates a connection in the draft state (DM-10, spec L1) and answers it with its id. Nothing is read
         from the directory and nothing is activated: the connection has no directoryIdentity until a
-        verification (verifyConnection) reads it. The connection binds an existing directory credential by
-        credentialId (a gMSA, a keytab reference or an Entra certificate registered through the credential
-        flow); this operation never accepts a password, keytab or key, so a secret cannot travel in this
-        body. An AD forest needs transport ldaps or starttls, and an Entra tenant takes none. There is no
+        verification (verifyConnection) reads it. The connection binds an existing directory credential when
+        credentialId is supplied (a gMSA, a keytab reference or an Entra certificate registered through the
+        credential flow), otherwise the server generates a connector-local reference (AD forests only; the
+        keytab stays on the connector host). This operation never accepts a password, keytab or key, so a
+        secret cannot travel in this body. An AD forest needs transport ldaps or starttls, and an Entra tenant takes none. There is no
         option to skip certificate validation. Needs a fresh step-up (TM section 7.4, directory credential or
         connection changes). The Idempotency-Key is the request ID of the audit event: a retry with the same
         key and body answers the connection already created and changes nothing, and the same key with a
@@ -135,8 +136,8 @@ paths:
         draft whatever the verdict (DM-10.I10); it never activates. A verdict of pass needs every required
         check answered, and an over-privilege or read-sufficiency question that could not be answered is
         could_not_verify, never a pass. The run is synchronous: the answer is the completed run, and a run
-        that did not complete (the connector stream ended without its completion message) is answered 503,
-        records no result and can be repeated. A connection that is not a draft answers 409 wrong_state.
+        that did not complete (the connector stream ended without its completion message) is answered 503, is
+        recorded as a failed run (DM-10.I10) and can be repeated with a new Idempotency-Key. A connection that is not a draft answers 409 wrong_state.
         Reasons and messages never carry a DN, object name, account name, directory result text or secret;
         the objects behind a finding are read through the findings view, which needs connections.verify and
         is not part of this answer. The Idempotency-Key is the request ID of the audit events: a retry with
@@ -196,6 +197,83 @@ paths:
                       reason: null
                       message: null
                       findingCount: 0
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "422":
+          $ref: shared/problems.yaml#/components/responses/IdempotencyKeyReuse
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+        "503":
+          $ref: shared/problems.yaml#/components/responses/DirectoryUnavailable
+  /connections/{connectionId}/activate:
+    post:
+      tags: [connections]
+      operationId: activateConnection
+      summary: Activate a draft connection
+      description: >-
+        Moves a draft connection to active (DM-10 L4). Activation needs a passing verification at most 15
+        minutes old (FR-17); when the newest one is older or there is none, the connection is verified inline
+        first. A refused activation leaves the connection in draft and answers 409: code is the refusal
+        reason and errors names each check that did not pass (pointer /checks/V7, code the check's reason,
+        detail its title). A connection that is not a draft answers 409 wrong_state. An activator who may not
+        be granted what activation grants answers 403 naming the privilege, and nothing is activated. A run
+        that did not complete answers 503. The Idempotency-Key is the request ID of the audit events: a retry
+        with the same key never starts a second inline verification. Needs a fresh step-up.
+      x-permission: connections.manage
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 1024
+      x-activediq-parity: [ADM-002]
+      parameters:
+        - $ref: modules/connections.yaml#/components/parameters/ConnectionId
+        - $ref: modules/connections.yaml#/components/parameters/ConnectionIdempotencyKey
+      responses:
+        "200":
+          description: The active connection and the run that qualified it
+          content:
+            application/json:
+              schema:
+                $ref: modules/connections.yaml#/components/schemas/ConnectionVerificationResult
+              example:
+                connection:
+                  id: 3f0c8a52-6a1e-4c1b-9d57-2a7b1e5c9a10
+                  kind: ad_forest
+                  displayName: corp.example.com
+                  state: active
+                  transport: ldaps
+                  directoryIdentity: 0b4f1c3e-52d7-4a68-9e0b-6c1d7a3f8e25
+                  credentialId: 7b1d4e90-3c52-4f0a-8a61-0e2f9d6c4b13
+                  lastVerificationId: 5d2a9c71-8e34-4b06-a1f7-3c9e0d5b6a42
+                  verifiedAt: "2026-11-15T13:41:12Z"
+                  createdAt: "2026-11-15T13:40:00Z"
+                  updatedAt: "2026-11-15T13:42:00Z"
+                verification:
+                  id: 5d2a9c71-8e34-4b06-a1f7-3c9e0d5b6a42
+                  kind: onboarding
+                  verdict: pass
+                  startedAt: "2026-11-15T13:41:02Z"
+                  completedAt: "2026-11-15T13:41:12Z"
+                  checkListVersion: 1
+                  checks:
+                    - check: V1
+                      title: Locate
+                      outcome: pass
+                      reason: null
+                      message: null
+                      findingCount: 0
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
         "401":
           $ref: shared/problems.yaml#/components/responses/Unauthenticated
         "403":
@@ -481,7 +559,7 @@ components:
         What createConnection needs. transport is required for ad_forest and must be absent for
         entra_tenant. There is no field for a secret.
       type: object
-      required: [kind, displayName, credentialId]
+      required: [kind, displayName]
       additionalProperties: false
       properties:
         kind:
@@ -491,7 +569,9 @@ components:
           minLength: 1
           maxLength: 200
         credentialId:
-          description: The directory credential to bind, by id. A reference, never material.
+          description: >-
+            The directory credential to bind, by id. A reference, never material. Omit it for an AD forest to
+            have the server generate a connector-local reference. Required for an Entra tenant.
           type: string
           format: uuid
         transport:
@@ -535,10 +615,12 @@ components:
           type: string
           format: date-time
     VerificationKind:
-      description: Why the run happened. verifyConnection records onboarding runs.
+      description: >-
+        Why the run happened. verifyConnection records onboarding runs; activateConnection records an
+        activation run when it has to verify inline.
       type: string
       x-activediq-enum: open
-      enum: [onboarding]
+      enum: [onboarding, activation]
     VerificationVerdict:
       description: pass, refused (over-privilege only, overridable), could_not_verify or failed.
       type: string

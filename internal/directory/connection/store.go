@@ -57,9 +57,9 @@ func (Store) Create(ctx context.Context, tx store.Tx, n New) (Connection, error)
 	if err := requireTenant(ctx, tx); err != nil {
 		return Connection{}, err
 	}
-	row := tx.QueryRow(ctx, `INSERT INTO public.connections (tenant_id, kind, display_name, credential_id, transport_security)
-		VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1, $2, $3::uuid, NULLIF($4, ''))
-		RETURNING `+columns, string(n.Kind), n.DisplayName, string(n.CredentialID), string(n.Transport))
+	row := tx.QueryRow(ctx, `INSERT INTO public.connections (tenant_id, id, kind, display_name, credential_id, transport_security)
+		VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, COALESCE(NULLIF($5, '')::uuid, gen_random_uuid()), $1, $2, $3::uuid, NULLIF($4, ''))
+		RETURNING `+columns, string(n.Kind), n.DisplayName, string(n.CredentialID), string(n.Transport), string(n.ID))
 	c, err := scan(row)
 	if err != nil {
 		return Connection{}, fmt.Errorf("connection: create: %w", err)
@@ -289,6 +289,15 @@ func (r *Registry) Create(ctx context.Context, tid tenant.ID, n New) (c Connecti
 func (r *Registry) Get(ctx context.Context, tid tenant.ID, id ID) (c Connection, err error) {
 	err = r.with(ctx, tid, func(ctx context.Context, tx store.Tx) (e error) { c, e = r.s.Get(ctx, tx, id); return })
 	return c, err
+}
+
+// Verification returns one recorded run of the connection, with its findings.
+func (r *Registry) Verification(ctx context.Context, tid tenant.ID, id ID, vid VerificationID) (v Verification, err error) {
+	err = r.with(ctx, tid, func(ctx context.Context, tx store.Tx) (e error) {
+		v, e = r.s.GetVerification(ctx, tx, id, vid, true)
+		return
+	})
+	return v, err
 }
 
 // Bindings returns the connection's bindings that are not removed, in routing order, for the tenant.
