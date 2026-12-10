@@ -16,13 +16,19 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/migrationparser/wire"
 	"github.com/skenzeriq/activediq/internal/modules/migration/parserhost"
+	"github.com/skenzeriq/activediq/internal/platform/confine"
+	"github.com/skenzeriq/activediq/internal/platform/prochardening"
 )
 
 // requireEnv forbids the skip: `make test-parser-sandbox` sets it.
 const requireEnv = "ACTIVEDIQ_REQUIRE_PARSER_SANDBOX"
 
 func TestMain(m *testing.M) {
-	parserhost.SandboxStage(os.Args) // the test binary is the program that hosts parsers here
+	// The server is non-dumpable before it starts a parser; the test is too, or it would prove less.
+	if err := prochardening.Apply(os.Getenv); err != nil {
+		panic(err)
+	}
+	confine.Stage(os.Args) // the test binary is the program that hosts parsers here
 	os.Exit(m.Run())
 }
 
@@ -93,7 +99,7 @@ func TestSandbox_ConnectAndWriteFailInsideTheChild(t *testing.T) {
 			t.Errorf("%s = %q, want a failure", ref, got[ref])
 		}
 	}
-	for ref, want := range map[string]string{"root": "parser", "pid": "1", "no_new_privs": "1", "capabilities": "0"} {
+	for ref, want := range map[string]string{"root": "confined", "pid": "1", "no_new_privs": "1", "capabilities": "0", "core_limit": "0"} {
 		if got[ref] != want {
 			t.Errorf("%s = %q, want %q", ref, got[ref], want)
 		}

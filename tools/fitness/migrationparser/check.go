@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -118,6 +119,13 @@ func modulePath(root string) string {
 	return ""
 }
 
+func isFormatParser(g goFile) bool {
+	if under(g.rel, parserDir) && !under(g.rel, wireDir) && under2(g.rel) != parserDir {
+		return true
+	}
+	return slices.ContainsFunc(g.imports(), func(imp string) bool { return matches(imp, moduleBanned) || matches(imp, documentLibs) })
+}
+
 // Check runs MP1-MP4 and MZ1 on the tree at root. pending lists parts whose subject does not exist yet.
 func Check(root string) (violations, pending []string, err error) {
 	files, err := loadGo(root)
@@ -166,19 +174,47 @@ func Check(root string) (violations, pending []string, err error) {
 					add("MP3", g.rel, "imports %s: only %s may start or signal a process", imp, hostDir)
 				}
 			}
+			// MP2: the parser tree takes nothing from the repository but its own packages, so that no database
+			// driver, secret or server code comes in through one of them.
+			if inParser(g.rel) && mod != "" && (imp == mod || strings.HasPrefix(imp, mod+"/")) && !under(local, parserDir) {
+				add("MP2", g.rel, "the parser process imports %s: of this repository it may import only %s and its own packages under %s", imp, wireDir, parserDir)
+			}
 			// MP2: the parser process sandbox.
 			if inParser(g.rel) && matches(imp, sandboxBanned) {
 				add("MP2", g.rel, "the parser process imports %s: it has no network, no child process, no database and no file-system write (ADR-0002 parser-process amendment)", imp)
 			}
 		}
+		// A dot import hides the package of every call, so no rule below could see it.
+		if under(g.rel, moduleDir) || inParser(g.rel) {
+			rule := "MP3"
+			if inParser(g.rel) {
+				rule = "MP2"
+			}
+			for _, p := range []string{"os", "os/exec"} {
+				if slices.Contains(importNames(g, p), ".") {
+					add(rule, g.rel, "dot-imports %s: calls into it must be visible by package name", p)
+				}
+			}
+			if !under(g.rel, hostDir) {
+				osNames := importNames(g, "os")
+				ast.Inspect(g.file, func(n ast.Node) bool {
+					if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "StartProcess" {
+						if id, ok := sel.X.(*ast.Ident); ok && slices.Contains(osNames, id.Name) {
+							add("MP3", g.rel, "os.StartProcess at %s: only %s may start a process", g.fset.Position(sel.Pos()), hostDir)
+						}
+					}
+					return true
+				})
+			}
+		}
 		if inParser(g.rel) {
-			osName := osImportName(g)
+			osNames := importNames(g, "os")
 			ast.Inspect(g.file, func(n ast.Node) bool {
 				sel, ok := n.(*ast.SelectorExpr)
 				if !ok {
 					return true
 				}
-				if id, ok := sel.X.(*ast.Ident); ok && osName != "" && id.Name == osName && osWrites[sel.Sel.Name] {
+				if id, ok := sel.X.(*ast.Ident); ok && slices.Contains(osNames, id.Name) && osWrites[sel.Sel.Name] {
 					add("MP2", g.rel, "os.%s at %s: the parser process writes nothing to the file system", sel.Sel.Name, g.fset.Position(sel.Pos()))
 				}
 				return true
@@ -186,6 +222,7 @@ func Check(root string) (violations, pending []string, err error) {
 		}
 		// MP3: no shell in any exec argv.
 		if under(g.rel, moduleDir) || inParser(g.rel) {
+			execNames := importNames(g, "os/exec")
 			ast.Inspect(g.file, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok {
@@ -195,7 +232,7 @@ func Check(root string) (violations, pending []string, err error) {
 				if !ok || (sel.Sel.Name != "Command" && sel.Sel.Name != "CommandContext") {
 					return true
 				}
-				if id, ok := sel.X.(*ast.Ident); !ok || id.Name != "exec" {
+				if id, ok := sel.X.(*ast.Ident); !ok || !slices.Contains(execNames, id.Name) {
 					return true
 				}
 				for _, a := range call.Args {
@@ -247,8 +284,9 @@ func Check(root string) (violations, pending []string, err error) {
 		}
 	}
 
-	// MZ1.
-	if len(parserSrc) == 0 {
+	// MZ1. Its subject is a format parser, not the process skeleton: a package of the parser tree besides the
+	// root and the wire, or a parsing library anywhere in the tree.
+	if !slices.ContainsFunc(parserSrc, isFormatParser) {
 		pending = append(pending, "MZ1 FF-SP5 importer fuzz targets and nightly run (no parser yet: S3; dump format S13)")
 	} else {
 		vs = append(vs, checkFuzz(root, files)...)
@@ -263,16 +301,19 @@ func Check(root string) (violations, pending []string, err error) {
 	return vs, pending, nil
 }
 
-func osImportName(g goFile) string {
+// importNames returns the names a file gives the package: its own name, an alias, or "." for a dot import.
+func importNames(g goFile, path string) []string {
+	var out []string
 	for _, im := range g.file.Imports {
-		if p, _ := strconv.Unquote(im.Path.Value); p == "os" {
+		if p, _ := strconv.Unquote(im.Path.Value); p == path {
 			if im.Name != nil {
-				return im.Name.Name
+				out = append(out, im.Name.Name)
+			} else {
+				out = append(out, path[strings.LastIndex(path, "/")+1:])
 			}
-			return "os"
 		}
 	}
-	return ""
+	return out
 }
 
 var fuzzTimeRE = regexp.MustCompile(`-fuzz-?time[= ]+([0-9a-z.]+)`)

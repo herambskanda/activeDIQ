@@ -62,3 +62,7 @@ tier: server
 ## Not here (follow-ups)
 
 The `platform/jobs` kind that runs a released job (no body exists until a parser does), the OpenAPI operations and HTTP handlers (`api-engineer`), closing a project, cancelling a job, the HTTP upload endpoint and a quarantine store implementing `QuarantineSink`, retention of rejected rows, and operator-lowerable limits.
+
+## Parser process (M2c-F5 S2)
+
+`migration/parserhost` starts `cmd/migration-parser` (shipped next to the server) once per job; frames and record schema are `internal/migrationparser/wire`; `Service.ParseJob` aborts and audits a breach. Linux: cgroup v2 delegated to the server (systemd `Delegate=yes`; no unit ships yet), unprivileged user namespaces allowed (Ubuntu 24.04 needs an AppArmor `userns` rule), else refused. Windows: Job Object and AppContainer (untested). Not composed in production until S3. Proof: `make test-parser-sandbox`.

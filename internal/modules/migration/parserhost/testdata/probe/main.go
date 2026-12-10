@@ -112,11 +112,16 @@ func attempts(args []string, emit func(wire.Record) error) error {
 	if err := unix.Capget(&unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}, &caps[0]); err != nil {
 		return err
 	}
+	var core unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_CORE, &core); err != nil {
+		return err
+	}
 	for ref, v := range map[string]any{
+		"core_limit":       core.Max,
 		"connect_host":     dial("tcp", args[0]),
 		"connect_external": dial("tcp", "192.0.2.1:80"),
 		"write_new":        write("/evil"),
-		"write_self":       write("/parser"),
+		"write_self":       write("/confined"),
 		"write_host_dir":   write(args[1] + "/evil"),
 		"mkdir":            outcome(os.Mkdir("/d", 0o700)),
 		"mount":            outcome(unix.Mount("tmpfs", "/", "tmpfs", 0, "")),

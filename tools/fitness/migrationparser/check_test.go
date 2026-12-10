@@ -128,6 +128,63 @@ func TestMP2_ParserSandbox(t *testing.T) {
 	}
 }
 
+func TestMZ1_WaitsForAFormatParserNotTheSkeleton(t *testing.T) {
+	f := full()
+	for _, p := range []string{"internal/migrationparser/csv/csv.go", "internal/migrationparser/fuzz_test.go", "tools/ci/ci.mk"} {
+		delete(f, p)
+	}
+	f["internal/migrationparser/serve.go"] = "package migrationparser\n"
+	vs, pending := run(t, f)
+	if len(vs) != 0 || !strings.Contains(strings.Join(pending, "\n"), "MZ1") {
+		t.Fatalf("violations %q, pending %q", vs, pending)
+	}
+	for path, body := range map[string]string{
+		"internal/migrationparser/html/html.go": "package htmlp\n",
+		"internal/migrationparser/csv.go":       "package migrationparser\n\nimport _ \"encoding/csv\"\n",
+		"cmd/migration-parser/xlsx.go":          "package main\n\nimport _ \"archive/zip\"\n",
+	} {
+		f[path] = body
+		vs, _ = run(t, f)
+		wantRule(t, vs, "MZ1")
+		delete(f, path)
+	}
+}
+
+func TestMP2_RepositoryImportsAreTheWireOnly(t *testing.T) {
+	for _, imp := range []string{"fx/internal/platform/store", "fx/internal/platform/secret", "fx/internal/modules/migration"} {
+		f := full()
+		f["internal/migrationparser/csv/bad.go"] = "package csvp\n\nimport _ \"" + imp + "\"\n"
+		vs, _ := run(t, f)
+		wantRule(t, vs, "MP2")
+	}
+	f := full()
+	f["internal/migrationparser/csv/ok.go"] = "package csvp\n\nimport _ \"fx/internal/migrationparser/wire\"\n"
+	f["cmd/migration-parser/ok.go"] = "package main\n\nimport _ \"fx/internal/migrationparser\"\n"
+	if vs, _ := run(t, f); len(vs) != 0 {
+		t.Fatalf("%q", vs)
+	}
+}
+
+func TestDotImportsAliasesAndStartProcess(t *testing.T) {
+	cases := map[string]struct{ path, body, rule string }{
+		"parser dot os":       {"internal/migrationparser/csv/bad.go", "package csvp\n\nimport . \"os\"\n\nvar _ = Create\n", "MP2"},
+		"module dot os":       {"internal/modules/migration/bad.go", "package migration\n\nimport . \"os\"\n\nvar _ = Getpid\n", "MP3"},
+		"host dot exec":       {"internal/modules/migration/parserhost/bad.go", "package parserhost\n\nimport . \"os/exec\"\n\nvar _ = Command(\"sh\")\n", "MP3"},
+		"host aliased shell":  {"internal/modules/migration/parserhost/bad.go", "package parserhost\n\nimport x \"os/exec\"\n\nvar _ = x.Command(\"sh\", \"-c\", \"y\")\n", "MP3"},
+		"module StartProcess": {"internal/modules/migration/bad.go", "package migration\n\nimport o \"os\"\n\nvar _ = o.StartProcess\n", "MP3"},
+	}
+	for name, c := range cases {
+		f := full()
+		f[c.path] = c.body
+		vs, _ := run(t, f)
+		if len(vs) == 0 {
+			t.Errorf("%s: no violation", name)
+			continue
+		}
+		wantRule(t, vs, c.rule)
+	}
+}
+
 func TestMP3_ScriptExecutionRoutes(t *testing.T) {
 	for _, imp := range []string{"plugin", "text/template", "html/template", "github.com/dop251/goja", "github.com/traefik/yaegi/interp"} {
 		f := full()

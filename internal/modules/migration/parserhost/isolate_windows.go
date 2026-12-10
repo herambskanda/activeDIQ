@@ -17,9 +17,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// SandboxStage is the Linux launcher stage; Windows confines the child from outside, at its creation.
-func SandboxStage([]string) {}
-
 // The AppContainer the parser runs in. It is given no capability, so it has no network access and no
 // write access to anything outside its own container folder.
 const appContainerName = "activediq.migration-parser"

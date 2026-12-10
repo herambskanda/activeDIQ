@@ -27,6 +27,8 @@ type Service struct {
 	Keys KeySource
 	// Blobs deletes quarantine objects at job end; the TTL sweep and AbortJob need it.
 	Blobs QuarantineDeleter
+	// Parser runs the sandboxed parser process (*parserhost.Host). Nil refuses every parse.
+	Parser ParserRunner
 	// QuarantineTTL is how long a job may stay quarantined or running: zero means DefaultQuarantineTTL,
 	// and a value above it is refused (down only, spec §2a item 4). Call Validate when composing.
 	QuarantineTTL time.Duration

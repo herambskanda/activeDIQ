@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/skenzeriq/activediq/internal/modules/migration/parserhost"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
@@ -21,7 +22,30 @@ const (
 	// AbortReasonTTL is a job left in an active state past its TTL; AbortReasonUser is an admin's abort.
 	AbortReasonTTL  = "ttl"
 	AbortReasonUser = "user"
+
+	// destroyReasonJobEnd is what the key row records when the job ended for a parser reason.
+	destroyReasonJobEnd = "job_end"
 )
+
+// A job its parser did not survive ends with the name of the limit or fault as its reason (the Limit of a
+// *parserhost.Breach): never a value and never anything the file said.
+var parserReasons = map[string]bool{
+	parserhost.LimitWallTime: true, parserhost.LimitMemory: true, parserhost.LimitProcesses: true,
+	parserhost.LimitOutputSize: true, parserhost.LimitOutputRecords: true, parserhost.OutputInvalid: true,
+	parserhost.ParserDied: true, parserhost.ParserRejected: true,
+}
+
+// parserAbortKey marks the context of an abort that ParseJob itself runs.
+type parserAbortKey struct{}
+
+// abortReasonAllowed: user and ttl are what a caller may say. A parser reason is accepted only from the
+// server's own parse path, so that no request can write "memory" into the audit of a job it ended itself.
+func abortReasonAllowed(ctx context.Context, reason string) bool {
+	if reason == AbortReasonTTL || reason == AbortReasonUser {
+		return true
+	}
+	return parserReasons[reason] && ctx.Value(parserAbortKey{}) == reason
+}
 
 // AbortJobInput names the job and why it ends. Reason ttl is refused unless the TTL sweep has already
 // destroyed the job's key for that reason, so a caller cannot use it to end a live job early and call it
@@ -49,7 +73,11 @@ func applyAbort(ctx context.Context, s step.Step, p operation.TypedStep[abortPay
 	}
 	// The key goes in the same transaction as the state (spec §6.4a.6): a job never ends with its
 	// key alive, and an aborted job never has a key that was not destroyed.
-	if err := shredJobKey(ctx, s.Tx(), p.Payload.Tenant, p.Payload.JobID, p.Payload.Reason, time.Now()); err != nil {
+	shredReason := p.Payload.Reason
+	if parserReasons[shredReason] {
+		shredReason = destroyReasonJobEnd
+	}
+	if err := shredJobKey(ctx, s.Tx(), p.Payload.Tenant, p.Payload.JobID, shredReason, time.Now()); err != nil {
 		return AbortOutcome{}, err
 	}
 	return AbortOutcome{State: "cancelled"}, nil
@@ -65,7 +93,7 @@ func AbortJob() (operation.Action, error) {
 			Reversibility: operation.Irreversible, AuditKind: AuditJobAborted,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in AbortJobInput) ([]operation.TypedStep[abortPayload], error) {
-			if !uuidRe.MatchString(in.JobID) || in.Reason != AbortReasonTTL && in.Reason != AbortReasonUser {
+			if !uuidRe.MatchString(in.JobID) || !abortReasonAllowed(ctx, in.Reason) {
 				return nil, fmt.Errorf("%w: job id or abort reason malformed", operation.ErrInvalid)
 			}
 			tid, err := tenantOf(ctx, pc)

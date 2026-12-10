@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,13 +18,9 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/skenzeriq/activediq/internal/platform/confine"
 )
-
-// stageArg selects the launcher stage in a re-execution of the running binary.
-const stageArg = "activediq-parser-sandbox"
-
-// stageExit is the exit status of a launcher stage that could not isolate itself.
-const stageExit = 125
 
 const (
 	cgroupRoot = "/sys/fs/cgroup"
@@ -202,8 +197,8 @@ func writeControl(path, value string) error {
 	return errors.Join(err, f.Close())
 }
 
-// launch starts the launcher stage, born in its cgroup and its new namespaces, which then becomes the
-// parser (SandboxStage).
+// launch starts the launcher stage, born in its cgroup, which enters the new namespaces and becomes the
+// parser (confine.Stage).
 func launch(binary string, l Limits) (child, error) {
 	group, err := newGroup(l)
 	if err != nil {
@@ -230,148 +225,17 @@ func launch(binary string, l Limits) (child, error) {
 	if err != nil {
 		return fail(err, inR, inW)
 	}
-	cmd := exec.Command("/proc/self/exe", stageArg, binary)
+	cmd := exec.Command("/proc/self/exe", confine.StageArg, binary)
 	cmd.Env = []string{"GOMAXPROCS=" + strconv.Itoa(l.CPUs), "GOMEMLIMIT=" + strconv.FormatInt(l.MemoryBytes/10*9, 10)}
 	cmd.Dir = "/"
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, c.diag
 	cmd.WaitDelay = 5 * time.Second
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Cloneflags: syscall.CLONE_NEWUSER | syscall.CLONE_NEWPID | syscall.CLONE_NEWNET | syscall.CLONE_NEWNS |
-			syscall.CLONE_NEWIPC | syscall.CLONE_NEWUTS,
-		UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
-		GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
-		UseCgroupFD: true,
-		CgroupFD:    int(dir.Fd()),
-		Pdeathsig:   syscall.SIGKILL,
-		Setsid:      true,
-	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(dir.Fd()), Pdeathsig: syscall.SIGKILL, Setsid: true}
 	if err := cmd.Start(); err != nil {
-		return fail(fmt.Errorf("start the parser in new namespaces and its cgroup: %w", err), inR, inW, outR, outW)
+		return fail(fmt.Errorf("start the parser launcher in its cgroup: %w", err), inR, inW, outR, outW)
 	}
 	_ = inR.Close()
 	_ = outW.Close()
 	c.cmd, c.in, c.out = cmd, inW, outR
 	return c, nil
-}
-
-// SandboxStage is the launcher stage of the parser sandbox. The program that hosts parsers calls it with
-// os.Args first thing in main: it returns when args do not select the stage, and otherwise never returns.
-// In the new namespaces it makes a read-only root that holds the parser binary and nothing else, drops
-// every capability, sets no_new_privs and executes the parser. Any step that fails ends the process.
-func SandboxStage(args []string) {
-	if len(args) != 3 || args[1] != stageArg {
-		return
-	}
-	err := isolate(args[2])
-	fmt.Fprintln(os.Stderr, "parser sandbox:", err) // isolate only returns on failure
-	os.Exit(stageExit)
-}
-
-func isolate(binary string) error {
-	// Capabilities and no_new_privs belong to a thread: they are set on the thread that executes.
-	runtime.LockOSThread()
-	// Never change mounts outside the sandbox: the stage is pid 1 of a new pid namespace, in a user
-	// namespace that maps exactly one user.
-	uidMap, err := os.ReadFile("/proc/self/uid_map")
-	if f := strings.Fields(string(uidMap)); err != nil || os.Getpid() != 1 || len(f) != 3 || f[2] != "1" {
-		return errors.New("not started inside the sandbox namespaces")
-	}
-	step := func(name string, err error) error {
-		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
-		return nil
-	}
-	if err := step("make mounts private", unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, "")); err != nil {
-		return err
-	}
-	var st unix.Statfs_t
-	if err := step("stat the parser binary", unix.Statfs(binary, &st)); err != nil {
-		return err
-	}
-	// The binary is held open, because the new root hides its path when it lies under /proc.
-	bin, err := unix.Open(binary, unix.O_PATH|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return step("open the parser binary", err)
-	}
-	// /proc exists on every Linux system and the child needs none of it.
-	const root, target = "/proc", "/proc/parser"
-	self, err := unix.Open("/proc/self/fd", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return step("open /proc/self/fd", err)
-	}
-	if err := step("mount the new root", unix.Mount("tmpfs", root, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "size=64k,mode=755")); err != nil {
-		return err
-	}
-	f, err := unix.Open(target, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_CLOEXEC, 0o500)
-	if err != nil {
-		return step("create the mount point", err)
-	}
-	_ = unix.Close(f)
-	// The source is named through the /proc/self/fd handle taken before /proc was covered.
-	if err := step("reach the open files", unix.Fchdir(self)); err != nil {
-		return err
-	}
-	if err := step("bind the parser binary", unix.Mount(strconv.Itoa(bin), target, "", unix.MS_BIND, "")); err != nil {
-		return err
-	}
-	// A remount in a user namespace must keep the flags the source mount is locked with.
-	keep := uintptr(0)
-	for _, f := range []struct{ st, ms uintptr }{{unix.ST_NOEXEC, unix.MS_NOEXEC}, {unix.ST_NOATIME, unix.MS_NOATIME},
-		{unix.ST_NODIRATIME, unix.MS_NODIRATIME}, {unix.ST_RELATIME, unix.MS_RELATIME}} {
-		if uintptr(st.Flags)&f.st != 0 {
-			keep |= f.ms
-		}
-	}
-	const ro = unix.MS_BIND | unix.MS_REMOUNT | unix.MS_RDONLY | unix.MS_NOSUID | unix.MS_NODEV
-	if err := step("make the parser binary read-only", unix.Mount("", target, "", ro|keep, "")); err != nil {
-		return err
-	}
-	if err := step("make the root read-only", unix.Mount("", root, "", ro, "")); err != nil {
-		return err
-	}
-	if err := step("enter the new root", unix.Chdir(root)); err != nil {
-		return err
-	}
-	if err := step("pivot the root", unix.PivotRoot(".", ".")); err != nil {
-		return err
-	}
-	if err := step("detach the old root", unix.Unmount(".", unix.MNT_DETACH)); err != nil {
-		return err
-	}
-	if err := step("enter the root", unix.Chdir("/")); err != nil {
-		return err
-	}
-	if err := dropPrivileges(); err != nil {
-		return err
-	}
-	// Nothing but the three standard streams survives into the parser.
-	if err := step("close inherited files", unix.CloseRange(3, ^uint(0)>>1, unix.CLOSE_RANGE_CLOEXEC)); err != nil {
-		return err
-	}
-	return step("execute the parser", unix.Exec("/parser", []string{"migration-parser"}, os.Environ()))
-}
-
-func dropPrivileges() error {
-	// SECBIT_NOROOT and SECBIT_NO_SETUID_FIXUP with their locks: executing as uid 0 grants nothing.
-	const securebits = 1 | 2 | 4 | 8
-	if err := unix.Prctl(unix.PR_SET_SECUREBITS, securebits, 0, 0, 0); err != nil {
-		return fmt.Errorf("lock securebits: %w", err)
-	}
-	for c := 0; c <= unix.CAP_LAST_CAP; c++ {
-		if err := unix.Prctl(unix.PR_CAPBSET_DROP, uintptr(c), 0, 0, 0); err != nil && !errors.Is(err, unix.EINVAL) {
-			return fmt.Errorf("drop the capability bounding set: %w", err)
-		}
-	}
-	if err := unix.Prctl(unix.PR_CAP_AMBIENT, unix.PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0); err != nil {
-		return fmt.Errorf("clear ambient capabilities: %w", err)
-	}
-	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
-		return fmt.Errorf("set no_new_privs: %w", err)
-	}
-	var data [2]unix.CapUserData
-	if err := unix.Capset(&unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}, &data[0]); err != nil {
-		return fmt.Errorf("drop capabilities: %w", err)
-	}
-	return nil
 }

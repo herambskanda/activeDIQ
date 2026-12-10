@@ -6,8 +6,8 @@
 // with ErrUnavailable; there is no unconfined path. A limit that is hit, a parser that dies and output
 // that breaks the schema are a *Breach: the child is killed and the caller aborts the job.
 //
-// Linux: a cgroup v2 group per child and a launcher stage in new user, pid, network, mount, IPC and UTS
-// namespaces (isolate_linux.go). Windows: a Job Object and an AppContainer token (isolate_windows.go).
+// Linux: a cgroup v2 group per child (isolate_linux.go) and the launcher stage of
+// internal/platform/confine, which puts it in new user, pid, network, mount, IPC and UTS namespaces. Windows: a Job Object and an AppContainer token (isolate_windows.go).
 package parserhost
 
 import (
