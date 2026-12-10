@@ -103,7 +103,7 @@ appear only when their operations exist.
 
 `notify.settings.read` is registered as a permission by the notify module and is granted to `platform-administrator` in slice S3
 (`rbac.BuiltInRoles`); the tenant owner already holds every permission. The handler is built in S3; until then
-`GetNotifySettings` answers 501 (no value is invented). Existing tenants receive the grant at the next start through `rbac.SeedBuiltIns`.
+Existing tenants receive the grant at the next start through `rbac.SeedBuiltIns`.
 
 ## 5. Decisions 1 to 12 (recorded from the plan, section 3)
 
@@ -142,4 +142,4 @@ agent, which does not hold that role, so no sign-off is claimed. Builder analysi
 | --- | --- | --- | --- |
 | The contract adds `getNotifySettings` | `make gen-api-check` runs | no generated file is stale | `make gen-api-check` |
 | The module registers `notify.settings.read` | the server catalogue is built | the catalogue holds it | `TestPermissionCatalogueIsComplete` |
-| The read is not built | `GET /notify/settings` is called | 501 problem, no data | `TestGetNotifySettingsNotBuilt` |
+| The read (S3) | `GET /notify/settings` is called by each built-in role | owner and platform administrator 200 without a secret; others 403 | `TestGetNotifySettings_RBAC` |

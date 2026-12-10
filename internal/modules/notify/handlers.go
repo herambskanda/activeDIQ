@@ -13,8 +13,10 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
 	"github.com/skenzeriq/activediq/internal/platform/authn/tenantref"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/notify/settings"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
+	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
@@ -22,6 +24,7 @@ import (
 // request into a notify.settings.update submission and the kernel's answer into a response. Planning,
 // authorisation, the step-up check, audit and the write are the Action's and the runner's.
 type Handlers struct {
+	DB     *store.DB // the settings read; nil refuses it
 	Runner *operation.Runner
 	StepUp StepUp       // required: the handler asks it itself; nil refuses every call
 	Log    *slog.Logger // nil: slog.Default()
@@ -151,8 +154,33 @@ func (h *Handlers) problem(err error) error {
 	return apitypes.Internal("")
 }
 
-// GetNotifySettings implements api.Handlers. The 501 is INTENTIONAL until slice S3: the contract (M2a-F5 S1) is in place; the read itself is
-// built in slice S3, so until then the operation answers 501 rather than an invented value.
-func (h *Handlers) GetNotifySettings(_ context.Context, _ api.GetNotifySettingsInput) (api.GetNotifySettingsOutput, error) {
-	return nil, apitypes.NotImplemented("reading the mail settings is not built yet")
+// GetNotifySettings implements api.Handlers. The route's permission notify.settings.read is checked by the
+// host; like the write it is personal to an account, so only a console session is accepted. The read runs in
+// the principal's tenant transaction. No relay credential is held, so passwordSet is false and there is no
+// user name.
+func (h *Handlers) GetNotifySettings(ctx context.Context, _ api.GetNotifySettingsInput) (api.GetNotifySettingsOutput, error) {
+	tid, _, _, err := caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if h.DB == nil {
+		h.log().Error("notify: no store wired")
+		return nil, apitypes.Internal("")
+	}
+	var cur settings.Settings
+	if err := h.DB.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		cur, err = (settings.Store{}).Get(ctx, tx)
+		return err
+	}); err != nil {
+		h.log().Error("notify: reading the mail settings failed", "err", err)
+		return nil, apitypes.Internal("")
+	}
+	v := viewOf(cur)
+	out := api.NotifySettings{AllowedDomains: v.AllowedDomains}
+	if r := v.Relay; r != nil {
+		out.Relay = &api.NotifyRelayView{Host: r.Host, Port: int64(r.Port), Security: api.NotifyRelayViewSecurity(r.Security),
+			From: r.From, PlaintextOptIn: r.PlaintextOptIn}
+	}
+	return api.GetNotifySettings200{Body: out}, nil
 }
