@@ -104,6 +104,8 @@ type fakeConnector struct {
 	pwFaults map[string]pwFault
 	// onEntries is called for every batch the fake sends (the memory test samples the heap there).
 	onBatch func()
+	// onBatchCtx is onBatch with the search's context, for a test that holds a batch until the run is stopped.
+	onBatchCtx func(context.Context)
 	// inFlight/peakReads track the concurrent per-object reads; readDelay holds each one so they overlap.
 	inFlight, peakReads atomic.Int32
 	readDelay           time.Duration
@@ -179,7 +181,7 @@ func (f *fakeConnector) DescribeSchema(_ context.Context, _ *connectorv1.Describ
 	return &fschema{msgs: []*connectorv1.DescribeSchemaResponse{first, last}}, nil
 }
 
-func (f *fakeConnector) ScopedSearch(_ context.Context, req *connectorv1.ScopedSearchRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[connectorv1.ScopedSearchResponse], error) {
+func (f *fakeConnector) ScopedSearch(ctx context.Context, req *connectorv1.ScopedSearchRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[connectorv1.ScopedSearchResponse], error) {
 	rec := searchRec{depth: req.GetDepth(), attrs: req.GetAttributes(), pageSize: req.GetPageSize(), filter: req.GetFilter()}
 	for _, r := range req.GetRoots() {
 		rec.roots = append(rec.roots, textOfWire(r.GetGuid()))
@@ -226,7 +228,7 @@ func (f *fakeConnector) ScopedSearch(_ context.Context, req *connectorv1.ScopedS
 	if d == nil {
 		return nil, status.Error(codes.NotFound, "no such root")
 	}
-	s := &fstream{f: f, d: d, dsa: dsa, rec: rec, want: map[string]bool{}}
+	s := &fstream{ctx: ctx, f: f, d: d, dsa: dsa, rec: rec, want: map[string]bool{}}
 	for _, a := range rec.attrs {
 		s.want[strings.ToLower(a)] = true
 	}
@@ -262,6 +264,7 @@ func textOfWire(g *connectorv1.Guid) string {
 
 type fstream struct {
 	grpc.ClientStream
+	ctx   context.Context
 	f     *fakeConnector
 	d     *fdom
 	dsa   uint64
@@ -318,6 +321,9 @@ func (s *fstream) Recv() (*connectorv1.ScopedSearchResponse, error) {
 		}
 		if s.f.onBatch != nil {
 			s.f.onBatch()
+		}
+		if s.f.onBatchCtx != nil {
+			s.f.onBatchCtx(s.ctx)
 		}
 		return &connectorv1.ScopedSearchResponse{Event: &connectorv1.ScopedSearchResponse_Batch{Batch: b}}, nil
 	case 1:
