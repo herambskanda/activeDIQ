@@ -1,5 +1,5 @@
 {
-  "go_version": "go1.27.4 amd64",
+  "go_version": "go1.27.5 amd64",
   "sha256_rgba": {
     "bar/1000-groups": "606362c6fe03e162f8ac66f30bb07ace5508a7289c9ae3e13d908c72e64b4af5",
     "bar/all-none": "ab7da24e74bc0857057974d399eb57441a3daf8c73d04284e42904006cf7e6b6",
