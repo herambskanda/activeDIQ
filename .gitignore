@@ -71,7 +71,7 @@ lab/windows/.win-lab-gmsa.json
 /tools/fitness/*/*
 !/tools/fitness/*/*.go
 !/tools/fitness/*/*.txt
-!/tools/fitness/*/*.json
+!/tools/fitness/operation/composable.json
 !/tools/fitness/*/testdata/
 !/tools/fitness/*/*/
 # shared fitness packages (tools/fitness/internal/<pkg>/) are source, not stray build output
