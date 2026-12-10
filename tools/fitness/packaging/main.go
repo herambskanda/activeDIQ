@@ -7,6 +7,9 @@
 // It also judges the server MSI (TM-TB16-T1): Server.wxs structurally and, when ADIQ_SERVER_MSI names a
 // built MSI, its LaunchCondition and InstallExecuteSequence tables. -require-built-msi (CI and release)
 // fails when ADIQ_SERVER_MSI is unset, so the built-table check can never be silently skipped (T-1214).
+//
+// It also holds two rules of the ServiceNow integration (spec e2-10): itsm_standin_not_shipped (the local
+// stand-in is never linked into a binary or named by a release input) and itsm_no_inbound_route.
 package main
 
 import (
@@ -24,6 +27,8 @@ func main() {
 	}
 	v := Check(root)
 	v = append(v, requireBuiltMsi(*require, os.Getenv("ADIQ_SERVER_MSI"))...)
+	v = append(v, checkStandinNotShipped(root)...)
+	v = append(v, checkNoInboundITSM(root)...)
 	for _, s := range v {
 		fmt.Fprintln(os.Stderr, s)
 	}
