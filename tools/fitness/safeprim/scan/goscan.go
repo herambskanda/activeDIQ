@@ -436,7 +436,11 @@ var unsafeHomes = []string{"internal/proto"}
 // that trails an ACCESS_ALLOWED_ACE ((*windows.SID)(unsafe.Pointer(&ace.SidStart))). Same ruling as the
 // agent host: Win32 security-descriptor reach, Windows files only. Every other directory, and every
 // non-windows file in these two, stays banned.
-var unsafeWindowsHomes = []string{"internal/platform/agent", "cmd/agentsetup", "internal/platform/ownerfile", "internal/platform/fleet/dial"}
+//
+// internal/platform/proc (M2c-F5 S2) starts the importer's confined parser. Its *_windows.go files need
+// unsafe for the AppContainer profile, the process attribute list and the Job Object limits, which
+// x/sys/windows passes as raw pointers. Windows files only.
+var unsafeWindowsHomes = []string{"internal/platform/agent", "cmd/agentsetup", "internal/platform/ownerfile", "internal/platform/fleet/dial", "internal/platform/proc"}
 
 // checkUnsafe bans importing "unsafe" in product code outside generated protobuf packages: linkname
 // needs it, and so does every memory-safety escape. Tests and tier L are exempt.

@@ -935,6 +935,8 @@ func TestT0800Exceptions(t *testing.T) {
 	// T-0883: the owner-file helpers' Windows files are homes; their non-windows files and other packages are not.
 	want(t, "unsafe in the owner-file windows helpers", map[string]string{"internal/platform/ownerfile/ownerfile_windows.go": u, "internal/platform/ownerfile/ownerfile_read_windows.go": u, "internal/platform/fleet/dial/files_windows.go": u}, "", "", "")
 	want(t, "unsafe in a non-windows ownerfile file", map[string]string{"internal/platform/ownerfile/ownerfile.go": u}, "FF-SP2", "unsafe-import", "internal/platform/ownerfile/ownerfile.go")
+	want(t, "unsafe in the proc windows launcher", map[string]string{"internal/platform/proc/parser_windows.go": u}, "", "", "")
+	want(t, "unsafe in a non-windows proc file", map[string]string{"internal/platform/proc/parser_linux.go": u}, "FF-SP2", "unsafe-import", "internal/platform/proc/parser_linux.go")
 	want(t, "unsafe in a non-windows dial file", map[string]string{"internal/platform/fleet/dial/files.go": u}, "FF-SP2", "unsafe-import", "internal/platform/fleet/dial/files.go")
 	want(t, "unsafe in another package's windows file", map[string]string{"internal/platform/fleet/other/files_windows.go": u}, "FF-SP2", "unsafe-import", "internal/platform/fleet/other/files_windows.go")
 	want(t, "unsafe in an agent module", map[string]string{"internal/agentmodules/addc/source_windows.go": u}, "FF-SP2", "unsafe-import", "internal/agentmodules/addc/source_windows.go")
