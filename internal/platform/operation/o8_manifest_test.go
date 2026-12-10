@@ -10,6 +10,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -94,6 +95,9 @@ var o8Manifest = []o8Clause{
 		Gap: "the runner has no undo planner on main (only the OriginUndo hold, TestKernelHolds); the undo operation is not implemented, follow-up T-0830"},
 	{ID: "O8.tier0-after-write", Rule: "tier0 after the write: verify_failed tier0_after_write with basis, critical alert, operation cancelling; connector step 9 disabled; server re-read unknown; empty basis recorded unclassified; the dc_unavailable split", Needs: "pg",
 		Tests: []o8Test{{opDir, "TestTier0AfterWriteCancelsRunningOperation"}, {opDir, "TestTier0AfterWriteFromDeferredVerify"}, {opDir, "TestTier0AfterWriteOnSettledOperationIsOnlyAudited"}, {opDir, "TestConnectorReportProducesTier0AfterWrite"}, {opDir, "TestServerRereadProducesTier0AfterWrite"}, {opDir, "TestServerRereadUnknownCountsAsTier0"}, {opDir, "TestServerRereadCleanVerifies"}, {opDir, "TestServerRereadFallbackDC"}, {opDir, "TestNoTier0KeepsOtherReasons"}}},
+	{ID: "O8.compat.single-action", Rule: "the plan_hash, step digest and stored plan of the pinned single-Action fixtures equal the hex taken from unchanged code (pure and through Postgres), the step-up answer at approve_store.go:77 is unchanged for an Action without StepUpWhen, and the help-desk grant test passes unedited (its file hash, in o8_compat_files.sha256, equals the merge base; tools/ci/compat-files.sh checks it and proof.sh proves the check fails on an edit)", Needs: "pg",
+		Tests:  []o8Test{{opDir, "Test_compat_single_action_golden"}, {opDir, "TestCompatStoredPlanThroughPostgres"}, {opDir, "TestCompatApproveStoreStepUpIdentity"}, {opDir, "TestO8CompatFilesAreUnedited"}, {"internal/modules/helpdesk", "Test_unlock_and_reset_grant_is_one_bound_operation"}},
+		Detail: "M2b-F5's bulk approve-panel tests are added to this clause, and their files to o8_compat_files.sha256, in the commit that lands them (none exists yet)"},
 }
 
 var gapTicket = regexp.MustCompile(`(^T-\d{4}\b)|(follow-up T-\d{4}\b)`)
@@ -146,5 +150,14 @@ func TestO8ManifestNamesRealTests(t *testing.T) {
 				t.Errorf("%s: %s/%s does not exist", c.ID, tc.Dir, tc.Name)
 			}
 		}
+	}
+}
+
+// TestO8CompatFilesAreUnedited runs tools/ci/compat-files.sh on this tree: the tests that guard
+// single-Action behaviour still hash to the values pinned at the merge base.
+func TestO8CompatFilesAreUnedited(t *testing.T) {
+	root := repoRoot(t)
+	if out, err := exec.Command("bash", filepath.Join(root, "tools/ci/compat-files.sh"), root).CombinedOutput(); err != nil {
+		t.Fatalf("a guarded test file changed: %v\n%s", err, out)
 	}
 }

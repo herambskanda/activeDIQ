@@ -372,8 +372,278 @@ paths:
           $ref: shared/problems.yaml#/components/responses/NotImplemented
         "503":
           $ref: shared/problems.yaml#/components/responses/ExplorerUnavailable
+  /directory/objects/{kind}/{objectGuid}:
+    get:
+      tags: [directory]
+      operationId: getDirectoryObject
+      summary: Get one directory object for the object page
+      description: >-
+        One user, group, computer or contact by objectGUID, read from the synced inventory (never a live directory call), for the object page
+        (IA 6). kind in the path is users, groups, computers or contacts; it is checked against the stored kind and a mismatch is a 404.
+        The answer carries only what the page renders: identity, state (live or deleted), the last known distinguished name as text, the kind-specific
+        fields, and the freshness of the inventory behind it (asOf; stale names the connections whose last sync failed). A deleted object answers
+        with its last known header and no attributes.
+
+        Hidden is absent (decision 2 of spec directory-object-page.md). A GUID that does not exist, one outside the caller's directory.read scope, one
+        of another tenant and one whose stored kind does not match the path all answer the same 404 problem. Never 403 for an object. Only the
+        per-request instance and traceId differ.
+
+        connection picks one row in the transient case of a GUID live in two connections. Without it, ambiguous is true when two admitted live rows
+        remained and the newest was chosen. A search hit carries no connection id, so search links omit it. Reads are not audited.
+      x-permission: directory.read
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-005]
+      parameters:
+        - $ref: modules/directory.yaml#/components/parameters/DirectoryObjectKind
+        - $ref: modules/directory.yaml#/components/parameters/ExplorerObjectGuid
+        - $ref: modules/directory.yaml#/components/parameters/ObjectConnection
+      responses:
+        "200":
+          description: The object, with the freshness of the inventory behind it
+          content:
+            application/json:
+              schema:
+                $ref: modules/directory.yaml#/components/schemas/DirectoryObject
+              example:
+                objectGuid: 3f9c1e52-7a4b-4d0e-9b1a-0c5e8d2a6f10
+                kind: user
+                connection:
+                  id: 0b6f2c9e-18a4-4d73-8e5a-7c3d9f1e2a64
+                  name: corp.example.test
+                state: live
+                displayName: Pat Example
+                name: Pat Example
+                samAccountName: pexample
+                upn: pexample@corp.example.test
+                mail: pat.example@corp.example.test
+                dn: CN=Pat Example,OU=Staff,DC=corp,DC=example,DC=test
+                enabled: true
+                parentName: Staff
+                lastSyncedAt: "2026-11-14T09:11:04Z"
+                title: Analyst
+                department: Finance
+                asOf: "2026-11-14T09:11:04Z"
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+        "501":
+          $ref: shared/problems.yaml#/components/responses/NotImplemented
+        "503":
+          $ref: shared/problems.yaml#/components/responses/ExplorerUnavailable
+  /directory/objects/{kind}/{objectGuid}/history:
+    get:
+      tags: [directory]
+      operationId: listDirectoryObjectHistory
+      summary: List the observed changes of one directory object
+      description: >-
+        One keyset page of the object's observed changes, newest first (observedAt, then changeId), for the History tab and the Overview's recent
+        changes. Rows are the changes the sync observed (source change); source audit is reserved for a later slice and is never returned today.
+        The time is when activeDIQ observed the change, never a domain controller's clock.
+
+        Trimming (decisions 1 and 3). History is trimmed by the object's current row under the caller's directory.read scope, by the same renderer as
+        search and reports; an object that moved out of scope hides all its history. Member counts are in-scope only; members outside scope are counted
+        (membersAddedOutOfScope, membersRemovedOutOfScope) and never named. A missing, hidden, other-tenant or wrong-kind object answers the same 404
+        as getDirectoryObject.
+
+        actor is never blank (decision 4): kind notRecorded for a change made outside activeDIQ, kind activediq with the requesting principal for a
+        change linked to an activeDIQ operation. Credential and permission changes list attribute names only; no value is ever returned. dn is the
+        distinguished name after a moved or renamed change, as text; no previous DN exists (decision 10).
+
+        changeKind (repeatable) is the type facet and q the filter box; q is typed text matched against attribute names and the DN, never a filter
+        expression. A cursor is opaque, signed, and bound to the tenant, the object and the caller's scope; any mismatch is 400 cursor_invalid and reads
+        nothing. limit is 50 when absent, at most 100. Reads are not audited.
+      x-permission: directory.read
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-005]
+      parameters:
+        - $ref: modules/directory.yaml#/components/parameters/DirectoryObjectKind
+        - $ref: modules/directory.yaml#/components/parameters/ExplorerObjectGuid
+        - $ref: modules/directory.yaml#/components/parameters/ObjectConnection
+        - name: cursor
+          in: query
+          required: false
+          description: The nextCursor of the previous page, with the same object, connection, changeKind and q.
+          schema:
+            type: string
+            maxLength: 512
+        - name: limit
+          in: query
+          required: false
+          description: The page size. 50 when absent.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+        - name: changeKind
+          in: query
+          required: false
+          description: The type facet. Repeat the parameter to select several ObjectChangeKind values; absent means all. An unknown value is a 400 kind_invalid.
+          schema:
+            type: array
+            maxItems: 8
+            items:
+              type: string
+              maxLength: 32
+        - name: q
+          in: query
+          required: false
+          description: The filter box. Typed text matched, as a bound pattern, against attribute names and the distinguished name.
+          schema:
+            type: string
+            maxLength: 256
+      responses:
+        "200":
+          description: One page of changes
+          content:
+            application/json:
+              schema:
+                $ref: modules/directory.yaml#/components/schemas/ObjectHistory
+              example:
+                object:
+                  kind: user
+                  state: live
+                  name: Pat Example
+                  dn: CN=Pat Example,OU=Sales,DC=corp,DC=example,DC=test
+                items:
+                  - changeId: 6d0a4c1e-52b7-4f93-8a2e-9b1c3d5e7f01
+                    source: change
+                    changeKind: moved
+                    attributesChanged: []
+                    observedAt: "2026-11-14T10:42:00Z"
+                    actor:
+                      kind: notRecorded
+                    dn: CN=Pat Example,OU=Sales,DC=corp,DC=example,DC=test
+                    membersAdded: 0
+                    membersRemoved: 0
+                    membersAddedOutOfScope: 0
+                    membersRemovedOutOfScope: 0
+                  - changeId: 2c7e9a10-4b6d-4e58-b3f1-0a8d6c4e2b95
+                    source: change
+                    changeKind: edited
+                    attributesChanged: [title, department]
+                    observedAt: "2026-11-14T09:10:00Z"
+                    actor:
+                      kind: activediq
+                      principal: CORP\operator
+                    dn: null
+                    membersAdded: 0
+                    membersRemoved: 0
+                    membersAddedOutOfScope: 0
+                    membersRemovedOutOfScope: 0
+                nextCursor: Y3Vyc29yLTAxLW9wYXF1ZS1leGFtcGxl
+                retention:
+                  policy: sinceFirstSync
+                  since: "2026-10-02T08:00:00Z"
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+        "501":
+          $ref: shared/problems.yaml#/components/responses/NotImplemented
+        "503":
+          $ref: shared/problems.yaml#/components/responses/ExplorerUnavailable
+  /directory/objects/groups/{objectGuid}/members:
+    get:
+      tags: [directory]
+      operationId: listDirectoryGroupMembers
+      summary: List the members of one group (first 100)
+      description: >-
+        The first 100 members of one group by name, direct or effective (nested, with the via path), for the group's Members tab. There is no paging
+        past 100 (cut 3 of the plan): more is true when further members exist and the page shows "Showing 100 of N" from the counts. directCount and
+        effectiveCount are counted over members the caller may see; members outside scope are neither named nor counted in an item, and there is no
+        total over the unscoped group (LF-39). A disabled member says so (enabled false). A group that is missing, hidden or of another tenant answers the
+        same 404 as getDirectoryObject. connection and ambiguous work as for getDirectoryObject.
+      x-permission: directory.read
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-005]
+      parameters:
+        - $ref: modules/directory.yaml#/components/parameters/ExplorerObjectGuid
+        - $ref: modules/directory.yaml#/components/parameters/ObjectConnection
+        - name: view
+          in: query
+          required: false
+          description: direct (the default) or effective.
+          schema:
+            $ref: modules/directory.yaml#/components/schemas/GroupMembersView
+      responses:
+        "200":
+          description: The first members, the counts and the freshness
+          content:
+            application/json:
+              schema:
+                $ref: modules/directory.yaml#/components/schemas/GroupMembers
+              example:
+                directCount: 2
+                effectiveCount: 3
+                more: false
+                items:
+                  - objectGuid: 3f9c1e52-7a4b-4d0e-9b1a-0c5e8d2a6f10
+                    kind: user
+                    name: Pat Example
+                    enabled: true
+                    viaPath: []
+                  - objectGuid: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d
+                    kind: user
+                    name: Sam Sample
+                    enabled: false
+                    viaPath: [Finance Team]
+                asOf: "2026-11-14T09:11:04Z"
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+        "501":
+          $ref: shared/problems.yaml#/components/responses/NotImplemented
+        "503":
+          $ref: shared/problems.yaml#/components/responses/ExplorerUnavailable
 components:
   parameters:
+    DirectoryObjectKind:
+      name: kind
+      in: path
+      required: true
+      description: The object kind the page serves. Checked against the stored kind; a mismatch is a 404.
+      schema:
+        $ref: modules/directory.yaml#/components/schemas/DirectoryObjectPathKind
+    ObjectConnection:
+      name: connection
+      in: query
+      required: false
+      description: Narrows to one AD connection. Needed only when a GUID is live in two connections.
+      schema:
+        type: string
+        format: uuid
     ExplorerConnectionId:
       name: connection_id
       in: query
@@ -737,6 +1007,319 @@ components:
         more:
           type: boolean
           description: True when the page may not be the last, including a short page that stopped at the examination ceiling.
+        asOf:
+          type: [string, "null"]
+          format: date-time
+    DirectoryObjectPathKind:
+      description: The kind segment of an object page URL.
+      type: string
+      enum: [users, groups, computers, contacts]
+    DirectoryObjectKind:
+      description: The stored kind of the object. users in the URL covers user and inetorgperson.
+      type: string
+      x-activediq-enum: open
+      enum: [user, inetorgperson, group, computer, contact]
+    DirectoryObjectState:
+      description: live, or deleted (the object row is kept with its last known name and DN; its attributes are not retained).
+      type: string
+      x-activediq-enum: open
+      enum: [live, deleted]
+    DirectoryObjectConnection:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          maxLength: 256
+          description: The connection's display name (the domain).
+    DirectoryObjectStale:
+      description: Present when the last sync of one or more connections behind this object failed; the data shown is from the last good sync.
+      type: object
+      required: [connections]
+      properties:
+        connections:
+          type: array
+          maxItems: 16
+          description: Names of the connections that could not be reached, from the freshness label.
+          items:
+            type: string
+            maxLength: 256
+    DirectoryObject:
+      description: >-
+        One object for the object page, from the inventory. Carries only the fields the page renders. The distinguished name is shown as text and is
+        the last known one. Optional fields are absent when the kind has no such field or the directory holds no value; the page then says "Not set".
+      type: object
+      required: [objectGuid, kind, connection, state, displayName, name, dn, locked, asOf]
+      properties:
+        objectGuid:
+          type: string
+          format: uuid
+        kind:
+          $ref: modules/directory.yaml#/components/schemas/DirectoryObjectKind
+        connection:
+          $ref: modules/directory.yaml#/components/schemas/DirectoryObjectConnection
+        ambiguous:
+          type: boolean
+          description: True when the GUID had more than one admitted live row and the newest was chosen. Absent otherwise.
+        state:
+          $ref: modules/directory.yaml#/components/schemas/DirectoryObjectState
+        displayName:
+          type: string
+          maxLength: 1024
+        name:
+          type: string
+          maxLength: 1024
+        samAccountName:
+          type: string
+          maxLength: 256
+        upn:
+          type: string
+          maxLength: 1024
+        mail:
+          type: string
+          maxLength: 1024
+        sid:
+          type: string
+          maxLength: 256
+          description: The objectSid in text form, shown under More identifiers.
+        dn:
+          type: string
+          maxLength: 4096
+          description: The last known distinguished name, as text only.
+        enabled:
+          type: boolean
+          description: Absent when the kind has no such state.
+        locked:
+          type: [boolean, "null"]
+          description: Whether the account is locked out. Null when the kind has no such state or the sync did not read the inputs; never a guess.
+        passwordExpiresAt:
+          type: string
+          format: date-time
+        accountExpiresAt:
+          type: string
+          format: date-time
+        parentName:
+          type: string
+          maxLength: 1024
+          description: The name of the container the object sits in.
+        lastSyncedAt:
+          type: string
+          format: date-time
+        title:
+          type: string
+          maxLength: 1024
+        department:
+          type: string
+          maxLength: 1024
+        office:
+          type: string
+          maxLength: 1024
+        manager:
+          type: string
+          maxLength: 1024
+          description: The manager's name when the manager is in the caller's scope; absent otherwise.
+        company:
+          type: string
+          maxLength: 1024
+        groupScope:
+          type: string
+          maxLength: 32
+          description: Groups only, as in the groups dataset.
+        groupType:
+          type: string
+          maxLength: 32
+        operatingSystem:
+          type: string
+          maxLength: 256
+          description: Computers only.
+        asOf:
+          type: [string, "null"]
+          format: date-time
+          description: The oldest last-sync time of the connections behind the object. Null when nothing has synced yet.
+        stale:
+          $ref: modules/directory.yaml#/components/schemas/DirectoryObjectStale
+    ObjectChangeKind:
+      description: The kind of an observed change. credential and permissions list attribute names only.
+      type: string
+      x-activediq-enum: open
+      enum: [created, edited, moved, renamed, deleted, credential, permissions, unknown]
+    ObjectChangeSource:
+      description: Where the row came from. change is an observed ChangeRecord. audit is reserved for AuditEvents (cut 1) and is not returned yet.
+      type: string
+      x-activediq-enum: open
+      enum: [change, audit]
+    ObjectChangeActorKind:
+      type: string
+      x-activediq-enum: open
+      enum: [notRecorded, activediq]
+    ObjectChangeActor:
+      description: >-
+        Who made the change. Never blank. notRecorded: made outside activeDIQ and the directory does not record who. activediq: made through an activeDIQ
+        operation; principal is the requesting principal as stored.
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          $ref: modules/directory.yaml#/components/schemas/ObjectChangeActorKind
+        principal:
+          type: string
+          maxLength: 256
+          description: Present only when kind is activediq.
+    ObjectChange:
+      description: >-
+        One observed change. observedAt is when activeDIQ saw it, never a domain controller's clock. attributesChanged are names only, never values. dn is the
+        one stored distinguished name, after a moved or renamed change; there is no previous DN. The four member counts are for group changes.
+      type: object
+      required: [changeId, source, changeKind, attributesChanged, observedAt, actor, dn, membersAdded, membersRemoved, membersAddedOutOfScope, membersRemovedOutOfScope]
+      properties:
+        changeId:
+          type: string
+          format: uuid
+        source:
+          $ref: modules/directory.yaml#/components/schemas/ObjectChangeSource
+        changeKind:
+          $ref: modules/directory.yaml#/components/schemas/ObjectChangeKind
+        attributesChanged:
+          type: array
+          maxItems: 256
+          items:
+            type: string
+            maxLength: 256
+        observedAt:
+          type: string
+          format: date-time
+        actor:
+          $ref: modules/directory.yaml#/components/schemas/ObjectChangeActor
+        dn:
+          type: [string, "null"]
+          maxLength: 4096
+          description: >-
+            The distinguished name after the change, for moved and renamed rows only; null otherwise. Text only.
+        membersAdded:
+          type: integer
+          minimum: 0
+          maximum: 100000000
+          description: Members added that the caller may see.
+        membersRemoved:
+          type: integer
+          minimum: 0
+          maximum: 100000000
+        membersAddedOutOfScope:
+          type: integer
+          minimum: 0
+          maximum: 100000000
+          description: Members added outside the caller scope, counted and never named.
+        membersRemovedOutOfScope:
+          type: integer
+          minimum: 0
+          maximum: 100000000
+    ObjectHistoryHeader:
+      description: >-
+        The object row behind the history: enough to title the tab, also for a deleted object.
+      type: object
+      required: [kind, state, name, dn]
+      properties:
+        kind:
+          $ref: modules/directory.yaml#/components/schemas/DirectoryObjectKind
+        state:
+          $ref: modules/directory.yaml#/components/schemas/DirectoryObjectState
+        name:
+          type: string
+          maxLength: 1024
+        dn:
+          type: string
+          maxLength: 4096
+    ObjectHistoryRetentionPolicy:
+      type: string
+      x-activediq-enum: open
+      enum: [sinceFirstSync]
+    ObjectHistoryRetention:
+      description: >-
+        Why a timeline may be short or empty. sinceFirstSync: history is kept from the first sync of this domain (retention partitioning is not built).
+      type: object
+      required: [policy, since]
+      properties:
+        policy:
+          $ref: modules/directory.yaml#/components/schemas/ObjectHistoryRetentionPolicy
+        since:
+          type: [string, "null"]
+          format: date-time
+          description: When the first sync of the object's domain completed. Null when not known.
+    ObjectHistory:
+      description: One keyset page of changes, newest first.
+      type: object
+      required: [object, items, nextCursor, retention]
+      properties:
+        ambiguous:
+          type: boolean
+          description: True when the GUID had more than one admitted live row and the newest was chosen. Absent otherwise.
+        object:
+          $ref: modules/directory.yaml#/components/schemas/ObjectHistoryHeader
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: modules/directory.yaml#/components/schemas/ObjectChange
+        nextCursor:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 512
+          description: Pass back unchanged for the next page. Null on the last page.
+        retention:
+          $ref: modules/directory.yaml#/components/schemas/ObjectHistoryRetention
+    GroupMembersView:
+      type: string
+      enum: [direct, effective]
+    GroupMember:
+      type: object
+      required: [objectGuid, kind, name, enabled, viaPath]
+      properties:
+        objectGuid:
+          type: string
+          format: uuid
+        kind:
+          $ref: modules/directory.yaml#/components/schemas/ExplorerKind
+        name:
+          type: string
+          maxLength: 1024
+        enabled:
+          type: [boolean, "null"]
+          description: False marks a disabled member ("still counts"). Null when the kind has no such state.
+        viaPath:
+          type: array
+          maxItems: 128
+          description: For an effective member, the nested groups it comes through, outermost first. Empty for a direct member.
+          items:
+            type: string
+            maxLength: 1024
+    GroupMembers:
+      description: The first 100 members, the scoped counts and the freshness. No total over the unscoped group.
+      type: object
+      required: [directCount, effectiveCount, items, more, asOf]
+      properties:
+        ambiguous:
+          type: boolean
+        directCount:
+          type: integer
+          minimum: 0
+          maximum: 100000000
+          description: Direct members the caller may see.
+        effectiveCount:
+          type: integer
+          minimum: 0
+          maximum: 100000000
+          description: Effective (nested) members the caller may see.
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: modules/directory.yaml#/components/schemas/GroupMember
+        more:
+          type: boolean
+          description: True when members beyond the first 100 exist.
         asOf:
           type: [string, "null"]
           format: date-time

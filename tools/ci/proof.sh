@@ -2270,6 +2270,42 @@ must_fail_with "fitness-group-member GM1 on an Action declaring a non-group perm
 sed -i 's/Permission: "objects.user.update"/Permission: "objects.group.nest"/' "$gm/internal/modules/ad/g.go"
 must_pass "fitness-group-member (group Action with the group permission and the group Target)" "$gmbin" -root "$gm"
 
+# --- O8.compat.single-action guarded test files (ADR-0005 amendment A9, composite plan S0) -------------
+cf="$tmp/compat"
+mkdir -p "$cf/internal/platform/operation" "$cf/internal/modules/helpdesk"
+cp internal/platform/operation/o8_compat_files.sha256 "$cf/internal/platform/operation/"
+cp internal/modules/helpdesk/grant_test.go "$cf/internal/modules/helpdesk/"
+must_pass "compat-files on the pinned test files" tools/ci/compat-files.sh "$cf"
+echo "// an edit that makes a composite change pass" >>"$cf/internal/modules/helpdesk/grant_test.go"
+must_fail_with "compat-files on an edited help-desk grant test" "grant_test.go: FAILED" tools/ci/compat-files.sh "$cf"
+rm "$cf/internal/modules/helpdesk/grant_test.go"
+must_fail_with "compat-files on a deleted help-desk grant test" "No such file|FAILED open" tools/ci/compat-files.sh "$cf"
+: >"$cf/internal/platform/operation/o8_compat_files.sha256"
+must_fail_with "compat-files on an emptied pin list" "missing or empty" tools/ci/compat-files.sh "$cf"
+must_pass "compat-files on this tree" tools/ci/compat-files.sh
+
+# The same edit committed together with its pin line: only the merge-base comparison catches it.
+cg="$tmp/compat-git"
+mkdir -p "$cg/internal/platform/operation" "$cg/internal/modules/helpdesk"
+cp internal/platform/operation/o8_compat_files.sha256 "$cg/internal/platform/operation/"
+cp internal/modules/helpdesk/grant_test.go "$cg/internal/modules/helpdesk/"
+cgit() { git -C "$cg" -c user.name=proof -c user.email=proof@example.invalid "$@"; }
+cgit init -q -b main && cgit add -A && cgit commit -q -m base && cgit checkout -q -b topic
+must_pass "compat-files on a clean branch with git history" tools/ci/compat-files.sh "$cg"
+echo "// an edit that makes a composite change pass" >>"$cg/internal/modules/helpdesk/grant_test.go"
+(cd "$cg" && sha256sum internal/modules/helpdesk/grant_test.go >internal/platform/operation/o8_compat_files.sha256)
+cgit commit -q -am "edit file and its pin together"
+must_fail_with "compat-files on a file edited together with its pin line" "pin removed or changed since the merge base" tools/ci/compat-files.sh "$cg"
+cgit reset -q --hard main
+echo "// x" >>"$cg/internal/modules/helpdesk/grant_test.go"
+(cd "$cg" && sha256sum internal/modules/helpdesk/grant_test.go >internal/platform/operation/o8_compat_files.sha256)
+must_fail_with "compat-files on an uncommitted edit whose pin line was replaced" "pin removed or changed since the merge base" tools/ci/compat-files.sh "$cg"
+cgit reset -q --hard main
+echo "0000000000000000000000000000000000000000000000000000000000000000  internal/modules/helpdesk/other_test.go" >>"$cg/internal/platform/operation/o8_compat_files.sha256"
+: >"$cg/internal/modules/helpdesk/other_test.go"
+sed -i 's/^0\{64\}/'"$(sha256sum <"$cg/internal/modules/helpdesk/other_test.go" | cut -d' ' -f1)"'/' "$cg/internal/platform/operation/o8_compat_files.sha256"
+must_pass "compat-files when a new pinned file is only added" tools/ci/compat-files.sh "$cg"
+
 # --- fitness-migration-parser (M2c-F5 S0, ADR-0002 parser-process amendment, e2-11 AC-05/AC-11), the real CLI on throw-away trees ----
 mpbin="$tmp/fitness-migration-parser"; go build -o "$mpbin" ./tools/fitness/migrationparser
 mp="$tmp/mp"; mkdir -p "$mp/internal/modules/migration"

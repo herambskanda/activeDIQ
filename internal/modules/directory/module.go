@@ -79,7 +79,16 @@ func (m *Module) handlers() (Handlers, error) {
 	if err != nil {
 		return Handlers{}, err
 	}
-	return Handlers{Searcher: ss}, nil
+	sch, err := catalogSchema(m.deps.DB)
+	if err != nil {
+		return Handlers{}, err
+	}
+	or, err := inventory.NewObjectReader(sch)
+	if err != nil {
+		return Handlers{}, fmt.Errorf("directory: object read: %w", err)
+	}
+	objects := ObjectService{DB: m.deps.DB, Scopes: scopes, Reader: or, Fresh: inventory.NewReader(m.deps.DB, nil), Now: time.Now}
+	return Handlers{Searcher: ss, Objects: objects}, nil
 }
 
 // txScopes adapts the shared read-scope producer, which reads in a caller's transaction, to the

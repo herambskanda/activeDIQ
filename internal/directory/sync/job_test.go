@@ -202,13 +202,14 @@ func TestSyncFullTakeoverAfterExpiry(t *testing.T) {
 		fo := twoDomains()
 		fb := newFake(fo.doms...)
 		r := e.rig(t, fb, ncA, ncB)
-		b := e.jobRig(t, r.eng, "node-b", 2*time.Second)
+		// A generous TTL: node-b's full read must not lose its own lease on a loaded host.
+		b := e.jobRig(t, r.eng, "node-b", time.Minute)
 
 		// The dead node held both leases and never renewed or released them.
 		dead := map[string]int64{}
 		for _, nc := range []uint64{ncA, ncB} {
 			k := e.key(t, gtext(nc))
-			l := e.leaseFor(t, k, "node-dead", 600*time.Millisecond)
+			l := e.leaseFor(t, k, "node-dead", time.Hour)
 			dead[l.Name] = l.Token
 		}
 		b.enqueue(t)
@@ -219,7 +220,10 @@ func TestSyncFullTakeoverAfterExpiry(t *testing.T) {
 		if s, d := fb.calls(); len(s) != 0 || d != 0 {
 			t.Fatalf("read while the lease was held: %d searches", len(s))
 		}
-		time.Sleep(700 * time.Millisecond)
+		// The dead node's leases are forced past expiry (a timed lease would race the CI load).
+		if err := jobstest.ExpireLeases(e.d.ExecOwner, cursorLeases(t)); err != nil {
+			t.Fatalf("expire the dead leases: %v", err)
+		}
 		b.enqueue(t)
 		res, err = b.exec(t)
 		if err != nil || res != jobs.Completed {
