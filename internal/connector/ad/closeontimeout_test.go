@@ -6,6 +6,7 @@ package ad
 import (
 	"context"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,5 +127,44 @@ func TestCloseOnTimeoutKeepsTheTLSState(t *testing.T) {
 	}
 	if _, ok := s.conn.TLSConnectionState(); !ok {
 		t.Fatal("no TLS state under CloseOnTimeout")
+	}
+}
+
+// answeredConn delivers the reply to a Write, to a reader that sees it, before that Write returns.
+type answeredConn struct {
+	net.Conn
+	reply, read chan struct{}
+	closed      atomic.Bool
+}
+
+func (c *answeredConn) Write(p []byte) (int, error) {
+	c.reply <- struct{}{}
+	<-c.read
+	return len(p), nil
+}
+
+func (c *answeredConn) Read(p []byte) (int, error) {
+	<-c.reply
+	return copy(p, "ok"), nil
+}
+
+func (c *answeredConn) Close() error {
+	c.closed.Store(true)
+	return nil
+}
+
+func TestDeadlineConnReplyReadBeforeWriteReturns(t *testing.T) {
+	inner := &answeredConn{reply: make(chan struct{}), read: make(chan struct{})}
+	c := newDeadlineConn(inner, 100*time.Millisecond)
+	go func() {
+		_, _ = c.Read(make([]byte, 8))
+		close(inner.read)
+	}()
+	if _, err := c.Write([]byte("req")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond) // three times the timeout: the answered request owes nothing
+	if inner.closed.Load() {
+		t.Fatal("a stale timer closed an answered connection")
 	}
 }

@@ -4,8 +4,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
 	"regexp"
 )
@@ -78,12 +76,9 @@ func LoadLocal(path string) (Local, error) {
 	if path == "" {
 		return Local{}, ErrNoConfig
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return Local{}, fmt.Errorf("%w: unreadable", ErrLocal)
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, maxLocalBytes+1))
+	// A regular file within the size limit: this also runs under the connector's bind locks, where a
+	// FIFO in the file's place must not block.
+	b, err := readLimited(path, maxLocalBytes)
 	if err != nil {
 		return Local{}, fmt.Errorf("%w: unreadable", ErrLocal)
 	}

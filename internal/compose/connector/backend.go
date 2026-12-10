@@ -50,10 +50,12 @@ func adConfig(loc Local) (ad.Config, error) {
 		return ad.Config{}, errors.New("connector: keytab unreadable")
 	}
 	// CloseOnTimeout: a request cut off by the network closes the connection, so the next call re-dials.
+	key := secret.FromBytes(kt) // a copy: the read buffer is wiped, and the binder destroys the Secret
+	clear(kt)
 	return ad.Config{Servers: loc.Servers, ServerName: loc.ServerName, RootCAs: pool, PageSize: ad.DefaultPageSize,
 		CloseOnTimeout: true,
 		Kerberos: &ad.Kerberos{Principal: loc.Kerberos.Principal, Realm: loc.Kerberos.Realm,
-			Keytab: secret.FromBytes(kt), KDCs: loc.Kerberos.KDCs}}, nil
+			Keytab: key, KDCs: loc.Kerberos.KDCs}}, nil
 }
 
 func readLimited(path string, max int64) ([]byte, error) {

@@ -53,14 +53,18 @@ func newDeadlineConn(c net.Conn, timeout time.Duration) *deadlineConn {
 	return &deadlineConn{Conn: c, timeout: timeout}
 }
 
+// Write arms the timer BEFORE the bytes leave: the reply can be read before Write returns, and a timer
+// armed after that read would be disarmed by nothing and close a healthy connection.
 func (d *deadlineConn) Write(p []byte) (int, error) {
+	d.mu.Lock()
+	armed := d.timer == nil
+	if armed {
+		d.timer = time.AfterFunc(d.timeout, func() { d.Conn.Close() })
+	}
+	d.mu.Unlock()
 	n, err := d.Conn.Write(p)
-	if n > 0 {
-		d.mu.Lock()
-		if d.timer == nil {
-			d.timer = time.AfterFunc(d.timeout, func() { d.Conn.Close() })
-		}
-		d.mu.Unlock()
+	if armed && n == 0 && err != nil {
+		d.disarm() // nothing was sent, so no reply is owed
 	}
 	return n, err
 }

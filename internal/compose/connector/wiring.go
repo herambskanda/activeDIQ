@@ -96,22 +96,30 @@ func (b *build) reload() (Local, error) {
 	return cur, nil
 }
 
+// reading is what one bind uses, read from the files at one moment.
+type reading struct {
+	fp  string
+	loc Local
+	cfg ad.Config // holds the keytab: whoever takes the reading destroys it
+}
+
 // credentials reads what one bind needs. The fingerprint is taken BEFORE the files are read, so a
 // keytab replaced in between differs from the stored value and clears the latch.
-func (b *build) credentials() (string, Local, ad.Config, error) {
+func (b *build) credentials() (reading, error) {
 	fp, fperr := b.guard.Fingerprint()
 	loc, err := b.reload()
 	if err != nil {
-		return "", Local{}, ad.Config{}, err
+		return reading{}, err
 	}
 	cfg, err := adConfig(loc)
 	if err != nil {
-		return "", Local{}, ad.Config{}, err
+		return reading{}, err
 	}
 	if fperr != nil { // a refusal without a fingerprint could never be cleared: do not bind
-		return "", Local{}, ad.Config{}, errors.New("connector: credential files unreadable")
+		cfg.Kerberos.Keytab.Destroy()
+		return reading{}, errors.New("connector: credential files unreadable")
 	}
-	return fp, loc, cfg, nil
+	return reading{fp: fp, loc: loc, cfg: cfg}, nil
 }
 
 // refused is the error of an open that the latch holds off.
@@ -120,21 +128,39 @@ func refused() error {
 }
 
 // connect is the one place the connector binds, and the only caller of Guard.Record: each bind is
-// recorded once, and none starts while the Guard is latched.
-func (b *build) connect(ctx context.Context, cfg ad.Config, fp string) (*ad.Session, error) {
+// recorded once, and none starts while the Guard is latched. read says where to dial; it is called
+// again once the gate is taken, and the identity and fingerprint of that second reading are the ones
+// bound and recorded, however long the wait was. The returned Local is the reading bound with.
+func (b *build) connect(ctx context.Context, read func() (reading, error), dc string) (*ad.Session, Local, error) {
+	first, err := read()
+	if err != nil {
+		return nil, Local{}, err
+	}
+	defer first.cfg.Kerberos.Keytab.Destroy()
+	cfg, fp, loc := first.cfg, first.fp, first.loc
+	if dc != "" {
+		cfg = cfg.ForDC(dc)
+	}
 	bound := false
-	cfg.BindGate = func(ctx context.Context) (func(error), error) {
+	cfg.BindGate = func(ctx context.Context) (*ad.Kerberos, func(error), error) {
 		select {
 		case b.binding <- struct{}{}:
 		case <-ctx.Done():
-			return nil, ad.NewError(ad.CodeCanceled)
+			return nil, nil, ad.NewError(ad.CodeCanceled)
 		}
 		if latched, _ := b.guard.Latched(); latched {
 			<-b.binding
-			return nil, refused()
+			return nil, nil, refused()
 		}
-		return func(err error) {
+		now, err := read()
+		if err != nil {
+			<-b.binding
+			return nil, nil, fmt.Errorf("%w: %w", ad.NewError(ad.CodeBindFailed), err)
+		}
+		fp, loc = now.fp, now.loc
+		return now.cfg.Kerberos, func(err error) {
 			bound = true
+			now.cfg.Kerberos.Keytab.Destroy()
 			b.record(err, fp)
 			<-b.binding
 		}, nil
@@ -144,7 +170,7 @@ func (b *build) connect(ctx context.Context, cfg ad.Config, fp string) (*ad.Sess
 	if !bound && ad.CodeOf(err) == ad.CodeInvalidArgument {
 		b.record(err, fp)
 	}
-	return sess, err
+	return sess, loc, err
 }
 
 // record notes one outcome in the Guard. A network failure or a transient KDC error says nothing
@@ -174,14 +200,13 @@ func (b *build) open(ctx context.Context) (service.Backend, error) {
 	if latched, _ := b.guard.Latched(); latched {
 		return service.Backend{}, refused()
 	}
-	fp, loc, cfg, err := b.credentials()
-	if err != nil {
-		return service.Backend{}, err
-	}
-	sess, err := b.connect(ctx, cfg, fp)
+	sess, loc, err := b.connect(ctx, b.credentials, "")
 	if err != nil {
 		if latched, _ := b.guard.Latched(); latched {
 			return service.Backend{}, fmt.Errorf("connector: open directory session: code %s: %w", ad.CodeOf(err), service.ErrCredentialRefused)
+		}
+		if ad.CodeOf(err) == "" {
+			return service.Backend{}, err // reading the local files failed: fixed text, nothing was dialled
 		}
 		return service.Backend{}, fmt.Errorf("connector: open directory session: code %s", ad.CodeOf(err))
 	}
@@ -200,15 +225,19 @@ func (b *build) openDC(ctx context.Context, session LocalKerberos, host string) 
 	if latched, _ := b.guard.Latched(); latched {
 		return nil, refused()
 	}
-	fp, loc, cfg, err := b.credentials()
-	if err != nil {
-		return nil, err
-	}
-	// A changed identity takes effect with a new session, never beside the current one.
-	if loc.Kerberos.Principal != session.Principal || loc.Kerberos.Realm != session.Realm {
-		return nil, ad.NewError(ad.CodeBindFailed)
-	}
-	return b.connect(ctx, cfg.ForDC(host), fp)
+	sess, _, err := b.connect(ctx, func() (reading, error) {
+		r, err := b.credentials()
+		if err != nil {
+			return reading{}, err
+		}
+		// A changed identity takes effect with a new session, never beside the current one.
+		if r.loc.Kerberos.Principal != session.Principal || r.loc.Kerberos.Realm != session.Realm {
+			r.cfg.Kerberos.Keytab.Destroy()
+			return reading{}, ad.NewError(ad.CodeBindFailed)
+		}
+		return r, nil
+	}, host)
+	return sess, err
 }
 
 // assemble builds the service over one bound session. Every handler works on that session, hence one
@@ -242,15 +271,22 @@ func (b *build) assemble(ctx context.Context, sess *ad.Session, loc Local) (serv
 		return service.Backend{}, err
 	}
 
-	prov := adprov.NewADProvider(sess, nil, ident, b.pins)
-	prov.Self = self
-	prov.OpenDC = func(ctx context.Context, host string) (*ad.Session, error) {
-		return b.openDC(ctx, loc.Kerberos, host)
-	}
+	prov := b.provider(sess, ident, self, loc.Kerberos)
 	svc, err := service.New(prov, service.Deps{Gate: b.gate, Epoch: b.epoch, Self: self, ConnectionID: b.loc.ConnectionID, Log: b.log})
 	if err != nil {
 		return service.Backend{}, errors.New("connector: service")
 	}
 	return service.Backend{Server: svc.Server(), Dead: sess.Dead, Close: func() { _ = sess.Close() },
 		Identity: ident, Self: self}, nil
+}
+
+// provider is the AD provider over one session, with the connector's durable pins and the per-DC
+// opener that goes through the latch.
+func (b *build) provider(sess *ad.Session, ident *connectorv1.DirectoryIdentity, self dn.ObjectRef, session LocalKerberos) *adprov.ADProvider {
+	prov := adprov.NewADProvider(sess, nil, ident, b.pins)
+	prov.Self = self
+	prov.OpenDC = func(ctx context.Context, host string) (*ad.Session, error) {
+		return b.openDC(ctx, session, host)
+	}
+	return prov
 }

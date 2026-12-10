@@ -56,10 +56,11 @@ type Config struct {
 	// sets it.
 	CloseOnTimeout bool
 	// BindGate, when set, brackets every bind: it is called once the connection to the DC is up and
-	// before any credential is used, and an error from it ends the open without a bind. The func it
-	// returns is called once with the bind's outcome. The connector uses it to serialise its binds
-	// behind the refused-credential latch.
-	BindGate func(context.Context) (func(error), error)
+	// before any credential is used, and an error from it ends the open without a bind. A Kerberos
+	// identity it returns replaces Kerberos for this bind, so that a caller that had to wait binds with
+	// what it reads then. The func it returns is called once with the bind's outcome. The connector
+	// uses it to serialise its binds behind the refused-credential latch.
+	BindGate func(context.Context) (*Kerberos, func(error), error)
 }
 
 // ForDC returns c for a session with one named DC, for the per-DC read: it dials that host only, so it
@@ -345,11 +346,17 @@ func (s *Session) CanonicalAttr(name string) (string, error) {
 // bindAs binds s with a password or a kerberos identity.
 func (s *Session) bindAs(ctx context.Context, host string, cred Credential, krb *Kerberos) (err error) {
 	if s.cfg.BindGate != nil {
-		done, gerr := s.cfg.BindGate(ctx)
+		fresh, done, gerr := s.cfg.BindGate(ctx)
 		if gerr != nil {
 			return gerr
 		}
 		defer func() { done(err) }()
+		if krb != nil && fresh != nil {
+			if err := fresh.validate(); err != nil {
+				return err
+			}
+			krb = fresh
+		}
 	}
 	if krb != nil {
 		name := s.cfg.ServerName

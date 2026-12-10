@@ -7,7 +7,9 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
 	"github.com/skenzeriq/activediq/internal/connector/ad"
+	adprov "github.com/skenzeriq/activediq/internal/connector/provider/ad"
 	"github.com/skenzeriq/activediq/internal/connector/service"
+	"github.com/skenzeriq/activediq/internal/directory/dn"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/dial"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/tunnelclient"
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
@@ -78,3 +80,8 @@ func (b Build) SetClock(now func() time.Time) { b.guard.now = now }
 func (b Build) Reload() (Local, error)        { return b.reload() }
 
 var AdConfig = adConfig
+
+// Provider is the provider assemble builds over a session.
+func (b Build) Provider(ident *connectorv1.DirectoryIdentity, loc Local) *adprov.ADProvider {
+	return b.provider(nil, ident, dn.ObjectRef{}, loc.Kerberos)
+}

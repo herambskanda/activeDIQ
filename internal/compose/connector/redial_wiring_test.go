@@ -22,6 +22,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -463,5 +464,117 @@ func TestRedialPinMismatchRefused(t *testing.T) {
 	}
 	if n != 2 {
 		t.Fatalf("opens=%d, want 2", n)
+	}
+}
+
+// The mounted server shares the opener's latch: it binds again once the keytab changes, without a
+// restart.
+func TestMountedServerBindsAgainAfterTheKeytabChanges(t *testing.T) {
+	w := newWiring(t, kdcPreauth)
+	b := w.build()
+	first := &session{}
+	var opened atomic.Int32
+	be, err := b.Serve(context.Background(), func(ctx context.Context) (service.Backend, error) {
+		if opened.Add(1) == 1 {
+			return first.backend(t), nil
+		}
+		return b.Open(ctx)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer be.Close()
+	first.dead.Store(true)
+	_ = describe(be)
+	w.wantAS(asPerRefusedBind)
+	w.rotateKeytab()
+	w.later()
+	// The Redialer backs off a few seconds after the failed open: call until it opens again.
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for deadline := time.After(8 * time.Second); w.kdc.Requests.Load() == asPerRefusedBind; {
+		select {
+		case <-tick.C:
+			_ = describe(be)
+		case <-deadline:
+			t.Fatal("no bind with the new keytab: the mounted server latched for good")
+		}
+	}
+	w.wantAS(2 * asPerRefusedBind)
+}
+
+// A re-dial's provider keeps the pins, and its per-DC opener goes through the latch.
+func TestAssembledProviderKeepsPinsAndGuardsPerDCBinds(t *testing.T) {
+	w := newWiring(t, kdcPreauth)
+	b := w.build()
+	pin := guid.GUID{0x77, 5}
+	if err := b.Provider(dirIdent, w.loc).PinStore().PinC13(context.Background(), []guid.GUID{pin}); err != nil {
+		t.Fatal(err)
+	}
+	next := b.Provider(dirIdent, w.loc)
+	got, err := next.PinStore().PinnedC13(context.Background())
+	if err != nil || len(got) != 1 || got[0] != pin {
+		t.Fatalf("pins %v %v", got, err)
+	}
+	for range 3 {
+		if _, err := next.OpenDC(context.Background(), w.loc.Servers[0]); err == nil {
+			t.Fatal("opened")
+		}
+	}
+	w.wantAS(asPerRefusedBind)
+	if !b.Latched() {
+		t.Fatal("a refused per-DC bind did not latch the connector")
+	}
+}
+
+// A KDC that cannot be reached, or answers with a transient code, says nothing about the keytab.
+func TestTransientKDCFailuresDoNotLatch(t *testing.T) {
+	gone, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unreachable := gone.Addr().String()
+	gone.Close()
+	for name, kdc := range map[string]string{"unreachable": unreachable, "clock skew": ""} {
+		t.Run(name, func(t *testing.T) {
+			w := newWiring(t, 37) // KRB_AP_ERR_SKEW
+			if kdc != "" {
+				l := w.loc
+				l.Kerberos.KDCs = []string{kdc}
+				w.writeConfig(l)
+			}
+			b := w.build()
+			for range 5 {
+				if _, err := b.Open(context.Background()); err == nil || errors.Is(err, service.ErrCredentialRefused) {
+					t.Fatalf("open: %v", err)
+				}
+			}
+			if b.Latched() {
+				t.Fatal("latched")
+			}
+		})
+	}
+}
+
+// A bind that waited for another one uses the files as they are when its turn comes.
+func TestWaitingBindReadsTheCredentialAgain(t *testing.T) {
+	w := newWiring(t, 37) // transient: the first bind leaves no latch behind
+	arrived, release := make(chan struct{}, 8), make(chan struct{})
+	w.kdc.OnRequest = func() { arrived <- struct{}{}; <-release }
+	b := w.build()
+	var wg sync.WaitGroup
+	open := func() { wg.Go(func() { _, _ = b.Open(context.Background()) }) }
+	open()
+	<-arrived
+	open()
+	for w.conns.Load() < 2 { // the second has read its files and dialled
+		runtime.Gosched()
+	}
+	w.write(w.keytab, []byte("not a keytab"))
+	close(release)
+	wg.Wait()
+	w.wantAS(1)
+	if !b.Latched() {
+		t.Fatal("the waiting bind did not see the keytab that replaced the one it first read")
 	}
 }
