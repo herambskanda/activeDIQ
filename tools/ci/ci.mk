@@ -2,7 +2,7 @@
 # Standard: knowledge/development/standards/ci-gates.md · Runbook: knowledge/development/runbooks/ci-and-build.md
 # Every gate below has a failing run proving it catches a violation: `make ci-proof` (part of `make ci`).
 
-.PHONY: fitness-chartimg fitness-connector-repl fitness-connector-repl-fuzz fitness-connector-repl-nightly fitness-platform-scope fitness-modules prescreen prescreen-proof test-scale test-inventory test-inventory-gate fitness-p2-oci fitness-p6 gen-modules gen-modules-check fitness-sso fitness-reports fitness-search fitness-search-nightly fitness-fleet-ca-scope fitness-objectid fitness-grantbootstrap ci ci-fast ci-full gen-proto gen-check lint lint-go lint-web fmt test test-go test-web fitness fitness-stack fitness-tenancy fitness-domain-keys fitness-profiles fitness-proto fitness-safeprim fitness-corpus fitness-oracles fitness-api fitness-oracles-windows fitness-oracles-lab fitness-fuzz-nightly fitness-nightly search-latency search-latency-pg16 search-latency-pg18 fuzz-saml build build-web web-install ci-proof fitness-operation fitness-audit fitness-disclosure fitness-packaging build-server-msi fitness-host fitness-agent-host fitness-built-msi fitness-built-msi-release fitness-update fitness-update-offline fitness-keys fitness-fleet-ca-scope workflows-check fitness-merge-order fitness-group-member fitness-migration-parser test-parser-sandbox
+.PHONY: fitness-chartimg fitness-connector-repl fitness-connector-repl-fuzz fitness-connector-repl-nightly fitness-platform-scope fitness-modules prescreen prescreen-proof test-scale test-inventory test-inventory-gate fitness-p2-oci fitness-p6 gen-modules gen-modules-check fitness-sso fitness-reports fitness-search fitness-search-nightly fitness-fleet-ca-scope fitness-objectid fitness-grantbootstrap ci ci-fast ci-full gen-proto gen-check lint lint-go lint-web fmt test test-go test-web fitness fitness-stack fitness-tenancy fitness-domain-keys fitness-profiles fitness-proto fitness-safeprim fitness-corpus fitness-oracles fitness-api fitness-oracles-windows fitness-oracles-lab fitness-fuzz-nightly fitness-nightly search-latency search-latency-pg16 search-latency-pg18 fuzz-saml build build-web web-install ci-proof fitness-operation fitness-audit fitness-disclosure fitness-packaging build-server-msi fitness-host fitness-agent-host fitness-built-msi fitness-built-msi-release fitness-update fitness-update-offline fitness-keys fitness-fleet-ca-scope workflows-check fitness-merge-order fitness-group-member fitness-migration-parser test-parser-sandbox fitness-migration-fuzz-nightly
 
 # T-2313 (merge plan step 3.1): the cheap, Docker-free checks first. NOT a prerequisite of ci, ci-fast or
 # ci-full (it would run twice); every check below is also run by `make ci`. Nothing is removed from ci.
@@ -140,6 +140,11 @@ fitness-connector-repl-fuzz: ## T-1724 RX4 per PR: each of the five replxml fuzz
 fitness-connector-repl-nightly: ## T-1724 RX4 nightly: each of the five replxml fuzz targets for 10 minutes; every crash is reported with its input
 	go run ./tools/fitness/connectorrepl -fuzz -nightly
 
+fitness-migration-fuzz-nightly: ## M2c-F5 S3, e2-11 AC-05, FF-SP5: each importer parser fuzz target for 10 minutes; a crash fails the run and go test writes the input under testdata/fuzz
+	go test -run '^$$' -fuzz '^FuzzParseCSV$$' -fuzztime=10m -fuzzminimizetime=1000x ./internal/migrationparser/formats
+	go test -run '^$$' -fuzz '^FuzzParseXLSX$$' -fuzztime=10m -fuzzminimizetime=1000x ./internal/migrationparser/formats
+	go test -run '^$$' -fuzz '^FuzzParseHTML$$' -fuzztime=10m -fuzzminimizetime=1000x ./internal/migrationparser/formats
+
 fitness-merge-order: ## T-1707, ADR-0012: node tests of the checker itself (a violating history fails, a clean one passes), then factory/bin/fitness-merge-order: M1-M4 the named dispatcher/premerge tests (pending, not a pass, until T-1706 lands stacking; missing, failed or skipped after that fails) and M5 the first-parent history scan of main (inactive without factory/state/tickets; set FACTORY_STATE_DIR)
 	node --test factory/test/fitness-merge-order.test.mjs
 	factory/bin/fitness-merge-order
@@ -261,7 +266,7 @@ fitness-fuzz-nightly: ## T-0034: FF-SP5 nightly: every declared fuzz target for 
 	@mkdir -p $(SAFEPRIM_REPORTS)
 	go run ./tools/fitness/corpus -fuzz -nightly -parallel 4 -log $(SAFEPRIM_REPORTS)/fuzz.log
 
-fitness-nightly: fitness-fuzz-nightly fitness-oracles-lab fitness-search-nightly fitness-connector-repl-nightly search-latency test-scale ## T-0034, T-2008 (test-scale: inventory scale tests): the nightly job: FF-SP5 long fuzz, FF-SP6 Samba lab; the Windows rows are fitness-oracles-windows on the Windows lab (runbook safe-primitives-fitness.md)
+fitness-nightly: fitness-fuzz-nightly fitness-oracles-lab fitness-search-nightly fitness-connector-repl-nightly fitness-migration-fuzz-nightly search-latency test-scale ## T-0034, T-2008 (test-scale: inventory scale tests): the nightly job: FF-SP5 long fuzz, FF-SP6 Samba lab; the Windows rows are fitness-oracles-windows on the Windows lab (runbook safe-primitives-fitness.md)
 
 SEARCH_LATENCY_OUT ?= $(CURDIR)/factory/demos/evidence/T-1102
 
