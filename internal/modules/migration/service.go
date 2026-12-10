@@ -6,6 +6,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -39,6 +40,9 @@ type Service struct {
 	// without the sweep an expired job would keep its quota slot and its object (fail closed). Every gated
 	// operation asks importerOn, never importerEnabled alone.
 	SweepScheduled bool
+
+	// running holds the cancel function of each parse in this process, by runKey.
+	running sync.Map
 }
 
 // importerOn is the importer's gate: the tenant's switch AND a scheduled TTL sweep.
@@ -215,6 +219,7 @@ func (s *Service) AbortJob(ctx context.Context, t tenant.ID, actor authority.Cha
 	if err := s.runAbort(ctx, t, actor, jobID, AbortReasonUser); err != nil {
 		return err
 	}
+	s.cancelParse(t, jobID)
 	return s.deleteBlob(ctx, t, jobID)
 }
 
@@ -304,6 +309,7 @@ func (s *Service) AbortExpired(ctx context.Context, t tenant.ID, actor authority
 			errs = append(errs, err)
 			continue
 		}
+		s.cancelParse(t, id)
 		if err := s.deleteBlob(ctx, t, id); err != nil {
 			errs = append(errs, err)
 			continue

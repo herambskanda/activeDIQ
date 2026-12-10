@@ -24,6 +24,9 @@ type ParserRunner interface {
 // schema-checked. ciphertext is the job's quarantine object. It is server-internal: no HTTP route. When it
 // returns an error the caller discards the items it was given.
 //
+// A job that ends while it is being parsed (an abort or the TTL sweep) returns ErrJobNotActive. In this
+// process that also cancels the parse; a job ended from elsewhere is caught by the check after it.
+//
 // A parser that hit a limit, died or answered outside the schema ends the job: it is aborted, its key
 // destroyed and its object deleted, and migration.job.aborted carries the limit's name as the reason; the
 // *parserhost.Breach is returned. When the sandbox cannot be applied on this host the error is
@@ -45,6 +48,14 @@ func (s *Service) ParseJob(ctx context.Context, t tenant.ID, actor authority.Cha
 	if err := s.Authz.Authorize(authority.WithTenant(ctx, t.String()), actor, PermImport, target, authority.Facts{Exists: true}); err != nil {
 		return fmt.Errorf("%w: %w", operation.ErrDenied, err)
 	}
+	// Registered before the state is read, so an end between the read and the run still cancels it.
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	key := runKey{t, jobID}
+	if _, busy := s.running.LoadOrStore(key, cancel); busy {
+		return parserhost.ErrJobBusy
+	}
+	defer s.running.Delete(key)
 	var job jobRow
 	var found, enabled bool
 	if err := s.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
@@ -74,7 +85,17 @@ func (s *Service) ParseJob(ctx context.Context, t tenant.ID, actor authority.Cha
 	}
 	defer plain.Close()
 
-	err = s.Parser.Run(ctx, jobID, wire.Job{Kind: job.Kind, Secrets: SecretColumns()}, plain, func(r wire.Record) error { return emit(itemOf(r)) })
+	err = s.Parser.Run(runCtx, jobID, wire.Job{Kind: job.Kind, Secrets: SecretColumns()}, plain, func(r wire.Record) error { return emit(itemOf(r)) })
+	var now jobRow
+	if serr := s.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		now, _, err = getJob(ctx, tx, jobID)
+		return err
+	}); serr != nil {
+		err = errors.Join(err, serr) // a job whose state cannot be read gives no result
+	} else if now.State != "quarantined" && now.State != "running" {
+		return ErrJobNotActive
+	}
 	var breach *parserhost.Breach
 	if !errors.As(err, &breach) {
 		return err
@@ -85,6 +106,19 @@ func (s *Service) ParseJob(ctx context.Context, t tenant.ID, actor authority.Cha
 		return errors.Join(err, fmt.Errorf("migration: abort the job: %w", aerr))
 	}
 	return errors.Join(err, s.deleteBlob(end, t, jobID))
+}
+
+// runKey names one parse running in this process.
+type runKey struct {
+	t     tenant.ID
+	jobID string
+}
+
+// cancelParse stops the parse of a job that has just ended, if this process is running one.
+func (s *Service) cancelParse(t tenant.ID, jobID string) {
+	if c, ok := s.running.Load(runKey{t, jobID}); ok {
+		c.(context.CancelFunc)()
+	}
 }
 
 // itemOf is the importer's view of one validated record.

@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/skenzeriq/activediq/internal/migrationparser/wire"
 	"github.com/skenzeriq/activediq/internal/modules/migration"
@@ -19,9 +20,11 @@ import (
 type runner struct {
 	end  error
 	read string
+	// during, when set, runs while the parse is running and its result ends the run.
+	during func(context.Context) error
 }
 
-func (r *runner) Run(_ context.Context, _ string, job wire.Job, source io.Reader, emit func(wire.Record) error) error {
+func (r *runner) Run(ctx context.Context, _ string, job wire.Job, source io.Reader, emit func(wire.Record) error) error {
 	b, err := io.ReadAll(source)
 	if err != nil {
 		return err
@@ -29,6 +32,9 @@ func (r *runner) Run(_ context.Context, _ string, job wire.Job, source io.Reader
 	r.read = job.Kind + ":" + string(b)
 	if err := emit(wire.Record{Ref: "r1", Kind: "report", Name: "n", Declared: wire.DeclaredExact}); err != nil {
 		return err
+	}
+	if r.during != nil {
+		return r.during(ctx)
 	}
 	return r.end
 }
@@ -111,6 +117,47 @@ func TestParseJob(t *testing.T) {
 			}
 			if r.read != "" {
 				t.Fatal("the parser ran")
+			}
+		})
+
+		cancelled := func(ctx context.Context) error {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(10 * time.Second):
+				return errors.New("the parse was not cancelled")
+			}
+		}
+		for name, end := range map[string]func(*env, string) error{
+			"abort": func(e *env, id string) error { return e.svc.AbortJob(ctx, e.tid, chain("ann"), id) },
+			"ttl_sweep": func(e *env, _ string) error {
+				e.svc.Now = func() time.Time { return time.Now().Add(25 * time.Hour) }
+				_, err := e.svc.AbortExpired(ctx, e.tid, chain("ann"))
+				return err
+			},
+		} {
+			t.Run("a_job_ended_by_"+name+"_cancels_its_parse", func(t *testing.T) {
+				e, r, id, ct := start(t, nil)
+				r.during = func(run context.Context) error {
+					if err := end(e, id); err != nil {
+						return err
+					}
+					return cancelled(run)
+				}
+				if _, err := parse(e, "ann", id, ct); !errors.Is(err, migration.ErrJobNotActive) {
+					t.Fatalf("err = %v", err)
+				}
+			})
+		}
+
+		t.Run("a_job_ended_elsewhere_gives_no_result", func(t *testing.T) {
+			e, r, id, ct := start(t, nil)
+			r.during = func(context.Context) error {
+				// The Action alone, as another node would run it: nothing cancels this parse.
+				return migration.RunAbortForTest(e.svc, ctx, e.tid, chain("ann"), id, migration.AbortReasonUser)
+			}
+			if _, err := parse(e, "ann", id, ct); !errors.Is(err, migration.ErrJobNotActive) {
+				t.Fatalf("err = %v", err)
 			}
 		})
 
