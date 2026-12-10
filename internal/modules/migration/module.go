@@ -10,6 +10,7 @@ package migration
 
 import (
 	"github.com/skenzeriq/activediq/internal/directory"
+	"github.com/skenzeriq/activediq/internal/modules/migration/api"
 	"github.com/skenzeriq/activediq/internal/platform"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/module"
@@ -22,7 +23,7 @@ const ModuleID module.ID = "migration"
 // Module is the migration module.
 type Module struct {
 	deps platform.Deps
-	// service is nil when the importer is not configured (wiring.go). It has no route yet.
+	// service is nil when the importer is not configured (wiring.go).
 	service *Service
 }
 
@@ -60,5 +61,5 @@ func (m *Module) Register(r *module.Registrar) error {
 		return err
 	}
 	m.service = svc
-	return nil
+	return r.API(api.Bind(&handlers{svc: svc}))
 }

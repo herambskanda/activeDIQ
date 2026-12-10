@@ -45,6 +45,7 @@ type sink struct {
 	cells   int
 	tables  int
 	seen    bool // the file held at least one non-empty row
+	columns bool // emit the header columns instead of the rows
 }
 
 func parser(parse parseFunc) migrationparser.ParseFunc {
@@ -53,7 +54,7 @@ func parser(parse parseFunc) migrationparser.ParseFunc {
 		if len(job.Secrets.Labels) == 0 || len(job.Secrets.Attrs) == 0 {
 			return errors.New("formats: the job carries no secret-column list")
 		}
-		s := &sink{secrets: job.Secrets, emit: emit}
+		s := &sink{secrets: job.Secrets, emit: emit, columns: job.Columns}
 		if err := parse(&capped{r: r, left: maxInputBytes}, s); err != nil {
 			return err
 		}

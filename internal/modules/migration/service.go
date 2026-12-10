@@ -29,6 +29,8 @@ type Service struct {
 	Keys KeySource
 	// Blobs deletes quarantine objects at job end; the TTL sweep and AbortJob need it.
 	Blobs QuarantineDeleter
+	// Files stores and reads back the quarantine objects of ImportCSV.
+	Files QuarantineFiles
 	// Audit records the TTL sweep's expiries; the Actions are audited by the Runner.
 	Audit audit.Sink
 	// Parser runs the sandboxed parser process (*parserhost.Host). Nil refuses every parse.
@@ -46,6 +48,8 @@ type Service struct {
 
 	// running holds the cancel function of each parse in this process, by runKey.
 	running sync.Map
+	// swept holds each tenant.ID whose TTL sweep this process has seeded; ImportCSV refuses the others.
+	swept sync.Map
 }
 
 // importerOn is the importer's gate: the tenant's switch AND a scheduled TTL sweep.

@@ -65,7 +65,8 @@ func (m *Module) build() (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{DB: d.DB, Runner: d.Runner, Authz: d.Authz, Audit: d.Audit, Blobs: quarantine{blobs}, Parser: parser}
+	q := quarantine{blobs}
+	s := &Service{DB: d.DB, Runner: d.Runner, Authz: d.Authz, Audit: d.Audit, Blobs: q, Files: q, Parser: parser}
 	if d.Keys != nil { // a nil pointer in an interface would defeat the upload's nil check
 		s.Keys = d.Keys
 	}
@@ -78,7 +79,11 @@ func (m *Module) build() (*Service, error) {
 // registerSweep contributes the TTL sweep, and only then marks the service as swept: the importer's gate.
 func (m *Module) registerSweep(r *module.Registrar, s *Service) error {
 	if err := r.Job(jobcontrib.Job{Kind: s.sweepKind(m.deps.Jobs), Seed: func(ctx context.Context, tx store.Tx, tid tenant.ID) error {
-		return s.scheduleSweep(ctx, m.deps.Jobs, tx, tid)
+		if err := s.scheduleSweep(ctx, m.deps.Jobs, tx, tid); err != nil {
+			return err
+		}
+		s.swept.Store(tid, true)
+		return nil
 	}}); err != nil {
 		return err
 	}

@@ -20,7 +20,13 @@ type Job struct {
 	Version int     `json:"version"`
 	Kind    string  `json:"kind"`
 	Secrets Secrets `json:"secrets,omitzero"`
+	// Columns asks a table format for one KindColumn record per header cell and no row records, so
+	// that no cell value of a data row leaves the parser.
+	Columns bool `json:"columns,omitzero"`
 }
+
+// KindColumn is the kind of a header-column record.
+const KindColumn = "csv_column"
 
 // Done ends a successful parse. Records is the number of Record frames sent.
 type Done struct {

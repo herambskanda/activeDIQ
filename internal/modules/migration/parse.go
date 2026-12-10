@@ -21,7 +21,7 @@ type ParserRunner interface {
 }
 
 // ParseJob hands one job's quarantined file to a parser process and gives emit each item it returns,
-// schema-checked. ciphertext is the job's quarantine object. It is server-internal: no HTTP route. When it
+// schema-checked. ciphertext is the job's quarantine object. When it
 // returns an error the caller discards the items it was given.
 //
 // A job that ends while it is being parsed (an abort or the TTL sweep) returns ErrJobNotActive. In this
@@ -32,6 +32,11 @@ type ParserRunner interface {
 // *parserhost.Breach is returned. When the sandbox cannot be applied on this host the error is
 // parserhost.ErrUnavailable: nothing was parsed and the job stays as it was.
 func (s *Service) ParseJob(ctx context.Context, t tenant.ID, actor authority.Chain, jobID string, ciphertext io.Reader, emit func(Item) error) error {
+	return s.parse(ctx, t, actor, jobID, false, ciphertext, emit)
+}
+
+// parse is ParseJob; with columns it asks for the header columns instead of the rows.
+func (s *Service) parse(ctx context.Context, t tenant.ID, actor authority.Chain, jobID string, columns bool, ciphertext io.Reader, emit func(Item) error) error {
 	if s.Parser == nil {
 		return fmt.Errorf("%w: no parser host configured", parserhost.ErrUnavailable)
 	}
@@ -85,7 +90,7 @@ func (s *Service) ParseJob(ctx context.Context, t tenant.ID, actor authority.Cha
 	}
 	defer plain.Close()
 
-	err = s.Parser.Run(runCtx, jobID, wire.Job{Kind: job.Kind, Secrets: SecretColumns()}, plain, func(r wire.Record) error { return emit(itemOf(r)) })
+	err = s.Parser.Run(runCtx, jobID, wire.Job{Kind: job.Kind, Secrets: SecretColumns(), Columns: columns}, plain, func(r wire.Record) error { return emit(itemOf(r)) })
 	var now jobRow
 	if serr := s.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
 		var err error

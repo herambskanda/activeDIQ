@@ -120,6 +120,16 @@ func (t *table) choose() error {
 			t.script = i
 		}
 	}
+	if t.s.columns && !t.checkOnly {
+		for i, c := range t.header {
+			if err := t.s.emit(wire.Record{
+				Ref: fmt.Sprintf("t%dc%d", t.index, i+1), Kind: wire.KindColumn, Name: cut(strings.TrimSpace(c), 500, 1024),
+				Declared: wire.DeclaredNotSupported,
+			}); err != nil {
+				return err
+			}
+		}
+	}
 	rest := t.buffered[at+1:]
 	t.buffered = nil
 	for _, r := range rest {
@@ -134,7 +144,7 @@ func (t *table) data(r row) error {
 	if t.rows++; t.rows > maxRows {
 		return rejectAt("too_many_rows", t.where(r.n, 0))
 	}
-	if t.checkOnly {
+	if t.checkOnly || t.s.columns {
 		return nil
 	}
 	cell := func(i int) string {
