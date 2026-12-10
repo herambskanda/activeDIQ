@@ -1584,6 +1584,23 @@
       ]
     },
     {
+      "name": "activediq.connector.v1.FamilyEvidence",
+      "fields": [
+        {
+          "number": 1,
+          "name": "family",
+          "type": "enum activediq.connector.v1.RightsFamily",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "root",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        }
+      ]
+    },
+    {
       "name": "activediq.connector.v1.FeatureSupport",
       "fields": [
         {
@@ -3302,6 +3319,23 @@
       ]
     },
     {
+      "name": "activediq.connector.v1.RootEvaluation",
+      "fields": [
+        {
+          "number": 1,
+          "name": "root",
+          "type": "message activediq.connector.v1.Guid",
+          "card": "singular"
+        },
+        {
+          "number": 2,
+          "name": "outcome",
+          "type": "enum activediq.connector.v1.RootOutcome",
+          "card": "singular"
+        }
+      ]
+    },
+    {
       "name": "activediq.connector.v1.RootGoneDetails",
       "fields": [
         {
@@ -3860,6 +3894,18 @@
           "name": "directory_identity",
           "type": "message activediq.connector.v1.DirectoryIdentity",
           "card": "singular"
+        },
+        {
+          "number": 9,
+          "name": "family_evidence",
+          "type": "message activediq.connector.v1.FamilyEvidence",
+          "card": "repeated"
+        },
+        {
+          "number": 10,
+          "name": "root_evaluations",
+          "type": "message activediq.connector.v1.RootEvaluation",
+          "card": "repeated"
         }
       ]
     },
@@ -5268,6 +5314,31 @@
         {
           "number": 39,
           "name": "RIGHTS_FAMILY_ENTRA_HYBRID_MONITOR"
+        }
+      ]
+    },
+    {
+      "name": "activediq.connector.v1.RootOutcome",
+      "values": [
+        {
+          "number": 0,
+          "name": "ROOT_OUTCOME_UNSPECIFIED"
+        },
+        {
+          "number": 1,
+          "name": "ROOT_OUTCOME_EVALUATED"
+        },
+        {
+          "number": 2,
+          "name": "ROOT_OUTCOME_TIER0_SKIPPED"
+        },
+        {
+          "number": 3,
+          "name": "ROOT_OUTCOME_UNREADABLE"
+        },
+        {
+          "number": 4,
+          "name": "ROOT_OUTCOME_NOT_FOUND"
         }
       ]
     },
