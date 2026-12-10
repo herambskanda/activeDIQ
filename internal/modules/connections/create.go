@@ -32,11 +32,6 @@ type CreateInput struct {
 	Generate bool `json:"generate"`
 }
 
-type createPayload struct {
-	CreateInput
-	TenantID string `json:"tenant_id"`
-}
-
 type createOutcome struct {
 	ConnectionID string `json:"connection_id"`
 }
@@ -44,19 +39,19 @@ type createOutcome struct {
 // CreateConnectionAction creates a draft connection and binds its credential in one transaction.
 // A nil refs refuses every Apply.
 func CreateConnectionAction(refs connection.CredentialRefs) (operation.Action, error) {
-	return operation.Define(operation.Typed[CreateInput, createPayload, createOutcome]{
+	return operation.Define(operation.Typed[CreateInput, CreateInput, createOutcome]{
 		Descriptor: operation.Descriptor{
 			ID: CreateActionID, Version: 1, Permission: ManagePermission, ScopeClass: authz.ScopeTenant,
 			Input: "#/components/schemas/ConnectionCreate", Target: operation.TargetStore,
 			Reversibility: operation.Irreversible, // there is no discard operation yet
 			AuditKind:     AuditConnectionCreated, StepUp: true, ControlPlane: true,
 		},
-		Plan: func(ctx context.Context, pc operation.PlanContext, in CreateInput) ([]operation.TypedStep[createPayload], error) {
+		Plan: func(ctx context.Context, pc operation.PlanContext, in CreateInput) ([]operation.TypedStep[CreateInput], error) {
 			var tid string
 			if err := pc.Tx.QueryRow(ctx, `SELECT coalesce(current_setting('app.tenant_id', true), '')`).Scan(&tid); err != nil || tid == "" {
 				return nil, errors.New("connections: no tenant context")
 			}
-			return []operation.TypedStep[createPayload]{{
+			return []operation.TypedStep[CreateInput]{{
 				Plan: operation.StepPlan{
 					Target: authority.TargetRef{GUID: tid, Class: rbac.TargetClassTenant},
 					Kind:   string(CreateActionID),
@@ -71,10 +66,10 @@ func CreateConnectionAction(refs connection.CredentialRefs) (operation.Action, e
 					Reversibility:       operation.Irreversible,
 					ReversibilityReason: "a draft connection cannot be discarded yet",
 				},
-				Payload: createPayload{CreateInput: in, TenantID: tid},
+				Payload: in,
 			}}, nil
 		},
-		Apply: func(ctx context.Context, s step.Step, p operation.TypedStep[createPayload]) (createOutcome, error) {
+		Apply: func(ctx context.Context, s step.Step, p operation.TypedStep[CreateInput]) (createOutcome, error) {
 			if err := requireHuman(s.Actor()); err != nil {
 				return createOutcome{}, err
 			}
@@ -82,22 +77,18 @@ func CreateConnectionAction(refs connection.CredentialRefs) (operation.Action, e
 				return createOutcome{}, errors.New("connections: no credential store wired")
 			}
 			in := p.Payload
-			tid, err := parseTenant(in.TenantID)
-			if err != nil {
-				return createOutcome{}, err
-			}
 			c, err := connection.Store{}.Create(ctx, s.Tx(), connection.New{ID: connection.ID(in.ConnectionID),
 				Kind: connection.Kind(in.Kind), DisplayName: in.DisplayName,
 				CredentialID: connection.CredentialID(in.CredentialID), Transport: connection.Transport(in.Transport)})
 			if err != nil {
 				return createOutcome{}, err
 			}
-			if err := refs.BindCredential(ctx, s, tid, c.ID, c.CredentialID, in.Generate); err != nil {
+			if err := refs.BindCredential(ctx, s, c.ID, c.CredentialID, in.Generate); err != nil {
 				return createOutcome{}, err
 			}
 			return createOutcome{ConnectionID: string(c.ID)}, nil
 		},
-		Verify: func(ctx context.Context, s step.Step, p operation.TypedStep[createPayload], o createOutcome) (operation.Verdict, error) {
+		Verify: func(ctx context.Context, s step.Step, p operation.TypedStep[CreateInput], o createOutcome) (operation.Verdict, error) {
 			c, err := connection.Store{}.Get(ctx, s.Tx(), connection.ID(o.ConnectionID))
 			if err != nil {
 				return operation.Verdict{}, err
@@ -107,7 +98,7 @@ func CreateConnectionAction(refs connection.CredentialRefs) (operation.Action, e
 			}
 			return operation.Verdict{OK: true}, nil
 		},
-		Inverse: func(operation.TypedStep[createPayload], createOutcome) (CreateInput, error) {
+		Inverse: func(operation.TypedStep[CreateInput], createOutcome) (CreateInput, error) {
 			return CreateInput{}, operation.ErrIrreversible
 		},
 	})

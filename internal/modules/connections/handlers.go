@@ -17,15 +17,12 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/modules/connections/api"
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
-	"github.com/skenzeriq/activediq/internal/platform/authn/tenantref"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/report"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
-
-func parseTenant(s string) (tenant.ID, error) { return tenantref.TenantFromText(s) }
 
 // SessionStepUp reports whether the console session passed MFA inside the step-up window.
 type SessionStepUp interface {

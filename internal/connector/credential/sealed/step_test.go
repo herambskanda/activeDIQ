@@ -18,7 +18,7 @@ func TestWritesRefuseAZeroStep(t *testing.T) {
 	ctx, s := context.Background(), &sealed.Store{}
 	checks := map[string]func(step.Step) error{
 		"CreateEntra":          func(z step.Step) error { _, err := s.CreateEntra(ctx, z, tenantID, sealed.EntraNew{}); return err },
-		"CreateConnectorLocal": func(z step.Step) error { return s.CreateConnectorLocal(ctx, z, tenantID, "x") },
+		"CreateConnectorLocal": func(z step.Step) error { return s.CreateConnectorLocal(ctx, z, "x") },
 		"AttachCertificate":    func(z step.Step) error { _, err := s.AttachCertificate(ctx, z, "x", nil); return err },
 		"Activate":             func(z step.Step) error { _, err := s.Activate(ctx, z, "x"); return err },
 		"MarkExpiring":         func(z step.Step) error { _, err := s.MarkExpiring(ctx, z, "x", time.Hour); return err },

@@ -118,8 +118,8 @@ type routesRefs struct {
 	fail error
 }
 
-func (r *routesRefs) BindCredential(ctx context.Context, st step.Step, tid tenant.ID, c connection.ID, ref connection.CredentialID, gen bool) error {
-	if err := r.real.BindCredential(ctx, st, tid, c, ref, gen); err != nil {
+func (r *routesRefs) BindCredential(ctx context.Context, st step.Step, c connection.ID, ref connection.CredentialID, gen bool) error {
+	if err := r.real.BindCredential(ctx, st, c, ref, gen); err != nil {
 		return err
 	}
 	return r.fail
@@ -148,7 +148,7 @@ func newRoutesEnv(t *testing.T, s *storetest.Server) *routesEnv {
 	t.Helper()
 	d := s.NewMigratedDatabase(t)
 	e := &routesEnv{d: d, a: tenanttest.Seed(t, d.ExecOwner, "A"), b: tenanttest.Seed(t, d.ExecOwner, "B"),
-		refs: &routesRefs{real: credentialRefs{&sealed.Store{}}}, conn: &routesConnector{res: routesPass()},
+		refs: &routesRefs{real: sealed.NewConnectionRefs()}, conn: &routesConnector{res: routesPass()},
 		hook: &routesHook{}, rec: &routesAudit{}}
 	db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 	if err != nil {

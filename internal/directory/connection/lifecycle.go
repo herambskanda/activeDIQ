@@ -59,5 +59,5 @@ var ErrCredentialUnusable = errors.New("connection: the credential cannot be bou
 // CredentialRefs binds a connection to its DM-11 credential row inside the creating Step's
 // transaction. With generate, it first creates a connector-local reference (no secret) under id ref.
 type CredentialRefs interface {
-	BindCredential(ctx context.Context, st step.Step, tid tenant.ID, conn ID, ref CredentialID, generate bool) error
+	BindCredential(ctx context.Context, st step.Step, conn ID, ref CredentialID, generate bool) error
 }

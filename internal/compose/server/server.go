@@ -176,7 +176,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	dirSvc := directoryServices(db)
 	// The connection routes: the credential binding now, the lifecycle service once the sync kernel exists.
 	dirSvc.Lifecycle = &connection.LateService{}
-	dirSvc.Credentials = credentialRefs{&sealed.Store{Keys: keys.NewStore(kekp).KeySource()}}
+	dirSvc.Credentials = sealed.NewConnectionRefs()
 	dirSvc.Source, dirSvc.Reads = csrc, reads // the connector transport the directory module's user search reads over
 	perDCTr, err := client.NewGRPCPerDCTransport(csrc)
 	if err != nil {

@@ -163,20 +163,18 @@ func (s *Store) CreateEntra(ctx context.Context, st step.Step, tid tenant.ID, in
 }
 
 // CreateConnectorLocal inserts a connector_local reference under the given id, in the Step's
-// transaction: the keytab it stands for lives on the connector host, so the row holds no secret. It is
+// transaction and its tenant: the keytab it stands for lives on the connector host, so the row holds no secret. It is
 // born pending and unbound; the caller binds it.
-func (s *Store) CreateConnectorLocal(ctx context.Context, st step.Step, tid tenant.ID, id string) error {
+func (s *Store) CreateConnectorLocal(ctx context.Context, st step.Step, id string) error {
 	if err := st.Valid(); err != nil {
 		return err
-	}
-	if tid.IsZero() {
-		return fail(credential.Invalid, nil)
 	}
 	if err := checkID(id); err != nil {
 		return err
 	}
+	// No tenant context leaves tenant_id NULL, which the column refuses.
 	if _, err := st.Tx().Exec(ctx, `INSERT INTO public.directory_credentials (tenant_id, id, kind, state)
-		VALUES ($1::uuid, $2::uuid, 'connector_local', 'pending')`, tid.String(), id); err != nil {
+		VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, 'connector_local', 'pending')`, id); err != nil {
 		return dbErr(err)
 	}
 	return nil
