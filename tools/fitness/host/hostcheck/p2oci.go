@@ -1,6 +1,8 @@
 package hostcheck
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -9,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -37,6 +40,7 @@ const (
 	StepKEK        = "kek"
 	StepBoot       = "boot"
 	StepHealth     = "health"
+	StepBlobDir    = "blobdir"
 	StepTenants    = "tenants"
 )
 
@@ -290,13 +294,18 @@ func bootCase(ctx context.Context, p ociProfile, arch, pgv, tag string, pg *pgha
 		return step(StepBoot, err)
 	}
 	vol := uniqueVolume("p2oci-tls")
-	defer func() { _, _ = docker(context.Background(), nil, "volume", "rm", "-f", vol) }()
+	blobVol := uniqueVolume("p2oci-blobs")
+	defer func() {
+		_, _ = docker(context.Background(), nil, "volume", "rm", "-f", vol)
+		_, _ = docker(context.Background(), nil, "volume", "rm", "-f", blobVol)
+	}()
 	c, err := runServer(ctx, tag, append([]string{
 		"ACTIVEDIQ_DATABASE_DSN=" + db.AppDSN(),
 		"ACTIVEDIQ_PROFILE=" + p.Name,
 		fmt.Sprintf("ACTIVEDIQ_API_ADDR=127.0.0.1:%d", port),
 		"ACTIVEDIQ_API_TLS_DIR=" + tlsMount,
-	}, kek.env...), append([]string{"--platform", "linux/" + arch, "--user", fmt.Sprintf("%d:%d", serviceUID, serviceUID), "-v", vol + ":" + tlsMount}, kek.mounts()...)...)
+		"ACTIVEDIQ_BLOB_DIR=" + blobMount,
+	}, kek.env...), append([]string{"--platform", "linux/" + arch, "--user", fmt.Sprintf("%d:%d", serviceUID, serviceUID), "-v", vol + ":" + tlsMount, "-v", blobVol + ":" + blobMount}, kek.mounts()...)...)
 	if err != nil {
 		return step(StepBoot, err)
 	}
@@ -315,6 +324,11 @@ func bootCase(ctx context.Context, p ociProfile, arch, pgv, tag string, pg *pgha
 		return step(StepHealth, fmt.Errorf("%v\nserver log:\n%s", err, combinedLogs(ctx, c)))
 	}
 	okf(StepHealth, "GET %s answers 200 {\"status\":\"ok\"}", healthReadyPath)
+
+	if err := blobDirCheck(ctx, c); err != nil {
+		return step(StepBlobDir, fmt.Errorf("%v\nserver log:\n%s", err, combinedLogs(ctx, c)))
+	}
+	okf(StepBlobDir, "a fresh volume at %s belongs to uid %d at mode 0700; the server booted with exports enabled", blobMount, serviceUID)
 
 	n, err := TenantCount(ctx, db)
 	if err != nil {
@@ -441,4 +455,35 @@ func CheckReady(cl *http.Client, url string) error {
 		return fmt.Errorf("GET %s answered 200 with body %q, want {\"status\":\"ok\"}", url, strings.TrimSpace(string(b)))
 	}
 	return nil
+}
+
+// blobMount is where the image creates the export blob directory (M2a-F5 S2).
+const blobMount = "/var/lib/activediq/blobs"
+
+// checkBlobDirHeader accepts the tar header of the blob directory when it is a directory owned by the service
+// uid with no access for anyone else: what a fresh named volume inherits from the image.
+func checkBlobDirHeader(h *tar.Header) error {
+	if h.Typeflag != tar.TypeDir {
+		return fmt.Errorf("%s is not a directory (type %q)", blobMount, h.Typeflag)
+	}
+	if h.Uid != serviceUID || h.Gid != serviceUID {
+		return fmt.Errorf("%s is owned by %d:%d, want %d:%d: the server could not write an export there", blobMount, h.Uid, h.Gid, serviceUID, serviceUID)
+	}
+	if m := h.Mode & 0o777; m != 0o700 {
+		return fmt.Errorf("%s has mode %04o, want 0700", blobMount, m)
+	}
+	return nil
+}
+
+// blobDirCheck reads the blob directory's header from the running container.
+func blobDirCheck(ctx context.Context, c *container) error {
+	b, err := exec.CommandContext(ctx, "docker", "cp", c.id+":"+blobMount, "-").Output()
+	if err != nil {
+		return fmt.Errorf("docker cp %s: %v", blobMount, err)
+	}
+	h, err := tar.NewReader(bytes.NewReader(b)).Next()
+	if err != nil {
+		return err
+	}
+	return checkBlobDirHeader(h)
 }
