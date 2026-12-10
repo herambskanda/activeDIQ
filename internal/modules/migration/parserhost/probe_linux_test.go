@@ -118,7 +118,20 @@ func attempts(args []string, emit func(wire.Record) error) error {
 	if err := unix.Getrlimit(unix.RLIMIT_CORE, &core); err != nil {
 		return err
 	}
+	seccomp, err := unix.PrctlRetInt(unix.PR_GET_SECCOMP, 0, 0, 0, 0)
+	if err != nil {
+		return err
+	}
+	_, _, clone3 := unix.RawSyscall(unix.SYS_CLONE3, 0, 0, 0)
+	_, _, x32 := unix.RawSyscall(0x40000000|unix.SYS_GETPID, 0, 0, 0)
 	for ref, v := range map[string]any{
+		"seccomp":          seccomp,
+		"threads":          startThreads(8),
+		"unshare_user":     outcome(unix.Unshare(unix.CLONE_NEWUSER)),
+		"clone_user":       outcome(rawClone(unix.CLONE_NEWUSER)),
+		"clone_net":        outcome(rawClone(unix.CLONE_NEWNET)),
+		"clone3":           outcome(clone3),
+		"x32_table":        outcome(x32),
 		"core_limit":       core.Max,
 		"connect_host":     dial("tcp", args[0]),
 		"connect_external": dial("tcp", "192.0.2.1:80"),
@@ -138,4 +151,34 @@ func attempts(args []string, emit func(wire.Record) error) error {
 		}
 	}
 	return nil
+}
+
+// rawClone forks with the namespace flag; a child that should not exist ends at once.
+func rawClone(flag uintptr) error {
+	pid, _, errno := unix.RawSyscall6(unix.SYS_CLONE, flag|uintptr(unix.SIGCHLD), 0, 0, 0, 0, 0)
+	if errno != 0 {
+		return errno
+	}
+	if pid == 0 {
+		unix.RawSyscall(unix.SYS_EXIT_GROUP, 0, 0, 0)
+	}
+	return nil
+}
+
+// startThreads holds n goroutines on their own threads at once and returns how many threads that took.
+func startThreads(n int) int {
+	ids, release := make(chan int, n), make(chan struct{})
+	defer close(release)
+	for range n {
+		go func() {
+			runtime.LockOSThread()
+			ids <- unix.Gettid()
+			<-release
+		}()
+	}
+	seen := map[int]bool{}
+	for range n {
+		seen[<-ids] = true
+	}
+	return len(seen)
 }

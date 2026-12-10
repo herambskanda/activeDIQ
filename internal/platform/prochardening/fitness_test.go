@@ -18,7 +18,7 @@ import (
 var exempt = map[string]string{
 	"auditverify": "offline auditor tool, stdlib-only by ADR-0005 rule 11, runs on the auditor's machine with no secrets",
 	// Needs security-architect review (M2c-F5 S2).
-	"migration-parser": "confined child of the server: may import only its own tree (fitness-migration-parser MP2), holds no credential or key, empty environment, inherits the server's RLIMIT_CORE 0 on Linux",
+	"migration-parser": "confined child of the server: may import only its own tree (fitness-migration-parser MP2), holds no credential or key of ours; holds tenant plaintext, inherits the server's RLIMIT_CORE 0 on Linux",
 }
 
 const (

@@ -26,9 +26,9 @@ const innerArg = stageArg + "-inner"
 //
 // It runs twice. The first run is a fresh process that holds no secret: it makes itself dumpable (a
 // non-dumpable parent, as the server is, cannot write its child's user map) and starts the second in new
-// user, pid, network, mount, IPC and UTS namespaces. The second makes a read-only root that holds the
-// child's binary and nothing else, drops every capability, sets no_new_privs and executes the binary. Any
-// step that fails ends the process.
+// user, pid, network, mount, IPC and UTS namespaces. The second forbids further namespaces, makes a
+// read-only root that holds the child's binary and nothing else, drops every capability, sets no_new_privs,
+// installs the seccomp filter and executes the binary. Any step that fails ends the process.
 func Stage(args []string) {
 	if len(args) != 3 || args[1] != stageArg && args[1] != innerArg {
 		return
@@ -93,6 +93,14 @@ func isolate(binary string) error {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		return nil
+	}
+	// A user namespace made inside this one would give the child every capability again. The three limits are
+	// this user namespace's own and need the capabilities still held here.
+	for _, limit := range []string{"/proc/sys/user/max_user_namespaces", "/proc/sys/user/max_mnt_namespaces",
+		"/proc/sys/user/max_cgroup_namespaces"} {
+		if err := step("write "+limit, writeControl(limit, "0")); err != nil {
+			return err
+		}
 	}
 	if err := step("make mounts private", unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, "")); err != nil {
 		return err
@@ -185,5 +193,5 @@ func dropPrivileges() error {
 	if err := unix.Capset(&unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}, &data[0]); err != nil {
 		return fmt.Errorf("drop capabilities: %w", err)
 	}
-	return nil
+	return installSeccomp()
 }

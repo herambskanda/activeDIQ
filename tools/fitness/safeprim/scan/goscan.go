@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -442,6 +443,11 @@ var unsafeHomes = []string{"internal/proto"}
 // x/sys/windows passes as raw pointers. Windows files only.
 var unsafeWindowsHomes = []string{"internal/platform/agent", "cmd/agentsetup", "internal/platform/ownerfile", "internal/platform/fleet/dial", "internal/platform/proc"}
 
+// unsafeFiles are single files that may import "unsafe", each named by its full path; their directory gains
+// nothing. internal/platform/proc/seccomp_linux.go (M2c-F5 S2 security fix) installs the confined parser's
+// seccomp filter: the system call takes a pointer to the filter program, and x/sys/unix has no helper.
+var unsafeFiles = []string{"internal/platform/proc/seccomp_linux.go"}
+
 // checkUnsafe bans importing "unsafe" in product code outside generated protobuf packages: linkname
 // needs it, and so does every memory-safety escape. Tests and tier L are exempt.
 func (g *goFile) checkUnsafe() {
@@ -463,6 +469,9 @@ func (g *goFile) checkUnsafe() {
 		return
 	}
 	if strings.HasSuffix(g.rel, "_windows.go") && policy.MatchAny(g.dir, unsafeWindowsHomes) {
+		return
+	}
+	if slices.Contains(unsafeFiles, g.rel) {
 		return
 	}
 	for _, is := range g.file.Imports {

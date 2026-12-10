@@ -937,6 +937,10 @@ func TestT0800Exceptions(t *testing.T) {
 	want(t, "unsafe in a non-windows ownerfile file", map[string]string{"internal/platform/ownerfile/ownerfile.go": u}, "FF-SP2", "unsafe-import", "internal/platform/ownerfile/ownerfile.go")
 	want(t, "unsafe in the proc windows launcher", map[string]string{"internal/platform/proc/parser_windows.go": u}, "", "", "")
 	want(t, "unsafe in a non-windows proc file", map[string]string{"internal/platform/proc/parser_linux.go": u}, "FF-SP2", "unsafe-import", "internal/platform/proc/parser_linux.go")
+	// The one named Linux file; its directory and its name elsewhere gain nothing.
+	want(t, "unsafe in the proc seccomp filter", map[string]string{"internal/platform/proc/seccomp_linux.go": u}, "", "", "")
+	want(t, "unsafe in another linux file of proc", map[string]string{"internal/platform/proc/stage_linux.go": u}, "FF-SP2", "unsafe-import", "internal/platform/proc/stage_linux.go")
+	want(t, "the seccomp file name elsewhere", map[string]string{"internal/platform/agent/seccomp_linux.go": u}, "FF-SP2", "unsafe-import", "internal/platform/agent/seccomp_linux.go")
 	want(t, "unsafe in a non-windows dial file", map[string]string{"internal/platform/fleet/dial/files.go": u}, "FF-SP2", "unsafe-import", "internal/platform/fleet/dial/files.go")
 	want(t, "unsafe in another package's windows file", map[string]string{"internal/platform/fleet/other/files_windows.go": u}, "FF-SP2", "unsafe-import", "internal/platform/fleet/other/files_windows.go")
 	want(t, "unsafe in an agent module", map[string]string{"internal/agentmodules/addc/source_windows.go": u}, "FF-SP2", "unsafe-import", "internal/agentmodules/addc/source_windows.go")

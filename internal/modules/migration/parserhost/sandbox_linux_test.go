@@ -116,6 +116,17 @@ func TestSandbox_ConnectAndWriteFailInsideTheChild(t *testing.T) {
 			t.Errorf("environment variable %q reached the child", v)
 		}
 	}
+	// The seccomp filter's own answers: without it these fail differently or succeed.
+	for ref, want := range map[string]string{
+		"seccomp": "2", "threads": "8",
+		"unshare_user": "failed: operation not permitted", "mount": "failed: operation not permitted",
+		"clone_user": "failed: operation not permitted", "clone_net": "failed: operation not permitted",
+		"clone3": "failed: function not implemented", "x32_table": "failed: operation not permitted",
+	} {
+		if got[ref] != want {
+			t.Errorf("%s = %q, want %q", ref, got[ref], want)
+		}
+	}
 	if _, err := os.Stat(filepath.Join(dir, "evil")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the child wrote to the host: %v", err)
 	}

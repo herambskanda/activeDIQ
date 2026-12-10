@@ -3,6 +3,8 @@
 package proc
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -17,16 +19,19 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The AppContainer the parser runs in. It is given no capability, so it has no network access and no
-// write access to anything outside its own container folder.
-const appContainerName = "activediq.migration-parser"
+// Each parser runs in an AppContainer of its own, under a random name, removed when it finishes: a profile
+// has a writable folder, which no two jobs or tenants may share. It is given no capability, so it has no
+// network access and no write access outside that folder, and it is a less privileged AppContainer (LPAC):
+// what Windows grants ALL APPLICATION PACKAGES does not reach it.
+const appContainerPrefix = "activediq.parser."
 
 const (
 	attrSecurityCapabilities = 0x00020009 // PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES
 	tokenIsAppContainer      = 29         // TOKEN_INFORMATION_CLASS TokenIsAppContainer
 	cpuRateEnable            = 0x1
 	cpuRateHardCap           = 0x4
-	hresultAlreadyExists     = 0x800700B7
+	attrAllPackagesPolicy    = 0x0002000F // PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY
+	allPackagesOptOut        = 0x1        // PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT
 )
 
 type securityCapabilities struct {
@@ -41,27 +46,43 @@ type cpuRate struct{ controlFlags, cpuRate uint32 }
 var (
 	userenv       = windows.NewLazySystemDLL("userenv.dll")
 	createProfile = userenv.NewProc("CreateAppContainerProfile")
-	deriveSID     = userenv.NewProc("DeriveAppContainerSidFromAppContainerName")
+	deleteProfile = userenv.NewProc("DeleteAppContainerProfile")
 )
 
-func appContainerSID() (*windows.SID, error) {
-	if err := errors.Join(createProfile.Find(), deriveSID.Find()); err != nil {
-		return nil, err
+type appContainer struct {
+	name *uint16
+	sid  *windows.SID
+}
+
+// newAppContainer makes the profile of one child. It must be removed with remove.
+func newAppContainer() (appContainer, error) {
+	if err := errors.Join(createProfile.Find(), deleteProfile.Find()); err != nil {
+		return appContainer{}, err
 	}
-	name, err := windows.UTF16PtrFromString(appContainerName)
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return appContainer{}, err
+	}
+	name, err := windows.UTF16PtrFromString(appContainerPrefix + hex.EncodeToString(id[:]))
 	if err != nil {
-		return nil, err
+		return appContainer{}, err
 	}
-	var sid *windows.SID
+	a := appContainer{name: name}
 	hr, _, _ := createProfile.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)),
-		0, 0, uintptr(unsafe.Pointer(&sid)))
-	if uint32(hr) == hresultAlreadyExists {
-		hr, _, _ = deriveSID.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&sid)))
-	}
+		0, 0, uintptr(unsafe.Pointer(&a.sid)))
 	if uint32(hr) != 0 {
-		return nil, fmt.Errorf("AppContainer profile: HRESULT 0x%08x", uint32(hr))
+		return appContainer{}, fmt.Errorf("AppContainer profile: HRESULT 0x%08x", uint32(hr))
 	}
-	return sid, nil
+	return a, nil
+}
+
+// remove deletes the profile and its folder.
+func (a appContainer) remove() error {
+	freed := windows.FreeSid(a.sid)
+	if hr, _, _ := deleteProfile.Call(uintptr(unsafe.Pointer(a.name))); uint32(hr) != 0 {
+		return errors.Join(freed, fmt.Errorf("delete the AppContainer profile: HRESULT 0x%08x", uint32(hr)))
+	}
+	return freed
 }
 
 // newJob makes the Job Object of one child with every limit set.
@@ -95,6 +116,7 @@ func newJob(l ParserLimits) (windows.Handle, error) {
 type windowsChild struct {
 	mu            sync.Mutex // guards the handles against kill after Finish
 	job, process  windows.Handle
+	container     appContainer
 	in, out, errR *os.File
 	copied        chan struct{}
 	limit         int64
@@ -130,6 +152,8 @@ func (c *windowsChild) Finish() (clean bool, hit Hit, err error) {
 		err = errors.Join(err, windows.CloseHandle(c.job), windows.CloseHandle(c.process))
 		c.job = 0
 		c.mu.Unlock()
+		// The process has exited, so nothing uses the profile.
+		err = errors.Join(err, c.container.remove())
 		<-c.copied
 		_ = c.in.Close()
 		_ = c.out.Close()
@@ -167,19 +191,24 @@ func environment(vars []string) []uint16 {
 // startParser creates the parser suspended in an AppContainer, puts it into its Job Object, verifies both and
 // only then lets it run its first instruction.
 func startParser(binary string, l ParserLimits, stderr io.Writer) (Parser, error) {
-	sid, err := appContainerSID()
+	container, err := newAppContainer()
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = windows.FreeSid(sid) }()
+	ok := false
+	defer func() {
+		// Runs after the deferred termination of a child that did not start.
+		if !ok {
+			_ = container.remove()
+		}
+	}()
 	job, err := newJob(l)
 	if err != nil {
 		return nil, err
 	}
-	c := &windowsChild{job: job, copied: make(chan struct{}), limit: l.MemoryBytes}
+	c := &windowsChild{job: job, container: container, copied: make(chan struct{}), limit: l.MemoryBytes}
 	var childEnds []windows.Handle
 	var parents []*os.File
-	ok := false
 	defer func() {
 		for _, h := range childEnds {
 			_ = windows.CloseHandle(h)
@@ -199,14 +228,18 @@ func startParser(binary string, l ParserLimits, stderr io.Writer) (Parser, error
 		parents, childEnds = append(parents, p), append(childEnds, h)
 	}
 
-	attrs, err := windows.NewProcThreadAttributeList(2)
+	attrs, err := windows.NewProcThreadAttributeList(3)
 	if err != nil {
 		return nil, err
 	}
 	defer attrs.Delete()
-	caps := securityCapabilities{appContainerSID: sid}
+	caps := securityCapabilities{appContainerSID: container.sid}
 	if err := attrs.Update(attrSecurityCapabilities, unsafe.Pointer(&caps), unsafe.Sizeof(caps)); err != nil {
 		return nil, fmt.Errorf("set the AppContainer attribute: %w", err)
+	}
+	policy := uint32(allPackagesOptOut)
+	if err := attrs.Update(attrAllPackagesPolicy, unsafe.Pointer(&policy), unsafe.Sizeof(policy)); err != nil {
+		return nil, fmt.Errorf("set the less privileged AppContainer attribute: %w", err)
 	}
 	if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&childEnds[0]),
 		uintptr(len(childEnds))*unsafe.Sizeof(childEnds[0])); err != nil {
