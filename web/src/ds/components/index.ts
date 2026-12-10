@@ -1,3 +1,4 @@
+export { Breadcrumb, type BreadcrumbItem } from "./breadcrumb";
 export { Banner, type BannerTone } from "./banner";
 export { Button, type ButtonProps } from "./button";
 export { Checkbox, type CheckboxProps } from "./checkbox";
@@ -22,6 +23,7 @@ export type { ChoiceOption } from "./radio-group";
 export { SegmentedControl, type SegmentedControlProps } from "./segmented-control";
 export { Select, type SelectOption, type SelectProps } from "./select";
 export { Skeleton } from "./skeleton";
+export { Tabs, type TabSpec } from "./tabs";
 export { Table, type Column, type TableProps } from "./table";
 export { TextInput, type TextInputProps } from "./text-input";
 export { TokenInput, type Token, type TokenInputProps } from "./token-input";

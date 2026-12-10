@@ -1,0 +1,72 @@
+/* The object page (M2a-F4). Tokens only; controls are design-system components. */
+.obj-head {
+  margin: var(--diq-space-3) 0 var(--diq-space-4);
+}
+.obj-head__title {
+  margin: 0 0 var(--diq-space-1);
+}
+.obj-head__line {
+  margin: 0 0 var(--diq-space-2);
+  color: var(--diq-text-2);
+}
+.obj-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-1);
+  margin: 0 0 var(--diq-space-2);
+}
+.obj-id {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-2);
+  align-items: center;
+  margin: var(--diq-space-1) 0;
+  overflow-wrap: anywhere;
+}
+.obj-id__label {
+  color: var(--diq-text-2);
+}
+.obj-more {
+  margin: var(--diq-space-2) 0 0;
+}
+.obj-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
+  gap: var(--diq-space-3);
+}
+.obj-card {
+  min-width: 0;
+  padding: var(--diq-space-3);
+  background: var(--diq-surface);
+  border: var(--diq-border) solid var(--diq-line);
+  border-radius: var(--diq-radius-2);
+}
+.obj-card__title {
+  margin: 0 0 var(--diq-space-2);
+  font-size: var(--diq-text-body);
+  font-weight: var(--diq-weight-semibold);
+}
+.obj-facts {
+  display: grid;
+  grid-template-columns: minmax(min(8rem, 40%), max-content) minmax(0, 1fr);
+  gap: var(--diq-space-1) var(--diq-space-3);
+  margin: 0;
+}
+.obj-facts dt {
+  color: var(--diq-text-2);
+}
+.obj-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.obj-facts__value {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-2);
+  align-items: center;
+}
+.obj-note {
+  margin: var(--diq-space-3) 0 0;
+  color: var(--diq-text-2);
+  font-size: var(--diq-text-cap);
+}

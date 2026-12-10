@@ -15,8 +15,10 @@ import (
 	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
 
-// ErrCredentialRefused is what an opener wraps when the DC refused the connector's credential, so the
-// Redialer latches it and never binds again until the process restarts, so it cannot lock the account out.
+// ErrCredentialRefused is what an opener wraps when the DC refused the connector's credential. With no
+// Guard the Redialer latches it and never binds again until the process restarts, so it cannot lock the
+// account out. With a Guard the latch is the Guard's: it holds until the credential files change (or the
+// process restarts), and the Redialer only reads it.
 var ErrCredentialRefused = errors.New("service: the directory refused the connector's credential")
 
 var errOtherDirectory = errors.New("service: the new session is for another forest or account")
@@ -26,6 +28,36 @@ const (
 	firstBackoff = 2 * time.Second
 	maxBackoff   = 10 * time.Second
 )
+
+// FailureClass is how the opener tells a Guard that an open failed (or worked).
+type FailureClass int
+
+const (
+	// OpenOK: the open worked; the Guard resets its count of consecutive unlisted failures.
+	OpenOK FailureClass = iota
+	// CredentialRefused: the DC refused the credential; binding again counts towards lockout.
+	CredentialRefused
+	// CredentialUnclassified: a KDC error outside the table; the Guard latches after repeats.
+	CredentialUnclassified
+)
+
+// Guard is the one latch of "the credential is refused" shared by every open of the connector, the
+// Redialer's and the per-DC reads'. It is declared here because internal/compose/connector imports this
+// package, so the concrete Guard lives there and is injected. The opener, the only caller of Record,
+// passes the fingerprint of the credential files taken BEFORE the open. The Redialer only calls
+// Latched, so nothing is counted twice.
+type Guard interface {
+	// Latched reports whether binds are held off, and why (text without values). It clears itself when
+	// the credential files have changed since the refusal.
+	Latched() (bool, string)
+	Record(class FailureClass, fingerprint string)
+}
+
+// RedialOption configures a Redialer.
+type RedialOption func(*Redialer)
+
+// WithGuard makes the Redialer hold off every open while g is latched. A nil g is no guard.
+func WithGuard(g Guard) RedialOption { return func(r *Redialer) { r.guard = g } }
 
 // Backend is one directory session and the connector served over it.
 type Backend struct {
@@ -42,7 +74,9 @@ type Backend struct {
 // Redialer is a ConnectorServer that opens a new directory session when the current one has died: a
 // DC restart, an idle disconnect, a cancelled request. A call that finds the session dead is served on
 // a new one. No call is ever retried, read or write. Only a request starts an open: one at a time,
-// with a backoff after a failure, and none at all after a refused credential.
+// with a backoff after a failure, and none at all while the Guard is latched (after a refused credential
+// it stays latched until the credential files change). With no Guard, a refused credential latches until
+// the process restarts.
 type Redialer struct {
 	connectorv1.UnimplementedConnectorServer // ReadReplicationStatus, which Service does not serve either
 
@@ -58,7 +92,8 @@ type Redialer struct {
 	cur     *Backend
 	opening *attempt
 	retryAt time.Time
-	refused bool // the DC refused the credential: no more binds until restart
+	guard   Guard // nil: the Redialer latches an ErrCredentialRefused itself, until restart
+	refused bool  // with no Guard only: the DC refused the credential
 	backoff time.Duration
 	closed  bool
 }
@@ -70,8 +105,9 @@ type attempt struct {
 }
 
 // NewRedialer opens the first session now, so a DC that is down at start still fails the start. The
-// opener's errors are logged: they must carry no values.
-func NewRedialer(ctx context.Context, open func(context.Context) (Backend, error)) (*Redialer, error) {
+// opener's errors are logged: they must carry no values. The first open is not behind the Guard: the
+// opener checks it.
+func NewRedialer(ctx context.Context, open func(context.Context) (Backend, error), opts ...RedialOption) (*Redialer, error) {
 	b, err := open(ctx)
 	if err != nil {
 		return nil, err
@@ -82,7 +118,11 @@ func NewRedialer(ctx context.Context, open func(context.Context) (Backend, error
 		return nil, errors.New("service: the session has no self reference")
 	}
 	base, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	return &Redialer{open: open, now: time.Now, base: base, cancel: cancel, identity: b.Identity, self: self, cur: &b}, nil
+	r := &Redialer{open: open, now: time.Now, base: base, cancel: cancel, identity: b.Identity, self: self, cur: &b}
+	for _, o := range opts {
+		o(r)
+	}
+	return r, nil
 }
 
 // Server is the ConnectorServer to mount: the Redialer itself.
@@ -123,7 +163,7 @@ func (r *Redialer) session(ctx context.Context) (connectorv1.ConnectorServer, er
 	dead := r.cur
 	r.cur = nil
 	a := r.opening
-	if a == nil && !r.refused && !r.now().Before(r.retryAt) {
+	if a == nil && !r.latched() && !r.now().Before(r.retryAt) {
 		a = &attempt{done: make(chan struct{})}
 		r.opening = a
 		go r.reopen(a)
@@ -147,6 +187,16 @@ func (r *Redialer) session(ctx context.Context) (connectorv1.ConnectorServer, er
 	return a.srv, nil
 }
 
+// latched reports whether no open may start. It is called with r.mu held: the Guard answers from memory
+// and re-reads its files at most once a second.
+func (r *Redialer) latched() bool {
+	if r.guard == nil {
+		return r.refused
+	}
+	latched, _ := r.guard.Latched()
+	return latched
+}
+
 func (r *Redialer) reopen(a *attempt) {
 	ctx, cancel := context.WithTimeout(r.base, openTimeout)
 	defer cancel()
@@ -163,7 +213,7 @@ func (r *Redialer) reopen(a *attempt) {
 	switch {
 	case closed:
 	case err != nil:
-		if errors.Is(err, ErrCredentialRefused) {
+		if r.guard == nil && errors.Is(err, ErrCredentialRefused) {
 			r.refused = true
 		} else {
 			r.backoff = min(max(2*r.backoff, firstBackoff), maxBackoff)

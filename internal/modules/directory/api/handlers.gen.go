@@ -11,6 +11,90 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
 )
 
+// GetDirectoryObjectInput is the decoded input of getDirectoryObject: path, query and header parameters, then the body.
+type GetDirectoryObjectInput struct {
+	Kind       DirectoryObjectPathKind // path "kind"
+	ObjectGUID apitypes.UUID           // path "objectGuid"
+	Connection *apitypes.UUID          // query "connection"
+}
+
+func (in *GetDirectoryObjectInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+	{
+		vs := []string{r.PathValue("kind")}
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InPath, jsontext.Pointer("kind"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			in.Kind = DirectoryObjectPathKind(s)
+		default:
+			errs.Add(apitypes.InPath, jsontext.Pointer("kind"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+	{
+		vs := []string{r.PathValue("objectGuid")}
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InPath, jsontext.Pointer("objectGuid"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			if x, err := apitypes.ParseUUID(s); err != nil {
+				errs.Add(apitypes.InPath, jsontext.Pointer("objectGuid"), apitypes.CodeType, "expected a valid value")
+			} else {
+				in.ObjectGUID = apitypes.UUID(x)
+			}
+		default:
+			errs.Add(apitypes.InPath, jsontext.Pointer("objectGuid"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+	{
+		vs := r.Query["connection"]
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InQuery, jsontext.Pointer("connection"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			var e apitypes.UUID
+			if x, err := apitypes.ParseUUID(s); err != nil {
+				errs.Add(apitypes.InQuery, jsontext.Pointer("connection"), apitypes.CodeType, "expected a valid value")
+			} else {
+				e = apitypes.UUID(x)
+			}
+			in.Connection = &e
+		}
+	}
+}
+
+func (in *GetDirectoryObjectInput) BodyTarget() any { return nil }
+
+func (in *GetDirectoryObjectInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+	{
+		if !in.Kind.Valid() {
+			errs.Add(apitypes.InPath, jsontext.Pointer("kind"), apitypes.CodeEnum, "value is not one of the allowed values")
+		}
+	}
+}
+
+func (in *GetDirectoryObjectInput) DestroySecrets() {}
+
+// GetDirectoryObjectOutput is one of the responses getDirectoryObject declares. Errors are returned as the error value.
+type GetDirectoryObjectOutput interface {
+	apihost.Response
+	isGetDirectoryObjectOutput()
+}
+
+// GetDirectoryObject200 is the 200 response.
+type GetDirectoryObject200 struct {
+	Body DirectoryObject
+}
+
+func (GetDirectoryObject200) StatusCode() int                    { return 200 }
+func (o GetDirectoryObject200) ResponseBody() any                { return o.Body }
+func (GetDirectoryObject200) ResponseHeaders() map[string]string { return nil }
+func (GetDirectoryObject200) isGetDirectoryObjectOutput()        {}
+
 // GetExplorerNodeInput is the decoded input of getExplorerNode: path, query and header parameters, then the body.
 type GetExplorerNodeInput struct {
 	ObjectGUID   apitypes.UUID  // path "objectGuid"
@@ -76,6 +160,241 @@ func (GetExplorerNode200) StatusCode() int                    { return 200 }
 func (o GetExplorerNode200) ResponseBody() any                { return o.Body }
 func (GetExplorerNode200) ResponseHeaders() map[string]string { return nil }
 func (GetExplorerNode200) isGetExplorerNodeOutput()           {}
+
+// ListDirectoryGroupMembersInput is the decoded input of listDirectoryGroupMembers: path, query and header parameters, then the body.
+type ListDirectoryGroupMembersInput struct {
+	ObjectGUID apitypes.UUID     // path "objectGuid"
+	Connection *apitypes.UUID    // query "connection"
+	View       *GroupMembersView // query "view"
+}
+
+func (in *ListDirectoryGroupMembersInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+	{
+		vs := []string{r.PathValue("objectGuid")}
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InPath, jsontext.Pointer("objectGuid"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			if x, err := apitypes.ParseUUID(s); err != nil {
+				errs.Add(apitypes.InPath, jsontext.Pointer("objectGuid"), apitypes.CodeType, "expected a valid value")
+			} else {
+				in.ObjectGUID = apitypes.UUID(x)
+			}
+		default:
+			errs.Add(apitypes.InPath, jsontext.Pointer("objectGuid"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+	{
+		vs := r.Query["connection"]
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InQuery, jsontext.Pointer("connection"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			var e apitypes.UUID
+			if x, err := apitypes.ParseUUID(s); err != nil {
+				errs.Add(apitypes.InQuery, jsontext.Pointer("connection"), apitypes.CodeType, "expected a valid value")
+			} else {
+				e = apitypes.UUID(x)
+			}
+			in.Connection = &e
+		}
+	}
+	{
+		vs := r.Query["view"]
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InQuery, jsontext.Pointer("view"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			var e GroupMembersView
+			e = GroupMembersView(s)
+			in.View = &e
+		}
+	}
+}
+
+func (in *ListDirectoryGroupMembersInput) BodyTarget() any { return nil }
+
+func (in *ListDirectoryGroupMembersInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+	if in.View != nil {
+		if !(*in.View).Valid() {
+			errs.Add(apitypes.InQuery, jsontext.Pointer("view"), apitypes.CodeEnum, "value is not one of the allowed values")
+		}
+	}
+}
+
+func (in *ListDirectoryGroupMembersInput) DestroySecrets() {}
+
+// ListDirectoryGroupMembersOutput is one of the responses listDirectoryGroupMembers declares. Errors are returned as the error value.
+type ListDirectoryGroupMembersOutput interface {
+	apihost.Response
+	isListDirectoryGroupMembersOutput()
+}
+
+// ListDirectoryGroupMembers200 is the 200 response.
+type ListDirectoryGroupMembers200 struct {
+	Body GroupMembers
+}
+
+func (ListDirectoryGroupMembers200) StatusCode() int                    { return 200 }
+func (o ListDirectoryGroupMembers200) ResponseBody() any                { return o.Body }
+func (ListDirectoryGroupMembers200) ResponseHeaders() map[string]string { return nil }
+func (ListDirectoryGroupMembers200) isListDirectoryGroupMembersOutput() {}
+
+// ListDirectoryObjectHistoryInput is the decoded input of listDirectoryObjectHistory: path, query and header parameters, then the body.
+type ListDirectoryObjectHistoryInput struct {
+	Kind       DirectoryObjectPathKind // path "kind"
+	ObjectGUID apitypes.UUID           // path "objectGuid"
+	Connection *apitypes.UUID          // query "connection"
+	Cursor     *string                 // query "cursor"
+	Limit      *int64                  // query "limit"
+	ChangeKind []string                // query "changeKind"
+	Q          *string                 // query "q"
+}
+
+func (in *ListDirectoryObjectHistoryInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+	{
+		vs := []string{r.PathValue("kind")}
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InPath, jsontext.Pointer("kind"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			in.Kind = DirectoryObjectPathKind(s)
+		default:
+			errs.Add(apitypes.InPath, jsontext.Pointer("kind"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+	{
+		vs := []string{r.PathValue("objectGuid")}
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InPath, jsontext.Pointer("objectGuid"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			if x, err := apitypes.ParseUUID(s); err != nil {
+				errs.Add(apitypes.InPath, jsontext.Pointer("objectGuid"), apitypes.CodeType, "expected a valid value")
+			} else {
+				in.ObjectGUID = apitypes.UUID(x)
+			}
+		default:
+			errs.Add(apitypes.InPath, jsontext.Pointer("objectGuid"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+	{
+		vs := r.Query["connection"]
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InQuery, jsontext.Pointer("connection"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			var e apitypes.UUID
+			if x, err := apitypes.ParseUUID(s); err != nil {
+				errs.Add(apitypes.InQuery, jsontext.Pointer("connection"), apitypes.CodeType, "expected a valid value")
+			} else {
+				e = apitypes.UUID(x)
+			}
+			in.Connection = &e
+		}
+	}
+	{
+		vs := r.Query["cursor"]
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InQuery, jsontext.Pointer("cursor"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			var e string
+			e = string(s)
+			in.Cursor = &e
+		}
+	}
+	{
+		vs := r.Query["limit"]
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InQuery, jsontext.Pointer("limit"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			var e int64
+			if x, err := apitypes.ParseInt(s); err != nil {
+				errs.Add(apitypes.InQuery, jsontext.Pointer("limit"), apitypes.CodeType, "expected a valid value")
+			} else {
+				e = int64(x)
+			}
+			in.Limit = &e
+		}
+	}
+	{
+		vs := r.Query["changeKind"]
+		for _, s := range vs {
+			var e string
+			e = string(s)
+			in.ChangeKind = append(in.ChangeKind, e)
+		}
+	}
+	{
+		vs := r.Query["q"]
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InQuery, jsontext.Pointer("q"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			var e string
+			e = string(s)
+			in.Q = &e
+		}
+	}
+}
+
+func (in *ListDirectoryObjectHistoryInput) BodyTarget() any { return nil }
+
+func (in *ListDirectoryObjectHistoryInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+	{
+		if !in.Kind.Valid() {
+			errs.Add(apitypes.InPath, jsontext.Pointer("kind"), apitypes.CodeEnum, "value is not one of the allowed values")
+		}
+	}
+	if in.Cursor != nil {
+		apitypes.CheckLen(errs, apitypes.InQuery, jsontext.Pointer("cursor"), string((*in.Cursor)), 0, 512)
+	}
+	if in.Limit != nil {
+		apitypes.CheckInt(errs, apitypes.InQuery, jsontext.Pointer("limit"), int64((*in.Limit)), 1, 100)
+	}
+	{
+		apitypes.CheckCount(errs, apitypes.InQuery, jsontext.Pointer("changeKind"), len(in.ChangeKind), 0, 8, apitypes.CodeMaxItems)
+		for i := range in.ChangeKind {
+			apitypes.CheckLen(errs, apitypes.InQuery, jsontext.Pointer(apitypes.Index(jsontext.Pointer("changeKind"), i)), string(in.ChangeKind[i]), 0, 32)
+		}
+	}
+	if in.Q != nil {
+		apitypes.CheckLen(errs, apitypes.InQuery, jsontext.Pointer("q"), string((*in.Q)), 0, 256)
+	}
+}
+
+func (in *ListDirectoryObjectHistoryInput) DestroySecrets() {}
+
+// ListDirectoryObjectHistoryOutput is one of the responses listDirectoryObjectHistory declares. Errors are returned as the error value.
+type ListDirectoryObjectHistoryOutput interface {
+	apihost.Response
+	isListDirectoryObjectHistoryOutput()
+}
+
+// ListDirectoryObjectHistory200 is the 200 response.
+type ListDirectoryObjectHistory200 struct {
+	Body ObjectHistory
+}
+
+func (ListDirectoryObjectHistory200) StatusCode() int                     { return 200 }
+func (o ListDirectoryObjectHistory200) ResponseBody() any                 { return o.Body }
+func (ListDirectoryObjectHistory200) ResponseHeaders() map[string]string  { return nil }
+func (ListDirectoryObjectHistory200) isListDirectoryObjectHistoryOutput() {}
 
 // ListExplorerChildrenInput is the decoded input of listExplorerChildren: path, query and header parameters, then the body.
 type ListExplorerChildrenInput struct {
@@ -283,7 +602,10 @@ func (SearchDirectory200) isSearchDirectoryOutput()           {}
 // Handlers is the tag's handler interface: one method per operation. A handler never sees
 // *http.Request, http.ResponseWriter or the raw body (ADR-0004 rule 5).
 type Handlers interface {
+	GetDirectoryObject(ctx context.Context, in GetDirectoryObjectInput) (GetDirectoryObjectOutput, error)
 	GetExplorerNode(ctx context.Context, in GetExplorerNodeInput) (GetExplorerNodeOutput, error)
+	ListDirectoryGroupMembers(ctx context.Context, in ListDirectoryGroupMembersInput) (ListDirectoryGroupMembersOutput, error)
+	ListDirectoryObjectHistory(ctx context.Context, in ListDirectoryObjectHistoryInput) (ListDirectoryObjectHistoryOutput, error)
 	ListExplorerChildren(ctx context.Context, in ListExplorerChildrenInput) (ListExplorerChildrenOutput, error)
 	ListExplorerRoots(ctx context.Context, in ListExplorerRootsInput) (ListExplorerRootsOutput, error)
 	SearchDirectory(ctx context.Context, in SearchDirectoryInput) (SearchDirectoryOutput, error)
@@ -293,6 +615,22 @@ type Handlers interface {
 // route constructors.
 func Bind(h Handlers) apihost.TagHandlers {
 	return apihost.NewTagHandlers("directory",
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "getDirectoryObject", Tag: "directory", Method: "GET", Path: "/directory/objects/{kind}/{objectGuid}",
+			Permission: "directory.read", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "read", MaxBody: 0, Body: apihost.BodyNone, MediaType: "", Secret: false,
+		},
+			func() apihost.Input { return new(GetDirectoryObjectInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.GetDirectoryObject(ctx, *in.(*GetDirectoryObjectInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("GetDirectoryObject returned no output and no error")
+				}
+				return out, nil
+			}),
 		apihost.NewRoute(apihost.RouteMeta{
 			OperationID: "getExplorerNode", Tag: "directory", Method: "GET", Path: "/directory/explorer/nodes/{objectGuid}",
 			Permission: "directory.read", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
@@ -306,6 +644,38 @@ func Bind(h Handlers) apihost.TagHandlers {
 				}
 				if out == nil {
 					return nil, fmt.Errorf("GetExplorerNode returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "listDirectoryGroupMembers", Tag: "directory", Method: "GET", Path: "/directory/objects/groups/{objectGuid}/members",
+			Permission: "directory.read", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "read", MaxBody: 0, Body: apihost.BodyNone, MediaType: "", Secret: false,
+		},
+			func() apihost.Input { return new(ListDirectoryGroupMembersInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.ListDirectoryGroupMembers(ctx, *in.(*ListDirectoryGroupMembersInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("ListDirectoryGroupMembers returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "listDirectoryObjectHistory", Tag: "directory", Method: "GET", Path: "/directory/objects/{kind}/{objectGuid}/history",
+			Permission: "directory.read", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "read", MaxBody: 0, Body: apihost.BodyNone, MediaType: "", Secret: false,
+		},
+			func() apihost.Input { return new(ListDirectoryObjectHistoryInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.ListDirectoryObjectHistory(ctx, *in.(*ListDirectoryObjectHistoryInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("ListDirectoryObjectHistory returned no output and no error")
 				}
 				return out, nil
 			}),

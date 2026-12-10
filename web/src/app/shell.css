@@ -24,6 +24,7 @@
 
 .diq-shell__search {
   flex: 1;
+  min-width: 0;
   max-width: 560px;
   height: var(--diq-control);
   display: flex;
@@ -108,4 +109,28 @@
 .diq-shell__body > .diq-shell__content {
   flex: 1;
   min-width: 0;
+}
+
+/* Narrow viewports: the side navigation stacks above the content instead of
+   taking a fixed column, so pages never overflow horizontally. */
+@media (max-width: 40rem) {
+  .diq-shell__body {
+    flex-direction: column;
+  }
+  .diq-shell__header {
+    gap: var(--diq-space-2);
+    padding: 0 var(--diq-space-2);
+  }
+  .diq-shell__search-kbd {
+    display: none;
+  }
+  .diq-shell__nav {
+    width: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--diq-line);
+  }
+  .diq-shell__nav ul {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
 }

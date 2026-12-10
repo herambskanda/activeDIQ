@@ -483,3 +483,126 @@ func waitFor(t *testing.T, ok func() bool) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// fakeGuard is a service.Guard scripted by the test. It counts Record calls: the Redialer must make none.
+type fakeGuard struct {
+	mu      sync.Mutex
+	latched bool
+	reads   int
+	records int
+}
+
+func (g *fakeGuard) Latched() (bool, string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.reads++
+	return g.latched, "credential refused"
+}
+
+func (g *fakeGuard) Record(FailureClass, string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.records++
+}
+
+func (g *fakeGuard) set(latched bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.latched = latched
+}
+
+func (g *fakeGuard) recorded() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.records
+}
+
+func newGuardedFixture(t *testing.T, g Guard) *fixture {
+	t.Helper()
+	f := &fixture{t: t, identity: forest(1), self: account(t, 1)}
+	r, err := NewRedialer(context.Background(), f.open, WithGuard(g))
+	if err != nil {
+		t.Fatal(err)
+	}
+	epoch := time.Unix(1_700_000_000, 0)
+	r.now = func() time.Time { return epoch.Add(time.Duration(f.now.Load())) }
+	f.r = r
+	t.Cleanup(r.Close)
+	return f
+}
+
+// While the guard is latched the Redialer makes no open call, however long the wait; when it clears
+// (the guard saw a changed keytab) exactly one open follows; and the Redialer never records.
+func TestRedialLatchHoldsAndClearsOnTheGuard(t *testing.T) {
+	g := &fakeGuard{latched: true}
+	f := newGuardedFixture(t, g)
+	f.session(0).dead.Store(true)
+	for range 5 {
+		wantUnreachable(t, f.read(context.Background()))
+		f.advance(24 * time.Hour)
+	}
+	if f.opens.Load() != 1 {
+		t.Fatalf("opens = %d, want none while latched", f.opens.Load()-1)
+	}
+	g.set(false)
+	if err := f.read(context.Background()); err != nil {
+		t.Fatalf("after the clear: %v", err)
+	}
+	if f.opens.Load() != 2 {
+		t.Fatalf("opens = %d, want exactly one after the clear", f.opens.Load())
+	}
+	if g.recorded() != 0 {
+		t.Fatalf("the Redialer recorded %d times, want 0", g.recorded())
+	}
+}
+
+// After the clear, concurrent callers share one open (single flight is kept) and nothing is replayed.
+func TestRedialSingleFlightAfterLatchClear(t *testing.T) {
+	g := &fakeGuard{latched: true}
+	f := newGuardedFixture(t, g)
+	f.session(0).dead.Store(true)
+	wantUnreachable(t, f.read(context.Background()))
+	g.set(false)
+	block := make(chan struct{})
+	f.set(func() { f.block = block })
+	var wg sync.WaitGroup
+	errs := make(chan error, 10)
+	for range 10 {
+		wg.Add(1)
+		go func() { defer wg.Done(); errs <- f.read(context.Background()) }()
+	}
+	waitFor(t, func() bool { return f.opens.Load() == 2 })
+	time.Sleep(20 * time.Millisecond)
+	close(block)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.opens.Load() != 2 {
+		t.Fatalf("opens = %d, want one shared open", f.opens.Load())
+	}
+	if got := f.session(f.count() - 1).served(); len(got) != 10 {
+		t.Fatalf("calls served = %d, want 10, each once (no replay)", len(got))
+	}
+}
+
+// With a guard, a failed open is only backed off by the Redialer, whatever the opener returned: the
+// latch is the guard's, set by the opener's Record. The Redialer never records or latches itself.
+func TestRedialWithGuardNeverLatchesOrRecordsItself(t *testing.T) {
+	g := &fakeGuard{}
+	f := newGuardedFixture(t, g)
+	f.set(func() { f.fail = fmt.Errorf("code BIND_FAILED: %w", ErrCredentialRefused) })
+	f.session(0).dead.Store(true)
+	wantUnreachable(t, f.read(context.Background()))
+	f.advance(2 * time.Second)
+	wantUnreachable(t, f.read(context.Background()))
+	if f.opens.Load() != 3 {
+		t.Fatalf("opens = %d, want a retry after the backoff (the guard, not the Redialer, latches)", f.opens.Load())
+	}
+	if g.recorded() != 0 {
+		t.Fatalf("the Redialer recorded %d times, want 0", g.recorded())
+	}
+}

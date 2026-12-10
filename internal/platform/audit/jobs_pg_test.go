@@ -200,14 +200,21 @@ func TestCheckpointResumesAfterLeaseExpiryWithoutGapOrDuplicate(t *testing.T) {
 		r.append(r.id, "e1", "e2")
 		// w1 takes the lease and "crashes": no renew, no release.
 		name := "audit.checkpoint." + hex32(r.id)
-		if _, ok, err := jobs.AcquireLease(context.Background(), r.db, name, "w1", 700*time.Millisecond); err != nil || !ok {
+		if _, ok, err := jobs.AcquireLease(context.Background(), r.db, name, "w1", time.Hour); err != nil || !ok {
 			t.Fatalf("w1 lease = %v, %v", ok, err)
 		}
 		r.runDue(w2, audit.JobCheckpoint)
 		if n := r.checkpointCount(); n != 0 {
 			t.Fatalf("w2 signed while w1 held the lease: %d", n)
 		}
-		time.Sleep(900 * time.Millisecond)
+		// w1 crashed; force its lease past expiry (a timed lease would race the CI load).
+		lease, err := store.LikePattern{}.Prefix(name)
+		if err != nil {
+			t.Fatalf("lease pattern: %v", err)
+		}
+		if err := jobstest.ExpireLeases(r.d.ExecOwner, lease); err != nil {
+			t.Fatalf("expire w1's lease: %v", err)
+		}
 		r.append(r.id, "e3")
 		r.runDue(w2, audit.JobCheckpoint)
 		if n := r.checkpointCount(); n != 1 {
