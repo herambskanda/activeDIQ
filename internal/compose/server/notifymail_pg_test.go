@@ -17,7 +17,6 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
-	"github.com/skenzeriq/activediq/internal/modules/reports/schedule"
 	"github.com/skenzeriq/activediq/internal/platform"
 	"github.com/skenzeriq/activediq/internal/platform/authn/alertjob"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -27,6 +26,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/egress"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/module/jobcontrib"
+	"github.com/skenzeriq/activediq/internal/platform/module/mailcontrib"
 	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
 	"github.com/skenzeriq/activediq/internal/platform/notify/dispatchjob"
 	"github.com/skenzeriq/activediq/internal/platform/notify/mailtest"
@@ -47,6 +47,12 @@ const (
 	nmNoMail   = "e0000000-0000-4000-8000-000000000004"
 	nmOwnerB   = "e0000000-0000-4000-8000-0000000000b1"
 	nmSched    = "e1000000-0000-4000-8000-000000000001"
+
+	// What the reports module stores and registers. Only modules.gen.go may import a module (ADR-0015 D3),
+	// so they are spelled here; a drift leaves a delivery with no renderer and fails these tests.
+	nmPurposeDelivery = "reports.schedule.delivery"
+	nmPurposePaused   = "reports.schedule.paused"
+	nmSourceSchedule  = "report_schedule"
 )
 
 type allowAll struct{}
@@ -121,10 +127,26 @@ func (r *nmRig) schedule(t *testing.T, name string) {
 		r.a.String(), nmSched, name, nmOwner)
 }
 
+// moduleMail boots the modules and returns the mail renderers they contribute with this blob directory
+// and public origin.
+func (r *nmRig) moduleMail(t *testing.T, blobDir, origin string) map[string]delivery.Renderer {
+	t.Helper()
+	deps := platform.Deps{DB: r.db, Jobs: jobs.NewRegistry(), ReadScopes: &rbac.LateReadScopes{}, BlobDir: blobDir, PublicOrigin: origin}
+	contrib, _, err := bootModules(r.ctx, deps, capability.NewSet(), directoryServices(r.db), owners.Lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := mailcontrib.All(contrib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
 // start composes the mail path for tn as server.go does and runs one worker until the test ends.
 func (r *nmRig) start(t *testing.T, tn tenant.ID, blobDir, origin string) {
 	t.Helper()
-	j, err := buildNotify(r.ctx, r.db, notifySink{}, r.reg, r.eg, blobDir, origin, tn, dispatchjob.Config{Every: time.Second})
+	j, err := buildNotify(r.ctx, r.db, notifySink{}, r.reg, r.eg, r.moduleMail(t, blobDir, origin), origin, tn, dispatchjob.Config{Every: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +167,7 @@ func (r *nmRig) enqueue(t *testing.T, tn tenant.ID, key, purpose string, to deli
 	t.Helper()
 	if err := r.db.WithTenant(r.ctx, tn, func(ctx context.Context, tx store.Tx) error {
 		d, err := r.dl.Enqueue(ctx, tx, delivery.NewDelivery{DedupKey: key, Purpose: purpose, TemplateVersion: 1, Variables: vars,
-			Recipient: to, Source: delivery.SourceRef{Kind: schedule.SourceSchedule, ID: nmSched}, MaxAttempts: 1},
+			Recipient: to, Source: delivery.SourceRef{Kind: nmSourceSchedule, ID: nmSched}, MaxAttempts: 1},
 			authority.Chain{Requester: authority.Principal{ID: "system:test", Kind: authority.System}})
 		id = d.ID
 		return err
@@ -327,14 +349,17 @@ func TestScheduleDelivery_SendsThroughRelay(t *testing.T) {
 		}
 		render := func(tn tenant.ID, rd delivery.Renderer, mode string) (c delivery.Content, err error) {
 			err = r.db.WithTenant(r.ctx, tn, func(ctx context.Context, tx store.Tx) (e error) {
-				c, e = rd.Render(ctx, tx, delivery.Delivery{Purpose: schedule.PurposeDelivery,
+				c, e = rd.Render(ctx, tx, delivery.Delivery{Purpose: nmPurposeDelivery,
 					Variables: map[string]string{"schedule": nmSched, "mode": mode, "exports": eid}})
 				return e
 			})
 			return c, err
 		}
 		// No blob store: link mode still renders, an attachment fails without a panic.
-		noBlob := notifyRenderers(nil, nmOrigin, nil)[schedule.PurposeDelivery]
+		noBlob := r.moduleMail(t, "", nmOrigin)[nmPurposeDelivery]
+		if noBlob == nil {
+			t.Fatal("no schedule delivery renderer without a blob store")
+		}
 		if c, err := render(r.a, noBlob, "link"); err != nil || !strings.Contains(c.Text, eid) {
 			t.Errorf("link without a blob store: %v %q", err, c.Text)
 		}
@@ -343,7 +368,7 @@ func TestScheduleDelivery_SendsThroughRelay(t *testing.T) {
 		}
 		// Tenant B cannot render from A's schedule or export, whatever ids it holds.
 		for _, mode := range []string{"link", "attachment"} {
-			if c, err := render(r.b, notifyRenderers(nil, nmOrigin, nil)[schedule.PurposeDelivery], mode); err == nil {
+			if c, err := render(r.b, noBlob, mode); err == nil {
 				t.Errorf("tenant B rendered A's %s delivery: %q", mode, c.Text)
 			}
 		}
@@ -358,7 +383,7 @@ func TestSchedulePausedNotice_Sends(t *testing.T) {
 		r.schedule(t, "Weekly accounts")
 		ids := map[string]string{}
 		for _, acct := range []string{nmOwner, nmDisabled, nmNoMail, nmOwnerB} {
-			ids[acct] = r.enqueue(t, r.a, "p:"+acct, schedule.PurposePaused, delivery.Recipient{Account: acct},
+			ids[acct] = r.enqueue(t, r.a, "p:"+acct, nmPurposePaused, delivery.Recipient{Account: acct},
 				map[string]string{"schedule": nmSched, "reason": "owner_disabled"})
 		}
 		r.start(t, r.a, "", nmOrigin)
@@ -390,13 +415,13 @@ func TestSchedulePausedNotice_Sends(t *testing.T) {
 
 // With no public origin a schedule delivery has no renderer: given up, nothing mailed.
 func TestNotifyRenderers_FailClosed(t *testing.T) {
-	if m := notifyRenderers(nil, "", alertjob.Renderer{}); len(m) != 1 || m[alertjob.Purpose] == nil {
-		t.Errorf("renderers without an origin = %v, want the AN-8 alert only", m)
-	}
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		r := nmSetup(t, s)
+		if m := notifyRenderers(r.moduleMail(t, "", ""), alertjob.Renderer{}); len(m) != 1 || m[alertjob.Purpose] == nil {
+			t.Errorf("renderers without an origin = %v, want the AN-8 alert only", m)
+		}
 		r.schedule(t, "Weekly accounts")
-		id := r.enqueue(t, r.a, "p", schedule.PurposePaused, delivery.Recipient{Account: nmOwner},
+		id := r.enqueue(t, r.a, "p", nmPurposePaused, delivery.Recipient{Account: nmOwner},
 			map[string]string{"schedule": nmSched, "reason": "owner_disabled"})
 		r.start(t, r.a, "", "")
 		nmWait(t, 30*time.Second, "the delivery to be given up", func() bool { return r.get(t, r.a, id).State == delivery.GivenUp })
@@ -453,9 +478,9 @@ func TestNotify_TenantIsolation(t *testing.T) {
 		nmExec(t, r, r.b, `INSERT INTO public.notify_settings (tenant_id, allowed_domains, smtp_host, smtp_port, smtp_security, smtp_from, plaintext_opt_in)
 			VALUES ($1::uuid, '{b.example}', $2, $3, 'none', 'noreply@b.example', true)`, r.b.String(), relB.Host(), relB.Port())
 		vars := map[string]string{"schedule": nmSched, "reason": "owner_disabled"}
-		inA := r.enqueue(t, r.a, "a", schedule.PurposePaused, delivery.Recipient{Account: nmOwner}, vars)
+		inA := r.enqueue(t, r.a, "a", nmPurposePaused, delivery.Recipient{Account: nmOwner}, vars)
 		// B holds A's schedule id: row-level security hides the schedule, so nothing renders.
-		inB := r.enqueue(t, r.b, "b", schedule.PurposePaused, delivery.Recipient{Account: nmOwnerB}, vars)
+		inB := r.enqueue(t, r.b, "b", nmPurposePaused, delivery.Recipient{Account: nmOwnerB}, vars)
 		r.start(t, r.b, "", nmOrigin)
 		nmWait(t, 30*time.Second, "B's delivery to settle", func() bool { return r.get(t, r.b, inB).State == delivery.GivenUp })
 		if d := r.get(t, r.b, inB); d.LastErrorCode != delivery.CodeRenderFailed {

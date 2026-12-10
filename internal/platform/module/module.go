@@ -82,6 +82,7 @@ type Registrar struct {
 	tags    []apihost.TagHandlers
 	perms   []authz.Permission
 	jobs    []Job
+	mails   []Mail
 	ready   []func(context.Context) error
 	seen    map[string]struct{}
 }
@@ -104,6 +105,28 @@ func (r *Registrar) Job(j Job) error {
 		return err
 	}
 	r.jobs = append(r.jobs, j)
+	return nil
+}
+
+// Mail is the renderer of one mail purpose a module contributes. The concrete type is
+// mailcontrib.Renderer; module names only this interface so that it imports neither the Delivery store
+// nor store (ADR-0005 rule 13). MailPurpose must start with "<moduleID>.".
+type Mail interface {
+	MailPurpose() string
+}
+
+// Mail registers the renderer of a mail purpose in the module's namespace. Build it with
+// mailcontrib.Renderer.
+func (r *Registrar) Mail(m Mail) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if m == nil {
+		return fmt.Errorf("%w: nil mail renderer", ErrInvalid)
+	}
+	if err := r.claim("mail purpose", m.MailPurpose()); err != nil {
+		return err
+	}
+	r.mails = append(r.mails, m)
 	return nil
 }
 
@@ -257,12 +280,17 @@ type Contributions struct {
 	tags    []apihost.TagHandlers
 	perms   []authz.Permission
 	jobs    []Job
+	mails   []Mail
 	ready   []func(context.Context) error
 }
 
 // Jobs lists the job kinds modules registered, in boot order; jobcontrib.All types them. compose/server registers them on the
 // job registry and runs each Seed for the install tenant.
 func (c *Contributions) Jobs() []Job { return append([]Job(nil), c.jobs...) }
+
+// Mails lists the mail renderers modules registered, in boot order; mailcontrib.All types them.
+// compose/server hands them to the notify dispatcher.
+func (c *Contributions) Mails() []Mail { return append([]Mail(nil), c.mails...) }
 
 // Ready runs the modules' ready hooks in boot order and stops at the first error. compose/server calls
 // it after the report host is sealed.
@@ -386,6 +414,7 @@ func Boot(ctx context.Context, mods []Entry, enabled capability.Set, opts ...Boo
 		out.tags = append(out.tags, r.tags...)
 		out.perms = append(out.perms, r.perms...)
 		out.jobs = append(out.jobs, r.jobs...)
+		out.mails = append(out.mails, r.mails...)
 		out.ready = append(out.ready, r.ready...)
 		if len(r.sets) > 0 {
 			out.sets = append(out.sets, report.OwnedDatasets{Owner: string(e.ID), Datasets: slices.Clone(r.sets)})

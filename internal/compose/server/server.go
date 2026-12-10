@@ -36,6 +36,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/limiter"
 	"github.com/skenzeriq/activediq/internal/platform/module"
 	"github.com/skenzeriq/activediq/internal/platform/module/jobcontrib"
+	"github.com/skenzeriq/activediq/internal/platform/module/mailcontrib"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/report"
@@ -168,7 +169,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	}
 	warnNoBlobDir(slog.Default(), cfg.BlobDir)
 	lateScopes := &rbac.LateReadScopes{}
-	deps := platform.Deps{DB: db, Jobs: jreg, Audit: ok.Chainer, Authz: authzr, ReadScopes: lateScopes, BlobDir: cfg.BlobDir,
+	deps := platform.Deps{DB: db, Jobs: jreg, Audit: ok.Chainer, Authz: authzr, ReadScopes: lateScopes, BlobDir: cfg.BlobDir, PublicOrigin: cfg.PublicURL,
 		StepUp: console.StepUp, Attestation: attest,
 		Facts: dirClient, Keys: keys.NewStore(kekp).KeySource(), Throttle: ps, Mail: &mail.Sender{Dialer: mailEgress},
 		Runner: ok.Runner, OwnerStatus: accountOwnerStatus{}, Deliveries: deliveries, Accounts: accountMail{}}
@@ -325,7 +326,11 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return fmt.Errorf("server: notify egress: %w", err)
 	}
-	notifyJobs, err := buildNotify(ctx, db, ok.Chainer, jreg, notifyEgress, cfg.BlobDir, cfg.PublicURL, tid, dispatchjob.Config{})
+	moduleMail, err := mailcontrib.All(contrib)
+	if err != nil {
+		return err
+	}
+	notifyJobs, err := buildNotify(ctx, db, ok.Chainer, jreg, notifyEgress, moduleMail, cfg.PublicURL, tid, dispatchjob.Config{})
 	if err != nil {
 		return err
 	}
