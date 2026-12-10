@@ -144,9 +144,9 @@ test("Universal directory search shows grouped results with exact hit first, chi
   await page.screenshot({ path: `${EVIDENCE}/palette-results-grouped.png` });
   await noCriticalViolations(page);
 
-  // Press Enter on the exact hit -> navigates to /directory/users?q=alovelace
+  // Press Enter on the exact hit -> that user's object page
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/directory\/users\?q=alovelace/);
+  await expect(page).toHaveURL(/\/directory\/users\/[0-9a-f-]{36}$/);
   await page.screenshot({ path: `${EVIDENCE}/palette-exact-navigation.png` });
 });
 

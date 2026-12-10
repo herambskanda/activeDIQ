@@ -17,7 +17,7 @@ export function RouteLink({ to, children }: { readonly to: string; readonly chil
   };
   if (!to.startsWith("/") || to.startsWith("//")) return <span>{children}</span>;
   return (
-    // eslint-disable-next-line safe-primitives/safe-url-attributes -- a console path built by this module from its own constants and URLSearchParams, checked above; replaced by the DS router Link (T-1076)
+    // eslint-disable-next-line safe-primitives/safe-url-attributes -- a console path built by this module from its own constants and URLSearchParams or a checked object GUID, and checked above; replaced by the DS router Link (T-1076)
     <a href={to} onClick={onClick}>
       {children}
     </a>
