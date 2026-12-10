@@ -145,10 +145,11 @@ func Test_every_verify_failure_is_one_answer(t *testing.T) {
 			t.Fatalf("wrong code vs cap differ:\n%d %s\n%d %s", code1, wrongBody, code4, capBody)
 		}
 		// Expired.
-		c2, _ := e.issueOnce("issue-http-2", tech, true)
+		// The challenge is seeded close to expiry: expiry is decided on the database clock.
+		c2 := Challenge{ID: e.seedChallenge(t, tech, user, "123456", time.Second)}
 		code5, _ := post(c2.ID, "000000", 5)
-		e.advance(Lifetime + time.Second)
-		code6, expBody := post(c2.ID, e.send.last(), 6)
+		e.waitExpired(t, c2.ID)
+		code6, expBody := post(c2.ID, "123456", 6)
 		// Unknown challenge.
 		unknown := "99999999-0000-4000-8000-000000000000"
 		code7, unkBody := post(unknown, "123456", 7)
