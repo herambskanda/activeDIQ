@@ -6,6 +6,9 @@
 #
 #   lab/e2e/export-pdf.sh [EVIDENCE_DIR]     needs the Samba lab of this worktree (make lab-up) for real rows
 #
+# The exports hold directory rows, so by default they go to a new temporary directory (printed at the end), never
+# into the repository. Do not commit them or the server log.
+#
 # Docker rule on the shared host: run under `flock /home/khushi/AD/workflow/.docker.lock`.
 # Env: ADIQ_E2E_REPORT (default usr-03), ADIQ_E2E_PDF_TITLE (the report's title as the PDF header shows it).
 set -euo pipefail
@@ -15,7 +18,7 @@ die() { echo "export-pdf: $*" >&2; exit 1; }
 # shellcheck disable=SC1091
 set -a; . "$root/lab/.lab.env"; set +a
 export LAB_CA="$root/lab/.lab-ca.pem"
-out="${1:-$root/factory/demos/evidence/M2a-F5}"
+out="${1:-$(mktemp -d "${TMPDIR:-/tmp}/export-pdf.XXXXXX")}"
 mkdir -p "$out"; out="$(cd "$out" && pwd)"
 export ADIQ_E2E_DOWNLOAD_DIR="$out" ADIQ_E2E_REPORT="${ADIQ_E2E_REPORT:-usr-03}"
 dir="$(mktemp -d)"

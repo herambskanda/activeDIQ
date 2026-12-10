@@ -41,6 +41,7 @@ const (
 	StepBoot       = "boot"
 	StepHealth     = "health"
 	StepBlobDir    = "blobdir"
+	StepExport     = "export"
 	StepTenants    = "tenants"
 )
 
@@ -299,13 +300,15 @@ func bootCase(ctx context.Context, p ociProfile, arch, pgv, tag string, pg *pgha
 		_, _ = docker(context.Background(), nil, "volume", "rm", "-f", vol)
 		_, _ = docker(context.Background(), nil, "volume", "rm", "-f", blobVol)
 	}()
-	c, err := runServer(ctx, tag, append([]string{
+	env := append([]string{
 		"ACTIVEDIQ_DATABASE_DSN=" + db.AppDSN(),
 		"ACTIVEDIQ_PROFILE=" + p.Name,
 		fmt.Sprintf("ACTIVEDIQ_API_ADDR=127.0.0.1:%d", port),
 		"ACTIVEDIQ_API_TLS_DIR=" + tlsMount,
 		"ACTIVEDIQ_BLOB_DIR=" + blobMount,
-	}, kek.env...), append([]string{"--platform", "linux/" + arch, "--user", fmt.Sprintf("%d:%d", serviceUID, serviceUID), "-v", vol + ":" + tlsMount, "-v", blobVol + ":" + blobMount}, kek.mounts()...)...)
+	}, kek.env...)
+	common := append([]string{"--platform", "linux/" + arch, "--user", fmt.Sprintf("%d:%d", serviceUID, serviceUID), "-v", vol + ":" + tlsMount, "-v", blobVol + ":" + blobMount}, kek.mounts()...)
+	c, err := runServer(ctx, tag, env, common...)
 	if err != nil {
 		return step(StepBoot, err)
 	}
@@ -328,7 +331,13 @@ func bootCase(ctx context.Context, p ociProfile, arch, pgv, tag string, pg *pgha
 	if err := blobDirCheck(ctx, c); err != nil {
 		return step(StepBlobDir, fmt.Errorf("%v\nserver log:\n%s", err, combinedLogs(ctx, c)))
 	}
-	okf(StepBlobDir, "a fresh volume at %s belongs to uid %d at mode 0700; the server booted with exports enabled", blobMount, serviceUID)
+	okf(StepBlobDir, "a fresh volume at %s belongs to uid %d at mode 0700", blobMount, serviceUID)
+
+	size, err := exportDownload(ctx, tag, "https://"+addr, roots, env, common)
+	if err != nil {
+		return step(StepExport, fmt.Errorf("%v\nserver log:\n%s", err, combinedLogs(ctx, c)))
+	}
+	okf(StepExport, "a signed-in administrator ran a library report, exported it as CSV to the fresh volume and downloaded %d bytes", size)
 
 	n, err := TenantCount(ctx, db)
 	if err != nil {
