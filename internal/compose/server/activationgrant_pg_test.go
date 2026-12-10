@@ -9,23 +9,26 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/skenzeriq/activediq/internal/directory"
 	"github.com/skenzeriq/activediq/internal/directory/attr/secretattr"
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
-	"github.com/skenzeriq/activediq/internal/modules/connections"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authn"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/store"
+	"github.com/skenzeriq/activediq/internal/platform/store/owners"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
@@ -109,7 +112,7 @@ func newGrantEnv(t *testing.T, s *storetest.Server, verify connection.ConnectorC
 	if err != nil {
 		t.Fatal(err)
 	}
-	owners, err := buildOwnerAssignments(db, nopSink{}, sessions)
+	ownerWriter, err := buildOwnerAssignments(db, nopSink{}, sessions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +132,7 @@ func newGrantEnv(t *testing.T, s *storetest.Server, verify connection.ConnectorC
 				return err
 			}
 			if owner {
-				_, err = owners.GrantIn(ctx, tx, ten, id, cliActor)
+				_, err = ownerWriter.GrantIn(ctx, tx, ten, id, cliActor)
 			}
 			return err
 		}); err != nil {
@@ -377,10 +380,17 @@ func TestOverrideActivationGrantsAndSyncs(t *testing.T) {
 		}
 		late := &connection.LateService{}
 		late.Bind(e.svc)
-		act, err := connections.Tier0OverrideAcknowledge(late)
+		// The Action as the module registers it, so the hook it was wired with is the one under test.
+		contrib, _, err := bootReport(ctx, capability.NewSet(capability.DirectoryAD), directory.Services{Connection: e.reg, Lifecycle: late}, owners.Lookup)
 		if err != nil {
 			t.Fatal(err)
 		}
+		const override = operation.ActionID("connections.tier0_override.acknowledge")
+		i := slices.IndexFunc(contrib.Actions(), func(a operation.Action) bool { return a.Describe().ID == override })
+		if i < 0 {
+			t.Fatal("the override Action is not registered")
+		}
+		act := contrib.Actions()[i]
 		areg, err := operation.NewRegistry(act)
 		if err != nil {
 			t.Fatal(err)
@@ -389,9 +399,10 @@ func TestOverrideActivationGrantsAndSyncs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		in, _ := json.Marshal(connections.Tier0OverrideInput{ConnectionID: string(e.conn.ID), VerificationID: string(refused.Verification.ID), Acknowledgment: connections.TypedAcknowledgement})
+		in, _ := json.Marshal(map[string]string{"connection_id": string(e.conn.ID), "verification_id": string(refused.Verification.ID),
+			"acknowledgement": "activeDIQ will be Tier 0 in this forest"})
 		run := func(who string) error {
-			_, err := runner.RunStore(ctx, operation.Request{Tenant: e.ten, Actor: person(who), Action: connections.Tier0OverrideActionID, Input: in,
+			_, err := runner.RunStore(ctx, operation.Request{Tenant: e.ten, Actor: person(who), Action: override, Input: in,
 				Operation: step.OperationID("op-" + who), FreshStepUp: true})
 			return err
 		}
