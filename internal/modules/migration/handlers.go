@@ -28,8 +28,11 @@ const defaultFidelityPage = 200
 
 // caller derives the tenant and actor from the session principal, never from the request. Tokens are
 // refused: the contract offers the session only.
-func caller(ctx context.Context) (tenant.ID, authority.Chain, error) {
+func (h *handlers) caller(ctx context.Context) (tenant.ID, authority.Chain, error) {
 	var none tenant.ID
+	if h.svc == nil {
+		return none, authority.Chain{}, problem(ctx, ErrImporterDisabled)
+	}
 	p, ok := apihost.PrincipalFrom(ctx)
 	if !ok || p.ID == "" || p.Kind == apihost.KindToken {
 		return none, authority.Chain{}, apitypes.Forbidden("")
@@ -47,7 +50,7 @@ func caller(ctx context.Context) (tenant.ID, authority.Chain, error) {
 
 // CreateMigrationImport implements api.Handlers.
 func (h *handlers) CreateMigrationImport(ctx context.Context, in api.CreateMigrationImportInput) (api.CreateMigrationImportOutput, error) {
-	t, actor, err := caller(ctx)
+	t, actor, err := h.caller(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +69,7 @@ func (h *handlers) CreateMigrationImport(ctx context.Context, in api.CreateMigra
 
 // ListMigrationFidelity implements api.Handlers.
 func (h *handlers) ListMigrationFidelity(ctx context.Context, in api.ListMigrationFidelityInput) (api.ListMigrationFidelityOutput, error) {
-	t, actor, err := caller(ctx)
+	t, actor, err := h.caller(ctx)
 	if err != nil {
 		return nil, err
 	}

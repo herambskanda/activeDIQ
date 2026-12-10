@@ -54,12 +54,16 @@ func (m *Module) Register(r *module.Registrar) error {
 		}
 	}
 	svc, err := m.build()
-	if err != nil || svc == nil {
+	if err != nil {
 		return err
 	}
-	if err := m.registerSweep(r, svc); err != nil {
-		return err
+	if svc != nil {
+		if err := m.registerSweep(r, svc); err != nil {
+			return err
+		}
+		m.service = svc
 	}
-	m.service = svc
-	return r.API(api.Bind(&handlers{svc: svc}))
+	// The routes are always mounted (every contract tag has a module, M14); without a service they
+	// answer that the importer is off.
+	return r.API(api.Bind(&handlers{svc: m.service}))
 }
