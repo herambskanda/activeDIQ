@@ -13,6 +13,7 @@ module (edited by hand until `tools/gen/modules` exists).
 | ----------- | ----------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `directory` | `/directory/users`, `/search` | `directory.search-users` ("Search users") | `searchDirectory` (`POST /directory/search`) for both routes (the old `searchDirectoryUsers` is deleted, T-1474)                                                     |
 | `reports`   | `/reports`, `/reports/*`      | none (its own `/` search)                 | `listReportDefinitions`, `getReportDefinition`, `createReportRun`, `getReportRun`, `cancelReportRun`, `retryReportRun`, `listReportRunRows`, `getReportRunRowDetail` |
+| `migration` | `/migration` (`?job=&show=`)  | none                                      | `createMigrationImport`, `listMigrationFidelity`, `/auth/session`                                                                                                    |
 
 Routes end in `/*` for a prefix match (`matchRoute` in `src/app/modules.ts`: an exact path wins, then
 the longest prefix). Screens move between routes with `navigate()` and read the URL with

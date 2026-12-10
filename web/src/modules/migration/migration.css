@@ -1,0 +1,35 @@
+/* The import report's layout. Tokens only; every control is a design-system component. */
+.mg-page {
+  max-width: 960px;
+}
+.mg-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-3);
+  align-items: center;
+  justify-content: space-between;
+}
+.mg-summary {
+  color: var(--diq-text-2);
+}
+.mg-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--diq-space-3);
+  margin-block: var(--diq-space-4);
+}
+.mg-counts .mg-count {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--diq-space-2);
+  height: auto;
+  padding: var(--diq-space-3);
+}
+.mg-count[aria-pressed="true"] {
+  border-color: var(--diq-signal);
+  background: var(--diq-signal-soft);
+}
+.mg-count__n {
+  font-size: var(--diq-text-title);
+}
