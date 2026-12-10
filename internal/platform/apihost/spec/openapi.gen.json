@@ -12450,7 +12450,7 @@
         "operationId": "createMigrationImport",
         "requestBody": {
           "content": {
-            "text/csv": {
+            "application/octet-stream": {
               "schema": {
                 "format": "binary",
                 "type": "string"

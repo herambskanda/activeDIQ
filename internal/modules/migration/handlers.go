@@ -5,8 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json/jsontext"
 	"errors"
+	"io"
 	"log/slog"
-	"net/http"
 	"strconv"
 	"strings"
 
@@ -25,6 +25,25 @@ import (
 type handlers struct{ svc *Service }
 
 const defaultFidelityPage = 200
+
+// maxUploadBytes is the contract's maxBodyBytes of createMigrationImport; apihost enforces it.
+const maxUploadBytes = 10 << 20
+
+// uploadBody remembers whether reading the request body failed, and how far it got.
+type uploadBody struct {
+	r      io.Reader
+	n      int64
+	failed bool
+}
+
+func (b *uploadBody) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	b.n += int64(n)
+	if err != nil && !errors.Is(err, io.EOF) {
+		b.failed = true
+	}
+	return n, err
+}
 
 // caller derives the tenant and actor from the session principal, never from the request. Tokens are
 // refused: the contract offers the session only.
@@ -54,8 +73,14 @@ func (h *handlers) CreateMigrationImport(ctx context.Context, in api.CreateMigra
 	if err != nil {
 		return nil, err
 	}
-	res, err := h.svc.ImportCSV(ctx, t, actor, in.Upload)
-	if err != nil {
+	body := &uploadBody{r: in.Upload}
+	res, err := h.svc.ImportCSV(ctx, t, actor, body)
+	switch {
+	case err != nil && body.failed && body.n >= maxUploadBytes:
+		return nil, apitypes.PayloadTooLarge("")
+	case err != nil && body.failed:
+		return nil, apitypes.MalformedRequest("the request body could not be read")
+	case err != nil:
 		return nil, problem(ctx, err)
 	}
 	id, err := apitypes.ParseUUID(res.JobID)
@@ -137,10 +162,7 @@ func coded(p *apitypes.Problem, in, pointer, code string) *apitypes.Problem {
 func problem(ctx context.Context, err error) error {
 	var secret *SecretColumnError
 	var breach *parserhost.Breach
-	var tooLarge *http.MaxBytesError
 	switch {
-	case errors.As(err, &tooLarge):
-		return apitypes.PayloadTooLarge("")
 	case errors.As(err, &secret):
 		return coded(apitypes.Validation("the file has a password or other secret column: remove it and upload again"), apitypes.InBody, "", "secret_column")
 	case errors.Is(err, ErrNotUserCSV):

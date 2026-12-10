@@ -24,7 +24,7 @@ paths:
       requestBody:
         required: true
         content:
-          text/csv:
+          application/octet-stream:
             schema:
               type: string
               format: binary

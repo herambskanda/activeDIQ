@@ -144,7 +144,7 @@ func Bind(h Handlers) apihost.TagHandlers {
 		apihost.NewRoute(apihost.RouteMeta{
 			OperationID: "createMigrationImport", Tag: "migration", Method: "POST", Path: "/migration/imports",
 			Permission: "migration.import", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
-			Class: "write", MaxBody: 10485760, Body: apihost.BodyBinary, MediaType: "text/csv", Secret: false,
+			Class: "write", MaxBody: 10485760, Body: apihost.BodyBinary, MediaType: "application/octet-stream", Secret: false,
 		},
 			func() apihost.Input { return new(CreateMigrationImportInput) },
 			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
