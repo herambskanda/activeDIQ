@@ -33,7 +33,7 @@ ci: fitness-modules ci-fast ci-full ## Everything a merge needs: see ci-fast and
 ci-fast: lint gen-check gen-modules-check gen-api-check lint-api test ## The quick half of `make ci` (T-2xxx, merge-queue throughput): lint, generated-code freshness (connector proto, table ownership map and the API contract), API lint, unit tests. Not yet the merge gate on its own — it runs alongside the full `make ci` so its pass/fail is compared against ci-full's before it is trusted to gate alone
 	@echo "make ci-fast: passed"
 
-ci-full: fitness workflows-check build secrets-scan vuln-scan fuzz-saml fitness-connector-repl-fuzz lab-test-unit lab-test-windows-unit ci-proof ## The slow half of `make ci`: fitness functions (incl. the ADR-0001 build matrix), web build, secret scan, dependency vulnerability scan, fuzzing, lab tests, gate proofs
+ci-full: fitness workflows-check build secrets-scan vuln-scan fuzz-saml fitness-connector-repl-fuzz lab-test-unit lab-test-windows-unit test-parser-sandbox ci-proof ## The slow half of `make ci`: fitness functions (incl. the ADR-0001 build matrix), web build, secret scan, dependency vulnerability scan, fuzzing, lab tests, parser sandbox proof (privileged container), gate proofs
 	@echo "make ci-full: passed"
 
 gen-proto: ## T-0157: regenerate the connector contract's Go code (internal/proto) from proto/ with the pinned pure-Go toolchain (no protoc, no buf)
