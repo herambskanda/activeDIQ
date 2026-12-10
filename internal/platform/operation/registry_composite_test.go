@@ -87,7 +87,8 @@ func TestNewRegistryComposite(t *testing.T) {
 			tc.edit(&c, &m1, &m2)
 			// The composite is registered first: members resolve after every Action is read.
 			// It has no Observer: it has no step of its own to read back.
-			_, err := NewRegistry(descOnly{d: c}, observed{descOnly{d: m1}}, observed{descOnly{d: m2}})
+			comp := DefineComposite(c, func(context.Context, PlanContext, struct{}) error { return nil })
+			_, err := NewRegistry(comp, observed{descOnly{d: m1}}, observed{descOnly{d: m2}})
 			switch {
 			case tc.want == "" && err != nil:
 				t.Fatalf("NewRegistry: %v", err)

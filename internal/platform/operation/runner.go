@@ -285,8 +285,8 @@ func (r *Runner) RunStore(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("%w: %q", ErrUnknown, req.Action)
 	}
 	d := act.Describe()
-	if d.Target != TargetStore {
-		return Result{}, fmt.Errorf("%w: %q targets %s", ErrTarget, d.ID, d.Target)
+	if err := storePathTarget(d); err != nil {
+		return Result{}, err
 	}
 	run := &run{r: r, req: req, act: act, d: d, eventID: r.cfg.NewID()}
 	res, err := run.exec(ctx)

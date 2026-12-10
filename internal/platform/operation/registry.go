@@ -107,6 +107,23 @@ func (r *Registry) checkMembers(d Descriptor) error {
 	return nil
 }
 
+// bindComposite checks a composite's Members and hands it the member Actions they resolve to.
+func (r *Registry) bindComposite(d Descriptor) error {
+	c, ok := r.byID[d.ID].(compositeAction)
+	if !ok || !c.complete() {
+		return fmt.Errorf("%w: composite %q is not built with DefineComposite or has no plan function", ErrInvalid, d.ID)
+	}
+	if err := r.checkMembers(d); err != nil {
+		return err
+	}
+	members := make(map[ActionID]Action, len(d.Members))
+	for _, id := range d.Members {
+		members[id] = r.byID[id]
+	}
+	r.byID[d.ID] = c.bind(members)
+	return nil
+}
+
 // Registry is the set of registered Actions, built once at boot from module.Contributions.Actions()
 // and the kernel packages' actions subpackages. It is immutable after NewRegistry.
 type Registry struct {
@@ -142,7 +159,7 @@ func NewRegistry(actions ...Action) (*Registry, error) {
 	}
 	for _, id := range r.ids {
 		if d := r.byID[id].Describe(); d.Target == TargetComposite {
-			if err := r.checkMembers(d); err != nil {
+			if err := r.bindComposite(d); err != nil {
 				return nil, err
 			}
 		}

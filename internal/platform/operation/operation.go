@@ -288,6 +288,8 @@ type PlanContext struct {
 	// Templates, then Template.CheckInput, then Render, then the first read (ADR-0015 D1). A hand-built
 	// PlanContext leaves it nil; use operationtest.AllowTemplates / DenyTemplates, or any TemplateGate.
 	Templates TemplateGate
+
+	comp *composition // set only inside a composite's Plan; see Member
 }
 
 // TemplateGate is the requester-bound form of the Template check (ADR-0015 D1). A nil error permits.
