@@ -515,18 +515,9 @@ describe("palette-wiring: hit destinations", () => {
     highlights: [],
   };
 
-  it("opens a user in the Users screen by sAMAccountName, then UPN, then mail, then name", () => {
+  it("opens a user on their object page", () => {
     expect(hitHref({ ...base, type: "users", samAccountName: "praman" })).toBe(
-      "/directory/users?q=praman",
-    );
-    expect(hitHref({ ...base, type: "users", userPrincipalName: "p@corp.test" })).toBe(
-      "/directory/users?q=p%40corp.test",
-    );
-    expect(hitHref({ ...base, type: "users", mail: "pr@corp.test" })).toBe(
-      "/directory/users?q=pr%40corp.test",
-    );
-    expect(hitHref({ ...base, type: "users" })).toBe(
-      `/directory/users?q=${encodeURIComponent("Priya · Raman")}`,
+      "/directory/users/o-1",
     );
   });
 

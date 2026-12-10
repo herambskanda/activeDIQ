@@ -6,7 +6,8 @@ import type { components } from "../../api/schema.gen";
 import type { ChipTone } from "../../ds/components";
 import { currentLocale } from "../../app/i18n";
 import { t } from "./messages";
-import { type Failure, validateQuery } from "./search-model";
+import { objectRouteOf } from "./object-model";
+import type { Failure } from "./search-model";
 
 type Schemas = components["schemas"];
 export type SearchHit = Schemas["DirectorySearchHit"];
@@ -239,23 +240,18 @@ export function rangesOf(
 // ---- Where a row may link ----------------------------------------------------------------------
 
 /**
- * Where each kind of object opens. Only a kind with a page that exists is listed: at checkpoint 2a
- * that is users, which open the user search filtered to the identifier. Groups, computers and
- * contacts show no link until a page for them is registered. A test holds every path here to a
- * route the directory module registers.
+ * Where each kind of object opens: `{path}/{objectId}`. Only a kind with an object page is listed;
+ * that is users. Groups, computers and contacts show no link until their page exists. A test holds
+ * every path here to a route the directory module registers.
  */
 export const OBJECT_DESTINATIONS: Partial<Record<SearchType, string>> = { users: USERS_PATH };
 
-/** The link of a row, or undefined when its kind has no page or no identifier the page can search. */
+/** The link of a row, or undefined when its kind has no page or its ID is not a GUID. */
 export function hitHref(hit: SearchHit): string | undefined {
   const path = (OBJECT_DESTINATIONS as Readonly<Record<string, string | undefined>>)[hit.type];
   if (path === undefined) return undefined;
-  // The user search refuses some characters, so a link to it must name an identifier it accepts.
-  const identifier = [hit.samAccountName, hit.userPrincipalName, hit.mail].find(
-    (v) => v !== undefined && v !== "" && validateQuery(v) === undefined,
-  );
-  if (identifier === undefined) return undefined;
-  return `${path}?${new URLSearchParams({ q: identifier }).toString()}`;
+  const href = `${path}/${hit.objectId}`;
+  return objectRouteOf(href) === undefined ? undefined : href;
 }
 
 // ---- Failures ----------------------------------------------------------------------------------
