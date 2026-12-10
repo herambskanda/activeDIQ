@@ -1,9 +1,8 @@
-package server
+package connections_test
 
-// The connection routes (M2a-F3 S1) through the real API host, operation runner, registry, lifecycle
-// service and sealed credential store. Only the ports (session, permission, step-up) and the connector
-// are fakes. It lives here because the credential adapter is the one importer of `sealed` besides the
-// connector.
+// The connection routes (M2a-F3 S1) through the real API host, operation runner, registry and
+// lifecycle service. The ports (session, permission, step-up), the connector and the credential port
+// are fakes; the real credential adapter is tested beside it, in connector/credential/sealed.
 
 import (
 	"context"
@@ -17,7 +16,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/skenzeriq/activediq/internal/connector/credential/sealed"
 	"github.com/skenzeriq/activediq/internal/directory/attr/secretattr"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
@@ -112,17 +110,27 @@ func (a routesAuthz) Authorize(_ context.Context, _ authority.Chain, p authz.Per
 	return errors.New("not granted")
 }
 
-// routesRefs runs the real adapter and then fails, to prove both rows roll back with it.
+// routesRefs stands in for the sealed adapter: it knows which tenant's reference is bound to which
+// connection, and fail makes it refuse after the connection row is written.
 type routesRefs struct {
-	real connection.CredentialRefs
-	fail error
+	owner map[string]string // tenant/reference -> connection
+	fail  error
 }
 
 func (r *routesRefs) BindCredential(ctx context.Context, st step.Step, c connection.ID, ref connection.CredentialID, gen bool) error {
-	if err := r.real.BindCredential(ctx, st, c, ref, gen); err != nil {
+	var tid string
+	if err := st.Tx().QueryRow(ctx, `SELECT current_setting('app.tenant_id', true)`).Scan(&tid); err != nil {
 		return err
 	}
-	return r.fail
+	if r.fail != nil {
+		return r.fail
+	}
+	k := tid + "/" + string(ref)
+	if o, known := r.owner[k]; (!known && !gen) || (known && o != string(c)) {
+		return connection.ErrCredentialUnusable
+	}
+	r.owner[k] = string(c)
+	return nil
 }
 
 type routesHook struct{ fail error }
@@ -148,7 +156,7 @@ func newRoutesEnv(t *testing.T, s *storetest.Server) *routesEnv {
 	t.Helper()
 	d := s.NewMigratedDatabase(t)
 	e := &routesEnv{d: d, a: tenanttest.Seed(t, d.ExecOwner, "A"), b: tenanttest.Seed(t, d.ExecOwner, "B"),
-		refs: &routesRefs{real: sealed.NewConnectionRefs()}, conn: &routesConnector{res: routesPass()},
+		refs: &routesRefs{owner: map[string]string{}}, conn: &routesConnector{res: routesPass()},
 		hook: &routesHook{}, rec: &routesAudit{}}
 	db, err := store.Open(context.Background(), store.Config{DSN: d.AppDSN()})
 	if err != nil {
@@ -250,24 +258,11 @@ func (e *routesEnv) create(t *testing.T, n int) string {
 	return e.do(t, "POST", "", routesKey(n), routesBody).want(t, 201).str("id")
 }
 
-func (e *routesEnv) count(t *testing.T, tid tenant.ID, table string) (n int) {
-	t.Helper()
-	q := map[string]string{
-		"connections": `SELECT count(*) FROM public.connections`,
-		"credentials": `SELECT count(*) FROM public.directory_credentials`,
-	}[table]
-	if err := e.db.WithTenant(context.Background(), tid, func(ctx context.Context, tx store.Tx) error {
-		return tx.QueryRow(ctx, q).Scan(&n)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return n
-}
-
 func (e *routesEnv) wantRows(t *testing.T, n int) {
 	t.Helper()
-	if c, r := e.count(t, e.a, "connections"), e.count(t, e.a, "credentials"); c != n || r != n {
-		t.Fatalf("%d connections and %d credential rows, want %d of each", c, r, n)
+	cs, err := e.reg.List(context.Background(), e.a, true)
+	if err != nil || len(cs) != n {
+		t.Fatalf("%d connections (%v), want %d", len(cs), err, n)
 	}
 }
 
@@ -336,24 +331,15 @@ func TestCreateConnectionIdempotent(t *testing.T) {
 func TestCreateConnectionGeneratesReference(t *testing.T) {
 	routesRun(t, func(t *testing.T, e *routesEnv) {
 		a := e.do(t, "POST", "", routesKey(1), routesBody).want(t, 201)
-		var kind, state, bound string
-		var noSecret bool
-		if err := e.db.WithTenant(context.Background(), e.a, func(ctx context.Context, tx store.Tx) error {
-			return tx.QueryRow(ctx, `SELECT kind, state, connection_id::text, sealed_secret IS NULL AND key_version IS NULL
-				FROM public.directory_credentials WHERE id = $1::uuid`, a.str("credentialId")).Scan(&kind, &state, &bound, &noSecret)
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if kind != "connector_local" || state != "pending" || bound != a.str("id") || !noSecret {
-			t.Fatalf("reference %s %s bound to %s, no secret %v", kind, state, bound, noSecret)
+		if got := e.refs.owner[e.a.String()+"/"+a.str("credentialId")]; got != a.str("id") {
+			t.Fatalf("the generated reference is bound to %q: %s", got, a.raw)
 		}
 		if strings.Contains(strings.ToLower(a.raw), "secret") {
 			t.Fatalf("a secret field in %s", a.raw)
 		}
-		// Tenant ownership: the other tenant sees neither row.
-		if c, r := e.count(t, e.b, "connections"), e.count(t, e.b, "credentials"); c != 0 || r != 0 {
-			t.Fatalf("tenant B sees %d connections and %d references", c, r)
-		}
+		// An Entra tenant has no connector-local reference to fall back on.
+		e.do(t, "POST", "", routesKey(2), `{"kind":"entra_tenant","displayName":"contoso"}`).want(t, 400)
+		e.wantRows(t, 1)
 	})
 }
 
@@ -377,9 +363,9 @@ func TestCreateConnectionUnknownCredential400(t *testing.T) {
 	})
 }
 
-func TestCreateConnectionReferenceRollsBack(t *testing.T) {
+func TestCreateConnectionRollsBackWithItsReference(t *testing.T) {
 	routesRun(t, func(t *testing.T, e *routesEnv) {
-		e.refs.fail = errors.New("fails after both rows are written")
+		e.refs.fail = errors.New("the reference cannot be written")
 		e.do(t, "POST", "", routesKey(1), routesBody).want(t, 500)
 		e.wantRows(t, 0)
 		// The key is not burnt by a failure that wrote nothing.
