@@ -3,7 +3,10 @@ package inventory
 import (
 	"context"
 
+	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/report"
 	"github.com/skenzeriq/activediq/internal/platform/store"
+	"github.com/skenzeriq/activediq/internal/platform/store/reportsql"
 )
 
 // SetClosureBudget lowers the closure row budget for a test and returns the function that restores it.
@@ -81,3 +84,15 @@ func PSOAppliesBudget() (perPSO, perConn int) { return psoApplies.perPSO, psoApp
 
 // AncestryBudgetInForce reports the OU-move rewrite budget in force.
 func AncestryBudgetInForce() (move, cycle int) { return ancestryBudget.move, ancestryBudget.cycle }
+
+// HistoryStatement renders the history statement a ListObjectChanges call would run, so a plan test can EXPLAIN it.
+func (r *ObjectHistoryReader) HistoryStatement(scope authz.ReadScope, req ObjectChangesRequest) (string, []any, error) {
+	q := reportsql.ObjectHistoryQuery{Object: report.GUIDString(req.Object), ObjectKinds: urlKindStored[req.Kind], ChangeKinds: req.ChangeKinds, Text: req.Text,
+		After: req.After, Limit: req.Limit, Scope: scope}
+	st, err := reportsql.CompileObjectHistory(r.src, q)
+	if err != nil {
+		return "", nil, err
+	}
+	sql, args := st.Statement()
+	return sql, args, nil
+}
