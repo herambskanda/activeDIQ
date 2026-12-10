@@ -79,7 +79,7 @@ func (h *activationGrant) grant(ctx context.Context, tx store.Tx, tid tenant.ID,
 			return &connection.ActivationRoleError{Role: r.Name}
 		}
 		if err != nil {
-			return fmt.Errorf("server: activation grant: create role %q: %w", r.Name, err)
+			return fmt.Errorf("server: activation grant: new role %q: %w", r.Name, err)
 		}
 	case err != nil:
 		return fmt.Errorf("server: activation grant: read role %q: %w", r.Name, err)
