@@ -7,9 +7,12 @@
 // Skipped unless ADIQ_BASE_URL and ADIQ_E2E_SERVER_BIN are set (boot with lab/e2e/boot-lab-server.sh, with the
 // Samba lab environment exported so the inventory has rows). Optional inputs:
 //   ADIQ_E2E_REPORT        the library id to open (default "usr-03")
-//   ADIQ_E2E_DOWNLOAD_DIR  where the downloaded files are kept (default ../factory/demos/evidence/M2a-F5)
+//   ADIQ_E2E_DOWNLOAD_DIR  where the downloaded files are kept (default: a new temporary directory; they hold
+//                          directory rows, so never a path that can be committed)
 // Run it by name: `npx playwright test export-download`.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { expect, test } from "@playwright/test";
 
@@ -19,7 +22,6 @@ import { pinnedSpkiArgs } from "./support/pinned-tls";
 const base = process.env["ADIQ_BASE_URL"];
 const bin = process.env["ADIQ_E2E_SERVER_BIN"];
 const reportId = process.env["ADIQ_E2E_REPORT"] ?? "usr-03";
-const OUT = process.env["ADIQ_E2E_DOWNLOAD_DIR"] ?? "../factory/demos/evidence/M2a-F5";
 
 test.use({ launchOptions: { args: pinnedSpkiArgs(process.env["ADIQ_E2E_CA"]) } });
 test.skip(
@@ -39,7 +41,10 @@ const formats = [
 ] as const;
 
 test("a report exports to CSV, XLSX and PDF and each file downloads (live)", async ({ page }) => {
-  mkdirSync(OUT, { recursive: true });
+  test.setTimeout(6 * 60_000);
+  const out =
+    process.env["ADIQ_E2E_DOWNLOAD_DIR"] ?? mkdtempSync(join(tmpdir(), "export-download-"));
+  mkdirSync(out, { recursive: true });
   const account = await createLocalAccount(`export-${Date.now().toString(36)}`);
   await page.goto("/reports");
   await page.getByLabel("Account name").fill(account.username);
@@ -49,8 +54,12 @@ test("a report exports to CSV, XLSX and PDF and each file downloads (live)", asy
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: /^Search reports/ })).toBeVisible();
 
-  await page.goto(`/reports/${reportId}`);
-  await expect(page.locator("tbody tr[data-row]").first()).toBeVisible({ timeout: 60_000 });
+  // The first sync of the lab directory may still be running, and a run is a snapshot: open the report again until
+  // a run has rows (the server reuses a run for 60 s, so a new one comes about once a minute).
+  await expect(async () => {
+    await page.goto(`/reports/${reportId}`);
+    await expect(page.locator("tbody tr[data-row]").first()).toBeVisible({ timeout: 10_000 });
+  }).toPass({ timeout: 240_000, intervals: [10_000] });
 
   for (const f of formats) {
     await page.getByRole("button", { name: "Export", exact: true }).click();
@@ -60,7 +69,7 @@ test("a report exports to CSV, XLSX and PDF and each file downloads (live)", asy
     const download = page.waitForEvent("download");
     await ready.getByRole("link", { name: "Download" }).click();
     const d = await download;
-    const path = `${OUT}/export-${reportId}${f.ext}`;
+    const path = `${out}/export-${reportId}${f.ext}`;
     await d.saveAs(path);
     const failure = await d.failure();
     expect(failure, `download of ${f.menu}`).toBeNull();
