@@ -14,7 +14,8 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 )
 
-// The abort Action: it ends an active job, destroys its key in the same transaction, and audits why.
+// The abort Action: it ends an active job, destroys its key in the same transaction, and audits why. The
+// TTL sweep ends an expired job the same way without it (Service.expireJob), under the same audit kind.
 const (
 	AbortJobActionID operation.ActionID = "migration.job.abort"
 	AuditJobAborted  audit.Kind         = "migration.job.aborted"
@@ -41,19 +42,17 @@ type parserAbortKey struct{}
 
 type parserAbort struct{ reason, code, location string }
 
-// abortReasonAllowed: user and ttl are what a caller may say. A parser reason is accepted only from the
+// abortReasonAllowed: user is all a caller may say (ttl is written by the sweep alone). A parser reason is accepted only from the
 // server's own parse path, so that no request can write "memory" into the audit of a job it ended itself.
 func abortReasonAllowed(ctx context.Context, reason string) bool {
-	if reason == AbortReasonTTL || reason == AbortReasonUser {
+	if reason == AbortReasonUser {
 		return true
 	}
 	p, ok := ctx.Value(parserAbortKey{}).(parserAbort)
 	return ok && parserReasons[reason] && p.reason == reason
 }
 
-// AbortJobInput names the job and why it ends. Reason ttl is refused unless the TTL sweep has already
-// destroyed the job's key for that reason, so a caller cannot use it to end a live job early and call it
-// an expiry.
+// AbortJobInput names the job and why it ends.
 type AbortJobInput struct {
 	JobID  string `json:"jobId"`
 	Reason string `json:"reason"`
@@ -72,7 +71,7 @@ type AbortOutcome struct {
 
 // applyAbort is named, not a literal in AbortJob, so the O3 guard can see that the write runs in a step.
 func applyAbort(ctx context.Context, s step.Step, p operation.TypedStep[abortPayload]) (AbortOutcome, error) {
-	if err := abortJob(ctx, s, p.Payload.JobID); err != nil {
+	if err := CancelJob(ctx, s, p.Payload.JobID); err != nil {
 		return AbortOutcome{}, err
 	}
 	// The key goes in the same transaction as the state (spec §6.4a.6): a job never ends with its
@@ -114,13 +113,6 @@ func AbortJob() (operation.Action, error) {
 			}
 			if j.State != "quarantined" && j.State != "running" {
 				return nil, &operation.PlanRefusal{Code: "job_not_active", Target: target}
-			}
-			if in.Reason == AbortReasonTTL {
-				if ok, err := keyDestroyedFor(ctx, pc.Tx, in.JobID, AbortReasonTTL); err != nil {
-					return nil, err
-				} else if !ok {
-					return nil, &operation.PlanRefusal{Code: "ttl_not_expired", Target: target}
-				}
 			}
 			diff := []operation.Change{
 				{Attribute: "state", Before: []string{j.State}, After: []string{"cancelled"}},
@@ -167,6 +159,3 @@ func AbortJob() (operation.Action, error) {
 
 // ErrJobNotActive is returned when a job to abort has already ended.
 var ErrJobNotActive = errors.New("migration: the job is not active")
-
-// ErrTTLNotExpired is returned when an expiry abort names a job whose key the sweep has not destroyed.
-var ErrTTLNotExpired = errors.New("migration: the job has not passed its TTL")

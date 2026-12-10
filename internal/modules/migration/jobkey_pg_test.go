@@ -17,6 +17,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
+	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant/tenanttest"
@@ -257,7 +258,7 @@ func TestJobKey(t *testing.T) {
 			ct := bytes.Clone(e.blob.objects[id].Bytes())
 
 			now = t0.Add(59 * time.Second)
-			if n, err := e.svc.AbortExpired(ctx, e.tid, sweeper); err != nil || n != 0 {
+			if n, err := migration.AbortExpiredForTest(e.svc, ctx, e.tid); err != nil || n != 0 {
 				t.Fatalf("early sweep: %d %v", n, err)
 			}
 			if st := e.jobState(t, id); st != "quarantined" {
@@ -265,7 +266,7 @@ func TestJobKey(t *testing.T) {
 			}
 
 			now = t0.Add(61 * time.Second)
-			if n, err := e.svc.AbortExpired(ctx, e.tid, sweeper); err != nil || n != 1 {
+			if n, err := migration.AbortExpiredForTest(e.svc, ctx, e.tid); err != nil || n != 1 {
 				t.Fatalf("sweep: %d %v", n, err)
 			}
 			if st := e.jobState(t, id); st != "cancelled" {
@@ -285,15 +286,15 @@ func TestJobKey(t *testing.T) {
 				t.Fatalf("audit = %s %+v, want migration.job.aborted reason=ttl", ev.Kind, ev.Changes)
 			}
 			// The slot is free again and the sweep is idempotent.
-			if n, err := e.svc.AbortExpired(ctx, e.tid, sweeper); err != nil || n != 0 {
+			if n, err := migration.AbortExpiredForTest(e.svc, ctx, e.tid); err != nil || n != 0 {
 				t.Fatalf("second sweep: %d %v", n, err)
 			}
 			e.upload(t, "ann", migration.SourceCSV, p, "Name\r\nPC2\r\n")
 		})
 
-		// The shred does not wait for the Action: a sweeper that is not authorised still destroys the key
-		// and deletes the object, and the job stays active for the next sweep.
-		t.Run("quarantine_ttl_shred_does_not_wait_for_authorisation", func(t *testing.T) {
+		// The sweep under the production authorizer, which refuses every chain that is not a human's: the
+		// expiry does not go through it, while the abort Action as the system still does and is refused.
+		t.Run("quarantine_ttl_sweep_under_the_production_authorizer", func(t *testing.T) {
 			e := setup(t, s)
 			t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 			now := t0
@@ -301,23 +302,47 @@ func TestJobKey(t *testing.T) {
 			e.svc.QuarantineTTL = time.Minute
 			p := e.project(t)
 			id := e.upload(t, "ann", migration.SourceCSV, p, "Name\r\nPC1\r\n").Job.ID
-			now = t0.Add(time.Hour)
-			stranger := authority.Chain{Requester: authority.Principal{ID: "nobody", Kind: authority.System}}
-			n, err := e.svc.AbortExpired(ctx, e.tid, stranger)
-			if !errors.Is(err, operation.ErrDenied) || n != 0 {
-				t.Fatalf("sweep as an unauthorised principal: %d %v", n, err)
+			prod, err := rbac.New(noAssignments{})
+			if err != nil {
+				t.Fatal(err)
 			}
-			if ks := e.keyState(t, id); !ks.Destroyed || ks.Reason != "ttl" || !ks.BlobDeleted {
-				t.Fatalf("key row = %+v", ks)
+			e.svc.Authz = prod
+			system := authority.Chain{Requester: authority.Principal{ID: "migration-ttl-sweep", Kind: authority.System}}
+			if err := prod.Authorize(authority.WithTenant(ctx, e.tid.String()), system, migration.PermImport,
+				authority.TargetRef{GUID: id, Class: migration.TargetClassJob}, authority.Facts{Exists: true}); !errors.Is(err, rbac.ErrDenied) {
+				t.Fatalf("the production authorizer on a system chain: %v", err)
+			}
+			now = t0.Add(time.Hour)
+			if n, err := migration.AbortExpiredForTest(e.svc, ctx, e.tid); err != nil || n != 1 {
+				t.Fatalf("sweep: %d %v", n, err)
+			}
+			if st := e.jobState(t, id); st != "cancelled" {
+				t.Fatalf("state = %s", st)
+			}
+			ev := e.rec.last()
+			if ev.Actor.Requester != system.Requester || ev.Reason != "ttl" || ev.Target.GUID != id {
+				t.Fatalf("audit = %+v", ev)
+			}
+		})
+
+		// End, shred and audit are one transaction: an audit trail that refuses leaves the job and its key.
+		t.Run("quarantine_ttl_end_is_one_transaction", func(t *testing.T) {
+			e := setup(t, s)
+			p := e.project(t)
+			id := e.upload(t, "ann", migration.SourceCSV, p, "Name\r\nPC1\r\n").Job.ID
+			e.svc.Now = func() time.Time { return time.Now().Add(25 * time.Hour) }
+			e.svc.Audit = refusingAudit{}
+			if n, err := migration.AbortExpiredForTest(e.svc, ctx, e.tid); !errors.Is(err, errAuditRefused) || n != 0 {
+				t.Fatalf("sweep: %d %v", n, err)
 			}
 			if st := e.jobState(t, id); st != "quarantined" {
 				t.Fatalf("state = %s", st)
 			}
-			if n, err := e.svc.AbortExpired(ctx, e.tid, sweeper); err != nil || n != 1 {
-				t.Fatalf("retry: %d %v", n, err)
+			if ks := e.keyState(t, id); ks.Destroyed || ks.WrappedLen == 0 {
+				t.Fatalf("key row = %+v", ks)
 			}
-			if st := e.jobState(t, id); st != "cancelled" {
-				t.Fatalf("state = %s", st)
+			if _, ok := e.blob.objects[id]; !ok {
+				t.Fatal("object deleted for a job that did not end")
 			}
 		})
 
@@ -331,11 +356,11 @@ func TestJobKey(t *testing.T) {
 				t.Fatal(err)
 			}
 			e.svc.Now = func() time.Time { return time.Now().Add(migration.DefaultQuarantineTTL - time.Minute) }
-			if n, err := e.svc.AbortExpired(ctx, e.tid, sweeper); err != nil || n != 0 {
+			if n, err := migration.AbortExpiredForTest(e.svc, ctx, e.tid); err != nil || n != 0 {
 				t.Fatalf("before: %d %v", n, err)
 			}
 			e.svc.Now = func() time.Time { return time.Now().Add(migration.DefaultQuarantineTTL + time.Minute) }
-			if n, err := e.svc.AbortExpired(ctx, e.tid, sweeper); err != nil || n != 1 {
+			if n, err := migration.AbortExpiredForTest(e.svc, ctx, e.tid); err != nil || n != 1 {
 				t.Fatalf("after: %d %v", n, err)
 			}
 			if st := e.jobState(t, j.ID); st != "cancelled" {
@@ -527,7 +552,7 @@ func TestJobKey(t *testing.T) {
 				t.Fatalf("state = %s", st)
 			}
 			e.blob.failDelete = false
-			if n, err := e.svc.AbortExpired(ctx, e.tid, sweeper); err != nil || n != 0 {
+			if n, err := migration.AbortExpiredForTest(e.svc, ctx, e.tid); err != nil || n != 0 {
 				t.Fatalf("sweep: %d %v", n, err)
 			}
 			if _, ok := e.blob.objects[id]; ok {
@@ -673,3 +698,12 @@ func (e *env) assertKeyAbsent(t *testing.T, wrapped []byte, logs *bytes.Buffer) 
 		}
 	}
 }
+
+// noAssignments is an rbac source nothing is read from: a non-human chain is refused before any read.
+type noAssignments struct{ rbac.Source }
+
+var errAuditRefused = errors.New("audit refused")
+
+type refusingAudit struct{}
+
+func (refusingAudit) Append(context.Context, store.Tx, audit.Event) error { return errAuditRefused }

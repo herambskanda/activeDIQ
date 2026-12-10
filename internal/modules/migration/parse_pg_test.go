@@ -132,7 +132,7 @@ func TestParseJob(t *testing.T) {
 			"abort": func(e *env, id string) error { return e.svc.AbortJob(ctx, e.tid, chain("ann"), id) },
 			"ttl_sweep": func(e *env, _ string) error {
 				e.svc.Now = func() time.Time { return time.Now().Add(25 * time.Hour) }
-				_, err := e.svc.AbortExpired(ctx, e.tid, chain("ann"))
+				_, err := migration.AbortExpiredForTest(e.svc, ctx, e.tid)
 				return err
 			},
 		} {
@@ -157,6 +157,13 @@ func TestParseJob(t *testing.T) {
 				return migration.RunAbortForTest(e.svc, ctx, e.tid, chain("ann"), id, migration.AbortReasonUser)
 			}
 			if _, err := parse(e, "ann", id, ct); !errors.Is(err, migration.ErrJobNotActive) {
+				t.Fatalf("err = %v", err)
+			}
+		})
+
+		t.Run("a_caller_cannot_write_the_ttl_reason", func(t *testing.T) {
+			e, _, id, _ := start(t, nil)
+			if err := migration.RunAbortForTest(e.svc, ctx, e.tid, chain("ann"), id, migration.AbortReasonTTL); !errors.Is(err, migration.ErrInvalid) {
 				t.Fatalf("err = %v", err)
 			}
 		})

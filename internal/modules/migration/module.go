@@ -20,12 +20,16 @@ import (
 const ModuleID module.ID = "migration"
 
 // Module is the migration module.
-type Module struct{}
+type Module struct {
+	deps platform.Deps
+	// service is nil when the importer is not configured (wiring.go). It has no route yet.
+	service *Service
+}
 
 // New builds the module. Every module constructor receives the same two values (ADR-0003 rule 4).
 func New(deps platform.Deps, dir directory.Services) *Module {
-	_, _ = deps, dir
-	return &Module{}
+	_ = dir
+	return &Module{deps: deps}
 }
 
 // ID implements module.Module.
@@ -35,7 +39,7 @@ func (*Module) ID() module.ID { return ModuleID }
 func (*Module) Requires() []capability.ID { return nil }
 
 // Register implements module.Module.
-func (*Module) Register(r *module.Registrar) error {
+func (m *Module) Register(r *module.Registrar) error {
 	if err := r.Permission(PermImport); err != nil {
 		return err
 	}
@@ -48,5 +52,13 @@ func (*Module) Register(r *module.Registrar) error {
 			return err
 		}
 	}
+	svc, err := m.build()
+	if err != nil || svc == nil {
+		return err
+	}
+	if err := m.registerSweep(r, svc); err != nil {
+		return err
+	}
+	m.service = svc
 	return nil
 }
