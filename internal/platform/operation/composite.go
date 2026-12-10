@@ -153,8 +153,12 @@ func (c chunkedComposite[In]) PlanChunk(ctx context.Context, pc PlanContext, in 
 	if err != nil {
 		return nil, err
 	}
-	if first < 0 || n < 1 {
-		return nil, fmt.Errorf("%w: composite %q chunk [%d, +%d)", ErrInvalid, c.d.ID, first, n)
+	total, err := c.count(typed)
+	if err != nil {
+		return nil, err
+	}
+	if first < 0 || n < 1 || n > total-first { // not first+n > total: that sum can overflow
+		return nil, fmt.Errorf("%w: composite %q chunk [%d, +%d) of %d Subjects", ErrInvalid, c.d.ID, first, n, total)
 	}
 	return c.accumulate(ctx, pc, typed, first, n)
 }
@@ -196,9 +200,6 @@ func (pc PlanContext) Member(ctx context.Context, id ActionID, subject step.Subj
 	if c == nil {
 		return 0, fmt.Errorf("%w: Member is only available inside a composite's Plan", ErrInvalid)
 	}
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.sealed {
@@ -206,6 +207,10 @@ func (pc PlanContext) Member(ctx context.Context, id ActionID, subject step.Subj
 	}
 	if c.err != nil {
 		return 0, c.err
+	}
+	if err := ctx.Err(); err != nil {
+		c.err = err
+		return 0, err
 	}
 	n, err := c.add(id, subject, bytes.Clone(in))
 	if err != nil {
@@ -225,12 +230,8 @@ func (c *composition) add(id ActionID, subject step.Subject, in Input) (int, err
 	}
 	d := a.Describe()
 	for i, sp := range steps {
-		// The member's own caps: checkPlan sees only the composite's, which is the worst of them all.
-		if sp.Reversibility.rank() < 0 || sp.Reversibility.rank() > d.Reversibility.rank() {
-			return 0, fmt.Errorf("%w: step %d of member %q has a reversibility class beyond its descriptor's", ErrInvalid, i, id)
-		}
-		if d.TargetClass != "" && sp.Target.Class != d.TargetClass {
-			return 0, fmt.Errorf("%w: step %d of member %q targets class %q, the member declares %q", ErrInvalid, i, id, sp.Target.Class, d.TargetClass)
+		if err := checkMemberStep(sp, d); err != nil {
+			return 0, fmt.Errorf("%w: step %d of member %q %w", ErrInvalid, i, id, err)
 		}
 		cp := cloneStep(sp)
 		stampMember(&cp, d, subject)

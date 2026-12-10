@@ -3,6 +3,7 @@ package operation
 import (
 	"context"
 	"errors"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -325,12 +326,94 @@ func TestStorePathsRefuseComposite(t *testing.T) {
 		}
 	}
 	a, _ := reg.Lookup("test.composite.run")
-	_, applyErr := a.Apply(ctx, step.Step{}, StepPlan{})
-	_, verifyErr := a.Verify(ctx, step.Step{}, StepPlan{}, Outcome{})
+	var zero step.Step // the refusals read nothing from it; only operation/step constructs one (O1)
+	_, applyErr := a.Apply(ctx, zero, StepPlan{})
+	_, verifyErr := a.Verify(ctx, zero, StepPlan{}, Outcome{})
 	_, inverseErr := a.Inverse(StepPlan{}, Outcome{})
 	for name, err := range map[string]error{"Apply": applyErr, "Verify": verifyErr, "Inverse": inverseErr} {
 		if !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s = %v, want ErrInvalid", name, err)
+		}
+	}
+}
+
+func TestSubmitDirectoryRefusesComposite(t *testing.T) {
+	reg, err := NewRegistry(DefineComposite(compositeDesc(memberID), calls(memberID)), member(memberID, oneStep))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := &fakeDB{}
+	r, err := NewRunner(Config{SecretAttr: testSecretAttr, DB: db, Audit: sink{}, Authz: &authzFake{}, Registry: reg, Facts: factsFake{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.SubmitDirectory(context.Background(), Request{Tenant: tenant.New(), Action: "test.composite.run", Input: Input(`{}`),
+		Actor: authority.Chain{Requester: authority.Principal{ID: "alice", Kind: authority.Human}}})
+	if !errors.Is(err, ErrTarget) || !strings.Contains(err.Error(), "composite") {
+		t.Errorf("SubmitDirectory = %v, want ErrTarget naming the composite", err)
+	}
+	// No transaction at all, so no INSERT.
+	if db.txs != 0 || len(db.writes) != 0 {
+		t.Errorf("SubmitDirectory used the database: %d transactions, writes %v", db.txs, db.writes)
+	}
+}
+
+func TestMemberCancelledContextFailsTheCompositePlan(t *testing.T) {
+	steps, err := planOf(t, member(memberID, oneStep), func(ctx context.Context, pc PlanContext, _ none) error {
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		_, _ = pc.Member(cancelled, memberID, step.Subject{}, Input(`{}`)) // dropped on purpose
+		_, _ = pc.Member(ctx, memberID, step.Subject{}, Input(`{}`))
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) || steps != nil {
+		t.Fatalf("Plan = %d steps, %v; want no steps and context.Canceled", len(steps), err)
+	}
+}
+
+func TestMemberCannotWriteThroughItsInput(t *testing.T) {
+	scribble := func(ctx context.Context, pc PlanContext, in Input) ([]StepPlan, error) {
+		in[0] = 'X'
+		return oneStep(ctx, pc, in)
+	}
+	buf := Input(`{}`)
+	if _, err := planOf(t, member(memberID, scribble), func(ctx context.Context, pc PlanContext, _ none) error {
+		_, err := pc.Member(ctx, memberID, step.Subject{}, buf)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if string(buf) != `{}` {
+		t.Fatalf("the member wrote into the composite's input: %s", buf)
+	}
+}
+
+func TestPlanChunkRefusesChunkBeyondCount(t *testing.T) {
+	c := DefineChunkedComposite(compositeDesc(memberID), func(none) (int, error) { return 2, nil },
+		func(ctx context.Context, pc PlanContext, _ none, _, n int) error {
+			for range min(n, 3) { // bounded: an unrefused huge n must fail the test, not hang it
+				if _, err := pc.Member(ctx, memberID, step.Subject{}, Input(`{}`)); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	reg, err := NewRegistry(c, member(memberID, oneStep))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := reg.Lookup("test.composite.run")
+	cp := a.(ChunkPlanner)
+	chunk := func(first, n int) error {
+		_, err := cp.PlanChunk(context.Background(), PlanContext{}, Input(`{}`), first, n)
+		return err
+	}
+	if err := chunk(1, 1); err != nil {
+		t.Fatalf("PlanChunk(1, 1) of 2 = %v", err)
+	}
+	for _, r := range [][2]int{{0, 3}, {1, 2}, {2, 1}, {1, math.MaxInt}} {
+		if err := chunk(r[0], r[1]); !errors.Is(err, ErrInvalid) {
+			t.Errorf("PlanChunk(%d, %d) of 2 = %v, want ErrInvalid", r[0], r[1], err)
 		}
 	}
 }
