@@ -3,18 +3,21 @@ package connector
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
+	"github.com/skenzeriq/activediq/internal/connector/ad"
 	"github.com/skenzeriq/activediq/internal/connector/service"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/dial"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/tunnelclient"
+	connectorv1 "github.com/skenzeriq/activediq/internal/proto/activediq/connector/v1"
 )
 
 // Test seams for the external tests: the real Run with substituted dial-out and AD session.
 type Backend = backend
 
 func NewBackend(svc *service.Service, closeFn func()) *Backend {
-	return &backend{svc: svc, close: closeFn}
+	return &backend{server: svc.Server(), close: closeFn}
 }
 
 func RunWith(ctx context.Context, cfg config.Config,
@@ -45,7 +48,33 @@ func OpenBackend(ctx context.Context, loc Local, log *slog.Logger) (*Backend, er
 	return openBackend(ctx, loc, log)
 }
 
-// Service exposes the bound service of a backend to external tests.
-func (b *Backend) Service() *service.Service { return b.svc }
+// Server exposes the served side of a backend to external tests.
+func (b *Backend) Server() connectorv1.ConnectorServer { return b.server }
 
 func (b *Backend) Close() { b.close() }
+
+// Wiring seams: the process-lifetime half of the production backend.
+type Build struct{ *build }
+
+func NewBuild(loc Local, log *slog.Logger) (Build, error) {
+	b, err := newBuild(loc, log)
+	return Build{b}, err
+}
+
+func (b Build) Serve(ctx context.Context, open func(context.Context) (service.Backend, error)) (*Backend, error) {
+	return b.serve(ctx, open)
+}
+
+// Open is the production per-session opener.
+func (b Build) Open(ctx context.Context) (service.Backend, error) { return b.open(ctx) }
+
+// OpenDC is the production per-DC opener; the session's own identity is that of loc.
+func (b Build) OpenDC(ctx context.Context, loc Local, host string) (*ad.Session, error) {
+	return b.openDC(ctx, loc.Kerberos, host)
+}
+
+func (b Build) Latched() bool                 { l, _ := b.guard.Latched(); return l }
+func (b Build) SetClock(now func() time.Time) { b.guard.now = now }
+func (b Build) Reload() (Local, error)        { return b.reload() }
+
+var AdConfig = adConfig

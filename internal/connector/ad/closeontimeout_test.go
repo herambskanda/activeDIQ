@@ -115,3 +115,16 @@ func TestDeadlineConnStaysOpenWhenAnswered(t *testing.T) {
 		time.Sleep(150 * time.Millisecond)
 	}
 }
+
+// go-ldap must see the TLS connection itself: without its state there is no channel binding and every
+// Kerberos bind fails. An idle connection must also outlive Timeout after the handshake.
+func TestCloseOnTimeoutKeepsTheTLSState(t *testing.T) {
+	s, _ := silentSession(t, true, nil)
+	time.Sleep(600 * time.Millisecond) // twice the session's Timeout, with nothing in flight
+	if s.Dead() {
+		t.Fatal("an idle session was closed")
+	}
+	if _, ok := s.conn.TLSConnectionState(); !ok {
+		t.Fatal("no TLS state under CloseOnTimeout")
+	}
+}

@@ -30,6 +30,8 @@ type Local struct {
 	// CAFile is the customer CA bundle (PEM) that signs the DCs' LDAPS certificates.
 	CAFile   string        `json:"ca_file"`
 	Kerberos LocalKerberos `json:"kerberos"`
+	// path is the file LoadLocal read, re-read at every new directory session; "" when built otherwise.
+	path string
 }
 
 // LocalKerberos is the least-privilege service identity: a gMSA or service account whose keytab binds
@@ -85,5 +87,10 @@ func LoadLocal(path string) (Local, error) {
 	if err != nil {
 		return Local{}, fmt.Errorf("%w: unreadable", ErrLocal)
 	}
-	return ParseLocal(b)
+	l, err := ParseLocal(b)
+	if err != nil {
+		return Local{}, err
+	}
+	l.path = path
+	return l, nil
 }

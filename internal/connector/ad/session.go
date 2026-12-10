@@ -55,6 +55,11 @@ type Config struct {
 	// socket open (see closeontimeout.go). Default off: only the connector's production composition
 	// sets it.
 	CloseOnTimeout bool
+	// BindGate, when set, brackets every bind: it is called once the connection to the DC is up and
+	// before any credential is used, and an error from it ends the open without a bind. The func it
+	// returns is called once with the bind's outcome. The connector uses it to serialise its binds
+	// behind the refused-credential latch.
+	BindGate func(context.Context) (func(error), error)
 }
 
 // ForDC returns c for a session with one named DC, for the per-DC read: it dials that host only, so it
@@ -204,16 +209,22 @@ func dial(ctx context.Context, cfg Config, host, port string) (*ldap.Conn, error
 		return nil, err
 	}
 	tuneKeepAlive(raw) // the idle case; a non-TCP conn from an injected dialer is left alone
+	// The deadline sits UNDER TLS: go-ldap must be handed the *tls.Conn itself, or it reports no TLS
+	// state and there is no channel binding for the Kerberos bind.
+	var dl *deadlineConn
+	if cfg.CloseOnTimeout {
+		dl = newDeadlineConn(raw, cfg.Timeout)
+		raw = dl
+	}
 	tlsConn := tls.Client(raw, tc)
 	if err := tlsConn.HandshakeContext(dctx); err != nil {
 		raw.Close()
 		return nil, err
 	}
-	var link net.Conn = tlsConn
-	if cfg.CloseOnTimeout {
-		link = newDeadlineConn(tlsConn, cfg.Timeout)
+	if dl != nil {
+		dl.disarm() // the last handshake flight gets no answer; only LDAP requests are bounded from here
 	}
-	c := ldap.NewConn(link, true)
+	c := ldap.NewConn(tlsConn, true)
 	c.SetTimeout(cfg.Timeout)
 	c.Start()
 	return c, nil
@@ -244,7 +255,9 @@ func (s *Session) bindKerberos(ctx context.Context, k Kerberos, spnHost string) 
 	stop := s.watch(ctx, conn)
 	defer stop()
 	err := bindGSSAPI(conn, k, spnHost)
-	if err != nil && ctx.Err() != nil {
+	// A KDC's answer is kept even when ctx ended meanwhile: dropping a refusal would leave it
+	// unlatched and let the caller bind again (lockout).
+	if err != nil && ctx.Err() != nil && !CredentialRefused(err) && !CredentialUnclassified(err) {
 		return fail(CodeCanceled, "", ctx.Err())
 	}
 	return err
@@ -330,7 +343,14 @@ func (s *Session) CanonicalAttr(name string) (string, error) {
 }
 
 // bindAs binds s with a password or a kerberos identity.
-func (s *Session) bindAs(ctx context.Context, host string, cred Credential, krb *Kerberos) error {
+func (s *Session) bindAs(ctx context.Context, host string, cred Credential, krb *Kerberos) (err error) {
+	if s.cfg.BindGate != nil {
+		done, gerr := s.cfg.BindGate(ctx)
+		if gerr != nil {
+			return gerr
+		}
+		defer func() { done(err) }()
+	}
 	if krb != nil {
 		name := s.cfg.ServerName
 		if name == "" {
