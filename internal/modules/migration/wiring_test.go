@@ -29,6 +29,9 @@ func TestModuleSchedulesTheSweep(t *testing.T) {
 	if m.service == nil || !m.service.SweepScheduled {
 		t.Fatal("the importer's gate is not on")
 	}
+	if m.service.Parser == nil {
+		t.Fatal("no parser host composed")
+	}
 }
 
 // With no blob store there is no sweep, so no service whose gate could be on.

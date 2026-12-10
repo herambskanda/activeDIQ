@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/migrationparser/wire"
+	"github.com/skenzeriq/activediq/internal/platform/proc"
 )
 
 // Limits of one parser process. A zero field takes the default; the default is also the ceiling, so
@@ -103,6 +104,9 @@ var (
 	// ErrKind: not a kind the parser process reads.
 	ErrKind = errors.New("parserhost: unknown source kind")
 )
+
+// BinaryName is the file name Config.Binary must have.
+func BinaryName() string { return proc.ParserBinaryName() }
 
 // Config configures a Host.
 type Config struct {

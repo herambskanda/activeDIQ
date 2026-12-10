@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
+	"github.com/skenzeriq/activediq/internal/modules/migration/parserhost"
 	"github.com/skenzeriq/activediq/internal/platform/blob"
 	"github.com/skenzeriq/activediq/internal/platform/module"
 	"github.com/skenzeriq/activediq/internal/platform/module/jobcontrib"
@@ -26,6 +29,23 @@ func (q quarantine) Delete(ctx context.Context, tenantID, jobID string) error {
 	return q.blobs.Delete(ctx, t, quarantineKey(jobID))
 }
 
+// parserMaxRecords is the most items one parse returns in the composed server, below the host's ceiling.
+const parserMaxRecords = 100_000
+
+// newParser is the host of the parser binary that ships next to the server binary. It starts nothing: on a
+// host that cannot apply the sandbox, or without the binary, every parse is refused
+// (knowledge/development/runbooks/importer-parser-sandbox.md).
+func newParser() (*parserhost.Host, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("migration: locate the parser binary: %w", err)
+	}
+	return parserhost.New(parserhost.Config{
+		Binary: filepath.Join(filepath.Dir(exe), parserhost.BinaryName()),
+		Limits: parserhost.Limits{Records: parserMaxRecords},
+	})
+}
+
 // build makes the importer's service from the kernel ports and refuses to start on a bad configuration.
 // It returns nil, nil when there is no database or no blob store: no sweep is scheduled then, so the
 // importer is off.
@@ -41,7 +61,11 @@ func (m *Module) build() (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("migration: blob store: %w", err)
 	}
-	s := &Service{DB: d.DB, Runner: d.Runner, Authz: d.Authz, Audit: d.Audit, Blobs: quarantine{blobs}}
+	parser, err := newParser()
+	if err != nil {
+		return nil, err
+	}
+	s := &Service{DB: d.DB, Runner: d.Runner, Authz: d.Authz, Audit: d.Audit, Blobs: quarantine{blobs}, Parser: parser}
 	if d.Keys != nil { // a nil pointer in an interface would defeat the upload's nil check
 		s.Keys = d.Keys
 	}
