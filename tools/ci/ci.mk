@@ -2,7 +2,7 @@
 # Standard: knowledge/development/standards/ci-gates.md · Runbook: knowledge/development/runbooks/ci-and-build.md
 # Every gate below has a failing run proving it catches a violation: `make ci-proof` (part of `make ci`).
 
-.PHONY: fitness-chartimg fitness-connector-repl fitness-connector-repl-fuzz fitness-connector-repl-nightly fitness-platform-scope fitness-modules prescreen prescreen-proof test-scale test-inventory test-inventory-gate fitness-p2-oci fitness-p6 gen-modules gen-modules-check fitness-sso fitness-reports fitness-search fitness-search-nightly fitness-fleet-ca-scope fitness-objectid fitness-grantbootstrap ci ci-fast ci-full gen-proto gen-check lint lint-go lint-web fmt test test-go test-web fitness fitness-stack fitness-tenancy fitness-domain-keys fitness-profiles fitness-proto fitness-safeprim fitness-corpus fitness-oracles fitness-api fitness-oracles-windows fitness-oracles-lab fitness-fuzz-nightly fitness-nightly search-latency search-latency-pg16 search-latency-pg18 fuzz-saml build build-web web-install ci-proof fitness-operation fitness-audit fitness-disclosure fitness-packaging build-server-msi fitness-host fitness-agent-host fitness-built-msi fitness-built-msi-release fitness-update fitness-update-offline fitness-keys fitness-fleet-ca-scope workflows-check fitness-merge-order fitness-group-member fitness-migration-parser
+.PHONY: fitness-chartimg fitness-connector-repl fitness-connector-repl-fuzz fitness-connector-repl-nightly fitness-platform-scope fitness-modules prescreen prescreen-proof test-scale test-inventory test-inventory-gate fitness-p2-oci fitness-p6 gen-modules gen-modules-check fitness-sso fitness-reports fitness-search fitness-search-nightly fitness-fleet-ca-scope fitness-objectid fitness-grantbootstrap ci ci-fast ci-full gen-proto gen-check lint lint-go lint-web fmt test test-go test-web fitness fitness-stack fitness-tenancy fitness-domain-keys fitness-profiles fitness-proto fitness-safeprim fitness-corpus fitness-oracles fitness-api fitness-oracles-windows fitness-oracles-lab fitness-fuzz-nightly fitness-nightly search-latency search-latency-pg16 search-latency-pg18 fuzz-saml build build-web web-install ci-proof fitness-operation fitness-audit fitness-disclosure fitness-packaging build-server-msi fitness-host fitness-agent-host fitness-built-msi fitness-built-msi-release fitness-update fitness-update-offline fitness-keys fitness-fleet-ca-scope workflows-check fitness-merge-order fitness-group-member fitness-migration-parser test-parser-sandbox
 
 # T-2313 (merge plan step 3.1): the cheap, Docker-free checks first. NOT a prerequisite of ci, ci-fast or
 # ci-full (it would run twice); every check below is also run by `make ci`. Nothing is removed from ci.
@@ -290,6 +290,17 @@ vuln-scan: ## T-0010: govulncheck (pinned in tools/vulntools) over ./...; fails 
 
 ci-proof: web-install ## Prove each gate fails on a deliberate violation and passes on clean input
 	tools/ci/proof.sh
+
+PARSER_SANDBOX_IMAGE ?= debian@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+PARSER_SANDBOX_DIR := $(CURDIR)/dist/parser-sandbox
+
+test-parser-sandbox: ## M2c-F5 S2: the parser sandbox integration tests (connect and write fail inside the child, breaches kill it) in a privileged throw-away container with no network, because a plain `go test` skips them where unprivileged user namespaces or a delegated cgroup are missing; here a skip is a failure. Needs Docker. This proves the sandbox as root of a privileged container, not as an unprivileged service user
+	CGO_ENABLED=0 go test -c -o '$(PARSER_SANDBOX_DIR)/parserhost.test' ./internal/modules/migration/parserhost
+	CGO_ENABLED=0 go build -o '$(PARSER_SANDBOX_DIR)/probe' ./internal/modules/migration/parserhost/testdata/probe
+	CGO_ENABLED=0 go build -o '$(PARSER_SANDBOX_DIR)/parser' ./cmd/migration-parser
+	docker run --rm --privileged --network none --cgroupns private -v '$(PARSER_SANDBOX_DIR):/t:ro' \
+	  -e ACTIVEDIQ_REQUIRE_PARSER_SANDBOX=1 -e ACTIVEDIQ_TEST_PROBE=/t/probe -e ACTIVEDIQ_TEST_PARSER=/t/parser \
+	  --entrypoint /t/parserhost.test $(PARSER_SANDBOX_IMAGE) -test.v -test.count=1
 
 fitness-migration-parser: ## M2c-F5 S0, ADR-0002 parser-process amendment and e2-11 AC-05/AC-11: MP1 the server imports no parser package (only internal/migrationparser/wire) and internal/modules/migration no archive, compression, csv, xml or html library; MP2 the parser process imports no network, os/exec, database or file-system write; MP3 no plugin, template or script-engine import, os/exec only in parserhost, no shell in an argv; MP4 parserhost has a cgroup (_linux.go) and a JobObject (_windows.go) file; MZ1 FuzzParseCSV/XLSX/HTML exist, are seeded and not skipped, and make fitness-migration-fuzz-nightly runs them 10 minutes each from the nightly workflow; lists parts whose code has not landed as pending, which is not a pass
 	go test ./tools/fitness/migrationparser

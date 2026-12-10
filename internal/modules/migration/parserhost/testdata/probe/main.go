@@ -1,0 +1,134 @@
+//go:build linux
+
+// Command probe stands in for the parser binary in the sandbox integration test: it speaks the protocol
+// through the real parser skeleton and, told by the file's content, does what a compromised parser would.
+package main
+
+import (
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/skenzeriq/activediq/internal/migrationparser"
+	"github.com/skenzeriq/activediq/internal/migrationparser/wire"
+)
+
+func main() {
+	if err := migrationparser.Serve(os.Stdin, os.Stdout, map[string]migrationparser.ParseFunc{"csv": parse}); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func fact(emit func(wire.Record) error, ref string, value any) error {
+	return emit(wire.Record{Ref: ref, Kind: "probe", Name: fmt.Sprint(value), Declared: wire.DeclaredExact})
+}
+
+func parse(r io.Reader, emit func(wire.Record) error) error {
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	command, args, _ := strings.Cut(string(raw), "\n")
+	switch command {
+	case "echo":
+		return fact(emit, "echo", len(raw))
+	case "attempts":
+		return attempts(strings.Split(args, "\n"), emit)
+	case "oom":
+		var hold [][]byte
+		for {
+			b := make([]byte, 4<<20)
+			for i := 0; i < len(b); i += 4096 {
+				b[i] = 1
+			}
+			hold = append(hold, b)
+			runtime.KeepAlive(hold)
+		}
+	case "sleep":
+		time.Sleep(time.Hour)
+	case "threads":
+		for {
+			go func() {
+				runtime.LockOSThread()
+				time.Sleep(time.Hour)
+			}()
+			time.Sleep(time.Millisecond)
+		}
+	case "die":
+		os.Exit(3)
+	case "reject":
+		return &migrationparser.Rejected{Code: "doctype"}
+	case "garbage":
+		_, _ = os.Stdout.WriteString("not a frame at all")
+		os.Exit(0)
+	case "flood":
+		for i := 0; ; i++ {
+			if err := fact(emit, strconv.Itoa(i), i); err != nil {
+				return err
+			}
+		}
+	}
+	return &migrationparser.Rejected{Code: "unknown_command"}
+}
+
+// attempts reports the outcome of every thing the sandbox must refuse. args: a TCP address that listens
+// on the host, and a host directory that is writable by everyone.
+func attempts(args []string, emit func(wire.Record) error) error {
+	outcome := func(err error) string {
+		if err == nil {
+			return "succeeded"
+		}
+		return "failed: " + err.Error()
+	}
+	dial := func(network, address string) string {
+		c, err := net.DialTimeout(network, address, 2*time.Second)
+		if err == nil {
+			_ = c.Close()
+		}
+		return outcome(err)
+	}
+	write := func(path string) string { return outcome(os.WriteFile(path, []byte("x"), 0o600)) }
+	root, err := os.ReadDir("/")
+	if err != nil {
+		return err
+	}
+	var names []string
+	for _, e := range root {
+		names = append(names, e.Name())
+	}
+	nnp, err := unix.PrctlRetInt(unix.PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0)
+	if err != nil {
+		return err
+	}
+	var caps [2]unix.CapUserData
+	if err := unix.Capget(&unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}, &caps[0]); err != nil {
+		return err
+	}
+	for ref, v := range map[string]any{
+		"connect_host":     dial("tcp", args[0]),
+		"connect_external": dial("tcp", "192.0.2.1:80"),
+		"write_new":        write("/evil"),
+		"write_self":       write("/parser"),
+		"write_host_dir":   write(args[1] + "/evil"),
+		"mkdir":            outcome(os.Mkdir("/d", 0o700)),
+		"mount":            outcome(unix.Mount("tmpfs", "/", "tmpfs", 0, "")),
+		"root":             strings.Join(names, ","),
+		"pid":              os.Getpid(),
+		"no_new_privs":     nnp,
+		"capabilities":     caps[0].Effective | caps[1].Effective | caps[0].Permitted | caps[1].Permitted,
+		"environment":      strings.Join(os.Environ(), " "),
+	} {
+		if err := fact(emit, ref, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
