@@ -135,9 +135,10 @@ func (w *wiring) register(r *module.Registrar, m *Module) error {
 		}
 	}
 	// The schedule mails carry links on the public origin; without one they are not registered, because a
-	// mail with a broken link is worse than none. The blob store may be nil (see schedule.Renderer).
-	if origin := m.deps.PublicOrigin; origin != "" {
-		for purpose, rd := range (schedule.Renderer{Blob: w.exports.Blob, Origin: origin}).Renderers() {
+	// mail with a broken link is worse than none. The blob store may be nil (see schedule.Renderer). Without
+	// the schedule service there is nothing to check a send against, so there is no renderer either.
+	if origin := m.deps.PublicOrigin; origin != "" && w.sched != nil {
+		for purpose, rd := range (schedule.Renderer{Blob: w.exports.Blob, Origin: origin, Env: w.sched.Env}).Renderers() {
 			if err := r.Mail(mailcontrib.Renderer{Purpose: purpose, Renderer: rd}); err != nil {
 				return err
 			}
