@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/net/netutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/keepalive"
 
@@ -33,6 +34,7 @@ const (
 	// fleetHandshakeTimeout and fleetMaxStreams bound what an unauthenticated peer can hold open.
 	fleetHandshakeTimeout = 10 * time.Second
 	fleetMaxStreams       = 32
+	fleetMaxConns         = 256 // far above one installation's connector count
 	// fleetMaxIdle closes a connection with no open call; an attached tunnel is an open call.
 	fleetMaxIdle = 5 * time.Minute
 )
@@ -157,7 +159,8 @@ func startFleet(ctx context.Context, cfg config.Config, d fleetListenerDeps) (*f
 			}
 		})
 	}()
-	go func() { l.served <- l.srv.Serve(ln) }()
+	// The port is open to unauthenticated peers (Enroll): cap connections so they cannot exhaust the server.
+	go func() { l.served <- l.srv.Serve(netutil.LimitListener(ln, fleetMaxConns)) }()
 	// The pin is public (ADR-0008 item 3): operators give it to a component with its token.
 	log.Info("server: fleet listening (TLS)", "addr", l.addr, "server_pin", l.pin)
 	return l, nil
