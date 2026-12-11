@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"net"
 	"sync/atomic"
 	"testing"
@@ -22,6 +23,8 @@ import (
 	"github.com/skenzeriq/activediq/internal/compose/tunnelbind"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
+	"github.com/skenzeriq/activediq/internal/platform/audit/chain"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/fleet"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/fleetsql"
 	"github.com/skenzeriq/activediq/internal/platform/fleet/gateway"
@@ -68,21 +71,12 @@ func TestFleetListener(t *testing.T) {
 			t.Fatal(err)
 		}
 		deps := fleetListenerDeps{DB: db, Chainer: ch, KEK: kek, Enroller: enroller, Tunnel: tunnel, Alerts: alerts}
-		count := func(sql string) string {
-			t.Helper()
-			out, err := d.OwnerStrings(ctx, sql)
-			if err != nil || len(out) != 1 {
-				t.Fatal(err, out)
-			}
-			return out[0]
-		}
-
 		// TestFleetListenerOffByDefault: no listener, and no installation state is created.
 		if l, err := startFleet(ctx, config.Config{}, deps); l != nil || err != nil {
 			t.Fatalf("off: %v %v", l, err)
 		}
-		if n := count(`SELECT ((SELECT count(*) FROM platform_audit_head) + (SELECT count(*) FROM fleet_server_ca))::text`); n != "0" {
-			t.Fatalf("off listener wrote %s rows", n)
+		if enroller.InstallationKeys != nil || enroller.Endpoints != nil {
+			t.Fatal("an off listener configured the enroller")
 		}
 		cfg := config.Config{FleetAddr: "127.0.0.1:0", FleetEndpoints: []config.FleetEndpoint{{Host: "127.0.0.1", Port: 8443}}}
 		if l, err := startFleet(ctx, cfg, deps); err == nil {
@@ -105,11 +99,11 @@ func TestFleetListener(t *testing.T) {
 		t.Cleanup(l.close)
 
 		// FCS-6: exactly [leaf, server CA], and the CA is the pinned one.
-		chain := l.cert.Load().Certificate
-		if len(chain) != 2 {
-			t.Fatalf("chain of %d", len(chain))
+		presented := l.cert.Load().Certificate
+		if len(presented) != 2 {
+			t.Fatalf("chain of %d", len(presented))
 		}
-		ca, err := x509.ParseCertificate(chain[1])
+		ca, err := x509.ParseCertificate(presented[1])
 		if err != nil || fleetsql.PinOf(ca) != l.pin {
 			t.Fatalf("pin %q: %v", l.pin, err)
 		}
@@ -213,11 +207,33 @@ func TestFleetListener(t *testing.T) {
 			}
 		}
 
-		// The installation records are on the platform chain: one key creation, one certificate per start.
-		for kind, want := range map[string]string{"keys.installation_dek.create": "1", "fleet.server_cert.issued": "3"} {
-			if n := count(`SELECT count(*)::text FROM platform_audit_event WHERE kind = '` + kind + `'`); n != want {
-				t.Errorf("%s: %s events, want %s", kind, n, want)
+		// The installation records are on the platform chain, which verifies: one key creation, and one
+		// certificate for each of the three starts.
+		ik, err := keys.NewInstallationKeys(kek, installationAudit{db: db, sink: ch})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := audit.NewPlatformCheckpointer(ch, ik).ExportPlatform(ctx, db,
+			authority.Chain{Requester: authority.Principal{ID: "operator", Kind: authority.Human}}, 0, 0)
+		if err != nil && !errors.Is(err, audit.ErrAnchor) {
+			t.Fatal(err)
+		}
+		if len(b.Keys) != 1 {
+			t.Fatalf("%d checkpoint keys", len(b.Keys))
+		}
+		if res := chain.Verify(b, chain.Options{Pinned: []string{b.Keys[0].KeyID}}); res.Status == chain.Failed {
+			t.Fatalf("platform chain: %+v", res)
+		}
+		got := map[string]int{}
+		for _, e := range b.Events {
+			env, err := chain.ParseEnvelope(e.Envelope)
+			if err != nil {
+				t.Fatal(err)
 			}
+			got[env.Kind]++
+		}
+		if got["keys.installation_dek.create"] != 1 || got["fleet.server_cert.issued"] != 3 {
+			t.Fatalf("platform events: %v", got)
 		}
 	})
 }
