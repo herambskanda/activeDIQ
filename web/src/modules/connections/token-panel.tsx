@@ -3,6 +3,7 @@
 // pagehide). It is never put in storage, the URL, a log, a module variable or a cache, and no read
 // returns it again. The request is made with `cache: "no-store"`.
 import { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { formatDateTime } from "../../app/i18n";
 import { Banner, Button, SideSheet } from "../../ds/components";
@@ -27,8 +28,10 @@ export function TokenPanel({
 }) {
   // A page kept in the back/forward cache must not come back still showing the token.
   useEffect(() => {
-    window.addEventListener("pagehide", onClose);
-    return () => window.removeEventListener("pagehide", onClose);
+    // Flushed so the token is out of the DOM before the browser snapshots the page.
+    const close = () => flushSync(onClose);
+    window.addEventListener("pagehide", close);
+    return () => window.removeEventListener("pagehide", close);
   }, [onClose]);
   return (
     <SideSheet
