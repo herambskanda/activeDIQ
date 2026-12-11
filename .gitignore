@@ -9,6 +9,7 @@
 .env.*
 !.env.example
 *.pem
+!packaging/linux-oci/cacert.pem
 *.key
 
 # Factory runtime (state is a local database; handoffs are operational)
