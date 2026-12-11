@@ -305,6 +305,74 @@ func (o GetConnectionSummary200) ResponseBody() any                { return o.Bo
 func (GetConnectionSummary200) ResponseHeaders() map[string]string { return nil }
 func (GetConnectionSummary200) isGetConnectionSummaryOutput()      {}
 
+// IssueConnectorTokenInput is the decoded input of issueConnectorToken: path, query and header parameters, then the body.
+type IssueConnectorTokenInput struct {
+	ConnectionID   apitypes.UUID // path "connectionId"
+	IdempotencyKey string        // header "Idempotency-Key"
+}
+
+func (in *IssueConnectorTokenInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+	{
+		vs := []string{r.PathValue("connectionId")}
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InPath, jsontext.Pointer("connectionId"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			if x, err := apitypes.ParseUUID(s); err != nil {
+				errs.Add(apitypes.InPath, jsontext.Pointer("connectionId"), apitypes.CodeType, "expected a valid value")
+			} else {
+				in.ConnectionID = apitypes.UUID(x)
+			}
+		default:
+			errs.Add(apitypes.InPath, jsontext.Pointer("connectionId"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+	{
+		vs := r.Header.Values("Idempotency-Key")
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InHeader, jsontext.Pointer("Idempotency-Key"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			in.IdempotencyKey = string(s)
+		default:
+			errs.Add(apitypes.InHeader, jsontext.Pointer("Idempotency-Key"), apitypes.CodeRequired, "required parameter is missing")
+		}
+	}
+}
+
+func (in *IssueConnectorTokenInput) BodyTarget() any { return nil }
+
+func (in *IssueConnectorTokenInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+	{
+		apitypes.CheckLen(errs, apitypes.InHeader, jsontext.Pointer("Idempotency-Key"), string(in.IdempotencyKey), 8, 128)
+		if !pattern3.MatchString(string(in.IdempotencyKey)) {
+			errs.Add(apitypes.InHeader, jsontext.Pointer("Idempotency-Key"), apitypes.CodePattern, "value does not match the required pattern")
+		}
+	}
+}
+
+func (in *IssueConnectorTokenInput) DestroySecrets() {}
+
+// IssueConnectorTokenOutput is one of the responses issueConnectorToken declares. Errors are returned as the error value.
+type IssueConnectorTokenOutput interface {
+	apihost.Response
+	isIssueConnectorTokenOutput()
+}
+
+// IssueConnectorToken201 is the 201 response.
+type IssueConnectorToken201 struct {
+	Body ConnectorToken
+}
+
+func (IssueConnectorToken201) StatusCode() int                    { return 201 }
+func (o IssueConnectorToken201) ResponseBody() any                { return o.Body }
+func (IssueConnectorToken201) ResponseHeaders() map[string]string { return nil }
+func (IssueConnectorToken201) isIssueConnectorTokenOutput()       {}
+
 // ListConnectionHealthInput is the decoded input of listConnectionHealth: path, query and header parameters, then the body.
 type ListConnectionHealthInput struct {
 }
@@ -512,6 +580,7 @@ type Handlers interface {
 	CreateConnection(ctx context.Context, in CreateConnectionInput) (CreateConnectionOutput, error)
 	GetConnection(ctx context.Context, in GetConnectionInput) (GetConnectionOutput, error)
 	GetConnectionSummary(ctx context.Context, in GetConnectionSummaryInput) (GetConnectionSummaryOutput, error)
+	IssueConnectorToken(ctx context.Context, in IssueConnectorTokenInput) (IssueConnectorTokenOutput, error)
 	ListConnectionHealth(ctx context.Context, in ListConnectionHealthInput) (ListConnectionHealthOutput, error)
 	SetTakeoverAttestationMaxAge(ctx context.Context, in SetTakeoverAttestationMaxAgeInput) (SetTakeoverAttestationMaxAgeOutput, error)
 	StartTakeoverAttestation(ctx context.Context, in StartTakeoverAttestationInput) (StartTakeoverAttestationOutput, error)
@@ -601,6 +670,23 @@ func Bind(h Handlers) apihost.TagHandlers {
 				}
 				if out == nil {
 					return nil, fmt.Errorf("GetConnectionSummary returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "issueConnectorToken", Tag: "connections", Method: "POST", Path: "/connections/{connectionId}/connector-token",
+			Permission: "fleet.enrollment.issue", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "reveal", MaxBody: 0, Body: apihost.BodyNone, MediaType: "", Secret: false,
+			Headers: []string{"Idempotency-Key"},
+		},
+			func() apihost.Input { return new(IssueConnectorTokenInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.IssueConnectorToken(ctx, *in.(*IssueConnectorTokenInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("IssueConnectorToken returned no output and no error")
 				}
 				return out, nil
 			}),

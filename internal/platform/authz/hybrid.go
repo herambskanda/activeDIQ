@@ -75,7 +75,10 @@ var neverCrossPrefixes = []string{"rbac.", "authz.", "delegation.", "scope.", "c
 	"audit.",
 	// agentfleet. changes the policy every DC agent of the tenant enforces and the key that signs it
 	// (ADR-0007): configuration of the platform itself, assigned only to the console account.
-	"agentfleet."}
+	"agentfleet.",
+	// fleet. issues the tokens and certificates that admit a connector or agent to the tenant (ADR-0008):
+	// platform configuration, assigned only to the console account.
+	"fleet."}
 
 // NeverCrosses reports whether permission p is one that never carries across a correlation.
 func NeverCrosses(p Permission) bool {

@@ -1085,6 +1085,131 @@ func (v *ConnectionVerificationResult) Validate(at jsontext.Pointer, errs *apity
 	}
 }
 
+// ConnectorToken: The enrolment token of a connector, returned once at issue. Give it to the connector's enrol command on stdin or in a file only the connector can read.
+type ConnectorToken struct {
+	ComponentID apitypes.UUID      `json:"componentId"`
+	ExpiresAt   apitypes.Timestamp `json:"expiresAt"`
+	Token       string             `json:"token"`
+	TokenID     apitypes.UUID      `json:"tokenId"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *ConnectorToken) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = ConnectorToken{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "componentId":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ComponentID); err != nil {
+				return err
+			}
+		case "expiresAt":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ExpiresAt); err != nil {
+				return err
+			}
+		case "token":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Token); err != nil {
+				return err
+			}
+		case "tokenId":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.TokenID); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *ConnectorToken) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// componentId
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "componentId")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "componentId")
+		}
+	}
+	// expiresAt
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "expiresAt")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "expiresAt")
+		}
+	}
+	// token
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "token")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "token")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("token"), string(v.Token), 0, 128)
+	}
+	// tokenId
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "tokenId")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "tokenId")
+		}
+	}
+}
+
 // TakeoverAttestationMaxAge: The new attestation_max_age.
 type TakeoverAttestationMaxAge struct {
 	MaxAgeSeconds int64 `json:"maxAgeSeconds"`

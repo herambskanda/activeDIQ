@@ -343,6 +343,9 @@ func (h *AttestHandlers) ActivateConnection(ctx context.Context, in api.Activate
 	switch {
 	case done && c.State != connection.StateActive:
 		return nil, refused("activation_refused", v)
+	case !done && c.State == connection.StateActive:
+		// A retry of an activation that qualified on a run already recorded, which records none of its own.
+		return h.alreadyActive(ctx, tid, c)
 	case !done:
 		svc := h.Lifecycle.Get()
 		if svc == nil {
@@ -364,6 +367,10 @@ func (h *AttestHandlers) ActivateConnection(ctx context.Context, in api.Activate
 		case errors.As(err, &denied):
 			return nil, apitypes.Forbidden("activation needs the permission " + denied.Privilege + " on this connection")
 		case errors.As(err, &ae) && ae.Code == connection.ReasonWrongState:
+			// A concurrent request activated it between the read and the write.
+			if now, rerr := h.connectionOf(ctx, tid, in.ConnectionID); rerr == nil && now.State == connection.StateActive {
+				return h.alreadyActive(ctx, tid, now)
+			}
 			return nil, wrongState()
 		case errors.As(err, &ae):
 			return nil, refused(ae.Code, out.Verification)
@@ -371,6 +378,26 @@ func (h *AttestHandlers) ActivateConnection(ctx context.Context, in api.Activate
 			return nil, h.runProblem("activate", err)
 		}
 		c, v = out.Connection, out.Verification
+	}
+	res, err := viewResult(c, v)
+	if err != nil {
+		return nil, h.fail("activate", err)
+	}
+	return api.ActivateConnection200{Body: res}, nil
+}
+
+// alreadyActive answers activate on an active connection with the connection and its newest run. It
+// changes nothing, so a retried activation is safe.
+func (h *AttestHandlers) alreadyActive(ctx context.Context, tid tenant.ID, c connection.Connection) (api.ActivateConnectionOutput, error) {
+	if c.LastVerificationID == "" {
+		return nil, wrongState()
+	}
+	v, ok, err := h.replayRun(ctx, tid, c.ID, connection.VerificationID(c.LastVerificationID))
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, h.fail("activate", errors.New("the active connection's newest run cannot be read"))
 	}
 	res, err := viewResult(c, v)
 	if err != nil {

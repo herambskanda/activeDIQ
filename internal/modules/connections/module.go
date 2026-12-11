@@ -105,5 +105,12 @@ func (m *Module) Register(r *module.Registrar) error {
 	if err := r.Action(cr); err != nil {
 		return err
 	}
+	ct, err := ConnectorTokenAction()
+	if err != nil {
+		return err
+	}
+	if err := r.Action(ct); err != nil {
+		return err
+	}
 	return nil
 }

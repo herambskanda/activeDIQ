@@ -24,6 +24,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/fleet/fleetsql"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -104,7 +105,7 @@ func (a routesAuthz) FactsQuery(_ authority.Chain, _ authz.Permission, t authori
 }
 
 func (a routesAuthz) Authorize(_ context.Context, _ authority.Chain, p authz.Permission, _ authority.TargetRef, _ authority.Facts) error {
-	if p == connections.ManagePermission && !a.s.runnerRefuses {
+	if (p == connections.ManagePermission || p == fleetsql.PermissionIssue) && !a.s.runnerRefuses {
 		return nil
 	}
 	return errors.New("not granted")
@@ -170,7 +171,11 @@ func newRoutesEnv(t *testing.T, s *storetest.Server) *routesEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	areg, err := operation.NewRegistry(act)
+	tokenAct, err := connections.ConnectorTokenAction()
+	if err != nil {
+		t.Fatal(err)
+	}
+	areg, err := operation.NewRegistry(act, tokenAct)
 	if err != nil {
 		t.Fatal(err)
 	}

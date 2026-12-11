@@ -25,6 +25,8 @@ var stepUpTable = map[operation.ActionID]string{
 	"connections.tier0_override.acknowledge": "The Tier-0 override acknowledgement (TM-D1)",
 	// createConnection binds a directory credential; activate is a route, held by the connections.manage step-up row.
 	"connections.connection.create": "Directory credential and connection changes: creating a connection",
+	// The token admits a connector component and routes the connection's directory traffic to it (M2a-F3 S3).
+	"connections.connector_token.issue": "Directory credential and connection changes: issuing a connector enrolment token (§7.5)",
 	// Lifting a reconcile mass-delete refusal (T-1298) lets one reconcile delete past the 20% safety net.
 	"connections.mass_delete.acknowledge": "Acknowledging a reconcile mass-delete refusal (T-1298)",
 	"connections.hybrid_link.confirm":     "HybridLink confirmation (connections.hybrid_link.confirm)",

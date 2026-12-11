@@ -1839,6 +1839,36 @@
         "type": "object",
         "x-activediq-tag": "connections"
       },
+      "ConnectorToken": {
+        "additionalProperties": false,
+        "description": "The enrolment token of a connector, returned once at issue. Give it to the connector's enrol command on stdin or in a file only the connector can read.",
+        "properties": {
+          "componentId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "token": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "tokenId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "componentId",
+          "tokenId",
+          "expiresAt"
+        ],
+        "type": "object",
+        "x-activediq-tag": "connections"
+      },
       "ContactCreate": {
         "additionalProperties": false,
         "properties": {
@@ -10774,7 +10804,7 @@
     },
     "/connections/{connectionId}/activate": {
       "post": {
-        "description": "Moves a draft connection to active (DM-10 L4). Activation needs a passing verification at most 15 minutes old (FR-17); when the newest one is older or there is none, the connection is verified inline first. A refused activation leaves the connection in draft and answers 409: code is the refusal reason and errors names each check that did not pass (pointer /checks/V7, code the check's reason, detail its title). A connection that is not a draft answers 409 wrong_state. An activator who may not be granted what activation grants answers 403 naming the privilege, and nothing is activated. If a role that activation grants no longer carries only its intended permissions, the answer is 409 activation_role_changed and nothing is activated. A run that did not complete answers 503. The Idempotency-Key is the request ID of the audit events: a retry with the same key never starts a second inline verification. Needs a fresh step-up.",
+        "description": "Moves a draft connection to active (DM-10 L4). Activation needs a passing verification at most 15 minutes old (FR-17); when the newest one is older or there is none, the connection is verified inline first. A refused activation leaves the connection in draft and answers 409: code is the refusal reason and errors names each check that did not pass (pointer /checks/V7, code the check's reason, detail its title). A connection that is already active answers 200 with its newest run and changes nothing, so a retry is safe; any other state that is not draft answers 409 wrong_state. An activator who may not be granted what activation grants answers 403 naming the privilege, and nothing is activated. If a role that activation grants no longer carries only its intended permissions, the answer is 409 activation_role_changed and nothing is activated. A run that did not complete answers 503. The Idempotency-Key is the request ID of the audit events: a retry with the same key never starts a second inline verification. Needs a fresh step-up.",
         "operationId": "activateConnection",
         "parameters": [
           {
@@ -10872,6 +10902,63 @@
         ],
         "x-activediq-stability": "preview",
         "x-permission": "connections.manage"
+      }
+    },
+    "/connections/{connectionId}/connector-token": {
+      "post": {
+        "description": "Creates a pending connector component, its single-use enrolment token (one hour) and the connection's binding to it in one transaction. The token is in this response and nowhere else: only its SHA-256 is stored and no later read returns it. Issuing again retires each earlier component of this connection that never enrolled, so its token stops working; an enrolled connector keeps serving. A replay with the same Idempotency-Key answers 409 token_already_issued, because the token cannot be shown twice. Needs a fresh step-up.",
+        "operationId": "issueConnectorToken",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConnectionId"
+          },
+          {
+            "$ref": "#/components/parameters/ConnectionIdempotencyKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorToken"
+                }
+              }
+            },
+            "description": "The token, shown once"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/StepUpRequired"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "Issue the enrolment token of a connection's connector",
+        "tags": [
+          "connections"
+        ],
+        "x-activediq-limits": {
+          "class": "reveal",
+          "maxBodyBytes": 1024
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "fleet.enrollment.issue"
       }
     },
     "/connections/{connectionId}/takeover-attestation": {

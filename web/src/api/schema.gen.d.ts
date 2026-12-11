@@ -280,9 +280,29 @@ export interface paths {
         put?: never;
         /**
          * Activate a draft connection
-         * @description Moves a draft connection to active (DM-10 L4). Activation needs a passing verification at most 15 minutes old (FR-17); when the newest one is older or there is none, the connection is verified inline first. A refused activation leaves the connection in draft and answers 409: code is the refusal reason and errors names each check that did not pass (pointer /checks/V7, code the check's reason, detail its title). A connection that is not a draft answers 409 wrong_state. An activator who may not be granted what activation grants answers 403 naming the privilege, and nothing is activated. If a role that activation grants no longer carries only its intended permissions, the answer is 409 activation_role_changed and nothing is activated. A run that did not complete answers 503. The Idempotency-Key is the request ID of the audit events: a retry with the same key never starts a second inline verification. Needs a fresh step-up.
+         * @description Moves a draft connection to active (DM-10 L4). Activation needs a passing verification at most 15 minutes old (FR-17); when the newest one is older or there is none, the connection is verified inline first. A refused activation leaves the connection in draft and answers 409: code is the refusal reason and errors names each check that did not pass (pointer /checks/V7, code the check's reason, detail its title). A connection that is already active answers 200 with its newest run and changes nothing, so a retry is safe; any other state that is not draft answers 409 wrong_state. An activator who may not be granted what activation grants answers 403 naming the privilege, and nothing is activated. If a role that activation grants no longer carries only its intended permissions, the answer is 409 activation_role_changed and nothing is activated. A run that did not complete answers 503. The Idempotency-Key is the request ID of the audit events: a retry with the same key never starts a second inline verification. Needs a fresh step-up.
          */
         post: operations["activateConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{connectionId}/connector-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue the enrolment token of a connection's connector
+         * @description Creates a pending connector component, its single-use enrolment token (one hour) and the connection's binding to it in one transaction. The token is in this response and nowhere else: only its SHA-256 is stored and no later read returns it. Issuing again retires each earlier component of this connection that never enrolled, so its token stops working; an enrolled connector keeps serving. A replay with the same Idempotency-Key answers 409 token_already_issued, because the token cannot be shown twice. Needs a fresh step-up.
+         */
+        post: operations["issueConnectorToken"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3426,6 +3446,16 @@ export interface components {
         ConnectionVerificationResult: {
             connection: components["schemas"]["Connection"];
             verification: components["schemas"]["ConnectionVerification"];
+        };
+        /** @description The enrolment token of a connector, returned once at issue. Give it to the connector's enrol command on stdin or in a file only the connector can read. */
+        ConnectorToken: {
+            /** Format: uuid */
+            componentId: string;
+            /** Format: date-time */
+            expiresAt: string;
+            token: string;
+            /** Format: uuid */
+            tokenId: string;
         };
         ContactCreate: {
             attributes?: components["schemas"]["ObjectAttributeSet"];
@@ -7045,6 +7075,38 @@ export interface operations {
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
             503: components["responses"]["DirectoryUnavailable"];
+        };
+    };
+    issueConnectorToken: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The request ID. It names the audit events of the change and makes a retry safe. */
+                "Idempotency-Key": components["parameters"]["ConnectionIdempotencyKey"];
+            };
+            path: {
+                /** @description The connection. */
+                connectionId: components["parameters"]["ConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The token, shown once */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorToken"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["StepUpRequired"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
         };
     };
     startTakeoverAttestation: {
