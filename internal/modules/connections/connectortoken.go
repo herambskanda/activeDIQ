@@ -36,8 +36,9 @@ const (
 type ConnectorTokenInput struct {
 	ConnectionID string `json:"connection_id"`
 	ComponentID  string `json:"component_id"`
-	TokenID      string `json:"token_id"`
-	TokenSHA256  string `json:"token_sha256"`
+	// EnrollmentRef is the id of the enrolment token row.
+	EnrollmentRef string `json:"enrollment_ref"`
+	TokenSHA256   string `json:"token_sha256"`
 }
 
 type connectorTokenOutcome struct {
@@ -94,7 +95,7 @@ func ConnectorTokenAction() (operation.Action, error) {
 					Diff: []operation.Change{
 						{Attribute: "connection_id", After: []string{in.ConnectionID}},
 						{Attribute: "component_id", After: []string{in.ComponentID}},
-						{Attribute: "token_id", After: []string{in.TokenID}},
+						{Attribute: "enrollment_ref", After: []string{in.EnrollmentRef}},
 						{Attribute: "retired_component_id", Before: unused},
 					},
 					Reversibility:       operation.Irreversible,
@@ -118,14 +119,11 @@ func ConnectorTokenAction() (operation.Action, error) {
 				return none, err
 			}
 			issued, err := fleetsql.IssueStep(ctx, s, fleetsql.NewComponent{Kind: fleetsql.KindConnector, Name: componentName(c.DisplayName)},
-				fleetsql.IssueIDs{ComponentID: in.ComponentID, TokenID: in.TokenID}, h)
+				fleetsql.IssueIDs{ComponentID: in.ComponentID, TokenID: in.EnrollmentRef}, h)
 			if err != nil {
 				return none, err
 			}
-			err = connection.Store{}.AddComponentBinding(ctx, s.Tx(), c.ID, issued.ComponentID,
-				func(ctx context.Context, bound []string) ([]string, error) {
-					return fleetsql.RetirePending(ctx, s, bound)
-				})
+			err = connection.Store{}.AddComponentBinding(ctx, s, c.ID, issued.ComponentID, fleetsql.RetirePending)
 			if err != nil {
 				return none, err
 			}
@@ -179,7 +177,7 @@ func (h *AttestHandlers) IssueConnectorToken(ctx context.Context, in api.IssueCo
 	}
 	derive := func(op string) string { return deriveID(op, tid, chain.Requester.ID, string(c.ID), in.IdempotencyKey) }
 	ti := ConnectorTokenInput{ConnectionID: string(c.ID), ComponentID: derive("connector-component"),
-		TokenID: derive("connector-token"), TokenSHA256: hex.EncodeToString(hash[:])}
+		EnrollmentRef: derive("connector-token"), TokenSHA256: hex.EncodeToString(hash[:])}
 	raw, err := jsonv2.Marshal(ti)
 	if err != nil {
 		return nil, h.fail("issue token", err)
@@ -207,7 +205,7 @@ func (h *AttestHandlers) IssueConnectorToken(ctx context.Context, in api.IssueCo
 		return nil, h.fail("issue token", err)
 	}
 	componentID, cerr := apitypes.ParseUUID(ti.ComponentID)
-	tokenID, terr := apitypes.ParseUUID(ti.TokenID)
+	tokenID, terr := apitypes.ParseUUID(ti.EnrollmentRef)
 	if err := errors.Join(cerr, terr); err != nil {
 		return nil, h.fail("issue token", err)
 	}

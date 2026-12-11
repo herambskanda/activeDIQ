@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tablekind"
 )
@@ -54,8 +55,12 @@ func ensureEmbeddedBinding(ctx context.Context, tx store.Tx, id ID) error {
 // connection's bindings already name and returns those that can never serve it again; their bindings are
 // set to removed (never deleted, DM-13). Bindings of other components are left alone, and the new binding
 // sorts after them: a component that has not attached never shadows one that has.
-func (st Store) AddComponentBinding(ctx context.Context, tx store.Tx, id ID, componentID string,
-	retire func(ctx context.Context, componentIDs []string) ([]string, error)) error {
+func (st Store) AddComponentBinding(ctx context.Context, s step.Step, id ID, componentID string,
+	retire func(ctx context.Context, s step.Step, componentIDs []string) ([]string, error)) error {
+	if err := s.Valid(); err != nil {
+		return err
+	}
+	tx := s.Tx()
 	if err := requireTenant(ctx, tx); err != nil {
 		return err
 	}
@@ -82,7 +87,7 @@ func (st Store) AddComponentBinding(ctx context.Context, tx store.Tx, id ID, com
 	}
 	var gone []string
 	if len(named) > 0 {
-		if gone, err = retire(ctx, named); err != nil {
+		if gone, err = retire(ctx, s, named); err != nil {
 			return err
 		}
 	}

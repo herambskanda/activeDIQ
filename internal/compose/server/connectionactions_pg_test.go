@@ -78,7 +78,7 @@ func TestConnectionActionsAuthorisedByRealAuthorizer(t *testing.T) {
 			"display_name": "second", "transport": "ldaps", "credential_id": string(e.conn.CredentialID), "generate": false})
 		const rowID = "9f7b1e30-4c6d-4e0f-902b-3c4d5e6f7081"
 		token, _ := json.Marshal(map[string]string{"connection_id": string(e.conn.ID), "component_id": "8e6a0d2f-3b5c-4d9e-8f1a-2b3c4d5e6f70",
-			"token_id": rowID, "token_sha256": hex.EncodeToString([]byte(strings.Repeat("k", 32)))})
+			"enrollment_ref": rowID, "token_sha256": hex.EncodeToString([]byte(strings.Repeat("k", 32)))})
 		for n, c := range []struct {
 			action operation.ActionID
 			input  []byte
