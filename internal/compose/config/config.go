@@ -150,6 +150,11 @@ type Config struct {
 	// ConnectorConfigPath is the connector role's local configuration file; the connector refuses to run
 	// without it, every other role ignores it.
 	ConnectorConfigPath string
+	// FleetAddr and FleetEndpoints configure the fleet listener components dial (ADR-0008); both empty
+	// means it is off. The endpoints are the names the server certificate is issued for and that
+	// components are told to dial.
+	FleetAddr      string
+	FleetEndpoints []FleetEndpoint
 }
 
 // Load reads the configuration through getenv (os.Getenv in the binaries, a map in tests).
@@ -246,6 +251,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	c.OpsAddr, c.OpsTokenFile = getenv(EnvOpsAddr), getenv(EnvOpsTokenFile)
 	if err := c.ValidateOps(); err != nil {
+		return Config{}, err
+	}
+	if err := c.loadFleet(getenv); err != nil {
 		return Config{}, err
 	}
 	if 2*c.ShutdownGrace >= c.StopTimeout {
