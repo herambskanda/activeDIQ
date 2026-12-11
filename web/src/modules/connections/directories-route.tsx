@@ -1,6 +1,6 @@
 import { useLocation } from "../../app/location";
 import { ConnectionDetail } from "./connection-detail";
-import { DIRECTORIES_PATH } from "./connections-page";
+import { DIRECTORIES_PATH } from "./paths";
 
 /** `/settings/directories/{id}`. Keyed by id, so nothing held for one directory reaches another. */
 export function DirectoryRoute() {

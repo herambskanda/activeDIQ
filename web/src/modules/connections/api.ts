@@ -8,6 +8,9 @@ type S = components["schemas"];
 
 export type Connection = S["Connection"];
 export type Health = S["ConnectionHealth"];
+export type Verification = S["ConnectionVerification"];
+export type Create = S["ConnectionCreate"];
+export type Transport = S["ConnectionTransportInput"];
 
 export const PERM_READ = "connections.read";
 export const PERM_MANAGE = "connections.manage";
@@ -35,6 +38,33 @@ export function getConnection(
     client.GET("/connections/{connectionId}", {
       params: { path: { connectionId } },
       ...(signal ? { signal } : {}),
+    }),
+  );
+}
+
+/** The request ID every write of this module carries (it names the audit event and makes a retry safe). */
+const requestId = (key: string) => ({ "Idempotency-Key": key });
+
+export function createConnection(
+  client: ApiClient,
+  body: Create,
+  key: string,
+): Promise<Connection> {
+  return unwrap(client.POST("/connections", { params: { header: requestId(key) }, body }));
+}
+
+export function verifyConnection(client: ApiClient, connectionId: string, key: string) {
+  return unwrap(
+    client.POST("/connections/{connectionId}/verify", {
+      params: { path: { connectionId }, header: requestId(key) },
+    }),
+  );
+}
+
+export function activateConnection(client: ApiClient, connectionId: string, key: string) {
+  return unwrap(
+    client.POST("/connections/{connectionId}/activate", {
+      params: { path: { connectionId }, header: requestId(key) },
     }),
   );
 }

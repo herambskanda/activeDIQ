@@ -12,3 +12,29 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+.cn-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-3);
+  align-items: center;
+  justify-content: space-between;
+}
+.cn-form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--diq-space-3);
+}
+.cn-form > button {
+  align-self: flex-start;
+}
+.cn-section {
+  margin: var(--diq-space-5) 0 var(--diq-space-2);
+  font-size: var(--diq-text-section);
+}
+.cn-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-2);
+  margin: var(--diq-space-3) 0;
+}

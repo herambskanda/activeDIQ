@@ -1,6 +1,7 @@
 import type { WebModule } from "../../app/modules";
 import { PERM_READ } from "./api";
-import { ConnectionsPage, DIRECTORIES_PATH } from "./connections-page";
+import { ConnectionsPage } from "./connections-page";
+import { DIRECTORIES_PATH } from "./paths";
 import { DirectoryRoute } from "./directories-route";
 import { t } from "./messages";
 

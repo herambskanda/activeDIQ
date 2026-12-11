@@ -5,10 +5,12 @@ import { api } from "../../api/client";
 import { formatDateTime } from "../../app/i18n";
 import { Chip, Link, Skeleton } from "../../ds/components";
 import { type ApiClient, type Connection, getConnection, type Health, listHealth } from "./api";
-import { DIRECTORIES_PATH, healthChip } from "./connections-page";
+import { healthChip } from "./connections-page";
+import { DraftSetup } from "./draft-setup";
 import { FailurePanel } from "./failure-panel";
 import { t } from "./messages";
-import { useLoad } from "./use-load";
+import { DIRECTORIES_PATH } from "./paths";
+import { useLoad, usePermissions } from "./use-load";
 
 export function stateChip(state: Connection["state"]) {
   switch (state) {
@@ -45,7 +47,8 @@ export function ConnectionDetail({
     },
     [client, id],
   );
-  const { state, reload } = useLoad(load);
+  const { state, reload, replace } = useLoad(load);
+  const held = usePermissions(client);
 
   return (
     <div className="diq-page">
@@ -54,7 +57,23 @@ export function ConnectionDetail({
       </p>
       {state.status === "loading" && <Skeleton label={t("loadingOne")} />}
       {state.status === "failed" && <FailurePanel failure={state.failure} onRetry={reload} />}
-      {state.status === "ready" && <Facts {...state.value} />}
+      {state.status === "ready" && (
+        <>
+          <Facts {...state.value} />
+          {state.value.connection.state === "draft" && (
+            <DraftSetup
+              client={client}
+              connection={state.value.connection}
+              held={held}
+              onChanged={(connection) => {
+                replace({ connection, health: undefined });
+                // Activation queues the first sync; read the directory's health for it.
+                if (connection.state !== "draft") reload();
+              }}
+            />
+          )}
+        </>
+      )}
     </div>
   );
 }

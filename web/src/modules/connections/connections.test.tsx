@@ -134,6 +134,102 @@ describe("list", () => {
   });
 });
 
+const press = async (label: string) => {
+  const button = [...document.querySelectorAll("button")].find((b) => b.textContent === label);
+  if (!button) throw new Error(`no button ${label}`);
+  await act(async () => button.click());
+  await settle();
+  await settle();
+};
+function type(selector: string, value: string) {
+  const input = document.querySelector<HTMLInputElement>(selector);
+  if (!input) throw new Error(`no input ${selector}`);
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  act(() => {
+    set?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+const session = (...permissions: string[]) => ({ body: { permissions } });
+
+describe("add sheet", () => {
+  it("is offered only to a session that may manage connections", async () => {
+    answers["GET /auth/session"] = session();
+    answers["GET /connections/health"] = { body: { items: [] } };
+    answers["GET /connections/summary"] = { body: { connectionCount: 0 } };
+    await show(<ConnectionsPage client={client} />);
+    expect(document.querySelector("button")).toBeNull();
+  });
+
+  it("asks for the code on step-up, then creates with the same request ID and opens the draft", async () => {
+    answers["GET /auth/session"] = session("connections.manage");
+    answers["GET /connections/health"] = { body: { items: [] } };
+    answers["GET /connections/summary"] = { body: { connectionCount: 0 } };
+    let fresh = false;
+    answers["POST /connections"] = () =>
+      fresh
+        ? { status: 201, body: connection() }
+        : problem(401, "Step-up required", "/problems/step-up-required");
+    answers["POST /auth/step-up"] = () => {
+      fresh = true;
+      return { body: {} };
+    };
+    await show(<ConnectionsPage client={client} />);
+    await press("Add a directory");
+    type('[role="dialog"] input[maxlength="200"]', " corp.lab.test ");
+    await press("Create draft");
+    type('input[autocomplete="one-time-code"]', "123456");
+    await press("Create draft");
+    const posts = calls.filter((c) => c.key === "POST /connections");
+    expect(posts).toHaveLength(2);
+    expect(posts[0]?.headers.get("Idempotency-Key")).toBe(posts[1]?.headers.get("Idempotency-Key"));
+    expect(JSON.parse(posts[1]?.body ?? "")).toEqual({
+      kind: "ad_forest",
+      displayName: "corp.lab.test",
+      transport: "ldaps",
+    });
+    expect(window.location.pathname).toBe(`/settings/directories/${ID}`);
+  });
+});
+
+describe("draft setup", () => {
+  it("keeps Activate off until a run passes and shows each check", async () => {
+    answers["GET /auth/session"] = session("connections.verify", "connections.manage");
+    answers[`GET /connections/${ID}`] = { body: connection() };
+    answers[`POST /connections/${ID}/verify`] = {
+      body: {
+        connection: connection({ verifiedAt: "2026-11-15T13:41:00Z" }),
+        verification: {
+          id: ID,
+          kind: "onboarding",
+          verdict: "refused",
+          startedAt: "2026-11-15T13:40:00Z",
+          completedAt: "2026-11-15T13:41:00Z",
+          checkListVersion: 1,
+          checks: [
+            {
+              check: "V7",
+              title: "Over-privilege",
+              outcome: "fail",
+              reason: "tier0_group_member",
+              message: "The identity is a member of a Tier-0 group.",
+              findingCount: 1,
+            },
+          ],
+        },
+      },
+    };
+    await show(<ConnectionDetail id={ID} client={client} />);
+    const activate = () =>
+      [...document.querySelectorAll("button")].find((b) => b.textContent === "Activate directory");
+    expect(activate()?.disabled).toBe(true);
+    await press("Verify connection");
+    expect(text()).toContain("Verification refused");
+    expect(text()).toContain("tier0_group_member");
+    expect(activate()?.disabled).toBe(true);
+  });
+});
+
 describe("detail", () => {
   it("shows what the API says about a draft", async () => {
     answers["GET /auth/session"] = { body: { permissions: [] } };

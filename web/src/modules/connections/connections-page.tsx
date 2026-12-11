@@ -1,10 +1,11 @@
-import { useCallback } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 
 import "./connections.css";
 import { api } from "../../api/client";
 import { formatDateTime } from "../../app/i18n";
 import {
   Banner,
+  Button,
   Chip,
   type ChipTone,
   Link,
@@ -12,15 +13,12 @@ import {
   StatePanel,
   Table,
 } from "../../ds/components";
-import { type ApiClient, countConnections, type Health, listHealth } from "./api";
+import { AddConnectionSheet } from "./add-connection-sheet";
+import { type ApiClient, countConnections, type Health, listHealth, PERM_MANAGE } from "./api";
 import { FailurePanel } from "./failure-panel";
 import { t } from "./messages";
-import { useLoad } from "./use-load";
-
-export const DIRECTORIES_PATH = "/settings/directories";
-
-export const directoryPath = (id: string): string =>
-  `${DIRECTORIES_PATH}/${encodeURIComponent(id)}`;
+import { directoryPath } from "./paths";
+import { useLoad, usePermissions } from "./use-load";
 
 export function healthChip(state: Health["state"]): { tone: ChipTone; text: string } {
   switch (state) {
@@ -50,13 +48,24 @@ export function ConnectionsPage({ client = api }: { readonly client?: ApiClient 
     [client],
   );
   const { state, reload } = useLoad(load);
+  const mayAdd = usePermissions(client).has(PERM_MANAGE);
+  const [adding, setAdding] = useState(false);
+  const add = mayAdd ? (
+    <Button variant="primary" onClick={() => setAdding(true)}>
+      {t("add")}
+    </Button>
+  ) : undefined;
 
   return (
     <div className="diq-page">
-      <h1 className="diq-page__title">{t("title")}</h1>
+      <header className="cn-head">
+        <h1 className="diq-page__title">{t("title")}</h1>
+        {state.status === "ready" && state.value.items.length > 0 && add}
+      </header>
       {state.status === "loading" && <Skeleton label={t("loadingList")} />}
       {state.status === "failed" && <FailurePanel failure={state.failure} onRetry={reload} />}
-      {state.status === "ready" && <Rows {...state.value} />}
+      {state.status === "ready" && <Rows {...state.value} add={add} />}
+      {adding && <AddConnectionSheet client={client} onClose={() => setAdding(false)} />}
     </div>
   );
 }
@@ -64,14 +73,16 @@ export function ConnectionsPage({ client = api }: { readonly client?: ApiClient 
 function Rows({
   items,
   total,
+  add,
 }: {
   readonly items: readonly Health[];
   readonly total: number | undefined;
+  readonly add: ReactNode;
 }) {
   if (items.length === 0) {
     const none = total === 0;
     return (
-      <StatePanel title={none ? t("emptyTitle") : t("noneListedTitle")}>
+      <StatePanel title={none ? t("emptyTitle") : t("noneListedTitle")} actions={add}>
         <p>{none ? t("emptyBody") : t("noneListedBody")}</p>
       </StatePanel>
     );
