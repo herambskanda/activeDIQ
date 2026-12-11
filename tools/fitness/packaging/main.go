@@ -16,6 +16,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 )
 
 func main() {
@@ -27,8 +29,7 @@ func main() {
 	}
 	v := Check(root)
 	v = append(v, requireBuiltMsi(*require, os.Getenv("ADIQ_SERVER_MSI"))...)
-	v = append(v, checkStandinNotShipped(root)...)
-	v = append(v, checkNoInboundITSM(root)...)
+	v = append(v, productRepoRules(root)...)
 	for _, s := range v {
 		fmt.Fprintln(os.Stderr, s)
 	}
@@ -37,6 +38,30 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Println("fitness-packaging: ok")
+}
+
+// productRepoRules runs the ITSM rules that read fixed product-repo paths and fail closed on a missing one;
+// they apply only where the root is the product repo (go.mod declares productModule), not to a synthetic tree.
+func productRepoRules(root string) []string {
+	if !isProductRepo(root) {
+		return nil
+	}
+	return append(checkStandinNotShipped(root), checkNoInboundITSM(root)...)
+}
+
+const productModule = "github.com/skenzeriq/activediq"
+
+func isProductRepo(root string) bool {
+	b, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return false
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(l); len(f) == 2 && f[0] == "module" {
+			return f[1] == productModule
+		}
+	}
+	return false
 }
 
 // requireBuiltMsi is the -require-built-msi rule: asked for, but no MSI was named.

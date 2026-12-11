@@ -119,3 +119,24 @@ func Test_itsm_no_inbound_route(t *testing.T) {
 		wantViolation(t, c.name, checkNoInboundITSM(standinTree(t, map[string]string{c.file: c.body})), c.want)
 	}
 }
+
+func Test_productRepoRules_gate(t *testing.T) {
+	bare := t.TempDir()
+	if got := productRepoRules(bare); len(got) != 0 {
+		t.Fatalf("tree without the product go.mod must skip the ITSM rules, got %v", got)
+	}
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "go.mod"), []byte("module fs.test\n\ngo 1.27.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := productRepoRules(other); len(got) != 0 {
+		t.Fatalf("foreign module must skip the ITSM rules, got %v", got)
+	}
+	prod := t.TempDir()
+	if err := os.WriteFile(filepath.Join(prod, "go.mod"), []byte("module "+mod+"\n\ngo 1.27.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := productRepoRules(prod)
+	wantViolation(t, "product root with files missing", got, "itsm_standin_not_shipped")
+	wantViolation(t, "product root with files missing", got, "itsm_no_inbound_route")
+}
