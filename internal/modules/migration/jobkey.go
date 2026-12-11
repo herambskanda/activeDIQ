@@ -2,7 +2,6 @@ package migration
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -43,7 +42,6 @@ const (
 	frameOverhead = 64       // upper bound of the keys.Seal header and tag
 	jobKeyTable   = "migration_job_keys"
 	frameTable    = "migration_quarantine"
-	jobKeySize    = keys.DEKSize
 	frameMore     = byte(0)
 	frameFinal    = byte(1)
 )
@@ -85,28 +83,21 @@ func (s *Service) newJobKey(ctx context.Context, t tenant.ID, jobID string) (*jo
 	if s.Keys == nil {
 		return nil, fmt.Errorf("%w: no key source configured", ErrInvalid)
 	}
-	raw := make([]byte, jobKeySize)
-	defer clear(raw)
-	if _, err := rand.Read(raw); err != nil {
-		return nil, fmt.Errorf("migration: job key: %w", err)
-	}
 	jk := &jobKey{}
 	err := s.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+		jk.dek.Destroy() // a retried closure must not leave the previous attempt's key alive
 		tdek, err := s.Keys.DEK(ctx, tx, t, 0)
 		if err != nil {
 			return err
 		}
 		defer tdek.Destroy()
 		jk.version = tdek.Version
-		jk.wrapped, err = keys.Seal(tdek, wrapContext(t, jobID, tdek.Version), raw)
+		jk.dek, jk.wrapped, err = keys.NewWrappedDEK(tdek, wrapContext(t, jobID, tdek.Version))
 		return err
 	})
 	if err != nil {
+		jk.dek.Destroy() // the key was made inside the transaction; a failed commit must not leave it alive
 		return nil, fmt.Errorf("migration: wrap job key: %w", err)
-	}
-	// DEKFromBytes takes its argument and zeroes it, so give it a copy.
-	if jk.dek, err = keys.DEKFromBytes(1, append([]byte(nil), raw...)); err != nil {
-		return nil, fmt.Errorf("migration: job key: %w", err)
 	}
 	return jk, nil
 }
@@ -288,11 +279,7 @@ func (s *Service) OpenQuarantine(ctx context.Context, t tenant.ID, jobID string,
 			return err
 		}
 		defer tdek.Destroy()
-		raw, err := keys.Open(tdek, wrapContext(t, jobID, version), wrapped)
-		if err != nil {
-			return err
-		}
-		out, err = keys.DEKFromBytes(1, raw)
+		out, err = keys.OpenWrappedDEK(tdek, wrapContext(t, jobID, version), wrapped)
 		return err
 	})
 	if err != nil {
