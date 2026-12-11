@@ -158,9 +158,9 @@ func CompileObjectHistory(src ObjectHistorySource, q ObjectHistoryQuery) (Object
 	}
 	shownDN := "CASE WHEN c.change_kind IN ('moved', 'renamed') THEN c.dn END"
 	if q.Text != nil {
-		p := b.bind("text", *q.Text)
-		where += " AND (EXISTS (SELECT 1 FROM unnest(c.attributes_changed) AS an(n) WHERE an.n ILIKE " + p + ` ESCAPE '\')` +
-			" OR (" + shownDN + ") ILIKE " + p + ` ESCAPE '\')`
+		// Bound once per operand: SE2 accepts a LIKE only where the binder call carries the LikePattern itself.
+		where += " AND (EXISTS (SELECT 1 FROM unnest(c.attributes_changed) AS an(n) WHERE an.n ILIKE " + b.bind("text", *q.Text) + ` ESCAPE '\')` +
+			" OR (" + shownDN + ") ILIKE " + b.bind("text", *q.Text) + ` ESCAPE '\')`
 	}
 	if af := q.After; af != nil {
 		where += " AND (c.observed_at, c.change_id) < (" + b.bind("timestamptz", af.ObservedAt.UTC()) + ", " + b.bind("uuid", af.Change) + ")"
