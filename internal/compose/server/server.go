@@ -91,8 +91,9 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return fmt.Errorf("server: rate limiter: %w", err)
 	}
-	// The operation runner, its audit chainer and live facts. The registry is empty until modules
-	// contribute Actions; boot still asserts the minter and the wiring.
+	// The operation runner, its audit chainer and live facts. The registry starts empty and is bound to
+	// the modules' Actions after they boot (their services take the runner); boot still asserts the
+	// minter and the wiring.
 	reg, err := operation.NewRegistry()
 	if err != nil {
 		return fmt.Errorf("server: operation registry: %w", err)
@@ -185,6 +186,9 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	contrib, _, err := bootModules(ctx, deps, caps, dirSvc, owners.Lookup)
 	if err != nil {
 		return fmt.Errorf("server: boot modules: %w", err)
+	}
+	if err := bindActions(reg, contrib); err != nil {
+		return err
 	}
 	// What Fleet.Tunnel needs, around the same hub the connector source reads through. The fleet
 	// listener that serves it (T-0716, T-0717) is not composed yet, so until it is no component can
