@@ -190,10 +190,10 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return fmt.Errorf("server: boot modules: %w", err)
 	}
-	// What Fleet.Tunnel needs, around the same hub the connector source reads through. The fleet
-	// listener that serves it (T-0716, T-0717) is not composed yet, so until it is no component can
-	// attach and a directory target fails closed at the tunnel (ErrNoEndpoint / UNAVAILABLE), never as
-	// empty facts. Building the deps now means a bad composition stops startup, not the first dial.
+	// What Fleet.Tunnel needs, around the same hub the connector source reads through. With no fleet
+	// listener configured no component can attach and a directory target fails closed at the tunnel
+	// (ErrNoEndpoint / UNAVAILABLE), never as empty facts. Building the deps here means a bad
+	// composition stops startup, not the first dial.
 	tunnelDeps, err := buildTunnelDeps(hub, db, ok.Chainer)
 	if err != nil {
 		return err
@@ -313,14 +313,16 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	fleetSvc, err := NewFleetService(enroller, tunnelDeps)
-	if err != nil {
-		return err
-	}
-	_ = fleetSvc // registered by the fleet listener (T-0717), which also sets the enrolment endpoints
 	actx, acancel := context.WithCancel(ctx)
 	defer func() { acancel(); alerter.Wait() }()
 	go alerter.Run(actx)
+	// The fleet listener (T-0717): off unless configured; a configuration it cannot serve stops startup.
+	fleetLn, err := startFleet(actx, cfg, fleetListenerDeps{DB: db, Chainer: ok.Chainer, KEK: kekp, Enroller: enroller,
+		Tunnel: tunnelDeps, Alerts: alerter})
+	if err != nil {
+		return err
+	}
+	defer fleetLn.close()
 	firstOwner.SetTenant(tid) // the claim route can now create the first owner
 	console.SetTenant(tid)    // and the sign-in plane knows whose accounts it checks
 	// Dead AN-8 throttle rows are purged on a cadence so one-off submitted names cannot grow the table (T-0868).
@@ -403,8 +405,11 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 		serveErr = nil
 	case err := <-ops.err():
 		firstErr = fmt.Errorf("server: ops listener: %w", err)
+	case err := <-fleetLn.err():
+		firstErr = fmt.Errorf("server: fleet listener: %w", err)
 	}
 	cancel()
+	fleetLn.close()
 	<-supDone
 	<-incDone
 	// The listener stops accepting and in-flight requests get the shutdown grace.
