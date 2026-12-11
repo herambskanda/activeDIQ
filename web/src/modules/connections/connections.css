@@ -1,0 +1,14 @@
+/* The directory screens' layout. Tokens only; every control is a design-system component. */
+.cn-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--diq-space-2) var(--diq-space-5);
+  margin: 0 0 var(--diq-space-5);
+}
+.cn-facts dt {
+  color: var(--diq-text-2);
+}
+.cn-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

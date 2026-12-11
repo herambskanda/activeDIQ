@@ -1,0 +1,26 @@
+import type { WebModule } from "../../app/modules";
+import { PERM_READ } from "./api";
+import { ConnectionsPage, DIRECTORIES_PATH } from "./connections-page";
+import { DirectoryRoute } from "./directories-route";
+import { t } from "./messages";
+
+/** The directory connections screens (M2a-F3). Its ID equals the server module and OpenAPI tag. */
+export const connectionsModule: WebModule = {
+  id: "connections",
+  register(r) {
+    r.route({ path: DIRECTORIES_PATH, component: ConnectionsPage });
+    r.route({ path: `${DIRECTORIES_PATH}/*`, component: DirectoryRoute });
+    r.nav({
+      id: "connections.list",
+      label: t("title"),
+      route: DIRECTORIES_PATH,
+      requires: PERM_READ,
+    });
+    r.palette({
+      id: "connections.list",
+      label: t("palette"),
+      keywords: ["directory", "connection", "active directory", "forest", "connector"],
+      route: DIRECTORIES_PATH,
+    });
+  },
+};
