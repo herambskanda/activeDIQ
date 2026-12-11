@@ -453,6 +453,11 @@ func ExecSearch(ctx context.Context, tx store.Tx, q Query) (SearchResult, error)
 	if q.search == nil {
 		return res, ErrInvalidQuery
 	}
+	// At 50,000 objects the statement crosses jit_above_cost and JIT compilation was 53-67% of its execution
+	// time, paid on every query (T-2627 S1 profile). Transaction-local, same helper as reports.
+	if err := store.DisableJIT(ctx, tx); err != nil {
+		return res, wrapErr(ctx, err)
+	}
 	if q.search.fuzzy {
 		restore, err := store.SetTrigramThreshold(ctx, tx, q.search.threshold)
 		if err != nil {

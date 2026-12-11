@@ -157,19 +157,16 @@ describe("row text", () => {
 });
 
 describe("where a row links", () => {
-  it("sends a user to the user search filtered to the account name", () => {
-    expect(hitHref(hit())).toBe("/directory/users?q=praman");
-  });
-  it("falls back to the next identifier when one is not searchable there", () => {
-    expect(hitHref(hit({ samAccountName: "pra(man" }))).toBe(
-      "/directory/users?q=praman%40corp.example.test",
-    );
-    expect(hitHref(hit({ mail: "p@x.test" }, ["samAccountName", "userPrincipalName"]))).toBe(
-      "/directory/users?q=p%40x.test",
+  it("sends a user to their object page", () => {
+    expect(hitHref(hit())).toBe("/directory/users/00000000-0000-4000-8000-000000000001");
+    expect(hitHref(hit({}, ["samAccountName", "userPrincipalName"]))).toBe(
+      "/directory/users/00000000-0000-4000-8000-000000000001",
     );
   });
-  it("has no link for a user without a usable identifier", () => {
-    expect(hitHref(hit({}, ["samAccountName", "userPrincipalName"]))).toBeUndefined();
+  it("has no link for a user whose ID is not a GUID", () => {
+    for (const objectId of ["", "praman", "../reports", "00000000-0000-4000-8000-000000000001/x"]) {
+      expect(hitHref(hit({ objectId }))).toBeUndefined();
+    }
   });
   it("has no link for groups, computers, contacts or a type it does not know", () => {
     for (const type of ["groups", "computers", "contacts", "something"]) {
@@ -178,7 +175,7 @@ describe("where a row links", () => {
   });
   it("links only to routes the directory module registers", () => {
     const routes = collectContributions([directoryModule]).routes.map((r) => r.path);
-    for (const path of Object.values(OBJECT_DESTINATIONS)) expect(routes).toContain(path);
+    for (const path of Object.values(OBJECT_DESTINATIONS)) expect(routes).toContain(`${path}/*`);
   });
 });
 

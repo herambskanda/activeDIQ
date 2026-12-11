@@ -266,8 +266,12 @@ type planNode struct {
 	Index    string     `json:"Index Name"`
 	Rows     float64    `json:"Actual Rows"`
 	Loops    float64    `json:"Actual Loops"`
+	TotalMS  float64    `json:"Actual Total Time"`
 	Filter   float64    `json:"Rows Removed by Filter"`
 	Recheck  float64    `json:"Rows Removed by Index Recheck"`
+	Heap     float64    `json:"Heap Fetches"`
+	Hit      float64    `json:"Shared Hit Blocks"`
+	Read     float64    `json:"Shared Read Blocks"`
 	Subplan  string     `json:"Subplan Name"`
 	Children []planNode `json:"Plans"`
 }
@@ -282,7 +286,13 @@ func (n *planNode) walk(cte string, fn func(n *planNode, cte string)) {
 	}
 }
 
-// planFacts is what the latency report keeps of one EXPLAIN (ANALYZE) of a search.
+// nodeFact is one plan node as the profile reports it: ms is the node's own inclusive time over all loops.
+type nodeFact struct {
+	typ, relation, index, cte  string
+	ms, rows, loops, hit, read float64
+}
+
+// planFacts is what the latency report keeps of one EXPLAIN (ANALYZE, BUFFERS, SETTINGS) of a search.
 type planFacts struct {
 	rows       map[string]float64 // key rows read per CTE (m_exact, m_prefix, m_fuzzy)
 	recheck    float64            // Rows Removed by Index Recheck, all nodes of m_fuzzy
@@ -291,6 +301,68 @@ type planFacts struct {
 	seqScans   []string
 	objLoops   float64
 	execTimeMS float64
+	// T-2627 S1: where the statement's time goes.
+	planMS          float64           // Planning Time
+	jitMS           float64           // JIT total time (0 when the statement did not JIT)
+	jitFuncs        float64           // JIT functions compiled
+	postRows        float64           // posting rows read from inventory_search_trigrams, all loops
+	postScan        string            // node type and index of the posting read
+	postHeapFetches float64           // heap fetches of the posting read (0 for a fully visible index-only scan)
+	nodes           []nodeFact        // every node of the plan, in plan order
+	settings        map[string]string // non-default settings the plan reports
+}
+
+// parsePlan reads one EXPLAIN (ANALYZE, BUFFERS, SETTINGS, FORMAT JSON) document.
+func parsePlan(doc []byte) (planFacts, error) {
+	var top []struct {
+		Plan     planNode          `json:"Plan"`
+		Settings map[string]string `json:"Settings"`
+		PlanT    float64           `json:"Planning Time"`
+		ExecT    float64           `json:"Execution Time"`
+		JIT      struct {
+			Functions float64 `json:"Functions"`
+			Timing    struct {
+				Total float64 `json:"Total"`
+			} `json:"Timing"`
+		} `json:"JIT"`
+	}
+	if err := json.Unmarshal(doc, &top); err != nil {
+		return planFacts{}, err
+	}
+	if len(top) != 1 {
+		return planFacts{}, fmt.Errorf("plan document holds %d plans, want 1", len(top))
+	}
+	f := planFacts{rows: map[string]float64{}, execTimeMS: top[0].ExecT, planMS: top[0].PlanT, jitMS: top[0].JIT.Timing.Total,
+		jitFuncs: top[0].JIT.Functions, settings: top[0].Settings}
+	top[0].Plan.walk("", func(n *planNode, cte string) {
+		loops := max(n.Loops, 1)
+		f.nodes = append(f.nodes, nodeFact{typ: n.Type, relation: n.Relation, index: n.Index, cte: cte,
+			ms: n.TotalMS * loops, rows: n.Rows * n.Loops, loops: n.Loops, hit: n.Hit, read: n.Read})
+		switch n.Relation {
+		case "inventory_search_trigrams":
+			f.postRows += n.Rows * n.Loops
+			f.postHeapFetches += n.Heap
+			f.postScan = strings.TrimSpace(n.Type + " " + n.Index)
+		case "inventory_search_keys":
+			f.rows[cte] += n.Rows * n.Loops
+			if strings.Contains(n.Type, "Seq Scan") {
+				f.seqScans = append(f.seqScans, n.Relation+" ("+cte+")")
+			}
+			if cte == "m_fuzzy" {
+				f.recheck += n.Recheck * n.Loops
+				f.filtered += n.Filter * n.Loops
+			}
+		case "directory_objects":
+			if strings.Contains(n.Type, "Seq Scan") {
+				f.seqScans = append(f.seqScans, n.Relation)
+			}
+			f.objLoops += n.Loops
+		}
+		if cte == "m_fuzzy" && n.Relation == "inventory_search_keys" {
+			f.fuzzyScan = n.Type + " " + n.Index
+		}
+	})
+	return f, nil
 }
 
 // explain compiles text for scope exactly as inventory.Searcher does and runs it under EXPLAIN ANALYZE.
@@ -324,6 +396,10 @@ func (w *world) explain(scope authz.ReadScope, text string, ceil int) planFacts 
 	sql, args := cq.Statement()
 	var doc []byte
 	if err := w.db.WithTenant(ctx, w.tid, func(ctx context.Context, tx store.Tx) error {
+		// The handler's search transaction runs with JIT off (reportsql.ExecSearch, T-2627 S2): so does the probe.
+		if err := store.DisableJIT(ctx, tx); err != nil {
+			return err
+		}
 		if p.Fuzzy != "" {
 			restore, err := store.SetTrigramThreshold(ctx, tx, fuzzyThreshold)
 			if err != nil {
@@ -331,38 +407,15 @@ func (w *world) explain(scope authz.ReadScope, text string, ceil int) planFacts 
 			}
 			defer restore()
 		}
-		return tx.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+sql, args...).Scan(&doc)
+		// The default exec mode: pgx stays inside internal/platform/store (fitness-tenancy T5). The handler plans
+		// with QueryExecModeExec; both plan the bound statement afresh, so the plan is the same.
+		return tx.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, SETTINGS, FORMAT JSON) "+sql, args...).Scan(&doc)
 	}); err != nil {
 		w.t.Fatalf("explain %q: %v", text, err)
 	}
-	var top []struct {
-		Plan  planNode `json:"Plan"`
-		ExecT float64  `json:"Execution Time"`
-	}
-	if err := json.Unmarshal(doc, &top); err != nil || len(top) != 1 {
+	f, err := parsePlan(doc)
+	if err != nil {
 		w.t.Fatalf("plan: %v", err)
 	}
-	f := planFacts{rows: map[string]float64{}, execTimeMS: top[0].ExecT}
-	top[0].Plan.walk("", func(n *planNode, cte string) {
-		switch n.Relation {
-		case "inventory_search_keys":
-			f.rows[cte] += n.Rows * n.Loops
-			if strings.Contains(n.Type, "Seq Scan") {
-				f.seqScans = append(f.seqScans, n.Relation+" ("+cte+")")
-			}
-			if cte == "m_fuzzy" {
-				f.recheck += n.Recheck * n.Loops
-				f.filtered += n.Filter * n.Loops
-			}
-		case "directory_objects":
-			if strings.Contains(n.Type, "Seq Scan") {
-				f.seqScans = append(f.seqScans, n.Relation)
-			}
-			f.objLoops += n.Loops
-		}
-		if cte == "m_fuzzy" && n.Relation == "inventory_search_keys" {
-			f.fuzzyScan = n.Type + " " + n.Index
-		}
-	})
 	return f
 }
