@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API_BASE_URL, createApiClient } from "../../api/client";
 import { collectContributions } from "../../app/modules";
@@ -227,6 +227,61 @@ describe("draft setup", () => {
     expect(text()).toContain("Verification refused");
     expect(text()).toContain("tier0_group_member");
     expect(activate()?.disabled).toBe(true);
+  });
+});
+
+describe("connector token", () => {
+  const TOKEN = "fixture-enrolment-token";
+  const issue = `POST /connections/${ID}/connector-token`;
+  beforeEach(() => {
+    answers["GET /auth/session"] = session("fleet.enrollment.issue");
+    answers[`GET /connections/${ID}`] = { body: connection() };
+    answers[issue] = {
+      status: 201,
+      body: { token: TOKEN, componentId: ID, tokenId: ID, expiresAt: "2026-11-15T14:40:00Z" },
+    };
+  });
+
+  const holdsToken = () =>
+    document.documentElement.outerHTML.includes(TOKEN) ||
+    window.location.href.includes(TOKEN) ||
+    JSON.stringify([{ ...localStorage }, { ...sessionStorage }]).includes(TOKEN) ||
+    document.cookie.includes(TOKEN);
+
+  it.each(["I have stored it", "Close"])(
+    "shows the token once and keeps nothing after %s",
+    async (way) => {
+      const logged = ["log", "info", "warn", "error", "debug"].map((m) =>
+        vi.spyOn(console, m as "log"),
+      );
+      await show(<ConnectionDetail id={ID} client={client} />);
+      await press("Issue connector token");
+      await press("Issue token");
+      expect(text()).toContain(TOKEN);
+      expect(calls.find((c) => c.key === issue)?.cache).toBe("no-store");
+      expect(window.location.href).not.toContain(TOKEN);
+      await press(way);
+      expect(holdsToken()).toBe(false);
+      await press("Issue connector token");
+      expect(holdsToken()).toBe(false);
+      expect(calls.filter((c) => c.key === issue)).toHaveLength(1);
+      expect(JSON.stringify(logged.map((s) => s.mock.calls))).not.toContain(TOKEN);
+      logged.forEach((s) => s.mockRestore());
+    },
+  );
+
+  it("drops the token when the page is hidden", async () => {
+    await show(<ConnectionDetail id={ID} client={client} />);
+    await press("Issue connector token");
+    await press("Issue token");
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    expect(holdsToken()).toBe(false);
+  });
+
+  it("is not offered without fleet.enrollment.issue", async () => {
+    answers["GET /auth/session"] = session("connections.manage");
+    await show(<ConnectionDetail id={ID} client={client} />);
+    expect(text()).not.toContain("Issue connector token");
   });
 });
 

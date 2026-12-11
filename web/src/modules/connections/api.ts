@@ -8,6 +8,7 @@ type S = components["schemas"];
 
 export type Connection = S["Connection"];
 export type Health = S["ConnectionHealth"];
+export type ConnectorToken = S["ConnectorToken"];
 export type Verification = S["ConnectionVerification"];
 export type Create = S["ConnectionCreate"];
 export type Transport = S["ConnectionTransportInput"];
@@ -65,6 +66,20 @@ export function activateConnection(client: ApiClient, connectionId: string, key:
   return unwrap(
     client.POST("/connections/{connectionId}/activate", {
       params: { path: { connectionId }, header: requestId(key) },
+    }),
+  );
+}
+
+/** The response is the only place the token ever appears: nothing may cache it. */
+export function issueConnectorToken(
+  client: ApiClient,
+  connectionId: string,
+  key: string,
+): Promise<ConnectorToken> {
+  return unwrap(
+    client.POST("/connections/{connectionId}/connector-token", {
+      params: { path: { connectionId }, header: requestId(key) },
+      cache: "no-store",
     }),
   );
 }

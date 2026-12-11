@@ -59,6 +59,21 @@ export const catalogue = defineCatalogue("connections", {
   stepUpHint: "Confirm it is you: enter a code from your authenticator, then continue.",
   stepUpLabel: "Verification code",
 
+  tokenOpen: "Issue connector token",
+  tokenTitle: "Connector token",
+  tokenDescription: "The token is discarded when this panel closes and cannot be shown again.",
+  tokenExplain:
+    "Issues a single-use token that enrols the connector for this directory, valid for one hour. An earlier token that no connector has used stops working. An enrolled connector keeps serving.",
+  tokenIssue: "Issue token",
+  tokenOnce: "Copy this token now. It is shown only once.",
+  tokenExpires: "Expires {at}",
+  tokenUse:
+    "Give it to the connector's enrol command on standard input, or in a file only the connector can read.",
+  tokenCopy: "Copy token",
+  tokenCopied: "Copied.",
+  tokenCopyFailed: "Copying failed. Select the token and copy it by hand.",
+  tokenStored: "I have stored it",
+
   setupTitle: "Finish setting up",
   stepCreated: "Draft created.",
   stepConnector: "Issue a connector token and enrol the connector on its host.",

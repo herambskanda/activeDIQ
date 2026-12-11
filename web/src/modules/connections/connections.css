@@ -38,3 +38,12 @@
   gap: var(--diq-space-2);
   margin: var(--diq-space-3) 0;
 }
+.cn-token {
+  display: block;
+  padding: var(--diq-space-3);
+  overflow-wrap: anywhere;
+  user-select: all;
+  background: var(--diq-surface);
+  border: var(--diq-border) solid var(--diq-line);
+  border-radius: var(--diq-radius-2);
+}

@@ -1,15 +1,23 @@
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 
 import "./connections.css";
 import { api } from "../../api/client";
 import { formatDateTime } from "../../app/i18n";
-import { Chip, Link, Skeleton } from "../../ds/components";
-import { type ApiClient, type Connection, getConnection, type Health, listHealth } from "./api";
+import { Button, Chip, Link, Skeleton } from "../../ds/components";
+import {
+  type ApiClient,
+  type Connection,
+  getConnection,
+  type Health,
+  listHealth,
+  PERM_ENROL,
+} from "./api";
 import { healthChip } from "./connections-page";
 import { DraftSetup } from "./draft-setup";
 import { FailurePanel } from "./failure-panel";
 import { t } from "./messages";
 import { DIRECTORIES_PATH } from "./paths";
+import { TokenPanel } from "./token-panel";
 import { useLoad, usePermissions } from "./use-load";
 
 export function stateChip(state: Connection["state"]) {
@@ -49,6 +57,8 @@ export function ConnectionDetail({
   );
   const { state, reload, replace } = useLoad(load);
   const held = usePermissions(client);
+  const [issuing, setIssuing] = useState(false);
+  const closeToken = useCallback(() => setIssuing(false), []);
 
   return (
     <div className="diq-page">
@@ -60,6 +70,12 @@ export function ConnectionDetail({
       {state.status === "ready" && (
         <>
           <Facts {...state.value} />
+          {held.has(PERM_ENROL) && (
+            <div className="cn-actions">
+              <Button onClick={() => setIssuing(true)}>{t("tokenOpen")}</Button>
+            </div>
+          )}
+          {issuing && <TokenPanel client={client} connectionId={id} onClose={closeToken} />}
           {state.value.connection.state === "draft" && (
             <DraftSetup
               client={client}
