@@ -10,6 +10,7 @@
 # into the repository. Do not commit them or the server log.
 #
 # Docker rule on the shared host: run under `flock /home/khushi/AD/workflow/.docker.lock`.
+# A run takes 9 to 13 minutes, most of it waiting for the first full read of the standard-tier lab.
 # Env: ADIQ_E2E_REPORT (default usr-03), ADIQ_E2E_PDF_TITLE (the report's title as the PDF header shows it).
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -32,14 +33,14 @@ rc=0
 cp "$dir/server.log" "$out/export-server.log.txt" 2>/dev/null || true
 [ "$rc" -eq 0 ] || die "the Playwright run failed (exit $rc)"
 for f in csv xlsx pdf; do [ -s "$out/export-$ADIQ_E2E_REPORT.$f" ] || die "no $f file was downloaded"; done
-# The first data row: the first non-empty cell after the header line of the CSV.
+# The first data row's logon name (second column): one word, so the PDF's cell wrapping cannot split it.
 row="$(python3 -I - "$out/export-$ADIQ_E2E_REPORT.csv" <<'PY'
 import csv, sys
 rows = list(csv.reader(open(sys.argv[1], encoding="utf-8-sig", newline="")))
-print(next(c for c in rows[1] if c.strip()))
+print(rows[1][1].strip())
 PY
 )"
 export ADIQ_E2E_PDF="$out/export-$ADIQ_E2E_REPORT.pdf" ADIQ_E2E_PDF_ROW="$row"
-export ADIQ_E2E_PDF_TITLE="${ADIQ_E2E_PDF_TITLE:-Recently Logged on Users}"
+export ADIQ_E2E_PDF_TITLE="${ADIQ_E2E_PDF_TITLE:-Logon activity}"
 (cd "$root" && go test ./internal/platform/export/pdf/ -run TestRealExportedPDF -count=1 -v)
 echo "export-pdf: ok, files in $out" >&2

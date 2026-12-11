@@ -106,6 +106,7 @@ export ACTIVEDIQ_PUBLIC_URL=https://localhost:$apiport
 export ADIQ_BASE_URL=https://localhost:$apiport
 export ADIQ_E2E_SERVER_BIN='$dir/server'
 export ADIQ_E2E_CA='$dir/tls/api-cert.pem'
+export NODE_EXTRA_CA_CERTS='$dir/tls/api-cert.pem'
 ENV
   chmod 600 "$dir/env"
   # shellcheck disable=SC1090,SC1091
