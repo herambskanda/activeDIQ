@@ -163,7 +163,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	mailEgress, err := egress.New(egress.Config{})
+	mailEgress, err := egress.New(egressConfig(cfg))
 	if err != nil {
 		return fmt.Errorf("server: egress: %w", err)
 	}
@@ -322,7 +322,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	}
 	// Mail: the AN-8 owner alert and the notify.dispatch job (T-1875). The SMTP sender dials through the
 	// egress client; the alert's Renderer needs the tenant, so this comes after the tenant exists.
-	notifyEgress, err := egress.New(egress.Config{})
+	notifyEgress, err := egress.New(egressConfig(cfg))
 	if err != nil {
 		return fmt.Errorf("server: notify egress: %w", err)
 	}

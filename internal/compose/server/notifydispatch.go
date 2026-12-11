@@ -19,6 +19,11 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
+// egressConfig is the operator's egress policy: the allow-list and the extra CA, the same for every client.
+func egressConfig(c config.Config) egress.Config {
+	return egress.Config{Allow: c.EgressAllow, RootCAs: c.EgressRootCAs}
+}
+
 // notifyRenderers are the Renderers by Delivery purpose; a Delivery of any other purpose is given up with
 // delivery.CodeNoRenderer, never retried. A module contributes its purposes through Registrar.Mail; the
 // kernel's own AN-8 owner alert is added here.
