@@ -193,6 +193,7 @@ var (
 	reGCPort         = regexp.MustCompile(`(?::|\b)326[89]\b`)
 	reCmdlet         = regexp.MustCompile(`(?i)\binvoke-expression\b|\binvoke-command\b|\[scriptblock\]::create|\.invokescript|expandstring`)
 	reGoTraceback    = regexp.MustCompile(`GOTRACEBACK\s*[=:]\s*["']?crash`)
+	reSysparmQuery   = regexp.MustCompile(`(?i:sysparm_query)|\^ORDERBY`)
 )
 
 var literalRules = []literalRule{
@@ -217,9 +218,14 @@ var literalRules = []literalRule{
 		Msg: "Content-Disposition is set only by httpx.Attachment (" + refP7 + ".5 rule 5)"},
 	{Rule: "csv-media-type", Equal: []string{"text/csv", ".csv"}, Home: []string{policy.ExportCSV, policy.Httpx}, TestsExempt: true,
 		Msg: "the text/csv media type and the .csv extension are named only in export/csv and httpx (" + refP7 + ".3)"},
+	{Rule: "sysparm-query-literal", Re: reSysparmQuery, Home: []string{queryBuilderHome}, TestsExempt: true,
+		Msg: "no sysparm_query by string formatting: a ServiceNow encoded query is built and applied only by itsm/querybuilder (spec e2-10 §9)"},
 	{Rule: "gotraceback-crash", Re: reGoTraceback, Everywhere: true,
 		Msg: "a crash-mode GOTRACEBACK writes core dumps that carry secrets (" + refTLS + " R7)"},
 }
+
+// queryBuilderHome is the one writer of a ServiceNow encoded query.
+const queryBuilderHome = "internal/modules/itsm/querybuilder"
 
 // featurePackages are the roots in which UAC and groupType bit names and little-endian reads are banned.
 var featurePackages = []string{policy.Modules, policy.AgentMods}
