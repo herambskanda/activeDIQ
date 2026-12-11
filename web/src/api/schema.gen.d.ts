@@ -236,7 +236,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List the caller's connections with their lifecycle state
+         * @description One page of the directory connections of the caller's tenant in every lifecycle state, drafts and verifying ones included, discarded ones excluded. listConnectionHealth answers only for connections that are in service, so this is how a connection that is still being set up is found again. Rows are ordered by createdAt, then id, so the order is stable. A row carries no credential, credential reference, directory identity or bind identity; getConnection reads one connection. The tenant is the authenticated principal's. A caller without connections.read gets 403, never an empty list.
+         */
+        get: operations["listConnections"];
         put?: never;
         /**
          * Create a directory connection (a draft)
@@ -3415,6 +3419,21 @@ export interface components {
          * @enum {string}
          */
         ConnectionLifecycleState: "draft" | "verifying" | "active" | "suspended" | "decommissioning" | "removed" | "discarded" | (string & {});
+        /** @description A page of the tenant's connections. */
+        ConnectionList: {
+            items: components["schemas"]["ConnectionListItem"][];
+            page: components["schemas"]["PageInfo"];
+        };
+        /** @description One connection in the list. Nothing here is a credential, a directory identity or an identity the connection binds as. */
+        ConnectionListItem: {
+            /** Format: date-time */
+            createdAt: string;
+            displayName: string;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["ConnectionKind"];
+            state: components["schemas"]["ConnectionLifecycleState"];
+        };
         /** @description How many connections the tenant has. A count only; no connection is identified. */
         ConnectionSummary: {
             connectionCount: number;
@@ -6903,6 +6922,52 @@ export interface operations {
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
             501: components["responses"]["NotImplemented"];
+        };
+    };
+    listConnections: {
+        parameters: {
+            query?: {
+                /** @description The nextCursor of the previous page. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description The page size. */
+                limit?: components["parameters"]["PageLimit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of connections */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "createdAt": "2026-11-12T08:14:03Z",
+                     *           "displayName": "corp.example.com",
+                     *           "id": "3f0c8a52-6a1e-4c1b-9d57-2a7b1e5c9a10",
+                     *           "kind": "ad_forest",
+                     *           "state": "draft"
+                     *         }
+                     *       ],
+                     *       "page": {
+                     *         "nextCursor": null
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ConnectionList"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
         };
     };
     createConnection: {

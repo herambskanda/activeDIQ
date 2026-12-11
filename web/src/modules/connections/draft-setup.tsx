@@ -124,7 +124,6 @@ export function DraftSetup({
         <li>{t("stepVerify")}</li>
         <li>{t("stepActivate")}</li>
       </ol>
-      <p className="diq-hint">{t("draftKeepAddress")}</p>
       <StepUpField stepUp={stepUp} />
       <div className="cn-actions">
         {mayVerify && (

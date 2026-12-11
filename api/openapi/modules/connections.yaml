@@ -5,6 +5,51 @@
 # credential of ours, so the state it presents is the credential.
 paths:
   /connections:
+    get:
+      tags: [connections]
+      operationId: listConnections
+      summary: List the caller's connections with their lifecycle state
+      description: >-
+        One page of the directory connections of the caller's tenant in every lifecycle state, drafts and
+        verifying ones included, discarded ones excluded. listConnectionHealth answers only for connections
+        that are in service, so this is how a connection that is still being set up is found again. Rows are
+        ordered by createdAt, then id, so the order is stable. A row carries no credential, credential
+        reference, directory identity or bind identity; getConnection reads one connection. The tenant is the
+        authenticated principal's. A caller without connections.read gets 403, never an empty list.
+      x-permission: connections.read
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-002]
+      parameters:
+        - $ref: shared/paging.yaml#/components/parameters/PageCursor
+        - $ref: shared/paging.yaml#/components/parameters/PageLimit
+      responses:
+        "200":
+          description: A page of connections
+          content:
+            application/json:
+              schema:
+                $ref: modules/connections.yaml#/components/schemas/ConnectionList
+              example:
+                items:
+                  - id: 3f0c8a52-6a1e-4c1b-9d57-2a7b1e5c9a10
+                    kind: ad_forest
+                    displayName: corp.example.com
+                    state: draft
+                    createdAt: "2026-11-12T08:14:03Z"
+                page:
+                  nextCursor: null
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
     post:
       tags: [connections]
       operationId: createConnection
@@ -760,6 +805,38 @@ components:
           $ref: modules/connections.yaml#/components/schemas/Connection
         verification:
           $ref: modules/connections.yaml#/components/schemas/ConnectionVerification
+    ConnectionListItem:
+      description: One connection in the list. Nothing here is a credential, a directory identity or an identity the connection binds as.
+      type: object
+      required: [id, kind, displayName, state, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: modules/connections.yaml#/components/schemas/ConnectionKind
+        displayName:
+          type: string
+          maxLength: 200
+        state:
+          $ref: modules/connections.yaml#/components/schemas/ConnectionLifecycleState
+        createdAt:
+          type: string
+          format: date-time
+    ConnectionList:
+      description: A page of the tenant's connections.
+      type: object
+      required: [items, page]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 1000
+          items:
+            $ref: modules/connections.yaml#/components/schemas/ConnectionListItem
+        page:
+          $ref: shared/paging.yaml#/components/schemas/PageInfo
     ConnectionHealthList:
       description: One row per readable connection. Not paged, because a tenant has few connections; at most 256.
       type: object

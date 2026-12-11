@@ -14,7 +14,14 @@ import {
   Table,
 } from "../../ds/components";
 import { AddConnectionSheet } from "./add-connection-sheet";
-import { type ApiClient, countConnections, type Health, listHealth, PERM_MANAGE } from "./api";
+import {
+  type ApiClient,
+  type Health,
+  type Listed,
+  listConnections,
+  listHealth,
+  PERM_MANAGE,
+} from "./api";
 import { FailurePanel } from "./failure-panel";
 import { t } from "./messages";
 import { directoryPath } from "./paths";
@@ -35,15 +42,42 @@ export function healthChip(state: Health["state"]): { tone: ChipTone; text: stri
   }
 }
 
+/** A listed connection; health is absent while it is still being set up. */
+type Row = {
+  readonly id: string;
+  readonly displayName: string;
+  readonly chip: { tone: ChipTone; text: string };
+  readonly health?: Health;
+};
+
+// In-service connections show their health; draft and verifying ones show their lifecycle state.
+function rowsOf(health: readonly Health[], listed: readonly Listed[]): Row[] {
+  const inService = new Set(health.map((h) => h.id));
+  const setups = listed.flatMap((c): Row[] => {
+    if (inService.has(c.id) || (c.state !== "draft" && c.state !== "verifying")) return [];
+    const chip: Row["chip"] =
+      c.state === "draft"
+        ? { tone: "muted", text: t("listDraft") }
+        : { tone: "warn", text: t("stateVerifying") };
+    return [{ id: c.id, displayName: c.displayName, chip }];
+  });
+  const served = health.map((h): Row => ({
+    id: h.id,
+    displayName: h.displayName,
+    chip: healthChip(h.state),
+    health: h,
+  }));
+  return [...served, ...setups].sort((a, b) => a.displayName.localeCompare(b.displayName));
+}
+
 export function ConnectionsPage({ client = api }: { readonly client?: ApiClient }) {
   const load = useCallback(
     async (signal: AbortSignal) => {
-      const [items, total] = await Promise.all([
+      const [health, listed] = await Promise.all([
         listHealth(client, signal),
-        // The count only words the empty state; without it the page claims nothing about drafts.
-        countConnections(client, signal).catch(() => undefined),
+        listConnections(client, signal),
       ]);
-      return { items, total };
+      return { items: rowsOf(health, listed), total: listed.length };
     },
     [client],
   );
@@ -75,8 +109,8 @@ function Rows({
   total,
   add,
 }: {
-  readonly items: readonly Health[];
-  readonly total: number | undefined;
+  readonly items: readonly Row[];
+  readonly total: number;
   readonly add: ReactNode;
 }) {
   if (items.length === 0) {
@@ -87,7 +121,7 @@ function Rows({
       </StatePanel>
     );
   }
-  const hidden = total === undefined ? 0 : total - items.length;
+  const hidden = total - items.length;
   return (
     <>
       {hidden > 0 && <Banner tone="info">{t("unlisted", { n: hidden })}</Banner>}
@@ -104,24 +138,25 @@ function Rows({
             title: (r) => r.displayName,
           },
           {
-            key: "health",
-            header: t("colHealth"),
-            cell: (r) => {
-              const c = healthChip(r.state);
-              return <Chip tone={c.tone}>{c.text}</Chip>;
-            },
+            key: "state",
+            header: t("factState"),
+            cell: (r) => <Chip tone={r.chip.tone}>{r.chip.text}</Chip>,
           },
           {
             key: "sync",
             header: t("colLastSync"),
             mono: true,
-            cell: (r) => (r.lastSyncAt === null ? t("neverSynced") : formatDateTime(r.lastSyncAt)),
+            cell: (r) =>
+              r.health?.lastSyncAt ? formatDateTime(r.health.lastSyncAt) : t("neverSynced"),
           },
           {
             key: "dcs",
             header: t("colDcs"),
             mono: true,
-            cell: (r) => t("dcCount", { reachable: r.dcReachable, total: r.dcTotal }),
+            cell: (r) =>
+              r.health
+                ? t("dcCount", { reachable: r.health.dcReachable, total: r.health.dcTotal })
+                : t("noDcCount"),
           },
         ]}
       />

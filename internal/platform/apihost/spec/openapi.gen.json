@@ -1739,6 +1739,61 @@
         "x-activediq-enum": "open",
         "x-activediq-tag": "connections"
       },
+      "ConnectionList": {
+        "additionalProperties": false,
+        "description": "A page of the tenant's connections.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionListItem"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "items",
+          "page"
+        ],
+        "type": "object",
+        "x-activediq-tag": "connections"
+      },
+      "ConnectionListItem": {
+        "additionalProperties": false,
+        "description": "One connection in the list. Nothing here is a credential, a directory identity or an identity the connection binds as.",
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "displayName": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ConnectionKind"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ConnectionLifecycleState"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "displayName",
+          "state",
+          "createdAt"
+        ],
+        "type": "object",
+        "x-activediq-tag": "connections"
+      },
       "ConnectionSummary": {
         "additionalProperties": false,
         "description": "How many connections the tenant has. A count only; no connection is identified.",
@@ -10472,6 +10527,71 @@
       }
     },
     "/connections": {
+      "get": {
+        "description": "One page of the directory connections of the caller's tenant in every lifecycle state, drafts and verifying ones included, discarded ones excluded. listConnectionHealth answers only for connections that are in service, so this is how a connection that is still being set up is found again. Rows are ordered by createdAt, then id, so the order is stable. A row carries no credential, credential reference, directory identity or bind identity; getConnection reads one connection. The tenant is the authenticated principal's. A caller without connections.read gets 403, never an empty list.",
+        "operationId": "listConnections",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PageCursor"
+          },
+          {
+            "$ref": "#/components/parameters/PageLimit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "items": [
+                    {
+                      "createdAt": "2026-11-12T08:14:03Z",
+                      "displayName": "corp.example.com",
+                      "id": "3f0c8a52-6a1e-4c1b-9d57-2a7b1e5c9a10",
+                      "kind": "ad_forest",
+                      "state": "draft"
+                    }
+                  ],
+                  "page": {
+                    "nextCursor": null
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionList"
+                }
+              }
+            },
+            "description": "A page of connections"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "List the caller's connections with their lifecycle state",
+        "tags": [
+          "connections"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "connections.read"
+      },
       "post": {
         "description": "Creates a connection in the draft state (DM-10, spec L1) and answers it with its id. Nothing is read from the directory and nothing is activated: the connection has no directoryIdentity until a verification (verifyConnection) reads it. The connection binds an existing directory credential when credentialId is supplied (a gMSA, a keytab reference or an Entra certificate registered through the credential flow), otherwise the server generates a connector-local reference (AD forests only; the keytab stays on the connector host). This operation never accepts a password, keytab or key, so a secret cannot travel in this body. An AD forest needs transport ldaps or starttls, and an Entra tenant takes none. There is no option to skip certificate validation. Needs a fresh step-up (TM section 7.4, directory credential or connection changes). The Idempotency-Key is the request ID of the audit event: a retry with the same key and body answers the connection already created and changes nothing, and the same key with a different body is refused. A credential that does not exist, or that another connection already binds, answers 400 with a per-field error.",
         "operationId": "createConnection",

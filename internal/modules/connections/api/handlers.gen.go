@@ -405,6 +405,74 @@ func (o ListConnectionHealth200) ResponseBody() any                { return o.Bo
 func (ListConnectionHealth200) ResponseHeaders() map[string]string { return nil }
 func (ListConnectionHealth200) isListConnectionHealthOutput()      {}
 
+// ListConnectionsInput is the decoded input of listConnections: path, query and header parameters, then the body.
+type ListConnectionsInput struct {
+	Cursor *apitypes.Cursor // query "cursor"
+	Limit  *int64           // query "limit"
+}
+
+func (in *ListConnectionsInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+	{
+		vs := r.Query["cursor"]
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InQuery, jsontext.Pointer("cursor"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			var e apitypes.Cursor
+			e = apitypes.Cursor(s)
+			in.Cursor = &e
+		}
+	}
+	{
+		vs := r.Query["limit"]
+		switch {
+		case len(vs) > 1:
+			errs.Add(apitypes.InQuery, jsontext.Pointer("limit"), apitypes.CodeType, "parameter must not repeat")
+		case len(vs) == 1 && vs[0] != "":
+			s := vs[0]
+			var e int64
+			if x, err := apitypes.ParseInt(s); err != nil {
+				errs.Add(apitypes.InQuery, jsontext.Pointer("limit"), apitypes.CodeType, "expected a valid value")
+			} else {
+				e = int64(x)
+			}
+			in.Limit = &e
+		}
+	}
+}
+
+func (in *ListConnectionsInput) BodyTarget() any { return nil }
+
+func (in *ListConnectionsInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+	if in.Cursor != nil {
+		apitypes.CheckLen(errs, apitypes.InQuery, jsontext.Pointer("cursor"), string((*in.Cursor)), 1, 1024)
+	}
+	if in.Limit != nil {
+		apitypes.CheckInt(errs, apitypes.InQuery, jsontext.Pointer("limit"), int64((*in.Limit)), 1, 1000)
+	}
+}
+
+func (in *ListConnectionsInput) DestroySecrets() {}
+
+// ListConnectionsOutput is one of the responses listConnections declares. Errors are returned as the error value.
+type ListConnectionsOutput interface {
+	apihost.Response
+	isListConnectionsOutput()
+}
+
+// ListConnections200 is the 200 response.
+type ListConnections200 struct {
+	Body ConnectionList
+}
+
+func (ListConnections200) StatusCode() int                    { return 200 }
+func (o ListConnections200) ResponseBody() any                { return o.Body }
+func (ListConnections200) ResponseHeaders() map[string]string { return nil }
+func (ListConnections200) isListConnectionsOutput()           {}
+
 // SetTakeoverAttestationMaxAgeInput is the decoded input of setTakeoverAttestationMaxAge: path, query and header parameters, then the body.
 type SetTakeoverAttestationMaxAgeInput struct {
 	ConnectionID apitypes.UUID // path "connectionId"
@@ -582,6 +650,7 @@ type Handlers interface {
 	GetConnectionSummary(ctx context.Context, in GetConnectionSummaryInput) (GetConnectionSummaryOutput, error)
 	IssueConnectorToken(ctx context.Context, in IssueConnectorTokenInput) (IssueConnectorTokenOutput, error)
 	ListConnectionHealth(ctx context.Context, in ListConnectionHealthInput) (ListConnectionHealthOutput, error)
+	ListConnections(ctx context.Context, in ListConnectionsInput) (ListConnectionsOutput, error)
 	SetTakeoverAttestationMaxAge(ctx context.Context, in SetTakeoverAttestationMaxAgeInput) (SetTakeoverAttestationMaxAgeOutput, error)
 	StartTakeoverAttestation(ctx context.Context, in StartTakeoverAttestationInput) (StartTakeoverAttestationOutput, error)
 	VerifyConnection(ctx context.Context, in VerifyConnectionInput) (VerifyConnectionOutput, error)
@@ -703,6 +772,22 @@ func Bind(h Handlers) apihost.TagHandlers {
 				}
 				if out == nil {
 					return nil, fmt.Errorf("ListConnectionHealth returned no output and no error")
+				}
+				return out, nil
+			}),
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "listConnections", Tag: "connections", Method: "GET", Path: "/connections",
+			Permission: "connections.read", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "read", MaxBody: 0, Body: apihost.BodyNone, MediaType: "", Secret: false,
+		},
+			func() apihost.Input { return new(ListConnectionsInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.ListConnections(ctx, *in.(*ListConnectionsInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("ListConnections returned no output and no error")
 				}
 				return out, nil
 			}),

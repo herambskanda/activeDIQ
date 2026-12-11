@@ -410,7 +410,7 @@ func (h *AttestHandlers) alreadyActive(ctx context.Context, tid tenant.ID, c con
 const maxHealthRows = 256
 
 // ListConnectionHealth implements api.Handlers: one row per active or suspended connection. A draft has
-// no health, so it has no row.
+// no health, so it has no row; listConnections lists it.
 func (h *AttestHandlers) ListConnectionHealth(ctx context.Context, _ api.ListConnectionHealthInput) (api.ListConnectionHealthOutput, error) {
 	tid, _, _, err := sessionRequest(ctx)
 	if err != nil {

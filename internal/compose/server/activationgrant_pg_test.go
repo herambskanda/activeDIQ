@@ -63,6 +63,7 @@ func (rootFacts) Facts(_ context.Context, _ authority.Pins, q authority.FactsQue
 }
 
 type grantEnv struct {
+	d      *storetest.Database
 	db     *store.DB
 	ten    tenant.ID
 	reg    *connection.Registry
@@ -82,8 +83,9 @@ type grantEnv struct {
 func newGrantEnv(t *testing.T, s *storetest.Server, verify connection.ConnectorClient) *grantEnv {
 	t.Helper()
 	ctx := context.Background()
-	db, ten, _ := hardeningDB(t, s, 0)
-	e := &grantEnv{db: db, ten: ten, reg: connection.NewRegistry(db), sink: &grantSink{}, log: &bytes.Buffer{}}
+	d := s.NewMigratedDatabase(t)
+	db, ten, _ := hardeningOn(t, d, 0)
+	e := &grantEnv{d: d, db: db, ten: ten, reg: connection.NewRegistry(db), sink: &grantSink{}, log: &bytes.Buffer{}}
 	src := fixedConnectorSource{&passingConnector{}}
 	if verify == nil {
 		vopts, err := verifyOptions(src)

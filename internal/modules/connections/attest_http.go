@@ -128,7 +128,7 @@ type AttestHandlers struct {
 	Log      *slog.Logger // nil: slog.Default()
 	DB       TxRunner     // the tenant-scoped reads (getConnectionSummary); nil refuses with 500
 
-	// The connection routes (createConnection to listConnectionHealth). A nil one refuses with 500.
+	// The connection routes (listConnections to listConnectionHealth). A nil one refuses with 500.
 	Registry  *connection.Registry
 	Lifecycle *connection.LateService
 	Inventory *inventory.Reader

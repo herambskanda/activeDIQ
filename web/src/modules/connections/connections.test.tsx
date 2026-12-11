@@ -37,6 +37,16 @@ const healthRow = {
   dcTotal: 2,
 };
 
+const listed = (items: unknown[] = []) => ({ body: { items, page: { nextCursor: null } } });
+const listRow = (state: string, over: Record<string, unknown> = {}) => ({
+  id: ID,
+  kind: "ad_forest",
+  displayName: "corp.lab.test",
+  state,
+  createdAt: "2026-11-15T13:40:00Z",
+  ...over,
+});
+
 type Answer = { status?: number; body: unknown };
 let answers: Record<string, Answer | (() => Answer)>;
 let calls: { key: string; headers: Headers; body: string; cache: RequestCache }[];
@@ -99,33 +109,54 @@ describe("connections module", () => {
 describe("list", () => {
   it("shows the empty state only when the tenant has no connection", async () => {
     answers["GET /connections/health"] = { body: { items: [] } };
-    answers["GET /connections/summary"] = { body: { connectionCount: 0 } };
+    answers["GET /connections"] = listed();
     await show(<ConnectionsPage client={client} />);
     expect(text()).toContain("No directory is connected yet");
   });
 
-  it("does not claim there is none when drafts exist", async () => {
+  it("lists draft and verifying connections with their state, across pages", async () => {
+    const draft = "33333333-3333-4333-8333-333333333333";
+    const pages = [
+      {
+        items: [listRow("draft", { id: draft, displayName: "a.lab.test" })],
+        page: { nextCursor: "c2" },
+      },
+      {
+        items: [listRow("verifying", { displayName: "b.lab.test" })],
+        page: { nextCursor: null },
+      },
+    ];
     answers["GET /connections/health"] = { body: { items: [] } };
-    answers["GET /connections/summary"] = { body: { connectionCount: 1 } };
+    answers["GET /connections"] = () => ({ body: pages.shift() });
     await show(<ConnectionsPage client={client} />);
-    expect(text()).not.toContain("No directory is connected yet");
-    expect(text()).toContain("Drafts are not listed");
+    const rows = [...host.querySelectorAll("tbody tr")].map((r) => r.textContent);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain("Draft - not verified");
+    expect(rows[1]).toContain("Verifying");
+    expect(host.querySelector("tbody a")?.getAttribute("href")).toBe(
+      `/settings/directories/${draft}`,
+    );
+    expect(text()).not.toContain("not listed");
   });
 
   it("renders health rows from the API and says how many are not listed", async () => {
     answers["GET /connections/health"] = { body: { items: [healthRow] } };
-    answers["GET /connections/summary"] = { body: { connectionCount: 3 } };
+    answers["GET /connections"] = listed([
+      listRow("active"),
+      listRow("decommissioning", { id: "33333333-3333-4333-8333-333333333333" }),
+    ]);
     await show(<ConnectionsPage client={client} />);
     expect(host.querySelector("tbody a")?.getAttribute("href")).toBe(`/settings/directories/${ID}`);
+    expect(host.querySelectorAll("tbody tr")).toHaveLength(1);
     expect(text()).toContain("Lagging");
     expect(text()).toContain("Not synced yet");
     expect(text()).toContain("1 of 2");
-    expect(text()).toContain("2 connections are not listed");
+    expect(text()).toContain("1 connection is being removed and not listed");
   });
 
   it("names the problem title on 403, with no retry", async () => {
     answers["GET /connections/health"] = problem(403, "You may not read connections");
-    answers["GET /connections/summary"] = { body: { connectionCount: 0 } };
+    answers["GET /connections"] = listed();
     await show(<ConnectionsPage client={client} />);
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(
       "You may not read connections",
@@ -156,7 +187,7 @@ describe("add sheet", () => {
   it("is offered only to a session that may manage connections", async () => {
     answers["GET /auth/session"] = session();
     answers["GET /connections/health"] = { body: { items: [] } };
-    answers["GET /connections/summary"] = { body: { connectionCount: 0 } };
+    answers["GET /connections"] = listed();
     await show(<ConnectionsPage client={client} />);
     expect(document.querySelector("button")).toBeNull();
   });
@@ -164,7 +195,7 @@ describe("add sheet", () => {
   it("asks for the code on step-up, then creates with the same request ID and opens the draft", async () => {
     answers["GET /auth/session"] = session("connections.manage");
     answers["GET /connections/health"] = { body: { items: [] } };
-    answers["GET /connections/summary"] = { body: { connectionCount: 0 } };
+    answers["GET /connections"] = listed();
     let fresh = false;
     answers["POST /connections"] = () =>
       fresh

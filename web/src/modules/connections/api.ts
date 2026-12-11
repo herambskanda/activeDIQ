@@ -8,6 +8,7 @@ type S = components["schemas"];
 
 export type Connection = S["Connection"];
 export type Health = S["ConnectionHealth"];
+export type Listed = S["ConnectionListItem"];
 export type ConnectorToken = S["ConnectorToken"];
 export type Verification = S["ConnectionVerification"];
 export type Create = S["ConnectionCreate"];
@@ -18,16 +19,27 @@ export const PERM_MANAGE = "connections.manage";
 export const PERM_VERIFY = "connections.verify";
 export const PERM_ENROL = "fleet.enrollment.issue";
 
-/** One row per active or suspended connection the caller may read. The API lists no drafts. */
+/** One row per active or suspended connection the caller may read; a draft has no health. */
 export async function listHealth(client: ApiClient, signal?: AbortSignal): Promise<Health[]> {
   const list = await unwrap(client.GET("/connections/health", { ...(signal ? { signal } : {}) }));
   return list.items;
 }
 
-/** How many connections the tenant has, drafts included. */
-export async function countConnections(client: ApiClient, signal?: AbortSignal): Promise<number> {
-  const s = await unwrap(client.GET("/connections/summary", { ...(signal ? { signal } : {}) }));
-  return s.connectionCount;
+/** Every connection the caller may read, drafts included: all pages of the cursor-paged list. */
+export async function listConnections(client: ApiClient, signal?: AbortSignal): Promise<Listed[]> {
+  const items: Listed[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: S["ConnectionList"] = await unwrap(
+      client.GET("/connections", {
+        params: { query: cursor === null ? {} : { cursor } },
+        ...(signal ? { signal } : {}),
+      }),
+    );
+    items.push(...page.items);
+    cursor = page.page.nextCursor;
+  } while (cursor !== null);
+  return items;
 }
 
 export function getConnection(
