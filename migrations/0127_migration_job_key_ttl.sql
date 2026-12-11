@@ -1,4 +1,4 @@
--- 0126_migration_job_key_ttl: the importer feature switch, the per-job quarantine key and the job TTL
+-- 0127_migration_job_key_ttl: the importer feature switch, the per-job quarantine key and the job TTL
 -- (M2c-F5 S1; spec e2-11 §2a items 2-4, §6.4a.6, AC-15, AC-15a, AC-15b; DM-91, DM-95). Owner:
 -- internal/modules/migration. Two tenant tables with forced RLS.
 --

@@ -42,6 +42,19 @@ type AbortOutcome struct {
 	State string `json:"state"`
 }
 
+// applyAbort is named, not a literal in AbortJob, so the O3 guard can see that the write runs in a step.
+func applyAbort(ctx context.Context, s step.Step, p operation.TypedStep[abortPayload]) (AbortOutcome, error) {
+	if err := abortJob(ctx, s, p.Payload.JobID); err != nil {
+		return AbortOutcome{}, err
+	}
+	// The key goes in the same transaction as the state (spec §6.4a.6): a job never ends with its
+	// key alive, and an aborted job never has a key that was not destroyed.
+	if err := shredJobKey(ctx, s.Tx(), p.Payload.Tenant, p.Payload.JobID, p.Payload.Reason, time.Now()); err != nil {
+		return AbortOutcome{}, err
+	}
+	return AbortOutcome{State: "cancelled"}, nil
+}
+
 // AbortJob builds the migration.job.abort Action.
 func AbortJob() (operation.Action, error) {
 	return operation.Define(operation.Typed[AbortJobInput, abortPayload, AbortOutcome]{
@@ -90,17 +103,7 @@ func AbortJob() (operation.Action, error) {
 				Payload: abortPayload{Tenant: tid, JobID: in.JobID, Reason: in.Reason},
 			}}, nil
 		},
-		Apply: func(ctx context.Context, s step.Step, p operation.TypedStep[abortPayload]) (AbortOutcome, error) {
-			if err := abortJob(ctx, s, p.Payload.JobID); err != nil {
-				return AbortOutcome{}, err
-			}
-			// The key goes in the same transaction as the state (spec §6.4a.6): a job never ends with its
-			// key alive, and an aborted job never has a key that was not destroyed.
-			if err := shredJobKey(ctx, s.Tx(), p.Payload.Tenant, p.Payload.JobID, p.Payload.Reason, time.Now()); err != nil {
-				return AbortOutcome{}, err
-			}
-			return AbortOutcome{State: "cancelled"}, nil
-		},
+		Apply: applyAbort,
 		Verify: func(ctx context.Context, s step.Step, p operation.TypedStep[abortPayload], o AbortOutcome) (operation.Verdict, error) {
 			j, found, err := getJob(ctx, s.Tx(), p.Payload.JobID)
 			if err != nil {

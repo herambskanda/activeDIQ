@@ -250,11 +250,10 @@ func expiredJobs(ctx context.Context, tx store.Tx, tenantID string, now time.Tim
 
 // abortJob moves an active job to its final `cancelled` state.
 func abortJob(ctx context.Context, s step.Step, jobID string) error {
-	tx := s.Tx()
-	if tx == nil {
+	if s.Tx() == nil {
 		return errors.New("migration: no step transaction")
 	}
-	tag, err := tx.Exec(ctx, `UPDATE public.migration_jobs SET state = 'cancelled', finished_at = now()
+	tag, err := s.Tx().Exec(ctx, `UPDATE public.migration_jobs SET state = 'cancelled', finished_at = now()
 		WHERE job_id = $1::uuid AND state IN ('quarantined', 'running')`, jobID)
 	if err != nil {
 		return fmt.Errorf("migration: abort job: %w", err)
