@@ -16,7 +16,6 @@ export const catalogue = defineCatalogue("directory", {
   colStatus: "Status",
   clearSearch: "Clear search",
   queryTooLong: "Search text can be at most {max, number} characters.",
-  queryRefused: "Search text can't contain ( ) * \\ & | = ! < > ~ or control characters.",
   deniedTitle: "You don't have permission to search users",
   deniedDetail:
     "Searching directory users needs the directory.read permission. Ask an administrator to grant it.",

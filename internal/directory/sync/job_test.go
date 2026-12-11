@@ -257,9 +257,9 @@ func TestSyncFullRenewsAndAbortsOnLoss(t *testing.T) {
 		fo := twoDomains()
 		f := newFake(fo.doms...)
 		r := e.rig(t, f, ncA)
-		// The TTL is generous (renewal every TTL/3 = 1.3 s, so a renewal may be starved for nearly 4 s before
+		// The TTL is generous (renewal every TTL/3 = 3.3 s, so a renewal may be starved for over 6 s before
 		// the lease lapses) so a loaded host cannot make the lease lapse between two renewals.
-		const ttl = 4 * time.Second
+		const ttl = 10 * time.Second
 		j := e.jobRig(t, r.eng, "node-1", ttl)
 
 		// A read longer than the TTL: the renewal keeps the lease. The read does not sleep a fixed time: it
@@ -299,17 +299,22 @@ func TestSyncFullRenewsAndAbortsOnLoss(t *testing.T) {
 		fo := twoDomains()
 		f := newFake(fo.doms...)
 		r := e.rig(t, f, ncA)
-		j := e.jobRig(t, r.eng, "node-1", 600*time.Millisecond)
+		// The TTL is long enough that only the forced expiry below can lose the lease; renewal ticks every 2 s.
+		j := e.jobRig(t, r.eng, "node-1", 6*time.Second)
 
 		// The lease is taken from under the run (its row expires, as after a stalled node): the next renewal
-		// is ErrLeaseLost and the run stops.
+		// is ErrLeaseLost and the run stops. The read holds until the run's context is cancelled by that.
 		var once gosync.Once
-		f.onBatch = func() {
+		f.onBatchCtx = func(ctx context.Context) {
 			once.Do(func() {
 				if err := jobstest.ExpireLeases(e.d.ExecOwner, cursorLeases(t)); err != nil {
 					t.Error(err)
 				}
-				time.Sleep(900 * time.Millisecond)
+				select {
+				case <-ctx.Done():
+				case <-time.After(time.Minute):
+					t.Error("the renewal did not stop the run after its lease expired")
+				}
 			})
 		}
 		j.enqueue(t)

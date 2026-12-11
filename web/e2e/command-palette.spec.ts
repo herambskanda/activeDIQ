@@ -14,7 +14,7 @@ const searchResultsFixture = () => ({
       count: 2,
       items: [
         {
-          objectId: "u-exact",
+          objectId: "00000000-0000-4000-8000-00000000000a",
           type: "users",
           displayName: "Ada Lovelace",
           samAccountName: "alovelace",
@@ -144,9 +144,9 @@ test("Universal directory search shows grouped results with exact hit first, chi
   await page.screenshot({ path: `${EVIDENCE}/palette-results-grouped.png` });
   await noCriticalViolations(page);
 
-  // Press Enter on the exact hit -> navigates to /directory/users?q=alovelace
+  // Press Enter on the exact hit -> that user's object page
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/directory\/users\?q=alovelace/);
+  await expect(page).toHaveURL(/\/directory\/users\/00000000-0000-4000-8000-00000000000a$/);
   await page.screenshot({ path: `${EVIDENCE}/palette-exact-navigation.png` });
 });
 

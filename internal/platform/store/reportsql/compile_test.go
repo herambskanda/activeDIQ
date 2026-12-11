@@ -440,6 +440,34 @@ func TestCompile_subjects_need_the_t_anchor_and_bind_ids(t *testing.T) {
 	}
 }
 
+// T-2627 S2: search's status read adds Subjects to an IN filter for the index. That is sound only if Subjects
+// adds one bare conjunct and changes nothing else, the scope predicate included.
+func TestCompile_subjects_add_one_bare_conjunct_and_nothing_else(t *testing.T) {
+	s := authztest.ReadScope(grant([]authz.ScopeTerm{term(authz.TermSubtree, 1, 2)}))
+	q, ds := resolve(t, report.RunParams{Subjects: []authz.ObjectID{oid(5), oid(6)}})
+	with, err := reportsql.Compile(q, ds, s, in())
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Subjects = nil
+	without, err := reportsql.Compile(q, ds, s, in())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conjunct := regexp.MustCompile(` AND \("t"\.[a-z_"]+ = ANY\(\$\d+(::uuid\[\])?\)\)`)
+	if n := len(conjunct.FindAllString(reportsql.SQL(with), -1)); n != 1 {
+		t.Fatalf("subject conjuncts = %d, want 1: %s", n, reportsql.SQL(with))
+	}
+	param := regexp.MustCompile(`\$\d+`)
+	got := param.ReplaceAllString(conjunct.ReplaceAllString(reportsql.SQL(with), ""), "$$")
+	if want := param.ReplaceAllString(reportsql.SQL(without), "$$"); got != want {
+		t.Fatalf("Subjects changed more than its conjunct:\n%s\n%s", got, want)
+	}
+	if len(reportsql.Args(with)) != len(reportsql.Args(without))+1 {
+		t.Fatalf("args = %d with, %d without", len(reportsql.Args(with)), len(reportsql.Args(without)))
+	}
+}
+
 func TestCompile_limit_is_bound_and_top_wins_when_smaller(t *testing.T) {
 	s := authztest.ReadScope(grant([]authz.ScopeTerm{term(authz.TermSubtree, 1, 2)}))
 	q, ds := resolve(t, report.RunParams{})
