@@ -76,8 +76,9 @@ func TestConnectionActionsAuthorisedByRealAuthorizer(t *testing.T) {
 		}
 		created, _ := json.Marshal(map[string]any{"connection_id": "7d5f9c1e-2a4b-4c8d-9e0f-1a2b3c4d5e6f", "kind": "ad_forest",
 			"display_name": "second", "transport": "ldaps", "credential_id": string(e.conn.CredentialID), "generate": false})
+		const rowID = "9f7b1e30-4c6d-4e0f-902b-3c4d5e6f7081"
 		token, _ := json.Marshal(map[string]string{"connection_id": string(e.conn.ID), "component_id": "8e6a0d2f-3b5c-4d9e-8f1a-2b3c4d5e6f70",
-			"token_id": "9f7b1e30-4c6d-4e0f-902b-3c4d5e6f7081", "token_sha256": hex.EncodeToString([]byte(strings.Repeat("k", 32)))})
+			"token_id": rowID, "token_sha256": hex.EncodeToString([]byte(strings.Repeat("k", 32)))})
 		for n, c := range []struct {
 			action operation.ActionID
 			input  []byte
