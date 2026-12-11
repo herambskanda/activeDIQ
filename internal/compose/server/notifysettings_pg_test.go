@@ -110,7 +110,53 @@ func TestGetNotifySettings_RBAC(t *testing.T) {
 		if code, body := get(nmOwner, r.b); code != http.StatusForbidden || strings.Contains(body, "ok.example") {
 			t.Errorf("A's owner in B: %d %s", code, body)
 		}
+		// An API token of the owner reads nothing: the read is personal to an account.
+		tok := httptest.NewRequest("GET", "/api/v1/notify/settings", nil)
+		tok.Header.Set("X-Who", nmOwner)
+		tok.Header.Set("X-Tenant", r.a.String())
+		tok.RemoteAddr = "203.0.113.7:4444"
+		w := httptest.NewRecorder()
+		tokenSrv, err := apihost.Build(doc, tags, pol, cat, apihost.Ports{Authn: tokenDoor{}, Authz: consoleAuthz{az, cat}, Limits: door, StepUp: door})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokenSrv.ServeHTTP(w, tok)
+		if w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "ok.example") {
+			t.Errorf("token principal: %d %s", w.Code, w.Body.String())
+		}
+		// A change aimed at another tenant is refused and changes neither tenant.
+		put := func(who string, tn tenant.ID) int {
+			req := httptest.NewRequest("PUT", "/api/v1/notify/settings", strings.NewReader(`{"allowedDomains":["evil.example"]}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Who", who)
+			req.Header.Set("X-Tenant", tn.String())
+			req.RemoteAddr = "203.0.113.7:4444"
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, req)
+			return w.Code
+		}
+		if code := put(nmOwner, r.b); code != http.StatusForbidden {
+			t.Errorf("A's owner changing B: %d, want 403", code)
+		}
+		if code := put(nmOwnerB, r.a); code != http.StatusForbidden {
+			t.Errorf("B's owner changing A: %d, want 403", code)
+		}
+		if code, body := get(nmOwner, r.a); code != http.StatusOK || strings.Contains(body, "evil.example") || !strings.Contains(body, "ok.example") {
+			t.Errorf("A after the refused changes: %d %s", code, body)
+		}
+		if code, body := get(nmOwnerB, r.b); code != http.StatusOK || strings.TrimSpace(body) != `{"allowedDomains":[]}` {
+			t.Errorf("B after the refused changes: %d %s", code, body)
+		}
 	})
+}
+
+// tokenDoor is rptDoor with the caller authenticated by an API token instead of a console session.
+type tokenDoor struct{ rptDoor }
+
+func (d tokenDoor) Authenticate(r *http.Request) (apihost.Principal, error) {
+	p, err := d.rptDoor.Authenticate(r)
+	p.Kind, p.SessionID = apihost.KindToken, ""
+	return p, err
 }
 
 // An existing tenant gets the new grant on the next start; a further start changes nothing.
