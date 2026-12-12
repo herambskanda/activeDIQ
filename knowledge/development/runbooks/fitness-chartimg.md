@@ -30,7 +30,7 @@ the linux/arm64 job, has run green on main and the arm64 numbers are recorded be
 
 - `TestDump` (`diff_test.go`): with `CHARTIMG_DUMP=dir` writes `<type>_<state>.rgba` (raw RGBA, `/` becomes `_`) per corpus case.
   The tool adds `meta.json` (`go`, `goos`, `goarch`, `tags`). `go test -tags noasm` and `-exec` pass through.
-- `testdata/golden.json`: `{"go_version":"go1.27.4 amd64","sha256_rgba":{"bar/1000-groups":...}}`. Regenerate with
+- `testdata/golden.json`: `{"go_version":"go1.27.5 amd64","sha256_rgba":{"bar/1000-groups":...}}`. Regenerate with
   `go test ./internal/platform/chartimg -run '^TestGolden$' -update`, a deliberate reviewed change (a Go bump needs it even
   when the pixels do not change: only the version stamp moves).
 - Fonts are pinned by `TestFontFilesPinned` (SHA-256 of the three TTFs, OFL texts present); CI5 runs it.

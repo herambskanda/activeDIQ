@@ -92,8 +92,9 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return fmt.Errorf("server: rate limiter: %w", err)
 	}
-	// The operation runner, its audit chainer and live facts. The registry is empty until modules
-	// contribute Actions; boot still asserts the minter and the wiring.
+	// The operation runner, its audit chainer and live facts. The registry starts empty and is bound to
+	// the modules' Actions after they boot (their services take the runner); boot still asserts the
+	// minter and the wiring.
 	reg, err := operation.NewRegistry()
 	if err != nil {
 		return fmt.Errorf("server: operation registry: %w", err)
@@ -164,7 +165,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	mailEgress, err := egress.New(egress.Config{})
+	mailEgress, err := egress.New(egressConfig(cfg))
 	if err != nil {
 		return fmt.Errorf("server: egress: %w", err)
 	}
@@ -189,6 +190,9 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	contrib, _, err := bootModules(ctx, deps, caps, dirSvc, owners.Lookup)
 	if err != nil {
 		return fmt.Errorf("server: boot modules: %w", err)
+	}
+	if err := bindActions(reg, contrib); err != nil {
+		return err
 	}
 	// What Fleet.Tunnel needs, around the same hub the connector source reads through. With no fleet
 	// listener configured no component can attach and a directory target fails closed at the tunnel
@@ -339,7 +343,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	}
 	// Mail: the AN-8 owner alert and the notify.dispatch job (T-1875). The SMTP sender dials through the
 	// egress client; the alert's Renderer needs the tenant, so this comes after the tenant exists.
-	notifyEgress, err := egress.New(egress.Config{})
+	notifyEgress, err := egress.New(egressConfig(cfg))
 	if err != nil {
 		return fmt.Errorf("server: notify egress: %w", err)
 	}

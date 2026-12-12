@@ -42,8 +42,17 @@ type Content struct {
 	Attachments []mail.Attachment
 }
 
+// Refused is a Renderer's answer for a Delivery that must no longer be sent: what it was made from is gone,
+// or the people it names may no longer send or receive it. The dispatcher gives it up at once with Code (a
+// stable snake_case code) and never retries it. Any other Renderer error is retried.
+type Refused struct{ Code string }
+
+// Error implements error.
+func (r Refused) Error() string { return "delivery: refused: " + r.Code }
+
 // Renderer produces the content of a Delivery from its purpose, template version and variable
-// references. A Renderer must be safe to call again for the same Delivery: a retry renders anew.
+// references. A Renderer must be safe to call again for the same Delivery: a retry renders anew, and
+// re-checks then that the message may still be sent (Refused).
 type Renderer interface {
 	Render(ctx context.Context, tx store.Tx, d Delivery) (Content, error)
 }
@@ -256,6 +265,11 @@ func (d *Dispatcher) attempt(ctx context.Context, t tenant.ID, lease time.Durati
 		}
 		to = addr
 		c, err := r.Render(ctx, tx, del)
+		var refused Refused
+		if errors.As(err, &refused) {
+			o.code, o.perm = refused.Code, true
+			return nil
+		}
 		if err != nil {
 			o.code = CodeRenderFailed
 			return nil

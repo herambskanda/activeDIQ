@@ -1,9 +1,11 @@
 package migration
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -55,6 +57,9 @@ type UploadResult struct {
 //   - Rejected uploads are bounded per tenant (MaxRejectedPerWindow per RejectedWindow): over the bound
 //     the upload is refused with ErrRejectedBudget before any byte is read, and nothing is written.
 func (s *Service) Upload(ctx context.Context, t tenant.ID, actor authority.Chain, sink QuarantineSink, in UploadInput) (UploadResult, error) {
+	if err := s.Validate(); err != nil {
+		return UploadResult{}, err
+	}
 	max, _ := in.SourceKind.Limit()
 	if _, err := SizeGate(in.SourceKind, 0); err != nil {
 		return UploadResult{}, err
@@ -86,13 +91,43 @@ func (s *Service) Upload(ctx context.Context, t tenant.ID, actor authority.Chain
 	if err != nil {
 		return UploadResult{}, err
 	}
-	w, err := sink.Begin(ctx, t.String(), jobID)
+	// The header comes first. Its first bytes are read into memory and checked for a secret column before the
+	// quarantine object is opened or a key is made, so a refused file has had no byte written anywhere
+	// (spec §6.4a.1, AC-15a). The rest of the stream follows the same capped path as before.
+	head := make([]byte, HeaderWindow)
+	hn, err := io.ReadFull(in.Body, head)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return UploadResult{}, fmt.Errorf("migration: upload stream: %w", err)
+	}
+	head = head[:hn]
+	defer clear(head) // plaintext of the file's first bytes
+	err = CheckSecretHeader(in.SourceKind, head)
 	if err != nil {
+		var sc *SecretColumnError
+		if !errors.As(err, &sc) {
+			return UploadResult{}, err
+		}
+		// A refused secret column is an audited, budgeted event: a rejected job with no byte stored.
+		sub.SizeBytes, sub.Refusal, sub.RefusedLabel = int64(hn), RefusalSecretColumn, sc.Label()
+		j, subErr := s.SubmitJob(ctx, t, actor, sub)
+		if subErr != nil && !errors.Is(subErr, ErrSizeLimit) {
+			return UploadResult{Job: j}, subErr // the budget or a quota: the refusal stands, the record did not
+		}
+		return UploadResult{Job: j}, err
+	}
+	jk, err := s.newJobKey(ctx, t, jobID)
+	if err != nil {
+		return UploadResult{}, err
+	}
+	qw, err := sink.Begin(ctx, t.String(), jobID)
+	if err != nil {
+		jk.destroy()
 		return UploadResult{}, fmt.Errorf("migration: open quarantine: %w", err)
 	}
+	w := newSealWriter(qw, jk, t, jobID) // owns jk: Commit and Abort destroy it
 	h := sha256.New()
 	// max+1 bytes at most: reading one more than the limit is what proves the stream is over it.
-	n, copyErr := io.Copy(io.MultiWriter(w, h), io.LimitReader(in.Body, max+1))
+	n, copyErr := io.Copy(io.MultiWriter(w, h), io.LimitReader(io.MultiReader(bytes.NewReader(head), in.Body), max+1))
 	if copyErr != nil {
 		_ = w.Abort()
 		return UploadResult{}, fmt.Errorf("migration: upload stream: %w", copyErr)
@@ -108,11 +143,27 @@ func (s *Service) Upload(ctx context.Context, t tenant.ID, actor authority.Chain
 		return UploadResult{}, fmt.Errorf("migration: commit quarantine: %w", err)
 	}
 	sum := h.Sum(nil)
+	ttl := s.ttl()
 	sub.JobID, sub.SizeBytes, sub.SourceSHA256 = jobID, n, hex.EncodeToString(sum)
 	j, err := s.SubmitJob(ctx, t, actor, sub)
 	if err != nil {
 		_ = w.Abort()
 		return UploadResult{Job: j}, err
+	}
+	// The wrapped key is stored outside the operation kernel so that no kernel table, plan or payload ever
+	// holds it (spec §6.4a.6, AC-15). If this fails the job is keyless, and nobody can decrypt its object:
+	// delete the object and end the job as the uploader.
+	ki := keyInput{Wrapped: jk.wrapped, Version: jk.version, TTL: ttl, ExpiresAt: s.now().Add(ttl)}
+	if err := s.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+		tid, err := tenantIDOf(ctx, tx)
+		if err != nil {
+			return err
+		}
+		return insertJobKey(ctx, tx, tid, jobID, ki)
+	}); err != nil {
+		_ = w.Abort()
+		_ = s.runAbort(ctx, t, actor, jobID, AbortReasonUser)
+		return UploadResult{Job: j}, fmt.Errorf("migration: store job key: %w", err)
 	}
 	return UploadResult{Job: j, SHA256Matched: declared == "" || declared == sub.SourceSHA256}, nil
 }
@@ -132,10 +183,13 @@ func (s *Service) admit(ctx context.Context, t tenant.ID, actor authority.Chain,
 		return fmt.Errorf("%w: %w", operation.ErrDenied, err)
 	}
 	var rejected, tenantN, userN int
-	var open bool
+	var open, enabled bool
 	err := s.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
 		tid, err := tenantIDOf(ctx, tx)
 		if err != nil {
+			return err
+		}
+		if enabled, err = s.importerOn(ctx, tx, tid); err != nil || !enabled {
 			return err
 		}
 		if open, err = projectOpen(ctx, tx, tid, projectID); err != nil || !open {
@@ -150,6 +204,8 @@ func (s *Service) admit(ctx context.Context, t tenant.ID, actor authority.Chain,
 	switch {
 	case err != nil:
 		return err
+	case !enabled:
+		return ErrImporterDisabled
 	case !open:
 		return ErrNoSuchProject
 	case userN >= MaxActivePerUser:

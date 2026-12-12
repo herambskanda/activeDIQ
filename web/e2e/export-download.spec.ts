@@ -22,6 +22,8 @@ import { pinnedSpkiArgs } from "./support/pinned-tls";
 const base = process.env["ADIQ_BASE_URL"];
 const bin = process.env["ADIQ_E2E_SERVER_BIN"];
 const reportId = process.env["ADIQ_E2E_REPORT"] ?? "usr-03";
+// The first full read of the standard-tier lab (7059 entries) takes 6.5 to 9 minutes after the server starts.
+const FIRST_SYNC_MS = 11 * 60_000;
 
 test.use({ launchOptions: { args: pinnedSpkiArgs(process.env["ADIQ_E2E_CA"]) } });
 test.skip(
@@ -41,7 +43,7 @@ const formats = [
 ] as const;
 
 test("a report exports to CSV, XLSX and PDF and each file downloads (live)", async ({ page }) => {
-  test.setTimeout(6 * 60_000);
+  test.setTimeout(FIRST_SYNC_MS + 4 * 60_000);
   const out =
     process.env["ADIQ_E2E_DOWNLOAD_DIR"] ?? mkdtempSync(join(tmpdir(), "export-download-"));
   mkdirSync(out, { recursive: true });
@@ -54,12 +56,13 @@ test("a report exports to CSV, XLSX and PDF and each file downloads (live)", asy
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: /^Search reports/ })).toBeVisible();
 
-  // The first sync of the lab directory may still be running, and a run is a snapshot: open the report again until
-  // a run has rows (the server reuses a run for 60 s, so a new one comes about once a minute).
+  // The report says "Not synced yet" until the first full read of the lab directory ends, and a run is a snapshot:
+  // open the report again until a run has rows (the server reuses a run for 60 s, so a new one comes about once a
+  // minute).
   await expect(async () => {
     await page.goto(`/reports/${reportId}`);
     await expect(page.locator("tbody tr[data-row]").first()).toBeVisible({ timeout: 10_000 });
-  }).toPass({ timeout: 240_000, intervals: [10_000] });
+  }).toPass({ timeout: FIRST_SYNC_MS, intervals: [10_000] });
 
   for (const f of formats) {
     await page.getByRole("button", { name: "Export", exact: true }).click();

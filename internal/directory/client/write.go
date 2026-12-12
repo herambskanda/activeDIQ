@@ -479,9 +479,9 @@ func (e *transportError) Unwrap() error   { return e.cause }
 func (e *transportError) Is(t error) bool { return t == ErrTransport }
 
 // sendPlan and sendApply are the only functions that call the connector's write RPCs. Each checks
-// the Clearance against the step's key and digest on the way to the wire (O2).
+// the Clearance against the step on the way to the wire (O2).
 func (c *Client) sendPlan(ctx context.Context, clr step.Clearance, s step.Step, req *connectorv1.PlanRequest) (*connectorv1.PlanResponse, error) {
-	if err := clr.Check(s.Key(), s.Digest()); err != nil {
+	if err := clr.Check(s); err != nil {
 		return nil, err
 	}
 	resp, err := c.transport.Plan(ctx, req)
@@ -495,7 +495,7 @@ func (c *Client) sendPlan(ctx context.Context, clr step.Clearance, s step.Step, 
 }
 
 func (c *Client) sendApply(ctx context.Context, clr step.Clearance, s step.Step, req *connectorv1.ApplyRequest) (*connectorv1.ApplyResponse, error) {
-	if err := clr.Check(s.Key(), s.Digest()); err != nil {
+	if err := clr.Check(s); err != nil {
 		return nil, err
 	}
 	resp, err := c.transport.Apply(ctx, req)

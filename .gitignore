@@ -9,6 +9,7 @@
 .env.*
 !.env.example
 *.pem
+!packaging/linux-oci/cacert.pem
 *.key
 
 # Factory runtime (state is a local database; handoffs are operational)
@@ -33,6 +34,7 @@ coverage/
 lab/.lab.env
 lab/.lab-ca.pem
 lab/.lab-run
+lab/mail-tls/
 lab/.lab-run.d/
 # Proxmox lab pool token (T-1326): host, token secret, pinned cert fingerprint — mode 0600, never committed
 lab/.proxmox-lab.env

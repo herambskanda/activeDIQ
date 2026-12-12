@@ -4,8 +4,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
 	"regexp"
 )
@@ -30,6 +28,8 @@ type Local struct {
 	// CAFile is the customer CA bundle (PEM) that signs the DCs' LDAPS certificates.
 	CAFile   string        `json:"ca_file"`
 	Kerberos LocalKerberos `json:"kerberos"`
+	// path is the file LoadLocal read, re-read at every new directory session; "" when built otherwise.
+	path string
 }
 
 // LocalKerberos is the least-privilege service identity: a gMSA or service account whose keytab binds
@@ -76,14 +76,16 @@ func LoadLocal(path string) (Local, error) {
 	if path == "" {
 		return Local{}, ErrNoConfig
 	}
-	f, err := os.Open(path)
+	// A regular file within the size limit: this also runs under the connector's bind locks, where a
+	// FIFO in the file's place must not block.
+	b, err := readLimited(path, maxLocalBytes)
 	if err != nil {
 		return Local{}, fmt.Errorf("%w: unreadable", ErrLocal)
 	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, maxLocalBytes+1))
+	l, err := ParseLocal(b)
 	if err != nil {
-		return Local{}, fmt.Errorf("%w: unreadable", ErrLocal)
+		return Local{}, err
 	}
-	return ParseLocal(b)
+	l.path = path
+	return l, nil
 }
