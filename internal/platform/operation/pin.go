@@ -2,6 +2,7 @@ package operation
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -150,6 +151,28 @@ func (p Pinned) withOther(nc authority.NamingContextID, dc DCPin) Pinned {
 // Approve. A re-plan goes through firstPin(PinPersisted) instead.
 func (r *Runner) pinFromOp(op opRecord, d Descriptor) Pinned {
 	return Pinned{port: r.cfg.Facts, kind: kindOf(d), pins: maps.Clone(op.Pins), dsas: maps.Clone(op.DSAs), tenant: op.Tenant, exact: op.PinExact}
+}
+
+// pinColumns is the JSON of operations.pins and operations.dsa_guids for a handle; a handle that holds
+// no pin writes {}.
+func pinColumns(p Pinned) (pins, dsas string) {
+	pj, _ := json.Marshal(nonNilPins(p.pins), json.Deterministic(true))
+	dj, _ := json.Marshal(nonNilDSAs(p.dsas), json.Deterministic(true))
+	return string(pj), string(dj)
+}
+
+func nonNilPins(p authority.Pins) authority.Pins {
+	if p == nil {
+		return authority.Pins{}
+	}
+	return p
+}
+
+func nonNilDSAs(p authority.DSAPins) authority.DSAPins {
+	if p == nil {
+		return authority.DSAPins{}
+	}
+	return p
 }
 
 // storePinned is the handle of the Store run path: kind store, no pins, a nil port is legitimate.

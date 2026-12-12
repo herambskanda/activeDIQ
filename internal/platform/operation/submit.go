@@ -153,6 +153,11 @@ func (r *Runner) SubmitDirectory(ctx context.Context, req Request) (Submission, 
 		return Submission{}, u.recordFailure(ctx, u.denied("step_up_required", ErrStepUpRequired))
 	}
 	opID := string(req.Operation)
+	// The pin the row is born with. Until K-S3 names the targets before Plan (P1) no DC is chosen before
+	// the INSERT, so the seed is empty; K-S3 passes firstPin's result here, and a crash after the INSERT
+	// then keeps the pin (P2 "Recorded").
+	seed := Pinned{}
+	seedPins, seedDSAs := pinColumns(seed)
 
 	// Draft -> planning, in one transaction. A repeated idempotency key returns the first operation.
 	var dup *opRecord
@@ -173,13 +178,14 @@ func (r *Runner) SubmitDirectory(ctx context.Context, req Request) (Submission, 
 		}
 		var id string
 		err := tx.QueryRow(ctx, `INSERT INTO public.operations (tenant_id, id, action_id, action_version, origin, requester_id,
-  requester_kind, via, state, plan_valid_until, input, max_objects, step_up_fresh, idempotency_key, hold_reason)
+  requester_kind, via, state, plan_valid_until, input, max_objects, step_up_fresh, idempotency_key, hold_reason,
+  pins, dsa_guids, pin_exact)
 VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8::jsonb, 'draft', now() + $9 * interval '1 millisecond', $10, $11, $12, $13,
-  CASE WHEN $14 THEN 'undo_needed_approval' END)
+  CASE WHEN $14 THEN 'undo_needed_approval' END, $15::jsonb, $16::jsonb, $17)
 ON CONFLICT (tenant_id, requester_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 RETURNING id::text`, req.Tenant.String(), opID, string(d.ID), d.Version, req.Origin, string(req.Actor.Requester.ID),
 			string(req.Actor.Requester.Kind), string(via), valid.Milliseconds(), input, maxObj, req.FreshStepUp, key,
-			req.UndoNeededApproval).Scan(&id)
+			req.UndoNeededApproval, seedPins, seedDSAs, seed.Exact()).Scan(&id)
 		if store.IsNoRows(err) {
 			var existing string
 			if err := tx.QueryRow(ctx, `SELECT id::text FROM public.operations WHERE tenant_id = $1::uuid AND requester_id = $2 AND idempotency_key = $3`,
@@ -263,7 +269,7 @@ func (r *Runner) planAndRoute(ctx context.Context, t tenant.ID, opID string, inp
 	if pin, err = r.completePins(ctx, t, d, op.Chain, steps, pin); err != nil {
 		return r.failPlan(ctx, t, op, err)
 	}
-	items, pins, dsas, err := r.evaluateItems(ctx, t, op, act, d, steps, pin)
+	items, _, _, err := r.evaluateItems(ctx, t, op, act, d, steps, pin)
 	if err != nil {
 		return r.failPlan(ctx, t, op, err)
 	}
@@ -277,7 +283,7 @@ func (r *Runner) planAndRoute(ctx context.Context, t tenant.ID, opID string, inp
 		if cur.State != OpPlanning || cur.Revision != op.Revision {
 			return ErrConflict // cancelled or re-planned meanwhile: the plan does not land (rule 6)
 		}
-		sub, err = r.persistPlan(ctx, tx, t, cur, d, items, pins, dsas, hash, secrets, ttl)
+		sub, err = r.persistPlan(ctx, tx, t, cur, d, items, pin, hash, secrets, ttl)
 		return err
 	})
 	if err != nil {
@@ -427,7 +433,7 @@ func (r *Runner) authoriseTarget(ctx context.Context, tn tenant.ID, chain author
 // persistPlan replaces the operation's items and steps with the plan and moves planning -> planned,
 // no_change or plan_failed. A re-plan with an unchanged hash keeps the approval; a changed hash
 // clears it (DM-65.I1).
-func (r *Runner) persistPlan(ctx context.Context, tx store.Tx, t tenant.ID, cur opRecord, d Descriptor, items []planItem, pins authority.Pins, dsas authority.DSAPins, hash string, secrets map[int]secret.Secret, ttl time.Duration) (Submission, error) {
+func (r *Runner) persistPlan(ctx context.Context, tx store.Tx, t tenant.ID, cur opRecord, d Descriptor, items []planItem, pin Pinned, hash string, secrets map[int]secret.Secret, ttl time.Duration) (Submission, error) {
 	opID := cur.ID
 	sub := Submission{Operation: step.OperationID(opID), PlanHash: hash, Items: len(items)}
 	// The approval binds the hash and the set of items blocked at plan: a re-plan that unblocks (or
@@ -462,20 +468,19 @@ WHERE tenant_id = $1::uuid AND operation_id = $2::uuid AND state = 'blocked' ORD
 	if _, err := tx.Exec(ctx, `DELETE FROM public.operation_items WHERE tenant_id = $1::uuid AND operation_id = $2::uuid`, t.String(), opID); err != nil {
 		return sub, err
 	}
-	counts, err := r.insertItems(ctx, tx, t, opID, 0, items, pins, secrets, ttl)
+	counts, err := r.insertItems(ctx, tx, t, opID, 0, items, pin.Pins(), secrets, ttl)
 	if err != nil {
 		return sub, err
 	}
 	sub.Planned, sub.Skipped, sub.Blocked = counts.planned, counts.skipped, counts.blocked
 	next, result := nextPlanState(sub.Planned, sub.Blocked)
-	pinsJSON, _ := json.Marshal(pins, json.Deterministic(true))
-	dsasJSON, _ := json.Marshal(dsas, json.Deterministic(true))
+	pinsJSON, dsasJSON := pinColumns(pin)
 	keep := cur.ApprovedHash == hash && slices.Equal(priorBlocked, nowBlocked)
 	if _, err := tx.Exec(ctx, `UPDATE public.operations SET plan_hash = $3, pins = $4::jsonb, dsa_guids = $7::jsonb,
   plan_valid_until = now() + CASE WHEN $5 THEN interval '1 hour' ELSE interval '24 hours' END,
   approved_by = CASE WHEN $6 THEN approved_by END, approved_plan_hash = CASE WHEN $6 THEN approved_plan_hash END,
-  approved_at = CASE WHEN $6 THEN approved_at END
-WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, hash, string(pinsJSON), d.Target != TargetStore, keep, string(dsasJSON)); err != nil {
+  approved_at = CASE WHEN $6 THEN approved_at END, pin_exact = $8
+WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, hash, pinsJSON, d.Target != TargetStore, keep, dsasJSON, pin.Exact()); err != nil {
 		return sub, fmt.Errorf("operation: recording plan: %w", err)
 	}
 	if err := setOperationState(ctx, tx, t, opID, OpPlanning, next); err != nil {
