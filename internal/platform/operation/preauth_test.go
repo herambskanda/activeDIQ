@@ -189,6 +189,7 @@ func TestPreauthRecordedRefReadOnPinnedDc(t *testing.T) {
 	r.cfg.Facts = liveFn(func(authority.Pins, authority.FactsQuery) (authority.Facts, error) {
 		return authority.Facts{}, errors.New("down")
 	})
+	pin = r.pinnedOf(userD, tenant.New(), authority.Pins{pcNC: "dc1"}, authority.DSAPins{pcNC: pinDSAa}, false)
 	if err := r.preauthLive(context.Background(), op, userD, pin, rs); !errors.Is(err, ErrDirectoryUnavailable) {
 		t.Fatalf("read error: %v", err)
 	}
