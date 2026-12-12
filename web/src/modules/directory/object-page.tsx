@@ -13,6 +13,7 @@ import {
   objectTabOf,
   overviewRows,
 } from "./object-model";
+import { ObjectHistoryTab, RecentChanges } from "./object-history";
 import { SEARCH_PATH, USERS_PATH } from "./search-results-model";
 import { useDirectoryObject } from "./use-directory-object";
 import type { ApiClient } from "./use-directory-search";
@@ -97,18 +98,35 @@ export function ObjectPage({ client = api }: { readonly client?: ApiClient }) {
       </main>
     );
   }
-  return <Loaded object={state.object} tab={tab} setTab={setTab} />;
+  return (
+    <Loaded
+      object={state.object}
+      tab={tab}
+      setTab={setTab}
+      client={client}
+      search={search}
+      connection={connection}
+    />
+  );
 }
 
 function Loaded({
   object: o,
   tab,
   setTab,
+  client,
+  search,
+  connection,
 }: {
   readonly object: DirectoryObject;
   readonly tab: ObjectTab;
   readonly setTab: (id: string) => void;
+  readonly client: ApiClient;
+  readonly search: URLSearchParams;
+  readonly connection: string | undefined;
 }) {
+  // The history is read for the connection the object page was opened on, else for the one the object read chose.
+  const subject = { guid: o.objectGuid, connection: connection ?? o.connection.id };
   const deleted = o.state === "deleted";
   const identity = [t("objTypeUser"), o.samAccountName, o.upn ?? o.mail].filter(
     (x): x is string => x !== undefined && x !== "",
@@ -145,11 +163,27 @@ function Loaded({
         value={tab}
         onChange={setTab}
         tabs={[
-          { id: "overview", label: t("objTabOverview"), panel: <Overview object={o} /> },
+          {
+            id: "overview",
+            label: t("objTabOverview"),
+            panel: (
+              <Overview
+                object={o}
+                client={client}
+                subject={subject}
+                onViewAll={() => setTab("history")}
+              />
+            ),
+          },
           {
             id: "attributes",
             label: t("objTabAttributes"),
             panel: <Attributes object={o} deleted={deleted} />,
+          },
+          {
+            id: "history",
+            label: t("objTabHistory"),
+            panel: <ObjectHistoryTab client={client} subject={subject} search={search} />,
           },
         ]}
       />
@@ -181,7 +215,17 @@ function Banners({ object: o }: { readonly object: DirectoryObject }) {
   );
 }
 
-function Overview({ object: o }: { readonly object: DirectoryObject }) {
+function Overview({
+  object: o,
+  client,
+  subject,
+  onViewAll,
+}: {
+  readonly object: DirectoryObject;
+  readonly client: ApiClient;
+  readonly subject: { readonly guid: string; readonly connection: string | undefined };
+  readonly onViewAll: () => void;
+}) {
   return (
     <div className="obj-cards">
       {overviewRows(o).map((card) => (
@@ -196,6 +240,7 @@ function Overview({ object: o }: { readonly object: DirectoryObject }) {
           </dl>
         </section>
       ))}
+      <RecentChanges client={client} subject={subject} onViewAll={onViewAll} />
     </div>
   );
 }
