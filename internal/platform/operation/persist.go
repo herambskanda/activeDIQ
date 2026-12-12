@@ -287,3 +287,22 @@ WHERE tenant_id = $1::uuid AND operation_id = $2::uuid AND state = 'verified'`, 
 	}
 	return nil
 }
+
+// storedOutcome is what operation_steps.outcome holds for an applied step: exactly the two fields a later
+// reader needs (ADR-0005 amendment M2b-F4K P7). It is an explicit struct, never Outcome itself: Outcome
+// also carries Tier0 findings and the Created bindings of M2c-F0, and a decoded value of either must
+// never reach a deferred or reconciled Verify. Payload is the Action's own typed Out (the undo of a
+// create reads the created GUID from it); an Out type carries no secret and no DN.
+type storedOutcome struct {
+	AlreadyApplied bool
+	Payload        []byte `json:",omitempty"`
+}
+
+// encodeStoredOutcome is the one writer of operation_steps.outcome for a directory step.
+func encodeStoredOutcome(o Outcome) []byte {
+	b, err := json.Marshal(storedOutcome{AlreadyApplied: o.AlreadyApplied, Payload: o.Payload}, json.Deterministic(true))
+	if err != nil { // a struct of a bool and a byte slice cannot fail to encode
+		panic("operation: encoding a stored outcome: " + err.Error())
+	}
+	return b
+}

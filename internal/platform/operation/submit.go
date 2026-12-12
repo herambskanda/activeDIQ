@@ -143,6 +143,11 @@ func (r *Runner) SubmitDirectory(ctx context.Context, req Request) (Submission, 
 	if (len(req.Secrets) > 0) != d.SecretInput {
 		return Submission{}, fmt.Errorf("%w: secrets supplied do not match the action's SecretInput", ErrInvalid)
 	}
+	// Fail closed: a keyed submit stores a keyed fingerprint of its input (idempotency_fp), and an Action
+	// with a secret input seals it; neither may run without the tenant data key source.
+	if (req.IdempotencyKey != "" || d.SecretInput) && r.cfg.Keys == nil {
+		return Submission{}, fmt.Errorf("%w: no key source wired for a keyed or secret-input submit", ErrInvalid)
+	}
 	u := &run{r: r, req: req, act: act, d: d, eventID: r.cfg.NewID()}
 	if !req.FreshStepUp && canStepUp(req.Actor) && d.NeedsStepUp(req.Input) {
 		// An interactive human who has not stepped up is refused; a token or automation is held (rule 8).

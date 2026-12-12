@@ -18,6 +18,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
+	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
@@ -227,7 +228,7 @@ func TestSettingsSaves_RealAuthorizer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ok, err := buildOperation(operation.HoldsMinter, r.db, directoryFacts(nil), az, reg, nil, nil)
+		ok, err := buildOperation(operation.HoldsMinter, r.db, directoryFacts(nil), az, reg, nil, nil, jobs.NewRegistry(), fixedKeys{})
 		if err != nil {
 			t.Fatal(err)
 		}

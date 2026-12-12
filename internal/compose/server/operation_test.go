@@ -8,13 +8,14 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 )
 
 func TestBuildOperationRefusesWithoutMinter(t *testing.T) {
 	reg, _ := operation.NewRegistry()
-	_, err := buildOperation(func() bool { return false }, nil, directoryFacts(nil), allowAuthz{}, reg, nil, nil)
+	_, err := buildOperation(func() bool { return false }, nil, directoryFacts(nil), allowAuthz{}, reg, nil, nil, jobs.NewRegistry(), fixedKeys{})
 	if !errors.Is(err, ErrNoMinter) {
 		t.Fatalf("err = %v, want ErrNoMinter", err)
 	}
@@ -22,9 +23,23 @@ func TestBuildOperationRefusesWithoutMinter(t *testing.T) {
 
 func TestBuildOperationRefusesWithoutFacts(t *testing.T) {
 	reg, _ := operation.NewRegistry()
-	_, err := buildOperation(operation.HoldsMinter, nil, nil, allowAuthz{}, reg, nil, nil)
+	_, err := buildOperation(operation.HoldsMinter, nil, nil, allowAuthz{}, reg, nil, nil, jobs.NewRegistry(), fixedKeys{})
 	if !errors.Is(err, ErrNoFacts) {
 		t.Fatalf("err = %v, want ErrNoFacts", err)
+	}
+}
+
+// ADR-0005 amendment M2b-F4K P5: the kernel's persisted path needs the job registry and the tenant data key
+// source; without either the server does not start (no silent runner that never plans, applies or sweeps).
+func TestBuildOperationRefusesWithoutJobsOrKeys(t *testing.T) {
+	reg, _ := operation.NewRegistry()
+	_, err := buildOperation(operation.HoldsMinter, nil, directoryFacts(nil), allowAuthz{}, reg, nil, nil, nil, fixedKeys{})
+	if !errors.Is(err, ErrNoJobs) {
+		t.Fatalf("nil jobs: err = %v, want ErrNoJobs", err)
+	}
+	_, err = buildOperation(operation.HoldsMinter, nil, directoryFacts(nil), allowAuthz{}, reg, nil, nil, jobs.NewRegistry(), nil)
+	if !errors.Is(err, ErrNoKeys) {
+		t.Fatalf("nil keys: err = %v, want ErrNoKeys", err)
 	}
 }
 

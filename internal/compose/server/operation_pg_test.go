@@ -11,6 +11,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/audit/chain"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/keys"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
@@ -77,7 +78,7 @@ func TestRunnerEventsAreChainedAtCommit(t *testing.T) {
 				t.Fatal(err)
 			}
 			if k == nil {
-				if k, err = buildOperation(operation.HoldsMinter, e.db, directoryFacts(nil), allowAuthz{}, reg, nil, nil); err != nil {
+				if k, err = buildOperation(operation.HoldsMinter, e.db, directoryFacts(nil), allowAuthz{}, reg, nil, nil, jobs.NewRegistry(), fixedKeys{}); err != nil {
 					t.Fatal(err)
 				}
 			}

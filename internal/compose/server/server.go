@@ -43,6 +43,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/owners"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
+	"github.com/skenzeriq/activediq/internal/platform/tenant/provision"
 )
 
 // ErrNoDatabase is returned by Run when no database DSN is configured. The server has nothing to do
@@ -142,7 +143,8 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	ok, err := buildOperation(operation.HoldsMinter, db, dirClient, authzr, reg, pinner, connectionCredentials{conns})
+	jreg := jobs.NewRegistry() // one registry for the kernel's jobs and every module's
+	ok, err := buildOperation(operation.HoldsMinter, db, dirClient, authzr, reg, pinner, connectionCredentials{conns}, jreg, keys.NewStore(kekp).KeySource())
 	if err != nil {
 		return err
 	}
@@ -159,7 +161,6 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	// Boot the modules. Capabilities come from the deployment profile config selects; no module
 	// requires one yet. Modules build their services from these kernel ports in Register (ADR-0013); the
 	// read-scope producer is made from what they contribute, so it is bound after Boot.
-	jreg := jobs.NewRegistry()
 	deliveries, err := delivery.New(ok.Chainer)
 	if err != nil {
 		return err
@@ -341,6 +342,11 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	// Module job seeds (such as the report retention cadence) run for the install tenant, like the throttle purge.
 	if err := seedModuleJobs(ctx, db, contrib, tid); err != nil {
 		return err
+	}
+	// The operation sweep for every tenant the database holds, not only the install tenant: a tenant made
+	// by the offline command is seeded there too, this covers one made by an older build.
+	if err := provision.EachTenant(ctx, db, seedOperationSweep(jreg, operation.DefaultSweepEvery)); err != nil {
+		return fmt.Errorf("server: seed operation sweep: %w", err)
 	}
 	if err := startNotifyDispatch(ctx, db, notifyJobs, tid); err != nil {
 		return err

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
+	"github.com/skenzeriq/activediq/internal/platform/store"
 )
 
 // registerJobs registers the job kinds of the persisted path (ADR-0005 rule 6). All are ManagedTx kinds:
@@ -48,10 +49,16 @@ func (r *Runner) registerJobs(reg *jobs.Registry) error {
 				_, err := r.Reconcile(ctx, c.Tenant, run.Run, 50)
 				return err
 			}},
-		{Name: JobSweep, Timeout: 10 * time.Minute, Mode: jobs.ModeManagedTx,
-			RunManaged: func(ctx context.Context, run jobs.TenantTx, c jobs.Claimed) error {
-				return r.Sweep(ctx, c.Tenant, run.Run)
-			}},
+		sweepKind(func(ctx context.Context, run jobs.TenantTx, c jobs.Claimed) error {
+			// The successor is queued first, in its own transaction, so a failing sweep never ends the
+			// cadence (the managed transaction of Sweep would roll a successor queued inside it back).
+			if err := run.Run(ctx, func(ctx context.Context, tx store.Tx) error {
+				return enqueueSweep(ctx, r.cfg.Jobs, tx, c.Tenant, r.cfg.Now().Add(r.cfg.SweepEvery), r.cfg.SweepEvery, false)
+			}); err != nil {
+				return &jobs.Failure{Code: "sweep_reschedule_failed", Err: err}
+			}
+			return r.Sweep(ctx, c.Tenant, run.Run)
+		}),
 	}
 	for _, k := range kinds {
 		if err := reg.Register(k); err != nil {

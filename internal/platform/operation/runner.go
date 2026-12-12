@@ -99,6 +99,9 @@ type Config struct {
 	// re-drives it; AbandonAfter is how long an unsubmitted plan lives. Defaults 5 minutes and 7 days.
 	StallWindow  time.Duration
 	AbandonAfter time.Duration
+	// SweepEvery is the cadence of operation.sweep (ADR-0005 amendment M2b-F4K P5); default DefaultSweepEvery.
+	// A seeded chain (SeedSweep) must use the same value as the running Runner.
+	SweepEvery time.Duration
 
 	// OnApplied, when set, is called in the transaction that records a step as applied, with what the step
 	// wrote (T-2591: the change history links an observed change to the operation behind it). It sees names
@@ -176,6 +179,9 @@ func NewRunner(cfg Config) (*Runner, error) {
 	}
 	if cfg.AbandonAfter <= 0 {
 		cfg.AbandonAfter = 7 * 24 * time.Hour
+	}
+	if cfg.SweepEvery <= 0 {
+		cfg.SweepEvery = DefaultSweepEvery
 	}
 	rn := &Runner{cfg: cfg, sleep: time.Sleep}
 	if cfg.Jobs != nil {
