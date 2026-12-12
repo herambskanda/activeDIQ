@@ -167,6 +167,16 @@ type Outcome struct {
 	// Tier0 is the connector's step-9 report: objects it found tier0 after the write, with or without
 	// a basis (ADR-0005 rule 7). It counts at once and outranks every other Verify reason.
 	Tier0 []step.Tier0Finding
+	// Created is the object a member that declares Creates made for its Subject (ADR-0005 A4). The runner
+	// binds it; Apply only reports it.
+	Created []CreatedObject
+}
+
+// CreatedObject is one object an Apply created: the Subject it is for and where it now lives.
+type CreatedObject struct {
+	Subject    step.Subject
+	Connection string
+	GUID       string
 }
 
 // Verdict is the result of Verify.

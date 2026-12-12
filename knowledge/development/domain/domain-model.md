@@ -2118,7 +2118,10 @@ is recorded as `rejected` with the limit hit, having never been read.
 **Invariants.** I1 `actor`, `source_kind`, `source_sha256`, `admp_build` and `size_bytes` never change
 after insert (trigger). I2 at most 3 active jobs (`quarantined`, `running`) per tenant and 1 per actor,
 checked under a per-tenant advisory lock. I3 `limit_hit` is set exactly when `state = rejected`, and a
-rejected job has no SHA-256 (nothing was read).
+rejected job has no SHA-256 (nothing was read). I4 (`migration_job_keys`, 0126) an uploaded job's quarantine
+object is encrypted under a per-job key, held only wrapped under the tenant DEK (job id as associated data); it is
+destroyed (empty, `destroyed_at` set, final by trigger) at job end or at the TTL, so a retained ciphertext copy
+cannot be read. I5 the TTL is at most 24 h and can only be shortened (CHECK and trigger).
 
 ### DM-92 MigrationFidelityRow · T · owner `modules/migration`
 **Definition.** The fidelity report (MIG-03) of one import job: exactly one row per parsed item, classed `exact`,
@@ -2148,6 +2151,12 @@ condition ends. The console lists the open ones. A cleared finding stays as hist
 idempotent and a re-raise after a clear opens a new row. I2 raise and clear each append an audit event in
 the same transaction, and only when they change something. I3 `message` is fixed producer text: no secret,
 no personal or directory value. I4 the runtime role cannot delete.
+
+### DM-95 MigrationSettings · T · owner `modules/migration`
+**Definition.** A tenant's importer settings. Today one value: `importer_enabled`, the feature switch of the
+migration importer (default off; no row means off). Every importer operation that takes a file checks it.
+**Key attributes:** `importer_enabled` · `updated_at`.
+**Invariants.** I1 the runtime role can only read it until the settings Action lands (F5 S15).
 
 ---
 
