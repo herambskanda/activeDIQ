@@ -55,9 +55,37 @@ func openBackend(ctx context.Context, loc Local, log *slog.Logger) (*backend, er
 }
 
 // serve makes the first open now (a DC that is down at start fails the start) and re-dials after it.
+//
+// A refused first open leaves DataDir/refused.mark and returns ErrCredentialRefused, so a supervisor
+// that restarts the process does not bind again with the same keytab (decision 4): a start that finds a
+// mark for the same credential files returns the error without calling open. A mark for other files is
+// emptied and the start proceeds. A DC that is merely unreachable leaves no mark.
 func (b *build) serve(ctx context.Context, open func(context.Context) (service.Backend, error)) (*backend, error) {
+	if fp, err := b.guard.Fingerprint(); err == nil { // unreadable files: open refuses without binding
+		state, err := checkRefusedMark(b.loc.DataDir, fp)
+		if err != nil {
+			return nil, err
+		}
+		switch state {
+		case markHolds:
+			b.log.Warn("connector: credential refused at an earlier start and the keytab and configuration are unchanged; fix them or the account, or delete DataDir/" + refusedMarkFile)
+			return nil, ErrCredentialRefused
+		case markStale:
+			if err := clearRefusedMark(b.loc.DataDir); err != nil {
+				return nil, fmt.Errorf("connector: clear stale %s: %w", refusedMarkFile, err)
+			}
+		}
+	}
 	r, err := service.NewRedialer(ctx, open, service.WithGuard(b.guard))
 	if err != nil {
+		if errors.Is(err, service.ErrCredentialRefused) {
+			if fp, ok := b.guard.Refusal(); ok {
+				if werr := writeRefusedMark(b.loc.DataDir, fp); werr != nil {
+					b.log.Error("connector: could not write " + refusedMarkFile + "; a restart will bind again")
+				}
+			}
+			return nil, err // wraps ErrCredentialRefused
+		}
 		return nil, err
 	}
 	return &backend{server: r.Server(), close: r.Close}, nil
