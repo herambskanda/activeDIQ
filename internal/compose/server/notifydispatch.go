@@ -47,7 +47,7 @@ func buildNotify(ctx context.Context, db *store.DB, sink audit.Sink, jreg *jobs.
 		return nil, err
 	}
 	if origin == "" {
-		slog.Warn("server: scheduled report e-mail is off: no public URL is configured; set " + config.EnvPublicURL)
+		slog.Warn("server: scheduled report e-mail is off: no public URL is configured; set "+config.EnvPublicURL, "tenant_id", tid)
 	}
 	return buildNotifyDispatch(db, sink, jreg, eg, notifyRenderers(modules, an8), cfg)
 }
