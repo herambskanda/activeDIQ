@@ -264,37 +264,6 @@ func missingNeeds(d Descriptor, steps []StepPlan, have Pinned) []PinNeed {
 	return needs
 }
 
-// mergePins returns have with the contexts of got added; a context have holds keeps its pin (rule 5).
-func mergePins(have, got Pinned) Pinned {
-	out := have
-	out.pins, out.dsas = have.Pins(), have.DSAs()
-	if out.pins == nil {
-		out.pins, out.dsas = authority.Pins{}, authority.DSAPins{}
-	}
-	for nc, h := range got.pins {
-		if out.pins[nc] == "" {
-			out.pins[nc], out.dsas[nc] = h, got.dsas[nc]
-		}
-	}
-	return out
-}
-
-// completePins is TRANSITIONAL and is deleted by K-S3: until the Addresser names the targets of an input
-// before Plan (P1), the naming contexts of a first plan are known only from its steps, so the DCs of the
-// contexts the handle does not hold yet are pinned here, after Plan, exactly once, by firstPin (never in
-// evaluateItems). A context already held keeps its pin (rule 5). The pin is persisted by persistPlan.
-func (r *Runner) completePins(ctx context.Context, t tenant.ID, d Descriptor, chain authority.Chain, steps []StepPlan, have Pinned) (Pinned, error) {
-	needs := missingNeeds(d, steps, have)
-	if len(needs) == 0 {
-		return have, nil
-	}
-	got, err := r.firstPin(ctx, t, d, chain, needs)
-	if err != nil {
-		return Pinned{}, err
-	}
-	return mergePins(have, got), nil
-}
-
 // claimChunkPins chooses the pins of a chunk's naming contexts (P3). Chunks run in parallel and their
 // plan transactions are READ ONLY, so the choice has its own transaction. A candidate is chosen with
 // firstPin outside any transaction (DC discovery can take as long as the per-DC read bound and must not

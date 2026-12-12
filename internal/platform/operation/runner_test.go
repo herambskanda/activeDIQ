@@ -575,7 +575,7 @@ func TestRequestAndTargetValidation(t *testing.T) {
 		t.Fatal("a rejected request opened a transaction")
 	}
 	dir := Descriptor{ID: "objects.user.create", Version: 1, Permission: "p", ScopeClass: authz.ScopeTenant, Input: "i", Target: TargetAD, Reversibility: Reversible, AuditKind: "k"}
-	a, _ := Define(Typed[in, payload, out]{Descriptor: dir,
+	a, _ := Define(Typed[in, payload, out]{Descriptor: dir, Addressed: func(in) []AddressedRef { return nil },
 		Plan:  func(context.Context, PlanContext, in) ([]TypedStep[payload], error) { return nil, nil },
 		Apply: func(context.Context, step.Step, TypedStep[payload]) (out, error) { return out{}, nil },
 		Verify: func(context.Context, step.Step, TypedStep[payload], out) (Verdict, error) {

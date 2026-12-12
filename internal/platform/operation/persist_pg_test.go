@@ -97,6 +97,13 @@ func (d *dirFake) action(t *testing.T, id ActionID, stepUp, secretIn bool, class
 	a, err := Define(Typed[dirIn, dirPayload, dirOut]{
 		Descriptor: Descriptor{ID: id, Version: 1, Permission: "ad.user.set", ScopeClass: authz.ScopeTenant, Input: "#/components/schemas/Dir", Target: TargetAD,
 			Reversibility: class, AuditKind: "directory.user.changed", StepUp: stepUp, StepUpWhen: d.stepUpWhen, SecretInput: secretIn},
+		Addressed: func(in dirIn) []AddressedRef {
+			refs := make([]AddressedRef, 0, len(in.Items))
+			for _, it := range in.Items {
+				refs = append(refs, AddressedRef{Ref: authority.TargetRef{Connection: d.connID(), GUID: it.GUID, Class: "user", NC: "dc=example"}})
+			}
+			return refs
+		},
 		Plan: func(ctx context.Context, pc PlanContext, in dirIn) ([]TypedStep[dirPayload], error) {
 			if d.tpl != "" {
 				if err := pc.Templates.CheckTemplate(ctx, "ad.user.set", d.tpl); err != nil {
@@ -391,7 +398,7 @@ func newPRig(t *testing.T, s *storetest.Server, o rigOpt) *prig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{SecretAttr: testSecretAttr, DB: db, Audit: ch, Authz: &authzFake{}, Registry: reg, Facts: factsFake{}, Gate: o.gate, Jobs: jobs.NewRegistry(),
+	cfg := Config{SecretAttr: testSecretAttr, DB: db, Audit: ch, Authz: &authzFake{}, Registry: reg, Facts: factsFake{}, Scope: scopeFake{}, Gate: o.gate, Jobs: jobs.NewRegistry(),
 		Keys: keySrc{}, Pinner: cmpPinner(o.pinner), Credentials: cmpCreds(o.cred), Sites: o.sites, Settings: settingsFake{irreversible: o.irrev}, Provenance: p.prov, Alerts: p.alerts,
 		OnApplied: o.onApplied, Attempts: o.attempts, Slots: o.slots, Backoff: time.Millisecond, Lease: time.Minute}
 	if p.r, err = NewRunner(cfg); err != nil {
@@ -1901,4 +1908,15 @@ func TestSubmitBindsTemplateGateAndAuditsRefusal(t *testing.T) {
 			t.Fatalf("nil authz: sub=%+v err=%v", sub, err)
 		}
 	})
+}
+
+// scopeFake is an inventory that knows every object, in "dc=example", with a complete ancestry.
+type scopeFake struct{}
+
+func (scopeFake) InventoryFacts(_ context.Context, _ store.Tx, _ tenant.ID, qs []authority.FactsQuery) ([]InventoryFacts, error) {
+	out := make([]InventoryFacts, len(qs))
+	for i := range qs {
+		out[i] = InventoryFacts{Found: true, NC: "dc=example", Facts: authority.Facts{Exists: true, AncestorsComplete: true}}
+	}
+	return out, nil
 }

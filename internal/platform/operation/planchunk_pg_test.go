@@ -32,6 +32,10 @@ func (c chunkedDir) Observe(ctx context.Context, pins authority.Pins, p StepPlan
 	return c.Action.(Observer).Observe(ctx, pins, p, at)
 }
 
+func (c chunkedDir) Addressed(ctx context.Context, in Input, inv InventoryReader, first, n int) ([]Addressed, error) {
+	return c.Action.(Addresser).Addressed(ctx, in, inv, first, n)
+}
+
 func (c chunkedDir) PlanItems(in Input) (int, error) {
 	var d dirIn
 	if err := json.Unmarshal(in, &d); err != nil {

@@ -1,0 +1,236 @@
+package operation
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/store"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
+)
+
+// Preauth: who may touch the objects an input names, decided before any DC is chosen or read (ADR-0005
+// amendment M2b-F4K P4). The order, the same for a submit and (F4) a preview, undo and re-plan:
+// idempotency lookup -> Addressed -> preauthScope (database and inventory only) -> firstPin ->
+// preauthLive (the one live read, on the pin) -> INSERT with the pin -> Plan on the pin.
+//
+// A refusal is a uniform ErrNotFound, for a missing object and a refused one alike, so a caller learns
+// nothing about what exists. A read error at preauthLive is ErrDirectoryUnavailable: the GUID already
+// passed scope, so the answer is no oracle.
+
+// RefSource is where a resolved ref came from.
+type RefSource int
+
+const (
+	SourceInventory RefSource = iota // the synced inventory knows the object
+	SourceRecorded                   // an earlier operation of the same requester created, moved or restored it
+)
+
+// ResolvedRef is an addressed object with its naming context resolved.
+type ResolvedRef struct {
+	AddressedRef
+	Source RefSource
+	// NC is the naming context from the inventory row or the recorded ref, never the caller's guess.
+	NC        authority.NamingContextID
+	Ancestors []string
+}
+
+// target is the ref's TargetRef with the resolved naming context.
+func (rr ResolvedRef) target() authority.TargetRef {
+	t := rr.Ref
+	t.NC = rr.NC
+	return t
+}
+
+// addressedRefs asks the Action for the objects of an input (one unit) and flattens them. A decode error
+// or a ref without a connection or a GUID is ErrInvalid (400).
+func (r *Runner) addressedRefs(ctx context.Context, act Action, in Input) ([]AddressedRef, error) {
+	ad, ok := act.(Addresser)
+	if !ok {
+		return nil, fmt.Errorf("%w: %q does not implement Addresser", ErrInvalid, act.Describe().ID)
+	}
+	units, err := ad.Addressed(ctx, in, r.cfg.Scope, 0, 1)
+	if err != nil {
+		if errors.Is(err, ErrInvalid) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: input does not name its objects", ErrInvalid)
+	}
+	var refs []AddressedRef
+	for _, u := range units {
+		for _, ref := range u.Refs {
+			if ref.Ref.Connection == "" || ref.Ref.GUID == "" {
+				return nil, fmt.Errorf("%w: an addressed object needs a connection and a GUID", ErrInvalid)
+			}
+			refs = append(refs, ref)
+		}
+	}
+	return refs, nil
+}
+
+// preauthScope resolves each ref's naming context and decides scope for the step targets from the
+// inventory (one batched read) or a recorded ref of the requester. It reads no directory itself. op
+// carries the tenant and the chain: the requester is op.Chain, never an approver or a sweeper.
+func (r *Runner) preauthScope(ctx context.Context, op opRecord, d Descriptor, refs []AddressedRef) ([]ResolvedRef, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	if r.cfg.Scope == nil {
+		return nil, fmt.Errorf("%w: %q names objects but the runner has no inventory scope reader", ErrInvalid, d.ID)
+	}
+	perms := preauthPerms(d)
+	var out []ResolvedRef
+	err := r.cfg.DB.WithTenant(ctx, op.Tenant, func(ctx context.Context, tx store.Tx) error {
+		qs := make([]authority.FactsQuery, len(refs))
+		for i, ref := range refs {
+			var q authority.FactsQuery
+			for j, p := range perms {
+				pq := r.cfg.Authz.FactsQuery(op.Chain, p, ref.Ref)
+				if j == 0 {
+					q = pq
+					continue
+				}
+				var err error
+				if q, err = q.Union(pq); err != nil {
+					return fmt.Errorf("%w: preauth queries cannot be merged", ErrInvalid)
+				}
+			}
+			q.Target, q.Ancestry = ref.Ref, true
+			qs[i] = q
+		}
+		facts, err := r.cfg.Scope.InventoryFacts(ctx, tx, op.Tenant, qs)
+		if err != nil {
+			return fmt.Errorf("operation: reading inventory scope: %w", err)
+		}
+		if len(facts) != len(refs) {
+			return fmt.Errorf("%w: the scope reader answered %d of %d objects", ErrInvalid, len(facts), len(refs))
+		}
+		out = make([]ResolvedRef, 0, len(refs))
+		for i, ref := range refs {
+			rr, err := r.resolveRef(ctx, tx, op, d, perms, ref, facts[i])
+			if err != nil {
+				return err
+			}
+			out = append(out, rr)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// resolveRef decides one ref from its inventory answer; an object the inventory cannot decide falls to the
+// requester's recorded refs (a create the sync has not yet seen), which preauthLive then verifies live.
+func (r *Runner) resolveRef(ctx context.Context, tx store.Tx, op opRecord, d Descriptor, perms []authz.Permission, ref AddressedRef, inv InventoryFacts) (ResolvedRef, error) {
+	rr := ResolvedRef{AddressedRef: ref}
+	ncOK := inv.NC != "" || d.Target != TargetAD // an AD row with no naming context carrier decides nothing
+	if inv.Found && ncOK {
+		if ref.Ref.NC != "" && inv.NC != "" && ref.Ref.NC != inv.NC {
+			return ResolvedRef{}, ErrNotFound // the inventory's naming context wins; a different caller guess is no object
+		}
+		rr.NC, rr.Source = inv.NC, SourceInventory
+		if ref.AlsoAuthorized {
+			return rr, nil // known is enough: the pipeline authorises it live later
+		}
+		if inv.Facts.AncestorsComplete {
+			for _, p := range perms {
+				if err := r.recheck(ctx, op.Tenant, op.Chain, p, rr.target(), inv.Facts); err != nil {
+					return ResolvedRef{}, ErrNotFound
+				}
+			}
+			rr.Ancestors = inv.Facts.Ancestors
+			return rr, nil
+		}
+		// ancestry not complete: inventory decides nothing and fails closed unless a recorded ref covers it
+	}
+	rec, ok, err := recordedTarget(ctx, tx, op, ref.Ref.Connection, ref.Ref.GUID)
+	if err != nil {
+		return ResolvedRef{}, err
+	}
+	if !ok || (ref.Ref.NC != "" && ref.Ref.NC != rec.NC) {
+		return ResolvedRef{}, ErrNotFound
+	}
+	rr.NC, rr.Source, rr.Ancestors = rec.NC, SourceRecorded, nil
+	return rr, nil
+}
+
+// recordedTarget is the object the requester of op created, moved or restored earlier (operation_directory_refs,
+// P7): its naming context and container. The requester is op.Chain.Requester.ID, so a re-plan or a sweep
+// never takes the identity of an approver or of the sweeper. It is a database read only.
+func recordedTarget(ctx context.Context, tx store.Tx, op opRecord, connection, guid string) (DirectoryRef, bool, error) {
+	var (
+		ref       DirectoryRef
+		container *string
+		recorded  time.Time
+	)
+	err := tx.QueryRow(ctx, `SELECT r.naming_context, r.class, r.kind, r.container_guid::text, r.recorded_at
+FROM public.operation_directory_refs r
+JOIN public.operations o ON o.tenant_id = r.tenant_id AND o.id = r.operation_id
+WHERE r.tenant_id = $1::uuid AND r.connection_id = $2 AND r.object_guid = $3::uuid AND o.requester_id = $4
+ORDER BY r.recorded_at DESC LIMIT 1`, op.Tenant.String(), connection, guid, string(op.Chain.Requester.ID)).
+		Scan(&ref.NC, &ref.Class, &ref.Kind, &container, &recorded)
+	if store.IsNoRows(err) {
+		return DirectoryRef{}, false, nil
+	}
+	if err != nil {
+		return DirectoryRef{}, false, fmt.Errorf("operation: reading recorded target: %w", err)
+	}
+	ref.Object, ref.Connection, ref.RecordedAt = guid, connection, recorded
+	if container != nil {
+		ref.Container = *container
+	}
+	return ref, true, nil
+}
+
+// pinNeedsOf is the DC every resolved naming context of an AD operation needs: one need per distinct
+// (connection, naming context). Entra and Store operations pin nothing.
+func pinNeedsOf(d Descriptor, rs []ResolvedRef) []PinNeed {
+	if d.Target != TargetAD {
+		return nil
+	}
+	type key struct {
+		conn string
+		nc   authority.NamingContextID
+	}
+	seen := map[key]bool{}
+	var needs []PinNeed
+	for _, rr := range rs {
+		k := key{rr.Ref.Connection, rr.NC}
+		if rr.NC == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		needs = append(needs, PinNeed{Connection: rr.Ref.Connection, NC: rr.NC, Why: PinChoose})
+	}
+	return needs
+}
+
+// preauthLive is the one live read of preauth, on the pin: it decides a recorded step target, which the
+// inventory has not seen, from the pinned DC's facts. A refusal is ErrNotFound; a read error is
+// ErrDirectoryUnavailable (503), never another DC.
+func (r *Runner) preauthLive(ctx context.Context, op opRecord, d Descriptor, pin Pinned, rs []ResolvedRef) error {
+	for _, rr := range rs {
+		if rr.Source != SourceRecorded || rr.AlsoAuthorized {
+			continue
+		}
+		switch reason := r.authoriseTarget(ctx, op.Tenant, op.Chain, d.Permission, rr.target(), pin); reason {
+		case "":
+		case blockTier0, blockDenied:
+			return ErrNotFound
+		default:
+			return ErrDirectoryUnavailable
+		}
+	}
+	return nil
+}
+
+// opForPreauth is the record preauth runs for before a row exists: the tenant and the chain a submit
+// carries. Preauth takes an opRecord, not a principal, so a re-plan cannot pass an approver by mistake.
+func opForPreauth(t tenant.ID, chain authority.Chain, action ActionID) opRecord {
+	return opRecord{Tenant: t, Chain: chain, Action: action}
+}

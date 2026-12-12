@@ -153,15 +153,40 @@ func (r *Runner) SubmitDirectory(ctx context.Context, req Request) (Submission, 
 		return Submission{}, u.recordFailure(ctx, u.denied("step_up_required", ErrStepUpRequired))
 	}
 	opID := string(req.Operation)
-	// The pin the row is born with. Until K-S3 names the targets before Plan (P1) no DC is chosen before
-	// the INSERT, so the seed is empty; K-S3 passes firstPin's result here, and a crash after the INSERT
-	// then keeps the pin (P2 "Recorded").
-	seed := Pinned{}
+	// Idempotency first (P4): a retry of a submit that already succeeded is answered from the stored
+	// operation, with no Addressed, preauth, pin or directory read, so a retry after a successful delete
+	// or move survives the sync and a DC outage. The INSERT below keeps ON CONFLICT for the race.
+	hit, err := r.idempotentHit(ctx, req)
+	if err != nil {
+		return Submission{}, err
+	}
+	if hit != nil {
+		return Submission{Operation: step.OperationID(hit.ID), State: hit.State, PlanHash: hit.PlanHash, Hold: hit.Hold, Duplicate: true}, nil
+	}
+	// Name the objects, decide scope from the inventory, pin one DC per naming context, then verify the
+	// recorded ones live on that pin (P4). The row is born with the pin, so a crash after the INSERT keeps
+	// it (P2 "Recorded"); Plan reads on it and evaluateItems never moves it.
+	pre := opForPreauth(req.Tenant, req.Actor, d.ID)
+	refs, err := r.addressedRefs(ctx, act, req.Input)
+	if err != nil {
+		return Submission{}, err
+	}
+	rs, err := r.preauthScope(ctx, pre, d, refs)
+	if err != nil {
+		return Submission{}, err
+	}
+	seed, err := r.firstPin(ctx, req.Tenant, d, req.Actor, pinNeedsOf(d, rs))
+	if err != nil {
+		return Submission{}, err
+	}
+	if err := r.preauthLive(ctx, pre, d, seed, rs); err != nil {
+		return Submission{}, err
+	}
 	seedPins, seedDSAs := pinColumns(seed)
 
 	// Draft -> planning, in one transaction. A repeated idempotency key returns the first operation.
 	var dup *opRecord
-	err := r.cfg.DB.WithTenant(ctx, req.Tenant, func(ctx context.Context, tx store.Tx) error {
+	err = r.cfg.DB.WithTenant(ctx, req.Tenant, func(ctx context.Context, tx store.Tx) error {
 		via, _ := json.Marshal(nonNilPrincipals(req.Actor.Via), json.Deterministic(true))
 		var input any
 		if !d.SecretInput {
@@ -217,6 +242,34 @@ RETURNING id::text`, req.Tenant.String(), opID, string(d.ID), d.Version, req.Ori
 	return sub, nil
 }
 
+// idempotentHit is the operation an earlier submit with the same Idempotency-Key and requester created, or
+// nil. A hit older than 24 hours is answered exactly as the ON CONFLICT branch answers it (the key row is
+// permanent): the original operation. It reads the database only.
+func (r *Runner) idempotentHit(ctx context.Context, req Request) (*opRecord, error) {
+	if req.IdempotencyKey == "" {
+		return nil, nil
+	}
+	var hit *opRecord
+	err := r.cfg.DB.WithTenant(ctx, req.Tenant, func(ctx context.Context, tx store.Tx) error {
+		var id string
+		err := tx.QueryRow(ctx, `SELECT id::text FROM public.operations WHERE tenant_id = $1::uuid AND requester_id = $2 AND idempotency_key = $3`,
+			req.Tenant.String(), string(req.Actor.Requester.ID), req.IdempotencyKey).Scan(&id)
+		if store.IsNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("operation: reading earlier submission: %w", err)
+		}
+		rec, err := loadOp(ctx, tx, req.Tenant, id, false)
+		if err != nil {
+			return err
+		}
+		hit = &rec
+		return nil
+	})
+	return hit, err
+}
+
 func nonNilPrincipals(p []authority.Principal) []authority.Principal {
 	if p == nil {
 		return []authority.Principal{}
@@ -250,7 +303,7 @@ func (r *Runner) planAndRoute(ctx context.Context, t tenant.ID, opID string, inp
 	}
 	u := &run{r: r, req: Request{Tenant: t, Actor: op.Chain, Action: op.Action, Operation: step.OperationID(opID)}, act: act, d: d, eventID: r.cfg.NewID()}
 
-	pin := r.pinFromOp(op, d) // the operation's persisted pins; a first plan holds none yet (see completePins)
+	pin := r.pinFromOp(op, d) // the operation's persisted pins: chosen before Plan, never by it
 	var steps []StepPlan
 	perr := r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
 		if _, err := tx.Exec(ctx, "SET TRANSACTION READ ONLY"); err != nil {
@@ -265,9 +318,6 @@ func (r *Runner) planAndRoute(ctx context.Context, t tenant.ID, opID string, inp
 	}
 	if perr != nil {
 		return r.failPlan(ctx, t, op, perr)
-	}
-	if pin, err = r.completePins(ctx, t, d, op.Chain, steps, pin); err != nil {
-		return r.failPlan(ctx, t, op, err)
 	}
 	items, _, _, err := r.evaluateItems(ctx, t, op, act, d, steps, pin)
 	if err != nil {

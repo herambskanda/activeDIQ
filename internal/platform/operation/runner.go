@@ -81,10 +81,13 @@ type Config struct {
 	Keys        DEKSource        // seals transient secrets
 	Credentials CredentialSource // names the DM-11 credential of a connection for step audit events; required with Pinner
 	Pinner      Pinner           // pins one writable DC per naming context (rule 5)
-	Sites       SiteHints        // optional: AD sites to prefer when pinning (ADM-133); nil: none
-	Settings    Settings         // tenant settings read by the kernel hold rules
-	Provenance  Provenance       // the sock-puppet check of rule 8
-	Alerts      Alerter
+	// Scope answers which objects the requester may touch from the synced inventory, for preauth (P4). A
+	// directory Action that names objects is refused without it (fail closed).
+	Scope      ScopeReader
+	Sites      SiteHints  // optional: AD sites to prefer when pinning (ADM-133); nil: none
+	Settings   Settings   // tenant settings read by the kernel hold rules
+	Provenance Provenance // the sock-puppet check of rule 8
+	Alerts     Alerter
 	// Consent is the profile's tenant-consent check (ADR-0009 §7.3); nil for self-hosted, where
 	// RequiresTenantConsent is inert. PlatformAudit records PlatformAudit Actions on the platform chain
 	// (ADR-0009 §6); a PlatformAudit Action fails closed on a runner without one.
