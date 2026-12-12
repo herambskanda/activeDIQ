@@ -14,15 +14,15 @@ import (
 )
 
 func TestEgressAllowList(t *testing.T) {
-	c, err := Load(env(map[string]string{EnvEgressAllow: "127.0.0.1/32, 10.1.2.3/16"}))
+	c, err := Load(envMap(map[string]string{EnvEgressAllow: "127.0.0.1/32, 10.1.2.3/16"}))
 	if err != nil || len(c.EgressAllow) != 2 || c.EgressAllow[1].String() != "10.1.0.0/16" {
 		t.Fatalf("%v %v", c.EgressAllow, err)
 	}
-	if c, err := Load(env(nil)); err != nil || c.EgressAllow != nil || c.EgressRootCAs != nil {
+	if c, err := Load(envMap(nil)); err != nil || c.EgressAllow != nil || c.EgressRootCAs != nil {
 		t.Fatalf("unset: %v %v", c.EgressAllow, err)
 	}
 	for _, bad := range []string{"169.254.169.254/32", "0.0.0.0/0", "127.0.0.1", "10.0.0.0/8,", "localhost/32"} {
-		if _, err := Load(env(map[string]string{EnvEgressAllow: bad})); err == nil {
+		if _, err := Load(envMap(map[string]string{EnvEgressAllow: bad})); err == nil {
 			t.Errorf("%q was accepted", bad)
 		}
 	}
@@ -50,7 +50,7 @@ func TestEgressCAFile_KeepsSystemRoots(t *testing.T) {
 		if err := os.WriteFile(p, content, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		return Load(env(map[string]string{EnvEgressCAFile: p}))
+		return Load(envMap(map[string]string{EnvEgressCAFile: p}))
 	}
 	ca := testCA(t)
 	c, err := load(ca)
@@ -76,8 +76,10 @@ func TestEgressCAFile_KeepsSystemRoots(t *testing.T) {
 		}
 	}
 	for _, p := range []string{"ca.pem", filepath.Join(dir, "absent")} {
-		if _, err := Load(env(map[string]string{EnvEgressCAFile: p})); err == nil {
+		if _, err := Load(envMap(map[string]string{EnvEgressCAFile: p})); err == nil {
 			t.Errorf("%q: accepted", p)
 		}
 	}
 }
+
+func envMap(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
