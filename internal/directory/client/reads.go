@@ -189,6 +189,7 @@ func (r *ConnectorReads) request(ctx context.Context, pins authority.Pins, targe
 			return nil, nil, nil, ErrReadPin
 		}
 		req.Dc = &connectorv1.DcSelection{PinnedDsaGuid: &connectorv1.Guid{Value: dsa}}
+		req.PinRequired = authority.PinRequiredFrom(ctx)
 	} else if authority.PinRequiredFrom(ctx) {
 		// A Plan context (authority.WithPinRequired) never reads on a DC the connector picks (ADR-0005
 		// amendment M2b-F4K P4a): the no-pins branch is for the scope-ancestry read, made on no Plan ctx.

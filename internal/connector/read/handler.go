@@ -138,6 +138,10 @@ func (h *Handler) Read(ctx context.Context, req *connectorv1.ReadRequest, out Se
 		}
 	}
 
+	if req.GetPinRequired() && pin == nil {
+		return invalid("dc.pinned_dsa_guid") // R-CONN-PIN: a pinned read is never served by a DC the connector picks
+	}
+
 	before, err := h.bound(ctx, pin)
 	if err != nil {
 		return err
