@@ -1,0 +1,336 @@
+{
+  "entries": [
+    {
+      "id": "c1.token",
+      "source": "unverified",
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "": "object",
+        "access_token": "string",
+        "expires_in": "number",
+        "token_type": "string"
+      }
+    },
+    {
+      "id": "c1.token_basic",
+      "source": "unverified",
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "": "object",
+        "access_token": "string",
+        "expires_in": "number",
+        "token_type": "string"
+      }
+    },
+    {
+      "id": "c1.token_refused",
+      "source": "unverified",
+      "status": 401,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "": "object",
+        "error": "string",
+        "error_description": "string"
+      }
+    },
+    {
+      "id": "c2.bad_token",
+      "source": "unverified",
+      "status": 401,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "": "object",
+        "error": "object",
+        "error.detail": "string",
+        "error.message": "string",
+        "status": "string"
+      }
+    },
+    {
+      "id": "c2.expired",
+      "source": "unverified",
+      "status": 401,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "": "object",
+        "error": "object",
+        "error.detail": "string",
+        "error.message": "string",
+        "status": "string"
+      }
+    },
+    {
+      "id": "c3.items",
+      "source": "unverified",
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Total-Count": "int"
+      },
+      "body": {
+        "": "object",
+        "result": "array",
+        "result[]": "object",
+        "result[].active": "string",
+        "result[].approval": "string",
+        "result[].cat_item": "string",
+        "result[].number": "string",
+        "result[].opened_by": "string",
+        "result[].request": "string",
+        "result[].state": "string",
+        "result[].sys_id": "string",
+        "result[].sys_updated_on": "string"
+      }
+    },
+    {
+      "id": "c3.requests",
+      "source": "unverified",
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Total-Count": "int"
+      },
+      "body": {
+        "": "object",
+        "result": "array",
+        "result[]": "object",
+        "result[].requested_for": "string",
+        "result[].sys_id": "string"
+      }
+    },
+    {
+      "id": "c3.dotwalk",
+      "source": "unverified",
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Total-Count": "int"
+      },
+      "body": {
+        "": "object",
+        "result": "array",
+        "result[]": "object",
+        "result[].request.requested_for": "string",
+        "result[].sys_id": "string"
+      }
+    },
+    {
+      "id": "c4.links",
+      "source": "unverified",
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Total-Count": "int"
+      },
+      "body": {
+        "": "object",
+        "result": "array",
+        "result[]": "object",
+        "result[].request_item": "string",
+        "result[].sc_item_option": "string"
+      }
+    },
+    {
+      "id": "c4.options",
+      "source": "unverified",
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Total-Count": "int"
+      },
+      "body": {
+        "": "object",
+        "result": "array",
+        "result[]": "object",
+        "result[].item_option_new": "object",
+        "result[].item_option_new.display_value": "string",
+        "result[].item_option_new.name": "object",
+        "result[].item_option_new.name.display_value": "string",
+        "result[].item_option_new.name.value": "string",
+        "result[].item_option_new.type": "object",
+        "result[].item_option_new.type.display_value": "string",
+        "result[].item_option_new.type.value": "string",
+        "result[].item_option_new.value": "string",
+        "result[].sys_id": "object",
+        "result[].sys_id.display_value": "string",
+        "result[].sys_id.value": "string",
+        "result[].value": "object",
+        "result[].value.display_value": "string",
+        "result[].value.value": "string"
+      }
+    },
+    {
+      "id": "c5.users",
+      "source": "unverified",
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Total-Count": "int"
+      },
+      "body": {
+        "": "object",
+        "result": "array",
+        "result[]": "object",
+        "result[].email": "string",
+        "result[].employee_number": "string",
+        "result[].sys_id": "string",
+        "result[].user_name": "string"
+      }
+    },
+    {
+      "id": "c6.catalog",
+      "source": "unverified",
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Total-Count": "int"
+      },
+      "body": {
+        "": "object",
+        "result": "array",
+        "result[]": "object",
+        "result[].active": "string",
+        "result[].name": "string",
+        "result[].sys_id": "string"
+      }
+    },
+    {
+      "id": "c7.patch",
+      "source": "unverified",
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "": "object",
+        "result": "object",
+        "result.state": "string",
+        "result.sys_id": "string",
+        "result.sys_updated_by": "string",
+        "result.sys_updated_on": "string"
+      }
+    },
+    {
+      "id": "c7.bad_state",
+      "source": "unverified",
+      "status": 400,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "": "object",
+        "error": "object",
+        "error.detail": "string",
+        "error.message": "string",
+        "status": "string"
+      }
+    },
+    {
+      "id": "c7.inactive",
+      "source": "unverified",
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "": "object",
+        "result": "object",
+        "result.state": "string",
+        "result.sys_id": "string",
+        "result.sys_updated_by": "string",
+        "result.sys_updated_on": "string"
+      }
+    },
+    {
+      "id": "c8.forbidden",
+      "source": "unverified",
+      "status": 403,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "": "object",
+        "error": "object",
+        "error.detail": "string",
+        "error.message": "string",
+        "status": "string"
+      }
+    },
+    {
+      "id": "c8.silent",
+      "source": "unverified",
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Total-Count": "int"
+      },
+      "body": {
+        "": "object",
+        "result": "array"
+      }
+    },
+    {
+      "id": "c9.limited",
+      "source": "unverified",
+      "status": 429,
+      "headers": {
+        "Content-Type": "application/json",
+        "Retry-After": "int",
+        "X-RateLimit-Limit": "int",
+        "X-RateLimit-Reset": "int",
+        "X-RateLimit-Rule": "string"
+      },
+      "body": {
+        "": "object",
+        "error": "object",
+        "error.detail": "string",
+        "error.message": "string",
+        "status": "string"
+      }
+    },
+    {
+      "id": "c10.page0",
+      "source": "unverified",
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Total-Count": "int"
+      },
+      "body": {
+        "": "object",
+        "result": "array",
+        "result[]": "object",
+        "result[].sys_id": "string",
+        "result[].sys_updated_on": "string"
+      }
+    },
+    {
+      "id": "c10.page1",
+      "source": "unverified",
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Total-Count": "int"
+      },
+      "body": {
+        "": "object",
+        "result": "array",
+        "result[]": "object",
+        "result[].sys_id": "string",
+        "result[].sys_updated_on": "string"
+      }
+    }
+  ]
+}

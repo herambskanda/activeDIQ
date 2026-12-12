@@ -33,6 +33,7 @@ var permitted = map[string]string{
 	"internal/modules/directory/handlers.go":         "p.Tenant (authenticated principal from apihost.PrincipalFrom)",
 	"internal/modules/directory/search.go":           "p.Tenant (authenticated session principal from apihost.PrincipalFrom; security-reviewed in T-1096)",
 	"internal/modules/directory/object.go":           "p.Tenant (authenticated session principal from apihost.PrincipalFrom; token principals refused; same rule as search.go; needs security review in M2a-F4 S2)",
+	"internal/modules/directory/object_history.go":   "p.Tenant (authenticated session principal from apihost.PrincipalFrom; token principals refused; same rule as object.go; needs security review in M2a-F4 S3)",
 	"internal/modules/helpdesk/handlers.go":          "p.Tenant (authenticated console session principal from apihost.PrincipalFrom; tokens refused)",
 	"internal/modules/notify/handlers.go":            "p.Tenant (authenticated console session principal from apihost.PrincipalFrom; token principals refused; security-reviewed in T-1003)",
 	"internal/modules/reports/handlers.go":           "p.Tenant (authenticated session principal from apihost.PrincipalFrom, in caller(); token principals refused first, every refusal returns the zero tenant; all 10 handlers resolve the tenant only via caller())",

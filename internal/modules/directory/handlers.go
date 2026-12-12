@@ -28,6 +28,8 @@ type Handlers struct {
 	Searcher UniversalSearch
 	// Objects answers getDirectoryObject (M2a-F4 S2). Nil refuses every read.
 	Objects ObjectReads
+	// History answers listDirectoryObjectHistory (M2a-F4 S3). Nil refuses every read.
+	History HistoryReads
 	Log     *slog.Logger
 }
 

@@ -18,6 +18,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	dsync "github.com/skenzeriq/activediq/internal/directory/sync"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
+	"github.com/skenzeriq/activediq/internal/platform/jobs/jobstest"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -107,11 +108,18 @@ func (e *env) leaseFor(t *testing.T, k dsync.Key, holder string, ttl time.Durati
 	return l
 }
 
-// lapse waits for a short lease (leaseFor with lapseTTL) to expire on the database clock, so the next
-// acquire is a takeover with a higher token.
-func lapse() { time.Sleep(3 * lapseTTL) }
-
-const lapseTTL = 100 * time.Millisecond
+// expireLease forces a held lease past expiry on the database clock, as if its holder had stopped
+// renewing it, so the next acquire is a takeover with a higher token. A timed lease would race CI load.
+func (e *env) expireLease(t *testing.T, l jobs.Lease) {
+	t.Helper()
+	p, err := store.LikePattern{}.Prefix(l.Name)
+	if err != nil {
+		t.Fatalf("lease pattern: %v", err)
+	}
+	if err := jobstest.ExpireLeases(e.d.ExecOwner, p); err != nil {
+		t.Fatalf("expire %s: %v", l.Name, err)
+	}
+}
 
 func cookie(t *testing.T, b []byte) dsync.Cookie {
 	t.Helper()
@@ -247,12 +255,12 @@ func TestMigrationShape(t *testing.T) {
 func TestDeposedHolderIsFenced(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		k := e.key(t, nc1)
-		a := e.leaseFor(t, k, "node-a", lapseTTL)
+		a := e.leaseFor(t, k, "node-a", time.Hour)
 		e.claim(t, k, a)
 		if err := e.full(a, k, []byte("cookie-1")); err != nil {
 			t.Fatalf("A full sync: %v", err)
 		}
-		lapse()
+		e.expireLease(t, a)
 		b := e.lease(t, k, "node-b")
 		if b.Token != a.Token+1 {
 			t.Fatalf("B token = %d, want %d", b.Token, a.Token+1)
@@ -915,9 +923,9 @@ func TestCompleteScan(t *testing.T) {
 			t.Fatal("a scan completed in the future was accepted")
 		}
 		k2 := e.key(t, nc2)
-		a := e.leaseFor(t, k2, "node-a", lapseTTL)
+		a := e.leaseFor(t, k2, "node-a", time.Hour)
 		e.claim(t, k2, a)
-		lapse()
+		e.expireLease(t, a)
 		b := e.lease(t, k2, "node-b")
 		e.claim(t, k2, b)
 		before := e.get(t, k2)

@@ -1088,3 +1088,24 @@ func mustEqual(t *testing.T, a, b []string) {
 		t.Errorf("the rule does not read the policy list:\n rule   %v\n policy %v", a, b)
 	}
 }
+
+// FF-SP rule "no sysparm_query by string formatting" (spec e2-10 section 9): the parameter name and the
+// encoded-query syntax are written only by itsm/querybuilder.
+func TestFFSP2SysparmQueryLiteral(t *testing.T) {
+	feat := func(imports, body string) map[string]string {
+		return map[string]string{"internal/modules/itsm/poll/p.go": gofile(imports, body)}
+	}
+	const f = "internal/modules/itsm/poll/p.go"
+	const rule = "sysparm-query-literal"
+	want(t, "url.Values.Set of a formatted query", feat("\t\"fmt\"\n\t\"net/url\"\n", "func f(v url.Values, x string) { v.Set(\"sysparm_query\", fmt.Sprintf(\"sys_id=%s\", x)) }"), "FF-SP2", rule, f)
+	want(t, "query string by concatenation", feat("", "func f(x string) string { return \"?sysparm_query=active=true^sys_id=\" + x }"), "FF-SP2", rule, f)
+	want(t, "url.Values literal", feat("\t\"net/url\"\n", "var v = url.Values{\"sysparm_query\": nil}"), "FF-SP2", rule, f)
+	want(t, "a hand-built encoded query", feat("", "func f(x string) string { return x + \"^ORDERBYsys_updated_on\" }"), "FF-SP2", rule, f)
+	want(t, "a constant of the name", feat("", "const p = \"SYSPARM_QUERY\""), "FF-SP2", rule, f)
+	want(t, "the builder, tests and tools", map[string]string{
+		"internal/modules/itsm/querybuilder/q.go": gofile("", "const p = \"sysparm_query\""),
+		"internal/modules/itsm/poll/p_test.go":    gofile("", "const q = \"sysparm_query\""),
+		"tools/snowstandin/snowtest/h.go":         gofile("", "const q = \"sysparm_query\""),
+	}, "", "", "")
+	want(t, "other parameters are fine", feat("", "const a, b = \"sysparm_fields\", \"sysparm_limit\""), "", "", "")
+}
