@@ -74,6 +74,16 @@ func TestMigrationRefusesDuplicateInflightUndoWithIds(t *testing.T) {
 		if strings.Contains(err.Error(), "00000000-0000-4000-8000-0000000000b0") {
 			t.Errorf("refusal names the oldest undo, which must stay: %v", err)
 		}
+		// The refusal rolled the migration's NO FORCE back with it: FORCE is still on (UNRUN: needs PostgreSQL).
+		adm, aerr := d.Admin(ctx)
+		if aerr != nil {
+			t.Fatal(aerr)
+		}
+		defer adm.Close(ctx)
+		var force bool
+		if aerr := adm.QueryRow(ctx, `SELECT relforcerowsecurity FROM pg_class WHERE oid = 'public.operations'::regclass`).Scan(&force); aerr != nil || !force {
+			t.Errorf("FORCE ROW LEVEL SECURITY on operations is gone after the refused migration: %v %v", force, aerr)
+		}
 	})
 }
 
