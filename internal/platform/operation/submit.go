@@ -6,7 +6,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -245,13 +244,14 @@ func (r *Runner) planAndRoute(ctx context.Context, t tenant.ID, opID string, inp
 	}
 	u := &run{r: r, req: Request{Tenant: t, Actor: op.Chain, Action: op.Action, Operation: step.OperationID(opID)}, act: act, d: d, eventID: r.cfg.NewID()}
 
+	pin := r.pinFromOp(op, d) // the operation's persisted pins; a first plan holds none yet (see completePins)
 	var steps []StepPlan
 	perr := r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
 		if _, err := tx.Exec(ctx, "SET TRANSACTION READ ONLY"); err != nil {
 			return fmt.Errorf("plan transaction: %w", err)
 		}
 		var err error
-		steps, err = act.Plan(ctx, PlanContext{Tx: tx, Facts: pinnedReader{port: r.cfg.Facts, ad: d.Target == TargetAD, store: d.Target == TargetStore, pins: maps.Clone(op.Pins), dsas: maps.Clone(op.DSAs), tenant: t}, Pins: op.Pins, Tenant: t, Actor: op.Chain, Templates: r.templateGate(op.Chain, t)}, input)
+		steps, err = act.Plan(pin.PlanCtx(ctx), PlanContext{Tx: tx, Facts: pin, Pins: pin.Pins(), Tenant: t, Actor: op.Chain, Templates: r.templateGate(op.Chain, t)}, input)
 		return err
 	})
 	if perr == nil {
@@ -260,7 +260,10 @@ func (r *Runner) planAndRoute(ctx context.Context, t tenant.ID, opID string, inp
 	if perr != nil {
 		return r.failPlan(ctx, t, op, perr)
 	}
-	items, pins, dsas, err := r.evaluateItems(ctx, t, op, act, d, steps)
+	if pin, err = r.completePins(ctx, t, d, op.Chain, steps, pin); err != nil {
+		return r.failPlan(ctx, t, op, err)
+	}
+	items, pins, dsas, err := r.evaluateItems(ctx, t, op, act, d, steps, pin)
 	if err != nil {
 		return r.failPlan(ctx, t, op, err)
 	}
@@ -288,76 +291,38 @@ func (r *Runner) planAndRoute(ctx context.Context, t tenant.ID, opID string, inp
 	return routed, err
 }
 
-// evaluateItems turns planned steps into plan items: it pins one DC per naming context and authorises
-// every target (rules 5 and 7). It starts from op.Pins and returns the pins it used, so a chunked plan
-// can merge them. It writes nothing.
-func (r *Runner) evaluateItems(ctx context.Context, t tenant.ID, op opRecord, act Action, d Descriptor, steps []StepPlan) ([]planItem, authority.Pins, authority.DSAPins, error) {
-	// Pin one DC per naming context (rule 5), keeping an earlier pin while it is healthy.
-	pins := authority.Pins{}
-	for k, v := range op.Pins {
-		pins[k] = v
-	}
-	dsas := authority.DSAPins{}
-	for k, v := range op.DSAs {
-		dsas[k] = v
-	}
-	var sites []string // ADM-133 hint, read once per call, on the first step that needs a pin
-	sitesRead := false
+// evaluateItems turns planned steps into plan items: it authorises every target on the operation's pin
+// (rules 5 and 7). It takes a fixed Pinned and never calls the Pinner, so a quiet re-pin is not
+// expressible (ADR-0005 amendment M2b-F4K P3); a naming context the handle does not hold is blocked
+// no_pin. It returns the pins and DSA pins it was given, which persistPlan persists. It writes nothing.
+func (r *Runner) evaluateItems(ctx context.Context, t tenant.ID, op opRecord, act Action, d Descriptor, steps []StepPlan, pin Pinned) ([]planItem, authority.Pins, authority.DSAPins, error) {
 	items := make([]planItem, len(steps))
 	for i, sp := range steps {
 		items[i] = planItem{sp: sp, skipped: len(sp.Diff) == 0 && !sp.KindOnly}
 		if items[i].skipped {
 			continue
 		}
-		if d.Target == TargetAD {
-			if sp.Target.NC == "" {
-				items[i].blocked = "no_pin" // an AD target without a naming context is never read or written unpinned
-				continue
-			}
-			if r.cfg.Pinner == nil {
-				return nil, nil, nil, fmt.Errorf("%w: no DC pinner wired", ErrInvalid)
-			}
-			// The operation's own tenant always wins over whatever the caller's ctx carries.
-			pctx := authority.WithTenant(ctx, t.String())
-			if !sitesRead && r.cfg.Sites != nil {
-				var herr error
-				if sites, herr = r.cfg.Sites.PreferredSites(pctx, op.Chain); herr != nil {
-					return nil, nil, nil, fmt.Errorf("reading site preferences: %w", herr)
-				}
-				sitesRead = true
-			}
-			var pin DCPin
-			var err error
-			if sp2, ok := r.cfg.Pinner.(SitePinner); ok && len(sites) > 0 {
-				pin, err = sp2.PinPreferring(pctx, sp.Target.Connection, sp.Target.NC, pins[sp.Target.NC], sites)
-			} else {
-				pin, err = r.cfg.Pinner.Pin(pctx, sp.Target.Connection, sp.Target.NC, pins[sp.Target.NC])
-			}
-			if err != nil {
-				return nil, nil, nil, fmt.Errorf("pinning a DC: %w", err)
-			}
-			if pin.Host == "" || !validDSAGUID(pin.DSAGUID) {
-				return nil, nil, nil, fmt.Errorf("pinning a DC: %w: pin lacks a host or a valid DSA GUID", ErrInvalid)
-			}
-			pins[sp.Target.NC], dsas[sp.Target.NC] = pin.Host, pin.DSAGUID
+		if d.Target == TargetAD && (sp.Target.NC == "" || pin.Host(sp.Target.NC) == "") {
+			items[i].blocked = "no_pin" // an AD target without a pinned naming context is never read or written unpinned
+			continue
 		}
-		if reason := r.authoriseTarget(ctx, t, op.Chain, d.Permission, sp.Target, pins, dsas); reason != "" {
+		if reason := r.authoriseTarget(ctx, t, op.Chain, d.Permission, sp.Target, pin); reason != "" {
 			items[i].blocked = reason
 		}
 		if aa, ok := act.(AlsoAuthorizer); ok && items[i].blocked == "" {
 			for _, x := range aa.AlsoAuthorize(sp) {
-				if x.NC == "" || pins[x.NC] == "" {
+				if x.NC == "" || pin.Host(x.NC) == "" {
 					items[i].blocked = "no_pin" // an extra target in a partition with no pin is never read unpinned
 					break
 				}
-				if reason := r.authoriseTarget(ctx, t, op.Chain, d.Permission, x, pins, dsas); reason != "" {
+				if reason := r.authoriseTarget(ctx, t, op.Chain, d.Permission, x, pin); reason != "" {
 					items[i].blocked = reason
 					break
 				}
 			}
 		}
 	}
-	return items, pins, dsas, nil
+	return items, pin.Pins(), pin.DSAs(), nil
 }
 
 // failPlan records planning -> plan_failed with the failure event.
@@ -437,22 +402,23 @@ const (
 	blockDenied = "denied"
 )
 
-// authoriseTarget authorises the initiator chain over live facts and returns a block reason, or "".
-func (r *Runner) authoriseTarget(ctx context.Context, tn tenant.ID, chain authority.Chain, perm authz.Permission, t authority.TargetRef, pins authority.Pins, dsas authority.DSAPins) string {
+// authoriseTarget authorises the initiator chain over live facts read on the pin, and returns a block
+// reason, or "".
+func (r *Runner) authoriseTarget(ctx context.Context, tn tenant.ID, chain authority.Chain, perm authz.Permission, t authority.TargetRef, pin Pinned) string {
 	q := r.cfg.Authz.FactsQuery(chain, perm, t)
 	if r.cfg.Facts == nil {
 		return "facts_unavailable"
 	}
-	// The read adapter resolves the connection under the tenant and pins the DC by DSA GUID.
-	rctx := authority.WithDSAPins(authority.WithTenant(ctx, tn.String()), maps.Clone(dsas))
-	f, err := r.cfg.Facts.Facts(rctx, pins, q)
+	q.Target = t
+	f, err := pin.Facts(ctx, q)
 	if err != nil {
 		return "facts_unavailable"
 	}
 	if f.Tier0 {
 		return blockTier0
 	}
-	if err := r.recheck(ctx, tn, chain, perm, t, f); err != nil {
+	// The authorizer has no pins parameter: it reads the pin from the ctx (backing-object guard).
+	if err := r.recheck(pin.StepCtx(ctx), tn, chain, perm, t, f); err != nil {
 		return blockDenied
 	}
 	return ""

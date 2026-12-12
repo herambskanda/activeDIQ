@@ -157,14 +157,14 @@ func (r *Runner) PlanChunk(ctx context.Context, t tenant.ID, tx txFunc, a planAr
 		return err
 	}
 
+	pin := r.pinFromOp(op, d)
 	var steps []StepPlan
 	perr := tx(ctx, func(ctx context.Context, q store.Tx) error {
 		if _, err := q.Exec(ctx, "SET TRANSACTION READ ONLY"); err != nil {
 			return fmt.Errorf("plan transaction: %w", err)
 		}
 		var err error
-		steps, err = cp.PlanChunk(ctx, PlanContext{Tx: q, Facts: pinnedReader{port: r.cfg.Facts, ad: d.Target == TargetAD, store: d.Target == TargetStore,
-			pins: maps.Clone(op.Pins), dsas: maps.Clone(op.DSAs), tenant: t}, Pins: op.Pins, Tenant: t, Actor: op.Chain, Templates: r.templateGate(op.Chain, t)}, Input(op.Input), first, n)
+		steps, err = cp.PlanChunk(pin.PlanCtx(ctx), PlanContext{Tx: q, Facts: pin, Pins: pin.Pins(), Tenant: t, Actor: op.Chain, Templates: r.templateGate(op.Chain, t)}, Input(op.Input), first, n)
 		return err
 	})
 	if perr == nil && len(steps) > n {
@@ -177,7 +177,11 @@ func (r *Runner) PlanChunk(ctx context.Context, t tenant.ID, tx txFunc, a planAr
 	if perr != nil {
 		return failed(perr)
 	}
-	items, pins, dsas, err := r.evaluateItems(ctx, t, op, act, d, steps)
+	var cerr error
+	if pin, cerr = r.completePins(ctx, t, d, op.Chain, steps, pin); cerr != nil {
+		return failed(cerr)
+	}
+	items, pins, dsas, err := r.evaluateItems(ctx, t, op, act, d, steps, pin)
 	if err != nil {
 		return failed(err)
 	}

@@ -532,36 +532,11 @@ func (u *run) liveFacts(ctx context.Context, q authority.FactsQuery, t authority
 	return u.pinnedFacts().Facts(ctx, q)
 }
 
-func (u *run) pinnedFacts() PinnedFacts {
-	return pinnedReader{port: u.r.cfg.Facts, ad: u.d.Target == TargetAD, store: u.d.Target == TargetStore, pins: maps.Clone(u.req.Pins), dsas: maps.Clone(u.req.DSAs), tenant: u.req.Tenant}
-}
-
-// pinnedReader binds a LiveFacts port to one operation's pins.
-type pinnedReader struct {
-	port LiveFacts
-	ad   bool
-	// store: a Store Action, which reads no directory facts, so a nil port is legitimate.
-	store  bool
-	pins   authority.Pins
-	dsas   authority.DSAPins
-	tenant tenant.ID
-}
-
-func (p pinnedReader) Facts(ctx context.Context, q authority.FactsQuery) (authority.Facts, error) {
-	if p.port == nil {
-		if p.store {
-			return authority.Facts{}, nil
-		}
-		return authority.Facts{}, fmt.Errorf("%w: directory target with no Facts port", ErrInvalid)
+func (u *run) pinnedFacts() Pinned {
+	if u.d.Target == TargetStore {
+		return u.r.storePinned(u.req.Tenant)
 	}
-	if p.ad {
-		if nc := q.Target.NC; nc == "" || p.pins[nc] == "" {
-			return authority.Facts{}, fmt.Errorf("%w: no DC pin for the target's naming context", ErrInvalid)
-		}
-	}
-	// The read adapter resolves the connection under the tenant and pins the DC by DSA GUID.
-	ctx = authority.WithDSAPins(authority.WithTenant(ctx, p.tenant.String()), maps.Clone(p.dsas))
-	return p.port.Facts(ctx, maps.Clone(p.pins), q)
+	return u.r.pinnedOf(u.d, u.req.Tenant, u.req.Pins, u.req.DSAs, false)
 }
 
 // authoriseAlso authorises the objects an AlsoAuthorizer Action names besides the step's target.
