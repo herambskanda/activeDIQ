@@ -70,6 +70,9 @@ type labProd struct {
 func newLabProd(t *testing.T, env *testlab.Env, keytab []byte) *labProd {
 	t.Helper()
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil { // the state directory's parent must be private (T-1218)
+		t.Fatal(err)
+	}
 	caPEM, err := os.ReadFile(filepath.Join("..", "..", "..", "lab", ".lab-ca.pem"))
 	if err != nil {
 		t.Fatal(err)
