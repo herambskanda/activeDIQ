@@ -86,6 +86,9 @@ func newWiring(t *testing.T, code int32) *wiring {
 	t.Helper()
 	w := &wiring{t: t, kdc: adtest.NewKDC(t, wireRealm, code), logs: &syncBuffer{}}
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil { // the state directory must be private (T-1218)
+		t.Fatal(err)
+	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
