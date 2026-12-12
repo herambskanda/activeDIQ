@@ -66,6 +66,11 @@ func (a *fixtureAction) Describe() operation.Descriptor {
 		Reversibility: a.class(), AuditKind: "test.changed"}
 }
 
+// Addressed names no object: the fixture is a stand-in with no inventory behind it.
+func (a *fixtureAction) Addressed(context.Context, operation.Input, operation.InventoryReader, int, int) ([]operation.Addressed, error) {
+	return []operation.Addressed{{}}, nil
+}
+
 func (a *fixtureAction) class() operation.Reversibility {
 	if a.lossy {
 		return operation.Lossy

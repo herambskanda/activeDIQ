@@ -164,6 +164,10 @@ func buildMember(p LifecyclePorts, sp memberSpec) (operation.Action, error) {
 	desc.Target, desc.TargetClass, desc.Reversibility = operation.TargetAD, classGroup, operation.Reversible
 	return operation.Define(operation.Typed[MemberInput, memberPayload, MemberOutcome]{
 		Descriptor: desc,
+		// The group is the step target; the member is only read by Plan, so preauth requires it to be known.
+		Addressed: func(in MemberInput) []operation.AddressedRef {
+			return []operation.AddressedRef{{Ref: in.groupRef()}, {Ref: in.memberRef(), AlsoAuthorized: true}}
+		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in MemberInput) ([]operation.TypedStep[memberPayload], error) {
 			if err := in.validate(sp); err != nil {
 				return nil, err

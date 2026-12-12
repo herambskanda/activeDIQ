@@ -32,6 +32,14 @@ type Typed[In, P, Out any] struct {
 	// at Plan and again immediately before Apply (ADR-0005 rule 7), besides the step's target: a
 	// move's destination parent. Each is refused or allowed exactly like the target, tier0 included.
 	AlsoAuthorize func(p TypedStep[P]) []authority.TargetRef
+	// Addressed names the objects of an input before Plan: the kernel decides from the synced inventory
+	// which of them the requester may touch, and which naming contexts need a DC, before any directory
+	// read (ADR-0005 amendment M2b-F4K P1). REQUIRED for a directory Action; for a create it is the
+	// parent container, since the new object has no GUID yet. A function of the decoded input only.
+	Addressed func(in In) []AddressedRef
+	// NoRefs declares that the Action names no object at all. Only an Action id listed in
+	// addressed-none.json may set it; the registry refuses any other.
+	NoRefs bool
 }
 
 // TypedStep is a StepPlan with a typed payload.
@@ -52,6 +60,12 @@ func Define[In, P, Out any](t Typed[In, P, Out]) (Action, error) {
 	}
 	if t.Descriptor.Target != TargetStore && t.Observe == nil {
 		return nil, fmt.Errorf("%w: directory action %q needs Observe for reconciliation", ErrInvalid, t.Descriptor.ID)
+	}
+	if t.Descriptor.Target != TargetStore && t.Addressed == nil && !t.NoRefs {
+		return nil, fmt.Errorf("%w: directory action %q needs Addressed (or NoRefs listed in addressed-none.json)", ErrInvalid, t.Descriptor.ID)
+	}
+	if t.Addressed != nil && t.NoRefs {
+		return nil, fmt.Errorf("%w: %q sets both Addressed and NoRefs", ErrInvalid, t.Descriptor.ID)
 	}
 	if t.Observe != nil {
 		return definedObserver[In, P, Out]{defined[In, P, Out]{t}}, nil
@@ -120,6 +134,26 @@ func (d defined[In, P, Out]) Apply(ctx context.Context, s step.Step, p StepPlan)
 		o.Tier0 = d.t.Tier0(out)
 	}
 	return o, nil
+}
+
+// declaresNoRefs implements noRefsAction.
+func (d defined[In, P, Out]) declaresNoRefs() bool { return d.t.NoRefs }
+
+// Addressed implements Addresser for a single Action: the one unit, first 0 and n 1. A caller-supplied
+// object is resolved by preauth from the inventory, not here, so inv is unused. A bulk Action implements
+// Addresser itself (F5).
+func (d defined[In, P, Out]) Addressed(_ context.Context, in Input, _ InventoryReader, first, n int) ([]Addressed, error) {
+	if first != 0 || n != 1 {
+		return nil, fmt.Errorf("%w: a single action has one unit", ErrInvalid)
+	}
+	var typed In
+	if err := json.Unmarshal(in, &typed, json.RejectUnknownMembers(true)); err != nil {
+		return nil, fmt.Errorf("%w: input does not decode", ErrInvalid)
+	}
+	if d.t.Addressed == nil {
+		return []Addressed{{Unit: 0}}, nil
+	}
+	return []Addressed{{Unit: 0, Refs: d.t.Addressed(typed)}}, nil
 }
 
 // Touched implements Toucher.

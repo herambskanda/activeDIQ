@@ -52,6 +52,10 @@ type Registry struct {
 // NewRegistry validates every Descriptor and refuses a duplicate ID.
 func NewRegistry(actions ...Action) (*Registry, error) {
 	r := &Registry{byID: make(map[ActionID]Action, len(actions))}
+	none, err := addressedNone()
+	if err != nil {
+		return nil, err
+	}
 	for _, a := range actions {
 		if a == nil {
 			return nil, fmt.Errorf("%w: nil action", ErrInvalid)
@@ -64,6 +68,9 @@ func NewRegistry(actions ...Action) (*Registry, error) {
 			// Reconciliation needs to read the target back (rule 6); a Directory Action without it
 			// would leave a crashed step applying.
 			return nil, fmt.Errorf("%w: directory action %q does not implement Observer", ErrInvalid, d.ID)
+		}
+		if err := checkAddresser(a, d, none); err != nil {
+			return nil, err
 		}
 		if _, dup := r.byID[d.ID]; dup {
 			return nil, fmt.Errorf("%w: action %q registered twice", ErrInvalid, d.ID)
