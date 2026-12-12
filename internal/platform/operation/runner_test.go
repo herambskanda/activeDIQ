@@ -639,7 +639,8 @@ func (p pinsFacts) Facts(_ context.Context, pins authority.Pins, _ authority.Fac
 	return authority.Facts{Exists: true}, nil
 }
 
-func TestPlanAndGateReadFactsOnTheRequestPins(t *testing.T) {
+// A Store run reads facts with no pins (storePinned, R-STORE); Plan still gets its own copy of the pin map.
+func TestStoreRunGateAndPlanReadFactsWithoutPins(t *testing.T) {
 	pins := authority.Pins{"nc-1": "dc1.example"}
 	var got []authority.Pins
 	var planPins authority.Pins
@@ -660,8 +661,8 @@ func TestPlanAndGateReadFactsOnTheRequestPins(t *testing.T) {
 		t.Fatal("facts were never read")
 	}
 	for i, p := range got {
-		if p["nc-1"] != "dc1.example" {
-			t.Errorf("facts read %d on pins %v, want the request's pins", i, p)
+		if len(p) != 0 {
+			t.Errorf("facts read %d on pins %v, a Store run holds none", i, p)
 		}
 	}
 }
@@ -693,7 +694,9 @@ func TestDirectoryGateRefusesAnNCWithoutAPin(t *testing.T) {
 	}
 }
 
-func TestPlanContextFactsAreBoundToTheRequestPins(t *testing.T) {
+// A Store run has no DC pin (storePinned, rule R-STORE): Plan's reads reach the port with no pins, whatever
+// pins the request carried, and the request's map is not aliased.
+func TestStorePlanFactsCarryNoPins(t *testing.T) {
 	pins := authority.Pins{"nc-1": "dc1.example"}
 	var got []authority.Pins
 	var planErr error
@@ -712,14 +715,11 @@ func TestPlanContextFactsAreBoundToTheRequestPins(t *testing.T) {
 	if len(got) < 2 { // gate read plus Plan's read
 		t.Fatalf("expected Plan's read to reach the port, got %d reads", len(got))
 	}
-	got[len(got)-1]["nc-1"] = "mutated"
-	if pins["nc-1"] != "dc1.example" {
-		t.Fatal("Plan's read aliased the request pins")
+	if last := got[len(got)-1]; len(last) != 0 {
+		t.Fatalf("a Store plan read carried pins %v", last)
 	}
-	for i, p := range got[:len(got)-1] {
-		if p["nc-1"] != "dc1.example" {
-			t.Errorf("read %d on pins %v", i, p)
-		}
+	if pins["nc-1"] != "dc1.example" {
+		t.Fatal("the request pins were modified")
 	}
 }
 

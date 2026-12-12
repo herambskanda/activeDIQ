@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
@@ -134,5 +137,50 @@ func TestPlanCtxCarriesTenantPinsAndMarkerStepCtxDoesNot(t *testing.T) {
 	}
 	if authority.PinRequiredFrom(sc) || authority.PinsFrom(sc)["nc"] != "h" {
 		t.Fatal("StepCtx must carry the pins and no marker")
+	}
+}
+
+// The Store run path builds storePinned: kind store, no pins, a nil Facts port is legitimate, and its
+// StepCtx carries empty pins (P4c, R-STORE).
+func TestOPinStoreRunExempt(t *testing.T) {
+	tn := tenant.New()
+	r := &Runner{cfg: Config{}}
+	sp := r.storePinned(tn)
+	got, err := sp.Facts(context.Background(), authority.FactsQuery{Target: authority.TargetRef{Connection: "c"}})
+	if err != nil || got.Exists || sp.Exact() || len(sp.Pins()) != 0 {
+		t.Fatalf("store handle: facts=%+v err=%v pins=%v", got, err, sp.Pins())
+	}
+	if c := sp.StepCtx(context.Background()); len(authority.PinsFrom(c)) != 0 || authority.PinRequiredFrom(c) {
+		t.Fatal("the Store run ctx must carry no pins and no Plan marker")
+	}
+}
+
+// A keyed submit, or one with a secret input, is refused when no key source is wired, before any
+// transaction is opened (the idempotency fingerprint is keyed).
+func TestKeyedSubmitWithoutKeysRefused(t *testing.T) {
+	dir := Descriptor{ID: "objects.user.create", Version: 1, Permission: "p", ScopeClass: authz.ScopeTenant, Input: "i", Target: TargetAD, Reversibility: Reversible, AuditKind: "k"}
+	a, err := Define(Typed[in, payload, out]{Descriptor: dir,
+		Plan:  func(context.Context, PlanContext, in) ([]TypedStep[payload], error) { return nil, nil },
+		Apply: func(context.Context, step.Step, TypedStep[payload]) (out, error) { return out{}, nil },
+		Verify: func(context.Context, step.Step, TypedStep[payload], out) (Verdict, error) {
+			return Verdict{OK: true}, nil
+		},
+		Inverse: func(TypedStep[payload], out) (in, error) { return in{}, nil },
+		Observe: func(context.Context, authority.Pins, TypedStep[payload], time.Time) (Observation, error) {
+			return ObservedBefore, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, _ := NewRegistry(a)
+	db := &fakeDB{}
+	r, err := NewRunner(Config{SecretAttr: testSecretAttr, DB: db, Audit: sink{}, Authz: &authzFake{}, Registry: reg, Facts: ctxFacts{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rq := req()
+	rq.Action, rq.IdempotencyKey = "objects.user.create", "k-1"
+	if _, err := r.SubmitDirectory(context.Background(), rq); !errors.Is(err, ErrInvalid) || db.txs != 0 {
+		t.Fatalf("keyed submit without keys: err=%v txs=%d", err, db.txs)
 	}
 }

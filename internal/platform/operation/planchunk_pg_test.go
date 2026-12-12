@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"runtime"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -382,5 +383,96 @@ func TestChunkedPlanSummaryDrivesHoldAndStepUp(t *testing.T) {
 				t.Fatalf("summariseSteps: worst=%s items=%d sample=%d truncated=%t", sum.Worst, sum.Items, len(sum.Sample), sum.Truncated)
 			}
 		})
+	})
+}
+
+// perCallPinner answers a different DC on every call, so two chunks that each choose a candidate would
+// disagree: the locked claim must leave one pin per naming context.
+type perCallPinner struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (p *perCallPinner) Pin(context.Context, string, authority.NamingContextID, string) (DCPin, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.n++
+	return DCPin{Host: fmt.Sprintf("dc%d.example.test", p.n), DSAGUID: fmt.Sprintf("%08d-2222-4333-8444-555555555555", p.n)}, nil
+}
+
+// Chunks plan in parallel and each may choose a candidate: one pin per naming context is stored, every step
+// of the operation carries it, and the losing chunk plans on the winner's DC (ADR-0005 rule 5, P3).
+func TestConcurrentChunksOnePinPerNc(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		p := newPRig(t, s, rigOpt{chunked: true, pinner: &perCallPinner{}})
+		sub, err := p.r.SubmitDirectory(context.Background(), p.bulkReq(250))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for _, a := range p.planJobs() {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				a.Operation = string(sub.Operation)
+				if err := p.r.PlanChunk(context.Background(), p.tn, p.r.txFor(p.tn), a); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+		wg.Wait()
+		if n := p.count(`SELECT count(*) FROM public.operations o, jsonb_each_text(o.pins) WHERE o.id = $1::uuid`, string(sub.Operation)); n != 1 {
+			t.Fatalf("pins held = %d, want one naming context", n)
+		}
+		if n := p.count(`SELECT count(DISTINCT dc_host) FROM public.operation_steps WHERE operation_id = $1::uuid`, string(sub.Operation)); n != 1 {
+			t.Fatalf("steps planned on %d DCs, want 1", n)
+		}
+		if got := p.owner(`SELECT DISTINCT s.dc_host = o.pins ->> s.naming_context FROM public.operation_steps s JOIN public.operations o ON o.id = s.operation_id WHERE o.id = $1::uuid`, string(sub.Operation)); len(got) != 1 || got[0] != "true" {
+			t.Fatalf("step hosts differ from the stored pin: %v", got)
+		}
+	})
+}
+
+// exactDownPinner has no listed DC for an exact pin, and counts every other call.
+type exactDownPinner struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (p *exactDownPinner) Pin(context.Context, string, authority.NamingContextID, string) (DCPin, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls++
+	return DCPin{Host: "dc1.example.test", DSAGUID: "11111111-2222-4333-8444-555555555555"}, nil
+}
+
+func (p *exactDownPinner) PinExact(context.Context, string, authority.NamingContextID, string) (DCPin, error) {
+	return DCPin{}, errors.New("not listed")
+}
+
+// A re-plan of a pin_exact operation whose DC is gone is a 503 and never moves to another DC; the row keeps
+// its pin and its revision.
+func TestReplanPinExactOperation503NoOtherDc(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		pn := &exactDownPinner{}
+		p := newPRig(t, s, rigOpt{pinner: pn})
+		sub, err := p.r.SubmitDirectory(context.Background(), p.req(itemIn{GUID: "g1", Want: "x"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.exec(`UPDATE public.operations SET pin_exact = true WHERE id = $1::uuid`, string(sub.Operation))
+		before, stateBefore := pn.calls, p.opState(sub.Operation)
+		if _, err := p.r.Replan(context.Background(), p.tn, string(sub.Operation)); !errors.Is(err, ErrDirectoryUnavailable) {
+			t.Fatalf("replan = %v, want ErrDirectoryUnavailable", err)
+		}
+		if pn.calls != before {
+			t.Fatal("a pin_exact re-plan called Pin: it must never choose another DC")
+		}
+		if got := p.owner(`SELECT pins ->> naming_context FROM public.operations o, public.operation_steps s WHERE o.id = $1::uuid AND s.operation_id = o.id LIMIT 1`, string(sub.Operation)); len(got) != 1 || got[0] != "dc1.example.test" {
+			t.Fatalf("pin after a refused re-plan = %v", got)
+		}
+		if st := p.opState(sub.Operation); st != stateBefore {
+			t.Fatalf("state after a refused re-plan = %s, was %s", st, stateBefore)
+		}
 	})
 }
