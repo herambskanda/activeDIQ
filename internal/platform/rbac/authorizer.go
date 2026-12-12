@@ -32,7 +32,7 @@ const (
 
 // storeClasses are the target classes authorised as rows of activeDIQ's own store.
 // The migration module's project and job rows are named here as strings: the kernel does not import modules.
-var storeClasses = []string{TargetClassRole, TargetClassAssignment, TargetClassTenant, TargetClassReportSchedule, "settings", "migration_project", "migration_job"}
+var storeClasses = []string{TargetClassRole, TargetClassAssignment, TargetClassTenant, TargetClassReportSchedule, "settings", "migration_project", "migration_job", "report_settings", "notify_settings"}
 
 func isStoreClass(c string) bool { return slices.Contains(storeClasses, c) }
 
