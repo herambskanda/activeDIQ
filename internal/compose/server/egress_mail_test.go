@@ -108,3 +108,13 @@ func TestRelay_StartTLSRequired_Sink(t *testing.T) {
 		t.Error("nothing may be sent over a downgraded connection")
 	}
 }
+
+// The operator's allow-list is validated by the client at server start (config no longer links it, so the
+// agent cannot reach the outbound client): the cloud metadata address and the whole internet are refused.
+func TestEgressAllowList_RefusesDangerousRanges(t *testing.T) {
+	for _, bad := range []string{"169.254.169.254/32", "0.0.0.0/0"} {
+		if _, err := egress.New(egressConfig(config.Config{EgressAllow: []netip.Prefix{netip.MustParsePrefix(bad)}})); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}
