@@ -339,3 +339,39 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), op.ID, string(nc), ho
 	})
 	return out, err
 }
+
+// replanPin is firstPin(PinPersisted) for the pins an operation holds, before a re-plan. On a pin_exact
+// operation every held pin is demanded exactly (ErrDirectoryUnavailable when its DC is gone, never another
+// DC). Otherwise the previous host is preferred while it is healthy and a new DC is chosen only when it is
+// not. A held naming context with no planned step (no connection on record) keeps its pin: nothing was
+// planned on it.
+func (r *Runner) replanPin(ctx context.Context, t tenant.ID, op opRecord, d Descriptor, conns map[authority.NamingContextID]string) (Pinned, error) {
+	have := r.pinFromOp(op, d)
+	var needs []PinNeed
+	for nc, host := range op.Pins {
+		conn, ok := conns[nc]
+		if !ok || conn == "" {
+			continue
+		}
+		n := PinNeed{Connection: conn, NC: nc, Previous: host, Why: PinPersisted}
+		if op.PinExact {
+			n.Exact = op.DSAs[nc]
+			if n.Exact == "" {
+				return Pinned{}, ErrDirectoryUnavailable
+			}
+		}
+		needs = append(needs, n)
+	}
+	if len(needs) == 0 {
+		return have, nil
+	}
+	got, err := r.firstPin(ctx, t, d, op.Chain, needs)
+	if err != nil {
+		return Pinned{}, err
+	}
+	out := have
+	out.pins, out.dsas = have.Pins(), have.DSAs()
+	maps.Copy(out.pins, got.pins)
+	maps.Copy(out.dsas, got.dsas)
+	return out, nil
+}

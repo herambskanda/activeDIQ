@@ -824,24 +824,69 @@ WHERE tenant_id = $1::uuid AND operation_id = $2::uuid AND phase = $3 AND state 
 // un-re-plannable: only planned, awaiting_approval and approved operations re-plan.
 func (r *Runner) Replan(ctx context.Context, t tenant.ID, opID string) (Submission, error) {
 	var op opRecord
-	err := r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
-		var err error
-		if op, err = loadOp(ctx, tx, t, opID, true); err != nil {
+	var conns map[authority.NamingContextID]string
+	err := r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) (err error) {
+		if op, err = loadOp(ctx, tx, t, opID, false); err != nil {
 			return err
 		}
-		if op.Input == nil {
-			return fmt.Errorf("%w: this operation carries a secret and cannot be re-planned; submit it again", ErrInvalid)
-		}
-		if err := setOperationState(ctx, tx, t, opID, op.State, OpPlanning); err != nil {
+		conns, err = stepConnections(ctx, tx, t, opID)
+		return err
+	})
+	if err != nil {
+		return Submission{}, err
+	}
+	if op.Input == nil {
+		return Submission{}, fmt.Errorf("%w: this operation carries a secret and cannot be re-planned; submit it again", ErrInvalid)
+	}
+	act, ok := r.cfg.Registry.Lookup(op.Action)
+	if !ok {
+		return Submission{}, fmt.Errorf("%w: %q", ErrUnknown, op.Action)
+	}
+	// The pin is checked before Plan, outside any transaction: firstPin(PinPersisted) keeps an exact pin
+	// or fails (503, never another DC), and moves a non-exact pin only when its DC is gone (ADR-0005 rule 5).
+	pin, err := r.replanPin(ctx, t, op, act.Describe(), conns)
+	if err != nil {
+		return Submission{}, err
+	}
+	pinsJSON, dsasJSON := pinColumns(pin)
+	err = r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+		cur, err := loadOp(ctx, tx, t, opID, true)
+		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE public.operations SET plan_revision = plan_revision + 1 WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID)
+		if cur.State != op.State || cur.Revision != op.Revision {
+			return ErrConflict // changed while the DC was checked: the caller asks again
+		}
+		if err := setOperationState(ctx, tx, t, opID, cur.State, OpPlanning); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE public.operations SET plan_revision = plan_revision + 1, pins = $3::jsonb, dsa_guids = $4::jsonb, pin_exact = $5
+WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, pinsJSON, dsasJSON, pin.Exact())
 		return err
 	})
 	if err != nil {
 		return Submission{}, err
 	}
 	return r.planAndRoute(ctx, t, opID, Input(op.Input), nil, 0)
+}
+
+// stepConnections maps each naming context an operation's planned steps wrote to its connection.
+func stepConnections(ctx context.Context, tx store.Tx, t tenant.ID, opID string) (map[authority.NamingContextID]string, error) {
+	rows, err := tx.Query(ctx, `SELECT DISTINCT naming_context, connection_id FROM public.operation_steps
+WHERE tenant_id = $1::uuid AND operation_id = $2::uuid AND naming_context <> ''`, t.String(), opID)
+	if err != nil {
+		return nil, fmt.Errorf("operation: reading step connections: %w", err)
+	}
+	defer rows.Close()
+	out := map[authority.NamingContextID]string{}
+	for rows.Next() {
+		var nc, conn string
+		if err := rows.Scan(&nc, &conn); err != nil {
+			return nil, err
+		}
+		out[authority.NamingContextID(nc)] = conn
+	}
+	return out, rows.Err()
 }
 
 // Status reads an operation's current state and item counts, for the API's progress view.
