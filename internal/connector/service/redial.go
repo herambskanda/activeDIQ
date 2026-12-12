@@ -90,6 +90,7 @@ type Redialer struct {
 
 	mu      sync.Mutex
 	cur     *Backend
+	stale   *Backend // the last session that died, already closed: only its Server's Describe cache is used
 	opening *attempt
 	retryAt time.Time
 	guard   Guard // nil: the Redialer latches an ErrCredentialRefused itself, until restart
@@ -132,7 +133,7 @@ func (r *Redialer) Server() connectorv1.ConnectorServer { return r }
 func (r *Redialer) Close() {
 	r.mu.Lock()
 	cur, opening := r.cur, r.opening
-	r.cur, r.closed = nil, true
+	r.cur, r.stale, r.closed = nil, nil, true
 	r.mu.Unlock()
 	r.cancel()
 	if cur != nil {
@@ -162,6 +163,9 @@ func (r *Redialer) session(ctx context.Context) (connectorv1.ConnectorServer, er
 	}
 	dead := r.cur
 	r.cur = nil
+	if dead != nil {
+		r.stale = dead
+	}
 	a := r.opening
 	if a == nil && !r.latched() && !r.now().Before(r.retryAt) {
 		a = &attempt{done: make(chan struct{})}
@@ -284,7 +288,15 @@ func (r *Redialer) ChangeFeed(req *connectorv1.ChangeFeedRequest, st grpc.Server
 func (r *Redialer) Describe(ctx context.Context, req *connectorv1.DescribeRequest) (*connectorv1.DescribeResponse, error) {
 	srv, err := r.session(ctx)
 	if err != nil {
-		return nil, err
+		// CC-DESC-05: with no DC reachable, a connector that has described before answers from its cache
+		// (health UNAVAILABLE, the per-DC errors); the dead session's service holds that cache.
+		r.mu.Lock()
+		stale := r.stale
+		r.mu.Unlock()
+		if stale == nil || ctx.Err() != nil {
+			return nil, err
+		}
+		return stale.Server.Describe(ctx, req)
 	}
 	return srv.Describe(ctx, req)
 }
