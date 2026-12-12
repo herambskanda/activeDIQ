@@ -91,6 +91,17 @@ SQL
   # The lab chooses its custody model explicitly in the env file below (FF-KEY-3: shipped config never defaults it).
   openssl rand -hex 24 > "$dir/kek.pass"; chmod 600 "$dir/kek.pass"
   apiport="$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
+  # 3b. The lab mail sink (M2a-F5 S4): Mailpit from lab/docker-compose.yml (digest-pinned), loopback ports free per boot,
+  # STARTTLS certificate from a per-run CA. The server may call 127.0.0.1 only because the allow-list below says so,
+  # and trusts the sink through ACTIVEDIQ_EGRESS_CA_FILE (in addition to its system roots).
+  mailsmtp="$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
+  mailapi="$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
+  sh "$root/lab/bin/mail-sink-tls.sh" "$dir/mail-tls" >&2
+  mailproj="adiq-mail-$(basename "$dir" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '-')"
+  echo "$mailproj" > "$dir/mail.project"
+  LAB_MAIL_SMTP_PORT=$mailsmtp LAB_MAIL_API_PORT=$mailapi LAB_MAIL_TLS_DIR="$dir/mail-tls" \
+    docker compose -p "$mailproj" -f "$root/lab/docker-compose.yml" up -d --wait --wait-timeout 90 mail-sink >&2 \
+    || die "the mail sink did not become healthy"
   # The lab harness provisions a passphrase keystore (kek.pass above), so it names that provider itself, per boot.
   # It is a harness choice, not a default of the product (keys-custody-design: no default custody model).
   kek_provider=passphrase
@@ -103,6 +114,11 @@ export ACTIVEDIQ_API_ADDR=127.0.0.1:$apiport
 export ACTIVEDIQ_API_TLS_DIR='$dir/tls'
 export ACTIVEDIQ_BLOB_DIR='$dir/blobs'
 export ACTIVEDIQ_PUBLIC_URL=https://localhost:$apiport
+export ACTIVEDIQ_EGRESS_ALLOW=127.0.0.1/32
+export ACTIVEDIQ_EGRESS_CA_FILE='$dir/mail-tls/ca.pem'
+export ADIQ_MAIL_SMTP_HOST=127.0.0.1
+export ADIQ_MAIL_SMTP_PORT=$mailsmtp
+export ADIQ_MAIL_API=http://127.0.0.1:$mailapi
 export ADIQ_BASE_URL=https://localhost:$apiport
 export ADIQ_E2E_SERVER_BIN='$dir/server'
 export ADIQ_E2E_CA='$dir/tls/api-cert.pem'
@@ -127,6 +143,7 @@ ENV
 down)
   [ -n "$dir" ] || die "usage: down DIR"
   [ ! -f "$dir/server.pid" ] || kill "$(cat "$dir/server.pid")" 2>/dev/null || true
+  [ ! -f "$dir/mail.project" ] || docker compose -p "$(cat "$dir/mail.project")" -f "$root/lab/docker-compose.yml" down -v >/dev/null 2>&1 || true
   [ ! -f "$dir/pg.cid" ] || docker stop "$(cat "$dir/pg.cid")" >/dev/null 2>&1 || true
   ;;
 *) die "usage: $0 up [DIR] | down DIR" ;;

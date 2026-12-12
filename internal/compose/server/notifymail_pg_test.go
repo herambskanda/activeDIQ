@@ -6,6 +6,7 @@ package server
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -72,6 +73,8 @@ type nmRig struct {
 	eg   *egress.Client
 	dl   *delivery.Deliveries
 	reg  *jobs.Registry
+	// scopes is what the modules' read scopes resolve through; unbound until a test binds it.
+	scopes *rbac.LateReadScopes
 }
 
 func nmExec(t *testing.T, r *nmRig, tn tenant.ID, q string, args ...any) {
@@ -102,7 +105,7 @@ func nmSetup(t *testing.T, s *storetest.Server) *nmRig {
 	}
 	t.Cleanup(db.Close)
 	r := &nmRig{ctx: ctx, db: db, a: tenanttest.Seed(t, d.ExecOwner, "A"), b: tenanttest.Seed(t, d.ExecOwner, "B"),
-		relA: mailtest.Start(t, mailtest.STARTTLS), reg: jobs.NewRegistry()}
+		relA: mailtest.Start(t, mailtest.STARTTLS), reg: jobs.NewRegistry(), scopes: &rbac.LateReadScopes{}}
 	if r.eg, err = egress.New(egress.Config{RootCAs: r.relA.CA(), Allow: mailtest.Loopback()}); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +134,8 @@ func (r *nmRig) schedule(t *testing.T, name string) {
 // and public origin.
 func (r *nmRig) moduleMail(t *testing.T, blobDir, origin string) map[string]delivery.Renderer {
 	t.Helper()
-	deps := platform.Deps{DB: r.db, Jobs: jobs.NewRegistry(), ReadScopes: &rbac.LateReadScopes{}, BlobDir: blobDir, PublicOrigin: origin}
+	deps := platform.Deps{DB: r.db, Jobs: jobs.NewRegistry(), Audit: notifySink{}, Authz: allowAll{}, ReadScopes: r.scopes, BlobDir: blobDir,
+		PublicOrigin: origin, Runner: new(operation.Runner), OwnerStatus: accountOwnerStatus{}, Deliveries: r.dl, Accounts: accountMail{}}
 	contrib, _, err := bootModules(r.ctx, deps, capability.NewSet(), directoryServices(r.db), owners.Lookup)
 	if err != nil {
 		t.Fatal(err)
@@ -293,7 +297,7 @@ func TestScheduleDelivery_SendsThroughRelay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		scopes := &rbac.LateReadScopes{}
+		scopes := r.scopes
 		if err := scopes.Bind(rptScopes{authztest.ReadScope(authz.ScopeGrant{Include: []authz.ScopeTerm{{Kind: authz.TermNamingContext, Connection: connID, Root: domID}}})}); err != nil {
 			t.Fatal(err)
 		}
@@ -348,8 +352,13 @@ func TestScheduleDelivery_SendsThroughRelay(t *testing.T) {
 			t.Fatal(err)
 		}
 		render := func(tn tenant.ID, rd delivery.Renderer, mode string) (c delivery.Content, err error) {
+			to := nmOwner // the attachment recipient
+			if mode == "link" {
+				to = nmReader
+			}
 			err = r.db.WithTenant(r.ctx, tn, func(ctx context.Context, tx store.Tx) (e error) {
-				c, e = rd.Render(ctx, tx, delivery.Delivery{Purpose: nmPurposeDelivery,
+				c, e = rd.Render(ctx, tx, delivery.Delivery{Purpose: nmPurposeDelivery, RequestedBy: nmOwner,
+					Recipient: delivery.Recipient{Account: to},
 					Variables: map[string]string{"schedule": nmSched, "mode": mode, "exports": eid}})
 				return e
 			})
@@ -372,6 +381,29 @@ func TestScheduleDelivery_SendsThroughRelay(t *testing.T) {
 				t.Errorf("tenant B rendered A's %s delivery: %q", mode, c.Text)
 			}
 		}
+		// A retry checks the schedule, its owner and the recipient again: each change gives the delivery up.
+		full := r.moduleMail(t, dir, nmOrigin)[nmPurposeDelivery]
+		refused := func(what, code, mode string) {
+			t.Helper()
+			var ref delivery.Refused
+			if c, err := render(r.a, full, mode); !errors.As(err, &ref) || ref.Code != code {
+				t.Errorf("%s: got %v %q, want refused %s", what, err, c.Text, code)
+			}
+		}
+		if _, err := render(r.a, full, "attachment"); err != nil {
+			t.Fatalf("a still valid delivery: %v", err)
+		}
+		nmExec(t, r, r.a, `UPDATE public.report_schedules SET state = 'paused', pause_reason = 'paused_by_owner', next_run_at = NULL WHERE id = $1::uuid`, nmSched)
+		refused("paused schedule", "schedule_not_active", "link")
+		nmExec(t, r, r.a, `UPDATE public.report_schedules SET state = 'active', pause_reason = NULL, owner_account = $2::uuid WHERE id = $1::uuid`, nmSched, nmReader)
+		refused("another owner", "owner_changed", "link")
+		nmExec(t, r, r.a, `UPDATE public.report_schedules SET owner_account = $2::uuid WHERE id = $1::uuid`, nmSched, nmOwner)
+		nmExec(t, r, r.a, `UPDATE public.authn_accounts SET state = 'disabled' WHERE id = $1::uuid`, nmReader)
+		refused("disabled recipient", "recipient_not_active", "link")
+		nmExec(t, r, r.a, `DELETE FROM public.report_schedule_recipients WHERE schedule_id = $1::uuid AND account = $2::uuid`, nmSched, nmReader)
+		refused("removed recipient", "recipient_removed", "link")
+		nmExec(t, r, r.a, `UPDATE public.authn_accounts SET state = 'disabled' WHERE id = $1::uuid`, nmOwner)
+		refused("disabled owner", "owner_disabled", "attachment")
 	})
 }
 
@@ -381,8 +413,15 @@ func TestSchedulePausedNotice_Sends(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		r := nmSetup(t, s)
 		r.schedule(t, "Weekly accounts")
+		nmExec(t, r, r.a, `UPDATE public.report_schedules SET state = 'paused', pause_reason = 'owner_disabled', next_run_at = NULL WHERE id = $1::uuid`, nmSched)
+		if err := r.db.WithTenant(r.ctx, r.a, func(ctx context.Context, tx store.Tx) error { return rbac.SeedBuiltIns(ctx, tx, r.a) }); err != nil {
+			t.Fatal(err)
+		}
+		nmExec(t, r, r.a, `INSERT INTO public.authz_assignments (tenant_id, account_id, role_id, valid_from, granted_by, assignment_state)
+			SELECT $1::uuid, $2::uuid, r.id, now() - interval '1 hour', 'test', 'active' FROM public.authz_roles r WHERE r.tenant_id = $1::uuid AND r.role_name = $3`,
+			r.a.String(), nmOwner, rbac.TenantOwnerRole)
 		ids := map[string]string{}
-		for _, acct := range []string{nmOwner, nmDisabled, nmNoMail, nmOwnerB} {
+		for _, acct := range []string{nmOwner, nmReader, nmDisabled, nmNoMail, nmOwnerB} {
 			ids[acct] = r.enqueue(t, r.a, "p:"+acct, nmPurposePaused, delivery.Recipient{Account: acct},
 				map[string]string{"schedule": nmSched, "reason": "owner_disabled"})
 		}
@@ -402,6 +441,9 @@ func TestSchedulePausedNotice_Sends(t *testing.T) {
 			if d := r.get(t, r.a, ids[acct]); d.State != delivery.GivenUp || d.LastErrorCode != delivery.CodeNoAddress {
 				t.Errorf("%s: %s/%s, want given up %s", name, d.State, d.LastErrorCode, delivery.CodeNoAddress)
 			}
+		}
+		if d := r.get(t, r.a, ids[nmReader]); d.State != delivery.GivenUp || d.LastErrorCode != "recipient_removed" {
+			t.Errorf("an account that is no longer a tenant owner: %s/%s", d.State, d.LastErrorCode)
 		}
 		got := r.inbox(t)
 		if len(got) != 1 || len(got["owner@ok.example"]) != 1 {
@@ -483,7 +525,7 @@ func TestNotify_TenantIsolation(t *testing.T) {
 		inB := r.enqueue(t, r.b, "b", nmPurposePaused, delivery.Recipient{Account: nmOwnerB}, vars)
 		r.start(t, r.b, "", nmOrigin)
 		nmWait(t, 30*time.Second, "B's delivery to settle", func() bool { return r.get(t, r.b, inB).State == delivery.GivenUp })
-		if d := r.get(t, r.b, inB); d.LastErrorCode != delivery.CodeRenderFailed {
+		if d := r.get(t, r.b, inB); d.LastErrorCode != "schedule_gone" {
 			t.Errorf("B's delivery of A's schedule: %+v", d)
 		}
 		if d := r.get(t, r.a, inA); d.State != delivery.Queued || d.Attempts != 0 {

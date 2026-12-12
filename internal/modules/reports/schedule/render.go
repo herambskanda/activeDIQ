@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -26,6 +27,8 @@ type Renderer struct {
 	Blob blob.Store
 	// Origin is the canonical https origin the links are built on (no trailing slash).
 	Origin string
+	// Env re-checks at every attempt that the message may still be sent. Required: nil renders nothing.
+	Env *Env
 }
 
 // Renderers is the map a delivery.Dispatcher takes.
@@ -36,18 +39,10 @@ func (r Renderer) Renderers() map[string]delivery.Renderer {
 var errRender = errors.New("schedule: cannot render the delivery")
 
 func (r Renderer) Render(ctx context.Context, tx store.Tx, d delivery.Delivery) (delivery.Content, error) {
-	s, err := (Store{}).Get(ctx, tx, d.Variables["schedule"], false)
-	if err != nil {
-		return delivery.Content{}, fmt.Errorf("%w: schedule", errRender)
-	}
-	switch d.Purpose {
-	case PurposePaused:
-		return delivery.Content{Subject: "activeDIQ: report schedule paused",
-			Text: fmt.Sprintf("The report schedule %q was paused by the system (reason: %s). Nothing was sent. Resume it after the cause is fixed.\n", s.Name, d.Variables["reason"])}, nil
-	case PurposeDelivery:
-	default:
+	if r.Env == nil || (d.Purpose != PurposeDelivery && d.Purpose != PurposePaused) {
 		return delivery.Content{}, errRender
 	}
+	// The tenant is the transaction's, never the Delivery's: its variables are not trusted to name one.
 	var raw string
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(current_setting('app.tenant_id', true), '')`).Scan(&raw); err != nil {
 		return delivery.Content{}, err
@@ -55,6 +50,24 @@ func (r Renderer) Render(ctx context.Context, tx store.Tx, d delivery.Delivery) 
 	tid, err := tenantref.TenantFromText(raw)
 	if err != nil {
 		return delivery.Content{}, errRender
+	}
+	s, err := r.Env.Store.Get(ctx, tx, d.Variables["schedule"], false)
+	if errors.Is(err, ErrNotFound) {
+		return delivery.Content{}, giveUp(CodeScheduleGone)
+	}
+	if err != nil {
+		return delivery.Content{}, err
+	}
+	if d.Purpose == PurposePaused {
+		if err := checkNotice(ctx, tx, tid, s, d); err != nil {
+			return delivery.Content{}, err
+		}
+		return delivery.Content{Subject: "activeDIQ: report schedule paused",
+			Text: fmt.Sprintf("The report schedule %q was paused by the system (reason: %s). Nothing was sent. Resume it after the cause is fixed.\n", s.Name, d.Variables["reason"])}, nil
+	}
+	rcpt, err := r.Env.checkDelivery(ctx, tx, tid, s, d)
+	if err != nil {
+		return delivery.Content{}, err
 	}
 	c := delivery.Content{Subject: subject("activeDIQ report: " + s.Name)}
 	var text strings.Builder
@@ -67,6 +80,9 @@ func (r Renderer) Render(ctx context.Context, tx store.Tx, d delivery.Delivery) 
 		e, err := export.Peek(ctx, tx, eid)
 		if err != nil || e.State != export.StateSucceeded {
 			return delivery.Content{}, fmt.Errorf("%w: export", errRender)
+		}
+		if !slices.Contains(rcpt.Formats, string(e.Format)) {
+			return delivery.Content{}, giveUp(ReasonFormatUnavailable)
 		}
 		if d.Variables["mode"] == "link" {
 			fmt.Fprintf(&text, "Open (sign in required): %s/api/v1/reports/exports/%s/file\n", r.Origin, id)

@@ -4,6 +4,7 @@
 package config
 
 import (
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -81,6 +82,13 @@ const (
 	// EnvBlobDir is the absolute directory of the filesystem blob store, where report exports are kept until they
 	// expire. Unset, exports answer 503 not-ready: no export file is ever held in the database or in memory.
 	EnvBlobDir = "ACTIVEDIQ_BLOB_DIR"
+	// EnvEgressAllow is the operator's comma-separated list of CIDR ranges the server may call although they are
+	// loopback, private and so on (a mail relay on the local network). Unset: public addresses only. A range that
+	// covers a cloud-metadata address is refused.
+	EnvEgressAllow = "ACTIVEDIQ_EGRESS_ALLOW"
+	// EnvEgressCAFile is the absolute path of a PEM bundle of CA certificates trusted for outbound TLS in addition
+	// to the system roots, never instead of them.
+	EnvEgressCAFile = "ACTIVEDIQ_EGRESS_CA_FILE"
 )
 
 // Values of EnvPrincipalStore.
@@ -129,6 +137,12 @@ type Config struct {
 	APITLSDir string
 	// BlobDir is the filesystem blob store's root (absolute); empty means no blob store is configured.
 	BlobDir string
+	// EgressAllow is egress.Config.Allow (EnvEgressAllow).
+	EgressAllow []netip.Prefix
+	// EgressCAFile is the configured path and EgressRootCAs the system roots plus its certificates; nil without it
+	// (the egress client then uses the system roots).
+	EgressCAFile  string
+	EgressRootCAs *x509.CertPool
 	// APIBodyBudget is passed to apihost.WithBodyBudget. Non-positive values fail startup.
 	APIBodyBudget int64
 	// TrustedProxies is passed to apihost.WithTrustedProxies.
@@ -193,6 +207,9 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("%s: must be an absolute path", EnvBlobDir)
 	}
 	c.ConnectorConfigPath = getenv(EnvConnectorConfig)
+	if err := c.loadEgress(getenv); err != nil {
+		return Config{}, err
+	}
 	if err := c.ValidateAPIListen(); err != nil {
 		return Config{}, err
 	}
@@ -302,6 +319,8 @@ func (c Config) LogValue() slog.Value {
 		slog.String("api_addr", r.APIAddr),
 		slog.String("api_tls_dir", r.APITLSDir),
 		slog.String("blob_dir", r.BlobDir),
+		slog.Any("egress_allow", r.EgressAllow),
+		slog.String("egress_ca_file", r.EgressCAFile),
 		slog.Int64("api_body_budget", r.APIBodyBudget),
 		slog.Any("trusted_proxies", r.TrustedProxies),
 		slog.Int("nodes", r.Nodes),

@@ -4,9 +4,14 @@
 # (TM-TB16-T2). The API TLS directory and the export blob directory are created owned by it at mode 0700
 # (TM-TB16-T3, T-0104, M2a-F5 S2), so a fresh named volume mounted over either inherits owner and mode and the
 # server can write it (a volume over a path not in the image is created root-owned and the server could not start).
+#
+# Root certificates (M2a-F5 S4): scratch has none, so STARTTLS to a public mail relay could not verify. The pinned
+# Mozilla bundle (cacert.pem, hash in cacert.pem.pin) is copied unmodified to the path Go reads as the system roots
+# on Linux. The operator's own CA is added with ACTIVEDIQ_EGRESS_CA_FILE, in addition to these, never instead.
 FROM scratch
 COPY --chown=10001:10001 --chmod=0755 server /activediq-server
 COPY --chown=10001:10001 --chmod=0700 tls/ /var/lib/activediq/tls/
 COPY --chown=10001:10001 --chmod=0700 blobs/ /var/lib/activediq/blobs/
+COPY --chown=0:0 --chmod=0644 cacert.pem /etc/ssl/certs/ca-certificates.crt
 USER 10001:10001
 ENTRYPOINT ["/activediq-server"]
