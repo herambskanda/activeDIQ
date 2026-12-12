@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
-	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
@@ -68,12 +69,44 @@ func (r *Runner) addressedRefs(ctx context.Context, act Action, in Input) ([]Add
 			refs = append(refs, ref)
 		}
 	}
+	if len(refs) == 0 {
+		// An Action that names nothing and did not declare NoRefs (and so is not listed in addressed-none.json)
+		// is a defect, not an input error to be found later as a blocked item.
+		if nr, ok := act.(noRefsAction); !ok || !nr.declaresNoRefs() {
+			return nil, fmt.Errorf("%w: %q names no objects and does not declare NoRefs", ErrInvalid, act.Describe().ID)
+		}
+	}
 	return refs, nil
+}
+
+// preauthRefusal is a preauth refusal: the uniform not-found to the caller, and the object the caller named
+// for the audit denial. It carries only the ref as submitted, never a naming context, ancestry or class the
+// inventory knew, so the event is no oracle either.
+type preauthRefusal struct{ Ref authority.TargetRef }
+
+func (e *preauthRefusal) Error() string { return ErrNotFound.Error() }
+func (e *preauthRefusal) Unwrap() error { return ErrNotFound }
+
+// refuse is the refusal of one addressed ref.
+func refuse(ref AddressedRef) error {
+	return &preauthRefusal{Ref: authority.TargetRef{Connection: ref.Ref.Connection, GUID: ref.Ref.GUID}}
+}
+
+// pendingRef is a ref whose inventory row decides scope once the authorizer has run, outside the transaction.
+type pendingRef struct {
+	rr    ResolvedRef
+	facts authority.Facts
+	check bool // the authorizer must allow every preauth permission over facts
 }
 
 // preauthScope resolves each ref's naming context and decides scope for the step targets from the
 // inventory (one batched read) or a recorded ref of the requester. It reads no directory itself. op
 // carries the tenant and the chain: the requester is op.Chain, never an approver or a sweeper.
+//
+// The database is read in one short transaction, which is closed before the authorizer runs: the authorizer
+// opens connections of its own, so running it inside the transaction needs two or three connections per
+// submit and starves the pool. A refusal is ErrNotFound; any other authorizer error is
+// ErrDirectoryUnavailable (503), never a not-found that would look like a missing object.
 func (r *Runner) preauthScope(ctx context.Context, op opRecord, d Descriptor, refs []AddressedRef) ([]ResolvedRef, error) {
 	if len(refs) == 0 {
 		return nil, nil
@@ -82,7 +115,7 @@ func (r *Runner) preauthScope(ctx context.Context, op opRecord, d Descriptor, re
 		return nil, fmt.Errorf("%w: %q names objects but the runner has no inventory scope reader", ErrInvalid, d.ID)
 	}
 	perms := preauthPerms(d)
-	var out []ResolvedRef
+	var pend []pendingRef
 	err := r.cfg.DB.WithTenant(ctx, op.Tenant, func(ctx context.Context, tx store.Tx) error {
 		qs := make([]authority.FactsQuery, len(refs))
 		for i, ref := range refs {
@@ -108,55 +141,65 @@ func (r *Runner) preauthScope(ctx context.Context, op opRecord, d Descriptor, re
 		if len(facts) != len(refs) {
 			return fmt.Errorf("%w: the scope reader answered %d of %d objects", ErrInvalid, len(facts), len(refs))
 		}
-		out = make([]ResolvedRef, 0, len(refs))
+		pend = make([]pendingRef, 0, len(refs))
 		for i, ref := range refs {
-			rr, err := r.resolveRef(ctx, tx, op, d, perms, ref, facts[i])
+			p, err := r.resolveRef(ctx, tx, op, d, ref, facts[i])
 			if err != nil {
 				return err
 			}
-			out = append(out, rr)
+			pend = append(pend, p)
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	out := make([]ResolvedRef, 0, len(pend))
+	for _, p := range pend {
+		if p.check {
+			for _, perm := range perms {
+				if err := r.recheck(ctx, op.Tenant, op.Chain, perm, p.rr.target(), p.facts); err != nil {
+					if errors.Is(err, authority.ErrDenied) {
+						return nil, refuse(p.rr.AddressedRef)
+					}
+					return nil, fmt.Errorf("%w: the authorizer could not decide", ErrDirectoryUnavailable)
+				}
+			}
+			p.rr.Ancestors = p.facts.Ancestors
+		}
+		out = append(out, p.rr)
+	}
 	return out, nil
 }
 
 // resolveRef decides one ref from its inventory answer; an object the inventory cannot decide falls to the
-// requester's recorded refs (a create the sync has not yet seen), which preauthLive then verifies live.
-func (r *Runner) resolveRef(ctx context.Context, tx store.Tx, op opRecord, d Descriptor, perms []authz.Permission, ref AddressedRef, inv InventoryFacts) (ResolvedRef, error) {
+// requester's recorded refs (a create the sync has not yet seen), which preauthLive then verifies live. It
+// reads the database only; the authorizer runs after the transaction (pendingRef.check).
+func (r *Runner) resolveRef(ctx context.Context, tx store.Tx, op opRecord, d Descriptor, ref AddressedRef, inv InventoryFacts) (pendingRef, error) {
 	rr := ResolvedRef{AddressedRef: ref}
 	ncOK := inv.NC != "" || d.Target != TargetAD // an AD row with no naming context carrier decides nothing
 	if inv.Found && ncOK {
-		if ref.Ref.NC != "" && inv.NC != "" && ref.Ref.NC != inv.NC {
-			return ResolvedRef{}, ErrNotFound // the inventory's naming context wins; a different caller guess is no object
+		if ref.Ref.NC != "" && inv.NC != "" && !strings.EqualFold(string(ref.Ref.NC), string(inv.NC)) {
+			return pendingRef{}, refuse(ref) // the inventory's naming context wins; a different caller guess is no object
 		}
 		rr.NC, rr.Source = inv.NC, SourceInventory
 		if ref.AlsoAuthorized {
-			return rr, nil // known is enough: the pipeline authorises it live later
+			return pendingRef{rr: rr}, nil // known is enough: no scope rule decides it before Plan (see AddressedRef)
 		}
 		if inv.Facts.AncestorsComplete {
-			for _, p := range perms {
-				if err := r.recheck(ctx, op.Tenant, op.Chain, p, rr.target(), inv.Facts); err != nil {
-					return ResolvedRef{}, ErrNotFound
-				}
-			}
-			rr.Ancestors = inv.Facts.Ancestors
-			return rr, nil
+			return pendingRef{rr: rr, facts: inv.Facts, check: true}, nil
 		}
 		// ancestry not complete: inventory decides nothing and fails closed unless a recorded ref covers it
 	}
 	rec, ok, err := recordedTarget(ctx, tx, op, ref.Ref.Connection, ref.Ref.GUID)
 	if err != nil {
-		return ResolvedRef{}, err
+		return pendingRef{}, err
 	}
-	if !ok || (ref.Ref.NC != "" && ref.Ref.NC != rec.NC) {
-		return ResolvedRef{}, ErrNotFound
+	if !ok || (ref.Ref.NC != "" && !strings.EqualFold(string(ref.Ref.NC), string(rec.NC))) {
+		return pendingRef{}, refuse(ref)
 	}
 	rr.NC, rr.Source, rr.Ancestors = rec.NC, SourceRecorded, nil
-	return rr, nil
+	return pendingRef{rr: rr}, nil
 }
 
 // recordedTarget is the object the requester of op created, moved or restored earlier (operation_directory_refs,
@@ -221,13 +264,29 @@ func (r *Runner) preauthLive(ctx context.Context, op opRecord, d Descriptor, pin
 		switch reason := r.authoriseTarget(ctx, op.Tenant, op.Chain, d.Permission, rr.target(), pin); reason {
 		case "":
 		case blockTier0, blockDenied:
-			return ErrNotFound
+			return refuse(rr.AddressedRef)
 		default:
 			return ErrDirectoryUnavailable
 		}
 	}
 	return nil
 }
+
+// auditPreauthRefusal leaves one denial event for a preauth refusal and returns the uniform not-found
+// unchanged for the caller: it names the actor, the action and the ref as submitted, with reason
+// preauth_refused, and nothing the inventory knew. Any other error passes through. The event is written
+// in a fresh transaction (no row exists yet), as every other refusal of a submit is.
+func (u *run) auditPreauthRefusal(ctx context.Context, err error) error {
+	var pr *preauthRefusal
+	if !errors.As(err, &pr) {
+		return err
+	}
+	u.reason, u.outcome, u.failTgt = reasonPreauthRefused, audit.Denied, pr.Ref
+	return u.recordFailure(ctx, ErrNotFound)
+}
+
+// reasonPreauthRefused is the audit and plan_failed reason of a preauth refusal.
+const reasonPreauthRefused = "preauth_refused"
 
 // opForPreauth is the record preauth runs for before a row exists: the tenant and the chain a submit
 // carries. Preauth takes an opRecord, not a principal, so a re-plan cannot pass an approver by mistake.

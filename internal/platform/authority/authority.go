@@ -44,6 +44,10 @@ type Chain struct {
 }
 
 // ErrInvalidChain is returned by Validate for a chain with no requester.
+// ErrDenied is wrapped by every authorisation refusal (rbac.ErrDenied is this value). A caller tells a
+// refusal from an infrastructure error with errors.Is(err, ErrDenied); anything else is not a decision.
+var ErrDenied = errors.New("rbac: denied")
+
 var ErrInvalidChain = errors.New("authority: chain has no requester")
 
 // Validate reports whether the chain names a requester.

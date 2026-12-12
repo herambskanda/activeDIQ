@@ -38,7 +38,7 @@ func isStoreClass(c string) bool { return slices.Contains(storeClasses, c) }
 
 // ErrDenied is wrapped by every refusal. The reason is a stable authz.Reason or an rbac reason; it
 // carries no grant detail.
-var ErrDenied = errors.New("rbac: denied")
+var ErrDenied = authority.ErrDenied
 
 // Reasons rbac adds to authz's.
 const (

@@ -523,7 +523,7 @@ func (u *run) applyOne(ctx context.Context, tx store.Tx, idx int, sp StepPlan) (
 
 func (r *Runner) recheck(ctx context.Context, t tenant.ID, chain authority.Chain, perm authz.Permission, tr authority.TargetRef, f authority.Facts) error {
 	if f.Tier0 {
-		return errors.New("tier0 target") // no role touches tier0 (rule 7)
+		return fmt.Errorf("%w: tier0 target", authority.ErrDenied) // no role touches tier0 (rule 7)
 	}
 	return r.cfg.Authz.Authorize(authority.WithTenant(ctx, t.String()), chain, perm, tr, f)
 }

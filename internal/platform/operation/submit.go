@@ -173,14 +173,14 @@ func (r *Runner) SubmitDirectory(ctx context.Context, req Request) (Submission, 
 	}
 	rs, err := r.preauthScope(ctx, pre, d, refs)
 	if err != nil {
-		return Submission{}, err
+		return Submission{}, u.auditPreauthRefusal(ctx, err)
 	}
 	seed, err := r.firstPin(ctx, req.Tenant, d, req.Actor, pinNeedsOf(d, rs))
 	if err != nil {
 		return Submission{}, err
 	}
 	if err := r.preauthLive(ctx, pre, d, seed, rs); err != nil {
-		return Submission{}, err
+		return Submission{}, u.auditPreauthRefusal(ctx, err)
 	}
 	seedPins, seedDSAs := pinColumns(seed)
 
@@ -399,7 +399,10 @@ func (r *Runner) failPlan(ctx context.Context, t tenant.ID, op opRecord, cause e
 		}
 		outcome, reason, tgt := audit.Failure, "plan_failed", authority.TargetRef{}
 		var pr *PlanRefusal
-		if errors.As(cause, &pr) && pr.valid() { // a typed refusal is a denied attempt carrying the Action's code
+		var pf *preauthRefusal
+		if errors.As(cause, &pf) { // a re-plan whose requester lost scope: a denied attempt, as at submit
+			outcome, reason, tgt = audit.Denied, reasonPreauthRefused, pf.Ref
+		} else if errors.As(cause, &pr) && pr.valid() { // a typed refusal is a denied attempt carrying the Action's code
 			outcome, reason, tgt = audit.Denied, pr.Code, pr.Target
 		}
 		return r.emit(ctx, tx, audit.Event{ID: "op-" + op.ID + "-plan-failed", Kind: KindOperationCompleted, Actor: op.Chain,
@@ -916,6 +919,31 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, pinsJSON, dsasJ
 	})
 	if err != nil {
 		return Submission{}, err
+	}
+	// Preauth runs again before Plan reads anything (P4): the requester's scope may have shrunk since the
+	// submit. The requester is op.Chain, never the approver or the caller of the re-plan. A refusal, or a
+	// directory error on the pin, ends the plan as plan_failed.
+	err = func() error {
+		d := act.Describe()
+		refs, err := r.addressedRefs(ctx, act, Input(op.Input))
+		if err != nil {
+			return err
+		}
+		rs, err := r.preauthScope(ctx, op, d, refs)
+		if err != nil {
+			return err
+		}
+		return r.preauthLive(ctx, op, d, pin, rs)
+	}()
+	if err != nil {
+		var cur opRecord
+		if lerr := r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) (err error) {
+			cur, err = loadOp(ctx, tx, t, opID, false)
+			return err
+		}); lerr != nil {
+			return Submission{}, lerr
+		}
+		return r.failPlan(ctx, t, cur, err)
 	}
 	return r.planAndRoute(ctx, t, opID, Input(op.Input), nil, 0)
 }

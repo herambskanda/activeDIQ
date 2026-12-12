@@ -82,10 +82,10 @@ func (*authzFake) FactsQuery(_ authority.Chain, _ authz.Permission, t authority.
 func (a *authzFake) Authorize(_ context.Context, c authority.Chain, _ authz.Permission, tr authority.TargetRef, _ authority.Facts) error {
 	n := a.calls.Add(1)
 	if a.denyAt2[[2]string{string(c.Requester.ID), tr.GUID}] {
-		return errors.New("not in scope")
+		return fmt.Errorf("%w: not in scope", authority.ErrDenied)
 	}
 	if a.deny[c.Requester.ID] || (a.denyAt.Load() > 0 && n >= a.denyAt.Load()) {
-		return errors.New("not in scope")
+		return fmt.Errorf("%w: not in scope", authority.ErrDenied)
 	}
 	return nil
 }
@@ -753,6 +753,9 @@ func (d dirStub) Describe() Descriptor {
 func (d dirStub) Plan(context.Context, PlanContext, Input) ([]StepPlan, error) {
 	*d.planned++
 	return nil, nil
+}
+func (dirStub) Addressed(context.Context, Input, InventoryReader, int, int) ([]Addressed, error) {
+	return []Addressed{{Refs: []AddressedRef{{Ref: authority.TargetRef{Connection: "c1", GUID: "22222222-2222-4222-8222-222222222222"}}}}}, nil
 }
 func (dirStub) Apply(context.Context, step.Step, StepPlan) (Outcome, error) { return Outcome{}, nil }
 func (dirStub) Verify(context.Context, step.Step, StepPlan, Outcome) (Verdict, error) {
