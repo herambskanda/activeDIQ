@@ -78,7 +78,8 @@ func NewConnectorReads(conns ConnectionSource, tr ReadTransport) (*ConnectorRead
 // the DC pinned for the target's naming context, by DSA GUID (authority.DSAPinsFrom), and a pin
 // without a DSA GUID is an error, never an unpinned read (rule 5). With no pins at all (a read of a
 // container for scope-root ancestry) the DcSelection is left unset and the connector picks one DC for
-// the call. Every failure returns an error, which the caller treats as "refuse".
+// the call, unless ctx is a Plan context (authority.PinRequiredFrom), which is refused with ErrReadPin.
+// Every failure returns an error, which the caller treats as "refuse".
 func (r *ConnectorReads) Object(ctx context.Context, pins authority.Pins, target authority.TargetRef, guid string, needTier0 bool) (ObjectRead, error) {
 	req, id, dsa, err := r.request(ctx, pins, target, guid)
 	if err != nil {
@@ -188,6 +189,10 @@ func (r *ConnectorReads) request(ctx context.Context, pins authority.Pins, targe
 			return nil, nil, nil, ErrReadPin
 		}
 		req.Dc = &connectorv1.DcSelection{PinnedDsaGuid: &connectorv1.Guid{Value: dsa}}
+	} else if authority.PinRequiredFrom(ctx) {
+		// A Plan context (authority.WithPinRequired) never reads on a DC the connector picks (ADR-0005
+		// amendment M2b-F4K P4a): the no-pins branch is for the scope-ancestry read, made on no Plan ctx.
+		return nil, nil, nil, ErrReadPin
 	}
 
 	return req, id, dsa, nil

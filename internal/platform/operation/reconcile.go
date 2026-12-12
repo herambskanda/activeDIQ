@@ -103,7 +103,7 @@ func (r *Runner) reconcileOne(ctx context.Context, t tenant.ID, tx txFunc, c *cl
 	case !ok:
 		return nil
 	}
-	obs, err := c.act.(Observer).Observe(authority.WithTenant(ctx, c.op.Tenant.String()), c.op.Pins, c.plan, c.claimedAt)
+	obs, err := c.act.(Observer).Observe(r.pinFromOp(c.op, c.d).StepCtx(ctx), c.op.Pins, c.plan, c.claimedAt)
 	if err != nil {
 		return nil // unreadable: the new lease lapses and the next pass tries again
 	}

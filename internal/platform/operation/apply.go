@@ -304,7 +304,7 @@ func (r *Runner) renewLoop(ctx context.Context, cancel context.CancelCauseFunc, 
 // after-state in place means the write landed and the step is applied, not failed; the before-state
 // means it did not; anything unreadable leaves the step claimed for the reconciler.
 func (r *Runner) afterRetries(ctx context.Context, t tenant.ID, tx txFunc, c *claimed) error {
-	obs, err := c.act.(Observer).Observe(authority.WithTenant(ctx, c.op.Tenant.String()), c.op.Pins, c.plan, c.claimedAt)
+	obs, err := c.act.(Observer).Observe(r.pinFromOp(c.op, c.d).StepCtx(ctx), c.op.Pins, c.plan, c.claimedAt)
 	switch {
 	case err != nil:
 		return nil // stays applying; the lease lapses and the reconciler decides
