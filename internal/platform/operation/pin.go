@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
@@ -246,13 +247,10 @@ func (r *Runner) firstPin(ctx context.Context, t tenant.ID, d Descriptor, chain 
 	return out, nil
 }
 
-// completePins is TRANSITIONAL and is deleted by K-S3: until the Addresser names the targets of an input
-// before Plan (P1), the naming contexts of a first plan are known only from its steps, so the DCs of the
-// contexts the handle does not hold yet are pinned here, after Plan, exactly once, by firstPin (never in
-// evaluateItems). A context already held keeps its pin (rule 5).
-func (r *Runner) completePins(ctx context.Context, t tenant.ID, d Descriptor, chain authority.Chain, steps []StepPlan, have Pinned) (Pinned, error) {
+// missingNeeds is the PinNeed of every naming context the steps write that the handle does not hold.
+func missingNeeds(d Descriptor, steps []StepPlan, have Pinned) []PinNeed {
 	if d.Target != TargetAD {
-		return have, nil
+		return nil
 	}
 	var needs []PinNeed
 	for _, sp := range steps {
@@ -263,6 +261,30 @@ func (r *Runner) completePins(ctx context.Context, t tenant.ID, d Descriptor, ch
 			needs = append(needs, PinNeed{Connection: sp.Target.Connection, NC: nc, Why: PinChoose})
 		}
 	}
+	return needs
+}
+
+// mergePins returns have with the contexts of got added; a context have holds keeps its pin (rule 5).
+func mergePins(have, got Pinned) Pinned {
+	out := have
+	out.pins, out.dsas = have.Pins(), have.DSAs()
+	if out.pins == nil {
+		out.pins, out.dsas = authority.Pins{}, authority.DSAPins{}
+	}
+	for nc, h := range got.pins {
+		if out.pins[nc] == "" {
+			out.pins[nc], out.dsas[nc] = h, got.dsas[nc]
+		}
+	}
+	return out
+}
+
+// completePins is TRANSITIONAL and is deleted by K-S3: until the Addresser names the targets of an input
+// before Plan (P1), the naming contexts of a first plan are known only from its steps, so the DCs of the
+// contexts the handle does not hold yet are pinned here, after Plan, exactly once, by firstPin (never in
+// evaluateItems). A context already held keeps its pin (rule 5). The pin is persisted by persistPlan.
+func (r *Runner) completePins(ctx context.Context, t tenant.ID, d Descriptor, chain authority.Chain, steps []StepPlan, have Pinned) (Pinned, error) {
+	needs := missingNeeds(d, steps, have)
 	if len(needs) == 0 {
 		return have, nil
 	}
@@ -270,13 +292,50 @@ func (r *Runner) completePins(ctx context.Context, t tenant.ID, d Descriptor, ch
 	if err != nil {
 		return Pinned{}, err
 	}
-	out := have
-	out.pins, out.dsas = have.Pins(), have.DSAs()
-	if out.pins == nil {
-		out.pins, out.dsas = authority.Pins{}, authority.DSAPins{}
+	return mergePins(have, got), nil
+}
+
+// claimChunkPins chooses the pins of a chunk's naming contexts (P3). Chunks run in parallel and their
+// plan transactions are READ ONLY, so the choice has its own transaction. A candidate is chosen with
+// firstPin outside any transaction (DC discovery can take as long as the per-DC read bound and must not
+// hold the operation row); then, under SELECT ... FOR UPDATE on the row, a naming context already held
+// keeps its pin and the candidate is dropped, otherwise it is written for that context only (a merge of
+// the one key, never an overwrite of a held one). The loser never reads on its candidate. It returns the
+// handle of the row's pins. ErrConflict means the plan was cancelled or re-planned meanwhile.
+func (r *Runner) claimChunkPins(ctx context.Context, t tenant.ID, op opRecord, d Descriptor, steps []StepPlan, have Pinned) (Pinned, error) {
+	needs := missingNeeds(d, steps, have)
+	if len(needs) == 0 {
+		return have, nil
 	}
-	for nc, h := range got.pins {
-		out.pins[nc], out.dsas[nc] = h, got.dsas[nc]
+	cand, err := r.firstPin(ctx, t, d, op.Chain, needs)
+	if err != nil {
+		return Pinned{}, err
 	}
-	return out, nil
+	var out Pinned
+	err = r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+		cur, err := loadOp(ctx, tx, t, op.ID, true)
+		if err != nil {
+			return err
+		}
+		if cur.State != OpPlanning || cur.Revision != op.Revision {
+			return ErrConflict
+		}
+		for nc, host := range cand.pins {
+			if cur.Pins[nc] != "" {
+				continue // a sibling chunk won this naming context
+			}
+			if _, err := tx.Exec(ctx, `UPDATE public.operations SET pins = pins || jsonb_build_object($3::text, $4::text),
+  dsa_guids = dsa_guids || jsonb_build_object($3::text, $5::text), updated_at = now()
+WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), op.ID, string(nc), host, cand.dsas[nc]); err != nil {
+				return fmt.Errorf("operation: recording chunk pin: %w", err)
+			}
+			if cur.Pins == nil {
+				cur.Pins, cur.DSAs = authority.Pins{}, authority.DSAPins{}
+			}
+			cur.Pins[nc], cur.DSAs[nc] = host, cand.dsas[nc]
+		}
+		out = r.pinFromOp(cur, d)
+		return nil
+	})
+	return out, err
 }

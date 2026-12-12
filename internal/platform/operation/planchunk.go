@@ -7,7 +7,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"maps"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -178,10 +177,13 @@ func (r *Runner) PlanChunk(ctx context.Context, t tenant.ID, tx txFunc, a planAr
 		return failed(perr)
 	}
 	var cerr error
-	if pin, cerr = r.completePins(ctx, t, d, op.Chain, steps, pin); cerr != nil {
+	if pin, cerr = r.claimChunkPins(ctx, t, op, d, steps, pin); cerr != nil {
+		if errors.Is(cerr, ErrConflict) {
+			return nil // cancelled or re-planned meanwhile: the chunk does not land (rule 6)
+		}
 		return failed(cerr)
 	}
-	items, pins, dsas, err := r.evaluateItems(ctx, t, op, act, d, steps, pin)
+	items, pins, _, err := r.evaluateItems(ctx, t, op, act, d, steps, pin)
 	if err != nil {
 		return failed(err)
 	}
@@ -206,26 +208,7 @@ VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6) ON CONFLICT DO NOTHING RETURNING 1`,
 		if err != nil {
 			return fmt.Errorf("operation: recording plan chunk: %w", err)
 		}
-		// One DC per naming context for the whole operation: a sibling chunk that pinned another host
-		// first makes this chunk's authorisation stale, so it plans again against the stored pin.
-		for nc, host := range pins {
-			if prev := cur.Pins[nc]; prev != "" && prev != host {
-				return &jobs.Failure{Code: "pin_changed", Err: fmt.Errorf("naming context %q pinned to another DC by a sibling chunk", nc)}
-			}
-		}
-		merged, mergedDSA := maps.Clone(cur.Pins), maps.Clone(cur.DSAs)
-		if merged == nil {
-			merged, mergedDSA = authority.Pins{}, authority.DSAPins{}
-		}
-		maps.Copy(merged, pins)
-		maps.Copy(mergedDSA, dsas)
-		pinsJSON, _ := json.Marshal(merged, json.Deterministic(true))
-		dsasJSON, _ := json.Marshal(mergedDSA, json.Deterministic(true))
-		if _, err := q.Exec(ctx, `UPDATE public.operations SET pins = $3::jsonb, dsa_guids = $4::jsonb, updated_at = now()
-WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), op.ID, string(pinsJSON), string(dsasJSON)); err != nil {
-			return fmt.Errorf("operation: recording chunk pins: %w", err)
-		}
-		if _, err := r.insertItems(ctx, q, t, op.ID, first, items, merged, nil, 0); err != nil {
+		if _, err := r.insertItems(ctx, q, t, op.ID, first, items, pins, nil, 0); err != nil {
 			return err
 		}
 		if err := r.emitRefused(ctx, q, cur, first, items, chunkHash, authority.TargetRef{}); err != nil {
