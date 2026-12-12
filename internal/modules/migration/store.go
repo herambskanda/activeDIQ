@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -129,4 +130,136 @@ func tenantIDOf(ctx context.Context, tx store.Tx) (string, error) {
 		return "", errors.New("migration: no tenant context")
 	}
 	return tid, nil
+}
+
+// importerEnabled reads the tenant's feature switch (default off: no row means off).
+func importerEnabled(ctx context.Context, tx store.Tx, tenantID string) (bool, error) {
+	var on bool
+	err := tx.QueryRow(ctx, `SELECT importer_enabled FROM public.migration_settings WHERE tenant_id = $1::uuid`, tenantID).Scan(&on)
+	if store.IsNoRows(err) {
+		return false, nil
+	}
+	return on, err
+}
+
+// keyRow is the TTL-bearing part of a job key row.
+type keyInput struct {
+	Wrapped   []byte
+	Version   uint32
+	TTL       time.Duration
+	ExpiresAt time.Time
+}
+
+// insertJobKey stores the wrapped per-job key of a job. Upload calls it in its own tenant transaction after
+// the job is recorded: the key never passes through the operation kernel (spec §6.4a.6).
+func insertJobKey(ctx context.Context, tx store.Tx, tenantID, jobID string, k keyInput) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO public.migration_job_keys (tenant_id, job_id, key_wrapped, key_version, ttl_seconds, expires_at)
+		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6)`,
+		tenantID, jobID, k.Wrapped, int32(k.Version), int32(k.TTL/time.Second), k.ExpiresAt.UTC()); err != nil {
+		return fmt.Errorf("migration: insert job key: %w", err)
+	}
+	return nil
+}
+
+// getJobKey reads the wrapped key of a job. found is false when the job has no key row (never keyed:
+// a rejected job, or a job submitted without an upload). An empty wrapped key is a destroyed one.
+func getJobKey(ctx context.Context, tx store.Tx, jobID string) (wrapped []byte, version uint32, expiresAt time.Time, found bool, err error) {
+	var v int32
+	err = tx.QueryRow(ctx, `SELECT key_wrapped, key_version, expires_at FROM public.migration_job_keys WHERE job_id = $1::uuid`, jobID).Scan(&wrapped, &v, &expiresAt)
+	if store.IsNoRows(err) {
+		return nil, 0, time.Time{}, false, nil
+	}
+	return wrapped, uint32(v), expiresAt, err == nil, err
+}
+
+// shredJobKey destroys the job's key: the wrapped key is emptied and the destruction recorded, in one
+// statement that is idempotent (a key already destroyed keeps its first reason and time). A job that never
+// had a key row gets one, already destroyed, so that the blob-deleted mark and the reason have a home.
+func shredJobKey(ctx context.Context, tx store.Tx, tenantID, jobID, reason string, now time.Time) error {
+	_, err := tx.Exec(ctx, `INSERT INTO public.migration_job_keys
+		(tenant_id, job_id, key_wrapped, key_version, ttl_seconds, expires_at, destroyed_at, destroy_reason)
+		VALUES ($1::uuid, $2::uuid, ''::bytea, 1, $5, $3, $3, $4)
+		ON CONFLICT (tenant_id, job_id) DO UPDATE
+		  SET key_wrapped = ''::bytea, destroyed_at = $3, destroy_reason = $4
+		  WHERE public.migration_job_keys.destroyed_at IS NULL`,
+		tenantID, jobID, now.UTC(), reason, int32(DefaultQuarantineTTL/time.Second))
+	if err != nil {
+		return fmt.Errorf("migration: destroy job key: %w", err)
+	}
+	return nil
+}
+
+// keyDestroyedFor reports whether the job's key row is destroyed for the given reason.
+func keyDestroyedFor(ctx context.Context, tx store.Tx, jobID, reason string) (bool, error) {
+	var n int
+	err := tx.QueryRow(ctx, `SELECT count(*)::int FROM public.migration_job_keys
+		WHERE job_id = $1::uuid AND destroyed_at IS NOT NULL AND destroy_reason = $2`, jobID, reason).Scan(&n)
+	return n == 1, err
+}
+
+// markBlobDeleted records that the job's quarantine object is gone.
+func markBlobDeleted(ctx context.Context, tx store.Tx, jobID string, now time.Time) error {
+	_, err := tx.Exec(ctx, `UPDATE public.migration_job_keys SET blob_deleted_at = $2
+		WHERE job_id = $1::uuid AND blob_deleted_at IS NULL`, jobID, now.UTC())
+	return err
+}
+
+// orphanBlobJobs lists up to limit jobs of the tenant whose key is destroyed but whose quarantine object
+// delete was never recorded: a delete that failed after the key was shredded, retried by the sweep.
+func orphanBlobJobs(ctx context.Context, tx store.Tx, tenantID string, limit int) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT job_id::text FROM public.migration_job_keys
+		WHERE tenant_id = $1::uuid AND destroyed_at IS NOT NULL AND blob_deleted_at IS NULL
+		ORDER BY 1 LIMIT $2`, tenantID, int32(limit))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// expiredJobs lists up to limit active jobs of the tenant whose TTL has passed at now. A job with no key
+// row (its upload never finished) expires DefaultQuarantineTTL after it was created.
+func expiredJobs(ctx context.Context, tx store.Tx, tenantID string, now time.Time, limit int) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT j.job_id::text FROM public.migration_jobs j
+		LEFT JOIN public.migration_job_keys k ON k.tenant_id = j.tenant_id AND k.job_id = j.job_id
+		WHERE j.tenant_id = $1::uuid AND j.state IN ('quarantined', 'running')
+		  AND coalesce(k.expires_at, j.created_at + make_interval(secs => $3::float8)) <= $2
+		ORDER BY 1 LIMIT $4`, tenantID, now.UTC(), DefaultQuarantineTTL.Seconds(), int32(limit))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// abortJob moves an active job to its final `cancelled` state.
+func abortJob(ctx context.Context, s step.Step, jobID string) error {
+	if s.Tx() == nil {
+		return errors.New("migration: no step transaction")
+	}
+	tag, err := s.Tx().Exec(ctx, `UPDATE public.migration_jobs SET state = 'cancelled', finished_at = now()
+		WHERE job_id = $1::uuid AND state IN ('quarantined', 'running')`, jobID)
+	if err != nil {
+		return fmt.Errorf("migration: abort job: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrJobNotActive
+	}
+	return nil
 }

@@ -110,6 +110,12 @@ type SubmitJobInput struct {
 	SourceSHA256 string `json:"sourceSha256,omitempty"`
 	ADMPBuild    string `json:"admpBuild"`
 	SizeBytes    int64  `json:"sizeBytes"`
+	// Refusal, when set, records an intake refused before any byte was stored: it is the closed set
+	// {RefusalSecretColumn}, set by Upload and not by an API caller. The job is stored `rejected` with that
+	// limit, which counts against the rejected-upload budget, and RefusedLabel is the normalised label
+	// of the column (never raw file text). The job key is not part of this input: see Upload.
+	Refusal      string `json:"refusal,omitempty"`
+	RefusedLabel string `json:"refusedLabel,omitempty"`
 }
 
 type jobPayload struct {
@@ -140,6 +146,12 @@ func SubmitJob() (operation.Action, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%w: %s", operation.ErrInvalid, err.Error())
 			}
+			if in.Refusal != "" {
+				if in.Refusal != RefusalSecretColumn || limit != "" || !refusedLabelRe.MatchString(in.RefusedLabel) {
+					return nil, fmt.Errorf("%w: refusal malformed", operation.ErrInvalid)
+				}
+				limit = in.Refusal
+			}
 			if limit == "" {
 				if b, err := hex.DecodeString(in.SourceSHA256); err != nil || len(b) != 32 || in.SourceSHA256 != hex.EncodeToString(b) {
 					return nil, fmt.Errorf("%w: source SHA-256 must be 64 lower-case hex characters", operation.ErrInvalid)
@@ -166,6 +178,9 @@ func SubmitJob() (operation.Action, error) {
 			if limit != "" {
 				state = "rejected"
 				after = append(after, operation.Change{Attribute: "limit_hit", After: []string{limit}})
+				if in.Refusal != "" {
+					after = append(after, operation.Change{Attribute: "secret_column", After: []string{in.RefusedLabel}})
+				}
 			} else {
 				after = append(after, operation.Change{Attribute: "source_sha256", After: []string{in.SourceSHA256}})
 				// The actor is not known to Plan: the per-user quota is checked in Apply, under the lock.

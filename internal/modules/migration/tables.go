@@ -8,4 +8,6 @@ var (
 	_ = tablekind.Declare(tablekind.Table{Name: "public.migration_jobs", Entity: "DM-91", Kind: tablekind.Tenant})
 	_ = tablekind.Declare(tablekind.Table{Name: "public.migration_fidelity", Entity: "DM-92", Kind: tablekind.Tenant})
 	_ = tablekind.Declare(tablekind.Table{Name: "public.migration_proposals", Entity: "DM-93", Kind: tablekind.Tenant})
+	_ = tablekind.Declare(tablekind.Table{Name: "public.migration_job_keys", Entity: "DM-91", Kind: tablekind.Tenant})
+	_ = tablekind.Declare(tablekind.Table{Name: "public.migration_settings", Entity: "DM-95", Kind: tablekind.Tenant})
 )
