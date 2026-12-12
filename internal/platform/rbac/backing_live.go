@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
@@ -112,10 +113,18 @@ func (r *liveRoots) Resolve(ctx context.Context, _ tenant.ID, root Root) (authz.
 	if root.Connection == "" {
 		return authz.ScopeRoot{}, errors.New("rbac: root has no connection")
 	}
-	f, err := r.facts.Facts(ctx, nil, authority.FactsQuery{
-		Target:   authority.TargetRef{Connection: root.Connection, GUID: root.GUID},
-		Ancestry: true,
-	})
+	q := authority.FactsQuery{Target: authority.TargetRef{Connection: root.Connection, GUID: root.GUID}, Ancestry: true}
+	// A root in a naming context the operation is pinned in is read on that DC: this read decides a write
+	// (backing guard, ADR-0005 amendment M2b-F4K P4c 25a). A root in any other context is read unpinned,
+	// rule R-ROOT: an incomplete chain fails closed (ReasonBackingIncomplete), so a root moved on the
+	// pinned DC and not yet replicated cannot grant. Until K-S3's ScopeReader row names a root's naming
+	// context, only a NamingContext root (whose GUID is its context) is known to be in a pinned one.
+	var pins authority.Pins
+	if nc, held := pinnedRootNC(root, authority.PinsFrom(ctx)); held {
+		q.Target.NC = nc
+		pins = authority.PinsFrom(ctx)
+	}
+	f, err := r.facts.Facts(ctx, pins, q)
 	if err != nil {
 		return authz.ScopeRoot{}, fmt.Errorf("rbac: reading root ancestry: %w", err)
 	}
@@ -131,4 +140,17 @@ func (r *liveRoots) Resolve(ctx context.Context, _ tenant.ID, root Root) (authz.
 		out.Ancestors = append(out.Ancestors, aid)
 	}
 	return out, nil
+}
+
+// pinnedRootNC returns the key in pins of the naming context root is the head of, when pins holds it.
+func pinnedRootNC(root Root, pins authority.Pins) (authority.NamingContextID, bool) {
+	if root.Kind != NamingContext {
+		return "", false
+	}
+	for nc, host := range pins {
+		if host != "" && strings.EqualFold(string(nc), root.GUID) {
+			return nc, true
+		}
+	}
+	return "", false
 }

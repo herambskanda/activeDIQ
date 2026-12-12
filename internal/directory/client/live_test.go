@@ -57,6 +57,9 @@ func liveSetup(t *testing.T, r *liveReads, s *liveStore) *InventoryRefresher {
 
 var liveRef = inventory.Ref{Connection: adConn, Object: groupObj}
 
+// liveWritePins is the one naming context and DC a write is pinned to.
+var liveWritePins = authority.Pins{"11111111-1111-4111-8111-111111111111": "dc1.lab.example"}
+
 func mustTenant(t *testing.T) tenant.ID {
 	t.Helper()
 	id, err := tenant.Parse(tenantID)
@@ -70,7 +73,7 @@ func mustTenant(t *testing.T) tenant.ID {
 func TestRefreshReadsStoresAndReturnsReadTime(t *testing.T) {
 	r, s := &liveReads{got: ObjectRead{Exists: true, Tier0: true}}, &liveStore{}
 	tid := mustTenant(t)
-	at, err := liveSetup(t, r, s).RefreshCorrelations(context.Background(), tid, liveRef)
+	at, err := liveSetup(t, r, s).RefreshCorrelations(context.Background(), tid, liveRef, liveWritePins)
 	if err != nil || !at.Equal(t0Now) {
 		t.Fatalf("at=%v err=%v", at, err)
 	}
@@ -93,7 +96,7 @@ func TestRefreshFailureStoresNothing(t *testing.T) {
 		"unknown base": {&liveReads{got: ObjectRead{Exists: true, Tier0: true}}, &liveStore{err: inventory.ErrBasisUnknown}, inventory.ErrBasisUnknown},
 	} {
 		t.Run(name, func(t *testing.T) {
-			at, err := liveSetup(t, c.r, c.s).RefreshCorrelations(context.Background(), mustTenant(t), liveRef)
+			at, err := liveSetup(t, c.r, c.s).RefreshCorrelations(context.Background(), mustTenant(t), liveRef, liveWritePins)
 			if !errors.Is(err, c.want) || !at.IsZero() || !c.s.at.IsZero() {
 				t.Fatalf("at=%v err=%v stored=%v", at, err, c.s.at)
 			}
@@ -105,7 +108,7 @@ func TestRefreshFailureStoresNothing(t *testing.T) {
 func TestRefreshRefusesOtherTenantsRef(t *testing.T) {
 	r, s := &liveReads{got: ObjectRead{Exists: true}}, &liveStore{}
 	other := inventory.Ref{Connection: "6f1c2a40-0000-4000-8000-0000000000b9", Object: groupObj}
-	_, err := liveSetup(t, r, s).RefreshCorrelations(context.Background(), mustTenant(t), other)
+	_, err := liveSetup(t, r, s).RefreshCorrelations(context.Background(), mustTenant(t), other, liveWritePins)
 	if !errors.Is(err, ErrRefreshConnection) || r.calls != 0 || s.calls != 0 {
 		t.Fatalf("err=%v reads=%d store=%d", err, r.calls, s.calls)
 	}
@@ -113,11 +116,11 @@ func TestRefreshRefusesOtherTenantsRef(t *testing.T) {
 	now := t0Now
 	conns := fakeConns{adConn: {ID: connection.ID(adConn), RetiredAt: &now}}
 	ref, _ := NewInventoryRefresher(conns, r, s, nil)
-	if _, err := ref.RefreshCorrelations(context.Background(), mustTenant(t), liveRef); !errors.Is(err, ErrRefreshConnection) || r.calls != 0 {
+	if _, err := ref.RefreshCorrelations(context.Background(), mustTenant(t), liveRef, liveWritePins); !errors.Is(err, ErrRefreshConnection) || r.calls != 0 {
 		t.Fatalf("retired: %v", err)
 	}
 	// Malformed input and a zero tenant are refused.
-	if _, err := liveSetup(t, r, s).RefreshCorrelations(context.Background(), tenant.ID{}, liveRef); !errors.Is(err, ErrInvalidOp) {
+	if _, err := liveSetup(t, r, s).RefreshCorrelations(context.Background(), tenant.ID{}, liveRef, liveWritePins); !errors.Is(err, ErrInvalidOp) {
 		t.Fatalf("zero tenant: %v", err)
 	}
 }

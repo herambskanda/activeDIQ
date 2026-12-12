@@ -271,6 +271,9 @@ func (c *Client) Write(ctx context.Context, s step.Step, op WriteOp) (Result, er
 		return Result{}, fmt.Errorf("%w: nil DSA GUID", ErrNoDSAPin)
 	}
 	pins := authority.Pins{nc: host}
+	// The step's own DC: the guard's facts read, the Tier-0 refresh and every later read on this ctx go to
+	// the DSA the write goes to (rule 5; ADR-0005 amendment M2b-F4K P4c).
+	ctx = authority.WithDSAPins(authority.WithPins(ctx, pins), authority.DSAPins{nc: dsa})
 	facts, err := c.facts.Facts(ctx, pins, s.FactsQuery())
 	if err != nil {
 		return Result{}, fmt.Errorf("client: reading live facts: %w", err)

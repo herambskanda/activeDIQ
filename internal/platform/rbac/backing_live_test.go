@@ -96,3 +96,59 @@ func TestRootResolverReadsAncestryLive(t *testing.T) {
 		t.Error("root without connection resolved")
 	}
 }
+
+// pinFacts records the pins and the query of the one read it answers.
+type pinFacts struct {
+	pins authority.Pins
+	q    authority.FactsQuery
+}
+
+func (f *pinFacts) Facts(_ context.Context, pins authority.Pins, q authority.FactsQuery) (authority.Facts, error) {
+	f.pins, f.q = pins, q
+	return authority.Facts{Exists: true, AncestorsComplete: true}, nil
+}
+
+func pinnedCtx(nc string) context.Context {
+	return authority.WithPins(context.Background(), authority.Pins{authority.NamingContextID(nc): "dc1.lab.example"})
+}
+
+// A root that heads a naming context the operation is pinned in is read on that DC (25a).
+func TestBackingGuardRootSameNcReadOnPinnedDsa(t *testing.T) {
+	tn, _ := tenant.Parse("11111111-1111-4111-8111-111111111111")
+	f := &pinFacts{}
+	r, _ := NewRootResolver(f)
+	if _, err := r.Resolve(pinnedCtx(ncHead), tn, Root{Kind: NamingContext, Connection: conn, GUID: ncHead}); err != nil {
+		t.Fatal(err)
+	}
+	if f.pins[authority.NamingContextID(ncHead)] != "dc1.lab.example" || f.q.Target.NC != authority.NamingContextID(ncHead) {
+		t.Fatalf("root read not pinned: pins=%v query=%+v", f.pins, f.q)
+	}
+}
+
+// A root in another naming context is read unpinned under rule R-ROOT, and its chain is complete only
+// when that read says so.
+func TestBackingGuardRootOtherNcUnderRRoot(t *testing.T) {
+	tn, _ := tenant.Parse("11111111-1111-4111-8111-111111111111")
+	f := &pinFacts{}
+	r, _ := NewRootResolver(f)
+	if _, err := r.Resolve(pinnedCtx(ouC), tn, Root{Kind: NamingContext, Connection: conn, GUID: ncHead}); err != nil {
+		t.Fatal(err)
+	}
+	if f.pins != nil || f.q.Target.NC != "" {
+		t.Fatalf("a root outside the pinned contexts must be read under R-ROOT: pins=%v query=%+v", f.pins, f.q)
+	}
+}
+
+// The Store grant path (delegation Grants.Grant/Revoke -> holdsOver) runs on storePinned(t).StepCtx, which
+// carries no pins: every root is read under R-ROOT.
+func TestBackingGuardGrantPathUnderRRoot(t *testing.T) {
+	tn, _ := tenant.Parse("11111111-1111-4111-8111-111111111111")
+	f := &pinFacts{}
+	r, _ := NewRootResolver(f)
+	if _, err := r.Resolve(authority.WithPins(context.Background(), authority.Pins{}), tn, Root{Kind: NamingContext, Connection: conn, GUID: ncHead}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.pins) != 0 || f.q.Target.NC != "" {
+		t.Fatalf("an empty pin set must read under R-ROOT: pins=%v", f.pins)
+	}
+}

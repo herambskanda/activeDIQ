@@ -46,9 +46,10 @@ type RevisionSource interface {
 
 // LiveRefresher re-reads, live from the directories, the correlation facts of one object (DM-20.I5)
 // and returns the time of the read. It is optional: without it a statement resting on facts older
-// than the connector's limit is not sent (contract §8.3 F3).
+// than the connector's limit is not sent (contract §8.3 F3). pins is the write's one naming context and
+// DC host; the read goes to that DC, never to one the connector picks.
 type LiveRefresher interface {
-	RefreshCorrelations(ctx context.Context, tid tenant.ID, ref inventory.Ref) (time.Time, error)
+	RefreshCorrelations(ctx context.Context, tid tenant.ID, ref inventory.Ref, pins authority.Pins) (time.Time, error)
 }
 
 // Stage is the point of the write at which a Tier0Context is built.

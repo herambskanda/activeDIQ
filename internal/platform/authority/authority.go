@@ -215,7 +215,8 @@ type pinsKey struct{}
 
 // WithPins returns ctx carrying the operation's DC pins (naming context to host) for ports that take no
 // pins parameter (the authorizer's backing-object guard, the Tier-0 refresh). It is called only by the
-// operation package's Pinned handle (ADR-0005 amendment M2b-F4K P4c); PinsFrom is the one reader.
+// operation package's Pinned handle and by the directory client's write guard, which pins the ctx to
+// its step's own DC (ADR-0005 amendment M2b-F4K P4c); PinsFrom is the one reader.
 func WithPins(ctx context.Context, p Pins) context.Context {
 	return context.WithValue(ctx, pinsKey{}, p)
 }
