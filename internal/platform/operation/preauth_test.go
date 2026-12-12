@@ -3,6 +3,9 @@ package operation
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -285,5 +288,97 @@ func TestDefinedAddressedRefusesBulkSlice(t *testing.T) {
 	}
 	if _, err := ad.Addressed(context.Background(), Input(`{"Nope":1}`), nil, 0, 1); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("an unknown member in the input: %v", err)
+	}
+}
+
+// An Action that names no object and did not declare NoRefs is a defect, refused as ErrInvalid.
+func TestAddressedZeroRefsWithoutNoRefsRefused(t *testing.T) {
+	a, err := Define(dirTyped(func(in) []AddressedRef { return nil }, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{}
+	if _, err := r.addressedRefs(context.Background(), a, Input(`{"Name":"x"}`)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("zero refs without NoRefs: %v, want ErrInvalid", err)
+	}
+	n, err := Define(dirTyped(nil, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs, err := r.addressedRefs(context.Background(), n, Input(`{"Name":"x"}`)); err != nil || len(refs) != 0 {
+		t.Fatalf("a declared NoRefs action: %v, %v", refs, err)
+	}
+}
+
+// The naming context compare is case-insensitive: an upper-case caller GUID is no spurious 404.
+func TestPreauthNcCompareIsCaseInsensitive(t *testing.T) {
+	r, op := preauthRunner(t, &scopeRec{by: map[string]InventoryFacts{pcObj: known(pcNC, true)}}, &authzFake{}, nil)
+	upper := authority.NamingContextID(strings.ToUpper(string(pcNC)))
+	if _, err := r.preauthScope(context.Background(), op, userD, []AddressedRef{ref(pcObj, upper, false)}); err != nil {
+		t.Fatalf("upper-case NC: %v", err)
+	}
+}
+
+// txFlagDB marks whether a tenant transaction is open, so a test can see where the authorizer ran.
+type txFlagDB struct {
+	recDB
+	open *atomic.Bool
+}
+
+func (d txFlagDB) WithTenant(ctx context.Context, tn tenant.ID, fn func(context.Context, store.Tx) error) error {
+	d.open.Store(true)
+	defer d.open.Store(false)
+	return d.recDB.WithTenant(ctx, tn, fn)
+}
+
+// openCheckAuthz fails when it runs while a tenant transaction is open, and answers err.
+type openCheckAuthz struct {
+	authzFake
+	open *atomic.Bool
+	err  error
+	t    *testing.T
+}
+
+func (a *openCheckAuthz) Authorize(ctx context.Context, c authority.Chain, p authz.Permission, tr authority.TargetRef, f authority.Facts) error {
+	if a.open.Load() {
+		a.t.Error("the authorizer ran inside the tenant transaction")
+	}
+	return a.err
+}
+
+// recheck runs after the transaction is closed, and an authorizer error that is no denial is a 503, not a
+// not-found that would make an outage look like a missing object.
+func TestPreauthAuthorizerOutsideTxAndInfraErrorIs503(t *testing.T) {
+	for name, c := range map[string]struct {
+		err  error
+		want error
+	}{
+		"allowed":  {nil, nil},
+		"denied":   {fmt.Errorf("%w: no", authority.ErrDenied), ErrNotFound},
+		"pool out": {errors.New("acquire timeout"), ErrDirectoryUnavailable},
+	} {
+		var open atomic.Bool
+		az := &openCheckAuthz{open: &open, err: c.err, t: t}
+		r, op := preauthRunner(t, &scopeRec{by: map[string]InventoryFacts{pcObj: known(pcNC, true)}}, &authzFake{}, nil)
+		r.cfg.Authz, r.cfg.DB = az, txFlagDB{recDB: r.cfg.DB.(recDB), open: &open}
+		_, err := r.preauthScope(context.Background(), op, userD, []AddressedRef{ref(pcObj, "", false)})
+		switch {
+		case c.want == nil && err != nil:
+			t.Errorf("%s: %v", name, err)
+		case c.want != nil && !errors.Is(err, c.want):
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		case c.want == ErrDirectoryUnavailable && errors.Is(err, ErrNotFound):
+			t.Errorf("%s: an outage answered not-found", name)
+		}
+	}
+}
+
+// A refusal is a *preauthRefusal carrying only the ref as submitted, whatever the cause.
+func TestPreauthRefusalCarriesOnlySubmittedRef(t *testing.T) {
+	r, op := preauthRunner(t, &scopeRec{by: map[string]InventoryFacts{pcObj: known(pcNC, false)}}, &authzFake{}, nil)
+	_, err := r.preauthScope(context.Background(), op, userD, []AddressedRef{ref(pcObj, "", false)})
+	var pr *preauthRefusal
+	if !errors.As(err, &pr) || pr.Ref.GUID != pcObj || pr.Ref.NC != "" || pr.Ref.Class != "" || err.Error() != ErrNotFound.Error() {
+		t.Fatalf("refusal = %#v / %v", pr, err)
 	}
 }

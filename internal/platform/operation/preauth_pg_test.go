@@ -67,6 +67,27 @@ func TestSubmitPreauthRefusalLeavesNoRow(t *testing.T) {
 	})
 }
 
+// A refusal leaves one denial event (reason preauth_refused, the ref as submitted) and the same uniform
+// not-found as an object that does not exist. UNRUN: needs PostgreSQL.
+func TestPreauthRefusalAuditedDenial(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		p := newPRig(t, s, rigOpt{})
+		p.r.cfg.Scope, p.r.cfg.Pinner = scopeNone{}, downPinner{t}
+		_, err := p.r.SubmitDirectory(context.Background(), p.req(itemIn{GUID: "g1", Want: "new"}))
+		if !errors.Is(err, ErrNotFound) || errors.Is(err, ErrDenied) {
+			t.Fatalf("submit = %v, want the uniform ErrNotFound", err)
+		}
+		if n := p.events("directory.user.changed"); n != 1 {
+			t.Fatalf("denial events = %d, want 1", n)
+		}
+		got := p.owner(`SELECT (position('preauth_refused'::bytea in envelope) > 0)::text || (position('dc=example'::bytea in envelope) > 0)::text
+FROM public.audit_event WHERE kind = 'directory.user.changed'`)[0]
+		if got != "truefalse" {
+			t.Fatalf("event has reason preauth_refused and no naming context = %s", got)
+		}
+	})
+}
+
 // The row is born with its pin, chosen before Plan by firstPin from the resolved naming context.
 func TestSubmitRowBornWithPin(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
