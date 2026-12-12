@@ -164,7 +164,8 @@ func buildMember(p LifecyclePorts, sp memberSpec) (operation.Action, error) {
 	desc.Target, desc.TargetClass, desc.Reversibility = operation.TargetAD, classGroup, operation.Reversible
 	return operation.Define(operation.Typed[MemberInput, memberPayload, MemberOutcome]{
 		Descriptor: desc,
-		// The group is the step target; the member is only read by Plan, so preauth requires it to be known.
+		// The group is the step target. The member has no scope rule: preauth only requires it to be known, and
+		// nothing authorises it before Plan reads it, so the member's Plan diff must carry no display attributes.
 		Addressed: func(in MemberInput) []operation.AddressedRef {
 			return []operation.AddressedRef{{Ref: in.groupRef()}, {Ref: in.memberRef(), AlsoAuthorized: true}}
 		},

@@ -436,14 +436,15 @@ func (t Target) objTarget() authority.TargetRef {
 }
 
 // addressedParent is the container an input names (a create's parent, a move's or restore's destination), or none
-// when the input leaves it to the directory's last known parent. It is AlsoAuthorized: preauth resolves its
-// naming context and refuses an unknown one, and the pipeline authorises the real target (a create's
-// planned child, a move's destination) live, exactly as before.
+// when the input leaves it to the directory's last known parent. Preauth decides it under the action's own
+// permission like a step target (inventory, or the requester's recorded refs for a container the sync has not
+// seen), so no caller learns from a refusal whether a container exists; the pipeline authorises it again live
+// at evaluate and apply (alsoOf).
 func addressedParent(connection, nc, parent string) []operation.AddressedRef {
 	if parent == "" {
 		return nil
 	}
-	return []operation.AddressedRef{{Ref: authority.TargetRef{Connection: connection, GUID: parent, NC: authority.NamingContextID(nc)}, AlsoAuthorized: true}}
+	return []operation.AddressedRef{{Ref: authority.TargetRef{Connection: connection, GUID: parent, NC: authority.NamingContextID(nc)}}}
 }
 
 // readObject reads the target live and refuses what no lifecycle Action may touch: a missing object, one
@@ -971,7 +972,8 @@ func restoreSpec(c objClass) lifeSpec[RestoreInput] {
 	return lifeSpec[RestoreInput]{
 		addressed: func(in RestoreInput) []operation.AddressedRef {
 			// The object is deleted, so the inventory cannot decide scope on it: it only has to be known.
-			// The live Plan reads and the pipeline's own authorisation decide the restore.
+			// Deciding the restore target before Plan is deferred to K-S4 (last-known ancestry); until then
+			// the pipeline's evaluate and apply authorisation decide it, after Plan has read it.
 			refs := []operation.AddressedRef{{Ref: in.objTarget(), AlsoAuthorized: true}}
 			return append(refs, addressedParent(in.ConnectionID, in.NamingContext, in.NewParentGuid)...)
 		},

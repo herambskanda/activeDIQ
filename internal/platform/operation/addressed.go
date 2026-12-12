@@ -35,9 +35,10 @@ type AddressedRef struct {
 	Ref authority.TargetRef
 	// Member is "" for a single Action (M2c A1).
 	Member string
-	// AlsoAuthorized marks an object the pipeline authorises live later besides the step's target (a
-	// move's destination, a group's member): preauth only requires it to be known, it does not decide
-	// scope on it. The zero value is the step target, which preauth decides.
+	// AlsoAuthorized marks an object that preauth only requires to be known and does not decide scope on:
+	// a group's member (no scope rule exists for it) and a restore's deleted target (its decision is
+	// deferred to K-S4). A member is never
+	// authorised by the pipeline; a restore target is authorised at evaluate and apply as the step target. The zero value is the step target, which preauth decides.
 	AlsoAuthorized bool
 }
 
