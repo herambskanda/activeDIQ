@@ -366,7 +366,7 @@ func (h *Handlers) problem(err error) error {
 	case errors.Is(err, export.ErrDenialNotRecorded):
 		return apitypes.NotReady("the request could not be recorded; try again shortly")
 	case errors.Is(err, export.ErrExportUnavailable):
-		return apitypes.NotReady("exports are not available until a file store is configured for this installation")
+		return apitypes.NotReady("exports are not available: the file store is not set up. Set ACTIVEDIQ_BLOB_DIR to an absolute directory the server can write, then restart")
 	case errors.As(err, &failed):
 		return coded(apitypes.Conflict("the run did not produce a result"), apitypes.InBody, "", "run_failed", string(failed.Reason)+" ("+string(failed.State)+")")
 	case errors.As(err, &ve):

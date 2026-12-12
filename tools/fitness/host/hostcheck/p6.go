@@ -293,7 +293,7 @@ func P6(ctx context.Context, o P6Options) *P6Error {
 	// ---- sign in the install-time local administrator.
 	user := "p6-admin-" + r.nonce
 	pw := "pw-" + randomHex(12)
-	seed, err := initLocal(ctx, tag, holder, env, common, user, pw)
+	seed, err := initLocal(ctx, tag, "container:"+holder, env, common, user, pw)
 	if err != nil {
 		return fail(P6SignIn, err)
 	}
@@ -548,10 +548,10 @@ func (r *p6run) wrapFixture(ctx context.Context, tag string) (string, error) {
 
 var setupKeyRE = regexp.MustCompile(`setup key: ([A-Z2-7]+)\n`)
 
-// initLocal runs the product's `account init-local` in the server's network namespace: the password goes in
+// initLocal runs the product's `account init-local` on the server's Docker network: the password goes in
 // on stdin, the TOTP setup key comes back, and its current code confirms the enrolment.
-func initLocal(ctx context.Context, tag, holder string, env, common []string, user, pw string) (string, error) {
-	args := []string{"run", "--rm", "-i", "--network", "container:" + holder, "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true"}
+func initLocal(ctx context.Context, tag, network string, env, common []string, user, pw string) (string, error) {
+	args := []string{"run", "--rm", "-i", "--network", network, "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true"}
 	args = append(args, common...)
 	for _, e := range env {
 		args = append(args, "-e", e)
@@ -661,34 +661,43 @@ func signIn(cl *http.Client, base, user, pw, seed string) (string, error) {
 	return "", fmt.Errorf("the second-factor step answered %d without a session cookie", r.StatusCode)
 }
 
-// directoryRead runs the universal search as the signed-in administrator and returns the number of user hits,
-// which must include sam. The inventory fills by the start-up sync, so the read is retried for a while.
-func directoryRead(ctx context.Context, cl *http.Client, base, session, sam string) (int, error) {
-	payload, _ := json.Marshal(map[string]any{"q": sam, "type": "users"})
-	creq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/auth/csrf", nil)
-	creq.Header.Set("Cookie", session)
-	cr, err := cl.Do(creq)
+// csrfToken asks for the session's CSRF header and value, which every mutation carries.
+func csrfToken(cl *http.Client, base, session string) (string, string, error) {
+	req, _ := http.NewRequest(http.MethodGet, base+"/api/v1/auth/csrf", nil)
+	req.Header.Set("Cookie", session)
+	r, err := cl.Do(req)
 	if err != nil {
-		return 0, err
+		return "", "", err
 	}
-	cbody, _ := io.ReadAll(io.LimitReader(cr.Body, 1<<16))
-	_ = cr.Body.Close()
-	if cr.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("the CSRF value request answered %d: %s", cr.StatusCode, strings.TrimSpace(string(cbody)))
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+	_ = r.Body.Close()
+	if r.StatusCode != http.StatusOK {
+		return "", "", fmt.Errorf("the CSRF value request answered %d: %s", r.StatusCode, strings.TrimSpace(string(body)))
 	}
 	var csrf struct {
 		Header string `json:"header"`
 		Value  string `json:"value"`
 	}
-	if err := json.Unmarshal(cbody, &csrf); err != nil || csrf.Header == "" || csrf.Value == "" {
-		return 0, fmt.Errorf("the CSRF value answer is not {header,value}")
+	if err := json.Unmarshal(body, &csrf); err != nil || csrf.Header == "" || csrf.Value == "" {
+		return "", "", fmt.Errorf("the CSRF value answer is not {header,value}")
+	}
+	return csrf.Header, csrf.Value, nil
+}
+
+// directoryRead runs the universal search as the signed-in administrator and returns the number of user hits,
+// which must include sam. The inventory fills by the start-up sync, so the read is retried for a while.
+func directoryRead(ctx context.Context, cl *http.Client, base, session, sam string) (int, error) {
+	payload, _ := json.Marshal(map[string]any{"q": sam, "type": "users"})
+	header, value, err := csrfToken(cl, base, session)
+	if err != nil {
+		return 0, err
 	}
 	var body []byte
 	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(2 * time.Second) {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v1/directory/search", bytes.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Cookie", session)
-		req.Header.Set(csrf.Header, csrf.Value)
+		req.Header.Set(header, value)
 		r, err := cl.Do(req)
 		if err != nil {
 			return 0, err

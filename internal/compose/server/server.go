@@ -36,6 +36,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/limiter"
 	"github.com/skenzeriq/activediq/internal/platform/module"
 	"github.com/skenzeriq/activediq/internal/platform/module/jobcontrib"
+	"github.com/skenzeriq/activediq/internal/platform/module/mailcontrib"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/report"
@@ -166,8 +167,9 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return fmt.Errorf("server: egress: %w", err)
 	}
+	warnNoBlobDir(slog.Default(), cfg.BlobDir)
 	lateScopes := &rbac.LateReadScopes{}
-	deps := platform.Deps{DB: db, Jobs: jreg, Audit: ok.Chainer, Authz: authzr, ReadScopes: lateScopes, BlobDir: cfg.BlobDir,
+	deps := platform.Deps{DB: db, Jobs: jreg, Audit: ok.Chainer, Authz: authzr, ReadScopes: lateScopes, BlobDir: cfg.BlobDir, PublicOrigin: cfg.PublicURL,
 		StepUp: console.StepUp, Attestation: attest,
 		Facts: dirClient, Keys: keys.NewStore(kekp).KeySource(), Throttle: ps, Mail: &mail.Sender{Dialer: mailEgress},
 		Runner: ok.Runner, OwnerStatus: accountOwnerStatus{}, Deliveries: deliveries, Accounts: accountMail{}}
@@ -275,16 +277,6 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if syncEvery == 0 {
 		syncEvery = config.DefaultSyncInterval
 	}
-	// The notify.dispatch job (T-1875): the SMTP sender dials through the egress client; the cadence is
-	// seeded once the tenant exists.
-	notifyEgress, err := egress.New(egress.Config{})
-	if err != nil {
-		return fmt.Errorf("server: notify egress: %w", err)
-	}
-	notifyJobs, err := buildNotifyDispatch(db, ok.Chainer, jreg, notifyEgress, notifyRenderers(), dispatchjob.Config{})
-	if err != nil {
-		return err
-	}
 	syncKernel, err := buildSync(db, conns, csrc, jreg, holder, syncEvery, 0)
 	if err != nil {
 		return err
@@ -328,8 +320,18 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err := startSyncRetention(ctx, db, jreg, tid); err != nil {
 		return err
 	}
-	// The AN-8 owner alert is drained to the tenant-owners on a cadence (T-1544, RULING AN8-A1).
-	if _, _, err := startAN8Alert(ctx, db, jreg, ok.Chainer, tid); err != nil {
+	// Mail: the AN-8 owner alert and the notify.dispatch job (T-1875). The SMTP sender dials through the
+	// egress client; the alert's Renderer needs the tenant, so this comes after the tenant exists.
+	notifyEgress, err := egress.New(egress.Config{})
+	if err != nil {
+		return fmt.Errorf("server: notify egress: %w", err)
+	}
+	moduleMail, err := mailcontrib.All(contrib)
+	if err != nil {
+		return err
+	}
+	notifyJobs, err := buildNotify(ctx, db, ok.Chainer, jreg, notifyEgress, moduleMail, cfg.PublicURL, tid, dispatchjob.Config{})
+	if err != nil {
 		return err
 	}
 	// Module job seeds (such as the report retention cadence) run for the install tenant, like the throttle purge.

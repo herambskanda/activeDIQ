@@ -85,7 +85,9 @@ SQL
   done
   port="$(docker port "$cid" 5432/tcp | head -1 | sed 's/.*://')"
   # 4. The installation KEK (passphrase provider) and the server settings.
-  mkdir -p "$dir/kek" "$dir/tls"; chmod 700 "$dir/kek" "$dir/tls"
+  # The export blob directory (M2a-F5 S2): exports work in the lab with no extra setup, as they do in the packaged
+  # compose file (compose.tls.yaml mounts a volume at the same default).
+  mkdir -p "$dir/kek" "$dir/tls" "$dir/blobs"; chmod 700 "$dir/kek" "$dir/tls" "$dir/blobs"
   # The lab chooses its custody model explicitly in the env file below (FF-KEY-3: shipped config never defaults it).
   openssl rand -hex 24 > "$dir/kek.pass"; chmod 600 "$dir/kek.pass"
   apiport="$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
@@ -99,10 +101,12 @@ export ACTIVEDIQ_KEK_DIR='$dir/kek'
 export ACTIVEDIQ_KEK_PASSPHRASE_FILE='$dir/kek.pass'
 export ACTIVEDIQ_API_ADDR=127.0.0.1:$apiport
 export ACTIVEDIQ_API_TLS_DIR='$dir/tls'
+export ACTIVEDIQ_BLOB_DIR='$dir/blobs'
 export ACTIVEDIQ_PUBLIC_URL=https://localhost:$apiport
 export ADIQ_BASE_URL=https://localhost:$apiport
 export ADIQ_E2E_SERVER_BIN='$dir/server'
 export ADIQ_E2E_CA='$dir/tls/api-cert.pem'
+export NODE_EXTRA_CA_CERTS='$dir/tls/api-cert.pem'
 ENV
   chmod 600 "$dir/env"
   # shellcheck disable=SC1090,SC1091
