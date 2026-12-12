@@ -128,7 +128,7 @@ describe("History tab", () => {
     expect(text()).toContain("via activeDIQ by CORP\\operator");
     expect(text()).toContain("who: not recorded (needs DC event collection, M3)");
     expect(text()).toContain("History is kept from the first sync of this domain");
-    expect(container.querySelectorAll("ol li")).toHaveLength(2);
+    expect(container.querySelectorAll(".hist-list li")).toHaveLength(2);
   });
 
   it("says how many group members were added and removed, and how many are not shown", async () => {
@@ -147,9 +147,9 @@ describe("History tab", () => {
         ? json(200, page([change(3, { attributesChanged: ["mail"] })]))
         : json(200, page([change(1), change(2)], "c1"));
     await mount(`/directory/users/${GUID}?tab=history`);
-    expect(container.querySelectorAll("ol li")).toHaveLength(2);
+    expect(container.querySelectorAll(".hist-list li")).toHaveLength(2);
     await click(button("Load older changes"));
-    expect(container.querySelectorAll("ol li")).toHaveLength(3);
+    expect(container.querySelectorAll(".hist-list li")).toHaveLength(3);
     expect(historyCalls().at(-1)?.url.searchParams.get("cursor")).toBe("c1");
     expect(button("Load older changes")).toBeUndefined();
   });
@@ -161,7 +161,7 @@ describe("History tab", () => {
         : json(200, page([change(1)], "c1"));
     await mount(`/directory/users/${GUID}?tab=history`);
     await click(button("Load older changes"));
-    expect(container.querySelectorAll("ol li")).toHaveLength(1);
+    expect(container.querySelectorAll(".hist-list li")).toHaveLength(1);
     expect(text()).toContain("trace-9");
     expect(button("Load older changes")).toBeDefined();
   });
@@ -213,7 +213,7 @@ describe("History tab", () => {
     respondHistory = () => json(200, page([change(1)]));
     await click(button("Try again"));
     expect(historyCalls().length).toBe(before + 1);
-    expect(container.querySelectorAll("ol li")).toHaveLength(1);
+    expect(container.querySelectorAll(".hist-list li")).toHaveLength(1);
   });
 
   it("a permission refusal says so and offers no retry", async () => {
@@ -230,7 +230,7 @@ describe("Recent changes on the Overview", () => {
     await mount(`/directory/users/${GUID}`);
     expect(historyCalls()[0]?.url.searchParams.get("limit")).toBe("5");
     expect(text()).toContain("Recent changes");
-    expect(container.querySelectorAll("ol li")).toHaveLength(2);
+    expect(container.querySelectorAll(".hist-list li")).toHaveLength(2);
     await click(button("View all history"));
     expect(window.location.search).toBe(`?tab=history`);
     expect(historyCalls().at(-1)?.url.searchParams.get("limit")).toBe("50");

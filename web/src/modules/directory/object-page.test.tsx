@@ -140,10 +140,10 @@ describe("ObjectPage", () => {
     expect(container.querySelector(".obj-chips")?.textContent).toContain("Disabled");
   });
 
-  it("offers the built tabs only: Overview and Attributes, no History yet", async () => {
+  it("offers the built tabs only: Overview, Attributes and History", async () => {
     await mount(`/directory/users/${GUID}`);
     const names = [...container.querySelectorAll('[role="tab"]')].map((x) => x.textContent);
-    expect(names).toEqual(["Overview", "Attributes"]);
+    expect(names).toEqual(["Overview", "Attributes", "History"]);
   });
 
   it("Overview shows each stored fact and says Not set for the rest", async () => {
