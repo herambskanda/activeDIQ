@@ -37,8 +37,9 @@ func (inventoryScope) InventoryFacts(ctx context.Context, tx store.Tx, t tenant.
 	byConn := map[string][]string{}
 	for _, q := range qs {
 		// A malformed id names no row: it answers Found false (the uniform not-found), not a cast error.
-		if accountUUID.MatchString(q.Target.Connection) && accountUUID.MatchString(strings.ToLower(q.Target.GUID)) {
-			byConn[q.Target.Connection] = append(byConn[q.Target.Connection], strings.ToLower(q.Target.GUID))
+		conn := strings.ToLower(q.Target.Connection)
+		if accountUUID.MatchString(conn) && accountUUID.MatchString(strings.ToLower(q.Target.GUID)) {
+			byConn[conn] = append(byConn[conn], strings.ToLower(q.Target.GUID))
 		}
 	}
 	type key struct{ conn, guid string }
@@ -73,7 +74,7 @@ WHERE tenant_id = $1::uuid AND connection_id = $2::uuid AND object_guid = ANY($3
 		}
 	}
 	for i, q := range qs {
-		out[i] = rows[key{q.Target.Connection, strings.ToLower(q.Target.GUID)}]
+		out[i] = rows[key{strings.ToLower(q.Target.Connection), strings.ToLower(q.Target.GUID)}]
 	}
 	return out, nil
 }

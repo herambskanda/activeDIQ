@@ -206,6 +206,9 @@ func (r *Runner) resolveRef(ctx context.Context, tx store.Tx, op opRecord, d Des
 // P7): its naming context and container. The requester is op.Chain.Requester.ID, so a re-plan or a sweep
 // never takes the identity of an approver or of the sweeper. It is a database read only.
 func recordedTarget(ctx context.Context, tx store.Tx, op opRecord, connection, guid string) (DirectoryRef, bool, error) {
+	if !uuidText.MatchString(strings.ToLower(guid)) {
+		return DirectoryRef{}, false, nil // a malformed GUID names no object: the uniform not-found, not a cast error
+	}
 	var (
 		ref       DirectoryRef
 		container *string
