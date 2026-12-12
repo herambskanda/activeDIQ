@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
-	"os"
 	"sync"
 	"time"
 
@@ -68,7 +67,7 @@ func FileFingerprint(paths ...string) func() (string, error) {
 	return func() (string, error) {
 		h := sha256.New()
 		for _, p := range paths {
-			b, err := os.ReadFile(p)
+			b, err := readLimited(p, maxKeytabBytes) // runs under the Guard's lock: regular files only
 			if err != nil {
 				return "", fmt.Errorf("connector: fingerprint: %w", err)
 			}

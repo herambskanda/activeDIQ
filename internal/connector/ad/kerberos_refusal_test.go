@@ -1,87 +1,23 @@
 package ad
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/go-krb5/krb5/asn1tools"
 	"github.com/go-krb5/krb5/iana/errorcode"
 	"github.com/go-krb5/krb5/iana/etypeID"
-	"github.com/go-krb5/krb5/iana/nametype"
-	"github.com/go-krb5/krb5/iana/patype"
 	"github.com/go-krb5/krb5/messages"
-	"github.com/go-krb5/krb5/types"
+	"github.com/skenzeriq/activediq/internal/connector/ad/adtest"
 )
-
-// codeKDC is a TCP KDC that answers every AS-REQ with one fixed KRB-ERROR code. The error travels
-// through the real go-krb5 client and the real gssapiHandshake, so the test pins what the pinned
-// library does with a KDC refusal (T-M2a-F1 S1 spike): its typed error is flattened to text.
-type codeKDC struct {
-	ln       net.Listener
-	requests int
-}
-
-func newCodeKDC(t *testing.T, code int32) *codeKDC {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ln.Close() })
-	k := &codeKDC{ln: ln}
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				c.SetDeadline(time.Now().Add(5 * time.Second))
-				hb := make([]byte, 4)
-				if _, err := io.ReadFull(c, hb); err != nil {
-					return
-				}
-				body := make([]byte, binary.BigEndian.Uint32(hb))
-				if _, err := io.ReadFull(c, body); err != nil {
-					return
-				}
-				kerr := messages.NewKRBError(types.PrincipalName{NameType: nametype.KRB_NT_SRV_INST, NameString: []string{"krbtgt", "LAB.ACTIVEDIQ.TEST"}},
-					"LAB.ACTIVEDIQ.TEST", code, "")
-				// A real KDC lists the etypes it will accept in ETYPE-INFO2; without it go-krb5 cannot
-				// build its pre-authentication retry and fails before the second request.
-				info, err := asn1tools.Marshal(types.ETypeInfo2{{EType: etypeID.AES256_CTS_HMAC_SHA1_96}})
-				if err != nil {
-					return
-				}
-				kerr.EData, err = asn1tools.Marshal(types.PADataSequence{{PADataType: patype.PA_ETYPE_INFO2, PADataValue: info}})
-				if err != nil {
-					return
-				}
-				out, err := kerr.Marshal()
-				if err != nil {
-					return
-				}
-				rh := make([]byte, 4)
-				binary.BigEndian.PutUint32(rh, uint32(len(out)))
-				c.Write(append(rh, out...))
-			}()
-		}
-	}()
-	return k
-}
 
 func handshakeAgainst(t *testing.T, code int32) error {
 	t.Helper()
-	kdc := newCodeKDC(t, code)
+	kdc := adtest.NewKDC(t, "LAB.ACTIVEDIQ.TEST", code)
 	k := goodKrb()
-	k.KDCs = []string{kdc.ln.Addr().String()}
+	k.KDCs = []string{kdc.Addr}
 	kt := mixedKeytab(t, etypeID.AES256_CTS_HMAC_SHA1_96)
 	defer zeroKeytab(kt)
 	return gssapiHandshake(deadConn(t), k, kt, k.krb5Config(), testChannelBinding(t), "dc1.lab.activediq.test")
