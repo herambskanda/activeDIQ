@@ -10,10 +10,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/skenzeriq/activediq/internal/modules/notify"
+	"github.com/skenzeriq/activediq/internal/modules/reports"
 	"github.com/skenzeriq/activediq/internal/platform"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitest"
+	"github.com/skenzeriq/activediq/internal/platform/audit"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
+	"github.com/skenzeriq/activediq/internal/platform/operation"
+	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/owners"
@@ -191,6 +197,67 @@ func TestSeedBuiltIns_AddsNotifyRead(t *testing.T) {
 		seed()
 		if h, n := holders(); h != "platform-administrator" || n != full {
 			t.Fatalf("after another start: holders %q, %d rows", h, n)
+		}
+	})
+}
+
+// Saves through the real authorizer: the tenant owner's report-settings and mail-settings changes pass
+// the RBAC authorizer (the two classes are store classes) and are applied; a helpdesk operator's are not.
+func TestSettingsSaves_RealAuthorizer(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		r := nmSetup(t, s)
+		const helpdesk = "f0000000-0000-4000-8000-000000000002"
+		if err := r.db.WithTenant(r.ctx, r.a, func(ctx context.Context, tx store.Tx) error { return rbac.SeedBuiltIns(ctx, tx, r.a) }); err != nil {
+			t.Fatal(err)
+		}
+		r.account(t, r.a, helpdesk, "active", "x", nil)
+		for _, a := range []struct{ acct, role string }{{nmOwner, rbac.TenantOwnerRole}, {helpdesk, "helpdesk-operator"}} {
+			nmExec(t, r, r.a, `INSERT INTO public.authz_assignments (tenant_id, account_id, role_id, valid_from, granted_by, assignment_state)
+				SELECT $1::uuid, $2::uuid, r.id, now() - interval '1 hour', 'test', 'active' FROM public.authz_roles r WHERE r.tenant_id = $1::uuid AND r.role_name = $3`,
+				r.a.String(), a.acct, a.role)
+			nmExec(t, r, r.a, `INSERT INTO public.authz_assignment_roots (tenant_id, assignment_id, ordinal, is_exclude, root_kind, connection_id, root_guid)
+				SELECT $1::uuid, a.id, 0, false, 'tenant', $1::uuid, $1::uuid FROM public.authz_assignments a WHERE a.tenant_id = $1::uuid AND a.account_id = $2::uuid`,
+				r.a.String(), a.acct)
+		}
+		az, err := rbacAuthorizer(r.db, noFacts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg, err := operation.NewRegistry()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ok, err := buildOperation(operation.HoldsMinter, r.db, directoryFacts(nil), az, reg, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cp := audit.NewCheckpointer(ok.Chainer, fixedKeys{}, noAnchor{})
+		if err := r.db.WithTenant(r.ctx, r.a, func(ctx context.Context, tx store.Tx) error { return cp.InitTenant(ctx, tx, r.a) }); err != nil {
+			t.Fatal(err)
+		}
+		contrib, _, err := bootModules(r.ctx, platform.Deps{DB: r.db, Jobs: r.reg, Audit: ok.Chainer, Authz: az, ReadScopes: &rbac.LateReadScopes{}, Runner: ok.Runner}, capability.NewSet(), directoryServices(r.db), owners.Lookup)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := bindActions(reg, contrib); err != nil {
+			t.Fatal(err)
+		}
+		save := func(who string, act operation.ActionID, in string) error {
+			_, err := ok.Runner.RunStore(r.ctx, operation.Request{Tenant: r.a, Actor: authority.Chain{Requester: authority.Principal{ID: authority.PrincipalID(who), Kind: authority.Human}},
+				Action: act, Input: []byte(in), Operation: step.OperationID("op-" + who + string(act)), FreshStepUp: true})
+			return err
+		}
+		if err := save(nmOwner, reports.SetRetentionActionID, `{"days":14}`); err != nil {
+			t.Errorf("owner's report-settings save: %v", err)
+		}
+		if err := save(nmOwner, notify.UpdateSettingsActionID, `{"allowedDomains":["ok.example","two.example"]}`); err != nil {
+			t.Errorf("owner's mail-settings save: %v", err)
+		}
+		if err := save(helpdesk, reports.SetRetentionActionID, `{"days":9}`); err == nil {
+			t.Error("helpdesk operator's report-settings save was accepted")
+		}
+		if err := save(helpdesk, notify.UpdateSettingsActionID, `{"allowedDomains":["evil.example"]}`); err == nil {
+			t.Error("helpdesk operator's mail-settings save was accepted")
 		}
 	})
 }
