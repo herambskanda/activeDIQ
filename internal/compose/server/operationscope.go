@@ -77,3 +77,21 @@ WHERE tenant_id = $1::uuid AND connection_id = $2::uuid AND object_guid = ANY($3
 	}
 	return out, nil
 }
+
+// inventoryRootNCs serves rbac.RootNCs from the same inventory rows as inventoryScope: the naming context an
+// OU root lives in, so the backing guard reads it on the pinned DC of that context (25a).
+type inventoryRootNCs struct{ db *store.DB }
+
+// NCOf returns the naming context of the root object, or ok false when the inventory does not know it.
+func (n inventoryRootNCs) NCOf(ctx context.Context, t tenant.ID, connection, guid string) (authority.NamingContextID, bool, error) {
+	var out []operation.InventoryFacts
+	err := n.db.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		out, err = inventoryScope{}.InventoryFacts(ctx, tx, t, []authority.FactsQuery{{Target: authority.TargetRef{Connection: connection, GUID: guid}}})
+		return err
+	})
+	if err != nil || len(out) != 1 || !out[0].Found || out[0].NC == "" {
+		return "", false, err
+	}
+	return out[0].NC, true, nil
+}

@@ -132,7 +132,7 @@ func rbacAuthorizer(db *store.DB, facts rbac.FactsReader) (*rbac.Authorizer, err
 	if err != nil {
 		return nil, fmt.Errorf("server: rbac backing: %w", err)
 	}
-	roots, err := rbac.NewRootResolver(facts)
+	roots, err := rbac.NewRootResolver(facts, rbac.WithRootNCs(inventoryRootNCs{db: db}))
 	if err != nil {
 		return nil, fmt.Errorf("server: rbac root resolver: %w", err)
 	}
