@@ -13,14 +13,18 @@ import (
 )
 
 type liveReads struct {
-	got   ObjectRead
-	err   error
-	calls int
-	tid   string
+	got    ObjectRead
+	err    error
+	calls  int
+	tid    string
+	pins   authority.Pins
+	dsas   authority.DSAPins
+	target authority.TargetRef
 }
 
-func (f *liveReads) Object(ctx context.Context, _ authority.Pins, _ authority.TargetRef, _ string, need bool) (ObjectRead, error) {
+func (f *liveReads) Object(ctx context.Context, pins authority.Pins, target authority.TargetRef, _ string, need bool) (ObjectRead, error) {
 	f.calls++
+	f.pins, f.target, f.dsas = pins, target, authority.DSAPinsFrom(ctx)
 	f.tid, _ = authority.TenantFrom(ctx)
 	if !need {
 		return ObjectRead{}, errors.New("tier0 verdict not requested")
@@ -128,4 +132,24 @@ func TestRefreshRefusesOtherTenantsRef(t *testing.T) {
 // The refresher is the builder's optional port: a stale statement is fixed by it.
 func TestRefresherSatisfiesPort(t *testing.T) {
 	var _ LiveRefresher = (*InventoryRefresher)(nil)
+}
+
+// The refresh reads on the write's DC: the pins and the DSA reach the read, the target carries the write's
+// naming context, and a refresh without the write's one pinned context is refused before any read (20a).
+func TestTier0RefreshReadsOnWriteDsa(t *testing.T) {
+	r, s := &liveReads{got: ObjectRead{Exists: true, Tier0: true}}, &liveStore{}
+	nc := authority.NamingContextID("11111111-1111-4111-8111-111111111111")
+	ctx := authority.WithDSAPins(context.Background(), authority.DSAPins{nc: "22222222-2222-4222-8222-222222222222"})
+	if _, err := liveSetup(t, r, s).RefreshCorrelations(ctx, mustTenant(t), liveRef, authority.Pins{nc: "dc1.lab.example"}); err != nil {
+		t.Fatal(err)
+	}
+	if r.pins[nc] != "dc1.lab.example" || r.target.NC != nc || r.dsas[nc] == "" {
+		t.Fatalf("read not on the write's DC: pins=%v target=%+v dsas=%v", r.pins, r.target, r.dsas)
+	}
+	for name, pins := range map[string]authority.Pins{"none": nil, "two": {nc: "h1", "other": "h2"}} {
+		r2 := &liveReads{got: ObjectRead{Exists: true}}
+		if _, err := liveSetup(t, r2, &liveStore{}).RefreshCorrelations(ctx, mustTenant(t), liveRef, pins); !errors.Is(err, ErrRefreshPin) || r2.calls != 0 {
+			t.Errorf("%s: err=%v reads=%d, want ErrRefreshPin and no read", name, err, r2.calls)
+		}
+	}
 }
