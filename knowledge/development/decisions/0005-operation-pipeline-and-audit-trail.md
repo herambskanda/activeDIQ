@@ -1260,3 +1260,14 @@ K5 gains the reason `policy_inactive` (system principal) for an operation whose 
 | **O21 (L10)** | `ExpireRequest` accepts `policy_inactive` for an operation whose `JobOrigin` does not name a policy that left `active` (or, for the F4 extension, a mapping version that left `published` and `superseded`) | `internal/platform/operation` pg test |
 
 Consumer tests with a lifecycle-shaped fixture composite (`subjects_not_steps`, `predecessor_cascade_lifecycle_shape`, `composite_stepup_when`) and M2b-F5's approve-panel tests are re-run unedited by the S0 build slice; they are tests of the M2c block, not new rules here.
+
+## Note 2026-12-09 (M2b-F1 S1): a step with no attribute says so (`StepPlan.KindOnly`)
+
+The kernel skipped every step with an empty Diff as no change. Unlock, enable, disable, computer reset and the five deletes
+carry no attribute (the connector refuses one for these kinds), so they were reported as done and never applied.
+
+- `StepPlan.KindOnly` says "the write is the Kind itself, bound to its target by the digest". The one skip rule is now
+  `len(Diff) == 0 && !KindOnly`. It is part of the persisted plan and the plan hash; unset, it is omitted, so other plans hash as before.
+- A true no-change returns **no step** (the operation ends `no_change`). Plan does this for unlock, enable and disable.
+- An Action whose step has an empty Diff must set the marker; `TestNoUnmarkedEmptyDiffSteps` fails for a registered ad Action that does not.
+- Audit events of these kinds name the kind and the target, with no attribute rows. Digests and the connector contract are unchanged.

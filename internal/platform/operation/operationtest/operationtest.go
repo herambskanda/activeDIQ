@@ -395,8 +395,7 @@ type probe struct{ h *harness }
 
 func (p *probe) Describe() operation.Descriptor {
 	d := p.h.d
-	d.Target = operation.TargetStore // run on the runner's inline path; see the package comment
-	return d
+	return storeShaped(d)
 }
 
 func (p *probe) Plan(ctx context.Context, pc operation.PlanContext, in operation.Input) ([]operation.StepPlan, error) {
@@ -577,7 +576,12 @@ func (p *probe) Inverse(sp operation.StepPlan, o operation.Outcome) (operation.I
 type asStore struct{ operation.Action }
 
 func (a asStore) Describe() operation.Descriptor {
-	d := a.Action.Describe()
-	d.Target = operation.TargetStore
+	return storeShaped(a.Action.Describe())
+}
+
+// storeShaped is d as the runner's inline path takes it (see the package comment). A Store action cannot
+// be Composable, so a member's own Contract runs without that mark.
+func storeShaped(d operation.Descriptor) operation.Descriptor {
+	d.Target, d.Composable = operation.TargetStore, false
 	return d
 }

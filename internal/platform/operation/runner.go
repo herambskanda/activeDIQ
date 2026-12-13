@@ -3,10 +3,7 @@ package operation
 import (
 	"context"
 	crand "crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -233,6 +230,16 @@ type Request struct {
 	Confirmed []Confirmation
 	// UndoOf is the operation this one undoes; set only by UndoStore.
 	UndoOf string
+	// JobOrigin names the job that submitted this request; zero means interactive. Nothing persists it
+	// yet.
+	JobOrigin JobOrigin
+}
+
+// JobOrigin identifies the job behind a submitted request, as opposed to Request.Origin, the DM-41
+// channel string.
+type JobOrigin struct {
+	Kind  string
+	JobID string
 }
 
 // StepResult is the recorded result of one step.
@@ -278,8 +285,8 @@ func (r *Runner) RunStore(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("%w: %q", ErrUnknown, req.Action)
 	}
 	d := act.Describe()
-	if d.Target != TargetStore {
-		return Result{}, fmt.Errorf("%w: %q targets %s", ErrTarget, d.ID, d.Target)
+	if err := storePathTarget(d); err != nil {
+		return Result{}, err
 	}
 	run := &run{r: r, req: req, act: act, d: d, eventID: r.cfg.NewID()}
 	res, err := run.exec(ctx)
@@ -612,6 +619,9 @@ func (u *run) checkPlan(steps []StepPlan) error {
 		if u.d.TargetClass != "" && sp.Target.Class != u.d.TargetClass {
 			return fmt.Errorf("%w: step %d of %q targets class %q, the descriptor declares %q", ErrInvalid, i, u.d.ID, sp.Target.Class, u.d.TargetClass)
 		}
+		if sp.KindOnly && len(sp.Diff) > 0 {
+			return fmt.Errorf("%w: step %d of %q is marked KindOnly but plans attributes", ErrInvalid, i, u.d.ID)
+		}
 		for j := range sp.Diff {
 			// The directory accepts aliases of one attribute (its OID, "name;binary", padded names), so the
 			// list check below is only sound for a plain name. Refuse every other spelling, Secret or not.
@@ -630,17 +640,12 @@ func (u *run) checkPlan(steps []StepPlan) error {
 		}
 	}
 	sort.SliceStable(steps, func(i, j int) bool { return steps[i].Phase < steps[j].Phase })
-	type hashed struct {
-		Action  ActionID
-		Version int
-		Steps   []StepPlan
-	}
-	b, err := json.Marshal(hashed{u.d.ID, u.d.Version, steps}, planHashOpts...)
+	// No planner sets the plan's step-up flag yet: single Actions never do.
+	hash, err := PlanHashOf(u.d, steps, false)
 	if err != nil {
-		return fmt.Errorf("%w: plan does not encode", ErrInvalid)
+		return err
 	}
-	sum := sha256.Sum256(b)
-	u.planHash = hex.EncodeToString(sum[:])
+	u.planHash = hash
 	return nil
 }
 
@@ -705,7 +710,3 @@ func (u *run) recordFailure(ctx context.Context, cause error) error {
 		"principal", string(u.req.Actor.Requester.ID), "target", u.failTgt.GUID, "outcome", string(u.outcome), "reason", u.reason)
 	return errors.Join(cause, fmt.Errorf("%w: %w", ErrRecord, last))
 }
-
-// planHashOpts keeps the plan-hash bytes those of the v1 encoder (nil slices and maps as null, HTML
-// escaping on) with map keys sorted, so a hash recorded before the json/v2 move still verifies.
-var planHashOpts = []json.Options{json.Deterministic(true), json.FormatNilSliceAsNull(true), json.FormatNilMapAsNull(true), jsontext.EscapeForHTML(true)}
