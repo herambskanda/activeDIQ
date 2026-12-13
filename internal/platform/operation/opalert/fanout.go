@@ -61,8 +61,8 @@ func (f *FanOut) Deliver(ctx context.Context, t tenant.ID) error {
 	var ids []string
 	err := f.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
 		var err error
-		ids, err = queryIDs(ctx, tx, `SELECT id::text FROM public.security_alerts
-WHERE tenant_id = $1::uuid AND delivered_at IS NULL ORDER BY created_at, id LIMIT $2`, t.String(), batch)
+		ids, err = collectIDs(tx.Query(ctx, `SELECT id::text FROM public.security_alerts
+WHERE tenant_id = $1::uuid AND delivered_at IS NULL ORDER BY created_at, id LIMIT $2`, t.String(), batch))
 		return err
 	})
 	if err != nil {
@@ -79,8 +79,8 @@ WHERE tenant_id = $1::uuid AND delivered_at IS NULL ORDER BY created_at, id LIMI
 }
 
 func (f *FanOut) deliver(ctx context.Context, tx store.Tx, t tenant.ID, id string) error {
-	locked, err := queryIDs(ctx, tx, `SELECT id::text FROM public.security_alerts
-WHERE tenant_id = $1::uuid AND id = $2::uuid AND delivered_at IS NULL FOR UPDATE SKIP LOCKED`, t.String(), id)
+	locked, err := collectIDs(tx.Query(ctx, `SELECT id::text FROM public.security_alerts
+WHERE tenant_id = $1::uuid AND id = $2::uuid AND delivered_at IS NULL FOR UPDATE SKIP LOCKED`, t.String(), id))
 	if err != nil || len(locked) == 0 { // delivered, or another worker has it
 		return err
 	}
@@ -103,9 +103,9 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid AND delivered_at IS NULL FOR UPDATE
 func (f *FanOut) Watch(ctx context.Context, t tenant.ID) (int, error) {
 	n := 0
 	err := f.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
-		ids, err := queryIDs(ctx, tx, `SELECT id::text FROM public.security_alerts
+		ids, err := collectIDs(tx.Query(ctx, `SELECT id::text FROM public.security_alerts
 WHERE tenant_id = $1::uuid AND delivered_at IS NULL AND pending_audited_at IS NULL AND created_at <= now() - make_interval(secs => $2)
-ORDER BY created_at, id LIMIT $3 FOR UPDATE SKIP LOCKED`, t.String(), PendingThreshold.Seconds(), batch)
+ORDER BY created_at, id LIMIT $3 FOR UPDATE SKIP LOCKED`, t.String(), PendingThreshold.Seconds(), batch))
 		if err != nil {
 			return err
 		}
@@ -128,8 +128,8 @@ ORDER BY created_at, id LIMIT $3 FOR UPDATE SKIP LOCKED`, t.String(), PendingThr
 	return n, nil
 }
 
-func queryIDs(ctx context.Context, tx store.Tx, sql string, args ...any) ([]string, error) {
-	rows, err := tx.Query(ctx, sql, args...)
+// collectIDs reads a one-column result of ids.
+func collectIDs(rows store.Rows, err error) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
