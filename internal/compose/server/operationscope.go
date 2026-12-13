@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -19,7 +20,8 @@ import (
 // object), never a write; rule 7 reads the pinned DC again. AncestorsComplete is the stored
 // ancestry_complete flag (maintained by sync, left false on purpose for a broken chain or a container
 // moved over the ancestry budget, TM-D32) AND state = 'live', so a row the sync could not resolve decides
-// nothing and fails closed.
+// nothing and fails closed. A deleted row also answers LastKnown, from its parent_guid (the sync stores
+// lastKnownParent there) and that parent's current row, never from the deleted row's own stored chain.
 type inventoryScope struct{}
 
 // InventoryFacts answers one batched query for every object of qs. An object a connection does not hold
@@ -45,26 +47,32 @@ func (inventoryScope) InventoryFacts(ctx context.Context, tx store.Tx, t tenant.
 	type key struct{ conn, guid string }
 	rows := map[key]operation.InventoryFacts{}
 	for conn, guids := range byConn {
-		rs, err := tx.Query(ctx, `SELECT object_guid::text, COALESCE(nc_guid::text, ''), ancestry::text[],
-  ancestry_complete, state, observed_at
-FROM public.directory_objects
-WHERE tenant_id = $1::uuid AND connection_id = $2::uuid AND object_guid = ANY($3::uuid[])`, t.String(), conn, guids)
+		rs, err := tx.Query(ctx, `SELECT o.object_guid::text, COALESCE(o.nc_guid::text, ''), o.ancestry::text[],
+  o.ancestry_complete, o.state, o.observed_at,
+  COALESCE(o.parent_guid::text, ''), p.ancestry::text[], COALESCE(p.ancestry_complete AND p.state = 'live', false)
+FROM public.directory_objects o
+LEFT JOIN public.directory_objects p ON o.state = 'deleted' AND p.tenant_id = o.tenant_id
+  AND p.connection_id = o.connection_id AND p.object_guid = o.parent_guid
+WHERE o.tenant_id = $1::uuid AND o.connection_id = $2::uuid AND o.object_guid = ANY($3::uuid[])`, t.String(), conn, guids)
 		if err != nil {
 			return nil, fmt.Errorf("server: reading inventory scope: %w", err)
 		}
 		for rs.Next() {
 			var (
-				guid, nc, state string
-				anc             []string
-				complete        bool
-				f               operation.InventoryFacts
+				guid, nc, state, parent  string
+				anc, parentAnc           []string
+				complete, parentComplete bool
+				f                        operation.InventoryFacts
 			)
-			if err := rs.Scan(&guid, &nc, &anc, &complete, &state, &f.ObservedAt); err != nil {
+			if err := rs.Scan(&guid, &nc, &anc, &complete, &state, &f.ObservedAt, &parent, &parentAnc, &parentComplete); err != nil {
 				rs.Close()
 				return nil, fmt.Errorf("server: reading inventory scope: %w", err)
 			}
 			f.Found, f.NC = true, authority.NamingContextID(nc)
 			f.Facts = authority.Facts{Exists: state == "live", Ancestors: anc, AncestorsComplete: complete && state == "live"}
+			if state == "deleted" {
+				f.Deleted, f.LastKnown = true, lastKnownFacts(guid, nc, parent, parentAnc, parentComplete)
+			}
 			rows[key{conn, guid}] = f
 		}
 		err = rs.Err()
@@ -77,6 +85,20 @@ WHERE tenant_id = $1::uuid AND connection_id = $2::uuid AND object_guid = ANY($3
 		out[i] = rows[key{strings.ToLower(q.Target.Connection), strings.ToLower(q.Target.GUID)}]
 	}
 	return out, nil
+}
+
+// lastKnownFacts judges a deleted object by its last known parent. parentComplete says the parent's row is
+// live with a complete chain (false for a missing row). The naming context head needs no row of its own, as
+// in the sync's chain derivation. A missing parent, or a chain that holds the object, is incomplete.
+func lastKnownFacts(guid, nc, parent string, parentAnc []string, parentComplete bool) authority.Facts {
+	switch {
+	case parent == "" || parent == guid:
+		return authority.Facts{}
+	case parent == nc:
+		return authority.Facts{Exists: true, Ancestors: []string{parent}, AncestorsComplete: true}
+	}
+	return authority.Facts{Exists: true, Ancestors: append([]string{parent}, parentAnc...),
+		AncestorsComplete: parentComplete && !slices.Contains(parentAnc, guid)}
 }
 
 // inventoryRootNCs serves rbac.RootNCs from the same inventory rows as inventoryScope: the naming context an

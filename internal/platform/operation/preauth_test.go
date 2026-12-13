@@ -414,3 +414,60 @@ func TestPreauthRecordedRefNewerThanInventoryWins(t *testing.T) {
 		t.Fatalf("older move must not override the inventory: %v", err)
 	}
 }
+
+// factsSpy keeps the facts the authorizer was asked to decide over.
+type factsSpy struct {
+	*authzFake
+	seen *authority.Facts
+}
+
+func (s factsSpy) Authorize(ctx context.Context, c authority.Chain, p authz.Permission, t authority.TargetRef, f authority.Facts) error {
+	*s.seen = f
+	return s.authzFake.Authorize(ctx, c, p, t, f)
+}
+
+// A restore target is decided on its last known parent and that parent's chain; everything the inventory
+// cannot prove is the uniform not-found, a recorded ref included.
+func TestPreauthRestoreTargetDecidedOnLastKnownParent(t *testing.T) {
+	restore := []AddressedRef{{Ref: ref(pcObj, "", false).Ref, Deleted: true}}
+	gone := func(parentComplete bool) InventoryFacts {
+		return InventoryFacts{Found: true, NC: pcNC, Deleted: true,
+			LastKnown: authority.Facts{Exists: true, Ancestors: []string{pcPar}, AncestorsComplete: parentComplete}}
+	}
+	var seen authority.Facts
+	r, op := preauthRunner(t, &scopeRec{by: map[string]InventoryFacts{pcObj: gone(true)}}, &authzFake{}, nil)
+	r.cfg.Authz = factsSpy{&authzFake{}, &seen}
+	rs, err := r.preauthScope(context.Background(), op, userD, restore)
+	if err != nil || len(rs) != 1 || rs[0].NC != pcNC || len(seen.Ancestors) != 1 || seen.Ancestors[0] != pcPar {
+		t.Fatalf("restore under a known parent = %+v, %v, facts %+v", rs, err, seen)
+	}
+	deny := &authzFake{deny: map[authority.PrincipalID]bool{"alice": true}}
+	rec := &DirectoryRef{NC: pcNC, Class: "user", Kind: "create", RecordedAt: time.Now()}
+	for name, c := range map[string]struct {
+		inv InventoryFacts
+		az  *authzFake
+		rec *DirectoryRef
+	}{
+		"parent out of scope":          {gone(true), deny, nil},
+		"parent chain incomplete":      {gone(false), &authzFake{}, nil},
+		"parent chain incomplete, ref": {gone(false), &authzFake{}, rec},
+		"unknown object":               {InventoryFacts{}, &authzFake{}, nil},
+		"unknown object, recorded ref": {InventoryFacts{}, &authzFake{}, rec},
+		"recycled row":                 {InventoryFacts{Found: true, NC: pcNC}, &authzFake{}, nil},
+	} {
+		r, op := preauthRunner(t, &scopeRec{by: map[string]InventoryFacts{pcObj: c.inv}}, c.az, c.rec)
+		if _, err := r.preauthScope(context.Background(), op, userD, restore); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: %v, want ErrNotFound", name, err)
+		}
+	}
+	// the deletion the inventory has not seen yet: the live row's own chain is the last known one
+	r, op = preauthRunner(t, &scopeRec{by: map[string]InventoryFacts{pcObj: known(pcNC, true)}}, &authzFake{}, nil)
+	if _, err := r.preauthScope(context.Background(), op, userD, restore); err != nil {
+		t.Fatalf("stale live row: %v", err)
+	}
+	// a non-restore ref never reads LastKnown
+	r, op = preauthRunner(t, &scopeRec{by: map[string]InventoryFacts{pcObj: gone(true)}}, &authzFake{}, nil)
+	if _, err := r.preauthScope(context.Background(), op, userD, []AddressedRef{ref(pcObj, "", false)}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a deleted row decided a non-restore ref: %v", err)
+	}
+}

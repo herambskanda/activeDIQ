@@ -178,6 +178,9 @@ func (r *Runner) preauthScope(ctx context.Context, op opRecord, d Descriptor, re
 // database only; the authorizer runs after the transaction (pendingRef.check).
 func (r *Runner) resolveRef(ctx context.Context, tx store.Tx, op opRecord, d Descriptor, ref AddressedRef, inv InventoryFacts) (pendingRef, error) {
 	rr := ResolvedRef{AddressedRef: ref}
+	if ref.Deleted {
+		return restorePending(rr, d, inv)
+	}
 	rec, recorded, err := recordedTarget(ctx, tx, op, ref.Ref.Connection, ref.Ref.GUID)
 	if err != nil {
 		return pendingRef{}, err
@@ -202,6 +205,22 @@ func (r *Runner) resolveRef(ctx context.Context, tx store.Tx, op opRecord, d Des
 	}
 	rr.NC, rr.Source, rr.Ancestors = rec.NC, SourceRecorded, nil
 	return pendingRef{rr: rr}, nil
+}
+
+// restorePending decides a restore's target: by its last known parent for a deleted row, or by its own chain
+// while the inventory has not yet seen the deletion. No recorded ref covers it (that path's live read does not
+// see deleted objects), so anything the inventory cannot prove is refused.
+func restorePending(rr ResolvedRef, d Descriptor, inv InventoryFacts) (pendingRef, error) {
+	facts := inv.Facts
+	if inv.Deleted {
+		facts = inv.LastKnown
+	}
+	if !inv.Found || !facts.Exists || !facts.AncestorsComplete || (d.Target == TargetAD && inv.NC == "") ||
+		(rr.Ref.NC != "" && inv.NC != "" && !strings.EqualFold(string(rr.Ref.NC), string(inv.NC))) {
+		return pendingRef{}, refuse(rr.AddressedRef)
+	}
+	rr.NC, rr.Source = inv.NC, SourceInventory
+	return pendingRef{rr: rr, facts: facts, check: true}, nil
 }
 
 // recordedTarget is the object the requester of op created, moved or restored earlier (operation_directory_refs,

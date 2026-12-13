@@ -1000,10 +1000,8 @@ func planRename(c objClass) planFn[RenameInput] {
 func restoreSpec(c objClass) lifeSpec[RestoreInput] {
 	return lifeSpec[RestoreInput]{
 		addressed: func(in RestoreInput) []operation.AddressedRef {
-			// The object is deleted, so the inventory cannot decide scope on it: it only has to be known.
-			// Deciding the restore target before Plan is deferred to K-S4 (last-known ancestry); until then
-			// the pipeline's evaluate and apply authorisation decide it, after Plan has read it.
-			refs := []operation.AddressedRef{{Ref: in.objTarget(), AlsoAuthorized: true}}
+			// The object is deleted: preauth decides it on its last known parent.
+			refs := []operation.AddressedRef{{Ref: in.objTarget(), Deleted: true}}
 			return append(refs, addressedParent(in.ConnectionID, in.NamingContext, in.NewParentGuid)...)
 		},
 		class: c.Live, refKind: "restore", id: c.id("restore"), perm: c.perm("restore"), schema: c.schema("Restore"), audit: c.audit("restored"),

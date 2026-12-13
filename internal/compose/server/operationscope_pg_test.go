@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -94,6 +95,37 @@ func TestScopeReaderUsesStoredAncestryComplete(t *testing.T) {
 		// An upper-case GUID and an upper-case connection id answer like the lower-case ones.
 		if got := osRead(t, e.db, e.ten, strings.ToUpper(e.ad), "EEEEEEEE-EEEE-4EEE-8EEE-EEEEEEEEEEA1"); !got.Found {
 			t.Error("an upper-case GUID is no spurious not-found")
+		}
+	})
+}
+
+// A deleted row answers LastKnown from parent_guid and the parent's current row, per tenant. UNRUN: needs PostgreSQL.
+func TestScopeReaderDeletedRowLastKnownParent(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := bkSetup(t, s)
+		const (
+			ou, gone, orphan = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeb1", "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeb2", "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeb3"
+		)
+		osObject(t, e.db, e.ten, e.ad, ou, "live", true, osNC)
+		osObject(t, e.db, e.ten, e.ad, gone, "deleted", false)
+		osObject(t, e.db, e.ten, e.ad, orphan, "deleted", false)
+		err := e.db.WithTenant(context.Background(), e.ten, func(ctx context.Context, tx store.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE public.directory_objects SET parent_guid = $3::uuid
+WHERE tenant_id = $1::uuid AND object_guid = $2::uuid`, e.ten.String(), gone, ou)
+			return err
+		})
+		if err != nil {
+			t.Fatalf("fixture: %v", err)
+		}
+		got := osRead(t, e.db, e.ten, e.ad, gone)
+		if !got.Deleted || !got.LastKnown.AncestorsComplete || !slices.Equal(got.LastKnown.Ancestors, []string{ou, osNC}) || got.Facts.AncestorsComplete {
+			t.Errorf("deleted under a live OU: %+v", got)
+		}
+		if got := osRead(t, e.db, e.ten, e.ad, orphan); !got.Deleted || got.LastKnown.AncestorsComplete {
+			t.Errorf("deleted with no known parent: %+v", got)
+		}
+		if got := osRead(t, e.db, e.ten, e.ad, ou); got.Deleted || got.LastKnown.Exists {
+			t.Errorf("a live row has no LastKnown: %+v", got)
 		}
 	})
 }

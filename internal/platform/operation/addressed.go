@@ -36,10 +36,12 @@ type AddressedRef struct {
 	// Member is "" for a single Action (M2c A1).
 	Member string
 	// AlsoAuthorized marks an object that preauth only requires to be known and does not decide scope on:
-	// a group's member (no scope rule exists for it) and a restore's deleted target (its decision is
-	// deferred to K-S4). A member is never
-	// authorised by the pipeline; a restore target is authorised at evaluate and apply as the step target. The zero value is the step target, which preauth decides.
+	// a group's member (no scope rule exists for it; the pipeline never authorises a member). The zero value
+	// is the step target, which preauth decides.
 	AlsoAuthorized bool
+	// Deleted marks a restore's target: preauth decides it on the object's last known parent and that
+	// parent's ancestry (InventoryFacts.LastKnown), from the inventory only, and fails closed.
+	Deleted bool
 }
 
 // InventoryReader is the read-only inventory handle an Addresser receives. F4K declares it as ScopeReader
@@ -60,6 +62,11 @@ type InventoryFacts struct {
 	NC         authority.NamingContextID // from the row: the carrier of a GUID's naming context
 	Facts      authority.Facts
 	ObservedAt time.Time
+	// Deleted is true for a row in state deleted (restorable). LastKnown is then the object judged by its last
+	// known parent: Ancestors are that parent and its chain, complete only when the parent is live and its own
+	// chain is complete. It is the zero value for every other row, and only a Deleted ref reads it.
+	Deleted   bool
+	LastKnown authority.Facts
 }
 
 // DirectoryRef is one verified create, move or restore by an earlier operation (operation_directory_refs):
