@@ -133,14 +133,22 @@ func diff(before, after settingsView) []operation.Change {
 }
 
 func credentialChanges(before, after settingsView) []operation.Change {
-	var out []operation.Change
-	if before.Username != after.Username {
-		out = append(out, operation.Change{Attribute: "smtp_username", Before: nonEmpty(before.Username), After: nonEmpty(after.Username)})
-	}
+	out := usernameChanges(before, after)
 	if before.PasswordSet != after.PasswordSet {
-		out = append(out, operation.Change{Attribute: "smtp_password", Before: setWord(before.PasswordSet), After: setWord(after.PasswordSet), Secret: true})
+		out = append(out, passwordChange(before, after))
 	}
 	return out
+}
+
+func usernameChanges(before, after settingsView) []operation.Change {
+	if before.Username == after.Username {
+		return nil
+	}
+	return []operation.Change{{Attribute: "smtp_username", Before: nonEmpty(before.Username), After: nonEmpty(after.Username)}}
+}
+
+func passwordChange(before, after settingsView) operation.Change {
+	return operation.Change{Attribute: "smtp_password", Before: setWord(before.PasswordSet), After: setWord(after.PasswordSet), Secret: true}
 }
 
 func nonEmpty(s string) []string {

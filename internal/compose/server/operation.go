@@ -35,8 +35,8 @@ type operationKernel struct {
 // buildOperation wires the operation runner to the audit chain (ADR-0005 rules 2, 7 and 11). It
 // asserts the minter first, installs the chainer's commit hook on db (once, as the store opens), and
 // hands the runner the chainer as its audit.Sink, the directory client as its LiveFacts and the
-// authorizer, the DC pinner (nil: an AD-target plan then fails closed, no DC is pinned) and the tenant data-key source that seals transient secret inputs (nil: an Action with a secret input then fails closed). Any missing piece fails boot.
-func buildOperation(holdsMinter func() bool, db *store.DB, facts operation.LiveFacts, authzr operation.Authorizer, reg *operation.Registry, pinner operation.Pinner, creds operation.CredentialSource, dek operation.DEKSource) (*operationKernel, error) {
+// authorizer, and the DC pinner (nil: an AD-target plan then fails closed, no DC is pinned). Any missing piece fails boot.
+func buildOperation(holdsMinter func() bool, db *store.DB, facts operation.LiveFacts, authzr operation.Authorizer, reg *operation.Registry, pinner operation.Pinner, creds operation.CredentialSource) (*operationKernel, error) {
 	if !holdsMinter() {
 		return nil, ErrNoMinter
 	}
@@ -44,7 +44,7 @@ func buildOperation(holdsMinter func() bool, db *store.DB, facts operation.LiveF
 		return nil, ErrNoFacts
 	}
 	ch := audit.NewChainer(db)
-	cfg := operation.Config{SecretAttr: secretattr.IsStatic, DB: db, Audit: ch, Authz: authzr, Registry: reg, Facts: facts, Pinner: pinner, Credentials: creds, Keys: dek, Component: "server", OnApplied: recordOperationEffect,
+	cfg := operation.Config{SecretAttr: secretattr.IsStatic, DB: db, Audit: ch, Authz: authzr, Registry: reg, Facts: facts, Pinner: pinner, Credentials: creds, Component: "server", OnApplied: recordOperationEffect,
 		PlatformAudit: ch} // the chainer also chains the installation-scope platform chain (ADR-0009 section 6); Consent stays nil: self-hosted
 	if sh, ok := authzr.(operation.SiteHints); ok { // the rbac authorizer reads the assignments' site preferences (ADM-133)
 		cfg.Sites = sh

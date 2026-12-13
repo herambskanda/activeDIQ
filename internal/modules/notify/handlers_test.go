@@ -343,6 +343,19 @@ func TestSMTPCredentials_TenantIsolation(t *testing.T) {
 		if body := getSettings(t, hb); strings.Contains(body, "relay-user") || strings.Contains(body, "ok.example") {
 			t.Errorf("tenant B read %s", body)
 		}
+		// Row-level security, with no filter of our own: a raw read as B returns no row at all.
+		if err := e.db.WithTenant(ctx, other, func(ctx context.Context, tx store.Tx) error {
+			var n int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM public.notify_settings`).Scan(&n); err != nil {
+				return err
+			}
+			if n != 0 {
+				t.Errorf("tenant B's unfiltered SELECT returned %d rows of another tenant", n)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 		// Even asked for A by id, B's transaction holds only B's row.
 		if err := e.db.WithTenant(ctx, other, func(ctx context.Context, tx store.Tx) error {
 			got, pw, err := st.ForSend(ctx, e.tid, tx)

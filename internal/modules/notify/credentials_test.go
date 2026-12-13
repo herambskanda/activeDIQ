@@ -25,6 +25,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 const relayPassword = "Sup3r-Secret-relay-pw-91c4"
@@ -124,6 +125,19 @@ func TestPasswordIsSealedNeverReturnedNeverAudited(t *testing.T) {
 			t.Fatalf("changes %+v", ev.Changes)
 		}
 
+		// Rotating the password under the same user name is still an audited password change.
+		if _, err := e.setCreds("relay-user", "rotated-"+relayPassword); err != nil {
+			t.Fatal(err)
+		}
+		rot := e.rec.last()
+		if len(rot.Changes) != 1 || rot.Changes[0].Attribute != "smtp_password" || !rot.Changes[0].Secret ||
+			len(rot.Changes[0].Before) != 0 || len(rot.Changes[0].After) != 0 {
+			t.Fatalf("rotation changes %+v", rot.Changes)
+		}
+		if _, err := e.setCreds("relay-user", relayPassword); err != nil {
+			t.Fatal(err)
+		}
+
 		// At rest: sealed, not the plaintext, and bound to the DEK version.
 		var blob []byte
 		if err := e.db.WithTenant(ctx, e.tid, func(ctx context.Context, tx store.Tx) error {
@@ -199,6 +213,31 @@ func TestCredentialsFollowTheEndpoint(t *testing.T) {
 		}
 		if !cleared {
 			t.Fatalf("clearing not audited: %+v", ev.Changes)
+		}
+
+		// The port and the security are part of the endpoint too. Each case changes only one of them
+		// (the port is explicit, so a change of security does not move it).
+		endpoint := func(sec string, port int) notify.SettingsInput {
+			in := relayIn("evil-relay.example", sec)
+			in.Relay.Port = port
+			return in
+		}
+		for _, c := range []struct {
+			name     string
+			from, to notify.SettingsInput
+		}{
+			{"port", endpoint("starttls", 2525), endpoint("starttls", 2526)},
+			{"starttls to tls", endpoint("starttls", 2525), endpoint("tls", 2525)},
+			{"tls to starttls", endpoint("tls", 2525), endpoint("starttls", 2525)},
+		} {
+			run(c.from)
+			if _, err := e.setCreds("u", relayPassword); err != nil {
+				t.Fatal(err)
+			}
+			run(c.to)
+			if r := e.get(t).Relay; r.Username != "" || r.PasswordSet {
+				t.Fatalf("credentials survived a change of %s: %+v", c.name, r)
+			}
 		}
 
 		run(relayIn("evil-relay.example", "starttls"))
@@ -308,7 +347,7 @@ func TestDispatcherAuthenticatesWithTheSealedPassword(t *testing.T) {
 			var d delivery.Delivery
 			if err := e.db.WithTenant(ctx, e.tid, func(ctx context.Context, tx store.Tx) (err error) {
 				d, err = dl.Enqueue(ctx, tx, delivery.NewDelivery{DedupKey: key, Purpose: "test.report", TemplateVersion: 1,
-					Recipient: delivery.Recipient{Address: "alice@ok.example"}, Source: delivery.SourceRef{Kind: "report_export", ID: key}, MaxAttempts: 1},
+					Recipient: delivery.Recipient{Address: "alice@ok.example"}, Source: delivery.SourceRef{Kind: "report_export", ID: key}, MaxAttempts: 3},
 					authority.Chain{Requester: authority.Principal{ID: "olga", Kind: authority.Human}})
 				return
 			}); err != nil {
@@ -361,5 +400,82 @@ func TestDispatcherAuthenticatesWithTheSealedPassword(t *testing.T) {
 		if n := len(srv.Messages()); n != 1 {
 			t.Fatalf("%d messages", n)
 		}
+		// Two attempts remain and the backoff is zero, yet nothing is tried again.
+		attempts := len(srv.AuthAttempts())
+		if _, err := disp.DispatchDue(ctx, e.tid, 10); err != nil {
+			t.Fatal(err)
+		}
+		if got := state(d.ID); got.State != delivery.GivenUp || got.Attempts != 1 || len(srv.AuthAttempts()) != attempts {
+			t.Fatalf("retried after a refused login: %+v, AUTH attempts %d, want %d", got, len(srv.AuthAttempts()), attempts)
+		}
+	})
+}
+
+// failingKeys is a key provider that is down.
+type failingKeys struct{}
+
+func (failingKeys) DEK(context.Context, store.Tx, tenant.ID, uint32) (keys.DEK, error) {
+	return keys.DEK{}, errors.New("key provider down")
+}
+
+// A stored password that cannot be opened fails the attempt, to be retried, before anything connects to
+// the relay: the message never goes out without the login.
+func TestDispatcherDoesNotConnectWhenThePasswordCannotBeOpened(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e, st := credEnv(t, s)
+		ctx := context.Background()
+		srv := mailtest.Start(t, mailtest.STARTTLS)
+		in := relayIn(srv.Host(), "starttls")
+		in.Relay.Port = srv.Port()
+		if _, err := e.runner.RunStore(ctx, e.req("olga", authority.Human, true, in)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.setCreds("relay-user", relayPassword); err != nil {
+			t.Fatal(err)
+		}
+		eg, err := egress.New(egress.Config{Allow: mailtest.Loopback(), RootCAs: srv.CA()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dl, err := delivery.New(e.rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fails := func(key string, src settings.DEKSource) {
+			t.Helper()
+			disp := &delivery.Dispatcher{DB: e.db, Deliveries: dl, Sender: &nm.Sender{Dialer: eg}, Keys: src,
+				Renderers: map[string]delivery.Renderer{"test.report": mailRenderer{}}, Backoff: func(int) time.Duration { return time.Hour }}
+			var d delivery.Delivery
+			if err := e.db.WithTenant(ctx, e.tid, func(ctx context.Context, tx store.Tx) (err error) {
+				d, err = dl.Enqueue(ctx, tx, delivery.NewDelivery{DedupKey: key, Purpose: "test.report", TemplateVersion: 1,
+					Recipient: delivery.Recipient{Address: "alice@ok.example"}, Source: delivery.SourceRef{Kind: "report_export", ID: key}, MaxAttempts: 3},
+					authority.Chain{Requester: authority.Principal{ID: "olga", Kind: authority.Human}})
+				return
+			}); err != nil {
+				t.Fatal(err)
+			}
+			sum, err := disp.DispatchDue(ctx, e.tid, 10)
+			if err != nil || sum != (delivery.Summary{Retrying: 1}) {
+				t.Fatalf("%s: %+v %v", key, sum, err)
+			}
+			if err := e.db.WithTenant(ctx, e.tid, func(ctx context.Context, tx store.Tx) (err error) { d, err = dl.Get(ctx, tx, d.ID); return }); err != nil {
+				t.Fatal(err)
+			}
+			if d.State != delivery.Failed || d.LastErrorCode != delivery.CodeCredentials {
+				t.Fatalf("%s: delivery %+v", key, d)
+			}
+			if n := srv.Connections(); n != 0 {
+				t.Fatalf("%s: %d connections to the relay", key, n)
+			}
+		}
+
+		fails("key-source-down", failingKeys{})
+		if err := e.db.WithTenant(ctx, e.tid, func(ctx context.Context, tx store.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE public.notify_settings SET sealed_smtp_password = $1`, []byte("not a sealed blob"))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		fails("blob-unopenable", st.Keys)
 	})
 }

@@ -26,9 +26,8 @@ const (
 )
 
 // CredentialsInput is the plain part of the input: the AUTH user name. The password travels as the
-// request's Secret for item 0 (operation.Request.Secrets), is sealed under the tenant data key by the
-// runner for its transient life and by settings.Store for good, and appears in no response, plan, diff
-// or audit event.
+// request's Secret for item 0 (operation.Request.Secrets), stays in memory until settings.Store seals it
+// under the tenant data key, and appears in no response, plan, diff or audit event.
 type CredentialsInput struct {
 	Username string `json:"username"`
 }
@@ -79,9 +78,11 @@ func SetCredentials(keys settings.DEKSource) (operation.Action, error) {
 			after := settingsView{Username: in.Username, PasswordSet: true}
 			return []operation.TypedStep[credentialsPayload]{{
 				Plan: operation.StepPlan{
-					Target:              authority.TargetRef{GUID: tid, Class: TargetClassSettings},
-					Kind:                string(SetCredentialsActionID),
-					Diff:                credentialChanges(before, after),
+					Target: authority.TargetRef{GUID: tid, Class: TargetClassSettings},
+					Kind:   string(SetCredentialsActionID),
+					// The password is always written, so its change is always listed: a rotation under the
+					// same user name must show in the preview and the audit trail.
+					Diff:                append(usernameChanges(before, after), passwordChange(before, after)),
 					Preconditions:       []string{"settings_version=" + strconv.Itoa(cur.Version)},
 					Reversibility:       operation.Irreversible,
 					ReversibilityReason: "the previous password is not kept, so it cannot be restored; set the right one, or clear the credentials with notify.settings.update",

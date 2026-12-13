@@ -18,6 +18,6 @@ ALTER TABLE public.notify_settings
     (smtp_username IS NULL AND sealed_smtp_password IS NULL AND smtp_password_key_version IS NULL)
     OR (smtp_username IS NOT NULL AND sealed_smtp_password IS NOT NULL AND smtp_password_key_version IS NOT NULL)),
   ADD CONSTRAINT notify_settings_credentials_need_tls CHECK (
-    smtp_username IS NULL OR smtp_security IN ('starttls', 'tls'));
+    smtp_username IS NULL OR coalesce(smtp_security IN ('starttls', 'tls'), false));
 
 COMMENT ON COLUMN public.notify_settings.sealed_smtp_password IS 'SMTP AUTH password sealed under the tenant DEK (DM-82.I1); never returned, never audited.';

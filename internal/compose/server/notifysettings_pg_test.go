@@ -260,7 +260,7 @@ func TestSettingsSaves_RealAuthorizer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ok, err := buildOperation(operation.HoldsMinter, r.db, directoryFacts(nil), az, reg, nil, nil, nil)
+		ok, err := buildOperation(operation.HoldsMinter, r.db, directoryFacts(nil), az, reg, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -310,7 +310,7 @@ func TestNotifyRelayLogin_Delivers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ok, err := buildOperation(operation.HoldsMinter, r.db, directoryFacts(nil), allowAuthz{}, reg, nil, nil, ks.KeySource())
+		ok, err := buildOperation(operation.HoldsMinter, r.db, directoryFacts(nil), allowAuthz{}, reg, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
