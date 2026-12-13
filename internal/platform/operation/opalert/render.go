@@ -92,7 +92,7 @@ func (m message) content(origin string) delivery.Content {
 // oneLine keeps a stored value on its own line, so it cannot forge another field of the mail.
 func oneLine(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || r == ' ' || r == ' ' {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
 			return ' '
 		}
 		return r
