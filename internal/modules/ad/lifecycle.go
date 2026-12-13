@@ -198,8 +198,12 @@ type lifeSpec[In any] struct {
 	inverse func(pl lifePayload, o LifeOutcome) (In, error)
 	// showDeleted reads the object as a deleted one (restore's before-state).
 	showDeleted bool
-	// readBack: Verify reads the created object, by the GUID Apply returned.
+	// create: Verify locates the created object by its planned parent and name, never by the GUID Apply
+	// returned (P7).
 	create bool
+	// class is the object class the verb acts on; refKind is the directory ref a verified step leaves
+	// ("create", "move", "restore"), or "" for none.
+	class, refKind string
 	// gone: Verify expects the object to be absent (delete).
 	gone bool
 }
@@ -251,7 +255,7 @@ func LifecycleActions(p LifecyclePorts) ([]operation.Action, error) {
 }
 
 func buildLife[In any](p LifecyclePorts, sp lifeSpec[In]) (operation.Action, error) {
-	return operation.Define(operation.Typed[In, lifePayload, LifeOutcome]{
+	ty := operation.Typed[In, lifePayload, LifeOutcome]{
 		Descriptor: operation.Descriptor{
 			ID: sp.id, Version: 1, Permission: sp.perm, ScopeClass: authz.ScopeTenant, Input: sp.schema, Target: operation.TargetAD,
 			Reversibility: sp.reversibility, AuditKind: sp.audit, SecretInput: sp.secret,
@@ -294,10 +298,23 @@ func buildLife[In any](p LifecyclePorts, sp lifeSpec[In]) (operation.Action, err
 			pl := tp.Payload
 			ref := tp.Plan.Target
 			if sp.create {
-				if o.Object == "" {
+				if pl.Parent == "" || pl.RDN == "" {
 					return operation.Verdict{Reason: "created_object_unknown"}, nil
 				}
-				ref.GUID = o.Object
+				naming := "cn"
+				if sp.class == "organizationalUnit" {
+					naming = "ou"
+				}
+				found, err := p.Reader.ChildByRDN(pinnedFor(ctx, s, ref.NC), stepPinsFor(s, ref.NC), parentRef(ref.Connection, pl.Parent, ref.NC), naming, pl.RDN)
+				switch {
+				case err != nil:
+					return operation.Verdict{}, readError(err)
+				case len(found) == 0:
+					return operation.Verdict{Reason: "created_object_not_found"}, nil
+				case len(found) > 1:
+					return operation.Verdict{Reason: "created_object_ambiguous"}, nil
+				}
+				ref.GUID = found[0].GUID
 			}
 			st, err := p.Reader.Object(pinnedFor(ctx, s, ref.NC), stepPinsFor(s, ref.NC), ref, nil, false)
 			if err != nil {
@@ -319,7 +336,7 @@ func buildLife[In any](p LifecyclePorts, sp lifeSpec[In]) (operation.Action, err
 			if !sp.satisfied(pl, st) {
 				return operation.Verdict{Reason: "object_not_as_planned"}, nil
 			}
-			return operation.Verdict{OK: true}, nil
+			return operation.Verdict{OK: true, Object: ref.GUID}, nil
 		},
 		Inverse: func(tp operation.TypedStep[lifePayload], o LifeOutcome) (In, error) {
 			var zero In
@@ -366,7 +383,19 @@ func buildLife[In any](p LifecyclePorts, sp lifeSpec[In]) (operation.Action, err
 		Touched:       func(tp operation.TypedStep[lifePayload]) []authority.TargetRef { return touchedOf(tp) },
 		AlsoAuthorize: func(tp operation.TypedStep[lifePayload]) []authority.TargetRef { return alsoOf(tp) },
 		Tier0:         func(o LifeOutcome) []step.Tier0Finding { return o.Tier0 },
-	})
+		Refs: func(tp operation.TypedStep[lifePayload], object string) (operation.DirectoryRef, bool) {
+			if sp.refKind == "" {
+				return operation.DirectoryRef{}, false
+			}
+			t := tp.Plan.Target
+			return operation.DirectoryRef{Object: object, Container: tp.Payload.Parent, Class: sp.class, Kind: sp.refKind,
+				Connection: t.Connection, NC: t.NC}, true
+		},
+	}
+	if sp.create {
+		ty.Created = func(o LifeOutcome) string { return o.Object }
+	}
+	return operation.Define(ty)
 }
 
 // parentRef names a container of the target's naming context.
@@ -535,7 +564,7 @@ var createSpec = lifeSpec[CreateInput]{
 	id: CreateID, perm: PermCreate, schema: "#/components/schemas/AdUserCreate", audit: AuditCreated,
 	// A create is Reversible while it has no link values; once the account is in groups its delete is
 	// Lossy, which the Descriptor's worst case states.
-	reversibility: operation.Lossy, secret: true, create: true,
+	reversibility: operation.Lossy, secret: true, create: true, class: ClassUser, refKind: "create",
 	plan: planCreate,
 	satisfied: func(pl lifePayload, st client.ObjectState) bool {
 		return st.Class == ClassUser && st.Parent == pl.Parent && strings.EqualFold(st.RDN, pl.RDN)
@@ -872,7 +901,7 @@ func moveSpec(c objClass) lifeSpec[MoveInput] {
 		addressed: func(in MoveInput) []operation.AddressedRef {
 			return append([]operation.AddressedRef{{Ref: in.objTarget()}}, addressedParent(in.ConnectionID, in.NamingContext, in.NewParentGuid)...)
 		},
-		id: c.id("move"), perm: c.perm("move"), schema: c.schema("Move"), audit: c.audit("moved"),
+		class: c.Live, refKind: "move", id: c.id("move"), perm: c.perm("move"), schema: c.schema("Move"), audit: c.audit("moved"),
 		reversibility: operation.Reversible,
 		plan:          planMove(c),
 		satisfied:     func(pl lifePayload, st client.ObjectState) bool { return st.Parent == pl.Parent },
@@ -977,7 +1006,7 @@ func restoreSpec(c objClass) lifeSpec[RestoreInput] {
 			refs := []operation.AddressedRef{{Ref: in.objTarget(), AlsoAuthorized: true}}
 			return append(refs, addressedParent(in.ConnectionID, in.NamingContext, in.NewParentGuid)...)
 		},
-		id: c.id("restore"), perm: c.perm("restore"), schema: c.schema("Restore"), audit: c.audit("restored"),
+		class: c.Live, refKind: "restore", id: c.id("restore"), perm: c.perm("restore"), schema: c.schema("Restore"), audit: c.audit("restored"),
 		reversibility: operation.Lossy, showDeleted: true,
 		plan:      planRestore(c),
 		satisfied: func(pl lifePayload, st client.ObjectState) bool { return !st.Deleted && st.Parent == pl.Parent },
