@@ -150,6 +150,38 @@ func (h Handlers) GetDirectoryObject(ctx context.Context, in api.GetDirectoryObj
 	return api.GetDirectoryObject200{Body: body}, nil
 }
 
+// ListDirectoryGroupMembers implements api.Handlers: GET /directory/objects/groups/{objectGuid}/members. Who
+// is refused and what a miss answers are those of getDirectoryObject. Reads are not audited.
+func (h Handlers) ListDirectoryGroupMembers(ctx context.Context, in api.ListDirectoryGroupMembersInput) (api.ListDirectoryGroupMembersOutput, error) {
+	p, ok := apihost.PrincipalFrom(ctx)
+	if !ok || p.ID == "" {
+		return nil, apitypes.Unauthenticated("")
+	}
+	tid, err := tenantref.TenantFromText(p.Tenant)
+	if err != nil || h.Members == nil || p.Kind != apihost.KindSession {
+		return nil, apitypes.Forbidden("")
+	}
+	call := MembersCall{Tenant: tid, Object: in.ObjectGUID.String(), Effective: in.View != nil && *in.View == api.GroupMembersViewEffective,
+		Chain: authority.Chain{Requester: authority.Principal{ID: authority.PrincipalID(p.ID), Kind: authority.Human}}}
+	if in.Connection != nil {
+		call.Connection = in.Connection.String()
+	}
+	v, err := h.Members.Members(ctx, call)
+	switch {
+	case errors.Is(err, inventory.ErrObjectNotFound):
+		return nil, apitypes.NotFound("")
+	case err != nil:
+		h.log().Error("directory group members read failed", "error_class", "read")
+		return nil, apitypes.ExplorerUnavailable("")
+	}
+	body, err := membersBody(v)
+	if err != nil {
+		h.log().Error("directory group members: unparseable guid", "error_class", "protocol")
+		return nil, apitypes.Internal("")
+	}
+	return api.ListDirectoryGroupMembers200{Body: body}, nil
+}
+
 func objectBody(v ObjectView) (api.DirectoryObject, error) {
 	o := v.Object
 	oid, err := apitypes.ParseUUID(o.Object)
