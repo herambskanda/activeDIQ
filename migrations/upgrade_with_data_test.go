@@ -353,6 +353,16 @@ VALUES ($1::uuid, $2::uuid, $3::uuid, 'csv', 'queued', $3::uuid, '{}', 'k', now(
 				}
 			}
 		}
+		// Row security is forced again on both tables.
+		for _, table := range []string{"report_runs", "report_exports"} {
+			var forced bool
+			if err := a.QueryRow(ctx, `SELECT relforcerowsecurity FROM pg_class WHERE oid = ('public.' || $1)::regclass`, table).Scan(&forced); err != nil {
+				t.Fatal(err)
+			}
+			if !forced {
+				t.Errorf("%s: row security is no longer forced", table)
+			}
+		}
 		// The guards are back on.
 		if _, err := a.Exec(ctx, `UPDATE public.report_exports SET state = 'succeeded' WHERE id = $1::uuid`, id(0, 100)); err == nil {
 			t.Error("an expired export was revived: report_exports_guard is off")
