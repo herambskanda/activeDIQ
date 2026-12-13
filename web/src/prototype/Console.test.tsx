@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Console } from "./Console";
 import { SAMPLE_CODE } from "./fixtures";
@@ -63,5 +63,48 @@ describe("Console prototype banner (CEO Q-A, 2026-12-07)", () => {
     act(() => form.requestSubmit());
     expect(text()).toContain("From the user page: 3 of 3");
     expect(document.body.textContent).toMatch(/unlocked/i);
+  });
+});
+
+describe("Console search combobox", () => {
+  afterEach(() => vi.useRealTimers());
+
+  function search(query: string, failFirstSearch = false, settle = true) {
+    vi.useFakeTimers();
+    const host = document.createElement("div");
+    document.body.append(host);
+    act(() =>
+      createRoot(host).render(
+        <Console initial={{ searchOpen: true, query }} failFirstSearch={failFirstSearch} />,
+      ),
+    );
+    if (settle) act(() => void vi.runOnlyPendingTimers());
+    const input = host.querySelector('input[role="combobox"]');
+    if (!input) throw new Error("no search combobox");
+    return { host, input };
+  }
+
+  it("combobox points at the list while it shows", () => {
+    const { host, input } = search("priya");
+    const list = host.querySelector('[role="listbox"]');
+    if (!list) throw new Error("no listbox for a query with matches");
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+    expect(input.getAttribute("aria-controls")).toBe(list.id);
+  });
+
+  it.each([
+    ["no match", "zzzzqqqq", false, true],
+    ["loading", "priya", false, false],
+    ["error", "priya", true, true],
+    ["idle", "", false, true],
+  ])("no aria-controls without a list: %s", (_state, query, fail, settle) => {
+    const { host, input } = search(query, fail, settle);
+    expect(host.querySelector('[role="listbox"]')).toBeNull();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    for (const el of host.querySelectorAll("[aria-controls]")) {
+      // The tab strips point at their own panel; only ids that exist are allowed.
+      expect(document.getElementById(el.getAttribute("aria-controls") ?? "")).not.toBeNull();
+    }
+    expect(input.hasAttribute("aria-controls")).toBe(false);
   });
 });
