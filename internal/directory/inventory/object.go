@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,7 +47,9 @@ type Object struct {
 	Connection, Object, Kind, State string
 	DisplayName, Name, DN           string
 	SAMAccountName, UPN, Mail       string
-	Title, Department, Company      string
+	// SID is the objectSid in text form; "" for a kind that has none (contacts).
+	SID                        string
+	Title, Department, Company string
 	// Manager is the manager's name when the manager is in the caller's scope; "" otherwise.
 	Manager string
 	// ParentName is the container the object sits in, when it is in the caller's scope.
@@ -71,14 +74,14 @@ type objectKindSpec struct {
 }
 
 var objectKinds = map[string]objectKindSpec{
-	ObjectKindUsers: {DatasetUsers, "user", []report.ColumnID{"object_guid", "connection_id", "dn", "display_name", "sam_account_name", "user_principal_name",
+	ObjectKindUsers: {DatasetUsers, "user", []report.ColumnID{"object_guid", "connection_id", "dn", "display_name", "sam_account_name", "sid", "user_principal_name",
 		"mail", "title", "department", "company", "manager_name", "manager_in_scope", "enabled", "locked_out", "password_state", "password_expires_at", "account_expired",
 		"account_expires", "ou_path", "parent_in_scope", "observed_at"}, nil},
-	ObjectKindComputers: {DatasetComputers, "computer", []report.ColumnID{"object_guid", "connection_id", "dn", "name", "sam_account_name",
+	ObjectKindComputers: {DatasetComputers, "computer", []report.ColumnID{"object_guid", "connection_id", "dn", "name", "sam_account_name", "sid",
 		"enabled", "operating_system", "ou_path", "parent_in_scope", "observed_at"},
 		// The computers dataset also holds gMSAs, which the history does not serve: a gMSA is not found here (plan section 4).
 		[]report.Expr{report.Cmp{Column: "managed_service_account", Op: report.OpEq, Value: report.BoolV(false)}}},
-	ObjectKindGroups: {DatasetGroups, "group", []report.ColumnID{"object_guid", "connection_id", "dn", "name", "display_name", "sam_account_name",
+	ObjectKindGroups: {DatasetGroups, "group", []report.ColumnID{"object_guid", "connection_id", "dn", "name", "display_name", "sam_account_name", "sid",
 		"group_scope", "group_type", "observed_at"}, nil},
 	ObjectKindContacts: {DatasetContacts, "contact", []report.ColumnID{"object_guid", "connection_id", "dn", "name", "display_name", "mail", "company", "observed_at"}, nil},
 }
@@ -110,6 +113,11 @@ func NewObjectReader(sch reportsql.Schema) (*ObjectReader, error) {
 		if !ok {
 			return nil, fmt.Errorf("inventory: object dataset %q missing", spec.dataset)
 		}
+		if slices.Contains(spec.cols, "sid") {
+			// Added to this private copy only: the report catalog and Datasets() do not change.
+			d.Columns = append(slices.Clone(d.Columns), derived("sid", "SID", report.TypeText, report.SQL("{t}.sid_text"), opsText))
+			byID[spec.dataset] = d
+		}
 		srcs = append(srcs, d)
 	}
 	srcs = append(srcs, byID[DatasetGroupMembers])
@@ -134,8 +142,9 @@ func NewObjectReader(sch reportsql.Schema) (*ObjectReader, error) {
 }
 
 // ReadObject answers the object of req, trimmed to scope by the report compiler. tx is the caller's tenant
-// transaction and tid its tenant. now is the instant the derived states are evaluated at. Every miss is
-// ErrObjectNotFound; one statement decides admission, so a miss costs what a hit costs.
+// transaction and tid its tenant. now is the instant the derived states are evaluated at. It reads live objects
+// only (DeletedObject answers for a deleted one). Every miss is ErrObjectNotFound; one statement decides
+// admission, so missing and hidden cost the same.
 func (r *ObjectReader) ReadObject(ctx context.Context, tx store.Tx, tid tenant.ID, scope authz.ReadScope, now time.Time, req ObjectRequest) (Object, error) {
 	if r == nil {
 		return Object{}, ErrNotConfigured
@@ -204,7 +213,7 @@ func objectFromRow(spec objectKindSpec, row report.Row) Object {
 		}
 		return time.Time{}
 	}
-	o := Object{Kind: spec.kind, State: "live", DN: text("dn"), DisplayName: text("display_name"), SAMAccountName: text("sam_account_name"),
+	o := Object{Kind: spec.kind, State: "live", DN: text("dn"), DisplayName: text("display_name"), SAMAccountName: text("sam_account_name"), SID: text("sid"),
 		UPN: text("user_principal_name"), Mail: text("mail"), Title: text("title"), Department: text("department"), Company: text("company"),
 		OperatingSystem: text("operating_system"), ObservedAt: at("observed_at")}
 	if c := cell("object_guid"); c.Kind() == report.CellGUID {

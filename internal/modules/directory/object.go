@@ -64,6 +64,8 @@ type ObjectService struct {
 	DB     TenantRunner
 	Scopes ReadScopes
 	Reader ObjectReader
+	// History answers for a deleted object, which Reader does not hold.
+	History HistoryReader
 	// MemberReader reads a group's members (Members).
 	MemberReader GroupMemberReader
 	Fresh        ObjectFreshness
@@ -95,6 +97,9 @@ func (s ObjectService) Object(ctx context.Context, c ObjectCall) (ObjectView, er
 	var obj inventory.Object
 	err = s.DB.WithTenant(ctx, c.Tenant, func(ctx context.Context, tx store.Tx) (err error) {
 		obj, err = s.Reader.ReadObject(ctx, tx, c.Tenant, scope, now, req)
+		if errors.Is(err, inventory.ErrObjectNotFound) {
+			obj, err = s.deleted(ctx, tx, c.Tenant, scope, req)
+		}
 		return err
 	})
 	if err != nil {
@@ -114,6 +119,20 @@ func (s ObjectService) Object(ctx context.Context, c ObjectCall) (ObjectView, er
 		}
 	}
 	return v, nil
+}
+
+// deleted reads a deleted object from its history header, through the same scope predicate as the history, so
+// a caller who cannot see it gets ErrObjectNotFound like any other miss.
+func (s ObjectService) deleted(ctx context.Context, tx store.Tx, tid tenant.ID, scope authz.ReadScope, req inventory.ObjectRequest) (inventory.Object, error) {
+	h, err := s.History.ListObjectChanges(ctx, tx, tid, scope, inventory.ObjectChangesRequest{Kind: req.Kind, Object: req.Object, Connection: req.Connection, Limit: 1})
+	if err != nil {
+		return inventory.Object{}, err
+	}
+	o, ok := inventory.DeletedObject(h, req.Kind)
+	if !ok {
+		return inventory.Object{}, inventory.ErrObjectNotFound
+	}
+	return o, nil
 }
 
 // GetDirectoryObject implements api.Handlers: GET /directory/objects/{kind}/{objectGuid}. The permission was
@@ -214,7 +233,7 @@ func objectBody(v ObjectView) (api.DirectoryObject, error) {
 	for _, f := range []struct {
 		dst **string
 		v   string
-	}{{&out.SamAccountName, o.SAMAccountName}, {&out.UPN, o.UPN}, {&out.Mail, o.Mail}, {&out.Title, o.Title}, {&out.Department, o.Department},
+	}{{&out.SamAccountName, o.SAMAccountName}, {&out.SID, o.SID}, {&out.UPN, o.UPN}, {&out.Mail, o.Mail}, {&out.Title, o.Title}, {&out.Department, o.Department},
 		{&out.Company, o.Company}, {&out.Manager, o.Manager}, {&out.ParentName, o.ParentName}, {&out.GroupScope, o.GroupScope},
 		{&out.GroupType, o.GroupType}, {&out.OperatingSystem, o.OperatingSystem}} {
 		if f.v != "" {

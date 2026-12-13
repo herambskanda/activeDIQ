@@ -72,6 +72,9 @@ func TestReadObject_InScope(t *testing.T) {
 		if got.Object != hGUID(1, 1) || got.Connection != string(e.adA) || got.Kind != "user" || got.State != "live" {
 			t.Errorf("identity = %+v", got)
 		}
+		if got.SID != "S-1-5-21-1-2-3-2001" {
+			t.Errorf("sid = %q", got.SID)
+		}
 		if got.DisplayName != "Pat Example" || got.SAMAccountName != "pexample" || got.UPN != "pexample@example.test" ||
 			got.Mail != "pat@example.test" || got.Title != "Analyst" || got.Department != "Finance" ||
 			got.DN != "CN=pexample,OU=People,DC=example,DC=test" {

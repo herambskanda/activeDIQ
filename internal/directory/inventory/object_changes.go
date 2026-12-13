@@ -94,3 +94,15 @@ func (r *ObjectHistoryReader) ListObjectChanges(ctx context.Context, tx store.Tx
 	}
 	return ObjectChanges{Header: res.Header, Ambiguous: res.Ambiguous, Items: res.Items, More: res.More, Resume: res.Resume}, nil
 }
+
+// DeletedObject is what the object page shows of a deleted object: the header of its history, which the caller's
+// scope already admitted. The per-kind datasets hold live objects only. ok is false for any other state, so a
+// live object those datasets leave out stays not found. urlKind is the kind the history was read under.
+func DeletedObject(h ObjectChanges, urlKind string) (o Object, ok bool) {
+	spec, known := objectKinds[urlKind]
+	if !known || h.Header.State != "deleted" {
+		return Object{}, false
+	}
+	return Object{Connection: h.Header.Connection, Object: h.Header.Object, Kind: spec.kind, State: h.Header.State,
+		DisplayName: h.Header.Name, Name: h.Header.Name, DN: h.Header.DN, ObservedAt: h.Header.ObservedAt, Ambiguous: h.Ambiguous}, true
+}
