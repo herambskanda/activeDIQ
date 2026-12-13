@@ -15,6 +15,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/module"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
+	"github.com/skenzeriq/activediq/internal/platform/operation/opalert"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -64,19 +65,26 @@ func buildOperation(holdsMinter func() bool, db *store.DB, facts operation.LiveF
 		return nil, ErrNoKeys
 	}
 	ch := audit.NewChainer(db)
+	cfg := operationConfig(db, ch, facts, authzr, reg, pinner, creds, jreg, keys)
+	r, err := operation.NewRunner(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("server: operation runner: %w", err)
+	}
+	return &operationKernel{Chainer: ch, Runner: r}, nil
+}
+
+// operationConfig is the runner's configuration. Every port the server wires is set here.
+func operationConfig(db *store.DB, ch *audit.Chainer, facts operation.LiveFacts, authzr operation.Authorizer, reg *operation.Registry,
+	pinner operation.Pinner, creds operation.CredentialSource, jreg *jobs.Registry, keys operation.DEKSource) operation.Config {
 	cfg := operation.Config{SecretAttr: secretattr.IsStatic, DB: db, Audit: ch, Authz: authzr, Registry: reg, Facts: facts, Pinner: pinner, Credentials: creds, Jobs: jreg, Keys: keys, Scope: inventoryScope{}, Component: "server", OnApplied: recordOperationEffect,
-		PlatformAudit: ch} // the chainer also chains the installation-scope platform chain (ADR-0009 section 6); Consent stays nil: self-hosted
+		PlatformAudit: ch, Alerts: opalert.Writer{}} // the chainer also chains the installation-scope platform chain (ADR-0009 section 6); Consent stays nil: self-hosted
 	if sh, ok := authzr.(operation.SiteHints); ok { // the rbac authorizer reads the assignments' site preferences (ADM-133)
 		cfg.Sites = sh
 	}
 	if ta, ok := authzr.(operation.TemplateAuthz); ok { // *rbac.Authorizer: the ADM-132 Template gate (ADR-0015 D1)
 		cfg.TemplateAuthz = ta
 	}
-	r, err := operation.NewRunner(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("server: operation runner: %w", err)
-	}
-	return &operationKernel{Chainer: ch, Runner: r}, nil
+	return cfg
 }
 
 // bindActions registers the booted modules' Actions on the runner's registry.

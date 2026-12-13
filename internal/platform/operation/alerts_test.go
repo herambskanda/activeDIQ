@@ -144,3 +144,24 @@ func TestGateErrorAlertSync(t *testing.T) {
 		t.Fatalf("details = %+v", db.committed[0].Details)
 	}
 }
+
+// A step with no stored credential may not name a dc (requireCredentialDetail), and the cancel commits.
+func TestTier0CancelEventNoCredential(t *testing.T) {
+	var events []audit.Event
+	r, _ := newRunnerCfg(t, behaviour{verifyOK: true}, nil, factsFake{}, sink{}, func(c *Config) { c.Audit = captureSink{&events} })
+	c := &claimed{key: step.Key{Operation: "op-1"}, dc: "dc1", plan: StepPlan{Target: authority.TargetRef{GUID: "target"}}}
+	none := func(context.Context, store.Tx, Alert) error { return nil }
+	if err := r.cancelOnTier0(context.Background(), &deferredTx{}, tenant.New(), c,
+		&tier0Report{dc: "dc1", source: Tier0SourceServer}, false, none); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("events = %+v", events)
+	}
+	if _, ok := hasDetail(events[0].Details, "dc"); ok {
+		t.Fatalf("dc without a credential: %+v", events[0].Details)
+	}
+	if v, _ := hasDetail(events[0].Details, "finding_dc"); v != "dc1" {
+		t.Fatalf("details = %+v", events[0].Details)
+	}
+}

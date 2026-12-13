@@ -44,11 +44,15 @@ type rin struct{ Name string }
 type rpayload struct{}
 type rout struct{}
 
-func chainedAction(t *testing.T, applyErr error) operation.Action {
+func chainedAction(t *testing.T, applyErr error, tune ...func(*operation.Descriptor)) operation.Action {
 	t.Helper()
+	d := operation.Descriptor{ID: "settings.thing.set", Version: 1, Permission: "settings.thing.set", ScopeClass: authz.ScopeTenant,
+		Input: "#/components/schemas/Thing", Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: "settings.thing.changed"}
+	for _, f := range tune {
+		f(&d)
+	}
 	a, err := operation.Define(operation.Typed[rin, rpayload, rout]{
-		Descriptor: operation.Descriptor{ID: "settings.thing.set", Version: 1, Permission: "settings.thing.set", ScopeClass: authz.ScopeTenant,
-			Input: "#/components/schemas/Thing", Target: operation.TargetStore, Reversibility: operation.Irreversible, AuditKind: "settings.thing.changed"},
+		Descriptor: d,
 		Plan: func(context.Context, operation.PlanContext, rin) ([]operation.TypedStep[rpayload], error) {
 			return []operation.TypedStep[rpayload]{{Plan: operation.StepPlan{Target: authority.TargetRef{GUID: "row-1", Class: "thing"}, Kind: "set",
 				Reversibility: operation.Reversible}}}, nil
@@ -145,6 +149,39 @@ func TestRunnerEventsAreChainedAtCommit(t *testing.T) {
 		}
 		if len(outcomes) != 2 || outcomes[0] != "success" || outcomes[1] != "failure" {
 			t.Fatalf("runner events = %v; want [success failure]", outcomes)
+		}
+	})
+}
+
+// M2b S1a: the runner buildOperation wires records the alert row of a platform Action.
+func TestBuildOperationRecordsAnAlertRow(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		ctx := context.Background()
+		reg, err := operation.NewRegistry(chainedAction(t, nil, func(d *operation.Descriptor) { d.StepUp, d.PlatformAudit = true, true }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		k, err := buildOperation(operation.HoldsMinter, e.db, directoryFacts(nil), allowAuthz{}, reg, nil, nil, jobs.NewRegistry(), fixedKeys{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cp := audit.NewCheckpointer(k.Chainer, fixedKeys{}, noAnchor{})
+		if err := e.db.WithTenant(ctx, e.ten, func(ctx context.Context, tx store.Tx) error { return cp.InitTenant(ctx, tx, e.ten) }); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := k.Runner.RunStore(ctx, operation.Request{Tenant: e.ten, Operation: "op-alert", Action: "settings.thing.set", FreshStepUp: true,
+			Input: operation.Input(`{"Name":"n"}`), Actor: authority.Chain{Requester: authority.Principal{ID: "u1", Kind: authority.Human}}}); err != nil {
+			t.Fatal(err)
+		}
+		var key string
+		if err := e.db.WithTenant(ctx, e.ten, func(ctx context.Context, tx store.Tx) error {
+			return tx.QueryRow(ctx, `SELECT dedupe_key FROM public.security_alerts WHERE tenant_id = $1::uuid`, e.ten.String()).Scan(&key)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if key != "platform:op-alert" {
+			t.Fatalf("dedupe key = %q", key)
 		}
 	})
 }

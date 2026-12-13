@@ -99,3 +99,11 @@ func TestTenantOwnerCatalogueGrantsTheReconfirmPermission(t *testing.T) {
 		}
 	}
 }
+
+// The fitness function of M2b: without an Alerter every security alert is silently dropped.
+func TestOperationConfigHasAlerter(t *testing.T) {
+	cfg := operationConfig(nil, nil, directoryFacts(nil), allowAuthz{}, nil, nil, nil, jobs.NewRegistry(), fixedKeys{})
+	if cfg.Alerts == nil {
+		t.Fatal("operation.Config.Alerts is nil")
+	}
+}
