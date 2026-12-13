@@ -166,6 +166,9 @@ func TestKeyedSubmitWithoutKeysRefused(t *testing.T) {
 			return Verdict{OK: true}, nil
 		},
 		Inverse: func(TypedStep[payload], out) (in, error) { return in{}, nil },
+		Addressed: func(in) []AddressedRef {
+			return []AddressedRef{{Ref: authority.TargetRef{Connection: pcConn, GUID: pcObj, NC: pcNC}}}
+		},
 		Observe: func(context.Context, authority.Pins, TypedStep[payload], time.Time) (Observation, error) {
 			return ObservedBefore, nil
 		}})
