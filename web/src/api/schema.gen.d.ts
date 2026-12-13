@@ -482,7 +482,7 @@ export interface paths {
          * List the observed changes of one directory object
          * @description One keyset page of the object's observed changes, newest first (observedAt, then changeId), for the History tab and the Overview's recent changes. Rows are the changes the sync observed (source change); source audit is reserved for a later slice and is never returned today. The time is when activeDIQ observed the change, never a domain controller's clock.
          *     Trimming (decisions 1 and 3). History is trimmed by the object's current row under the caller's directory.read scope, by the same renderer as search and reports; an object that moved out of scope hides all its history. Member counts are in-scope only; members outside scope are counted (membersAddedOutOfScope, membersRemovedOutOfScope) and never named. A missing, hidden, other-tenant or wrong-kind object answers the same 404 as getDirectoryObject.
-         *     actor is never blank (decision 4): kind notRecorded for a change made outside activeDIQ, kind activediq with the requesting principal for a change linked to an activeDIQ operation. Credential and permission changes list attribute names only; no value is ever returned. dn is the distinguished name after a moved or renamed change, as text; no previous DN exists (decision 10).
+         *     actor is never blank (decision 4): kind notRecorded for a change made outside activeDIQ, kind activediq with the requesting principal for a change linked to an activeDIQ operation. Credential and permission changes list attribute names only; no value is ever returned. dn is the distinguished name after a moved or renamed change, as text; no previous DN exists (decision 10). It can name folders the caller cannot read, so it is given only to a caller who holds the object's whole domain (naming context) with no exclude in every scope layer (assignments, automation policy, API token). Every other caller gets the row with dn null, and q does not match the distinguished name. The header dn is the current one.
          *     changeKind (repeatable) is the type facet and q the filter box; q is typed text matched against attribute names and the DN, never a filter expression. A cursor is opaque, signed, and bound to the tenant, the object and the caller's scope; any mismatch is 400 cursor_invalid and reads nothing. limit is 50 when absent, at most 100. Reads are not audited.
          */
         get: operations["listDirectoryObjectHistory"];
@@ -3920,7 +3920,7 @@ export interface components {
             /** Format: uuid */
             changeId: string;
             changeKind: components["schemas"]["ObjectChangeKind"];
-            /** @description The distinguished name after the change, for moved and renamed rows only; null otherwise. Text only. */
+            /** @description The distinguished name after the change, for moved and renamed rows only, and only for a caller who holds the object's whole domain with no exclude in every scope layer; null otherwise. Text only. */
             dn: string | null;
             /** @description Members added that the caller may see. */
             membersAdded: number;
@@ -7450,7 +7450,7 @@ export interface operations {
                 cursor?: string;
                 /** @description The page size. 50 when absent. */
                 limit?: number;
-                /** @description The filter box. Typed text matched, as a bound pattern, against attribute names and the distinguished name. */
+                /** @description The filter box. Typed text matched, as a bound pattern, against attribute names and, only for a caller who is given dn on the rows, the distinguished name. */
                 q?: string;
             };
             header?: never;

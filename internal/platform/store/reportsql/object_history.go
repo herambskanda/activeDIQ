@@ -93,7 +93,7 @@ type ObjectHistoryQuery struct {
 	ObjectKinds []string
 	// ChangeKinds is the type facet; empty means every kind.
 	ChangeKinds []string
-	// Text is the filter box, matched against attribute names and the shown DN. Built with store.LikePattern.
+	// Text is the filter box, matched against attribute names and the shown DN (none for a narrower caller). Built with store.LikePattern.
 	Text  *store.LikePattern
 	After *ObjectHistoryAfter
 	// Limit is the page size, 1..MaxObjectHistoryLimit; one more row is read to set More.
@@ -138,10 +138,16 @@ func CompileObjectHistory(src ObjectHistorySource, q ObjectHistoryQuery) (Object
 	)
 	// hdr is the object under the scope: the one row every change is read through. A GUID live in two
 	// connections gives two rows; the live, newest one is chosen and live_n tells the caller it was a choice.
+	// dn_visible says the caller holds the object's whole naming context in every scope layer: only then may a
+	// moved or renamed row show its stored DN or be matched by it (decision 10). The header's own DN is current.
+	full := b.plan
+	b.plan = full.domainWide()
+	dnVisible := b.scopeSQL(o, T)
+	b.plan = full
 	rdnName := "substring(" + T + ".rdn from position('=' in " + T + ".rdn) + 1)"
 	hdr := "SELECT " + T + "." + o.conn + " AS connection_id, " + T + "." + o.obj + " AS object_guid, " + T + ".kind AS kind, " + T + ".state AS state, " +
 		"CASE WHEN " + T + ".kind IN ('user', 'inetorgperson') THEN COALESCE(NULLIF(" + T + ".display_name, ''), " + rdnName + ") ELSE " + rdnName + " END AS name, " +
-		T + ".dn AS dn, " + T + ".observed_at AS observed_at, " +
+		T + ".dn AS dn, " + dnVisible + " AS dn_visible, " + T + ".observed_at AS observed_at, " +
 		"count(*) FILTER (WHERE " + T + ".state = 'live') OVER () AS live_n, " +
 		"row_number() OVER (ORDER BY (" + T + ".state = 'live') DESC, " + T + ".observed_at DESC, " + T + "." + o.conn + ") AS rn " +
 		"FROM " + objects + " " + T + " WHERE " + T + ".tenant_id = " + tenantExpr + " AND " + T + "." + o.obj + " = " + b.bind("uuid", q.Object)
@@ -156,7 +162,7 @@ func CompileObjectHistory(src ObjectHistorySource, q ObjectHistoryQuery) (Object
 	if len(q.ChangeKinds) > 0 {
 		where += " AND c.change_kind = ANY(" + b.bindList("text[]", q.ChangeKinds) + ")"
 	}
-	shownDN := "CASE WHEN c.change_kind IN ('moved', 'renamed') THEN c.dn END"
+	shownDN := "CASE WHEN h.dn_visible AND c.change_kind IN ('moved', 'renamed') THEN c.dn END"
 	if q.Text != nil {
 		// Bound once per operand: SE2 accepts a LIKE only where the binder call carries the LikePattern itself.
 		where += " AND (EXISTS (SELECT 1 FROM unnest(c.attributes_changed) AS an(n) WHERE an.n ILIKE " + b.bind("text", *q.Text) + ` ESCAPE '\')` +
@@ -194,7 +200,7 @@ type ObjectHistoryItem struct {
 	Attributes                         []string
 	ObservedAt                         time.Time
 	Principal                          string // the stored operation principal; "" for a change made outside activeDIQ
-	DN                                 string // set for moved and renamed rows only
+	DN                                 string // moved and renamed rows of a caller holding the whole domain only
 	MembersAdded                       int64
 	MembersRemoved                     int64
 	AddedOutOfScope, RemovedOutOfScope int64

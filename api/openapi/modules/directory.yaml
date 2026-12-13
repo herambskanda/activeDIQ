@@ -458,7 +458,9 @@ paths:
 
         actor is never blank (decision 4): kind notRecorded for a change made outside activeDIQ, kind activediq with the requesting principal for a
         change linked to an activeDIQ operation. Credential and permission changes list attribute names only; no value is ever returned. dn is the
-        distinguished name after a moved or renamed change, as text; no previous DN exists (decision 10).
+        distinguished name after a moved or renamed change, as text; no previous DN exists (decision 10). It can name folders the caller cannot read, so it is
+        given only to a caller who holds the object's whole domain (naming context) with no exclude in every scope layer (assignments, automation policy,
+        API token). Every other caller gets the row with dn null, and q does not match the distinguished name. The header dn is the current one.
 
         changeKind (repeatable) is the type facet and q the filter box; q is typed text matched against attribute names and the DN, never a filter
         expression. A cursor is opaque, signed, and bound to the tenant, the object and the caller's scope; any mismatch is 400 cursor_invalid and reads
@@ -500,7 +502,8 @@ paths:
         - name: q
           in: query
           required: false
-          description: The filter box. Typed text matched, as a bound pattern, against attribute names and the distinguished name.
+          description: >-
+            The filter box. Typed text matched, as a bound pattern, against attribute names and, only for a caller who is given dn on the rows, the distinguished name.
           schema:
             type: string
             maxLength: 256
@@ -1195,7 +1198,8 @@ components:
           type: [string, "null"]
           maxLength: 4096
           description: >-
-            The distinguished name after the change, for moved and renamed rows only; null otherwise. Text only.
+            The distinguished name after the change, for moved and renamed rows only, and only for a caller who holds the object's whole domain with no
+            exclude in every scope layer; null otherwise. Text only.
         membersAdded:
           type: integer
           minimum: 0

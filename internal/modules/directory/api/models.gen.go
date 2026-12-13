@@ -3110,7 +3110,7 @@ type ObjectChange struct {
 	AttributesChanged []string          `json:"attributesChanged"`
 	ChangeID          apitypes.UUID     `json:"changeId"`
 	ChangeKind        ObjectChangeKind  `json:"changeKind"`
-	// The distinguished name after the change, for moved and renamed rows only; null otherwise. Text only.
+	// The distinguished name after the change, for moved and renamed rows only, and only for a caller who holds the object's whole domain with no exclude in every scope layer; null otherwise. Text only.
 	DN *string `json:"dn"`
 	// Members added that the caller may see.
 	MembersAdded int64 `json:"membersAdded"`
