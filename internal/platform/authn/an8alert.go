@@ -313,19 +313,26 @@ WHERE tenant_id = $1::uuid AND delivered_at IS NULL AND given_up_at IS NULL AND 
 // ---------------------------------------------------------------------------------------------------
 // the banner
 
-// AlertBanner is an alert nobody could be told about; tenant-owners see it until they acknowledge it.
+// AlertBanner is an alert nobody could be told about; each tenant-owner sees it until they acknowledge it
+// for themselves (internal/platform/securityalerts keeps the acknowledgements).
 type AlertBanner struct {
-	ID      string
-	Event   string
-	At      time.Time // when the event happened
-	GivenUp time.Time
+	ID        string
+	Event     string
+	At        time.Time // when the event happened
+	AccountID string    // the break-glass account that was used, or ""
 }
 
-// AlertBanners lists the unacknowledged given-up AN-8 alerts of the tenant, oldest first.
-func (d *AlertDrain) AlertBanners(ctx context.Context, tx store.Tx, t tenant.ID) ([]AlertBanner, error) {
-	rows, err := tx.Query(ctx, `SELECT id::text, event, created_at, given_up_at FROM public.authn_authority_notices
-WHERE tenant_id = $1::uuid AND given_up_at IS NOT NULL AND acknowledged_at IS NULL AND event IN ($2, $3) ORDER BY given_up_at LIMIT 100`,
-		t.String(), EventBreakGlassUsed, EventBreakGlassFailures)
+// AlertBanners lists the given-up AN-8 alerts of the tenant, oldest first. The ids in hidden (the ones
+// the reader acknowledged) are left out before the limit, so old ones never crowd out a newer alert. A
+// non-empty only narrows the answer to that alert.
+func (d *AlertDrain) AlertBanners(ctx context.Context, tx store.Tx, t tenant.ID, hidden []string, only string) ([]AlertBanner, error) {
+	if only != "" && !validAccount(only) {
+		return nil, ErrInvalid
+	}
+	rows, err := tx.Query(ctx, `SELECT id::text, event, created_at, coalesce(subject_id::text, '') FROM public.authn_authority_notices
+WHERE tenant_id = $1::uuid AND given_up_at IS NOT NULL AND acknowledged_at IS NULL AND event IN ($2, $3)
+  AND NOT (id::text = ANY($4::text[])) AND ($5 = '' OR id::text = $5) ORDER BY given_up_at LIMIT 100`,
+		t.String(), EventBreakGlassUsed, EventBreakGlassFailures, append([]string{}, hidden...), only)
 	if err != nil {
 		return nil, err
 	}
@@ -333,23 +340,12 @@ WHERE tenant_id = $1::uuid AND given_up_at IS NOT NULL AND acknowledged_at IS NU
 	var out []AlertBanner
 	for rows.Next() {
 		var b AlertBanner
-		if err := rows.Scan(&b.ID, &b.Event, &b.At, &b.GivenUp); err != nil {
+		if err := rows.Scan(&b.ID, &b.Event, &b.At, &b.AccountID); err != nil {
 			return nil, err
 		}
 		out = append(out, b)
 	}
 	return out, rows.Err()
-}
-
-// AcknowledgeAlert clears one banner. It reports whether a banner was cleared.
-func (d *AlertDrain) AcknowledgeAlert(ctx context.Context, tx store.Tx, t tenant.ID, id string) (bool, error) {
-	if !validAccount(id) {
-		return false, ErrInvalid
-	}
-	tag, err := tx.Exec(ctx, `UPDATE public.authn_authority_notices SET acknowledged_at = $3
-WHERE tenant_id = $1::uuid AND id = $2::uuid AND given_up_at IS NOT NULL AND acknowledged_at IS NULL AND event IN ($4, $5)`,
-		t.String(), id, d.now(), EventBreakGlassUsed, EventBreakGlassFailures)
-	return err == nil && tag.RowsAffected() == 1, err
 }
 
 // AlertMessage is what the body of an alert is made of: no password, token, session id or submitted name.

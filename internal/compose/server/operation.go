@@ -17,6 +17,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/opalert"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
+	"github.com/skenzeriq/activediq/internal/platform/securityalerts"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	"github.com/skenzeriq/activediq/internal/platform/tenant/provision"
@@ -89,7 +90,12 @@ func operationConfig(db *store.DB, ch *audit.Chainer, facts operation.LiveFacts,
 
 // bindActions registers the booted modules' Actions on the runner's registry.
 func bindActions(reg *operation.Registry, c *module.Contributions) error {
-	if err := reg.Bind(c.Actions()...); err != nil {
+	// The kernel's own store Action: a tenant owner acknowledging a security alert (M2b S3).
+	ack, err := securityalerts.Acknowledge()
+	if err != nil {
+		return fmt.Errorf("server: security alert action: %w", err)
+	}
+	if err := reg.Bind(append(c.Actions(), ack)...); err != nil {
 		return fmt.Errorf("server: module actions: %w", err)
 	}
 	return nil

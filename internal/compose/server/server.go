@@ -40,6 +40,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/report"
+	"github.com/skenzeriq/activediq/internal/platform/securityalerts"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/owners"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -221,6 +222,8 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	tags = append(tags, syslog.Handlers{Store: siem}.Bind())
 	// The admin audit read (audit.read, T-2300): a typed search of the chain that records itself.
 	tags = append(tags, auditread.Handlers{DB: db, Sink: ok.Chainer}.Bind())
+	// The tenant owners' security alerts (M2b S3).
+	tags = append(tags, securityalerts.Handlers{DB: db, Runner: ok.Runner, StepUp: console.StepUp}.Bind())
 	// The anonymous liveness and readiness probes (AN-1). Readiness is the store answering.
 	healthH := newHealth(db, slog.Default())
 	tags = append(tags, healthapi.Bind(healthH))

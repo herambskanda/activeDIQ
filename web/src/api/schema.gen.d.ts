@@ -3124,6 +3124,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/security/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the security alerts the caller has not acknowledged
+         * @description Returns the tenant's alerts that the caller has not acknowledged, critical first and then newest first, at most 100. hasMore says that more are waiting behind them; they appear as the listed ones are acknowledged. Each alert states whether the caller may acknowledge it. Permission security.alerts.read, tenant owners only, console session only.
+         */
+        get: operations["listSecurityAlerts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/security/alerts/{alertId}/acknowledgement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Acknowledge a security alert for yourself
+         * @description Hides the alert from the caller only; other owners keep seeing it and nothing is deleted. Repeating it changes nothing. 403 when the caller is one of the principals a critical alert is about and another owner exists. 401 step-up-required when the caller is such a principal and the only owner, until they confirm a second factor.
+         */
+        put: operations["acknowledgeSecurityAlert"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/setup/claim": {
         parameters: {
             query?: never;
@@ -5540,6 +5580,47 @@ export interface components {
         };
         /** @description A secret a client sends: a password, a token. It is write-only, never appears in a response, and is held in memory only as a secret.Secret that is destroyed after the request. */
         SecretInput: string;
+        SecurityAlert: {
+            acknowledge: components["schemas"]["SecurityAlertPermit"];
+            attempt?: number;
+            /** Format: date-time */
+            createdAt: string;
+            dc?: string;
+            findings: components["schemas"]["SecurityAlertFinding"][];
+            /** Format: uuid */
+            id: string;
+            initiatorIds: string[];
+            item?: number;
+            kind: components["schemas"]["SecurityAlertKind"];
+            operation?: string;
+            /** @description A reason code, for example platform_action or break_glass_used. */
+            reason: string;
+            severity: components["schemas"]["SecurityAlertSeverity"];
+            source?: string;
+            step?: number;
+            subjectPrincipalId?: string;
+        };
+        SecurityAlertFinding: {
+            bases: string[];
+            object: string;
+        };
+        /**
+         * @description operation is an alert of the operation pipeline; sign_in is a break-glass owner alert that could not be mailed.
+         * @enum {string}
+         */
+        SecurityAlertKind: "operation" | "sign_in" | (string & {});
+        SecurityAlertList: {
+            /** @description More unacknowledged alerts exist than are listed. */
+            hasMore: boolean;
+            items: components["schemas"]["SecurityAlert"][];
+        };
+        /**
+         * @description Whether the caller may acknowledge this alert, and whether it takes a fresh second factor.
+         * @enum {string}
+         */
+        SecurityAlertPermit: "allowed" | "step_up" | "refused" | (string & {});
+        /** @enum {string} */
+        SecurityAlertSeverity: "high" | "critical" | (string & {});
         /** @description What the calling session may do, as permission names only. */
         SessionInfo: {
             /** @description The catalogue permission names the session holds at tenant scope, sorted. Display only. */
@@ -13429,6 +13510,56 @@ export interface operations {
             404: components["responses"]["NotFound"];
             413: components["responses"]["PayloadTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    listSecurityAlerts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The unacknowledged alerts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityAlertList"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    acknowledgeSecurityAlert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The alert. */
+                alertId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alert is acknowledged for the caller */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
         };
