@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/skenzeriq/activediq/internal/directory/accountkind"
+	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/directory/writechange"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
@@ -160,8 +161,12 @@ func (r Result) Tier0AfterWrite() []step.Tier0Finding {
 	return out
 }
 
-// basisName is "C2" for TIER0_BASIS_C2_PROTECTED_GROUP_MEMBER.
+// basisName is "C2" for TIER0_BASIS_C2_PROTECTED_GROUP_MEMBER and "designated" for
+// TIER0_BASIS_CUSTOMER_DESIGNATED, the reverse of basisWire.
 func basisName(b connectorv1.Tier0Basis) string {
+	if b == connectorv1.Tier0Basis_TIER0_BASIS_CUSTOMER_DESIGNATED {
+		return string(inventory.BasisDesignated)
+	}
 	n := strings.TrimPrefix(b.String(), "TIER0_BASIS_")
 	if i := strings.IndexByte(n, '_'); i > 0 {
 		return n[:i]

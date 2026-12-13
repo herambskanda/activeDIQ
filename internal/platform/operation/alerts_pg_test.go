@@ -99,7 +99,12 @@ func TestAlertConflictDoesNotBlockCancel(t *testing.T) {
 		p.dir.mode["a"] = "tier0"
 		sub, _ := p.r.SubmitDirectory(context.Background(), p.req(itemIn{GUID: "a", Want: "n"}, itemIn{GUID: "b", Want: "n"}))
 		key := fmt.Sprintf("op-%s-i0-s0-tier0", sub.Operation)
-		p.r.alert(context.Background(), p.tn, Alert{Key: key, Severity: SeverityHigh, Reason: "earlier"})
+		earlier := Alert{Key: key, Severity: SeverityHigh, Reason: "earlier"}
+		if err := p.db.WithTenant(context.Background(), p.tn, func(ctx context.Context, tx store.Tx) error {
+			return errors.Join(RowAlerter.Alert(ctx, tx, p.tn, earlier), RowAlerter.Alert(ctx, tx, p.tn, earlier))
+		}); err != nil {
+			t.Fatal(err)
+		}
 		if n := p.alertRows(""); n != 1 {
 			t.Fatalf("%d rows", n)
 		}
@@ -164,7 +169,11 @@ func (s *srig) platform() Request {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	s.r.cfg.Registry, s.r.cfg.Alerts, s.r.cfg.PlatformAudit = reg, RowAlerter, s.r.cfg.Audit.(*audit.Chainer)
+	ch := s.r.cfg.Audit.(*audit.Chainer)
+	s.r.cfg.Registry, s.r.cfg.Alerts, s.r.cfg.PlatformAudit = reg, RowAlerter, ch
+	if err := s.db.WithPlatform(context.Background(), "operation test: initialise the platform chain", audit.NewPlatformCheckpointer(ch, nil).InitPlatform); err != nil {
+		s.t.Fatal(err)
+	}
 	return Request{Tenant: s.tn, Actor: human("alice"), Action: "thing.item.setstrict", Operation: newOpID(), FreshStepUp: true,
 		Input: Input(`{"Name":"k","Value":"v","External":false}`)}
 }
@@ -252,6 +261,45 @@ func TestSecurityAlertsRLSAppRole(t *testing.T) {
 		}
 		if seen != 0 {
 			t.Fatalf("another tenant sees %d rows", seen)
+		}
+	})
+}
+
+func TestSecurityAlertAcksAreInsertOnlyAndTenantScoped(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		p := newPRig(t, s, rigOpt{})
+		run := func(tn tenant.ID, sql string, args ...any) error {
+			return p.db.WithTenant(context.Background(), tn, func(ctx context.Context, tx store.Tx) error {
+				_, err := tx.Exec(ctx, sql, args...)
+				return err
+			})
+		}
+		const insert = `INSERT INTO public.security_alert_acks (tenant_id, alert_id, principal_id, step_up)
+VALUES ($1::uuid, gen_random_uuid(), 'owner', true)`
+		if err := run(p.tn, insert, p.tn.String()); err != nil {
+			t.Fatal(err)
+		}
+		for _, sql := range []string{
+			`UPDATE public.security_alert_acks SET principal_id = 'other'`,
+			`DELETE FROM public.security_alert_acks`,
+			`TRUNCATE public.security_alert_acks`,
+		} {
+			if run(p.tn, sql) == nil {
+				t.Errorf("%s succeeded", sql)
+			}
+		}
+		other := tenant.New()
+		if run(other, insert, p.tn.String()) == nil {
+			t.Error("inserted an ack into another tenant")
+		}
+		var seen int
+		if err := p.db.WithTenant(context.Background(), other, func(ctx context.Context, tx store.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM public.security_alert_acks`).Scan(&seen)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if seen != 0 {
+			t.Fatalf("another tenant sees %d acks", seen)
 		}
 	})
 }

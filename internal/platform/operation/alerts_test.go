@@ -167,3 +167,22 @@ func TestTier0CancelEventNoCredential(t *testing.T) {
 		t.Fatalf("details = %+v", events[0].Details)
 	}
 }
+
+// The resume path's gate error is audited and alerted in one transaction.
+func TestRecordGateErrorAuditsAndAlerts(t *testing.T) {
+	var alerts []Alert
+	r, db := newRunnerCfg(t, behaviour{verifyOK: true}, nil, factsFake{}, sink{}, func(c *Config) {
+		c.Alerts = alertFn(func(_ tenant.ID, a Alert) { alerts = append(alerts, a) })
+	})
+	op := opRecord{ID: "op-1", Chain: authority.Chain{Requester: authority.Principal{ID: "alice", Kind: authority.Human}}}
+	if err := r.recordGateError(context.Background(), tenant.New(), op); err != nil {
+		t.Fatal(err)
+	}
+	if len(alerts) != 1 || alerts[0].Reason != ReasonGateError || alerts[0].Operation != "op-1" || len(db.committed) != 1 ||
+		db.committed[0].Kind != KindOperationGateError {
+		t.Fatalf("alerts=%+v events=%+v", alerts, db.committed)
+	}
+	if v, _ := hasDetail(db.committed[0].Details, "alert_reason"); v != ReasonGateError {
+		t.Fatalf("details = %+v", db.committed[0].Details)
+	}
+}
