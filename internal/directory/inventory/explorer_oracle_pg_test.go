@@ -570,13 +570,13 @@ func Test_explorer_only_live_AD_rows(t *testing.T) {
 		add(ok, r, "ou", "ou=ok", "", r, p, head)
 		add(u, r, "user", "cn=u", "", r, p, head)
 		add(ctl, p, "ou", "ou=ctl", "", p, head)
-		// lost pins that the roots test itself refuses a missing parent. The writer would store it incomplete
-		// (lostOpen), so only that one is looked up by GUID.
+		// lost is complete, so the scope admits it and only the missing-parent rule keeps it out, of the roots
+		// and by GUID. lostOpen is how the writer stores it, incomplete, which the scope refuses on its own.
 		add(lost, missing, "ou", "ou=lost", "", missing)
 		e.insertTree(t, tnode{id: lostOpen, parent: missing, anc: []int{missing}, kind: "ou", rdn: "ou=lost-open", nc: true, connection: e.adA})
 
 		var badRows, deadParents []int
-		orphans := []int{lostOpen}
+		orphans := []int{lost, lostOpen}
 		scoped := []int{r, ctl, lost, lostOpen, noNC}
 		for k, state := range bad {
 			base := 100 + 10*k

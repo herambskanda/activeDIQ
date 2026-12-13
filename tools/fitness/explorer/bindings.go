@@ -46,7 +46,7 @@ var defaultBindings = []binding{
 		What: "a deleted, Entra or unplaced object is not found by GUID (EX5)"},
 	{Check: "EX5", Name: "TestExplorerWalkReachesTheAdmittedObjects", Pkg: inv, Landed: true, Subtests: pg(),
 		What: "roots and children reach exactly the live admitted objects of the fixed forest (EX5)"},
-	{Check: "EX5", Name: "Test_explorer_only_live_AD_rows", Pkg: inv, Landed: true, Subtests: pg("roots", "children", "node", "orphan_by_guid"),
+	{Check: "EX5", Name: "Test_explorer_only_live_AD_rows", Pkg: inv, Landed: true, Subtests: pg("roots", "children", "node", "orphan_not_named_in_path", "orphan_by_guid"),
 		What: "no recycled, purged, soft_deleted, out_of_scope or orphan row is returned or becomes a root (EX5)"},
 	{Check: "EX6", Name: "Test_CompileTree_work_is_bounded", Pkg: inv, Landed: true, Subtests: pg("H=0", "H=90", "H=110", "H=20000"),
 		What: "no Seq Scan, tenant-led indexes and rows examined within W_e for every count of hidden siblings (EX6)"},
