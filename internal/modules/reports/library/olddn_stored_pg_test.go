@@ -246,3 +246,27 @@ func Test_stored_results_hide_the_old_dn_from_scoped(t *testing.T) {
 		}
 	})
 }
+
+// A file made for delivery reaches recipients nobody scope-checks, so it has no change DN even for a
+// domain-wide owner, including when the run had expired and the export waited for a queued rerun.
+func Test_delivery_export_blanks_the_change_dn(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		x := storedSetup(t, s)
+		ctx := context.Background()
+		rid := x.finishedRun(wideWho)
+		check := func(label string) {
+			t.Helper()
+			ex, err := x.exp.CreateForDelivery(ctx, x.e.a, requester(wideWho), rid, export.CSV)
+			if err != nil {
+				t.Fatalf("%s: %v", label, err)
+			}
+			got := x.file(wideWho, ex.ID)
+			if !strings.Contains(got, "alice") || strings.Contains(got, oldOU) || strings.Contains(got, "DC=example") {
+				t.Errorf("%s delivery file must have the rows and no DN:\n%s", label, got)
+			}
+		}
+		check("live run")
+		x.now = x.now.Add(run.ResultRetention + time.Hour)
+		check("rerun of an expired run")
+	})
+}
