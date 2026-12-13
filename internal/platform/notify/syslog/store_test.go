@@ -345,3 +345,38 @@ func TestReplayedUpdateCannotChangeRowWithoutAuditEvent(t *testing.T) {
 		}
 	})
 }
+
+// M2b S5: a write schedules the destination's forwarding in its own transaction, and start-up schedules
+// the destinations that already exist, each tenant its own.
+func TestForwardingScheduledOnWriteAndAtBoot(t *testing.T) {
+	each(t, func(t *testing.T, s *Store, ten tenant.ID, _ *sink, db *store.DB) {
+		ctx := context.Background()
+		var got []string
+		s.schedule = func(_ context.Context, _ store.Tx, _ tenant.ID, sink string) error {
+			got = append(got, sink)
+			return nil
+		}
+		v, err := s.Create(ctx, ten, Spec{Host: "siem.example.com"}, human, "r1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Update(ctx, ten, v.ID, Spec{Host: "siem2.example.com"}, human, "r2"); err != nil {
+			t.Fatal(err)
+		}
+		for _, tn := range []tenant.ID{ten, other} {
+			if err := db.WithTenant(ctx, tn, func(ctx context.Context, tx store.Tx) error { return s.ScheduleExisting(ctx, tx, tn) }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if want := SinkID(v.ID); len(got) != 3 || got[0] != want || got[1] != want || got[2] != want {
+			t.Fatalf("scheduled %v", got)
+		}
+		s.schedule = func(context.Context, store.Tx, tenant.ID, string) error { return errors.New("queue down") }
+		if _, err := s.Create(ctx, ten, Spec{Host: "siem3.example.com"}, human, "r3"); err == nil {
+			t.Fatal("stored without its forwarding")
+		}
+		if l, err := s.List(ctx, ten); err != nil || len(l) != 1 {
+			t.Fatalf("list %v %v", l, err)
+		}
+	})
+}
