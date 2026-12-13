@@ -431,7 +431,7 @@ func TestConcurrentChunksOnePinPerNc(t *testing.T) {
 		if n := p.count(`SELECT count(DISTINCT dc_host) FROM public.operation_steps WHERE operation_id = $1::uuid`, string(sub.Operation)); n != 1 {
 			t.Fatalf("steps planned on %d DCs, want 1", n)
 		}
-		if got := p.owner(`SELECT DISTINCT s.dc_host = o.pins ->> s.naming_context FROM public.operation_steps s JOIN public.operations o ON o.id = s.operation_id WHERE o.id = $1::uuid`, string(sub.Operation)); len(got) != 1 || got[0] != "true" {
+		if got := p.owner(`SELECT DISTINCT (s.dc_host = o.pins ->> s.naming_context)::text FROM public.operation_steps s JOIN public.operations o ON o.id = s.operation_id WHERE o.id = $1::uuid`, string(sub.Operation)); len(got) != 1 || got[0] != "true" {
 			t.Fatalf("step hosts differ from the stored pin: %v", got)
 		}
 	})
