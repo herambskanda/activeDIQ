@@ -112,7 +112,7 @@ func NewExplorerReader(sch reportsql.Schema) (*ExplorerReader, error) {
 	return &ExplorerReader{src: src}, nil
 }
 
-func (r *ExplorerReader) run(ctx context.Context, tx store.Tx, tid tenant.ID, q reportsql.TreeQuery) (reportsql.TreeResult, error) {
+func (r *ExplorerReader) run(ctx context.Context, tx store.Tx, q reportsql.TreeQuery) (reportsql.TreeResult, error) {
 	cq, err := reportsql.CompileTree(r.src, q)
 	if err != nil {
 		return reportsql.TreeResult{}, fmt.Errorf("inventory: explorer: %w", err)
@@ -136,7 +136,7 @@ func (r *ExplorerReader) Roots(ctx context.Context, tx store.Tx, tid tenant.ID, 
 	if err := r.ready(ctx, tx, tid); err != nil {
 		return ExplorerRootList{}, err
 	}
-	res, err := r.run(ctx, tx, tid, reportsql.TreeQuery{Op: reportsql.TreeRoots, Connection: connection, Scope: scope})
+	res, err := r.run(ctx, tx, reportsql.TreeQuery{Op: reportsql.TreeRoots, Connection: connection, Scope: scope})
 	if err != nil {
 		return ExplorerRootList{}, err
 	}
@@ -167,7 +167,7 @@ func (r *ExplorerReader) Node(ctx context.Context, tx store.Tx, tid tenant.ID, s
 	found := 0
 	var node reportsql.TreeResult
 	for _, c := range conns {
-		res, err := r.run(ctx, tx, tid, reportsql.TreeQuery{Op: reportsql.TreeNode, Connection: c, Object: object, Scope: scope})
+		res, err := r.run(ctx, tx, reportsql.TreeQuery{Op: reportsql.TreeNode, Connection: c, Object: object, Scope: scope})
 		if err != nil {
 			return out, err
 		}
@@ -234,7 +234,7 @@ func (r *ExplorerReader) Children(ctx context.Context, tx store.Tx, tid tenant.I
 	if a := req.After; a != nil {
 		q.After = &reportsql.TreeAfter{Leaf: a.Leaf, Name: a.SortName, Object: a.Object}
 	}
-	res, err := r.run(ctx, tx, tid, q)
+	res, err := r.run(ctx, tx, q)
 	if err != nil {
 		return out, err
 	}
