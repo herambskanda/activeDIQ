@@ -262,6 +262,15 @@ describe("mail settings", () => {
     expect(writes()).toHaveLength(0);
   });
 
+  it("refuses an emptied user name instead of reporting the login changed", async () => {
+    await mount();
+    await press("Edit");
+    await type("User name", "");
+    await press("Save");
+    expect(text()).toContain("To remove the stored sign-in");
+    expect(writes()).toHaveLength(0);
+  });
+
   it("registers a nav and palette entry that need the read permission", () => {
     const c = collectContributions([settingsModule]);
     expect(c.nav[0]).toMatchObject({ route: "/settings/mail", requires: "notify.settings.read" });

@@ -102,6 +102,7 @@ export function validate(f: MailForm, s: MailSettings): Problems {
       [...name].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f);
     if (badName) p.username = t("errUsername");
     else if (f.password !== "" && name === "") p.username = t("errUsernameMissing");
+    else if (name === "" && stored !== "") p.username = t("errUsernameCleared");
     else if (f.password === "" && name !== "" && name !== stored) p.password = t("errPassword");
   }
   return p;

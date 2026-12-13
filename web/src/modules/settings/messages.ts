@@ -71,6 +71,7 @@ export const catalogue = defineCatalogue("settings", {
   errDomainCount: "At most 200 domains.",
   errUsername: "At most 255 bytes, without control characters.",
   errUsernameMissing: "Enter the user name for this password.",
+  errUsernameCleared: `To remove the stored sign-in, tick "Remove the stored sign-in".`,
   errPassword: "Enter the password to change the sign-in.",
 });
 
