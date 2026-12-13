@@ -9,28 +9,35 @@ import type { Failure } from "./search-model";
 
 export type DirectoryObject = components["schemas"]["DirectoryObject"];
 
-/** The object kinds this build serves a page for. */
-export type ObjectUrlKind = "users";
+/** The object kinds the page serves, as the address and the API spell them. */
+const URL_KINDS = ["users", "groups", "computers", "contacts"] as const;
+export type ObjectUrlKind = (typeof URL_KINDS)[number];
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * The object an address names: `/directory/users/{guid}`. A GUID only; a DN or any other text is refused
+ * The object an address names: `/directory/{kind}/{guid}`. A GUID only; a DN or any other text is refused
  * here so no request is made for it. The GUID is returned in lower case.
  */
 export function objectRouteOf(
   pathname: string,
 ): { readonly kind: ObjectUrlKind; readonly guid: string } | undefined {
-  const m = /^\/directory\/(users)\/([^/]+)$/.exec(pathname);
-  if (m === null || m[2] === undefined || !GUID.test(m[2])) return undefined;
-  return { kind: "users", guid: m[2].toLowerCase() };
+  const m = /^\/directory\/([^/]+)\/([^/]+)$/.exec(pathname);
+  const kind = URL_KINDS.find((k) => k === m?.[1]);
+  const guid = m?.[2];
+  if (kind === undefined || guid === undefined || !GUID.test(guid)) return undefined;
+  return { kind, guid: guid.toLowerCase() };
 }
 
-export type ObjectTab = "overview" | "attributes" | "history";
+export type ObjectTab = "members" | "overview" | "attributes" | "history";
 
-/** The tab in the address bar; an unknown or unbuilt one is the Overview. */
-export function objectTabOf(raw: string | null): ObjectTab {
-  return raw === "attributes" || raw === "history" ? raw : "overview";
+/** The tab a kind opens on: a group on its members, every other kind on the Overview. */
+export const defaultTabOf = (kind: ObjectUrlKind): ObjectTab =>
+  kind === "groups" ? "members" : "overview";
+
+/** The tab in the address bar; one the kind does not have is its default. */
+export function objectTabOf(kind: ObjectUrlKind, raw: string | null): ObjectTab {
+  return raw === "attributes" || raw === "history" ? raw : defaultTabOf(kind);
 }
 
 export type ObjectFailureKind =
@@ -129,42 +136,147 @@ const yesNo = (v: boolean | null | undefined): string =>
 const when = (v: string | undefined): string =>
   v === undefined ? t("objNotSet") : formatDateTime(v);
 
-/** The Overview's cards for a user: stored facts only. Office and SID are not in the API, so they are not shown. */
-export function overviewRows(o: DirectoryObject): readonly FactCard[] {
+const scopeLabel = (v: string | undefined): string =>
+  v === "global"
+    ? t("objScopeGlobal")
+    : v === "domain_local"
+      ? t("objScopeDomainLocal")
+      : v === "universal"
+        ? t("objScopeUniversal")
+        : t("objNotKnown");
+const groupTypeLabel = (v: string | undefined): string =>
+  v === "security"
+    ? t("objGroupSecurity")
+    : v === "distribution"
+      ? t("objGroupDistribution")
+      : t("objNotKnown");
+
+const row = (label: string, value: string): FactRow => ({ label, value });
+
+/** The last card of every Overview: where the object sits and when it was read. */
+function directoryCard(o: DirectoryObject, withContainer: boolean): FactCard {
+  return {
+    title: t("objCardDirectory"),
+    rows: [
+      ...(withContainer ? [row(t("objLblContainer"), text(o.parentName))] : []),
+      row(t("objLblConnection"), text(o.connection.name)),
+      row(t("objLblLastSynced"), when(o.lastSyncedAt)),
+    ],
+  };
+}
+
+/**
+ * The Overview's cards: stored facts only, and only those the API answers for the kind. Office is not in
+ * the API, and contacts carry no container, so they are not shown. A group has no Overview.
+ */
+export function overviewRows(kind: ObjectUrlKind, o: DirectoryObject): readonly FactCard[] {
+  // A deleted object keeps no attributes: the header has its name and DN, this card what else is retained.
+  if (o.state === "deleted") return [directoryCard(o, false)];
+  if (kind === "computers") {
+    return [
+      {
+        title: t("objCardComputer"),
+        rows: [
+          row(t("objLblOs"), text(o.operatingSystem)),
+          row(t("objLblEnabled"), yesNo(o.enabled)),
+          row(t("objLblLogon"), text(o.samAccountName)),
+        ],
+      },
+      directoryCard(o, true),
+    ];
+  }
+  if (kind === "contacts") {
+    return [
+      {
+        title: t("objCardContact"),
+        rows: [row(t("objLblMail"), text(o.mail)), row(t("objLblCompany"), text(o.company))],
+      },
+      directoryCard(o, false),
+    ];
+  }
   return [
     {
       title: t("objCardSignIn"),
       rows: [
-        { label: t("objLblEnabled"), value: yesNo(o.enabled) },
-        { label: t("objLblLocked"), value: yesNo(o.locked) },
-        { label: t("objLblPwdExpires"), value: when(o.passwordExpiresAt) },
+        row(t("objLblEnabled"), yesNo(o.enabled)),
+        row(t("objLblLocked"), yesNo(o.locked)),
+        row(t("objLblPwdExpires"), when(o.passwordExpiresAt)),
       ],
     },
     {
       title: t("objCardAccount"),
       rows: [
-        { label: t("objLblLogon"), value: text(o.samAccountName) },
-        { label: t("objLblUpn"), value: text(o.upn) },
-        { label: t("objLblMail"), value: text(o.mail) },
-        { label: t("objLblAcctExpires"), value: when(o.accountExpiresAt) },
+        row(t("objLblLogon"), text(o.samAccountName)),
+        row(t("objLblUpn"), text(o.upn)),
+        row(t("objLblMail"), text(o.mail)),
+        row(t("objLblAcctExpires"), when(o.accountExpiresAt)),
       ],
     },
     {
       title: t("objCardOrg"),
       rows: [
-        { label: t("objLblTitle"), value: text(o.title) },
-        { label: t("objLblDepartment"), value: text(o.department) },
-        { label: t("objLblCompany"), value: text(o.company) },
-        { label: t("objLblManager"), value: text(o.manager) },
+        row(t("objLblTitle"), text(o.title)),
+        row(t("objLblDepartment"), text(o.department)),
+        row(t("objLblCompany"), text(o.company)),
+        row(t("objLblManager"), text(o.manager)),
       ],
     },
-    {
-      title: t("objCardDirectory"),
-      rows: [
-        { label: t("objLblContainer"), value: text(o.parentName) },
-        { label: t("objLblConnection"), value: text(o.connection.name) },
-        { label: t("objLblLastSynced"), value: when(o.lastSyncedAt) },
-      ],
-    },
+    directoryCard(o, true),
   ];
+}
+
+/** The stored attributes of the kind, before the GUID and DN every kind ends with. */
+export function attributeRows(kind: ObjectUrlKind, o: DirectoryObject): readonly FactRow[] {
+  const names = [row(t("objLblDisplayName"), o.displayName), row(t("objLblName"), o.name)];
+  const logon = row(t("objLblLogon"), text(o.samAccountName));
+  switch (kind) {
+    case "groups":
+      return [
+        ...names,
+        logon,
+        row(t("objLblGroupScope"), scopeLabel(o.groupScope)),
+        row(t("objLblGroupType"), groupTypeLabel(o.groupType)),
+      ];
+    case "computers":
+      return [
+        ...names,
+        logon,
+        row(t("objLblOs"), text(o.operatingSystem)),
+        row(t("objLblContainer"), text(o.parentName)),
+      ];
+    case "contacts":
+      return [
+        ...names,
+        row(t("objLblMail"), text(o.mail)),
+        row(t("objLblCompany"), text(o.company)),
+      ];
+    case "users":
+      return [
+        ...names,
+        logon,
+        row(t("objLblUpn"), text(o.upn)),
+        row(t("objLblMail"), text(o.mail)),
+        row(t("objLblTitle"), text(o.title)),
+        row(t("objLblDepartment"), text(o.department)),
+        row(t("objLblCompany"), text(o.company)),
+        row(t("objLblManager"), text(o.manager)),
+        row(t("objLblContainer"), text(o.parentName)),
+      ];
+  }
+}
+
+/** The line under the name: the kind, then what tells this object apart. */
+export function identityLine(kind: ObjectUrlKind, o: DirectoryObject): string {
+  const parts: Record<ObjectUrlKind, readonly (string | undefined)[]> = {
+    users: [t("objTypeUser"), o.samAccountName, o.upn ?? o.mail],
+    groups: [
+      t("objTypeGroup"),
+      o.samAccountName,
+      o.groupScope === undefined ? undefined : scopeLabel(o.groupScope),
+      o.groupType === undefined ? undefined : groupTypeLabel(o.groupType),
+    ],
+    computers: [t("objTypeComputer"), o.samAccountName, o.operatingSystem],
+    contacts: [t("objTypeContact"), o.mail, o.company],
+  };
+  return parts[kind].filter((x) => x !== undefined && x !== "").join(" · ");
 }

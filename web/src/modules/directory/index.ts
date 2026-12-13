@@ -7,12 +7,14 @@ import { UserSearchPage } from "./user-search-page";
 
 const USERS_PATH = "/directory/users";
 
-/** The directory web module: user search (T-0670), the full search results page (T-1100) and the user object page (M2a-F4). Its ID equals the server module and OpenAPI tag. */
+/** The directory web module: user search (T-0670), the full search results page (T-1100) and the object page for users, groups, computers and contacts (M2a-F4). Its ID equals the server module and OpenAPI tag. */
 export const directoryModule: WebModule = {
   id: "directory",
   register(r) {
     r.route({ path: USERS_PATH, component: UserSearchPage });
-    r.route({ path: `${USERS_PATH}/*`, component: ObjectPage });
+    for (const kind of ["users", "groups", "computers", "contacts"]) {
+      r.route({ path: `/directory/${kind}/*`, component: ObjectPage });
+    }
     r.route({ path: SEARCH_PATH, component: SearchResultsPage });
     r.nav({ id: "directory.users", label: t("navUsers"), route: USERS_PATH });
     r.palette({

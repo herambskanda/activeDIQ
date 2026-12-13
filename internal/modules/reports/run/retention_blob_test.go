@@ -72,6 +72,8 @@ func (failSweeper) Sweep(context.Context) (blob.SweepResult, error) {
 	return blob.SweepResult{}, errors.New("disk")
 }
 
+func (failSweeper) Delete(context.Context, tenant.ID, string) error { return errors.New("disk") }
+
 func TestSweepBlobsNilAndFailure(t *testing.T) {
 	if err := (&Service{}).sweepBlobs(context.Background()); err != nil {
 		t.Fatal(err)

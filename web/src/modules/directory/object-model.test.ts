@@ -30,10 +30,10 @@ describe("objectRouteOf", () => {
 
 describe("objectTabOf", () => {
   it("defaults to overview and knows only the built tabs", () => {
-    expect(objectTabOf(null)).toBe("overview");
-    expect(objectTabOf("attributes")).toBe("attributes");
-    expect(objectTabOf("history")).toBe("history");
-    expect(objectTabOf("zzz")).toBe("overview");
+    expect(objectTabOf("users", null)).toBe("overview");
+    expect(objectTabOf("users", "attributes")).toBe("attributes");
+    expect(objectTabOf("users", "history")).toBe("history");
+    expect(objectTabOf("users", "zzz")).toBe("overview");
   });
 });
 
@@ -73,7 +73,7 @@ describe("overviewRows", () => {
   } as const;
   it("shows what is stored and says 'Not known' or 'Not set' for what is not, never a guess", () => {
     const rows = Object.fromEntries(
-      overviewRows(base).flatMap((c) => c.rows.map((r) => [r.label, r.value])),
+      overviewRows("users", base).flatMap((c) => c.rows.map((r) => [r.label, r.value])),
     );
     expect(rows["Enabled"]).toBe("Not known");
     expect(rows["Locked"]).toBe("Not known");
@@ -82,11 +82,27 @@ describe("overviewRows", () => {
   });
   it("shows booleans as Yes and No", () => {
     const rows = Object.fromEntries(
-      overviewRows({ ...base, enabled: true, locked: false }).flatMap((c) =>
+      overviewRows("users", { ...base, enabled: true, locked: false }).flatMap((c) =>
         c.rows.map((r) => [r.label, r.value]),
       ),
     );
     expect(rows["Enabled"]).toBe("Yes");
     expect(rows["Locked"]).toBe("No");
+  });
+});
+
+describe("the other kinds", () => {
+  it("names each kind from the address", () => {
+    const guid = "3f9c1e52-7a4b-4d0e-9b1a-0c5e8d2a6f10";
+    for (const kind of ["groups", "computers", "contacts"]) {
+      expect(objectRouteOf(`/directory/${kind}/${guid}`)).toEqual({ kind, guid });
+    }
+    expect(objectRouteOf(`/directory/ous/${guid}`)).toBeUndefined();
+  });
+
+  it("opens a group on Members and never shows it an Overview", () => {
+    expect(objectTabOf("groups", null)).toBe("members");
+    expect(objectTabOf("groups", "overview")).toBe("members");
+    expect(objectTabOf("computers", "members")).toBe("overview");
   });
 });

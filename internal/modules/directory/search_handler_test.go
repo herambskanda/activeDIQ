@@ -246,7 +246,7 @@ func TestSearchDirectoryMapsTheAnswer(t *testing.T) {
 	n := 1
 	guid := "aaaaaaaa-0000-4000-8000-00000000000a"
 	hit := search.Hit{Type: reportsql.TypeUser, Object: guid, DisplayName: "Priya Raman", Class: reportsql.ClassPrefix,
-		Highlights: []search.Highlight{{Field: "displayName", Start: 0, Length: 5}}, DN: "CN=Priya Raman,DC=lab,DC=test", Domain: "lab.test", Status: []search.Chip{{Kind: search.ChipDeleted}}}
+		Highlights: []search.Highlight{{Field: "displayName", Start: 0, Length: 5}}, DN: "CN=Priya Raman,DC=lab,DC=test", Domain: "lab.test", Status: []search.Chip{{Kind: search.ChipDeleted}}, ManagedServiceAccount: true}
 	t.Run("normal", func(t *testing.T) {
 		f := &fakeSearch{res: search.Result{AsOf: time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC),
 			Groups: []search.Group{{Type: reportsql.TypeUser, Items: []search.Hit{hit}, Count: &n, More: true, NextCursor: "c1"}, {Type: reportsql.TypeGroup}}}}
@@ -270,6 +270,9 @@ func TestSearchDirectoryMapsTheAnswer(t *testing.T) {
 		chips := item["status"].([]any)
 		if item["matchClass"] != "prefix" || len(chips) != 1 || chips[0].(map[string]any)["kind"] != "deleted" || item["distinguishedName"] != hit.DN {
 			t.Errorf("item = %v", item)
+		}
+		if item["managedServiceAccount"] != true {
+			t.Errorf("gMSA flag = %v", item["managedServiceAccount"])
 		}
 		if got["asOf"] == nil {
 			t.Error("asOf missing")

@@ -248,7 +248,7 @@ describe("SearchResultsPage", () => {
     expect(calls[0]?.body).toEqual({ q: "pay", groupLimit: 50 });
   });
 
-  it("links a user to the user search and links no other kind", async () => {
+  it("links every kind to its object page", async () => {
     respond = () =>
       json(
         200,
@@ -263,7 +263,12 @@ describe("SearchResultsPage", () => {
       );
     await mount("/search?q=x");
     const anchors = [...container.querySelectorAll("tbody a")] as HTMLAnchorElement[];
-    expect(anchors.map((a) => a.getAttribute("href"))).toEqual([`/directory/users/${guid(1)}`]);
+    expect(anchors.map((a) => a.getAttribute("href"))).toEqual([
+      `/directory/users/${guid(1)}`,
+      `/directory/groups/${guid(901)}`,
+      `/directory/computers/${guid(902)}`,
+      `/directory/contacts/${guid(903)}`,
+    ]);
     expect(rows()).toHaveLength(4);
     // No anchor anywhere on the page leads to a path no module registered.
     const registered = collectContributions([directoryModule]).routes.map((r) => r.path);

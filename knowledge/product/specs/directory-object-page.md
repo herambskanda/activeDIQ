@@ -1,7 +1,7 @@
 ---
 title: "Spec: Object page and history timeline (ADM-005, ADM-003 link-through)"
 date: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-13
 status: draft
 owner: heramb
 author: solution-architect
@@ -87,33 +87,33 @@ Made in the plan, adopted here. D1 to D3 and the not-found deviation carry the s
 | --- | --- | --- |
 | D1 | **One scope path, no hand-written scope SQL.** The history is built by a new `CompileObjectHistory` in `internal/platform/store/reportsql/object_history.go` (a fixed template over `planScope` and `scopePredicate`, values bound, identifiers checked once, like `CompileSearch` and `CompileTree`), because `Compile` has no keyset and the change dataset has no `t` anchor. The object read uses `reportsql.Compile` over the existing per-kind datasets with a private unregistered definition and the GUID as subject; `Datasets()` does not change. A deleted object falls back to the object row from the history statement (header plus state deleted). A source scan fails the build if any other package forms scope SQL. No new permission | One renderer decides who sees what (ADR-0011) |
 | D2 | **Scope-miss equals missing.** Out of scope, nonexistent, another tenant and wrong kind in the URL all return the same 404 problem. Equal means equal once the per-request `instance` and `traceId` are removed | No existence oracle (LF-39) |
-| D3 | **History trims by the object's current row**, as the change dataset does (`datasets_changes.go:37`), not by ancestry recorded at change time. A moved object that is now out of scope hides all its history. A deleted object keeps its last ancestry, so a caller who lost scope loses it | One rule is safer than two; migration 0078 says rows are shown only through the object's current scope anchor |
+| D3 | **History trims by the object's current row**, as the change dataset does (`datasets_changes.go:37`), not by ancestry recorded at change time. A moved object that is now out of scope hides all its history. A deleted object keeps its last ancestry, so a caller who lost scope loses it. **A stored historical DN is trimmed further** (user decision, 2026-12-13): an object moved into a caller's scope brings its earlier rows, but a moved or renamed row's `dn` is given only to an estate-wide caller, one who holds the object's whole domain (naming context) with no exclude in every scope layer (assignments, automation policy, API token). Everyone else gets `dn` null and `q` does not match it; a subtree or one-level root never counts, even on the domain head (fail closed). The rows, the header's current DN and the counts do not change | One rule is safer than two; migration 0078 says rows are shown only through the object's current scope anchor. An old DN names folders the current row does not, so the current row cannot admit it |
 | D4 | **No actor for native changes.** `actor` is `{kind: notRecorded}` for native rows and `{kind: activediq, principal}` for linked rows. The screen says "Made outside activeDIQ (the directory does not record who)" | DM-18.I3 |
 | D5 | **Attribute names only.** Credential and permission rows show names, never values | The table stores no values |
 | D6 | **Cursor paging**, newest first on `(observed_at DESC, change_id DESC)`. The cursor is opaque, signed with the existing cursor key under the purpose label `directory.object-history`, and bound to tenant, object, filters and the scope fingerprint. Page 50, maximum 100 | A search cursor cannot be replayed as a history cursor, nor the reverse |
 | D7 | **Addressing.** `/directory/{kind}/{guid}[/{tab}]` with kind in users, groups, computers, contacts and an optional `?connection=`. A search hit carries no connection id, so search is untouched. Without `connection`, when two admitted live rows share the GUID the newest is chosen and `ambiguous: true` is returned; the page shows a one-line note. Four prefix routes (the router has only a trailing `/*` form). A URL kind that does not match the stored kind is a 404 (`users` covers `user` and `inetorgperson`) | Same rule as `getExplorerNode` |
 | D8 | **Reads are not audited**, like search | Volume, and no secret is shown |
 | D9 | **No migration.** `directory_object_changes_by_object` serves the query; S3 adds one index migration only if its plan check shows a sort node on a large object | |
-| D10 | **No previous DN.** A moved or renamed row shows "Moved to `<dn>`" or "Renamed; now `<dn>`" from the one stored DN. Nothing is computed with LAG | The first move after the baseline has no earlier row; a column is a migration and a new ticket |
+| D10 | **No previous DN.** A moved or renamed row shows "Moved to `<dn>`" or "Renamed; now `<dn>`" from the one stored DN, or just "Moved" or "Renamed" when `dn` is null (D3). Nothing is computed with LAG | The first move after the baseline has no earlier row; a column is a migration and a new ticket |
 | D11 | **Deviation from the plan: the type facet is `changeKind`, not `kind[]`.** `kind` is already the path parameter of both routes, and the contract dialect has no `style` or `explode` keyword, so a repeatable `kind[]` cannot be expressed. The facet is the repeatable query parameter `changeKind` (values of `ObjectChangeKind`; an unknown value is 400 `kind_invalid`). `DirectoryObject.locked` is required and nullable (null: the kind has no such state or the sync did not read the inputs), because the dialect bans an optional nullable member | The plan text and the contract differ in one name; this records which one is built (S1 review, minor) |
 
 ## 6. API
 
 Contract: `api/openapi/modules/directory.yaml` (tag `directory`, `x-permission: directory.read`, `x-activediq-stability: preview`, class read).
-Generated: `internal/modules/directory/api/*.gen.go`, `web/src/api/schema.gen.d.ts`. In S1 the three handlers answer 501 (`object_pending.go`); S2 and S3 replace them.
+Generated: `internal/modules/directory/api/*.gen.go`, `web/src/api/schema.gen.d.ts`.
 
 | operationId | Route | Answers |
 | --- | --- | --- |
 | `getDirectoryObject` | `GET /directory/objects/{kind}/{objectGuid}?connection=` | 200 `DirectoryObject`: kind, guid, connection (id, name), state live or deleted, display name, name, sAMAccountName, UPN, mail, SID, last DN as text, enabled, locked, password and account expiry, parent container name, last synced time, per-kind fields (user title, department, office, manager name when in scope; group scope and type; computer operating system; contact company), `asOf`, `stale` (connection names from the freshness label), `ambiguous` |
 | `listDirectoryObjectHistory` | `GET /directory/objects/{kind}/{objectGuid}/history?connection=&cursor=&limit=&changeKind=&q=` | 200 `ObjectHistory`: `object` header (kind, state, name, last DN), `items` of `ObjectChange`, `nextCursor`, `retention`, `ambiguous` |
-| `listDirectoryGroupMembers` | `GET /directory/objects/groups/{objectGuid}/members?connection=&view=direct\|effective` | 200 `GroupMembers`: `directCount`, `effectiveCount` (both in scope), first 100 `items` (name, kind, enabled, `viaPath`), `more`, `asOf`, `ambiguous` |
+| `listDirectoryGroupMembers` | `GET /directory/objects/groups/{objectGuid}/members?connection=&view=direct\|effective` | 200 `GroupMembers`: `directCount`, `effectiveCount` (both in scope; both null, with no `items`, when the membership is too large to list), first 100 `items` (name, kind, enabled, `viaPath`), `more`, `asOf`, `ambiguous` |
 
 Notes on the contract against the plan:
 
 - The type facet is the query parameter **`changeKind`** (repeatable), not `kind[]` as the plan wrote: `kind` is already the path parameter, and the contract dialect has no `style` or `explode` keyword. Values are the `ObjectChangeKind` enum; an unknown value is 400 `kind_invalid`.
-- `ObjectChange` has `changeId`, `source` (`change` now; `audit` reserved, cut 1), `changeKind`, `attributesChanged` (names), `observedAt`, `actor`, `dn` (after the change, moved and renamed rows only, else null), and four member counts: `membersAdded`, `membersRemoved`, `membersAddedOutOfScope`, `membersRemovedOutOfScope` (the last two are counts, never names).
+- `ObjectChange` has `changeId`, `source` (`change` now; `audit` reserved, cut 1), `changeKind`, `attributesChanged` (names), `observedAt`, `actor`, `dn` (after the change, moved and renamed rows of an estate-wide caller only (D3), else null), and four member counts: `membersAdded`, `membersRemoved`, `membersAddedOutOfScope`, `membersRemovedOutOfScope` (the last two are counts, never names).
 - `retention` is `{policy: sinceFirstSync, since}`: the screen words it "History is kept from the first sync of this domain" (retention partitioning is not built, migration 0078).
-- Optional fields are absent, not null (the contract bans optional-and-nullable); the one exception is `locked`, required and nullable (D11). The page shows "Not set" for an absent field.
+- Optional fields are absent, not null (the contract bans optional-and-nullable); the exceptions are required and nullable: `locked` (D11) and the group members' `directCount` and `effectiveCount` (too large to list). The page shows "Not set" for an absent field.
 - Errors, all problem+json: 400 with `errors[].code` in `cursor_invalid`, `limit_invalid`, `kind_invalid`, `guid_invalid`, `connection_invalid`; 401; 403 without `directory.read` or for a token principal (same refusal as search); 404 `not_found` (D2); 429; 503 with a trace ID. The GUID is parsed to a UUID, never concatenated. A GET has no body, so no Idempotency-Key.
 - Each response carries only fields the page renders.
 
@@ -219,6 +219,9 @@ Direct or Effective toggle with both counts. Effective rows show the via path. D
 "Showing 100 of N" when `more`. Members outside the caller's scope are neither named nor counted in the list. Circular nesting display, well-known SID
 labels and ranged retrieval for 3,000+ members are not built (cut 3).
 
+Too large: when the group's closure is over the row budget, `directCount` and `effectiveCount` are null and `items` is empty. The tab says
+"Membership is too large to list" and shows no toggle, count or row, so nothing is claimed.
+
 ### 8.5 History
 
 ```
@@ -245,7 +248,7 @@ Wording (IA 6.6, the rows we have data for):
 | Native (actor notRecorded) | "`<what>` -- observed HH:MM -- who: not recorded (needs DC event collection, M3)" |
 | created, deleted | "Created" or "Deleted in the directory" |
 | edited | "Edited: `<attribute names>`" |
-| moved, renamed | "Moved to `<dn>`" or "Renamed; now `<dn>`" (D10) |
+| moved, renamed | "Moved to `<dn>`" or "Renamed; now `<dn>`" (D10); "Moved" or "Renamed" when `dn` is null (D3) |
 | credential, permissions | "Credential changed: `<attribute names>`" and "Permissions changed: ...". Names only (D5) |
 | unknown | "Change not classified: `<attribute names>`" |
 | Group row | "N members added, M removed (K not shown)" from the four counts |
@@ -286,7 +289,8 @@ navigable, Copy buttons are real buttons, focus is visible, and the page meets W
 
 | Caller | ChangeRecords (observed by sync) | AuditEvents (DM-80) |
 | --- | --- | --- |
-| Holds `directory.read` and the object is in scope | All rows of the object, trimmed by the object's current row (D3). Rows made through activeDIQ show the principal; native rows show "not recorded". Group rows count in-scope members and count out-of-scope members without naming them | **Not shown** (cut 1): audit read is a separate permission and scope. `ObjectChange.source` carries `audit` in the contract so rows can be added without a breaking change |
+| Holds `directory.read` on the object's whole domain with no exclude in every scope layer (estate-wide), object in scope | All rows of the object, trimmed by the object's current row (D3). Moved and renamed rows carry their DN and `q` matches it. Rows made through activeDIQ show the principal; native rows show "not recorded". Group rows count in-scope members and count out-of-scope members without naming them | **Not shown** (cut 1): audit read is a separate permission and scope. `ObjectChange.source` carries `audit` in the contract so rows can be added without a breaking change |
+| Holds `directory.read`, object in scope through anything narrower (OU root, exclude, narrower policy or token) | The same rows and counts, but moved and renamed rows have `dn` null and `q` does not match a DN (D3) | **Not shown** (cut 1) |
 | Holds `directory.read`, object out of scope or moved out of scope | Nothing: the same 404 as a missing object (D2, D3) | Nothing |
 | Lacks `directory.read`, or a token principal | 403 on the route; no object information | Nothing |
 | Another tenant | The same 404 | Nothing |
@@ -303,7 +307,7 @@ shown") do not exist yet: there is no reveal feature in M2a. Credential and perm
 | FR-03 | The history read MUST page newest first by `(observed_at, change_id)` with a signed cursor bound to tenant, object, filters and scope (D6) | ADM-005 |
 | FR-04 | The history MUST be trimmed by the object's current row through `CompileObjectHistory` (D1, D3) | ADM-005 |
 | FR-05 | Every row MUST carry an actor; native rows MUST be `notRecorded` and MUST name no one (D4) | ADM-005 |
-| FR-06 | No attribute value and no previous DN MUST be returned (D5, D10) | ADM-005 |
+| FR-06 | No attribute value and no previous DN MUST be returned (D5, D10), and a historical DN MUST be returned or matched by `q` only for an estate-wide caller (D3) | ADM-005 |
 | FR-07 | Members out of scope MUST be counted, never named | ADM-005 |
 | FR-08 | The group members read SHOULD return the first 100 with scoped counts and `more` | ADM-005 |
 | FR-09 | The page MUST show Loading, Stale, Deleted, Not readable or not found, History empty and Error as in 8.6, with no control that does nothing | ADM-005 |
@@ -322,7 +326,7 @@ D1, D2, D3 and the not-found deviation are accepted provided the conditions belo
 | --- | --- | --- |
 | D1 one scope path | Accepted | A new compiler on the scope path is the highest-risk code in the feature, so it is mandatory-review (S3) and constrained to call the shared `planScope` and `scopePredicate`. The source-scan fitness test (AC32e) makes a second renderer a build failure |
 | D2 scope-miss equals missing | Accepted | `writeProblem` sets `instance` to the request path and `traceId` per request, so the only differences are those two; the test strips them. The 404 must not depend on a branch that costs different time: one statement, scope in the statement, and no separate "exists?" lookup |
-| D3 current-row trim | Accepted | Fail closed: a move out of scope hides all history, and a deleted object keeps its last ancestry. It matches the report dataset and migration 0078, so there is one rule. Cost: a caller who loses scope also loses history recorded while it was in scope, which is the safe direction |
+| D3 current-row trim | Accepted | Fail closed: a move out of scope hides all history, and a deleted object keeps its last ancestry. It matches the report dataset and migration 0078, so there is one rule. Cost: a caller who loses scope also loses history recorded while it was in scope, which is the safe direction. **Added 2026-12-13:** the move-in direction was not examined at S1: an object moved into scope showed earlier DNs naming folders outside it. Fixed by the DN gate of D3, decided in the compiler from the scope plan. Not covered by this gate: the change report dataset and its export still show stored DNs under the current-row rule |
 | Not-found deviation (IA line 443) | Accepted for object deep links only | "You do not have access to this object" for a missing object is slightly untrue but reveals nothing, and stops a URL probing the directory. The permission-level 403 (no `directory.read`) stays, because it says nothing about any object. The deviation is not extended to lists or search |
 
 Conditions the build must meet (each becomes a named test):
@@ -334,7 +338,7 @@ Conditions the build must meet (each becomes a named test):
 5. **C5, logs.** No GUID-to-name mapping, DN or filter text in a log line; trace IDs only. Errors never echo `q`, a cursor or a DN.
 6. **C6, cursor.** Purpose-bound signature, tenant, object, filters and scope fingerprint; a mismatch is 400 `cursor_invalid` and reads nothing (AC7, AC24).
 
-Threat notes the build tests: existence oracle (AC2), history leak after a move (AC8), DN leak (C4), credential values (AC11), cursor forgery or replay (AC7, AC24), cross-tenant (AC3), deleted object loses scope (D3), group members through `Compile` (AC33), filter text is a bound `LikePattern` (AC31).
+Threat notes the build tests: existence oracle (AC2), history leak after a move (AC8, AC38), DN leak (C4), credential values (AC11), cursor forgery or replay (AC7, AC24), cross-tenant (AC3), deleted object loses scope (D3), group members through `Compile` (AC33), filter text is a bound `LikePattern` (AC31).
 Safe primitives: SQL only through `reportsql` and parameter binding; the GUID is parsed to a UUID; no LDAP filter or DN is built (the page reads the inventory).
 Secrets: none touched. Privilege: `directory.read` only, and no AD right is needed because nothing is read live.
 
@@ -409,12 +413,13 @@ Test paths are repo-relative; "pg" tests need Postgres. S1 delivers 26 to 28 and
 | 35 | A group change with 3 members added, 1 out of scope: counts 2 and 1 not shown, no name out of scope | `TestListObjectChanges_MemberCounts` |
 | 36 | A stale connection: the Stale banner names it and shows the last sync time | `object-page.test.tsx` |
 | 37 | Security conditions C1 to C3: freshness scoped to the object, parent name from the object's own row, `ambiguous` counts admitted rows only | `TestObjectServiceFreshnessIsScopedToTheObject` (`object_handler_test.go`), `TestReadObject_ParentNameNotFromHiddenParent`, `TestReadObject_Ambiguous` (its last case: one admitted connection is not ambiguous) (pg) |
+| 38 | An object moved into a caller's scope: a caller narrower than the whole domain (OU root, exclude, policy or token) gets the earlier moved and renamed rows with `dn` null and `q` on the old folder matches nothing; an estate-wide caller sees both DNs and finds them (D3). The rows read "Moved" and "Renamed" | `TestListObjectChanges_HistoricalDNHiddenFromScopedCallers` (pg), `TestCompileObjectHistory_HistoricalDNGate`, `object-history.test.tsx` |
 
 ## 15. Slices and tickets
 
 | Slice | Delivers | Ticket |
 | --- | --- | --- |
-| S1 | This spec, the contract, regenerated models, 501 stubs, the security review | T-2467 (all three AC) |
+| S1 | This spec, the contract, regenerated models, the security review | T-2467 (all three AC) |
 | S2 | Object read (`internal/directory/inventory/object.go`), handler, Tabs and Breadcrumb, the users page with Overview, Attributes and the states | T-2468 (users) |
 | S3 | `CompileObjectHistory`, `ListObjectChanges`, handler, signed cursor, filters, counts, fitness scan. API only | T-2467 (the backend ticket its AC3 asks for) |
 | S4 | History tab, wording, filter box, type facet, paging, group count rows, Recent changes | T-2469 |
@@ -443,3 +448,4 @@ source of the IA's 3,000-member guidance (cut 3).
 ## Changelog
 
 - 2026-12-09: first draft (M2a-F4 S1).
+- 2026-12-13: historical DNs of moved and renamed rows are shown to estate-wide callers only (user decision): D3, D10, sections 6, 8.5, 9, 10, 11, acceptance 38.
