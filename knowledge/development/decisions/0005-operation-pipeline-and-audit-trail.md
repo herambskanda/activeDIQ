@@ -1272,3 +1272,16 @@ carry no attribute (the connector refuses one for these kinds), so they were rep
 - A true no-change returns **no step** (the operation ends `no_change`). Plan does this for unlock, enable and disable.
 - An Action whose step has an empty Diff must set the marker; `TestNoUnmarkedEmptyDiffSteps` fails for a registered ad Action that does not.
 - Audit events of these kinds name the kind and the target, with no attribute rows. Digests and the connector contract are unchanged.
+
+## Amendment 2026-12-13 (M2b): Verify alerts reach SIEM sinks through `audit.forward`
+
+Ratified 2026-12-13. It also records the rule 13 entry of `operation/opalert` (in the `dag` block above).
+
+Rule 7's "every EP-9 sink" is met for SIEM sinks by `audit.forward`, with no separate alert sink, provided that:
+
+- (a) every path that raises a Verify alert (inline, deferred read-back, superseded attempt) writes in the deciding transaction an audit event carrying reason, objects with bases or `unclassified`, source, DC, operation, step and initiator chain;
+- (b) the forwarder sends it with the alert's severity, and no destination setting lowers or filters it;
+- (c) delivery is at least once only as far as the transport acknowledges: syslog does not, so a record on a connection that then fails can be lost (accepted residual);
+- (d) a sink that is behind or failing alerts tenant owners (rule 11), an M2-exit item.
+
+As built: the sink is `notify/syslog.Forwarder`; syslog severity is 2 for `alert_severity` `critical`, 3 for `high`, 6 otherwise. A forwarded record carries personal values as references and commitments only, not in clear (rule 11 "Personal values" and the `pseudonymous` setting are not built).

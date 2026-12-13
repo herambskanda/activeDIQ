@@ -73,16 +73,23 @@ func verifyOptions(src client.ConnectorSource) ([]client.Option, error) {
 // genesis head and checkpoint key (ADR-0005 rule 11), and registers the audit jobs with the
 // checkpoint cadence started by the initialiser. It runs on every start; every step is idempotent.
 // Nothing here is fabricated: keys come from the unlocked KEK provider, and a failure stops boot.
-func bootstrapTenant(ctx context.Context, cfg config.Config, db *store.DB, ch *audit.Chainer, kekp keys.Provider, jreg *jobs.Registry) (tid tenant.ID, _ error) {
+func bootstrapTenant(ctx context.Context, cfg config.Config, db *store.DB, ch *audit.Chainer, kekp keys.Provider, jreg *jobs.Registry, siem ...*siemForward) (tid tenant.ID, _ error) {
 	ks := keys.NewStore(kekp)
 	cp := audit.NewCheckpointer(ch, ks.KeySource())
 	holder := cfg.InstanceID
 	if holder == "" {
 		holder = "server"
 	}
-	aj, err := audit.RegisterJobs(audit.JobsConfig{DB: db, Checkpointer: cp, Registry: jreg, Holder: holder})
+	jc := audit.JobsConfig{DB: db, Checkpointer: cp, Registry: jreg, Holder: holder}
+	for _, f := range siem {
+		jc.Sinks = f.sinks
+	}
+	aj, err := audit.RegisterJobs(jc)
 	if err != nil {
 		return tid, fmt.Errorf("server: audit jobs: %w", err)
+	}
+	for _, f := range siem {
+		f.jobs = aj
 	}
 	cp.StartCadenceOnInit(aj.ScheduleCheckpoint)
 	ictx, cancel := context.WithTimeout(ctx, time.Minute)

@@ -44,6 +44,8 @@ var human = authority.Chain{Requester: authority.Principal{ID: "u1", Kind: autho
 
 var other tenant.ID
 
+func noSchedule(context.Context, store.Tx, tenant.ID, string) error { return nil }
+
 func each(t *testing.T, fn func(t *testing.T, s *Store, ten tenant.ID, snk *sink, db *store.DB)) {
 	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
 		d := srv.NewMigratedDatabase(t)
@@ -55,7 +57,7 @@ func each(t *testing.T, fn func(t *testing.T, s *Store, ten tenant.ID, snk *sink
 		}
 		t.Cleanup(db.Close)
 		snk := &sink{}
-		s, err := NewStore(db, snk)
+		s, err := NewStore(db, snk, noSchedule)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -189,7 +191,7 @@ func TestRealChainerRecordsEvents(t *testing.T) {
 		if err := db.WithTenant(ctx, ten, func(ctx context.Context, tx store.Tx) error { return cp.InitTenant(ctx, tx, ten) }); err != nil {
 			t.Fatal(err)
 		}
-		s, _ := NewStore(db, ch)
+		s, _ := NewStore(db, ch, noSchedule)
 		v, err := s.Create(ctx, ten, Spec{Host: "10.0.0.5", Transport: TCP, PlaintextOptIn: true}, human, "req-1")
 		if err != nil {
 			t.Fatal(err)
@@ -301,7 +303,7 @@ func TestReplayedUpdateCannotChangeRowWithoutAuditEvent(t *testing.T) {
 		if err := db.WithTenant(ctx, ten, func(ctx context.Context, tx store.Tx) error { return cp.InitTenant(ctx, tx, ten) }); err != nil {
 			t.Fatal(err)
 		}
-		s, _ := NewStore(db, ch)
+		s, _ := NewStore(db, ch, noSchedule)
 		a := Spec{Host: "siem.example.com"}
 		x := Spec{Host: "attacker.example.com"}
 		v, err := s.Create(ctx, ten, a, human, "req-create")

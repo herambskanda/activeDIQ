@@ -209,7 +209,12 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	}
 	var tags []apihost.TagHandlers
 	// The SIEM destination routes (siem.destination.manage). The audit chainer is the store's sink.
-	siem, err := syslog.NewStore(db, ok.Chainer)
+	forwarder, err := syslog.NewForwarder(db, mailEgress)
+	if err != nil {
+		return err
+	}
+	forward := &siemForward{sinks: forwarder.Resolve}
+	siem, err := syslog.NewStore(db, ok.Chainer, forward.schedule)
 	if err != nil {
 		return err
 	}
@@ -291,9 +296,13 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 		return err
 	}
 	// The tenant, its data key and its audit genesis exist before anything listens or the worker claims.
-	tid, err := bootstrapTenant(ctx, cfg, db, ok.Chainer, kekp, jreg)
+	tid, err := bootstrapTenant(ctx, cfg, db, ok.Chainer, kekp, jreg, forward)
 	if err != nil {
 		return err
+	}
+	// Destinations configured before this start (M2b S5): their forwarding is scheduled for every tenant.
+	if err := provision.EachTenant(ctx, db, siem.ScheduleExisting); err != nil {
+		return fmt.Errorf("server: schedule audit forwarding: %w", err)
 	}
 	// The fleet Enroller (T-0716): the console's key source, the alert queue and the install's tenant.
 	// A key source that cannot serve the tenant stops startup here.
