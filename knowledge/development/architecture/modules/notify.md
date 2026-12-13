@@ -63,7 +63,7 @@ writes through `settings.Store` inside the runner's transaction.
 
 ## Web module
 
-None yet.
+`web/src/modules/settings`: the Mail settings screen at `/settings/mail` (nav and palette, `notify.settings.read`). It reads `getNotifySettings`, saves with `updateNotifySettings` and then, only when a password was typed, `setNotifyCredentials`; both behind the step-up prompt. The password is held only while the drawer is open. The report schedule sheet (reports module) shows a note with a link here when the read says no relay is set.
 
 ## Security notes
 
@@ -116,3 +116,4 @@ retry) with one of these codes, besides the sender's `mail.Code*` values and the
 The lab sink is Mailpit (`lab/docker-compose.yml`, service `mail-sink`, pinned by digest). `lab/e2e/boot-lab-server.sh up`
 starts it, writes a per-run CA (`lab/bin/mail-sink-tls.sh`) and puts the two settings above, `ADIQ_MAIL_SMTP_HOST`,
 `ADIQ_MAIL_SMTP_PORT` and `ADIQ_MAIL_API` in the env file it prints; `lab/e2e/mail-sink.sh` reads and clears the mailbox.
+- 2026-12-13 · M2a-F5 S6 · web module `settings` (Mail settings screen).
