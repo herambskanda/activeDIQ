@@ -1,18 +1,13 @@
 package directory_test
 
 import (
-	"context"
-	"errors"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/skenzeriq/activediq/internal/modules/directory"
-	"github.com/skenzeriq/activediq/internal/modules/directory/api"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
-	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
 )
 
 // Contract tests of the object page reads (M2a-F4 S1, spec directory-object-page.md): getDirectoryObject,
@@ -177,26 +172,6 @@ func TestObjectResponsesCarryAmbiguityAndFreshness(t *testing.T) {
 	}
 }
 
-// Until S5 lands the member read, the operation answers 501 and never a made-up list.
-func TestGroupMembersAnswersNotImplementedUntilItsSliceLands(t *testing.T) {
-	h := directory.Handlers{}
-	ctx := context.Background()
-	for name, call := range map[string]func() error{
-		"members": func() error {
-			_, err := h.ListDirectoryGroupMembers(ctx, api.ListDirectoryGroupMembersInput{})
-			return err
-		},
-	} {
-		var p *apitypes.Problem
-		if err := call(); !errors.As(err, &p) || p.Status != 501 {
-			t.Errorf("%s: want a 501 problem, got %v", name, err)
-		}
-	}
-}
-
-// AC26 to AC28 (plan M2a-F4 section 10): the spec defines each operation by objectGuid with its route, the
-// not-found rule, the History rows each caller sees, and the slices that build it. The spec and the contract
-// must not drift apart: every operation and route the contract serves is named in the spec.
 func TestGetDirectoryObject_ContractMatchesSpec(t *testing.T) {
 	raw, err := os.ReadFile("../../../knowledge/product/specs/directory-object-page.md")
 	if err != nil {

@@ -84,6 +84,8 @@ var objectKinds = map[string]objectKindSpec{
 // catalog do not change, and no scope SQL is written in this package.
 type ObjectReader struct {
 	byKind map[string]objectDataset
+	// members is the group_members dataset of ReadGroupMembers.
+	members objectDataset
 }
 
 type objectDataset struct {
@@ -106,6 +108,7 @@ func NewObjectReader(sch reportsql.Schema) (*ObjectReader, error) {
 		}
 		srcs = append(srcs, d)
 	}
+	srcs = append(srcs, byID[DatasetGroupMembers])
 	reg, err := reportsql.NewRegistry(reportsql.Options{Schema: sch, SecretKey: SecretKey}, srcs...)
 	if err != nil {
 		return nil, fmt.Errorf("inventory: object datasets: %w", err)
@@ -118,6 +121,11 @@ func NewObjectReader(sch reportsql.Schema) (*ObjectReader, error) {
 		}
 		r.byKind[url] = objectDataset{spec: spec, src: byID[spec.dataset], ds: ds}
 	}
+	ds, ok := reg.Dataset(DatasetGroupMembers)
+	if !ok {
+		return nil, fmt.Errorf("inventory: object dataset %q missing", DatasetGroupMembers)
+	}
+	r.members = objectDataset{src: byID[DatasetGroupMembers], ds: ds}
 	return r, nil
 }
 

@@ -2824,10 +2824,10 @@ func (v *GroupMember) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 type GroupMembers struct {
 	Ambiguous *bool               `json:"ambiguous,omitzero"`
 	AsOf      *apitypes.Timestamp `json:"asOf"`
-	// Direct members the caller may see.
-	DirectCount int64 `json:"directCount"`
-	// Effective (nested) members the caller may see.
-	EffectiveCount int64         `json:"effectiveCount"`
+	// Direct members the caller may see. Null when the membership is too large to list; items is then empty and nothing was counted.
+	DirectCount *int64 `json:"directCount"`
+	// Effective (nested) members the caller may see. Null when the membership is too large to list; items is then empty and nothing was counted.
+	EffectiveCount *int64        `json:"effectiveCount"`
 	Items          []GroupMember `json:"items"`
 	// True when members beyond the first 100 exist.
 	More bool `json:"more"`
@@ -2870,26 +2870,12 @@ func (v *GroupMembers) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 				return err
 			}
 		case "directCount":
-			null, err := apitypes.TakeNull(d)
-			if err != nil {
-				return err
-			}
-			v.p.Mark(2, null)
-			if null {
-				continue
-			}
+			v.p.Mark(2, false)
 			if err := json.UnmarshalDecode(d, &v.DirectCount); err != nil {
 				return err
 			}
 		case "effectiveCount":
-			null, err := apitypes.TakeNull(d)
-			if err != nil {
-				return err
-			}
-			v.p.Mark(3, null)
-			if null {
-				continue
-			}
+			v.p.Mark(3, false)
 			if err := json.UnmarshalDecode(d, &v.EffectiveCount); err != nil {
 				return err
 			}
@@ -2935,28 +2921,18 @@ func (v *GroupMembers) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 		errs.Required(at, "asOf")
 	}
 	// directCount
-	if v.p.Decoded() {
-		if !v.p.Has(2) {
-			errs.Required(at, "directCount")
-		}
-		if v.p.IsNull(2) {
-			errs.NullNotAllowed(at, "directCount")
-		}
+	if v.p.Decoded() && !v.p.Has(2) {
+		errs.Required(at, "directCount")
 	}
-	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
-		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("directCount"), int64(v.DirectCount), 0, 100000000)
+	if v.DirectCount != nil {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("directCount"), int64((*v.DirectCount)), 0, 100000000)
 	}
 	// effectiveCount
-	if v.p.Decoded() {
-		if !v.p.Has(3) {
-			errs.Required(at, "effectiveCount")
-		}
-		if v.p.IsNull(3) {
-			errs.NullNotAllowed(at, "effectiveCount")
-		}
+	if v.p.Decoded() && !v.p.Has(3) {
+		errs.Required(at, "effectiveCount")
 	}
-	if !v.p.Decoded() || (v.p.Has(3) && !v.p.IsNull(3)) {
-		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("effectiveCount"), int64(v.EffectiveCount), 0, 100000000)
+	if v.EffectiveCount != nil {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("effectiveCount"), int64((*v.EffectiveCount)), 0, 100000000)
 	}
 	// items
 	if v.p.Decoded() {

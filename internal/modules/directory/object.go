@@ -64,8 +64,10 @@ type ObjectService struct {
 	DB     TenantRunner
 	Scopes ReadScopes
 	Reader ObjectReader
-	Fresh  ObjectFreshness
-	Now    func() time.Time
+	// MemberReader reads a group's members (Members).
+	MemberReader GroupMemberReader
+	Fresh        ObjectFreshness
+	Now          func() time.Time
 }
 
 var _ ObjectReads = ObjectService{}

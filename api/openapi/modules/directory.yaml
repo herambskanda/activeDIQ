@@ -1303,15 +1303,15 @@ components:
         ambiguous:
           type: boolean
         directCount:
-          type: integer
+          type: [integer, "null"]
           minimum: 0
           maximum: 100000000
-          description: Direct members the caller may see.
+          description: Direct members the caller may see. Null when the membership is too large to list; items is then empty and nothing was counted.
         effectiveCount:
-          type: integer
+          type: [integer, "null"]
           minimum: 0
           maximum: 100000000
-          description: Effective (nested) members the caller may see.
+          description: Effective (nested) members the caller may see. Null when the membership is too large to list; items is then empty and nothing was counted.
         items:
           type: array
           maxItems: 100

@@ -2823,16 +2823,22 @@
             ]
           },
           "directCount": {
-            "description": "Direct members the caller may see.",
+            "description": "Direct members the caller may see. Null when the membership is too large to list; items is then empty and nothing was counted.",
             "maximum": 100000000,
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "effectiveCount": {
-            "description": "Effective (nested) members the caller may see.",
+            "description": "Effective (nested) members the caller may see. Null when the membership is too large to list; items is then empty and nothing was counted.",
             "maximum": 100000000,
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "items": {
             "items": {

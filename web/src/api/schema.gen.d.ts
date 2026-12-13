@@ -3724,10 +3724,10 @@ export interface components {
             ambiguous?: boolean;
             /** Format: date-time */
             asOf: string | null;
-            /** @description Direct members the caller may see. */
-            directCount: number;
-            /** @description Effective (nested) members the caller may see. */
-            effectiveCount: number;
+            /** @description Direct members the caller may see. Null when the membership is too large to list; items is then empty and nothing was counted. */
+            directCount: number | null;
+            /** @description Effective (nested) members the caller may see. Null when the membership is too large to list; items is then empty and nothing was counted. */
+            effectiveCount: number | null;
             items: components["schemas"]["GroupMember"][];
             /** @description True when members beyond the first 100 exist. */
             more: boolean;

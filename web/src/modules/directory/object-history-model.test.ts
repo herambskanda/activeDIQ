@@ -64,7 +64,7 @@ describe("memberCountsLine", () => {
   it("totals what was added and removed and says how many are not shown", () => {
     expect(
       memberCountsLine(change({ membersAdded: 2, membersAddedOutOfScope: 1, membersRemoved: 1 })),
-    ).toBe("3 members added, 1 removed (1 not shown)");
+    ).toBe("Group changed: 3 members added, 1 removed (1 not shown)");
     expect(
       memberCountsLine(
         change({
@@ -74,7 +74,7 @@ describe("memberCountsLine", () => {
           membersRemovedOutOfScope: 1,
         }),
       ),
-    ).toBe("3 members added, 1 removed (2 not shown)");
+    ).toBe("Group changed: 3 members added, 1 removed (2 not shown)");
   });
 });
 

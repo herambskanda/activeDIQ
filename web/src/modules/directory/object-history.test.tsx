@@ -138,7 +138,7 @@ describe("History tab", () => {
         page([change(1, { membersAdded: 2, membersAddedOutOfScope: 1, membersRemoved: 1 })]),
       );
     await mount(`/directory/users/${GUID}?tab=history`);
-    expect(text()).toContain("3 members added, 1 removed");
+    expect(text()).toContain("Group changed: 3 members added, 1 removed (1 not shown)");
   });
 
   it("pages older changes by the cursor, appends them, and drops the button at the end", async () => {
@@ -150,6 +150,7 @@ describe("History tab", () => {
     expect(container.querySelectorAll(".hist-list li")).toHaveLength(2);
     await click(button("Load older changes"));
     expect(container.querySelectorAll(".hist-list li")).toHaveLength(3);
+    expect(document.activeElement).toBe(container.querySelector(".hist-list"));
     expect(historyCalls().at(-1)?.url.searchParams.get("cursor")).toBe("c1");
     expect(button("Load older changes")).toBeUndefined();
   });
@@ -164,6 +165,20 @@ describe("History tab", () => {
     expect(container.querySelectorAll(".hist-list li")).toHaveLength(1);
     expect(text()).toContain("trace-9");
     expect(button("Load older changes")).toBeDefined();
+  });
+
+  it("keeps the Load older button focusable while the page loads", async () => {
+    respondHistory = (c) =>
+      c.url.searchParams.get("cursor") === "c1"
+        ? (new Promise<Response>(() => {}) as unknown as Response)
+        : json(200, page([change(1)], "c1"));
+    await mount(`/directory/users/${GUID}?tab=history`);
+    await click(button("Load older changes"));
+    const busy = button("Loading older changes");
+    expect(busy?.getAttribute("aria-disabled")).toBe("true");
+    expect(busy?.hasAttribute("disabled")).toBe(false);
+    await click(busy);
+    expect(historyCalls()).toHaveLength(2);
   });
 
   it("asks the server to filter: typed text after a pause, and the type facet, both in the address", async () => {
@@ -200,6 +215,7 @@ describe("History tab", () => {
     await mount(`/directory/users/${GUID}?tab=history&hq=zzz`);
     expect(text()).toContain("No changes match");
     await click(button("Clear filters"));
+    expect(document.activeElement).toBe(container.querySelector('input[type="search"]'));
     expect(window.location.search).not.toContain("hq=");
     expect(text()).toContain("No changes recorded since the first sync");
   });
