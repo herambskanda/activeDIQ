@@ -275,6 +275,7 @@ function SearchOverlay(props: {
   const [active, setActive] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const trimmed = query.trim();
+  const listed = state === "done" && result.total > 0;
 
   useEffect(() => {
     if (!trimmed) {
@@ -329,8 +330,8 @@ function SearchOverlay(props: {
           autoFocus
           className="pt__input"
           role="combobox"
-          aria-expanded={state === "done"}
-          aria-controls={listId}
+          aria-expanded={listed}
+          aria-controls={listed ? listId : undefined}
           aria-activedescendant={
             state === "done" && result.hits[active] ? `${listId}-${active}` : undefined
           }
@@ -387,7 +388,7 @@ function SearchOverlay(props: {
             </p>
           ) : null}
         </div>
-        {state === "done" && result.total > 0 ? (
+        {listed ? (
           <ul className="pt__list" role="listbox" id={listId} aria-label="Users">
             {result.hits.map((u, i) => (
               <li key={u.sam} role="presentation">

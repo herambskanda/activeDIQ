@@ -31,7 +31,7 @@ working log (sections are named below).
 
 | What | Impact | Tracked or addressed |
 |---|---|---|
-| Six tests are flaky under load: `internal/platform/jobs` `run_test.go:188`; `tools/fitness/audit` `audit_test.go:83` and `:148`; `internal/compose/server` `worker_internal_test.go:143`; `internal/testlab/harnessdocker` `harnessdocker_test.go:59`; `tools/fitness/keycustody` `check_test.go:393`; `internal/directory/sync` `job_test.go:264` (`TestSyncFullRenewsAndAbortsOnLoss/pg16`). | A green `make ci` is not proof of stability. No retries were added, on purpose. | Tracker, "Orchestrator handoff (activediq-d2)", item 4. Follow-up after M1. |
+| Flaky-under-load tests from M1: fixed after M1. The waits in `internal/platform/jobs` `run_test.go`, `internal/compose/server` `worker_internal_test.go` and `internal/directory/sync` `job_test.go` follow the observed event, not a short timer; `tools/fitness/audit` and `keycustody` no longer count the wait for a PostgreSQL slot against a 3 minute start; `internal/testlab/harnessdocker` now reports why a removal failed (the cause of that failure is not known). | No stress run has confirmed this, so a green `make ci` is still not proof of stability. No retries were added, on purpose. | M2a-F7 S2; M1-FIXCI2 (`5f8aab949`, `2be2245e5`); `bdb9f3020`. |
 | The P2-msi fitness deferral expires **2027-01-30**. | After that date `fitness-profiles` fails unless the MSI profile exists or the deferral is renewed. | `tools/fitness/profiles/manifest.json`; `script.md` scene 1. |
 | `fitness-profiles` `Tree.Consts` skips `_test.go` files. | A checker gap: a constant defined in a test file is not seen. | Tracker, "Orchestrator takeover #4", 14:50 entry. Follow-up. |
 | `make fitness-keys` lists pending parts by design. They are **not a pass**: FF-KEY-6 audit and problem-body fields; FF-KEY-4 non-exportable provider; the transition property test. | Key custody is partly enforced. | Tracker, 18:05 entry (`make fitness-keys` on main). |
@@ -50,14 +50,13 @@ working log (sections are named below).
 | Criterion 5, ManageEngine ADManager Plus baseline timings, moved to M2. | M2 budgets about 2 h of the CEO's time on a fresh trial. | CEO answer C2. [`epics.md`](epics.md) E1.8. |
 | Criterion 6, partner discovery, deferred. | The questionnaire (`knowledge/business/partnerships/partner-discovery-questionnaire.md`) is ready and unsent because no partner exists yet (user, 2026-12-08). Criterion 6 stays deferred until the CEO names a partner. The CEO is asked to confirm this at the sitting. | CEO answer C3. `script.md` scene 6. |
 | Criterion 3 fallbacks: 3b Graph + Exchange sign-in smoke test and 3c effective-permissions test were not run. 3d LAPS is `[UNVERIFIED]`. | Nothing is claimed about a Microsoft login from Linux or about computed rights. | Recorded in `script.md` scene 4 and `epics.md` E1.4. |
-| Design prototype accessibility: UI checklist run 2026-12-08 on Storybook from main 30765fa07 (64 prototype stories x light/dark x 1440/1024/390 px, axe on 384 renders): no contrast or overflow failures. axe critical `aria-valid-attr-value` (search input `aria-controls` points to a missing id) on the Console "search no match" story. axe serious `scrollable-region-focusable` on the Reports schedule table at 390 px. Not tested: controls inside overlays and drawers, Esc and Ctrl+K. | Two known accessibility defects in the prototype. | Skipped for M1 by the user 2026-12-08; fixed first in M2. Evidence: QA run 2026-12-08. |
+| Design prototype accessibility: UI checklist run 2026-12-08 on Storybook from main 30765fa07 (64 prototype stories x light/dark x 1440/1024/390 px, axe on 384 renders): no contrast or overflow failures. axe critical `aria-valid-attr-value` (search input `aria-controls` points to a missing id) on the Console "search no match" story. axe serious `scrollable-region-focusable` on the Reports schedule table at 390 px. Not tested: controls inside overlays and drawers, Esc and Ctrl+K. | Two accessibility defects in the prototype, fixed after M1 (M2a-F7 S1). The overlay and keyboard checks named here are still untested. | Fixed in M2a-F7 S1: `aria-controls` is set only while the list shows, and every table scroll region is focusable and named. Evidence of the defects: QA run 2026-12-08. |
 
 ## Follow-ups after M1
 
-- `TestCounterWindowSliding` (`internal/platform/authn/adattempts_test.go`) is load-flaky on wall-clock time: it failed once in a landing on 2026-12-08 and passed 3 of 3 reruns. Move it to an injected clock.
 - The search `-nightly` fitness runner gives SE6 the default 10 min `go test` limit, so it reports `[test-missing]` instead of the budget miss. Give it 90 m.
 - `lab-expect` code 18 is allowed on any record. Restrict it to Approx records.
-- DC_MAC is unset in the lab env.
+- DC_MAC is unset in the lab env, to be set with the dc1 lock (runbook `windows-lab.md` §27).
 
 ## Not part of M1, noted for M2
 

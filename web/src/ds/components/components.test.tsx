@@ -91,6 +91,31 @@ describe("Table", () => {
     expect(rowHeader.getAttribute("scope")).toBe("row");
     expect(rowHeader.getAttribute("title")).toBe(long);
   });
+
+  it("table scroll region is focusable and named", () => {
+    const table = (caption: string) => (
+      <Table caption={caption} rows={[]} rowKey={() => ""} columns={[]} />
+    );
+    const host = render(
+      <>
+        {table("People")}
+        {table("Groups")}
+      </>,
+    );
+    const regions = [...host.querySelectorAll<HTMLElement>(".diq-table-wrap")];
+    expect(regions).toHaveLength(2);
+    for (const region of regions) {
+      expect(region.getAttribute("role")).toBe("region");
+      expect(region.tabIndex).toBe(0);
+      const caption = q(region, "caption");
+      expect(caption.id).not.toBe("");
+      expect(region.getAttribute("aria-labelledby")).toBe(caption.id);
+      region.focus();
+      expect(document.activeElement).toBe(region);
+    }
+    // One id each, so each region is named by its own caption.
+    expect(new Set(regions.map((r) => r.getAttribute("aria-labelledby"))).size).toBe(2);
+  });
 });
 
 describe("Chip, Skeleton, StatePanel", () => {
