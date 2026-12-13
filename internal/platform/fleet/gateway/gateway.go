@@ -189,11 +189,35 @@ func NewGateway(cfg Config) (*Gateway, error) {
 // public method other than Enroll, or a service outside the fleet package. Nothing is served until
 // the caller calls Serve on the result.
 func (g *Gateway) NewServer(server tls.Certificate, clientCAs func() *CAIndex, register func(grpc.ServiceRegistrar), opts ...grpc.ServerOption) (*grpc.Server, error) {
-	if len(server.Certificate) == 0 || clientCAs == nil || register == nil {
+	if len(server.Certificate) == 0 {
+		return nil, ErrGatewayConfig
+	}
+	return g.newServer(serverTLS(server), clientCAs, register, opts...)
+}
+
+// NewRenewingServer is NewServer for a server certificate that is replaced while the listener runs
+// (ADR-0008 item 6): current is asked at every handshake and must return the certificate in force.
+func (g *Gateway) NewRenewingServer(current func() *tls.Certificate, clientCAs func() *CAIndex, register func(grpc.ServiceRegistrar), opts ...grpc.ServerOption) (*grpc.Server, error) {
+	if current == nil {
+		return nil, ErrGatewayConfig
+	}
+	cfg := serverTLS(tls.Certificate{})
+	cfg.Certificates = nil
+	cfg.GetCertificate = func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		if c := current(); c != nil && len(c.Certificate) > 0 {
+			return c, nil
+		}
+		return nil, ErrGatewayConfig
+	}
+	return g.newServer(cfg, clientCAs, register, opts...)
+}
+
+func (g *Gateway) newServer(tlsConfig *tls.Config, clientCAs func() *CAIndex, register func(grpc.ServiceRegistrar), opts ...grpc.ServerOption) (*grpc.Server, error) {
+	if clientCAs == nil || register == nil {
 		return nil, ErrGatewayConfig
 	}
 	base := []grpc.ServerOption{
-		grpc.Creds(verifiedCreds{credentials.NewTLS(serverTLS(server)), clientCAs, time.Now}),
+		grpc.Creds(verifiedCreds{credentials.NewTLS(tlsConfig), clientCAs, time.Now}),
 		grpc.ChainUnaryInterceptor(g.Unary),
 		grpc.ChainStreamInterceptor(g.Stream),
 	}

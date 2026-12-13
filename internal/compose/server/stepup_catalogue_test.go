@@ -18,11 +18,15 @@ import (
 
 // stepUpTable is the §7.4 table (TM-D16 part 1) as far as its operations exist. An operation of the
 // table joins here in the change that adds it, with the row it implements. Rows with no operation yet
-// (LAPS/BitLocker reveal, RBAC changes, API token and enrollment-token creation, directory credential
-// and connection changes, IdP configuration, audit export and retention, break-glass use, authority
+// (LAPS/BitLocker reveal, RBAC changes, API token and enrollment-token creation, IdP configuration,
+// audit export and retention, break-glass use, authority
 // factor approval) are not listed, and each of those tickets adds its row and sets Descriptor.StepUp (or StepUpWhen when the row applies only to some inputs).
 var stepUpTable = map[operation.ActionID]string{
 	"connections.tier0_override.acknowledge": "The Tier-0 override acknowledgement (TM-D1)",
+	// createConnection binds a directory credential; activate is a route, held by the connections.manage step-up row.
+	"connections.connection.create": "Directory credential and connection changes: creating a connection",
+	// The token admits a connector component and routes the connection's directory traffic to it (M2a-F3 S3).
+	"connections.connector_token.issue": "Directory credential and connection changes: issuing a connector enrolment token (§7.5)",
 	// Lifting a reconcile mass-delete refusal (T-1298) lets one reconcile delete past the 20% safety net.
 	"connections.mass_delete.acknowledge": "Acknowledging a reconcile mass-delete refusal (T-1298)",
 	"connections.hybrid_link.confirm":     "HybridLink confirmation (connections.hybrid_link.confirm)",

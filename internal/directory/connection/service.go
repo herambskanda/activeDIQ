@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -70,6 +71,15 @@ type VerifyOutcome struct {
 // covered by the override in force) and returns to draft otherwise. The recorded run, with its
 // excessive and missing findings, is returned either way; a refusal also returns *ActivationError.
 func (s *Service) Activate(ctx context.Context, tid tenant.ID, id ID, actor authority.Chain) (VerifyOutcome, error) {
+	return s.ActivateAs(ctx, tid, id, actor, "")
+}
+
+// ActivateAs is Activate with the ID of the run it records if it has to verify inline, so a caller can
+// derive it from a request key and find the run on a retry. Empty draws a new one.
+//
+// A refusal by the activation hook leaves the connection in draft, audits the denial and returns the
+// hook's error; an inline run is still recorded.
+func (s *Service) ActivateAs(ctx context.Context, tid tenant.ID, id ID, actor authority.Chain, vid VerificationID) (VerifyOutcome, error) {
 	if err := actor.Validate(); err != nil {
 		return VerifyOutcome{}, err
 	}
@@ -88,7 +98,7 @@ func (s *Service) Activate(ctx context.Context, tid tenant.ID, id ID, actor auth
 		if err := s.sink.Append(ctx, tx, s.activatedEvent(actor, c, fast.Verification.ID, audit.Success, "")); err != nil {
 			return err
 		}
-		if err := s.activated(ctx, tx, tid, c); err != nil {
+		if err := s.activated(ctx, tx, tid, c, actor); err != nil {
 			return err
 		}
 		return s.schedule(ctx, tx, tid)
@@ -96,18 +106,37 @@ func (s *Service) Activate(ctx context.Context, tid tenant.ID, id ID, actor auth
 	if err == nil {
 		return fast, nil
 	}
+	var he *hookError
+	if errors.As(err, &he) {
+		// The activation rolled back, so the connection is still draft: only the denial is left to record.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		aerr := s.reg.with(rctx, tid, func(ctx context.Context, tx store.Tx) error {
+			return s.sink.Append(ctx, tx, s.activatedEvent(actor, fast.Connection, fast.Verification.ID, audit.Denied, reasonHookRefused))
+		})
+		if aerr != nil {
+			// The caller maps the refusal to a 403 or 409 and never sees this one.
+			slog.Error("connection: refused activation not audited", "tenant", tid.String(), "connection", string(id), "err", aerr)
+		}
+		return VerifyOutcome{}, errors.Join(he.err, aerr)
+	}
 	var ae *ActivationError
 	if !errors.As(err, &ae) || ae.Code == ReasonWrongState {
 		return VerifyOutcome{}, err
 	}
 	// No qualifying fresh result: Activate starts a run of kind activation.
-	return s.run(ctx, tid, id, KindActivation, actor)
+	return s.runCandidate(ctx, tid, id, KindActivation, actor, "", vid)
 }
 
 // Verify runs a verification that does not activate. KindOnboarding starts from a draft and ends
 // back in draft (DM-10.I10); KindManual and KindScheduled run on an active or suspended connection
 // as a job and leave the lifecycle state alone (spec L11). It records the run and returns it.
 func (s *Service) Verify(ctx context.Context, tid tenant.ID, id ID, kind VerificationKind, actor authority.Chain) (VerifyOutcome, error) {
+	return s.VerifyAs(ctx, tid, id, kind, actor, "")
+}
+
+// VerifyAs is Verify with the ID the run is recorded under; empty draws a new one.
+func (s *Service) VerifyAs(ctx context.Context, tid tenant.ID, id ID, kind VerificationKind, actor authority.Chain, vid VerificationID) (VerifyOutcome, error) {
 	if err := actor.Validate(); err != nil {
 		return VerifyOutcome{}, err
 	}
@@ -116,7 +145,7 @@ func (s *Service) Verify(ctx context.Context, tid tenant.ID, id ID, kind Verific
 	default:
 		return VerifyOutcome{}, fmt.Errorf("%w: run kind %q is not started through Verify", ErrInvalid, kind)
 	}
-	return s.run(ctx, tid, id, kind, actor)
+	return s.runCandidate(ctx, tid, id, kind, actor, "", vid)
 }
 
 // ClearOverride is the "revoke" of a Tier-0 override: it re-runs the check. DM-25.I5 has no undo, so
@@ -210,7 +239,7 @@ func (s *Service) SweepStranded(ctx context.Context, tid tenant.ID, grace time.D
 // run is one verification: claim, ask the connector, apply. The connector call is outside every
 // transaction: it is a network round trip to a DC and must not hold a row lock.
 func (s *Service) run(ctx context.Context, tid tenant.ID, id ID, kind VerificationKind, actor authority.Chain) (VerifyOutcome, error) {
-	return s.runCandidate(ctx, tid, id, kind, actor, "")
+	return s.runCandidate(ctx, tid, id, kind, actor, "", "")
 }
 
 // ChangeCredential is "Change credential" (spec FR-21, DM-10.I8): it verifies the candidate credential
@@ -226,13 +255,13 @@ func (s *Service) ChangeCredential(ctx context.Context, tid tenant.ID, id ID, ca
 	if err != nil {
 		return VerifyOutcome{}, err
 	}
-	return s.runCandidate(ctx, tid, id, KindCredentialChange, actor, cand)
+	return s.runCandidate(ctx, tid, id, KindCredentialChange, actor, cand, "")
 }
 
 // runCandidate is run for a kind that may verify a credential other than the connection's current
 // one. The connection value carried through the run names the credential being verified, so the
 // connector call and the recorded row agree on it.
-func (s *Service) runCandidate(ctx context.Context, tid tenant.ID, id ID, kind VerificationKind, actor authority.Chain, cand CredentialID) (VerifyOutcome, error) {
+func (s *Service) runCandidate(ctx context.Context, tid tenant.ID, id ID, kind VerificationKind, actor authority.Chain, cand CredentialID, vid VerificationID) (VerifyOutcome, error) {
 	var conn Connection
 	fromDraft := kind == KindActivation || kind == KindOnboarding
 	err := s.reg.with(ctx, tid, func(ctx context.Context, tx store.Tx) (e error) {
@@ -261,7 +290,9 @@ func (s *Service) runCandidate(ctx context.Context, tid tenant.ID, id ID, kind V
 	if err != nil {
 		return VerifyOutcome{}, err
 	}
-	vid := newVerificationID()
+	if vid == "" {
+		vid = newVerificationID()
+	}
 	started := s.now()
 	// TM-D26 rule 10: the run is told the connection's pins, so a renamed pinned group stays tier0.
 	// A pin store that cannot be read fails the run closed: an unknown pin set is not an empty one.
@@ -361,8 +392,25 @@ func (s *Service) settle(ctx context.Context, tid tenant.ID, conn Connection, ki
 	var refused error
 	err := s.reg.with(ctx, tid, func(ctx context.Context, tx store.Tx) error {
 		refused, out = nil, VerifyOutcome{}
-		return s.record(ctx, tx, tid, conn, kind, vid, started, actor, r, &out, &refused)
+		return s.record(ctx, tx, tid, conn, kind, vid, started, actor, r, false, &out, &refused)
 	})
+	var he *hookError
+	if errors.As(err, &he) && kind == KindActivation {
+		// The hook rolled the whole transaction back, which would strand the connection in verifying.
+		// Record the same run without activating: verifying -> draft, the activation audited as denied.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		rerr := s.reg.with(rctx, tid, func(ctx context.Context, tx store.Tx) error {
+			refused, out = nil, VerifyOutcome{}
+			return s.record(ctx, tx, tid, conn, kind, vid, started, actor, r, true, &out, &refused)
+		})
+		if rerr != nil {
+			// The caller maps the refusal to a 403 or 409 and never sees this one. The connection stays
+			// verifying until the stranded-run sweep returns it to draft.
+			slog.Error("connection: refused activation run not recorded", "tenant", tid.String(), "connection", string(conn.ID), "err", rerr)
+		}
+		return VerifyOutcome{}, errors.Join(he.err, rerr)
+	}
 	if err != nil {
 		return VerifyOutcome{}, err
 	}
@@ -370,7 +418,7 @@ func (s *Service) settle(ctx context.Context, tid tenant.ID, conn Connection, ki
 }
 
 func (s *Service) record(ctx context.Context, tx store.Tx, tid tenant.ID, conn Connection, kind VerificationKind, vid VerificationID,
-	started time.Time, actor authority.Chain, r VerifyResult, out *VerifyOutcome, refused *error) error {
+	started time.Time, actor authority.Chain, r VerifyResult, hookRefused bool, out *VerifyOutcome, refused *error) error {
 	var prev *Verification
 	if conn.LastVerificationID != "" {
 		p, err := getVerification(ctx, tx, conn.ID, VerificationID(conn.LastVerificationID), false)
@@ -431,6 +479,13 @@ func (s *Service) record(ctx context.Context, tx store.Tx, tid tenant.ID, conn C
 	}
 	switch kind {
 	case KindActivation:
+		if hookRefused {
+			if err := s.sink.Append(ctx, tx, s.activatedEvent(actor, conn, v.ID, audit.Denied, reasonHookRefused)); err != nil {
+				return err
+			}
+			out.Connection, err = s.reg.s.Transition(ctx, tx, conn.ID, StateVerifying, StateDraft)
+			return err
+		}
 		c, aerr := s.reg.s.Activate(ctx, tx, conn.ID)
 		var ae *ActivationError
 		switch {
@@ -439,7 +494,7 @@ func (s *Service) record(ctx context.Context, tx store.Tx, tid tenant.ID, conn C
 			if err := s.sink.Append(ctx, tx, s.activatedEvent(actor, c, v.ID, audit.Success, "")); err != nil {
 				return err
 			}
-			if err := s.activated(ctx, tx, tid, c); err != nil {
+			if err := s.activated(ctx, tx, tid, c, actor); err != nil {
 				return err
 			}
 			return s.schedule(ctx, tx, tid)
@@ -466,11 +521,14 @@ func (s *Service) record(ctx context.Context, tx store.Tx, tid tenant.ID, conn C
 }
 
 // activated tells the activation hook, in the activation's transaction, that c became active.
-func (s *Service) activated(ctx context.Context, tx store.Tx, tid tenant.ID, c Connection) error {
+func (s *Service) activated(ctx context.Context, tx store.Tx, tid tenant.ID, c Connection, by authority.Chain) error {
 	if s.onAct == nil {
 		return nil
 	}
-	return s.onAct.ConnectionActivated(ctx, tx, tid, c)
+	if err := s.onAct.ConnectionActivated(ctx, tx, tid, c, by); err != nil {
+		return &hookError{err}
+	}
+	return nil
 }
 
 // schedule starts the tenant's scheduled check with the activation, in its transaction.

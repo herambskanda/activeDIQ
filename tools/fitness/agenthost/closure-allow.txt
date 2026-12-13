@@ -18,6 +18,11 @@ github.com/skenzeriq/activediq/internal/compose/config
 # list: no socket of its own (tunnelclient passes the conn in), no listener, no process, no file access,
 # no new transitive package. The same code sat in the allowed platform/fleet/tunnelclient before T-0946.
 github.com/skenzeriq/activediq/internal/compose/tunnelbind
+# enrolbind (T-0789, security-architect approved, M2a-F3 S5): the Fleet.Enroll client call, moved out of
+# compose/agent so cmd/connector shares it. It dials the address dial.Enroll hands it, over the pinned
+# credentials, with grpc and the fleet proto, all already on this list: no listener, no process, no
+# file access, no new transitive package.
+github.com/skenzeriq/activediq/internal/compose/enrolbind
 github.com/skenzeriq/activediq/internal/agenthost/hostapi
 github.com/skenzeriq/activediq/internal/agentmodules/...
 github.com/skenzeriq/activediq/internal/platform/agent

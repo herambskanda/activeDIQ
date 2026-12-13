@@ -236,11 +236,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List the caller's connections with their lifecycle state
+         * @description One page of the directory connections of the caller's tenant in every lifecycle state, drafts and verifying ones included, discarded ones excluded. listConnectionHealth answers only for connections that are in service, so this is how a connection that is still being set up is found again. Rows are ordered by createdAt, then id, so the order is stable. A row carries no credential, credential reference, directory identity or bind identity; getConnection reads one connection. The tenant is the authenticated principal's. A caller without connections.read gets 403, never an empty list.
+         */
+        get: operations["listConnections"];
         put?: never;
         /**
          * Create a directory connection (a draft)
-         * @description Creates a connection in the draft state (DM-10, spec L1) and answers it with its id. Nothing is read from the directory and nothing is activated: the connection has no directoryIdentity until a verification (verifyConnection) reads it. The connection binds an existing directory credential by credentialId (a gMSA, a keytab reference or an Entra certificate registered through the credential flow); this operation never accepts a password, keytab or key, so a secret cannot travel in this body. An AD forest needs transport ldaps or starttls, and an Entra tenant takes none. There is no option to skip certificate validation. Needs a fresh step-up (TM section 7.4, directory credential or connection changes). The Idempotency-Key is the request ID of the audit event: a retry with the same key and body answers the connection already created and changes nothing, and the same key with a different body is refused. A credential that does not exist, or that another connection already binds, answers 400 with a per-field error.
+         * @description Creates a connection in the draft state (DM-10, spec L1) and answers it with its id. Nothing is read from the directory and nothing is activated: the connection has no directoryIdentity until a verification (verifyConnection) reads it. The connection binds an existing directory credential when credentialId is supplied (a gMSA, a keytab reference or an Entra certificate registered through the credential flow), otherwise the server generates a connector-local reference (AD forests only; the keytab stays on the connector host). This operation never accepts a password, keytab or key, so a secret cannot travel in this body. An AD forest needs transport ldaps or starttls, and an Entra tenant takes none. There is no option to skip certificate validation. Needs a fresh step-up (TM section 7.4, directory credential or connection changes). The Idempotency-Key is the request ID of the audit event: a retry with the same key and body answers the connection already created and changes nothing, and the same key with a different body is refused. A credential that does not exist, or that another connection already binds, answers 400 with a per-field error.
          */
         post: operations["createConnection"];
         delete?: never;
@@ -263,6 +267,46 @@ export interface paths {
         get: operations["getConnection"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{connectionId}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Activate a draft connection
+         * @description Moves a draft connection to active (DM-10 L4). Activation needs a passing verification at most 15 minutes old (FR-17); when the newest one is older or there is none, the connection is verified inline first. A refused activation leaves the connection in draft and answers 409: code is the refusal reason and errors names each check that did not pass (pointer /checks/V7, code the check's reason, detail its title). A connection that is already active answers 200 with its newest run and changes nothing, so a retry is safe; any other state that is not draft answers 409 wrong_state. An activator who may not be granted what activation grants answers 403 naming the privilege, and nothing is activated. If a role that activation grants no longer carries only its intended permissions, the answer is 409 activation_role_changed and nothing is activated. A run that did not complete answers 503. The Idempotency-Key is the request ID of the audit events: a retry with the same key never starts a second inline verification. Needs a fresh step-up.
+         */
+        post: operations["activateConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{connectionId}/connector-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue the enrolment token of a connection's connector
+         * @description Creates a pending connector component, its single-use enrolment token (one hour) and the connection's binding to it in one transaction. The token is in this response and nowhere else: only its SHA-256 is stored and no later read returns it. Issuing again retires each earlier component of this connection that never enrolled, so its token stops working; an enrolled connector keeps serving. A replay with the same Idempotency-Key answers 409 token_already_issued, because the token cannot be shown twice. Needs a fresh step-up.
+         */
+        post: operations["issueConnectorToken"];
         delete?: never;
         options?: never;
         head?: never;
@@ -320,7 +364,7 @@ export interface paths {
         put?: never;
         /**
          * Verify a draft connection (the onboarding rights check)
-         * @description Runs the onboarding verification (spec section 7, TM section 6.5 for AD and 6.6 for Entra) against a connection in draft and answers the recorded run: one row per check, each pass, warn, fail, could_not_verify or not_run with a stable reason code and a fixed, safe message. The run ends back in draft whatever the verdict (DM-10.I10); it never activates. A verdict of pass needs every required check answered, and an over-privilege or read-sufficiency question that could not be answered is could_not_verify, never a pass. The run is synchronous: the answer is the completed run, and a run that did not complete (the connector stream ended without its completion message) is answered 503, records no result and can be repeated. A connection that is not a draft answers 409 wrong_state. Reasons and messages never carry a DN, object name, account name, directory result text or secret; the objects behind a finding are read through the findings view, which needs connections.verify and is not part of this answer. The Idempotency-Key is the request ID of the audit events: a retry with the same key answers the run already recorded and does not start another.
+         * @description Runs the onboarding verification (spec section 7, TM section 6.5 for AD and 6.6 for Entra) against a connection in draft and answers the recorded run: one row per check, each pass, warn, fail, could_not_verify or not_run with a stable reason code and a fixed, safe message. The run ends back in draft whatever the verdict (DM-10.I10); it never activates. A verdict of pass needs every required check answered, and an over-privilege or read-sufficiency question that could not be answered is could_not_verify, never a pass. The run is synchronous: the answer is the completed run, and a run that did not complete (the connector stream ended without its completion message) is answered 503, is recorded as a failed run (DM-10.I10) and can be repeated with a new Idempotency-Key. A connection that is not a draft answers 409 wrong_state. Reasons and messages never carry a DN, object name, account name, directory result text or secret; the objects behind a finding are read through the findings view, which needs connections.verify and is not part of this answer. The Idempotency-Key is the request ID of the audit events: a retry with the same key answers the run already recorded and does not start another.
          */
         post: operations["verifyConnection"];
         delete?: never;
@@ -3326,9 +3370,9 @@ export interface components {
         ConnectionCreate: {
             /**
              * Format: uuid
-             * @description The directory credential to bind, by id. A reference, never material.
+             * @description The directory credential to bind, by id. A reference, never material. Omit it for an AD forest to have the server generate a connector-local reference. Required for an Entra tenant.
              */
-            credentialId: string;
+            credentialId?: string;
             displayName: string;
             kind: components["schemas"]["ConnectionKindInput"];
             transport?: components["schemas"]["ConnectionTransportInput"];
@@ -3375,6 +3419,21 @@ export interface components {
          * @enum {string}
          */
         ConnectionLifecycleState: "draft" | "verifying" | "active" | "suspended" | "decommissioning" | "removed" | "discarded" | (string & {});
+        /** @description A page of the tenant's connections. */
+        ConnectionList: {
+            items: components["schemas"]["ConnectionListItem"][];
+            page: components["schemas"]["PageInfo"];
+        };
+        /** @description One connection in the list. Nothing here is a credential, a directory identity or an identity the connection binds as. */
+        ConnectionListItem: {
+            /** Format: date-time */
+            createdAt: string;
+            displayName: string;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["ConnectionKind"];
+            state: components["schemas"]["ConnectionLifecycleState"];
+        };
         /** @description How many connections the tenant has. A count only; no connection is identified. */
         ConnectionSummary: {
             connectionCount: number;
@@ -3406,6 +3465,16 @@ export interface components {
         ConnectionVerificationResult: {
             connection: components["schemas"]["Connection"];
             verification: components["schemas"]["ConnectionVerification"];
+        };
+        /** @description The enrolment token of a connector, returned once at issue. Give it to the connector's enrol command on stdin or in a file only the connector can read. */
+        ConnectorToken: {
+            /** Format: uuid */
+            componentId: string;
+            /** Format: date-time */
+            expiresAt: string;
+            token: string;
+            /** Format: uuid */
+            tokenId: string;
         };
         ContactCreate: {
             attributes?: components["schemas"]["ObjectAttributeSet"];
@@ -5700,10 +5769,10 @@ export interface components {
             title: string;
         };
         /**
-         * @description Why the run happened. verifyConnection records onboarding runs.
+         * @description Why the run happened. verifyConnection records onboarding runs; activateConnection records an activation run when it has to verify inline.
          * @enum {string}
          */
-        VerificationKind: "onboarding" | (string & {});
+        VerificationKind: "onboarding" | "activation" | (string & {});
         /**
          * @description The result of one check. warn is shown and does not block; could_not_verify blocks where the answer decides a security verdict.
          * @enum {string}
@@ -6855,6 +6924,52 @@ export interface operations {
             501: components["responses"]["NotImplemented"];
         };
     };
+    listConnections: {
+        parameters: {
+            query?: {
+                /** @description The nextCursor of the previous page. */
+                cursor?: components["parameters"]["PageCursor"];
+                /** @description The page size. */
+                limit?: components["parameters"]["PageLimit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of connections */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "createdAt": "2026-11-12T08:14:03Z",
+                     *           "displayName": "corp.example.com",
+                     *           "id": "3f0c8a52-6a1e-4c1b-9d57-2a7b1e5c9a10",
+                     *           "kind": "ad_forest",
+                     *           "state": "draft"
+                     *         }
+                     *       ],
+                     *       "page": {
+                     *         "nextCursor": null
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ConnectionList"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
     createConnection: {
         parameters: {
             query?: never;
@@ -6952,6 +7067,109 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    activateConnection: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The request ID. It names the audit events of the change and makes a retry safe. */
+                "Idempotency-Key": components["parameters"]["ConnectionIdempotencyKey"];
+            };
+            path: {
+                /** @description The connection. */
+                connectionId: components["parameters"]["ConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The active connection and the run that qualified it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "connection": {
+                     *         "createdAt": "2026-11-15T13:40:00Z",
+                     *         "credentialId": "7b1d4e90-3c52-4f0a-8a61-0e2f9d6c4b13",
+                     *         "directoryIdentity": "0b4f1c3e-52d7-4a68-9e0b-6c1d7a3f8e25",
+                     *         "displayName": "corp.example.com",
+                     *         "id": "3f0c8a52-6a1e-4c1b-9d57-2a7b1e5c9a10",
+                     *         "kind": "ad_forest",
+                     *         "lastVerificationId": "5d2a9c71-8e34-4b06-a1f7-3c9e0d5b6a42",
+                     *         "state": "active",
+                     *         "transport": "ldaps",
+                     *         "updatedAt": "2026-11-15T13:42:00Z",
+                     *         "verifiedAt": "2026-11-15T13:41:12Z"
+                     *       },
+                     *       "verification": {
+                     *         "checkListVersion": 1,
+                     *         "checks": [
+                     *           {
+                     *             "check": "V1",
+                     *             "findingCount": 0,
+                     *             "message": null,
+                     *             "outcome": "pass",
+                     *             "reason": null,
+                     *             "title": "Locate"
+                     *           }
+                     *         ],
+                     *         "completedAt": "2026-11-15T13:41:12Z",
+                     *         "id": "5d2a9c71-8e34-4b06-a1f7-3c9e0d5b6a42",
+                     *         "kind": "onboarding",
+                     *         "startedAt": "2026-11-15T13:41:02Z",
+                     *         "verdict": "pass"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ConnectionVerificationResult"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            422: components["responses"]["IdempotencyKeyReuse"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+            503: components["responses"]["DirectoryUnavailable"];
+        };
+    };
+    issueConnectorToken: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The request ID. It names the audit events of the change and makes a retry safe. */
+                "Idempotency-Key": components["parameters"]["ConnectionIdempotencyKey"];
+            };
+            path: {
+                /** @description The connection. */
+                connectionId: components["parameters"]["ConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The token, shown once */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorToken"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["StepUpRequired"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
         };

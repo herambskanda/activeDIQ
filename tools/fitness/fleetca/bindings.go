@@ -37,7 +37,7 @@ var defaultBindings = []binding{
 	{"FCS-5", "keys AAD: fleet_ca rows do not open under the installation DEK, fleet_server_ca values do not open under a tenant DEK", "./internal/platform/keys",
 		[]string{"TestInstallationDEKCannotOpenFleetCA"}, true},
 	{"FCS-6", "the presented Certificate[] has length 2 (leaf, server CA) in the composed listener", "./internal/compose/server",
-		[]string{"TestFleetListenerPresentsLeafAndServerCA"}, false},
+		[]string{"TestFleetListener"}, true},
 }
 
 // testDeclared returns the Test functions declared in the tree, for the not-landed consistency check.

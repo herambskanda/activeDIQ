@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
+	"github.com/skenzeriq/activediq/internal/connector/credential/sealed"
 	"github.com/skenzeriq/activediq/internal/directory"
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
@@ -175,6 +176,9 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 		Facts: dirClient, Keys: keys.NewStore(kekp).KeySource(), Throttle: ps, Mail: &mail.Sender{Dialer: mailEgress},
 		Runner: ok.Runner, OwnerStatus: accountOwnerStatus{}, Deliveries: deliveries, Accounts: accountMail{}}
 	dirSvc := directoryServices(db)
+	// The connection routes: the credential binding now, the lifecycle service once the sync kernel exists.
+	dirSvc.Lifecycle = &connection.LateService{}
+	dirSvc.Credentials = sealed.NewConnectionRefs()
 	dirSvc.Source, dirSvc.Reads = csrc, reads // the connector transport the directory module's user search reads over
 	perDCTr, err := client.NewGRPCPerDCTransport(csrc)
 	if err != nil {
@@ -190,10 +194,10 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err := bindActions(reg, contrib); err != nil {
 		return err
 	}
-	// What Fleet.Tunnel needs, around the same hub the connector source reads through. The fleet
-	// listener that serves it (T-0716, T-0717) is not composed yet, so until it is no component can
-	// attach and a directory target fails closed at the tunnel (ErrNoEndpoint / UNAVAILABLE), never as
-	// empty facts. Building the deps now means a bad composition stops startup, not the first dial.
+	// What Fleet.Tunnel needs, around the same hub the connector source reads through. With no fleet
+	// listener configured no component can attach and a directory target fails closed at the tunnel
+	// (ErrNoEndpoint / UNAVAILABLE), never as empty facts. Building the deps here means a bad
+	// composition stops startup, not the first dial.
 	tunnelDeps, err := buildTunnelDeps(hub, db, ok.Chainer)
 	if err != nil {
 		return err
@@ -272,7 +276,8 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	}
 	// Modules and platform packages contribute job kinds to this registry (created above); the worker runs it.
 	// The directory sync (T-1192): sync.full over the engine, and the supervisor that queues it. Its
-	// activation hook goes to the connection service, so a newly active connection is read at once.
+	// activation hook goes to the connection service, after the activator's grant, so a newly active
+	// connection is read at once and its activator can see it.
 	holder := cfg.InstanceID
 	if holder == "" {
 		holder = nodeHolder()
@@ -285,10 +290,16 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	connKernel, err := buildConnections(db, ok.Chainer, dirClient, jreg, connection.WithActivationHook(syncKernel.Jobs))
+	grant, err := newActivationGrant(authzr, ok.Chainer, slog.Default())
 	if err != nil {
 		return err
 	}
+	connKernel, err := buildConnections(db, ok.Chainer, dirClient, jreg,
+		connection.WithActivationHook(connection.ActivationHooks{grant, syncKernel.Jobs}))
+	if err != nil {
+		return err
+	}
+	dirSvc.Lifecycle.Bind(connKernel.Service)
 	// The tenant, its data key and its audit genesis exist before anything listens or the worker claims.
 	tid, err := bootstrapTenant(ctx, cfg, db, ok.Chainer, kekp, jreg)
 	if err != nil {
@@ -306,18 +317,24 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	fleetSvc, err := NewFleetService(enroller, tunnelDeps)
-	if err != nil {
-		return err
-	}
-	_ = fleetSvc // registered by the fleet listener (T-0717), which also sets the enrolment endpoints
 	actx, acancel := context.WithCancel(ctx)
 	defer func() { acancel(); alerter.Wait() }()
 	go alerter.Run(actx)
+	// The fleet listener (T-0717): off unless configured; a configuration it cannot serve stops startup.
+	fleetLn, err := startFleet(actx, cfg, fleetListenerDeps{DB: db, Chainer: ok.Chainer, KEK: kekp, Enroller: enroller,
+		Tunnel: tunnelDeps, Alerts: alerter})
+	if err != nil {
+		return err
+	}
+	defer fleetLn.close()
 	firstOwner.SetTenant(tid) // the claim route can now create the first owner
 	console.SetTenant(tid)    // and the sign-in plane knows whose accounts it checks
 	// Dead AN-8 throttle rows are purged on a cadence so one-off submitted names cannot grow the table (T-0868).
 	if err := startThrottlePurge(ctx, db, jreg, console.Local, tid); err != nil {
+		return err
+	}
+	// The connection check cadence also recovers runs stranded in verifying, so it cannot wait for an activation.
+	if err := startConnectionChecks(ctx, db, connKernel, tid); err != nil {
 		return err
 	}
 	// The sync_cycles retention window (T-1304, DM-26 I4), daily for the install tenant, next to sync.full.
@@ -392,8 +409,11 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 		serveErr = nil
 	case err := <-ops.err():
 		firstErr = fmt.Errorf("server: ops listener: %w", err)
+	case err := <-fleetLn.err():
+		firstErr = fmt.Errorf("server: fleet listener: %w", err)
 	}
 	cancel()
+	fleetLn.close()
 	<-supDone
 	<-incDone
 	// The listener stops accepting and in-flight requests get the shutdown grace.
