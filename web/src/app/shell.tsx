@@ -25,6 +25,7 @@ import {
 } from "./session";
 import { SignInPage } from "./sign-in";
 import { navigate } from "./location";
+import { SecurityBanner } from "./security-banner";
 import {
   buildPaletteGroups,
   hitHref,
@@ -389,6 +390,8 @@ export function Shell({
           </span>
         </button>
       </header>
+
+      {permissions.has("security.alerts.read") && <SecurityBanner client={client} />}
 
       <div className="diq-shell__body">
         <nav className="diq-shell__nav" aria-label="Main">
