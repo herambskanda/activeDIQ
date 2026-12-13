@@ -277,7 +277,7 @@ func CompileTree(src TreeSource, q TreeQuery) (Query, error) {
 		// base is the unscoped work bound: at most W_e rows in index order. It is read once and shared by
 		// the page and the "last examined" row the continuation needs.
 		sql = "WITH par AS MATERIALIZED (SELECT 1 FROM " + tbl + " pp WHERE pp.tenant_id = " + tenantExpr + " AND pp." + a.conn + " = " + b.bind("uuid", q.Connection) + " AND pp." + a.obj + " = " + b.bind("uuid", q.Object) +
-			" AND pp." + src.state + " = 'live' AND pp." + a.nc + " IS NOT NULL AND " + b.scopeSQL(a, "pp") + "), " +
+			" AND pp." + src.state + " = 'live' AND pp." + a.nc + " IS NOT NULL AND " + src.placed("pp") + " AND " + b.scopeSQL(a, "pp") + "), " +
 			"base AS MATERIALIZED (SELECT t." + a.conn + " AS connection_id, t." + a.obj + " AS object_guid, t." + a.parent + " AS parent_guid, " +
 			"t." + src.kind + " AS kind, t." + src.rdn + " AS rdn, t." + src.label + " AS display_name, " + src.leaf("t") + " AS leaf, " + src.name("t") + " AS nm, " + columns("t") + ", " +
 			b.scopeSQL(a, "t") + " AS ok " +

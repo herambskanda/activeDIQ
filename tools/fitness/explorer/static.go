@@ -1,11 +1,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/constant"
 	"go/token"
 	"go/types"
+	"io/fs"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -124,6 +126,9 @@ func checkStatic(root string, res *Result) error {
 			return nil
 		}
 	}
+	if err := c.unjudged(); err != nil {
+		return err
+	}
 	c.callers()
 	c.closedSet()
 	c.definitions()
@@ -131,6 +136,41 @@ func checkStatic(root string, res *Result) error {
 	c.port()
 	c.pathItem()
 	c.reads()
+	return nil
+}
+
+// unjudged: every source file of the packages the rules name is one the loader read. A build tag or a file
+// name suffix would otherwise hide code from every rule.
+func (c *checker) unjudged() error {
+	read := map[string]bool{}
+	for _, p := range c.pkgs {
+		for _, f := range p.GoFiles {
+			read[c.rel(f)] = true
+		}
+	}
+	for _, dir := range []string{reportsqlDir, inventoryDir, handlerDir, moduleDir} {
+		err := filepath.WalkDir(filepath.Join(c.root, filepath.FromSlash(dir)), func(p string, d fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if d.Name() == "testdata" || dir != moduleDir && c.rel(p) != dir {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if r := c.rel(p); strings.HasSuffix(r, ".go") && !strings.HasSuffix(r, "_test.go") && !read[r] {
+				c.res.Violations = append(c.res.Violations, Violation{"EX1", "unjudged-file", r, "the file is not part of this build (a build tag or name suffix), so no rule judged it"})
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -478,6 +518,11 @@ func carriesGUID(t types.Type) bool {
 	return false
 }
 
+func (c *checker) isConnectionID(t types.Type) bool {
+	n, ok := types.Unalias(t).(*types.Named)
+	return ok && n.Obj().Name() == "ConnectionID" && c.dirOf(n.Obj().Pkg()) == inventoryDir
+}
+
 // port applies the ADR-0011 E3 deny-list to inventory.Explorer and the types of its signatures (EX1).
 func (c *checker) port() {
 	p := c.pkgs[inventoryDir]
@@ -506,7 +551,8 @@ func (c *checker) port() {
 		switch x := t.(type) {
 		case *types.Named:
 			d := c.dirOf(x.Obj().Pkg())
-			if seen[t] || d != inventoryDir && d != reportsqlDir {
+			// Every repository type, but the scope itself: it is the port's input and carries its own roots.
+			if seen[t] || c.pkgs[d] == nil || d == authzDir {
 				return
 			}
 			seen[t] = true
@@ -557,6 +603,10 @@ func (c *checker) port() {
 			// A GUID type is itself an array of bytes: that is the identifier, not a list of them.
 			if !isPath && carriesGUID(elem) {
 				c.add("EX1", "port-leak-shape", p, pos, "the Explorer port carries a list of GUIDs or of structs holding one; only Path []ExplorerPathItem may")
+			}
+			// The port's identifiers are strings; a list of them is an ancestry whatever it is called.
+			if b, ok := elem.Underlying().(*types.Basic); ok && b.Info()&types.IsString != 0 && !c.isConnectionID(elem) {
+				c.add("EX1", "port-leak-shape", p, pos, "the Explorer port carries a list of strings; only []ConnectionID may")
 			}
 			visit(elem, pos, false)
 		}

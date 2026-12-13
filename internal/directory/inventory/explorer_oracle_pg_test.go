@@ -672,6 +672,10 @@ func Test_explorer_only_live_AD_rows(t *testing.T) {
 				if v, err := x.node(t, "", tg(n)); !errors.Is(err, inventory.ErrExplorerNotFound) {
 					t.Errorf("orphan %d is returned: %q %v", n, v.Node.Name, err)
 				}
+				// The port refuses it as a parent too, whatever the caller asked first.
+				if es := list(t, e.adA, n, false); len(es) != 0 {
+					t.Errorf("orphan %d lists %v", n, names(es))
+				}
 			}
 		})
 	})

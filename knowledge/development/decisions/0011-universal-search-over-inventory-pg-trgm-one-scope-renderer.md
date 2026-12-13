@@ -153,6 +153,9 @@ E4 also tightens how EX1 judges E3 (M2b-F10 S2 review; `tools/fitness/explorer`)
   they are used only by `reportsql` and `internal/directory/inventory`, no other exported `reportsql`
   function hands them on, `TreeSource` exports no other method, and the port's `SortName` is called only
   from the Explorer files.
+- The E3 4 deny-list covers every repository type the port reaches except `authz` (the scope is its input),
+  and a list of strings other than `[]ConnectionID` is a leak shape. A source file a build tag hides from
+  the loader fails. EX3 judges path-level parameters and every `$ref` it can reach, and fails on one it cannot.
 
 **Revision 2 (2026-10-31, after the T-1093 review).** These are the changes in this revision:
 - **M1:** rule 7 now case-folds before the fold table.
