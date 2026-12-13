@@ -345,15 +345,18 @@ func (r *ExplorerReader) entries(ctx context.Context, tx store.Tx, tid tenant.ID
 }
 
 // explorerName is the value of the stored RDN ("CN=Pat Example" is "Pat Example"), else the display name,
-// else the stored text. It is never a path.
+// else the value of the stored text's first RDN, else "". It is never a path, so the stored text itself is
+// never answered.
 func explorerName(rdn, display string) string {
-	if d, err := dn.Parse(rdn, dn.Strict); err == nil && d.Len() == 1 {
+	d, err := dn.Parse(rdn, dn.Strict)
+	parsed := err == nil && d.Len() > 0
+	if parsed && d.Len() == 1 {
 		if v := d.RDNs()[0].Value(); v != "" {
 			return v
 		}
 	}
-	if display != "" {
+	if display != "" || !parsed {
 		return display
 	}
-	return rdn
+	return d.RDNs()[0].Value()
 }
