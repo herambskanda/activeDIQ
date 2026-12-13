@@ -89,14 +89,18 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid AND delivered_at IS NULL FOR UPDATE
 	if err != nil || len(owners) == 0 {
 		return err
 	}
-	if err := f.Deliveries.EnqueueEach(ctx, tx, delivery.NewDelivery{
-		DedupKey: SourceKind + ":" + id, Purpose: Purpose, TemplateVersion: 1,
-		Variables: map[string]string{"alert": id}, Source: delivery.SourceRef{Kind: SourceKind, ID: id},
-	}, owners, by); err != nil {
+	if err := f.Deliveries.EnqueueEach(ctx, tx, mailOf(id), owners, by); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE public.security_alerts SET delivered_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), id)
 	return err
+}
+
+// mailOf is the Delivery of alert id, before its recipient. It takes the most attempts delivery allows
+// (about a day and a half): a repaired relay does not send what was already given up.
+func mailOf(id string) delivery.NewDelivery {
+	return delivery.NewDelivery{DedupKey: SourceKind + ":" + id, Purpose: Purpose, TemplateVersion: 1, MaxAttempts: 20,
+		Variables: map[string]string{"alert": id}, Source: delivery.SourceRef{Kind: SourceKind, ID: id}}
 }
 
 // Watch looks at each alert once it is PendingThreshold old: one whose mail was all sent is stamped

@@ -13,3 +13,10 @@ func TestSettledNeedsEveryDeliverySent(t *testing.T) {
 		}
 	}
 }
+
+// A relay outage of hours must not drop a security alert for good: the mail gets every attempt delivery allows.
+func TestAlertMailUsesTheMostAttempts(t *testing.T) {
+	if got := mailOf("a1"); got.MaxAttempts != 20 || got.DedupKey != "security_alert:a1" || got.Source.ID != "a1" {
+		t.Errorf("mail = %+v", got)
+	}
+}
