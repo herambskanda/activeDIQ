@@ -5,12 +5,9 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"errors"
 	"log/slog"
-	"net"
 	"os"
-	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -37,36 +34,6 @@ import (
 // destructiveEnv opts in to the tests that stop and start the lab DC. A plain `go test -tags lab`
 // never restarts the DC under other tests; `make lab-test-redial` sets it.
 const destructiveEnv = "ADIQ_LAB_DESTRUCTIVE"
-
-// dockerDC stops or starts the lab DC container; the test fails, never skips, if docker cannot.
-func dockerDC(t *testing.T, verb, container string) {
-	t.Helper()
-	if out, err := exec.Command("docker", verb, container).CombinedOutput(); err != nil {
-		t.Fatalf("docker %s %s: %v: %s", verb, container, err, out)
-	}
-}
-
-// waitDCHealthy waits until the container's own health check passes and LDAPS answers a verified
-// handshake on the published port.
-func waitDCHealthy(t *testing.T, le *testlab.Env, within time.Duration) {
-	t.Helper()
-	deadline := time.Now().Add(within)
-	for {
-		out, err := exec.Command("docker", "inspect", "-f", "{{.State.Health.Status}}", le.Container).Output()
-		if err == nil && strings.TrimSpace(string(out)) == "healthy" {
-			d := tls.Dialer{NetDialer: &net.Dialer{Timeout: 2 * time.Second},
-				Config: &tls.Config{RootCAs: le.Pool, ServerName: "localhost", MinVersion: tls.VersionTLS12}}
-			if c, derr := d.Dial("tcp", "localhost:"+le.Port); derr == nil {
-				_ = c.Close()
-				return
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("lab DC not healthy within %s", within)
-		}
-		time.Sleep(time.Second)
-	}
-}
 
 // M1-F3 AC1 (was T-0847): a lab-build server keeps serving its in-process connector after the lab DC
 // restarts, with no server restart.
@@ -153,16 +120,16 @@ func TestLabConnectorRecoversAfterDCRestart(t *testing.T) {
 				AdForest: &connectorv1.AdForestIdentity{ForestRootNcGuid: provider.GUIDToWire(root)}}}}}
 
 		// Whatever happens, leave the lab's DC running for what comes after.
-		t.Cleanup(func() { dockerDC(t, "start", le.Container); waitDCHealthy(t, le, 3*time.Minute) })
-		dockerDC(t, "stop", le.Container)
+		t.Cleanup(func() { testlab.DockerDC(t, "start", le.Container); le.WaitDCHealthy(t, 3*time.Minute) })
+		testlab.DockerDC(t, "stop", le.Container)
 		if v, err := verify(); err == nil && v == connection.VerdictPass {
 			t.Fatalf("verification passed with the DC stopped")
 		} else {
 			t.Logf("DC stopped: verdict %q, err %v", v, err)
 		}
 
-		dockerDC(t, "start", le.Container)
-		waitDCHealthy(t, le, 3*time.Minute)
+		testlab.DockerDC(t, "start", le.Container)
+		le.WaitDCHealthy(t, 3*time.Minute)
 		start := time.Now()
 		// A read re-dials, and the re-dial keeps the write gate: no new verification happened.
 		for {

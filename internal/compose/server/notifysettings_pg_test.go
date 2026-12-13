@@ -10,8 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skenzeriq/activediq/internal/modules/notify"
-	"github.com/skenzeriq/activediq/internal/modules/reports"
 	"github.com/skenzeriq/activediq/internal/platform"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitest"
@@ -26,6 +24,12 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/store/owners"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
+)
+
+// The two settings actions by name: only the generated modules.gen.go may import a module (ADR-0015 D3 M3a).
+const (
+	setRetentionAction       operation.ActionID = "reports.retention.set"
+	updateMailSettingsAction operation.ActionID = "notify.settings.update"
 )
 
 func TestGetNotifySettings_RBAC(t *testing.T) {
@@ -248,16 +252,16 @@ func TestSettingsSaves_RealAuthorizer(t *testing.T) {
 				Action: act, Input: []byte(in), Operation: step.OperationID("op-" + who + string(act)), FreshStepUp: true})
 			return err
 		}
-		if err := save(nmOwner, reports.SetRetentionActionID, `{"days":14}`); err != nil {
+		if err := save(nmOwner, setRetentionAction, `{"days":14}`); err != nil {
 			t.Errorf("owner's report-settings save: %v", err)
 		}
-		if err := save(nmOwner, notify.UpdateSettingsActionID, `{"allowedDomains":["ok.example","two.example"]}`); err != nil {
+		if err := save(nmOwner, updateMailSettingsAction, `{"allowedDomains":["ok.example","two.example"]}`); err != nil {
 			t.Errorf("owner's mail-settings save: %v", err)
 		}
-		if err := save(helpdesk, reports.SetRetentionActionID, `{"days":9}`); err == nil {
+		if err := save(helpdesk, setRetentionAction, `{"days":9}`); err == nil {
 			t.Error("helpdesk operator's report-settings save was accepted")
 		}
-		if err := save(helpdesk, notify.UpdateSettingsActionID, `{"allowedDomains":["evil.example"]}`); err == nil {
+		if err := save(helpdesk, updateMailSettingsAction, `{"allowedDomains":["evil.example"]}`); err == nil {
 			t.Error("helpdesk operator's mail-settings save was accepted")
 		}
 	})
