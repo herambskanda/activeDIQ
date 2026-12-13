@@ -17,10 +17,12 @@ import (
 
 // The Action, its permission and its audit kind. The permission is in the control-plane family
 // ("notify.", authz.NeverCrosses): it is personal to an account and no group, token or automation
-// policy ever exercises it. No built-in role holds it; the tenant owner does by DM-34.I1.
+// policy ever exercises it. No built-in role lists the write; the tenant owner holds it by DM-34.I1. The
+// read is listed by platform-administrator (rbac.BuiltInRoles).
 const (
 	UpdateSettingsActionID operation.ActionID = "notify.settings.update"
 	PermUpdateSettings     authz.Permission   = "notify.settings.update"
+	PermReadSettings       authz.Permission   = "notify.settings.read"
 	AuditSettingsUpdated   audit.Kind         = "notify.settings.updated"
 
 	// TargetClassSettings is the class of the target the permission is checked at: the tenant's mail settings.

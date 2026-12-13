@@ -25,6 +25,28 @@ services:
       - lab-state:/var/lib/samba      # named volume: Samba needs xattr/ACL support (not a macOS bind mount)
       - lab-snapshots:/snapshots
     restart: "no"
+  # Mail sink (M2a-F5 S4, decision 8): Mailpit (MIT, test-only, never shipped). Not started by `make lab-up`; the
+  # server boot (lab/e2e/boot-lab-server.sh) names it. Loopback only, STARTTLS required, certificate from a per-run
+  # CA (lab/bin/mail-sink-tls.sh). The image is pinned by DIGEST of the multi-arch index for v1.35.0 (read from the
+  # Docker Hub registry API on 2026-12-11); to refresh, repeat that read and change tag and digest together.
+  mail-sink:
+    image: axllent/mailpit:v1.35.0@sha256:e8e223dffcee725fc0e54371980e4c640a8994bcc38426a381f71988ef0749ec
+    environment:
+      MP_SMTP_TLS_CERT: /tls/tls.crt
+      MP_SMTP_TLS_KEY: /tls/tls.key
+      MP_SMTP_REQUIRE_STARTTLS: "true"
+      MP_MAX_MESSAGES: "500"
+    ports:                          # loopback only: SMTP and the HTTP API the proofs read mail from
+      - "127.0.0.1:${LAB_MAIL_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${LAB_MAIL_API_PORT:-8025}:8025"
+    volumes:
+      - ${LAB_MAIL_TLS_DIR:-./mail-tls}:/tls:ro
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    restart: "no"
 volumes:
   lab-state:
   lab-snapshots:

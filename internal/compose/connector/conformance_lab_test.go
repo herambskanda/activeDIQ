@@ -62,7 +62,7 @@ func (embeddedTarget) Start(t testing.TB, ep conformance.Endpoint) conformance.C
 	}
 	lis := bufconn.Listen(1 << 20)
 	srv := grpc.NewServer()
-	v1.RegisterConnectorServer(srv, be.Service().Server())
+	v1.RegisterConnectorServer(srv, be.Server())
 	go func() { _ = srv.Serve(lis) }()
 	conn, err := grpc.NewClient("passthrough:///embedded", grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
 		grpc.WithTransportCredentials(insecure.NewCredentials()))

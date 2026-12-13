@@ -50,6 +50,9 @@ type Deps struct {
 	ReadScopes *rbac.LateReadScopes
 	// BlobDir is the directory of the file blob store; empty means no blob store is configured.
 	BlobDir string
+	// PublicOrigin is the canonical public origin the links in a module's mail are built on; empty means
+	// none is configured, and a module whose mail carries links then contributes no renderer for it.
+	PublicOrigin string
 	// StepUp answers whether a console session is inside the step-up window (TM §7.4). Nil refuses.
 	StepUp *authn.StepUp
 	// Runner runs the Actions modules register (EP-4). A module that previews, submits or undoes its own

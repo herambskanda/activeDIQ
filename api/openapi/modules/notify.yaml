@@ -3,8 +3,40 @@
 # re-points every outbound mail, so the permission is control_plane (personal to an account, never carried by a group,
 # token or automation policy) and the operation needs a fresh step-up (policy.yaml stepUp, TM-D30 SX-7, TM-TB15-T10).
 # A request without a fresh multi-factor check is refused with 401 /problems/step-up-required before the Action runs.
+# The read (getNotifySettings, M2a-F5) is a plain permissioned read, notify.settings.read: no step-up row, no secret in the answer.
 paths:
   /notify/settings:
+    get:
+      tags: [notify]
+      operationId: getNotifySettings
+      summary: Read the mail settings
+      description: >-
+        Returns the tenant's allowed recipient domains and its SMTP relay, as the Mail settings screen shows them. The answer holds no
+        secret: a relay login is reported only as the user name (when one is set) and passwordSet, never the password. An absent relay
+        means no mail server is set; reports and security alerts are then not e-mailed. A plain read needs the permission
+        notify.settings.read and no step-up. Built-in roles that hold it: tenant owner and platform administrator; the helpdesk
+        operator and the tier 0 administrator are refused with 403. Changing the settings is a separate permission
+        (notify.settings.update, owner only), so a platform administrator sees the values read-only.
+      x-permission: notify.settings.read
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-205]
+      responses:
+        "200":
+          description: The current mail settings
+          content:
+            application/json:
+              schema:
+                $ref: modules/notify.yaml#/components/schemas/NotifySettings
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
     put:
       tags: [notify]
       operationId: updateNotifySettings
@@ -14,7 +46,7 @@ paths:
         whole new state: a domain not listed is removed, and an absent relay clears the relay. A domain is a plain DNS name,
         matched exactly after IDNA; it never admits its subdomains. An empty list makes every address external. Plaintext SMTP
         (security none) needs plaintextOptIn true, and TLS security needs it false or absent. The change is audited with the
-        previous and the new values; no credential is part of the settings. Needs a fresh multi-factor check: 401
+        previous and the new values (field names for any secret, never its value). Needs a fresh multi-factor check: 401
         StepUpRequired otherwise. The permission is held by the tenant owner and by no built-in role.
         Each accepted call writes a new settings version, even when the body equals the stored settings. A concurrent change of the settings answers 409.
       x-permission: notify.settings.update
@@ -110,6 +142,58 @@ components:
         plaintextOptIn:
           type: boolean
           description: Must be true with security none and false or absent otherwise.
+    NotifySettings:
+      description: >-
+        The mail settings as stored. Never a secret: the relay login password is reported only as passwordSet.
+      type: object
+      required: [allowedDomains]
+      additionalProperties: false
+      properties:
+        allowedDomains:
+          description: Recipient domains that count as internal. At most 200.
+          type: array
+          maxItems: 200
+          items:
+            type: string
+            minLength: 1
+            maxLength: 253
+        relay:
+          $ref: modules/notify.yaml#/components/schemas/NotifyRelayView
+    NotifyRelayView:
+      description: The SMTP relay as stored, with no secret.
+      type: object
+      required: [host, port, security, from, plaintextOptIn, passwordSet]
+      additionalProperties: false
+      properties:
+        host:
+          type: string
+          minLength: 1
+          maxLength: 253
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          description: The effective port (the default for the security mode when none was given).
+        security:
+          $ref: modules/notify.yaml#/components/schemas/NotifyRelayViewSecurity
+        from:
+          type: string
+          minLength: 3
+          maxLength: 254
+        plaintextOptIn:
+          type: boolean
+        username:
+          type: string
+          maxLength: 256
+          description: The relay login name. Absent when no login is set.
+        passwordSet:
+          type: boolean
+          description: True when a relay password is stored. The password itself is never returned.
+    NotifyRelayViewSecurity:
+      description: As NotifyRelaySecurity, for answers. starttls upgrades a plaintext connection and refuses to continue without it; tls is implicit TLS; none is plaintext.
+      type: string
+      x-activediq-enum: open
+      enum: [starttls, tls, none]
     NotifySettingsResult:
       description: The settings version written.
       type: object

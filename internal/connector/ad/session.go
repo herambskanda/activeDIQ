@@ -50,6 +50,17 @@ type Config struct {
 	// SecretAudit receives one event per ReadSecret call (actor, target GUID, attribute, reason,
 	// outcome — never a value). ReadSecret refuses to run without it.
 	SecretAudit func(SecretReadEvent) error
+	// CloseOnTimeout closes the connection when a request gets no answer within Timeout, so Dead()
+	// becomes true and the owner opens a new session. go-ldap alone fails the request and leaves the
+	// socket open (see closeontimeout.go). Default off: only the connector's production composition
+	// sets it.
+	CloseOnTimeout bool
+	// BindGate, when set, brackets every bind: it is called once the connection to the DC is up and
+	// before any credential is used, and an error from it ends the open without a bind. A Kerberos
+	// identity it returns replaces Kerberos for this bind, so that a caller that had to wait binds with
+	// what it reads then. The func it returns is called once with the bind's outcome. The connector
+	// uses it to serialise its binds behind the refused-credential latch.
+	BindGate func(context.Context) (*Kerberos, func(error), error)
 }
 
 // ForDC returns c for a session with one named DC, for the per-DC read: it dials that host only, so it
@@ -198,10 +209,21 @@ func dial(ctx context.Context, cfg Config, host, port string) (*ldap.Conn, error
 	if err != nil {
 		return nil, err
 	}
+	tuneKeepAlive(raw) // the idle case; a non-TCP conn from an injected dialer is left alone
+	// The deadline sits UNDER TLS: go-ldap must be handed the *tls.Conn itself, or it reports no TLS
+	// state and there is no channel binding for the Kerberos bind.
+	var dl *deadlineConn
+	if cfg.CloseOnTimeout {
+		dl = newDeadlineConn(raw, cfg.Timeout)
+		raw = dl
+	}
 	tlsConn := tls.Client(raw, tc)
 	if err := tlsConn.HandshakeContext(dctx); err != nil {
 		raw.Close()
 		return nil, err
+	}
+	if dl != nil {
+		dl.disarm() // the last handshake flight gets no answer; only LDAP requests are bounded from here
 	}
 	c := ldap.NewConn(tlsConn, true)
 	c.SetTimeout(cfg.Timeout)
@@ -234,7 +256,9 @@ func (s *Session) bindKerberos(ctx context.Context, k Kerberos, spnHost string) 
 	stop := s.watch(ctx, conn)
 	defer stop()
 	err := bindGSSAPI(conn, k, spnHost)
-	if err != nil && ctx.Err() != nil {
+	// A KDC's answer is kept even when ctx ended meanwhile: dropping a refusal would leave it
+	// unlatched and let the caller bind again (lockout).
+	if err != nil && ctx.Err() != nil && !CredentialRefused(err) && !CredentialUnclassified(err) {
 		return fail(CodeCanceled, "", ctx.Err())
 	}
 	return err
@@ -263,8 +287,10 @@ func (s *Session) watch(ctx context.Context, conn *ldap.Conn) func() {
 }
 
 // Dead reports that the connection is gone: the DC closed it (a restart, an idle disconnect), a
-// cancelled request closed it, or the Session was closed. A dead Session never comes back. It does
-// not wait for a request in flight. A link that goes silent without closing is not detected.
+// cancelled request closed it, the Session was closed, or (Config.CloseOnTimeout) a request got no
+// answer within Timeout. A dead Session never comes back. It does not wait for a request in flight. An
+// idle link that is cut silently shows as dead after about 25 s (TCP keepalive); with CloseOnTimeout
+// off, a silent cut with a request in flight is not detected.
 func (s *Session) Dead() bool { return s.link == nil || s.link.IsClosing() }
 
 // Server is the host:port this session is bound to.
@@ -318,7 +344,20 @@ func (s *Session) CanonicalAttr(name string) (string, error) {
 }
 
 // bindAs binds s with a password or a kerberos identity.
-func (s *Session) bindAs(ctx context.Context, host string, cred Credential, krb *Kerberos) error {
+func (s *Session) bindAs(ctx context.Context, host string, cred Credential, krb *Kerberos) (err error) {
+	if s.cfg.BindGate != nil {
+		fresh, done, gerr := s.cfg.BindGate(ctx)
+		if gerr != nil {
+			return gerr
+		}
+		defer func() { done(err) }()
+		if krb != nil && fresh != nil {
+			if err := fresh.validate(); err != nil {
+				return err
+			}
+			krb = fresh
+		}
+	}
 	if krb != nil {
 		name := s.cfg.ServerName
 		if name == "" {

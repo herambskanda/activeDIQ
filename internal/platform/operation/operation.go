@@ -158,9 +158,13 @@ type Change struct {
 
 // StepPlan is one planned step: its target, diff, preconditions, class and phase (rule 1).
 type StepPlan struct {
-	Target              authority.TargetRef
-	Kind                string // the write's operation kind, bound into the step digest
-	Diff                []Change
+	Target authority.TargetRef
+	Kind   string // the write's operation kind, bound into the step digest
+	Diff   []Change
+	// KindOnly says the write is the Kind itself, bound to its Target by the digest, and carries no
+	// attribute (unlock, enable, disable, computer reset, delete). Without it the kernel reads an empty
+	// Diff as no change and skips the step. A true no-change plans no step at all.
+	KindOnly            bool `json:",omitzero"`
 	Preconditions       []string
 	Reversibility       Reversibility
 	ReversibilityReason string

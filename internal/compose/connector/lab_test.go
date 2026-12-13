@@ -61,6 +61,12 @@ samba-tool domain exportkeytab /tmp/t0703.keytab --principal=` + labAccount + `@
 		t.Fatalf("create account: %v\n%s", err, out)
 	}
 	t.Cleanup(func() { _ = exec.Command("docker", "exec", ctr, "samba-tool", "user", "delete", labAccount).Run() })
+	return labFetchKeytab(t, ctr)
+}
+
+// labFetchKeytab copies the keytab the script left in the container and keeps its AES keys only.
+func labFetchKeytab(t *testing.T, ctr string) []byte {
+	t.Helper()
 	full := filepath.Join(t.TempDir(), "full.keytab")
 	if out, err := exec.Command("docker", "cp", ctr+":/tmp/t0703.keytab", full).CombinedOutput(); err != nil {
 		t.Fatalf("docker cp: %v\n%s", err, out)
