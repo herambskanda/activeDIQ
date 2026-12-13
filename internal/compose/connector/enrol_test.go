@@ -167,6 +167,7 @@ func TestReadEnrolToken(t *testing.T) {
 		"oversize file":           {path: file(t, strings.Repeat("a", maxTokenBytes+1), 0o600)},
 		"missing file":            {path: filepath.Join(privDir(t), "none")},
 		"file with a second line": {path: file(t, "tok\nmore\n", 0o600)},
+		"token passed as path":    {path: "tok-secret"},
 	} {
 		got, err := ReadEnrolToken(strings.NewReader(in.stdin), in.path)
 		if !errors.Is(err, ErrToken) || got != "" || strings.Contains(err.Error(), "tok-secret") {

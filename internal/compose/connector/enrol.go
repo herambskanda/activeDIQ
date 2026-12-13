@@ -53,12 +53,12 @@ func ReadEnrolToken(stdin io.Reader, path string) (string, error) {
 		}
 		d, err := ownerfile.OpenDir(filepath.Dir(abs), ownerfile.TrustAdministrators())
 		if err != nil {
-			return "", fmt.Errorf("%w: %w", ErrToken, err)
+			return "", fmt.Errorf("%w: the token file must exist and be readable by this identity only", ErrToken)
 		}
 		defer d.Close()
 		b, err := d.ReadFile(filepath.Base(abs))
 		if err != nil {
-			return "", fmt.Errorf("%w: %w", ErrToken, err)
+			return "", fmt.Errorf("%w: the token file must exist and be readable by this identity only", ErrToken)
 		}
 		raw = string(b)
 	}
