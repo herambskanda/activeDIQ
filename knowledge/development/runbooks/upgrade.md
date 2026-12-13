@@ -49,8 +49,9 @@ server. No rollback is needed.
 
 ## Saved change-history reports are removed (migration 0129)
 
-The upgrade expires every saved result and export of the five change-history reports (`usr-06`, `cmp-03`,
-`grp-05`, `ctc-02`, `ou-02`), because older results can show a folder path the reader may not see. Exports
+The upgrade removes all saved runs and exports of the five change-history reports (`usr-06`, `cmp-03`,
+`grp-05`, `ctc-02`, `ou-02`), whoever ran them and whether or not they hold an old folder path, because older
+results can show a folder path the reader may not see. Exports
 still being made fail. The export files are deleted at the next daily retention pass. Run the report again to
 get a new result. No `export expired` audit event is written for the exports the upgrade expires. Files already
 downloaded or e-mailed cannot be recalled.
