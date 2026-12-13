@@ -149,6 +149,15 @@ func (p *scopePlan) domainWide() *scopePlan {
 	return d
 }
 
+// domainWideSQL is the predicate "the caller holds the whole naming context of the row at alias, in every
+// scope layer" (domainWide): the gate on a stored DN of an earlier position.
+func (b *builder) domainWideSQL(a *anchor, alias string) string {
+	full := b.plan
+	b.plan = full.domainWide()
+	defer func() { b.plan = full }()
+	return b.scopeSQL(a, alias)
+}
+
 // planGrants keeps the grants that can admit something. A grant with a zero term, or an exclude of
 // an unknown kind, is dropped whole (an exclude that cannot be bound never widens); an include of an
 // unknown kind matches nothing; a grant left with no include admits nothing.

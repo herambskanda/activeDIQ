@@ -140,10 +140,7 @@ func CompileObjectHistory(src ObjectHistorySource, q ObjectHistoryQuery) (Object
 	// connections gives two rows; the live, newest one is chosen and live_n tells the caller it was a choice.
 	// dn_visible says the caller holds the object's whole naming context in every scope layer: only then may a
 	// moved or renamed row show its stored DN or be matched by it (decision 10). The header's own DN is current.
-	full := b.plan
-	b.plan = full.domainWide()
-	dnVisible := b.scopeSQL(o, T)
-	b.plan = full
+	dnVisible := b.domainWideSQL(o, T)
 	rdnName := "substring(" + T + ".rdn from position('=' in " + T + ".rdn) + 1)"
 	hdr := "SELECT " + T + "." + o.conn + " AS connection_id, " + T + "." + o.obj + " AS object_guid, " + T + ".kind AS kind, " + T + ".state AS state, " +
 		"CASE WHEN " + T + ".kind IN ('user', 'inetorgperson') THEN COALESCE(NULLIF(" + T + ".display_name, ''), " + rdnName + ") ELSE " + rdnName + " END AS name, " +
