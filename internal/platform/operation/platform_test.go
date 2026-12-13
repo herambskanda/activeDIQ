@@ -63,9 +63,10 @@ func hasDetail(ds []audit.Detail, k string) (string, bool) {
 // Fitness item 8: the override writes both records or fails.
 func TestPlatformActionWritesBothRecords(t *testing.T) {
 	var alerts []Alert
+	var told tenant.ID
 	r, db := newRunnerCfg(t, behaviour{verifyOK: true, desc: platformDesc(false)}, nil, factsFake{}, sink{}, func(c *Config) {
 		c.PlatformAudit = platformSink{}
-		c.Alerts = alertFn(func(a Alert) { alerts = append(alerts, a) })
+		c.Alerts = alertFn(func(t tenant.ID, a Alert) { alerts, told = append(alerts, a), t })
 	})
 	rq := platformReq()
 	if _, err := r.RunStore(context.Background(), rq); err != nil {
@@ -87,14 +88,17 @@ func TestPlatformActionWritesBothRecords(t *testing.T) {
 	if v, ok := hasDetail(pe.Details, "input_digest"); !ok || len(v) != 64 {
 		t.Fatalf("no input digest in %+v", pe.Details)
 	}
-	if len(alerts) != 1 || alerts[0].Reason != "platform_action" || alerts[0].Tenant != rq.Tenant {
+	if len(alerts) != 1 || alerts[0].Reason != "platform_action" || told != rq.Tenant {
 		t.Fatalf("alerts = %+v", alerts)
 	}
 }
 
-type alertFn func(Alert)
+type alertFn func(tenant.ID, Alert)
 
-func (f alertFn) Alert(_ context.Context, a Alert) { f(a) }
+func (f alertFn) Alert(_ context.Context, _ store.Tx, t tenant.ID, a Alert) error {
+	f(t, a)
+	return nil
+}
 
 func TestPlatformAuditFailureLeavesNeitherRecordNorWrite(t *testing.T) {
 	r, db := newRunnerCfg(t, behaviour{verifyOK: true, desc: platformDesc(false)}, nil, factsFake{}, sink{}, func(c *Config) {

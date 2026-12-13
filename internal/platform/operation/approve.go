@@ -38,7 +38,7 @@ func (r *Runner) checkApprover(ctx context.Context, op opRecord, ap Approval, ne
 	}
 	if r.cfg.Provenance == nil {
 		// Fail closed: without the provenance source the sock-puppet rule cannot be evaluated.
-		r.alert(ctx, Alert{Severity: "high", Reason: "provenance_unavailable", Operation: op.ID, Principal: ap.Principal.ID})
+		r.alert(ctx, op.Tenant, r.approvalAlert(SeverityHigh, "provenance_unavailable", op.ID, ap))
 		return fmt.Errorf("%w: sock-puppet check unavailable", ErrSockPuppet)
 	}
 	since := r.cfg.Now().Add(-sockPuppetWindow)
@@ -50,11 +50,11 @@ func (r *Runner) checkApprover(ctx context.Context, op opRecord, ap Approval, ne
 		for _, dir := range [2][2]authority.PrincipalID{{ap.Principal.ID, m}, {m, ap.Principal.ID}} {
 			tied, err := r.cfg.Provenance.Tied(ctx, dir[0], dir[1], since)
 			if err != nil {
-				r.alert(ctx, Alert{Severity: "high", Reason: "provenance_error", Operation: op.ID, Principal: ap.Principal.ID})
+				r.alert(ctx, op.Tenant, r.approvalAlert(SeverityHigh, "provenance_error", op.ID, ap))
 				return fmt.Errorf("%w: sock-puppet check failed: %w", ErrSockPuppet, err)
 			}
 			if tied {
-				r.alert(ctx, Alert{Severity: "critical", Reason: "sock_puppet_approval", Operation: op.ID, Principal: ap.Principal.ID})
+				r.alert(ctx, op.Tenant, r.approvalAlert(SeverityCritical, "sock_puppet_approval", op.ID, ap))
 				return ErrSockPuppet
 			}
 		}

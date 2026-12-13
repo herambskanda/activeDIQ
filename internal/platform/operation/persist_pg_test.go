@@ -320,10 +320,11 @@ type alertsFake struct {
 	got []Alert
 }
 
-func (a *alertsFake) Alert(_ context.Context, x Alert) {
+func (a *alertsFake) Alert(_ context.Context, _ store.Tx, _ tenant.ID, x Alert) error {
 	a.mu.Lock()
 	a.got = append(a.got, x)
 	a.mu.Unlock()
+	return nil
 }
 func (a *alertsFake) reasons() []string {
 	a.mu.Lock()
@@ -1610,7 +1611,7 @@ func TestTier0AfterWriteOnSettledOperationIsOnlyAudited(t *testing.T) {
 		}
 		c := &claimed{key: step.Key{Operation: sub.Operation}}
 		err := p.r.txFor(p.tn)(context.Background(), func(ctx context.Context, q store.Tx) error {
-			return p.r.cancelOnTier0(ctx, q, p.tn, c, false)
+			return p.r.cancelOnTier0(ctx, q, p.tn, c, nil, false, func(context.Context, store.Tx, Alert) error { return nil })
 		})
 		if err != nil {
 			t.Fatal(err)

@@ -98,45 +98,40 @@ func (r *Runner) sweepStalePlanning(ctx context.Context, tx store.Tx, t tenant.I
 func (r *Runner) reportStuckPlans(ctx context.Context, t tenant.ID, tx txFunc, stuck []planExpireArgs) error {
 	var errs []error
 	for _, a := range stuck {
-		var alert *Alert
-		err := tx(ctx, func(ctx context.Context, q store.Tx) (err error) {
-			alert, err = r.recordStuckPlan(ctx, q, t, a)
-			return err
+		err := r.alerted(ctx, t, tx, func(ctx context.Context, q store.Tx, raise raiser) error {
+			return r.recordStuckPlan(ctx, q, t, a, raise)
 		})
 		if err != nil {
 			slog.ErrorContext(ctx, "operation: recording a stuck plan failed", "tenant_id", t.String(), "operation_id", a.Operation, "sqlstate", store.SQLState(err))
 			errs = append(errs, fmt.Errorf("operation: recording stuck plan %s: %w", a.Operation, err))
-			continue
-		}
-		if alert != nil {
-			r.alert(ctx, *alert)
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// recordStuckPlan writes a row's one operation.plan_stuck event and returns its owner alert, or nil when
-// it was already recorded.
-func (r *Runner) recordStuckPlan(ctx context.Context, tx store.Tx, t tenant.ID, a planExpireArgs) (*Alert, error) {
+// recordStuckPlan writes a row's one operation.plan_stuck event and its owner alert in tx, unless it was
+// already recorded.
+func (r *Runner) recordStuckPlan(ctx context.Context, tx store.Tx, t tenant.ID, a planExpireArgs, raise raiser) error {
 	key := planExpireKey(a.Operation, a.Revision)
 	// The event outlives the discarded job, so the alert is raised once even after jobs are cleaned.
 	seen, err := audit.Recorded(ctx, tx, t, key)
 	if err != nil || seen {
-		return nil, err
+		return err
 	}
 	op, err := loadOp(ctx, tx, t, a.Operation, false)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if op.State != OpPlanning || op.Revision != a.Revision {
-		return nil, nil // moved on since the shared sweep transaction read it
+		return nil // moved on since the shared sweep transaction read it
 	}
 	if err := r.emit(ctx, tx, audit.Event{ID: key, Kind: KindOperationPlanStuck, Actor: op.Chain,
-		Key: step.Key{Operation: step.OperationID(op.ID)}, Outcome: audit.Failure, Reason: reasonPlanExpiryStuck}); err != nil {
-		return nil, err
+		Key: step.Key{Operation: step.OperationID(op.ID)}, Outcome: audit.Failure, Reason: reasonPlanExpiryStuck,
+		Details: alertDetails(SeverityHigh, reasonPlanExpiryStuck)}); err != nil {
+		return err
 	}
-	return &Alert{Severity: "high", Reason: reasonPlanExpiryStuck, Operation: op.ID, Tenant: t,
-		Principal: op.Chain.Requester.ID, Initiator: op.Chain}, nil
+	return raise(ctx, tx, Alert{Key: key, Severity: SeverityHigh, Reason: reasonPlanExpiryStuck, Operation: op.ID,
+		Principal: op.Chain.Requester.ID, Initiator: op.Chain})
 }
 
 // lockStalePlan locks operation id when it is a stale plan (of that revision, unless revision is 0).

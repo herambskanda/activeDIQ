@@ -387,13 +387,13 @@ func (u *run) exec(ctx context.Context) (Result, error) {
 	// Gate: fails closed.
 	hold, route, err := u.routeOf(ctx, steps)
 	if err != nil {
-		return Result{}, u.failed("gate_error", errors.Join(errGate, err))
+		return Result{}, u.failed(ReasonGateError, errors.Join(errGate, err))
 	}
 	switch {
 	case route.Kind == RouteDeny:
 		return Result{}, u.denied("gate_denied", ErrDenied)
 	case route.Kind != RouteAllow && route.Kind != RouteHold:
-		return Result{}, u.failed("gate_error", errGate)
+		return Result{}, u.failed(ReasonGateError, errGate)
 	case hold != HoldNone || route.Kind == RouteHold:
 		if !u.persist {
 			// Without a persisted plan there is nothing for an approval to release (rule 8).
@@ -409,7 +409,7 @@ func (u *run) exec(ctx context.Context) (Result, error) {
 		return res, nil
 	}
 	// Apply: one transaction for every step, so the state change and the success events commit together.
-	err = r.cfg.DB.WithTenant(ctx, u.req.Tenant, func(ctx context.Context, tx store.Tx) error {
+	err = r.alerted(ctx, u.req.Tenant, r.txFor(u.req.Tenant), func(ctx context.Context, tx store.Tx, raise raiser) error {
 		res.Steps = res.Steps[:0]
 		u.changes = nil
 		for i, sp := range steps {
@@ -425,9 +425,11 @@ func (u *run) exec(ctx context.Context) (Result, error) {
 			}
 		}
 		if u.persist {
-			return u.persistSucceeded(ctx, tx, steps, res.Steps)
+			if err := u.persistSucceeded(ctx, tx, steps, res.Steps); err != nil {
+				return err
+			}
 		}
-		return nil
+		return u.platformAlert(ctx, tx, raise)
 	})
 	if err != nil {
 		return Result{}, err
@@ -435,7 +437,6 @@ func (u *run) exec(ctx context.Context) (Result, error) {
 	if u.persist {
 		res.State = OpSucceeded
 	}
-	u.alertOwners(ctx)
 	return res, nil
 }
 
@@ -532,6 +533,9 @@ func (u *run) applyOne(ctx context.Context, tx store.Tx, idx int, sp StepPlan) (
 	}
 	if idx > 0 {
 		ev.ID = u.eventID + fmt.Sprintf("-%d", idx)
+	}
+	if u.d.PlatformAudit {
+		ev.Details = mergeDetails(ev.Details, alertDetails(SeverityHigh, ReasonPlatformAction))
 	}
 	if err := u.appendBoth(ctx, tx, ev); err != nil {
 		return StepResult{}, u.failed("audit_failed", err)
@@ -693,10 +697,17 @@ func (u *run) recordFailure(ctx context.Context, cause error) error {
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
 	defer cancel()
 	ev := u.event(u.outcome, u.reason, u.failKey, u.failTgt)
+	gate := u.reason == ReasonGateError
+	if gate {
+		ev.Details = alertDetails(SeverityHigh, ReasonGateError)
+	}
 	var last error
 	for attempt := 0; attempt < recordAttempts; attempt++ {
-		last = u.r.cfg.DB.WithTenant(rctx, u.req.Tenant, func(ctx context.Context, tx store.Tx) error {
-			return u.appendBoth(ctx, tx, ev)
+		last = u.r.alerted(rctx, u.req.Tenant, u.r.txFor(u.req.Tenant), func(ctx context.Context, tx store.Tx, raise raiser) error {
+			if err := u.appendBoth(ctx, tx, ev); err != nil || !gate {
+				return err
+			}
+			return raise(ctx, tx, u.r.gateAlert(u.req.Tenant, string(u.req.Operation)))
 		})
 		if last == nil {
 			return cause

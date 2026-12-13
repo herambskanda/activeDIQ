@@ -32,6 +32,9 @@ func (d Descriptor) validate() error {
 		return fmt.Errorf("%w: %q sets both StepUp and StepUpWhen; they are mutually exclusive", ErrInvalid, d.ID)
 	case d.PlatformAudit && !d.StepUp:
 		return fmt.Errorf("%w: %q is a platform Action and needs StepUp (ADR-0009 §5)", ErrInvalid, d.ID)
+	case d.PlatformAudit && d.Target != TargetStore:
+		// A directory target takes the job path, which writes neither the platform chain nor its alert.
+		return fmt.Errorf("%w: platform action %q must target the store", ErrInvalid, d.ID)
 	case d.RequiresTenantConsent && !d.PlatformAudit:
 		return fmt.Errorf("%w: %q requires tenant consent and so must be a PlatformAudit Action", ErrInvalid, d.ID)
 	}

@@ -444,8 +444,8 @@ func (r *Runner) noCredential(ctx context.Context, t tenant.ID, tx txFunc, c *cl
 // fenced by the attempt. A superseded attempt records nothing.
 func (r *Runner) record(ctx context.Context, t tenant.ID, tx txFunc, c *claimed, s recordSpec) error {
 	rctx := context.WithoutCancel(ctx) // a recorded outcome is never lost to a shutdown
-	err := tx(rctx, func(ctx context.Context, q store.Tx) error {
-		return r.recordIn(ctx, q, t, c, s)
+	err := r.alerted(rctx, t, tx, func(ctx context.Context, q store.Tx, raise raiser) error {
+		return r.recordIn(ctx, q, t, c, s, raise)
 	})
 	if errors.Is(err, errSuperseded) {
 		// A superseded attempt changes no step or item state, but a Tier-0 signal it saw is the
@@ -455,13 +455,10 @@ func (r *Runner) record(ctx context.Context, t tenant.ID, tx txFunc, c *claimed,
 		}
 		return nil
 	}
-	if err == nil && s.verifyFailed == ReasonTier0AfterWrite {
-		r.tier0Alert(rctx, c, s.t0)
-	}
 	return err
 }
 
-func (r *Runner) recordIn(ctx context.Context, q store.Tx, t tenant.ID, c *claimed, s recordSpec) error {
+func (r *Runner) recordIn(ctx context.Context, q store.Tx, t tenant.ID, c *claimed, s recordSpec, raise raiser) error {
 	opID := string(c.key.Operation)
 	var outJSON []byte
 	if s.applied {
@@ -548,7 +545,7 @@ func (r *Runner) recordIn(ctx context.Context, q store.Tx, t tenant.ID, c *claim
 		}
 	}
 	if s.verifyFailed == ReasonTier0AfterWrite {
-		if err := r.cancelOnTier0(ctx, q, t, c, false); err != nil {
+		if err := r.cancelOnTier0(ctx, q, t, c, s.t0, false, raise); err != nil {
 			return err
 		}
 	}
@@ -585,9 +582,10 @@ ON CONFLICT DO NOTHING`, t.String(), string(c.key.Operation), c.key.Item, c.key.
 const ReasonTier0AfterWrite = "tier0_after_write"
 
 // cancelOnTier0 requests cancel of a running operation in the transaction that records the step
-// (running -> cancelling, so no further item is started) and audits the signal. An operation that is
+// (running -> cancelling, so no further item is started), audits the whole finding and raises the
+// critical alert. An operation that is
 // no longer running (already settled, or already cancelling) is not moved: the signal is only audited.
-func (r *Runner) cancelOnTier0(ctx context.Context, q store.Tx, t tenant.ID, c *claimed, superseded bool) error {
+func (r *Runner) cancelOnTier0(ctx context.Context, q store.Tx, t tenant.ID, c *claimed, rep *tier0Report, superseded bool, raise raiser) error {
 	opID := string(c.key.Operation)
 	op, err := loadOp(ctx, q, t, opID, true)
 	if err != nil {
@@ -607,7 +605,13 @@ func (r *Runner) cancelOnTier0(ctx context.Context, q store.Tx, t tenant.ID, c *
 	} else {
 		ev.Details = detail("cancel_requested", false, "operation_state", op.State, "superseded", superseded)
 	}
-	return r.emit(ctx, q, ev)
+	found := c.reportFor(rep)
+	ev.Details = mergeDetails(ev.Details, mergeDetails(found.details(c), alertDetails(SeverityCritical, ReasonTier0AfterWrite)))
+	if err := r.emit(ctx, q, ev); err != nil {
+		return err
+	}
+	return raise(ctx, q, Alert{Key: id, Severity: SeverityCritical, Reason: ReasonTier0AfterWrite, Operation: opID,
+		Objects: found.findings, Source: found.source, DC: found.dc, Step: c.key, Attempt: c.attempt, Initiator: c.op.Chain})
 }
 
 // tier0Superseded handles a tier0_after_write verdict from an attempt that no longer owns the step:
@@ -615,13 +619,9 @@ func (r *Runner) cancelOnTier0(ctx context.Context, q store.Tx, t tenant.ID, c *
 // (event id distinct per attempt, superseded=true), a running operation is moved to cancelling and the
 // critical alert is raised. Detection must not fail open on the attempt that happened to be superseded.
 func (r *Runner) tier0Superseded(ctx context.Context, t tenant.ID, tx txFunc, c *claimed, rep *tier0Report) error {
-	if err := tx(ctx, func(ctx context.Context, q store.Tx) error {
-		return r.cancelOnTier0(ctx, q, t, c, true)
-	}); err != nil {
-		return err
-	}
-	r.tier0Alert(ctx, c, rep)
-	return nil
+	return r.alerted(ctx, t, tx, func(ctx context.Context, q store.Tx, raise raiser) error {
+		return r.cancelOnTier0(ctx, q, t, c, rep, true, raise)
+	})
 }
 
 // settle looks at the whole operation in the recording transaction and, when nothing is left to do,

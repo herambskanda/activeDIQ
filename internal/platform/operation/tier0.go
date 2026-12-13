@@ -56,20 +56,34 @@ func render(fs []step.Tier0Finding) []string {
 	return out
 }
 
-// details are the audit details of the verify_failed event. Details are sorted by key.
+// reportFor completes a finding: an Action that named nothing means the target, unclassified.
+func (c *claimed) reportFor(rep *tier0Report) tier0Report {
+	out := tier0Report{source: Tier0SourceAction, dc: c.op.Pins[c.plan.Target.NC]}
+	if rep != nil {
+		out = *rep
+	}
+	if len(out.findings) == 0 {
+		out.findings = []step.Tier0Finding{{Object: c.plan.Target.GUID}}
+	}
+	return out
+}
+
+// details are the audit details of a finding. Details are sorted by key. An event may name a dc only
+// beside the step's credential_id (requireCredentialDetail), so a step without one says finding_dc.
 func (t *tier0Report) details(c *claimed) []audit.Detail {
 	if t == nil {
 		return nil
 	}
-	findings := t.findings
-	if len(findings) == 0 { // the Action reported none: the target is the finding, unclassified
-		findings = []step.Tier0Finding{{Object: c.plan.Target.GUID}}
+	rep := c.reportFor(t)
+	kv := []any{"finding_dc", rep.dc}
+	if c.credentialID != "" && !c.unresolved {
+		kv = []any{"credential_id", c.credentialID, "dc", rep.dc}
 	}
-	kv := []any{"dc", t.dc, "objects", strings.Join(render(findings), ";")}
-	if t.also != "" {
-		kv = append(kv, "other_reason", t.also)
+	kv = append(kv, "objects", strings.Join(render(rep.findings), ";"))
+	if rep.also != "" {
+		kv = append(kv, "other_reason", rep.also)
 	}
-	kv = append(kv, "source", t.source)
+	kv = append(kv, "source", rep.source)
 	return detail(kv...)
 }
 
@@ -84,20 +98,6 @@ func otherReason(merr, verr error, v Verdict) string {
 		return v.Reason
 	}
 	return ""
-}
-
-// tier0Alert raises the critical alert after the recording transaction committed. It names the
-// objects, their bases or unclassified, the source, the DC, the step and the initiator chain.
-func (r *Runner) tier0Alert(ctx context.Context, c *claimed, rep *tier0Report) {
-	a := Alert{Severity: "critical", Reason: ReasonTier0AfterWrite, Operation: string(c.key.Operation),
-		Step: c.key, Initiator: c.op.Chain, Source: Tier0SourceAction, DC: c.op.Pins[c.plan.Target.NC]}
-	if rep != nil {
-		a.Objects, a.Source, a.DC = rep.findings, rep.source, rep.dc
-	}
-	if len(a.Objects) == 0 {
-		a.Objects = []step.Tier0Finding{{Object: c.plan.Target.GUID}}
-	}
-	r.alert(ctx, a)
 }
 
 // rereadTier0 is the server's own guard (source 2): it reads, live, the Tier-0 fact of the target and

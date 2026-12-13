@@ -104,12 +104,3 @@ func (u *run) appendBoth(ctx context.Context, tx store.Tx, ev audit.Event) error
 	}
 	return nil
 }
-
-// alertOwners tells the tenant-owners of the bound tenant that a platform Action ran (ADR-0009 §6).
-func (u *run) alertOwners(ctx context.Context) {
-	if !u.d.PlatformAudit || u.r.cfg.Alerts == nil {
-		return
-	}
-	u.r.cfg.Alerts.Alert(ctx, Alert{Severity: "high", Reason: "platform_action", Operation: string(u.req.Operation),
-		Principal: u.req.Actor.Requester.ID, Tenant: u.req.Tenant, Initiator: u.req.Actor})
-}

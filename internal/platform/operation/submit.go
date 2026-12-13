@@ -729,8 +729,7 @@ func (r *Runner) route(ctx context.Context, t tenant.ID, opID string) (Submissio
 	route, gerr := r.cfg.Gate.Route(ctx, PlanSummary{Action: d, Steps: sum.Sample, Items: sum.Items, StepsTruncated: sum.Truncated, PlanHash: op.PlanHash,
 		Irreversible: sum.Worst == Irreversible, HoldReason: hold, Origin: op.Origin, Requester: op.Chain.Requester})
 	if gerr != nil || (route.Kind != RouteAllow && route.Kind != RouteHold && route.Kind != RouteDeny) {
-		r.alert(ctx, Alert{Severity: "high", Reason: "gate_error", Operation: opID})
-		return sub, errors.Join(ErrGate, gerr)
+		return sub, errors.Join(ErrGate, gerr, r.recordGateError(ctx, t, op))
 	}
 	approved := op.ApprovedBy != "" && op.ApprovedHash == op.PlanHash
 	err = r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
@@ -784,12 +783,6 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, string(reason),
 		return r.queue(ctx, t, opID, sub)
 	}
 	return sub, nil
-}
-
-func (r *Runner) alert(ctx context.Context, a Alert) {
-	if r.cfg.Alerts != nil {
-		r.cfg.Alerts.Alert(ctx, a)
-	}
 }
 
 // queue moves approved -> queued and enqueues the first phase's chunk jobs in the same transaction, so

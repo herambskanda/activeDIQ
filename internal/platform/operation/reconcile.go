@@ -187,6 +187,7 @@ func (r *Runner) verifyApplied(ctx context.Context, t tenant.ID, tx txFunc, c *c
 		return nil
 	}
 	to, reason := StepVerified, ""
+	var rep *tier0Report // the Action's own finding (ADR-0005 rule 7)
 	switch {
 	case verr != nil:
 		to, reason = StepVerifyFailed, "verify_error"
@@ -195,9 +196,12 @@ func (r *Runner) verifyApplied(ctx context.Context, t tenant.ID, tx txFunc, c *c
 		if reason == "" {
 			reason = "verify_failed"
 		}
+		if reason == ReasonTier0AfterWrite {
+			rep = &tier0Report{findings: v.Tier0, source: Tier0SourceAction, dc: c.op.Pins[c.plan.Target.NC]}
+		}
 	}
 	recorded := false
-	err = tx(context.WithoutCancel(ctx), func(ctx context.Context, q store.Tx) error {
+	err = r.alerted(context.WithoutCancel(ctx), t, tx, func(ctx context.Context, q store.Tx, raise raiser) error {
 		recorded = false
 		ok, err := recordStep(ctx, q, t, c.key, c.attempt, StepApplied, to, reason, false, nil)
 		if err != nil || !ok {
@@ -215,22 +219,20 @@ func (r *Runner) verifyApplied(ctx context.Context, t tenant.ID, tx txFunc, c *c
 		if reason != "" {
 			ev.Reason = reason
 		}
+		ev.Details = mergeDetails(ev.Details, rep.details(c))
 		if err := r.emit(ctx, q, ev); err != nil {
 			return err
 		}
 		if reason == ReasonTier0AfterWrite {
-			if err := r.cancelOnTier0(ctx, q, t, c, false); err != nil {
+			if err := r.cancelOnTier0(ctx, q, t, c, rep, false, raise); err != nil {
 				return err
 			}
 		}
 		return r.settle(ctx, q, t, string(c.key.Operation))
 	})
-	if err == nil && recorded && reason == ReasonTier0AfterWrite {
-		r.tier0Alert(context.WithoutCancel(ctx), c, nil)
-	}
 	if err == nil && !recorded && reason == ReasonTier0AfterWrite {
 		// Not the owner any more: state is untouched, but the signal is still acted on.
-		return r.tier0Superseded(context.WithoutCancel(ctx), t, tx, c, nil)
+		return r.tier0Superseded(context.WithoutCancel(ctx), t, tx, c, rep)
 	}
 	return err
 }
