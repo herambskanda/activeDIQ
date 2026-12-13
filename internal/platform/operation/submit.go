@@ -214,7 +214,9 @@ func (r *Runner) SubmitDirectory(ctx context.Context, req Request) (Submission, 
 	if dup != nil {
 		return Submission{Operation: step.OperationID(dup.ID), State: dup.State, PlanHash: dup.PlanHash, Hold: dup.Hold, Duplicate: true}, nil
 	}
-	sub, err := r.planAndRoute(ctx, req.Tenant, opID, req.Input, req.Secrets, req.SecretTTL)
+	pctx, cancel := context.WithTimeout(ctx, r.cfg.PlanTimeout)
+	defer cancel()
+	sub, err := r.planAndRoute(ctx, pctx, req.Tenant, opID, req.Input, req.Secrets, req.SecretTTL)
 	if err != nil {
 		return sub, err
 	}
@@ -256,8 +258,10 @@ func nonNilPrincipals(p []authority.Principal) []authority.Principal {
 	return p
 }
 
-// planAndRoute plans operation opID (state planning), persists the plan and routes it.
-func (r *Runner) planAndRoute(ctx context.Context, t tenant.ID, opID string, input Input, secrets map[int]secret.Secret, ttl time.Duration) (Submission, error) {
+// planAndRoute plans operation opID (state planning), persists the plan and routes it. Plan and the
+// per-target checks run on pctx, the caller's planning budget (Config.PlanTimeout); recording the plan or
+// its failure does not, so a plan cut by its budget still ends plan_failed.
+func (r *Runner) planAndRoute(ctx, pctx context.Context, t tenant.ID, opID string, input Input, secrets map[int]secret.Secret, ttl time.Duration) (Submission, error) {
 	var op opRecord
 	err := r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) (err error) {
 		op, err = loadOp(ctx, tx, t, opID, false)
@@ -284,7 +288,7 @@ func (r *Runner) planAndRoute(ctx context.Context, t tenant.ID, opID string, inp
 
 	pin := r.pinFromOp(op, d) // the operation's persisted pins: chosen before Plan, never by it
 	var steps []StepPlan
-	perr := r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+	perr := r.cfg.DB.WithTenant(pctx, t, func(ctx context.Context, tx store.Tx) error {
 		if _, err := tx.Exec(ctx, "SET TRANSACTION READ ONLY"); err != nil {
 			return fmt.Errorf("plan transaction: %w", err)
 		}
@@ -298,13 +302,19 @@ func (r *Runner) planAndRoute(ctx context.Context, t tenant.ID, opID string, inp
 	if perr != nil {
 		return r.failPlan(ctx, t, op, perr)
 	}
-	items, _, _, err := r.evaluateItems(ctx, t, op, act, d, steps, pin)
+	items, _, _, err := r.evaluateItems(pctx, t, op, act, d, steps, pin)
+	if err == nil {
+		// A budget that ran out mid-way leaves items blocked facts_unavailable: never persist that half plan.
+		err = pctx.Err()
+	}
 	if err != nil {
 		return r.failPlan(ctx, t, op, err)
 	}
 	hash := u.planHash
 	var sub Submission
-	err = r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+	wctx, done := recordCtx(ctx)
+	defer done()
+	err = r.cfg.DB.WithTenant(wctx, t, func(ctx context.Context, tx store.Tx) error {
 		cur, err := loadOp(ctx, tx, t, opID, true)
 		if err != nil {
 			return err
@@ -360,37 +370,50 @@ func (r *Runner) evaluateItems(ctx context.Context, t tenant.ID, op opRecord, ac
 	return items, pin.Pins(), pin.DSAs(), nil
 }
 
-// failPlan records planning -> plan_failed with the failure event.
+// failPlan records planning -> plan_failed with the failure event, and returns cause.
 func (r *Runner) failPlan(ctx context.Context, t tenant.ID, op opRecord, cause error) (Submission, error) {
-	err := r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
-		cur, err := loadOp(ctx, tx, t, op.ID, true)
-		if err != nil {
-			return err
-		}
-		if cur.State != OpPlanning || cur.Revision != op.Revision {
-			return ErrConflict // cancelled or re-planned meanwhile: a late failure does not land (rule 6)
-		}
-		if err := setOperationState(ctx, tx, t, op.ID, OpPlanning, OpPlanFailed); err != nil {
-			return err
-		}
-		if err := deleteOperationSecrets(ctx, tx, t, op.ID); err != nil {
-			return err
-		}
-		outcome, reason, tgt := audit.Failure, "plan_failed", authority.TargetRef{}
-		var pr *PlanRefusal
-		var pf *preauthRefusal
-		if errors.As(cause, &pf) { // a re-plan whose requester lost scope: a denied attempt, as at submit
-			outcome, reason, tgt = audit.Denied, reasonPreauthRefused, pf.Ref
-		} else if errors.As(cause, &pr) && pr.valid() { // a typed refusal is a denied attempt carrying the Action's code
-			outcome, reason, tgt = audit.Denied, pr.Code, pr.Target
-		}
-		return r.emit(ctx, tx, audit.Event{ID: "op-" + op.ID + "-plan-failed", Kind: KindOperationCompleted, Actor: op.Chain,
-			Key: step.Key{Operation: step.OperationID(op.ID)}, Target: tgt, Outcome: outcome, Reason: reason, Details: detail("result", reason)})
+	wctx, done := recordCtx(ctx)
+	defer done()
+	err := r.cfg.DB.WithTenant(wctx, t, func(ctx context.Context, tx store.Tx) error {
+		return r.failPlanIn(ctx, tx, t, op, cause)
 	})
 	if err != nil {
 		return Submission{}, err
 	}
 	return Submission{Operation: step.OperationID(op.ID), State: OpPlanFailed}, fmt.Errorf("plan_failed: %w", cause)
+}
+
+// failPlanIn is failPlan in the caller's transaction. It is ErrConflict when the operation is no longer
+// planning at op's revision.
+func (r *Runner) failPlanIn(ctx context.Context, tx store.Tx, t tenant.ID, op opRecord, cause error) error {
+	cur, err := loadOp(ctx, tx, t, op.ID, true)
+	if err != nil {
+		return err
+	}
+	if cur.State != OpPlanning || cur.Revision != op.Revision {
+		return ErrConflict // cancelled or re-planned meanwhile: a late failure does not land (rule 6)
+	}
+	if err := clearPlanningDeadline(ctx, tx, t, op.ID); err != nil {
+		return err
+	}
+	if err := setOperationState(ctx, tx, t, op.ID, OpPlanning, OpPlanFailed); err != nil {
+		return err
+	}
+	if err := deleteOperationSecrets(ctx, tx, t, op.ID); err != nil {
+		return err
+	}
+	outcome, reason, tgt := audit.Failure, "plan_failed", authority.TargetRef{}
+	var pr *PlanRefusal
+	var pf *preauthRefusal
+	if errors.As(cause, &pf) { // a re-plan whose requester lost scope: a denied attempt, as at submit
+		outcome, reason, tgt = audit.Denied, reasonPreauthRefused, pf.Ref
+	} else if errors.As(cause, &pr) && pr.valid() { // a typed refusal is a denied attempt carrying the Action's code
+		outcome, reason, tgt = audit.Denied, pr.Code, pr.Target
+	} else if errors.Is(cause, ErrPlanDeadline) {
+		reason = reasonPlanDeadline
+	}
+	return r.emit(ctx, tx, audit.Event{ID: "op-" + op.ID + "-plan-failed", Kind: KindOperationCompleted, Actor: op.Chain,
+		Key: step.Key{Operation: step.OperationID(op.ID)}, Target: tgt, Outcome: outcome, Reason: reason, Details: detail("result", reason)})
 }
 
 // planRefusal classifies a plan where no item was planned and at least one was blocked. When every
@@ -511,7 +534,7 @@ WHERE tenant_id = $1::uuid AND operation_id = $2::uuid AND state = 'blocked' ORD
 	if _, err := tx.Exec(ctx, `UPDATE public.operations SET plan_hash = $3, pins = $4::jsonb, dsa_guids = $7::jsonb,
   plan_valid_until = now() + CASE WHEN $5 THEN interval '1 hour' ELSE interval '24 hours' END,
   approved_by = CASE WHEN $6 THEN approved_by END, approved_plan_hash = CASE WHEN $6 THEN approved_plan_hash END,
-  approved_at = CASE WHEN $6 THEN approved_at END, pin_exact = $8
+  approved_at = CASE WHEN $6 THEN approved_at END, pin_exact = $8, planning_deadline = NULL
 WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, hash, pinsJSON, d.Target != TargetStore, keep, dsasJSON, pin.Exact()); err != nil {
 		return sub, fmt.Errorf("operation: recording plan: %w", err)
 	}
@@ -892,8 +915,9 @@ func (r *Runner) Replan(ctx context.Context, t tenant.ID, opID string) (Submissi
 		if err := setOperationState(ctx, tx, t, opID, cur.State, OpPlanning); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE public.operations SET plan_revision = plan_revision + 1, pins = $3::jsonb, dsa_guids = $4::jsonb, pin_exact = $5
-WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, pinsJSON, dsasJSON, pin.Exact())
+		_, err = tx.Exec(ctx, `UPDATE public.operations SET plan_revision = plan_revision + 1, pins = $3::jsonb, dsa_guids = $4::jsonb, pin_exact = $5,
+  planning_deadline = now() + $6 * interval '1 millisecond'
+WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, pinsJSON, dsasJSON, pin.Exact(), r.cfg.PlanDeadline.Milliseconds())
 		return err
 	})
 	if err != nil {
@@ -902,29 +926,25 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, pinsJSON, dsasJ
 	// Preauth runs again before Plan reads anything (P4): the requester's scope may have shrunk since the
 	// submit. The requester is op.Chain, never the approver or the caller of the re-plan. A refusal, or a
 	// directory error on the pin, ends the plan as plan_failed.
+	pctx, cancel := context.WithTimeout(ctx, r.cfg.PlanTimeout)
+	defer cancel()
 	err = func() error {
 		d := act.Describe()
-		refs, err := r.addressedRefs(ctx, act, Input(op.Input))
+		refs, err := r.addressedRefs(pctx, act, Input(op.Input))
 		if err != nil {
 			return err
 		}
-		rs, err := r.preauthScope(ctx, op, d, refs)
+		rs, err := r.preauthScope(pctx, op, d, refs)
 		if err != nil {
 			return err
 		}
-		return r.preauthLive(ctx, op, d, pin, rs)
+		return r.preauthLive(pctx, op, d, pin, rs)
 	}()
 	if err != nil {
-		var cur opRecord
-		if lerr := r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) (err error) {
-			cur, err = loadOp(ctx, tx, t, opID, false)
-			return err
-		}); lerr != nil {
-			return Submission{}, lerr
-		}
-		return r.failPlan(ctx, t, cur, err)
+		op.Revision++ // this re-plan's own revision: a later one is never failed by it
+		return r.failPlan(ctx, t, op, err)
 	}
-	return r.planAndRoute(ctx, t, opID, Input(op.Input), nil, 0)
+	return r.planAndRoute(ctx, pctx, t, opID, Input(op.Input), nil, 0)
 }
 
 // stepConnections maps each naming context an operation's planned steps wrote to its connection.

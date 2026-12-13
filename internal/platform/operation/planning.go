@@ -24,6 +24,9 @@ const (
 	planRecordTimeout = 30 * time.Second
 )
 
+// reasonPlanDeadline is the audit reason of a plan failed by its deadline.
+const reasonPlanDeadline = "plan_deadline"
+
 // ErrPlanDeadline is the cause of a plan the sweeper failed: nothing persisted it before its deadline.
 var ErrPlanDeadline = errors.New("operation: planning deadline passed")
 
@@ -31,6 +34,15 @@ var ErrPlanDeadline = errors.New("operation: planning deadline passed")
 // cancellation and the planning budget, and is bounded on its own.
 func recordCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), planRecordTimeout)
+}
+
+// clearPlanningDeadline removes the deadline of an operation that is no longer planned inline.
+func clearPlanningDeadline(ctx context.Context, tx store.Tx, t tenant.ID, opID string) error {
+	if _, err := tx.Exec(ctx, `UPDATE public.operations SET planning_deadline = NULL WHERE tenant_id = $1::uuid AND id = $2::uuid`,
+		t.String(), opID); err != nil {
+		return fmt.Errorf("operation: clearing the planning deadline: %w", err)
+	}
+	return nil
 }
 
 // directoryOpRow is one new row of the directory path: a submit, or an undo with UndoOf set.
