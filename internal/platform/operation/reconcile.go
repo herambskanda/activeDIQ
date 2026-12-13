@@ -243,7 +243,7 @@ func (r *Runner) Sweep(ctx context.Context, t tenant.ID, tx txFunc) error {
 	if _, err := r.Reconcile(ctx, t, tx, 50); err != nil {
 		return err
 	}
-	var alerts []Alert
+	var stuck []planExpireArgs
 	if err := tx(ctx, func(ctx context.Context, q store.Tx) error {
 		// Settle running operations with nothing in flight (the terminal detection of a lost recording).
 		ids, err := scanIDs(q.Query(ctx, `SELECT id::text FROM public.operations WHERE tenant_id = $1::uuid AND state IN ('running', 'cancelling')
@@ -279,7 +279,7 @@ AND NOT EXISTS (SELECT 1 FROM public.operation_steps s WHERE s.tenant_id = o.ten
 			return err
 		}
 		// Inline plans past their deadline.
-		if alerts, err = r.sweepStalePlanning(ctx, q, t); err != nil {
+		if stuck, err = r.sweepStalePlanning(ctx, q, t); err != nil {
 			return err
 		}
 		// Deferred read-backs.
@@ -324,10 +324,8 @@ AND o.state IN ('no_change', 'plan_failed', 'rejected', 'succeeded', 'partially_
 	}); err != nil {
 		return err
 	}
-	for _, a := range alerts {
-		r.alert(ctx, a)
-	}
-	return purgeIdemFp(ctx, t, tx, idemFpSweepBatches)
+	// After the shared commit, one transaction per stuck row: none of them can roll the sweep back.
+	return errors.Join(r.reportStuckPlans(ctx, t, tx, stuck), purgeIdemFp(ctx, t, tx, idemFpSweepBatches))
 }
 
 // scanIDs reads the first column of every row as text; the caller passes the constant query's result.

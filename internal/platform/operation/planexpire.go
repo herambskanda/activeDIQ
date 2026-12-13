@@ -2,7 +2,9 @@ package operation
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
@@ -12,8 +14,9 @@ import (
 )
 
 // Sweeper step of the planning deadline (ADR-0005 amendment M2b-F4K P6). The sweeper fails nothing
-// itself: all its steps share one transaction, so one bad row would roll back the others. It queues one
-// operation.planexpire job per stale row, and a row whose job was discarded is alerted once and left.
+// in its shared transaction, so one bad row cannot roll back the other steps. It queues one
+// operation.planexpire job per stale row; a row whose job was discarded is alerted once, in its own
+// transaction after the shared one, and left.
 
 const (
 	// JobPlanExpire fails one operation whose planning deadline passed.
@@ -40,9 +43,9 @@ const stalePlanning = `o.state = 'planning' AND o.plan_items IS NULL AND o.plann
 AND NOT EXISTS (SELECT 1 FROM public.jobs j WHERE j.tenant_id = o.tenant_id AND j.kind = 'operation.plan'
   AND j.state IN ('available', 'running') AND j.args->>'operation' = o.id::text)`
 
-// sweepStalePlanning queues the expiry of every stale row in tx. It returns the owner alerts to raise
-// once tx has committed.
-func (r *Runner) sweepStalePlanning(ctx context.Context, tx store.Tx, t tenant.ID) ([]Alert, error) {
+// sweepStalePlanning queues the expiry of every stale row in tx. It returns the rows whose expiry job was
+// discarded: reportStuckPlans handles those once tx has committed.
+func (r *Runner) sweepStalePlanning(ctx context.Context, tx store.Tx, t tenant.ID) ([]planExpireArgs, error) {
 	if r.cfg.Jobs == nil {
 		return nil, nil
 	}
@@ -63,7 +66,7 @@ func (r *Runner) sweepStalePlanning(ctx context.Context, tx store.Tx, t tenant.I
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	var alerts []Alert
+	var stuck []planExpireArgs
 	for _, a := range list {
 		key := planExpireKey(a.Operation, a.Revision)
 		// The unique key de-duplicates only live jobs: without this a discarded expiry would be queued
@@ -80,26 +83,56 @@ func (r *Runner) sweepStalePlanning(ctx context.Context, tx store.Tx, t tenant.I
 		if err != nil {
 			return nil, fmt.Errorf("operation: reading discarded plan expiries: %w", err)
 		}
-		// The event outlives the discarded job, so the alert is raised once even after jobs are cleaned.
-		seen, err := audit.Recorded(ctx, tx, t, key)
+		stuck = append(stuck, a)
+	}
+	return stuck, nil
+}
+
+// reportStuckPlans records and alerts each row whose expiry was discarded, in one transaction per row:
+// what made the job fail (a row that does not decode, a refused event) can fail here too, and must cost
+// only that row. A row that fails is logged, returned in the joined error and tried again next sweep.
+func (r *Runner) reportStuckPlans(ctx context.Context, t tenant.ID, tx txFunc, stuck []planExpireArgs) error {
+	var errs []error
+	for _, a := range stuck {
+		var alert *Alert
+		err := tx(ctx, func(ctx context.Context, q store.Tx) (err error) {
+			alert, err = r.recordStuckPlan(ctx, q, t, a)
+			return err
+		})
 		if err != nil {
-			return nil, err
-		}
-		if seen {
+			slog.ErrorContext(ctx, "operation: recording a stuck plan failed", "tenant_id", t.String(), "operation_id", a.Operation, "sqlstate", store.SQLState(err))
+			errs = append(errs, fmt.Errorf("operation: recording stuck plan %s: %w", a.Operation, err))
 			continue
 		}
-		op, err := loadOp(ctx, tx, t, a.Operation, false)
-		if err != nil {
-			return nil, err
+		if alert != nil {
+			r.alert(ctx, *alert)
 		}
-		if err := r.emit(ctx, tx, audit.Event{ID: key, Kind: KindOperationPlanStuck, Actor: op.Chain,
-			Key: step.Key{Operation: step.OperationID(op.ID)}, Outcome: audit.Failure, Reason: reasonPlanExpiryStuck}); err != nil {
-			return nil, err
-		}
-		alerts = append(alerts, Alert{Severity: "high", Reason: reasonPlanExpiryStuck, Operation: op.ID, Tenant: t,
-			Principal: op.Chain.Requester.ID, Initiator: op.Chain})
 	}
-	return alerts, nil
+	return errors.Join(errs...)
+}
+
+// recordStuckPlan writes a row's one operation.plan_stuck event and returns its owner alert, or nil when
+// it was already recorded.
+func (r *Runner) recordStuckPlan(ctx context.Context, tx store.Tx, t tenant.ID, a planExpireArgs) (*Alert, error) {
+	key := planExpireKey(a.Operation, a.Revision)
+	// The event outlives the discarded job, so the alert is raised once even after jobs are cleaned.
+	seen, err := audit.Recorded(ctx, tx, t, key)
+	if err != nil || seen {
+		return nil, err
+	}
+	op, err := loadOp(ctx, tx, t, a.Operation, false)
+	if err != nil {
+		return nil, err
+	}
+	if op.State != OpPlanning || op.Revision != a.Revision {
+		return nil, nil // moved on since the shared sweep transaction read it
+	}
+	if err := r.emit(ctx, tx, audit.Event{ID: key, Kind: KindOperationPlanStuck, Actor: op.Chain,
+		Key: step.Key{Operation: step.OperationID(op.ID)}, Outcome: audit.Failure, Reason: reasonPlanExpiryStuck}); err != nil {
+		return nil, err
+	}
+	return &Alert{Severity: "high", Reason: reasonPlanExpiryStuck, Operation: op.ID, Tenant: t,
+		Principal: op.Chain.Requester.ID, Initiator: op.Chain}, nil
 }
 
 // expirePlan is the body of operation.planexpire: it fails the operation as plan_failed if the row is

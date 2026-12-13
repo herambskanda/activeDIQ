@@ -10,6 +10,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
+	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 )
@@ -251,6 +252,43 @@ func TestPoisonPlanExpiryEnqueuedOnceAndAlerted(t *testing.T) {
 		}
 		if s := p.opState(step.OperationID(bad)); s != "planning" {
 			t.Fatalf("row = %q", s)
+		}
+	})
+}
+
+// The stuck event of one row is refused: the sweep's shared work still commits, and only that row waits.
+func TestPoisonStuckEventDoesNotRollBackSweep(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		p := newPRig(t, srv, rigOpt{secretIn: true, gate: holdGate{route: Route{Kind: RouteHold}}})
+		req := p.req(itemIn{GUID: "a", Want: "n"})
+		req.Secrets = map[int]secret.Secret{0: secret.FromBytes([]byte("Sup3rSecret!"))}
+		if _, err := p.r.SubmitDirectory(context.Background(), req); err != nil {
+			t.Fatal(err)
+		}
+		bad := p.staleRow()
+		p.sweep()
+		p.exec(`UPDATE public.jobs SET state = 'discarded', finalized_at = now() WHERE kind = $1`, JobPlanExpire)
+		good := p.staleRow()
+		p.exec(`UPDATE public.operation_secrets SET expires_at = now() - interval '1 second'`)
+		p.exec(`CREATE FUNCTION public.refuse_stuck() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'poisoned'; END $$`)
+		p.exec(`CREATE TRIGGER refuse_stuck BEFORE INSERT ON public.audit_event FOR EACH ROW
+WHEN (NEW.event_id = '` + planExpireKey(bad, 0) + `') EXECUTE FUNCTION public.refuse_stuck()`)
+		if err := p.r.Sweep(context.Background(), p.tn, p.r.txFor(p.tn)); err == nil {
+			t.Fatal("the refused event was swallowed")
+		}
+		if got := p.expiries(); len(got) != 1 || got[good] != nil {
+			t.Fatalf("expiries = %v", got)
+		}
+		if n := p.count(`SELECT count(*)::text FROM public.operation_secrets`); n != 0 {
+			t.Fatalf("%d expired secrets left", n)
+		}
+		if got := p.alerts.reasons(); len(got) != 0 {
+			t.Fatalf("alerted for an unrecorded event: %v", got)
+		}
+		p.exec(`DROP TRIGGER refuse_stuck ON public.audit_event`)
+		p.sweep()
+		if got := p.alerts.reasons(); len(got) != 1 || got[0] != reasonPlanExpiryStuck {
+			t.Fatalf("alerts = %v", got)
 		}
 	})
 }
