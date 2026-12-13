@@ -31,7 +31,7 @@ working log (sections are named below).
 
 | What | Impact | Tracked or addressed |
 |---|---|---|
-| Six tests are flaky under load: `internal/platform/jobs` `run_test.go:188`; `tools/fitness/audit` `audit_test.go:83` and `:148`; `internal/compose/server` `worker_internal_test.go:143`; `internal/testlab/harnessdocker` `harnessdocker_test.go:59`; `tools/fitness/keycustody` `check_test.go:393`; `internal/directory/sync` `job_test.go:264` (`TestSyncFullRenewsAndAbortsOnLoss/pg16`). | A green `make ci` is not proof of stability. No retries were added, on purpose. | Tracker, "Orchestrator handoff (activediq-d2)", item 4. Follow-up after M1. |
+| Flaky-under-load tests from M1: fixed after M1. The waits in `internal/platform/jobs` `run_test.go`, `internal/compose/server` `worker_internal_test.go` and `internal/directory/sync` `job_test.go` follow the observed event, not a short timer; `tools/fitness/audit` and `keycustody` no longer count the wait for a PostgreSQL slot against a 3 minute start; `internal/testlab/harnessdocker` now reports why a removal failed (the cause of that failure is not known). | No stress run has confirmed this, so a green `make ci` is still not proof of stability. No retries were added, on purpose. | M2a-F7 S2; M1-FIXCI2 (`5f8aab949`, `2be2245e5`); `bdb9f3020`. |
 | The P2-msi fitness deferral expires **2027-01-30**. | After that date `fitness-profiles` fails unless the MSI profile exists or the deferral is renewed. | `tools/fitness/profiles/manifest.json`; `script.md` scene 1. |
 | `fitness-profiles` `Tree.Consts` skips `_test.go` files. | A checker gap: a constant defined in a test file is not seen. | Tracker, "Orchestrator takeover #4", 14:50 entry. Follow-up. |
 | `make fitness-keys` lists pending parts by design. They are **not a pass**: FF-KEY-6 audit and problem-body fields; FF-KEY-4 non-exportable provider; the transition property test. | Key custody is partly enforced. | Tracker, 18:05 entry (`make fitness-keys` on main). |
@@ -54,10 +54,9 @@ working log (sections are named below).
 
 ## Follow-ups after M1
 
-- `TestCounterWindowSliding` (`internal/platform/authn/adattempts_test.go`) is load-flaky on wall-clock time: it failed once in a landing on 2026-12-08 and passed 3 of 3 reruns. Move it to an injected clock.
 - The search `-nightly` fitness runner gives SE6 the default 10 min `go test` limit, so it reports `[test-missing]` instead of the budget miss. Give it 90 m.
 - `lab-expect` code 18 is allowed on any record. Restrict it to Approx records.
-- DC_MAC is unset in the lab env.
+- DC_MAC is unset in the lab env, to be set with the dc1 lock (runbook `windows-lab.md` §27).
 
 ## Not part of M1, noted for M2
 

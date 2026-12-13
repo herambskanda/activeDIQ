@@ -4,6 +4,7 @@
 package harnessdocker
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
@@ -24,11 +25,19 @@ func runArgs(label, owner string) []string {
 	return []string{"--label", label + "=1", "--label", owner + "=" + strconv.Itoa(os.Getpid())}
 }
 
-// Remove force-removes a container together with its anonymous volumes.
-func Remove(id string) {
-	if id != "" {
-		_ = exec.Command("docker", "rm", "-f", "-v", id).Run()
+// Remove force-removes a container together with its anonymous volumes. It is best effort: callers are
+// cleaning up and have nothing to do with a failure.
+func Remove(id string) { _ = removeErr(id) }
+
+// removeErr is Remove for a caller that asserts the removal happened.
+func removeErr(id string) error {
+	if id == "" {
+		return nil
 	}
+	if out, err := exec.Command("docker", "rm", "-f", "-v", id).CombinedOutput(); err != nil {
+		return fmt.Errorf("docker rm %s: %w: %s", id, err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // OwnerAlive reports whether the process an owner label names still runs.

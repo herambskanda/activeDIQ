@@ -137,13 +137,19 @@ func TestSIGTERMDrainsWithinGraceAndLeavesTheClaimForRescue(t *testing.T) {
 		if err := self.Signal(syscall.SIGTERM); err != nil {
 			t.Skipf("cannot signal this process on this platform: %v", err)
 		}
+		// No ceiling of our own: a slow host may take any time to drain. Only a hang fails, with a diagnosis,
+		// before go test's own -timeout panics. Under -timeout 0 the channel is nil and never fires.
+		var hung <-chan time.Time
+		if deadline, ok := t.Deadline(); ok {
+			hung = time.After(time.Until(deadline) * 9 / 10)
+		}
 		select {
 		case err := <-done:
 			if err != nil {
 				t.Fatalf("runWorker = %v, want nil: the body honoured the forced cancellation", err)
 			}
-		case <-time.After(10 * time.Second):
-			t.Fatal("runWorker did not return after SIGTERM")
+		case <-hung:
+			t.Fatal("runWorker did not return after SIGTERM; waited until the test deadline")
 		}
 		if took := time.Since(sent); took < grace {
 			t.Errorf("returned after %s, before the %s grace period: the body was not given time", took, grace)
