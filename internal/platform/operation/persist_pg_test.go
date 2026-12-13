@@ -34,6 +34,8 @@ func TestMain(m *testing.M) { os.Exit(storetest.Main(m)) }
 // ---- fakes: a directory, a pinner, settings, provenance, alerts, keys, a gate ----
 
 type dirFake struct {
+	// planHook, when set, runs first inside Plan.
+	planHook   func(ctx context.Context) error
 	tpl        string                    // when set, Plan asks pc.Templates about this Template first
 	stepUpWhen func(Input) (bool, error) // optional TM-D30 predicate for the action it builds
 	mu         sync.Mutex
@@ -106,6 +108,11 @@ func (d *dirFake) action(t *testing.T, id ActionID, stepUp, secretIn bool, class
 			return refs
 		},
 		Plan: func(ctx context.Context, pc PlanContext, in dirIn) ([]TypedStep[dirPayload], error) {
+			if d.planHook != nil {
+				if err := d.planHook(ctx); err != nil {
+					return nil, err
+				}
+			}
 			if d.tpl != "" {
 				if err := pc.Templates.CheckTemplate(ctx, "ad.user.set", d.tpl); err != nil {
 					return nil, err

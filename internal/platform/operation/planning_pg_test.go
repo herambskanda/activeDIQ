@@ -308,7 +308,7 @@ func TestSweepSkipsRowWithLiveChunkJob(t *testing.T) {
 			t.Fatalf("expiries = %v", got)
 		}
 		// An expiry queued before the plan job appeared does nothing either.
-		if err := p.r.expirePlan(context.Background(), p.tn, p.r.txFor(p.tn), planExpireArgs{Operation: id}); err != nil {
+		if err := p.r.expirePlan(context.Background(), p.tn, p.r.txFor(p.tn), planExpireArgs{Operation: id, Revision: 1}); err != nil {
 			t.Fatal(err)
 		}
 		if s := p.opState(step.OperationID(id)); s != "planning" {
@@ -347,27 +347,42 @@ func TestChunkedPlanNotSweptByDeadline(t *testing.T) {
 	})
 }
 
-// I2: a plan that persists while the sweeper fails it: one of the two lands.
+// hookFacts runs once on the first facts read, which authorisation makes between Plan and the persist.
+type hookFacts struct {
+	LiveFacts
+	once *sync.Once
+	hook func()
+}
+
+func (h hookFacts) Facts(ctx context.Context, pins authority.Pins, q authority.FactsQuery) (authority.Facts, error) {
+	h.once.Do(h.hook)
+	return h.LiveFacts.Facts(ctx, pins, q)
+}
+
+// I2: the sweeper fails a row between Plan and persist: the late plan does not land.
 func TestSweepVsPersistPlanRaceOneWins(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
 		p := newPRig(t, srv, rigOpt{})
 		id := p.staleRow()
 		ctx := context.Background()
-		var wg sync.WaitGroup
-		var planErr, expErr error
-		wg.Go(func() {
-			_, planErr = p.r.planAndRoute(ctx, ctx, p.tn, id, p.req(itemIn{GUID: "g1", Want: "new"}).Input, nil, 0)
-		})
-		wg.Go(func() { expErr = p.r.expirePlan(ctx, p.tn, p.r.txFor(p.tn), planExpireArgs{Operation: id}) })
-		wg.Wait()
-		if expErr != nil {
-			t.Fatalf("expiry: %v", expErr)
+		var ran bool
+		var expErr error
+		p.r.cfg.Facts = hookFacts{factsFake{}, &sync.Once{}, func() {
+			ran = true
+			expErr = p.r.expirePlan(ctx, p.tn, p.r.txFor(p.tn), planExpireArgs{Operation: id, Revision: 1})
+		}}
+		_, planErr := p.r.planAndRoute(ctx, ctx, p.tn, id, p.req(itemIn{GUID: "g1", Want: "new"}).Input, nil, 0)
+		if !ran || expErr != nil {
+			t.Fatalf("expiry ran = %v: %v", ran, expErr)
 		}
-		if s := p.opState(step.OperationID(id)); s == "planning" {
-			t.Fatalf("nothing landed: %v", planErr)
+		if !errors.Is(planErr, ErrConflict) {
+			t.Fatalf("persist: %v", planErr)
 		}
-		if n := p.count(`SELECT count(*)::text FROM public.audit_event WHERE kind = 'operation.completed'`); n > 1 {
-			t.Fatalf("%d completions: both landed", n)
+		if s := p.opState(step.OperationID(id)); s != "plan_failed" {
+			t.Fatalf("state = %q", s)
+		}
+		if n := p.count(`SELECT count(*)::text FROM public.operation_items WHERE operation_id = $1::uuid`, id); n != 0 {
+			t.Fatalf("%d items landed", n)
 		}
 	})
 }
@@ -486,6 +501,82 @@ func TestFailStuckPlanRefusesLivePlan(t *testing.T) {
 		}
 		if n := p.events(string(KindOperationPlanStuck)); n != 0 {
 			t.Fatalf("%d events", n)
+		}
+	})
+}
+
+// The caller going away during Plan still records plan_failed.
+func TestCallerCancelDuringPlanIsRecorded(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		p := newPRig(t, srv, rigOpt{})
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		p.dir.planHook = func(pctx context.Context) error {
+			cancel()
+			<-pctx.Done()
+			return pctx.Err()
+		}
+		if _, err := p.r.SubmitDirectory(ctx, p.req(itemIn{GUID: "g1", Want: "new"})); !errors.Is(err, context.Canceled) {
+			t.Fatalf("submit: %v", err)
+		}
+		if n := p.count(`SELECT count(*)::text FROM public.operations WHERE state = 'plan_failed' AND planning_deadline IS NULL`); n != 1 {
+			t.Fatal("cancelled plan not recorded")
+		}
+	})
+}
+
+// A Plan body that waits on its context is cut at PlanTimeout.
+func TestPlanTimeoutCutsAHungPlanBody(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		p := newPRig(t, srv, rigOpt{})
+		p.r.cfg.PlanTimeout = time.Second
+		p.dir.planHook = func(pctx context.Context) error {
+			select {
+			case <-pctx.Done():
+				return pctx.Err()
+			case <-time.After(30 * time.Second):
+				return errors.New("plan was never cut")
+			}
+		}
+		if _, err := p.r.SubmitDirectory(context.Background(), p.req(itemIn{GUID: "g1", Want: "new"})); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("submit: %v", err)
+		}
+		if s := p.count(`SELECT count(*)::text FROM public.operations WHERE state = 'plan_failed'`); s != 1 {
+			t.Fatal("hung plan not failed")
+		}
+	})
+}
+
+// An undo row still planning holds the undo slot for the check, not only for the index.
+func TestPlanningUndoRowRefusesPreviewUndo(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		s := newSRig(t, srv)
+		set, err := s.set("alice", "thing.item.set", "a", "one", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := directoryOpRow{Tenant: s.tn, ID: newUUID(), Action: "thing.item.set", Version: 1, Origin: OriginUndo,
+			Actor: human("alice"), Input: Input(`{}`), UndoOf: string(set.Operation)}
+		if err := s.r.cfg.DB.WithTenant(context.Background(), s.tn, func(ctx context.Context, tx store.Tx) error {
+			_, err := s.r.insertDirectoryOp(ctx, tx, row)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.r.PreviewUndo(context.Background(), s.undoReq("bob", set.Operation))
+		notUndoable(t, err, UndoAlreadyUndone)
+	})
+}
+
+func TestCancelOfPlanningRowClearsItsDeadline(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		p := newPRig(t, srv, rigOpt{})
+		id := p.staleRow()
+		if _, err := p.r.Cancel(context.Background(), p.tn, alice, id); err != nil {
+			t.Fatal(err)
+		}
+		if n := p.count(`SELECT count(*)::text FROM public.operations WHERE state = 'cancelled' AND planning_deadline IS NULL`); n != 1 {
+			t.Fatal("deadline kept")
 		}
 	})
 }
