@@ -11,6 +11,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authn"
+	"github.com/skenzeriq/activediq/internal/platform/module"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -56,6 +57,14 @@ func buildOperation(holdsMinter func() bool, db *store.DB, facts operation.LiveF
 		return nil, fmt.Errorf("server: operation runner: %w", err)
 	}
 	return &operationKernel{Chainer: ch, Runner: r}, nil
+}
+
+// bindActions registers the booted modules' Actions on the runner's registry.
+func bindActions(reg *operation.Registry, c *module.Contributions) error {
+	if err := reg.Bind(c.Actions()...); err != nil {
+		return fmt.Errorf("server: module actions: %w", err)
+	}
+	return nil
 }
 
 // directoryReads builds the connector read adapter (client.ConnectorReads) over the connection

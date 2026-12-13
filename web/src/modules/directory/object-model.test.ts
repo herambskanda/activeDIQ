@@ -32,7 +32,7 @@ describe("objectTabOf", () => {
   it("defaults to overview and knows only the built tabs", () => {
     expect(objectTabOf(null)).toBe("overview");
     expect(objectTabOf("attributes")).toBe("attributes");
-    expect(objectTabOf("history")).toBe("overview");
+    expect(objectTabOf("history")).toBe("history");
     expect(objectTabOf("zzz")).toBe("overview");
   });
 });

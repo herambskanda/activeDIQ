@@ -199,3 +199,18 @@ func TestPutRefusesToken(t *testing.T) {
 		}
 	})
 }
+
+// The read is personal to an account too: an API token is refused although the ports allow every permission.
+func TestGetRefusesToken(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		h := e.api(t, httpPorts{p: apihost.Principal{ID: "olga", Tenant: e.tid.String(), Kind: apihost.KindToken}})
+		r := httptest.NewRequest("GET", "/api/v1/notify/settings", nil)
+		r.RemoteAddr = "203.0.113.7:4444"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 403 || strings.Contains(w.Body.String(), "allowedDomains") {
+			t.Fatalf("got %d %s", w.Code, w.Body.String())
+		}
+	})
+}

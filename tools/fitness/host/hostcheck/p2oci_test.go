@@ -1,6 +1,7 @@
 package hostcheck
 
 import (
+	"archive/tar"
 	"context"
 	"errors"
 	"net/http"
@@ -116,5 +117,23 @@ func TestBrokenMigrationFailsNamingProfileAndStep(t *testing.T) {
 	}
 	if se.Step != StepMigrations || se.Profile != "linux-oci" || !strings.Contains(se.Error(), "0001_tenant_broken_fixture.sql") {
 		t.Fatalf("got %v", se)
+	}
+}
+
+// The blob directory a fresh volume inherits from the image must belong to the service uid at mode 0700, or the
+// server cannot write an export there (M2a-F5 S2). The check reads the directory's tar header from the container.
+func TestCheckBlobDirHeader(t *testing.T) {
+	good := &tar.Header{Name: "blobs/", Typeflag: tar.TypeDir, Mode: 0o700, Uid: serviceUID, Gid: serviceUID}
+	if err := checkBlobDirHeader(good); err != nil {
+		t.Fatalf("a directory owned by the service uid at 0700 must pass: %v", err)
+	}
+	for name, h := range map[string]*tar.Header{
+		"root owner": {Typeflag: tar.TypeDir, Mode: 0o700, Uid: 0, Gid: 0},
+		"wide mode":  {Typeflag: tar.TypeDir, Mode: 0o755, Uid: serviceUID, Gid: serviceUID},
+		"not a dir":  {Typeflag: tar.TypeReg, Mode: 0o700, Uid: serviceUID, Gid: serviceUID},
+	} {
+		if err := checkBlobDirHeader(h); err == nil {
+			t.Errorf("%s: want a refusal", name)
+		}
 	}
 }

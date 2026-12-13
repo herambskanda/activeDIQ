@@ -75,7 +75,7 @@ func run(ctx context.Context, cfg config.Config, e env) error {
 		return err
 	}
 	defer be.close()
-	binding, err := connectorbind.TunnelBinding(be.svc.Server())
+	binding, err := connectorbind.TunnelBinding(be.server)
 	if err != nil {
 		return err
 	}

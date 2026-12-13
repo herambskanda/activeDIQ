@@ -43,6 +43,9 @@ func (m *Module) Register(r *module.Registrar) error {
 	if err := r.Permission(PermUpdateSettings); err != nil {
 		return err
 	}
+	if err := r.Permission(PermReadSettings); err != nil {
+		return err
+	}
 	a, err := UpdateSettings()
 	if err != nil {
 		return err
@@ -52,7 +55,7 @@ func (m *Module) Register(r *module.Registrar) error {
 	}
 	// A module built without a runner (the zero-deps catalogue pass) still registers its tag; the
 	// handler then refuses every call (500) rather than run anything.
-	h := &Handlers{Runner: m.deps.Runner, StepUp: sessionStepUp{m.deps.StepUp}}
+	h := &Handlers{DB: m.deps.DB, Runner: m.deps.Runner, StepUp: sessionStepUp{m.deps.StepUp}}
 	return r.API(api.Bind(h))
 }
 

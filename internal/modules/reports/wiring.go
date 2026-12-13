@@ -19,6 +19,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/blob"
 	"github.com/skenzeriq/activediq/internal/platform/module"
 	"github.com/skenzeriq/activediq/internal/platform/module/jobcontrib"
+	"github.com/skenzeriq/activediq/internal/platform/module/mailcontrib"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/opapi"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
@@ -95,7 +96,7 @@ func (m *Module) build() (*wiring, error) {
 	return w, nil
 }
 
-// register contributes the routes, the job kinds and the ready hook. The retention cadence is seeded by
+// register contributes the routes, the job kinds, the mail renderers and the ready hook. The retention cadence is seeded by
 // the kernel for the install tenant (Job.Seed); the job reschedules itself and the seed is keyed by day,
 // so seeding on every boot, or on several nodes, leaves one cadence.
 func (w *wiring) register(r *module.Registrar, m *Module) error {
@@ -131,6 +132,16 @@ func (w *wiring) register(r *module.Registrar, m *Module) error {
 		}
 		if err := r.Job(jobcontrib.Job{Kind: fire}); err != nil {
 			return err
+		}
+	}
+	// The schedule mails carry links on the public origin; without one they are not registered, because a
+	// mail with a broken link is worse than none. The blob store may be nil (see schedule.Renderer). Without
+	// the schedule service there is nothing to check a send against, so there is no renderer either.
+	if origin := m.deps.PublicOrigin; origin != "" && w.sched != nil {
+		for purpose, rd := range (schedule.Renderer{Blob: w.exports.Blob, Origin: origin, Env: w.sched.Env}).Renderers() {
+			if err := r.Mail(mailcontrib.Renderer{Purpose: purpose, Renderer: rd}); err != nil {
+				return err
+			}
 		}
 	}
 	return r.Ready(func(ctx context.Context) error { return w.load(ctx, m) })
