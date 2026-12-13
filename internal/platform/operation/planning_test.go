@@ -1,9 +1,13 @@
 package operation
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 // I1: a deadline that a live plan could outlast is refused at construction.
@@ -27,6 +31,16 @@ func TestNewRunnerRefusesPlanDeadlineBelowTimeoutPlusMargin(t *testing.T) {
 		_, err := NewRunner(cfg)
 		if (err == nil) != c.ok || (err != nil && !errors.Is(err, ErrInvalid)) {
 			t.Fatalf("timeout %s deadline %s: %v", c.timeout, c.deadline, err)
+		}
+	}
+}
+
+// The support exit refuses an unnamed or non-human actor before it touches the database.
+func TestFailStuckPlanNeedsANamedPerson(t *testing.T) {
+	r := &Runner{}
+	for _, c := range []authority.Chain{{}, {Requester: authority.Principal{ID: "job", Kind: authority.System}}} {
+		if err := r.FailStuckPlan(context.Background(), tenant.New(), c, "x"); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%+v: %v", c, err)
 		}
 	}
 }

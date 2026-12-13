@@ -434,6 +434,62 @@ WHEN (OLD.plan_items IS NULL AND NEW.plan_items IS NOT NULL) EXECUTE FUNCTION pu
 	})
 }
 
+var supportUser = authority.Chain{Requester: authority.Principal{ID: "support-sam", Kind: authority.Human}}
+
+func TestFailStuckPlanReleasesUndoSlot(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		p := newPRig(t, srv, rigOpt{})
+		orig, undo := p.staleRow(), newUUID()
+		if err := p.insertRow(undo, orig); err != nil {
+			t.Fatal(err)
+		}
+		p.exec(`UPDATE public.operations SET planning_deadline = now() - interval '1 minute' WHERE id = $1::uuid`, undo)
+		notUndoable(t, p.insertRow(newUUID(), orig), UndoAlreadyUndone)
+		if err := p.r.FailStuckPlan(context.Background(), p.tn, supportUser, undo); err != nil {
+			t.Fatal(err)
+		}
+		if s := p.opState(step.OperationID(undo)); s != "plan_failed" {
+			t.Fatalf("state = %q", s)
+		}
+		p.completedEnvelope(step.OperationID(undo))
+		if n := p.events(string(KindOperationPlanStuck)); n != 1 {
+			t.Fatalf("%d support events", n)
+		}
+		if err := p.insertRow(newUUID(), orig); err != nil {
+			t.Fatalf("undo slot still held: %v", err)
+		}
+	})
+}
+
+func TestFailStuckPlanRefusesLivePlan(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		p := newPRig(t, srv, rigOpt{})
+		fresh := newUUID()
+		if err := p.insertRow(fresh, ""); err != nil {
+			t.Fatal(err)
+		}
+		working, chunked := p.staleRow(), p.staleRow()
+		p.exec(`UPDATE public.operations SET plan_items = 500 WHERE id = $1::uuid`, chunked)
+		if err := p.db.WithTenant(context.Background(), p.tn, func(ctx context.Context, tx store.Tx) error {
+			_, err := p.r.cfg.Jobs.Enqueue(ctx, tx, jobs.Job{Kind: JobPlan, Tenant: p.tn, Args: planArgs{Operation: working}})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{fresh, working, chunked} {
+			if err := p.r.FailStuckPlan(context.Background(), p.tn, supportUser, id); !errors.Is(err, ErrConflict) {
+				t.Fatalf("%s: %v", id, err)
+			}
+			if s := p.opState(step.OperationID(id)); s != "planning" {
+				t.Fatalf("%s = %q", id, s)
+			}
+		}
+		if n := p.events(string(KindOperationPlanStuck)); n != 0 {
+			t.Fatalf("%d events", n)
+		}
+	})
+}
+
 // hungFacts answers the preauth reads and hangs once the caller has a planning budget.
 type hungFacts struct{ LiveFacts }
 

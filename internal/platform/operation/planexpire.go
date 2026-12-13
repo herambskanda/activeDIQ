@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -21,10 +22,13 @@ import (
 const (
 	// JobPlanExpire fails one operation whose planning deadline passed.
 	JobPlanExpire = "operation.planexpire"
-	// KindOperationPlanStuck records that a stale plan could not be failed and needs support.
+	// KindOperationPlanStuck records that a stale plan could not be failed and needs support, and that
+	// support then failed it (reason support_failed_plan).
 	KindOperationPlanStuck audit.Kind = "operation.plan_stuck"
 	// reasonPlanExpiryStuck is the reason of that event and of its owner alert.
 	reasonPlanExpiryStuck = "plan_expiry_stuck"
+	// reasonSupportFailedPlan is the reason of the event naming who ran FailStuckPlan.
+	reasonSupportFailedPlan = "support_failed_plan"
 )
 
 type planExpireArgs struct {
@@ -135,23 +139,60 @@ func (r *Runner) recordStuckPlan(ctx context.Context, tx store.Tx, t tenant.ID, 
 		Principal: op.Chain.Requester.ID, Initiator: op.Chain}, nil
 }
 
+// lockStalePlan locks operation id when it is a stale plan (of that revision, unless revision is 0).
+func lockStalePlan(ctx context.Context, tx store.Tx, t tenant.ID, id string, revision int) (bool, error) {
+	var one int
+	err := tx.QueryRow(ctx, `SELECT 1 FROM public.operations o WHERE o.tenant_id = $1::uuid AND o.id = $2::uuid AND ($3 = 0 OR o.plan_revision = $3)
+AND `+stalePlanning+` FOR UPDATE`, t.String(), id, revision).Scan(&one)
+	if store.IsNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("operation: locking a stale plan: %w", err)
+	}
+	return true, nil
+}
+
 // expirePlan is the body of operation.planexpire: it fails the operation as plan_failed if the row is
 // still the stale plan of that revision, and does nothing otherwise.
 func (r *Runner) expirePlan(ctx context.Context, t tenant.ID, tx txFunc, a planExpireArgs) error {
 	return tx(ctx, func(ctx context.Context, q store.Tx) error {
-		var one int
-		err := q.QueryRow(ctx, `SELECT 1 FROM public.operations o WHERE o.tenant_id = $1::uuid AND o.id = $2::uuid AND o.plan_revision = $3
-AND `+stalePlanning+` FOR UPDATE`, t.String(), a.Operation, a.Revision).Scan(&one)
-		if store.IsNoRows(err) {
-			return nil // persisted, cancelled or re-planned meanwhile
-		}
-		if err != nil {
-			return fmt.Errorf("operation: locking a stale plan: %w", err)
+		stale, err := lockStalePlan(ctx, q, t, a.Operation, a.Revision)
+		if err != nil || !stale {
+			return err // not stale: persisted, cancelled or re-planned meanwhile
 		}
 		op, err := loadOp(ctx, q, t, a.Operation, false)
 		if err != nil {
 			return err
 		}
 		return r.failPlanIn(ctx, q, t, op, ErrPlanDeadline)
+	})
+}
+
+// FailStuckPlan is the support exit for a stale plan the sweep could not fail (operation.plan_stuck): it
+// fails it as plan_failed, which releases its undo slot, and records support as the actor of that act. It
+// is ErrConflict when the operation is not a stale plan. It checks no permission: only a host-side
+// operator tool may call it, never an API route. An error leaves the row as it was.
+func (r *Runner) FailStuckPlan(ctx context.Context, t tenant.ID, support authority.Chain, opID string) error {
+	if support.Requester.ID == "" || support.Requester.Kind != authority.Human {
+		return fmt.Errorf("%w: a stuck plan is failed by a named person", ErrInvalid)
+	}
+	return r.cfg.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
+		stale, err := lockStalePlan(ctx, tx, t, opID, 0)
+		if err != nil {
+			return err
+		}
+		if !stale {
+			return fmt.Errorf("%w: not a stale plan", ErrConflict)
+		}
+		op, err := loadOp(ctx, tx, t, opID, false)
+		if err != nil {
+			return err
+		}
+		if err := r.failPlanIn(ctx, tx, t, op, ErrPlanDeadline); err != nil {
+			return err
+		}
+		return r.emit(ctx, tx, audit.Event{ID: "op-" + op.ID + "-support-failed-plan", Kind: KindOperationPlanStuck, Actor: support,
+			Key: step.Key{Operation: step.OperationID(op.ID)}, Outcome: audit.Success, Reason: reasonSupportFailedPlan})
 	})
 }
