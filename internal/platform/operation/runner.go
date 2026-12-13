@@ -337,6 +337,10 @@ func (u *run) denied(reason string, err error) error {
 }
 
 func (u *run) failed(reason string, err error) error {
+	var refused *NotUndoableError
+	if errors.As(err, &refused) {
+		reason = refused.Code // a lost undo race is a refusal, not a persistence failure
+	}
 	u.reason, u.outcome = reason, audit.Failure
 	return fmt.Errorf("%s: %w", reason, err)
 }

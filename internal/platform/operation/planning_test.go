@@ -3,6 +3,7 @@ package operation
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -32,6 +33,15 @@ func TestNewRunnerRefusesPlanDeadlineBelowTimeoutPlusMargin(t *testing.T) {
 		if (err == nil) != c.ok || (err != nil && !errors.Is(err, ErrInvalid)) {
 			t.Fatalf("timeout %s deadline %s: %v", c.timeout, c.deadline, err)
 		}
+	}
+}
+
+// A lost undo race reaches the audit trail as the refusal it is.
+func TestFailedUndoConflictAuditsItsRefusalCode(t *testing.T) {
+	u := &run{}
+	err := u.failed("persist_failed", fmt.Errorf("insert: %w", &NotUndoableError{Code: UndoAlreadyUndone}))
+	if u.reason != UndoAlreadyUndone || !errors.Is(err, ErrNotUndoable) {
+		t.Fatalf("reason = %q, err = %v", u.reason, err)
 	}
 }
 
