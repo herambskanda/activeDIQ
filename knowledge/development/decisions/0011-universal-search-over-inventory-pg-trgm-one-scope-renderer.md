@@ -130,6 +130,14 @@ weakens.
 Reworked 2026-11-14 after security-architect's AC2 review (closed set asserted, single emitter, port ancestry, `Connections()` decided). Revised again for the second review (mechanical deny-list, named oracle tests, named fixtures). Ratification waits on security-architect re-confirmation; `accepted` waits on the SE1 fixtures covering additions 1 to 5 and the two oracle tests (T-2094, T-2089).
 Ratified by factory-director 2026-11-14 (notice D-0034) after security-architect's AC2 confirmation (aacab51d4). E3 becomes `accepted` when T-2094's SE1 checks and fixtures run in `make ci`.
 
+E4 (2026-12-13, M2b-F10 S2, from `product/specs/directory-object-page.md` D1 and its security review,
+section 11). E3's closed entry set gains one entry, already on `main`: `reportsql.CompileObjectHistory`,
+the object-history statement, a fixed template over the same `planScope` and `scopePredicate`, so there is
+still one renderer. The set in E3 addition 1 (and the four entries of addition 2) now reads exactly
+`{Compile, CompileCount, CompileSearch, CompileTree, CompileObjectHistory}`; a sixth entry, or one of the
+five missing, fails EX1. It is compiled only by `internal/directory/inventory`
+(`tools/fitness/objecthistory`). Nothing else in E3 changes.
+
 **Revision 2 (2026-10-31, after the T-1093 review).** These are the changes in this revision:
 - **M1:** rule 7 now case-folds before the fold table.
 - **M2, M3 and M4:** rules 12 and 13 replace the silent candidate cap with a work ceiling W. The

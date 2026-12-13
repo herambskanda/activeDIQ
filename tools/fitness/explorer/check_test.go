@@ -104,7 +104,7 @@ func expect(t *testing.T, r *Result, check, rule string) {
 
 func TestCleanTreePasses(t *testing.T) {
 	r := run(t, Options{Root: tree(t, nil), StaticOnly: true})
-	if len(r.Violations) != 0 || len(r.Pending) != 1 {
+	if len(r.Violations) != 0 || len(r.Pending) != 0 {
 		t.Fatalf("violations %v pending %v", r.Violations, r.Pending)
 	}
 }
@@ -122,6 +122,7 @@ func TestPlantedStaticViolations(t *testing.T) {
 		"module_sql":                           {"EX1", "module-sql", map[string]string{"internal/modules/directory/explorer_q.go": "package directory\n\nconst q = \"SELECT 1 FROM t\"\n"}},
 		"module_calls_admits":                  {"EX1", "scope-method", map[string]string{"internal/modules/explorer/e.go": "package explorer\n" + az + "func f(s authz.ReadScope) bool { return s.Admits() }\n"}},
 		"closed_entry_set_fifth":               {"EX1", "closed-entry-set", map[string]string{rs + "n.go": "package reportsql\n\nfunc CompileFoo() { builder{}.scopeSQL() }\n"}},
+		"closed_entry_set_missing":             {"EX1", "closed-entry-set", map[string]string{rs + "r.go": strings.Replace(base()[rs+"r.go"], "func CompileObjectHistory() { builder{}.planScope() }", "func CompileObjectHistory() {}", 1)}},
 		"scope_second_emitter":                 {"EX1", "scope-emitter", map[string]string{rs + "n.go": "package reportsql\n\nfunc scopeSQL2() string { return \"ancestry && ARRAY[$1]\" }\n"}},
 		"second_definition":                    {"EX1", "second-definition", map[string]string{inv + "n.go": "package inventory\n\nfunc scopeSQL() {}\n"}},
 		"explorer_sql_names_ancestry":          {"EX1", "explorer-sql", map[string]string{inv + "explorer_q.go": "package inventory\n\nconst q = \"SELECT ancestry FROM t\"\n"}},
@@ -159,7 +160,7 @@ func TestPlantedBoundViolations(t *testing.T) {
 	}
 }
 
-// The default table binds every behaviour rule, and the ones with no test yet are pending, never passing.
+// The default table binds every behaviour rule; one with no test yet is pending, never passing.
 func TestEveryBehaviourRuleIsBound(t *testing.T) {
 	seen := map[string]bool{}
 	for _, b := range defaultBindings {

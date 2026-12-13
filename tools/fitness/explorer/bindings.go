@@ -35,18 +35,18 @@ const (
 )
 
 var defaultBindings = []binding{
-	{Check: "EX2", Name: "Test_explorer_walk_matches_read_oracle", Pkg: inv, Owner: "test-engineer, M2b-F10", Subtests: pg(),
+	{Check: "EX2", Name: "Test_explorer_walk_matches_read_oracle", Pkg: inv, Landed: true, Subtests: pg(),
 		What: "over random forests and scopes a walk from roots reaches exactly what AuthorizeRead admits, with no duplicate and none missing (EX2)"},
 	{Check: "EX3", Name: "TestExplorerSchemasCarryNoDN", Pkg: mdl, Landed: true, What: "no Explorer response schema carries a DN (EX3)"},
 	{Check: "EX3", Name: "TestExplorerParametersAreUUIDsAndTypedOnly", Pkg: mdl, Landed: true, What: "path identifiers are uuids (EX3)"},
 	{Check: "EX3", Name: "TestExplorerServicePagesLongNamesAndBindsTheCursor", Pkg: mdl, Landed: true, What: "the cursor is sealed and bound, it decodes to no DN (EX3)"},
-	{Check: "EX4", Name: "Test_explorer_move_in_flight", Pkg: inv, Owner: "test-engineer, M2b-F10", Subtests: pg(),
+	{Check: "EX4", Name: "Test_explorer_move_in_flight", Pkg: inv, Landed: true, Subtests: pg(),
 		What: "a move between two pages yields no row under the wrong parent and no stale name path (EX4)"},
 	{Check: "EX5", Name: "TestExplorerHiddenEqualsMissingInInventory", Pkg: inv, Landed: true, Subtests: pg(),
 		What: "a deleted, Entra or unplaced object is not found by GUID (EX5)"},
 	{Check: "EX5", Name: "TestExplorerWalkReachesTheAdmittedObjects", Pkg: inv, Landed: true, Subtests: pg(),
 		What: "roots and children reach exactly the live admitted objects of the fixed forest (EX5)"},
-	{Check: "EX5", Name: "Test_explorer_only_live_AD_rows", Pkg: inv, Owner: "test-engineer, M2b-F10", Subtests: pg(),
+	{Check: "EX5", Name: "Test_explorer_only_live_AD_rows", Pkg: inv, Landed: true, Subtests: pg("roots", "children", "node", "orphan_by_guid"),
 		What: "no recycled, purged, soft_deleted, out_of_scope or orphan row is returned or becomes a root (EX5)"},
 	{Check: "EX6", Name: "Test_CompileTree_work_is_bounded", Pkg: inv, Landed: true, Subtests: pg("H=0", "H=90", "H=110", "H=20000"),
 		What: "no Seq Scan, tenant-led indexes and rows examined within W_e for every count of hidden siblings (EX6)"},

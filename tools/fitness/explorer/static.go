@@ -25,13 +25,7 @@ const (
 )
 
 // entries is the closed set of ADR-0011 E3: the exported reportsql functions that reach the scope renderer.
-var entries = []string{"Compile", "CompileCount", "CompileSearch", "CompileTree"}
-
-// unamended lists a fifth entry that a spec sanctions but the ADR's closed list does not name yet. It is
-// printed as pending on every run, and it is a violation once it no longer matches.
-var unamended = map[string]string{
-	"CompileObjectHistory": "spec directory-object-page D1; ADR-0011 E3's closed entry list is not yet amended to name it",
-}
+var entries = []string{"Compile", "CompileCount", "CompileSearch", "CompileTree", "CompileObjectHistory"}
 
 // renderers are the functions that write scope SQL.
 var renderers = []string{"planScope", "scopeSQL", "scopePredicate", "rowScopeSQL", "grantsSQL", "layerSQL", "termsSQL", "termSQL"}
@@ -245,11 +239,7 @@ func (c *checker) closedSet() {
 		}
 	}
 	for _, n := range got {
-		switch why := unamended[n]; {
-		case slices.Contains(entries, n):
-		case why != "":
-			c.res.Pending = append(c.res.Pending, "EX1 extra entry "+n+" ("+why+")")
-		default:
+		if !slices.Contains(entries, n) {
 			c.fail("closed-entry-set", reportsqlDir+" "+n, "an exported function outside the closed set reaches planScope/scopeSQL: a new statement needs an ADR-0011 amendment")
 		}
 	}
