@@ -290,10 +290,11 @@ func (r *Redialer) Describe(ctx context.Context, req *connectorv1.DescribeReques
 	if err != nil {
 		// CC-DESC-05: with no DC reachable, a connector that has described before answers from its cache
 		// (health UNAVAILABLE, the per-DC errors); the dead session's service holds that cache.
+		// A latched credential is not an unreachable DC: it is refused like every other call.
 		r.mu.Lock()
-		stale := r.stale
+		stale, latched := r.stale, r.latched()
 		r.mu.Unlock()
-		if stale == nil || ctx.Err() != nil {
+		if stale == nil || latched || ctx.Err() != nil {
 			return nil, err
 		}
 		return stale.Server.Describe(ctx, req)
