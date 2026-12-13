@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/directory/dn"
@@ -54,6 +55,9 @@ type ExplorerPosition struct {
 type ExplorerRootList struct {
 	Items []ExplorerEntry
 	More  bool
+	// Connections are the ones the scope reaches, narrowed to the one asked for and sorted. They only label
+	// the freshness of the answer (ADR-0011 SE1: the caller of the port does not read the scope's list).
+	Connections []ConnectionID
 }
 
 // ExplorerPathItem is one admitted live ancestor of a node.
@@ -147,7 +151,18 @@ func (r *ExplorerReader) Roots(ctx context.Context, tx store.Tx, tid tenant.ID, 
 	for i := range items {
 		items[i].Parent = "" // a root never names a parent
 	}
-	return ExplorerRootList{Items: items, More: res.More}, nil
+	return ExplorerRootList{Items: items, More: res.More, Connections: reachedConnections(scope, connection)}, nil
+}
+
+func reachedConnections(scope authz.ReadScope, connection string) []ConnectionID {
+	var out []ConnectionID
+	for _, id := range scope.Connections() {
+		if c := ConnectionID(report.GUIDString(id)); connection == "" || string(c) == connection {
+			out = append(out, c)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Node implements Explorer. It runs the same number of statements for a hidden GUID and for one that does

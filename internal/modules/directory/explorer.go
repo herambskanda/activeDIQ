@@ -5,7 +5,6 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
@@ -15,7 +14,6 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authn/tenantref"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
-	"github.com/skenzeriq/activediq/internal/platform/report"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
@@ -113,15 +111,7 @@ func (s ExplorerService) Roots(ctx context.Context, c ExplorerCall) (ExplorerRoo
 	if err != nil {
 		return ExplorerRootsView{}, err
 	}
-	var cs []inventory.ConnectionID
-	for _, id := range scope.Connections() {
-		cid := inventory.ConnectionID(report.GUIDString(id))
-		if c.Connection == "" || string(cid) == c.Connection {
-			cs = append(cs, cid)
-		}
-	}
-	slices.Sort(cs)
-	if out.AsOf, err = s.asOf(ctx, c.Tenant, cs); err != nil {
+	if out.AsOf, err = s.asOf(ctx, c.Tenant, out.List.Connections); err != nil {
 		return ExplorerRootsView{}, err
 	}
 	return out, nil

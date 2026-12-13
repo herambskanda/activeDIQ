@@ -286,6 +286,10 @@ func f(s authz.ReadScope) int { return len(s.Connections()) }
 `
 	ok := run(t, tree(t, map[string]string{"internal/modules/reports/run/r.go": strings.Replace(src, "%s", "run", 1)}), Options{})
 	none(t, ok)
+	none(t, run(t, tree(t, map[string]string{"internal/directory/inventory/r.go": strings.Replace(src, "%s", "inventory", 1)}), Options{}))
+	// A module that serves the Explorer is not on the list: it receives the connections from the inventory port.
+	expect(t, run(t, tree(t, map[string]string{"internal/modules/directory/e.go": strings.Replace(src, "%s", "directory", 1)}), Options{}),
+		"SE1", "scope-connections", "internal/modules/directory/e.go:5", "Connections")
 	r := run(t, tree(t, map[string]string{"internal/modules/users/u.go": strings.Replace(src, "%s", "users", 1)}), Options{})
 	expect(t, r, "SE1", "scope-connections", "internal/modules/users/u.go:5", "Connections")
 }
