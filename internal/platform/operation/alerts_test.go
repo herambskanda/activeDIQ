@@ -107,20 +107,23 @@ func (a *refusingAlerter) Alert(_ context.Context, _ store.Tx, _ tenant.ID, x Al
 	return errors.New("no room")
 }
 
-// A failed alert insert is tried again with a minimal row, and then the record commits without it.
-func TestAlertInsertFailureKeepsTheRecord(t *testing.T) {
+// A failed alert insert is tried again with a minimal row. A platform Action then fails: its write and
+// its record do not commit without the alert, and it can be resubmitted.
+func TestPlatformActionFailsWithoutItsAlert(t *testing.T) {
 	al := &refusingAlerter{}
 	r, db := newRunnerCfg(t, behaviour{verifyOK: true, desc: platformDesc(false)}, nil, factsFake{}, sink{}, func(c *Config) {
 		c.PlatformAudit, c.Alerts = platformSink{}, al
 	})
-	if _, err := r.RunStore(context.Background(), platformReq()); err != nil {
-		t.Fatal(err)
+	if _, err := r.RunStore(context.Background(), platformReq()); !errors.Is(err, errAlertInsert) {
+		t.Fatalf("err = %v", err)
 	}
-	if len(db.writes) != 1 || len(db.committed) != 1 {
-		t.Fatalf("writes=%v events=%d", db.writes, len(db.committed))
+	if len(db.writes) != 0 {
+		t.Fatalf("writes = %v", db.writes)
 	}
-	if v, _ := hasDetail(db.committed[0].Details, "alert_reason"); v != ReasonPlatformAction {
-		t.Fatalf("details = %+v", db.committed[0].Details)
+	for _, ev := range db.committed {
+		if ev.Outcome == audit.Success {
+			t.Fatalf("committed %+v", ev)
+		}
 	}
 	if len(al.got) != 2 || al.got[0].Principal == "" || al.got[1].Principal != "" || al.got[1].Key != al.got[0].Key {
 		t.Fatalf("alerts = %+v", al.got)

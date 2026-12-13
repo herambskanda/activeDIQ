@@ -38,10 +38,10 @@ var errAlertInsert = errors.New("operation: recording the security alert failed"
 // raiser inserts an alert in the deciding transaction.
 type raiser func(ctx context.Context, tx store.Tx, a Alert) error
 
-// alerted runs a deciding transaction that may raise an alert. A failed insert never costs the record:
-// the whole transaction is run again with a minimal row, and a third time with none, so the outcome,
-// the cancel and the audit event still commit. A savepoint is not available (platform/store refuses
-// it). fn may therefore run three times and must reset whatever it collects.
+// alerted runs a deciding transaction that may raise an alert. A failed insert is tried again with a
+// minimal row and then with none, so the outcome, the cancel and the audit event still commit; a record
+// that requiresAlert fails on the third try instead. A savepoint is not available (platform/store
+// refuses it). fn may therefore run three times and must reset whatever it collects.
 func (r *Runner) alerted(ctx context.Context, t tenant.ID, tx txFunc, fn func(ctx context.Context, q store.Tx, raise raiser) error) error {
 	for mode := alertFull; ; mode++ {
 		raise := func(ctx context.Context, q store.Tx, a Alert) error { return r.raise(ctx, q, t, a, mode) }
@@ -53,7 +53,13 @@ func (r *Runner) alerted(ctx context.Context, t tenant.ID, tx txFunc, fn func(ct
 }
 
 func (r *Runner) raise(ctx context.Context, q store.Tx, t tenant.ID, a Alert, mode alertMode) error {
-	if r.cfg.Alerts == nil || mode == alertNone {
+	if r.cfg.Alerts == nil {
+		return nil
+	}
+	if mode == alertNone {
+		if requiresAlert(a.Reason) {
+			return fmt.Errorf("%w: %s does not commit without it", errAlertInsert, a.Reason)
+		}
 		return nil
 	}
 	if mode == alertMinimal {
@@ -66,6 +72,12 @@ func (r *Runner) raise(ctx context.Context, q store.Tx, t tenant.ID, a Alert, mo
 		return fmt.Errorf("%w: %w", errAlertInsert, err)
 	}
 	return nil
+}
+
+// requiresAlert is true for the records that can be tried again: a platform Action is resubmitted, and
+// an unrecorded stuck plan is found by the next sweep, which its audit event would otherwise prevent.
+func requiresAlert(reason string) bool {
+	return reason == ReasonPlatformAction || reason == reasonPlanExpiryStuck
 }
 
 // alert raises an alert that no other record is being decided with, in a transaction of its own that
