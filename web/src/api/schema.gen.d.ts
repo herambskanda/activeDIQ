@@ -3561,6 +3561,8 @@ export interface components {
             domain: string;
             highlights: components["schemas"]["DirectorySearchHighlight"][];
             mail?: string;
+            /** @description True for a group managed service account, listed under computers. It has no object page. Absent otherwise. */
+            managedServiceAccount?: boolean;
             matchClass: components["schemas"]["DirectorySearchMatchClass"];
             /**
              * Format: uuid

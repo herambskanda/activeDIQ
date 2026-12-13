@@ -250,8 +250,12 @@ export const OBJECT_DESTINATIONS: Readonly<Record<SearchType, string>> = {
   contacts: "/directory/contacts",
 };
 
-/** The link of a row, or undefined when its kind is not known or its ID is not a GUID. */
+/**
+ * The link of a row, or undefined when it has no object page (a gMSA, an unknown kind) or its ID is not
+ * a GUID.
+ */
 export function hitHref(hit: SearchHit): string | undefined {
+  if (hit.managedServiceAccount === true) return undefined;
   const path = (OBJECT_DESTINATIONS as Readonly<Record<string, string | undefined>>)[hit.type];
   if (path === undefined) return undefined;
   const href = `${path}/${hit.objectId}`;

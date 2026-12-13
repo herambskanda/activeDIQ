@@ -301,7 +301,7 @@ func TestObjectServiceStopsOnMissAndOnScopeFailure(t *testing.T) {
 // that header says deleted. A live object the dataset leaves out stays not found.
 func TestObjectServiceFallsBackToHistoryForADeletedObject(t *testing.T) {
 	miss := &fakeReader{err: inventory.ErrObjectNotFound}
-	header := inventory.ObjectHeader{Connection: objConn, Object: objGUID, Kind: "inetorgperson", State: "deleted", Name: "Pat", DN: "CN=Pat,DC=x"}
+	header := inventory.ObjectHeader{Connection: objConn, Object: objGUID, Kind: "inetorgperson", State: "deleted", Name: "Pat\nDEL:" + objGUID, DN: "CN=Pat,DC=x"}
 	fr := &fakeFresh{}
 	svc := directory.ObjectService{DB: fakeTenants{}, Scopes: openScopes{}, Reader: miss, History: &fakeChanges{res: inventory.ObjectChanges{Header: header}}, Fresh: fr, Now: time.Now}
 	v, err := svc.Object(context.Background(), objectCall())
@@ -310,6 +310,12 @@ func TestObjectServiceFallsBackToHistoryForADeletedObject(t *testing.T) {
 	}
 	if o := v.Object; o.State != "deleted" || o.Kind != "user" || o.DisplayName != "Pat" || o.DN != "CN=Pat,DC=x" || o.Enabled != nil {
 		t.Errorf("object = %+v", o)
+	}
+	// The tombstone suffix is stripped in its DN-escaped form too.
+	header.Name = `Pat\0ADEL:` + objGUID
+	svc.History = &fakeChanges{res: inventory.ObjectChanges{Header: header}}
+	if v, err := svc.Object(context.Background(), objectCall()); err != nil || v.Object.Name != "Pat" {
+		t.Errorf("escaped tombstone name = %q, %v", v.Object.Name, err)
 	}
 	header.State = "live"
 	svc.History = &fakeChanges{res: inventory.ObjectChanges{Header: header}}

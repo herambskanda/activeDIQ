@@ -2297,6 +2297,10 @@
             "maxLength": 1024,
             "type": "string"
           },
+          "managedServiceAccount": {
+            "description": "True for a group managed service account, listed under computers. It has no object page. Absent otherwise.",
+            "type": "boolean"
+          },
           "matchClass": {
             "$ref": "#/components/schemas/DirectorySearchMatchClass"
           },

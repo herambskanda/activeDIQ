@@ -791,6 +791,10 @@ components:
         mail:
           type: string
           maxLength: 1024
+        managedServiceAccount:
+          type: boolean
+          description: >-
+            True for a group managed service account, listed under computers. It has no object page. Absent otherwise.
         disambiguator:
           $ref: modules/directory.yaml#/components/schemas/DirectorySearchDisambiguator
         distinguishedName:

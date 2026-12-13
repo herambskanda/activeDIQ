@@ -521,6 +521,12 @@ describe("palette-wiring: hit destinations", () => {
     }
   });
 
+  it("sends a gMSA to the full results, never to a computer page", () => {
+    expect(
+      hitHref({ ...base, type: "computers", samAccountName: "svc$", managedServiceAccount: true }),
+    ).toBe("/search?q=svc%24&type=computers");
+  });
+
   it("indexes the hits of every group by object id", () => {
     const map = indexHits({
       asOf: null,

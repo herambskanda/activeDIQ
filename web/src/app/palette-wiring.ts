@@ -220,8 +220,14 @@ export function indexHits(result: DirectorySearchResult): Map<string, DirectoryS
   return byId;
 }
 
-/** Where a hit opens: the object page of its kind. */
+/**
+ * Where a hit opens: the object page of its kind. A gMSA has none, so it opens the full results, which
+ * list it.
+ */
 export function hitHref(hit: DirectorySearchHit): string {
+  if (hit.managedServiceAccount === true) {
+    return showAllHref(hit.samAccountName || hit.displayName, hit.type) ?? "/search";
+  }
   return `/directory/${hit.type}/${encodeURIComponent(hit.objectId)}`;
 }
 

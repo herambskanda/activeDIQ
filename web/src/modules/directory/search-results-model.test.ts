@@ -175,6 +175,9 @@ describe("where a row links", () => {
       );
     }
   });
+  it("has no link for a gMSA listed under computers", () => {
+    expect(hitHref(hit({ type: "computers", managedServiceAccount: true }))).toBeUndefined();
+  });
   it("has no link for a type it does not know", () => {
     expect(hitHref(hit({ type: "something" as never }))).toBeUndefined();
   });

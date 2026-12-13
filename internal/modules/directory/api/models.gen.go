@@ -1324,7 +1324,9 @@ type DirectorySearchHit struct {
 	Domain     string                     `json:"domain"`
 	Highlights []DirectorySearchHighlight `json:"highlights"`
 	Mail       *string                    `json:"mail,omitzero"`
-	MatchClass DirectorySearchMatchClass  `json:"matchClass"`
+	// True for a group managed service account, listed under computers. It has no object page. Absent otherwise.
+	ManagedServiceAccount *bool                     `json:"managedServiceAccount,omitzero"`
+	MatchClass            DirectorySearchMatchClass `json:"matchClass"`
 	// The objectGUID.
 	ObjectID       apitypes.UUID `json:"objectId"`
 	SamAccountName *string       `json:"samAccountName,omitzero"`
@@ -1425,12 +1427,24 @@ func (v *DirectorySearchHit) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err := json.UnmarshalDecode(d, &v.Mail); err != nil {
 				return err
 			}
-		case "matchClass":
+		case "managedServiceAccount":
 			null, err := apitypes.TakeNull(d)
 			if err != nil {
 				return err
 			}
 			v.p.Mark(6, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ManagedServiceAccount); err != nil {
+				return err
+			}
+		case "matchClass":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(7, null)
 			if null {
 				continue
 			}
@@ -1442,7 +1456,7 @@ func (v *DirectorySearchHit) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(7, null)
+			v.p.Mark(8, null)
 			if null {
 				continue
 			}
@@ -1454,7 +1468,7 @@ func (v *DirectorySearchHit) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(8, null)
+			v.p.Mark(9, null)
 			if null {
 				continue
 			}
@@ -1466,7 +1480,7 @@ func (v *DirectorySearchHit) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(9, null)
+			v.p.Mark(10, null)
 			if null {
 				continue
 			}
@@ -1478,7 +1492,7 @@ func (v *DirectorySearchHit) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(10, null)
+			v.p.Mark(11, null)
 			if null {
 				continue
 			}
@@ -1490,7 +1504,7 @@ func (v *DirectorySearchHit) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err != nil {
 				return err
 			}
-			v.p.Mark(11, null)
+			v.p.Mark(12, null)
 			if null {
 				continue
 			}
@@ -1571,26 +1585,30 @@ func (v *DirectorySearchHit) Validate(at jsontext.Pointer, errs *apitypes.Errors
 	if v.Mail != nil {
 		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("mail"), string((*v.Mail)), 0, 1024)
 	}
+	// managedServiceAccount
+	if v.p.Decoded() && v.p.IsNull(6) {
+		errs.NullNotAllowed(at, "managedServiceAccount")
+	}
 	// matchClass
 	if v.p.Decoded() {
-		if !v.p.Has(6) {
+		if !v.p.Has(7) {
 			errs.Required(at, "matchClass")
 		}
-		if v.p.IsNull(6) {
+		if v.p.IsNull(7) {
 			errs.NullNotAllowed(at, "matchClass")
 		}
 	}
 	// objectId
 	if v.p.Decoded() {
-		if !v.p.Has(7) {
+		if !v.p.Has(8) {
 			errs.Required(at, "objectId")
 		}
-		if v.p.IsNull(7) {
+		if v.p.IsNull(8) {
 			errs.NullNotAllowed(at, "objectId")
 		}
 	}
 	// samAccountName
-	if v.p.Decoded() && v.p.IsNull(8) {
+	if v.p.Decoded() && v.p.IsNull(9) {
 		errs.NullNotAllowed(at, "samAccountName")
 	}
 	if v.SamAccountName != nil {
@@ -1598,14 +1616,14 @@ func (v *DirectorySearchHit) Validate(at jsontext.Pointer, errs *apitypes.Errors
 	}
 	// status
 	if v.p.Decoded() {
-		if !v.p.Has(9) {
+		if !v.p.Has(10) {
 			errs.Required(at, "status")
 		}
-		if v.p.IsNull(9) {
+		if v.p.IsNull(10) {
 			errs.NullNotAllowed(at, "status")
 		}
 	}
-	if !v.p.Decoded() || (v.p.Has(9) && !v.p.IsNull(9)) {
+	if !v.p.Decoded() || (v.p.Has(10) && !v.p.IsNull(10)) {
 		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("status"), len(v.Status), 0, 16, apitypes.CodeMaxItems)
 		for i := range v.Status {
 			v.Status[i].Validate(apitypes.Index(at.AppendToken("status"), i), errs)
@@ -1613,15 +1631,15 @@ func (v *DirectorySearchHit) Validate(at jsontext.Pointer, errs *apitypes.Errors
 	}
 	// type
 	if v.p.Decoded() {
-		if !v.p.Has(10) {
+		if !v.p.Has(11) {
 			errs.Required(at, "type")
 		}
-		if v.p.IsNull(10) {
+		if v.p.IsNull(11) {
 			errs.NullNotAllowed(at, "type")
 		}
 	}
 	// userPrincipalName
-	if v.p.Decoded() && v.p.IsNull(11) {
+	if v.p.Decoded() && v.p.IsNull(12) {
 		errs.NullNotAllowed(at, "userPrincipalName")
 	}
 	if v.UserPrincipalName != nil {
