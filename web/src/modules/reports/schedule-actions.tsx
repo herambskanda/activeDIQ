@@ -2,13 +2,13 @@ import { useState } from "react";
 
 import { Banner, Button, Checkbox, TextInput } from "../../ds/components";
 import { ApiError } from "../../api/client";
+import { reverifyStepUp } from "../../app/access";
 import {
   type ApiClient,
   failureOf,
   pauseSchedule,
   problemCode,
   resumeSchedule,
-  reverifyStepUp,
   type Schedule,
 } from "./api";
 import { t } from "./messages";

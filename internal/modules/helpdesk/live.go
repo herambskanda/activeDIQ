@@ -15,6 +15,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authn"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/notify/mail"
 	"github.com/skenzeriq/activediq/internal/platform/notify/settings"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
@@ -119,20 +120,29 @@ func (i accountIdentities) DirectoryObject(ctx context.Context, t tenant.ID, tec
 }
 
 // tenantRelays is RelaySource over the tenant's notify settings.
-type tenantRelays struct{ db *store.DB }
+type tenantRelays struct {
+	db   *store.DB
+	keys settings.DEKSource
+}
 
-func (r tenantRelays) Relay(ctx context.Context, t tenant.ID) (settings.Relay, error) {
+func (r tenantRelays) Relay(ctx context.Context, t tenant.ID) (settings.Relay, mail.Auth, error) {
 	var set settings.Settings
+	var auth mail.Auth
 	if err := r.db.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) (err error) {
-		set, err = settings.Store{}.Get(ctx, tx)
+		auth.Password.Destroy() // a retried transaction starts clean
+		set, auth.Password, err = (settings.Store{Keys: r.keys}).ForSend(ctx, t, tx)
 		return err
 	}); err != nil {
-		return settings.Relay{}, err
+		auth.Password.Destroy()
+		return settings.Relay{}, mail.Auth{}, err
 	}
 	if set.Relay == nil {
-		return settings.Relay{}, errors.New("helpdesk: no relay configured")
+		return settings.Relay{}, mail.Auth{}, errors.New("helpdesk: no relay configured")
 	}
-	return *set.Relay, nil
+	if set.Relay.PasswordSet {
+		auth.Username = set.Relay.Username
+	}
+	return *set.Relay, auth, nil
 }
 
 // newLiveVerifier builds the engine over the kernel services. ok is false when the install has not wired
@@ -155,7 +165,7 @@ func newLiveVerifier(deps platform.Deps, dir directory.Services, now func() time
 	if err != nil {
 		return nil, false, err
 	}
-	mt, err := NewMailTransport(tenantRelays{deps.DB}, deps.Mail)
+	mt, err := NewMailTransport(tenantRelays{db: deps.DB, keys: deps.Keys}, deps.Mail)
 	if err != nil {
 		return nil, false, err
 	}

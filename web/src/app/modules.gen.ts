@@ -4,6 +4,12 @@
 import { connectionsModule } from "../modules/connections";
 import { directoryModule } from "../modules/directory";
 import { reportsModule } from "../modules/reports";
+import { settingsModule } from "../modules/settings";
 import type { WebModule } from "./modules";
 
-export const webModules: readonly WebModule[] = [directoryModule, reportsModule, connectionsModule];
+export const webModules: readonly WebModule[] = [
+  directoryModule,
+  reportsModule,
+  connectionsModule,
+  settingsModule,
+];

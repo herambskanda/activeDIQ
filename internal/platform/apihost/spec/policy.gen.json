@@ -229,7 +229,7 @@
     },
     {
       "permission": "notify.settings.update",
-      "reason": "Widening the allowed recipient domains turns external addresses internal, and changing the SMTP relay re-points every outbound mail, so it needs a fresh MFA (TM §7.4, TM-TB15-T10). Its read, getNotifySettings (notify.settings.read), is a plain read and needs none.",
+      "reason": "Widening the allowed recipient domains turns external addresses internal, and changing the SMTP relay or its login re-points every outbound mail, so it needs a fresh MFA (TM §7.4, TM-TB15-T10). Its read, getNotifySettings (notify.settings.read), is a plain read and needs none.",
       "ref": "TM-D30"
     },
     {

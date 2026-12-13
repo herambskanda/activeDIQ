@@ -351,7 +351,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	notifyJobs, err := buildNotify(ctx, db, ok.Chainer, jreg, notifyEgress, moduleMail, cfg.PublicURL, tid, dispatchjob.Config{})
+	notifyJobs, err := buildNotify(ctx, db, ok.Chainer, jreg, notifyEgress, moduleMail, cfg.PublicURL, tid, keys.NewStore(kekp).KeySource(), dispatchjob.Config{})
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,8 @@
+# Review is required from the listed owner for changes to these paths (enforced once the branch protection
+# rule "require review from Code Owners" is on).
+
+# The shipped root CA bundle decides which mail relays and endpoints the server trusts (M2a-F5 decision 7).
+# A changed bundle or pin needs a human look at the upstream checksum, not only a matching pin.
+/packaging/linux-oci/cacert.pem      @herambskanda
+/packaging/linux-oci/cacert.pem.pin  @herambskanda
+/.github/CODEOWNERS                  @herambskanda

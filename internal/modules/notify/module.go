@@ -3,6 +3,9 @@
 // It owns no table (F1): it writes through settings.Store inside the runner's transaction, so the
 // change, its audit event and its step-up check commit together.
 //
+// notify.settings.credentials.set sets the relay's SMTP AUTH user name and password (T-1002). The
+// password is a secret input, sealed under the tenant data key and never returned or audited.
+//
 // Widening the allowed domains turns external addresses internal, and changing the relay re-points every
 // outbound mail, so the Action carries StepUp and is a control-plane operation (TM-D30 SX-7).
 package notify
@@ -16,6 +19,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authn"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/module"
+	"github.com/skenzeriq/activediq/internal/platform/notify/settings"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
@@ -51,6 +55,18 @@ func (m *Module) Register(r *module.Registrar) error {
 		return err
 	}
 	if err := r.Action(a); err != nil {
+		return err
+	}
+	// A nil *keys.KeySource must reach the Action as a nil interface, so it refuses instead of dereferencing.
+	var dek settings.DEKSource
+	if m.deps.Keys != nil {
+		dek = m.deps.Keys
+	}
+	c, err := SetCredentials(dek)
+	if err != nil {
+		return err
+	}
+	if err := r.Action(c); err != nil {
 		return err
 	}
 	// A module built without a runner (the zero-deps catalogue pass) still registers its tag; the

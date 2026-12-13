@@ -9,7 +9,15 @@
 //
 // The settings are written by one door only, the notify.settings.update Action (internal/modules/
 // notify), through Store.Set, which takes the Action's step token. Reading is open to any server
-// code that holds a transaction in the tenant's context. SMTP AUTH credentials are not held here.
+// code that holds a transaction in the tenant's context.
+//
+// SMTP AUTH credentials (DM-82.I1): the user name is a plain attribute; the password is sealed under
+// the tenant DEK and write-only. It is set by one door, Store.SetCredentials, from the Secret input of
+// the notify.settings.credentials.set Action. Get returns only whether a password is set. The sender
+// unseals it through Store.ForSend, for one send. The credentials belong to one endpoint: Set
+// clears them when the relay's host, port or security changes or the relay is removed, so a stored
+// password is never presented to a relay the administrator did not enter it for. They are refused for
+// a relay without TLS, so AUTH is never offered in clear.
 package settings
 
 import (
@@ -19,14 +27,32 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/skenzeriq/activediq/internal/platform/keys"
 	"github.com/skenzeriq/activediq/internal/platform/notify/mailaddr"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
+	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tablekind"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
-var _ = tablekind.Declare(tablekind.Table{Name: "public.notify_settings", Entity: "DM-82", Kind: tablekind.Tenant})
+var _ = tablekind.Declare(tablekind.Table{Name: "public.notify_settings", Entity: "DM-82", Kind: tablekind.Tenant, Sealed: []string{"sealed_smtp_password"}})
+
+const (
+	settingsTable  = "public.notify_settings"
+	passwordColumn = "sealed_smtp_password"
+	// MaxUsername and MaxPassword bound the AUTH credentials (SMTP AUTH PLAIN has no fixed limit; these
+	// are far above any real relay's).
+	MaxUsername = 255
+	MaxPassword = 1024
+)
+
+// DEKSource returns the tenant data key; version 0 asks for the current one (keys.KeySource).
+type DEKSource interface {
+	DEK(ctx context.Context, tx store.Tx, id tenant.ID, version uint32) (keys.DEK, error)
+}
 
 // MaxAllowedDomains bounds the list (the table CHECK holds the same number).
 const MaxAllowedDomains = 200
@@ -39,6 +65,12 @@ var (
 	ErrNoTenant = errors.New("notify settings: no tenant context")
 	// ErrStale: the settings changed since the plan read them.
 	ErrStale = errors.New("notify settings: changed since the plan")
+	// ErrNoKeys: the store has no key source, so it can neither seal nor open a password.
+	ErrNoKeys = errors.New("notify settings: no key source for the relay password")
+	// ErrCredentials: a relay password is stored but cannot be opened.
+	ErrCredentials = errors.New("notify settings: relay password unavailable")
+	// ErrNoRelay: credentials need a configured relay.
+	ErrNoRelay = errors.New("notify settings: no relay configured")
 )
 
 // Security is how the relay connection is protected. The zero value is not valid.
@@ -64,6 +96,11 @@ type Relay struct {
 	From string
 	// PlaintextOptIn must be true exactly when Security is Plaintext.
 	PlaintextOptIn bool
+	// Username is the SMTP AUTH identity ("" when the relay takes no AUTH). It is not a secret. It is
+	// read back, never written through Update (SetCredentials is the writer).
+	Username string
+	// PasswordSet says a sealed AUTH password is stored. The password itself is never returned.
+	PasswordSet bool
 }
 
 // Class says whether an address is inside the organisation. The zero value is External, so a
@@ -119,6 +156,9 @@ func (s Settings) ClassifyString(raw string) (mailaddr.Address, Class, error) {
 type Update struct {
 	AllowedDomains []string
 	Relay          *Relay
+	// ClearCredentials removes the stored AUTH user name and password. They are also removed when the
+	// relay's endpoint changes or the relay is removed.
+	ClearCredentials bool
 }
 
 // Normalize validates u and returns it in stored form: domains canonical, sorted and unique, the
@@ -127,7 +167,7 @@ func (u Update) Normalize() (Update, error) {
 	if len(u.AllowedDomains) > MaxAllowedDomains {
 		return Update{}, fmt.Errorf("%w: at most %d allowed domains", ErrInvalid, MaxAllowedDomains)
 	}
-	out := Update{AllowedDomains: make([]string, 0, len(u.AllowedDomains))}
+	out := Update{AllowedDomains: make([]string, 0, len(u.AllowedDomains)), ClearCredentials: u.ClearCredentials}
 	for _, d := range u.AllowedDomains {
 		c, err := mailaddr.NormalizeDomain(d)
 		if err != nil {
@@ -152,6 +192,7 @@ func (r Relay) normalize() (Relay, error) {
 		return Relay{}, fmt.Errorf("%w: relay host must be a plain host name or IP address", ErrInvalid)
 	}
 	r.Host = strings.ToLower(r.Host)
+	r.Username, r.PasswordSet = "", false // credentials have their own writer
 	switch r.Security {
 	case StartTLS, ImplicitTLS, Plaintext:
 	default:
@@ -202,20 +243,21 @@ func validHost(h string) bool {
 
 // Store reads and writes notify_settings. It holds no state; every method runs in the caller's
 // transaction, and the tenant is the transaction's (app.tenant_id), enforced again by row-level
-// security.
-type Store struct{}
+// security. Keys is needed only by SetCredentials and ForSend.
+type Store struct{ Keys DEKSource }
 
-const cols = `allowed_domains, smtp_host, smtp_port, smtp_security, smtp_from, plaintext_opt_in, version`
+const cols = `allowed_domains, smtp_host, smtp_port, smtp_security, smtp_from, plaintext_opt_in, version, smtp_username, sealed_smtp_password IS NOT NULL`
 
-func scanSettings(row interface{ Scan(dest ...any) error }) (Settings, error) {
+func scanSettings(row interface{ Scan(dest ...any) error }, more ...any) (Settings, error) {
 	var (
 		s                  Settings
 		host, security, fr *string
+		user               *string
 		port               *int32
-		optIn              bool
+		optIn, hasPw       bool
 		ver                int32
 	)
-	if err := row.Scan(&s.AllowedDomains, &host, &port, &security, &fr, &optIn, &ver); err != nil {
+	if err := row.Scan(append([]any{&s.AllowedDomains, &host, &port, &security, &fr, &optIn, &ver, &user, &hasPw}, more...)...); err != nil {
 		return Settings{}, err
 	}
 	s.Version = int(ver)
@@ -223,7 +265,10 @@ func scanSettings(row interface{ Scan(dest ...any) error }) (Settings, error) {
 		s.AllowedDomains = []string{}
 	}
 	if host != nil && port != nil && security != nil && fr != nil {
-		s.Relay = &Relay{Host: *host, Port: int(*port), Security: Security(*security), From: *fr, PlaintextOptIn: optIn}
+		s.Relay = &Relay{Host: *host, Port: int(*port), Security: Security(*security), From: *fr, PlaintextOptIn: optIn, PasswordSet: hasPw}
+		if user != nil {
+			s.Relay.Username = *user
+		}
 	}
 	return s, nil
 }
@@ -282,8 +327,10 @@ func (Store) set(ctx context.Context, tx store.Tx, u Update, fromVersion int) (S
 	}
 	// Lock the row (or its absence) so the version check and the write are one step.
 	var cur int32
-	err = tx.QueryRow(ctx, `SELECT version FROM public.notify_settings
-		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid FOR UPDATE`).Scan(&cur)
+	var curHost, curSec *string
+	var curPort *int32
+	err = tx.QueryRow(ctx, `SELECT version, smtp_host, smtp_port, smtp_security FROM public.notify_settings
+		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid FOR UPDATE`).Scan(&cur, &curHost, &curPort, &curSec)
 	switch {
 	case store.IsNoRows(err):
 		if fromVersion != 0 {
@@ -300,11 +347,18 @@ func (Store) set(ctx context.Context, tx store.Tx, u Update, fromVersion int) (S
 	if int(cur) != fromVersion {
 		return Settings{}, ErrStale
 	}
+	// Credentials stay only for the endpoint they were entered for, and only when the update does not
+	// ask to clear them (and only if the new security still protects the connection: the table CHECK).
+	keep := !n.ClearCredentials && n.Relay != nil && curHost != nil && curPort != nil && curSec != nil &&
+		*curHost == n.Relay.Host && int(*curPort) == n.Relay.Port && *curSec == string(n.Relay.Security)
 	row := tx.QueryRow(ctx, `UPDATE public.notify_settings
 		SET allowed_domains = $1, smtp_host = $2, smtp_port = $3, smtp_security = $4, smtp_from = $5,
-		    plaintext_opt_in = $6, version = version + 1, updated_at = now()
+		    plaintext_opt_in = $6, version = version + 1, updated_at = now(),
+		    smtp_username = CASE WHEN $7 THEN smtp_username END,
+		    sealed_smtp_password = CASE WHEN $7 THEN sealed_smtp_password END,
+		    smtp_password_key_version = CASE WHEN $7 THEN smtp_password_key_version END
 		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
-		RETURNING `+cols, n.AllowedDomains, host, port, security, from, optIn)
+		RETURNING `+cols, n.AllowedDomains, host, port, security, from, optIn, keep)
 	return scanStored(row)
 }
 
@@ -314,4 +368,113 @@ func scanStored(row interface{ Scan(dest ...any) error }) (Settings, error) {
 		return Settings{}, fmt.Errorf("notify settings: write: %w", err)
 	}
 	return s, nil
+}
+
+func passwordContext(t tenant.ID, version uint32) keys.Context {
+	return keys.Context{Tenant: t, Table: settingsTable, Row: t.String(), Column: passwordColumn, Version: version}
+}
+
+// ValidateUsername says whether u is an acceptable AUTH identity: 1 to MaxUsername bytes of valid UTF-8
+// without control characters. The message names no value.
+func ValidateUsername(u string) error {
+	if u == "" || len(u) > MaxUsername || !utf8.ValidString(u) || strings.ContainsFunc(u, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return fmt.Errorf("%w: relay user name must be 1 to %d characters without control characters", ErrInvalid, MaxUsername)
+	}
+	return nil
+}
+
+// SetCredentials stores the relay's AUTH user name and password (sealed under the tenant DEK) and
+// returns the settings as Get would. It takes the Action's step token. The relay must exist and protect
+// the connection (starttls or tls). fromVersion is the Version the plan read; a moved row is ErrStale.
+// t is the tenant of the step's transaction (the plan's, never read from input). The password Secret is read here and nowhere else; it is not retained.
+func (st Store) SetCredentials(ctx context.Context, t tenant.ID, s step.Step, username string, password secret.Secret, fromVersion int) (Settings, error) {
+	if err := s.Valid(); err != nil {
+		return Settings{}, err
+	}
+	tx := s.Tx()
+	if err := ValidateUsername(username); err != nil {
+		return Settings{}, err
+	}
+	n := 0
+	password.Expose(func(b []byte) { n = len(b) })
+	if n == 0 || n > MaxPassword {
+		return Settings{}, fmt.Errorf("%w: relay password must be 1 to %d bytes", ErrInvalid, MaxPassword)
+	}
+	if st.Keys == nil {
+		return Settings{}, ErrNoKeys
+	}
+	if t.IsZero() {
+		return Settings{}, ErrNoTenant
+	}
+	var cur int32
+	var sec *string
+	err := tx.QueryRow(ctx, `SELECT version, smtp_security FROM public.notify_settings
+		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid FOR UPDATE`).Scan(&cur, &sec)
+	switch {
+	case store.IsNoRows(err):
+		return Settings{}, ErrNoRelay
+	case err != nil:
+		return Settings{}, fmt.Errorf("notify settings: lock: %w", err)
+	case int(cur) != fromVersion:
+		return Settings{}, ErrStale
+	case sec == nil:
+		return Settings{}, ErrNoRelay
+	case Security(*sec) == Plaintext:
+		return Settings{}, fmt.Errorf("%w: relay credentials need starttls or tls, never plaintext", ErrInvalid)
+	}
+	dek, err := st.Keys.DEK(ctx, tx, t, 0)
+	if err != nil {
+		return Settings{}, fmt.Errorf("notify settings: tenant data key: %w", err)
+	}
+	defer dek.Destroy()
+	var blob []byte
+	var sealErr error
+	password.Expose(func(b []byte) { blob, sealErr = keys.Seal(dek, passwordContext(t, dek.Version), b) })
+	if sealErr != nil {
+		return Settings{}, fmt.Errorf("notify settings: sealing the relay password: %w", sealErr)
+	}
+	row := tx.QueryRow(ctx, `UPDATE public.notify_settings
+		SET smtp_username = $1, sealed_smtp_password = $2, smtp_password_key_version = $3,
+		    version = version + 1, updated_at = now()
+		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+		RETURNING `+cols, username, blob, int32(dek.Version))
+	return scanStored(row)
+}
+
+// ForSend reads the settings and, when a relay password is stored, unseals it, both from one read of the
+// row, so a password is never paired with a relay it was not entered for. The caller destroys the Secret
+// (empty when none is stored) as soon as the send is done. A password that cannot be opened is
+// ErrCredentials, and the settings are still returned.
+func (st Store) ForSend(ctx context.Context, t tenant.ID, tx store.Tx) (Settings, secret.Secret, error) {
+	var none secret.Secret
+	if t.IsZero() {
+		return Settings{}, none, ErrNoTenant
+	}
+	var blob []byte
+	var ver *int32
+	s, err := scanSettings(tx.QueryRow(ctx, `SELECT `+cols+`, sealed_smtp_password, smtp_password_key_version FROM public.notify_settings
+		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid`), &blob, &ver)
+	if store.IsNoRows(err) {
+		return Settings{AllowedDomains: []string{}}, none, nil
+	}
+	if err != nil {
+		return Settings{}, none, fmt.Errorf("notify settings: read: %w", err)
+	}
+	if s.Relay == nil || !s.Relay.PasswordSet {
+		return s, none, nil
+	}
+	if st.Keys == nil || ver == nil {
+		return s, none, fmt.Errorf("%w: %w", ErrCredentials, ErrNoKeys)
+	}
+	dek, err := st.Keys.DEK(ctx, tx, t, uint32(*ver))
+	if err != nil {
+		return s, none, fmt.Errorf("%w: tenant data key: %w", ErrCredentials, err)
+	}
+	defer dek.Destroy()
+	plain, err := keys.Open(dek, passwordContext(t, uint32(*ver)), blob)
+	if err != nil {
+		return s, none, fmt.Errorf("%w: unsealing: %w", ErrCredentials, err)
+	}
+	defer clear(plain)
+	return s, secret.FromBytes(plain), nil
 }
