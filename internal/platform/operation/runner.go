@@ -612,6 +612,9 @@ func (u *run) checkPlan(steps []StepPlan) error {
 		if u.d.TargetClass != "" && sp.Target.Class != u.d.TargetClass {
 			return fmt.Errorf("%w: step %d of %q targets class %q, the descriptor declares %q", ErrInvalid, i, u.d.ID, sp.Target.Class, u.d.TargetClass)
 		}
+		if sp.KindOnly && len(sp.Diff) > 0 {
+			return fmt.Errorf("%w: step %d of %q is marked KindOnly but plans attributes", ErrInvalid, i, u.d.ID)
+		}
 		for j := range sp.Diff {
 			// The directory accepts aliases of one attribute (its OID, "name;binary", padded names), so the
 			// list check below is only sound for a plain name. Refuse every other spelling, Secret or not.
