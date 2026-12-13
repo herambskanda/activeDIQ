@@ -6,6 +6,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -73,6 +74,26 @@ func (r *nmRig) count(t *testing.T, tn tenant.ID, q string) (n int) {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// The writer's own rules, on the real table: a repeated key is not an error and hostile text is replaced.
+func TestOperationAlertWriterKeepsOneCleanRow(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		r := nmSetup(t, s)
+		a := operation.Alert{Key: "k", Severity: operation.SeverityCritical, Reason: "tier0_after_write",
+			Objects: []step.Tier0Finding{{Object: "CN=\x00\xff", Bases: []string{"junk\x00"}}}}
+		if err := r.db.WithTenant(r.ctx, r.a, func(ctx context.Context, tx store.Tx) error {
+			return errors.Join(opalert.Writer{}.Alert(ctx, tx, r.a, a), opalert.Writer{}.Alert(ctx, tx, r.a, a))
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if n := r.count(t, r.a, `SELECT count(*) FROM public.security_alerts`); n != 1 {
+			t.Fatalf("%d rows", n)
+		}
+		if n := r.count(t, r.a, `SELECT count(*) FROM public.security_alerts WHERE findings @> '[{"object":"invalid","bases":["unclassified"]}]'`); n != 1 {
+			t.Fatalf("%d clean rows", n)
+		}
+	})
 }
 
 func TestOperationAlertReachesEveryOwner(t *testing.T) {

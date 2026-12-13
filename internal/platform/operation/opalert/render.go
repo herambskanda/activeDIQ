@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
+	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 )
 
@@ -31,7 +32,7 @@ type message struct {
 // Render reads the row under the Delivery's tenant (row-level security).
 func (r Renderer) Render(ctx context.Context, tx store.Tx, d delivery.Delivery) (delivery.Content, error) {
 	m := message{ID: d.Variables["alert"]}
-	if !guidRe.MatchString(m.ID) {
+	if !operation.IsGUID(m.ID) {
 		return delivery.Content{}, delivery.Refused{Code: "bad_alert_reference"}
 	}
 	var findings string

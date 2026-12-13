@@ -13,6 +13,18 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
+// rowWriter puts an alert's row into the real table with its identifying columns only. These tests cannot
+// import opalert (ADR-0005 rule 13); what its Writer does with the content is tested in compose/server.
+type rowWriter struct{}
+
+func (rowWriter) Alert(ctx context.Context, tx store.Tx, t tenant.ID, a Alert) error {
+	_, err := tx.Exec(ctx, `INSERT INTO public.security_alerts
+  (tenant_id, dedupe_key, reason, severity, operation_id, item_no, step_no, attempt, initiator_ids, dc, source, findings)
+VALUES ($1::uuid, $2, $3, $4, $5, 0, 0, 0, '{}', '', '', '[]') ON CONFLICT (tenant_id, dedupe_key) DO NOTHING`,
+		t.String(), a.Key, a.Reason, a.Severity, a.Operation)
+	return err
+}
+
 // brokenRows fails every insert in the database, so the transaction is really aborted.
 type brokenRows struct{}
 
@@ -66,14 +78,14 @@ func TestTier0AlertCommitsWithOutcome(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		for _, path := range tier0Paths {
 			p := newPRig(t, s, rigOpt{})
-			p.tier0Path(path, RowAlerter, step.Tier0Finding{Object: "22222222-2222-4222-8222-222222222222", Bases: []string{"C2"}})
+			p.tier0Path(path, rowWriter{}, step.Tier0Finding{Object: "22222222-2222-4222-8222-222222222222", Bases: []string{"C2"}})
 			if n := p.alertRows(`WHERE reason = 'tier0_after_write' AND severity = 'critical'`); n != 1 {
 				t.Fatalf("%s: %d alert rows", path, n)
 			}
 		}
 		// A rolled-back deciding transaction leaves no row.
 		p := newPRig(t, s, rigOpt{})
-		op := p.tier0Path("none", RowAlerter, step.Tier0Finding{})
+		op := p.tier0Path("none", rowWriter{}, step.Tier0Finding{})
 		rollback := func(ctx context.Context, fn func(context.Context, store.Tx) error) error {
 			return p.db.WithTenant(ctx, p.tn, func(ctx context.Context, tx store.Tx) error {
 				if err := fn(ctx, tx); err != nil {
@@ -95,13 +107,13 @@ func TestTier0AlertCommitsWithOutcome(t *testing.T) {
 func TestAlertConflictDoesNotBlockCancel(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		p := newPRig(t, s, rigOpt{})
-		p.r.cfg.Alerts = RowAlerter
+		p.r.cfg.Alerts = rowWriter{}
 		p.dir.mode["a"] = "tier0"
 		sub, _ := p.r.SubmitDirectory(context.Background(), p.req(itemIn{GUID: "a", Want: "n"}, itemIn{GUID: "b", Want: "n"}))
 		key := fmt.Sprintf("op-%s-i0-s0-tier0", sub.Operation)
 		earlier := Alert{Key: key, Severity: SeverityHigh, Reason: "earlier"}
 		if err := p.db.WithTenant(context.Background(), p.tn, func(ctx context.Context, tx store.Tx) error {
-			return errors.Join(RowAlerter.Alert(ctx, tx, p.tn, earlier), RowAlerter.Alert(ctx, tx, p.tn, earlier))
+			return rowWriter{}.Alert(ctx, tx, p.tn, earlier)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -118,8 +130,8 @@ func TestAlertConflictDoesNotBlockCancel(t *testing.T) {
 func TestAlertHostileFindingDoesNotBlockCancel(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		p := newPRig(t, s, rigOpt{})
-		p.tier0Path("superseded", RowAlerter, step.Tier0Finding{Object: "CN=\x00\xff", Bases: []string{"junk\x00"}})
-		if n := p.alertRows(`WHERE findings @> '[{"object":"invalid","bases":["unclassified"]}]'`); n != 1 {
+		p.tier0Path("superseded", rowWriter{}, step.Tier0Finding{Object: "CN=\x00\xff", Bases: []string{"junk\x00"}})
+		if n := p.alertRows(`WHERE reason = 'tier0_after_write'`); n != 1 {
 			t.Fatalf("%d rows", n)
 		}
 	})
@@ -143,7 +155,7 @@ func TestTier0RecordSurvivesAlertInsertFailure(t *testing.T) {
 func TestPlanStuckAlertSurvivesCrashAfterCommit(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		p := newPRig(t, s, rigOpt{})
-		p.r.cfg.Alerts = RowAlerter
+		p.r.cfg.Alerts = rowWriter{}
 		p.staleRow()
 		p.sweep()
 		p.exec(`UPDATE public.jobs SET state = 'discarded', finalized_at = now() WHERE kind = $1`, JobPlanExpire)
@@ -170,7 +182,7 @@ func (s *srig) platform() Request {
 		s.t.Fatal(err)
 	}
 	ch := s.r.cfg.Audit.(*audit.Chainer)
-	s.r.cfg.Registry, s.r.cfg.Alerts, s.r.cfg.PlatformAudit = reg, RowAlerter, ch
+	s.r.cfg.Registry, s.r.cfg.Alerts, s.r.cfg.PlatformAudit = reg, rowWriter{}, ch
 	if err := s.db.WithPlatform(context.Background(), "operation test: initialise the platform chain", audit.NewPlatformCheckpointer(ch, nil).InitPlatform); err != nil {
 		s.t.Fatal(err)
 	}
@@ -216,7 +228,7 @@ func TestPlatformActionAlert_ApprovedHeld(t *testing.T) {
 func TestAlertRowImmutable(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		p := newPRig(t, s, rigOpt{})
-		p.r.cfg.Alerts = RowAlerter
+		p.r.cfg.Alerts = rowWriter{}
 		p.r.alert(context.Background(), p.tn, Alert{Key: "k", Severity: SeverityHigh, Reason: "gate_error"})
 		if n := p.alertRows(""); n != 1 {
 			t.Fatalf("%d rows", n)
@@ -248,7 +260,7 @@ func TestAlertRowImmutable(t *testing.T) {
 func TestSecurityAlertsRLSAppRole(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		p := newPRig(t, s, rigOpt{})
-		p.r.cfg.Alerts = RowAlerter
+		p.r.cfg.Alerts = rowWriter{}
 		p.r.alert(context.Background(), p.tn, Alert{Key: "k", Severity: SeverityHigh, Reason: "gate_error"})
 		if n := p.alertRows(""); n != 1 {
 			t.Fatalf("%d rows", n)

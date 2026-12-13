@@ -29,13 +29,16 @@ var (
 	reasonRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 )
 
+// IsGUID reports whether s is a GUID in its canonical text form.
+func IsGUID(s string) bool { return guidRe.MatchString(s) }
+
 // CleanFindings returns at most MaxFindings findings whose object is a GUID or InvalidObject and whose
 // bases are known codes or "unclassified".
 func CleanFindings(fs []step.Tier0Finding) []step.Tier0Finding {
 	out := make([]step.Tier0Finding, 0, min(len(fs), MaxFindings))
 	for _, f := range fs[:min(len(fs), MaxFindings)] {
 		c := step.Tier0Finding{Object: InvalidObject}
-		if guidRe.MatchString(f.Object) {
+		if IsGUID(f.Object) {
 			c.Object = f.Object
 		}
 		unknown := false
