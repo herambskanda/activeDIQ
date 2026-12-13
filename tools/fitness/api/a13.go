@@ -46,7 +46,7 @@ var (
 	apiPrefix  = "/api/v1"
 )
 
-// checkA13 fails a policy.yaml entry that is stale (names a missing route, operation, permission,
+// checkA13 also runs FW-1 (fw1.go). It fails a policy.yaml entry that is stale (names a missing route, operation, permission,
 // schema or hostname binding) or unexplained (no reason, or no AN/TM reference).
 func checkA13(t *tree) []Violation {
 	pf := t.byRel["policy.yaml"]
@@ -183,7 +183,7 @@ func checkA13(t *tree) []Violation {
 			}
 		}
 	}
-	return vs
+	return append(vs, checkFW1(t)...)
 }
 
 func trimAPI(p string) string {

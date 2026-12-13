@@ -23,6 +23,8 @@ var crossing = map[authz.Permission]bool{
 	// helpdesk.caller.verify proves a caller before a reset or unlock, the same Actions objects.user.reset_password
 	// runs, so it crosses exactly where that does (T-2145).
 	"helpdesk.caller.verify": true,
+	// workflow.request asks for an approval; it configures nothing and stays ordinary.
+	"workflow.request": true,
 }
 
 func TestHybridGateEveryBuiltInPermissionClassified(t *testing.T) {
