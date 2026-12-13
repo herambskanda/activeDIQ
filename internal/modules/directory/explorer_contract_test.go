@@ -1,15 +1,10 @@
 package directory_test
 
 import (
-	"context"
-	"errors"
 	"strings"
 	"testing"
 
-	"github.com/skenzeriq/activediq/internal/modules/directory"
-	"github.com/skenzeriq/activediq/internal/modules/directory/api"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
-	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
 )
 
 // Contract tests of the AD Explorer operations (T-2087, spec ad-explorer-read-api.md section 3; fitness EX3).
@@ -158,21 +153,5 @@ func TestExplorerEntryShape(t *testing.T) {
 	}
 	if _, has := schema(t, d, "ExplorerChildren")["properties"].(map[string]any)["total"]; has {
 		t.Error("ExplorerChildren must not carry a total count (LF-39)")
-	}
-}
-
-// Until T-2089 lands the read model, the operations answer 501 and never a made-up tree.
-func TestExplorerAnswersNotImplementedUntilItsReadModelLands(t *testing.T) {
-	h := directory.Handlers{}
-	ctx := context.Background()
-	for name, call := range map[string]func() error{
-		"roots":    func() error { _, err := h.ListExplorerRoots(ctx, api.ListExplorerRootsInput{}); return err },
-		"node":     func() error { _, err := h.GetExplorerNode(ctx, api.GetExplorerNodeInput{}); return err },
-		"children": func() error { _, err := h.ListExplorerChildren(ctx, api.ListExplorerChildrenInput{}); return err },
-	} {
-		var p *apitypes.Problem
-		if err := call(); !errors.As(err, &p) || p.Status != 501 {
-			t.Errorf("%s: want a 501 problem, got %v", name, err)
-		}
 	}
 }

@@ -93,7 +93,13 @@ func (m *Module) handlers() (Handlers, error) {
 		return Handlers{}, fmt.Errorf("directory: object history: %w", err)
 	}
 	history := HistoryService{DB: m.deps.DB, Scopes: scopes, Reader: hr, Cursors: cursorKeys{db: m.deps.DB, deks: m.deps.Keys}}
-	return Handlers{Searcher: ss, Objects: objects, History: history}, nil
+	er, err := inventory.NewExplorerReader(sch)
+	if err != nil {
+		return Handlers{}, fmt.Errorf("directory: explorer: %w", err)
+	}
+	explorer := ExplorerService{DB: m.deps.DB, Scopes: scopes, Reader: er, Fresh: inventory.NewReader(m.deps.DB, nil),
+		Cursors: cursorKeys{db: m.deps.DB, deks: m.deps.Keys}, Now: time.Now}
+	return Handlers{Searcher: ss, Objects: objects, History: history, Explorer: explorer}, nil
 }
 
 // txScopes adapts the shared read-scope producer, which reads in a caller's transaction, to the
