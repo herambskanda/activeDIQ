@@ -144,6 +144,8 @@ E4 also tightens how EX1 judges E3 (M2b-F10 S2 review; `tools/fitness/explorer`)
   packages and code behind an interface, up to `authz`, `rbac` (the producer), `reportsql` and `compose`.
   It holds no tree SQL, fragments included, imports and reaches no directory package (EX9), and never puts
   a `ReadScope` behind an interface or a type argument.
+- A tree name (`ancestry…`, `parent_guid`, `directory_objects`) in Explorer code is allowed only as a bare
+  identifier outside modules (inventory registers the columns by name); any other string holding one fails.
 
 **Revision 2 (2026-10-31, after the T-1093 review).** These are the changes in this revision:
 - **M1:** rule 7 now case-folds before the fold table.

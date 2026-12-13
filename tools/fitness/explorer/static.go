@@ -32,9 +32,10 @@ var entries = []string{"Compile", "CompileCount", "CompileSearch", "CompileTree"
 var renderers = []string{"planScope", "scopeSQL", "scopePredicate", "rowScopeSQL", "grantsSQL", "layerSQL", "termsSQL", "termSQL"}
 
 var (
-	// treeNames in a string that reads as SQL are the tree's own SQL, which lives in the CompileTree template.
-	treeNames = regexp.MustCompile(`(?i)\b(ancestry|parent_guid|directory_objects)\b`)
-	sqlish    = regexp.MustCompile(`(?i)\b(select|from|where|join|and|or|update|insert|delete|order by)\b|=|\$\d|&&|@>|<@`)
+	// treeNames anywhere but as a bare identifier (inventory registers the columns by name) are a piece of
+	// the tree's SQL, which lives in the CompileTree template.
+	treeNames = regexp.MustCompile(`(?i)\b(ancestry\w*|parent_guid|directory_objects)\b`)
+	bareName  = regexp.MustCompile(`^\w+$`)
 	statement = regexp.MustCompile(`(?is)^\s*(select|with|insert|update|delete)\b.*\b(from|into|set|select)\b`)
 	// scopeText is scope SQL written by hand: the array overlap or containment the term renderers use.
 	scopeText = regexp.MustCompile(`&&|@>|<@`)
@@ -288,9 +289,9 @@ func (c *checker) judge(b body) {
 		if e, ok := n.(ast.Expr); ok {
 			if s, ok := constString(p, e); ok {
 				switch {
-				case module && (statement.MatchString(s) || treeNames.MatchString(s) && sqlish.MatchString(s)):
+				case module && (statement.MatchString(s) || treeNames.MatchString(s)):
 					c.add("EX1", "module-sql", p, e.Pos(), "the Explorer module holds SQL: the reads belong to the inventory port")
-				case !module && treeNames.MatchString(s) && sqlish.MatchString(s):
+				case !module && treeNames.MatchString(s) && !bareName.MatchString(s):
 					c.add("EX1", "explorer-sql", p, e.Pos(), "Explorer code of "+b.dir+" holds SQL naming "+treeNames.FindString(s)+": that read belongs in the reportsql tree statements")
 				}
 				return false
