@@ -76,6 +76,11 @@ func (c *Chainer) chainPlatform(ctx context.Context, tx store.Tx, events []Event
 	return chainEvents(ctx, tx, platformChainScope(), events, nil)
 }
 
+// InstallationReasonDetail is the public detail of an installation-key event that names the consumer the
+// key was opened for (keys.InstallationEvent.Reason). Whoever records those events on the platform chain
+// writes it under this key.
+const InstallationReasonDetail = "reason"
+
 // InstallationKeySource gives the installation data key (T-0715) under which the platform checkpoint
 // private key is sealed. keys.InstallationKeys implements it; the caller destroys the key.
 type InstallationKeySource interface {

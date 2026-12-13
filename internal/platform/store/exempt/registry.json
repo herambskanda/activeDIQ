@@ -139,6 +139,27 @@
     },
     {
       "package": "internal/compose/server",
+      "function": "installationAuditor.RecordInstallationKey",
+      "reason": "The installation key belongs to no tenant, so each use of it is recorded on the platform audit chain in its own platform transaction, which must commit whatever the caller's transaction does (ADR-0009 section 6, ADR-0005). It writes only the platform chain and takes identifiers and codes from the keys package, no principal or request value.",
+      "withPlatform": true,
+      "mintsTenantID": false
+    },
+    {
+      "package": "internal/compose/server",
+      "function": "TestInstallationAuditorRecords",
+      "reason": "Test: opens the installation key in a platform-scope transaction and rolls it back, to prove the records survive. It is in a _test.go file and ships in no binary.",
+      "withPlatform": true,
+      "mintsTenantID": false
+    },
+    {
+      "package": "internal/compose/server",
+      "function": "TestBootstrapInitialisesPlatformChain",
+      "reason": "Test: appends a platform event in a platform-scope transaction to prove the chain has a head after boot. It is in a _test.go file and ships in no binary.",
+      "withPlatform": true,
+      "mintsTenantID": false
+    },
+    {
+      "package": "internal/compose/server",
       "function": "bootstrapTenant",
       "reason": "Start-up resolves the install's single tenant by calling the registered provision.FirstRun, which creates it on first run and finds it afterwards. The result is the tenant of this self-hosted install, taken from the database the operator configured, never from a request; the composition root hands it to the server and grants no access with it (ADR-0002 rule 5; T-1430, which widened T5 to values that carry a tenant.ID).",
       "withPlatform": false,
