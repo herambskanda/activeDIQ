@@ -3,9 +3,11 @@ package inventory_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
+	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -193,6 +195,79 @@ func TestExplorerUnclassifiedIsTier0(t *testing.T) {
 			if !e.Tier0 {
 				t.Fatalf("%s has no classifier result and reads as not tier0", e.Name)
 			}
+		}
+	})
+}
+
+// Every row differs from the one that is not tier0 by one stored fact, so dropping any clause of the query
+// turns its row false. A designation marks the whole connection, so it is checked last.
+func TestExplorerTier0IsFalseOnlyForAFreshFalseCorrelation(t *testing.T) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
+		x := explorerSetup(t, s)
+		otherEntra := x.conn(t, x.a, connection.KindEntraTenant, "")
+		peer := 0
+		correlate := func(n int, entra inventory.ConnectionID, state string, tier0, facts bool) {
+			t.Helper()
+			bases := []string{}
+			if tier0 {
+				bases = []string{"C1"}
+			}
+			var asOf any
+			if facts {
+				asOf = t1
+			}
+			peer++
+			if err := x.exec(x.a, `INSERT INTO public.correlations (tenant_id, ad_connection_id, ad_object_guid, entra_connection_id, entra_object_guid,
+				match, ad_sid, state, ad_tier0, ad_tier0_bases, facts_as_of)
+				VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'sid', $6, $7, $8, $9, $10)`,
+				x.a.String(), string(x.adA), tg(n), string(entra), tg(500+peer), sid, state, tier0, bases, asOf); err != nil {
+				t.Fatalf("correlate %d: %v", n, err)
+			}
+		}
+		cases := []struct {
+			name  string
+			n     int
+			tier0 bool
+			seed  func(n int)
+		}{
+			{"fresh false correlation", 101, false, func(n int) { correlate(n, x.enA, "broken", false, true) }},
+			{"and a verdict", 102, true, func(n int) {
+				correlate(n, x.enA, "broken", false, true)
+				if err := x.exec(x.a, `INSERT INTO public.tier0_verdicts (tenant_id, connection_id, object_guid, bases, verification_id, as_of)
+					VALUES ($1::uuid, $2::uuid, $3::uuid, ARRAY['C1'], $4::uuid, now())`, x.a.String(), string(x.adA), tg(n), tg(900)); err != nil {
+					t.Fatal(err)
+				}
+			}},
+			{"and a second correlation with ad_tier0", 103, true, func(n int) {
+				correlate(n, x.enA, "broken", false, true)
+				correlate(n, otherEntra, "broken", true, true)
+			}},
+			{"correlation without facts_as_of", 104, true, func(n int) { correlate(n, x.enA, "broken", false, false) }},
+			{"removed correlation", 105, true, func(n int) { correlate(n, x.enA, "removed", false, true) }},
+		}
+		for _, c := range cases {
+			x.insertTree(t, tnode{id: c.n, parent: nR, anc: []int{nR, nP, nD}, kind: "user", rdn: fmt.Sprintf("cn=t%d", c.n), nc: true, complete: true, connection: x.adA})
+			c.seed(c.n)
+		}
+		tier0 := func(n int) bool {
+			t.Helper()
+			v, err := x.node(t, x.a, n)
+			if err != nil {
+				t.Fatalf("%d: %v", n, err)
+			}
+			return v.Node.Tier0
+		}
+		for _, c := range cases {
+			if got := tier0(c.n); got != c.tier0 {
+				t.Errorf("%s: tier0 = %v", c.name, got)
+			}
+		}
+		if err := x.exec(x.a, `INSERT INTO public.tier0_designations (tenant_id, connection_id, object_guid) VALUES ($1::uuid, $2::uuid, $3::uuid)`,
+			x.a.String(), string(x.adA), tg(nU3)); err != nil {
+			t.Fatal(err)
+		}
+		if !tier0(101) {
+			t.Error("a designation in the connection: the correlated object reads as not tier0")
 		}
 	})
 }
