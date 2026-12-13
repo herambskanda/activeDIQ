@@ -17,7 +17,9 @@ type searchTr struct {
 	events []*connectorv1.ScopedSearchResponse
 }
 
-type searchEvents struct{ ev []*connectorv1.ScopedSearchResponse }
+type searchEvents struct {
+	ev []*connectorv1.ScopedSearchResponse
+}
 
 func (s *searchEvents) Recv() (*connectorv1.ScopedSearchResponse, error) {
 	if len(s.ev) == 0 {
