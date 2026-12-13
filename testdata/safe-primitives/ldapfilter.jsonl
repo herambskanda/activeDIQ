@@ -74,3 +74,4 @@
 {"id":"LF-78","primitive":"ldapfilter","call":"ParseAdminFilter","args":{"value":{"utf8":"(cn;binary=x)"}},"expect":{"error":"AttributeOptionsNotAllowed"},"hostile":true,"source":"§3.4 LF-20 via text","verified":"doc"}
 {"id":"LF-79","primitive":"ldapfilter","call":"ParseAdminFilter","args":{"value":{"utf8":"(cn=a)("}},"expect":{"error":"TrailingInput"},"hostile":true,"source":"safe-primitives §3.4 LF-79","verified":"doc"}
 {"id":"LF-80","primitive":"ldapfilter","call":"ParseAdminFilter","args":{"value":{"utf8":"(cn=a"}},"expect":{"error":"SyntaxError"},"hostile":true,"source":"safe-primitives §3.4 LF-80","verified":"doc"}
+{"id":"LF-81","primitive":"ldapfilter","call":"Eq","args":{"attr":{"utf8":"cn"},"value":{"utf8":"a,b+c)(cn=*"}},"expect":{"render":"(cn=a,b+c\\29\\28cn=\\2a)"},"hostile":true,"source":"M2b-F4K P7: the RDN the create read-back searches for","verified":"doc"}
