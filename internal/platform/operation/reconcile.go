@@ -137,7 +137,7 @@ func (r *Runner) Verify(ctx context.Context, t tenant.ID, tx txFunc, opID string
 		if !ok {
 			return fmt.Errorf("%w: %q", ErrUnknown, op.Action)
 		}
-		rows, err := q.Query(ctx, `SELECT item_no, step_no, attempt, plan, connection_id, COALESCE(dc_host, ''), credential, credential_id
+		rows, err := q.Query(ctx, `SELECT item_no, step_no, attempt, plan, connection_id, COALESCE(dc_host, ''), credential, credential_id, outcome
 FROM public.operation_steps WHERE tenant_id = $1::uuid AND operation_id = $2::uuid AND state = 'applied' ORDER BY item_no, step_no`, t.String(), opID)
 		if err != nil {
 			return err
@@ -145,13 +145,16 @@ FROM public.operation_steps WHERE tenant_id = $1::uuid AND operation_id = $2::uu
 		defer rows.Close()
 		for rows.Next() {
 			c := &claimed{op: op, act: act, d: act.Describe()}
-			var plan []byte
+			var plan, outcome []byte
 			c.key.Operation = step.OperationID(opID)
-			if err := rows.Scan(&c.key.Item, &c.key.Step, &c.attempt, &plan, &c.conn, &c.dc, &c.cred, &c.credentialID); err != nil {
+			if err := rows.Scan(&c.key.Item, &c.key.Step, &c.attempt, &plan, &c.conn, &c.dc, &c.cred, &c.credentialID, &outcome); err != nil {
 				return err
 			}
 			if err := json.Unmarshal(plan, &c.plan); err != nil {
 				return fmt.Errorf("operation: corrupt plan: %w", err)
+			}
+			if c.stored, err = decodeStoredOutcome(outcome); err != nil {
+				return err
 			}
 			ps = append(ps, c)
 		}
@@ -178,7 +181,7 @@ func (r *Runner) verifyApplied(ctx context.Context, t tenant.ID, tx txFunc, c *c
 	if err != nil {
 		return err
 	}
-	v, verr := c.act.Verify(authority.WithTenant(ctx, c.op.Tenant.String()), stp, c.plan, Outcome{})
+	v, verr := c.act.Verify(authority.WithTenant(ctx, c.op.Tenant.String()), stp, c.plan, c.stored)
 	revoke()
 	if errors.Is(verr, ErrDeferVerify) {
 		return nil

@@ -300,6 +300,19 @@ type storedOutcome struct {
 	Payload        []byte `json:",omitempty"`
 }
 
+// decodeStoredOutcome reads a stored outcome back for the deferred read-back. A row with none (a step
+// recorded before outcomes were stored, or recovered) is the zero Outcome.
+func decodeStoredOutcome(b []byte) (Outcome, error) {
+	if len(b) == 0 {
+		return Outcome{}, nil
+	}
+	var s storedOutcome
+	if err := json.Unmarshal(b, &s); err != nil {
+		return Outcome{}, fmt.Errorf("operation: corrupt stored outcome: %w", err)
+	}
+	return Outcome{AlreadyApplied: s.AlreadyApplied, Payload: s.Payload}, nil
+}
+
 // encodeStoredOutcome is the one writer of operation_steps.outcome for a directory step.
 func encodeStoredOutcome(o Outcome) []byte {
 	b, err := json.Marshal(storedOutcome{AlreadyApplied: o.AlreadyApplied, Payload: o.Payload}, json.Deterministic(true))

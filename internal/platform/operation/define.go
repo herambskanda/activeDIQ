@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
@@ -40,6 +41,29 @@ type Typed[In, P, Out any] struct {
 	// NoRefs declares that the Action names no object at all. Only an Action id listed in
 	// addressed-none.json may set it; the registry refuses any other.
 	NoRefs bool
+	// Created marks a create: it returns the GUID Apply reported. The Verify of such an Action must locate
+	// the object itself and answer it in Verdict.Object; the two must be the same object.
+	Created func(o Out) string
+	// Refs is the directory ref a verified create, move or restore leaves (P7), for an object the inventory
+	// has not synced yet. object is the confirmed Verdict.Object. false records nothing.
+	Refs func(p TypedStep[P], object string) (DirectoryRef, bool)
+}
+
+// RefRecorder is an Action whose verified steps may leave a directory ref.
+type RefRecorder interface {
+	Ref(p StepPlan, object string) (DirectoryRef, bool)
+}
+
+// Ref implements RefRecorder.
+func (d defined[In, P, Out]) Ref(p StepPlan, object string) (DirectoryRef, bool) {
+	if d.t.Refs == nil {
+		return DirectoryRef{}, false
+	}
+	ts, err := d.unpack(p)
+	if err != nil {
+		return DirectoryRef{}, false
+	}
+	return d.t.Refs(ts, object)
 }
 
 // TypedStep is a StepPlan with a typed payload.
@@ -189,7 +213,35 @@ func (d defined[In, P, Out]) Verify(ctx context.Context, s step.Step, p StepPlan
 	if err != nil {
 		return Verdict{}, err
 	}
-	return d.t.Verify(ctx, s, ts, out)
+	v, err := d.t.Verify(ctx, s, ts, out)
+	if err != nil {
+		return v, err
+	}
+	return d.confirmObject(v, p, out), nil
+}
+
+// confirmObject is the generic half of the created-GUID carrier (P7). A failed verdict carries no object. A
+// non-create's object is the step target. A create's object must be the one Verify located, and the same
+// object Apply reported, compared as parsed UUIDs; a verdict that cannot show both is a verify failure.
+func (d defined[In, P, Out]) confirmObject(v Verdict, p StepPlan, out Out) Verdict {
+	switch {
+	case !v.OK:
+		v.Object = ""
+		return v
+	case d.t.Created == nil:
+		if v.Object == "" {
+			v.Object = p.Target.GUID
+		}
+		return v
+	}
+	located, reported := strings.ToLower(v.Object), strings.ToLower(d.t.Created(out))
+	if !uuidText.MatchString(located) || reported == "" {
+		return Verdict{Reason: "created_object_unknown"}
+	}
+	if reported != located {
+		return Verdict{Reason: "created_object_mismatch"}
+	}
+	return v
 }
 
 func (d defined[In, P, Out]) Inverse(p StepPlan, o Outcome) (Input, error) {

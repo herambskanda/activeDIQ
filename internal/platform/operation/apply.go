@@ -49,7 +49,9 @@ type claimed struct {
 	claimedAt time.Time
 	plan      StepPlan
 	conn, dc  string
-	cred      bool
+	// stored is the step row's outcome, for the deferred read-back.
+	stored Outcome
+	cred   bool
 	// credentialID is the DM-11 row of the connection's bound credential, resolved once at claim time
 	// before the write and stored on the step row (T-1629). It is stamped on the audit event of a
 	// directory-write step, never the bind name.
@@ -361,7 +363,7 @@ func (r *Runner) verifyAndRecord(ctx context.Context, t tenant.ID, tx txFunc, c 
 			base.t0 = &tier0Report{findings: v.Tier0, source: Tier0SourceAction, dc: c.op.Pins[c.plan.Target.NC]}
 		}
 	default:
-		base.verified = true
+		base.verified, base.object = true, v.Object
 	}
 	return r.record(ctx, t, tx, c, base)
 }
@@ -373,6 +375,7 @@ type recordSpec struct {
 	notRun       bool // applying -> not_run (a cancelled operation's step that never wrote)
 	applied      bool // applying -> applied, then onward below
 	verified     bool
+	object       string // the confirmed Verdict.Object; set only with verified
 	verifyFailed string
 	deferred     bool
 	recovered    bool
@@ -514,6 +517,9 @@ func (r *Runner) recordIn(ctx context.Context, q store.Tx, t tenant.ID, c *claim
 			if err := own(StepApplied, StepVerified, "", false, nil); err != nil {
 				return err
 			}
+			if err := recordRef(ctx, q, t, c, s.object); err != nil {
+				return err
+			}
 			item, ev = ItemSucceeded, c.event(r, audit.Success, "applied", s.recovered)
 		case s.verifyFailed != "":
 			if err := own(StepApplied, StepVerifyFailed, s.verifyFailed, false, nil); err != nil {
@@ -547,6 +553,31 @@ func (r *Runner) recordIn(ctx context.Context, q store.Tx, t tenant.ID, c *claim
 		}
 	}
 	return r.settle(ctx, q, t, opID)
+}
+
+// recordRef writes the directory ref of a verified create, move or restore, in the transaction that records
+// the step (P7): a failed commit leaves neither. Only a verified step reaches it.
+func recordRef(ctx context.Context, q store.Tx, t tenant.ID, c *claimed, object string) error {
+	rr, ok := c.act.(RefRecorder)
+	if !ok || object == "" {
+		return nil
+	}
+	ref, ok := rr.Ref(c.plan, object)
+	if !ok {
+		return nil
+	}
+	var container any
+	if ref.Container != "" {
+		container = ref.Container
+	}
+	if _, err := q.Exec(ctx, `INSERT INTO public.operation_directory_refs
+  (tenant_id, operation_id, item_no, step_no, connection_id, naming_context, object_guid, container_guid, class, kind)
+VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::uuid, $8::uuid, $9, $10)
+ON CONFLICT DO NOTHING`, t.String(), string(c.key.Operation), c.key.Item, c.key.Step, c.plan.Target.Connection,
+		string(c.plan.Target.NC), object, container, ref.Class, ref.Kind); err != nil {
+		return fmt.Errorf("operation: recording the directory ref: %w", err)
+	}
+	return nil
 }
 
 // ReasonTier0AfterWrite is the Verify reason for a step whose write left a touched object in Tier-0
