@@ -279,7 +279,7 @@
     },
     {
       "package": "internal/platform/audit",
-      "function": "PlatformCheckpointer.Sign",
+      "function": "PlatformCheckpointer.sign",
       "reason": "The installation-scope platform audit chain (ADR-0009 section 6, T-0829) belongs to no tenant, so its checkpoint signing and export run outside a tenant context under WithPlatform. They read and write only the platform chain's own rows under the reserved platform scope ID and take no principal or request value; only a platform-registered caller reaches them.",
       "withPlatform": true,
       "mintsTenantID": false

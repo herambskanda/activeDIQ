@@ -18,6 +18,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 	"github.com/skenzeriq/activediq/internal/platform/tenant/provision"
 )
 
@@ -182,6 +183,135 @@ func TestInitPlatformConcurrentAndSmallPool(t *testing.T) {
 		}
 		if _, err := pc.InitPlatform(ctx, small.db); err != nil {
 			t.Fatalf("pool of two: %v", err)
+		}
+	})
+}
+
+// boot runs the tenant bootstrap of a server start on r and returns the platform checkpointer over the real
+// installation key and auditor, with the fingerprint of the chain's checkpoint key.
+func (r *platformRig) boot(ctx context.Context) (tenant.ID, *audit.PlatformCheckpointer, string) {
+	r.t.Helper()
+	tid, err := bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, r.db, r.ch, r.kek, jobs.NewRegistry())
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	pc, err := newPlatformCheckpointer(r.db, r.ch, r.kek)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	fingerprint, err := pc.InitPlatform(ctx, r.db)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return tid, pc, fingerprint
+}
+
+// platformEvent appends one ordinary event to the platform chain.
+func (r *platformRig) platformEvent(ctx context.Context, tid tenant.ID, id string) {
+	r.t.Helper()
+	if err := r.db.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
+		return r.ch.AppendPlatform(ctx, tx, audit.Event{ID: id, Kind: "test.platform", At: time.Now(),
+			Actor:     authority.Chain{Requester: authority.Principal{ID: "system", Kind: authority.System}},
+			Component: "server", Outcome: audit.Success})
+	}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// The scheduled Sign on a real worker: a new platform event is signed once, and an idle chain gets no
+// further checkpoint or event although every signature opens the installation key, which is recorded.
+func TestPlatformCheckpointCadenceSettles(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		r := newPlatformRig(t, s, 0)
+		tid, pc, _ := r.boot(ctx)
+
+		jreg := jobs.NewRegistry()
+		ks := keys.NewStore(r.kek)
+		// Tiny thresholds: every tick is due, so only the skip rule can keep an idle chain still.
+		if _, err := audit.RegisterJobs(audit.JobsConfig{DB: r.db, Checkpointer: audit.NewCheckpointer(r.ch, ks.KeySource()),
+			Platform: pc, Registry: jreg, Holder: "node-1", CheckpointTick: 200 * time.Millisecond, CheckpointMaxAge: time.Millisecond}); err != nil {
+			t.Fatal(err)
+		}
+		w, err := jobs.NewWorker(r.db, jreg, jobs.WorkerConfig{Holder: "node-1", PollMin: 10 * time.Millisecond, PollMax: 20 * time.Millisecond})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- w.Run(ctx) }()
+		defer func() { cancel(); <-done }()
+
+		// settles waits for the chain to reach want checkpoints, then watches it for ten ticks.
+		settles := func(want int) {
+			t.Helper()
+			deadline := time.Now().Add(15 * time.Second)
+			for audittest.Count(t, r.d).Checkpoints < want {
+				if time.Now().After(deadline) {
+					t.Fatalf("checkpoints = %d, want %d: the job did not sign", audittest.Count(t, r.d).Checkpoints, want)
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			before := audittest.Count(t, r.d)
+			time.Sleep(2 * time.Second) // absence is what is asserted: there is no condition to wait for
+			if after := audittest.Count(t, r.d); after != before || after.Checkpoints != want {
+				t.Fatalf("idle chain moved: %+v then %+v, want %d checkpoints", before, after, want)
+			}
+		}
+		settles(1)
+		r.platformEvent(ctx, tid, "test.cadence")
+		settles(2)
+		if n := audittest.Unsigned(t, r.d, "test.platform"); n != 0 {
+			t.Errorf("unsigned new events = %d, want 0", n)
+		}
+	})
+}
+
+// An export of the platform chain over the real installation key verifies offline with the pinned
+// fingerprint and nothing unsigned (the engine cmd/auditverify runs), and carries no attribute values.
+func TestPlatformExportEndsAtItsCheckpoint(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		ctx := context.Background()
+		r := newPlatformRig(t, s, 0)
+		tid, pc, fingerprint := r.boot(ctx)
+		if _, _, err := pc.Sign(ctx, r.db); err != nil {
+			t.Fatal(err)
+		}
+		// An export right after a new event contains it: export does not wait for the cadence to be due.
+		r.platformEvent(ctx, tid, "test.fresh")
+
+		operator := authority.Chain{Requester: authority.Principal{ID: "system", Kind: authority.System}}
+		export := func(from uint64) (chain.Bundle, map[string]bool) {
+			t.Helper()
+			b, err := pc.ExportPlatform(ctx, r.db, operator, from, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res := chain.Verify(b, chain.Options{Pinned: []string{fingerprint}}); res.Status != chain.OK || res.TailUnsigned != 0 {
+				t.Fatalf("verify = %+v", res)
+			}
+			seen := map[string]bool{}
+			for _, e := range b.Events {
+				env, err := chain.ParseEnvelope(e.Envelope)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(env.Changes) != 0 || len(env.Snapshots) != 0 {
+					t.Errorf("event %s carries values", env.EventID)
+				}
+				seen[env.EventID], seen[env.Kind] = true, true
+			}
+			return b, seen
+		}
+		first, seen := export(0)
+		if !seen["test.fresh"] {
+			t.Error("the export does not hold the event appended just before it")
+		}
+		if _, err := pc.ExportPlatform(ctx, r.db, operator, first.ToSeq+100, 0); !errors.Is(err, audit.ErrExportRange) {
+			t.Fatalf("from beyond the checkpoint: %v, want ErrExportRange", err)
+		}
+		if _, seen := export(0); !seen[string(audit.KindPlatformExported)] {
+			t.Error("the next export does not hold the exported event")
 		}
 	})
 }

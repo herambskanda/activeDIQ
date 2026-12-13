@@ -14,7 +14,7 @@ the log.
 ## When an export is checked
 
 ```
-auditverify -pin <fingerprint> <bundle.json>
+auditverify -bundle <bundle.json> -pin <fingerprint>
 ```
 
 ## If the server refuses to start with "its checkpoint key is missing"

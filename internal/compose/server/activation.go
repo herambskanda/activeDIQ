@@ -82,15 +82,15 @@ func bootstrapTenant(ctx context.Context, cfg config.Config, db *store.DB, ch *a
 	if holder == "" {
 		holder = "server"
 	}
-	aj, err := audit.RegisterJobs(audit.JobsConfig{DB: db, Checkpointer: cp, Registry: jreg, Holder: holder})
-	if err != nil {
-		return tid, fmt.Errorf("server: audit jobs: %w", err)
-	}
-	cp.StartCadenceOnInit(aj.ScheduleCheckpoint)
 	pc, err := newPlatformCheckpointer(db, ch, kekp)
 	if err != nil {
 		return tid, err
 	}
+	aj, err := audit.RegisterJobs(audit.JobsConfig{DB: db, Checkpointer: cp, Platform: pc, Registry: jreg, Holder: holder})
+	if err != nil {
+		return tid, fmt.Errorf("server: audit jobs: %w", err)
+	}
+	cp.StartCadenceOnInit(aj.ScheduleCheckpoint)
 	ictx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	// The tenant data key first: the checkpoint key is sealed under it.
@@ -104,6 +104,12 @@ func bootstrapTenant(ctx context.Context, cfg config.Config, db *store.DB, ch *a
 	}
 	// Public: an export verifies against a copy of this held off the server (cmd/auditverify -pin).
 	slog.Info("server: platform audit chain ready", "checkpoint_key_fingerprint", fingerprint)
+	// Seeded for the install tenant only; the chain is the installation's.
+	if err := db.WithTenant(ictx, res.Tenant, func(ctx context.Context, tx store.Tx) error {
+		return aj.SchedulePlatformCheckpoint(ctx, tx, res.Tenant)
+	}); err != nil {
+		return tid, fmt.Errorf("server: schedule platform checkpoint: %w", err)
+	}
 	// Built-in roles and permissions for every tenant, each in its own tenant context: a fresh install
 	// is usable before anyone claims it, and an upgrade delivers permissions added since (T-2556).
 	if err := provision.EachTenant(ictx, db, rbac.SeedBuiltIns); err != nil {

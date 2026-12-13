@@ -20,6 +20,9 @@ import (
 const (
 	// JobCheckpoint signs the tenant's chain head on cadence, under a lease.
 	JobCheckpoint = "audit.checkpoint"
+	// JobPlatformCheckpoint signs the platform chain's head on the same cadence. It runs as a job of the
+	// install's tenant: the queue runs no platform job.
+	JobPlatformCheckpoint = "audit.platform_checkpoint"
 	// JobForward ships a tenant's events and checkpoints to one SIEM sink.
 	JobForward = "audit.forward"
 )
@@ -79,6 +82,8 @@ type SinkResolver func(id tenant.ID, sink string) (ForwardSink, bool)
 type JobsConfig struct {
 	DB           *store.DB
 	Checkpointer *Checkpointer
+	// Platform signs the platform chain; nil registers no audit.platform_checkpoint.
+	Platform *PlatformCheckpointer
 	// Registry is the one the kinds are registered in; the jobs use it to schedule their next run.
 	Registry *jobs.Registry
 	// Holder names this process in leases (letters, digits and ._:@-).
@@ -95,7 +100,8 @@ type JobsConfig struct {
 // Jobs holds the audit job bodies.
 type Jobs struct{ cfg JobsConfig }
 
-// RegisterJobs registers audit.checkpoint and audit.forward (EP-5) and returns the Jobs for scheduling.
+// RegisterJobs registers audit.checkpoint, audit.forward and, with a platform checkpointer,
+// audit.platform_checkpoint (EP-5) and returns the Jobs for scheduling.
 func RegisterJobs(cfg JobsConfig) (*Jobs, error) {
 	if cfg.DB == nil || cfg.Checkpointer == nil || cfg.Registry == nil || cfg.Holder == "" {
 		return nil, errors.New("audit: jobs need a store, a checkpointer, a registry and a holder")
@@ -113,10 +119,16 @@ func RegisterJobs(cfg JobsConfig) (*Jobs, error) {
 		cfg.ForwardTick = DefaultForwardTick
 	}
 	j := &Jobs{cfg: cfg}
-	kinds := []jobs.Kind{
-		{Name: JobCheckpoint, Timeout: 2 * time.Minute, Mode: jobs.ModeManagedTx,
+	checkpoint := func(name string, sign func(context.Context, tenant.ID) error) jobs.Kind {
+		return jobs.Kind{Name: name, Timeout: 2 * time.Minute, Mode: jobs.ModeManagedTx,
 			ValidateArgs: func(a jsontext.Value) error { _, err := decodeJobArgs(a); return err },
-			RunManaged:   j.runCheckpoint},
+			RunManaged:   j.checkpointRun(name, sign)}
+	}
+	kinds := []jobs.Kind{
+		checkpoint(JobCheckpoint, func(ctx context.Context, id tenant.ID) error {
+			_, _, err := cfg.Checkpointer.sign(ctx, cfg.DB, id, j.due)
+			return err
+		}),
 		{Name: JobForward, Timeout: 5 * time.Minute, Mode: jobs.ModeManagedTx,
 			ValidateArgs: func(a jsontext.Value) error {
 				v, err := decodeJobArgs(a)
@@ -126,6 +138,12 @@ func RegisterJobs(cfg JobsConfig) (*Jobs, error) {
 				return err
 			},
 			RunManaged: j.runForward},
+	}
+	if cfg.Platform != nil {
+		kinds = append(kinds, checkpoint(JobPlatformCheckpoint, func(ctx context.Context, _ tenant.ID) error {
+			_, _, err := cfg.Platform.sign(ctx, cfg.DB, j.due)
+			return err
+		}))
 	}
 	for _, k := range kinds {
 		if err := cfg.Registry.Register(k); err != nil {
@@ -159,6 +177,12 @@ func decodeJobArgs(raw jsontext.Value) (jobArgs, error) {
 // is left alone, and the job's own successor lands in the same buckets, so a second start converges.
 func (j *Jobs) ScheduleCheckpoint(ctx context.Context, tx store.Tx, id tenant.ID) error {
 	return j.enqueue(ctx, tx, id, JobCheckpoint, "", j.cfg.CheckpointTick, 0, time.Now())
+}
+
+// SchedulePlatformCheckpoint starts the platform chain's checkpoint cadence, in a transaction of the
+// install's tenant. It is idempotent as ScheduleCheckpoint is, so every boot may call it.
+func (j *Jobs) SchedulePlatformCheckpoint(ctx context.Context, tx store.Tx, id tenant.ID) error {
+	return j.enqueue(ctx, tx, id, JobPlatformCheckpoint, "", j.cfg.CheckpointTick, 0, time.Now())
 }
 
 // ScheduleForward starts the cadence of one sink for the tenant; call it when the sink is configured.
@@ -221,25 +245,28 @@ func (j *Jobs) withLease(ctx context.Context, name string, fn func(ctx context.C
 	return true, err
 }
 
-func (j *Jobs) runCheckpoint(ctx context.Context, run jobs.TenantTx, c jobs.Claimed) error {
-	if _, err := decodeJobArgs(c.Args); err != nil {
-		return &jobs.Failure{Code: CodeBadArgs, Permanent: true, Err: err}
-	}
-	// The next run is queued first, so a failure below cannot stop the cadence.
-	if err := j.next(ctx, run, c.Tenant, JobCheckpoint, "", j.cfg.CheckpointTick, 0); err != nil {
-		return &jobs.Failure{Code: CodeCheckpointFailed, Err: err}
-	}
-	_, err := j.withLease(ctx, leaseName(JobCheckpoint, c.Tenant, ""), func(ctx context.Context, _ func() error) error {
-		_, _, err := j.cfg.Checkpointer.sign(ctx, j.cfg.DB, c.Tenant, j.due)
-		if errors.Is(err, ErrAnchor) {
-			return nil // recorded; audit.forward re-sends the checkpoint by seq
+// checkpointRun is the body of both checkpoint kinds; sign signs that kind's chain.
+func (j *Jobs) checkpointRun(kind string, sign func(context.Context, tenant.ID) error) func(context.Context, jobs.TenantTx, jobs.Claimed) error {
+	return func(ctx context.Context, run jobs.TenantTx, c jobs.Claimed) error {
+		if _, err := decodeJobArgs(c.Args); err != nil {
+			return &jobs.Failure{Code: CodeBadArgs, Permanent: true, Err: err}
 		}
-		return err
-	})
-	if err != nil {
-		return &jobs.Failure{Code: CodeCheckpointFailed, Err: err}
+		// The next run is queued first, so a failure below cannot stop the cadence.
+		if err := j.next(ctx, run, c.Tenant, kind, "", j.cfg.CheckpointTick, 0); err != nil {
+			return &jobs.Failure{Code: CodeCheckpointFailed, Err: err}
+		}
+		_, err := j.withLease(ctx, leaseName(kind, c.Tenant, ""), func(ctx context.Context, _ func() error) error {
+			err := sign(ctx, c.Tenant)
+			if errors.Is(err, ErrAnchor) {
+				return nil // recorded; audit.forward re-sends the checkpoint by seq
+			}
+			return err
+		})
+		if err != nil {
+			return &jobs.Failure{Code: CodeCheckpointFailed, Err: err}
+		}
+		return nil
 	}
-	return nil
 }
 
 func (j *Jobs) due(newEvents uint64, since time.Duration) bool {
