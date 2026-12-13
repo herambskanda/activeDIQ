@@ -6,6 +6,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -121,7 +122,7 @@ func TestOperationAlertReachesEveryOwner(t *testing.T) {
 			if !strings.Contains(m.text, object) || !strings.Contains(m.text, "tier0_after_write") || strings.Contains(m.text, "://") {
 				t.Errorf("mail = %+v", m)
 			}
-			if strings.Contains(m.subject+m.text, "Canary") {
+			if strings.Contains(strings.ToLower(m.subject+m.text), "canary") {
 				t.Errorf("a name or DN reached the mail: %s", m.text)
 			}
 		}
@@ -129,13 +130,13 @@ func TestOperationAlertReachesEveryOwner(t *testing.T) {
 			if n := r.count(t, tn, `SELECT count(*) FROM public.security_alerts WHERE delivered_at IS NOT NULL`); n != 1 {
 				t.Errorf("tenant %s: %d delivered alerts", tn, n)
 			}
-			if n := r.count(t, tn, `SELECT (SELECT count(*) FROM public.security_alerts a WHERE to_jsonb(a)::text LIKE '%Canary%')
-				+ (SELECT count(*) FROM public.notify_deliveries d WHERE to_jsonb(d)::text LIKE '%Canary%')`); n != 0 {
+			if n := r.count(t, tn, `SELECT (SELECT count(*) FROM public.security_alerts a WHERE to_jsonb(a)::text ILIKE '%canary%')
+				+ (SELECT count(*) FROM public.notify_deliveries d WHERE to_jsonb(d)::text ILIKE '%canary%')`); n != 0 {
 				t.Errorf("tenant %s: a name or DN is stored", tn)
 			}
 		}
 		for _, ev := range sink.events() {
-			if strings.Contains(ev.Reason, "Canary") || strings.Contains(ev.Target.GUID, "Canary") {
+			if strings.Contains(strings.ToLower(fmt.Sprintf("%+v", ev)), "canary") {
 				t.Errorf("audit event carries a name: %+v", ev)
 			}
 		}
@@ -182,16 +183,24 @@ func TestSecurityAlertDeliveryStamps(t *testing.T) {
 		if n := pendingEvents(); n != 1 {
 			t.Fatalf("%d pending events, want 1", n)
 		}
-		r.makeOwners(t, r.a, nmOwner)
+		r.makeOwners(t, r.a, nmOwner, nmReader)
+		start, errs := make(chan struct{}), make(chan error, 2)
+		for range 2 { // two workers at once
+			go func() {
+				<-start
+				errs <- f.Deliver(r.ctx, r.a)
+			}()
+		}
+		close(start)
 		for range 2 {
-			if err := f.Deliver(r.ctx, r.a); err != nil {
+			if err := <-errs; err != nil {
 				t.Fatal(err)
 			}
 		}
 		if n := r.count(t, r.a, `SELECT count(*) FROM public.security_alerts WHERE delivered_at IS NOT NULL`); n != 2 {
 			t.Fatalf("%d delivered alerts, want 2", n)
 		}
-		if n := r.count(t, r.a, `SELECT count(*) FROM public.notify_deliveries WHERE source_kind = 'security_alert'`); n != 2 {
+		if n := r.count(t, r.a, `SELECT count(*) FROM public.notify_deliveries WHERE source_kind = 'security_alert'`); n != 4 {
 			t.Fatalf("%d deliveries, want one per alert and owner", n)
 		}
 	})
