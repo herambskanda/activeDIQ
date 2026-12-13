@@ -28,7 +28,14 @@ func CompileSearch() { builder{}.scopeSQL() }
 func CompileTree()   { builder{}.scopeSQL() }
 func CompileObjectHistory() { builder{}.planScope() }
 
-type TreeNodeRow struct{ Object string }
+type TreeNodeRow struct{ Object, Rdn string }
+
+type TreeSource struct{}
+
+func NewTreeSource() TreeSource                  { return TreeSource{} }
+func (TreeSource) Connections() []string         { return nil }
+func (TreeSource) SortName() string              { return "" }
+func ExecTree() []TreeNodeRow                    { return nil }
 `,
 		"internal/directory/inventory/explorer.go": `package inventory
 
@@ -42,7 +49,11 @@ type ExplorerReader struct{}
 
 func (ExplorerReader) Node() ExplorerView {
 	reportsql.CompileTree()
-	return ExplorerView{Path: []ExplorerPathItem{scanPathItem(reportsql.TreeNodeRow{})}}
+	var out ExplorerView
+	for _, row := range reportsql.ExecTree() {
+		out.Path = append(out.Path, scanPathItem(row))
+	}
+	return out
 }
 
 func scanPathItem(r reportsql.TreeNodeRow) ExplorerPathItem { return ExplorerPathItem{Object: r.Object} }

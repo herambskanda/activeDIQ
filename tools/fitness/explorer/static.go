@@ -36,7 +36,7 @@ var (
 	sqlish    = regexp.MustCompile(`(?i)\b(select|from|where|join|and|or|update|insert|delete|order by)\b|=|\$\d`)
 	statement = regexp.MustCompile(`(?is)^\s*(select|with|insert|update|delete)\b.*\b(from|into|set|select)\b`)
 	// scopeText is scope SQL written by hand: the array overlap or containment the term renderers use.
-	scopeText = regexp.MustCompile(`&&|@>\s*ARRAY`)
+	scopeText = regexp.MustCompile(`&&|@>|<@`)
 )
 
 type fn struct {
@@ -50,6 +50,7 @@ type checker struct {
 	mod, root string
 	pkgs      map[string]*packages.Package // by repository-relative directory
 	funcs     map[*types.Func]fn
+	bodies    map[types.Object][]body // functions, package variables and fields (graph.go)
 }
 
 func (c *checker) rel(p string) string {
@@ -101,7 +102,7 @@ func checkStatic(root string, res *Result) error {
 	if err != nil {
 		return err
 	}
-	c := &checker{res: res, root: abs, pkgs: map[string]*packages.Package{}, funcs: map[*types.Func]fn{}}
+	c := &checker{res: res, root: abs, pkgs: map[string]*packages.Package{}, funcs: map[*types.Func]fn{}, bodies: map[types.Object][]body{}}
 	for _, p := range pkgs {
 		if len(p.Errors) > 0 {
 			return fmt.Errorf("%s does not type-check, so nothing is proven: %v", p.PkgPath, p.Errors[0])
@@ -113,15 +114,7 @@ func checkStatic(root string, res *Result) error {
 	for _, p := range pkgs {
 		dir := c.dirOf(p.Types)
 		c.pkgs[dir] = p
-		for _, f := range p.Syntax {
-			for _, d := range f.Decls {
-				if fd, ok := d.(*ast.FuncDecl); ok {
-					if o, ok := p.TypesInfo.Defs[fd.Name].(*types.Func); ok {
-						c.funcs[o] = fn{fd, p, dir}
-					}
-				}
-			}
-		}
+		c.collect(p, dir)
 	}
 	for _, dir := range []string{reportsqlDir, inventoryDir} {
 		if c.pkgs[dir] == nil {
@@ -192,40 +185,44 @@ func constString(p *packages.Package, e ast.Expr) (string, bool) {
 	return constant.StringVal(tv.Value), true
 }
 
-// reach is every function of dir reachable from the roots, the roots included.
-func (c *checker) reach(dir string, roots []*types.Func) map[*types.Func]bool {
-	out := map[*types.Func]bool{}
-	var visit func(o *types.Func)
-	visit = func(o *types.Func) {
-		d, ok := c.funcs[o]
-		if !ok || d.dir != dir || out[o] {
-			return
-		}
-		out[o] = true
-		ast.Inspect(d.decl, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok {
-				if u, ok := d.pkg.TypesInfo.Uses[id].(*types.Func); ok {
-					visit(u.Origin())
-				}
-			}
+func inReportsql(dir string) bool { return dir == reportsqlDir }
+
+// carriesCode says whether a value of t can run something: a variable of such a type that reaches the renderer
+// is an entry like a function.
+func carriesCode(t types.Type) bool {
+	for range 8 {
+		switch x := t.Underlying().(type) {
+		case *types.Signature, *types.Interface:
 			return true
-		})
+		case *types.Pointer:
+			t = x.Elem()
+		case *types.Slice:
+			t = x.Elem()
+		case *types.Array:
+			t = x.Elem()
+		case *types.Map:
+			t = x.Elem()
+		case *types.Chan:
+			t = x.Elem()
+		default:
+			return false
+		}
 	}
-	for _, o := range roots {
-		visit(o)
-	}
-	return out
+	return false
 }
 
 // closedSet asserts the exported entries to the renderer and that nothing else writes a scope (EX1).
 func (c *checker) closedSet() {
 	var got []string
-	var roots []*types.Func
-	for o, d := range c.funcs {
-		if d.dir != reportsqlDir || !o.Exported() {
+	var roots []types.Object
+	for o := range c.bodies {
+		if c.dirOf(o.Pkg()) != reportsqlDir || !o.Exported() {
 			continue
 		}
-		for r := range c.reach(reportsqlDir, []*types.Func{o}) {
+		if v, ok := o.(*types.Var); ok && !carriesCode(v.Type()) {
+			continue
+		}
+		for r := range c.reach([]types.Object{o}, inReportsql, false) {
 			if r.Name() == "planScope" || r.Name() == "scopeSQL" {
 				got = append(got, o.Name())
 				roots = append(roots, o)
@@ -240,26 +237,60 @@ func (c *checker) closedSet() {
 	}
 	for _, n := range got {
 		if !slices.Contains(entries, n) {
-			c.fail("closed-entry-set", reportsqlDir+" "+n, "an exported function outside the closed set reaches planScope/scopeSQL: a new statement needs an ADR-0011 amendment")
+			c.fail("closed-entry-set", reportsqlDir+" "+n, "an exported function or variable outside the closed set reaches planScope/scopeSQL: a new statement needs an ADR-0011 amendment")
 		}
 	}
-	inside := c.reach(reportsqlDir, roots)
-	for o, d := range c.funcs {
-		if d.dir != reportsqlDir || inside[o] {
-			continue
-		}
-		ast.Inspect(d.decl, func(n ast.Node) bool {
+	c.entryValues()
+	inside := c.reach(roots, inReportsql, false)
+	emits := func(owner string, b body) {
+		ast.Inspect(b.node, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok {
-				if u, ok := d.pkg.TypesInfo.Uses[id].(*types.Func); ok && c.dirOf(u.Pkg()) == reportsqlDir && slices.Contains(renderers, u.Name()) && !slices.Contains(renderers, o.Name()) {
-					c.add("EX1", "scope-emitter", d.pkg, id.Pos(), o.Name()+" writes a scope fragment outside the call graph of the entries")
+				if u, ok := b.pkg.TypesInfo.Uses[id].(*types.Func); ok && c.dirOf(u.Pkg()) == reportsqlDir && slices.Contains(renderers, u.Name()) {
+					c.add("EX1", "scope-emitter", b.pkg, id.Pos(), owner+" writes a scope fragment outside the call graph of the entries")
 				}
 			}
 			if e, ok := n.(ast.Expr); ok {
-				if s, ok := constString(d.pkg, e); ok {
-					if scopeText.MatchString(s) && !slices.Contains(renderers, o.Name()) {
-						c.add("EX1", "scope-emitter", d.pkg, e.Pos(), o.Name()+" writes scope SQL by hand outside the call graph of the entries")
+				if s, ok := constString(b.pkg, e); ok {
+					if scopeText.MatchString(s) {
+						c.add("EX1", "scope-emitter", b.pkg, e.Pos(), owner+" writes scope SQL by hand outside the call graph of the entries")
 					}
 					return false
+				}
+			}
+			return true
+		})
+	}
+	for o, bs := range c.bodies {
+		if inside[o] || slices.Contains(renderers, o.Name()) {
+			continue
+		}
+		for _, b := range bs {
+			if b.dir == reportsqlDir {
+				emits(o.Name(), b)
+			}
+		}
+	}
+}
+
+// entryValues: an entry or renderer is only ever called inside reportsql. Taken as a value (a variable, a
+// field, an argument) it becomes a second way in that no call graph follows.
+func (c *checker) entryValues() {
+	p := c.pkgs[reportsqlDir]
+	for _, f := range p.Syntax {
+		called := map[*ast.Ident]bool{}
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.CallExpr:
+				switch fun := ast.Unparen(x.Fun).(type) {
+				case *ast.Ident:
+					called[fun] = true
+				case *ast.SelectorExpr:
+					called[fun.Sel] = true
+				}
+			case *ast.Ident:
+				if u, ok := p.TypesInfo.Uses[x].(*types.Func); ok && !called[x] && c.dirOf(u.Pkg()) == reportsqlDir &&
+					(slices.Contains(renderers, u.Name()) || slices.Contains(entries, u.Name()) && u.Signature().Recv() == nil) {
+					c.add("EX1", "scope-entry-value", p, x.Pos(), u.Name()+" is taken as a value: an entry or renderer is only called, so the closed set stays closed")
 				}
 			}
 			return true
@@ -292,7 +323,7 @@ func (c *checker) definitions() {
 // of the package they reach) holds no SQL over the tree's table or columns (EX1).
 func (c *checker) inventorySQL() {
 	p := c.pkgs[inventoryDir]
-	var roots []*types.Func
+	var roots []types.Object
 	for o, d := range c.funcs {
 		if d.dir != inventoryDir {
 			continue
@@ -319,8 +350,13 @@ func (c *checker) inventorySQL() {
 			return true
 		})
 	}
-	for o := range c.reach(inventoryDir, roots) {
-		check(c.funcs[o].decl)
+	inInventory := func(dir string) bool { return dir == inventoryDir }
+	for o := range c.reach(roots, inInventory, false) {
+		for _, b := range c.bodies[o] {
+			if b.dir == inventoryDir {
+				check(b.node)
+			}
+		}
 	}
 	for _, f := range p.Syntax {
 		if explorerFile(c.file(p, f)) {

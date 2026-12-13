@@ -137,6 +137,9 @@ still one renderer. The set in E3 addition 1 (and the four entries of addition 2
 `{Compile, CompileCount, CompileSearch, CompileTree, CompileObjectHistory}`; a sixth entry, or one of the
 five missing, fails EX1. It is compiled only by `internal/directory/inventory`
 (`tools/fitness/objecthistory`). Nothing else in E3 changes.
+E4 also tightens how EX1 judges E3 (M2b-F10 S2 review; `tools/fitness/explorer`):
+- Code in a package variable or struct field is judged like a function. Inside `reportsql` an entry or a
+  renderer is only called, never taken as a value.
 
 **Revision 2 (2026-10-31, after the T-1093 review).** These are the changes in this revision:
 - **M1:** rule 7 now case-folds before the fold table.
