@@ -44,6 +44,7 @@ type dirFake struct {
 	touch      map[string]string // guid -> a second object the step's change touches (the Toucher hook)
 	secret     string
 	noNC       bool          // plan AD targets without a naming context
+	creates    bool          // the Action is a create: it has the Created and Refs hooks and Verify answers the object
 	badNC      string        // set by Apply when the Step's NC/pin disagree with the plan
 	kept       secret.Secret // the Step's secret as the Action saw it
 	conn       string        // connection ID of planned targets; "c1" when empty
@@ -202,7 +203,7 @@ func (d *dirFake) action(t *testing.T, id ActionID, stepUp, secretIn bool, class
 			if d.get(p.Payload.GUID) != p.Payload.Want {
 				return Verdict{Reason: "mismatch"}, nil
 			}
-			return Verdict{OK: true}, nil
+			return Verdict{OK: true, Object: d.located(p.Payload.GUID)}, nil
 		},
 		Touched: func(p TypedStep[dirPayload]) []authority.TargetRef {
 			if g := d.touch[p.Payload.GUID]; g != "" {
@@ -211,6 +212,8 @@ func (d *dirFake) action(t *testing.T, id ActionID, stepUp, secretIn bool, class
 			return nil
 		},
 		Tier0:   func(o dirOut) []step.Tier0Finding { return o.Report },
+		Created: d.createdHook(),
+		Refs:    d.refsHook(),
 		Inverse: func(TypedStep[dirPayload], dirOut) (dirIn, error) { return dirIn{}, ErrIrreversible },
 		Observe: func(ctx context.Context, _ authority.Pins, p TypedStep[dirPayload], claimedAt time.Time) (Observation, error) {
 			d.seeTenant(ctx, "observe")
@@ -366,6 +369,7 @@ type rigOpt struct {
 	ref        string
 	cred       CredentialSource
 	chunked    bool                         // the Action plans in chunks (ChunkPlanner)
+	creates    bool                         // the Action is a create (dirFake.creates)
 	mix        func(item int) Reversibility // chunked only: per-item reversibility override
 	onApplied  func(context.Context, store.Tx, AppliedStep) error
 }
@@ -389,7 +393,7 @@ func newPRig(t *testing.T, s *storetest.Server, o rigOpt) *prig {
 	if o.class == "" {
 		o.class = Reversible
 	}
-	p.dir.stepUpWhen = o.stepUpWhen
+	p.dir.stepUpWhen, p.dir.creates = o.stepUpWhen, o.creates
 	act := p.dir.action(t, "ad.user.set", o.stepUp, o.secretIn, o.class)
 	if o.chunked {
 		act = chunkedDir{Action: act, mix: o.mix}
