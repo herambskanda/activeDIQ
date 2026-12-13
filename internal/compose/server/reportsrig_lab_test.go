@@ -90,7 +90,7 @@ func newRigFor(t *testing.T, s *storetest.Server, le *testlab.Env, env func(stri
 	}
 	ch := audit.NewChainer(db)
 	r.jreg = jobs.NewRegistry()
-	r.tid, err = bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, db, ch, kek, r.jreg)
+	r.tid, err = bootstrapTenant(ctx, config.Config{InstanceID: "node-1"}, db, ch, kek, r.jreg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

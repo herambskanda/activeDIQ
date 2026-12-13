@@ -1284,4 +1284,8 @@ Rule 7's "every EP-9 sink" is met for SIEM sinks by `audit.forward`, with no sep
 - (c) delivery is at least once only as far as the transport acknowledges: syslog does not, so a record on a connection that then fails can be lost (accepted residual);
 - (d) a sink that is behind or failing alerts tenant owners (rule 11), an M2-exit item.
 
-As built: the sink is `notify/syslog.Forwarder`; syslog severity is 2 for `alert_severity` `critical`, 3 for `high`, 6 otherwise. A forwarded record carries personal values as references and commitments only, not in clear (rule 11 "Personal values" and the `pseudonymous` setting are not built).
+As built: the sink is `notify/syslog.Forwarder`; syslog severity is 2 for `alert_severity` `critical`, 3 for `high`, 6 otherwise.
+
+- **What is sent** for an event: chain identifiers (tenant, `seq`, hash, previous hash), event id, kind, time, requester and via principal ids, component, connection, target GUID and class, parent, operation, item, step, outcome, reason, plan hash, the details, and for each change the attribute name, the secret mark and the value counts. **No attribute value leaves in any form:** no clear value, no value reference, no commitment, no display snapshot. Checkpoints are sent whole.
+- **This deviates from rule 11 "Personal values".** Clear values by default, the per-sink `pseudonymous` setting and the settings-page warning about erasure are not built. ADM-198 is not complete until they are.
+- **Size.** No record on the wire exceeds 8192 octets, which a receiver must accept in full. A longer one is sent as `event_part` messages with `part`, `parts`, `seq` and the same severity; their `data` fields, joined in order, are the record. Nothing is cut, and the cursor advances only after every part is written.

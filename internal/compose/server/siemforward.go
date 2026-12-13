@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
+	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
@@ -22,4 +23,13 @@ func (f *siemForward) schedule(ctx context.Context, tx store.Tx, id tenant.ID, s
 		return errors.New("server: the audit jobs are not registered yet")
 	}
 	return f.jobs.ScheduleForward(ctx, tx, id, sink)
+}
+
+// auditJobsConfig wires the audit jobs. Without siem, audit.forward has no sink and ends at once.
+func auditJobsConfig(db *store.DB, cp *audit.Checkpointer, jreg *jobs.Registry, holder string, siem *siemForward) audit.JobsConfig {
+	c := audit.JobsConfig{DB: db, Checkpointer: cp, Registry: jreg, Holder: holder}
+	if siem != nil {
+		c.Sinks = siem.sinks
+	}
+	return c
 }

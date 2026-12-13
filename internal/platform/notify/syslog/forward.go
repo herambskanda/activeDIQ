@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/audit/chain"
@@ -26,6 +27,9 @@ const (
 	// deliverBudget bounds one batch; it stays under audit.forward's lease.
 	deliverBudget = time.Minute
 	resolveBudget = 10 * time.Second
+	// maxFrame is the longest RFC 5424 record sent: what RFC 5425 section 4.3.1 asks a receiver to
+	// accept (SHOULD). A larger record is sent in parts, never cut.
+	maxFrame = 8192
 )
 
 // SinkID is the audit.forward sink id of a destination.
@@ -43,8 +47,12 @@ func destinationOf(sink string) (string, bool) {
 }
 
 // Forwarder makes the sinks of audit.forward from the tenant's syslog destinations (EP-9). No
-// destination setting filters or lowers what is sent. A forwarded event carries references and
-// commitments for personal values, never the clear values.
+// destination setting filters or lowers what is sent.
+//
+// A forwarded event carries identifiers (principal ids, target GUID, operation), and for each change the
+// attribute name, the secret mark and the value counts. It carries no attribute value in any form: no
+// clear value, no value reference, no commitment and no display snapshot. ADR-0005 rule 11 asks for
+// clear values by default; that is not built.
 type Forwarder struct {
 	db       *store.DB
 	dialer   Dialer
@@ -100,14 +108,13 @@ func (s *siemSink) Deliver(ctx context.Context, _ tenant.ID, batch []audit.Recor
 	if s.err != nil {
 		return s.err
 	}
-	msgs := make([]Message, len(batch))
-	for i, r := range batch {
-		m, err := message(r)
+	var msgs []Message
+	for _, r := range batch {
+		ms, err := messages(r, s.f.hostname)
 		if err != nil {
 			return fmt.Errorf("syslog: render record %d: %w", r.Seq, err)
 		}
-		m.Hostname = s.f.hostname
-		msgs[i] = m
+		msgs = append(msgs, ms...)
 	}
 	ctx, cancel := context.WithTimeout(ctx, deliverBudget)
 	defer cancel()
@@ -159,9 +166,30 @@ type wireCheckpoint struct {
 	Checkpoint chain.Checkpoint `json:"checkpoint"`
 }
 
-// message renders one record. The severity comes from the event's alert_severity detail.
-func message(r audit.Record) (Message, error) {
-	m := Message{Facility: facilityAudit, Severity: sevInfo, App: "activediq", ID: "audit." + string(r.Kind)}
+// wirePart is one piece of a record too long for one frame. Joining Data of parts 1 to Parts of the
+// same record type and seq gives the record's JSON text.
+type wirePart struct {
+	Type          string `json:"type"`
+	Seq           uint64 `json:"seq"`
+	EventID       string `json:"event_id,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	AlertReason   string `json:"alert_reason,omitempty"`
+	AlertSeverity string `json:"alert_severity,omitempty"`
+	Part          int    `json:"part"`
+	Parts         int    `json:"parts"`
+	Data          string `json:"data"`
+}
+
+func marshalText(v any) (string, error) {
+	b, err := json.Marshal(v, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	return string(b), err
+}
+
+// messages renders one record as one message, or as parts when it would exceed maxFrame. The severity
+// comes from the event's alert_severity detail, and every part carries it.
+func messages(r audit.Record, hostname string) ([]Message, error) {
+	m := Message{Facility: facilityAudit, Severity: sevInfo, Hostname: hostname, App: "activediq", ID: "audit." + string(r.Kind)}
+	head := wirePart{Type: string(r.Kind) + "_part", Seq: r.Seq}
 	var body any
 	switch r.Kind {
 	case audit.RecordCheckpoint:
@@ -169,7 +197,7 @@ func message(r audit.Record) (Message, error) {
 	case audit.RecordEvent:
 		e, err := chain.ParseEnvelope(r.Event.Envelope)
 		if err != nil {
-			return Message{}, err
+			return nil, err
 		}
 		w := wireEvent{Type: string(r.Kind), Tenant: canonUUID(e.Tenant), Seq: r.Event.Seq,
 			Hash: hex.EncodeToString(r.Event.Hash[:]), PrevHash: hex.EncodeToString(r.Event.PrevHash[:]),
@@ -197,16 +225,76 @@ func message(r audit.Record) (Message, error) {
 		case "high":
 			m.Severity = sevError
 		}
+		head.EventID, head.Kind = w.EventID, w.Kind
+		head.AlertReason, head.AlertSeverity = w.Details["alert_reason"], w.Details["alert_severity"]
 		m.Time, body = w.At, w
 	default:
-		return Message{}, fmt.Errorf("unknown record kind %q", r.Kind)
+		return nil, fmt.Errorf("unknown record kind %q", r.Kind)
 	}
-	b, err := json.Marshal(body, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	if m.Time.IsZero() {
+		m.Time = time.Now() // one time for every part
+	}
+	text, err := marshalText(body)
 	if err != nil {
-		return Message{}, err
+		return nil, err
 	}
-	m.Text = string(b)
-	return m, nil
+	room := maxFrame - len(Format(m)) // Format of the empty message is the header
+	if len(text) <= room {
+		m.Text = text
+		return []Message{m}, nil
+	}
+	// The envelope of a part, measured with the widest part numbers.
+	head.Part, head.Parts = len(text), len(text)
+	empty, err := marshalText(head)
+	if err != nil {
+		return nil, err
+	}
+	chunks, err := split(text, room-len(empty))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Message, len(chunks))
+	for i, c := range chunks {
+		head.Part, head.Parts, head.Data = i+1, len(chunks), c
+		if m.Text, err = marshalText(head); err != nil {
+			return nil, err
+		}
+		out[i] = m
+	}
+	return out, nil
+}
+
+// split cuts JSON text into pieces that each take at most room bytes as a JSON string (where only a
+// quote or a backslash of it grows, to two). It cuts after a ';' or ',' when one is in the second half
+// of a piece, so an object GUID of a list stays whole.
+func split(text string, room int) ([]string, error) {
+	var out []string
+	for len(text) > 0 {
+		end, used, sep := 0, 0, 0
+		for i, c := range text {
+			n := utf8.RuneLen(c)
+			if c == '"' || c == '\\' {
+				n = 2
+			}
+			if used+n > room {
+				break
+			}
+			used += n
+			end = i + utf8.RuneLen(c)
+			if c == ';' || c == ',' {
+				sep = end
+			}
+		}
+		if end == 0 {
+			return nil, errors.New("no room for the record in a frame")
+		}
+		if end < len(text) && sep > end/2 {
+			end = sep
+		}
+		out = append(out, text[:end])
+		text = text[end:]
+	}
+	return out, nil
 }
 
 func canonUUID(u [16]byte) string {
