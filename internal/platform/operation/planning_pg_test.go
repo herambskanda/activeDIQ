@@ -272,7 +272,7 @@ func TestPoisonStuckEventDoesNotRollBackSweep(t *testing.T) {
 		p.exec(`UPDATE public.operation_secrets SET expires_at = now() - interval '1 second'`)
 		p.exec(`CREATE FUNCTION public.refuse_stuck() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'poisoned'; END $$`)
 		p.exec(`CREATE TRIGGER refuse_stuck BEFORE INSERT ON public.audit_event FOR EACH ROW
-WHEN (NEW.event_id = '` + planExpireKey(bad, 0) + `') EXECUTE FUNCTION public.refuse_stuck()`)
+WHEN (NEW.event_id = '` + planExpireKey(bad, 1) + `') EXECUTE FUNCTION public.refuse_stuck()`)
 		if err := p.r.Sweep(context.Background(), p.tn, p.r.txFor(p.tn)); err == nil {
 			t.Fatal("the refused event was swallowed")
 		}
