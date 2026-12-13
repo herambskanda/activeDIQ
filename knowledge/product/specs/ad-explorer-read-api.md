@@ -138,10 +138,10 @@ This reveals to a caller *allowed in* a container that many of its children are 
 that is the same class as ADR-0011 TM-TB1-T8a and is **accepted pending security-architect review**
 (§9, Q4). A caller not admitted to the container gets 404, never this signal.
 
-**Cursor.** Opaque, HMAC-SHA256, using the same codec and key custody as the search cursor (no
-second cursor implementation). It binds: parent GUID, `view`, sort position
-`(isLeaf, lower(rdn), objectGuid)`, and `ReadScope.Fingerprint()`. Any mismatch is `400
-cursor_invalid` and reads nothing.
+**Cursor.** Opaque and encrypted (AES-256-GCM, with a key derived under its own label from the search
+cursor's key custody): the sort position `(isLeaf, lower(rdn), objectGuid)` may be that of a hidden row,
+so signing alone would disclose it. It binds: tenant, principal, parent GUID, connection, `view` and
+`ReadScope.Fingerprint()`. Any mismatch is `400 cursor_invalid` and reads nothing.
 
 **Sort.** Containers first, then `lower(rdn)` in `COLLATE "C"`, then `objectGuid`. Chosen for an
 index (below), not for locale taste; the console may sort the loaded page client-side by other
