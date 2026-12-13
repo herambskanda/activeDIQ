@@ -39,6 +39,8 @@ describe("changeHeadline", () => {
       "Moved to OU=Sales,DC=x",
     );
     expect(changeHeadline(change({ changeKind: "renamed", dn: null }))).toBe("Renamed");
+    // The server withholds the DN from a caller who does not hold the whole domain.
+    expect(changeHeadline(change({ changeKind: "moved", dn: null }))).toBe("Moved");
   });
   it("says Changed for a kind it does not know", () => {
     expect(changeHeadline(change({ changeKind: "future-kind" }))).toBe("Changed");

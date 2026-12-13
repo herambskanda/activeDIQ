@@ -131,6 +131,22 @@ describe("History tab", () => {
     expect(container.querySelectorAll(".hist-list li")).toHaveLength(2);
   });
 
+  it("reads a moved or renamed row whose DN the server withheld as just Moved or Renamed", async () => {
+    respondHistory = () =>
+      json(
+        200,
+        page([
+          change(1, { changeKind: "moved", attributesChanged: [], dn: null }),
+          change(2, { changeKind: "renamed", attributesChanged: [], dn: null }),
+        ]),
+      );
+    await mount(`/directory/users/${GUID}?tab=history`);
+    const headlines = [...container.querySelectorAll(".hist-entry__what")].map(
+      (e) => e.textContent,
+    );
+    expect(headlines).toEqual(["Moved", "Renamed"]);
+  });
+
   it("says how many group members were added and removed, and how many are not shown", async () => {
     respondHistory = () =>
       json(
