@@ -211,6 +211,15 @@ func (s TreeSource) live(alias string) string {
 	return alias + ".tenant_id = " + tenantExpr + " AND " + alias + "." + s.state + " = 'live' AND " + alias + "." + s.objects.nc + " IS NOT NULL"
 }
 
+// placed refuses an orphan (spec EX5): the row alias has no parent, or its own parent is a live row. Only the
+// parent counts, not an ancestor above it. A tombstoned parent leaves its children live until they are
+// observed again. One primary-key probe, a scalar subquery for the reason the roots test gives.
+func (s TreeSource) placed(alias string) string {
+	a := s.objects
+	return "(" + alias + "." + a.parent + " IS NULL OR COALESCE((SELECT true FROM public." + a.table + " op WHERE " + s.live("op") +
+		" AND op." + a.conn + " = " + alias + "." + a.conn + " AND op." + a.obj + " = " + alias + "." + a.parent + " LIMIT 1), false))"
+}
+
 // CompileTree renders one tree statement.
 func CompileTree(src TreeSource, q TreeQuery) (Query, error) {
 	if src.objects == nil {
@@ -307,12 +316,12 @@ func CompileTree(src TreeSource, q TreeQuery) (Query, error) {
 			return Query{}, ErrInvalidQuery
 		}
 		// n is the node under the scope. The ancestors are read by GUID from the node's own ancestry
-		// (nearest parent first); the path is the run of ancestors, from the nearest, that are live and
-		// admitted. The first one that is not ends it: a hidden ancestor is never named.
+		// (nearest parent first); the path is the run of ancestors, from the nearest, that are live, admitted
+		// and not orphans. The first one that is not ends it: a hidden ancestor is never named.
 		sql = "WITH n AS (SELECT t." + a.conn + " AS connection_id, t." + a.obj + " AS object_guid, t." + a.parent + " AS parent_guid, t." + src.kind + " AS kind, t." + src.rdn + " AS rdn, t." + src.label + " AS display_name, t." + a.anc + " AS anc, " + src.leaf("t") + " AS leaf, " + columns("t") + " " +
-			"FROM " + tbl + " t WHERE t." + a.conn + " = " + b.bind("uuid", q.Connection) + " AND t." + a.obj + " = " + b.bind("uuid", q.Object) + " AND " + src.live("t") + " AND " + b.scopeSQL(a, "t") + "), " +
+			"FROM " + tbl + " t WHERE t." + a.conn + " = " + b.bind("uuid", q.Connection) + " AND t." + a.obj + " = " + b.bind("uuid", q.Object) + " AND " + src.live("t") + " AND " + src.placed("t") + " AND " + b.scopeSQL(a, "t") + "), " +
 			"anc AS (SELECT u.ord, c." + a.obj + " AS object_guid, c." + a.parent + " AS parent_guid, c." + src.kind + " AS kind, c." + src.rdn + " AS rdn, c." + src.label + " AS display_name, " +
-			"(c." + a.obj + " IS NOT NULL AND " + src.live("c") + " AND " + b.scopeSQL(a, "c") + ") AS ok " +
+			"(c." + a.obj + " IS NOT NULL AND " + src.live("c") + " AND " + src.placed("c") + " AND " + b.scopeSQL(a, "c") + ") AS ok " +
 			"FROM n CROSS JOIN LATERAL unnest(n.anc) WITH ORDINALITY AS u(guid, ord) LEFT JOIN " + tbl + " c ON c.tenant_id = " + tenantExpr + " AND c." + a.conn + " = n.connection_id AND c." + a.obj + " = u.guid), " +
 			"cut AS (SELECT COALESCE(min(ord) FILTER (WHERE NOT COALESCE(ok, false)), 9223372036854775807) AS c FROM anc) " +
 			"SELECT 0::bigint AS ord, n.connection_id::text, n.object_guid::text, CASE WHEN (SELECT c FROM cut) > 1 THEN n.parent_guid::text END, n.kind, n.rdn, n.display_name, n.leaf, CASE WHEN n.leaf THEN false ELSE " + b.probeSQL(src, "n", probe) + " END, " + columns("n") + " FROM n " +

@@ -593,6 +593,9 @@ func Test_explorer_only_live_AD_rows(t *testing.T) {
 			orphans = append(orphans, orphanOU, orphanUser)
 			scoped = append(scoped, dead)
 		}
+		// below is under an orphan and is not one itself; its path must not name the orphan above it.
+		below := 200
+		add(below, 100+4, "user", "cn=below", "", 100+4, 100+3, p, head)
 		// An AD-connection row with no naming context, and an Entra row under its own connection.
 		e.insertTree(t,
 			tnode{id: noNC, parent: r, anc: []int{r, p, head}, kind: "ou", rdn: "ou=nonc", complete: true, connection: e.adA},
@@ -658,6 +661,12 @@ func Test_explorer_only_live_AD_rows(t *testing.T) {
 		})
 		// A tombstoned parent leaves its children complete until they are observed again (the writer repairs
 		// only below a row that moved, arrived or changed completeness), so this state is reachable.
+		t.Run("orphan_not_named_in_path", func(t *testing.T) {
+			v, err := x.node(t, "", tg(below))
+			if err != nil || len(v.Path) != 0 || v.Node.Parent != "" {
+				t.Fatalf("path %+v, parent %q, %v: an orphan is named", v.Path, v.Node.Parent, err)
+			}
+		})
 		t.Run("orphan_by_guid", func(t *testing.T) {
 			for _, n := range orphans {
 				if v, err := x.node(t, "", tg(n)); !errors.Is(err, inventory.ErrExplorerNotFound) {
