@@ -14,7 +14,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/store"
-	"github.com/skenzeriq/activediq/internal/platform/tenant/tenanttest"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 // The composite clauses (ADR-0005 O7 as amended by M2c-F0). plan-read-only applies too.
@@ -44,6 +44,9 @@ type CompositeFixture struct {
 	// Input is a valid input of the composite. For a chunked composite it should name at least two
 	// Subjects, so the chunked path is really split.
 	Input operation.Input
+	// Tenant is the tenant the plan runs under. The test supplies it (tenant.New()), so the kit mints none
+	// (ADR-0002 rule 5).
+	Tenant tenant.ID
 	// Members holds one entry for every id in the composite's Descriptor.Members.
 	Members []CompositeMember
 	// Facts, Pins, Actor and Templates are the PlanContext the composite and its members plan with;
@@ -192,19 +195,23 @@ func checkComposite(t testing.TB, composite operation.Action, fx CompositeFixtur
 	if fx.Directory != nil {
 		writes = fx.Directory.Writes()
 	}
-	db, tenant := &rolledBackDB{}, tenanttest.NewID(t)
+	var noTenant tenant.ID
+	if fx.Tenant == noTenant {
+		t.Fatal("operationtest: CompositeFixture.Tenant is not set")
+	}
+	db := &rolledBackDB{}
 
 	// run plans once in a READ ONLY transaction, then replays each member Plan the composite made on the
 	// same PlanContext and holds the composite's steps to what those return.
 	run := func(what string, plan func(context.Context, operation.PlanContext) ([]operation.StepPlan, error)) ([]operation.StepPlan, bool) {
 		var got []operation.StepPlan
-		err := db.WithTenant(t.Context(), tenant, func(ctx context.Context, tx store.Tx) error {
+		err := db.WithTenant(t.Context(), fx.Tenant, func(ctx context.Context, tx store.Tx) error {
 			if _, err := tx.Exec(ctx, "SET TRANSACTION READ ONLY"); err != nil {
 				return err
 			}
 			calls = nil
 			var err error
-			got, err = plan(ctx, operation.PlanContext{Tx: tx, Facts: pinnedFacts{fx.Facts, fx.Pins}, Pins: fx.Pins, Tenant: tenant, Actor: actor, Templates: templates})
+			got, err = plan(ctx, operation.PlanContext{Tx: tx, Facts: pinnedFacts{fx.Facts, fx.Pins}, Pins: fx.Pins, Tenant: fx.Tenant, Actor: actor, Templates: templates})
 			made := calls
 			for _, c := range made {
 				for _, sp := range c.steps {

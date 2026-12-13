@@ -11,6 +11,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 // memberFixture is a fixtureAction that may be a composite member. Its two flags break one clause each.
@@ -94,7 +95,7 @@ func compositeFixture() (CompositeFixture, *memberFixture, *memberFixture) {
 	}
 	a, am := mk(memberA)
 	b, bm := mk(memberB)
-	return CompositeFixture{Input: operation.Input(`{"Names":["ann","bob","cy"]}`), Members: []CompositeMember{am, bm}}, a, b
+	return CompositeFixture{Tenant: tenant.New(), Input: operation.Input(`{"Names":["ann","bob","cy"]}`), Members: []CompositeMember{am, bm}}, a, b
 }
 
 func TestCompositeContractPasses(t *testing.T) {
