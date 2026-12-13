@@ -240,13 +240,17 @@ export function rangesOf(
 // ---- Where a row may link ----------------------------------------------------------------------
 
 /**
- * Where each kind of object opens: `{path}/{objectId}`. Only a kind with an object page is listed;
- * that is users. Groups, computers and contacts show no link until their page exists. A test holds
- * every path here to a route the directory module registers.
+ * Where each kind of object opens: `{path}/{objectId}`. A test holds every path here to a route the
+ * directory module registers.
  */
-export const OBJECT_DESTINATIONS: Partial<Record<SearchType, string>> = { users: USERS_PATH };
+export const OBJECT_DESTINATIONS: Readonly<Record<SearchType, string>> = {
+  users: USERS_PATH,
+  groups: "/directory/groups",
+  computers: "/directory/computers",
+  contacts: "/directory/contacts",
+};
 
-/** The link of a row, or undefined when its kind has no page or its ID is not a GUID. */
+/** The link of a row, or undefined when its kind is not known or its ID is not a GUID. */
 export function hitHref(hit: SearchHit): string | undefined {
   const path = (OBJECT_DESTINATIONS as Readonly<Record<string, string | undefined>>)[hit.type];
   if (path === undefined) return undefined;

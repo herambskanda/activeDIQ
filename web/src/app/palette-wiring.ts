@@ -220,14 +220,9 @@ export function indexHits(result: DirectorySearchResult): Map<string, DirectoryS
   return byId;
 }
 
-/**
- * Where a hit opens: a user on their object page, everything else in universal search, filtered to
- * the hit's own identifier (sAMAccountName, then UPN, then mail, then display name).
- */
+/** Where a hit opens: the object page of its kind. */
 export function hitHref(hit: DirectorySearchHit): string {
-  if (hit.type === "users") return `/directory/users/${encodeURIComponent(hit.objectId)}`;
-  const term = hit.samAccountName || hit.userPrincipalName || hit.mail || hit.displayName;
-  return `/search?q=${encodeURIComponent(term)}`;
+  return `/directory/${hit.type}/${encodeURIComponent(hit.objectId)}`;
 }
 
 export function matchPages(

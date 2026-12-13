@@ -515,17 +515,10 @@ describe("palette-wiring: hit destinations", () => {
     highlights: [],
   };
 
-  it("opens a user on their object page", () => {
-    expect(hitHref({ ...base, type: "users", samAccountName: "praman" })).toBe(
-      "/directory/users/o-1",
-    );
-  });
-
-  it("opens every other object type in universal search", () => {
-    expect(hitHref({ ...base, type: "groups", samAccountName: "GG-A" })).toBe("/search?q=GG-A");
-    expect(hitHref({ ...base, type: "computers", samAccountName: "PC1$" })).toBe(
-      "/search?q=PC1%24",
-    );
+  it("opens every kind on its object page", () => {
+    for (const type of ["users", "groups", "computers", "contacts"] as const) {
+      expect(hitHref({ ...base, type, samAccountName: "x" })).toBe(`/directory/${type}/o-1`);
+    }
   });
 
   it("indexes the hits of every group by object id", () => {
