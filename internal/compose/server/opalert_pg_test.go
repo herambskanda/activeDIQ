@@ -4,6 +4,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"strings"
 	"sync"
@@ -12,7 +13,9 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
+	"github.com/skenzeriq/activediq/internal/platform/keys"
 	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
 	"github.com/skenzeriq/activediq/internal/platform/notify/dispatchjob"
 	"github.com/skenzeriq/activediq/internal/platform/notify/mail"
@@ -21,6 +24,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/operation/opalert"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
+	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -237,6 +241,34 @@ func TestSecurityAlertWatchSeesUnsentMail(t *testing.T) {
 		}
 		if n := r.count(t, r.a, `SELECT count(*) FROM public.security_alerts WHERE settled_at IS NOT NULL AND pending_audited_at IS NULL`); n != 1 {
 			t.Fatalf("%d settled alerts, want 1", n)
+		}
+	})
+}
+
+// A tenant made by the offline command has the mail cadences at once: without them its alerts are mailed
+// to nobody and nothing audits that until the server restarts.
+func TestTenantProvisionSchedulesAlertMail(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		r := nmSetup(t, s)
+		kek, err := keys.NewLocalProvider("test-kek", secret.FromBytes(bytes.Repeat([]byte{7}, 32)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := provisionTenant(r.ctx, capability.NewSet(capability.TenantProvisioning), r.db, kek, "Acme", "k")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, kind := range []string{opalert.JobFanOut, opalert.JobWatch, dispatchjob.JobDispatch} {
+			var n int
+			if err := r.db.WithTenant(r.ctx, res.Tenant, func(ctx context.Context, tx store.Tx) error {
+				return tx.QueryRow(ctx, `SELECT count(*) FROM public.jobs WHERE tenant_id = $1::uuid AND kind = $2 AND state = 'available'`,
+					res.Tenant.String(), kind).Scan(&n)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if n != 1 {
+				t.Errorf("%s: %d queued jobs for the new tenant, want 1", kind, n)
+			}
 		}
 	})
 }
