@@ -5,9 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
@@ -21,11 +18,11 @@ import (
 // operation row is already terminal, so the cancel only audits and settle returns at once.
 type deferredTx struct{ storetest.FakeTx }
 
-func (*deferredTx) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
-	return pgconn.NewCommandTag("UPDATE 1"), nil
+func (*deferredTx) Exec(context.Context, string, ...any) (store.CommandTag, error) {
+	return storetest.Affected(1), nil
 }
 
-func (*deferredTx) QueryRow(context.Context, string, ...any) pgx.Row { return terminalOp{} }
+func (*deferredTx) QueryRow(context.Context, string, ...any) store.Row { return terminalOp{} }
 
 type terminalOp struct{}
 

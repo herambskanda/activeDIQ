@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -70,3 +71,6 @@ func NoRows() pgx.Row { return failedRow{pgx.ErrNoRows} }
 func ReadOnlyError(stmt string) error {
 	return &pgconn.PgError{Severity: "ERROR", Code: "25006", Message: "cannot execute " + stmt + " in a read-only transaction"}
 }
+
+// Affected is the command tag of a statement that changed n rows, for a fake Exec.
+func Affected(n int) pgconn.CommandTag { return pgconn.NewCommandTag("UPDATE " + strconv.Itoa(n)) }
