@@ -14,6 +14,8 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
+const addedMember = "33333333-3333-4333-8333-333333333333"
+
 // deferredTx answers the statements of a deferred read-back: every write touches one row, and the
 // operation row is already terminal, so the cancel only audits and settle returns at once.
 type deferredTx struct{ storetest.FakeTx }
@@ -57,7 +59,7 @@ func TestDeferredVerifyKeepsActionTier0Report(t *testing.T) {
 		c.Audit = captureSink{&events}
 		c.Alerts = alertFn(func(_ tenant.ID, a Alert) { alerts = append(alerts, a) })
 	})
-	found := []step.Tier0Finding{{Object: "added-member", Bases: []string{"C2"}}}
+	found := []step.Tier0Finding{{Object: addedMember, Bases: []string{"C2"}}}
 	c := &claimed{
 		op:  opRecord{ID: "op-1", Tenant: tenant.New(), Chain: authority.Chain{Requester: authority.Principal{ID: "alice", Kind: authority.Human}}},
 		act: tier0Verdict{findings: found}, d: Descriptor{AuditKind: "a.b"},
@@ -69,14 +71,14 @@ func TestDeferredVerifyKeepsActionTier0Report(t *testing.T) {
 	if err := r.verifyApplied(context.Background(), c.op.Tenant, tx, c); err != nil {
 		t.Fatal(err)
 	}
-	if len(alerts) != 1 || len(alerts[0].Objects) != 1 || alerts[0].Objects[0].Object != "added-member" || alerts[0].Source != Tier0SourceAction {
+	if len(alerts) != 1 || len(alerts[0].Objects) != 1 || alerts[0].Objects[0].Object != addedMember || alerts[0].Source != Tier0SourceAction {
 		t.Fatalf("alerts = %+v", alerts)
 	}
 	if len(events) != 2 {
 		t.Fatalf("events = %+v", events)
 	}
 	for _, ev := range events { // the step's event and the cancel event carry the finding
-		if v, _ := hasDetail(ev.Details, "objects"); v != "added-member:C2" {
+		if v, _ := hasDetail(ev.Details, "objects"); v != addedMember+":C2" {
 			t.Errorf("%s: objects = %q", ev.ID, v)
 		}
 	}

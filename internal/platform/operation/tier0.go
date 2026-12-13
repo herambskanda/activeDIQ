@@ -43,8 +43,9 @@ type tier0Report struct {
 // unclassified is the audit/alert text of a finding with no basis.
 const unclassified = "unclassified"
 
-// render gives "guid:C2,C5" or "guid:unclassified" per finding.
+// render gives "guid:C2,C5" or "guid:unclassified" per finding, cleaned and capped.
 func render(fs []step.Tier0Finding) []string {
+	fs = CleanFindings(fs)
 	out := make([]string, len(fs))
 	for i, f := range fs {
 		b := unclassified
@@ -75,11 +76,15 @@ func (t *tier0Report) details(c *claimed) []audit.Detail {
 		return nil
 	}
 	rep := c.reportFor(t)
-	kv := []any{"finding_dc", rep.dc}
+	dc := BoundText(rep.dc, maxDCName)
+	kv := []any{"finding_dc", dc}
 	if c.credentialID != "" && !c.unresolved {
-		kv = []any{"credential_id", c.credentialID, "dc", rep.dc}
+		kv = []any{"credential_id", c.credentialID, "dc", dc}
 	}
 	kv = append(kv, "objects", strings.Join(render(rep.findings), ";"))
+	if n := len(rep.findings) - MaxFindings; n > 0 {
+		kv = append(kv, "objects_omitted", n)
+	}
 	if rep.also != "" {
 		kv = append(kv, "other_reason", rep.also)
 	}

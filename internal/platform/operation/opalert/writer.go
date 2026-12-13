@@ -8,9 +8,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
-	"regexp"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
@@ -30,17 +27,7 @@ const (
 	maxCode      = 64 // reason, operation, source
 	maxPrincipal = 200
 	maxDC        = 255
-	maxBasis     = 16
-	maxFindings  = 200
 	maxInitiator = 16
-)
-
-// invalidObject stands for a finding whose object id is not a GUID: the finding is kept, the text is not.
-const invalidObject = "invalid"
-
-var (
-	guidRe  = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-	basisRe = regexp.MustCompile(`^(C[0-9]{1,2}|E[0-9]{1,2}|designated)$`)
 )
 
 type finding struct {
@@ -59,9 +46,9 @@ func (Writer) Alert(ctx context.Context, tx store.Tx, t tenant.ID, a operation.A
   (tenant_id, dedupe_key, reason, severity, operation_id, item_no, step_no, attempt, initiator_ids, subject_principal_id, dc, source, findings)
 VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, ''), $11, $12, $13::jsonb)
 ON CONFLICT (tenant_id, dedupe_key) DO NOTHING`,
-		t.String(), bound(a.Key, maxKey), bound(a.Reason, maxCode), a.Severity, bound(a.Operation, maxCode),
-		max(a.Step.Item, 0), max(a.Step.Step, 0), max(a.Attempt, 0), initiators(a), bound(string(a.Principal), maxPrincipal),
-		bound(a.DC, maxDC), bound(a.Source, maxCode), string(findings)); err != nil {
+		t.String(), operation.BoundText(a.Key, maxKey), operation.BoundText(a.Reason, maxCode), a.Severity, operation.BoundText(a.Operation, maxCode),
+		max(a.Step.Item, 0), max(a.Step.Step, 0), max(a.Attempt, 0), initiators(a), operation.BoundText(string(a.Principal), maxPrincipal),
+		operation.BoundText(a.DC, maxDC), operation.BoundText(a.Source, maxCode), string(findings)); err != nil {
 		return fmt.Errorf("opalert: inserting the alert: %w", err)
 	}
 	return nil
@@ -71,43 +58,23 @@ ON CONFLICT (tenant_id, dedupe_key) DO NOTHING`,
 func initiators(a operation.Alert) []string {
 	ids := []string{}
 	if a.Initiator.Requester.ID != "" {
-		ids = append(ids, bound(string(a.Initiator.Requester.ID), maxPrincipal))
+		ids = append(ids, operation.BoundText(string(a.Initiator.Requester.ID), maxPrincipal))
 	}
 	for _, v := range a.Initiator.Via {
 		if len(ids) == maxInitiator {
 			break
 		}
-		ids = append(ids, bound(string(v.ID), maxPrincipal))
+		ids = append(ids, operation.BoundText(string(v.ID), maxPrincipal))
 	}
 	return ids
 }
 
+// cleanFindings is the row's form of operation.CleanFindings.
 func cleanFindings(fs []step.Tier0Finding) []finding {
-	out := make([]finding, 0, min(len(fs), maxFindings))
-	for _, f := range fs[:min(len(fs), maxFindings)] {
-		c := finding{Object: invalidObject, Bases: []string{}}
-		if guidRe.MatchString(f.Object) {
-			c.Object = f.Object
-		}
-		for _, b := range f.Bases[:min(len(f.Bases), maxBasis)] {
-			if !basisRe.MatchString(b) {
-				b = "unclassified"
-			}
-			c.Bases = append(c.Bases, b)
-		}
-		out = append(out, c)
+	clean := operation.CleanFindings(fs)
+	out := make([]finding, len(clean))
+	for i, f := range clean {
+		out[i] = finding{Object: f.Object, Bases: append([]string{}, f.Bases...)}
 	}
 	return out
-}
-
-// bound makes s storable: valid UTF-8, no NUL, at most n bytes cut on a rune boundary.
-func bound(s string, n int) string {
-	s = strings.ReplaceAll(strings.ToValidUTF8(s, ""), "\x00", "")
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
 }

@@ -329,6 +329,7 @@ func (r *Runner) verifyAndRecord(ctx context.Context, t tenant.ID, tx txFunc, c 
 	stp, revoke, merr := r.mintFor(c, c.attempt, secret.Secret{})
 	if merr == nil {
 		v, verr = c.act.Verify(authority.WithTenant(ctx, c.op.Tenant.String()), stp, c.plan, out)
+		v.Reason = cleanReason(v.Reason)
 		revoke()
 	}
 	// Source 1, the connector's step-9 report: it counts at once and outranks every other reason,

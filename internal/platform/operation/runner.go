@@ -520,6 +520,7 @@ func (u *run) applyOne(ctx context.Context, tx store.Tx, idx int, sp StepPlan) (
 		return StepResult{}, u.failed("apply_failed", err)
 	}
 	v, err := u.act.Verify(ctx, st, sp, out)
+	v.Reason = cleanReason(v.Reason)
 	if err != nil {
 		return StepResult{}, u.failed("verify_error", err)
 	}

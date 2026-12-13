@@ -182,6 +182,7 @@ func (r *Runner) verifyApplied(ctx context.Context, t tenant.ID, tx txFunc, c *c
 		return err
 	}
 	v, verr := c.act.Verify(authority.WithTenant(ctx, c.op.Tenant.String()), stp, c.plan, c.stored)
+	v.Reason = cleanReason(v.Reason)
 	revoke()
 	if errors.Is(verr, ErrDeferVerify) {
 		return nil
