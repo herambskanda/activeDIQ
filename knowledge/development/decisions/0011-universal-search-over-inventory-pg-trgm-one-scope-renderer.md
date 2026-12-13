@@ -149,6 +149,10 @@ E4 also tightens how EX1 judges E3 (M2b-F10 S2 review; `tools/fitness/explorer`)
 - `scanPathItem`'s one input is a `reportsql.TreeNodeRow` (this replaces E3 4(c)'s `pgx.Rows`). Only
   `ExecTree` in `reportsql` makes or changes a `TreeNodeRow`, and only `scanPathItem` makes or changes an
   `ExplorerPathItem`: no literal, conversion, `new`, field write, address or decode anywhere else.
+- `reportsql.NewTreeSource`, `ExecTree`, `TreeSource.Connections` and `TreeSource.SortName` draw no scope:
+  they are used only by `reportsql` and `internal/directory/inventory`, no other exported `reportsql`
+  function hands them on, `TreeSource` exports no other method, and the port's `SortName` is called only
+  from the Explorer files.
 
 **Revision 2 (2026-10-31, after the T-1093 review).** These are the changes in this revision:
 - **M1:** rule 7 now case-folds before the fold table.

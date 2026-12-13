@@ -130,6 +130,7 @@ func checkStatic(root string, res *Result) error {
 	c.explorerCode()
 	c.port()
 	c.pathItem()
+	c.reads()
 	return nil
 }
 
