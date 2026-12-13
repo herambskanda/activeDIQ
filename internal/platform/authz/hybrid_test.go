@@ -185,3 +185,17 @@ func Test_authority_factor_gates_correlation_grants(t *testing.T) {
 		t.Fatalf("direct grant without factor: %+v", d)
 	}
 }
+
+// A database-free pin of the control-plane families: the parity test compares Go with SQL, so an
+// entry dropped from both lists would otherwise pass.
+func TestNeverCrossesEveryControlPlaneEntry(t *testing.T) {
+	for _, p := range []authz.Permission{"rbac.x", "authz.x", "delegation.x", "scope.x", "connections.x", "tenant.x",
+		"inventory.tier0_x", "siem.x", "notify.x", "audit.x", "agentfleet.x", "workflow.admin", "workflow.define"} {
+		if !authz.NeverCrosses(p) {
+			t.Errorf("%s must never cross", p)
+		}
+	}
+	if authz.NeverCrosses("inventory.user.read") {
+		t.Error("inventory.user.read must cross")
+	}
+}
