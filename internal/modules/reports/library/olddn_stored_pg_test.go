@@ -145,8 +145,9 @@ func (x *stored) work() {
 func (x *stored) finishedRun(who string) run.ID {
 	x.t.Helper()
 	r, _, err := x.runs.Create(context.Background(), run.CreateInput{Tenant: x.e.a, Chain: requester(who), DefinitionID: "usr-06",
-		// 30 days: a rerun made after ResultRetention must still have the change inside its window.
-		Preset: "modified", Params: jsontext.Value(`{"params":{"days":{"days":30}}}`)})
+		// 30 days: a rerun after ResultRetention still has the change in its window. Showing hidden rows
+		// is what makes the run freeze a row detail.
+		Preset: "modified", Params: jsontext.Value(`{"period":{"kind":"last_days","days":30},"showHidden":["automatic_updates"]}`)})
 	if err != nil {
 		x.t.Fatal(err)
 	}
@@ -210,7 +211,7 @@ func (x *stored) surfaces(who string, rid run.ID) map[string]string {
 	out["page"] = cells(page.Rows)
 	// run.Latest is not a surface here: usr-06 declares no table widget, and widget rows go through Page.
 	for _, r := range page.Rows {
-		d, err := x.runs.RowDetail(ctx, x.e.a, requester(who), rid, run.RowDetailQuery{RowKey: r.Key})
+		d, err := x.runs.RowDetail(ctx, x.e.a, requester(who), rid, run.RowDetailQuery{RowKey: r.Key, Side: "add"})
 		if err != nil {
 			x.t.Fatalf("row detail: %v", err)
 		}
