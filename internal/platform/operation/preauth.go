@@ -172,13 +172,19 @@ func (r *Runner) preauthScope(ctx context.Context, op opRecord, d Descriptor, re
 	return out, nil
 }
 
-// resolveRef decides one ref from its inventory answer; an object the inventory cannot decide falls to the
-// requester's recorded refs (a create the sync has not yet seen), which preauthLive then verifies live. It
-// reads the database only; the authorizer runs after the transaction (pendingRef.check).
+// resolveRef decides one ref from its inventory answer. The requester's recorded ref (a create, move or
+// restore of theirs) decides instead when the inventory cannot, or was observed before it: a stale row must
+// not decide the requester's own move. A recorded step target is verified live by preauthLive. It reads the
+// database only; the authorizer runs after the transaction (pendingRef.check).
 func (r *Runner) resolveRef(ctx context.Context, tx store.Tx, op opRecord, d Descriptor, ref AddressedRef, inv InventoryFacts) (pendingRef, error) {
 	rr := ResolvedRef{AddressedRef: ref}
+	rec, recorded, err := recordedTarget(ctx, tx, op, ref.Ref.Connection, ref.Ref.GUID)
+	if err != nil {
+		return pendingRef{}, err
+	}
+	newer := recorded && !ref.AlsoAuthorized && rec.RecordedAt.After(inv.ObservedAt)
 	ncOK := inv.NC != "" || d.Target != TargetAD // an AD row with no naming context carrier decides nothing
-	if inv.Found && ncOK {
+	if inv.Found && ncOK && !newer {
 		if ref.Ref.NC != "" && inv.NC != "" && !strings.EqualFold(string(ref.Ref.NC), string(inv.NC)) {
 			return pendingRef{}, refuse(ref) // the inventory's naming context wins; a different caller guess is no object
 		}
@@ -189,13 +195,9 @@ func (r *Runner) resolveRef(ctx context.Context, tx store.Tx, op opRecord, d Des
 		if inv.Facts.AncestorsComplete {
 			return pendingRef{rr: rr, facts: inv.Facts, check: true}, nil
 		}
-		// ancestry not complete: inventory decides nothing and fails closed unless a recorded ref covers it
+		// ancestry not complete: the inventory decides nothing and fails closed unless a recorded ref covers it
 	}
-	rec, ok, err := recordedTarget(ctx, tx, op, ref.Ref.Connection, ref.Ref.GUID)
-	if err != nil {
-		return pendingRef{}, err
-	}
-	if !ok || (ref.Ref.NC != "" && !strings.EqualFold(string(ref.Ref.NC), string(rec.NC))) {
+	if !recorded || (ref.Ref.NC != "" && !strings.EqualFold(string(ref.Ref.NC), string(rec.NC))) {
 		return pendingRef{}, refuse(ref)
 	}
 	rr.NC, rr.Source, rr.Ancestors = rec.NC, SourceRecorded, nil

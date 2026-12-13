@@ -382,3 +382,35 @@ func TestPreauthRefusalCarriesOnlySubmittedRef(t *testing.T) {
 		t.Fatalf("refusal = %#v / %v", pr, err)
 	}
 }
+
+// The requester moved the object after the inventory last saw it: the recorded ref decides, live, in both
+// directions. An inventory row newer than the ref keeps deciding.
+func TestPreauthRecordedRefNewerThanInventoryWins(t *testing.T) {
+	now := time.Now()
+	deny := &authzFake{deny: map[authority.PrincipalID]bool{"alice": true}}
+	move := func(at time.Time) *DirectoryRef {
+		return &DirectoryRef{NC: pcNC, Class: "user", Kind: "move", RecordedAt: at}
+	}
+	seen := func(complete bool) *scopeRec {
+		f := known(pcNC, complete)
+		f.ObservedAt = now
+		return &scopeRec{by: map[string]InventoryFacts{pcObj: f}}
+	}
+	// moved into scope: the stale row would refuse (deny), the ref defers the decision to the live read
+	r, op := preauthRunner(t, seen(true), deny, move(now.Add(time.Minute)))
+	rs, err := r.preauthScope(context.Background(), op, userD, []AddressedRef{ref(pcObj, "", false)})
+	if err != nil || len(rs) != 1 || rs[0].Source != SourceRecorded {
+		t.Fatalf("newer move = %+v, %v", rs, err)
+	}
+	// moved out of scope: the stale row would allow, the ref still sends it to the live read
+	r, op = preauthRunner(t, seen(true), &authzFake{}, move(now.Add(time.Minute)))
+	rs, err = r.preauthScope(context.Background(), op, userD, []AddressedRef{ref(pcObj, "", false)})
+	if err != nil || len(rs) != 1 || rs[0].Source != SourceRecorded {
+		t.Fatalf("newer move out = %+v, %v", rs, err)
+	}
+	// the inventory has seen the object since the move: it decides
+	r, op = preauthRunner(t, seen(true), deny, move(now.Add(-time.Minute)))
+	if _, err := r.preauthScope(context.Background(), op, userD, []AddressedRef{ref(pcObj, "", false)}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("older move must not override the inventory: %v", err)
+	}
+}
