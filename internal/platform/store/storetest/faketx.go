@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/skenzeriq/activediq/internal/platform/store"
 )
 
 // FakeTx is a store.Tx that touches no database, for unit tests of code that only needs to hand a
@@ -61,6 +62,9 @@ func (t *FakeTx) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
 type failedRow struct{ err error }
 
 func (r failedRow) Scan(...any) error { return r.err }
+
+// NoRows is the row of a query that found nothing, for a fake QueryRow outside this package's FakeTx.
+func NoRows() store.Row { return failedRow{pgx.ErrNoRows} }
 
 // ReadOnlyError is the error PostgreSQL returns (SQLSTATE 25006) for a write in a READ ONLY
 // transaction, for fakes that refuse one the same way.

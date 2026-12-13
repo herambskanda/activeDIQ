@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
@@ -35,7 +34,7 @@ type recRow struct{ rec *DirectoryRef }
 
 func (r recRow) Scan(dest ...any) error {
 	if r.rec == nil {
-		return pgx.ErrNoRows
+		return storetest.NoRows().Scan(dest...)
 	}
 	*dest[0].(*authority.NamingContextID) = r.rec.NC
 	*dest[1].(*string) = r.rec.Class
@@ -45,7 +44,7 @@ func (r recRow) Scan(dest ...any) error {
 	return nil
 }
 
-func (t *recTx) QueryRow(context.Context, string, ...any) pgx.Row { return recRow{t.rec} }
+func (t *recTx) QueryRow(context.Context, string, ...any) store.Row { return recRow{t.rec} }
 
 type recDB struct{ tx *recTx }
 
