@@ -160,6 +160,13 @@
     },
     {
       "package": "internal/compose/server",
+      "function": "TestInitPlatformRepairsOnlyAnUnusedChain",
+      "reason": "Test: appends a key event with no key row in a platform-scope transaction to prove genesis refuses to replace the key. It is in a _test.go file and ships in no binary.",
+      "withPlatform": true,
+      "mintsTenantID": false
+    },
+    {
+      "package": "internal/compose/server",
       "function": "bootstrapTenant",
       "reason": "Start-up resolves the install's single tenant by calling the registered provision.FirstRun, which creates it on first run and finds it afterwards. The result is the tenant of this self-hosted install, taken from the database the operator configured, never from a request; the composition root hands it to the server and grants no access with it (ADR-0002 rule 5; T-1430, which widened T5 to values that carry a tenant.ID).",
       "withPlatform": false,
@@ -265,6 +272,13 @@
     },
     {
       "package": "internal/platform/audit",
+      "function": "PlatformCheckpointer.InitPlatform",
+      "reason": "Boot-time genesis of the installation-scope platform audit chain (ADR-0009 section 6, T-2180), which belongs to no tenant: its head in one platform transaction and its first checkpoint key in a second. It takes no principal or request value.",
+      "withPlatform": true,
+      "mintsTenantID": false
+    },
+    {
+      "package": "internal/platform/audit",
       "function": "PlatformCheckpointer.Sign",
       "reason": "The installation-scope platform audit chain (ADR-0009 section 6, T-0829) belongs to no tenant, so its checkpoint signing and export run outside a tenant context under WithPlatform. They read and write only the platform chain's own rows under the reserved platform scope ID and take no principal or request value; only a platform-registered caller reaches them.",
       "withPlatform": true,
@@ -283,20 +297,6 @@
       "reason": "Parses the reserved platform scope constant (PlatformScopeID, a compile-time value, never a request value or identity input) into the tenant.ID the installation-scope key context and chain rows are keyed by (ADR-0009 section 6, ADR-0002 rule 5).",
       "withPlatform": false,
       "mintsTenantID": true
-    },
-    {
-      "package": "internal/platform/audit",
-      "function": "rig.platformSetup",
-      "reason": "Test helper: opens a platform-scope transaction to seed the platform chain's installation key for the audit tests. It is in a _test.go file and ships in no binary.",
-      "withPlatform": true,
-      "mintsTenantID": false
-    },
-    {
-      "package": "internal/platform/audit",
-      "function": "TestPlatformChainGuards",
-      "reason": "Test: reads the platform chain under WithPlatform to prove its guards refuse tampering. It is in a _test.go file and ships in no binary.",
-      "withPlatform": true,
-      "mintsTenantID": false
     },
     {
       "package": "internal/directory/connection",

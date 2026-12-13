@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
@@ -71,7 +72,8 @@ func verifyOptions(src client.ConnectorSource) ([]client.Option, error) {
 
 // bootstrapTenant makes sure the install has its tenant, that tenant's first data key and its audit
 // genesis head and checkpoint key (ADR-0005 rule 11), and registers the audit jobs with the
-// checkpoint cadence started by the initialiser. It runs on every start; every step is idempotent.
+// checkpoint cadence started by the initialiser, and that the installation's platform audit chain has its
+// head and checkpoint key (ADR-0009 section 6). It runs on every start; every step is idempotent.
 // Nothing here is fabricated: keys come from the unlocked KEK provider, and a failure stops boot.
 func bootstrapTenant(ctx context.Context, cfg config.Config, db *store.DB, ch *audit.Chainer, kekp keys.Provider, jreg *jobs.Registry) (tid tenant.ID, _ error) {
 	ks := keys.NewStore(kekp)
@@ -85,6 +87,10 @@ func bootstrapTenant(ctx context.Context, cfg config.Config, db *store.DB, ch *a
 		return tid, fmt.Errorf("server: audit jobs: %w", err)
 	}
 	cp.StartCadenceOnInit(aj.ScheduleCheckpoint)
+	pc, err := newPlatformCheckpointer(db, ch, kekp)
+	if err != nil {
+		return tid, err
+	}
 	ictx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	// The tenant data key first: the checkpoint key is sealed under it.
@@ -92,6 +98,12 @@ func bootstrapTenant(ctx context.Context, cfg config.Config, db *store.DB, ch *a
 	if err != nil {
 		return tid, fmt.Errorf("server: first-run tenant: %w", err)
 	}
+	fingerprint, err := pc.InitPlatform(ictx, db)
+	if err != nil {
+		return tid, fmt.Errorf("server: platform audit chain: %w", err)
+	}
+	// Public: an export verifies against a copy of this held off the server (cmd/auditverify -pin).
+	slog.Info("server: platform audit chain ready", "checkpoint_key_fingerprint", fingerprint)
 	// Built-in roles and permissions for every tenant, each in its own tenant context: a fresh install
 	// is usable before anyone claims it, and an upgrade delivers permissions added since (T-2556).
 	if err := provision.EachTenant(ictx, db, rbac.SeedBuiltIns); err != nil {

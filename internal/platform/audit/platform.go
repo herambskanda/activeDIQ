@@ -45,6 +45,9 @@ var (
 	// ErrPlatformChanges is returned for a platform event that carries attribute values: the platform
 	// chain holds digests and identifiers only (ADR-0009 PS-11).
 	ErrPlatformChanges = errors.New("audit: a platform event carries no attribute values")
+	// ErrPlatformKeyLost is returned by InitPlatform when the chain has checkpoints or an introduced key
+	// but no key row (a partial restore, or a database owner's edit). A new key is never put in its place.
+	ErrPlatformKeyLost = errors.New("audit: the platform chain has been signed but its checkpoint key is missing: restore platform_audit_checkpoint_key from a backup")
 )
 
 // AppendPlatform requests ev on the platform chain inside tx. It refuses an invalid event and one that
@@ -114,44 +117,75 @@ func platformKeyContext(keyID string, version uint32) keys.Context {
 	return keys.Context{Tenant: platformTenantID(), Table: platformKeyTable, Row: keyID, Column: platformKeyColumn, Version: version}
 }
 
-// InitPlatform creates the genesis head, the first checkpoint key and appends audit.checkpoint_key.created
-// and audit.platform.initialised. Idempotent: an installation that has a head is left alone. Run it in a
-// platform transaction (store.DB.WithPlatform) at first-run setup.
-func (c *PlatformCheckpointer) InitPlatform(ctx context.Context, tx store.Tx) error {
+// InitPlatform gives the installation's platform chain its genesis head and first checkpoint key, appends
+// audit.checkpoint_key.created and audit.platform.initialised, and returns the fingerprint (key id) of the
+// current checkpoint key. It runs at every boot and is safe to run again, on several nodes at once, or
+// after a crash.
+//
+// It takes two platform transactions, in this order: the installation key's use is recorded on this chain
+// by a transaction of its own (keys.InstallationAuditor), which needs the head committed. A head with no
+// key is repaired only while nothing has ever been signed or introduced; otherwise ErrPlatformKeyLost.
+func (c *PlatformCheckpointer) InitPlatform(ctx context.Context, db *store.DB) (keyID string, err error) {
 	g := chain.Genesis(platformScope())
-	tag, err := tx.Exec(ctx, `INSERT INTO platform_audit_head (scope_id, seq, hash, at) VALUES ($1::uuid, 0, $2, now()) ON CONFLICT (scope_id) DO NOTHING`, PlatformScopeID, g[:])
+	if err := db.WithPlatform(ctx, "audit: create the platform chain head", func(ctx context.Context, tx store.Tx) error {
+		_, e := tx.Exec(ctx, `INSERT INTO platform_audit_head (scope_id, seq, hash, at) VALUES ($1::uuid, 0, $2, now()) ON CONFLICT (scope_id) DO NOTHING`, PlatformScopeID, g[:])
+		return e
+	}); err != nil {
+		return "", fmt.Errorf("audit: create platform chain head: %w", err)
+	}
+	err = db.WithPlatform(ctx, "audit: create the platform chain's first checkpoint key", func(ctx context.Context, tx store.Tx) error {
+		if e := lockSigner(ctx, tx, platformChainScope()); e != nil {
+			return e
+		}
+		e := tx.QueryRow(ctx, `SELECT key_id FROM platform_audit_checkpoint_key WHERE scope_id = $1::uuid ORDER BY ordinal DESC LIMIT 1`, PlatformScopeID).Scan(&keyID)
+		if !store.IsNoRows(e) {
+			return e
+		}
+		var used bool
+		if e := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM platform_audit_checkpoint WHERE scope_id = $1::uuid)
+			OR EXISTS (SELECT 1 FROM platform_audit_event WHERE scope_id = $1::uuid AND kind = $2)`, PlatformScopeID, string(chain.KindKeyCreated)).Scan(&used); e != nil {
+			return e
+		}
+		if used {
+			return ErrPlatformKeyLost
+		}
+		keyID, e = c.firstKey(ctx, tx)
+		return e
+	})
 	if err != nil {
-		return fmt.Errorf("audit: create platform chain head: %w", err)
+		return "", fmt.Errorf("audit: initialise the platform chain: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return nil
-	}
+	return keyID, nil
+}
+
+// firstKey creates the chain's first checkpoint key and appends the two genesis events.
+func (c *PlatformCheckpointer) firstKey(ctx context.Context, tx store.Tx) (string, error) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		return fmt.Errorf("audit: generate platform checkpoint key: %w", err)
+		return "", fmt.Errorf("generate platform checkpoint key: %w", err)
 	}
 	seed := priv.Seed()
 	defer clear(seed)
 	dek, err := c.ks.DEK(ctx, tx, 0, platformKeyReason)
 	if err != nil {
-		return fmt.Errorf("audit: installation data key: %w", err)
+		return "", fmt.Errorf("installation data key: %w", err)
 	}
 	defer dek.Destroy()
 	keyID := chain.Fingerprint(pub)
 	sealed, err := keys.Seal(dek, platformKeyContext(keyID, dek.Version), seed)
 	if err != nil {
-		return fmt.Errorf("audit: seal platform checkpoint key: %w", err)
+		return "", fmt.Errorf("seal platform checkpoint key: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO platform_audit_checkpoint_key (scope_id, key_id, public_key, sealed_private_key, key_version, ordinal)
 		VALUES ($1::uuid, $2, $3, $4, $5, 1)`, PlatformScopeID, keyID, []byte(pub), sealed, int32(dek.Version)); err != nil {
-		return fmt.Errorf("audit: store platform checkpoint key: %w", err)
+		return "", fmt.Errorf("store platform checkpoint key: %w", err)
 	}
 	if err := c.chainer.AppendPlatform(ctx, tx, Event{ID: "audit.key.created." + keyID, Kind: chain.KindKeyCreated, At: time.Now(),
 		Actor: systemActor, Component: "audit", Outcome: Success,
 		Details: []chain.Detail{{Key: "key_id", Value: keyID}, {Key: "public_key", Value: hex.EncodeToString(pub)}}}); err != nil {
-		return err
+		return "", err
 	}
-	return c.chainer.AppendPlatform(ctx, tx, Event{ID: string(KindPlatformInited), Kind: KindPlatformInited, At: time.Now(),
+	return keyID, c.chainer.AppendPlatform(ctx, tx, Event{ID: string(KindPlatformInited), Kind: KindPlatformInited, At: time.Now(),
 		Actor: systemActor, Component: "audit", Outcome: Success})
 }
 
