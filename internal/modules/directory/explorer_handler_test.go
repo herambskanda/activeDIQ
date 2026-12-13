@@ -90,7 +90,7 @@ func TestExplorerCursorBoundToScopeAndNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := directory.ExplorerBinding{Tenant: "t", Object: objGUID, Connection: objConn, Scope: [32]byte{1}}
+	b := directory.ExplorerBinding{Tenant: "t", Principal: "p", Object: objGUID, Connection: objConn, Scope: [32]byte{1}}
 	pos := inventory.ExplorerPosition{Leaf: true, SortName: "cn=hidden person", Object: objGUID}
 	s, err := c.Seal(pos, b)
 	if err != nil {
@@ -102,6 +102,7 @@ func TestExplorerCursorBoundToScopeAndNode(t *testing.T) {
 	}
 	for name, change := range map[string]func(*directory.ExplorerBinding){
 		"tenant":     func(b *directory.ExplorerBinding) { b.Tenant = "u" },
+		"principal":  func(b *directory.ExplorerBinding) { b.Principal = "q" },
 		"node":       func(b *directory.ExplorerBinding) { b.Object = objConn },
 		"connection": func(b *directory.ExplorerBinding) { b.Connection = "" },
 		"view":       func(b *directory.ExplorerBinding) { b.ContainersOnly = true },

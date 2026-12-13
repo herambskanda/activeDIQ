@@ -15,8 +15,8 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/report"
 )
 
-// ErrExplorerCursorInvalid: the cursor is malformed, forged, or was made for another tenant, node,
-// connection, view or scope. It carries nothing of the cursor.
+// ErrExplorerCursorInvalid: the cursor is malformed, forged, or was made for another tenant, principal,
+// node, connection, view or scope. It carries nothing of the cursor.
 var ErrExplorerCursorInvalid = errors.New("directory: explorer cursor invalid")
 
 // The Explorer cursor is encrypted, not only signed: a page that stopped at the examination ceiling resumes
@@ -37,17 +37,17 @@ const (
 	explorerCursorNameLeft = 2
 )
 
-// ExplorerBinding is what a cursor is valid for: the caller's tenant, the node and connection as asked,
-// the view and the fingerprint of the caller's read scope.
+// ExplorerBinding is what a cursor is valid for: the caller's tenant and principal, the node and connection
+// as asked, the view and the fingerprint of the caller's read scope.
 type ExplorerBinding struct {
-	Tenant, Object, Connection string
-	ContainersOnly             bool
-	Scope                      [32]byte
+	Tenant, Principal, Object, Connection string
+	ContainersOnly                        bool
+	Scope                                 [32]byte
 }
 
 func (b ExplorerBinding) aad() []byte {
 	out := []byte(explorerCursorPurpose)
-	for _, s := range []string{b.Tenant, b.Object, b.Connection} {
+	for _, s := range []string{b.Tenant, b.Principal, b.Object, b.Connection} {
 		out = binary.BigEndian.AppendUint32(out, uint32(len(s)))
 		out = append(out, s...)
 	}

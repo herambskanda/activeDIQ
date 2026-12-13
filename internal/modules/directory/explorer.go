@@ -149,7 +149,7 @@ func (s ExplorerService) Children(ctx context.Context, c ExplorerCall) (Explorer
 	if err != nil {
 		return out, err
 	}
-	bind := ExplorerBinding{Tenant: c.Tenant.String(), Object: c.Object, Connection: c.Connection, ContainersOnly: c.ContainersOnly, Scope: scope.Fingerprint()}
+	bind := ExplorerBinding{Tenant: c.Tenant.String(), Principal: string(c.Chain.Requester.ID), Object: c.Object, Connection: c.Connection, ContainersOnly: c.ContainersOnly, Scope: scope.Fingerprint()}
 	// The cursor key is read at most once, and only when a cursor is opened or minted.
 	var cur *ExplorerCursors
 	cursors := func() (ExplorerCursors, error) {
