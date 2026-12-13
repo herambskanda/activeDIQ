@@ -111,6 +111,8 @@ report_schedule_recipients	report	config
 report_schedule_versions	report	config
 report_schedules	report	config
 report_settings	reports	config
+security_alert_acks	operation	system
+security_alerts	operation	system
 sync_cursors	sync	system
 sync_cycles	sync	system
 sync_mass_delete_refusals	sync	config
