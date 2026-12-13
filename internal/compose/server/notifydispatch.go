@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"time"
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
 	"github.com/skenzeriq/activediq/internal/platform/audit"
@@ -15,8 +14,11 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
 	"github.com/skenzeriq/activediq/internal/platform/notify/dispatchjob"
 	"github.com/skenzeriq/activediq/internal/platform/notify/mail"
+	"github.com/skenzeriq/activediq/internal/platform/operation/opalert"
+	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
+	"github.com/skenzeriq/activediq/internal/platform/tenant/provision"
 )
 
 // egressConfig is the operator's egress policy: the allow-list and the extra CA, the same for every client.
@@ -26,18 +28,22 @@ func egressConfig(c config.Config) egress.Config {
 
 // notifyRenderers are the Renderers by Delivery purpose; a Delivery of any other purpose is given up with
 // delivery.CodeNoRenderer, never retried. A module contributes its purposes through Registrar.Mail; the
-// kernel's own AN-8 owner alert is added here.
-func notifyRenderers(modules map[string]delivery.Renderer, an8 delivery.Renderer) map[string]delivery.Renderer {
+// kernel's own AN-8 owner alert and operation security alert are added here.
+func notifyRenderers(modules map[string]delivery.Renderer, an8, alerts delivery.Renderer) map[string]delivery.Renderer {
 	m := map[string]delivery.Renderer{}
 	maps.Copy(m, modules)
 	if an8 != nil {
 		m[alertjob.Purpose] = an8
 	}
+	if alerts != nil {
+		m[opalert.Purpose] = alerts
+	}
 	return m
 }
 
 // buildNotify composes everything that sends mail for the install tenant: the AN-8 alert drain (which
-// makes the alert's Renderer), then the dispatcher over every Renderer. modules are the Renderers the
+// makes the alert's Renderer), the fan-out of the operation security alerts of every tenant, then the
+// dispatcher over every Renderer. modules are the Renderers the
 // booted modules contributed; origin is the configured public origin and may be empty.
 func buildNotify(ctx context.Context, db *store.DB, sink audit.Sink, jreg *jobs.Registry, eg *egress.Client,
 	modules map[string]delivery.Renderer, origin string, tid tenant.ID, cfg dispatchjob.Config) (*dispatchjob.Jobs, error) {
@@ -46,10 +52,13 @@ func buildNotify(ctx context.Context, db *store.DB, sink audit.Sink, jreg *jobs.
 	if err != nil {
 		return nil, err
 	}
+	if err := startOperationAlerts(ctx, db, jreg, sink); err != nil {
+		return nil, err
+	}
 	if origin == "" {
 		slog.Warn("server: scheduled report e-mail is off: no public URL is configured; set "+config.EnvPublicURL, "tenant_id", tid)
 	}
-	return buildNotifyDispatch(db, sink, jreg, eg, notifyRenderers(modules, an8), cfg)
+	return buildNotifyDispatch(db, sink, jreg, eg, notifyRenderers(modules, an8, opalert.Renderer{Origin: origin}), cfg)
 }
 
 // buildNotifyDispatch registers notify.dispatch (T-1875). The SMTP sender dials only through eg, the
@@ -74,17 +83,35 @@ func buildNotifyDispatch(db *store.DB, sink audit.Sink, jreg *jobs.Registry, eg 
 	return j, nil
 }
 
-// startNotifyDispatch seeds the install tenant's dispatch cadence, like the throttle purge: idempotent
-// per interval bucket, so every boot and every node leaves one cadence.
-func startNotifyDispatch(ctx context.Context, db *store.DB, j *dispatchjob.Jobs, tid tenant.ID) error {
-	sctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	if err := db.WithTenant(sctx, tid, func(ctx context.Context, tx store.Tx) error {
-		return j.Schedule(ctx, tx, tid)
-	}); err != nil {
-		return fmt.Errorf("server: schedule notify dispatch: %w", err)
+// startOperationAlerts registers the fan-out of the operation security alerts (M2b S2) and its watch, and
+// schedules both for every tenant the database holds.
+func startOperationAlerts(ctx context.Context, db *store.DB, jreg *jobs.Registry, sink audit.Sink) error {
+	dl, err := delivery.New(sink)
+	if err != nil {
+		return fmt.Errorf("server: security alert deliveries: %w", err)
+	}
+	j, err := opalert.Register(jreg, &opalert.FanOut{DB: db, Deliveries: dl, Owners: rbac.Owners{}, Audit: sink})
+	if err != nil {
+		return fmt.Errorf("server: security alert jobs: %w", err)
+	}
+	if err := provision.EachTenant(ctx, db, j.Schedule); err != nil {
+		return fmt.Errorf("server: schedule security alerts: %w", err)
 	}
 	return nil
+}
+
+// tenantMailJobs are the initialisers that start the mail cadences of a tenant made by the offline
+// command. names is that command's registry: it only validates the enqueue, no worker runs from it.
+func tenantMailJobs(names *jobs.Registry) ([]provision.Initialiser, error) {
+	alerts, err := opalert.Register(names, &opalert.FanOut{})
+	if err != nil {
+		return nil, fmt.Errorf("server: security alert job names: %w", err)
+	}
+	dispatch, err := dispatchjob.Register(names, &delivery.Dispatcher{}, dispatchjob.Config{})
+	if err != nil {
+		return nil, fmt.Errorf("server: notify dispatch job name: %w", err)
+	}
+	return []provision.Initialiser{alerts.Schedule, dispatch.Schedule}, nil
 }
 
 // warnNoBlobDir logs, once at start-up, that report exports are off while no blob directory is set, and which

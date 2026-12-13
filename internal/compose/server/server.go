@@ -348,8 +348,9 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err := provision.EachTenant(ctx, db, seedOperationSweep(jreg, operation.DefaultSweepEvery)); err != nil {
 		return fmt.Errorf("server: seed operation sweep: %w", err)
 	}
-	if err := startNotifyDispatch(ctx, db, notifyJobs, tid); err != nil {
-		return err
+	// notify.dispatch for every tenant: each tenant's security alerts are mailed from its own Deliveries.
+	if err := provision.EachTenant(ctx, db, notifyJobs.Schedule); err != nil {
+		return fmt.Errorf("server: schedule notify dispatch: %w", err)
 	}
 	// Lab builds only (T-0684): create and activate the lab connections through the real activation path.
 	if err := labSeed(ctx, conns, connKernel.Service, tid); err != nil {

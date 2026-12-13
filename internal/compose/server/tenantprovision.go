@@ -96,10 +96,15 @@ func TenantProvision(ctx context.Context, args []string, getenv func(string) str
 func provisionTenant(ctx context.Context, caps capability.Set, db *store.DB, kekp keys.Provider, name, key string) (provision.Result, error) {
 	ks := keys.NewStore(kekp)
 	cp := audit.NewCheckpointer(audit.NewChainer(db), ks.KeySource())
-	// The offline command has no Runner and no job worker; the names-only registry only validates the sweep.
+	// The offline command has no Runner and no job worker; the names-only registry only validates the seeds.
 	names := jobs.NewRegistry()
 	if err := operation.RegisterKindNames(names); err != nil {
 		return provision.Result{}, err
 	}
-	return provision.NewTenant(ctx, caps, db, name, key, ks.Provision, cp.InitTenant, rbac.SeedBuiltIns, seedOperationSweep(names, operation.DefaultSweepEvery))
+	mailJobs, err := tenantMailJobs(names)
+	if err != nil {
+		return provision.Result{}, err
+	}
+	inits := append([]provision.Initialiser{ks.Provision, cp.InitTenant, rbac.SeedBuiltIns, seedOperationSweep(names, operation.DefaultSweepEvery)}, mailJobs...)
+	return provision.NewTenant(ctx, caps, db, name, key, inits...)
 }
