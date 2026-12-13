@@ -142,7 +142,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	ok, err := buildOperation(operation.HoldsMinter, db, dirClient, authzr, reg, pinner, connectionCredentials{conns})
+	ok, err := buildOperation(operation.HoldsMinter, db, dirClient, authzr, reg, pinner, connectionCredentials{conns}, keys.NewStore(kekp).KeySource())
 	if err != nil {
 		return err
 	}
@@ -334,7 +334,7 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	notifyJobs, err := buildNotify(ctx, db, ok.Chainer, jreg, notifyEgress, moduleMail, cfg.PublicURL, tid, dispatchjob.Config{})
+	notifyJobs, err := buildNotify(ctx, db, ok.Chainer, jreg, notifyEgress, moduleMail, cfg.PublicURL, tid, keys.NewStore(kekp).KeySource(), dispatchjob.Config{})
 	if err != nil {
 		return err
 	}

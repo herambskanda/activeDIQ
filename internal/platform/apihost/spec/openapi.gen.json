@@ -3268,6 +3268,27 @@
         "type": "object",
         "x-activediq-tag": "notify"
       },
+      "NotifyRelayCredentials": {
+        "additionalProperties": false,
+        "description": "The relay login (input of notify.settings.credentials.set; the password travels apart from the Action input).",
+        "properties": {
+          "password": {
+            "$ref": "#/components/schemas/SecretInput"
+          },
+          "username": {
+            "description": "The login name, without control characters. At most 255 bytes.",
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "type": "object",
+        "x-activediq-tag": "notify"
+      },
       "NotifyRelaySecurity": {
         "description": "starttls upgrades a plaintext connection and refuses to continue without it; tls is implicit TLS; none is plaintext and needs the opt-in.",
         "enum": [
@@ -3388,6 +3409,10 @@
             },
             "maxItems": 200,
             "type": "array"
+          },
+          "clearCredentials": {
+            "description": "Removes the stored relay login. It is also removed whenever the relay's host, port or security changes or the relay is removed. Setting a login is setNotifyCredentials.",
+            "type": "boolean"
           },
           "relay": {
             "$ref": "#/components/schemas/NotifyRelay"
@@ -12432,6 +12457,82 @@
         "x-activediq-limits": {
           "class": "write",
           "maxBodyBytes": 16384
+        },
+        "x-activediq-parity": [
+          "ADM-205"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "notify.settings.update"
+      }
+    },
+    "/notify/settings/credentials": {
+      "put": {
+        "description": "Sets the SMTP relay's user name and password, as the Action notify.settings.credentials.set. The password is write-only: it is sealed under the tenant data key and appears in no response, log or audit event; reads report only passwordSet. Needs a configured relay with security starttls or tls (a plaintext relay is refused with 400), so the password is never sent unencrypted. The login belongs to one relay endpoint: a change of host, port or security, or removing the relay, clears it, as does clearCredentials on updateNotifySettings. The previous password is not kept. Needs a fresh multi-factor check: 401 StepUpRequired otherwise. The permission is held by the tenant owner and by no built-in role, and an API token is refused.",
+        "operationId": "setNotifyCredentials",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotifyRelayCredentials"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifySettingsResult"
+                }
+              }
+            },
+            "description": "The login is stored",
+            "headers": {
+              "ActiveDIQ-Operation-Id": {
+                "description": "The operation that made this change.",
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "maxLength": 36,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/StepUpRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "summary": "Set the relay login",
+        "tags": [
+          "notify"
+        ],
+        "x-activediq-limits": {
+          "class": "secret",
+          "maxBodyBytes": 4096
         },
         "x-activediq-parity": [
           "ADM-205"

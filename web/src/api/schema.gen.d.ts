@@ -675,6 +675,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/notify/settings/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the relay login
+         * @description Sets the SMTP relay's user name and password, as the Action notify.settings.credentials.set. The password is write-only: it is sealed under the tenant data key and appears in no response, log or audit event; reads report only passwordSet. Needs a configured relay with security starttls or tls (a plaintext relay is refused with 400), so the password is never sent unencrypted. The login belongs to one relay endpoint: a change of host, port or security, or removing the relay, clears it, as does clearCredentials on updateNotifySettings. The previous password is not kept. Needs a fresh multi-factor check: 401 StepUpRequired otherwise. The permission is held by the tenant owner and by no built-in role, and an API token is refused.
+         */
+        put: operations["setNotifyCredentials"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/notify/siem-destinations": {
         parameters: {
             query?: never;
@@ -3870,6 +3890,12 @@ export interface components {
             port?: number;
             security: components["schemas"]["NotifyRelaySecurity"];
         };
+        /** @description The relay login (input of notify.settings.credentials.set; the password travels apart from the Action input). */
+        NotifyRelayCredentials: {
+            password: components["schemas"]["SecretInput"];
+            /** @description The login name, without control characters. At most 255 bytes. */
+            username: string;
+        };
         /**
          * @description starttls upgrades a plaintext connection and refuses to continue without it; tls is implicit TLS; none is plaintext and needs the opt-in.
          * @enum {string}
@@ -3907,6 +3933,8 @@ export interface components {
         NotifySettingsUpdate: {
             /** @description Recipient domains that count as internal. At most 200; duplicates collapse. */
             allowedDomains: string[];
+            /** @description Removes the stored relay login. It is also removed whenever the relay's host, port or security changes or the relay is removed. Setting a login is setNotifyCredentials. */
+            clearCredentials?: boolean;
             relay?: components["schemas"]["NotifyRelay"];
         };
         /** @description Attribute name to plain-text value. A name not on the class's allow list is refused by the plan (blocked attribute_not_allowed). */
@@ -7876,6 +7904,40 @@ export interface operations {
         };
         responses: {
             /** @description The settings are applied */
+            200: {
+                headers: {
+                    /** @description The operation that made this change. */
+                    "ActiveDIQ-Operation-Id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifySettingsResult"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["StepUpRequired"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    setNotifyCredentials: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotifyRelayCredentials"];
+            };
+        };
+        responses: {
+            /** @description The login is stored */
             200: {
                 headers: {
                     /** @description The operation that made this change. */

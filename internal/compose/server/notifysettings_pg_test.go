@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
@@ -16,9 +17,15 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
+	"github.com/skenzeriq/activediq/internal/platform/jobs"
+	"github.com/skenzeriq/activediq/internal/platform/keys"
+	"github.com/skenzeriq/activediq/internal/platform/keys/keystest"
+	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
+	"github.com/skenzeriq/activediq/internal/platform/notify/dispatchjob"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
+	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/owners"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
@@ -29,6 +36,7 @@ import (
 const (
 	setRetentionAction       operation.ActionID = "reports.retention.set"
 	updateMailSettingsAction operation.ActionID = "notify.settings.update"
+	setMailLoginAction       operation.ActionID = "notify.settings.credentials.set"
 )
 
 func TestGetNotifySettings_RBAC(t *testing.T) {
@@ -151,6 +159,27 @@ func TestGetNotifySettings_RBAC(t *testing.T) {
 		if code := put(nmOwnerB, r.a); code != http.StatusForbidden {
 			t.Errorf("B's owner changing A: %d, want 403", code)
 		}
+		// The relay login: every other caller is refused by the real chain before any write.
+		creds := func(h http.Handler, who string, tn tenant.ID) int {
+			req := httptest.NewRequest("PUT", "/api/v1/notify/settings/credentials", strings.NewReader(`{"username":"evil","password":"evil-pw"}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Who", who)
+			req.Header.Set("X-Tenant", tn.String())
+			req.RemoteAddr = "203.0.113.7:4444"
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			return w.Code
+		}
+		for name, c := range map[string]struct {
+			h   http.Handler
+			who string
+			tn  tenant.ID
+		}{"A's owner in B": {srv, nmOwner, r.b}, "B's owner in A": {srv, nmOwnerB, r.a}, "platform administrator": {srv, platformAdmin, r.a},
+			"helpdesk operator": {srv, helpdesk, r.a}, "token principal": {tokenSrv, nmOwner, r.a}} {
+			if code := creds(c.h, c.who, c.tn); code != http.StatusForbidden {
+				t.Errorf("%s setting the relay login: %d, want 403", name, code)
+			}
+		}
 		if code, body := get(nmOwner, r.a); code != http.StatusOK || strings.Contains(body, "evil.example") || !strings.Contains(body, "ok.example") {
 			t.Errorf("A after the refused changes: %d %s", code, body)
 		}
@@ -231,7 +260,7 @@ func TestSettingsSaves_RealAuthorizer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ok, err := buildOperation(operation.HoldsMinter, r.db, directoryFacts(nil), az, reg, nil, nil)
+		ok, err := buildOperation(operation.HoldsMinter, r.db, directoryFacts(nil), az, reg, nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -264,4 +293,71 @@ func TestSettingsSaves_RealAuthorizer(t *testing.T) {
 			t.Error("helpdesk operator's mail-settings save was accepted")
 		}
 	})
+}
+
+// The composed path with a relay that demands a login: the owner sets it through the composed runner and
+// the composed dispatcher authenticates over TLS with the unsealed password.
+func TestNotifyRelayLogin_Delivers(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		r := nmSetup(t, s)
+		const pw = "composed-relay-pw"
+		r.relA.RequireAuth("svc-mail", pw)
+		ks := keys.NewStore(keystest.New("kek-1"))
+		if err := r.db.WithTenant(r.ctx, r.a, func(ctx context.Context, tx store.Tx) error { return ks.Provision(ctx, tx, r.a) }); err != nil {
+			t.Fatal(err)
+		}
+		reg, err := operation.NewRegistry()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ok, err := buildOperation(operation.HoldsMinter, r.db, directoryFacts(nil), allowAuthz{}, reg, nil, nil, ks.KeySource())
+		if err != nil {
+			t.Fatal(err)
+		}
+		cp := audit.NewCheckpointer(ok.Chainer, fixedKeys{}, noAnchor{})
+		if err := r.db.WithTenant(r.ctx, r.a, func(ctx context.Context, tx store.Tx) error { return cp.InitTenant(ctx, tx, r.a) }); err != nil {
+			t.Fatal(err)
+		}
+		contrib, _, err := bootModules(r.ctx, platform.Deps{DB: r.db, Jobs: jobs.NewRegistry(), Audit: ok.Chainer, Authz: allowAuthz{}, ReadScopes: &rbac.LateReadScopes{},
+			Runner: ok.Runner, Keys: ks.KeySource()}, capability.NewSet(), directoryServices(r.db), owners.Lookup)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := bindActions(reg, contrib); err != nil {
+			t.Fatal(err)
+		}
+		password := secret.FromBytes([]byte(pw))
+		defer password.Destroy()
+		if _, err := ok.Runner.RunStore(r.ctx, operation.Request{Tenant: r.a, Actor: authority.Chain{Requester: authority.Principal{ID: nmOwner, Kind: authority.Human}},
+			Action: setMailLoginAction, Input: []byte(`{"username":"svc-mail"}`), Operation: "op-login", FreshStepUp: true,
+			Secrets: map[int]secret.Secret{0: password}}); err != nil {
+			t.Fatal(err)
+		}
+		j, err := buildNotify(r.ctx, r.db, notifySink{}, r.reg, r.eg, map[string]delivery.Renderer{"test.login": nmText{}}, nmOrigin, r.a, ks.KeySource(), dispatchjob.Config{Every: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := startNotifyDispatch(r.ctx, r.db, j, r.a); err != nil {
+			t.Fatal(err)
+		}
+		w, err := jobs.NewWorker(r.db, r.reg, jobs.WorkerConfig{Holder: "n1", PollMin: 10 * time.Millisecond, PollMax: 50 * time.Millisecond})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wctx, cancel := context.WithCancel(r.ctx)
+		done := make(chan error, 1)
+		go func() { done <- w.Run(wctx) }()
+		t.Cleanup(func() { cancel(); <-done })
+		r.enqueue(t, r.a, "login-1", "test.login", delivery.Recipient{Address: "owner@ok.example"}, nil)
+		nmWait(t, 60*time.Second, "the authenticated mail", func() bool { return len(r.relA.Messages()) == 1 })
+		if m := r.relA.Messages()[0]; !m.TLS || m.AuthUser != "svc-mail" {
+			t.Fatalf("message TLS=%v user=%q", m.TLS, m.AuthUser)
+		}
+	})
+}
+
+type nmText struct{}
+
+func (nmText) Render(context.Context, store.Tx, delivery.Delivery) (delivery.Content, error) {
+	return delivery.Content{Subject: "s", Text: "t"}, nil
 }

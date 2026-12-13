@@ -39,6 +39,8 @@ var stepUpTable = map[operation.ActionID]string{
 	"compliance.hold.release": "Releasing a legal hold (lets the retention purge destroy evidence)",
 	// notify.settings.update widens the allowed recipient domains and re-points the SMTP relay (TM-D30 SX-7).
 	"notify.settings.update": "Widening allowed recipient domains / re-pointing the SMTP relay (TM-D30 SX-7)",
+	// Setting the relay's AUTH identity decides which account the tenant's mail is sent as (T-1002).
+	"notify.settings.credentials.set": "Setting the SMTP relay's AUTH credentials (DM-82.I1)",
 	// RBAC changes (§7.4): every role or assignment change is a step-up operation.
 	// Resetting a password is a credential change and needs the OTP-before-reset rule of ENH-09 (TM-D16).
 	"ad.user.resetPassword": "Password reset (TM-D16; ENH-09 OTP-before-reset)",
