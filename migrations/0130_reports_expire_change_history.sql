@@ -1,4 +1,4 @@
--- 0129_reports_expire_change_history: stored results of the change-history reports made before the upgrade can
+-- 0130_reports_expire_change_history: stored results of the change-history reports made before the upgrade can
 -- hold the DN of an earlier move in their cells and frozen row detail, for callers who may not see that OU
 -- (M2a-RDN). Owner: internal/modules/reports. Runs of the five definitions that read inventory.object_changes
 -- expire now; their exports expire (or fail, if not yet finished) and the retention job deletes the files.

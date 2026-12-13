@@ -277,13 +277,13 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid AND state = 'verified'`, id(i, 1), 
 	})
 }
 
-// Upgrade proof for 0129 (M2a-RDN): stored change-history results can hold the DN of an earlier move, so the
+// Upgrade proof for 0130 (M2a-RDN): stored change-history results can hold the DN of an earlier move, so the
 // upgrade expires those runs and their exports in every tenant and leaves every other report's alone.
-func TestMigration0129UpgradeExpiresChangeHistoryResults(t *testing.T) {
+func TestMigration0130UpgradeExpiresChangeHistoryResults(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		ctx := context.Background()
 		d := s.NewDatabase(t)
-		if err := d.Apply(ctx, sequence(t, func(n string) bool { return n < "0129" })); err != nil {
+		if err := d.Apply(ctx, sequence(t, func(n string) bool { return n < "0130" })); err != nil {
 			t.Fatal(err)
 		}
 		a, err := d.Admin(ctx)
@@ -327,7 +327,7 @@ VALUES ($1::uuid, $2::uuid, $3::uuid, 'csv', 'queued', $3::uuid, '{}', 'k', now(
 			seed(tid, tenant, 6, "usr-01", "succeeded", "succeeded")
 			seed(tid, tenant, 7, "usr-01", "queued", "queued")
 		}
-		if err := d.Apply(ctx, sequence(t, func(n string) bool { return n >= "0129" })); err != nil {
+		if err := d.Apply(ctx, sequence(t, func(n string) bool { return n >= "0130" })); err != nil {
 			t.Fatalf("upgrade of a database with stored reports: %v", err)
 		}
 		state := func(table, rid string) (st string, due bool) {
