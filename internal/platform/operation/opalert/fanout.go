@@ -27,10 +27,10 @@ const (
 
 	FanOutInterval = time.Minute
 	WatchInterval  = 5 * time.Minute
-	// PendingThreshold is how long an alert may wait for its Deliveries before that is audited.
+	// PendingThreshold is how long an alert may wait for its mail to be sent before that is audited.
 	PendingThreshold = 15 * time.Minute
 
-	// KindPendingOverTime audits an alert that was not handed to delivery within PendingThreshold.
+	// KindPendingOverTime audits an alert whose mail was not all sent within PendingThreshold.
 	KindPendingOverTime audit.Kind = "operation.security_alert_pending_over_threshold"
 
 	CodeFailed  = "security_alert_failed"
@@ -47,7 +47,8 @@ type Owners interface {
 }
 
 // FanOut hands each recorded alert to delivery, one Delivery per tenant-owner. An alert's delivered_at
-// says its Deliveries are queued; what becomes of each is the dispatcher's to audit.
+// says its Deliveries are queued, not that any mail left: Watch checks that and stamps settled_at once
+// every one was sent.
 type FanOut struct {
 	DB         *store.DB
 	Deliveries *delivery.Deliveries
@@ -98,18 +99,29 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid AND delivered_at IS NULL FOR UPDATE
 	return err
 }
 
-// Watch audits, once per alert, those still undelivered after PendingThreshold. It has its own cadence
-// so that a stopped or failing fan-out is seen. It returns how many it audited.
+// Watch looks at each alert once it is PendingThreshold old: one whose mail was all sent is stamped
+// settled_at; any other (no owner, still queued or retrying, given up) is audited, once. It has its own
+// cadence so that a stopped fan-out or dispatcher is seen. It returns how many it audited.
 func (f *FanOut) Watch(ctx context.Context, t tenant.ID) (int, error) {
 	n := 0
 	err := f.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
 		ids, err := collectIDs(tx.Query(ctx, `SELECT id::text FROM public.security_alerts
-WHERE tenant_id = $1::uuid AND delivered_at IS NULL AND pending_audited_at IS NULL AND created_at <= now() - make_interval(secs => $2)
+WHERE tenant_id = $1::uuid AND pending_audited_at IS NULL AND settled_at IS NULL AND created_at <= now() - make_interval(secs => $2)
 ORDER BY created_at, id LIMIT $3 FOR UPDATE SKIP LOCKED`, t.String(), PendingThreshold.Seconds(), batch))
 		if err != nil {
 			return err
 		}
 		for _, id := range ids {
+			total, open, givenUp, err := f.Deliveries.SourceCounts(ctx, tx, delivery.SourceRef{Kind: SourceKind, ID: id})
+			if err != nil {
+				return err
+			}
+			if settled(total, open, givenUp) {
+				if _, err := tx.Exec(ctx, `UPDATE public.security_alerts SET settled_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), id); err != nil {
+					return err
+				}
+				continue
+			}
 			if _, err := tx.Exec(ctx, `UPDATE public.security_alerts SET pending_audited_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), id); err != nil {
 				return err
 			}
@@ -118,8 +130,8 @@ ORDER BY created_at, id LIMIT $3 FOR UPDATE SKIP LOCKED`, t.String(), PendingThr
 				Component: "operation", Outcome: audit.Failure, Reason: "not delivered within the threshold"}); err != nil {
 				return err
 			}
+			n++
 		}
-		n = len(ids)
 		return nil
 	})
 	if err != nil {
@@ -127,6 +139,9 @@ ORDER BY created_at, id LIMIT $3 FOR UPDATE SKIP LOCKED`, t.String(), PendingThr
 	}
 	return n, nil
 }
+
+// settled says an alert's mail is done with: it has Deliveries and the relay accepted every one.
+func settled(total, open, givenUp int) bool { return total > 0 && open == 0 && givenUp == 0 }
 
 // collectIDs reads a one-column result of ids.
 func collectIDs(rows store.Rows, err error) ([]string, error) {

@@ -3,7 +3,7 @@
 -- NOTE: the number 0130 is a placeholder; it is taken at landing.
 --
 --   security_alerts      one row per alert, inserted in the transaction that decides what it is about.
---                        dedupe_key makes a repeat a no-op. Only the two delivery stamps ever change.
+--                        dedupe_key makes a repeat a no-op. Only the three delivery stamps ever change.
 --   security_alert_acks  one tenant owner hiding one alert from their own view. Insert-only. alert_id has
 --                        no foreign key: the AN-8 given-up notices are acknowledged here too.
 --
@@ -29,11 +29,14 @@ CREATE TABLE public.security_alerts (
   created_at timestamptz NOT NULL DEFAULT now(),
   delivered_at timestamptz,
   pending_audited_at timestamptz,
+  settled_at timestamptz,
   PRIMARY KEY (tenant_id, id),
   UNIQUE (tenant_id, dedupe_key)
 );
 CREATE INDEX security_alerts_newest ON public.security_alerts (tenant_id, created_at DESC);
 CREATE INDEX security_alerts_undelivered ON public.security_alerts (tenant_id, created_at) WHERE delivered_at IS NULL;
+CREATE INDEX security_alerts_unsettled ON public.security_alerts (tenant_id, created_at)
+  WHERE pending_audited_at IS NULL AND settled_at IS NULL;
 
 -- write-class: security_alert_acks system
 CREATE TABLE public.security_alert_acks (
@@ -63,9 +66,10 @@ CREATE FUNCTION public.security_alerts_guard() RETURNS trigger
   SET search_path = pg_catalog
 AS $fn$
 BEGIN
-  IF (to_jsonb(NEW) - 'delivered_at' - 'pending_audited_at') IS DISTINCT FROM (to_jsonb(OLD) - 'delivered_at' - 'pending_audited_at')
+  IF (to_jsonb(NEW) - 'delivered_at' - 'pending_audited_at' - 'settled_at') IS DISTINCT FROM (to_jsonb(OLD) - 'delivered_at' - 'pending_audited_at' - 'settled_at')
      OR (OLD.delivered_at IS NOT NULL AND NEW.delivered_at IS DISTINCT FROM OLD.delivered_at)
-     OR (OLD.pending_audited_at IS NOT NULL AND NEW.pending_audited_at IS DISTINCT FROM OLD.pending_audited_at) THEN
+     OR (OLD.pending_audited_at IS NOT NULL AND NEW.pending_audited_at IS DISTINCT FROM OLD.pending_audited_at)
+     OR (OLD.settled_at IS NOT NULL AND NEW.settled_at IS DISTINCT FROM OLD.settled_at) THEN
     RAISE EXCEPTION 'security_alerts: only the delivery stamps move, once' USING ERRCODE = 'AD403';
   END IF;
   RETURN NEW;

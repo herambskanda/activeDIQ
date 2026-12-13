@@ -15,6 +15,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
 	"github.com/skenzeriq/activediq/internal/platform/notify/dispatchjob"
+	"github.com/skenzeriq/activediq/internal/platform/notify/mail"
 	"github.com/skenzeriq/activediq/internal/platform/notify/mailtest"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/opalert"
@@ -188,6 +189,54 @@ func TestSecurityAlertDeliveryStamps(t *testing.T) {
 		}
 		if n := r.count(t, r.a, `SELECT count(*) FROM public.notify_deliveries WHERE source_kind = 'security_alert'`); n != 2 {
 			t.Fatalf("%d deliveries, want one per alert and owner", n)
+		}
+	})
+}
+
+// Queued is not delivered: at the threshold an alert whose mail has not all left is audited, whether the
+// dispatcher never ran or could not reach a relay; one whose mail was sent is not.
+func TestSecurityAlertWatchSeesUnsentMail(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		r := nmSetup(t, s)
+		r.makeOwners(t, r.a, nmOwner)
+		r.makeOwners(t, r.b, nmOwnerB) // no relay is set for tenant B
+		sink := &recordingSink{}
+		dl, err := delivery.New(sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := &opalert.FanOut{DB: r.db, Deliveries: dl, Owners: rbac.Owners{}, Audit: sink}
+		disp := &delivery.Dispatcher{DB: r.db, Deliveries: dl, Sender: &mail.Sender{Dialer: r.eg}, Accounts: accountMail{},
+			Renderers: map[string]delivery.Renderer{opalert.Purpose: opalert.Renderer{}}}
+		for _, c := range []struct {
+			name, key string
+			tn        tenant.ID
+			dispatch  bool
+			audited   int
+		}{
+			{"queued, never dispatched", "queued", r.b, false, 1},
+			{"no relay", "norelay", r.b, true, 1},
+			{"sent", "sent", r.a, true, 0},
+		} {
+			nmExec(t, r, c.tn, `INSERT INTO public.security_alerts (tenant_id, dedupe_key, reason, severity, operation_id, item_no, step_no, attempt,
+				initiator_ids, dc, source, findings, created_at)
+				VALUES ($1::uuid, $2, 'gate_error', 'high', 'op1', 0, 0, 0, '{}', '', '', '[]', now() - interval '16 minutes')`, c.tn.String(), c.key)
+			if err := f.Deliver(r.ctx, c.tn); err != nil {
+				t.Fatal(err)
+			}
+			if c.dispatch {
+				if _, err := disp.DispatchDue(r.ctx, c.tn, 10); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i, want := range []int{c.audited, 0} {
+				if n, err := f.Watch(r.ctx, c.tn); err != nil || n != want {
+					t.Fatalf("%s: watch %d = %d, %v; want %d", c.name, i, n, err, want)
+				}
+			}
+		}
+		if n := r.count(t, r.a, `SELECT count(*) FROM public.security_alerts WHERE settled_at IS NOT NULL AND pending_audited_at IS NULL`); n != 1 {
+			t.Fatalf("%d settled alerts, want 1", n)
 		}
 	})
 }
