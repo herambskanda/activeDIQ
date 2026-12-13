@@ -322,7 +322,8 @@ type AlertBanner struct {
 	AccountID string    // the break-glass account that was used, or ""
 }
 
-// AlertBanners lists the given-up AN-8 alerts of the tenant, oldest first. The ids in hidden (the ones
+// AlertBanners lists the given-up AN-8 alerts of the tenant, a used break-glass account first and then the
+// newest, one more than a page of 100 so the reader can tell that others wait. The ids in hidden (the ones
 // the reader acknowledged) are left out before the limit, so old ones never crowd out a newer alert. A
 // non-empty only narrows the answer to that alert.
 func (d *AlertDrain) AlertBanners(ctx context.Context, tx store.Tx, t tenant.ID, hidden []string, only string) ([]AlertBanner, error) {
@@ -331,7 +332,7 @@ func (d *AlertDrain) AlertBanners(ctx context.Context, tx store.Tx, t tenant.ID,
 	}
 	rows, err := tx.Query(ctx, `SELECT id::text, event, created_at, coalesce(subject_id::text, '') FROM public.authn_authority_notices
 WHERE tenant_id = $1::uuid AND given_up_at IS NOT NULL AND acknowledged_at IS NULL AND event IN ($2, $3)
-  AND NOT (id::text = ANY($4::text[])) AND ($5 = '' OR id::text = $5) ORDER BY given_up_at LIMIT 100`,
+  AND NOT (id::text = ANY($4::text[])) AND ($5 = '' OR id::text = $5) ORDER BY (event = $2) DESC, created_at DESC, id LIMIT 101`,
 		t.String(), EventBreakGlassUsed, EventBreakGlassFailures, append([]string{}, hidden...), only)
 	if err != nil {
 		return nil, err

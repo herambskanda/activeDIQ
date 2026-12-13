@@ -126,9 +126,32 @@ type listed struct {
 	Permit Permit
 }
 
-// list is what principal has not acknowledged. The acknowledged rows are filtered out before the limit.
+// page merges the sources into what one reader is shown: without the alerts they acknowledged, critical
+// first and then newest, at most pageSize; more says that others wait behind them. The sources' queries
+// leave the acknowledged out before their own limit too, so old ones never crowd out a newer alert.
+func page(acked []string, sources ...[]Alert) (out []Alert, more bool) {
+	hidden := make(map[string]bool, len(acked))
+	for _, id := range acked {
+		hidden[id] = true
+	}
+	for _, src := range sources {
+		for _, a := range src {
+			if !hidden[a.ID] {
+				out = append(out, a)
+			}
+		}
+	}
+	slices.SortStableFunc(out, order)
+	if len(out) > pageSize {
+		return out[:pageSize], true
+	}
+	return out, false
+}
+
+// list is what principal has not acknowledged. It reads the owners without the owner lock: a poll
+// decides nothing, and the Action checks again under the lock.
 func list(ctx context.Context, tx store.Tx, t tenant.ID, principal string) (out []listed, more bool, err error) {
-	owners, err := rbac.Owners{}.TenantOwners(ctx, tx, t)
+	owners, err := rbac.Owners{}.Holders(ctx, tx, t)
 	if err != nil {
 		return nil, false, err
 	}
@@ -154,12 +177,12 @@ ORDER BY (a.severity = 'critical') DESC, a.created_at DESC, a.id LIMIT $3`, t.St
 	if err != nil {
 		return nil, false, fmt.Errorf("securityalerts: listing sign-in alerts: %w", err)
 	}
-	for _, b := range banners {
-		alerts = append(alerts, signIn(b))
+	signIns := make([]Alert, len(banners))
+	for i, b := range banners {
+		signIns[i] = signIn(b)
 	}
-	slices.SortStableFunc(alerts, order)
-	more = len(alerts) > pageSize
-	for _, a := range alerts[:min(len(alerts), pageSize)] {
+	merged, more := page(hidden, alerts, signIns)
+	for _, a := range merged {
 		out = append(out, listed{Alert: a, Permit: permit(a, principal, owners)})
 	}
 	return out, more, nil

@@ -715,6 +715,7 @@ authz              -> audit, authority, operation/step, store, tenant
 authn              -> audit, authority, notify, operation/step, store, tenant
 operation          -> audit, audit/canon, authn, authority, authz, jobs, notify, operation/step, personal, store, tenant
 operation/opalert  -> audit, authority, jobs, notify, operation, operation/step, store, tenant
+securityalerts     -> audit, authn, authority, authz, operation, operation/step, store, tenant
 module             -> authz, operation
 authz/actions      -> authz, operation, (anything operation may import)
 authn/actions      -> authn, operation, (anything operation may import)
