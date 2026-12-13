@@ -54,7 +54,7 @@ func (h *activationGrant) ConnectionActivated(ctx context.Context, tx store.Tx, 
 	// delegated activation (the lab bootstrap) succeeds and grants nothing.
 	if by.Validate() != nil || by.Requester.Kind != authority.Human || len(by.Via) > 0 {
 		h.log.InfoContext(ctx, "activation grant skipped: the activator is not a person acting directly",
-			"connectionId", string(c.ID), "actorKind", fmt.Sprint(by.Requester.Kind))
+			"tenant_id", tid.String(), "connectionId", string(c.ID), "actorKind", fmt.Sprint(by.Requester.Kind))
 		return nil
 	}
 	if c.DirectoryIdentity == "" {

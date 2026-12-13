@@ -145,7 +145,8 @@ func (x *stored) work() {
 func (x *stored) finishedRun(who string) run.ID {
 	x.t.Helper()
 	r, _, err := x.runs.Create(context.Background(), run.CreateInput{Tenant: x.e.a, Chain: requester(who), DefinitionID: "usr-06",
-		Preset: "modified", Params: jsontext.Value(`{}`)})
+		// 30 days: a rerun made after ResultRetention must still have the change inside its window.
+		Preset: "modified", Params: jsontext.Value(`{"params":{"days":{"days":30}}}`)})
 	if err != nil {
 		x.t.Fatal(err)
 	}
@@ -207,11 +208,7 @@ func (x *stored) surfaces(who string, rid run.ID) map[string]string {
 		x.t.Fatalf("page: %d rows, %v", len(page.Rows), err)
 	}
 	out["page"] = cells(page.Rows)
-	latest, err := x.runs.Latest(ctx, x.e.a, requester(who), "usr-06", "modified", run.WidgetRows)
-	if err != nil || len(latest.Rows) == 0 {
-		x.t.Fatalf("latest: %d rows, %v", len(latest.Rows), err)
-	}
-	out["latest"] = cells(latest.Rows)
+	// run.Latest is not a surface here: usr-06 declares no table widget, and widget rows go through Page.
 	for _, r := range page.Rows {
 		d, err := x.runs.RowDetail(ctx, x.e.a, requester(who), rid, run.RowDetailQuery{RowKey: r.Key})
 		if err != nil {

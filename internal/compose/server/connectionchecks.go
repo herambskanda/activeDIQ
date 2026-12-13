@@ -24,7 +24,7 @@ func startConnectionChecks(ctx context.Context, db *store.DB, k *connectionKerne
 		return fmt.Errorf("server: schedule connection checks: %w", err)
 	}
 	if swept, err := k.Service.SweepStranded(sctx, tid, 0); err != nil {
-		slog.Warn("server: sweep of stranded connection runs incomplete", "tenant", tid.String(), "swept", len(swept), "err", err)
+		slog.Warn("server: sweep of stranded connection runs incomplete", "tenant_id", tid.String(), "swept", len(swept), "err", err)
 	}
 	return nil
 }

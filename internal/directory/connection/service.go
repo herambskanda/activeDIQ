@@ -116,7 +116,7 @@ func (s *Service) ActivateAs(ctx context.Context, tid tenant.ID, id ID, actor au
 		})
 		if aerr != nil {
 			// The caller maps the refusal to a 403 or 409 and never sees this one.
-			slog.Error("connection: refused activation not audited", "tenant", tid.String(), "connection", string(id), "err", aerr)
+			slog.Error("connection: refused activation not audited", "tenant_id", tid.String(), "connection", string(id), "err", aerr)
 		}
 		return VerifyOutcome{}, errors.Join(he.err, aerr)
 	}
@@ -407,7 +407,7 @@ func (s *Service) settle(ctx context.Context, tid tenant.ID, conn Connection, ki
 		if rerr != nil {
 			// The caller maps the refusal to a 403 or 409 and never sees this one. The connection stays
 			// verifying until the stranded-run sweep returns it to draft.
-			slog.Error("connection: refused activation run not recorded", "tenant", tid.String(), "connection", string(conn.ID), "err", rerr)
+			slog.Error("connection: refused activation run not recorded", "tenant_id", tid.String(), "connection", string(conn.ID), "err", rerr)
 		}
 		return VerifyOutcome{}, errors.Join(he.err, rerr)
 	}
