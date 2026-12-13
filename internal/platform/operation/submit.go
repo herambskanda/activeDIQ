@@ -211,6 +211,9 @@ func (r *Runner) SubmitDirectory(ctx context.Context, req Request) (Submission, 
 	if err != nil {
 		return Submission{}, err
 	}
+	if req.IdempotencyKey != "" {
+		r.purgeIdemFpOnSubmit(ctx, req.Tenant)
+	}
 	if dup != nil {
 		return Submission{Operation: step.OperationID(dup.ID), State: dup.State, PlanHash: dup.PlanHash, Hold: dup.Hold, Duplicate: true}, nil
 	}

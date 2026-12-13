@@ -238,7 +238,7 @@ func (r *Runner) verifyApplied(ctx context.Context, t tenant.ID, tx txFunc, c *c
 // Sweep is the backstop for everything a lost job or a crash can leave behind, for one tenant:
 // operations that stopped making progress are re-driven, a finished operation that was never settled is
 // settled, lapsed claims are reconciled, deferred read-backs are re-queued, stale plans are abandoned,
-// plans past their planning deadline are queued for failing, and expired secrets are deleted. It is the body of operation.sweep, and every action is idempotent.
+// plans past their planning deadline are queued for failing, old idempotency fingerprints are nulled, and expired secrets are deleted. It is the body of operation.sweep, and every action is idempotent.
 func (r *Runner) Sweep(ctx context.Context, t tenant.ID, tx txFunc) error {
 	if _, err := r.Reconcile(ctx, t, tx, 50); err != nil {
 		return err
@@ -327,7 +327,7 @@ AND o.state IN ('no_change', 'plan_failed', 'rejected', 'succeeded', 'partially_
 	for _, a := range alerts {
 		r.alert(ctx, a)
 	}
-	return nil
+	return purgeIdemFp(ctx, t, tx, idemFpSweepBatches)
 }
 
 // scanIDs reads the first column of every row as text; the caller passes the constant query's result.
