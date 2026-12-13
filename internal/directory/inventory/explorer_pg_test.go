@@ -122,10 +122,21 @@ func Test_explorer_out_of_scope_child_never_returned(t *testing.T) {
 				t.Fatalf("%v", got)
 			}
 		})
-		t.Run("node and path", func(t *testing.T) {
+		t.Run("node", func(t *testing.T) {
 			for _, n := range []int{nX, nX1} {
 				if v, err := x.node(t, x.a, n); !errors.Is(err, inventory.ErrExplorerNotFound) || len(v.Path) != 0 {
 					t.Fatalf("%d: %+v %v", n, v, err)
+				}
+			}
+		})
+		t.Run("path", func(t *testing.T) {
+			v, err := x.node(t, x.a, nB1)
+			if err != nil || len(v.Path) == 0 {
+				t.Fatalf("%+v %v", v.Path, err)
+			}
+			for _, a := range v.Path {
+				if a.Object == tg(nX) || a.Object == tg(nX1) {
+					t.Fatalf("an out-of-scope object is on the path: %+v", v.Path)
 				}
 			}
 		})

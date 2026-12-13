@@ -175,7 +175,7 @@ func (r *ExplorerReader) Node(ctx context.Context, tx store.Tx, tid tenant.ID, s
 	conns := []string{connection}
 	if connection == "" {
 		var err error
-		if conns, err = r.candidates(ctx, tx, tid, object); err != nil {
+		if conns, err = r.candidates(ctx, tx, object); err != nil {
 			return out, err
 		}
 	}
@@ -204,32 +204,24 @@ func (r *ExplorerReader) Node(ctx context.Context, tx store.Tx, tid tenant.ID, s
 	}
 	out.Node, out.Ambiguous = items[0], found > 1
 	for _, p := range node.Path {
-		out.Path = append(out.Path, ExplorerPathItem{Object: p.Object, Name: explorerName(p.Rdn, p.DisplayName)})
+		out.Path = append(out.Path, scanPathItem(p))
 	}
 	return out, nil
+}
+
+// scanPathItem is the one constructor of ExplorerPathItem (ADR-0011 E3): its only input is a path row ExecTree
+// scanned from the CompileTree statement, which trimmed it.
+func scanPathItem(row reportsql.TreeNodeRow) ExplorerPathItem {
+	return ExplorerPathItem{Object: row.Object, Name: explorerName(row.Rdn, row.DisplayName)}
 }
 
 // noConnection matches no row. A GUID with no live row is still looked up once, in it, so that a missing
 // object costs what a hidden one costs.
 const noConnection = "00000000-0000-0000-0000-000000000000"
 
-func (r *ExplorerReader) candidates(ctx context.Context, tx store.Tx, tid tenant.ID, object string) ([]string, error) {
-	rows, err := tx.Query(ctx, `SELECT connection_id::text FROM public.directory_objects
-		WHERE tenant_id = $1::uuid AND object_guid = $2::uuid AND state = 'live' AND nc_guid IS NOT NULL
-		ORDER BY observed_at DESC, connection_id LIMIT $3`, tid.String(), object, maxExplorerCandidates)
+func (r *ExplorerReader) candidates(ctx context.Context, tx store.Tx, object string) ([]string, error) {
+	out, err := r.src.Connections(ctx, tx, object, maxExplorerCandidates)
 	if err != nil {
-		return nil, fmt.Errorf("inventory: explorer connections: %w", err)
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var c string
-		if err := rows.Scan(&c); err != nil {
-			return nil, fmt.Errorf("inventory: explorer connections: %w", err)
-		}
-		out = append(out, c)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("inventory: explorer connections: %w", err)
 	}
 	if len(out) == 0 {
@@ -269,20 +261,18 @@ func (r *ExplorerReader) SortName(ctx context.Context, tx store.Tx, tid tenant.I
 	if err := r.ready(ctx, tx, tid); err != nil {
 		return "", err
 	}
-	var name string
-	err := tx.QueryRow(ctx, `SELECT lower(rdn) COLLATE "C" FROM public.directory_objects
-		WHERE tenant_id = $1::uuid AND connection_id = $2::uuid AND object_guid = $3::uuid`, tid.String(), connection, object).Scan(&name)
-	if store.IsNoRows(err) {
-		return "", ErrExplorerNotFound
-	}
+	name, found, err := r.src.SortName(ctx, tx, connection, object)
 	if err != nil {
 		return "", fmt.Errorf("inventory: explorer position: %w", err)
+	}
+	if !found {
+		return "", ErrExplorerNotFound
 	}
 	return name, nil
 }
 
-// entries adds the table columns to the rows the tree statement admitted, in one batched read of those rows
-// only. A row that stopped being live in between keeps its tree columns and reads as tier0.
+// entries builds the entries of the rows the tree statement admitted and adds the Tier-0 answer of each, in
+// one batched read keyed by those rows only. A row without an answer reads as tier0.
 //
 // Tier0 fails closed. The stored classifier keeps rows for tier0 objects only, and no row is never "not
 // tier0" (migration 0110), so the one stored fact that says an object is not tier0 is a correlation whose own
@@ -298,48 +288,41 @@ func (r *ExplorerReader) entries(ctx context.Context, tx store.Tx, tid tenant.ID
 	conns, objs := make([]string, len(rows)), make([]string, len(rows))
 	for i, n := range rows {
 		out[i] = ExplorerEntry{Connection: n.Connection, Object: n.Object, Parent: n.Parent, Kind: n.Kind, Name: explorerName(n.Rdn, n.DisplayName),
-			IsContainer: !n.Leaf, HasChildren: n.HasChildren, Tier0: true}
+			IsContainer: !n.Leaf, HasChildren: n.HasChildren, Tier0: true,
+			ObjectClass: n.Class, SAMAccountName: n.SAMAccountName, UPN: n.UPN, Enabled: n.Enabled}
+		if n.WhenChanged != nil {
+			out[i].WhenChanged = n.WhenChanged.UTC()
+		}
 		conns[i], objs[i] = n.Connection, n.Object
 		at[key{n.Connection, n.Object}] = i
 	}
-	rs, err := tx.Query(ctx, `SELECT o.connection_id::text, o.object_guid::text, o.object_class, o.sam_account_name, o.upn, o.enabled, o.when_changed,
+	rs, err := tx.Query(ctx, `SELECT k.connection_id::text, k.object_guid::text,
 			(EXISTS (SELECT 1 FROM public.tier0_designations d
-				WHERE d.tenant_id = o.tenant_id AND d.connection_id = o.connection_id AND d.removed_at IS NULL)
+				WHERE d.tenant_id = $1::uuid AND d.connection_id = k.connection_id AND d.removed_at IS NULL)
 			 OR EXISTS (SELECT 1 FROM public.tier0_verdicts v
-				WHERE v.tenant_id = o.tenant_id AND v.connection_id = o.connection_id AND v.object_guid = o.object_guid)
+				WHERE v.tenant_id = $1::uuid AND v.connection_id = k.connection_id AND v.object_guid = k.object_guid)
 			 OR EXISTS (SELECT 1 FROM public.correlations c
-				WHERE c.tenant_id = o.tenant_id AND c.state <> 'removed' AND c.ad_connection_id = o.connection_id AND c.ad_object_guid = o.object_guid AND c.ad_tier0)
+				WHERE c.tenant_id = $1::uuid AND c.state <> 'removed' AND c.ad_connection_id = k.connection_id AND c.ad_object_guid = k.object_guid AND c.ad_tier0)
 			 OR NOT EXISTS (SELECT 1 FROM public.correlations c
-				WHERE c.tenant_id = o.tenant_id AND c.state <> 'removed' AND c.ad_connection_id = o.connection_id AND c.ad_object_guid = o.object_guid
+				WHERE c.tenant_id = $1::uuid AND c.state <> 'removed' AND c.ad_connection_id = k.connection_id AND c.ad_object_guid = k.object_guid
 				AND c.facts_as_of IS NOT NULL AND c.ad_tier0 = false)) AS tier0
-		FROM public.directory_objects o
-		JOIN unnest($2::uuid[], $3::uuid[]) AS k (connection_id, object_guid)
-		  ON o.connection_id = k.connection_id AND o.object_guid = k.object_guid
-		WHERE o.tenant_id = $1::uuid AND o.state = 'live'`, tid.String(), conns, objs)
+		FROM unnest($2::uuid[], $3::uuid[]) AS k (connection_id, object_guid)`, tid.String(), conns, objs)
 	if err != nil {
-		return nil, fmt.Errorf("inventory: explorer columns: %w", err)
+		return nil, fmt.Errorf("inventory: explorer tier0: %w", err)
 	}
 	defer rs.Close()
 	for rs.Next() {
-		var c, o, class, sam, upn string
-		var enabled *bool
-		var changed *time.Time
+		var c, o string
 		var tier0 bool
-		if err := rs.Scan(&c, &o, &class, &sam, &upn, &enabled, &changed, &tier0); err != nil {
-			return nil, fmt.Errorf("inventory: explorer columns: %w", err)
+		if err := rs.Scan(&c, &o, &tier0); err != nil {
+			return nil, fmt.Errorf("inventory: explorer tier0: %w", err)
 		}
-		i, ok := at[key{c, o}]
-		if !ok {
-			continue
-		}
-		e := &out[i]
-		e.ObjectClass, e.SAMAccountName, e.UPN, e.Enabled, e.Tier0 = class, sam, upn, enabled, tier0
-		if changed != nil {
-			e.WhenChanged = changed.UTC()
+		if i, ok := at[key{c, o}]; ok {
+			out[i].Tier0 = tier0
 		}
 	}
 	if err := rs.Err(); err != nil {
-		return nil, fmt.Errorf("inventory: explorer columns: %w", err)
+		return nil, fmt.Errorf("inventory: explorer tier0: %w", err)
 	}
 	return out, nil
 }

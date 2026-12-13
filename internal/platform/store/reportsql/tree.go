@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -21,11 +22,29 @@ import (
 // Only live rows of AD connections (nc_guid IS NOT NULL) are ever read (X6). A hidden row is absent, never
 // refused: the statements cannot tell "hidden" from "not there" (X5).
 
-// TreeSource names the directory_objects anchor and the five columns the tree reads. inventory registers it
-// once, as it registers datasets and the search source.
+// TreeSource names the directory_objects anchor and the columns the tree reads. inventory registers it
+// once, as it registers datasets and the search source. Every read of directory_objects that AD Explorer
+// makes is in this file (ADR-0011 E3, spec EX1): inventory holds no SQL over that table for the tree.
 type TreeSource struct {
 	objects                        *anchor
 	kind, class, state, rdn, label string
+}
+
+// treeColumns are the columns the statements name themselves: the table columns of an entry and the
+// observation time. NewTreeSource checks them, so a rename in a migration fails at registration.
+var treeColumns = map[string]ColKind{"sam_account_name": KindText, "upn": KindText, "enabled": KindBool,
+	"when_changed": KindTime, "observed_at": KindTime}
+
+// entryColumns are the table columns of one entry, in scan order.
+var entryColumns = []string{"object_class", "sam_account_name", "upn", "enabled", "when_changed"}
+
+// columns renders "alias.c1, alias.c2, ..." for the entry columns.
+func columns(alias string) string {
+	out := make([]string, len(entryColumns))
+	for i, c := range entryColumns {
+		out[i] = alias + "." + c
+	}
+	return strings.Join(out, ", ")
 }
 
 // NewTreeSource checks every identifier against the schema and quotes it once.
@@ -49,8 +68,62 @@ func NewTreeSource(sch Schema, objects report.Anchor, kind, class, state, rdn, d
 		}
 		*c.dst = quote(c.col)
 	}
+	for c, want := range treeColumns {
+		if k, ok := sch.Column(string(objects.Table), c); !ok || k != want {
+			return s, fmt.Errorf("reportsql: tree objects: column %q missing or not %s", c, want)
+		}
+	}
 	s.objects = a
 	return s, nil
+}
+
+// Connections answers the connections an object GUID is live in, newest observation first, at most limit.
+// It draws no scope: the caller looks the object up in each with a scoped TreeNode statement, and the answer
+// never reaches a client.
+func (s TreeSource) Connections(ctx context.Context, tx store.Tx, object string, limit int) ([]string, error) {
+	if s.objects == nil || !validGUID(object) || limit < 1 {
+		return nil, ErrInvalidQuery
+	}
+	a := s.objects
+	sql := CompiledSQL("SELECT t." + a.conn + "::text FROM public." + a.table + " t WHERE t." + a.obj + " = $1::uuid AND " + s.live("t") +
+		" ORDER BY t.observed_at DESC, t." + a.conn + " LIMIT $2")
+	rs, err := tx.Query(ctx, string(sql), object, limit)
+	if err != nil {
+		return nil, wrapErr(ctx, err)
+	}
+	defer rs.Close()
+	var out []string
+	for rs.Next() {
+		var c string
+		if err := rs.Scan(&c); err != nil {
+			return nil, wrapErr(ctx, err)
+		}
+		out = append(out, c)
+	}
+	if err := rs.Err(); err != nil {
+		return nil, wrapErr(ctx, err)
+	}
+	return out, nil
+}
+
+// SortName is the sort key of one row, for a position too long to carry. It draws no scope, because the
+// position may be that of a hidden row: its answer goes back into a statement and never to a client.
+// found is false when the row is gone.
+func (s TreeSource) SortName(ctx context.Context, tx store.Tx, connection, object string) (name string, found bool, err error) {
+	if s.objects == nil || !validGUID(connection) || !validGUID(object) {
+		return "", false, ErrInvalidQuery
+	}
+	a := s.objects
+	sql := CompiledSQL("SELECT " + s.name("t") + " FROM public." + a.table + " t WHERE t.tenant_id = " + tenantExpr +
+		" AND t." + a.conn + " = $1::uuid AND t." + a.obj + " = $2::uuid")
+	err = tx.QueryRow(ctx, string(sql), connection, object).Scan(&name)
+	if store.IsNoRows(err) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, wrapErr(ctx, err)
+	}
+	return name, true, nil
 }
 
 // TreeOp picks one of the three statements.
@@ -186,7 +259,7 @@ func CompileTree(src TreeSource, q TreeQuery) (Query, error) {
 		if q.ContainersOnly {
 			// A range on the index's leaf column, so the scan reads containers only and the work bound
 			// is not spent on leaves.
-			w.WriteString(" AND " + src.leaf("t") + " < true")
+			w.WriteString(" AND " + src.leaf("t") + " <= false")
 		}
 		if af := q.After; af != nil {
 			w.WriteString(" AND (" + src.leaf("t") + ", " + src.name("t") + ", t." + a.obj + ") > (" +
@@ -197,7 +270,7 @@ func CompileTree(src TreeSource, q TreeQuery) (Query, error) {
 		sql = "WITH par AS MATERIALIZED (SELECT 1 FROM " + tbl + " pp WHERE pp.tenant_id = " + tenantExpr + " AND pp." + a.conn + " = " + b.bind("uuid", q.Connection) + " AND pp." + a.obj + " = " + b.bind("uuid", q.Object) +
 			" AND pp." + src.state + " = 'live' AND pp." + a.nc + " IS NOT NULL AND " + b.scopeSQL(a, "pp") + "), " +
 			"base AS MATERIALIZED (SELECT t." + a.conn + " AS connection_id, t." + a.obj + " AS object_guid, t." + a.parent + " AS parent_guid, " +
-			"t." + src.kind + " AS kind, t." + src.rdn + " AS rdn, t." + src.label + " AS display_name, " + src.leaf("t") + " AS leaf, " + src.name("t") + " AS nm, " +
+			"t." + src.kind + " AS kind, t." + src.rdn + " AS rdn, t." + src.label + " AS display_name, " + src.leaf("t") + " AS leaf, " + src.name("t") + " AS nm, " + columns("t") + ", " +
 			b.scopeSQL(a, "t") + " AS ok " +
 			"FROM " + tbl + " t WHERE " + w.String() +
 			" ORDER BY " + src.leaf("t") + ", " + src.name("t") + ", t." + a.obj + " LIMIT " + b.bind("int", q.Examine) + "), " +
@@ -206,7 +279,7 @@ func CompileTree(src TreeSource, q TreeQuery) (Query, error) {
 			"(array_agg(object_guid ORDER BY leaf DESC, nm DESC, object_guid DESC))[1] AS last_guid FROM base), " +
 			"page AS (SELECT * FROM base WHERE ok ORDER BY leaf, nm, object_guid LIMIT " + b.bind("int", q.Limit+1) + ") " +
 			"SELECT m.examined, m.last_leaf, m.last_nm, m.last_guid::text, p.connection_id::text, p.object_guid::text, p.parent_guid::text, p.kind, p.rdn, p.display_name, p.leaf, p.nm, " +
-			"CASE WHEN p.leaf THEN false ELSE " + b.probeSQL(src, "p", probe) + " END " +
+			"CASE WHEN p.leaf THEN false ELSE " + b.probeSQL(src, "p", probe) + " END, " + columns("p") + " " +
 			"FROM meta m LEFT JOIN page p ON TRUE " +
 			"ORDER BY p.leaf, p.nm, p.object_guid"
 	case TreeRoots:
@@ -225,8 +298,8 @@ func CompileTree(src TreeSource, q TreeQuery) (Query, error) {
 		w.WriteString(" AND (t." + a.parent + " IS NULL OR COALESCE((SELECT (p." + src.state + " = 'live' AND p." + a.nc + " IS NOT NULL AND NOT " + b.scopeSQL(a, "p") + ") FROM " + tbl +
 			" p WHERE p.tenant_id = " + tenantExpr + " AND p." + a.conn + " = t." + a.conn + " AND p." + a.obj + " = t." + a.parent + " LIMIT 1), false))")
 		meta.limit = MaxTreeRoots
-		sql = "SELECT r.connection_id::text, r.object_guid::text, NULL::text, r.kind, r.rdn, r.display_name, " + b.probeSQL(src, "r", probe) + " FROM (" +
-			"SELECT t." + a.conn + " AS connection_id, t." + a.obj + " AS object_guid, t." + src.kind + " AS kind, t." + src.rdn + " AS rdn, t." + src.label + " AS display_name, " + src.name("t") + " AS nm " +
+		sql = "SELECT r.connection_id::text, r.object_guid::text, NULL::text, r.kind, r.rdn, r.display_name, " + b.probeSQL(src, "r", probe) + ", " + columns("r") + " FROM (" +
+			"SELECT t." + a.conn + " AS connection_id, t." + a.obj + " AS object_guid, t." + src.kind + " AS kind, t." + src.rdn + " AS rdn, t." + src.label + " AS display_name, " + src.name("t") + " AS nm, " + columns("t") + " " +
 			"FROM " + tbl + " t WHERE " + w.String() +
 			" ORDER BY t." + a.conn + ", " + src.name("t") + ", t." + a.obj + " LIMIT " + b.bind("int", MaxTreeRoots+1) + ") r ORDER BY r.connection_id, r.nm, r.object_guid"
 	case TreeNode:
@@ -236,14 +309,14 @@ func CompileTree(src TreeSource, q TreeQuery) (Query, error) {
 		// n is the node under the scope. The ancestors are read by GUID from the node's own ancestry
 		// (nearest parent first); the path is the run of ancestors, from the nearest, that are live and
 		// admitted. The first one that is not ends it: a hidden ancestor is never named.
-		sql = "WITH n AS (SELECT t." + a.conn + " AS connection_id, t." + a.obj + " AS object_guid, t." + a.parent + " AS parent_guid, t." + src.kind + " AS kind, t." + src.rdn + " AS rdn, t." + src.label + " AS display_name, t." + a.anc + " AS anc, " + src.leaf("t") + " AS leaf " +
+		sql = "WITH n AS (SELECT t." + a.conn + " AS connection_id, t." + a.obj + " AS object_guid, t." + a.parent + " AS parent_guid, t." + src.kind + " AS kind, t." + src.rdn + " AS rdn, t." + src.label + " AS display_name, t." + a.anc + " AS anc, " + src.leaf("t") + " AS leaf, " + columns("t") + " " +
 			"FROM " + tbl + " t WHERE t." + a.conn + " = " + b.bind("uuid", q.Connection) + " AND t." + a.obj + " = " + b.bind("uuid", q.Object) + " AND " + src.live("t") + " AND " + b.scopeSQL(a, "t") + "), " +
 			"anc AS (SELECT u.ord, c." + a.obj + " AS object_guid, c." + a.parent + " AS parent_guid, c." + src.kind + " AS kind, c." + src.rdn + " AS rdn, c." + src.label + " AS display_name, " +
 			"(c." + a.obj + " IS NOT NULL AND " + src.live("c") + " AND " + b.scopeSQL(a, "c") + ") AS ok " +
 			"FROM n CROSS JOIN LATERAL unnest(n.anc) WITH ORDINALITY AS u(guid, ord) LEFT JOIN " + tbl + " c ON c.tenant_id = " + tenantExpr + " AND c." + a.conn + " = n.connection_id AND c." + a.obj + " = u.guid), " +
 			"cut AS (SELECT COALESCE(min(ord) FILTER (WHERE NOT COALESCE(ok, false)), 9223372036854775807) AS c FROM anc) " +
-			"SELECT 0::bigint AS ord, n.connection_id::text, n.object_guid::text, CASE WHEN (SELECT c FROM cut) > 1 THEN n.parent_guid::text END, n.kind, n.rdn, n.display_name, n.leaf, CASE WHEN n.leaf THEN false ELSE " + b.probeSQL(src, "n", probe) + " END FROM n " +
-			"UNION ALL SELECT anc.ord, n.connection_id::text, anc.object_guid::text, CASE WHEN anc.ord + 1 < (SELECT c FROM cut) THEN anc.parent_guid::text END, anc.kind, anc.rdn, anc.display_name, false, true FROM anc CROSS JOIN n WHERE anc.ord < (SELECT c FROM cut) " +
+			"SELECT 0::bigint AS ord, n.connection_id::text, n.object_guid::text, CASE WHEN (SELECT c FROM cut) > 1 THEN n.parent_guid::text END, n.kind, n.rdn, n.display_name, n.leaf, CASE WHEN n.leaf THEN false ELSE " + b.probeSQL(src, "n", probe) + " END, " + columns("n") + " FROM n " +
+			"UNION ALL SELECT anc.ord, n.connection_id::text, anc.object_guid::text, CASE WHEN anc.ord + 1 < (SELECT c FROM cut) THEN anc.parent_guid::text END, anc.kind, anc.rdn, anc.display_name, false, true, NULL::text, NULL::text, NULL::text, NULL::boolean, NULL::timestamptz FROM anc CROSS JOIN n WHERE anc.ord < (SELECT c FROM cut) " +
 			"ORDER BY ord DESC"
 	default:
 		return Query{}, ErrInvalidQuery
@@ -285,6 +358,10 @@ type TreeNodeRow struct {
 	HasChildren                bool
 	// Name is the sort key of the row, the value a TreeAfter carries.
 	Name string
+	// The table columns, of a page row, a root and the node; a path row has none.
+	Class, SAMAccountName, UPN string
+	Enabled                    *bool
+	WhenChanged                *time.Time
 }
 
 // TreeResult is the answer.
@@ -325,13 +402,18 @@ func ExecTree(ctx context.Context, tx store.Tx, q Query) (TreeResult, error) {
 		for rs.Next() {
 			var conn, obj, parent, kind, rdn, disp, nm *string
 			var leaf, hc *bool
-			if err := rs.Scan(&examined, &lastLeaf, &lastNm, &lastGuid, &conn, &obj, &parent, &kind, &rdn, &disp, &leaf, &nm, &hc); err != nil {
+			var class, sam, upn *string
+			var enabled *bool
+			var changed *time.Time
+			if err := rs.Scan(&examined, &lastLeaf, &lastNm, &lastGuid, &conn, &obj, &parent, &kind, &rdn, &disp, &leaf, &nm, &hc,
+				&class, &sam, &upn, &enabled, &changed); err != nil {
 				return res, wrapErr(ctx, err)
 			}
 			if obj == nil {
 				continue
 			}
-			all = append(all, TreeNodeRow{Connection: *conn, Object: *obj, Parent: deref(parent), Kind: *kind, Rdn: *rdn, DisplayName: *disp, Leaf: *leaf, HasChildren: *hc, Name: *nm})
+			all = append(all, TreeNodeRow{Connection: *conn, Object: *obj, Parent: deref(parent), Kind: *kind, Rdn: *rdn, DisplayName: *disp, Leaf: *leaf, HasChildren: *hc, Name: *nm,
+				Class: deref(class), SAMAccountName: deref(sam), UPN: deref(upn), Enabled: enabled, WhenChanged: changed})
 		}
 		if err := rs.Err(); err != nil {
 			return res, wrapErr(ctx, err)
@@ -354,7 +436,8 @@ func ExecTree(ctx context.Context, tx store.Tx, q Query) (TreeResult, error) {
 		for rs.Next() {
 			var r TreeNodeRow
 			var parent *string
-			if err := rs.Scan(&r.Connection, &r.Object, &parent, &r.Kind, &r.Rdn, &r.DisplayName, &r.HasChildren); err != nil {
+			if err := rs.Scan(&r.Connection, &r.Object, &parent, &r.Kind, &r.Rdn, &r.DisplayName, &r.HasChildren,
+				&r.Class, &r.SAMAccountName, &r.UPN, &r.Enabled, &r.WhenChanged); err != nil {
 				return res, wrapErr(ctx, err)
 			}
 			r.Parent = deref(parent)
@@ -370,11 +453,13 @@ func ExecTree(ctx context.Context, tx store.Tx, q Query) (TreeResult, error) {
 		for rs.Next() {
 			var ord int64
 			var r TreeNodeRow
-			var obj, parent *string
-			if err := rs.Scan(&ord, &r.Connection, &obj, &parent, &r.Kind, &r.Rdn, &r.DisplayName, &r.Leaf, &r.HasChildren); err != nil {
+			var obj, parent, class, sam, upn *string
+			if err := rs.Scan(&ord, &r.Connection, &obj, &parent, &r.Kind, &r.Rdn, &r.DisplayName, &r.Leaf, &r.HasChildren,
+				&class, &sam, &upn, &r.Enabled, &r.WhenChanged); err != nil {
 				return res, wrapErr(ctx, err)
 			}
 			r.Object, r.Parent = deref(obj), deref(parent)
+			r.Class, r.SAMAccountName, r.UPN = deref(class), deref(sam), deref(upn)
 			if ord == 0 {
 				res.Found = true
 				res.Rows = append(res.Rows, r)
