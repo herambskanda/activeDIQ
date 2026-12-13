@@ -36,7 +36,7 @@ type MembersView struct {
 
 // GroupMemberReader is inventory.ObjectReader's member read.
 type GroupMemberReader interface {
-	ReadGroupMembers(ctx context.Context, tx store.Tx, tid tenant.ID, scope authz.ReadScope, req inventory.GroupMembersRequest) (inventory.GroupMembers, error)
+	ReadGroupMembers(ctx context.Context, tx store.Tx, tid tenant.ID, scope authz.ReadScope, now time.Time, req inventory.GroupMembersRequest) (inventory.GroupMembers, error)
 }
 
 var _ GroupMemberReads = ObjectService{}
@@ -63,14 +63,15 @@ func (s ObjectService) Members(ctx context.Context, c MembersCall) (MembersView,
 		return MembersView{}, fmt.Errorf("directory: group members read scope: %w", err)
 	}
 	var m inventory.GroupMembers
+	now := s.Now()
 	err = s.DB.WithTenant(ctx, c.Tenant, func(ctx context.Context, tx store.Tx) (err error) {
-		m, err = s.MemberReader.ReadGroupMembers(ctx, tx, c.Tenant, scope, req)
+		m, err = s.MemberReader.ReadGroupMembers(ctx, tx, c.Tenant, scope, now, req)
 		return err
 	})
 	if err != nil {
 		return MembersView{}, err
 	}
-	res, err := s.Fresh.Freshness(ctx, c.Tenant, inventory.FreshnessQuery{Connections: []inventory.ConnectionID{inventory.ConnectionID(m.Connection)}, Now: s.Now()})
+	res, err := s.Fresh.Freshness(ctx, c.Tenant, inventory.FreshnessQuery{Connections: []inventory.ConnectionID{inventory.ConnectionID(m.Connection)}, Now: now})
 	if err != nil {
 		return MembersView{}, fmt.Errorf("directory: group members freshness: %w", err)
 	}

@@ -20,7 +20,7 @@ func (e *env) readMembers(t *testing.T, r *inventory.ObjectReader, tid tenant.ID
 	t.Helper()
 	var m inventory.GroupMembers
 	err := e.tx(t, tid, func(ctx context.Context, tx store.Tx) (err error) {
-		m, err = r.ReadGroupMembers(ctx, tx, tid, scope, req)
+		m, err = r.ReadGroupMembers(ctx, tx, tid, scope, hBase, req)
 		return
 	})
 	return m, err

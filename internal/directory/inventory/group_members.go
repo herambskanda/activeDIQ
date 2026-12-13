@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/report"
@@ -50,8 +51,9 @@ var groupMemberCols = []report.ColumnID{"member_guid", "member_name", "member_ki
 
 // ReadGroupMembers answers the members of one group, trimmed to scope by the report compiler over the groups
 // and group_members datasets (no scope SQL here). The first statement decides admission, so a group that is
-// missing, hidden, of another tenant or not a group is ErrObjectNotFound and no member is read.
-func (r *ObjectReader) ReadGroupMembers(ctx context.Context, tx store.Tx, tid tenant.ID, scope authz.ReadScope, req GroupMembersRequest) (GroupMembers, error) {
+// missing, hidden, of another tenant or not a group is ErrObjectNotFound and no member is read. now is the
+// instant the derived states are evaluated at.
+func (r *ObjectReader) ReadGroupMembers(ctx context.Context, tx store.Tx, tid tenant.ID, scope authz.ReadScope, now time.Time, req GroupMembersRequest) (GroupMembers, error) {
 	if r == nil {
 		return GroupMembers{}, ErrNotConfigured
 	}
@@ -62,7 +64,7 @@ func (r *ObjectReader) ReadGroupMembers(ctx context.Context, tx store.Tx, tid te
 	if req.Connection != nil {
 		terms = append(terms, report.Cmp{Column: "connection_id", Op: report.OpEq, Value: report.GUIDV(*req.Connection)})
 	}
-	groups, err := execDataset(ctx, tx, scope, r.byKind[ObjectKindGroups], "group-members-counts", groupCountCols, terms,
+	groups, err := execDataset(ctx, tx, scope, now, r.byKind[ObjectKindGroups], "group-members-counts", groupCountCols, terms,
 		[]report.SortKey{{Column: "observed_at", Dir: report.Desc}}, maxObjectRows)
 	if err != nil {
 		return GroupMembers{}, err
@@ -94,7 +96,7 @@ func (r *ObjectReader) ReadGroupMembers(ctx context.Context, tx store.Tx, tid te
 	if !req.Effective {
 		mterms = append(mterms, report.Cmp{Column: "depth", Op: report.OpEq, Value: report.IntV(1)})
 	}
-	rows, err := execDataset(ctx, tx, scope, r.members, "group-members-list", groupMemberCols, mterms,
+	rows, err := execDataset(ctx, tx, scope, now, r.members, "group-members-list", groupMemberCols, mterms,
 		[]report.SortKey{{Column: "member_name", Dir: report.Asc}}, GroupMembersCap+1)
 	if err != nil {
 		return GroupMembers{}, err
@@ -132,7 +134,7 @@ func memberFromRow(row report.Row) GroupMember {
 }
 
 // execDataset runs one private, unregistered definition over a dataset through the report compiler.
-func execDataset(ctx context.Context, tx store.Tx, scope authz.ReadScope, od objectDataset, id string, cols []report.ColumnID,
+func execDataset(ctx context.Context, tx store.Tx, scope authz.ReadScope, now time.Time, od objectDataset, id string, cols []report.ColumnID,
 	terms []report.Expr, sort []report.SortKey, limit int) ([]report.Row, error) {
 	def := report.Definition{ID: report.DefinitionID(id), Version: 1, Category: report.CategoryGroups, Title: "Group members", Dataset: od.src.ID,
 		Columns: cols, Presets: []report.Preset{{ID: "one", Where: report.And{Terms: terms}, Sort: sort}}}
@@ -140,7 +142,7 @@ func execDataset(ctx context.Context, tx store.Tx, scope authz.ReadScope, od obj
 	if err != nil {
 		return nil, fmt.Errorf("inventory: group members: %w", err)
 	}
-	cq, err := reportsql.Compile(rq, od.ds, scope, reportsql.Inputs{Limit: limit})
+	cq, err := reportsql.Compile(rq, od.ds, scope, reportsql.Inputs{Now: now, Limit: limit})
 	if err != nil {
 		return nil, fmt.Errorf("inventory: group members: %w", err)
 	}
