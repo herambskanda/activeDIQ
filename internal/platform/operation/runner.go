@@ -105,6 +105,11 @@ type Config struct {
 	// SweepEvery is the cadence of operation.sweep (ADR-0005 amendment M2b-F4K P5); default DefaultSweepEvery.
 	// A seeded chain (SeedSweep) must use the same value as the running Runner.
 	SweepEvery time.Duration
+	// PlanTimeout cuts an inline plan (preauth, Plan and the per-target checks); default DefaultPlanTimeout.
+	// PlanDeadline is when the sweeper fails a row still planning; default DefaultPlanDeadline. It must
+	// exceed the longest a live plan can run by a margin (ADR-0005 amendment M2b-F4K P6).
+	PlanTimeout  time.Duration
+	PlanDeadline time.Duration
 
 	// OnApplied, when set, is called in the transaction that records a step as applied, with what the step
 	// wrote (T-2591: the change history links an observed change to the operation behind it). It sees names
@@ -185,6 +190,15 @@ func NewRunner(cfg Config) (*Runner, error) {
 	}
 	if cfg.SweepEvery <= 0 {
 		cfg.SweepEvery = DefaultSweepEvery
+	}
+	if cfg.PlanTimeout <= 0 {
+		cfg.PlanTimeout = DefaultPlanTimeout
+	}
+	if cfg.PlanDeadline <= 0 {
+		cfg.PlanDeadline = DefaultPlanDeadline
+	}
+	if least := max(cfg.PlanTimeout, planJobTimeout) + planDeadlineMargin; cfg.PlanDeadline < least {
+		return nil, fmt.Errorf("%w: PlanDeadline must be at least %s, or a live plan could be failed", ErrInvalid, least)
 	}
 	rn := &Runner{cfg: cfg, sleep: time.Sleep}
 	if cfg.Jobs != nil {

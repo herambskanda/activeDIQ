@@ -257,7 +257,7 @@ func (u *run) insertOp(ctx context.Context, tx store.Tx, hold HoldReason, ref st
 VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8::jsonb, 'draft', $9, $10, $11, $12, $13::uuid, $14)`,
 		u.req.Tenant.String(), string(u.req.Operation), string(u.d.ID), u.d.Version, u.req.Origin, string(u.req.Actor.Requester.ID),
 		string(u.req.Actor.Requester.Kind), string(via), u.planHash, input, holdArg, u.req.FreshStepUp, undoOf, reqRef); err != nil {
-		return fmt.Errorf("operation: creating operation: %w", err)
+		return insertOpError(err)
 	}
 	return nil
 }
@@ -589,7 +589,8 @@ func undoChecksTx(ctx context.Context, tx store.Tx, t tenant.ID, id string, lock
 	}
 	var one int
 	err = tx.QueryRow(ctx, `SELECT 1 FROM public.operations
-WHERE tenant_id = $1::uuid AND undo_of = $2::uuid AND state IN ('awaiting_approval', 'approved', 'queued', 'running', 'succeeded') LIMIT 1`,
+WHERE tenant_id = $1::uuid AND undo_of = $2::uuid
+AND state IN ('draft', 'planning', 'planned', 'awaiting_approval', 'approved', 'queued', 'running', 'cancelling', 'succeeded') LIMIT 1`,
 		t.String(), id).Scan(&one)
 	if err == nil {
 		return &NotUndoableError{Code: UndoAlreadyUndone}

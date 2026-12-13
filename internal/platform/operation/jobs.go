@@ -12,12 +12,15 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/store"
 )
 
+// planJobTimeout bounds one chunked-plan job; Config.PlanDeadline stays above it.
+const planJobTimeout = 10 * time.Minute
+
 // registerJobs registers the job kinds of the persisted path (ADR-0005 rule 6). All are ManagedTx kinds:
 // a body never holds a transaction across a directory call. The job is only a driver; the state lives
 // in the operation_steps rows, so a lost job is re-driven by the sweeper and a duplicate is harmless.
 func (r *Runner) registerJobs(reg *jobs.Registry) error {
 	kinds := []jobs.Kind{
-		{Name: JobPlan, Timeout: 10 * time.Minute, Mode: jobs.ModeManagedTx,
+		{Name: JobPlan, Timeout: planJobTimeout, Mode: jobs.ModeManagedTx,
 			ValidateArgs: func(a jsontext.Value) error { return decodeArgs(a, &planArgs{}) },
 			RunManaged: func(ctx context.Context, run jobs.TenantTx, c jobs.Claimed) error {
 				var a planArgs

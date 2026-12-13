@@ -182,52 +182,31 @@ func (r *Runner) SubmitDirectory(ctx context.Context, req Request) (Submission, 
 	if err := r.preauthLive(ctx, pre, d, seed, rs); err != nil {
 		return Submission{}, u.auditPreauthRefusal(ctx, err)
 	}
-	seedPins, seedDSAs := pinColumns(seed)
+	row := directoryOpRow{Tenant: req.Tenant, ID: opID, Action: d.ID, Version: d.Version, Origin: req.Origin, Actor: req.Actor,
+		MaxObjects: req.MaxObjects, StepUpFresh: req.FreshStepUp, IdempotencyKey: req.IdempotencyKey, UndoOf: req.UndoOf,
+		UndoNeededApproval: req.UndoNeededApproval, Seed: seed}
+	if !d.SecretInput {
+		row.Input = req.Input
+	}
 
 	// Draft -> planning, in one transaction. A repeated idempotency key returns the first operation.
 	var dup *opRecord
 	err = r.cfg.DB.WithTenant(ctx, req.Tenant, func(ctx context.Context, tx store.Tx) error {
-		via, _ := json.Marshal(nonNilPrincipals(req.Actor.Via), json.Deterministic(true))
-		var input any
-		if !d.SecretInput {
-			input = []byte(req.Input)
+		created, err := r.insertDirectoryOp(ctx, tx, row)
+		if err != nil || created {
+			return err
 		}
-		valid := time.Hour
-		var key any
-		if req.IdempotencyKey != "" {
-			key = req.IdempotencyKey
+		var existing string
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM public.operations WHERE tenant_id = $1::uuid AND requester_id = $2 AND idempotency_key = $3`,
+			req.Tenant.String(), string(req.Actor.Requester.ID), req.IdempotencyKey).Scan(&existing); err != nil {
+			return fmt.Errorf("operation: reading earlier submission: %w", err)
 		}
-		var maxObj any
-		if req.MaxObjects > 0 {
-			maxObj = req.MaxObjects
-		}
-		var id string
-		err := tx.QueryRow(ctx, `INSERT INTO public.operations (tenant_id, id, action_id, action_version, origin, requester_id,
-  requester_kind, via, state, plan_valid_until, input, max_objects, step_up_fresh, idempotency_key, hold_reason,
-  pins, dsa_guids, pin_exact)
-VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8::jsonb, 'draft', now() + $9 * interval '1 millisecond', $10, $11, $12, $13,
-  CASE WHEN $14 THEN 'undo_needed_approval' END, $15::jsonb, $16::jsonb, $17)
-ON CONFLICT (tenant_id, requester_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
-RETURNING id::text`, req.Tenant.String(), opID, string(d.ID), d.Version, req.Origin, string(req.Actor.Requester.ID),
-			string(req.Actor.Requester.Kind), string(via), valid.Milliseconds(), input, maxObj, req.FreshStepUp, key,
-			req.UndoNeededApproval, seedPins, seedDSAs, seed.Exact()).Scan(&id)
-		if store.IsNoRows(err) {
-			var existing string
-			if err := tx.QueryRow(ctx, `SELECT id::text FROM public.operations WHERE tenant_id = $1::uuid AND requester_id = $2 AND idempotency_key = $3`,
-				req.Tenant.String(), string(req.Actor.Requester.ID), req.IdempotencyKey).Scan(&existing); err != nil {
-				return fmt.Errorf("operation: reading earlier submission: %w", err)
-			}
-			rec, err := loadOp(ctx, tx, req.Tenant, existing, false)
-			if err != nil {
-				return err
-			}
-			dup = &rec
-			return nil
-		}
+		rec, err := loadOp(ctx, tx, req.Tenant, existing, false)
 		if err != nil {
-			return fmt.Errorf("operation: creating operation: %w", err)
+			return err
 		}
-		return setOperationState(ctx, tx, req.Tenant, opID, OpDraft, OpPlanning)
+		dup = &rec
+		return nil
 	})
 	if err != nil {
 		return Submission{}, err
