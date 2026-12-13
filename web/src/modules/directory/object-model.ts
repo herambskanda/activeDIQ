@@ -26,11 +26,11 @@ export function objectRouteOf(
   return { kind: "users", guid: m[2].toLowerCase() };
 }
 
-export type ObjectTab = "overview" | "attributes";
+export type ObjectTab = "overview" | "attributes" | "history";
 
 /** The tab in the address bar; an unknown or unbuilt one is the Overview. */
 export function objectTabOf(raw: string | null): ObjectTab {
-  return raw === "attributes" ? "attributes" : "overview";
+  return raw === "attributes" || raw === "history" ? raw : "overview";
 }
 
 export type ObjectFailureKind =

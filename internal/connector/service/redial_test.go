@@ -373,6 +373,19 @@ func TestRedialRefusedCredentialDoesNotHammerTheDC(t *testing.T) {
 	if f.opens.Load() != 2 {
 		t.Fatalf("opens = %d, want no bind after a refusal, however long the wait", f.opens.Load())
 	}
+	// The CC-DESC-05 cache is for unreachable DCs only: a latched credential refuses Describe too.
+	wantUnreachable(t, everyCall["Describe"](context.Background(), f.r))
+}
+
+// CC-DESC-05: with no DC reachable, Describe is answered by the dead session's cache.
+func TestRedialDescribeAnswersFromTheDeadSessionWhenUnreachable(t *testing.T) {
+	f := newFixture(t)
+	f.set(func() { f.fail = errors.New("no DC reachable") })
+	f.session(0).dead.Store(true)
+	wantUnreachable(t, f.read(context.Background()))
+	if err := everyCall["Describe"](context.Background(), f.r); err != nil {
+		t.Fatalf("Describe = %v, want the cached answer", err)
+	}
 }
 
 func TestRedialRefusesAnotherDirectory(t *testing.T) {

@@ -17,7 +17,7 @@ import (
 // Every permission a built-in role holds and every module-declared one is in the catalogue, sorted and unique.
 func TestPermissionCatalogueIsComplete(t *testing.T) {
 	c := bootedCatalogue()
-	for _, p := range append([]string{"directory.read", "siem.destination.read", "operation.approve", "objects.user.delete"}, "connections.takeover.attest", "reports.run", "reports.export", "reports.schedule", "reports.schedule.manage_all", "reports.deliver.external", "bitlocker.key.read", "workflow.request", "workflow.define", "workflow.admin") {
+	for _, p := range append([]string{"directory.read", "siem.destination.read", "operation.approve", "objects.user.delete"}, "connections.takeover.attest", "reports.run", "reports.export", "reports.schedule", "reports.schedule.manage_all", "reports.deliver.external", "bitlocker.key.read", "workflow.request", "workflow.define", "workflow.admin", "notify.settings.read") {
 		if !c.Has(p) {
 			t.Errorf("catalogue lacks %q", p)
 		}

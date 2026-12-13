@@ -328,7 +328,14 @@ Go's 0600/0700 modes do nothing on Windows, so packaging sets the access control
 - **Windows lab test** `windows/Test-ApiTlsDirAcl.ps1 -Path … -ServiceIdentity … -ProbeCredential (Get-Credential)`: run as Administrator on the lab member (`windows-lab.md`). It asserts the ACL and, with a non-administrator local user's credential, that listing the directory and reading a file inside are denied (exit 5); the path reaches the probe via `ADIQ_PROBE_PATH`, never string-built. T-0409 adds the lab cases: directory pre-created by a non-admin is refused; a junction child is refused and its target ACL unchanged; an Administrators-owned directory granting Users Modify is refused; a parent pre-created by a non-admin with an Administrators-only DACL is refused (ancestor owner walk); a parent that is a junction created by a non-admin pointing at an Administrators-owned directory is refused and the target's ACL unchanged. Installs must use a real path: any ancestor that is a reparse point (junction, symlink, mounted-folder volume root) is refused. Use a throwaway local user created for the run; never commit its password. Save the output under `windows-lab-runs/`.
 - **linux-oci** `linux-oci/prepare-tls-dir.sh <host-dir> [10001 [10001]]` (root) then merge `linux-oci/compose.tls.yaml`: directory owned by the numeric non-root service uid:gid, mode 0700, the container runs as that user. Root never chowns/chmods by path inside the directory (the container can swap paths for symlinks): the script refuses non-regular entries, hard-linked files and files owned by another uid (exit 2), and tightens modes as the service uid via `setpriv`. The server itself also refuses a directory it does not own or that is group/other-writable.
 
-`make fitness-packaging` checks the files statically and runs the prepare script for real, parses every `packaging/**/*.ps1` with PowerShell's own parser (needs pwsh or Docker); `make ci-proof` shows it failing on a violation.
+### linux-oci export blob directory (M2a-F5 S2)
+
+`linux-oci/compose.tls.yaml` keeps report exports in the named volume `blobs` at `/var/lib/activediq/blobs` (`ACTIVEDIQ_BLOB_DIR`). A fresh named volume takes owner `10001:10001` and mode 0700 from the image, so it needs no preparation.
+
+- **Bind mount instead of the named volume:** create the host directory before the first start, `sudo install -d -o 10001 -g 10001 -m 0700 <host-dir>`, and mount it at `/var/lib/activediq/blobs`. A directory owned by root (what Docker creates for a missing `-v` host path) cannot be written by uid 10001. The server does not check or tighten the owner or mode of an existing blob directory (`internal/platform/blob/fs.go`, `NewFS`), so set both yourself. Do not run `prepare-tls-dir.sh` on it: that script is for the flat TLS directory.
+- **Protect it and its backups:** the files are **not encrypted**. Each is a small header followed by the content as produced (`fs.go`, `Put`), so an export is readable directory data (accounts, groups, attributes) to anyone who can read the volume. Files are written mode 0600 and removed after they expire, but a backup or snapshot of the volume keeps its copy: encrypt backups, restrict who can read or restore them, and apply a retention no longer than you would for the directory data itself.
+
+`make fitness-packaging` renders the Compose fragment (`linux-oci/compose_test.sh`: blob volume and env present, root filesystem read-only, uid 10001), checks the files statically, runs the prepare script for real and parses every `packaging/**/*.ps1` with PowerShell's own parser (needs pwsh or Docker); `make ci-proof` shows it failing on a violation.
 
 ## Release tooling (T-0261)
 
@@ -446,7 +453,10 @@ because `make fitness-profiles` already runs it). For each OCI manifest from `in
 4. for PostgreSQL **16 and 18** (the pinned images of `pgharness`): applies every `migrations/*.sql` under the owner role
    (**migrations**), provisions the KEK, boots the image with TLS on loopback (**boot**), requires
    `GET /api/v1/health/ready` to answer `200 {"status":"ok"}` (**health**) and counts `public.tenants` (**tenants**): exactly one for
-   `linux-oci`, and one for `saas` at boot (`provision.FirstRun`); the boot runs with `ACTIVEDIQ_PROFILE=<profile>`;
+   `linux-oci`, and one for `saas` at boot (`provision.FirstRun`); the boot runs with `ACTIVEDIQ_PROFILE=<profile>`.
+   The boot mounts a fresh volume at `/var/lib/activediq/blobs`: it must belong to uid 10001 at mode 0700 (**blobdir**),
+   and a newly created administrator signs in, runs a library report, exports it as CSV and downloads the file
+   (**export**, M2a-F5 acceptance 28; no directory is connected, so the report has no rows);
 5. **tenants, provisioning leg** (T-1490): for `saas`, `activediq-server tenant provision --name N --key K` (the entry point of
    `provision.NewTenant`) creates a second tenant (count 2) and a repeat of the key creates none; for every profile the same
    command run under a profile without `tenant-provisioning` (`linux-oci`) refuses and the count is unchanged.
@@ -456,7 +466,8 @@ Flags for a fixture run: `-profile`, `-arch`, `-pg`, `-migrations <dir>`.
 
 - **Proof it fails:** `hostcheck/p2oci_test.go` (a 503, a wrong body and a refused connection fail the health step; the error
   names profile and step; a broken migration fixture, `tools/fitness/host/testdata/p2oci-broken-migrations/`, fails the
-  migrations step against a real PostgreSQL) and `make ci-proof` (`host p2-oci` on the broken fixture must fail with
+  migrations step against a real PostgreSQL), `hostcheck/exportleg_test.go` (a problem body, an inline answer or an empty
+  file is not a download; with `ACTIVEDIQ_BLOB_DIR` empty the real run fails `step=export` on the 503) and `make ci-proof` (`host p2-oci` on the broken fixture must fail with
   `step=migrations`).
 - **Known limit (follow-up ticket):** the server has no multi-tenant provisioning entry point yet (`provision` holds only
   `FirstRun`; the comment there says SaaS provisioning "will add its entry point here"), so the `saas` leg proves the

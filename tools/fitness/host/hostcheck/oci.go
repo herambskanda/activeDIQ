@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"debug/elf"
@@ -170,8 +171,13 @@ func BuildImageTags(ctx context.Context, repo, tag, arch, goTags string, labels 
 	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), df, 0o600); err != nil {
 		return err
 	}
-	if err := os.Mkdir(filepath.Join(dir, "tls"), 0o700); err != nil {
+	if err := stageCABundle(repo, dir); err != nil {
 		return err
+	}
+	for _, d := range []string{"tls", "blobs"} { // the empty directories the Dockerfile copies, owned by the service uid
+		if err := os.Mkdir(filepath.Join(dir, d), 0o700); err != nil {
+			return err
+		}
 	}
 	args := []string{"build", "-q", "--platform", "linux/" + arch, "-t", tag}
 	keys := make([]string, 0, len(labels))
@@ -193,6 +199,39 @@ func BuildImageTags(ctx context.Context, repo, tag, arch, goTags string, labels 
 		return fmt.Errorf("the image %s is %s, want linux/%s", tag, strings.TrimSpace(got), arch)
 	}
 	return nil
+}
+
+const (
+	caBundle = "packaging/linux-oci/cacert.pem"
+	caPin    = "packaging/linux-oci/cacert.pem.pin"
+)
+
+// stageCABundle copies the pinned root bundle into the build context the Dockerfile reads, after checking that its
+// SHA-256 is the one in the pin file. A bundle edited or refreshed without the pin fails the build, so the image
+// never carries a root set nobody recorded (M2a-F5 S4, licence register: Mozilla root CA bundle).
+func stageCABundle(repo, ctxDir string) error {
+	pin, err := os.ReadFile(filepath.Join(repo, caPin))
+	if err != nil {
+		return err
+	}
+	want := ""
+	for _, l := range strings.Split(string(pin), "\n") {
+		if f := strings.Fields(l); len(f) == 2 && f[0] == "sha256" {
+			want = f[1]
+		}
+	}
+	if len(want) != 64 {
+		return fmt.Errorf("%s has no 'sha256 <64 hex>' line", caPin)
+	}
+	b, err := os.ReadFile(filepath.Join(repo, caBundle))
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(b)
+	if got := hex.EncodeToString(sum[:]); got != want {
+		return fmt.Errorf("%s has SHA-256 %s, the pin %s says %s", caBundle, got, caPin, want)
+	}
+	return os.WriteFile(filepath.Join(ctxDir, "cacert.pem"), b, 0o644)
 }
 
 // checkELFArch opens the built binary and fails when its machine is not the one arch names.

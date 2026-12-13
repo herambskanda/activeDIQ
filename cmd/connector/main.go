@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -26,6 +27,19 @@ func main() {
 	defer stop()
 	if err := connector.Run(ctx, cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "connector:", err)
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
+}
+
+// exitConfig is EX_CONFIG (sysexits.h): the configuration or credential must change before another
+// start can work. A supervisor is told not to restart on it (systemd RestartPreventExitStatus=78).
+const exitConfig = 78
+
+// exitCode maps a Run error to the process exit code: 78 when the DC refused the credential (now or at
+// an earlier start with the same files) or the refusal mark cannot be trusted, 1 otherwise.
+func exitCode(err error) int {
+	if errors.Is(err, connector.ErrCredentialRefused) || errors.Is(err, connector.ErrRefusedMarkUnsafe) {
+		return exitConfig
+	}
+	return 1
 }

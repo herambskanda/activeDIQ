@@ -411,6 +411,16 @@
     "thirdParty": [],
     "buildScripts": [
       {
+        "path": "packaging/linux-oci/compose_test.sh",
+        "adr": "0001-technology-stack.md",
+        "reason": "packaging test of the shipped compose bundle (runs docker compose config against it); never shipped"
+      },
+      {
+        "path": "packaging/linux-oci/mail_image_test.sh",
+        "adr": "0001-technology-stack.md",
+        "reason": "packaging test that the server image carries the pinned CA bundle and the compose bundle's mail settings; never shipped"
+      },
+      {
         "path": "internal/platform/export/pdf/tools/subset_kr.py",
         "adr": "0001-technology-stack.md",
         "reason": "build-time font subsetter that produced the committed Noto subset in fonts/ (T-1154); run by hand when the glyph set changes, never shipped"
