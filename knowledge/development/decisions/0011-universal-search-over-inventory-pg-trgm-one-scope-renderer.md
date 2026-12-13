@@ -140,6 +140,10 @@ five missing, fails EX1. It is compiled only by `internal/directory/inventory`
 E4 also tightens how EX1 judges E3 (M2b-F10 S2 review; `tools/fitness/explorer`):
 - Code in a package variable or struct field is judged like a function. Inside `reportsql` an entry or a
   renderer is only called, never taken as a value.
+- Explorer code is what the Explorer files hold and everything they reach: helpers of other files and
+  packages and code behind an interface, up to `authz`, `rbac` (the producer), `reportsql` and `compose`.
+  It holds no tree SQL, fragments included, imports and reaches no directory package (EX9), and never puts
+  a `ReadScope` behind an interface or a type argument.
 
 **Revision 2 (2026-10-31, after the T-1093 review).** These are the changes in this revision:
 - **M1:** rule 7 now case-folds before the fold table.

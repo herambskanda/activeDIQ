@@ -28,6 +28,11 @@ func (c *checker) addBody(o types.Object, b body) {
 	}
 }
 
+func isString(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsString != 0
+}
+
 // targets are the tracked variables an assignment to e changes: every variable and field on the way to it.
 func targets(p *packages.Package, e ast.Expr) []*types.Var {
 	var out []*types.Var
@@ -139,9 +144,9 @@ func (c *checker) collect(p *packages.Package, dir string) {
 }
 
 // reach is every object reachable from the roots, the roots included, through the bodies follow admits. With
-// methods set, naming a type of an admitted package, or a method of an interface, also reaches the methods that
-// can answer, so code behind an interface is judged too.
-func (c *checker) reach(roots []types.Object, follow func(dir string) bool, methods bool) map[types.Object]bool {
+// behind set, code behind an interface is reached too: every implementation of a repository interface whose
+// method is called, and the methods of every concrete type the reached code puts behind an interface.
+func (c *checker) reach(roots []types.Object, follow func(dir string) bool, behind bool) map[types.Object]bool {
 	out := map[types.Object]bool{}
 	var visit func(o types.Object)
 	visit = func(o types.Object) {
@@ -161,25 +166,39 @@ func (c *checker) reach(roots []types.Object, follow func(dir string) bool, meth
 				switch u := b.pkg.TypesInfo.Uses[id].(type) {
 				case *types.Func:
 					visit(u.Origin())
-					if r := u.Signature().Recv(); methods && r != nil && types.IsInterface(r.Type()) && follow(c.dirOf(u.Pkg())) {
-						for m := range c.funcs {
-							if m.Name() == u.Name() && m.Signature().Recv() != nil && follow(c.funcs[m].dir) {
-								visit(m)
+					if r := u.Signature().Recv(); behind && r != nil && u.Pkg() != nil && c.pkgs[c.dirOf(u.Pkg())] != nil {
+						if iface, ok := r.Type().Underlying().(*types.Interface); ok {
+							for m := range c.funcs {
+								if m.Name() == u.Name() && answers(m, iface) {
+									visit(m)
+								}
 							}
 						}
 					}
 				case *types.Var:
-					if tracked(u) {
+					// A field is followed only when what it holds matters here: code, or a statement text.
+					// Following every data field would reach every writer of every row type.
+					if tracked(u) && (!u.IsField() || carriesCode(u.Type()) || isString(u.Type())) {
 						visit(u.Origin())
-					}
-				case *types.TypeName:
-					if named, ok := types.Unalias(u.Type()).(*types.Named); methods && ok && follow(c.dirOf(u.Pkg())) {
-						for m := range named.Methods() {
-							visit(m)
-						}
 					}
 				}
 				return true
+			})
+			if !behind {
+				continue
+			}
+			flows(b.pkg, b.node, nil, func(dst, src types.Type, _ token.Pos) {
+				if !types.IsInterface(dst) || types.IsInterface(src) {
+					return
+				}
+				if ptr, ok := src.Underlying().(*types.Pointer); ok {
+					src = ptr.Elem()
+				}
+				if n, ok := types.Unalias(src).(*types.Named); ok {
+					for m := range n.Methods() {
+						visit(m)
+					}
+				}
 			})
 		}
 	}
@@ -187,4 +206,17 @@ func (c *checker) reach(roots []types.Object, follow func(dir string) bool, meth
 		visit(o)
 	}
 	return out
+}
+
+// answers says whether the method m can be what a call through iface runs.
+func answers(m *types.Func, iface *types.Interface) bool {
+	r := m.Signature().Recv()
+	if r == nil || types.IsInterface(r.Type()) {
+		return false
+	}
+	t := r.Type()
+	if ptr, ok := t.(*types.Pointer); ok {
+		t = ptr.Elem()
+	}
+	return types.Implements(t, iface) || types.Implements(types.NewPointer(t), iface)
 }

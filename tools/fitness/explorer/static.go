@@ -22,6 +22,7 @@ const (
 	moduleDir    = "internal/modules/explorer"
 	handlerDir   = "internal/modules/directory"
 	authzDir     = "internal/platform/authz"
+	rbacDir      = "internal/platform/rbac"
 )
 
 // entries is the closed set of ADR-0011 E3: the exported reportsql functions that reach the scope renderer.
@@ -33,7 +34,7 @@ var renderers = []string{"planScope", "scopeSQL", "scopePredicate", "rowScopeSQL
 var (
 	// treeNames in a string that reads as SQL are the tree's own SQL, which lives in the CompileTree template.
 	treeNames = regexp.MustCompile(`(?i)\b(ancestry|parent_guid|directory_objects)\b`)
-	sqlish    = regexp.MustCompile(`(?i)\b(select|from|where|join|and|or|update|insert|delete|order by)\b|=|\$\d`)
+	sqlish    = regexp.MustCompile(`(?i)\b(select|from|where|join|and|or|update|insert|delete|order by)\b|=|\$\d|&&|@>|<@`)
 	statement = regexp.MustCompile(`(?is)^\s*(select|with|insert|update|delete)\b.*\b(from|into|set|select)\b`)
 	// scopeText is scope SQL written by hand: the array overlap or containment the term renderers use.
 	scopeText = regexp.MustCompile(`&&|@>|<@`)
@@ -125,25 +126,27 @@ func checkStatic(root string, res *Result) error {
 	c.callers()
 	c.closedSet()
 	c.definitions()
-	c.inventorySQL()
+	c.explorerCode()
 	c.port()
 	c.pathItem()
 	return nil
 }
 
-// callers judges every file: who calls CompileTree, and what Explorer code outside inventory holds (EX1), and
-// what any Explorer file imports (EX9).
+// directoryImport says whether a package path is the live directory: its client, the connector or LDAP (EX9).
+func (c *checker) directoryImport(path string) bool {
+	rel, _ := strings.CutPrefix(path, c.mod+"/")
+	return rel == "internal/directory/client" || strings.HasPrefix(rel, "internal/directory/client/") ||
+		strings.HasPrefix(rel+"/", "internal/connector/") || strings.Contains(strings.ToLower(path), "ldap") && rel != "internal/directory/ldapfilter"
+}
+
+// callers judges every file: who calls CompileTree (EX1), and what any Explorer file imports (EX9).
 func (c *checker) callers() {
 	for dir, p := range c.pkgs {
 		for _, f := range p.Syntax {
-			file := c.file(p, f)
-			ex := explorerFile(file)
-			if ex {
+			if explorerFile(c.file(p, f)) {
 				for _, im := range f.Imports {
 					v, _ := strconv.Unquote(im.Path.Value)
-					rel, _ := strings.CutPrefix(v, c.mod+"/")
-					if rel == "internal/directory/client" || strings.HasPrefix(rel, "internal/directory/client/") ||
-						strings.HasPrefix(rel+"/", "internal/connector/") || strings.Contains(strings.ToLower(v), "ldap") && rel != "internal/directory/ldapfilter" {
+					if c.directoryImport(v) {
 						c.add("EX9", "directory-import", p, im.Pos(), "an Explorer file imports "+v+": the Explorer reads the inventory only, never the live directory")
 					}
 				}
@@ -151,30 +154,155 @@ func (c *checker) callers() {
 			ast.Inspect(f, func(n ast.Node) bool {
 				if id, ok := n.(*ast.Ident); ok {
 					o, _ := p.TypesInfo.Uses[id].(*types.Func)
-					if o == nil {
-						return true
-					}
-					if o.Name() == "CompileTree" && c.dirOf(o.Pkg()) == reportsqlDir && dir != inventoryDir && dir != reportsqlDir {
+					if o != nil && o.Name() == "CompileTree" && c.dirOf(o.Pkg()) == reportsqlDir && dir != inventoryDir && dir != reportsqlDir {
 						c.add("EX1", "compile-tree-caller", p, id.Pos(), "reportsql.CompileTree is used outside "+inventoryDir)
-					}
-					recv := o.Signature().Recv()
-					if ex && dir != inventoryDir && recv != nil && c.dirOf(o.Pkg()) == authzDir && strings.HasSuffix(recv.Type().String(), ".ReadScope") &&
-						(o.Name() == "Admits" || o.Name() == "Terms" || o.Name() == "Token") {
-						c.add("EX1", "scope-method", p, id.Pos(), "Explorer code calls ReadScope."+o.Name()+": that is a second scope decision")
-					}
-				}
-				if e, ok := n.(ast.Expr); ok && ex && dir != inventoryDir {
-					if s, ok := constString(p, e); ok {
-						if statement.MatchString(s) {
-							c.add("EX1", "module-sql", p, e.Pos(), "the Explorer module holds SQL: the reads belong to the inventory port")
-						}
-						return false
 					}
 				}
 				return true
 			})
 		}
 	}
+}
+
+// explorerFollows: Explorer code is followed into every package of the repository except the scope's evaluator
+// (authz), its one producer (rbac, ADR-0011 E3), its one renderer (reportsql), the composition root, and the
+// live directory, which a reference into already breaks EX9.
+func (c *checker) explorerFollows(dir string) bool {
+	switch {
+	case dir == authzDir, dir == reportsqlDir, dir == rbacDir, strings.HasPrefix(dir, "internal/compose/"):
+		return false
+	}
+	return !c.directoryImport(c.mod + "/" + dir)
+}
+
+// explorerCode judges the Explorer files, the methods of the inventory's Explorer types and everything they
+// reach, helpers of other files and packages and the methods behind an interface included (EX1, EX9).
+func (c *checker) explorerCode() {
+	var roots []types.Object
+	for o, bs := range c.bodies {
+		if v, ok := o.(*types.Var); ok && v.IsField() {
+			continue // a field is not declared by the code that fills it
+		}
+		d, isFunc := c.funcs[fnOf(o)]
+		if isFunc && d.dir == inventoryDir && strings.HasPrefix(recvName(d.pkg, d.decl), "Explorer") {
+			roots = append(roots, o)
+			continue
+		}
+		for _, b := range bs {
+			if explorerFile(c.file(b.pkg, b.node)) {
+				roots = append(roots, o)
+				break
+			}
+		}
+	}
+	for dir, p := range c.pkgs {
+		for _, f := range p.Syntax {
+			if explorerFile(c.file(p, f)) {
+				c.judge(body{f, p, dir})
+			}
+		}
+	}
+	for o := range c.reach(roots, c.explorerFollows, true) {
+		for _, b := range c.bodies[o] {
+			if c.explorerFollows(b.dir) {
+				c.judge(b)
+			}
+		}
+	}
+}
+
+func fnOf(o types.Object) *types.Func {
+	f, _ := o.(*types.Func)
+	return f
+}
+
+// recvName is the name of a method's receiver type, "" for a function.
+func recvName(p *packages.Package, d *ast.FuncDecl) string {
+	if d.Recv == nil {
+		return ""
+	}
+	t := p.TypesInfo.TypeOf(d.Recv.List[0].Type)
+	if ptr, ok := t.(*types.Pointer); ok {
+		t = ptr.Elem()
+	}
+	if n, ok := types.Unalias(t).(*types.Named); ok {
+		return n.Obj().Name()
+	}
+	return ""
+}
+
+// holdsScope says whether a value of t is, contains or embeds an authz.ReadScope, so that putting it in an
+// interface hands the scope's methods to code the method rule cannot see.
+func (c *checker) holdsScope(t types.Type, depth int) bool {
+	if depth > 6 {
+		return false
+	}
+	if n, ok := types.Unalias(t).(*types.Named); ok && n.Obj().Name() == "ReadScope" && c.dirOf(n.Obj().Pkg()) == authzDir {
+		return true
+	}
+	switch x := t.Underlying().(type) {
+	case *types.Pointer:
+		return c.holdsScope(x.Elem(), depth+1)
+	case *types.Slice:
+		return c.holdsScope(x.Elem(), depth+1)
+	case *types.Array:
+		return c.holdsScope(x.Elem(), depth+1)
+	case *types.Chan:
+		return c.holdsScope(x.Elem(), depth+1)
+	case *types.Map:
+		return c.holdsScope(x.Key(), depth+1) || c.holdsScope(x.Elem(), depth+1)
+	case *types.Struct:
+		for f := range x.Fields() {
+			if f.Embedded() && c.holdsScope(f.Type(), depth+1) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// judge applies the rules of Explorer code to one body.
+func (c *checker) judge(b body) {
+	p := b.pkg
+	module := strings.HasPrefix(b.dir, "internal/modules/")
+	ast.Inspect(b.node, func(n ast.Node) bool {
+		if _, ok := n.(*ast.ImportSpec); ok {
+			return false
+		}
+		if id, ok := n.(*ast.Ident); ok {
+			u := p.TypesInfo.Uses[id]
+			if u == nil {
+				return true
+			}
+			if u.Pkg() != nil && c.directoryImport(u.Pkg().Path()) {
+				c.add("EX9", "directory-import", p, id.Pos(), "Explorer code reaches "+u.Pkg().Path()+"."+u.Name()+": the Explorer reads the inventory only, never the live directory")
+			}
+			if o, ok := u.(*types.Func); ok {
+				recv := o.Signature().Recv()
+				if recv != nil && c.dirOf(o.Pkg()) == authzDir && strings.HasSuffix(recv.Type().String(), ".ReadScope") &&
+					(o.Name() == "Admits" || o.Name() == "Terms" || o.Name() == "Token") {
+					c.add("EX1", "scope-method", p, id.Pos(), "Explorer code calls ReadScope."+o.Name()+": that is a second scope decision")
+				}
+			}
+		}
+		if e, ok := n.(ast.Expr); ok {
+			if s, ok := constString(p, e); ok {
+				switch {
+				case module && (statement.MatchString(s) || treeNames.MatchString(s) && sqlish.MatchString(s)):
+					c.add("EX1", "module-sql", p, e.Pos(), "the Explorer module holds SQL: the reads belong to the inventory port")
+				case !module && treeNames.MatchString(s) && sqlish.MatchString(s):
+					c.add("EX1", "explorer-sql", p, e.Pos(), "Explorer code of "+b.dir+" holds SQL naming "+treeNames.FindString(s)+": that read belongs in the reportsql tree statements")
+				}
+				return false
+			}
+		}
+		return true
+	})
+	flows(p, b.node, nil, func(dst, src types.Type, pos token.Pos) {
+		if types.IsInterface(dst) && !types.IsInterface(src) && c.holdsScope(src, 0) {
+			c.add("EX1", "scope-interface", p, pos, "Explorer code puts a ReadScope behind an interface or type argument: its methods would be a second scope decision")
+		}
+	})
 }
 
 func constString(p *packages.Package, e ast.Expr) (string, bool) {
@@ -261,6 +389,9 @@ func (c *checker) closedSet() {
 		})
 	}
 	for o, bs := range c.bodies {
+		if v, ok := o.(*types.Var); ok && v.IsField() {
+			continue // the assignment that fills a field is in a function or initialiser judged here
+		}
 		if inside[o] || slices.Contains(renderers, o.Name()) {
 			continue
 		}
@@ -315,52 +446,6 @@ func (c *checker) definitions() {
 		}
 		if n != 1 {
 			c.fail("definition-count", reportsqlDir+" "+name, fmt.Sprintf("%s is declared %d times, want once", name, n))
-		}
-	}
-}
-
-// inventorySQL: the Explorer's inventory code (its files, the methods of its Explorer types and every function
-// of the package they reach) holds no SQL over the tree's table or columns (EX1).
-func (c *checker) inventorySQL() {
-	p := c.pkgs[inventoryDir]
-	var roots []types.Object
-	for o, d := range c.funcs {
-		if d.dir != inventoryDir {
-			continue
-		}
-		recv := ""
-		if r := o.Signature().Recv(); r != nil {
-			recv = strings.TrimPrefix(r.Type().String(), "*")
-			recv = recv[strings.LastIndex(recv, ".")+1:]
-		}
-		if explorerFile(c.file(p, d.decl)) || strings.HasPrefix(recv, "Explorer") {
-			roots = append(roots, o)
-		}
-	}
-	check := func(n ast.Node) {
-		ast.Inspect(n, func(m ast.Node) bool {
-			if e, ok := m.(ast.Expr); ok {
-				if s, ok := constString(p, e); ok {
-					if treeNames.MatchString(s) && sqlish.MatchString(s) {
-						c.add("EX1", "explorer-sql", p, e.Pos(), "Explorer code of "+inventoryDir+" holds SQL naming "+treeNames.FindString(s)+": that read belongs in the reportsql tree statements")
-					}
-					return false
-				}
-			}
-			return true
-		})
-	}
-	inInventory := func(dir string) bool { return dir == inventoryDir }
-	for o := range c.reach(roots, inInventory, false) {
-		for _, b := range c.bodies[o] {
-			if b.dir == inventoryDir {
-				check(b.node)
-			}
-		}
-	}
-	for _, f := range p.Syntax {
-		if explorerFile(c.file(p, f)) {
-			check(f)
 		}
 	}
 }
