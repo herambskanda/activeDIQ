@@ -47,12 +47,21 @@ func sweepKind(body jobs.ManagedBody) jobs.Kind {
 		ValidateArgs: sweepArgs, RunManaged: body}
 }
 
-// RegisterKindNames registers the names and argument validators of the kinds SeedSweep enqueues, with no
-// body. The offline provisioning command has no Runner and no job worker; it builds this registry so
+// planExpireKind is the one definition of operation.planexpire, as sweepKind is of operation.sweep.
+func planExpireKind(body jobs.ManagedBody) jobs.Kind {
+	return jobs.Kind{Name: JobPlanExpire, Timeout: 10 * time.Minute, Mode: jobs.ModeManagedTx,
+		ValidateArgs: func(a jsontext.Value) error { return decodeArgs(a, &planExpireArgs{}) }, RunManaged: body}
+}
+
+// RegisterKindNames registers the names and argument validators of operation.sweep, which SeedSweep
+// enqueues, and of operation.planexpire, which the sweep queues, with no body. The offline provisioning command has no Runner and no job worker; it builds this registry so
 // SeedSweep can validate and enqueue exactly as the server does. Never hand it to a worker.
 func RegisterKindNames(reg *jobs.Registry) error {
-	if err := reg.Register(sweepKind(func(context.Context, jobs.TenantTx, jobs.Claimed) error { return errNoBody })); err != nil {
-		return fmt.Errorf("operation: registering job names: %w", err)
+	noBody := func(context.Context, jobs.TenantTx, jobs.Claimed) error { return errNoBody }
+	for _, k := range []jobs.Kind{sweepKind(noBody), planExpireKind(noBody)} {
+		if err := reg.Register(k); err != nil {
+			return fmt.Errorf("operation: registering job names: %w", err)
+		}
 	}
 	return nil
 }

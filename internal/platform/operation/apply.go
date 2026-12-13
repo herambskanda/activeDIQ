@@ -764,6 +764,9 @@ func (r *Runner) Cancel(ctx context.Context, t tenant.ID, actor authority.Chain,
 			if err := deleteOperationSecrets(ctx, q, t, opID); err != nil {
 				return err
 			}
+			if err := clearPlanningDeadline(ctx, q, t, opID); err != nil {
+				return err
+			}
 			ev.Reason = "cancelled"
 			final = OpCancelled
 			return r.emit(ctx, q, ev)
