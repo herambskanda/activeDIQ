@@ -167,6 +167,7 @@ func (c *PlatformCheckpointer) firstKey(ctx context.Context, tx store.Tx) (strin
 	if err != nil {
 		return "", fmt.Errorf("generate platform checkpoint key: %w", err)
 	}
+	defer clear(priv)
 	seed := priv.Seed()
 	defer clear(seed)
 	dek, err := c.ks.DEK(ctx, tx, 0, platformKeyReason)
@@ -302,7 +303,8 @@ func ListPlatformCheckpoints(ctx context.Context, tx store.Tx, after, upTo uint6
 
 // ExportPlatform builds an adq-audit-export/1 bundle of the platform chain for from <= seq <= to (0, 0: all
 // of it), and records audit.platform.exported. It signs first and ends no later than that checkpoint (to 0
-// or beyond it means the checkpoint), so no exported event is unsigned. Operator-only and
+// or beyond it means the checkpoint). A to below the checkpoint leaves the events after the last checkpoint at or
+// below it unsigned in the bundle. Operator-only and
 // step-up are the caller's gates (ADR-0009 section 6). Verify it with cmd/auditverify.
 func (c *PlatformCheckpointer) ExportPlatform(ctx context.Context, db *store.DB, actor authority.Chain, from, to uint64) (chain.Bundle, error) {
 	cp, _, err := c.Sign(ctx, db)

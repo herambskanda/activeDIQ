@@ -36,6 +36,9 @@ const (
 	forwardBatch            = 500
 	leaseTTL                = 2 * time.Minute
 	forwardMaxAttempts      = 6
+	// A platform checkpoint run that cannot open its key records a failure event on the platform chain,
+	// so it is not retried: the next tick is already queued.
+	platformCheckpointAttempts = 1
 )
 
 // Failure codes stored on a failed job. A code, never text: a sink's reply can echo a credential.
@@ -182,7 +185,7 @@ func (j *Jobs) ScheduleCheckpoint(ctx context.Context, tx store.Tx, id tenant.ID
 // SchedulePlatformCheckpoint starts the platform chain's checkpoint cadence, in a transaction of the
 // install's tenant. It is idempotent as ScheduleCheckpoint is, so every boot may call it.
 func (j *Jobs) SchedulePlatformCheckpoint(ctx context.Context, tx store.Tx, id tenant.ID) error {
-	return j.enqueue(ctx, tx, id, JobPlatformCheckpoint, "", j.cfg.CheckpointTick, 0, time.Now())
+	return j.enqueue(ctx, tx, id, JobPlatformCheckpoint, "", j.cfg.CheckpointTick, platformCheckpointAttempts, time.Now())
 }
 
 // ScheduleForward starts the cadence of one sink for the tenant; call it when the sink is configured.
@@ -252,7 +255,11 @@ func (j *Jobs) checkpointRun(kind string, sign func(context.Context, tenant.ID) 
 			return &jobs.Failure{Code: CodeBadArgs, Permanent: true, Err: err}
 		}
 		// The next run is queued first, so a failure below cannot stop the cadence.
-		if err := j.next(ctx, run, c.Tenant, kind, "", j.cfg.CheckpointTick, 0); err != nil {
+		attempts := 0
+		if kind == JobPlatformCheckpoint {
+			attempts = platformCheckpointAttempts
+		}
+		if err := j.next(ctx, run, c.Tenant, kind, "", j.cfg.CheckpointTick, attempts); err != nil {
 			return &jobs.Failure{Code: CodeCheckpointFailed, Err: err}
 		}
 		_, err := j.withLease(ctx, leaseName(kind, c.Tenant, ""), func(ctx context.Context, _ func() error) error {
