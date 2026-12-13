@@ -183,6 +183,9 @@ function Loaded({
         <details className="obj-more">
           <summary>{t("objMoreIds")}</summary>
           <Identifier label={t("objGuid")} value={o.objectGuid} what={t("objWhatGuid")} />
+          {o.sid !== undefined && (
+            <Identifier label={t("objSid")} value={o.sid} what={t("objWhatSid")} />
+          )}
         </details>
         {o.ambiguous === true && <p className="diq-hint">{t("objAmbiguous")}</p>}
       </header>
@@ -284,6 +287,11 @@ function Attributes({
         <Fact label={t("objGuid")}>
           <Identifier value={o.objectGuid} what={t("objWhatGuid")} />
         </Fact>
+        {o.sid !== undefined && (
+          <Fact label={t("objSid")}>
+            <Identifier value={o.sid} what={t("objWhatSid")} />
+          </Fact>
+        )}
         <Fact label={t("objDn")}>
           <Identifier value={o.dn} what={t("objWhatDn")} />
         </Fact>

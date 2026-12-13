@@ -166,10 +166,12 @@ function directoryCard(o: DirectoryObject, withContainer: boolean): FactCard {
 }
 
 /**
- * The Overview's cards: stored facts only, and only those the API answers for the kind. Office and SID are
- * not in the API, and contacts carry no container, so they are not shown. A group has no Overview.
+ * The Overview's cards: stored facts only, and only those the API answers for the kind. Office is not in
+ * the API, and contacts carry no container, so they are not shown. A group has no Overview.
  */
 export function overviewRows(kind: ObjectUrlKind, o: DirectoryObject): readonly FactCard[] {
+  // A deleted object keeps no attributes: the header has its name and DN, this card what else is retained.
+  if (o.state === "deleted") return [directoryCard(o, false)];
   if (kind === "computers") {
     return [
       {

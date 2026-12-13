@@ -181,8 +181,10 @@ export const catalogue = defineCatalogue("directory", {
   objCopyLabel: "Copy {what}",
   objWhatDn: "distinguished name",
   objWhatGuid: "objectGUID",
+  objWhatSid: "SID",
   objMoreIds: "More identifiers",
   objGuid: "objectGUID",
+  objSid: "SID",
   objAmbiguous: "This object exists in more than one connection; showing the most recently synced.",
   objDeletedBanner: "Deleted in the directory",
   objDeletedBannerText:
