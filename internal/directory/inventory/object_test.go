@@ -259,3 +259,22 @@ func TestReadObject_NameStartingWithParenthesisIsNotMasked(t *testing.T) {
 		}
 	})
 }
+
+// Plan section 4: computers serves the stored kind computer only. The computers report dataset also holds gMSAs;
+// the object read refuses them like the history does, so no page opens with a History tab that answers 404.
+func TestReadObject_GMSAIsNotFound(t *testing.T) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		e.hStructure(t, e.adA)
+		gmsa := hUser{guid: hGUID(3, 2), sam: "svc01$", rid: 2004, read: 15, kind: inventory.KindGMSA, class: "msDS-GroupManagedServiceAccount"}.obs()
+		if _, err := e.populate(t, e.adA, hBase, gmsa); err != nil {
+			t.Fatal(err)
+		}
+		r := e.objectReader(t)
+		for _, kind := range []string{"computers", "users"} {
+			if _, err := e.readObject(t, r, e.a, e.scopeNC(e.adA), objReq(kind, hGUID(3, 2))); !errors.Is(err, inventory.ErrObjectNotFound) {
+				t.Errorf("gmsa under %s: err = %v, want ErrObjectNotFound", kind, err)
+			}
+		}
+	})
+}

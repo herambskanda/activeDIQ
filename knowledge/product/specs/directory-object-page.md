@@ -100,20 +100,20 @@ Made in the plan, adopted here. D1 to D3 and the not-found deviation carry the s
 ## 6. API
 
 Contract: `api/openapi/modules/directory.yaml` (tag `directory`, `x-permission: directory.read`, `x-activediq-stability: preview`, class read).
-Generated: `internal/modules/directory/api/*.gen.go`, `web/src/api/schema.gen.d.ts`. In S1 the three handlers answer 501 (`object_pending.go`); S2 and S3 replace them.
+Generated: `internal/modules/directory/api/*.gen.go`, `web/src/api/schema.gen.d.ts`.
 
 | operationId | Route | Answers |
 | --- | --- | --- |
 | `getDirectoryObject` | `GET /directory/objects/{kind}/{objectGuid}?connection=` | 200 `DirectoryObject`: kind, guid, connection (id, name), state live or deleted, display name, name, sAMAccountName, UPN, mail, SID, last DN as text, enabled, locked, password and account expiry, parent container name, last synced time, per-kind fields (user title, department, office, manager name when in scope; group scope and type; computer operating system; contact company), `asOf`, `stale` (connection names from the freshness label), `ambiguous` |
 | `listDirectoryObjectHistory` | `GET /directory/objects/{kind}/{objectGuid}/history?connection=&cursor=&limit=&changeKind=&q=` | 200 `ObjectHistory`: `object` header (kind, state, name, last DN), `items` of `ObjectChange`, `nextCursor`, `retention`, `ambiguous` |
-| `listDirectoryGroupMembers` | `GET /directory/objects/groups/{objectGuid}/members?connection=&view=direct\|effective` | 200 `GroupMembers`: `directCount`, `effectiveCount` (both in scope), first 100 `items` (name, kind, enabled, `viaPath`), `more`, `asOf`, `ambiguous` |
+| `listDirectoryGroupMembers` | `GET /directory/objects/groups/{objectGuid}/members?connection=&view=direct\|effective` | 200 `GroupMembers`: `directCount`, `effectiveCount` (both in scope; both null, with no `items`, when the membership is too large to list), first 100 `items` (name, kind, enabled, `viaPath`), `more`, `asOf`, `ambiguous` |
 
 Notes on the contract against the plan:
 
 - The type facet is the query parameter **`changeKind`** (repeatable), not `kind[]` as the plan wrote: `kind` is already the path parameter, and the contract dialect has no `style` or `explode` keyword. Values are the `ObjectChangeKind` enum; an unknown value is 400 `kind_invalid`.
 - `ObjectChange` has `changeId`, `source` (`change` now; `audit` reserved, cut 1), `changeKind`, `attributesChanged` (names), `observedAt`, `actor`, `dn` (after the change, moved and renamed rows only, else null), and four member counts: `membersAdded`, `membersRemoved`, `membersAddedOutOfScope`, `membersRemovedOutOfScope` (the last two are counts, never names).
 - `retention` is `{policy: sinceFirstSync, since}`: the screen words it "History is kept from the first sync of this domain" (retention partitioning is not built, migration 0078).
-- Optional fields are absent, not null (the contract bans optional-and-nullable); the one exception is `locked`, required and nullable (D11). The page shows "Not set" for an absent field.
+- Optional fields are absent, not null (the contract bans optional-and-nullable); the exceptions are required and nullable: `locked` (D11) and the group members' `directCount` and `effectiveCount` (too large to list). The page shows "Not set" for an absent field.
 - Errors, all problem+json: 400 with `errors[].code` in `cursor_invalid`, `limit_invalid`, `kind_invalid`, `guid_invalid`, `connection_invalid`; 401; 403 without `directory.read` or for a token principal (same refusal as search); 404 `not_found` (D2); 429; 503 with a trace ID. The GUID is parsed to a UUID, never concatenated. A GET has no body, so no Idempotency-Key.
 - Each response carries only fields the page renders.
 
@@ -218,6 +218,9 @@ The inventory's stored attribute columns for the kind. "Not set" when empty. DN,
 Direct or Effective toggle with both counts. Effective rows show the via path. Disabled members are marked. First 100 by name, the true scoped counts and
 "Showing 100 of N" when `more`. Members outside the caller's scope are neither named nor counted in the list. Circular nesting display, well-known SID
 labels and ranged retrieval for 3,000+ members are not built (cut 3).
+
+Too large: when the group's closure is over the row budget, `directCount` and `effectiveCount` are null and `items` is empty. The tab says
+"Membership is too large to list" and shows no toggle, count or row, so nothing is claimed.
 
 ### 8.5 History
 
@@ -414,7 +417,7 @@ Test paths are repo-relative; "pg" tests need Postgres. S1 delivers 26 to 28 and
 
 | Slice | Delivers | Ticket |
 | --- | --- | --- |
-| S1 | This spec, the contract, regenerated models, 501 stubs, the security review | T-2467 (all three AC) |
+| S1 | This spec, the contract, regenerated models, the security review | T-2467 (all three AC) |
 | S2 | Object read (`internal/directory/inventory/object.go`), handler, Tabs and Breadcrumb, the users page with Overview, Attributes and the states | T-2468 (users) |
 | S3 | `CompileObjectHistory`, `ListObjectChanges`, handler, signed cursor, filters, counts, fitness scan. API only | T-2467 (the backend ticket its AC3 asks for) |
 | S4 | History tab, wording, filter box, type facet, paging, group count rows, Recent changes | T-2469 |

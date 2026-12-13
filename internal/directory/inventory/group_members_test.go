@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
+	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/authz/authztest"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -85,10 +88,18 @@ func TestReadGroupMembers_ScopeAndCap(t *testing.T) {
 		if err != nil || len(eff.Items) != 3 {
 			t.Fatalf("effective: %+v, %v", eff, err)
 		}
+		foundBob := false
 		for _, it := range eff.Items {
-			if it.Name == "bob" && (len(it.ViaPath) != 1 || it.ViaPath[0] != "Team") {
+			if it.Name != "bob" {
+				continue
+			}
+			foundBob = true
+			if len(it.ViaPath) != 1 || it.ViaPath[0] != "Team" {
 				t.Errorf("bob via = %q", it.ViaPath)
 			}
+		}
+		if !foundBob {
+			t.Errorf("bob is missing from the effective members: %+v", eff.Items)
 		}
 
 		big, err := e.readMembers(t, r, e.a, e.scopeNC(e.adA), inventory.GroupMembersRequest{Object: rpID(hGUID(2, 3))})
@@ -111,6 +122,111 @@ func TestReadGroupMembers_ScopeAndCap(t *testing.T) {
 		} {
 			if _, err := e.readMembers(t, r, c.tid, c.scope, inventory.GroupMembersRequest{Object: rpID(c.guid)}); !errors.Is(err, inventory.ErrObjectNotFound) {
 				t.Errorf("%s: err = %v, want ErrObjectNotFound", name, err)
+			}
+		}
+	})
+}
+
+// hAtRoot moves a group to the domain head, outside the scope of scopeOU.
+func hAtRoot(o inventory.Observation) inventory.Observation {
+	o.Parent, o.Ancestry = inventory.GUID(hDom), []inventory.GUID{inventory.GUID(hDom)}
+	o.DN = o.RDN + ",DC=example,DC=test"
+	return o
+}
+
+// A group outside a scope that reaches other objects is not found; a hidden group between an in-scope group and an
+// in-scope member is masked in the via path; a member by primary group is a direct member.
+func TestReadGroupMembers_HiddenGroupsAndPrimaryGroup(t *testing.T) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		e.hStructure(t, e.adA)
+		outer, inner, primary := hGUID(2, 1), hGUID(2, 2), hGUID(2, 3)
+		carol := hUser{guid: hGUID(1, 1), sam: "carol", rid: 2001, read: 15}.obs()
+		dave := hUser{guid: hGUID(1, 2), sam: "dave", rid: 2002, read: 15, primary: primary}.obs()
+		if _, err := e.populate(t, e.adA, hBase, carol, dave, hGroup(outer, "Outer", 3001, inner),
+			hAtRoot(hGroup(inner, "Hidden", 3002, hGUID(1, 1))), hGroup(primary, "Primary", 3003)); err != nil {
+			t.Fatal(err)
+		}
+		r := e.objectReader(t)
+		scope := e.scopeOU(e.adA)
+
+		if _, err := e.readMembers(t, r, e.a, scope, inventory.GroupMembersRequest{Object: rpID(inner)}); !errors.Is(err, inventory.ErrObjectNotFound) {
+			t.Errorf("hidden group: err = %v, want ErrObjectNotFound", err)
+		}
+
+		eff, err := e.readMembers(t, r, e.a, scope, inventory.GroupMembersRequest{Object: rpID(outer), Effective: true})
+		if err != nil || len(eff.Items) != 1 || eff.Items[0].Name != "carol" {
+			t.Fatalf("effective through a hidden group: %+v, %v", eff, err)
+		}
+		if via := eff.Items[0].ViaPath; len(via) != 1 || via[0] != "(group outside your scope)" {
+			t.Errorf("via = %q, want the hidden group masked", via)
+		}
+
+		prim, err := e.readMembers(t, r, e.a, scope, inventory.GroupMembersRequest{Object: rpID(primary)})
+		if err != nil || prim.DirectCount != 1 || len(prim.Items) != 1 || prim.Items[0].Name != "dave" || len(prim.Items[0].ViaPath) != 0 {
+			t.Errorf("primary-group member: %+v, %v", prim, err)
+		}
+	})
+}
+
+// A group GUID live in two connections: the newest is listed and flagged; with a connection, that one's members
+// and no flag; a connection that does not hold it is not found (D7).
+func TestReadGroupMembers_Ambiguous(t *testing.T) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		c2 := e.conn(t, e.a, connection.KindADForest, connection.TransportLDAPS)
+		e.hStructure(t, e.adA)
+		e.hStructure(t, c2)
+		old := hUser{guid: hGUID(1, 1), sam: "older", rid: 2001, read: 15}.obs()
+		recent := hUser{guid: hGUID(1, 2), sam: "newer", rid: 2002, read: 15}.obs()
+		if _, err := e.populate(t, e.adA, hBase, old, hGroup(hGUID(2, 1), "Staff", 3001, hGUID(1, 1))); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.populate(t, c2, hBase.Add(time.Hour), recent, hGroup(hGUID(2, 1), "Staff", 3001, hGUID(1, 2))); err != nil {
+			t.Fatal(err)
+		}
+		both := authztest.ReadScope(
+			authz.ScopeGrant{Include: []authz.ScopeTerm{{Kind: authz.TermNamingContext, Connection: rpID(string(e.adA)), Root: rpID(hDom)}}},
+			authz.ScopeGrant{Include: []authz.ScopeTerm{{Kind: authz.TermNamingContext, Connection: rpID(string(c2)), Root: rpID(hDom)}}})
+		r := e.objectReader(t)
+		req := inventory.GroupMembersRequest{Object: rpID(hGUID(2, 1))}
+
+		got, err := e.readMembers(t, r, e.a, both, req)
+		if err != nil || !got.Ambiguous || got.Connection != string(c2) || len(got.Items) != 1 || got.Items[0].Name != "newer" {
+			t.Errorf("without connection: %+v, %v", got, err)
+		}
+		req.Connection = ptr(rpID(string(e.adA)))
+		got, err = e.readMembers(t, r, e.a, both, req)
+		if err != nil || got.Ambiguous || got.Connection != string(e.adA) || len(got.Items) != 1 || got.Items[0].Name != "older" {
+			t.Errorf("with connection: %+v, %v", got, err)
+		}
+		req.Connection = ptr(rpID(string(e.adB)))
+		if _, err := e.readMembers(t, r, e.a, both, req); !errors.Is(err, inventory.ErrObjectNotFound) {
+			t.Errorf("connection without the group: err = %v, want ErrObjectNotFound", err)
+		}
+	})
+}
+
+// A membership too large to expand is not listed: no item, no count, nothing claimed. Not parallel: the closure
+// budget is package state.
+func TestReadGroupMembers_OverBudget(t *testing.T) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
+		defer inventory.SetClosureBudget(1, 100)()
+		e := setup(t, s)
+		e.hStructure(t, e.adA)
+		a := hUser{guid: hGUID(1, 1), sam: "alice", rid: 2001, read: 15}.obs()
+		b := hUser{guid: hGUID(1, 2), sam: "bob", rid: 2002, read: 15}.obs()
+		if _, err := e.populate(t, e.adA, hBase, a, b, hGroup(hGUID(2, 1), "Big", 3001, hGUID(1, 1), hGUID(1, 2))); err != nil {
+			t.Fatal(err)
+		}
+		r := e.objectReader(t)
+		for _, effective := range []bool{false, true} {
+			got, err := e.readMembers(t, r, e.a, e.scopeNC(e.adA), inventory.GroupMembersRequest{Object: rpID(hGUID(2, 1)), Effective: effective})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Listed || len(got.Items) != 0 || got.More || got.DirectCount != 0 || got.EffectiveCount != 0 {
+				t.Errorf("effective %v: %+v, want not listed", effective, got)
 			}
 		}
 	})

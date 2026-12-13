@@ -172,6 +172,9 @@ func TestObjectResponsesCarryAmbiguityAndFreshness(t *testing.T) {
 	}
 }
 
+// AC26 to AC28 (plan M2a-F4 section 10): the spec defines each operation by objectGuid with its route, the
+// not-found rule, the History rows each caller sees, and the slices that build it. The spec and the contract
+// must not drift apart: every operation and route the contract serves is named in the spec.
 func TestGetDirectoryObject_ContractMatchesSpec(t *testing.T) {
 	raw, err := os.ReadFile("../../../knowledge/product/specs/directory-object-page.md")
 	if err != nil {

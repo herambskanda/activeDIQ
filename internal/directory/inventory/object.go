@@ -66,17 +66,21 @@ type objectKindSpec struct {
 	dataset report.DatasetID
 	kind    string
 	cols    []report.ColumnID
+	// only narrows a dataset wider than the URL kind to the stored kinds of urlKindStored.
+	only []report.Expr
 }
 
 var objectKinds = map[string]objectKindSpec{
 	ObjectKindUsers: {DatasetUsers, "user", []report.ColumnID{"object_guid", "connection_id", "dn", "display_name", "sam_account_name", "user_principal_name",
 		"mail", "title", "department", "company", "manager_name", "manager_in_scope", "enabled", "locked_out", "password_state", "password_expires_at", "account_expired",
-		"account_expires", "ou_path", "parent_in_scope", "observed_at"}},
+		"account_expires", "ou_path", "parent_in_scope", "observed_at"}, nil},
 	ObjectKindComputers: {DatasetComputers, "computer", []report.ColumnID{"object_guid", "connection_id", "dn", "name", "sam_account_name",
-		"enabled", "operating_system", "ou_path", "parent_in_scope", "observed_at"}},
+		"enabled", "operating_system", "ou_path", "parent_in_scope", "observed_at"},
+		// The computers dataset also holds gMSAs, which the history does not serve: a gMSA is not found here (plan section 4).
+		[]report.Expr{report.Cmp{Column: "managed_service_account", Op: report.OpEq, Value: report.BoolV(false)}}},
 	ObjectKindGroups: {DatasetGroups, "group", []report.ColumnID{"object_guid", "connection_id", "dn", "name", "display_name", "sam_account_name",
-		"group_scope", "group_type", "observed_at"}},
-	ObjectKindContacts: {DatasetContacts, "contact", []report.ColumnID{"object_guid", "connection_id", "dn", "name", "display_name", "mail", "company", "observed_at"}},
+		"group_scope", "group_type", "observed_at"}, nil},
+	ObjectKindContacts: {DatasetContacts, "contact", []report.ColumnID{"object_guid", "connection_id", "dn", "name", "display_name", "mail", "company", "observed_at"}, nil},
 }
 
 // ObjectReader reads one object for the object page through reportsql.Compile over the existing per-kind
@@ -143,7 +147,7 @@ func (r *ObjectReader) ReadObject(ctx context.Context, tx store.Tx, tid tenant.I
 	if !ok {
 		return Object{}, ErrObjectNotFound
 	}
-	terms := []report.Expr{report.Cmp{Column: "object_guid", Op: report.OpEq, Value: report.GUIDV(req.Object)}}
+	terms := append([]report.Expr{report.Cmp{Column: "object_guid", Op: report.OpEq, Value: report.GUIDV(req.Object)}}, od.spec.only...)
 	if req.Connection != nil {
 		terms = append(terms, report.Cmp{Column: "connection_id", Op: report.OpEq, Value: report.GUIDV(*req.Connection)})
 	}

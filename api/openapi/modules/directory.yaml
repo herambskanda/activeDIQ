@@ -623,8 +623,6 @@ paths:
           $ref: shared/problems.yaml#/components/responses/RateLimited
         "500":
           $ref: shared/problems.yaml#/components/responses/Internal
-        "501":
-          $ref: shared/problems.yaml#/components/responses/NotImplemented
         "503":
           $ref: shared/problems.yaml#/components/responses/ExplorerUnavailable
 components:
