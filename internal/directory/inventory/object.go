@@ -70,10 +70,10 @@ type objectKindSpec struct {
 
 var objectKinds = map[string]objectKindSpec{
 	ObjectKindUsers: {DatasetUsers, "user", []report.ColumnID{"object_guid", "connection_id", "dn", "display_name", "sam_account_name", "user_principal_name",
-		"mail", "title", "department", "company", "manager_name", "enabled", "locked_out", "password_state", "password_expires_at", "account_expired",
-		"account_expires", "ou_path", "observed_at"}},
+		"mail", "title", "department", "company", "manager_name", "manager_in_scope", "enabled", "locked_out", "password_state", "password_expires_at", "account_expired",
+		"account_expires", "ou_path", "parent_in_scope", "observed_at"}},
 	ObjectKindComputers: {DatasetComputers, "computer", []report.ColumnID{"object_guid", "connection_id", "dn", "name", "sam_account_name",
-		"enabled", "operating_system", "ou_path", "observed_at"}},
+		"enabled", "operating_system", "ou_path", "parent_in_scope", "observed_at"}},
 	ObjectKindGroups: {DatasetGroups, "group", []report.ColumnID{"object_guid", "connection_id", "dn", "name", "display_name", "sam_account_name",
 		"group_scope", "group_type", "observed_at"}},
 	ObjectKindContacts: {DatasetContacts, "contact", []report.ColumnID{"object_guid", "connection_id", "dn", "name", "display_name", "mail", "company", "observed_at"}},
@@ -182,6 +182,10 @@ func objectFromRow(spec objectKindSpec, row report.Row) Object {
 		}
 		return ""
 	}
+	flag := func(id report.ColumnID) bool {
+		c := cell(id)
+		return c.Kind() == report.CellBool && c.Bool()
+	}
 	at := func(id report.ColumnID) time.Time {
 		if c := cell(id); c.Kind() == report.CellTime {
 			return c.Time()
@@ -222,16 +226,15 @@ func objectFromRow(spec objectKindSpec, row report.Row) Object {
 	if s := enum("account_expired"); s == "expired" || s == "not_expired" {
 		o.AccountExpiresAt = at("account_expires")
 	}
-	// The manager and the parent are names of other objects: they come back masked outside the caller's scope,
-	// and a masked or unresolved name is dropped here, so the page never shows a name the caller may not read.
-	if m := text("manager_name"); m != "" && !strings.HasPrefix(m, "(") {
+	// The manager and the parent are names of other objects: the dataset masks them outside the caller's scope and
+	// says so in an explicit flag (manager_in_scope, parent_in_scope). Only a name whose flag is true is shown; a
+	// masked, unresolved or flagless name is dropped, so the page never shows a name the caller may not read, and a
+	// real name that starts with "(" is not mistaken for a mask.
+	if m := text("manager_name"); m != "" && flag("manager_in_scope") {
 		o.Manager = m
 	}
-	if p := text("ou_path"); p != "" {
-		parent := p[strings.LastIndex(p, "/")+1:]
-		if !strings.HasPrefix(parent, "(") {
-			o.ParentName = parent
-		}
+	if p := text("ou_path"); p != "" && flag("parent_in_scope") {
+		o.ParentName = p[strings.LastIndex(p, "/")+1:]
 	}
 	o.GroupScope, o.GroupType = enum("group_scope"), enum("group_type")
 	return o

@@ -166,9 +166,9 @@ func TestIncrementalTwoNodesOneReader(t *testing.T) {
 func TestIncrementalTakeoverFencesTheDeadHolder(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		cyc := &claimingCycler{e: e}
-		b := e.jobIncRig(t, cyc, "node-b", 2*time.Second, ncA)
+		b := e.jobIncRig(t, cyc, "node-b", time.Minute, ncA)
 		k := e.key(t, gtext(ncA))
-		dead := e.leaseFor(t, k, "node-dead", 600*time.Millisecond)
+		dead := e.leaseFor(t, k, "node-dead", time.Hour)
 
 		b.enqueueInc(t)
 		if res, err := b.exec(t); err != nil || res != jobs.Completed {
@@ -177,7 +177,7 @@ func TestIncrementalTakeoverFencesTheDeadHolder(t *testing.T) {
 		if n := len(cyc.called()); n != 0 {
 			t.Fatalf("read while the lease was held: %d cycles", n)
 		}
-		time.Sleep(700 * time.Millisecond)
+		e.expireLease(t, dead)
 		b.enqueueInc(t)
 		if res, err := b.exec(t); err != nil || res != jobs.Completed {
 			t.Fatalf("exec after expiry: %v %v\n%s", res, err, b.logs)

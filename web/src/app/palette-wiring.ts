@@ -221,13 +221,13 @@ export function indexHits(result: DirectorySearchResult): Map<string, DirectoryS
 }
 
 /**
- * Where a hit opens: a user in the Users screen, everything else in universal search. The search
- * term is the hit's own identifier (sAMAccountName, then UPN, then mail, then display name).
+ * Where a hit opens: a user on their object page, everything else in universal search, filtered to
+ * the hit's own identifier (sAMAccountName, then UPN, then mail, then display name).
  */
 export function hitHref(hit: DirectorySearchHit): string {
+  if (hit.type === "users") return `/directory/users/${encodeURIComponent(hit.objectId)}`;
   const term = hit.samAccountName || hit.userPrincipalName || hit.mail || hit.displayName;
-  const q = encodeURIComponent(term);
-  return hit.type === "users" ? `/directory/users?q=${q}` : `/search?q=${q}`;
+  return `/search?q=${encodeURIComponent(term)}`;
 }
 
 export function matchPages(

@@ -113,6 +113,16 @@ const (
 		"SELECT CASE WHEN {in_scope.mgr} THEN COALESCE(NULLIF(mgr.display_name, ''), substring(mgr.rdn from position('=' in mgr.rdn) + 1))" +
 		" ELSE '(manager outside your scope)' END FROM {rel.mgr} WHERE mgr.connection_id = {t}.connection_id AND mgr.state = 'live'" +
 		" AND mgr.dn_key = {t}.manager_key LIMIT 1), '(manager not in inventory)') END"
+	// managerInScopeSQL says whether managerNameSQL showed a real name (true) or a mask (false); NULL when the user
+	// has no manager or the manager is not in the inventory. The object page decides "masked" from this flag and never
+	// from the first character of the name, which any real name may share (M2a-F4 S2 review).
+	managerInScopeSQL = "CASE WHEN jsonb_typeof({t}.attributes -> 'manager') IS DISTINCT FROM 'string' THEN NULL ELSE" +
+		" (SELECT {in_scope.mgr} FROM {rel.mgr} WHERE mgr.connection_id = {t}.connection_id AND mgr.state = 'live'" +
+		" AND mgr.dn_key = {t}.manager_key LIMIT 1) END"
+	// parentInScopeSQL says whether the immediate container is in the runner's scope, the flag behind the last
+	// segment of ou_path (ouName masks the same way); NULL when the object has no container row.
+	parentInScopeSQL = "CASE WHEN NOT {t}.ancestry_complete THEN NULL ELSE (SELECT {in_scope.anc} FROM {rel.anc}" +
+		" WHERE anc.connection_id = {t}.connection_id AND anc.object_guid = {t}.parent_guid AND anc.kind IN ('ou', 'container')) END"
 	hasManagerUserSQL = "COALESCE(jsonb_typeof({t}.attributes -> 'manager') = 'string', false)"
 
 	// T-1477. The OU path is the chain of organizational units and containers above the object, the domain
