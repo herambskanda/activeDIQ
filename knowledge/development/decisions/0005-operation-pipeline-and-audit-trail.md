@@ -247,7 +247,8 @@ verify_failed     -> undone             the undo operation's inverse step verifi
   | `operation.apply` | runs one chunk. This includes a held `Store` step once it is approved |
   | `operation.verify` | drives deferred verification of `applied` steps (Entra, or a lost DC) |
   | `operation.reconcile` | per tenant, under a lease: recovers steps whose claim lapsed |
-  | `operation.sweep` | per tenant, under a lease: re-drives stalled operations, detects terminal operations as a backstop, abandons stale plans, deletes expired transient secrets (rule 9) |
+  | `operation.sweep` | per tenant, under a lease: re-drives stalled operations, detects terminal operations as a backstop, abandons stale plans, deletes expired transient secrets (rule 9), fails plans past their planning deadline, purges idempotency fingerprints older than 24 h |
+  | `operation.planexpire` | per operation and plan revision: fails as `plan_failed` an inline plan past its planning deadline; queued by `operation.sweep` |
 
 - **These kinds run with a tenant-bound context and a `TenantTx` runner, not inside one wrapper transaction.**
   - Their body opens short `WithTenantTx` transactions itself, through the wrapper-provided runner.
