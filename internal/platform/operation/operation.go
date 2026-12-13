@@ -36,6 +36,9 @@ const (
 	TargetAD    TargetKind = "ad"
 	TargetEntra TargetKind = "entra"
 	TargetStore TargetKind = "store"
+	// TargetComposite is an Action whose steps are its member Actions' steps (ADR-0005 A1). It has no
+	// target of its own.
+	TargetComposite TargetKind = "composite"
 )
 
 // Reversibility is the class of an Action or of one planned step.
@@ -100,6 +103,18 @@ type Descriptor struct {
 	// set by the composition root). Self-hosted leaves Config.Consent nil and the attribute is inert
 	// there. It needs PlatformAudit.
 	RequiresTenantConsent bool
+
+	// Composable lets this Action be planned as a member of a composite (ADR-0005 A1). The registry
+	// refuses it on an Action no composite may carry; composable.json lists every one (O5).
+	Composable bool
+	// Members is a composite's static allow-list. Only a TargetComposite Action has it.
+	Members []ActionID
+	// MaxItemsPerSubject is a composite's bound of items per Subject, 1 to 64 (ADR-0005 A6).
+	MaxItemsPerSubject int
+	// Creates says the member's step creates its Subject's object (ADR-0005 A4).
+	Creates bool
+	// SubjectAttr is the attribute a member takes from its Subject's bound object (ADR-0005 A4).
+	SubjectAttr string
 }
 
 // TenantConsent is a tenant-owner's co-signature of one plan (ADR-0009 §7.3). The operator requests,
@@ -158,6 +173,12 @@ type StepPlan struct {
 	// Credential marks a step that sets a credential. Reconciliation never re-applies it (rule 6):
 	// a repeat would be refused by password history and record a false failure.
 	Credential bool
+	// The four fields below are set only on a composite's steps (ADR-0005 A1, A4). Zero, as for every
+	// single Action, they are not encoded, so plan hashes and stored plans keep their bytes.
+	Member        ActionID        `json:",omitzero"` // empty: the operation's own Action
+	MemberVersion int             `json:",omitzero"` // the member's Descriptor.Version
+	Subject       step.Subject    `json:",omitzero"` // empty: the item is its own group of one
+	FromSubject   step.SubjectUse `json:",omitzero"` // how the step uses the Subject's bound object
 	// Confirmations are what the caller must confirm before this step is submitted, such as external
 	// recipients (ADR-0004 rule 14). They are recomputed by every Plan, so they are not part of the plan
 	// hash or of the persisted plan.
@@ -271,6 +292,8 @@ type PlanContext struct {
 	// Templates, then Template.CheckInput, then Render, then the first read (ADR-0015 D1). A hand-built
 	// PlanContext leaves it nil; use operationtest.AllowTemplates / DenyTemplates, or any TemplateGate.
 	Templates TemplateGate
+
+	comp *composition // set only inside a composite's Plan; see Member
 }
 
 // TemplateGate is the requester-bound form of the Template check (ADR-0015 D1). A nil error permits.
