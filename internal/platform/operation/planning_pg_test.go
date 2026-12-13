@@ -396,6 +396,44 @@ WHEN (OLD.planning_deadline IS NULL AND NEW.planning_deadline IS NOT NULL) EXECU
 	})
 }
 
+// A chunked operation's re-plan that dies before it starts chunking is failed by the deadline sweep, and
+// its old chunked plan is never re-driven.
+func TestReplanOfChunkedOperationCrashedBeforeChunkingIsSwept(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		p := newPRig(t, srv, rigOpt{chunked: true, gate: holdGate{route: Route{Kind: RouteHold}}})
+		sub, err := p.r.SubmitDirectory(context.Background(), p.bulkReq(101))
+		if err != nil || sub.State != OpPlanning {
+			t.Fatalf("submit: %+v %v", sub, err)
+		}
+		for _, a := range p.planJobs() {
+			p.planChunk(sub.Operation, a)
+		}
+		if s := p.opState(sub.Operation); s != "awaiting_approval" {
+			t.Fatalf("planned = %q", s)
+		}
+		p.exec(`CREATE FUNCTION public.block_chunking() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$`)
+		p.exec(`CREATE TRIGGER block_chunking BEFORE UPDATE ON public.operations FOR EACH ROW
+WHEN (OLD.plan_items IS NULL AND NEW.plan_items IS NOT NULL) EXECUTE FUNCTION public.block_chunking()`)
+		if _, err := p.r.Replan(context.Background(), p.tn, string(sub.Operation)); err == nil {
+			t.Fatal("re-plan succeeded")
+		}
+		if n := p.count(`SELECT count(*)::text FROM public.operations WHERE state = 'planning' AND plan_items IS NULL`); n != 1 {
+			t.Fatal("the old chunked plan's size survived the re-plan")
+		}
+		p.exec(`UPDATE public.operations SET updated_at = now() - interval '1 hour', planning_deadline = now() - interval '1 minute'`)
+		p.sweep()
+		if got := p.planJobs(); len(got) != 0 {
+			t.Fatalf("re-driven: %v", got)
+		}
+		if err := p.expiries()[string(sub.Operation)]; err != nil {
+			t.Fatal(err)
+		}
+		if s := p.opState(sub.Operation); s != "plan_failed" {
+			t.Fatalf("state = %q", s)
+		}
+	})
+}
+
 // hungFacts answers the preauth reads and hangs once the caller has a planning budget.
 type hungFacts struct{ LiveFacts }
 

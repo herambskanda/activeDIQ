@@ -918,8 +918,10 @@ func (r *Runner) Replan(ctx context.Context, t tenant.ID, opID string) (Submissi
 		if err := setOperationState(ctx, tx, t, opID, cur.State, OpPlanning); err != nil {
 			return err
 		}
+		// plan_items goes NULL: a crash before startChunkedPlan leaves a row the deadline sweep owns, not one
+		// the chunk re-drive fills on top of the old plan's items.
 		_, err = tx.Exec(ctx, `UPDATE public.operations SET plan_revision = plan_revision + 1, pins = $3::jsonb, dsa_guids = $4::jsonb, pin_exact = $5,
-  planning_deadline = now() + $6 * interval '1 millisecond'
+  plan_items = NULL, planning_deadline = now() + $6 * interval '1 millisecond'
 WHERE tenant_id = $1::uuid AND id = $2::uuid`, t.String(), opID, pinsJSON, dsasJSON, pin.Exact(), r.cfg.PlanDeadline.Milliseconds())
 		return err
 	})
