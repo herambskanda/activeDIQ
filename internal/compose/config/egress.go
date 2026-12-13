@@ -10,8 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/skenzeriq/activediq/internal/platform/egress"
 )
 
 // maxCAFile bounds the operator's CA bundle; a full public root bundle is about 200 KiB.
@@ -27,10 +25,8 @@ func (c *Config) loadEgress(getenv func(string) string) error {
 			}
 			c.EgressAllow = append(c.EgressAllow, p.Masked())
 		}
-		// The client's own rules (metadata and translation ranges) are applied here, so there is one copy of them.
-		if _, err := egress.New(egress.Config{Allow: c.EgressAllow}); err != nil {
-			return fmt.Errorf("%s: %w", EnvEgressAllow, err)
-		}
+		// The client's own rules (metadata and translation ranges) are applied by egress.New at server start,
+		// not here: the agent shares this package and must not link the outbound HTTP client (fitness A4).
 	}
 	if v := getenv(EnvEgressCAFile); v != "" {
 		pool, err := rootsWith(v)

@@ -97,8 +97,8 @@ lab-test-fullcycle: ## T-1243: sync.full through the real connector vs LDAP grou
 	go test -count=1 -timeout 30m -tags lab -run TestLabFullCycleGroundTruthSamba -v ./internal/compose/server/
 
 # M1-F3. Stops and starts the lab DC, so it is opt-in and not part of `make ci` or a plain `go test -tags lab`.
-lab-test-redial: ## The lab connector recovers after a DC restart (restarts the lab DC; run after any change to session.go or redial.go)
-	set -a; . $(LAB_ENV); set +a; ADIQ_LAB_DESTRUCTIVE=1 go test -p 1 -count=1 -timeout 20m -tags lab -v -run '^TestLab.*DCRestart' ./internal/compose/server/
+lab-test-redial: ## The lab connector (in-process and the production connector.Run) recovers after a DC restart, a cut network, a refused keytab (stops and cuts the lab DC; run after any change to session.go, redial.go or compose/connector)
+	set -a; . $(LAB_ENV); set +a; ADIQ_LAB_DESTRUCTIVE=1 go test -p 1 -count=1 -timeout 20m -tags lab -v -run '^TestLab.*(DCRestart|NetworkCut|BadKeytab|KeytabFixed)' ./internal/compose/server/ ./internal/compose/connector/
 
 lab-test: lab-test-unit lab-test-live ## All lab tests
 

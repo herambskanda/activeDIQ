@@ -42,6 +42,9 @@ const (
 // trusted, and not ignored either, because ignoring it could resume a bind loop.
 func checkRefusedMark(dataDir, fp string) (markState, error) {
 	d, err := ownerfile.OpenDir(dataDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return markNone, nil // a first start: the directory is created (and verified) later, and holds no mark yet
+	}
 	if err != nil {
 		return markNone, fmt.Errorf("%w: %q: %w; refusing to start", ErrStateDirUnsafe, dataDir, err)
 	}

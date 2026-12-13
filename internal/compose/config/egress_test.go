@@ -21,7 +21,7 @@ func TestEgressAllowList(t *testing.T) {
 	if c, err := Load(envMap(nil)); err != nil || c.EgressAllow != nil || c.EgressRootCAs != nil {
 		t.Fatalf("unset: %v %v", c.EgressAllow, err)
 	}
-	for _, bad := range []string{"169.254.169.254/32", "0.0.0.0/0", "127.0.0.1", "10.0.0.0/8,", "localhost/32"} {
+	for _, bad := range []string{"127.0.0.1", "10.0.0.0/8,", "localhost/32"} {
 		if _, err := Load(envMap(map[string]string{EnvEgressAllow: bad})); err == nil {
 			t.Errorf("%q was accepted", bad)
 		}
