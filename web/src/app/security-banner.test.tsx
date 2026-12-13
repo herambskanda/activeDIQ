@@ -153,4 +153,19 @@ describe("SecurityBanner", () => {
     await click("Show all 5 alerts");
     expect(container.querySelectorAll("li")).toHaveLength(5);
   });
+
+  it("announces the title only, never the list and its forms", async () => {
+    await render();
+    const live = [...container.querySelectorAll('[role="alert"]')];
+    expect(live.map((e) => e.textContent)).toEqual(["1 security alert needs your attention"]);
+  });
+
+  it("moves focus to the main region when the last alert goes", async () => {
+    const main = document.body.appendChild(document.createElement("main"));
+    main.tabIndex = -1;
+    await render();
+    await click("Acknowledge");
+    expect(document.activeElement).toBe(main);
+    main.remove();
+  });
 });

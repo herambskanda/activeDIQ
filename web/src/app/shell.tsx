@@ -421,7 +421,7 @@ export function Shell({
               })}
           </ul>
         </nav>
-        <main className="diq-shell__content">
+        <main className="diq-shell__content" tabIndex={-1}>
           {!route ? (
             <div style={{ padding: "var(--diq-space-5)" }}>
               <h1>Page not found</h1>

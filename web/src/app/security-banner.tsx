@@ -49,6 +49,7 @@ export function SecurityBanner({ client }: { readonly client: SessionClient }) {
   const [open, setOpen] = useState(false);
   const latest = useRef(0);
   const region = useRef<HTMLElement>(null);
+  const refocus = useRef(false);
 
   const load = useCallback(async () => {
     const mine = ++latest.current;
@@ -77,6 +78,14 @@ export function SecurityBanner({ client }: { readonly client: SessionClient }) {
     };
   }, [load]);
 
+  // The button that was focused is gone after an acknowledgement. After the last one the banner is
+  // gone too, and focus goes to the page's main region.
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    (region.current ?? document.querySelector("main"))?.focus();
+  }, [state]);
+
   const { list, failed, denied, readAt } = state;
   if (denied) return null;
   const retry = <Button onClick={() => void load()}>{t("retry")}</Button>;
@@ -104,8 +113,8 @@ export function SecurityBanner({ client }: { readonly client: SessionClient }) {
   if (items.length === 0) return stale ? <div className="diq-security">{stale}</div> : null;
 
   const acknowledged = async () => {
+    refocus.current = true;
     await load();
-    region.current?.focus(); // the button that was focused is gone
   };
 
   return (
@@ -117,6 +126,7 @@ export function SecurityBanner({ client }: { readonly client: SessionClient }) {
     >
       {stale}
       <Banner
+        announce="title"
         tone={items.some((a) => a.severity === "critical") ? "crit" : "warn"}
         title={list.hasMore ? t("titleMore", { n: items.length }) : t("title", { n: items.length })}
       >
