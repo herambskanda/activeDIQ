@@ -5,7 +5,6 @@ package inventory_test
 // row only when it equals the object's current DN.
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -15,8 +14,6 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/authz/authztest"
 	"github.com/skenzeriq/activediq/internal/platform/report"
-	"github.com/skenzeriq/activediq/internal/platform/store"
-	"github.com/skenzeriq/activediq/internal/platform/store/reportsql"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 )
 
@@ -157,48 +154,25 @@ func Test_changes_old_dn_hidden_from_scoped(t *testing.T) {
 				if a, d := run(t, sc, edited, asc).order, run(t, sc, edited, desc).order; !slices.Equal(a, d) {
 					t.Errorf("sorting reorders rows by the hidden DN: %v / %v", a, d)
 				}
-				if n := e.distinctDNs(t, reg, sc, now); n["edited"] != 0 || n["moved"] != 2 {
-					t.Errorf("distinct dn per change kind = %v, want edited 0 and moved 2", n)
-				}
 			})
 		}
-		if n := e.distinctDNs(t, reg, wide, now); n["edited"] != 2 {
-			t.Errorf("domain-wide distinct dn per change kind = %v, want edited 2", n)
-		}
+		refuseGroupingByDN(t)
 	})
 }
 
-// distinctDNs groups the change rows by change kind and counts the distinct DNs of each group (the group
-// compile path); dn itself is not Groupable.
-func (e *env) distinctDNs(t *testing.T, reg *reportsql.Registry, sc authz.ReadScope, now time.Time) map[string]int64 {
+// refuseGroupingByDN pins that no grouped run can read dn at all (not a key, not a measure), so the group
+// compile path needs no gate of its own.
+func refuseGroupingByDN(t *testing.T) {
 	t.Helper()
 	src := slices.IndexFunc(inventory.Datasets(), func(d report.Dataset) bool { return d.ID == inventory.DatasetObjectChanges })
-	ds, ok := reg.Dataset(inventory.DatasetObjectChanges)
-	if src < 0 || !ok {
-		t.Fatal("no change dataset")
-	}
 	def := report.Definition{ID: "t0958-02", Version: 1, Category: report.CategoryUsers, Title: "Old DN", Dataset: inventory.DatasetObjectChanges,
 		Columns: []report.ColumnID{"change_id"}, Presets: []report.Preset{{ID: "all"}}}
-	g := report.Group{Keys: []report.GroupKey{{Column: "change_kind"}}, Measures: []report.Measure{{ID: "m1", Fn: report.FnCountDistinct, Column: "dn"}}}
-	q, err := report.Resolve(def, "all", report.RunParams{Group: &g}, inventory.Datasets()[src])
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
+	for name, g := range map[string]report.Group{
+		"key":     {Keys: []report.GroupKey{{Column: "dn"}}},
+		"measure": {Keys: []report.GroupKey{{Column: "change_kind"}}, Measures: []report.Measure{{ID: "m1", Fn: report.FnCountDistinct, Column: "dn"}}},
+	} {
+		if _, err := report.Resolve(def, "all", report.RunParams{Group: &g}, inventory.Datasets()[src]); err == nil {
+			t.Errorf("a grouped run with dn as %s was accepted", name)
+		}
 	}
-	cq, err := reportsql.Compile(q, ds, sc, reportsql.Inputs{Now: now})
-	if err != nil {
-		t.Fatalf("Compile: %v", err)
-	}
-	out := map[string]int64{}
-	if err := e.tx(t, e.a, func(ctx context.Context, tx store.Tx) error {
-		_, err := reportsql.Exec(ctx, tx, cq, 100, func(_ context.Context, rows []report.Row) error {
-			for _, r := range rows {
-				out[r.Cells[0].Text()] = r.Cells[1].Int()
-			}
-			return nil
-		})
-		return err
-	}); err != nil {
-		t.Fatalf("grouped: %v", err)
-	}
-	return out
 }
