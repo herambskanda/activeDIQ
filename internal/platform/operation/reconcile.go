@@ -237,13 +237,14 @@ func (r *Runner) verifyApplied(ctx context.Context, t tenant.ID, tx txFunc, c *c
 
 // Sweep is the backstop for everything a lost job or a crash can leave behind, for one tenant:
 // operations that stopped making progress are re-driven, a finished operation that was never settled is
-// settled, lapsed claims are reconciled, deferred read-backs are re-queued, stale plans are abandoned
-// and expired secrets are deleted. It is the body of operation.sweep, and every action is idempotent.
+// settled, lapsed claims are reconciled, deferred read-backs are re-queued, stale plans are abandoned,
+// plans past their planning deadline are queued for failing, and expired secrets are deleted. It is the body of operation.sweep, and every action is idempotent.
 func (r *Runner) Sweep(ctx context.Context, t tenant.ID, tx txFunc) error {
 	if _, err := r.Reconcile(ctx, t, tx, 50); err != nil {
 		return err
 	}
-	return tx(ctx, func(ctx context.Context, q store.Tx) error {
+	var alerts []Alert
+	if err := tx(ctx, func(ctx context.Context, q store.Tx) error {
 		// Settle running operations with nothing in flight (the terminal detection of a lost recording).
 		ids, err := scanIDs(q.Query(ctx, `SELECT id::text FROM public.operations WHERE tenant_id = $1::uuid AND state IN ('running', 'cancelling')
 AND NOT EXISTS (SELECT 1 FROM public.operation_items i WHERE i.tenant_id = operations.tenant_id AND i.operation_id = operations.id AND i.state = 'running')`, t.String()))
@@ -275,6 +276,10 @@ AND NOT EXISTS (SELECT 1 FROM public.operation_steps s WHERE s.tenant_id = o.ten
 		}
 		// Re-drive chunked plans whose plan jobs were lost: enqueue the chunks not yet recorded.
 		if err := r.redrivePlanning(ctx, q, t); err != nil {
+			return err
+		}
+		// Inline plans past their deadline.
+		if alerts, err = r.sweepStalePlanning(ctx, q, t); err != nil {
 			return err
 		}
 		// Deferred read-backs.
@@ -316,7 +321,13 @@ AND updated_at < now() - $2 * interval '1 millisecond'`, t.String(), r.cfg.Aband
 SELECT 1 FROM public.operations o WHERE o.tenant_id = s.tenant_id AND o.id = s.operation_id
 AND o.state IN ('no_change', 'plan_failed', 'rejected', 'succeeded', 'partially_succeeded', 'failed', 'cancelled')))`, t.String())
 		return err
-	})
+	}); err != nil {
+		return err
+	}
+	for _, a := range alerts {
+		r.alert(ctx, a)
+	}
+	return nil
 }
 
 // scanIDs reads the first column of every row as text; the caller passes the constant query's result.
