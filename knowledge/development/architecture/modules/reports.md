@@ -1934,7 +1934,10 @@ A stored run holds rows trimmed to one account's scope at one moment. Holding `r
   export follows the new run (`rerun`, `rerun_of_run_id`).
 - **Blob.** `blob_key = reports/exports/<id>.<ext>` under the tenant prefix; `expires_at` = the
   run's. `ACTIVEDIQ_BLOB_DIR` (absolute path; `blob.NewFS`) enables exports. Unset, they answer 503
-  `not-ready` (`ErrExportUnavailable`).
+  `not-ready` (`ErrExportUnavailable`); the text names the setting, and the server logs a start-up WARN. Out of the
+  box (M2a-F5 S2): `compose.tls.yaml` sets it to `/var/lib/activediq/blobs` on a named volume, the server image
+  creates that directory owned by uid 10001 at 0700 (a fresh volume inherits it), and the lab boot sets it to a
+  directory in its working dir. P2-oci checks the inherited owner and mode on a real boot.
 - **Download.** Creator only (delivery links are B11). Refusals append `download_denied` with
   `check` = `exists`, `creator`, `scope` or `expired`, and answer 404, 404, 409
   `scope_changed_rerun`, 410. `apihost.Stream` closes the blob reader.

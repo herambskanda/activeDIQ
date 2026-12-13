@@ -70,3 +70,35 @@
   color: var(--diq-text-2);
   font-size: var(--diq-text-cap);
 }
+
+/* History tab and Recent changes (M2a-F4 S4). */
+.hist-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--diq-space-3);
+  align-items: flex-end;
+  margin: 0 0 var(--diq-space-3);
+}
+.hist-list {
+  margin: 0 0 var(--diq-space-3);
+  padding: 0;
+  list-style: none;
+}
+.hist-entry {
+  padding: var(--diq-space-2) 0;
+  border-top: 1px solid var(--diq-line);
+  overflow-wrap: anywhere;
+}
+.hist-entry__what {
+  margin: 0;
+  font-size: var(--diq-text-body);
+}
+.hist-entry__meta {
+  margin: var(--diq-space-1) 0 0;
+  font-size: var(--diq-text-cap);
+  color: var(--diq-text-2);
+}
+.hist-error {
+  margin: 0 0 var(--diq-space-2);
+  color: var(--diq-crit);
+}

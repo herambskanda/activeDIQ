@@ -11,6 +11,38 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
 )
 
+// GetNotifySettingsInput is the decoded input of getNotifySettings: path, query and header parameters, then the body.
+type GetNotifySettingsInput struct {
+}
+
+func (in *GetNotifySettingsInput) BindRequest(r *apihost.Request, errs *apitypes.Errors) {
+	_ = r
+}
+
+func (in *GetNotifySettingsInput) BodyTarget() any { return nil }
+
+func (in *GetNotifySettingsInput) Validate(errs *apitypes.Errors) {
+	_ = errs
+}
+
+func (in *GetNotifySettingsInput) DestroySecrets() {}
+
+// GetNotifySettingsOutput is one of the responses getNotifySettings declares. Errors are returned as the error value.
+type GetNotifySettingsOutput interface {
+	apihost.Response
+	isGetNotifySettingsOutput()
+}
+
+// GetNotifySettings200 is the 200 response.
+type GetNotifySettings200 struct {
+	Body NotifySettings
+}
+
+func (GetNotifySettings200) StatusCode() int                    { return 200 }
+func (o GetNotifySettings200) ResponseBody() any                { return o.Body }
+func (GetNotifySettings200) ResponseHeaders() map[string]string { return nil }
+func (GetNotifySettings200) isGetNotifySettingsOutput()         {}
+
 // UpdateNotifySettingsInput is the decoded input of updateNotifySettings: path, query and header parameters, then the body.
 type UpdateNotifySettingsInput struct {
 	Body NotifySettingsUpdate
@@ -55,6 +87,7 @@ func (UpdateNotifySettings200) isUpdateNotifySettingsOutput() {}
 // Handlers is the tag's handler interface: one method per operation. A handler never sees
 // *http.Request, http.ResponseWriter or the raw body (ADR-0004 rule 5).
 type Handlers interface {
+	GetNotifySettings(ctx context.Context, in GetNotifySettingsInput) (GetNotifySettingsOutput, error)
 	UpdateNotifySettings(ctx context.Context, in UpdateNotifySettingsInput) (UpdateNotifySettingsOutput, error)
 }
 
@@ -62,6 +95,22 @@ type Handlers interface {
 // route constructors.
 func Bind(h Handlers) apihost.TagHandlers {
 	return apihost.NewTagHandlers("notify",
+		apihost.NewRoute(apihost.RouteMeta{
+			OperationID: "getNotifySettings", Tag: "notify", Method: "GET", Path: "/notify/settings",
+			Permission: "notify.settings.read", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",
+			Class: "read", MaxBody: 0, Body: apihost.BodyNone, MediaType: "", Secret: false,
+		},
+			func() apihost.Input { return new(GetNotifySettingsInput) },
+			func(ctx context.Context, in apihost.Input) (apihost.Response, error) {
+				out, err := h.GetNotifySettings(ctx, *in.(*GetNotifySettingsInput))
+				if err != nil {
+					return nil, err
+				}
+				if out == nil {
+					return nil, fmt.Errorf("GetNotifySettings returned no output and no error")
+				}
+				return out, nil
+			}),
 		apihost.NewRoute(apihost.RouteMeta{
 			OperationID: "updateNotifySettings", Tag: "notify", Method: "PUT", Path: "/notify/settings",
 			Permission: "notify.settings.update", Anonymous: "", Scope: "tenant", Stability: "preview", Deprecated: false, Sunset: "",

@@ -128,7 +128,7 @@ func runNotifyDispatch(t *testing.T, allow bool, renderers map[string]delivery.R
 
 // AC 1, 2: an empty Renderers map registers, and a due Delivery fails closed with no_renderer.
 func TestNotifyDispatchEmptyRenderersFailsClosed(t *testing.T) {
-	runNotifyDispatch(t, true, notifyRenderers(), []string{"unknown.purpose"},
+	runNotifyDispatch(t, true, notifyRenderers(nil, nil), []string{"unknown.purpose"},
 		func(m map[string]delivery.Delivery) bool { return m["unknown.purpose"].State == delivery.GivenUp },
 		func(t *testing.T, got map[string]delivery.Delivery, srv *mailtest.Server) {
 			if g := got["unknown.purpose"]; g.LastErrorCode != delivery.CodeNoRenderer || g.Attempts != 1 {
