@@ -1,0 +1,32 @@
+package operation
+
+import (
+	"errors"
+	"testing"
+	"time"
+)
+
+// I1: a deadline that a live plan could outlast is refused at construction.
+func TestNewRunnerRefusesPlanDeadlineBelowTimeoutPlusMargin(t *testing.T) {
+	reg, err := NewRegistry(behaviour{}.action(t, &fakeDB{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{SecretAttr: testSecretAttr, DB: &fakeDB{}, Audit: sink{}, Authz: &authzFake{}, Registry: reg}
+	for _, c := range []struct {
+		timeout, deadline time.Duration
+		ok                bool
+	}{
+		{0, 0, true},
+		{0, 15 * time.Minute, true},
+		{0, 15*time.Minute - time.Second, false},   // below the plan job's 10 min plus 5
+		{20 * time.Minute, 25 * time.Minute, true}, // PlanTimeout above the job timeout
+		{20 * time.Minute, 25*time.Minute - time.Second, false},
+	} {
+		cfg.PlanTimeout, cfg.PlanDeadline = c.timeout, c.deadline
+		_, err := NewRunner(cfg)
+		if (err == nil) != c.ok || (err != nil && !errors.Is(err, ErrInvalid)) {
+			t.Fatalf("timeout %s deadline %s: %v", c.timeout, c.deadline, err)
+		}
+	}
+}

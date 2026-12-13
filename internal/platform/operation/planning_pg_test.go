@@ -1,0 +1,384 @@
+package operation
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/jobs"
+	"github.com/skenzeriq/activediq/internal/platform/operation/step"
+	"github.com/skenzeriq/activediq/internal/platform/store"
+	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
+)
+
+// insertRow runs the directory INSERT helper for a new planning row.
+func (p *prig) insertRow(id, undoOf string) error {
+	row := directoryOpRow{Tenant: p.tn, ID: id, Action: "ad.user.set", Version: 1, Origin: OriginConsole, Actor: alice,
+		Input: p.req(itemIn{GUID: "g1", Want: "new"}).Input, UndoOf: undoOf}
+	return p.db.WithTenant(context.Background(), p.tn, func(ctx context.Context, tx store.Tx) error {
+		_, err := p.r.insertDirectoryOp(ctx, tx, row)
+		return err
+	})
+}
+
+// staleRow is a planning row whose deadline has passed.
+func (p *prig) staleRow() string {
+	p.t.Helper()
+	id := newUUID()
+	if err := p.insertRow(id, ""); err != nil {
+		p.t.Fatal(err)
+	}
+	p.exec(`UPDATE public.operations SET planning_deadline = now() - interval '1 minute' WHERE id = $1::uuid`, id)
+	return id
+}
+
+func (p *prig) sweep() {
+	p.t.Helper()
+	if err := p.r.Sweep(context.Background(), p.tn, p.r.txFor(p.tn)); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// expiries claims the queued plan expiries and runs each; it returns their errors by operation.
+func (p *prig) expiries() map[string]error {
+	p.t.Helper()
+	out := map[string]error{}
+	for _, c := range p.takeJobs(JobPlanExpire) {
+		var a planExpireArgs
+		if err := decodeArgs(c.Args, &a); err != nil {
+			p.t.Fatal(err)
+		}
+		out[a.Operation] = p.r.expirePlan(context.Background(), p.tn, p.r.txFor(p.tn), a)
+	}
+	return out
+}
+
+// poison makes every move of operation id to plan_failed fail.
+func (p *prig) poison(id string) {
+	p.exec(`CREATE FUNCTION public.poison_plan() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'poisoned'; END $$`)
+	p.exec(`CREATE TRIGGER poison_plan BEFORE UPDATE ON public.operations FOR EACH ROW
+WHEN (NEW.state = 'plan_failed' AND NEW.id = '` + id + `'::uuid) EXECUTE FUNCTION public.poison_plan()`)
+}
+
+const blockPlanningSQL = `CREATE FUNCTION public.block_planning() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$`
+const blockPlanningTrigger = `CREATE TRIGGER block_planning BEFORE UPDATE ON public.operations FOR EACH ROW
+WHEN (OLD.state = 'draft') EXECUTE FUNCTION public.block_planning()`
+
+// A failure between the INSERT and draft -> planning commits nothing: submit, the helper (undo of) and a
+// Store undo.
+func TestNoDirectoryRowRestsInDraft(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		t.Run("submit and helper", func(t *testing.T) {
+			p := newPRig(t, srv, rigOpt{})
+			p.exec(blockPlanningSQL)
+			p.exec(blockPlanningTrigger)
+			if _, err := p.r.SubmitDirectory(context.Background(), p.req(itemIn{GUID: "g1", Want: "new"})); err == nil {
+				t.Fatal("submit succeeded")
+			}
+			if err := p.insertRow(newUUID(), ""); err == nil {
+				t.Fatal("helper succeeded")
+			}
+			if n := p.count(`SELECT count(*)::text FROM public.operations`); n != 0 {
+				t.Fatalf("%d rows committed", n)
+			}
+		})
+		t.Run("undo", func(t *testing.T) {
+			s := newSRig(t, srv)
+			set, err := s.set("alice", "thing.item.set", "a", "one", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.exec(blockPlanningSQL)
+			s.exec(blockPlanningTrigger)
+			if _, err := s.undo("bob", set.Operation); err == nil {
+				t.Fatal("undo succeeded")
+			}
+			if n := s.count(`SELECT count(*) FROM public.operations WHERE undo_of IS NOT NULL OR state = 'draft'`); n != 0 {
+				t.Fatalf("%d rows committed", n)
+			}
+		})
+	})
+}
+
+func TestUndoIndexViolationIs409Not500(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		p := newPRig(t, srv, rigOpt{})
+		orig := p.staleRow()
+		if err := p.insertRow(newUUID(), orig); err != nil {
+			t.Fatal(err)
+		}
+		notUndoable(t, p.insertRow(newUUID(), orig), UndoAlreadyUndone)
+	})
+}
+
+// barrierGate holds both undos past their check before either inserts, so the index decides.
+type barrierGate struct {
+	arrived *sync.WaitGroup
+}
+
+func (barrierGate) ID() GateID { return "test-barrier" }
+func (g barrierGate) Route(context.Context, PlanSummary) (Route, error) {
+	g.arrived.Done()
+	both := make(chan struct{})
+	go func() { g.arrived.Wait(); close(both) }()
+	select {
+	case <-both:
+		return Route{Kind: RouteHold}, nil
+	case <-time.After(30 * time.Second):
+		return Route{}, errors.New("the other undo never arrived")
+	}
+}
+
+func TestStoreHeldUndoConcurrentSecond409(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		s := newSRig(t, srv)
+		set, err := s.set("alice", "thing.item.set", "a", "one", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		wg.Add(2)
+		s.gate.set(barrierGate{arrived: &wg})
+		reqs := []UndoRequest{s.undoReq("alice", set.Operation), s.undoReq("bob", set.Operation)}
+		results := make(chan error, 2)
+		for _, ur := range reqs {
+			go func() {
+				_, err := s.r.UndoStore(context.Background(), ur)
+				results <- err
+			}()
+		}
+		first, second := <-results, <-results
+		if first != nil {
+			first, second = second, first
+		}
+		if first != nil {
+			t.Fatalf("no undo was held: %v / %v", first, second)
+		}
+		notUndoable(t, second, UndoAlreadyUndone)
+		if n := s.count(`SELECT count(*) FROM public.operations WHERE undo_of = $1::uuid`, string(set.Operation)); n != 1 {
+			t.Fatalf("%d undo rows", n)
+		}
+	})
+}
+
+func TestStalePlanningOperationFailedBySweep(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		p := newPRig(t, srv, rigOpt{})
+		id := p.staleRow()
+		fresh := newUUID()
+		if err := p.insertRow(fresh, ""); err != nil {
+			t.Fatal(err)
+		}
+		p.sweep()
+		p.sweep() // the unique key keeps one live expiry
+		got := p.expiries()
+		if len(got) != 1 || got[id] != nil {
+			t.Fatalf("expiries = %v", got)
+		}
+		if s := p.opState(step.OperationID(id)); s != "plan_failed" {
+			t.Fatalf("stale row = %q", s)
+		}
+		if s := p.opState(step.OperationID(fresh)); s != "planning" {
+			t.Fatalf("fresh row = %q", s)
+		}
+		if n := p.count(`SELECT count(*)::text FROM public.operations WHERE id = $1::uuid AND planning_deadline IS NULL`, id); n != 1 {
+			t.Fatal("deadline kept")
+		}
+	})
+}
+
+func TestPlanExpiryEmitsOperationCompleted(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		p := newPRig(t, srv, rigOpt{})
+		id := p.staleRow()
+		p.sweep()
+		if err := p.expiries()[id]; err != nil {
+			t.Fatal(err)
+		}
+		e := p.completedEnvelope(step.OperationID(id))
+		if e.Outcome != "failure" || e.Reason != "plan_deadline" {
+			t.Fatalf("event = %s/%s", e.Outcome, e.Reason)
+		}
+	})
+}
+
+func TestSweepContinuesPastPoisonPlanExpiry(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		p := newPRig(t, srv, rigOpt{})
+		bad, good := p.staleRow(), p.staleRow()
+		p.poison(bad)
+		p.sweep()
+		got := p.expiries()
+		if got[bad] == nil || got[good] != nil {
+			t.Fatalf("expiries = %v", got)
+		}
+		if s := p.opState(step.OperationID(good)); s != "plan_failed" {
+			t.Fatalf("good row = %q", s)
+		}
+		if s := p.opState(step.OperationID(bad)); s != "planning" {
+			t.Fatalf("poisoned row = %q", s)
+		}
+	})
+}
+
+func TestPoisonPlanExpiryEnqueuedOnceAndAlerted(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		p := newPRig(t, srv, rigOpt{})
+		bad := p.staleRow()
+		p.sweep()
+		p.exec(`UPDATE public.jobs SET state = 'discarded', finalized_at = now() WHERE kind = $1`, JobPlanExpire)
+		p.sweep()
+		p.sweep()
+		if n := p.count(`SELECT count(*)::text FROM public.jobs WHERE kind = $1`, JobPlanExpire); n != 1 {
+			t.Fatalf("%d expiry jobs", n)
+		}
+		if got := p.alerts.reasons(); len(got) != 1 || got[0] != reasonPlanExpiryStuck {
+			t.Fatalf("alerts = %v", got)
+		}
+		if n := p.events(string(KindOperationPlanStuck)); n != 1 {
+			t.Fatalf("%d stuck events", n)
+		}
+		// The cleaner deletes the discarded job: the expiry is tried again, and a second discard stays silent.
+		p.exec(`DELETE FROM public.jobs WHERE kind = $1`, JobPlanExpire)
+		p.sweep()
+		p.exec(`UPDATE public.jobs SET state = 'discarded', finalized_at = now() WHERE kind = $1`, JobPlanExpire)
+		p.sweep()
+		if got := p.alerts.reasons(); len(got) != 1 {
+			t.Fatalf("alerts after cleanup = %v", got)
+		}
+		if s := p.opState(step.OperationID(bad)); s != "planning" {
+			t.Fatalf("row = %q", s)
+		}
+	})
+}
+
+func TestSweepSkipsRowWithLiveChunkJob(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		p := newPRig(t, srv, rigOpt{})
+		id := p.staleRow()
+		if err := p.db.WithTenant(context.Background(), p.tn, func(ctx context.Context, tx store.Tx) error {
+			_, err := p.r.cfg.Jobs.Enqueue(ctx, tx, jobs.Job{Kind: JobPlan, Tenant: p.tn, Args: planArgs{Operation: id}})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		p.sweep()
+		if got := p.expiries(); len(got) != 0 {
+			t.Fatalf("expiries = %v", got)
+		}
+		// An expiry queued before the plan job appeared does nothing either.
+		if err := p.r.expirePlan(context.Background(), p.tn, p.r.txFor(p.tn), planExpireArgs{Operation: id}); err != nil {
+			t.Fatal(err)
+		}
+		if s := p.opState(step.OperationID(id)); s != "planning" {
+			t.Fatalf("row = %q", s)
+		}
+	})
+}
+
+func TestSweepSkipsChunkedPlanning(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		p := newPRig(t, srv, rigOpt{})
+		id := p.staleRow()
+		p.exec(`UPDATE public.operations SET plan_items = 500 WHERE id = $1::uuid`, id)
+		p.sweep()
+		if got := p.expiries(); len(got) != 0 {
+			t.Fatalf("expiries = %v", got)
+		}
+	})
+}
+
+// A chunked submit leaves no deadline behind, so it is never the sweeper's to fail.
+func TestChunkedPlanNotSweptByDeadline(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		p := newPRig(t, srv, rigOpt{chunked: true})
+		sub, err := p.r.SubmitDirectory(context.Background(), p.bulkReq(101))
+		if err != nil || sub.State != OpPlanning {
+			t.Fatalf("submit: %+v %v", sub, err)
+		}
+		if n := p.count(`SELECT count(*)::text FROM public.operations WHERE id = $1::uuid AND planning_deadline IS NULL`, string(sub.Operation)); n != 1 {
+			t.Fatal("chunked plan kept a deadline")
+		}
+		p.sweep()
+		if got := p.expiries(); len(got) != 0 {
+			t.Fatalf("expiries = %v", got)
+		}
+	})
+}
+
+// I2: a plan that persists while the sweeper fails it: one of the two lands.
+func TestSweepVsPersistPlanRaceOneWins(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		p := newPRig(t, srv, rigOpt{})
+		id := p.staleRow()
+		ctx := context.Background()
+		var wg sync.WaitGroup
+		var planErr, expErr error
+		wg.Go(func() {
+			_, planErr = p.r.planAndRoute(ctx, ctx, p.tn, id, p.req(itemIn{GUID: "g1", Want: "new"}).Input, nil, 0)
+		})
+		wg.Go(func() { expErr = p.r.expirePlan(ctx, p.tn, p.r.txFor(p.tn), planExpireArgs{Operation: id}) })
+		wg.Wait()
+		if expErr != nil {
+			t.Fatalf("expiry: %v", expErr)
+		}
+		if s := p.opState(step.OperationID(id)); s == "planning" {
+			t.Fatalf("nothing landed: %v", planErr)
+		}
+		if n := p.count(`SELECT count(*)::text FROM public.audit_event WHERE kind = 'operation.completed'`); n > 1 {
+			t.Fatalf("%d completions: both landed", n)
+		}
+	})
+}
+
+func TestReplanSetsPlanningDeadline(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		p := newPRig(t, srv, rigOpt{gate: holdGate{route: Route{Kind: RouteHold}}})
+		sub, err := p.r.SubmitDirectory(context.Background(), p.req(itemIn{GUID: "g1", Want: "new"}))
+		if err != nil || sub.State != OpAwaitingApproval {
+			t.Fatalf("submit: %+v %v", sub, err)
+		}
+		p.exec(`CREATE TABLE public.deadline_seen (d timestamptz)`)
+		p.exec(`CREATE FUNCTION public.see_deadline() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+BEGIN INSERT INTO public.deadline_seen VALUES (NEW.planning_deadline); RETURN NEW; END $$`)
+		p.exec(`CREATE TRIGGER see_deadline AFTER UPDATE ON public.operations FOR EACH ROW
+WHEN (OLD.planning_deadline IS NULL AND NEW.planning_deadline IS NOT NULL) EXECUTE FUNCTION public.see_deadline()`)
+		if _, err := p.r.Replan(context.Background(), p.tn, string(sub.Operation)); err != nil {
+			t.Fatal(err)
+		}
+		if n := p.count(`SELECT count(*)::text FROM public.deadline_seen WHERE d > now() + interval '10 minutes'`); n != 1 {
+			t.Fatalf("deadline set %d times by the re-plan", n)
+		}
+		if n := p.count(`SELECT count(*)::text FROM public.operations WHERE planning_deadline IS NOT NULL`); n != 0 {
+			t.Fatal("persisted plan kept its deadline")
+		}
+	})
+}
+
+// hungFacts answers the preauth reads and hangs once the caller has a planning budget.
+type hungFacts struct{ LiveFacts }
+
+func (h hungFacts) Facts(ctx context.Context, pins authority.Pins, q authority.FactsQuery) (authority.Facts, error) {
+	if _, bounded := ctx.Deadline(); bounded {
+		<-ctx.Done()
+		return authority.Facts{}, ctx.Err()
+	}
+	return h.LiveFacts.Facts(ctx, pins, q)
+}
+
+func TestPlanTimeoutCutsAHungPlan(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
+		p := newPRig(t, srv, rigOpt{})
+		p.r.cfg.PlanTimeout, p.r.cfg.Facts = time.Second, hungFacts{factsFake{}}
+		_, err := p.r.SubmitDirectory(context.Background(), p.req(itemIn{GUID: "g1", Want: "new"}))
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("submit: %v", err)
+		}
+		if n := p.count(`SELECT count(*)::text FROM public.operations WHERE state = 'plan_failed' AND planning_deadline IS NULL`); n != 1 {
+			t.Fatal("hung plan not failed")
+		}
+	})
+}
