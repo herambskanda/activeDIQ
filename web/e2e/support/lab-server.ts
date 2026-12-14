@@ -67,11 +67,11 @@ export interface LocalAccount {
 }
 
 /** `account init-local`: password on stdin, then the first TOTP code read back from the printed setup key. */
-export async function createLocalAccount(username: string): Promise<LocalAccount> {
+export async function createLocalAccount(username: string, email?: string): Promise<LocalAccount> {
   const password = `pw-${randomBytes(12).toString("hex")}`;
-  const child = spawn(serverBin(), ["account", "init-local", "--username", username], {
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+  const args = ["account", "init-local", "--username", username];
+  if (email) args.push("--email", email);
+  const child = spawn(serverBin(), args, { stdio: ["pipe", "pipe", "pipe"] });
   let out = "";
   let err = "";
   child.stderr.on("data", (d: Buffer) => (err += d.toString()));
