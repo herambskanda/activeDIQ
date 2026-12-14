@@ -693,7 +693,9 @@ const historyChanges = `	chg AS (
 		CROSS JOIN LATERAL (SELECT ARRAY(SELECT DISTINCT k FROM unnest(
 				ARRAY(SELECT k FROM (SELECT jsonb_object_keys(old.attributes) AS k UNION SELECT jsonb_object_keys(ins.attributes)) s
 					WHERE (old.attributes -> k) IS DISTINCT FROM (ins.attributes -> k)
-						AND NOT (old.present AND (old.attributes -> k) IS NULL AND k = ANY(h.new_keys)))
+						AND NOT (old.present AND (old.attributes -> k) IS NULL AND k = ANY(h.new_keys))
+						-- The read marker describes the last full read, which a feed patch does not rewrite: it is not an edit.
+						AND k <> 'attrRead')
 				|| array_remove(ARRAY[
 					CASE WHEN old.sam_account_name IS DISTINCT FROM ins.sam_account_name THEN 'sAMAccountName' END,
 					CASE WHEN old.upn IS DISTINCT FROM ins.upn THEN 'userPrincipalName' END,
