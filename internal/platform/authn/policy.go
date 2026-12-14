@@ -24,6 +24,10 @@ type Policy struct {
 	Absolute      time.Duration
 	MaxConcurrent int // sessions an account may hold at once
 	Eviction      EvictionPolicy
+	// NoSSOProvider states that the tenant has no SSO provider enabled; only then does a password session
+	// live Absolute. The zero value applies BreakGlassSessionCap, so a PolicySource that does not set it
+	// fails closed (E2.13 FR-31).
+	NoSSOProvider bool
 }
 
 // Bounds are the platform limits a tenant's Policy must stay within. A zero MaxConcurrentCeiling is
@@ -43,16 +47,18 @@ var DefaultBounds = Bounds{
 }
 
 // DefaultPolicy is used for a tenant that has configured nothing: idle 30 minutes, absolute 8 hours,
-// 3 concurrent sessions, oldest created evicted.
-var DefaultPolicy = Policy{Idle: 30 * time.Minute, Absolute: 8 * time.Hour, MaxConcurrent: 3, Eviction: EvictOldestCreated}
+// 3 concurrent sessions, oldest created evicted, no SSO provider (nothing in the product can enable one
+// yet: the change that adds it must give the Store a PolicySource that reports it).
+var DefaultPolicy = Policy{Idle: 30 * time.Minute, Absolute: 8 * time.Hour, MaxConcurrent: 3, Eviction: EvictOldestCreated, NoSSOProvider: true}
 
-// BreakGlassSessionCap is the longest a break-glass session (first factor AN-8, the password step) lives,
-// whatever the tenant's policy says and without extension (E2.13 FR-31).
+// BreakGlassSessionCap is the longest a break-glass session (first factor AN-8, the password step) lives
+// once an SSO provider is enabled, whatever the tenant's policy says and without extension (E2.13 FR-31).
+// Until then the password is the ordinary way in, not break-glass.
 const BreakGlassSessionCap = time.Hour
 
 // absoluteFor is the absolute lifetime of a session signed in with methods under p.
 func (p Policy) absoluteFor(methods []string) time.Duration {
-	if slices.Contains(methods, string(FirstPassword)) {
+	if !p.NoSSOProvider && slices.Contains(methods, string(FirstPassword)) {
 		return min(p.Absolute, BreakGlassSessionCap)
 	}
 	return p.Absolute

@@ -264,6 +264,12 @@ WHERE tenant_id = $1 AND id IN (
   LIMIT $4)
 RETURNING id, account_id::text, end_reason`
 
+	// sqlCapPassword ends the sessions opened with method $4 at or before $3, the break-glass cap ago.
+	sqlCapPassword = `UPDATE public.authn_sessions
+SET state = 'expired', ended_at = $2, end_reason = 'absolute_timeout'
+WHERE tenant_id = $1 AND state = 'active' AND $4::text = ANY(methods) AND created_at <= $3
+RETURNING id, account_id::text, end_reason`
+
 	countActive = `SELECT count(*) FROM public.authn_sessions WHERE tenant_id = $1 AND account_id = $2::uuid AND state = 'active'`
 
 	insert = `INSERT INTO public.authn_sessions
@@ -609,6 +615,33 @@ func (s *Store) RevokeAccountTx(ctx context.Context, tx store.Tx, t tenant.ID, a
 	n, err := s.endRows(ctx, tx, now, endRevokeAccount, []any{t.String(), account, string(why), now}, KindSessionRevoked, func(string) authority.Chain { return by })
 	if err != nil {
 		return 0, fmt.Errorf("authn: revoke: %w", err)
+	}
+	return n, nil
+}
+
+// CapPasswordSessionsTx is what the path that enables an SSO provider must call, in the transaction that
+// enables it (E2.13 FR-31). It ends every password session that is already BreakGlassSessionCap old; by is
+// who enabled the provider. A younger one ends at the cap through Lookup, once the tenant's PolicySource
+// no longer reports NoSSOProvider: the stored deadline cannot be rewritten, so both halves are needed. It
+// returns how many it ended. tx must be a transaction of tenant t.
+func (s *Store) CapPasswordSessionsTx(ctx context.Context, tx store.Tx, t tenant.ID, by authority.Chain) (int, error) {
+	if tx == nil || t.IsZero() || by.Validate() != nil {
+		return 0, ErrInvalid
+	}
+	var cur string
+	if err := tx.QueryRow(ctx, sqlTxTenant).Scan(&cur); err != nil {
+		return 0, fmt.Errorf("authn: cap password sessions: read transaction tenant: %w", err)
+	}
+	if cur != t.String() {
+		return 0, ErrTenantMismatch
+	}
+	now, err := s.now(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	n, err := s.endRows(ctx, tx, now, endCapPassword, []any{t.String(), now, now.Add(-BreakGlassSessionCap), string(FirstPassword)}, KindSessionExpired, func(string) authority.Chain { return by })
+	if err != nil {
+		return 0, fmt.Errorf("authn: cap password sessions: %w", err)
 	}
 	return n, nil
 }
