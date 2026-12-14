@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -64,6 +65,7 @@ type Patch struct {
 	UserAccountControl Opt[*int64]
 	PrimaryGroupID     Opt[*int64]
 	HasSPN             Opt[*bool]
+	ClusterSPN         Opt[*bool]
 	// GroupType nil clears the stored judge input.
 	GroupType Opt[*int32]
 
@@ -73,6 +75,10 @@ type Patch struct {
 	// (GroupType has its own field) or a secret name in either is refused.
 	Attributes      map[string]any
 	ClearAttributes []string
+	// PrintQueueAttributes are bag keys to set only when the row is a print queue: the same directory
+	// attributes on another kind (a computer's location) are not stored, and a change does not always say
+	// which kind it is about.
+	PrintQueueAttributes map[string]any
 
 	// Members are member edges to add, RemovedMembers edges to remove: only those edges change. MembersComplete says
 	// Members is the whole current set (a SET of member, or CLEARED with none): edges not named are removed.
@@ -267,6 +273,13 @@ func (p Populator) applyPatches(ctx context.Context, tx store.Tx, c PatchCycle) 
 				distrust = append(distrust, pt.Object)
 			} else if pt.NeedsRead {
 				out.NeedsRead = append(out.NeedsRead, pt.Object)
+			}
+			if kind == KindPrintQueue && len(pt.PrintQueueAttributes) > 0 {
+				with := *pt
+				with.Attributes = map[string]any{}
+				maps.Copy(with.Attributes, pt.Attributes)
+				maps.Copy(with.Attributes, pt.PrintQueueAttributes)
+				pt = &with
 			}
 			updates = append(updates, pt)
 		}
@@ -626,7 +639,8 @@ func (pt *Patch) write(ctx context.Context, tx store.Tx, connection ConnectionID
 		lockSet, lock, pwdSet, pwd, expSet, exp, logSet, logon, int16(read),
 		pt.HasSPN.Set, pt.HasSPN.Value,
 		clear, string(set),
-		observed.UTC(), dsa, record, noiseAttributes, newKeys, credentialAttributes, permissionAttributes)
+		observed.UTC(), dsa, record, noiseAttributes, newKeys, credentialAttributes, permissionAttributes,
+		pt.ClusterSPN.Set, pt.ClusterSPN.Value)
 	if err != nil {
 		return 0, writeErr("patch object", err)
 	}
@@ -668,6 +682,7 @@ const patchSQL = `WITH ` + historyOldRow + `,
 		last_logon_timestamp = CASE WHEN $39::boolean THEN $40::timestamptz ELSE d.last_logon_timestamp END,
 		inputs_read = d.inputs_read | $41::smallint,
 		spn_present = CASE WHEN $42::boolean THEN $43::boolean ELSE d.spn_present END,
+		cluster_spn = CASE WHEN $53::boolean THEN $54::boolean ELSE d.cluster_spn END,
 		attributes = (d.attributes - $44::text[]) || $45::jsonb,
 		observed_at = $46::timestamptz,
 		observed_dsa = CASE WHEN $47::text <> '' THEN $47::text ELSE d.observed_dsa END
