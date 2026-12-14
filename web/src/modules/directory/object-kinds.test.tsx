@@ -124,7 +124,7 @@ describe("group page", () => {
     expect(text()).toContain("Direct (2)");
     expect(text()).toContain("Effective (at least 312)");
     expect(text()).toContain("Showing 1 of at least 312");
-    expect(text()).toContain("Some members are not counted or listed");
+    expect(text()).toContain("These counts may be lower than the real number");
   });
 
   it("says a membership too large to list has no list and no count", async () => {

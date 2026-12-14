@@ -149,6 +149,31 @@ func TestReadGroupMembers_PartialCounts(t *testing.T) {
 	})
 }
 
+// The flag of a nested group reaches the outer group only when the caller may see the nested one: a hidden nested
+// group with a member outside the inventory leaves the outer group unflagged, so the flag tells nothing about it.
+func TestReadGroupMembers_HiddenNestedGroupNotFlagged(t *testing.T) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		e.hStructure(t, e.adA)
+		outer, inner := hGUID(2, 1), hGUID(2, 2)
+		if _, err := e.populate(t, e.adA, hBase, hGroup(outer, "Outer", 3001, inner),
+			hAtRoot(hGroup(inner, "Hidden", 3002, hGUID(9, 9)))); err != nil {
+			t.Fatal(err)
+		}
+		r := e.objectReader(t)
+		req := inventory.GroupMembersRequest{Object: rpID(outer), Effective: true}
+		for name, c := range map[string]struct {
+			scope authz.ReadScope
+			want  bool
+		}{"restricted": {e.scopeOU(e.adA), false}, "whole_domain": {e.scopeNC(e.adA), true}} {
+			m, err := e.readMembers(t, r, e.a, c.scope, req)
+			if err != nil || m.DirectPartial || m.EffectivePartial != c.want {
+				t.Errorf("%s: partial %v %v, want false %v (%v)", name, m.DirectPartial, m.EffectivePartial, c.want, err)
+			}
+		}
+	})
+}
+
 // hAtRoot moves a group to the domain head, outside the scope of scopeOU.
 func hAtRoot(o inventory.Observation) inventory.Observation {
 	o.Parent, o.Ancestry = inventory.GUID(hDom), []inventory.GUID{inventory.GUID(hDom)}
