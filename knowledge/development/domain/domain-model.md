@@ -1034,14 +1034,21 @@ MIG-12 row).
 `check_list_version` (the check list is code; the run pins it, as X7 does for definitions) ·
 `outcomes` (one per check of the kind's list: `pass`, `warn`, `fail`, `could_not_verify` or
 `not_run`) · `verdict` (`pass`, `refused`, `could_not_verify` or `failed`) · `digest_salt` (128
-random bits drawn when the row is inserted, I5) · `findings_digest` (I5). Sub-entity
+random bits drawn when the row is inserted, I5) · `findings_digest` (I5) · `enabled_families` (the
+rights families the run was asked about, the connector contract's `RightsFamily` numbers; empty
+for an interrupted run and for rows older than M2b-F11). Sub-entity **FamilyEvidence**: `family` ·
+`root_guid` · `checked_at`, one per family and root whose expected rights the run judged, hit or
+miss (contract §8.4). Sub-entity **RootEvaluation**: `root_guid` · `outcome` (`evaluated`,
+`tier0_skipped`, `unreadable` or `not_found`), one per managed root the run was asked about. A
+write family is verified only on evidence, never on the absence of a missing finding. Sub-entity
 **Finding**: `check` (AD: `V1`…`V9`; Entra: `EV1`…`EV5`) · `kind` (`FindingKind`, the connector contract's enum) · `code` (a registered string, X6) · `severity` (`block`,
 `warn` or `info`) · `object_guid` (the object the finding is about: the Tier-0 group, the `tier0`
 object carrying the right, the identity itself for its delegation settings, or a DC's `nTDSDSA`;
 empty when no object applies, such as a failed DNS lookup) · `object_domain_sid` (the domain of
 that object) · `qualifier` (the right's GUID, a `schemaIDGUID` or control-access `rightsGuid`, or
 the GUID of the group through which a membership or ACE applies; a SID when the edge is a foreign
-security principal with no object in this forest) · `fingerprint`.
+security principal with no object in this forest) · `family` (the rights family of a
+`MISSING_RIGHT` finding; 0 for every other finding) · `fingerprint`.
 
 **Checks.** The check list is code, pinned by `check_list_version`, with one list per connection
 type (connector contract §8.4, `VerificationCheck`):
@@ -1067,7 +1074,7 @@ derived **per kind**, and the connector computes it (contract §8.4):
 | `TIER0_GROUP_MEMBERSHIP` | V7 | `over.tier0_group` | the first group hop's GUID; the SID for a foreign security principal |
 | `EXCESSIVE_RIGHT` (AD) | V7, V9 | V7: `over.tier0_write`, `over.tier0_child`, `over.tier0_write_dacl`, `over.tier0_write_owner`, `over.tier0_write_sacl`, `over.tier0_control_access`, `over.tier0_validated_write`, `over.tier0_confidential_read`, `over.tier0_generic_all`, `over.tier0_generic_write`, `over.tier0_delete_tree`, `over.tier0_c19_control` (TM-D27 rule 8: a rule-2 right on, or ownership of, a C19 object). V9: `over.managed_ou_<kind slug>`; R15 (b), TM-D33 (T-1735): `over.deleted_objects_grant_unused`, `over.deleted_objects_beyond_list_contents`, `over.deleted_objects_owner_not_system`, `exposure.deleted_objects_broad_principal` | `right.ad.object_type`, else the ACE's `trustee_group`, else its `trustee` |
 | `DELEGATION_CONFIGURED` | V7 | `over.delegation_unconstrained`, `over.delegation_constrained`, `over.delegation_protocol_transition`, `over.delegation_rbcd` | empty |
-| `MISSING_RIGHT` | V8, V9, EV4 | `missing.read_domain`, `missing.read_reports`, `missing.family_right`; Entra `missing.entra_permission` | AD: as AD `EXCESSIVE_RIGHT`; Entra: `app_role_id` |
+| `MISSING_RIGHT` | V8, V9, EV4 | `missing.read_domain`, `missing.read_reports`, `missing.family_right`; Entra `missing.entra_permission` | AD: as AD `EXCESSIVE_RIGHT` (for `missing.family_right` this is the stored value only; its fingerprint input differs, I4); Entra: `app_role_id` |
 | `ENTRA_DENY_LIST_PERMISSION` | EV3 | `over.entra_deny_list_permission` | `app_role_id` |
 | `ENTRA_DIRECTORY_ROLE` | EV3 | `over.entra_directory_role` | `role_definition_id`, with `@<group id>` appended when held through a role-assignable group |
 | `EXCESSIVE_RIGHT` (Entra) | EV5 | `over.entra_extra_permission` | `app_role_id` |
@@ -1104,7 +1111,10 @@ without `completed` (DM-10.I10; contract §8.4).
   §8.2). `qualifier` is derived per kind (table above). The same exposure gets the same
   fingerprint in every run, and a different right, group path or code gets a different one.
   `(tenant_id, verification_id, fingerprint)` is unique. The fingerprint does not name the
-  credential, so an override is bound to a credential (DM-25.I3).
+  credential, so an override is bound to a credential (DM-25.I3). One exception to the input: for
+  `missing.family_right` the `qualifier` hashed is `<family>/<right kind>/<object type GUID or
+  empty>` (contract §8.4). The **stored** `qualifier` stays the type GUID or SID; the family, right
+  kind and type live in the fingerprint, and the family also in the Finding's `family`.
 - I5 **Access** (spec FR-16). Findings enumerate Tier-0 exposure, so only an account that holds the
   permission to start a verification on the connection can read them, and `digest_salt` is held to
   the same rule. Other readers of the connection see the verdict, the outcome of each check and the
