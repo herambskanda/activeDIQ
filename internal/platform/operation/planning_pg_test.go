@@ -17,9 +17,12 @@ import (
 )
 
 // insertRow runs the directory INSERT helper for a new planning row.
+// insertRow inserts a planning row born with its pin, as a submit writes it (F4K P2): Plan and the
+// authorisation that follows read on the row's pins only.
 func (p *prig) insertRow(id, undoOf string) error {
 	row := directoryOpRow{Tenant: p.tn, ID: id, Action: "ad.user.set", Version: 1, Origin: OriginConsole, Actor: alice,
-		Input: p.req(itemIn{GUID: "g1", Want: "new"}).Input, UndoOf: undoOf}
+		Input: p.req(itemIn{GUID: "g1", Want: "new"}).Input, UndoOf: undoOf,
+		Seed: Pinned{pins: authority.Pins{"dc=example": "dc1.example.test"}, dsas: authority.DSAPins{"dc=example": "11111111-2222-3333-4444-555555555555"}}}
 	return p.db.WithTenant(context.Background(), p.tn, func(ctx context.Context, tx store.Tx) error {
 		_, err := p.r.insertDirectoryOp(ctx, tx, row)
 		return err
@@ -264,6 +267,9 @@ func TestPoisonPlanExpiryEnqueuedOnceAndAlerted(t *testing.T) {
 func TestPoisonStuckEventDoesNotRollBackSweep(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, srv *storetest.Server) {
 		p := newPRig(t, srv, rigOpt{secretIn: true, gate: holdGate{route: Route{Kind: RouteHold}}})
+		// Real rows: the alert is inserted before the commit that the trigger below fails, so only the table
+		// shows whether it was rolled back with the event. The in-memory fake cannot.
+		p.r.cfg.Alerts = rowWriter{}
 		req := p.req(itemIn{GUID: "a", Want: "n"})
 		req.Secrets = map[int]secret.Secret{0: secret.FromBytes([]byte("Sup3rSecret!"))}
 		if _, err := p.r.SubmitDirectory(context.Background(), req); err != nil {
@@ -286,13 +292,13 @@ WHEN (NEW.event_id = '` + planExpireKey(bad, 1) + `') EXECUTE FUNCTION public.re
 		if n := p.count(`SELECT count(*)::text FROM public.operation_secrets`); n != 0 {
 			t.Fatalf("%d expired secrets left", n)
 		}
-		if got := p.alerts.reasons(); len(got) != 0 {
-			t.Fatalf("alerted for an unrecorded event: %v", got)
+		if n := p.alertRows(""); n != 0 {
+			t.Fatalf("%d alerts for an unrecorded event", n)
 		}
 		p.exec(`DROP TRIGGER refuse_stuck ON public.audit_event`)
 		p.sweep()
-		if got := p.alerts.reasons(); len(got) != 1 || got[0] != reasonPlanExpiryStuck {
-			t.Fatalf("alerts = %v", got)
+		if n, stuck := p.alertRows(""), p.alertRows(`WHERE reason = 'plan_expiry_stuck'`); n != 1 || stuck != 1 {
+			t.Fatalf("%d alerts, %d of a stuck plan", n, stuck)
 		}
 	})
 }

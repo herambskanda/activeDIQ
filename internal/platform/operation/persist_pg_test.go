@@ -42,8 +42,9 @@ type dirFake struct {
 	val        map[string]string
 	pwdSet     map[string]time.Time
 	applies    map[string]int
-	mode       map[string]string // guid -> behaviour of Apply
-	touch      map[string]string // guid -> a second object the step's change touches (the Toucher hook)
+	mode       map[string]string   // guid -> behaviour of Apply
+	found      []step.Tier0Finding // the objects the "tier0" Verify names; none means it names nothing
+	touch      map[string]string   // guid -> a second object the step's change touches (the Toucher hook)
 	secret     string
 	noNC       bool          // plan AD targets without a naming context
 	creates    bool          // the Action is a create: it has the Created and Refs hooks and Verify answers the object
@@ -205,7 +206,7 @@ func (d *dirFake) action(t *testing.T, id ActionID, stepUp, secretIn bool, class
 				return Verdict{}, errors.New("read-back failed")
 			}
 			if d.mode[p.Payload.GUID] == "tier0" {
-				return Verdict{Reason: ReasonTier0AfterWrite}, nil
+				return Verdict{Reason: ReasonTier0AfterWrite, Tier0: d.found}, nil
 			}
 			if d.get(p.Payload.GUID) != p.Payload.Want {
 				return Verdict{Reason: "mismatch"}, nil

@@ -40,10 +40,14 @@ func (p *prig) alertRows(where string) int {
 }
 
 // tier0Path drives one of the three paths that raise tier0_after_write and returns the operation. The
-// superseded path is entered directly: a settled operation and an attempt that owns nothing.
+// superseded path is entered directly: a settled operation and an attempt that owns nothing. Every path
+// reports finding: inline and deferred through the Action's Verify.
 func (p *prig) tier0Path(path string, al Alerter, finding step.Tier0Finding) string {
 	p.t.Helper()
 	ctx := context.Background()
+	if finding.Object != "" {
+		p.dir.found = []step.Tier0Finding{finding}
+	}
 	if path == "inline" {
 		p.r.cfg.Alerts = al
 		p.dir.mode["a"] = "tier0"
