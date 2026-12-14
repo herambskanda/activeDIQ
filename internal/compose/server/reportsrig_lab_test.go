@@ -72,7 +72,7 @@ func newRigFor(t *testing.T, s *storetest.Server, le *testlab.Env, env func(stri
 	}
 	t.Cleanup(r.db.Close)
 	var cancel context.CancelFunc
-	r.ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute)
+	r.ctx, cancel = context.WithTimeout(context.Background(), 30*time.Minute) // two full reads of the lab, minutes each on a loaded disk
 	t.Cleanup(cancel)
 	ctx, db := r.ctx, r.db
 

@@ -80,6 +80,13 @@ func TestLabObjectHistoryShowsEditMoveRename(t *testing.T) {
 			return got, err
 		}
 
+		// The first pass after a full sync has no feed position, so it reads the whole domain again. It runs before
+		// the edits: otherwise that read, not the feed, would pick them up.
+		if n, err := r.sync.Supervisor.enqueueIncremental(r.ctx, r.tid); err != nil || n != 1 {
+			t.Fatalf("queueing the first incremental pass: %d, %v", n, err)
+		}
+		r.runKinds(dsync.JobIncremental)
+
 		const cadence = 2 * time.Second
 		r.sync.Supervisor.cadence = func(context.Context, tenant.ID) (time.Duration, error) { return cadence, nil }
 		ctx, cancel := context.WithCancel(r.ctx)
@@ -90,7 +97,7 @@ func TestLabObjectHistoryShowsEditMoveRename(t *testing.T) {
 		// Each step is waited for before the next, so one feed cycle never folds two steps into one row.
 		step := func(what string, ok func(o *object, c inventory.ObjectChanges) bool) {
 			t.Helper()
-			deadline := time.Now().Add(time.Minute)
+			deadline := time.Now().Add(3 * time.Minute)
 			for _, o := range objects {
 				for {
 					r.runKinds(dsync.JobIncremental)

@@ -2,7 +2,8 @@
 // user in the lab, waits for the sync, then edits, moves and renames it with samba-tool and reads each row on the
 // page. Skipped unless ADIQ_BASE_URL, ADIQ_E2E_SESSION and LAB_CONTAINER are set; boot as for live-user-search
 // (README). ADIQ_E2E_CA pins the lab certificate. ADIQ_E2E_SYNC_MS bounds each wait (default 6 minutes, one
-// incremental cadence and some). The user is deleted at the end.
+// incremental cadence and some). The user is deleted at the end. A proof run sets ADIQ_E2E_REQUIRE_LIVE=1: a
+// missing variable then fails the test instead of skipping it.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { expect, test, type Page } from "@playwright/test";
@@ -17,7 +18,11 @@ const container = process.env["LAB_CONTAINER"];
 const EVIDENCE = process.env["ADIQ_E2E_EVIDENCE_DIR"] ?? "../factory/demos/evidence/M2a-F4-S7";
 const syncMs = Number(process.env["ADIQ_E2E_SYNC_MS"] ?? "360000");
 
-test.skip(!base || !session || !container, "set ADIQ_BASE_URL, ADIQ_E2E_SESSION, LAB_CONTAINER");
+const missing = !base || !session || !container;
+test.skip(
+  missing && process.env["ADIQ_E2E_REQUIRE_LIVE"] !== "1",
+  "set ADIQ_BASE_URL, ADIQ_E2E_SESSION, LAB_CONTAINER",
+);
 test.use({
   ignoreHTTPSErrors: process.env["ADIQ_E2E_INSECURE"] === "1",
   launchOptions: { args: pinnedSpkiArgs(process.env["ADIQ_E2E_CA"]) },
@@ -40,6 +45,7 @@ test("edit, move and rename in the directory show on the user's History tab", as
   page,
   context,
 }) => {
+  expect(missing, "set ADIQ_BASE_URL, ADIQ_E2E_SESSION, LAB_CONTAINER").toBe(false);
   test.setTimeout(5 * syncMs);
   const sam = `f4s7-${Date.now() % 1_000_000}`;
   await context.addCookies([
