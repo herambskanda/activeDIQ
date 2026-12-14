@@ -38,8 +38,9 @@ const guid = "6f1c0c3e-0000-4000-8000-000000000001"
 // fixtureAction is a Store/Directory-style Action over the fake directory. The flags make it
 // deliberately wrong in one way each.
 type fixtureAction struct {
-	id  operation.ActionID
-	dir *FakeDirectory
+	silentReader bool // Plan reads nothing the fake can see
+	id           operation.ActionID
+	dir          *FakeDirectory
 	// planWritesDir / planWritesSQL make Plan write; nonIdempotent appends a fresh value on every
 	// Apply; verifyBlind makes Verify pass whatever the directory holds.
 	planWritesSQL bool
@@ -100,9 +101,13 @@ func (a *fixtureAction) Plan(ctx context.Context, pc operation.PlanContext, in o
 		}
 		val = fi.Value
 	}
+	var before []string
+	if !a.silentReader {
+		before = a.dir.Read(guid, "description")
+	}
 	sp := operation.StepPlan{
 		Target: authority.TargetRef{GUID: guid, Class: "user"}, Kind: "modify", Reversibility: a.class(),
-		Diff: []operation.Change{{Attribute: "description", Before: a.dir.Read(guid, "description"), After: []string{val}}},
+		Diff: []operation.Change{{Attribute: "description", Before: before, After: []string{val}}},
 	}
 	if a.lossy {
 		sp.ReversibilityReason = "the inverse restores description only"
@@ -243,6 +248,15 @@ func TestPlanReadingAnUndeclaredObjectFails(t *testing.T) {
 	vs := Chk(t, a, fx)
 	if !slices.ContainsFunc(vs, func(v Violation) bool { return v.Clause == ClausePlanAddressed }) {
 		t.Fatalf("a Plan that read an undeclared object passed: %v", vs)
+	}
+}
+
+func TestDirectoryPlanRecordingNoReadFails(t *testing.T) {
+	a, fx := newFixture("test.thing.modify")
+	a.silentReader = true
+	vs := Chk(t, a, fx)
+	if !slices.ContainsFunc(vs, func(v Violation) bool { return v.Clause == ClausePlanAddressed }) {
+		t.Fatalf("a directory Plan with no recorded read passed: %v", vs)
 	}
 }
 

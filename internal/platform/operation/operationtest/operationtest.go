@@ -454,10 +454,16 @@ func (p *probe) Plan(ctx context.Context, pc operation.PlanContext, in operation
 // directory object. A single Action is one unit (first 0, n 1).
 func (h *harness) checkAddressed(ctx context.Context, pc operation.PlanContext, in operation.Input, steps []operation.StepPlan, reads []string) {
 	a, ok := h.inner.(operation.Addresser)
-	if !ok || h.d.Target == operation.TargetStore || len(reads) == 0 {
+	if !ok || h.d.Target == operation.TargetStore {
 		return
 	}
 	h.exercise(ClausePlanAddressed)
+	// A directory Plan reads the directory. None recorded means the fake reader does not report its
+	// reads, and the clause would judge nothing.
+	if len(reads) == 0 && len(steps) > 0 {
+		h.fail(ClausePlanAddressed, "Plan recorded no directory read (the fake reader must call FakeDirectory.Asked)")
+		return
+	}
 	units, err := a.Addressed(ctx, in, nil, 0, 1)
 	if err != nil {
 		h.fail(ClausePlanAddressed, "Addressed refused the input: %v", err)
