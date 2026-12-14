@@ -19,6 +19,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/directory/connection"
 	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	dsync "github.com/skenzeriq/activediq/internal/directory/sync"
+	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -197,7 +198,10 @@ type connSource struct {
 	calls int
 }
 
-func (s *connSource) Reader(context.Context, string) (client.Reader, error) {
+func (s *connSource) Reader(ctx context.Context, _ string) (client.Reader, error) {
+	if _, ok := authority.TenantFrom(ctx); !ok {
+		return nil, client.ErrReadTenant // as client.TunnelSource answers
+	}
 	s.calls++
 	return s.cc, nil
 }
