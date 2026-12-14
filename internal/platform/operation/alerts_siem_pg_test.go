@@ -97,7 +97,7 @@ func TestTier0EventReachesSIEM(t *testing.T) {
 				t.Fatal(err)
 			}
 			var sinkID string
-			dest, err := syslog.NewStore(p.db, audit.NewChainer(p.db), func(_ context.Context, _ store.Tx, _ tenant.ID, id string) error {
+			dest, err := syslog.NewStore(p.db, p.r.cfg.Audit.(*audit.Chainer), func(_ context.Context, _ store.Tx, _ tenant.ID, id string) error {
 				sinkID = id
 				return nil
 			})
