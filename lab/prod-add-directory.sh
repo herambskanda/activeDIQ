@@ -26,7 +26,7 @@ fleet_host="${ADIQ_PROD_FLEET_HOST:-$(ip -4 -o addr show docker0 | awk '{sub(/\/
 fleet_port="$(node -e 'const s=require("net").createServer().listen(0,process.argv[1],()=>{console.log(s.address().port);s.close()})' "$fleet_host")"
 
 work="$(mktemp -d)"; chmod 700 "$work"
-dir="$work/server"
+dir="$(mktemp -d "$work/srv.XXXXXXXX")" # its name is the mail compose project: unique per run
 trap '"$root/lab/e2e/boot-lab-server.sh" down "$dir" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 conn="$work/connector"; mkdir -m 700 "$conn"
 
@@ -60,7 +60,8 @@ ADIQ_E2E_BUILD_TAGS="" "$root/lab/e2e/boot-lab-server.sh" up "$dir" >/dev/null
 # shellcheck disable=SC1091
 . "$dir/env"
 for bin in "$dir/server" "$work/connector-bin"; do
-  if go version -m "$bin" | grep -E -- '-tags=.*lab' >/dev/null; then die "$bin was built with the lab tag"; fi
+  info="$(go version -m "$bin")" || die "cannot inspect $bin"
+  if grep -qE -- '-tags=.*lab' <<<"$info"; then die "$bin was built with the lab tag"; fi
 done
 # The pin is public (ADR-0008 item 3); the operator reads it from the start-up log.
 pin="$(grep -oE 'sha256:[0-9a-f]{64}' <(grep -F 'fleet listening' "$dir/server.log") | head -1)"
@@ -83,6 +84,7 @@ for log in "$dir/server.log" "$conn/connector.log"; do
     if grep -qF -- "$s" "$log"; then die "a lab password is in $(basename "$log"): not saving it"; fi
   done
   python3 -I "$root/lab/e2e/keytab-log-scan.py" "$conn/svc.keytab" "$log" || die "keytab contents are in $(basename "$log") (or the scan could not run): not saving it"
+  if grep -qE 'enr1\.[0-9a-fA-F-]+\.[A-Za-z0-9_-]{20,}' "$log"; then die "an enrolment token is in $(basename "$log"): not saving it"; fi
   cp "$log" "$ADIQ_E2E_EVIDENCE_DIR/$(basename "$log").txt"
 done
 echo "evidence: $ADIQ_E2E_EVIDENCE_DIR" >&2
