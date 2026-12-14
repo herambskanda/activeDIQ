@@ -44,9 +44,8 @@ const (
 	winBootWithin    = 8 * time.Minute
 )
 
-func winEnv(t *testing.T, key string) string {
+func winEnv(t *testing.T, key, v string) string {
 	t.Helper()
-	v := os.Getenv(key)
 	if v == "" {
 		t.Fatalf("%s not set: run lab/windows/bin/connector-redial-lab", key)
 	}
@@ -151,12 +150,12 @@ type winProd struct {
 
 func newWinProd(t *testing.T) *winProd {
 	t.Helper()
-	addr, serverName := winEnv(t, "WIN_LAB_DC_ADDR"), winEnv(t, "WIN_LAB_TLS_NAME")
-	caPEM, err := os.ReadFile(winEnv(t, "WIN_LAB_CA"))
+	addr, serverName := winEnv(t, "WIN_LAB_DC_ADDR", os.Getenv("WIN_LAB_DC_ADDR")), winEnv(t, "WIN_LAB_TLS_NAME", os.Getenv("WIN_LAB_TLS_NAME"))
+	caPEM, err := os.ReadFile(winEnv(t, "WIN_LAB_CA", os.Getenv("WIN_LAB_CA")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	good, err := os.ReadFile(winEnv(t, "WIN_LAB_SVC_KEYTAB"))
+	good, err := os.ReadFile(winEnv(t, "WIN_LAB_SVC_KEYTAB", os.Getenv("WIN_LAB_SVC_KEYTAB")))
 	if err != nil {
 		t.Fatal(err)
 	}
