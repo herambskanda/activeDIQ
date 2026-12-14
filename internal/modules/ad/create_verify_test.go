@@ -59,7 +59,8 @@ func verifyCreate(t *testing.T, c createCase, held ...string) (operation.Verdict
 	for _, g := range held {
 		d.objs[g] = client.ObjectState{Exists: true, Class: c.class, Parent: pl.Parent, RDN: pl.RDN}
 	}
-	v, err := act.Verify(context.Background(), step.Step{}, sp, operation.Outcome{Payload: []byte(`{"object":"` + reportedGUID + `"}`)})
+	var unminted step.Step // the zero token: Verify reads no step here, and O1 forbids building one
+	v, err := act.Verify(context.Background(), unminted, sp, operation.Outcome{Payload: []byte(`{"object":"` + reportedGUID + `"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}

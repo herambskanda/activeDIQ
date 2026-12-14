@@ -71,7 +71,8 @@ func TestVerdictObject(t *testing.T) {
 		"create failed verify keeps its reason": {created: true, v: Verdict{Reason: "target_gone", Object: voA}, reported: voA, wantReason: "target_gone"},
 	}
 	for name, c := range cases {
-		got, err := voAction(t, c.v, c.created).Verify(context.Background(), step.Step{}, plan, payloadOf(c.reported))
+		var unminted step.Step // the zero token: Verify reads no step here, and O1 forbids building one
+		got, err := voAction(t, c.v, c.created).Verify(context.Background(), unminted, plan, payloadOf(c.reported))
 		if err != nil || got.OK != c.wantOK || got.Reason != c.wantReason || got.Object != c.wantObject {
 			t.Errorf("%s: verdict %+v, err %v", name, got, err)
 		}
