@@ -62,6 +62,7 @@ type Config struct {
 	ReadSigTypes  []string          // a read method has a parameter whose type string ends with one of these
 	ActionParams  map[string]string // parameter type suffix -> phase: Action bodies reached only through func fields
 	CG            string            // "vta" or "cha"
+	Strict        bool              // every root and sink spec must match something (the repository scan)
 }
 
 // Site is one sink call site.
@@ -86,7 +87,7 @@ type Result struct {
 	Roots          []string
 	SinkCount      int
 	Scanned        int
-	Unresolved     []string
+	Unmatched      []string // specs that match nothing: a rename would silently drop them
 }
 
 func defaultConfig(dir string) Config {
@@ -115,13 +116,14 @@ func defaultConfig(dir string) Config {
 			{op, "Runner", `^authoriseTarget$`, "evaluate"},
 			{op, "Runner", `^(Approve|ApproveRequest|approve|checkApprover|requireApproverScope)$`, "approve"},
 			{op, "Runner", `^(PlanChunk|startChunkedPlan|finalisePlan|redrivePlanning)$`, "plan-chunk"},
-			{op, "Runner", `^(RunStore|exec|applyOne|route|queue)$`, "apply"},
+			{op, "Runner", `^(RunStore|RunChunk|exec|applyOne|route|queue)$`, "apply"},
 			{op, "Runner", `^(Reconcile|reconcileOne)$`, "reconcile"},
 			{op, "Runner", `^(Verify|verifyApplied)$`, "verify"},
 			{op, "Runner", `^Sweep$`, "sweep"},
 			{op, "Runner", `^(UndoStore|PreviewUndo|planUndo)$`, "undo"},
 			{op, "Runner", `^Replan$`, "replan"},
 			{op, "Runner", `^(registerJobs)$`, "jobs"},
+			{op, "Runner", `^expirePlan$`, "plan-expire"},
 		},
 		ActionPkg:     "internal/modules/",
 		ActionMethods: map[string]string{"Plan": "plan", "PlanChunk": "plan-chunk", "Apply": "apply", "Verify": "verify", "Observe": "observe"},
@@ -131,6 +133,7 @@ func defaultConfig(dir string) Config {
 			"connectorv1.DescribeSchemaRequest", "connectorv1.ScopedSearchRequest", "connectorv1.VerifyConnectionRequest"},
 		ActionParams: map[string]string{"operation.PlanContext": "plan(action body)", "step.Step": "apply/verify(action body)", "operation.TypedStep[": "observe/inverse(action body)"},
 		CG:           "vta",
+		Strict:       true,
 	}
 }
 
@@ -198,6 +201,7 @@ func scan(cfg Config) (*Result, error) {
 	for _, r := range cfg.Roots {
 		rres = append(rres, rootRe{r, regexp.MustCompile(r.Func)})
 	}
+	matched := map[int]bool{}
 	for f := range allFns {
 		if !inMod(f) || !source(f) {
 			continue
@@ -218,8 +222,9 @@ func scan(cfg Config) (*Result, error) {
 				}
 			}
 		}
-		for _, r := range rres {
+		for i, r := range rres {
 			if strings.HasSuffix(path, r.PkgSuffix) && r.Recv == recv && r.re.MatchString(name) {
+				matched[i] = true
 				addRoot(f, r.Phase)
 			}
 		}
@@ -282,6 +287,14 @@ func scan(cfg Config) (*Result, error) {
 	}
 
 	res := &Result{Scanned: len(reach)}
+	if cfg.Strict {
+		for i, r := range cfg.Roots {
+			if !matched[i] {
+				res.Unmatched = append(res.Unmatched, fmt.Sprintf("root spec %s %s %s matches nothing (renamed?)", r.PkgSuffix, r.Recv, r.Func))
+			}
+		}
+		res.Unmatched = append(res.Unmatched, sinkIfaces.unmatched(cfg)...)
+	}
 	pv := newProver(g, allFns, inMod)
 	type found struct {
 		fn  *ssa.Function
@@ -403,16 +416,18 @@ type sinkSet struct {
 	ifaces []*types.Named
 	spec   []SinkIface
 	typed  map[string][]*types.Signature // exported methods of cfg.SinkTypes, by name
+	found  map[string]bool               // SinkTypes names that resolved
 }
 
 func (s *sinkSet) addTypes(prog *ssa.Program, specs []SinkIface) {
-	s.typed = map[string][]*types.Signature{}
+	s.typed, s.found = map[string][]*types.Signature{}, map[string]bool{}
 	for _, p := range prog.AllPackages() {
 		for _, sp := range specs {
 			if !strings.HasSuffix(p.Pkg.Path(), sp.PkgSuffix) {
 				continue
 			}
 			if o := p.Pkg.Scope().Lookup(sp.Name); o != nil {
+				s.found[sp.Name] = true
 				ms := types.NewMethodSet(types.NewPointer(o.Type()))
 				for i := 0; i < ms.Len(); i++ {
 					if m := ms.At(i).Obj(); m.Exported() {
@@ -422,6 +437,24 @@ func (s *sinkSet) addTypes(prog *ssa.Program, specs []SinkIface) {
 			}
 		}
 	}
+}
+
+// unmatched names the sink interfaces and types that resolve to nothing.
+func (s *sinkSet) unmatched(cfg Config) []string {
+	var out []string
+	for _, sp := range cfg.Sinks {
+		if !slices.ContainsFunc(s.ifaces, func(n *types.Named) bool {
+			return n.Obj().Name() == sp.Name && strings.HasSuffix(n.Obj().Pkg().Path(), sp.PkgSuffix)
+		}) {
+			out = append(out, fmt.Sprintf("sink interface %s.%s matches nothing (renamed?)", sp.PkgSuffix, sp.Name))
+		}
+	}
+	for _, sp := range cfg.SinkTypes {
+		if !s.found[sp.Name] {
+			out = append(out, fmt.Sprintf("sink type %s.%s matches nothing (renamed?)", sp.PkgSuffix, sp.Name))
+		}
+	}
+	return out
 }
 
 // typedRead says whether (name, sig) is a method of a sink type: the type itself, or an interface it fills.

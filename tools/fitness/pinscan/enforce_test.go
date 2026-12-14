@@ -58,7 +58,23 @@ func notFromOperations(t *testing.T, file string) {
 	}
 }
 
+// noRule fails when the repository breaks an import rule. It is what holds a CHA-only "noise" site, which
+// has no type-flow phases for notFromOperations to see.
+func noRule(t *testing.T, rule string) {
+	t.Helper()
+	res, err := repo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range res.RuleViolations {
+		if strings.Contains(v, rule) {
+			t.Error(v)
+		}
+	}
+}
+
 func TestPerDCNotReachableFromOperationRoots(t *testing.T) {
+	noRule(t, "R-PERDC")
 	notFromOperations(t, "internal/directory/client/perdc.go")
 }
 
@@ -71,6 +87,7 @@ func TestDisplayReadNotReachableFromOperationRoots(t *testing.T) {
 }
 
 func TestSyncReadsNotReachableFromOperationRoots(t *testing.T) {
+	noRule(t, "R-SYNC")
 	notFromOperations(t, "internal/directory/sync/")
 }
 
@@ -100,7 +117,7 @@ func plantedFiles(t *testing.T, files map[string]string, want ...string) {
 		}
 	}
 	cfg := defaultConfig(root)
-	cfg.CG = "cha"
+	cfg.CG, cfg.Strict = "cha", false // the fixture holds only what each violation needs
 	res, err := scan(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -343,4 +360,102 @@ func TestOPinFixturePinnedFieldWriteFails(t *testing.T) {
 	p.pins = raw
 	return p
 }`), "pin.lit: a Pinned field is written or its address taken outside pin.go")
+}
+
+const syncFile = "internal/directory/sync/engine.go"
+
+func TestOPinFixtureSyncEngineInModuleFails(t *testing.T) {
+	plantedFiles(t, map[string]string{
+		syncFile: `package sync
+
+type Engine struct{}
+
+func (Engine) FullCycle() {}
+`,
+		planFile: `package m
+
+import "github.com/skenzeriq/activediq/internal/directory/sync"
+
+func Act(e sync.Engine) { e.FullCycle() }
+`}, "R-SYNC: the sync engine is used by an operation or Action package")
+}
+
+func TestOPinFixturePerDCInModuleFails(t *testing.T) {
+	plantedFiles(t, map[string]string{
+		"internal/directory/client/perdc.go": `package client
+
+type ConnectorPerDC struct{}
+`,
+		planFile: `package m
+
+import "github.com/skenzeriq/activediq/internal/directory/client"
+
+var _ client.ConnectorPerDC
+`}, "R-PERDC: the per-DC reader is used by an operation or Action package")
+}
+
+func TestOPinNoiseVerdictNeedsAnImportRule(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	row := `[{"site":"internal/modules/m/m.go m.Act Reader.Read","verdict":"noise","why":"x"}]`
+	if err := os.WriteFile(filepath.Join(root, dir, "cha-reviewed.json"), []byte(row), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bad, err := enforce(&Result{Sites: []Site{{File: "internal/modules/m/m.go", Caller: "m.Act", Sink: "Reader.Read", CHAOnly: true}}}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all := strings.Join(bad, "\n"); !strings.Contains(all, "may not be noise") {
+		t.Fatalf("a noise verdict outside the guarded files passed: %q", all)
+	}
+}
+
+// An operation job body (RunChunk) is an operation phase, so an R-CONN or R-DISPLAY row does not cover it.
+func TestOPinFixtureApplyJobIsAnOperationPhaseFails(t *testing.T) {
+	plantedFiles(t, map[string]string{
+		"internal/platform/jobs/jobs.go": `package jobs
+
+import "context"
+
+type Kind struct{ Run func(context.Context) }
+`,
+		opFile: `package operation
+
+import (
+	"context"
+
+	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/jobs"
+)
+
+func (r *Runner) Jobs(rd authority.Reader) jobs.Kind {
+	return jobs.Kind{Run: func(ctx context.Context) { r.RunChunk(ctx, rd) }}
+}
+
+func (r *Runner) RunChunk(ctx context.Context, rd authority.Reader) {
+	_, _ = rd.Facts(ctx, nil, authority.FactsQuery{})
+}
+`,
+		dir + "/forestwide.json": `[{"site":"internal/platform/operation/planted.go (*platform/operation.Runner).RunChunk Reader.Facts",
+"rule":"R-CONN","carrier":"x","phases_allowed":[],"test":"TestPlanted","reviewer":"x"}]`,
+		"internal/x_test.go": "package x\n\nfunc TestPlanted() {}\n",
+	}, `does not allow operation phase "apply"`)
+}
+
+// A root or sink spec that matches nothing is a violation, not silence.
+func TestOPinSpecMatchingNothingFails(t *testing.T) {
+	cfg := defaultConfig("testdata/fixture")
+	res, err := scan(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(res.Unmatched, "\n")
+	for _, w := range []string{"Runner ^expirePlan$ matches nothing", "sink interface internal/directory/client.Reads matches nothing",
+		"sink type internal/directory/client.ConnectorReads matches nothing"} {
+		if !strings.Contains(all, w) {
+			t.Errorf("missing %q in:\n%s", w, all)
+		}
+	}
 }

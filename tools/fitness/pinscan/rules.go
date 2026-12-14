@@ -93,6 +93,9 @@ func enforce(res *Result, root string) ([]string, error) {
 		if (r.Verdict != "real" && r.Verdict != "noise") || r.Why == "" {
 			out = append(out, fmt.Sprintf("cha-reviewed.json: row %q needs verdict real or noise and a reason", r.Site))
 		}
+		if r.Verdict == "noise" && !slices.ContainsFunc(noiseGuarded, func(p string) bool { return strings.HasPrefix(r.Site, p) }) {
+			out = append(out, fmt.Sprintf("cha-reviewed.json: row %q may not be noise: no import rule keeps operations away from it", r.Site))
+		}
 		verdicts[r.Site] = r
 	}
 	used := map[string]bool{}
@@ -141,8 +144,15 @@ func enforce(res *Result, root string) ([]string, error) {
 		}
 	}
 	sort.Strings(out)
-	return append(out, res.RuleViolations...), nil
+	return append(append(out, res.Unmatched...), res.RuleViolations...), nil
 }
+
+// noiseGuarded are the sites a noise verdict may skip: an import rule (R-SYNC, R-PERDC in callRules) keeps
+// the operation and Action packages away from them, which the call graph cannot prove for a CHA-only site.
+var noiseGuarded = []string{"internal/directory/sync/", "internal/directory/client/perdc.go "}
+
+// syncReads are the names of directory/sync that read a directory or drive a read.
+var syncReads = []string{"Engine", "FullCycle", "IncrementalCycle", "Reconcile", "Reconciler", "Cycler", "IncrementalCycler"}
 
 // testExists says whether some _test.go under root declares the test.
 func testExists(root, name string) bool {
@@ -276,6 +286,10 @@ func callRules(pv *prover, pkgs []*packages.Package, fns map[*ssa.Function]bool,
 					if o := p.TypesInfo.Uses[x]; o != nil && o.Pkg() != nil && strings.HasSuffix(o.Pkg().Path(), "directory/client") &&
 						(o.Name() == "ConnectorPerDC" || o.Name() == "NewConnectorPerDC") {
 						at(x, "R-PERDC: the per-DC reader is used by an operation or Action package")
+					}
+					if o := p.TypesInfo.Uses[x]; o != nil && o.Pkg() != nil && strings.HasSuffix(o.Pkg().Path(), "directory/sync") &&
+						slices.Contains(syncReads, o.Name()) {
+						at(x, "R-SYNC: the sync engine is used by an operation or Action package")
 					}
 				}
 				return true
