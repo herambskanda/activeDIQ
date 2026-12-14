@@ -430,6 +430,11 @@ WHERE c.tenant_id = $1::uuid AND c.username_norm = $2`, t.String(), name).Scan(&
 		if err := l.record(ctx, tx, t, KindSignInPasswordFailed, key, who, from, now); err != nil {
 			return err
 		}
+		if matched { // an evaluated failure of a real account: a throttled one never matches
+			if err := l.countNameFailure(ctx, tx, t, acct, from, now); err != nil {
+				return err
+			}
+		}
 		return l.countFailure(ctx, tx, t, from, now)
 	})
 	if err != nil {
