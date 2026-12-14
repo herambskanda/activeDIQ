@@ -67,6 +67,7 @@ func (allowAll) Authorize(context.Context, authority.Chain, authz.Permission, au
 
 type nmRig struct {
 	ctx  context.Context
+	d    *storetest.Database
 	db   *store.DB
 	a, b tenant.ID
 	relA *mailtest.Server
@@ -104,7 +105,7 @@ func nmSetup(t *testing.T, s *storetest.Server) *nmRig {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	r := &nmRig{ctx: ctx, db: db, a: tenanttest.Seed(t, d.ExecOwner, "A"), b: tenanttest.Seed(t, d.ExecOwner, "B"),
+	r := &nmRig{ctx: ctx, d: d, db: db, a: tenanttest.Seed(t, d.ExecOwner, "A"), b: tenanttest.Seed(t, d.ExecOwner, "B"),
 		relA: mailtest.Start(t, mailtest.STARTTLS), reg: jobs.NewRegistry(), scopes: &rbac.LateReadScopes{}}
 	if r.eg, err = egress.New(egress.Config{RootCAs: r.relA.CA(), Allow: mailtest.Loopback()}); err != nil {
 		t.Fatal(err)

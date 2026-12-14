@@ -42,10 +42,14 @@ func planExpireKey(opID string, revision int) string {
 }
 
 // stalePlanning is the predicate, over operations o, of an inline plan nobody will persist: past its
-// deadline, not a chunked plan (the re-drive owns those) and with no plan job still alive.
-const stalePlanning = `o.state = 'planning' AND o.plan_items IS NULL AND o.planning_deadline < now()
-AND NOT EXISTS (SELECT 1 FROM public.jobs j WHERE j.tenant_id = o.tenant_id AND j.kind = 'operation.plan'
-  AND j.state IN ('available', 'running') AND j.args->>'operation' = o.id::text)`
+// deadline and not a chunked plan (the re-drive owns those). A row with a plan job still alive is not
+// stale either: planJobAlive.
+const stalePlanning = `o.state = 'planning' AND o.plan_items IS NULL AND o.planning_deadline < now()`
+
+// planJobAlive reports whether a plan job of the operation is still queued or running.
+func planJobAlive(ctx context.Context, tx store.Tx, t tenant.ID, opID string) (bool, error) {
+	return jobs.HasLive(ctx, tx, t, JobPlan, "operation", opID)
+}
 
 // sweepStalePlanning queues the expiry of every stale row in tx. It returns the rows whose expiry job was
 // discarded: reportStuckPlans handles those once tx has committed.
@@ -72,20 +76,25 @@ func (r *Runner) sweepStalePlanning(ctx context.Context, tx store.Tx, t tenant.I
 	}
 	var stuck []planExpireArgs
 	for _, a := range list {
+		alive, err := planJobAlive(ctx, tx, t, a.Operation)
+		if err != nil {
+			return nil, err
+		}
+		if alive {
+			continue
+		}
 		key := planExpireKey(a.Operation, a.Revision)
 		// The unique key de-duplicates only live jobs: without this a discarded expiry would be queued
 		// again on every sweep.
-		var one int
-		err := tx.QueryRow(ctx, `SELECT 1 FROM public.jobs WHERE tenant_id = $1::uuid AND kind = $2 AND unique_key = $3 AND state = 'discarded' LIMIT 1`,
-			t.String(), JobPlanExpire, key).Scan(&one)
-		if store.IsNoRows(err) {
+		discarded, err := jobs.HasDiscarded(ctx, tx, t, JobPlanExpire, key)
+		if err != nil {
+			return nil, err
+		}
+		if !discarded {
 			if _, err := r.cfg.Jobs.Enqueue(ctx, tx, jobs.Job{Kind: JobPlanExpire, Tenant: t, Args: a, UniqueKey: key}); err != nil {
 				return nil, fmt.Errorf("operation: queueing a plan expiry: %w", err)
 			}
 			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("operation: reading discarded plan expiries: %w", err)
 		}
 		stuck = append(stuck, a)
 	}
@@ -145,7 +154,9 @@ AND `+stalePlanning+` FOR UPDATE`, t.String(), id, revision).Scan(&one)
 	if err != nil {
 		return false, fmt.Errorf("operation: locking a stale plan: %w", err)
 	}
-	return true, nil
+	// Read after the row lock, so the answer is no older than the lock.
+	alive, err := planJobAlive(ctx, tx, t, id)
+	return err == nil && !alive, err
 }
 
 // expirePlan is the body of operation.planexpire: it fails the operation as plan_failed if the row is

@@ -9,6 +9,7 @@ import (
 
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
+	"github.com/skenzeriq/activediq/internal/platform/jobs/jobstest"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -230,11 +231,14 @@ func TestPoisonPlanExpiryEnqueuedOnceAndAlerted(t *testing.T) {
 		p := newPRig(t, srv, rigOpt{})
 		bad := p.staleRow()
 		p.sweep()
-		p.exec(`UPDATE public.jobs SET state = 'discarded', finalized_at = now() WHERE kind = $1`, JobPlanExpire)
+		jobstest.DiscardKind(t, p.d.ExecOwner, JobPlanExpire)
 		p.sweep()
 		p.sweep()
-		if n := p.count(`SELECT count(*)::text FROM public.jobs WHERE kind = $1`, JobPlanExpire); n != 1 {
-			t.Fatalf("%d expiry jobs", n)
+		query := func(sql string, args ...any) ([]string, error) {
+			return p.d.OwnerStrings(context.Background(), sql, args...)
+		}
+		if n, err := jobstest.CountForTenant(query, JobPlanExpire, p.tn.String()); err != nil || n != "1" {
+			t.Fatalf("%s expiry jobs, err %v", n, err)
 		}
 		if got := p.alerts.reasons(); len(got) != 1 || got[0] != reasonPlanExpiryStuck {
 			t.Fatalf("alerts = %v", got)
@@ -243,9 +247,9 @@ func TestPoisonPlanExpiryEnqueuedOnceAndAlerted(t *testing.T) {
 			t.Fatalf("%d stuck events", n)
 		}
 		// The cleaner deletes the discarded job: the expiry is tried again, and a second discard stays silent.
-		p.exec(`DELETE FROM public.jobs WHERE kind = $1`, JobPlanExpire)
+		jobstest.DeleteKind(t, p.d.ExecOwner, JobPlanExpire)
 		p.sweep()
-		p.exec(`UPDATE public.jobs SET state = 'discarded', finalized_at = now() WHERE kind = $1`, JobPlanExpire)
+		jobstest.DiscardKind(t, p.d.ExecOwner, JobPlanExpire)
 		p.sweep()
 		if got := p.alerts.reasons(); len(got) != 1 {
 			t.Fatalf("alerts after cleanup = %v", got)
@@ -267,7 +271,7 @@ func TestPoisonStuckEventDoesNotRollBackSweep(t *testing.T) {
 		}
 		bad := p.staleRow()
 		p.sweep()
-		p.exec(`UPDATE public.jobs SET state = 'discarded', finalized_at = now() WHERE kind = $1`, JobPlanExpire)
+		jobstest.DiscardKind(t, p.d.ExecOwner, JobPlanExpire)
 		good := p.staleRow()
 		p.exec(`UPDATE public.operation_secrets SET expires_at = now() - interval '1 second'`)
 		p.exec(`CREATE FUNCTION public.refuse_stuck() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'poisoned'; END $$`)

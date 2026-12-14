@@ -2,22 +2,35 @@ package server
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
+	"github.com/skenzeriq/activediq/internal/platform/jobs/jobstest"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant/provision"
 )
 
+// ownerQuery reads as the database owner, for the jobstest helpers.
+func ownerQuery(e *wenv) jobstest.Query {
+	return func(sql string, args ...any) ([]string, error) {
+		return e.d.OwnerStrings(context.Background(), sql, args...)
+	}
+}
+
 func sweepRows(t *testing.T, e *wenv) (queued, schedules int) {
 	t.Helper()
-	err := e.db.WithTenant(context.Background(), e.ten, func(ctx context.Context, tx store.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM public.jobs WHERE kind = 'operation.sweep' AND state = 'available'`).Scan(&queued); err != nil {
-			return err
-		}
+	n, err := jobstest.CountQueued(ownerQuery(e), "operation.sweep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queued, err = strconv.Atoi(n); err != nil {
+		t.Fatal(err)
+	}
+	err = e.db.WithTenant(context.Background(), e.ten, func(ctx context.Context, tx store.Tx) error {
 		return tx.QueryRow(ctx, `SELECT count(*) FROM public.job_schedules WHERE owner_kind = 'operation' AND owner_id = 'sweep' AND job_kind = 'operation.sweep'`).Scan(&schedules)
 	})
 	if err != nil {
@@ -66,12 +79,11 @@ func TestSweepReschedulesItself(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { done <- runWorker(ctx, e.db, jreg, wcfg(time.Second)) }()
 		eventually(t, "the seeded sweep ran and its successor is queued for a later bucket", func() bool {
-			var ended, future int
-			err := e.db.WithTenant(context.Background(), e.ten, func(ctx context.Context, tx store.Tx) error {
-				return tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE state IN ('completed', 'discarded')),
-					count(*) FILTER (WHERE state = 'available' AND run_at > now()) FROM public.jobs WHERE kind = 'operation.sweep'`).Scan(&ended, &future)
-			})
-			return err == nil && ended >= 1 && future >= 1
+			q := ownerQuery(e)
+			done, err1 := jobstest.ErrorCodesByState(q, "operation.sweep", "completed")
+			gone, err2 := jobstest.ErrorCodesByState(q, "operation.sweep", "discarded")
+			future, err3 := jobstest.CountQueuedBeyond(q, "operation.sweep", "0 seconds")
+			return err1 == nil && err2 == nil && err3 == nil && len(done)+len(gone) >= 1 && future != "0"
 		})
 		cancel()
 		if err := <-done; err != nil {
@@ -97,9 +109,7 @@ func TestSweepChainRestartedByHourlySchedule(t *testing.T) {
 		if err := provision.EachTenant(ctx, e.db, seedOperationSweep(jreg, operation.DefaultSweepEvery)); err != nil {
 			t.Fatal(err)
 		}
-		if err := e.d.ExecOwner(ctx, `DELETE FROM public.jobs WHERE kind = 'operation.sweep'`); err != nil { // the chain died
-			t.Fatal(err)
-		}
+		jobstest.DeleteKind(t, e.d.ExecOwner, "operation.sweep") // the chain died
 		res, err := jobs.NewSchedules(jreg, clockAt{time.Now().Add(2 * time.Hour)}).Tick(ctx, e.db, e.ten, 10)
 		if err != nil || res.Fired != 1 {
 			t.Fatalf("tick = %+v, %v; want one firing", res, err)

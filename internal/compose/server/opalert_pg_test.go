@@ -17,6 +17,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
+	"github.com/skenzeriq/activediq/internal/platform/jobs/jobstest"
 	"github.com/skenzeriq/activediq/internal/platform/keys"
 	"github.com/skenzeriq/activediq/internal/platform/keys/keystest"
 	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
@@ -290,15 +291,14 @@ func TestTenantProvisionSchedulesAlertMail(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, kind := range []string{opalert.JobFanOut, opalert.JobWatch, dispatchjob.JobDispatch} {
-			var n int
-			if err := r.db.WithTenant(r.ctx, res.Tenant, func(ctx context.Context, tx store.Tx) error {
-				return tx.QueryRow(ctx, `SELECT count(*) FROM public.jobs WHERE tenant_id = $1::uuid AND kind = $2 AND state = 'available'`,
-					res.Tenant.String(), kind).Scan(&n)
-			}); err != nil {
+			// No worker runs here, so every job of the new tenant is still queued.
+			n, err := jobstest.CountForTenant(func(sql string, args ...any) ([]string, error) { return r.d.OwnerStrings(r.ctx, sql, args...) },
+				kind, res.Tenant.String())
+			if err != nil {
 				t.Fatal(err)
 			}
-			if n != 1 {
-				t.Errorf("%s: %d queued jobs for the new tenant, want 1", kind, n)
+			if n != "1" {
+				t.Errorf("%s: %s queued jobs for the new tenant, want 1", kind, n)
 			}
 		}
 	})

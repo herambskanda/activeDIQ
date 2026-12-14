@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
+	"github.com/skenzeriq/activediq/internal/platform/jobs/jobstest"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
@@ -158,7 +159,7 @@ func TestPlanStuckAlertSurvivesCrashAfterCommit(t *testing.T) {
 		p.r.cfg.Alerts = rowWriter{}
 		p.staleRow()
 		p.sweep()
-		p.exec(`UPDATE public.jobs SET state = 'discarded', finalized_at = now() WHERE kind = $1`, JobPlanExpire)
+		jobstest.DiscardKind(t, p.d.ExecOwner, JobPlanExpire)
 		p.sweep() // nothing runs after the commit that could raise it
 		if n := p.alertRows(`WHERE reason = 'plan_expiry_stuck'`); n != 1 {
 			t.Fatalf("%d rows", n)
