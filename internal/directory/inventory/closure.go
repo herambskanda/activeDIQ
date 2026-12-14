@@ -19,6 +19,10 @@ var _ = tablekind.Declare(tablekind.Table{Name: "public.inventory_group_closure_
 // inventory_group_members (migration 0068) by RefreshClosure, which Populate calls at the end of every
 // batch. It is derived only from the stored DM-17 links and the live group rows, never from a live
 // LDAP walk. See the migration for what a row means.
+//
+// A re-read marks only groups whose links or rows changed, so it no longer rebuilds stored closure rows. A change
+// to how the closure is computed (insertClosureSQL, the budgets, isPrivilegedGroupSID) must ship a migration that
+// marks every live group dirty, and that one full refresh must fit the statement timeout.
 
 const (
 	// maxClosureDepth is the deepest member row the closure holds. Nesting beyond it is not followed:
