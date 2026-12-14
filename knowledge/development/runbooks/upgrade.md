@@ -47,7 +47,7 @@ grant made directly to `activediq_app`, or to a role it is a member of, must be 
 If the migrations were already applied and only the server refuses to start, run step 3 and start the new
 server. No rollback is needed.
 
-## Saved change-history reports are removed (migration 0129)
+## Saved change-history reports are removed (migration 0130)
 
 The upgrade removes all saved runs and exports of the five change-history reports (`usr-06`, `cmp-03`,
 `grp-05`, `ctc-02`, `ou-02`), whoever ran them and whether or not they hold an old folder path, because older

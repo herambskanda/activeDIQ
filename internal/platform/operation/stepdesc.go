@@ -29,6 +29,9 @@ func checkMemberStep(sp StepPlan, d Descriptor) error {
 
 // preauthPerms is the permissions preauth decides one addressed object under. For a single Action it is the
 // Action's own permission; a composite adds its members' (M2c-F0 owns this file and extends this function).
+// M2c-F0 S8 must do that before SubmitDirectory stops refusing composites: preauth addresses the objects
+// from the members and authorises the member permissions (a composite over an out-of-scope object is
+// refused as not found). Until then this returns only the composite's own permission.
 func preauthPerms(d Descriptor) []authz.Permission {
 	return []authz.Permission{d.Permission}
 }
