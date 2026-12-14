@@ -141,12 +141,16 @@ test("mail set up in the console delivers a scheduled report and the owner alert
   });
 
   const { scheduleId, write } = await test.step("schedule the report in the sheet", async () => {
+    const settings = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === "/api/v1/notify/settings",
+    );
     await page.getByRole("button", { name: "Schedule", exact: true }).click();
     await page.getByText("Monthly", { exact: true }).click();
     await page.getByRole("combobox", { name: "Recipients" }).fill(RECIPIENT);
     await page.getByRole("combobox", { name: "Recipients" }).press("Enter");
+    expect((await settings).status(), "mail settings").toBe(200);
     await expect(page.getByText("No mail server is set")).toHaveCount(0);
-    await expect(page.getByText("What saving will change")).toBeVisible();
+    await expect(page.locator(".rp-diff")).toBeVisible();
     await shot("schedule-sheet");
     const created = page.waitForResponse(
       (r) =>
@@ -173,7 +177,10 @@ test("mail set up in the console delivers a scheduled report and the owner alert
     const bytes = Buffer.from(
       await (await sinkGet(`/api/v1/message/${mail.ID}/part/${file.PartID}`)).arrayBuffer(),
     );
-    expect(bytes.toString("utf8").split("\n").length, "attached CSV rows").toBeGreaterThan(1);
+    expect(
+      bytes.toString("utf8").trimEnd().split("\n").length,
+      "attached CSV rows",
+    ).toBeGreaterThan(1);
     writeFileSync(`${out}/mail-attachment.csv`, bytes);
     writeFileSync(
       `${out}/mail-attachment.txt`,
