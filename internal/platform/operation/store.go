@@ -138,10 +138,22 @@ func (r *Runner) storeAction(id ActionID) (Action, Descriptor, error) {
 		return nil, Descriptor{}, fmt.Errorf("%w: %q", ErrUnknown, id)
 	}
 	d := act.Describe()
-	if d.Target != TargetStore {
-		return nil, Descriptor{}, fmt.Errorf("%w: %q targets %s", ErrTarget, d.ID, d.Target)
+	if err := storePathTarget(d); err != nil {
+		return nil, Descriptor{}, err
 	}
 	return act, d, nil
+}
+
+// storePathTarget refuses what RunStore, SubmitStore and PreviewStore do not run. A composite is not a
+// Store Action at all: its plan goes only through SubmitDirectory (ADR-0005 A1).
+func storePathTarget(d Descriptor) error {
+	switch d.Target {
+	case TargetStore:
+		return nil
+	case TargetComposite:
+		return fmt.Errorf("%w: %q is a composite and has no Store path", ErrInvalid, d.ID)
+	}
+	return fmt.Errorf("%w: %q targets %s", ErrTarget, d.ID, d.Target)
 }
 
 func originOrDefault(o string) string {

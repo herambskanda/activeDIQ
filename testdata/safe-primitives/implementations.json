@@ -163,6 +163,16 @@
         "mail"
       ],
       "package": "internal/platform/notify/mail"
+    },
+    {
+      "name": "go/proc",
+      "language": "go",
+      "tier": "S",
+      "units": [
+        "proc"
+      ],
+      "package": "internal/platform/proc",
+      "argvTest": "TestConstantArgv"
     }
   ],
   "fuzz": [
@@ -334,6 +344,14 @@
       "target": "FuzzAnyTextIsInertString",
       "properties": [
         "independentParse"
+      ]
+    },
+    {
+      "implementation": "go/proc",
+      "unit": "proc",
+      "target": "FuzzParserPath",
+      "properties": [
+        "onlyTheParserBinary"
       ]
     }
   ]

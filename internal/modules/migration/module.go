@@ -9,7 +9,12 @@
 package migration
 
 import (
+	"context"
+	"runtime"
+
 	"github.com/skenzeriq/activediq/internal/directory"
+	"github.com/skenzeriq/activediq/internal/modules/migration/api"
+	"github.com/skenzeriq/activediq/internal/modules/migration/parserhost"
 	"github.com/skenzeriq/activediq/internal/platform"
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/module"
@@ -20,12 +25,20 @@ import (
 const ModuleID module.ID = "migration"
 
 // Module is the migration module.
-type Module struct{}
+type Module struct {
+	deps platform.Deps
+	// goos and probe decide whether this host may run the parser (wiring.go); tests replace them.
+	goos  string
+	probe func(context.Context, *parserhost.Host) error
+	// service is nil when the importer is not configured (wiring.go).
+	service *Service
+}
 
 // New builds the module. Every module constructor receives the same two values (ADR-0003 rule 4).
 func New(deps platform.Deps, dir directory.Services) *Module {
-	_, _ = deps, dir
-	return &Module{}
+	_ = dir
+	probe := func(ctx context.Context, h *parserhost.Host) error { return h.Probe(ctx) }
+	return &Module{deps: deps, goos: runtime.GOOS, probe: probe}
 }
 
 // ID implements module.Module.
@@ -35,11 +48,11 @@ func (*Module) ID() module.ID { return ModuleID }
 func (*Module) Requires() []capability.ID { return nil }
 
 // Register implements module.Module.
-func (*Module) Register(r *module.Registrar) error {
+func (m *Module) Register(r *module.Registrar) error {
 	if err := r.Permission(PermImport); err != nil {
 		return err
 	}
-	for _, build := range []func() (operation.Action, error){CreateProject, SubmitJob, func() (operation.Action, error) { return RecordFidelity(nil) }} {
+	for _, build := range []func() (operation.Action, error){CreateProject, SubmitJob, func() (operation.Action, error) { return RecordFidelity(nil) }, AbortJob} {
 		a, err := build()
 		if err != nil {
 			return err
@@ -48,5 +61,17 @@ func (*Module) Register(r *module.Registrar) error {
 			return err
 		}
 	}
-	return nil
+	svc, err := m.build()
+	if err != nil {
+		return err
+	}
+	if svc != nil {
+		if err := m.registerSweep(r, svc); err != nil {
+			return err
+		}
+		m.service = svc
+	}
+	// The routes are always mounted (every contract tag has a module, M14); without a service they
+	// answer that the importer is off.
+	return r.API(api.Bind(&handlers{svc: m.service}))
 }

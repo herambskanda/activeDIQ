@@ -112,6 +112,7 @@ type env struct {
 	send   *fakeSender
 	sink   *recSink
 	db     *store.DB
+	d      *storetest.Database
 	owner  func(context.Context, string, ...any) error
 	ten    tenant.ID
 	now    time.Time
@@ -126,7 +127,7 @@ func each(t *testing.T, self *Target, fn func(t *testing.T, e *env)) {
 			t.Fatal(err)
 		}
 		t.Cleanup(db.Close)
-		e := &env{db: db, send: &fakeSender{}, sink: &recSink{}, now: time.Now().UTC()}
+		e := &env{db: db, d: d, send: &fakeSender{}, sink: &recSink{}, now: time.Now().UTC()}
 		e.owner = d.ExecOwner
 		e.ten = tenanttest.Seed(t, d.ExecOwner, "A")
 		e.v = &Verifier{DB: db, Audit: e.sink, Destinations: fakeDirs{}, Authorizer: fakeAuth{self: self}, Sender: e.send, Keys: fakeKey{},
@@ -135,7 +136,60 @@ func each(t *testing.T, self *Target, fn func(t *testing.T, e *env)) {
 	})
 }
 
+// advance moves the application clock. That clock reaches only Authorise and the delivered_at write: Issue and
+// Verify decide expiry, quotas, the pause and the window on the database clock (F-M2b-3).
 func (e *env) advance(d time.Duration) { e.clockM.Lock(); e.now = e.now.Add(d); e.clockM.Unlock() }
+
+// seedChallenge inserts an email_otp challenge for the technician and target as the runtime role (the insert
+// guard allows created_at up to five minutes back), with the MAC of code, expiring in remaining on the database
+// clock. expires_at is frozen once written, so a challenge close to expiry is the only way to get an expired one.
+func (e *env) seedChallenge(t *testing.T, technician, guid, code string, remaining time.Duration) string {
+	t.Helper()
+	id, err := newUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := fakeKey{}.Key(context.Background(), e.ten)
+	err = e.db.WithTenant(context.Background(), e.ten, func(ctx context.Context, tx store.Tx) error {
+		var dbNow time.Time
+		if err := tx.QueryRow(ctx, `SELECT pg_catalog.clock_timestamp()`).Scan(&dbNow); err != nil {
+			return err
+		}
+		created := dbNow.Add(-(Lifetime - remaining))
+		_, err := tx.Exec(ctx, `INSERT INTO public.helpdesk_caller_verifications
+  (tenant_id, id, technician_id, connection_id, object_guid, factor, destination_masked, code_mac, trigger, created_at, expires_at)
+VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, 'email_otp', 'j***@example.com', $6, 'sheet_open', $7, $8)`,
+			e.ten.String(), id, technician, conn, guid, codeMAC(key, id, code), created, created.Add(Lifetime))
+		return err
+	})
+	if err != nil {
+		t.Fatalf("seed challenge: %v", err)
+	}
+	return id
+}
+
+// waitExpired polls the database clock until the challenge's expires_at has passed; bounded, no fixed sleep.
+func (e *env) waitExpired(t *testing.T, id string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var gone bool
+		err := e.db.WithTenant(context.Background(), e.ten, func(ctx context.Context, tx store.Tx) error {
+			return tx.QueryRow(ctx, `SELECT pg_catalog.clock_timestamp() > expires_at FROM public.helpdesk_caller_verifications
+WHERE tenant_id = $1::uuid AND id = $2::uuid`, e.ten.String(), id).Scan(&gone)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gone {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("challenge did not expire within 5s")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
 
 func (e *env) issue(t *testing.T, technician, guid string, resend bool) (Challenge, error) {
 	t.Helper()
@@ -277,7 +331,6 @@ func Test_otp_attempt_cap(t *testing.T) {
 			t.Fatalf("failed events = %d", n)
 		}
 		// a correct 3rd entry after 2 wrong ones still verifies
-		e.advance(time.Minute)
 		c2, _ := e.issue(t, tech2, user2, false)
 		_ = e.verify(c2.ID, tech2, wrong(e.send.last()))
 		_ = e.verify(c2.ID, tech2, wrong(e.send.last()))
@@ -334,18 +387,18 @@ func Test_parallel_guesses_are_bounded(t *testing.T) {
 	})
 }
 
-// 4.2: accepted at 299 s, refused at 301 s.
+// 4.2: a code is accepted while the challenge lives and refused once it has expired. Expiry is decided on
+// the database clock, so the rows are seeded close to expiry (expires_at is frozen once written).
 func Test_otp_expires(t *testing.T) {
 	each(t, nil, func(t *testing.T, e *env) {
-		c, _ := e.issue(t, tech, user, false)
-		e.advance(299 * time.Second)
-		if err := e.verify(c.ID, tech, e.send.last()); err != nil {
-			t.Fatalf("299s: %v", err)
+		live := e.seedChallenge(t, tech, user, "123456", 30*time.Second)
+		if err := e.verify(live, tech, "123456"); err != nil {
+			t.Fatalf("a live challenge: %v", err)
 		}
-		c2, _ := e.issue(t, tech, user2, false)
-		e.advance(301 * time.Second)
-		if err := e.verify(c2.ID, tech, e.send.last()); !errors.Is(err, ErrRefused) {
-			t.Fatalf("301s: %v", err)
+		dying := e.seedChallenge(t, tech, user2, "654321", time.Second)
+		e.waitExpired(t, dying)
+		if err := e.verify(dying, tech, "654321"); !errors.Is(err, ErrRefused) {
+			t.Fatalf("an expired challenge: %v", err)
 		}
 	})
 }
@@ -357,7 +410,9 @@ func Test_verified_window(t *testing.T) {
 		if err := e.verify(c.ID, tech, e.send.last()); err != nil {
 			t.Fatal(err)
 		}
-		e.advance(VerifiedWindow + time.Second)
+		// authorised_until is database time plus five minutes; Authorise compares it with the app clock, so the
+		// margin is a minute, not a second.
+		e.advance(VerifiedWindow + time.Minute)
 		_, err := e.v.Authorise(context.Background(), AuthoriseInput{Tenant: e.ten, Technician: tech, ChallengeID: c.ID, Target: Target{conn, user}, Actions: []string{"ad.user.unlock"}, Operation: "o"})
 		if !errors.Is(err, ErrRefused) {
 			t.Fatalf("after the window: %v", err)
@@ -457,12 +512,31 @@ func Test_code_never_stored_or_audited(t *testing.T) {
 		if strings.Contains(dump, code) {
 			t.Fatal("the code is in an audit event")
 		}
+		// The whole row, as the owner (the runtime role cannot read code_mac).
+		oc, err := e.d.OwnerForTenant(context.Background(), e.ten.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer oc.Close(context.Background())
 		var row string
-		err := e.db.WithTenant(context.Background(), e.ten, func(ctx context.Context, tx store.Tx) error {
-			return tx.QueryRow(ctx, `SELECT t::text FROM public.helpdesk_caller_verifications t WHERE id = $1::uuid`, c.ID).Scan(&row)
-		})
-		if err != nil || strings.Contains(row, code) {
+		if err := oc.QueryRow(context.Background(), `SELECT t::text FROM public.helpdesk_caller_verifications t WHERE id = $1::uuid`, c.ID).Scan(&row); err != nil || strings.Contains(row, code) {
 			t.Fatalf("row leaks the code or unreadable: %v", err)
+		}
+		// The columns the runtime role can read, named.
+		var visible string
+		err = e.db.WithTenant(context.Background(), e.ten, func(ctx context.Context, tx store.Tx) error {
+			return tx.QueryRow(ctx, `SELECT concat_ws('|', tenant_id, id, technician_id, factor, destination_masked, state, attempts, authorised_until)
+FROM public.helpdesk_caller_verifications WHERE id = $1::uuid`, c.ID).Scan(&visible)
+		})
+		if err != nil || strings.Contains(visible, code) {
+			t.Fatalf("visible columns leak the code or unreadable: %v", err)
+		}
+		err = e.db.WithTenant(context.Background(), e.ten, func(ctx context.Context, tx store.Tx) error {
+			var b []byte
+			return tx.QueryRow(ctx, `SELECT code_mac FROM public.helpdesk_caller_verifications WHERE id = $1::uuid`, c.ID).Scan(&b)
+		})
+		if pgCode(err) != "42501" {
+			t.Fatalf("the runtime role read code_mac: %v", err)
 		}
 	})
 }

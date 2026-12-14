@@ -408,6 +408,29 @@ describe("the schedule sheet", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
+  it("says no mail server is set, with a way to set one, only when the server says so", async () => {
+    respond = ({ path }) =>
+      path === "/notify/settings" ? json(200, { allowedDomains: [] }) : undefined;
+    await mount(<ReportPage client={client()} />, "/reports/usr-03?preset=recent");
+    await click(button("Schedule"));
+    expect(text()).toContain("No mail server is set");
+    expect(find<HTMLAnchorElement>("a", "Open mail settings")!.getAttribute("href")).toBe(
+      "/settings/mail",
+    );
+  });
+
+  it("shows the server's sentence when the export file store is not set up", async () => {
+    const detail = "exports are not available: the file store is not set up.";
+    respond = ({ method, path }) =>
+      path === `/reports/runs/${RUN_ID}/exports` && method === "POST"
+        ? json(503, { type: "about:blank", title: "Not ready", status: 503, detail })
+        : undefined;
+    await mount(<ReportPage client={client()} />, "/reports/usr-03?preset=recent");
+    await click(button("Export"));
+    await click(find('[role="menuitem"]', /^CSV/)!);
+    expect(text()).toContain(detail);
+  });
+
   it("asks for the external confirmation inside the preview, and refuses to save without it", async () => {
     respond = ({ method, path }) => {
       if (path === "/reports/schedules/previews/create")

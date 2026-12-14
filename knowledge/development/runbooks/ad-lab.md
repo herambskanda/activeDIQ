@@ -333,3 +333,34 @@ every user and computer; the member edges of every group from the ranged read (G
 
 The Windows arm is written and vet-clean but **not run here**: no Windows lab is up in this environment, so it is PENDING
 until `make windows-lab-up` is available; it fails (never skips) when the lab, keytab or seed is missing.
+
+## 12. Connector reconnect on the lab (M2a-F1 S6)
+
+`make lab-test-redial` (Samba lab up; run under the docker lock; about 6 min) **stops, starts and network-cuts the lab DC** and
+rotates the password of its own lab account `svc-t0703-conn`. It runs, with `ADIQ_LAB_DESTRUCTIVE=1`, every `TestLab*` test
+whose name has `DCRestart`, `NetworkCut`, `BadKeytab` or `KeytabFixed`, in `internal/compose/server` (the lab server's
+in-process connector) and `internal/compose/connector` (`redial_lab_test.go`: the production `connector.Run` assembly, with only
+the enrolment load and the dial-out substituted, called through a real tunnel mux).
+
+| Test | Pins |
+| --- | --- |
+| `TestLabProdConnectorDCRestart` | DC stop/start: calls fail while it is down, then succeed on a new session with no process restart |
+| `TestLabProdConnectorNetworkCutIdle` | `docker network disconnect` with no call: the session is replaced after the cut (idle bound about 25 s); after `connect` the next calls succeed |
+| `TestLabProdConnectorNetworkCutInFlight` | a call at the cut returns an error within the 30 s request timeout; after `connect` the next calls succeed |
+| `TestLabProdConnectorBadKeytabRefusesAtStart` | a refused keytab: `ErrCredentialRefused`, `refused.mark` 0600 without credential material; a second start makes zero opens; a fixed keytab starts normally (not destructive, runs under plain `-tags lab` too) |
+| `TestLabProdConnectorKeytabFixedInPlaceAfterLatch` | the DC refuses the keytab while running: calls fail at once with no further binds; the file replaced in place clears the latch within seconds, no restart |
+
+Samba does not prove Windows KDC error text or account-lockout counting; both are the dc1 run and are not claimed here. The
+network cut needs the DC on one docker network (it is, in the compose file); the test puts it back with its IP and aliases.
+
+### Operating a connector that refuses a credential (for the install guide)
+
+- The connector exits with **status 78** (`EX_CONFIG`) when the DC refused its keytab at start, or when an earlier start did and the
+  keytab and `connector.json` are unchanged. Set the supervisor not to restart on 78, so a refused credential is not retried into an
+  account lockout: systemd `RestartPreventExitStatus=78`; a Windows service recovery action that does not restart on this code
+  (the installer sets it). Any other exit may be restarted.
+- A refusal that starts while the connector is running does not exit: it keeps serving errors and binds no more until the keytab or
+  `connector.json` changes (checked about once a second), then re-dials by itself.
+- The mark is `DataDir/refused.mark`. Replacing the keytab or the configuration clears it by itself at the next start. When the
+  keytab is fine and the **account** was fixed (for example the CLIENT_REVOKED state), the files do not change: stop the connector,
+  **delete `DataDir/refused.mark`**, start it.

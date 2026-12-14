@@ -49,7 +49,10 @@ func objectChangesDataset() report.Dataset {
 		state("change_kind", "Change", report.SQL("{t}.change_kind"), changeKinds...),
 		attr("name", "Name", report.TypeText, "name", opsText, true),
 		attr("sam_account_name", "Logon name (pre-Windows 2000)", report.TypeText, "sam_account_name", opsText, true),
-		attr("dn", "Distinguished name (last known)", report.TypeText, "dn", opsText, false),
+		// A stored DN can name an OU the runner may not see: it shows only to a domain-wide runner, or when
+		// it is the object's current DN. Filters, sorts, groups and the frozen detail read this expression.
+		derived("dn", "Distinguished name (last known)", report.TypeText,
+			report.SQL("CASE WHEN {domain_wide.obj} OR {t}.dn = {rel.obj}.dn THEN {t}.dn END"), opsText),
 		{ID: "attributes_changed", Label: "Attributes changed (names only)", Type: report.TypeTextList,
 			Source: report.Attr{Col: "attributes_changed"}, Filter: []report.Op{report.OpContains, report.OpPresent, report.OpAbsent}, Sortable: false, Default: true},
 		attr("automatic_only", "Automatic updates only", report.TypeBool, "automatic_only", opsBool, false),
@@ -69,7 +72,7 @@ func objectChangesDataset() report.Dataset {
 		Base: report.Relation{Table: "directory_object_changes",
 			Joins: []report.RowJoin{{Anchor: "obj", On: report.SQL("{rel.obj}.connection_id = {t}.connection_id AND {rel.obj}.object_guid = {t}.object_guid")}}},
 		RowKey: report.SQL("{t}.change_id"),
-		Anchors: []report.Anchor{{ID: "obj", Table: "directory_objects", Mode: report.RowAnchor, Project: idents("connection_id", "object_guid", "nc_guid"),
+		Anchors: []report.Anchor{{ID: "obj", Table: "directory_objects", Mode: report.RowAnchor, Project: idents("connection_id", "object_guid", "nc_guid", "dn"),
 			Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"},
 			{ID: "mem", Table: "directory_objects", Mode: report.FilterAnchor, Project: idents("connection_id", "object_guid"),
 				Connection: "connection_id", NC: "nc_guid", Object: "object_guid", Parent: "parent_guid", Ancestry: "ancestry", Complete: "ancestry_complete"}},

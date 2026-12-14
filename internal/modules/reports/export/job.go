@@ -136,7 +136,7 @@ func (s *Service) runJob(ctx context.Context, jt jobs.TenantTx, c jobs.Claimed) 
 			if a.Poll >= MaxPolls {
 				return s.fail(ctx, t, e, run.FailInternal, nil)
 			}
-			_, err := s.Jobs.Enqueue(ctx, t, jobs.Job{Kind: JobKind, Tenant: c.Tenant, Args: jobArgs{ExportID: id.String(), Poll: a.Poll + 1},
+			_, err := s.Jobs.Enqueue(ctx, t, jobs.Job{Kind: JobKind, Tenant: c.Tenant, Args: jobArgs{ExportID: id.String(), Poll: a.Poll + 1, BlankDN: a.BlankDN},
 				UniqueKey: id.String() + ":poll-" + strconv.Itoa(a.Poll+1), RunAt: time.Now().Add(PollEvery)})
 			return err
 		case run.StateFailed, run.StateCancelled:
@@ -169,7 +169,7 @@ func (s *Service) runJob(ctx context.Context, jt jobs.TenantTx, c jobs.Claimed) 
 	}
 
 	// T2: stream the rows into the blob (no transaction held), then T3: finish.
-	info, name, werr := s.write(ctx, jt, c, e, r)
+	info, name, werr := s.write(ctx, jt, c, e, r, a.BlankDN)
 	if werr == nil {
 		return jt.Run(ctx, func(ctx context.Context, t store.Tx) error {
 			cur, err := load(ctx, t, id, true)
@@ -223,7 +223,7 @@ func (s *Service) runJob(ctx context.Context, jt jobs.TenantTx, c jobs.Claimed) 
 
 // write serialises the run's stored rows into the export's blob and proves that the rows it served are the
 // rows the run's digest covers. It returns what the blob store holds and the file name.
-func (s *Service) write(ctx context.Context, jt jobs.TenantTx, c jobs.Claimed, e Export, r run.Run) (blob.Info, string, error) {
+func (s *Service) write(ctx context.Context, jt jobs.TenantTx, c jobs.Claimed, e Export, r run.Run, blankDN bool) (blob.Info, string, error) {
 	def, ok := s.Runs.Catalog.Definition(r.DefinitionID, r.DefinitionVer)
 	if !ok || def.SHA256 != r.DefinitionSHA256 {
 		return blob.Info{}, "", &outcome{reason: run.FailDefinitionRetired}
@@ -255,6 +255,9 @@ func (s *Service) write(ctx context.Context, jt jobs.TenantTx, c jobs.Claimed, e
 	src, err := run.NewStoredSource(r, cols, pager)
 	if err != nil {
 		return blob.Info{}, "", err
+	}
+	if blankDN && def.Dataset.ID == run.ChangeDataset {
+		src.Blank("dn")
 	}
 	now := s.now()
 	cap := s.Cap(e.Format)

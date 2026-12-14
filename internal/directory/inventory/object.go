@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,7 +47,9 @@ type Object struct {
 	Connection, Object, Kind, State string
 	DisplayName, Name, DN           string
 	SAMAccountName, UPN, Mail       string
-	Title, Department, Company      string
+	// SID is the objectSid in text form; "" for a kind that has none (contacts).
+	SID                        string
+	Title, Department, Company string
 	// Manager is the manager's name when the manager is in the caller's scope; "" otherwise.
 	Manager string
 	// ParentName is the container the object sits in, when it is in the caller's scope.
@@ -66,17 +69,21 @@ type objectKindSpec struct {
 	dataset report.DatasetID
 	kind    string
 	cols    []report.ColumnID
+	// only narrows a dataset wider than the URL kind to the stored kinds of urlKindStored.
+	only []report.Expr
 }
 
 var objectKinds = map[string]objectKindSpec{
-	ObjectKindUsers: {DatasetUsers, "user", []report.ColumnID{"object_guid", "connection_id", "dn", "display_name", "sam_account_name", "user_principal_name",
-		"mail", "title", "department", "company", "manager_name", "enabled", "locked_out", "password_state", "password_expires_at", "account_expired",
-		"account_expires", "ou_path", "observed_at"}},
-	ObjectKindComputers: {DatasetComputers, "computer", []report.ColumnID{"object_guid", "connection_id", "dn", "name", "sam_account_name",
-		"enabled", "operating_system", "ou_path", "observed_at"}},
-	ObjectKindGroups: {DatasetGroups, "group", []report.ColumnID{"object_guid", "connection_id", "dn", "name", "display_name", "sam_account_name",
-		"group_scope", "group_type", "observed_at"}},
-	ObjectKindContacts: {DatasetContacts, "contact", []report.ColumnID{"object_guid", "connection_id", "dn", "name", "display_name", "mail", "company", "observed_at"}},
+	ObjectKindUsers: {DatasetUsers, "user", []report.ColumnID{"object_guid", "connection_id", "dn", "display_name", "sam_account_name", "sid", "user_principal_name",
+		"mail", "title", "department", "company", "manager_name", "manager_in_scope", "enabled", "locked_out", "password_state", "password_expires_at", "account_expired",
+		"account_expires", "ou_path", "parent_in_scope", "observed_at"}, nil},
+	ObjectKindComputers: {DatasetComputers, "computer", []report.ColumnID{"object_guid", "connection_id", "dn", "name", "sam_account_name", "sid",
+		"enabled", "operating_system", "ou_path", "parent_in_scope", "observed_at"},
+		// The computers dataset also holds gMSAs, which the history does not serve: a gMSA is not found here (plan section 4).
+		[]report.Expr{report.Cmp{Column: "managed_service_account", Op: report.OpEq, Value: report.BoolV(false)}}},
+	ObjectKindGroups: {DatasetGroups, "group", []report.ColumnID{"object_guid", "connection_id", "dn", "name", "display_name", "sam_account_name", "sid",
+		"group_scope", "group_type", "observed_at"}, nil},
+	ObjectKindContacts: {DatasetContacts, "contact", []report.ColumnID{"object_guid", "connection_id", "dn", "name", "display_name", "mail", "company", "observed_at"}, nil},
 }
 
 // ObjectReader reads one object for the object page through reportsql.Compile over the existing per-kind
@@ -84,6 +91,8 @@ var objectKinds = map[string]objectKindSpec{
 // catalog do not change, and no scope SQL is written in this package.
 type ObjectReader struct {
 	byKind map[string]objectDataset
+	// members is the group_members dataset of ReadGroupMembers.
+	members objectDataset
 }
 
 type objectDataset struct {
@@ -104,8 +113,14 @@ func NewObjectReader(sch reportsql.Schema) (*ObjectReader, error) {
 		if !ok {
 			return nil, fmt.Errorf("inventory: object dataset %q missing", spec.dataset)
 		}
+		if slices.Contains(spec.cols, "sid") {
+			// Added to this private copy only: the report catalog and Datasets() do not change.
+			d.Columns = append(slices.Clone(d.Columns), derived("sid", "SID", report.TypeText, report.SQL("{t}.sid_text"), opsText))
+			byID[spec.dataset] = d
+		}
 		srcs = append(srcs, d)
 	}
+	srcs = append(srcs, byID[DatasetGroupMembers])
 	reg, err := reportsql.NewRegistry(reportsql.Options{Schema: sch, SecretKey: SecretKey}, srcs...)
 	if err != nil {
 		return nil, fmt.Errorf("inventory: object datasets: %w", err)
@@ -118,12 +133,18 @@ func NewObjectReader(sch reportsql.Schema) (*ObjectReader, error) {
 		}
 		r.byKind[url] = objectDataset{spec: spec, src: byID[spec.dataset], ds: ds}
 	}
+	ds, ok := reg.Dataset(DatasetGroupMembers)
+	if !ok {
+		return nil, fmt.Errorf("inventory: object dataset %q missing", DatasetGroupMembers)
+	}
+	r.members = objectDataset{src: byID[DatasetGroupMembers], ds: ds}
 	return r, nil
 }
 
 // ReadObject answers the object of req, trimmed to scope by the report compiler. tx is the caller's tenant
-// transaction and tid its tenant. now is the instant the derived states are evaluated at. Every miss is
-// ErrObjectNotFound; one statement decides admission, so a miss costs what a hit costs.
+// transaction and tid its tenant. now is the instant the derived states are evaluated at. It reads live objects
+// only (DeletedObject answers for a deleted one). Every miss is ErrObjectNotFound; one statement decides
+// admission, so missing and hidden cost the same.
 func (r *ObjectReader) ReadObject(ctx context.Context, tx store.Tx, tid tenant.ID, scope authz.ReadScope, now time.Time, req ObjectRequest) (Object, error) {
 	if r == nil {
 		return Object{}, ErrNotConfigured
@@ -135,7 +156,7 @@ func (r *ObjectReader) ReadObject(ctx context.Context, tx store.Tx, tid tenant.I
 	if !ok {
 		return Object{}, ErrObjectNotFound
 	}
-	terms := []report.Expr{report.Cmp{Column: "object_guid", Op: report.OpEq, Value: report.GUIDV(req.Object)}}
+	terms := append([]report.Expr{report.Cmp{Column: "object_guid", Op: report.OpEq, Value: report.GUIDV(req.Object)}}, od.spec.only...)
 	if req.Connection != nil {
 		terms = append(terms, report.Cmp{Column: "connection_id", Op: report.OpEq, Value: report.GUIDV(*req.Connection)})
 	}
@@ -182,13 +203,17 @@ func objectFromRow(spec objectKindSpec, row report.Row) Object {
 		}
 		return ""
 	}
+	flag := func(id report.ColumnID) bool {
+		c := cell(id)
+		return c.Kind() == report.CellBool && c.Bool()
+	}
 	at := func(id report.ColumnID) time.Time {
 		if c := cell(id); c.Kind() == report.CellTime {
 			return c.Time()
 		}
 		return time.Time{}
 	}
-	o := Object{Kind: spec.kind, State: "live", DN: text("dn"), DisplayName: text("display_name"), SAMAccountName: text("sam_account_name"),
+	o := Object{Kind: spec.kind, State: "live", DN: text("dn"), DisplayName: text("display_name"), SAMAccountName: text("sam_account_name"), SID: text("sid"),
 		UPN: text("user_principal_name"), Mail: text("mail"), Title: text("title"), Department: text("department"), Company: text("company"),
 		OperatingSystem: text("operating_system"), ObservedAt: at("observed_at")}
 	if c := cell("object_guid"); c.Kind() == report.CellGUID {
@@ -222,16 +247,15 @@ func objectFromRow(spec objectKindSpec, row report.Row) Object {
 	if s := enum("account_expired"); s == "expired" || s == "not_expired" {
 		o.AccountExpiresAt = at("account_expires")
 	}
-	// The manager and the parent are names of other objects: they come back masked outside the caller's scope,
-	// and a masked or unresolved name is dropped here, so the page never shows a name the caller may not read.
-	if m := text("manager_name"); m != "" && !strings.HasPrefix(m, "(") {
+	// The manager and the parent are names of other objects: the dataset masks them outside the caller's scope and
+	// says so in an explicit flag (manager_in_scope, parent_in_scope). Only a name whose flag is true is shown; a
+	// masked, unresolved or flagless name is dropped, so the page never shows a name the caller may not read, and a
+	// real name that starts with "(" is not mistaken for a mask.
+	if m := text("manager_name"); m != "" && flag("manager_in_scope") {
 		o.Manager = m
 	}
-	if p := text("ou_path"); p != "" {
-		parent := p[strings.LastIndex(p, "/")+1:]
-		if !strings.HasPrefix(parent, "(") {
-			o.ParentName = parent
-		}
+	if p := text("ou_path"); p != "" && flag("parent_in_scope") {
+		o.ParentName = p[strings.LastIndex(p, "/")+1:]
 	}
 	o.GroupScope, o.GroupType = enum("group_scope"), enum("group_type")
 	return o

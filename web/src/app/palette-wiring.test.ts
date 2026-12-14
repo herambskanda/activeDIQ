@@ -515,26 +515,16 @@ describe("palette-wiring: hit destinations", () => {
     highlights: [],
   };
 
-  it("opens a user in the Users screen by sAMAccountName, then UPN, then mail, then name", () => {
-    expect(hitHref({ ...base, type: "users", samAccountName: "praman" })).toBe(
-      "/directory/users?q=praman",
-    );
-    expect(hitHref({ ...base, type: "users", userPrincipalName: "p@corp.test" })).toBe(
-      "/directory/users?q=p%40corp.test",
-    );
-    expect(hitHref({ ...base, type: "users", mail: "pr@corp.test" })).toBe(
-      "/directory/users?q=pr%40corp.test",
-    );
-    expect(hitHref({ ...base, type: "users" })).toBe(
-      `/directory/users?q=${encodeURIComponent("Priya · Raman")}`,
-    );
+  it("opens every kind on its object page", () => {
+    for (const type of ["users", "groups", "computers", "contacts"] as const) {
+      expect(hitHref({ ...base, type, samAccountName: "x" })).toBe(`/directory/${type}/o-1`);
+    }
   });
 
-  it("opens every other object type in universal search", () => {
-    expect(hitHref({ ...base, type: "groups", samAccountName: "GG-A" })).toBe("/search?q=GG-A");
-    expect(hitHref({ ...base, type: "computers", samAccountName: "PC1$" })).toBe(
-      "/search?q=PC1%24",
-    );
+  it("sends a gMSA to the full results, never to a computer page", () => {
+    expect(
+      hitHref({ ...base, type: "computers", samAccountName: "svc$", managedServiceAccount: true }),
+    ).toBe("/search?q=svc%24&type=computers");
   });
 
   it("indexes the hits of every group by object id", () => {

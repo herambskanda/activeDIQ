@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"debug/elf"
@@ -128,14 +129,14 @@ func freePort() (int, error) {
 	return l.Addr().(*net.TCPAddr).Port, nil
 }
 
-// BuildImage builds cmd/server for linux/amd64 (static, no cgo) and the scratch image from packaging/linux-oci.
+// BuildImage builds cmd/server and cmd/migration-parser for linux/amd64 (static, no cgo) and the scratch image from packaging/linux-oci.
 func BuildImage(ctx context.Context, repo, tag string) error {
 	return BuildImageFor(ctx, repo, tag, "amd64", nil)
 }
 
-// BuildImageFor builds cmd/server for linux/<arch> (static, no cgo, -trimpath) and the scratch image from
-// packaging/linux-oci for that platform. The Dockerfile has no RUN step, so an image for a foreign
-// architecture builds on any host without emulation. labels are added to the image. The binary's ELF
+// BuildImageFor builds cmd/server and cmd/migration-parser for linux/<arch> (static, no cgo, -trimpath) and
+// the scratch image from packaging/linux-oci for that platform. The Dockerfile has no RUN step, so an image for a foreign
+// architecture builds on any host without emulation. labels are added to the image. Each binary's ELF
 // machine is checked against arch, so an image labelled arm64 cannot hold an amd64 binary.
 func BuildImageFor(ctx context.Context, repo, tag, arch string, labels map[string]string) error {
 	return BuildImageTags(ctx, repo, tag, arch, "", labels)
@@ -149,19 +150,21 @@ func BuildImageTags(ctx context.Context, repo, tag, arch, goTags string, labels 
 		return err
 	}
 	defer os.RemoveAll(dir)
-	bin := filepath.Join(dir, "server")
-	bargs := []string{"build", "-trimpath"}
-	if goTags != "" {
-		bargs = append(bargs, "-tags", goTags)
-	}
-	build := exec.CommandContext(ctx, "go", append(bargs, "-o", bin, "./cmd/server")...)
-	build.Dir = repo
-	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
-	if b, err := build.CombinedOutput(); err != nil {
-		return fmt.Errorf("go build ./cmd/server (linux/%s): %v: %s", arch, err, b)
-	}
-	if err := checkELFArch(bin, arch); err != nil {
-		return err
+	for _, b := range []struct{ name, pkg string }{{"server", "./cmd/server"}, {"migration-parser", "./cmd/migration-parser"}} {
+		bin := filepath.Join(dir, b.name)
+		bargs := []string{"build", "-trimpath"}
+		if goTags != "" {
+			bargs = append(bargs, "-tags", goTags)
+		}
+		build := exec.CommandContext(ctx, "go", append(bargs, "-o", bin, b.pkg)...)
+		build.Dir = repo
+		build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
+		if out, err := build.CombinedOutput(); err != nil {
+			return fmt.Errorf("go build %s (linux/%s): %v: %s", b.pkg, arch, err, out)
+		}
+		if err := checkELFArch(bin, arch); err != nil {
+			return err
+		}
 	}
 	df, err := os.ReadFile(filepath.Join(repo, imageDockerfile))
 	if err != nil {
@@ -170,8 +173,13 @@ func BuildImageTags(ctx context.Context, repo, tag, arch, goTags string, labels 
 	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), df, 0o600); err != nil {
 		return err
 	}
-	if err := os.Mkdir(filepath.Join(dir, "tls"), 0o700); err != nil {
+	if err := stageCABundle(repo, dir); err != nil {
 		return err
+	}
+	for _, d := range []string{"tls", "blobs"} { // the empty directories the Dockerfile copies, owned by the service uid
+		if err := os.Mkdir(filepath.Join(dir, d), 0o700); err != nil {
+			return err
+		}
 	}
 	args := []string{"build", "-q", "--platform", "linux/" + arch, "-t", tag}
 	keys := make([]string, 0, len(labels))
@@ -195,11 +203,44 @@ func BuildImageTags(ctx context.Context, repo, tag, arch, goTags string, labels 
 	return nil
 }
 
+const (
+	caBundle = "packaging/linux-oci/cacert.pem"
+	caPin    = "packaging/linux-oci/cacert.pem.pin"
+)
+
+// stageCABundle copies the pinned root bundle into the build context the Dockerfile reads, after checking that its
+// SHA-256 is the one in the pin file. A bundle edited or refreshed without the pin fails the build, so the image
+// never carries a root set nobody recorded (M2a-F5 S4, licence register: Mozilla root CA bundle).
+func stageCABundle(repo, ctxDir string) error {
+	pin, err := os.ReadFile(filepath.Join(repo, caPin))
+	if err != nil {
+		return err
+	}
+	want := ""
+	for _, l := range strings.Split(string(pin), "\n") {
+		if f := strings.Fields(l); len(f) == 2 && f[0] == "sha256" {
+			want = f[1]
+		}
+	}
+	if len(want) != 64 {
+		return fmt.Errorf("%s has no 'sha256 <64 hex>' line", caPin)
+	}
+	b, err := os.ReadFile(filepath.Join(repo, caBundle))
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(b)
+	if got := hex.EncodeToString(sum[:]); got != want {
+		return fmt.Errorf("%s has SHA-256 %s, the pin %s says %s", caBundle, got, caPin, want)
+	}
+	return os.WriteFile(filepath.Join(ctxDir, "cacert.pem"), b, 0o644)
+}
+
 // checkELFArch opens the built binary and fails when its machine is not the one arch names.
 func checkELFArch(path, arch string) error {
 	f, err := elf.Open(path)
 	if err != nil {
-		return fmt.Errorf("the built server is not an ELF binary: %v", err)
+		return fmt.Errorf("the built binary is not an ELF binary: %v", err)
 	}
 	defer f.Close()
 	want := map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}[arch]
@@ -207,7 +248,7 @@ func checkELFArch(path, arch string) error {
 		return fmt.Errorf("unsupported architecture %q (want amd64 or arm64)", arch)
 	}
 	if f.Machine != want {
-		return fmt.Errorf("the built server is %s, want %s", f.Machine, want)
+		return fmt.Errorf("the built binary is %s, want %s", f.Machine, want)
 	}
 	return nil
 }

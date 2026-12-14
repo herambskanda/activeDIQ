@@ -72,6 +72,9 @@ func TestReadObject_InScope(t *testing.T) {
 		if got.Object != hGUID(1, 1) || got.Connection != string(e.adA) || got.Kind != "user" || got.State != "live" {
 			t.Errorf("identity = %+v", got)
 		}
+		if got.SID != "S-1-5-21-1-2-3-2001" {
+			t.Errorf("sid = %q", got.SID)
+		}
 		if got.DisplayName != "Pat Example" || got.SAMAccountName != "pexample" || got.UPN != "pexample@example.test" ||
 			got.Mail != "pat@example.test" || got.Title != "Analyst" || got.Department != "Finance" ||
 			got.DN != "CN=pexample,OU=People,DC=example,DC=test" {
@@ -215,6 +218,66 @@ func TestReadObject_ParentNameNotFromHiddenParent(t *testing.T) {
 		inScope, err := e.readObject(t, r, e.a, e.scopeOU(e.adA), objReq("users", hGUID(1, 1)))
 		if err != nil || inScope.ParentName != "People" {
 			t.Errorf("in scope: %q, %v", inScope.ParentName, err)
+		}
+	})
+}
+
+// S2 review minor: a manager or container whose real name starts with "(" is still shown to a scope that reaches
+// it; the page decides "masked" from an explicit flag of the dataset, never from the first character of the name.
+func TestReadObject_NameStartingWithParenthesisIsNotMasked(t *testing.T) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		e.hStructure(t, e.adA)
+		legacy := hGUID(7, 2)
+		ou := inventory.Observation{Object: inventory.GUID(legacy), NC: inventory.GUID(hDom), Kind: inventory.KindOU, Class: "organizationalUnit", State: inventory.ObjLive,
+			Parent: inventory.GUID(hOU), RDN: "OU=(Legacy)", DN: "OU=(Legacy),OU=People,DC=example,DC=test", Ancestry: []inventory.GUID{inventory.GUID(hOU), inventory.GUID(hDom)}}
+		boss := hUser{guid: hGUID(1, 10), sam: "boss", rid: 1200, read: 15}.obs()
+		boss.DisplayName = "(Acme) Lead"
+		boss.DN = "CN=boss,OU=People,DC=example,DC=test"
+		u := hUser{guid: hGUID(1, 1), sam: "pexample", rid: 2001, read: 15, parent: legacy}.obs()
+		u.Ancestry = []inventory.GUID{inventory.GUID(legacy), inventory.GUID(hOU), inventory.GUID(hDom)}
+		u.DN = "CN=pexample,OU=(Legacy),OU=People,DC=example,DC=test"
+		u.Attributes = map[string]any{"manager": "CN=boss,OU=People,DC=example,DC=test"}
+		hidden := hUser{guid: hGUID(1, 2), sam: "hid", rid: 2002, read: 15, parent: hDom}.obs()
+		hidden.Ancestry = []inventory.GUID{inventory.GUID(hDom)}
+		hidden.DN = "CN=hid,DC=example,DC=test"
+		hidden.DisplayName = "(Hidden) Boss"
+		v := hUser{guid: hGUID(1, 3), sam: "victim", rid: 2003, read: 15}.obs()
+		v.Attributes = map[string]any{"manager": "CN=hid,DC=example,DC=test"}
+		if _, err := e.populate(t, e.adA, hBase, ou, boss, hidden, u, v); err != nil {
+			t.Fatal(err)
+		}
+		r := e.objectReader(t)
+		got, err := e.readObject(t, r, e.a, e.scopeOU(e.adA), objReq("users", hGUID(1, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Manager != "(Acme) Lead" || got.ParentName != "(Legacy)" {
+			t.Errorf("a real name starting with ( was dropped: manager %q, parent %q", got.Manager, got.ParentName)
+		}
+		// A manager outside the scope stays hidden whatever its name starts with.
+		masked, err := e.readObject(t, r, e.a, e.scopeOU(e.adA), objReq("users", hGUID(1, 3)))
+		if err != nil || masked.Manager != "" {
+			t.Errorf("out-of-scope manager shown: %q, %v", masked.Manager, err)
+		}
+	})
+}
+
+// Plan section 4: computers serves the stored kind computer only. The computers report dataset also holds gMSAs;
+// the object read refuses them like the history does, so no page opens with a History tab that answers 404.
+func TestReadObject_GMSAIsNotFound(t *testing.T) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		e.hStructure(t, e.adA)
+		gmsa := hUser{guid: hGUID(3, 2), sam: "svc01$", rid: 2004, read: 15, kind: inventory.KindGMSA, class: "msDS-GroupManagedServiceAccount"}.obs()
+		if _, err := e.populate(t, e.adA, hBase, gmsa); err != nil {
+			t.Fatal(err)
+		}
+		r := e.objectReader(t)
+		for _, kind := range []string{"computers", "users"} {
+			if _, err := e.readObject(t, r, e.a, e.scopeNC(e.adA), objReq(kind, hGUID(3, 2))); !errors.Is(err, inventory.ErrObjectNotFound) {
+				t.Errorf("gmsa under %s: err = %v, want ErrObjectNotFound", kind, err)
+			}
 		}
 	})
 }

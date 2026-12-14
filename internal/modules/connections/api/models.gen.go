@@ -252,8 +252,8 @@ func (v *Connection) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 
 // ConnectionCreate: What createConnection needs. transport is required for ad_forest and must be absent for entra_tenant. There is no field for a secret.
 type ConnectionCreate struct {
-	// The directory credential to bind, by id. A reference, never material.
-	CredentialID apitypes.UUID             `json:"credentialId"`
+	// The directory credential to bind, by id. A reference, never material. Omit it for an AD forest to have the server generate a connector-local reference. Required for an Entra tenant.
+	CredentialID *apitypes.UUID            `json:"credentialId,omitzero"`
 	DisplayName  string                    `json:"displayName"`
 	Kind         ConnectionKindInput       `json:"kind"`
 	Transport    *ConnectionTransportInput `json:"transport,omitzero"`
@@ -336,13 +336,8 @@ func (v *ConnectionCreate) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 // null on a non-nullable member, bounds, patterns and closed enums.
 func (v *ConnectionCreate) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 	// credentialId
-	if v.p.Decoded() {
-		if !v.p.Has(0) {
-			errs.Required(at, "credentialId")
-		}
-		if v.p.IsNull(0) {
-			errs.NullNotAllowed(at, "credentialId")
-		}
+	if v.p.Decoded() && v.p.IsNull(0) {
+		errs.NullNotAllowed(at, "credentialId")
 	}
 	// displayName
 	if v.p.Decoded() {
@@ -706,6 +701,240 @@ func (v ConnectionLifecycleState) Valid() bool {
 		return true
 	}
 	return false
+}
+
+// ConnectionList: A page of the tenant's connections.
+type ConnectionList struct {
+	Items []ConnectionListItem `json:"items"`
+	Page  apitypes.PageInfo    `json:"page"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *ConnectionList) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = ConnectionList{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "items":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.Items); err != nil {
+				return err
+			}
+		case "page":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Page); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *ConnectionList) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// items
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "items")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "items")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("items"), len(v.Items), 0, 1000, apitypes.CodeMaxItems)
+		for i := range v.Items {
+			v.Items[i].Validate(apitypes.Index(at.AppendToken("items"), i), errs)
+		}
+	}
+	// page
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "page")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "page")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		v.Page.Validate(at.AppendToken("page"), errs)
+	}
+}
+
+// ConnectionListItem: One connection in the list. Nothing here is a credential, a directory identity or an identity the connection binds as.
+type ConnectionListItem struct {
+	CreatedAt   apitypes.Timestamp       `json:"createdAt"`
+	DisplayName string                   `json:"displayName"`
+	ID          apitypes.UUID            `json:"id"`
+	Kind        ConnectionKind           `json:"kind"`
+	State       ConnectionLifecycleState `json:"state"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *ConnectionListItem) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = ConnectionListItem{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "createdAt":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.CreatedAt); err != nil {
+				return err
+			}
+		case "displayName":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.DisplayName); err != nil {
+				return err
+			}
+		case "id":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ID); err != nil {
+				return err
+			}
+		case "kind":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Kind); err != nil {
+				return err
+			}
+		case "state":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(4, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.State); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *ConnectionListItem) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// createdAt
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "createdAt")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "createdAt")
+		}
+	}
+	// displayName
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "displayName")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "displayName")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("displayName"), string(v.DisplayName), 0, 200)
+	}
+	// id
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "id")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "id")
+		}
+	}
+	// kind
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "kind")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "kind")
+		}
+	}
+	// state
+	if v.p.Decoded() {
+		if !v.p.Has(4) {
+			errs.Required(at, "state")
+		}
+		if v.p.IsNull(4) {
+			errs.NullNotAllowed(at, "state")
+		}
+	}
 }
 
 // ConnectionSummary: How many connections the tenant has. A count only; no connection is identified.
@@ -1090,6 +1319,131 @@ func (v *ConnectionVerificationResult) Validate(at jsontext.Pointer, errs *apity
 	}
 }
 
+// ConnectorToken: The enrolment token of a connector, returned once at issue. Give it to the connector's enrol command on stdin or in a file only the connector can read.
+type ConnectorToken struct {
+	ComponentID apitypes.UUID      `json:"componentId"`
+	ExpiresAt   apitypes.Timestamp `json:"expiresAt"`
+	Token       string             `json:"token"`
+	TokenID     apitypes.UUID      `json:"tokenId"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *ConnectorToken) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = ConnectorToken{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "componentId":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ComponentID); err != nil {
+				return err
+			}
+		case "expiresAt":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ExpiresAt); err != nil {
+				return err
+			}
+		case "token":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Token); err != nil {
+				return err
+			}
+		case "tokenId":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.TokenID); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *ConnectorToken) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// componentId
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "componentId")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "componentId")
+		}
+	}
+	// expiresAt
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "expiresAt")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "expiresAt")
+		}
+	}
+	// token
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "token")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "token")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(2) && !v.p.IsNull(2)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("token"), string(v.Token), 0, 128)
+	}
+	// tokenId
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "tokenId")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "tokenId")
+		}
+	}
+}
+
 // TakeoverAttestationMaxAge: The new attestation_max_age.
 type TakeoverAttestationMaxAge struct {
 	MaxAgeSeconds int64 `json:"maxAgeSeconds"`
@@ -1370,18 +1724,19 @@ func (v *VerificationCheck) Validate(at jsontext.Pointer, errs *apitypes.Errors)
 	}
 }
 
-// VerificationKind: Why the run happened. verifyConnection records onboarding runs.
+// VerificationKind: Why the run happened. verifyConnection records onboarding runs; activateConnection records an activation run when it has to verify inline.
 type VerificationKind string
 
 const (
 	VerificationKindOnboarding VerificationKind = "onboarding"
+	VerificationKindActivation VerificationKind = "activation"
 )
 
 // Valid reports whether v is a value this build knows. Clients and responses may carry others
 // (the enum is open), so no generated code rejects an unknown value.
 func (v VerificationKind) Valid() bool {
 	switch v {
-	case VerificationKindOnboarding:
+	case VerificationKindOnboarding, VerificationKindActivation:
 		return true
 	}
 	return false

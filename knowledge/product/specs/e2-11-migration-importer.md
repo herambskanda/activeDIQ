@@ -284,7 +284,7 @@ ADMP reports carry secrets: LAPS passwords with history (ADM-060) and BitLocker 
    end or TTL (crypto-shred), not merely deleted.
    **Where the key lives (S0 decision, ADR-0002 amendment).** The per-job key is a random 256-bit
    AEAD key generated in the server process, never in the parser process. It is stored only as a
-   wrapped value in a sealed column of the job row (`job_key_wrapped`, wrapped under the tenant DEK
+   wrapped value in a sealed column of its own table `migration_job_keys` (`key_wrapped`, written by Upload outside the operation kernel, one row per job, wrapped under the tenant DEK
    by the keys custody service with the job id as associated data), and in server memory while the
    server decrypts the quarantine object and streams plaintext to the parser over the framed pipe.
    It is destroyed in the same transaction that moves the job to `classified` or `aborted` (or TTL
@@ -441,8 +441,9 @@ whose gate changes and in which direction); any loosening needs `tenant-owner`. 
 
 ### 6.14 Data model and retention
 Entities, all owned by `modules/migration` (DM entries are a C-27 sub-deliverable): **project**,
-**job** (`quarantined → parsing → classified | aborted`; a job in `quarantined` or `parsing` past its
-TTL, default 24 h, configurable down only, becomes `aborted reason=ttl` and its upload is shredded),
+**job** (`quarantined → parsing → classified | cancelled`; an aborted job ends in the stored state `cancelled`, and the
+reason (`user` or `ttl`) is on the audit event `migration.job.aborted`; a job in `quarantined` or `parsing` past its
+TTL, default 24 h, configurable down only, ends `cancelled` with reason `ttl` and its upload is shredded),
 **fidelity row**, **proposal** (`pending → applied | rejected | superseded`; `pending` is apply-ready
 only when bound, §6.7a), **binding** (a proposal-version write, inert). Every table carries the tenant key and a write class under
 ADR-0005 rule 10: fidelity rows and proposals are inert (cannot widen until a target Action

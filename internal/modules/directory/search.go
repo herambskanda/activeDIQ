@@ -141,6 +141,10 @@ func searchHit(h search.Hit) (api.DirectorySearchHit, error) {
 	out := api.DirectorySearchHit{Type: api.DirectorySearchObjectType(search.TypeName(h.Type)), ObjectID: oid, DisplayName: h.DisplayName,
 		MatchClass: api.DirectorySearchMatchClass(h.Class.String()), DistinguishedName: h.DN, Domain: h.Domain,
 		Highlights: make([]api.DirectorySearchHighlight, 0, len(h.Highlights)), Status: []api.DirectorySearchChip{}}
+	if h.ManagedServiceAccount {
+		t := true
+		out.ManagedServiceAccount = &t
+	}
 	for _, hl := range h.Highlights {
 		out.Highlights = append(out.Highlights, api.DirectorySearchHighlight{Field: api.DirectorySearchHighlightField(hl.Field), Start: int64(hl.Start), Length: int64(hl.Length)})
 	}

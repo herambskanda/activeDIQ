@@ -51,8 +51,12 @@ type Verifier struct {
 	Authorizer   Authorizer
 	Sender       Sender
 	Keys         MACKey
-	TOTP         TOTPVerifier     // nil: the totp factor is refused
-	Clock        func() time.Time // nil: time.Now
+	TOTP         TOTPVerifier // nil: the totp factor is refused
+	// Clock is the application clock. It decides only Authorise (against the database-set authorised_until) and
+	// the delivered_at write. Issue and Verify read the database clock once per transaction (dbNow) and use that
+	// value for every time they compare or store, so the app clock never reaches an expiry, quota, pause or proof
+	// decision (F-M2b-3). nil: time.Now.
+	Clock func() time.Time
 }
 
 func (v *Verifier) now() time.Time {
@@ -60,6 +64,15 @@ func (v *Verifier) now() time.Time {
 		return v.Clock().UTC()
 	}
 	return time.Now().UTC()
+}
+
+// dbNow reads the database clock. Issue and Verify call it once at the top of their transaction.
+func dbNow(ctx context.Context, tx store.Tx) (time.Time, error) {
+	var t time.Time
+	if err := tx.QueryRow(ctx, `SELECT pg_catalog.clock_timestamp()`).Scan(&t); err != nil {
+		return time.Time{}, err
+	}
+	return t.UTC(), nil
 }
 
 func (v *Verifier) ready() error {
@@ -149,7 +162,10 @@ func (v *Verifier) Issue(ctx context.Context, in IssueInput) (Challenge, error) 
 		outcome error
 	)
 	err = v.DB.WithTenant(ctx, in.Tenant, func(ctx context.Context, tx store.Tx) error {
-		now := v.now()
+		now, err := dbNow(ctx, tx)
+		if err != nil {
+			return err
+		}
 		var enrolledAt *time.Time
 		if isTOTP {
 			// DM-38 I9: a TOTP in cooling-off, or whose notice was not delivered, is not offered: refuse before
@@ -294,16 +310,19 @@ func (v *Verifier) Verify(ctx context.Context, in VerifyInput) (Verified, error)
 		outcome = ErrRefused
 	)
 	err = v.DB.WithTenant(ctx, in.Tenant, func(ctx context.Context, tx store.Tx) error {
-		now := v.now()
+		now, err := dbNow(ctx, tx)
+		if err != nil {
+			return err
+		}
 		var (
 			tech, state, conn, guid, factor string
 			attempts                        int
-			mac                             []byte
 			exp                             time.Time
 		)
-		err := tx.QueryRow(ctx, `SELECT technician_id, state, attempts, code_mac, expires_at, connection_id::text, object_guid::text, factor
+		// code_mac is not readable by the runtime role (it is compared inside helpdesk_cv_verify), so it is not named.
+		err = tx.QueryRow(ctx, `SELECT technician_id, state, attempts, expires_at, connection_id::text, object_guid::text, factor
 FROM public.helpdesk_caller_verifications WHERE tenant_id = $1::uuid AND id = $2::uuid FOR UPDATE`,
-			in.Tenant.String(), in.ChallengeID).Scan(&tech, &state, &attempts, &mac, &exp, &conn, &guid, &factor)
+			in.Tenant.String(), in.ChallengeID).Scan(&tech, &state, &attempts, &exp, &conn, &guid, &factor)
 		if store.IsNoRows(err) {
 			return nil
 		}
@@ -314,6 +333,9 @@ FROM public.helpdesk_caller_verifications WHERE tenant_id = $1::uuid AND id = $2
 			return nil
 		}
 		target := Target{ConnectionID: conn, ObjectGUID: guid}
+		if Factor(factor) != FactorTOTP {
+			return v.verifyCode(ctx, tx, now, in, key, target, &res, &outcome)
+		}
 		if !now.Before(exp) {
 			_, err := tx.Exec(ctx, `UPDATE public.helpdesk_caller_verifications SET state = 'expired' WHERE tenant_id = $1::uuid AND id = $2::uuid`,
 				in.Tenant.String(), in.ChallengeID)
@@ -322,50 +344,35 @@ FROM public.helpdesk_caller_verifications WHERE tenant_id = $1::uuid AND id = $2
 		if attempts >= MaxAttempts {
 			return nil // already failed in the call that spent the last attempt; unreachable, kept as a bound
 		}
-		var matched bool
-		if Factor(factor) == FactorTOTP {
-			if v.TOTP == nil {
-				return nil
-			}
-			// The gate runs before the attempt is charged or the code looked at (AC-ENR-10, AC-ENR-11): a factor
-			// that is not usable, whether its notice is not 'sent' or its cooling-off has not ended, is refused here.
-			m, usable, err := v.TOTP.Check(ctx, tx, in.Tenant, conn, guid, in.Code)
-			if err != nil {
-				return err
-			}
-			if !usable {
-				return v.emit(ctx, tx, now, KindRefused, audit.Denied, "factor_not_usable", in.Tenant, tech, target, in.ChallengeID, "",
-					audit.Detail{Key: "challenge", Value: in.ChallengeID}, audit.Detail{Key: "factor", Value: factor})
-			}
-			matched = m
-		} else {
-			matched = mac != nil && hmac.Equal(mac, codeMAC(key, in.ChallengeID, in.Code))
+		if v.TOTP == nil {
+			return nil
+		}
+		// The gate runs before the attempt is charged or the code looked at (AC-ENR-10, AC-ENR-11): a factor
+		// that is not usable, whether its notice is not 'sent' or its cooling-off has not ended, is refused here.
+		matched, usable, err := v.TOTP.Check(ctx, tx, in.Tenant, conn, guid, in.Code)
+		if err != nil {
+			return err
+		}
+		if !usable {
+			return v.emit(ctx, tx, now, KindRefused, audit.Denied, "factor_not_usable", in.Tenant, tech, target, in.ChallengeID, "",
+				audit.Detail{Key: "challenge", Value: in.ChallengeID}, audit.Detail{Key: "factor", Value: factor})
 		}
 		attempts++
 		if matched {
-			until := now.Add(VerifiedWindow)
-			if _, err := tx.Exec(ctx, `UPDATE public.helpdesk_caller_verifications SET state = 'verified', attempts = $3, verified_at = $4, authorised_until = $5
-WHERE tenant_id = $1::uuid AND id = $2::uuid`, in.Tenant.String(), in.ChallengeID, attempts, now, until); err != nil {
+			// The window is set in SQL on the database clock, so the guard's same-row proof holds whatever the app
+			// clock says. The database does not check a TOTP code: this is the application's check (threat note).
+			var verifiedAt, until time.Time
+			if err := tx.QueryRow(ctx, `UPDATE public.helpdesk_caller_verifications SET state = 'verified', attempts = $3,
+  verified_at = pg_catalog.statement_timestamp(), authorised_until = pg_catalog.statement_timestamp() + interval '5 minutes'
+WHERE tenant_id = $1::uuid AND id = $2::uuid RETURNING verified_at, authorised_until`,
+				in.Tenant.String(), in.ChallengeID, attempts).Scan(&verifiedAt, &until); err != nil {
 				return err
 			}
-			res, outcome = Verified{ChallengeID: in.ChallengeID, Until: until}, nil
+			res, outcome = Verified{ChallengeID: in.ChallengeID, Until: until.UTC()}, nil
 			return v.emit(ctx, tx, now, KindVerified, audit.Success, "", in.Tenant, tech, target, in.ChallengeID, "",
 				audit.Detail{Key: "attempt", Value: itoa(attempts)}, audit.Detail{Key: "challenge", Value: in.ChallengeID})
 		}
-		if attempts >= MaxAttempts {
-			if _, err := tx.Exec(ctx, `UPDATE public.helpdesk_caller_verifications SET state = 'failed', attempts = $3, failed_at = $4
-WHERE tenant_id = $1::uuid AND id = $2::uuid`, in.Tenant.String(), in.ChallengeID, attempts, now); err != nil {
-				return err
-			}
-			return v.emit(ctx, tx, now, KindFailed, audit.Denied, "attempts_exhausted", in.Tenant, tech, target, in.ChallengeID, "",
-				audit.Detail{Key: "attempt", Value: itoa(attempts)}, audit.Detail{Key: "challenge", Value: in.ChallengeID})
-		}
-		if _, err := tx.Exec(ctx, `UPDATE public.helpdesk_caller_verifications SET attempts = $3 WHERE tenant_id = $1::uuid AND id = $2::uuid`,
-			in.Tenant.String(), in.ChallengeID, attempts); err != nil {
-			return err
-		}
-		return v.emit(ctx, tx, now, KindRefused, audit.Denied, "wrong_code", in.Tenant, tech, target, in.ChallengeID, "",
-			audit.Detail{Key: "attempt", Value: itoa(attempts)}, audit.Detail{Key: "challenge", Value: in.ChallengeID})
+		return v.chargeMiss(ctx, tx, now, in, tech, target, attempts)
 	})
 	if err != nil {
 		return Verified{}, fmt.Errorf("helpdesk: verify: %w", err)
@@ -374,6 +381,61 @@ WHERE tenant_id = $1::uuid AND id = $2::uuid`, in.Tenant.String(), in.ChallengeI
 		return Verified{}, outcome
 	}
 	return res, nil
+}
+
+// verifyCode compares a code-factor challenge through helpdesk_cv_verify: the database, not this process, moves
+// the row to verified, because the guard refuses that transition to the runtime role (F-M2b-3). The function
+// checks the technician, state, expiry and attempt cap under the row lock and charges the attempt before it
+// compares; this code only emits the audit event for the outcome it returns.
+func (v *Verifier) verifyCode(ctx context.Context, tx store.Tx, now time.Time, in VerifyInput, key []byte, target Target, res *Verified, outcome *error) error {
+	var (
+		result   string
+		attempts *int
+		until    *time.Time
+		at       *time.Time
+	)
+	if err := tx.QueryRow(ctx, `SELECT outcome, attempts, verified_at, authorised_until FROM public.helpdesk_cv_verify($1::uuid, $2, $3)`,
+		in.ChallengeID, in.Technician, codeMAC(key, in.ChallengeID, in.Code)).Scan(&result, &attempts, &at, &until); err != nil {
+		return err
+	}
+	n := 0
+	if attempts != nil {
+		n = *attempts
+	}
+	switch result {
+	case "verified":
+		if until == nil {
+			return errors.New("helpdesk: verify returned no window")
+		}
+		*res, *outcome = Verified{ChallengeID: in.ChallengeID, Until: until.UTC()}, nil
+		return v.emit(ctx, tx, now, KindVerified, audit.Success, "", in.Tenant, in.Technician, target, in.ChallengeID, "",
+			audit.Detail{Key: "attempt", Value: itoa(n)}, audit.Detail{Key: "challenge", Value: in.ChallengeID})
+	case "wrong":
+		return v.emit(ctx, tx, now, KindRefused, audit.Denied, "wrong_code", in.Tenant, in.Technician, target, in.ChallengeID, "",
+			audit.Detail{Key: "attempt", Value: itoa(n)}, audit.Detail{Key: "challenge", Value: in.ChallengeID})
+	case "failed":
+		return v.emit(ctx, tx, now, KindFailed, audit.Denied, "attempts_exhausted", in.Tenant, in.Technician, target, in.ChallengeID, "",
+			audit.Detail{Key: "attempt", Value: itoa(n)}, audit.Detail{Key: "challenge", Value: in.ChallengeID})
+	}
+	return nil // expired, refused: nothing charged, nothing emitted
+}
+
+// chargeMiss records a wrong TOTP: the third miss fails the challenge, an earlier one only counts.
+func (v *Verifier) chargeMiss(ctx context.Context, tx store.Tx, now time.Time, in VerifyInput, tech string, target Target, attempts int) error {
+	if attempts >= MaxAttempts {
+		if _, err := tx.Exec(ctx, `UPDATE public.helpdesk_caller_verifications SET state = 'failed', attempts = $3, failed_at = $4
+WHERE tenant_id = $1::uuid AND id = $2::uuid`, in.Tenant.String(), in.ChallengeID, attempts, now); err != nil {
+			return err
+		}
+		return v.emit(ctx, tx, now, KindFailed, audit.Denied, "attempts_exhausted", in.Tenant, tech, target, in.ChallengeID, "",
+			audit.Detail{Key: "attempt", Value: itoa(attempts)}, audit.Detail{Key: "challenge", Value: in.ChallengeID})
+	}
+	if _, err := tx.Exec(ctx, `UPDATE public.helpdesk_caller_verifications SET attempts = $3 WHERE tenant_id = $1::uuid AND id = $2::uuid`,
+		in.Tenant.String(), in.ChallengeID, attempts); err != nil {
+		return err
+	}
+	return v.emit(ctx, tx, now, KindRefused, audit.Denied, "wrong_code", in.Tenant, tech, target, in.ChallengeID, "",
+		audit.Detail{Key: "attempt", Value: itoa(attempts)}, audit.Detail{Key: "challenge", Value: in.ChallengeID})
 }
 
 // AuthoriseInput names the one operation a verified challenge is spent on.

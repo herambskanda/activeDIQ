@@ -248,7 +248,7 @@ describe("SearchResultsPage", () => {
     expect(calls[0]?.body).toEqual({ q: "pay", groupLimit: 50 });
   });
 
-  it("links a user to the user search and links no other kind", async () => {
+  it("links every kind to its object page", async () => {
     respond = () =>
       json(
         200,
@@ -263,12 +263,19 @@ describe("SearchResultsPage", () => {
       );
     await mount("/search?q=x");
     const anchors = [...container.querySelectorAll("tbody a")] as HTMLAnchorElement[];
-    expect(anchors.map((a) => a.getAttribute("href"))).toEqual(["/directory/users?q=praman1"]);
+    expect(anchors.map((a) => a.getAttribute("href"))).toEqual([
+      `/directory/users/${guid(1)}`,
+      `/directory/groups/${guid(901)}`,
+      `/directory/computers/${guid(902)}`,
+      `/directory/contacts/${guid(903)}`,
+    ]);
     expect(rows()).toHaveLength(4);
     // No anchor anywhere on the page leads to a path no module registered.
     const registered = collectContributions([directoryModule]).routes.map((r) => r.path);
     for (const a of container.querySelectorAll("a")) {
-      expect(registered).toContain(new URL(a.getAttribute("href") ?? "", "http://x").pathname);
+      const path = new URL(a.getAttribute("href") ?? "", "http://x").pathname;
+      // An object link is served by its list route's `/*` child.
+      expect(registered).toContain(path.replace(/\/[0-9a-f-]{36}$/, "/*"));
     }
   });
 
@@ -276,7 +283,7 @@ describe("SearchResultsPage", () => {
     respond = () => json(200, result([grp("users", [user(1)])]));
     await mount("/search?q=pr");
     await click(container.querySelector("tbody a") as Element);
-    expect(window.location.pathname + window.location.search).toBe("/directory/users?q=praman1");
+    expect(window.location.pathname + window.location.search).toBe(`/directory/users/${guid(1)}`);
   });
 
   it("renders hostile directory text as text, never markup", async () => {

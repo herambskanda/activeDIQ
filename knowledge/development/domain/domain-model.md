@@ -1682,7 +1682,8 @@ undo. **Replaces (ME):** bulk jobs, CSV imports and the execution side of workfl
 **Key attributes:** `origin` (console, api, csv, workflow, automation, report_results, undo,
 migration) · `initiator` chain (account, API token, automation policy, approvals) · `actions[]` ·
 `input` (typed; secrets excluded) · `template_version` · plan summary (counts, reversibility,
-approvals needed) · `plan_valid_until` · `undo_of` · `request_id` · `state`.
+approvals needed) · `plan_valid_until` · `undo_of` · `request_id` · `external_ref` (ITSM, write-once,
+DM-85) · `chain_excluded` (write-once) · `state`.
 **Invariants.** I1 A plan always comes before apply. Authorization is checked at plan time and
 re-checked per item at apply, against live ancestry. I2 Partial success is never reported as
 success. I3 Undo is a new Operation, with `undo_of` set, through the same gate. I4 A plan older
@@ -1819,15 +1820,14 @@ parameters, data-source rows, or the triggering object) · `steps[]` (Action ID,
 after the previous step) · options (`controlled`, `skip_changed_by_last_run`, `max_objects`) ·
 `execution_owner` (`activediq`, or `external` during migration, MIG-14) · `version` · `state`.
 **Invariants.** I1 Every run produces Operations (X9). Automation is never a side door. I2 It acts
-as itself: the policy is a RoleAssignment subject (DM-36), so its reach is explicit, and DM-36.I1
-stops it from exceeding its grantor's reach. I3 If a run plans more than `max_objects` items, it
+as itself and never on its own authority alone: every run's chain is Requester = the policy owner (a person, who activated it and granted it), Via = the policy, whose RoleAssignment (DM-36) is issued at activation and never exceeds the owner's reach (DM-36.I1); effective authority is the intersection. I3 If a run plans more than `max_objects` items, it
 holds for approval instead of applying (blast-radius guard). The approval is a Request on the
 workflow whose definition matches the hold, or else the kernel's single approval by an account
 holding `operation.approve` over every item's scope that is neither the policy owner nor in the
 initiator chain (ADR-0005 rule 8). I4 While in `shadow`, it plans and
 compares but never applies.
-**Lifecycle.** `draft → shadow → active ⇄ paused → archived` (`shadow` is optional). It is flagged
-`orphaned` when its owner is no longer active. It keeps running, and tenant owners are notified.
+**Lifecycle.** `draft → shadow → active ⇄ paused → archived` (`shadow` is optional). It becomes
+`orphaned` when its owner is inactive, loses the permissions the version needs, or its grant is missing: its grant is revoked, held runs expire (`policy_inactive`), firings are recorded as skipped and their people kept pending, shadow still runs, and tenant owners and `lifecycle.policy.define` holders are alerted daily until a `lifecycle.policy.define` holder takes it over with step-up. An orphaned policy never runs.
 
 ### DM-61 PolicyProgress · T · owner `modules/lifecycle`
 **Definition.** One object's position in a multi-step policy, such as disable → move after 30
@@ -1876,19 +1876,34 @@ version.
 **Definition.** One requested change moving through a workflow. It wraps exactly one planned
 Operation. **Replaces (ME):** workflow requests and the Requests tab (ADM-116, ADM-120).
 **Key attributes:** `definition_version` · `requester` · `operation_id` (1:1) · `plan_hash` ·
-`priority` · `stage` · `due_at` · `external_ticket` (ITSM, DM-85) · `state`.
+`priority` · `stage` · `due_at` · `state`. The ITSM ticket reference is not copied: it is read through
+the linked operation's write-once `external_ref` (DM-41, DM-85; M2d-F4 ruling, ADR-0005 I3).
 **Invariants.** I1 Approvals bind to `plan_hash`. If a re-plan changes the diff, they reset.
 I2 Resending failed items (ADM-120) creates a new linked Operation.
 **Lifecycle.** `draft → submitted → in_review → in_approval → approved → executing → closed`
 (completed, partial or failed). It can also end `rejected`, `cancelled` or `expired` (SLA).
+*Amended 2026-12-09 (M2d-F1 K10, ADR-0005 § Amendment 2026-12-09 (M2d-F1)):* the edge
+`approved → in_approval` is added (the final decision re-validates the plan: if the hash changed the
+Request returns to the final stage only, and earlier stages repeat only if the item set grew); the
+states `awaiting_run` (after the final approval stage, with the optional last `execute` stage on, the
+operation stays `awaiting_approval` and an assignee's Run releases it, FR-29) and `withdrawn` (a
+`tenant-owner` or `workflow.admin` withdrawal through K5 `withdrawn_by_admin`: the operation is `rejected`,
+the Request `withdrawn`, FR-15) are added. The kernel path `ExpireRequest` (K5) ends an open Request for
+the reasons `expired`, `sla`, `withdrawn_by_admin`, `source_changed`, `source_closed` and `feature_disabled`.
+The edges from every open state (`submitted`, `in_review`, `in_approval`, `approved`, `awaiting_run`,
+`executing`) to `closed` and to `cancelled` are added: the K7 completion consumer writes them when the
+Operation ends without a gate callback (`plan_failed` at the final re-plan, requester withdrawal after
+`Runner.Cancel`, a run read only after it ended).
 
 ### DM-66 ApprovalDecision · T · append-only · owner `modules/workflow`
 **Definition.** One reviewer's or approver's decision on one stage.
-**Key attributes:** `request_id` · `stage` · `decider` · `decision` (approve, reject, reassign) ·
+**Key attributes:** `request_id` · `stage` · `decider` · `decision` (approve, reject, reassign, pass) ·
 `plan_hash` · `comment` · `at`.
 **Invariants.** I1 Immutable (X5). I2 It counts toward quorum only if the decider was an assignee
 at that time and is not the requester. I3 Its `comment` is free text about people, so it is
 erasable under X11.
+*Amended 2026-12-09 (M2d-F1 K10):* the decision `pass` (a review stage's decision, `passRequestReview`; event `workflow.decision.passed`)
+is added. I2 is evaluated against the **pinned definition version** (DM-64.I3), not the live one.
 **Lifecycle.** `recorded` (terminal, and derived: the row exists).
 
 ## 7. Reporting
@@ -1999,8 +2014,11 @@ and the lifecycle states arrive with their own tickets.
 port, `starttls`/`tls`/`none` security, sender, `plaintext_opt_in` tied to `none` by a CHECK), together with the
 tenant's allowed recipient domains (canonical, sorted, exact match, at most 200; an empty list makes every
 address external). It has an optimistic `version` and one writer, the `notify.settings.update` Action (StepUp,
-control plane, TM-D30 SX-7), which audits the before and after values. No SMTP AUTH credential is held yet, so
-I1's sealed credentials are not realised for SMTP; the lifecycle states do not exist for it.
+control plane, TM-D30 SX-7), which audits the before and after values. **Realised (T-1002).** The SMTP AUTH identity is
+`smtp_username` plus `sealed_smtp_password` (sealed under the tenant DEK, write-only, set by
+`notify.settings.credentials.set` as a Secret input; never returned, never audited). They belong to one endpoint
+(host, port, security) and are cleared when it changes, and the table refuses them on a plaintext relay. The
+lifecycle states do not exist for the smtp channel.
 
 ### DM-83 NotificationTemplate · T (shipped defaults + overrides) · owner `platform/notify`
 **Definition.** The message for a purpose and channel kind. **Replaces (ME):** notification
@@ -2036,6 +2054,21 @@ never a body, subject or address. Rows are never deleted; identity columns are i
 `field_mapping` · `modes` (inbound requests, status write-back) · `state`.
 **Invariants.** I1 An inbound ticket creates a Request (DM-65), never a direct write.
 **Lifecycle.** `draft → active ⇄ disabled → archived`.
+*Amended 2026-12-09 (M2d-F4, ADR-0005 § Amendment 2026-12-09 (M2d-F4)):* DM-85 gains `poll_interval` ·
+`lookback` · `pickup_states` · `identity_key` (and the account that last changed it) · `state_map` ·
+`options` · `contract_status`. **Principal kind `connection`:** the connection is a principal of its own
+kind (`authority.Connection`), never `Automation` and never a Requester; it sits in the one delegate
+slot of an ITSM operation's chain (I1 of the ADR block) and holds only allow-listed Action permissions
+through a reserved role bound to it (I2). **New entity `ItsmMapping`** (versioned, config): a mapping
+of a catalog item to an Action (slots, fixed or choice-mapped inputs), `published`, `superseded`,
+`archived` or `orphaned`, with its publisher, the reserved role and grant issued at publish, and the
+pinned version read by every intake. Bookkeeping `system` tables `itsm_poll_state`, `itsm_tickets`
+(intake, with `intake_seq`) and `itsm_writeback` (outbox) are not entities of the catalog (ADR-0005
+I4). **Operation (DM-41) gains `external_ref`** = (connection, ticket sys_id, `intake_seq`), **write-once**
+(no UPDATE path; the Request-to-operation link is likewise immutable) with a unique index per
+(tenant, Origin `itsm`, `external_ref`); origin gains `itsm`, and `chain` gains `claimed`
+(directory GUIDs) and `excluded` (account ids, write-once in `operations.chain_excluded`, lifecycle
+block L9). DM-85.I1 stands.
 
 ### DM-86 AgentPolicyKey · T · owner `platform/agentpolicy` (signer)
 **Definition.** One Ed25519 key a tenant signs host-agent policy with (ADR-0007). The private half is
@@ -2088,7 +2121,10 @@ is recorded as `rejected` with the limit hit, having never been read.
 **Invariants.** I1 `actor`, `source_kind`, `source_sha256`, `admp_build` and `size_bytes` never change
 after insert (trigger). I2 at most 3 active jobs (`quarantined`, `running`) per tenant and 1 per actor,
 checked under a per-tenant advisory lock. I3 `limit_hit` is set exactly when `state = rejected`, and a
-rejected job has no SHA-256 (nothing was read).
+rejected job has no SHA-256 (nothing was read). I4 (`migration_job_keys`, 0126) an uploaded job's quarantine
+object is encrypted under a per-job key, held only wrapped under the tenant DEK (job id as associated data); it is
+destroyed (empty, `destroyed_at` set, final by trigger) at job end or at the TTL, so a retained ciphertext copy
+cannot be read. I5 the TTL is at most 24 h and can only be shortened (CHECK and trigger).
 
 ### DM-92 MigrationFidelityRow · T · owner `modules/migration`
 **Definition.** The fidelity report (MIG-03) of one import job: exactly one row per parsed item, classed `exact`,
@@ -2118,6 +2154,12 @@ condition ends. The console lists the open ones. A cleared finding stays as hist
 idempotent and a re-raise after a clear opens a new row. I2 raise and clear each append an audit event in
 the same transaction, and only when they change something. I3 `message` is fixed producer text: no secret,
 no personal or directory value. I4 the runtime role cannot delete.
+
+### DM-95 MigrationSettings · T · owner `modules/migration`
+**Definition.** A tenant's importer settings. Today one value: `importer_enabled`, the feature switch of the
+migration importer (default off; no row means off). Every importer operation that takes a file checks it.
+**Key attributes:** `importer_enabled` · `updated_at`.
+**Invariants.** I1 the runtime role can only read it until the settings Action lands (F5 S15).
 
 ---
 
@@ -2432,3 +2474,4 @@ rules are what they leave open.
   so a disabled user with a live `lockoutTime` is locked out as the DC computes it. The lock holds while
   `now <= lockoutTime + duration` (inclusive).
 - 2026-11-01 · T-1245: V7 or EV3 `warn` is not a `fail`. DM-10.I9 (a) and I11 read the over-privilege outcome `pass` or `warn` as clear, DM-25 clearance accepts `warn`, and the activation guard trigger (migration 0074) agrees. `warn` is never acknowledged; the override still covers `fail` alone. Before this, a stock AD CS forest (Certificate-Enrollment for a broad principal, T-0237) could not activate.
+- 2026-12-09 · M2d-W1A-DOCS: DM-65 gains `approved → in_approval` and the states `awaiting_run`, `withdrawn` (K10) and drops `external_ticket`; DM-66 gains the decision `pass` and I2 against the pinned definition version (K10); DM-85 gains the connection fields, the `connection` principal kind, `ItsmMapping` and Operation `external_ref` (write-once), DM-41 `external_ref` and `chain_excluded` (ADR-0005 blocks M2d-F1, M2d-F4 and the lifecycle block).

@@ -17,10 +17,12 @@ import (
 
 // The Action, its permission and its audit kind. The permission is in the control-plane family
 // ("notify.", authz.NeverCrosses): it is personal to an account and no group, token or automation
-// policy ever exercises it. No built-in role holds it; the tenant owner does by DM-34.I1.
+// policy ever exercises it. No built-in role lists the write; the tenant owner holds it by DM-34.I1. The
+// read is listed by platform-administrator (rbac.BuiltInRoles).
 const (
 	UpdateSettingsActionID operation.ActionID = "notify.settings.update"
 	PermUpdateSettings     authz.Permission   = "notify.settings.update"
+	PermReadSettings       authz.Permission   = "notify.settings.read"
 	AuditSettingsUpdated   audit.Kind         = "notify.settings.updated"
 
 	// TargetClassSettings is the class of the target the permission is checked at: the tenant's mail settings.
@@ -32,6 +34,10 @@ const (
 type SettingsInput struct {
 	AllowedDomains []string    `json:"allowedDomains"`
 	Relay          *RelayInput `json:"relay,omitempty"`
+	// ClearCredentials removes the relay's stored AUTH user name and password. They are also removed
+	// whenever the relay's host, port or security changes, or the relay is removed: a stored password
+	// is only ever presented to the endpoint it was entered for. Setting them is the other Action.
+	ClearCredentials bool `json:"clearCredentials,omitempty"`
 }
 
 // RelayInput is the SMTP relay. Security is starttls, tls or none; none needs PlaintextOptIn.
@@ -47,6 +53,11 @@ type RelayInput struct {
 type settingsView struct {
 	AllowedDomains []string    `json:"allowedDomains"`
 	Relay          *RelayInput `json:"relay,omitempty"`
+	// Username and PasswordSet describe the relay's AUTH credentials. The user name is not secret; of the
+	// password only its presence is ever held here.
+	Username    string `json:"username,omitempty"`
+	PasswordSet bool   `json:"passwordSet,omitempty"`
+	Clear       bool   `json:"clearCredentials,omitempty"`
 }
 
 type settingsPayload struct {
@@ -68,22 +79,33 @@ func viewOf(s settings.Settings) settingsView {
 	}
 	if r := s.Relay; r != nil {
 		v.Relay = &RelayInput{Host: r.Host, Port: r.Port, Security: string(r.Security), From: r.From, PlaintextOptIn: r.PlaintextOptIn}
+		v.Username, v.PasswordSet = r.Username, r.PasswordSet
 	}
 	return v
 }
 
 func (v settingsView) update() settings.Update {
-	u := settings.Update{AllowedDomains: v.AllowedDomains}
+	u := settings.Update{AllowedDomains: v.AllowedDomains, ClearCredentials: v.Clear}
 	if r := v.Relay; r != nil {
 		u.Relay = &settings.Relay{Host: r.Host, Port: r.Port, Security: settings.Security(r.Security), From: r.From, PlaintextOptIn: r.PlaintextOptIn}
 	}
 	return u
 }
 
-func (v settingsView) input() SettingsInput { return SettingsInput(v) }
+func (v settingsView) input() SettingsInput {
+	return SettingsInput{AllowedDomains: v.AllowedDomains, Relay: v.Relay, ClearCredentials: v.Clear}
+}
 
-// diff lists the attributes that change, before and after. The relay carries no credential, so nothing
-// here is secret.
+// keepsCredentials says whether an update to want leaves cur's AUTH credentials in place: the relay
+// stays, at the same endpoint, and the update does not ask to clear them. settings.Store applies the
+// same rule; the plan predicts it so the diff and Verify are exact.
+func keepsCredentials(cur settings.Settings, want settings.Update) bool {
+	c, w := cur.Relay, want.Relay
+	return !want.ClearCredentials && c != nil && w != nil && c.Host == w.Host && c.Port == w.Port && c.Security == w.Security
+}
+
+// diff lists the attributes that change, before and after. Nothing here is secret: the user name is an
+// identity, and the password appears only as set or unset, flagged Secret.
 func diff(before, after settingsView) []operation.Change {
 	var out []operation.Change
 	if !slices.Equal(before.AllowedDomains, after.AllowedDomains) {
@@ -106,7 +128,42 @@ func diff(before, after settingsView) []operation.Change {
 	field("smtp_security", func(r *RelayInput) string { return r.Security })
 	field("smtp_from", func(r *RelayInput) string { return r.From })
 	field("smtp_plaintext_opt_in", func(r *RelayInput) string { return strconv.FormatBool(r.PlaintextOptIn) })
+	out = append(out, credentialChanges(before, after)...)
 	return out
+}
+
+func credentialChanges(before, after settingsView) []operation.Change {
+	out := usernameChanges(before, after)
+	if before.PasswordSet != after.PasswordSet {
+		out = append(out, passwordChange(before, after))
+	}
+	return out
+}
+
+func usernameChanges(before, after settingsView) []operation.Change {
+	if before.Username == after.Username {
+		return nil
+	}
+	return []operation.Change{{Attribute: "smtp_username", Before: nonEmpty(before.Username), After: nonEmpty(after.Username)}}
+}
+
+func passwordChange(before, after settingsView) operation.Change {
+	return operation.Change{Attribute: "smtp_password", Before: setWord(before.PasswordSet), After: setWord(after.PasswordSet), Secret: true}
+}
+
+func nonEmpty(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return []string{s}
+}
+
+// setWord is the only thing recorded about a password: that one is stored.
+func setWord(set bool) []string {
+	if set {
+		return []string{"set"}
+	}
+	return nil
 }
 
 // UpdateSettings builds the notify.settings.update Action.
@@ -120,7 +177,7 @@ func UpdateSettings() (operation.Action, error) {
 			StepUp: true, ControlPlane: true,
 		},
 		Plan: func(ctx context.Context, pc operation.PlanContext, in SettingsInput) ([]operation.TypedStep[settingsPayload], error) {
-			want := settings.Update{AllowedDomains: in.AllowedDomains}
+			want := settings.Update{AllowedDomains: in.AllowedDomains, ClearCredentials: in.ClearCredentials}
 			if r := in.Relay; r != nil {
 				want.Relay = &settings.Relay{Host: r.Host, Port: r.Port, Security: settings.Security(r.Security), From: r.From, PlaintextOptIn: r.PlaintextOptIn}
 			}
@@ -138,6 +195,10 @@ func UpdateSettings() (operation.Action, error) {
 			}
 			after := viewOf(settings.Settings{AllowedDomains: n.AllowedDomains, Relay: n.Relay})
 			before := viewOf(cur)
+			if keepsCredentials(cur, n) {
+				after.Username, after.PasswordSet = before.Username, before.PasswordSet
+			}
+			after.Clear = n.ClearCredentials
 			return []operation.TypedStep[settingsPayload]{{
 				Plan: operation.StepPlan{
 					Target:              authority.TargetRef{GUID: tid, Class: TargetClassSettings},
@@ -145,7 +206,7 @@ func UpdateSettings() (operation.Action, error) {
 					Diff:                diff(before, after),
 					Preconditions:       []string{"settings_version=" + strconv.Itoa(cur.Version)},
 					Reversibility:       operation.Reversible,
-					ReversibilityReason: "the previous settings are restored by the same Action; mail already sent under the new settings is not recalled",
+					ReversibilityReason: "the previous settings are restored by the same Action; mail already sent under the new settings is not recalled; a relay password cleared by the change is not restored (set it again)",
 				},
 				Payload: settingsPayload{Before: before, After: after, FromVersion: cur.Version, Tenant: tid},
 			}}, nil
@@ -183,6 +244,9 @@ func equalView(a, b settingsView) bool {
 		return false
 	}
 	if (a.Relay == nil) != (b.Relay == nil) {
+		return false
+	}
+	if a.Username != b.Username || a.PasswordSet != b.PasswordSet {
 		return false
 	}
 	return a.Relay == nil || *a.Relay == *b.Relay

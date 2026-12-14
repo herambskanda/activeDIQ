@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -170,10 +171,12 @@ func TestManagedTxHoldsNoTransactionAndRenewsTheClaim(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		ctx := context.Background()
 		var tenants []string
-		var idle atomic.Int32
-		r := e.runner(t, Kind{Name: "t.long", Timeout: 5 * time.Second, Mode: ModeManagedTx,
+		// Renewal ticks every lease/2, so a renewal may be starved for 3 s before the claim lapses.
+		const lease = 6 * time.Second
+		renewed, release := make(chan struct{}), make(chan struct{})
+		r := e.runner(t, Kind{Name: "t.long", Timeout: 2 * time.Minute, Mode: ModeManagedTx,
 			RunManaged: func(ctx context.Context, run TenantTx, c Claimed) error {
-				for i := 0; i < 2; i++ {
+				step := func() error {
 					var got string
 					if err := run.Run(ctx, func(ctx context.Context, tx store.Tx) error {
 						return tx.QueryRow(ctx, `SELECT current_setting('app.tenant_id')`).Scan(&got)
@@ -182,27 +185,57 @@ func TestManagedTxHoldsNoTransactionAndRenewsTheClaim(t *testing.T) {
 					}
 					tenants = append(tenants, got)
 					// No transaction is open while the body waits (as it would on a directory call).
-					time.Sleep(700 * time.Millisecond)
 					n, err := e.d.OwnerStrings(ctx, `SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'`)
 					if err != nil || len(n) != 1 || n[0] != "0" {
 						t.Errorf("idle-in-transaction sessions during the body = %v, %v", n, err)
 					}
-					idle.Add(1)
+					return nil
 				}
+				if err := step(); err != nil {
+					return err
+				}
+				// Hold the body until the database clock is past the expiry the claim had when it started and
+				// the claim is still live: only a renewal can have done that. Observed, not slept for.
+				first, err := e.d.OwnerStrings(ctx, `SELECT claimed_until::text FROM public.jobs WHERE id = $1`, c.ID)
+				if err != nil || len(first) != 1 {
+					return fmt.Errorf("read the claim: %v %v", first, err)
+				}
+				for deadline := time.Now().Add(time.Minute); ; time.Sleep(50 * time.Millisecond) {
+					v, err := e.d.OwnerStrings(ctx, `SELECT (now() > $2::text::timestamptz AND claimed_until > now())::text FROM public.jobs WHERE id = $1`, c.ID, first[0])
+					if err != nil || len(v) != 1 {
+						return fmt.Errorf("poll the claim: %v %v", v, err)
+					}
+					if v[0] == "true" {
+						break
+					}
+					if time.Now().After(deadline) {
+						return errors.New("the claim was not observed renewed past its lease")
+					}
+				}
+				if err := step(); err != nil {
+					return err
+				}
+				close(renewed)
+				<-release
 				return nil
 			}})
-		r.leaseFor = func(Kind) time.Duration { return time.Second }
+		r.leaseFor = func(Kind) time.Duration { return lease }
 		id := e.enqueueKindManaged(t, "t.long")
-		c := e.claimOne(t, "t.long", time.Second)
+		c := e.claimOne(t, "t.long", lease)
 		done := make(chan struct{})
 		var res Result
 		var err error
 		go func() { defer close(done); res, err = r.Execute(ctx, c) }()
-		// The body outlives its 1 s lease; Rescue must not requeue it.
-		time.Sleep(1200 * time.Millisecond)
-		if rs, rerr := Rescue(ctx, e.db, 10); rerr != nil || rs != (Rescued{}) {
-			t.Fatalf("Rescue mid-run = %+v, %v; want nothing (claim renewed)", rs, rerr)
+		// The body outlives its lease; Rescue must not requeue it.
+		select {
+		case <-renewed:
+		case <-done:
+			t.Fatalf("the body ended early: %v, %v", res, err)
 		}
+		if rs, rerr := Rescue(ctx, e.db, 10); rerr != nil || rs != (Rescued{}) {
+			t.Errorf("Rescue mid-run = %+v, %v; want nothing (claim renewed)", rs, rerr)
+		}
+		close(release)
 		<-done
 		if err != nil || res != Completed {
 			t.Fatalf("Execute = %v, %v", res, err)
@@ -214,6 +247,24 @@ func TestManagedTxHoldsNoTransactionAndRenewsTheClaim(t *testing.T) {
 			t.Errorf("job = %s attempt %d, want completed attempt 1", st, at)
 		}
 	})
+}
+
+// takeOver does what another worker does to a stalled one: the claim lapses and is rescued. The running
+// job's own renewal can revive the claim between the two statements, so it repeats until Rescue takes it.
+func (e *env) takeOver(id int64) error {
+	ctx := context.Background()
+	for deadline := time.Now().Add(time.Minute); ; {
+		if err := e.d.ExecOwner(ctx, `UPDATE public.jobs SET claimed_until = now() - interval '1 minute' WHERE id = $1`, id); err != nil {
+			return err
+		}
+		rs, err := Rescue(ctx, e.db, 10)
+		if err != nil || rs.Requeued == 1 {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return errors.New("the claim was never rescued")
+		}
+	}
 }
 
 func (e *env) enqueueKindManaged(t *testing.T, kind string) int64 {
@@ -238,9 +289,8 @@ func TestManagedTxStopsWhenTheClaimIsLost(t *testing.T) {
 		ctx := context.Background()
 		r := e.runner(t, Kind{Name: "t.lost", Timeout: 5 * time.Second, Mode: ModeManagedTx,
 			RunManaged: func(ctx context.Context, run TenantTx, c Claimed) error {
-				// Another worker takes the job over: the claim lapses and is rescued and re-claimed.
-				_ = e.d.ExecOwner(context.Background(), `UPDATE public.jobs SET claimed_until = now() - interval '1 minute' WHERE id = $1`, c.ID)
-				if _, err := Rescue(context.Background(), e.db, 10); err != nil {
+				// Another worker takes the job over: the claim lapses and is rescued.
+				if err := e.takeOver(c.ID); err != nil {
 					return err
 				}
 				<-ctx.Done()
@@ -345,8 +395,7 @@ func TestRunnerIsClosedAfterTheBody(t *testing.T) {
 			Kind{Name: "t.keeplost", Timeout: 5 * time.Second, Mode: ModeManagedTx,
 				RunManaged: func(ctx context.Context, run TenantTx, c Claimed) error {
 					kept = run
-					_ = e.d.ExecOwner(context.Background(), `UPDATE public.jobs SET claimed_until = now() - interval '1 minute' WHERE id = $1`, c.ID)
-					if _, err := Rescue(context.Background(), e.db, 10); err != nil {
+					if err := e.takeOver(c.ID); err != nil {
 						return err
 					}
 					<-ctx.Done()

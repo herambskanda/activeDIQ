@@ -119,6 +119,11 @@
       "name": "auditverify",
       "tier": "A",
       "package": "./cmd/auditverify"
+    },
+    {
+      "name": "migration-parser",
+      "tier": "S",
+      "package": "./cmd/migration-parser"
     }
   ],
   "denylist": [
@@ -289,6 +294,16 @@
   "exceptions": {
     "platformAdapters": [
       {
+        "path": "internal/platform/proc",
+        "adr": "0002-deployment-model.md",
+        "reason": "parser process start and both OS sandboxes (ADR-0002 parser-process amendment, note of 2026-12-10): parser_linux.go, stage_linux.go, seccomp_linux.go and parser_windows.go, with *_other.go stubs returning a typed unsupported error"
+      },
+      {
+        "path": "internal/modules/migration/parserhost",
+        "adr": "0002-deployment-model.md",
+        "reason": "tests only: probe_linux_test.go and sandbox_linux_test.go prove the Linux sandbox (ADR-0002 parser-process amendment item 3); the production files are OS-neutral"
+      },
+      {
         "path": "tools/fitness/host",
         "adr": "0002-deployment-model.md",
         "reason": "the host check's test starts the check in its own process group (Setpgid) and signals the group with kill(2), which Windows has no form of; the file is //go:build !windows so the package still compiles there (b6d73c973); the check itself runs on the Linux CI host only"
@@ -410,6 +425,16 @@
     ],
     "thirdParty": [],
     "buildScripts": [
+      {
+        "path": "packaging/linux-oci/compose_test.sh",
+        "adr": "0001-technology-stack.md",
+        "reason": "packaging test of the shipped compose bundle (runs docker compose config against it); never shipped"
+      },
+      {
+        "path": "packaging/linux-oci/mail_image_test.sh",
+        "adr": "0001-technology-stack.md",
+        "reason": "packaging test that the server image carries the pinned CA bundle and the compose bundle's mail settings; never shipped"
+      },
       {
         "path": "internal/platform/export/pdf/tools/subset_kr.py",
         "adr": "0001-technology-stack.md",

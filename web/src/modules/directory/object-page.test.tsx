@@ -44,6 +44,15 @@ interface Call {
 }
 let calls: Call[];
 let respond: (call: Call) => Response | Promise<Response>;
+// The Overview also reads Recent changes; it answers an empty history unless a test says otherwise.
+let respondHistory: (call: Call) => Response | Promise<Response>;
+const emptyHistory = () =>
+  json(200, {
+    object: { kind: "user", state: "live", name: "Pat Example", dn: DN },
+    items: [],
+    nextCursor: null,
+    retention: { policy: "sinceFirstSync", since: "2026-10-02T08:00:00Z" },
+  });
 let container: HTMLElement;
 let root: Root;
 
@@ -58,7 +67,7 @@ const client = () =>
     fetch: async (req) => {
       const call = { url: new URL(req.url), method: req.method };
       calls.push(call);
-      return respond(call);
+      return call.url.pathname.endsWith("/history") ? respondHistory(call) : respond(call);
     },
   });
 
@@ -68,6 +77,7 @@ async function mount(path: string) {
     root.render(<ObjectPage client={client()} />);
   });
 }
+const objectCalls = () => calls.filter((c) => !c.url.pathname.endsWith("/history"));
 const text = () => container.textContent ?? "";
 function button(name: string): HTMLButtonElement {
   const found = [...container.querySelectorAll("button")].find((b) => b.textContent === name);
@@ -88,6 +98,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   calls = [];
   respond = () => json(200, pat());
+  respondHistory = emptyHistory;
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -102,7 +113,7 @@ afterEach(async () => {
 describe("ObjectPage", () => {
   it("reads the object named by the address, with the connection when the address has one", async () => {
     await mount(`/directory/users/${GUID}?connection=${CONN}`);
-    expect(calls).toHaveLength(1);
+    expect(objectCalls()).toHaveLength(1);
     expect(calls[0]?.method).toBe("GET");
     expect(calls[0]?.url.pathname).toBe(`${API_BASE_URL}/directory/objects/users/${GUID}`);
     expect(calls[0]?.url.searchParams.get("connection")).toBe(CONN);
@@ -129,10 +140,10 @@ describe("ObjectPage", () => {
     expect(container.querySelector(".obj-chips")?.textContent).toContain("Disabled");
   });
 
-  it("offers the built tabs only: Overview and Attributes, no History yet", async () => {
+  it("offers the built tabs only: Overview, Attributes and History", async () => {
     await mount(`/directory/users/${GUID}`);
     const names = [...container.querySelectorAll('[role="tab"]')].map((x) => x.textContent);
-    expect(names).toEqual(["Overview", "Attributes"]);
+    expect(names).toEqual(["Overview", "Attributes", "History"]);
   });
 
   it("Overview shows each stored fact and says Not set for the rest", async () => {
@@ -157,7 +168,7 @@ describe("ObjectPage", () => {
     expect(tab("Attributes")?.getAttribute("aria-selected")).toBe("true");
     expect(text()).toContain("Stored in activeDIQ at the last sync");
     expect(text()).toContain(GUID);
-    expect(calls).toHaveLength(1);
+    expect(objectCalls()).toHaveLength(1);
   });
 
   it("opens on the Attributes tab when the address says so, and keeps the connection in the address", async () => {
@@ -213,6 +224,28 @@ describe("ObjectPage", () => {
     expect(text()).toContain("Attributes are not retained after deletion");
   });
 
+  it("shows the SID under More identifiers and in Attributes, and no SID row without one", async () => {
+    const sid = "S-1-5-21-1-2-3-2001";
+    respond = () => json(200, pat({ sid }));
+    await mount(`/directory/users/${GUID}`);
+    expect(container.querySelector(".obj-more")?.textContent).toContain(sid);
+    await click(tab("Attributes") as HTMLElement);
+    expect(container.querySelector('[role="tabpanel"]:not([hidden])')?.textContent).toContain(sid);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    respond = () => json(200, pat());
+    await mount(`/directory/users/${GUID}`);
+    expect(container.querySelector(".obj-more")?.textContent).not.toContain("SID");
+  });
+
+  it("a deleted object's Overview shows no attribute it no longer has", async () => {
+    respond = () => json(200, pat({ state: "deleted" }));
+    await mount(`/directory/users/${GUID}`);
+    expect(text()).toContain("Last synced");
+    expect(text()).not.toContain("Not known");
+    expect(text()).not.toContain("Sign-in and password");
+  });
+
   it("shows the header skeleton only after 300 ms, then the object", async () => {
     let release: (r: Response) => void = () => {};
     respond = () => new Promise<Response>((r) => (release = r));
@@ -252,7 +285,7 @@ describe("ObjectPage", () => {
     expect(text()).toContain("trace-1");
     respond = () => json(200, pat());
     await click(button("Try again"));
-    expect(calls).toHaveLength(2);
+    expect(objectCalls()).toHaveLength(2);
     expect(container.querySelector("h1")?.textContent).toBe("Pat Example");
   });
 

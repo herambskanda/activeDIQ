@@ -221,13 +221,14 @@ export function indexHits(result: DirectorySearchResult): Map<string, DirectoryS
 }
 
 /**
- * Where a hit opens: a user in the Users screen, everything else in universal search. The search
- * term is the hit's own identifier (sAMAccountName, then UPN, then mail, then display name).
+ * Where a hit opens: the object page of its kind. A gMSA has none, so it opens the full results, which
+ * list it.
  */
 export function hitHref(hit: DirectorySearchHit): string {
-  const term = hit.samAccountName || hit.userPrincipalName || hit.mail || hit.displayName;
-  const q = encodeURIComponent(term);
-  return hit.type === "users" ? `/directory/users?q=${q}` : `/search?q=${q}`;
+  if (hit.managedServiceAccount === true) {
+    return showAllHref(hit.samAccountName || hit.displayName, hit.type) ?? "/search";
+  }
+  return `/directory/${hit.type}/${encodeURIComponent(hit.objectId)}`;
 }
 
 export function matchPages(

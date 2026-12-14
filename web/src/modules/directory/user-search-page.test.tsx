@@ -149,6 +149,18 @@ describe("UserSearchPage", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("links each row's name to that user's object page", async () => {
+    respond = () => json(200, answer([user(1), user(2)]));
+    await mount();
+    await type("test");
+    await settle();
+    const links = [...container.querySelectorAll("tbody a")];
+    expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["Test Person 1", `/directory/users/${user(1).objectId}`],
+      ["Test Person 2", `/directory/users/${user(2).objectId}`],
+    ]);
+  });
+
   it("shows a loading skeleton while the request is out", async () => {
     let release: (r: Response) => void = () => undefined;
     respond = () => new Promise<Response>((res) => (release = res));

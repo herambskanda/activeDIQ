@@ -1,18 +1,13 @@
 package directory_test
 
 import (
-	"context"
-	"errors"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/skenzeriq/activediq/internal/modules/directory"
-	"github.com/skenzeriq/activediq/internal/modules/directory/api"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
-	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
 )
 
 // Contract tests of the object page reads (M2a-F4 S1, spec directory-object-page.md): getDirectoryObject,
@@ -174,27 +169,6 @@ func TestObjectResponsesCarryAmbiguityAndFreshness(t *testing.T) {
 	}
 	if _, has := schema(t, d, "GroupMembers")["properties"].(map[string]any)["total"]; has {
 		t.Error("GroupMembers carries scoped counts, never a total over the unscoped group (LF-39)")
-	}
-}
-
-// Until S3 and S5 land the read models, the operations answer 501 and never a made-up object.
-func TestObjectHistoryAndMembersAnswerNotImplementedUntilTheirSlicesLand(t *testing.T) {
-	h := directory.Handlers{}
-	ctx := context.Background()
-	for name, call := range map[string]func() error{
-		"history": func() error {
-			_, err := h.ListDirectoryObjectHistory(ctx, api.ListDirectoryObjectHistoryInput{})
-			return err
-		},
-		"members": func() error {
-			_, err := h.ListDirectoryGroupMembers(ctx, api.ListDirectoryGroupMembersInput{})
-			return err
-		},
-	} {
-		var p *apitypes.Problem
-		if err := call(); !errors.As(err, &p) || p.Status != 501 {
-			t.Errorf("%s: want a 501 problem, got %v", name, err)
-		}
 	}
 }
 

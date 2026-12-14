@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/compose/config"
+	"github.com/skenzeriq/activediq/internal/connector/credential/sealed"
 	"github.com/skenzeriq/activediq/internal/directory"
 	"github.com/skenzeriq/activediq/internal/directory/client"
 	"github.com/skenzeriq/activediq/internal/directory/connection"
@@ -36,6 +37,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/limiter"
 	"github.com/skenzeriq/activediq/internal/platform/module"
 	"github.com/skenzeriq/activediq/internal/platform/module/jobcontrib"
+	"github.com/skenzeriq/activediq/internal/platform/module/mailcontrib"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/report"
@@ -90,8 +92,9 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return fmt.Errorf("server: rate limiter: %w", err)
 	}
-	// The operation runner, its audit chainer and live facts. The registry is empty until modules
-	// contribute Actions; boot still asserts the minter and the wiring.
+	// The operation runner, its audit chainer and live facts. The registry starts empty and is bound to
+	// the modules' Actions after they boot (their services take the runner); boot still asserts the
+	// minter and the wiring.
 	reg, err := operation.NewRegistry()
 	if err != nil {
 		return fmt.Errorf("server: operation registry: %w", err)
@@ -162,16 +165,20 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	mailEgress, err := egress.New(egress.Config{})
+	mailEgress, err := egress.New(egressConfig(cfg))
 	if err != nil {
 		return fmt.Errorf("server: egress: %w", err)
 	}
+	warnNoBlobDir(slog.Default(), cfg.BlobDir)
 	lateScopes := &rbac.LateReadScopes{}
-	deps := platform.Deps{DB: db, Jobs: jreg, Audit: ok.Chainer, Authz: authzr, ReadScopes: lateScopes, BlobDir: cfg.BlobDir,
+	deps := platform.Deps{DB: db, Jobs: jreg, Audit: ok.Chainer, Authz: authzr, ReadScopes: lateScopes, BlobDir: cfg.BlobDir, PublicOrigin: cfg.PublicURL,
 		StepUp: console.StepUp, Attestation: attest,
 		Facts: dirClient, Keys: keys.NewStore(kekp).KeySource(), Throttle: ps, Mail: &mail.Sender{Dialer: mailEgress},
 		Runner: ok.Runner, OwnerStatus: accountOwnerStatus{}, Deliveries: deliveries, Accounts: accountMail{}}
 	dirSvc := directoryServices(db)
+	// The connection routes: the credential binding now, the lifecycle service once the sync kernel exists.
+	dirSvc.Lifecycle = &connection.LateService{}
+	dirSvc.Credentials = sealed.NewConnectionRefs()
 	dirSvc.Source, dirSvc.Reads = csrc, reads // the connector transport the directory module's user search reads over
 	perDCTr, err := client.NewGRPCPerDCTransport(csrc)
 	if err != nil {
@@ -184,10 +191,13 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return fmt.Errorf("server: boot modules: %w", err)
 	}
-	// What Fleet.Tunnel needs, around the same hub the connector source reads through. The fleet
-	// listener that serves it (T-0716, T-0717) is not composed yet, so until it is no component can
-	// attach and a directory target fails closed at the tunnel (ErrNoEndpoint / UNAVAILABLE), never as
-	// empty facts. Building the deps now means a bad composition stops startup, not the first dial.
+	if err := bindActions(reg, contrib); err != nil {
+		return err
+	}
+	// What Fleet.Tunnel needs, around the same hub the connector source reads through. With no fleet
+	// listener configured no component can attach and a directory target fails closed at the tunnel
+	// (ErrNoEndpoint / UNAVAILABLE), never as empty facts. Building the deps here means a bad
+	// composition stops startup, not the first dial.
 	tunnelDeps, err := buildTunnelDeps(hub, db, ok.Chainer)
 	if err != nil {
 		return err
@@ -266,7 +276,8 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	}
 	// Modules and platform packages contribute job kinds to this registry (created above); the worker runs it.
 	// The directory sync (T-1192): sync.full over the engine, and the supervisor that queues it. Its
-	// activation hook goes to the connection service, so a newly active connection is read at once.
+	// activation hook goes to the connection service, after the activator's grant, so a newly active
+	// connection is read at once and its activator can see it.
 	holder := cfg.InstanceID
 	if holder == "" {
 		holder = nodeHolder()
@@ -275,24 +286,20 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if syncEvery == 0 {
 		syncEvery = config.DefaultSyncInterval
 	}
-	// The notify.dispatch job (T-1875): the SMTP sender dials through the egress client; the cadence is
-	// seeded once the tenant exists.
-	notifyEgress, err := egress.New(egress.Config{})
-	if err != nil {
-		return fmt.Errorf("server: notify egress: %w", err)
-	}
-	notifyJobs, err := buildNotifyDispatch(db, ok.Chainer, jreg, notifyEgress, notifyRenderers(), dispatchjob.Config{})
-	if err != nil {
-		return err
-	}
 	syncKernel, err := buildSync(db, conns, csrc, jreg, holder, syncEvery, 0)
 	if err != nil {
 		return err
 	}
-	connKernel, err := buildConnections(db, ok.Chainer, dirClient, jreg, connection.WithActivationHook(syncKernel.Jobs))
+	grant, err := newActivationGrant(authzr, ok.Chainer, slog.Default())
 	if err != nil {
 		return err
 	}
+	connKernel, err := buildConnections(db, ok.Chainer, dirClient, jreg,
+		connection.WithActivationHook(connection.ActivationHooks{grant, syncKernel.Jobs}))
+	if err != nil {
+		return err
+	}
+	dirSvc.Lifecycle.Bind(connKernel.Service)
 	// The tenant, its data key and its audit genesis exist before anything listens or the worker claims.
 	tid, err := bootstrapTenant(ctx, cfg, db, ok.Chainer, kekp, jreg)
 	if err != nil {
@@ -310,26 +317,42 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 	if err != nil {
 		return err
 	}
-	fleetSvc, err := NewFleetService(enroller, tunnelDeps)
-	if err != nil {
-		return err
-	}
-	_ = fleetSvc // registered by the fleet listener (T-0717), which also sets the enrolment endpoints
 	actx, acancel := context.WithCancel(ctx)
 	defer func() { acancel(); alerter.Wait() }()
 	go alerter.Run(actx)
+	// The fleet listener (T-0717): off unless configured; a configuration it cannot serve stops startup.
+	fleetLn, err := startFleet(actx, cfg, fleetListenerDeps{DB: db, Chainer: ok.Chainer, KEK: kekp, Enroller: enroller,
+		Tunnel: tunnelDeps, Alerts: alerter})
+	if err != nil {
+		return err
+	}
+	defer fleetLn.close()
 	firstOwner.SetTenant(tid) // the claim route can now create the first owner
 	console.SetTenant(tid)    // and the sign-in plane knows whose accounts it checks
 	// Dead AN-8 throttle rows are purged on a cadence so one-off submitted names cannot grow the table (T-0868).
 	if err := startThrottlePurge(ctx, db, jreg, console.Local, tid); err != nil {
 		return err
 	}
+	// The connection check cadence also recovers runs stranded in verifying, so it cannot wait for an activation.
+	if err := startConnectionChecks(ctx, db, connKernel, tid); err != nil {
+		return err
+	}
 	// The sync_cycles retention window (T-1304, DM-26 I4), daily for the install tenant, next to sync.full.
 	if err := startSyncRetention(ctx, db, jreg, tid); err != nil {
 		return err
 	}
-	// The AN-8 owner alert is drained to the tenant-owners on a cadence (T-1544, RULING AN8-A1).
-	if _, _, err := startAN8Alert(ctx, db, jreg, ok.Chainer, tid); err != nil {
+	// Mail: the AN-8 owner alert and the notify.dispatch job (T-1875). The SMTP sender dials through the
+	// egress client; the alert's Renderer needs the tenant, so this comes after the tenant exists.
+	notifyEgress, err := egress.New(egressConfig(cfg))
+	if err != nil {
+		return fmt.Errorf("server: notify egress: %w", err)
+	}
+	moduleMail, err := mailcontrib.All(contrib)
+	if err != nil {
+		return err
+	}
+	notifyJobs, err := buildNotify(ctx, db, ok.Chainer, jreg, notifyEgress, moduleMail, cfg.PublicURL, tid, keys.NewStore(kekp).KeySource(), dispatchjob.Config{})
+	if err != nil {
 		return err
 	}
 	// Module job seeds (such as the report retention cadence) run for the install tenant, like the throttle purge.
@@ -386,8 +409,11 @@ func Run(ctx context.Context, cfg config.Config, getenv func(string) string) err
 		serveErr = nil
 	case err := <-ops.err():
 		firstErr = fmt.Errorf("server: ops listener: %w", err)
+	case err := <-fleetLn.err():
+		firstErr = fmt.Errorf("server: fleet listener: %w", err)
 	}
 	cancel()
+	fleetLn.close()
 	<-supDone
 	<-incDone
 	// The listener stops accepting and in-flight requests get the shutdown grace.

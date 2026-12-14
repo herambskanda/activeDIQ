@@ -62,6 +62,8 @@ type state struct {
 	tx      store.Tx
 	query   authority.FactsQuery
 	digest  Digest
+	member  string
+	subject Subject
 	recheck RecheckFunc
 	secret  secret.Secret
 	revoked atomic.Bool
@@ -165,6 +167,22 @@ func (s Step) Digest() Digest {
 	return s.s.digest
 }
 
+// Member returns the member Action the step runs for, empty for a step of the operation's own Action.
+func (s Step) Member() string {
+	if s.s == nil {
+		return ""
+	}
+	return s.s.member
+}
+
+// Subject returns the Subject the step is bound to, the zero Subject for none.
+func (s Step) Subject() Subject {
+	if s.s == nil {
+		return Subject{}
+	}
+	return s.s.subject
+}
+
 // FactsQuery returns what the Apply-time re-check must read live.
 func (s Step) FactsQuery() authority.FactsQuery {
 	if s.s == nil {
@@ -178,6 +196,24 @@ type Clearance struct {
 	owner *state
 	key   Key
 	dig   Digest
+	bind  Binding
+}
+
+// Binding is the (member, Subject) pair a step was minted for. Both are zero for a single-Action step.
+// They are not part of the write digest, which stays digest.Compute(kind, target, attrs) so the
+// connector's recomputation is unchanged (ADR-0005 A2); the Clearance carries them so a clearance cannot be
+// replayed for another member or Subject.
+type Binding struct {
+	Member  string
+	Subject Subject
+}
+
+// Binding returns the step's (member, Subject) pair.
+func (s Step) Binding() Binding {
+	if s.s == nil {
+		return Binding{}
+	}
+	return Binding{Member: s.s.member, Subject: s.s.subject}
 }
 
 // Recheck runs the runner's authorisation check on facts read live immediately before the write.
@@ -188,19 +224,20 @@ func (s Step) Recheck(ctx context.Context, f authority.Facts) (Clearance, error)
 	if err := s.s.recheck(ctx, f); err != nil {
 		return Clearance{}, fmt.Errorf("%w: %w", ErrDenied, err)
 	}
-	return Clearance{owner: s.s, key: s.s.key, dig: s.s.digest}, nil
+	return Clearance{owner: s.s, key: s.s.key, dig: s.s.digest, bind: s.Binding()}, nil
 }
 
-// Check is called by the send path when the RPC goes out: the Clearance must be non-zero, issued to
-// this key and this digest, and its Step must not have been revoked since. A Clearance replayed for
-// another step, operation or write is refused.
-func (c Clearance) Check(key Key, d Digest) error {
+// Check is called by the send path when the RPC goes out: the Clearance must be non-zero, minted for this
+// very Step (not another Step with the same key, digest and Binding, such as a re-plan), issued to its
+// key, digest, member and Subject, and the Step must not have been revoked since. A Clearance replayed
+// for another step, operation or write is refused.
+func (c Clearance) Check(s Step) error {
 	switch {
 	case c.owner == nil:
 		return ErrZeroStep
 	case c.owner.revoked.Load():
 		return ErrRevoked
-	case c.key != key || c.dig != d:
+	case s.s != c.owner || c.key != s.Key() || c.dig != s.Digest() || c.bind != s.Binding():
 		return ErrNoClearance
 	}
 	return nil
@@ -220,6 +257,10 @@ type Spec struct {
 	Query   authority.FactsQuery
 	Digest  Digest
 	Recheck RecheckFunc
+	// Member and Subject bind the step to one member Action and one Subject of a composite; both are
+	// empty for a single-Action step.
+	Member  string
+	Subject Subject
 	// Secret is the step's transient secret input, if any (rule 9).
 	Secret secret.Secret
 }
@@ -276,6 +317,6 @@ func (m *Minter) Mint(sp Spec) (Step, func(), error) {
 	}
 	// The pin is copied: a caller-held map (e.g. a DC-locator cache) must not re-point a minted Step.
 	st := &state{key: sp.Key, attempt: sp.Attempt, actor: sp.Actor, pins: maps.Clone(sp.Pins), dsas: maps.Clone(sp.DSAs), nc: sp.NC, tx: sp.Tx,
-		query: sp.Query, digest: sp.Digest, recheck: sp.Recheck, secret: sp.Secret}
+		query: sp.Query, digest: sp.Digest, member: sp.Member, subject: sp.Subject, recheck: sp.Recheck, secret: sp.Secret}
 	return Step{s: st}, func() { st.revoked.Store(true) }, nil
 }

@@ -935,6 +935,12 @@ func TestT0800Exceptions(t *testing.T) {
 	// T-0883: the owner-file helpers' Windows files are homes; their non-windows files and other packages are not.
 	want(t, "unsafe in the owner-file windows helpers", map[string]string{"internal/platform/ownerfile/ownerfile_windows.go": u, "internal/platform/ownerfile/ownerfile_read_windows.go": u, "internal/platform/fleet/dial/files_windows.go": u}, "", "", "")
 	want(t, "unsafe in a non-windows ownerfile file", map[string]string{"internal/platform/ownerfile/ownerfile.go": u}, "FF-SP2", "unsafe-import", "internal/platform/ownerfile/ownerfile.go")
+	want(t, "unsafe in the proc windows launcher", map[string]string{"internal/platform/proc/parser_windows.go": u}, "", "", "")
+	want(t, "unsafe in a non-windows proc file", map[string]string{"internal/platform/proc/parser_linux.go": u}, "FF-SP2", "unsafe-import", "internal/platform/proc/parser_linux.go")
+	// The one named Linux file; its directory and its name elsewhere gain nothing.
+	want(t, "unsafe in the proc seccomp filter", map[string]string{"internal/platform/proc/seccomp_linux.go": u}, "", "", "")
+	want(t, "unsafe in another linux file of proc", map[string]string{"internal/platform/proc/stage_linux.go": u}, "FF-SP2", "unsafe-import", "internal/platform/proc/stage_linux.go")
+	want(t, "the seccomp file name elsewhere", map[string]string{"internal/platform/agent/seccomp_linux.go": u}, "FF-SP2", "unsafe-import", "internal/platform/agent/seccomp_linux.go")
 	want(t, "unsafe in a non-windows dial file", map[string]string{"internal/platform/fleet/dial/files.go": u}, "FF-SP2", "unsafe-import", "internal/platform/fleet/dial/files.go")
 	want(t, "unsafe in another package's windows file", map[string]string{"internal/platform/fleet/other/files_windows.go": u}, "FF-SP2", "unsafe-import", "internal/platform/fleet/other/files_windows.go")
 	want(t, "unsafe in an agent module", map[string]string{"internal/agentmodules/addc/source_windows.go": u}, "FF-SP2", "unsafe-import", "internal/agentmodules/addc/source_windows.go")
@@ -1087,4 +1093,25 @@ func mustEqual(t *testing.T, a, b []string) {
 	if !reflect.DeepEqual(a, b) {
 		t.Errorf("the rule does not read the policy list:\n rule   %v\n policy %v", a, b)
 	}
+}
+
+// FF-SP rule "no sysparm_query by string formatting" (spec e2-10 section 9): the parameter name and the
+// encoded-query syntax are written only by itsm/querybuilder.
+func TestFFSP2SysparmQueryLiteral(t *testing.T) {
+	feat := func(imports, body string) map[string]string {
+		return map[string]string{"internal/modules/itsm/poll/p.go": gofile(imports, body)}
+	}
+	const f = "internal/modules/itsm/poll/p.go"
+	const rule = "sysparm-query-literal"
+	want(t, "url.Values.Set of a formatted query", feat("\t\"fmt\"\n\t\"net/url\"\n", "func f(v url.Values, x string) { v.Set(\"sysparm_query\", fmt.Sprintf(\"sys_id=%s\", x)) }"), "FF-SP2", rule, f)
+	want(t, "query string by concatenation", feat("", "func f(x string) string { return \"?sysparm_query=active=true^sys_id=\" + x }"), "FF-SP2", rule, f)
+	want(t, "url.Values literal", feat("\t\"net/url\"\n", "var v = url.Values{\"sysparm_query\": nil}"), "FF-SP2", rule, f)
+	want(t, "a hand-built encoded query", feat("", "func f(x string) string { return x + \"^ORDERBYsys_updated_on\" }"), "FF-SP2", rule, f)
+	want(t, "a constant of the name", feat("", "const p = \"SYSPARM_QUERY\""), "FF-SP2", rule, f)
+	want(t, "the builder, tests and tools", map[string]string{
+		"internal/modules/itsm/querybuilder/q.go": gofile("", "const p = \"sysparm_query\""),
+		"internal/modules/itsm/poll/p_test.go":    gofile("", "const q = \"sysparm_query\""),
+		"tools/snowstandin/snowtest/h.go":         gofile("", "const q = \"sysparm_query\""),
+	}, "", "", "")
+	want(t, "other parameters are fine", feat("", "const a, b = \"sysparm_fields\", \"sysparm_limit\""), "", "", "")
 }

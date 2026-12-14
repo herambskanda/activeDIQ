@@ -205,3 +205,170 @@ func TestAddForeignKeyUnderForcedRLSNeedsTheWindow(t *testing.T) {
 		}
 	})
 }
+
+// Upgrade proof for the help-desk verify migration (M2b-FIX0, F-M2b-3): a database at the migration before it,
+// with an issued and a verified challenge in two tenants, upgrades through it; the issued one then verifies
+// through helpdesk_cv_verify as the runtime role and the verified one is spent (the UPDATE Authorise runs). The
+// admin role bypasses RLS and the guard's owner check, so it seeds the rows exactly as an old build left them.
+func TestMigration0126UpgradeKeepsOpenChallenges(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		ctx := context.Background()
+		d := s.NewDatabase(t)
+		if err := d.Apply(ctx, sequence(t, func(n string) bool { return n < "0126" })); err != nil {
+			t.Fatal(err)
+		}
+		a, err := d.Admin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer a.Close(ctx)
+		exec := func(q string, args ...any) {
+			t.Helper()
+			if _, err := a.Exec(ctx, q, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mac := func(b byte) []byte {
+			m := make([]byte, 32)
+			for i := range m {
+				m[i] = b
+			}
+			return m
+		}
+		id := func(tenant, kind int) string {
+			return fmt.Sprintf("00000000-0000-4000-8000-%04d%04d0000", tenant, kind)
+		}
+		for i := 0; i < 2; i++ {
+			tid := id(i, 1)
+			exec(`INSERT INTO public.tenants (id, name) VALUES ($1::uuid, 'upgrade')`, tid)
+			ins := func(cid, guid string) {
+				exec(`INSERT INTO public.helpdesk_caller_verifications (tenant_id, id, technician_id, connection_id, object_guid, factor,
+  destination_masked, code_mac, trigger, created_at, expires_at)
+VALUES ($1::uuid, $2::uuid, 'tech', $3::uuid, $4::uuid, 'email_otp', 'j***@example.com', $5, 'sheet_open', clock_timestamp(), clock_timestamp() + interval '4 minutes')`,
+					tid, cid, id(i, 2), guid, mac(byte(7+i)))
+			}
+			ins(id(i, 3), id(i, 4)) // stays issued
+			ins(id(i, 5), id(i, 6)) // will be verified before the upgrade
+			exec(`UPDATE public.helpdesk_caller_verifications SET state = 'verified', attempts = 1, verified_at = clock_timestamp(),
+  authorised_until = clock_timestamp() + interval '5 minutes' WHERE id = $1::uuid`, id(i, 5))
+		}
+		if err := d.Apply(ctx, sequence(t, func(n string) bool { return n >= "0126" })); err != nil {
+			t.Fatalf("upgrade of a database with open challenges: %v", err)
+		}
+		app, err := d.App(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer app.Close(ctx)
+		for i := 0; i < 2; i++ {
+			if _, err := app.Exec(ctx, `SELECT set_config('app.tenant_id', $1, false)`, id(i, 1)); err != nil {
+				t.Fatal(err)
+			}
+			var outcome string
+			if err := app.QueryRow(ctx, `SELECT outcome FROM public.helpdesk_cv_verify($1::uuid, 'tech', $2)`, id(i, 3), mac(byte(7+i))).Scan(&outcome); err != nil || outcome != "verified" {
+				t.Errorf("tenant %d: the open challenge: outcome %q (%v)", i, outcome, err)
+			}
+			tag, err := app.Exec(ctx, `UPDATE public.helpdesk_caller_verifications SET state = 'consumed', consumed_at = clock_timestamp(), consumed_operation = 'op'
+WHERE tenant_id = $1::uuid AND id = $2::uuid AND state = 'verified'`, id(i, 1), id(i, 5))
+			if err != nil || tag.RowsAffected() != 1 {
+				t.Errorf("tenant %d: the verified challenge was not spendable: %v", i, err)
+			}
+		}
+	})
+}
+
+// Upgrade proof for 0130 (M2a-RDN): stored change-history results can hold the DN of an earlier move, so the
+// upgrade expires those runs and their exports in every tenant and leaves every other report's alone.
+func TestMigration0130UpgradeExpiresChangeHistoryResults(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		ctx := context.Background()
+		d := s.NewDatabase(t)
+		if err := d.Apply(ctx, sequence(t, func(n string) bool { return n < "0130" })); err != nil {
+			t.Fatal(err)
+		}
+		a, err := d.Admin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer a.Close(ctx)
+		exec := func(q string, args ...any) {
+			t.Helper()
+			if _, err := a.Exec(ctx, q, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		id := func(tenant, n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%06d%06d", tenant, n) }
+		// seed inserts run n in state st with export 100+n in state xs, through the guarded state edges.
+		seed := func(tid string, tenant, n int, def, st, xs string) {
+			exec(`INSERT INTO public.report_runs (tenant_id, id, definition_id, definition_version, definition_sha256, preset, params,
+  query_hash, scope_fingerprint, runner_account, chain, state, columns)
+VALUES ($1::uuid, $2::uuid, $3, 1, decode(repeat('01', 32), 'hex'), 'p', '{}', decode(repeat('02', 32), 'hex'),
+  decode(repeat('03', 32), 'hex'), $2::uuid, '{}', 'queued', '[]')`, tid, id(tenant, n), def)
+			if st == "succeeded" {
+				exec(`UPDATE public.report_runs SET state = 'running' WHERE tenant_id = $1::uuid AND id = $2::uuid`, tid, id(tenant, n))
+				exec(`UPDATE public.report_runs SET state = 'succeeded', row_count = 0, digest = decode(repeat('04', 32), 'hex'),
+  as_of = now(), expires_at = now() + interval '7 days' WHERE tenant_id = $1::uuid AND id = $2::uuid`, tid, id(tenant, n))
+			}
+			exec(`INSERT INTO public.report_exports (tenant_id, id, run_id, format, state, created_by, chain, blob_key, expires_at)
+VALUES ($1::uuid, $2::uuid, $3::uuid, 'csv', 'queued', $3::uuid, '{}', 'k', now() + interval '7 days')`, tid, id(tenant, 100+n), id(tenant, n))
+			if xs == "succeeded" {
+				exec(`UPDATE public.report_exports SET state = 'running' WHERE tenant_id = $1::uuid AND id = $2::uuid`, tid, id(tenant, 100+n))
+				exec(`UPDATE public.report_exports SET state = 'succeeded', row_count = 0, digest = decode(repeat('04', 32), 'hex'), byte_size = 1,
+  file_sha256 = decode(repeat('05', 32), 'hex'), file_name = 'f', finished_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid`, tid, id(tenant, 100+n))
+			}
+		}
+		for tenant := range 2 {
+			tid := id(tenant, 999)
+			exec(`INSERT INTO public.tenants (id, name) VALUES ($1::uuid, 'upgrade')`, tid)
+			for i, def := range []string{"usr-06", "cmp-03", "grp-05", "ctc-02", "ou-02"} {
+				seed(tid, tenant, i, def, "succeeded", "succeeded")
+			}
+			seed(tid, tenant, 5, "usr-06", "queued", "queued")
+			seed(tid, tenant, 6, "usr-01", "succeeded", "succeeded")
+			seed(tid, tenant, 7, "usr-01", "queued", "queued")
+		}
+		if err := d.Apply(ctx, sequence(t, func(n string) bool { return n >= "0130" })); err != nil {
+			t.Fatalf("upgrade of a database with stored reports: %v", err)
+		}
+		state := func(table, rid string) (st string, due bool) {
+			t.Helper()
+			if err := a.QueryRow(ctx, `SELECT state, COALESCE(expires_at <= now(), false) FROM public.`+table+` WHERE id = $1::uuid`, rid).Scan(&st, &due); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		for tenant := range 2 {
+			for n, want := range []struct {
+				run, export string
+				due         bool
+			}{
+				{"expired", "expired", true}, {"expired", "expired", true}, {"expired", "expired", true}, {"expired", "expired", true},
+				{"expired", "expired", true}, {"queued", "failed", true}, {"succeeded", "succeeded", false}, {"queued", "queued", false},
+			} {
+				if st, _ := state("report_runs", id(tenant, n)); st != want.run {
+					t.Errorf("tenant %d run %d: %s, want %s", tenant, n, st, want.run)
+				}
+				if st, due := state("report_exports", id(tenant, 100+n)); st != want.export || due != want.due {
+					t.Errorf("tenant %d export %d: %s due=%v, want %s due=%v", tenant, n, st, due, want.export, want.due)
+				}
+			}
+		}
+		// Row security is forced again on both tables.
+		for _, table := range []string{"report_runs", "report_exports"} {
+			var forced bool
+			if err := a.QueryRow(ctx, `SELECT relforcerowsecurity FROM pg_class WHERE oid = ('public.' || $1)::regclass`, table).Scan(&forced); err != nil {
+				t.Fatal(err)
+			}
+			if !forced {
+				t.Errorf("%s: row security is no longer forced", table)
+			}
+		}
+		// The guards are back on.
+		if _, err := a.Exec(ctx, `UPDATE public.report_exports SET state = 'succeeded' WHERE id = $1::uuid`, id(0, 100)); err == nil {
+			t.Error("an expired export was revived: report_exports_guard is off")
+		}
+		if _, err := a.Exec(ctx, `UPDATE public.report_runs SET state = 'succeeded' WHERE id = $1::uuid`, id(0, 0)); err == nil {
+			t.Error("an expired run was revived: report_runs_guard is off")
+		}
+	})
+}

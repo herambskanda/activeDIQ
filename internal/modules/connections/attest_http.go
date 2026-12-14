@@ -9,11 +9,13 @@ import (
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
+	"github.com/skenzeriq/activediq/internal/directory/inventory"
 	"github.com/skenzeriq/activediq/internal/modules/connections/api"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
 	"github.com/skenzeriq/activediq/internal/platform/authn/tenantref"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
+	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
@@ -125,6 +127,13 @@ type AttestHandlers struct {
 	Gate     CallbackGate
 	Log      *slog.Logger // nil: slog.Default()
 	DB       TxRunner     // the tenant-scoped reads (getConnectionSummary); nil refuses with 500
+
+	// The connection routes (listConnections to listConnectionHealth). A nil one refuses with 500.
+	Registry  *connection.Registry
+	Lifecycle *connection.LateService
+	Inventory *inventory.Reader
+	Runner    *operation.Runner
+	StepUp    SessionStepUp
 }
 
 var _ api.Handlers = (*AttestHandlers)(nil)

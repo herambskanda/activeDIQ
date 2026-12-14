@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"unicode/utf8"
 
+	"github.com/skenzeriq/activediq/internal/migrationparser/wire"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/export"
 	"github.com/skenzeriq/activediq/internal/platform/store"
@@ -115,6 +116,9 @@ var (
 func Classify(ctx context.Context, tx store.Tx, r Tier0Resolver, seq int, it Item) (Classified, error) {
 	if it.Ref == "" || len([]rune(it.Ref)) > 500 || !kindRe.MatchString(it.Kind) || len([]rune(it.Name)) > 500 {
 		return Classified{}, fmt.Errorf("%w: item %d: ref, kind or name malformed", ErrInvalid, seq)
+	}
+	if it.Kind == wire.KindColumn {
+		return classifyColumn(seq, it), nil
 	}
 	switch it.Declared {
 	case ClassExact, ClassChanged, ClassNotSupported:
