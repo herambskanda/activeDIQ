@@ -25,7 +25,7 @@ func osObject(t *testing.T, db *store.DB, tn tenant.ID, conn, guid, state string
 	t.Helper()
 	err := db.WithTenant(context.Background(), tn, func(ctx context.Context, tx store.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO public.directory_objects (tenant_id, connection_id, object_guid, nc_guid, kind, object_class, ancestry, ancestry_complete, observed_at, state)
-VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'user', 'user', $5::uuid[], $6, now(), $7)`, tn.String(), conn, guid, osNC, ancestry, complete, state)
+VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'user', 'user', $5::uuid[], $6, now(), $7)`, tn.String(), conn, guid, osNC, append([]string{}, ancestry...), complete, state) // no ancestors is {}, never NULL
 		return err
 	})
 	if err != nil {
