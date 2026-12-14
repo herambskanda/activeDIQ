@@ -37,7 +37,6 @@ type ackInput struct {
 }
 
 type ackPayload struct {
-	Tenant    string `json:"tenant"`
 	AlertID   string `json:"alertId"`
 	Principal string `json:"principal"`
 	StepUp    bool   `json:"stepUp"`
@@ -78,7 +77,7 @@ func Acknowledge() (operation.Action, error) {
 			if !operation.IsGUID(in.AlertID) {
 				return nil, ErrNotFound
 			}
-			p := ackPayload{Tenant: pc.Tenant.String(), AlertID: in.AlertID, Principal: string(pc.Actor.Requester.ID), StepUp: in.StepUp}
+			p := ackPayload{AlertID: in.AlertID, Principal: string(pc.Actor.Requester.ID), StepUp: in.StepUp}
 			if err := check(ctx, pc.Tx, pc.Tenant, p); err != nil {
 				return nil, err
 			}
@@ -87,7 +86,6 @@ func Acknowledge() (operation.Action, error) {
 					Target: authority.TargetRef{GUID: in.AlertID, Class: TargetClass},
 					Kind:   string(AcknowledgeActionID),
 					Diff: []operation.Change{
-						{Attribute: "acknowledged_by", After: []string{p.Principal}},
 						{Attribute: "step_up", After: []string{strconv.FormatBool(p.StepUp)}},
 					},
 					Reversibility:       operation.Irreversible,
@@ -97,24 +95,28 @@ func Acknowledge() (operation.Action, error) {
 			}}, nil
 		},
 		Apply: func(ctx context.Context, s step.Step, p operation.TypedStep[ackPayload]) (struct{}, error) {
-			t, err := tenant.Parse(p.Payload.Tenant)
+			t, err := rbac.TenantOfTx(ctx, s.Tx())
 			if err != nil {
-				return struct{}{}, fmt.Errorf("%w: tenant", operation.ErrInvalid)
+				return struct{}{}, err
 			}
 			if err := check(ctx, s.Tx(), t, p.Payload); err != nil {
 				return struct{}{}, err
 			}
 			if _, err := s.Tx().Exec(ctx, `INSERT INTO public.security_alert_acks (tenant_id, alert_id, principal_id, step_up)
 VALUES ($1::uuid, $2::uuid, $3, $4) ON CONFLICT (tenant_id, alert_id, principal_id) DO NOTHING`,
-				p.Payload.Tenant, p.Payload.AlertID, p.Payload.Principal, p.Payload.StepUp); err != nil {
+				t.String(), p.Payload.AlertID, p.Payload.Principal, p.Payload.StepUp); err != nil {
 				return struct{}{}, fmt.Errorf("securityalerts: acknowledging: %w", err)
 			}
 			return struct{}{}, nil
 		},
 		Verify: func(ctx context.Context, s step.Step, p operation.TypedStep[ackPayload], _ struct{}) (operation.Verdict, error) {
+			t, err := rbac.TenantOfTx(ctx, s.Tx())
+			if err != nil {
+				return operation.Verdict{}, err
+			}
 			var n int
 			if err := s.Tx().QueryRow(ctx, `SELECT count(*) FROM public.security_alert_acks
-WHERE tenant_id = $1::uuid AND alert_id = $2::uuid AND principal_id = $3`, p.Payload.Tenant, p.Payload.AlertID, p.Payload.Principal).Scan(&n); err != nil {
+WHERE tenant_id = $1::uuid AND alert_id = $2::uuid AND principal_id = $3`, t.String(), p.Payload.AlertID, p.Payload.Principal).Scan(&n); err != nil {
 				return operation.Verdict{}, err
 			}
 			if n != 1 {
