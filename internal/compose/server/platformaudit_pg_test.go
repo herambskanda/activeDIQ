@@ -71,15 +71,7 @@ func TestInstallationAuditorRecords(t *testing.T) {
 		if c, u := audittest.Events(t, r.d, audit.Kind(keys.ActionCreate)), audittest.Events(t, r.d, audit.Kind(keys.ActionUnseal)); c != 1 || u != 1 {
 			t.Fatalf("after the caller rolled back: create=%d unseal=%d, want 1 and 1", c, u)
 		}
-		adm, err := r.d.Admin(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer adm.Close(ctx)
-		var envelope []byte
-		if err := adm.QueryRow(ctx, `SELECT envelope FROM public.platform_audit_event WHERE kind = $1`, keys.ActionCreate).Scan(&envelope); err != nil {
-			t.Fatal(err)
-		}
+		envelope := audittest.Envelope(t, r.d, keys.ActionCreate)
 		env, err := chain.ParseEnvelope(envelope)
 		if err != nil {
 			t.Fatal(err)

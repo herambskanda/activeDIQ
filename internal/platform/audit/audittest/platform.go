@@ -41,6 +41,13 @@ func Unsigned(t testing.TB, d *storetest.Database, kind audit.Kind) (n int) {
 	return n
 }
 
+// Envelope returns the stored envelope of the one platform event of a kind.
+func Envelope(t testing.TB, d *storetest.Database, kind audit.Kind) (envelope []byte) {
+	t.Helper()
+	scan(t, d, []any{&envelope}, `SELECT envelope FROM public.platform_audit_event WHERE kind = $1`, kind)
+	return envelope
+}
+
 func scan(t testing.TB, d *storetest.Database, dest []any, query string, args ...any) {
 	t.Helper()
 	ctx := context.Background()
