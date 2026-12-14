@@ -286,8 +286,15 @@ func (p Populator) applyPatches(ctx context.Context, tx store.Tx, c PatchCycle) 
 			touched = append(touched, creates[i].Object)
 		}
 	}
+	var record bool
+	var newKeys []string
+	if len(updates) > 0 {
+		if record, newKeys, err = historyGate(ctx, tx, c.Connection); err != nil {
+			return out, err
+		}
+	}
 	for _, pt := range updates {
-		n, err := pt.write(ctx, tx, c.Connection, c.Observed, c.ObservedDSA)
+		n, err := pt.write(ctx, tx, c.Connection, c.Observed, c.ObservedDSA, record, newKeys)
 		if err != nil {
 			return out, err
 		}
@@ -569,7 +576,8 @@ func bitIf(o Opt[time.Time], bit InputsRead) InputsRead {
 }
 
 // write applies the patch to its stored row and reports the rows affected (0: the row is newer).
-func (pt *Patch) write(ctx context.Context, tx store.Tx, connection ConnectionID, observed time.Time, dsa string) (int64, error) {
+func (pt *Patch) write(ctx context.Context, tx store.Tx, connection ConnectionID, observed time.Time, dsa string,
+	record bool, newKeys []string) (int64, error) {
 	clear, set, err := pt.bagUpdate()
 	if err != nil {
 		return 0, err
@@ -618,7 +626,7 @@ func (pt *Patch) write(ctx context.Context, tx store.Tx, connection ConnectionID
 		lockSet, lock, pwdSet, pwd, expSet, exp, logSet, logon, int16(read),
 		pt.HasSPN.Set, pt.HasSPN.Value,
 		clear, string(set),
-		observed.UTC(), dsa)
+		observed.UTC(), dsa, record, noiseAttributes, newKeys, credentialAttributes, permissionAttributes)
 	if err != nil {
 		return 0, writeErr("patch object", err)
 	}
@@ -631,8 +639,12 @@ func (pt *Patch) write(ctx context.Context, tx store.Tx, connection ConnectionID
 // patchSQL: every column is written only under its own flag, so a patch that names displayName leaves the
 // rest of the row as it is. A recycled object never goes back to deleted or live (past the deleted-object
 // lifetime it is not restorable), whichever order two reports of it arrive in. The unqualified NC head and the
-// chain are not touched here: settleChain derives them from the stored parent.
-const patchSQL = `UPDATE public.directory_objects d SET
+// chain are not touched here: settleChain derives them from the stored parent. The change history is written by
+// the same statement (historyChanges), as for upsertObjectSQL: a feed change is history like any other. It
+// returns one row when the object was written.
+const patchSQL = `WITH ` + historyOldRow + `,
+	ins AS (
+	UPDATE public.directory_objects d SET
 		nc_guid = $3::uuid,
 		kind = CASE WHEN $4::boolean THEN $5 ELSE d.kind END,
 		object_class = CASE WHEN $4::boolean THEN $6 ELSE d.object_class END,
@@ -660,7 +672,11 @@ const patchSQL = `UPDATE public.directory_objects d SET
 		observed_at = $46::timestamptz,
 		observed_dsa = CASE WHEN $47::text <> '' THEN $47::text ELSE d.observed_dsa END
 	WHERE d.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND d.connection_id = $1::uuid
-	AND d.object_guid = $2::uuid AND d.observed_at <= $46::timestamptz`
+	AND d.object_guid = $2::uuid AND d.observed_at <= $46::timestamptz
+	RETURNING ` + historyNewRow + `),
+	h AS (SELECT $48::boolean AS record, $49::text[] AS noise, $50::text[] AS new_keys, $51::text[] AS cred, $52::text[] AS perm),
+	` + historyChanges + `
+	SELECT 1 FROM ins`
 
 // chainSQL derives the chain of one row from the stored row of its parent, the rule of upsertObjectSQL:
 // the row is complete when it is its naming context's head, or a child of the head with the chain [head], or

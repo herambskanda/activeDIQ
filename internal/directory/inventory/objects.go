@@ -444,33 +444,14 @@ func (p Populator) Populate(ctx context.Context, tx store.Tx, connection Connect
 		attrs[i] = b
 	}
 
-	// History is recorded for AD only, and only once the connection has a completed pass: the first full
-	// pass is the baseline, not a flood of "created" rows (directory_object_changes).
-	record := false
-	if !entra {
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.nc_sync_passes
-			WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND last_pass_at IS NOT NULL)`,
-			string(connection)).Scan(&record); err != nil {
-			return out, writeErr("history baseline", err)
-		}
-	}
-
-	// Keys introduced by a sync set newer than the one the connection last completed a pass with: their
-	// first appearance in an object's bag is the sync set growing, not an edit (T-2018).
+	// History is recorded for AD only.
+	var record bool
 	newKeys := []string{}
-	if record {
-		var prev int
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(min(sync_set_version), $2::integer) FROM public.nc_sync_passes
-			WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND last_pass_at IS NOT NULL`,
-			string(connection), syncSetVersion).Scan(&prev); err != nil {
-			return out, writeErr("sync set version", err)
+	if !entra {
+		var err error
+		if record, newKeys, err = historyGate(ctx, tx, connection); err != nil {
+			return out, err
 		}
-		for k, v := range keysIntroduced {
-			if v > prev {
-				newKeys = append(newKeys, k)
-			}
-		}
-		sort.Strings(newKeys)
 	}
 
 	// The search keys of the objects this call wrote, replaced in this transaction after the loop.
@@ -607,6 +588,36 @@ func (p Populator) Populate(ctx context.Context, tx store.Tx, connection Connect
 	return out, nil
 }
 
+// historyGate says whether changes to an AD connection's objects are recorded now: only once the connection has
+// a completed pass, so the first full pass is the baseline, not a flood of "created" rows. newKeys are the bag
+// keys introduced by a sync set newer than the one the connection last completed a pass with: their first
+// appearance in an object's bag is the sync set growing, not an edit (T-2018). Every writer that records
+// history (Populate and the feed patch) asks it.
+func historyGate(ctx context.Context, tx store.Tx, connection ConnectionID) (record bool, newKeys []string, err error) {
+	newKeys = []string{}
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.nc_sync_passes
+		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND last_pass_at IS NOT NULL)`,
+		string(connection)).Scan(&record); err != nil {
+		return false, nil, writeErr("history baseline", err)
+	}
+	if !record {
+		return false, newKeys, nil
+	}
+	var prev int
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(min(sync_set_version), $2::integer) FROM public.nc_sync_passes
+		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND last_pass_at IS NOT NULL`,
+		string(connection), syncSetVersion).Scan(&prev); err != nil {
+		return false, nil, writeErr("sync set version", err)
+	}
+	for k, v := range keysIntroduced {
+		if v > prev {
+			newKeys = append(newKeys, k)
+		}
+	}
+	sort.Strings(newKeys)
+	return true, newKeys, nil
+}
+
 // noiseAttributes is the automatic-update set of reports-2-second-slice §4.1 rule 2: logon and
 // bad-password state, lockout and housekeeping, computer-driven updates. A change is automatic only
 // when every attribute it touched is listed (names are those of the stored attributes bag and typed
@@ -646,9 +657,89 @@ type written struct {
 	closureChanged bool
 }
 
+// The change history (directory_object_changes) is written inside the statement that writes the object, so both
+// writers of an object's content, upsertObjectSQL and patchSQL, are built from the three constants below. A
+// statement that uses them takes the connection as $1 and the object as $2, starts with historyOldRow, names its
+// write ins and returns historyNewRow from it, defines h (record, noise, new_keys, cred, perm) and then appends
+// historyChanges, which diffs the stored row before the write against the row as written.
+
+// historyOldRow is the row before the write, read in the same statement. It is read without FOR UPDATE, which
+// would skip the row the same statement then updates.
+const historyOldRow = `old AS (
+		SELECT true AS present, parent_guid, ancestry, ancestry_complete, state, rdn, dn, sam_account_name, upn, display_name, enabled,
+			user_account_control, primary_group_id, lockout_time, pwd_last_set, account_expires, last_logon_timestamp, spn_present, attributes,
+			inputs_read, observed_at, kind, sid
+		FROM public.directory_objects
+		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND object_guid = $2::uuid)`
+
+// historyNewRow is what the write returns (its table aliased d): the columns historyChanges and the caller read.
+const historyNewRow = `d.connection_id, d.object_guid, d.kind, d.state, d.parent_guid, d.ancestry, d.ancestry_complete, d.rdn, d.dn,
+			d.sam_account_name, d.upn, d.display_name, d.user_account_control, d.primary_group_id, d.lockout_time, d.pwd_last_set,
+			d.account_expires, d.last_logon_timestamp, d.spn_present, d.attributes, d.inputs_read, d.observed_at`
+
+// historyChanges appends the change rows of one write. It takes no placeholder of its own.
+const historyChanges = `	chg AS (
+		INSERT INTO public.directory_object_changes (tenant_id, connection_id, object_guid, change_kind, object_kind, attributes_changed,
+			automatic_only, name, sam_account_name, dn, observed_at, operation_id, operation_principal)
+		SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, ins.connection_id, ins.object_guid, rw.kind, ins.kind, rw.attrs,
+			rw.kind = 'edited' AND cardinality(rw.attrs) > 0 AND rw.attrs <@ h.noise,
+			COALESCE(NULLIF(c.sam, ''), NULLIF(c.disp, ''), c.rdn, ''), COALESCE(c.sam, ''), COALESCE(c.dn, ''), ins.observed_at,
+			op.operation_id, op.principal
+		FROM ins
+		CROSS JOIN h
+		LEFT JOIN old ON true
+		CROSS JOIN LATERAL (SELECT COALESCE(old.present, false) AS had, ins.state IN ('deleted', 'recycled', 'purged') AS gone,
+			COALESCE(old.state, '') IN ('deleted', 'recycled', 'purged') AS was_gone) st
+		CROSS JOIN LATERAL (SELECT ARRAY(SELECT DISTINCT k FROM unnest(
+				ARRAY(SELECT k FROM (SELECT jsonb_object_keys(old.attributes) AS k UNION SELECT jsonb_object_keys(ins.attributes)) s
+					WHERE (old.attributes -> k) IS DISTINCT FROM (ins.attributes -> k)
+						AND NOT (old.present AND (old.attributes -> k) IS NULL AND k = ANY(h.new_keys)))
+				|| array_remove(ARRAY[
+					CASE WHEN old.sam_account_name IS DISTINCT FROM ins.sam_account_name THEN 'sAMAccountName' END,
+					CASE WHEN old.upn IS DISTINCT FROM ins.upn THEN 'userPrincipalName' END,
+					CASE WHEN old.display_name IS DISTINCT FROM ins.display_name THEN 'displayName' END,
+					CASE WHEN old.user_account_control IS DISTINCT FROM ins.user_account_control THEN 'userAccountControl' END,
+					CASE WHEN old.primary_group_id IS DISTINCT FROM ins.primary_group_id THEN 'primaryGroupID' END,
+					CASE WHEN old.lockout_time IS DISTINCT FROM ins.lockout_time THEN 'lockoutTime' END,
+					CASE WHEN old.pwd_last_set IS DISTINCT FROM ins.pwd_last_set THEN 'pwdLastSet' END,
+					CASE WHEN old.account_expires IS DISTINCT FROM ins.account_expires THEN 'accountExpires' END,
+					CASE WHEN old.last_logon_timestamp IS DISTINCT FROM ins.last_logon_timestamp THEN 'lastLogonTimestamp' END,
+					CASE WHEN old.spn_present IS DISTINCT FROM ins.spn_present THEN 'servicePrincipalName' END
+				], NULL)) AS k ORDER BY k) AS attrs) d
+		CROSS JOIN LATERAL (SELECT COALESCE(old.present AND (old.inputs_read & 2) = 0, false) OR (ins.inputs_read & 2) = 0 AS pwd_unread) unr
+		CROSS JOIN LATERAL (SELECT
+				ARRAY(SELECT a FROM unnest(d.attrs) a WHERE a = ANY(h.cred) AND NOT (a = 'pwdLastSet' AND unr.pwd_unread)) AS cred,
+				ARRAY(SELECT a FROM unnest(d.attrs) a WHERE a = ANY(h.perm)) AS perm,
+				ARRAY(SELECT a FROM unnest(d.attrs) a WHERE a = 'pwdLastSet' AND unr.pwd_unread) AS unk,
+				ARRAY(SELECT a FROM unnest(d.attrs) a WHERE a <> ALL(h.cred) AND a <> ALL(h.perm)) AS ord) cl
+		CROSS JOIN LATERAL (SELECT CASE
+				WHEN NOT st.had THEN CASE WHEN NOT st.gone THEN 'created' END
+				WHEN st.gone THEN CASE WHEN NOT st.was_gone THEN 'deleted' END
+				WHEN st.was_gone THEN NULL
+				WHEN old.parent_guid IS DISTINCT FROM ins.parent_guid THEN 'moved'
+				WHEN old.rdn IS DISTINCT FROM ins.rdn THEN 'renamed'
+				WHEN cardinality(d.attrs) > 0 THEN 'edited' END AS kind) k0
+		CROSS JOIN LATERAL (SELECT k0.kind,
+				CASE WHEN k0.kind = 'deleted' THEN '{}'::text[] WHEN k0.kind = 'created' THEN '{}'::text[] ELSE cl.ord END AS attrs,
+				CASE WHEN k0.kind = 'deleted' THEN old.sam_account_name ELSE ins.sam_account_name END AS sam,
+				CASE WHEN k0.kind = 'deleted' THEN old.display_name ELSE ins.display_name END AS disp,
+				CASE WHEN k0.kind = 'deleted' THEN old.rdn ELSE ins.rdn END AS rdn,
+				CASE WHEN k0.kind = 'deleted' THEN old.dn ELSE ins.dn END AS dn) c
+		-- One row per class of change: the ordinary row (kind of the change, ordinary attributes) and, for a
+		-- change of an existing live object, a credential, a permissions and an unknown row when it touched
+		-- such an attribute. A change no row of which can be classified is never guessed (unknown).
+		CROSS JOIN LATERAL (SELECT r.kind, r.attrs FROM (VALUES (c.kind, c.attrs), ('credential', cl.cred), ('permissions', cl.perm), ('unknown', cl.unk)) AS r(kind, attrs)
+			WHERE (r.kind = c.kind AND (c.kind <> 'edited' OR cardinality(r.attrs) > 0))
+				OR (r.kind IN ('credential', 'permissions', 'unknown') AND c.kind IN ('edited', 'moved', 'renamed') AND cardinality(r.attrs) > 0)) rw
+		LEFT JOIN LATERAL public.inventory_operation_link(ins.connection_id, ins.object_guid, COALESCE(old.observed_at, '-infinity'::timestamptz), ins.observed_at, rw.kind, rw.attrs,
+			(SELECT COALESCE(jsonb_object_agg(lower(j.key), j.value), '{}'::jsonb) FROM jsonb_each(ins.attributes) j)
+				|| jsonb_build_object('samaccountname', to_jsonb(ins.sam_account_name), 'userprincipalname', to_jsonb(ins.upn), 'displayname', to_jsonb(ins.display_name),
+					'useraccountcontrol', to_jsonb(ins.user_account_control::text), 'primarygroupid', to_jsonb(ins.primary_group_id::text)),
+			ins.pwd_last_set) op ON true
+		WHERE h.record AND c.kind IS NOT NULL)`
+
 // upsertObjectSQL writes one row and reports what changed against the stored one (read in the same
-// statement, so it is the value before this write; it is read without FOR UPDATE, which would skip the
-// row the same statement then updates). ancestry_complete is derived here from the database,
+// statement, historyOldRow). ancestry_complete is derived here from the database,
 // never taken from the observation (reports.md §4.5): true only when
 //   - the row is the NC head itself (no parent, nc_guid = object_guid, empty chain), or
 //   - its parent is its NC head (parent = nc_guid) and the chain is exactly [parent], or
@@ -656,12 +747,7 @@ type written struct {
 //
 // A row with no parent and no NC (Entra) has no chain to be complete about, and is false. A stale
 // observation matches no row and returns no rows.
-const upsertObjectSQL = `WITH old AS (
-		SELECT true AS present, parent_guid, ancestry, ancestry_complete, state, rdn, dn, sam_account_name, upn, display_name, enabled,
-			user_account_control, primary_group_id, lockout_time, pwd_last_set, account_expires, last_logon_timestamp, spn_present, attributes,
-			inputs_read, observed_at, kind, sid
-		FROM public.directory_objects
-		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND object_guid = $2::uuid),
+const upsertObjectSQL = `WITH ` + historyOldRow + `,
 	ins AS (
 		INSERT INTO public.directory_objects AS d (tenant_id, connection_id, object_guid, nc_guid, kind, object_class,
 			parent_guid, ancestry, dn, rdn, sid, sam_account_name, upn, display_name, enabled, lockout_time, pwd_last_set, account_expires,
@@ -699,65 +785,9 @@ const upsertObjectSQL = `WITH old AS (
 			cluster_spn = EXCLUDED.cluster_spn,
 			cloud_seen_at = GREATEST(d.cloud_seen_at, EXCLUDED.cloud_seen_at)
 		WHERE d.observed_at <= EXCLUDED.observed_at
-		RETURNING (xmax = 0) AS inserted, d.parent_guid, d.ancestry, d.ancestry_complete),
-	chg AS (
-		INSERT INTO public.directory_object_changes (tenant_id, connection_id, object_guid, change_kind, object_kind, attributes_changed,
-			automatic_only, name, sam_account_name, dn, observed_at, operation_id, operation_principal)
-		SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2::uuid, rw.kind, $4::text, rw.attrs,
-			rw.kind = 'edited' AND cardinality(rw.attrs) > 0 AND rw.attrs <@ $39::text[],
-			COALESCE(NULLIF(c.sam, ''), NULLIF(c.disp, ''), c.rdn, ''), COALESCE(c.sam, ''), COALESCE(c.dn, ''), $22::timestamptz,
-			op.operation_id, op.principal
-		FROM ins
-		LEFT JOIN old ON true
-		CROSS JOIN LATERAL (SELECT COALESCE(old.present, false) AS had, $25::text IN ('deleted', 'recycled', 'purged') AS gone,
-			COALESCE(old.state, '') IN ('deleted', 'recycled', 'purged') AS was_gone) st
-		CROSS JOIN LATERAL (SELECT ARRAY(SELECT DISTINCT k FROM unnest(
-				ARRAY(SELECT k FROM (SELECT jsonb_object_keys(old.attributes) AS k UNION SELECT jsonb_object_keys($19::jsonb)) s
-					WHERE (old.attributes -> k) IS DISTINCT FROM ($19::jsonb -> k)
-						AND NOT (old.present AND (old.attributes -> k) IS NULL AND k = ANY($42::text[])))
-				|| array_remove(ARRAY[
-					CASE WHEN old.sam_account_name IS DISTINCT FROM $11::text THEN 'sAMAccountName' END,
-					CASE WHEN old.upn IS DISTINCT FROM $12::text THEN 'userPrincipalName' END,
-					CASE WHEN old.display_name IS DISTINCT FROM $13::text THEN 'displayName' END,
-					CASE WHEN old.user_account_control IS DISTINCT FROM $31::bigint THEN 'userAccountControl' END,
-					CASE WHEN old.primary_group_id IS DISTINCT FROM $32::bigint THEN 'primaryGroupID' END,
-					CASE WHEN old.lockout_time IS DISTINCT FROM $15::timestamptz THEN 'lockoutTime' END,
-					CASE WHEN old.pwd_last_set IS DISTINCT FROM $16::timestamptz THEN 'pwdLastSet' END,
-					CASE WHEN old.account_expires IS DISTINCT FROM $17::timestamptz THEN 'accountExpires' END,
-					CASE WHEN old.last_logon_timestamp IS DISTINCT FROM $33::timestamptz THEN 'lastLogonTimestamp' END,
-					CASE WHEN old.spn_present IS DISTINCT FROM $34::boolean THEN 'servicePrincipalName' END
-				], NULL)) AS k ORDER BY k) AS attrs) d
-		CROSS JOIN LATERAL (SELECT COALESCE(old.present AND (old.inputs_read & 2) = 0, false) OR ($35::smallint & 2) = 0 AS pwd_unread) unr
-		CROSS JOIN LATERAL (SELECT
-				ARRAY(SELECT a FROM unnest(d.attrs) a WHERE a = ANY($43::text[]) AND NOT (a = 'pwdLastSet' AND unr.pwd_unread)) AS cred,
-				ARRAY(SELECT a FROM unnest(d.attrs) a WHERE a = ANY($44::text[])) AS perm,
-				ARRAY(SELECT a FROM unnest(d.attrs) a WHERE a = 'pwdLastSet' AND unr.pwd_unread) AS unk,
-				ARRAY(SELECT a FROM unnest(d.attrs) a WHERE a <> ALL($43::text[]) AND a <> ALL($44::text[])) AS ord) cl
-		CROSS JOIN LATERAL (SELECT CASE
-				WHEN NOT st.had THEN CASE WHEN NOT st.gone THEN 'created' END
-				WHEN st.gone THEN CASE WHEN NOT st.was_gone THEN 'deleted' END
-				WHEN st.was_gone THEN NULL
-				WHEN old.parent_guid IS DISTINCT FROM $6::uuid THEN 'moved'
-				WHEN old.rdn IS DISTINCT FROM $9::text THEN 'renamed'
-				WHEN cardinality(d.attrs) > 0 THEN 'edited' END AS kind) k0
-		CROSS JOIN LATERAL (SELECT k0.kind,
-				CASE WHEN k0.kind = 'deleted' THEN '{}'::text[] WHEN k0.kind = 'created' THEN '{}'::text[] ELSE cl.ord END AS attrs,
-				CASE WHEN k0.kind = 'deleted' THEN old.sam_account_name ELSE $11::text END AS sam,
-				CASE WHEN k0.kind = 'deleted' THEN old.display_name ELSE $13::text END AS disp,
-				CASE WHEN k0.kind = 'deleted' THEN old.rdn ELSE $9::text END AS rdn,
-				CASE WHEN k0.kind = 'deleted' THEN old.dn ELSE $8::text END AS dn) c
-		-- One row per class of change: the ordinary row (kind of the change, ordinary attributes) and, for a
-		-- change of an existing live object, a credential, a permissions and an unknown row when it touched
-		-- such an attribute. A change no row of which can be classified is never guessed (unknown).
-		CROSS JOIN LATERAL (SELECT r.kind, r.attrs FROM (VALUES (c.kind, c.attrs), ('credential', cl.cred), ('permissions', cl.perm), ('unknown', cl.unk)) AS r(kind, attrs)
-			WHERE (r.kind = c.kind AND (c.kind <> 'edited' OR cardinality(r.attrs) > 0))
-				OR (r.kind IN ('credential', 'permissions', 'unknown') AND c.kind IN ('edited', 'moved', 'renamed') AND cardinality(r.attrs) > 0)) rw
-		LEFT JOIN LATERAL public.inventory_operation_link($1::uuid, $2::uuid, COALESCE(old.observed_at, '-infinity'::timestamptz), $22::timestamptz, rw.kind, rw.attrs,
-			(SELECT COALESCE(jsonb_object_agg(lower(j.key), j.value), '{}'::jsonb) FROM jsonb_each($19::jsonb) j)
-				|| jsonb_build_object('samaccountname', to_jsonb($11::text), 'userprincipalname', to_jsonb($12::text), 'displayname', to_jsonb($13::text),
-					'useraccountcontrol', to_jsonb($31::bigint::text), 'primarygroupid', to_jsonb($32::bigint::text)),
-			$16::timestamptz) op ON true
-		WHERE $38::boolean AND c.kind IS NOT NULL)
+		RETURNING (xmax = 0) AS inserted, ` + historyNewRow + `),
+	h AS (SELECT $38::boolean AS record, $39::text[] AS noise, $42::text[] AS new_keys, $43::text[] AS cred, $44::text[] AS perm),
+` + historyChanges + `
 	SELECT ins.inserted,
 		COALESCE((SELECT o.parent_guid IS DISTINCT FROM ins.parent_guid OR o.ancestry <> ins.ancestry FROM old o), false),
 		COALESCE((SELECT o.ancestry_complete <> ins.ancestry_complete FROM old o), false),
