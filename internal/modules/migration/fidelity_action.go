@@ -70,7 +70,7 @@ func RecordFidelity(r Tier0Resolver) (operation.Action, error) {
 			switch {
 			case !found:
 				return nil, &operation.PlanRefusal{Code: "no_such_job", Target: target}
-			case st != "running":
+			case st != "running" && (st != "quarantined" || !columnsOnly(in.Items)):
 				return nil, &operation.PlanRefusal{Code: "job_not_running", Target: target}
 			}
 			byClass, _, err := counts(ctx, pc.Tx, in.JobID)

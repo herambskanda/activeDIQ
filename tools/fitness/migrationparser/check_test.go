@@ -35,9 +35,10 @@ func serverOnly() map[string]string {
 // full is a tree with every part landed and clean.
 func full() map[string]string {
 	m := serverOnly()
-	m["internal/modules/migration/parserhost/host.go"] = "package parserhost\n\nimport (\n\t\"os/exec\"\n\n\t\"fx/internal/migrationparser/wire\"\n)\n\nvar _ = wire.Frame{}\n\nfunc start(bin string) *exec.Cmd { return exec.Command(bin, \"--stdio\") }\n"
-	m["internal/modules/migration/parserhost/isolate_linux.go"] = "//go:build linux\n\npackage parserhost\n\nvar cg = []string{\"memory.max\", \"pids.max\", \"cpu.max\", \"cgroup.kill\"}\n"
-	m["internal/modules/migration/parserhost/isolate_windows.go"] = "//go:build windows\n\npackage parserhost\n\nvar jo = []string{\"JOB_OBJECT_LIMIT_PROCESS_MEMORY\", \"JOB_OBJECT_LIMIT_ACTIVE_PROCESS\", \"JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE\"}\n"
+	m["internal/modules/migration/parserhost/host.go"] = "package parserhost\n\nimport (\n\t\"fx/internal/migrationparser/wire\"\n\t\"fx/internal/platform/proc\"\n)\n\nvar _ = wire.Frame{}\n\nvar _ = proc.StartParser\n"
+	m["internal/platform/proc/proc.go"] = "package proc\n\nimport \"os/exec\"\n\nfunc StartParser(bin string) *exec.Cmd { return exec.Command(bin, \"--stdio\") }\n"
+	m["internal/platform/proc/parser_linux.go"] = "//go:build linux\n\npackage proc\n\nvar cg = []string{\"memory.max\", \"pids.max\", \"cpu.max\", \"cgroup.kill\"}\n"
+	m["internal/platform/proc/parser_windows.go"] = "//go:build windows\n\npackage proc\n\nvar jo = []string{\"JOB_OBJECT_LIMIT_PROCESS_MEMORY\", \"JOB_OBJECT_LIMIT_ACTIVE_PROCESS\", \"JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE\"}\n"
 	m["internal/migrationparser/wire/wire.go"] = "package wire\n\ntype Frame struct{}\n"
 	m["internal/migrationparser/csv/csv.go"] = "package csvp\n\nimport \"encoding/csv\"\n\nvar _ = csv.NewReader\n"
 	m["cmd/migration-parser/main.go"] = "package main\n\nimport \"os\"\n\nfunc main() { _ = os.Stdin }\n"
@@ -128,6 +129,63 @@ func TestMP2_ParserSandbox(t *testing.T) {
 	}
 }
 
+func TestMZ1_WaitsForAFormatParserNotTheSkeleton(t *testing.T) {
+	f := full()
+	for _, p := range []string{"internal/migrationparser/csv/csv.go", "internal/migrationparser/fuzz_test.go", "tools/ci/ci.mk"} {
+		delete(f, p)
+	}
+	f["internal/migrationparser/serve.go"] = "package migrationparser\n"
+	vs, pending := run(t, f)
+	if len(vs) != 0 || !strings.Contains(strings.Join(pending, "\n"), "MZ1") {
+		t.Fatalf("violations %q, pending %q", vs, pending)
+	}
+	for path, body := range map[string]string{
+		"internal/migrationparser/html/html.go": "package htmlp\n",
+		"internal/migrationparser/csv.go":       "package migrationparser\n\nimport _ \"encoding/csv\"\n",
+		"cmd/migration-parser/xlsx.go":          "package main\n\nimport _ \"archive/zip\"\n",
+	} {
+		f[path] = body
+		vs, _ = run(t, f)
+		wantRule(t, vs, "MZ1")
+		delete(f, path)
+	}
+}
+
+func TestMP2_RepositoryImportsAreTheWireOnly(t *testing.T) {
+	for _, imp := range []string{"fx/internal/platform/store", "fx/internal/platform/secret", "fx/internal/modules/migration"} {
+		f := full()
+		f["internal/migrationparser/csv/bad.go"] = "package csvp\n\nimport _ \"" + imp + "\"\n"
+		vs, _ := run(t, f)
+		wantRule(t, vs, "MP2")
+	}
+	f := full()
+	f["internal/migrationparser/csv/ok.go"] = "package csvp\n\nimport _ \"fx/internal/migrationparser/wire\"\n"
+	f["cmd/migration-parser/ok.go"] = "package main\n\nimport _ \"fx/internal/migrationparser\"\n"
+	if vs, _ := run(t, f); len(vs) != 0 {
+		t.Fatalf("%q", vs)
+	}
+}
+
+func TestDotImportsAliasesAndStartProcess(t *testing.T) {
+	cases := map[string]struct{ path, body, rule string }{
+		"parser dot os":       {"internal/migrationparser/csv/bad.go", "package csvp\n\nimport . \"os\"\n\nvar _ = Create\n", "MP2"},
+		"module dot os":       {"internal/modules/migration/bad.go", "package migration\n\nimport . \"os\"\n\nvar _ = Getpid\n", "MP3"},
+		"host dot exec":       {"internal/modules/migration/parserhost/bad.go", "package parserhost\n\nimport . \"os/exec\"\n\nvar _ = Command(\"sh\")\n", "MP3"},
+		"host aliased shell":  {"internal/modules/migration/parserhost/bad.go", "package parserhost\n\nimport x \"os/exec\"\n\nvar _ = x.Command(\"sh\", \"-c\", \"y\")\n", "MP3"},
+		"module StartProcess": {"internal/modules/migration/bad.go", "package migration\n\nimport o \"os\"\n\nvar _ = o.StartProcess\n", "MP3"},
+	}
+	for name, c := range cases {
+		f := full()
+		f[c.path] = c.body
+		vs, _ := run(t, f)
+		if len(vs) == 0 {
+			t.Errorf("%s: no violation", name)
+			continue
+		}
+		wantRule(t, vs, c.rule)
+	}
+}
+
 func TestMP3_ScriptExecutionRoutes(t *testing.T) {
 	for _, imp := range []string{"plugin", "text/template", "html/template", "github.com/dop251/goja", "github.com/traefik/yaegi/interp"} {
 		f := full()
@@ -138,26 +196,57 @@ func TestMP3_ScriptExecutionRoutes(t *testing.T) {
 	f := full()
 	f["internal/modules/migration/other.go"] = "package migration\n\nimport _ \"os/exec\"\n"
 	vs, _ := run(t, f)
-	wantRule(t, vs, "MP3") // os/exec only in parserhost
-	f = full()
-	f["internal/modules/migration/parserhost/sh.go"] = "package parserhost\n\nimport \"os/exec\"\n\nvar _ = exec.Command(\"sh\", \"-c\", \"x\")\n"
-	vs, _ = run(t, f)
-	wantRule(t, vs, "MP3")
+	wantRule(t, vs, "MP3") // os/exec only in platform/proc
+	for path, body := range map[string]string{
+		"internal/modules/migration/parserhost/sh.go": "package parserhost\n\nimport \"os/exec\"\n",
+		"internal/platform/proc/sh.go":                "package proc\n\nimport \"os/exec\"\n\nvar _ = exec.Command(\"sh\", \"-c\", \"x\")\n",
+	} {
+		f = full()
+		f[path] = body
+		vs, _ = run(t, f)
+		wantRule(t, vs, "MP3")
+	}
+}
+
+func TestMP3_OnlyTheHostStartsTheParser(t *testing.T) {
+	for name, body := range map[string]string{
+		"plain":      "import \"fx/internal/platform/proc\"\n\nvar _ = proc.StartParser\n",
+		"aliased":    "import p \"fx/internal/platform/proc\"\n\nvar _ = p.StartParser\n",
+		"dot import": "import . \"fx/internal/platform/proc\"\n\nvar _ = StartParser\n",
+	} {
+		f := full()
+		f["internal/modules/objects/x.go"] = "package objects\n\n" + body
+		vs, _ := run(t, f)
+		if len(vs) == 0 {
+			t.Errorf("%s: no violation", name)
+			continue
+		}
+		wantRule(t, vs, "MP3")
+	}
+	f := full()
+	f["cmd/server/main.go"] = "package main\n\nimport \"fx/internal/platform/proc\"\n\nvar _ = proc.Stage\n"
+	if vs, _ := run(t, f); len(vs) != 0 {
+		t.Fatalf("the launcher stage is not a start of the parser: %q", vs)
+	}
 }
 
 func TestMP4_HostNeedsBothIsolations(t *testing.T) {
 	f := full()
-	delete(f, "internal/modules/migration/parserhost/isolate_windows.go")
+	delete(f, "internal/platform/proc/parser_windows.go")
 	vs, _ := run(t, f)
 	wantRule(t, vs, "MP4")
 	f = full()
-	f["internal/modules/migration/parserhost/isolate_linux.go"] = "//go:build linux\n\npackage parserhost\n\n// cgroup memory.max pids.max cpu.max cgroup.kill\n"
+	f["internal/platform/proc/parser_linux.go"] = "//go:build linux\n\npackage proc\n\n// cgroup memory.max pids.max cpu.max cgroup.kill\n"
 	vs, _ = run(t, f)
 	wantRule(t, vs, "MP4") // comment-only is not an implementation
 	f = full()
-	f["internal/modules/migration/parserhost/isolate_windows.go"] = "//go:build windows\n\npackage parserhost\n\nvar jo = []string{\"JOB_OBJECT_LIMIT_PROCESS_MEMORY\"}\n"
+	f["internal/platform/proc/parser_windows.go"] = "//go:build windows\n\npackage proc\n\nvar jo = []string{\"JOB_OBJECT_LIMIT_PROCESS_MEMORY\"}\n"
 	vs, _ = run(t, f)
 	wantRule(t, vs, "MP4") // a limit missing
+	f = full()
+	f["internal/modules/migration/parserhost/host.go"] = "package parserhost\n"
+	vs, _ = run(t, f)
+	wantRule(t, vs, "MP4") // the host does not start its parser through proc
 }
 
 func TestMZ1_FuzzTargets(t *testing.T) {
