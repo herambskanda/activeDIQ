@@ -1,0 +1,68 @@
+[
+  {
+    "site": "internal/directory/client/reads.go (*directory/client.ConnectorReads).read ReadTransport.Read",
+    "rule": "R-XPORT",
+    "carrier": "ConnectorReads.request sets DcSelection and pin_required before this funnel",
+    "phases_allowed": [
+      "apply",
+      "apply/verify(action body)",
+      "approve",
+      "evaluate",
+      "observe/inverse(action body)",
+      "plan(action body)",
+      "plan-chunk",
+      "reconcile",
+      "replan",
+      "submit",
+      "submit/plan",
+      "sweep",
+      "undo",
+      "verify",
+      "jobs",
+      "handler-submit"
+    ],
+    "test": "TestConnectorReadHonoursPinnedDsa",
+    "reviewer": "security-architect 2026-12-14"
+  },
+  {
+    "site": "internal/directory/client/verify.go (*directory/client.Client).VerifyConnection VerifyTransport.VerifyConnection",
+    "rule": "R-CONN",
+    "carrier": "buildVerifyRequest binds one connection and reads rootDSE only",
+    "phases_allowed": [],
+    "test": "TestVerifyConnectionNotReachableFromOperationRoots",
+    "reviewer": "security-architect 2026-12-14"
+  },
+  {
+    "site": "internal/modules/helpdesk/live.go (modules/helpdesk.rbacScope).Holds FactsReader.Facts",
+    "rule": "R-DISPLAY",
+    "carrier": "identity verification only, no write DC is chosen",
+    "phases_allowed": [],
+    "test": "TestDisplayReadNotReachableFromOperationRoots",
+    "reviewer": "security-architect 2026-12-14"
+  },
+  {
+    "site": "internal/platform/rbac/backing_live.go (*platform/rbac.liveRoots).Resolve FactsReader.Facts",
+    "rule": "R-ROOT",
+    "carrier": "authority.PinsFrom(ctx) and RootNCs; a root in another NC is read unpinned and fails closed",
+    "phases_allowed": [
+      "apply",
+      "apply/verify(action body)",
+      "approve",
+      "evaluate",
+      "observe/inverse(action body)",
+      "plan(action body)",
+      "plan-chunk",
+      "reconcile",
+      "replan",
+      "submit",
+      "submit/plan",
+      "sweep",
+      "undo",
+      "verify",
+      "jobs",
+      "handler-submit"
+    ],
+    "test": "TestBackingGuardRootOtherNcUnderRRoot",
+    "reviewer": "security-architect 2026-12-14"
+  }
+]
