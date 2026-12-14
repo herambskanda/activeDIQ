@@ -647,52 +647,6 @@ func (pt *Patch) write(ctx context.Context, tx store.Tx, connection ConnectionID
 	return tag.RowsAffected(), nil
 }
 
-// nc_guid moves only on a live change (see applyPatches): a cross-domain move leaves a tombstone in the old
-// domain whose feed can be read after the new domain's, and observation time is no evidence of ownership.
-//
-// patchSQL: every column is written only under its own flag, so a patch that names displayName leaves the
-// rest of the row as it is. A recycled object never goes back to deleted or live (past the deleted-object
-// lifetime it is not restorable), whichever order two reports of it arrive in. The unqualified NC head and the
-// chain are not touched here: settleChain derives them from the stored parent. The change history is written by
-// the same statement (historyChanges), as for upsertObjectSQL: a feed change is history like any other. It
-// returns one row when the object was written.
-const patchSQL = `WITH ` + historyOldRow + `,
-	ins AS (
-	UPDATE public.directory_objects d SET
-		nc_guid = $3::uuid,
-		kind = CASE WHEN $4::boolean THEN $5 ELSE d.kind END,
-		object_class = CASE WHEN $4::boolean THEN $6 ELSE d.object_class END,
-		state = CASE WHEN $7::boolean AND NOT (d.state = 'recycled' AND $8::text <> 'recycled') THEN $8::text ELSE d.state END,
-		dn = CASE WHEN $9::boolean THEN $10::text ELSE d.dn END,
-		rdn = CASE WHEN $9::boolean THEN $11::text ELSE d.rdn END,
-		parent_guid = CASE WHEN $12::boolean THEN $13::uuid ELSE d.parent_guid END,
-		sam_account_name = CASE WHEN $14::boolean THEN $15::text ELSE d.sam_account_name END,
-		upn = CASE WHEN $16::boolean THEN $17::text ELSE d.upn END,
-		display_name = CASE WHEN $18::boolean THEN $19::text ELSE d.display_name END,
-		sid = CASE WHEN $20::boolean THEN $21::bytea ELSE d.sid END,
-		consistency_guid = CASE WHEN $22::boolean THEN $23::bytea ELSE d.consistency_guid END,
-		when_created = CASE WHEN $24::boolean THEN $25::timestamptz ELSE d.when_created END,
-		when_changed = CASE WHEN $26::boolean THEN $27::timestamptz ELSE d.when_changed END,
-		user_account_control = CASE WHEN $28::boolean THEN $29::bigint ELSE d.user_account_control END,
-		enabled = CASE WHEN $28::boolean THEN $30::boolean ELSE d.enabled END,
-		primary_group_id = CASE WHEN $31::boolean THEN $32::bigint ELSE d.primary_group_id END,
-		lockout_time = CASE WHEN $33::boolean THEN $34::timestamptz ELSE d.lockout_time END,
-		pwd_last_set = CASE WHEN $35::boolean THEN $36::timestamptz ELSE d.pwd_last_set END,
-		account_expires = CASE WHEN $37::boolean THEN $38::timestamptz ELSE d.account_expires END,
-		last_logon_timestamp = CASE WHEN $39::boolean THEN $40::timestamptz ELSE d.last_logon_timestamp END,
-		inputs_read = d.inputs_read | $41::smallint,
-		spn_present = CASE WHEN $42::boolean THEN $43::boolean ELSE d.spn_present END,
-		cluster_spn = CASE WHEN $53::boolean THEN $54::boolean ELSE d.cluster_spn END,
-		attributes = (d.attributes - $44::text[]) || $45::jsonb,
-		observed_at = $46::timestamptz,
-		observed_dsa = CASE WHEN $47::text <> '' THEN $47::text ELSE d.observed_dsa END
-	WHERE d.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND d.connection_id = $1::uuid
-	AND d.object_guid = $2::uuid AND d.observed_at <= $46::timestamptz
-	RETURNING ` + historyNewRow + `),
-	h AS (SELECT $48::boolean AS record, $49::text[] AS noise, $50::text[] AS new_keys, $51::text[] AS cred, $52::text[] AS perm),
-	` + historyChanges + `
-	SELECT 1 FROM ins`
-
 // chainSQL derives the chain of one row from the stored row of its parent, the rule of upsertObjectSQL:
 // the row is complete when it is its naming context's head, or a child of the head with the chain [head], or
 // its parent is complete and the chain is the parent plus the parent's chain. A parent that is not stored yet
