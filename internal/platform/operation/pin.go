@@ -108,6 +108,15 @@ func (p Pinned) Facts(ctx context.Context, q authority.FactsQuery) (authority.Fa
 	return p.port.Facts(p.StepCtx(ctx), maps.Clone(p.pins), q)
 }
 
+// forMember restates the AD-pin rule for one member of a composite (planMember): an AD member reads no
+// naming context the handle does not hold. A zero handle stays closed.
+func (p Pinned) forMember(ad bool) PinnedFacts {
+	if ad && p.kind != kindUnset {
+		p.kind = kindAD
+	}
+	return p
+}
+
 // StepCtx is the ctx of Apply, Verify, Observe and reconcile reads: the tenant, the DSA pins and the pins.
 func (p Pinned) StepCtx(ctx context.Context) context.Context {
 	ctx = authority.WithTenant(ctx, p.tenant.String())

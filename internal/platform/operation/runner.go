@@ -3,10 +3,7 @@ package operation
 import (
 	"context"
 	crand "crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -256,6 +253,16 @@ type Request struct {
 	Confirmed []Confirmation
 	// UndoOf is the operation this one undoes; set only by UndoStore.
 	UndoOf string
+	// JobOrigin names the job that submitted this request; zero means interactive. Nothing persists it
+	// yet.
+	JobOrigin JobOrigin
+}
+
+// JobOrigin identifies the job behind a submitted request, as opposed to Request.Origin, the DM-41
+// channel string.
+type JobOrigin struct {
+	Kind  string
+	JobID string
 }
 
 // StepResult is the recorded result of one step.
@@ -301,8 +308,13 @@ func (r *Runner) RunStore(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("%w: %q", ErrUnknown, req.Action)
 	}
 	d := act.Describe()
-	if d.Target != TargetStore {
-		return Result{}, fmt.Errorf("%w: %q targets %s", ErrTarget, d.ID, d.Target)
+	if err := storePathTarget(d); err != nil {
+		return Result{}, err
+	}
+	// A Store Action's secret input (rule 9) never leaves memory: it is handed to the minted Step of its
+	// item and nowhere else, so nothing is sealed or stored for it here. The caller destroys it.
+	if (len(req.Secrets) > 0) != d.SecretInput {
+		return Result{}, fmt.Errorf("%w: secrets supplied do not match the action's SecretInput", ErrInvalid)
 	}
 	run := &run{r: r, req: req, act: act, d: d, eventID: r.cfg.NewID()}
 	res, err := run.exec(ctx)
@@ -494,7 +506,7 @@ func (u *run) applyOne(ctx context.Context, tx store.Tx, idx int, sp StepPlan) (
 	q := r.cfg.Authz.FactsQuery(u.req.Actor, u.d.Permission, sp.Target)
 	st, revoke, err := minter.Mint(step.Spec{
 		Key: key, Attempt: 1, Actor: u.req.Actor, NC: sp.Target.NC, Pins: u.req.Pins, DSAs: u.req.DSAs, Tx: tx, Query: q,
-		Digest: stepDigest(sp),
+		Digest: stepDigest(sp), Secret: u.req.Secrets[idx],
 		Recheck: func(ctx context.Context, f authority.Facts) error {
 			return r.recheck(ctx, u.req.Tenant, u.req.Actor, u.d.Permission, sp.Target, f)
 		},
@@ -640,17 +652,12 @@ func (u *run) checkPlan(steps []StepPlan) error {
 		}
 	}
 	sort.SliceStable(steps, func(i, j int) bool { return steps[i].Phase < steps[j].Phase })
-	type hashed struct {
-		Action  ActionID
-		Version int
-		Steps   []StepPlan
-	}
-	b, err := json.Marshal(hashed{u.d.ID, u.d.Version, steps}, planHashOpts...)
+	// No planner sets the plan's step-up flag yet: single Actions never do.
+	hash, err := PlanHashOf(u.d, steps, false)
 	if err != nil {
-		return fmt.Errorf("%w: plan does not encode", ErrInvalid)
+		return err
 	}
-	sum := sha256.Sum256(b)
-	u.planHash = hex.EncodeToString(sum[:])
+	u.planHash = hash
 	return nil
 }
 
@@ -722,7 +729,3 @@ func (u *run) recordFailure(ctx context.Context, cause error) error {
 		"principal", string(u.req.Actor.Requester.ID), "target", u.failTgt.GUID, "outcome", string(u.outcome), "reason", u.reason)
 	return errors.Join(cause, fmt.Errorf("%w: %w", ErrRecord, last))
 }
-
-// planHashOpts keeps the plan-hash bytes those of the v1 encoder (nil slices and maps as null, HTML
-// escaping on) with map keys sorted, so a hash recorded before the json/v2 move still verifies.
-var planHashOpts = []json.Options{json.Deterministic(true), json.FormatNilSliceAsNull(true), json.FormatNilMapAsNull(true), jsontext.EscapeForHTML(true)}

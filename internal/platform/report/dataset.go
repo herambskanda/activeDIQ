@@ -366,6 +366,10 @@ func (d Dataset) Validate() error {
 				if !argKinds[pt.Arg] {
 					return bad(path, "{arg.%s} is not declared in Dataset.Args", pt.Arg)
 				}
+			case SlotDomainWide:
+				if a, ok := anchors[pt.ID]; !ok || a.Mode != RowAnchor {
+					return bad(path, "{domain_wide.%s} needs a RowAnchor of that name", pt.ID)
+				}
 			case SlotInScope:
 				if a, ok := anchors[pt.ID]; !ok || a.Mode != MaskAnchor {
 					return bad(path, "{in_scope.%s} needs a MaskAnchor of that name", pt.ID)

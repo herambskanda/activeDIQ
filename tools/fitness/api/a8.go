@@ -14,7 +14,7 @@ import (
 var (
 	secretWords     = []string{"password", "pwd", "secret", "token", "apiKey", "privateKey", "recoveryKey", "clientSecret"}
 	credentialWords = append(append([]string{}, secretWords...), "authorization", "credential", "credentials", "passphrase")
-	tokenCreateRe   = regexp.MustCompile(`(?i)(token.*(create|issue|mint)|(create|issue|mint).*token)`)
+	tokenCreateRe   = regexp.MustCompile(`(?i)(token.*(create|issue|mint)|(create|issue|mint).*token|^fleet\.enrollment\.issue$)`)
 )
 
 // nameMatches implements rule 9's matching: exact (ignoring case) or by camelCase suffix, never by

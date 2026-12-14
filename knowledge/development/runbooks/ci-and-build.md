@@ -569,7 +569,9 @@ once its index is writable); every pending merge then proceeds on the next pass.
 
 - **`-p` tracks the cores**: `GOMAXPROCS` (cgroup-aware) minus headroom for the dispatcher's concurrent
   agent workers. Headroom is `ACTIVEDIQ_CI_HEADROOM` (default 3; on a 12-core box `-p 9`; `0` on a dedicated
-  runner). Never below 1. A malformed value fails the run. Pass `-p N` yourself to override. The old fixed
+  runner). Never below 1. A malformed value fails the run. Pass `-p N` yourself to override. The value is per
+  host: the factory host runs more agent workers than the default allows for, so set
+  `ACTIVEDIQ_CI_HEADROOM=12` there when landing; the default stays 3. The old fixed
   `-p 3` (T-0550) existed because every PG-backed package started its own containers and starved.
 - **One PostgreSQL per version per gate run** (16 and 18; `ACTIVEDIQ_TEST_PG_VERSIONS` narrows). The runner
   starts them (`storetest.StartShared`, `max_connections=1000`), exports `ACTIVEDIQ_TEST_PG_SHARED_<v>`

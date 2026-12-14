@@ -20,3 +20,28 @@ describe("Reports prototype chrome", () => {
     expect(host.querySelector(".pt__tag")).toBeNull();
   });
 });
+
+describe("Reports search combobox", () => {
+  function search(query: string) {
+    const host = document.createElement("div");
+    document.body.append(host);
+    act(() => createRoot(host).render(<Reports initial={{ searchOpen: true, query }} />));
+    const input = host.querySelector('input[role="combobox"]');
+    if (!input) throw new Error("no search combobox");
+    return { host, input };
+  }
+
+  it("aria-controls only with hits", () => {
+    const hit = search("password");
+    const list = hit.host.querySelector('[role="listbox"]');
+    if (!list) throw new Error("no listbox for a query with hits");
+    expect(hit.input.getAttribute("aria-expanded")).toBe("true");
+    expect(hit.input.getAttribute("aria-controls")).toBe(list.id);
+    document.body.replaceChildren();
+
+    const none = search("zzzzqqqq");
+    expect(none.host.querySelector('[role="listbox"]')).toBeNull();
+    expect(none.input.getAttribute("aria-expanded")).toBe("false");
+    expect(none.input.hasAttribute("aria-controls")).toBe(false);
+  });
+});

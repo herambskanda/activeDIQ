@@ -327,6 +327,9 @@ export const catalogue = defineCatalogue("reports", {
     "Saving needs a fresh second-factor check because an address is outside your organisation.",
   schPreviewUndo: "Saving can be undone from the confirmation that follows.",
   schPreviewIdle: "Choose when it runs and add a recipient to see what saving will do.",
+  schNoRelayTitle: "No mail server is set",
+  schNoRelayBody: "This schedule cannot e-mail anyone until one is added.",
+  schNoRelayLink: "Open mail settings",
   schCode: "Authenticator code",
   schCodeHint:
     "Six digits from your authenticator app. Needed once, because an address is outside your organisation.",

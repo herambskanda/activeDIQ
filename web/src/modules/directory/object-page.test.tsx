@@ -224,6 +224,28 @@ describe("ObjectPage", () => {
     expect(text()).toContain("Attributes are not retained after deletion");
   });
 
+  it("shows the SID under More identifiers and in Attributes, and no SID row without one", async () => {
+    const sid = "S-1-5-21-1-2-3-2001";
+    respond = () => json(200, pat({ sid }));
+    await mount(`/directory/users/${GUID}`);
+    expect(container.querySelector(".obj-more")?.textContent).toContain(sid);
+    await click(tab("Attributes") as HTMLElement);
+    expect(container.querySelector('[role="tabpanel"]:not([hidden])')?.textContent).toContain(sid);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    respond = () => json(200, pat());
+    await mount(`/directory/users/${GUID}`);
+    expect(container.querySelector(".obj-more")?.textContent).not.toContain("SID");
+  });
+
+  it("a deleted object's Overview shows no attribute it no longer has", async () => {
+    respond = () => json(200, pat({ state: "deleted" }));
+    await mount(`/directory/users/${GUID}`);
+    expect(text()).toContain("Last synced");
+    expect(text()).not.toContain("Not known");
+    expect(text()).not.toContain("Sign-in and password");
+  });
+
   it("shows the header skeleton only after 300 ms, then the object", async () => {
     let release: (r: Response) => void = () => {};
     respond = () => new Promise<Response>((r) => (release = r));

@@ -441,7 +441,7 @@ func (f *Fire) startExports(ctx context.Context, jt jobs.TenantTx, tid tenant.ID
 	}
 	made := map[string]string{}
 	for _, fm := range d.formats {
-		e, err := f.Exports.Create(ctx, tid, ownerChain(d.sched.Owner), rid, export.Format(fm))
+		e, err := f.Exports.CreateForDelivery(ctx, tid, ownerChain(d.sched.Owner), rid, export.Format(fm))
 		var capErr *export.CapError
 		switch {
 		case errors.Is(err, export.ErrFormatUnavailable), errors.As(err, &capErr):

@@ -18,11 +18,15 @@ import (
 
 // stepUpTable is the §7.4 table (TM-D16 part 1) as far as its operations exist. An operation of the
 // table joins here in the change that adds it, with the row it implements. Rows with no operation yet
-// (LAPS/BitLocker reveal, RBAC changes, API token and enrollment-token creation, directory credential
-// and connection changes, IdP configuration, audit export and retention, break-glass use, authority
+// (LAPS/BitLocker reveal, RBAC changes, API token and enrollment-token creation, IdP configuration,
+// audit export and retention, break-glass use, authority
 // factor approval) are not listed, and each of those tickets adds its row and sets Descriptor.StepUp (or StepUpWhen when the row applies only to some inputs).
 var stepUpTable = map[operation.ActionID]string{
 	"connections.tier0_override.acknowledge": "The Tier-0 override acknowledgement (TM-D1)",
+	// createConnection binds a directory credential; activate is a route, held by the connections.manage step-up row.
+	"connections.connection.create": "Directory credential and connection changes: creating a connection",
+	// The token admits a connector component and routes the connection's directory traffic to it (M2a-F3 S3).
+	"connections.connector_token.issue": "Directory credential and connection changes: issuing a connector enrolment token (§7.5)",
 	// Lifting a reconcile mass-delete refusal (T-1298) lets one reconcile delete past the 20% safety net.
 	"connections.mass_delete.acknowledge": "Acknowledging a reconcile mass-delete refusal (T-1298)",
 	"connections.hybrid_link.confirm":     "HybridLink confirmation (connections.hybrid_link.confirm)",
@@ -39,6 +43,8 @@ var stepUpTable = map[operation.ActionID]string{
 	"compliance.hold.release": "Releasing a legal hold (lets the retention purge destroy evidence)",
 	// notify.settings.update widens the allowed recipient domains and re-points the SMTP relay (TM-D30 SX-7).
 	"notify.settings.update": "Widening allowed recipient domains / re-pointing the SMTP relay (TM-D30 SX-7)",
+	// Setting the relay's AUTH identity decides which account the tenant's mail is sent as (T-1002).
+	"notify.settings.credentials.set": "Setting the SMTP relay's AUTH credentials (DM-82.I1)",
 	// RBAC changes (§7.4): every role or assignment change is a step-up operation.
 	// Resetting a password is a credential change and needs the OTP-before-reset rule of ENH-09 (TM-D16).
 	"ad.user.resetPassword": "Password reset (TM-D16; ENH-09 OTP-before-reset)",

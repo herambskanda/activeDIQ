@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/skenzeriq/activediq/internal/directory/attr/secretattr"
+	"log/slog"
 	"os"
 	"slices"
 	"sync"
@@ -84,9 +85,11 @@ func (r *recorder) last() audit.Event {
 
 type env struct {
 	db     *store.DB
+	owner  tenanttest.Exec
 	tid    tenant.ID
 	runner *operation.Runner
 	rec    *recorder
+	log    *slog.Logger // the handlers' logger; nil: the default
 	seq    int
 }
 
@@ -113,7 +116,7 @@ func setup(t *testing.T, s *storetest.Server) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{db: db, tid: tid, runner: runner, rec: rec}
+	return &env{db: db, owner: d.ExecOwner, tid: tid, runner: runner, rec: rec}
 }
 
 func (e *env) req(actor string, kind authority.PrincipalKind, stepUp bool, in notify.SettingsInput) operation.Request {

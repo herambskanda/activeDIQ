@@ -78,7 +78,7 @@ func runNotifyDispatch(t *testing.T, allow bool, renderers map[string]delivery.R
 		}
 
 		reg := jobs.NewRegistry()
-		jb, err := buildNotifyDispatch(db, notifySink{}, reg, eg, renderers, dispatchjob.Config{Every: time.Hour})
+		jb, err := buildNotifyDispatch(db, notifySink{}, reg, eg, renderers, nil, dispatchjob.Config{Every: time.Hour})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,7 +171,7 @@ func TestNotifyDispatchRefusedByEgressPolicy(t *testing.T) {
 }
 
 func TestBuildNotifyDispatchNeedsEgress(t *testing.T) {
-	if _, err := buildNotifyDispatch(nil, notifySink{}, jobs.NewRegistry(), nil, nil, dispatchjob.Config{}); err == nil {
+	if _, err := buildNotifyDispatch(nil, notifySink{}, jobs.NewRegistry(), nil, nil, nil, dispatchjob.Config{}); err == nil {
 		t.Error("nil egress client accepted")
 	}
 }

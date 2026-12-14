@@ -312,6 +312,12 @@ describe("the change-history row detail pane", () => {
     expect(() => button("Retry")).toThrow();
   });
 
+  it("says unknown for a domain withheld with the old DN, never a blank", async () => {
+    detail = () => json(200, { ...edited, object: { ...object("Wei"), domain: "" } });
+    await mount(`/reports/usr-06?preset=modified&row=${G1}`);
+    expect(dock()!.textContent).toContain("DomainUnknown");
+  });
+
   it("explains a removed row without a restore button, and credential and permission rows without values", async () => {
     const removed = {
       kind: "removed",

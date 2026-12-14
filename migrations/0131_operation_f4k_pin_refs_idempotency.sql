@@ -1,6 +1,5 @@
--- 0129_operation_f4k_pin_refs_idempotency: the records of the single-object directory write kernel
+-- 0131_operation_f4k_pin_refs_idempotency: the records of the single-object directory write kernel
 -- (ADR-0005 amendment M2b-F4K, slice K-S1). Owner: internal/platform/operation.
--- NOTE: the number 0129 is a placeholder; it is taken at landing (main's top at writing was 0128).
 --
 --   operations.pin_exact          the DC pin was demanded exactly (If-Match, undo): a re-plan never moves it (P2).
 --   operations.planning_deadline  when a directory plan that has not persisted is failed by the sweeper (P6).

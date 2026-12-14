@@ -111,7 +111,8 @@ type noRefsAction interface{ declaresNoRefs() bool }
 
 // checkAddresser is the registry's refusal for a directory Action that names no objects.
 func checkAddresser(a Action, d Descriptor, none map[ActionID]string) error {
-	if d.Target == TargetStore {
+	// A composite names no object of its own: its members do (submit refuses it until it is authorised per member).
+	if d.Target == TargetStore || d.Target == TargetComposite {
 		return nil
 	}
 	if nr, ok := a.(noRefsAction); ok && nr.declaresNoRefs() {

@@ -72,6 +72,9 @@ func TestReadObject_InScope(t *testing.T) {
 		if got.Object != hGUID(1, 1) || got.Connection != string(e.adA) || got.Kind != "user" || got.State != "live" {
 			t.Errorf("identity = %+v", got)
 		}
+		if got.SID != "S-1-5-21-1-2-3-2001" {
+			t.Errorf("sid = %q", got.SID)
+		}
 		if got.DisplayName != "Pat Example" || got.SAMAccountName != "pexample" || got.UPN != "pexample@example.test" ||
 			got.Mail != "pat@example.test" || got.Title != "Analyst" || got.Department != "Finance" ||
 			got.DN != "CN=pexample,OU=People,DC=example,DC=test" {
@@ -256,6 +259,25 @@ func TestReadObject_NameStartingWithParenthesisIsNotMasked(t *testing.T) {
 		masked, err := e.readObject(t, r, e.a, e.scopeOU(e.adA), objReq("users", hGUID(1, 3)))
 		if err != nil || masked.Manager != "" {
 			t.Errorf("out-of-scope manager shown: %q, %v", masked.Manager, err)
+		}
+	})
+}
+
+// Plan section 4: computers serves the stored kind computer only. The computers report dataset also holds gMSAs;
+// the object read refuses them like the history does, so no page opens with a History tab that answers 404.
+func TestReadObject_GMSAIsNotFound(t *testing.T) {
+	eachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		e.hStructure(t, e.adA)
+		gmsa := hUser{guid: hGUID(3, 2), sam: "svc01$", rid: 2004, read: 15, kind: inventory.KindGMSA, class: "msDS-GroupManagedServiceAccount"}.obs()
+		if _, err := e.populate(t, e.adA, hBase, gmsa); err != nil {
+			t.Fatal(err)
+		}
+		r := e.objectReader(t)
+		for _, kind := range []string{"computers", "users"} {
+			if _, err := e.readObject(t, r, e.a, e.scopeNC(e.adA), objReq(kind, hGUID(3, 2))); !errors.Is(err, inventory.ErrObjectNotFound) {
+				t.Errorf("gmsa under %s: err = %v, want ErrObjectNotFound", kind, err)
+			}
 		}
 	})
 }

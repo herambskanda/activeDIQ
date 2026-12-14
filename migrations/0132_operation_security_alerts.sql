@@ -1,6 +1,5 @@
--- 0130_operation_security_alerts: the operation security alerts (M2b S1a; ADR-0005 rules 7 and 8,
+-- 0132_operation_security_alerts: the operation security alerts (M2b S1a; ADR-0005 rules 7 and 8,
 -- ADR-0009 §6). Owner: internal/platform/operation (subpackage opalert).
--- NOTE: the number 0130 is a placeholder; it is taken at landing.
 --
 --   security_alerts      one row per alert, inserted in the transaction that decides what it is about.
 --                        dedupe_key makes a repeat a no-op. Only the three delivery stamps ever change.

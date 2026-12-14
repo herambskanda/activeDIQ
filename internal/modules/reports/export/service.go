@@ -218,6 +218,8 @@ type jobArgs struct {
 	ExportID string `json:"export_id"`
 	// Poll counts how many times the export has waited for its source run.
 	Poll int `json:"poll,omitempty"`
+	// BlankDN leaves the change history's DN column empty in the file (CreateForDelivery).
+	BlankDN bool `json:"blank_dn,omitempty"`
 }
 
 func blobKey(id ID, f Format) string { return "reports/exports/" + id.String() + "." + f.Ext() }
@@ -227,6 +229,17 @@ func blobKey(id ID, f Format) string { return "reports/exports/" + id.String() +
 // run again as the caller and the export follows the new run (rerun). A result over the format's cap is
 // refused here, before any record, job or file exists.
 func (s *Service) Create(ctx context.Context, tid tenant.ID, c authority.Chain, rid run.ID, f Format) (Export, error) {
+	return s.create(ctx, tid, c, rid, f, false)
+}
+
+// CreateForDelivery is Create for a file that leaves the console (a scheduled e-mail or its link). Its
+// recipients are not scope-checked, so the change history's DN column, which can name an OU an earlier move
+// left, is empty whatever the owner may see.
+func (s *Service) CreateForDelivery(ctx context.Context, tid tenant.ID, c authority.Chain, rid run.ID, f Format) (Export, error) {
+	return s.create(ctx, tid, c, rid, f, true)
+}
+
+func (s *Service) create(ctx context.Context, tid tenant.ID, c authority.Chain, rid run.ID, f Format, blankDN bool) (Export, error) {
 	if err := s.ready(); err != nil {
 		return Export{}, err
 	}
@@ -255,14 +268,14 @@ func (s *Service) Create(ctx context.Context, tid tenant.ID, c authority.Chain, 
 	}
 	now := s.now()
 	if src.State == run.StateExpired || (src.State == run.StateSucceeded && src.ExpiresAt != nil && !src.ExpiresAt.After(now)) {
-		return s.createRerun(ctx, tid, c, src, f)
+		return s.createRerun(ctx, tid, c, src, f, blankDN)
 	}
 	var out Export
 	err := s.Runs.Read(ctx, tid, run.OpExportCreate, rid, c, run.CheckScope|run.CheckSucceeded, func(ctx context.Context, tx store.Tx, r run.Run) (err error) {
 		if r.ExpiresAt == nil || !r.ExpiresAt.After(now) {
 			return run.ErrRunExpired // expired between the two reads
 		}
-		out, err = s.insert(ctx, tx, tid, c, r, f, nil)
+		out, err = s.insert(ctx, tx, tid, c, r, f, nil, blankDN)
 		return err
 	})
 	return out, err
@@ -270,7 +283,7 @@ func (s *Service) Create(ctx context.Context, tid tenant.ID, c authority.Chain, 
 
 // createRerun runs the expired source again as the caller (under their scope now) and binds the export to
 // the new run. The new run may still be running: the job waits for it.
-func (s *Service) createRerun(ctx context.Context, tid tenant.ID, c authority.Chain, src run.Run, f Format) (Export, error) {
+func (s *Service) createRerun(ctx context.Context, tid tenant.ID, c authority.Chain, src run.Run, f Format, blankDN bool) (Export, error) {
 	// The rerun and the export each take a slot of the shared job limit: refuse before Retry, so a refused
 	// export never leaves a rerun nobody asked to keep.
 	if err := s.DB.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
@@ -287,7 +300,7 @@ func (s *Service) createRerun(ctx context.Context, tid tenant.ID, c authority.Ch
 	}
 	var out Export
 	err = s.DB.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) (err error) {
-		out, err = s.insert(ctx, tx, tid, c, nr, f, &src.ID)
+		out, err = s.insert(ctx, tx, tid, c, nr, f, &src.ID, blankDN)
 		return err
 	})
 	if err != nil && !reused {
@@ -304,7 +317,7 @@ VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2::
 
 // insert is the one write of Create: cap check, job limit, record, job and audit event, in the caller's
 // transaction, so they commit together or not at all.
-func (s *Service) insert(ctx context.Context, tx store.Tx, tid tenant.ID, c authority.Chain, r run.Run, f Format, rerunOf *run.ID) (Export, error) {
+func (s *Service) insert(ctx context.Context, tx store.Tx, tid tenant.ID, c authority.Chain, r run.Run, f Format, rerunOf *run.ID, blankDN bool) (Export, error) {
 	now := s.now()
 	var rows *int64
 	var digest []byte
@@ -342,7 +355,7 @@ func (s *Service) insert(ctx context.Context, tx store.Tx, tid tenant.ID, c auth
 		rows, digest, blobKey(id, f), expires); err != nil {
 		return Export{}, err
 	}
-	if _, err := s.Jobs.Enqueue(ctx, tx, jobs.Job{Kind: JobKind, Tenant: tid, Args: jobArgs{ExportID: id.String()}, UniqueKey: id.String()}); err != nil {
+	if _, err := s.Jobs.Enqueue(ctx, tx, jobs.Job{Kind: JobKind, Tenant: tid, Args: jobArgs{ExportID: id.String(), BlankDN: blankDN}, UniqueKey: id.String()}); err != nil {
 		return Export{}, err
 	}
 	det := []chain.Detail{

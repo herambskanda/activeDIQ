@@ -18,6 +18,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/capability"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/keys"
+	"github.com/skenzeriq/activediq/internal/platform/keys/keystest"
 	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
 	"github.com/skenzeriq/activediq/internal/platform/notify/dispatchjob"
 	"github.com/skenzeriq/activediq/internal/platform/notify/mail"
@@ -117,7 +118,7 @@ func TestOperationAlertReachesEveryOwner(t *testing.T) {
 			}
 		}
 		sink := &recordingSink{}
-		j, err := buildNotify(r.ctx, r.db, sink, r.reg, r.eg, nil, "", r.a, dispatchjob.Config{Every: time.Second})
+		j, err := buildNotify(r.ctx, r.db, sink, r.reg, r.eg, nil, "", r.a, keys.NewStore(keystest.New("kek-1")).KeySource(), dispatchjob.Config{Every: time.Second})
 		if err != nil {
 			t.Fatal(err)
 		}

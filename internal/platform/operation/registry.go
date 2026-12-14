@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/skenzeriq/activediq/internal/platform/authz"
+	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 )
 
 // validate checks the Descriptor fields every Action must carry (O5 "lacks a Descriptor field").
@@ -39,10 +40,91 @@ func (d Descriptor) validate() error {
 		return fmt.Errorf("%w: %q requires tenant consent and so must be a PlatformAudit Action", ErrInvalid, d.ID)
 	}
 	switch d.Target {
-	case TargetAD, TargetEntra, TargetStore:
-		return nil
+	case TargetAD, TargetEntra, TargetStore, TargetComposite:
+		return d.validateComposite()
 	}
 	return fmt.Errorf("%w: %q has no target kind", ErrInvalid, d.ID)
+}
+
+// maxItemsPerSubject bounds Descriptor.MaxItemsPerSubject (ADR-0005 A1).
+const maxItemsPerSubject = 64
+
+// validateComposite checks what one Descriptor alone can say about composite planning (ADR-0005 A1).
+// What a composite's Members resolve to is checked by NewRegistry, once every Action is known.
+func (d Descriptor) validateComposite() error {
+	composite := d.Target == TargetComposite
+	// An authority tokens and automation may never hold, which a composite must not carry.
+	reserved := d.ControlPlane || d.PlatformAudit || d.RequiresTenantConsent || d.ScopeClass == authz.ScopePlatform
+	switch {
+	case d.Composable && (composite || d.Target == TargetStore):
+		return fmt.Errorf("%w: %q is a %s action and cannot be Composable", ErrInvalid, d.ID, d.Target)
+	case (composite || d.Composable) && reserved:
+		return fmt.Errorf("%w: %q carries a control-plane or platform authority and cannot be part of a composite", ErrInvalid, d.ID)
+	case !composite && (len(d.Members) > 0 || d.MaxItemsPerSubject != 0):
+		return fmt.Errorf("%w: %q declares Members or MaxItemsPerSubject but is not a composite", ErrInvalid, d.ID)
+	case composite && len(d.Members) == 0:
+		return fmt.Errorf("%w: composite %q has no Members", ErrInvalid, d.ID)
+	case composite && (d.MaxItemsPerSubject < 1 || d.MaxItemsPerSubject > maxItemsPerSubject):
+		return fmt.Errorf("%w: composite %q needs MaxItemsPerSubject from 1 to %d", ErrInvalid, d.ID, maxItemsPerSubject)
+	case composite && (d.Creates || d.SubjectAttr != ""):
+		return fmt.Errorf("%w: composite %q declares Creates or SubjectAttr, which only a member has", ErrInvalid, d.ID)
+	}
+	if d.SubjectAttr != "" {
+		if _, err := step.UseValue(d.SubjectAttr); err != nil {
+			return fmt.Errorf("%w: %q has a SubjectAttr that is not an attribute name", ErrInvalid, d.ID)
+		}
+	}
+	return nil
+}
+
+// checkMembers resolves one composite's allow-list against the registered Actions (ADR-0005 A1). A
+// member that passes is Composable, so validateComposite has already refused a composite, a Store
+// target and a reserved authority.
+func (r *Registry) checkMembers(d Descriptor) error {
+	worstClass, secretInput := Reversible, false
+	seen := make(map[ActionID]bool, len(d.Members))
+	for _, id := range d.Members {
+		a, ok := r.byID[id]
+		if !ok {
+			return fmt.Errorf("%w: composite %q names member %q, which is not registered", ErrInvalid, d.ID, id)
+		}
+		m := a.Describe()
+		if !m.Composable {
+			return fmt.Errorf("%w: composite %q names member %q, which is not Composable", ErrInvalid, d.ID, id)
+		}
+		if seen[id] {
+			return fmt.Errorf("%w: composite %q names member %q twice", ErrInvalid, d.ID, id)
+		}
+		seen[id] = true
+		if m.Reversibility.rank() > worstClass.rank() {
+			worstClass = m.Reversibility
+		}
+		secretInput = secretInput || m.SecretInput
+	}
+	if d.Reversibility != worstClass {
+		return fmt.Errorf("%w: composite %q declares Reversibility %q, the worst of its members is %q", ErrInvalid, d.ID, d.Reversibility, worstClass)
+	}
+	if secretInput && !d.SecretInput {
+		return fmt.Errorf("%w: composite %q has a member with SecretInput and must declare SecretInput", ErrInvalid, d.ID)
+	}
+	return nil
+}
+
+// bindComposite checks a composite's Members and hands it the member Actions they resolve to.
+func (r *Registry) bindComposite(d Descriptor) error {
+	c, ok := r.byID[d.ID].(compositeAction)
+	if !ok || !c.complete() {
+		return fmt.Errorf("%w: composite %q is not built with DefineComposite or has no plan function", ErrInvalid, d.ID)
+	}
+	if err := r.checkMembers(d); err != nil {
+		return err
+	}
+	members := make(map[ActionID]Action, len(d.Members))
+	for _, id := range d.Members {
+		members[id] = r.byID[id]
+	}
+	r.byID[d.ID] = c.bind(members)
+	return nil
 }
 
 // Registry is the set of registered Actions, built once at boot from module.Contributions.Actions()
@@ -67,7 +149,8 @@ func NewRegistry(actions ...Action) (*Registry, error) {
 		if err := d.validate(); err != nil {
 			return nil, err
 		}
-		if _, ok := a.(Observer); !ok && d.Target != TargetStore {
+		// A composite has no step of its own to read back: reconciliation observes through the member.
+		if _, ok := a.(Observer); !ok && d.Target != TargetStore && d.Target != TargetComposite {
 			// Reconciliation needs to read the target back (rule 6); a Directory Action without it
 			// would leave a crashed step applying.
 			return nil, fmt.Errorf("%w: directory action %q does not implement Observer", ErrInvalid, d.ID)
@@ -83,6 +166,13 @@ func NewRegistry(actions ...Action) (*Registry, error) {
 		}
 		r.byID[d.ID] = a
 		r.ids = append(r.ids, d.ID)
+	}
+	for _, id := range r.ids {
+		if d := r.byID[id].Describe(); d.Target == TargetComposite {
+			if err := r.bindComposite(d); err != nil {
+				return nil, err
+			}
+		}
 	}
 	sort.Slice(r.ids, func(i, j int) bool { return r.ids[i] < r.ids[j] })
 	return r, nil

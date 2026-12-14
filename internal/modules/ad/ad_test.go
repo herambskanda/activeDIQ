@@ -19,6 +19,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/operationtest"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
+	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -528,8 +529,14 @@ func run(t *testing.T, a *accounts, id operation.ActionID, az operation.Authoriz
 	if err != nil {
 		t.Fatal(err)
 	}
+	var secrets map[int]secret.Secret
+	if actions(t, a)[id].Describe().SecretInput {
+		var none secret.Secret
+		secrets = map[int]secret.Secret{0: none}
+	}
 	return r.RunStore(context.Background(), operation.Request{
-		Tenant: tenanttest.NewID(t), Action: id, Input: inputs(t)[id], Pins: pins(), Operation: "op-ad-1",
+		Secrets: secrets,
+		Tenant:  tenanttest.NewID(t), Action: id, Input: inputs(t)[id], Pins: pins(), Operation: "op-ad-1",
 		Actor: authority.Chain{Requester: authority.Principal{ID: "tech", Kind: authority.Human}}, FreshStepUp: true,
 	})
 }
