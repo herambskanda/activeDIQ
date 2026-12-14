@@ -305,6 +305,7 @@ test-parser-sandbox: ## M2c-F5 S2: the parser sandbox integration tests (connect
 	cp '$(PARSER_SANDBOX_DIR)/parserhost.test' '$(PARSER_SANDBOX_DIR)/probe/activediq-migration-parser'
 	CGO_ENABLED=0 go build -o '$(PARSER_SANDBOX_DIR)/parser/activediq-migration-parser' ./cmd/migration-parser
 	docker run --rm --privileged --network none --cgroupns private -v '$(PARSER_SANDBOX_DIR):/t:ro' \
+	  -v '$(CURDIR)/internal/migrationparser/formats:/src/internal/migrationparser/formats:ro' -w /src/internal/modules/migration/parserhost \
 	  -e ACTIVEDIQ_REQUIRE_PARSER_SANDBOX=1 -e ACTIVEDIQ_TEST_PROBE=/t/probe/activediq-migration-parser -e ACTIVEDIQ_TEST_PARSER=/t/parser/activediq-migration-parser \
 	  --entrypoint /t/parserhost.test $(PARSER_SANDBOX_IMAGE) -test.v -test.count=1
 
