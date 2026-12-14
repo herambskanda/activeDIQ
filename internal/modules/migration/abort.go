@@ -37,7 +37,8 @@ var parserReasons = map[string]bool{
 }
 
 // parserAbortKey marks the context of an abort that ParseJob itself runs, and carries what only that path
-// may write into the audit event: the parser's refusal code and location (never a value of the file).
+// may write into the audit event: the refusal code and location of the host's Breach, which holds only
+// closed-list text and positions (never a value of the file).
 type parserAbortKey struct{}
 
 type parserAbort struct{ reason, code, location string }

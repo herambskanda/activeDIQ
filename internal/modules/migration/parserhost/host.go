@@ -85,7 +85,9 @@ const (
 // Breach is the end of a parse that the job does not survive.
 type Breach struct {
 	Limit string // one of the names above
-	Code  string // the parser's code when Limit is ParserRejected
+	// Code and Where are set when Limit is ParserRejected. Both hold only server-owned text and positions
+	// (closedFailure): they reach the audit trail.
+	Code  string
 	Where wire.Location
 }
 
@@ -295,7 +297,7 @@ func (h *Host) Run(ctx context.Context, jobID string, parse wire.Job, source io.
 	}()
 	endSent := func() bool { mu.Lock(); defer mu.Unlock(); return sentEnd }
 
-	runErr := h.collect(c.stdout(), endSent, emit)
+	runErr := h.collect(c.stdout(), parse.Secrets, endSent, emit)
 	wall.stop()
 	var clean bool
 	var osLimit, diag string
@@ -340,7 +342,7 @@ type emitError struct{ err error }
 func (e *emitError) Error() string { return e.err.Error() }
 
 // collect reads results until Done. Every frame is validated before it is used.
-func (h *Host) collect(out io.Reader, endSent func() bool, emit func(wire.Record) error) error {
+func (h *Host) collect(out io.Reader, secrets wire.Secrets, endSent func() bool, emit func(wire.Record) error) error {
 	var records int
 	var size int64
 	for {
@@ -384,11 +386,26 @@ func (h *Host) collect(out io.Reader, endSent func() bool, emit func(wire.Record
 			if wire.Decode(p, &f) != nil || !wire.ValidCode(f.Code) || !f.Where.Valid() {
 				return &Breach{Limit: OutputInvalid}
 			}
-			return &Breach{Limit: ParserRejected, Code: f.Code, Where: f.Where}
+			return closedFailure(f, secrets)
 		default:
 			return &Breach{Limit: OutputInvalid}
 		}
 	}
+}
+
+// closedFailure is the Breach of a parser's refusal. The parser chose every string of f, so none is passed
+// on as it came: the code is mapped to the closed vocabulary, the label to the entry of the job's own
+// secret lists, and the archive entry name is dropped. Sheet, row and column are positions.
+func closedFailure(f wire.Failure, secrets wire.Secrets) *Breach {
+	where := wire.Location{Sheet: f.Where.Sheet, Row: f.Where.Row, Column: f.Where.Column}
+	if f.Where.Label != "" {
+		label, ok := secrets.Match(f.Where.Label)
+		if !ok {
+			label = wire.CodeOther
+		}
+		where.Label = label
+	}
+	return &Breach{Limit: ParserRejected, Code: wire.ClosedCode(f.Code), Where: where}
 }
 
 // diagnostics keeps the first bytes of the child's standard error.

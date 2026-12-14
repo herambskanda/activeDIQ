@@ -34,6 +34,9 @@ var deniedCalls = []uint32{
 	unix.SYS_PTRACE, unix.SYS_BPF, unix.SYS_PERF_EVENT_OPEN, unix.SYS_USERFAULTFD,
 	unix.SYS_KEYCTL, unix.SYS_ADD_KEY, unix.SYS_REQUEST_KEY,
 	unix.SYS_IO_URING_SETUP, unix.SYS_IO_URING_ENTER, unix.SYS_IO_URING_REGISTER,
+	// No socket of any family: a new network namespace does not confine every one of them (AF_VSOCK). The
+	// child's only channels are the three pipes it inherits.
+	unix.SYS_SOCKET, unix.SYS_SOCKETPAIR,
 }
 
 // seccompFilter is the program for arch. It allows what it does not name: the child runs a parser it was

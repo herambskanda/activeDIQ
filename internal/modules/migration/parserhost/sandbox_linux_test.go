@@ -122,6 +122,8 @@ func TestSandbox_ConnectAndWriteFailInsideTheChild(t *testing.T) {
 		"unshare_user": "failed: operation not permitted", "mount": "failed: operation not permitted",
 		"clone_user": "failed: operation not permitted", "clone_net": "failed: operation not permitted",
 		"clone3": "failed: function not implemented", "x32_table": "failed: operation not permitted",
+		"socket_unix": "failed: operation not permitted", "socket_inet": "failed: operation not permitted",
+		"socket_vsock": "failed: operation not permitted", "socketpair": "failed: operation not permitted",
 	} {
 		if got[ref] != want {
 			t.Errorf("%s = %q, want %q", ref, got[ref], want)

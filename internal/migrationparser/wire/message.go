@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -33,7 +34,7 @@ type Done struct {
 	Records int `json:"records"`
 }
 
-// Failure is a parser's typed refusal of a file. Code is from a closed vocabulary and never content.
+// Failure is a parser's typed refusal of a file. The host records Code only as ClosedCode returns it.
 type Failure struct {
 	Code  string   `json:"code"`
 	Where Location `json:"where,omitzero"`
@@ -41,7 +42,8 @@ type Failure struct {
 
 // Location says where a file was refused. It never holds a value of the file.
 type Location struct {
-	// Entry is an archive entry name, quoted to printable ASCII by the parser: it is attacker text.
+	// Entry is an archive entry name, quoted to printable ASCII by the parser: it is attacker text, which
+	// the host drops.
 	Entry string `json:"entry,omitzero"`
 	// Label is the entry of the secret list that matched.
 	Label  string `json:"label,omitzero"`
@@ -68,12 +70,9 @@ func (l Location) Valid() bool {
 	return true
 }
 
-// String is the location as recorded in the audit trail; "" when there is none.
+// String is the location as recorded in the audit trail; "" when there is none. It never holds Entry.
 func (l Location) String() string {
 	var p []string
-	if l.Entry != "" {
-		p = append(p, "entry="+l.Entry)
-	}
 	for _, n := range []struct {
 		name string
 		v    int
@@ -90,6 +89,27 @@ func (l Location) String() string {
 
 // CodeFormatNotSupported is the Failure of a kind the parser binary has no parser for.
 const CodeFormatNotSupported = "format_not_supported"
+
+// CodeOther is what ClosedCode returns for a code outside the vocabulary.
+const CodeOther = "other"
+
+// codes is the closed vocabulary of Failure.Code: the refusals of the shipped parsers.
+var codes = []string{
+	CodeFormatNotSupported, "cell_too_long", "control_character", "csv_malformed", "doctype_refused", "empty_file",
+	"file_too_large", "invalid_encoding", "nesting_too_deep", "row_too_large", "secret_column", "too_many_cells",
+	"too_many_columns", "too_many_rows", "unsupported_encoding", "xlsm_refused", "xlsx_malformed",
+	"zip_duplicate_entry", "zip_encrypted", "zip_entry_name", "zip_link", "zip_method", "zip_nested_archive",
+	"zip_ratio", "zip_size_mismatch", "zip_too_large", "zip_too_many_entries",
+}
+
+// ClosedCode returns c when it is in the vocabulary and CodeOther otherwise. A parser chooses c, and a
+// well-formed code can still spell out a value of the file.
+func ClosedCode(c string) string {
+	if slices.Contains(codes, c) {
+		return c
+	}
+	return CodeOther
+}
 
 // The declared verdicts a parser may give. The server may only make them stricter.
 const (

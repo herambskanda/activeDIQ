@@ -124,7 +124,19 @@ func attempts(args []string, emit func(wire.Record) error) error {
 	}
 	_, _, clone3 := unix.RawSyscall(unix.SYS_CLONE3, 0, 0, 0)
 	_, _, x32 := unix.RawSyscall(0x40000000|unix.SYS_GETPID, 0, 0, 0)
+	socket := func(domain int) string {
+		fd, err := unix.Socket(domain, unix.SOCK_STREAM, 0)
+		if err == nil {
+			_ = unix.Close(fd)
+		}
+		return outcome(err)
+	}
+	_, pairErr := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
 	for ref, v := range map[string]any{
+		"socket_unix":      socket(unix.AF_UNIX),
+		"socket_inet":      socket(unix.AF_INET),
+		"socket_vsock":     socket(unix.AF_VSOCK),
+		"socketpair":       outcome(pairErr),
 		"seccomp":          seccomp,
 		"threads":          startThreads(8),
 		"unshare_user":     outcome(unix.Unshare(unix.CLONE_NEWUSER)),

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -224,5 +227,67 @@ func TestKindAndLimits(t *testing.T) {
 	}
 	if _, err := New(Config{Binary: "relative"}); err == nil {
 		t.Error("a relative binary path was accepted")
+	}
+}
+
+// The parser chooses Code, Entry and Label; each can spell out a value of the file, and a Breach is what
+// reaches the audit trail (ADR-0002: never a value).
+func TestARefusalCarriesNoParserText(t *testing.T) {
+	secrets := wire.Secrets{Attrs: []string{"unicodePwd"}, Labels: []string{"password"}}
+	refuse := func(failure string) *Breach {
+		t.Helper()
+		h := fake(t, Limits{}, func(in io.Reader, out io.Writer) error {
+			_ = wire.Write(out, wire.TypeHello, []byte(`{"version":1}`))
+			_, _ = io.Copy(io.Discard, in)
+			return wire.Write(out, wire.TypeError, []byte(failure))
+		})
+		err := h.Run(t.Context(), "job", wire.Job{Kind: "csv", Secrets: secrets}, strings.NewReader("a"),
+			func(wire.Record) error { return nil })
+		var b *Breach
+		if !errors.As(err, &b) || b.Limit != ParserRejected {
+			t.Fatalf("err = %v, want breach %s", err, ParserRejected)
+		}
+		return b
+	}
+	b := refuse(`{"code":"hunter2","where":{"entry":"\"Hunter2!\"","label":"hunter2","sheet":1,"row":2,"column":3}}`)
+	if want := (wire.Location{Label: wire.CodeOther, Sheet: 1, Row: 2, Column: 3}); b.Code != wire.CodeOther || b.Where != want {
+		t.Errorf("breach = %q %+v, want %q %+v", b.Code, b.Where, wire.CodeOther, want)
+	}
+	if said := strings.ToLower(b.Error() + " " + b.Where.String()); strings.Contains(said, "hunter") {
+		t.Errorf("the parser's text is in %q", said)
+	}
+	for _, label := range []string{"password", "unicodepwd"} { // the job's own list entries are kept
+		b = refuse(`{"code":"secret_column","where":{"label":"` + label + `"}}`)
+		if b.Code != "secret_column" || b.Where.Label != label {
+			t.Errorf("breach = %q %+v, want secret_column %s", b.Code, b.Where, label)
+		}
+	}
+}
+
+// Every code a shipped parser refuses with is in the closed vocabulary: none is recorded as "other".
+func TestEveryParserCodeIsInTheVocabulary(t *testing.T) {
+	files, err := filepath.Glob("../../../migrationparser/formats/*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	literal := regexp.MustCompile(`reject(?:At)?\("([^"]*)"`)
+	found := 0
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range literal.FindAllStringSubmatch(string(src), -1) {
+			found++
+			if wire.ClosedCode(m[1]) != m[1] {
+				t.Errorf("%s: code %q is not in the vocabulary", f, m[1])
+			}
+		}
+	}
+	if found == 0 {
+		t.Fatal("no refusal found: the parser sources moved")
 	}
 }
