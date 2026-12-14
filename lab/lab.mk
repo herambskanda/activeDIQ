@@ -122,3 +122,6 @@ fitness-p3: ## P3: import/unseal fences + connector conformance (embedded and re
 	go run ./tools/fitness/safeprim -p3; \
 	echo '>> P3: connector conformance on the lab'; \
 	go test -tags lab -count=1 -v -timeout 30m -run '^TestConformance(Embedded|Remote|NamesTheFailingTarget|RemoteTunnelDropsTheErrorDetail|RemoteIdentityMismatchStatus)$$' ./internal/compose/connector/
+
+# M2a-F3 S7: the production-profile add-a-directory proof (its own file).
+include $(LAB_DIR)/prod-add.mk
