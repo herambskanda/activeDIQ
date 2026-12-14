@@ -177,7 +177,10 @@ test("mail set up in the console delivers a scheduled report and the owner alert
     const bytes = Buffer.from(
       await (await sinkGet(`/api/v1/message/${mail.ID}/part/${file.PartID}`)).arrayBuffer(),
     );
-    expect(bytes.toString("utf8").trimEnd().split("\n").length, "attached CSV rows").toBeGreaterThan(1);
+    expect(
+      bytes.toString("utf8").trimEnd().split("\n").length,
+      "attached CSV rows",
+    ).toBeGreaterThan(1);
     writeFileSync(`${out}/mail-attachment.csv`, bytes);
     writeFileSync(
       `${out}/mail-attachment.txt`,
