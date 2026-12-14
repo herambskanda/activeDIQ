@@ -236,6 +236,16 @@ func TestPlanWritingToTheFakeDirectoryFails(t *testing.T) {
 	}
 }
 
+// PlanReadsOnlyAddressed: the fixture declares no object, so only its step target may be read.
+func TestPlanReadingAnUndeclaredObjectFails(t *testing.T) {
+	a, fx := newFixture("test.thing.modify")
+	a.planHook = func() { a.dir.Asked("6f1c0c3e-0000-4000-8000-00000000000f") }
+	vs := Chk(t, a, fx)
+	if !slices.ContainsFunc(vs, func(v Violation) bool { return v.Clause == ClausePlanAddressed }) {
+		t.Fatalf("a Plan that read an undeclared object passed: %v", vs)
+	}
+}
+
 func TestApplyTwiceWithOneKeyChangesStateOnce(t *testing.T) {
 	a, fx := newFixture("test.thing.modify")
 	if vs := Chk(t, a, fx); len(vs) != 0 {
@@ -321,7 +331,7 @@ func TestVerifyThatReadsTheDirectoryPasses(t *testing.T) {
 	if len(vs) != 0 {
 		t.Fatal(vs)
 	}
-	if want := []string{ClausePlanReadOnly, ClauseApplyIdempotent, ClauseVerifyAfterDrop, ClauseInverseAvailable, ClauseInverseRestores, ClauseAuditSuccess, ClauseAuditFailure, ClauseAuditDenial}; !slices.Equal(rec.Exercised, want) {
+	if want := []string{ClausePlanReadOnly, ClausePlanAddressed, ClauseApplyIdempotent, ClauseVerifyAfterDrop, ClauseInverseAvailable, ClauseInverseRestores, ClauseAuditSuccess, ClauseAuditFailure, ClauseAuditDenial}; !slices.Equal(rec.Exercised, want) {
 		t.Fatalf("exercised = %v, want %v", rec.Exercised, want)
 	}
 }
@@ -382,7 +392,7 @@ func TestCoverageRecordIsWrittenAndReadBack(t *testing.T) {
 	}
 	r := recs[0]
 	if r.Action != "test.thing.modify" || !r.Passed || r.Steps != 1 || r.Target != "ad" || r.Version != 1 ||
-		r.Test != t.Name() || r.At.IsZero() || len(r.Exercised) != 8 {
+		r.Test != t.Name() || r.At.IsZero() || len(r.Exercised) != 9 {
 		t.Fatalf("record = %+v", r)
 	}
 	if recs[1].Steps != 0 || len(recs[1].Exercised) != 1 {
