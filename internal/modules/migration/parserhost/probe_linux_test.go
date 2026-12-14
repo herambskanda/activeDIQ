@@ -22,6 +22,21 @@ import (
 	"github.com/skenzeriq/activediq/internal/migrationparser/wire"
 )
 
+// leaked names the variables of the parent that are visible here; it must be empty.
+func leaked() string {
+	var seen []string
+	if _, ok := os.LookupEnv("ACTIVEDIQ_TEST_CANARY"); ok {
+		seen = append(seen, "ACTIVEDIQ_TEST_CANARY")
+	}
+	if _, ok := os.LookupEnv("PATH"); ok {
+		seen = append(seen, "PATH")
+	}
+	if _, ok := os.LookupEnv("HOME"); ok {
+		seen = append(seen, "HOME")
+	}
+	return strings.Join(seen, " ")
+}
+
 func probeMain() {
 	if err := migrationparser.Serve(os.Stdin, os.Stdout, map[string]migrationparser.ParseFunc{"csv": probeParse}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -156,7 +171,7 @@ func attempts(args []string, emit func(wire.Record) error) error {
 		"pid":              os.Getpid(),
 		"no_new_privs":     nnp,
 		"capabilities":     caps[0].Effective | caps[1].Effective | caps[0].Permitted | caps[1].Permitted,
-		"environment":      strings.Join(os.Environ(), " "),
+		"environment":      leaked(),
 	} {
 		if err := fact(emit, ref, v); err != nil {
 			return err

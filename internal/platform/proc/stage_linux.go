@@ -169,7 +169,12 @@ func isolate(binary string) error {
 	if err := step("close inherited files", unix.CloseRange(3, ^uint(0)>>1, unix.CLOSE_RANGE_CLOEXEC)); err != nil {
 		return err
 	}
-	return step("execute the binary", unix.Exec("/confined", []string{"confined"}, os.Environ()))
+	return step("execute the binary", unix.Exec("/confined", []string{"confined"}, childEnv()))
+}
+
+// childEnv is the whole environment of the parser: the two runtime limits the host set and nothing else.
+func childEnv() []string {
+	return []string{"GOMAXPROCS=" + os.Getenv("GOMAXPROCS"), "GOMEMLIMIT=" + os.Getenv("GOMEMLIMIT")}
 }
 
 func dropPrivileges() error {

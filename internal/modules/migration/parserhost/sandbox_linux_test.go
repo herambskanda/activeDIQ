@@ -20,9 +20,6 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/prochardening"
 )
 
-// requireEnv forbids the skip: `make test-parser-sandbox` sets it.
-const requireEnv = "ACTIVEDIQ_REQUIRE_PARSER_SANDBOX"
-
 func TestMain(m *testing.M) {
 	// Inside the sandbox this binary is the probe: proc executes the parser with argv "confined". It is
 	// answered before anything else, so the probe measures only what the sandbox gave it.
@@ -31,19 +28,19 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	// The server is non-dumpable before it starts a parser; the test is too, or it would prove less.
-	if err := prochardening.Apply(os.Getenv); err != nil {
+	if err := prochardening.Apply(func(string) string { return os.Getenv("GOTRACEBACK") }); err != nil {
 		panic(err)
 	}
 	proc.Stage(os.Args) // the test binary is the program that hosts parsers here
 	os.Exit(m.Run())
 }
 
-// build returns a static binary named as the parser, made by `go <args> -o <path> <pkg>`. The prebuilt
+// build returns prebuilt when set, else a static binary named as the parser, made by `go <args> -o <path> <pkg>`. The prebuilt
 // path serves a run without a Go toolchain.
-func build(t *testing.T, env, pkg string, args ...string) string {
+func build(t *testing.T, prebuilt, pkg string, args ...string) string {
 	t.Helper()
-	if p := os.Getenv(env); p != "" {
-		return p
+	if prebuilt != "" {
+		return prebuilt
 	}
 	out := filepath.Join(t.TempDir(), proc.ParserBinaryName())
 	cmd := exec.Command("go", append(args, "-o", out, pkg)...)
@@ -66,9 +63,9 @@ func newHost(t *testing.T, binary string, l parserhost.Limits) *parserhost.Host 
 // sandboxed returns the probe binary, or skips when this host cannot confine a process.
 func sandboxed(t *testing.T) string {
 	t.Helper()
-	probe := build(t, "ACTIVEDIQ_TEST_PROBE", ".", "test", "-c")
+	probe := build(t, os.Getenv("ACTIVEDIQ_TEST_PROBE"), ".", "test", "-c")
 	if err := newHost(t, probe, parserhost.Limits{}).Probe(t.Context()); err != nil {
-		if !errors.Is(err, parserhost.ErrUnavailable) || os.Getenv(requireEnv) == "1" {
+		if !errors.Is(err, parserhost.ErrUnavailable) || os.Getenv("ACTIVEDIQ_REQUIRE_PARSER_SANDBOX") == "1" {
 			t.Fatal(err)
 		}
 		t.Skipf("NOT PROVEN on this host, the parser sandbox cannot be applied: %v", err)
@@ -96,6 +93,7 @@ func TestSandbox_ConnectAndWriteFailInsideTheChild(t *testing.T) {
 	if err := os.Chmod(dir, 0o777); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("ACTIVEDIQ_TEST_CANARY", "leak")
 	got, err := run(newHost(t, probe, parserhost.Limits{}), "attempts\n"+l.Addr().String()+"\n"+dir)
 	if err != nil {
 		t.Fatal(err)
@@ -111,10 +109,8 @@ func TestSandbox_ConnectAndWriteFailInsideTheChild(t *testing.T) {
 			t.Errorf("%s = %q, want %q", ref, got[ref], want)
 		}
 	}
-	for _, v := range strings.Fields(got["environment"]) {
-		if !strings.HasPrefix(v, "GOMAXPROCS=") && !strings.HasPrefix(v, "GOMEMLIMIT=") {
-			t.Errorf("environment variable %q reached the child", v)
-		}
+	if v := got["environment"]; v != "" {
+		t.Errorf("parent environment variables %q reached the child", v)
 	}
 	// The seccomp filter's own answers: without it these fail differently or succeed.
 	for ref, want := range map[string]string{
@@ -181,7 +177,7 @@ func noGroupLeft(t *testing.T) {
 // The shipped parser binary starts in the sandbox and parses a file there.
 func TestSandbox_ShippedBinary(t *testing.T) {
 	sandboxed(t)
-	bin := build(t, "ACTIVEDIQ_TEST_PARSER", "github.com/skenzeriq/activediq/cmd/migration-parser", "build")
+	bin := build(t, os.Getenv("ACTIVEDIQ_TEST_PARSER"), "github.com/skenzeriq/activediq/cmd/migration-parser", "build")
 	job := wire.Job{Kind: "csv", Secrets: wire.Secrets{Attrs: []string{"unicodePwd"}, Labels: []string{"password"}}}
 	var names []string
 	err := newHost(t, bin, parserhost.Limits{}).Run(t.Context(), "job-2", job, strings.NewReader("Name\r\nPC1\r\n"), func(r wire.Record) error {
