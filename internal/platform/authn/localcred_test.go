@@ -66,6 +66,19 @@ func TestDummyHashIsWellFormedAndNeverMatches(t *testing.T) {
 	}
 }
 
+// An IPv6 source is its /64 (threat model §7.8): rotating addresses inside it gives no new ladder.
+func TestThrottleKeyGroupsIPv6By64(t *testing.T) {
+	var l LocalCredentials
+	ten, pepper := tenant.New(), bytes.Repeat([]byte{1}, 32)
+	key := func(a string) []byte { return throttleKey(pepper, ten, "x", l.sourceKey(netip.MustParseAddr(a))) }
+	if !bytes.Equal(key("2001:db8:1:2::1"), key("2001:db8:1:2:ffff:ffff:ffff:ffff")) {
+		t.Error("two addresses of one /64 have separate keys")
+	}
+	if bytes.Equal(key("2001:db8:1:2::1"), key("2001:db8:1:3::1")) {
+		t.Error("two /64s share a key")
+	}
+}
+
 func TestThrottleKeyIsKeyedAndTenantScoped(t *testing.T) {
 	a, b := tenant.New(), tenant.New()
 	p1, p2 := bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)

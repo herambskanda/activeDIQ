@@ -79,3 +79,23 @@ func TestNameFailuresAcrossSourcesAlertOwners(t *testing.T) {
 		t.Fatalf("drain = %+v, %v", sum, err)
 	}
 }
+
+// The name count is a fixed 24-hour window: a failure after it starts again from one.
+func TestNameFailureWindowResets(t *testing.T) {
+	e := newAN8Env(t, own1)
+	e.l.MaxKeys = 1000
+	fail := func(i int) { e.Do(an8Seeds.Known, an8Wrong, fmt.Sprintf("198.51.100.%d", i)) }
+	for i := 1; i <= NameFailureThreshold; i++ {
+		fail(i)
+	}
+	e.mu.Lock()
+	e.now = e.now.Add(NameFailureWindow)
+	e.mu.Unlock()
+	fail(NameFailureThreshold + 1)
+	if n := e.notices(EventBreakGlassNameFailures); n != 0 {
+		t.Fatalf("a failure in a new window raised %d name alerts", n)
+	}
+	if n := e.count(`SELECT failures FROM public.authn_an8_name_failures`); n != 1 {
+		t.Fatalf("the new window holds %d failures, want 1", n)
+	}
+}

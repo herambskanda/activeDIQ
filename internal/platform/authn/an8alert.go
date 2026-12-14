@@ -14,7 +14,10 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
-var _ = tablekind.Declare(tablekind.Table{Name: "public.authn_an8_failure_window", Entity: "DM-30", Kind: tablekind.Tenant})
+var (
+	_ = tablekind.Declare(tablekind.Table{Name: "public.authn_an8_failure_window", Entity: "DM-30", Kind: tablekind.Tenant})
+	_ = tablekind.Declare(tablekind.Table{Name: "public.authn_an8_name_failures", Entity: "DM-30", Kind: tablekind.Tenant})
+)
 
 // The AN-8 owner alert (RULING AN8-A1; threat model §7.6 rules 3-4). The password step writes one outbox
 // row in authn_authority_notices, in the transaction that decides its outcome: break_glass_used on a
@@ -85,15 +88,18 @@ VALUES ($1::uuid, $2, $3, $4, $5)`, t.String(), EventBreakGlassFailures, now, so
 }
 
 // countNameFailure counts one evaluated failure of account across all sources and queues
-// break_glass_name_failures on the first one past NameFailureThreshold in the window. The credential row
-// is locked by the update, so concurrent failures count in turn and exactly one raises the alert.
+// break_glass_name_failures on the first one past NameFailureThreshold in the fixed NameFailureWindow. The
+// account's counter row is locked by the upsert, so concurrent failures count in turn and exactly one
+// raises the alert. The counter is its own system table: the anonymous sign-in path never writes the
+// credential (ADR-0005 rule 10).
 func (l *LocalCredentials) countNameFailure(ctx context.Context, tx store.Tx, t tenant.ID, account string, from netip.Addr, now time.Time) error {
 	var failures int
-	if err := tx.QueryRow(ctx, `UPDATE public.authn_local_credentials SET
-  failure_window_count = CASE WHEN failure_window_start IS NULL OR failure_window_start <= $4 THEN 1 ELSE failure_window_count + 1 END,
-  failure_window_start = CASE WHEN failure_window_start IS NULL OR failure_window_start <= $4 THEN $3 ELSE failure_window_start END
-WHERE tenant_id = $1::uuid AND account_id = $2::uuid
-RETURNING failure_window_count`, t.String(), account, now, now.Add(-NameFailureWindow)).Scan(&failures); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO public.authn_an8_name_failures AS n (tenant_id, account_id, window_start, failures)
+VALUES ($1::uuid, $2::uuid, $3, 1)
+ON CONFLICT (tenant_id, account_id) DO UPDATE SET
+  failures = CASE WHEN n.window_start <= $4 THEN 1 ELSE n.failures + 1 END,
+  window_start = CASE WHEN n.window_start <= $4 THEN $3 ELSE n.window_start END
+RETURNING failures`, t.String(), account, now, now.Add(-NameFailureWindow)).Scan(&failures); err != nil {
 		return err
 	}
 	if failures != NameFailureThreshold+1 {
