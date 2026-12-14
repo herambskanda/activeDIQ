@@ -183,7 +183,8 @@ func (s *srig) platform() Request {
 	}
 	ch := s.r.cfg.Audit.(*audit.Chainer)
 	s.r.cfg.Registry, s.r.cfg.Alerts, s.r.cfg.PlatformAudit = reg, rowWriter{}, ch
-	if err := s.db.WithPlatform(context.Background(), "operation test: initialise the platform chain", audit.NewPlatformCheckpointer(ch, nil).InitPlatform); err != nil {
+	// Appending needs the chain's head only; no checkpoint is signed here, so no installation key source.
+	if err := s.db.WithTenant(context.Background(), s.tn, audit.NewPlatformCheckpointer(ch, nil).InitHead); err != nil {
 		s.t.Fatal(err)
 	}
 	return Request{Tenant: s.tn, Actor: human("alice"), Action: "thing.item.setstrict", Operation: newOpID(), FreshStepUp: true,

@@ -170,7 +170,8 @@ func TestBuildOperationRecordsAnAlertRow(t *testing.T) {
 		if err := e.db.WithTenant(ctx, e.ten, func(ctx context.Context, tx store.Tx) error { return cp.InitTenant(ctx, tx, e.ten) }); err != nil {
 			t.Fatal(err)
 		}
-		if err := e.db.WithPlatform(ctx, "server test: initialise the platform chain", audit.NewPlatformCheckpointer(k.Chainer, nil).InitPlatform); err != nil {
+		// Appending needs the chain's head only; no checkpoint is signed here, so no installation key source.
+		if err := e.db.WithTenant(ctx, e.ten, audit.NewPlatformCheckpointer(k.Chainer, nil).InitHead); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := k.Runner.RunStore(ctx, operation.Request{Tenant: e.ten, Operation: "op-alert", Action: "settings.thing.set", FreshStepUp: true,
