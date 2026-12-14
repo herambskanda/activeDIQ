@@ -199,7 +199,7 @@ func TestPlatformActionAlertCommitsWithAction(t *testing.T) {
 		if _, err := s.r.SubmitStore(context.Background(), rq); err != nil {
 			t.Fatal(err)
 		}
-		if n := s.count(`SELECT count(*)::text FROM public.security_alerts WHERE dedupe_key = $1`, "platform:"+string(rq.Operation)); n != 1 {
+		if n := s.count(`SELECT count(*) FROM public.security_alerts WHERE dedupe_key = $1`, "platform:"+string(rq.Operation)); n != 1 {
 			t.Fatalf("%d rows", n)
 		}
 	})
@@ -214,14 +214,14 @@ func TestPlatformActionAlert_ApprovedHeld(t *testing.T) {
 		if err != nil || !h.Held {
 			t.Fatalf("held: %+v %v", h, err)
 		}
-		if n := s.count(`SELECT count(*)::text FROM public.security_alerts`); n != 0 {
+		if n := s.count(`SELECT count(*) FROM public.security_alerts`); n != 0 {
 			t.Fatalf("%d rows before the approval", n)
 		}
 		s.gate.set(PermissionOnly{})
 		if _, err := s.r.ApproveStore(context.Background(), s.tn, string(h.Operation), h.PlanHash, approver("dave")); err != nil {
 			t.Fatal(err)
 		}
-		if n := s.count(`SELECT count(*)::text FROM public.security_alerts WHERE reason = 'platform_action'`); n != 1 {
+		if n := s.count(`SELECT count(*) FROM public.security_alerts WHERE reason = 'platform_action'`); n != 1 {
 			t.Fatalf("%d rows", n)
 		}
 	})
