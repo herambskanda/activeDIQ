@@ -3,6 +3,7 @@
 // src/app that names a module (blueprint §2 rule 8).
 import { connectionsModule } from "../modules/connections";
 import { directoryModule } from "../modules/directory";
+import { migrationModule } from "../modules/migration";
 import { reportsModule } from "../modules/reports";
 import { settingsModule } from "../modules/settings";
 import type { WebModule } from "./modules";
@@ -10,6 +11,7 @@ import type { WebModule } from "./modules";
 export const webModules: readonly WebModule[] = [
   directoryModule,
   reportsModule,
+  migrationModule,
   connectionsModule,
   settingsModule,
 ];

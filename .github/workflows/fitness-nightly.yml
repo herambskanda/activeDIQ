@@ -26,3 +26,19 @@ jobs:
         run: |
           git ls-files --others --exclude-standard -- 'internal/connector/ad/replxml/testdata/fuzz' |
             while read -r f; do echo "== $f (commit this file)"; cat "$f"; done
+
+  importer-fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+      - name: AC-05 nightly fuzz of the importer parsers, 10 minutes per target
+        run: make fitness-migration-fuzz-nightly
+      - name: Print crash inputs
+        if: failure()
+        run: |
+          git ls-files --others --exclude-standard -- 'internal/migrationparser/formats/testdata/fuzz' |
+            while read -r f; do echo "== $f (commit this file)"; cat "$f"; done

@@ -125,7 +125,7 @@ func setup(t *testing.T, s *storetest.Server) *env {
 		t.Fatal(err)
 	}
 	e.svc = &migration.Service{Runner: runner, DB: db, Authz: granted{"ann": true, "bob": true, "cy": true, "di": true, "eve": true, "ttl-sweeper": true},
-		Keys: keys.NewStore(kms).KeySource(), Blobs: e.blob, SweepScheduled: true}
+		Audit: rec, Keys: keys.NewStore(kms).KeySource(), Blobs: e.blob, SweepScheduled: true, ParserAdmitted: true}
 	return e
 }
 

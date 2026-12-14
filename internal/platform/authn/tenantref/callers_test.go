@@ -36,6 +36,7 @@ var permitted = map[string]string{
 	"internal/modules/directory/object.go":           "p.Tenant (authenticated session principal from apihost.PrincipalFrom; token principals refused; same rule as search.go; needs security review in M2a-F4 S2)",
 	"internal/modules/directory/object_history.go":   "p.Tenant (authenticated session principal from apihost.PrincipalFrom; token principals refused; same rule as object.go; needs security review in M2a-F4 S3)",
 	"internal/modules/helpdesk/handlers.go":          "p.Tenant (authenticated console session principal from apihost.PrincipalFrom; tokens refused)",
+	"internal/modules/migration/handlers.go":         "p.Tenant (authenticated session principal from apihost.PrincipalFrom, in caller(); token principals refused first, every refusal returns the zero tenant; both handlers resolve the tenant only via caller())",
 	"internal/modules/notify/credentials.go":         "runner payload tenant, set in Plan from PlanContext.Tenant (the runner's, never input); SetCredentials seals under it and the row is matched by app.tenant_id (T-1002)",
 	"internal/modules/notify/handlers.go":            "p.Tenant (authenticated console session principal from apihost.PrincipalFrom; token principals refused; security-reviewed in T-1003)",
 	"internal/modules/reports/handlers.go":           "p.Tenant (authenticated session principal from apihost.PrincipalFrom, in caller(); token principals refused first, every refusal returns the zero tenant; all 10 handlers resolve the tenant only via caller())",

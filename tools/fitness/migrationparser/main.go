@@ -7,8 +7,10 @@
 //	     library; internal/modules/migration imports no archive, compression, csv, xml or html library
 //	MP2  the parser process sandbox, in source: no network, no os/exec, no database, no file-system write
 //	MP3  AC-11 no script-execution route: no plugin, template or script-engine import in the module or
-//	     the parser tree, os/exec only in internal/modules/migration/parserhost, no shell in an argv there
-//	MP4  the host carries both isolations: a *_linux.go naming cgroup and a *_windows.go naming JobObject
+//	     the parser tree, no process API in either (it lives in internal/platform/proc), only
+//	     internal/modules/migration/parserhost calls proc.StartParser, no shell in an argv there or in proc
+//	MP4  the host starts its parser through proc.StartParser, and proc carries both isolations: a
+//	     *_linux.go naming the cgroup limits and a *_windows.go naming the Job Object limits
 //	MZ1  FF-SP5 for the importer formats: a FuzzParse<FORMAT> target per format (csv, xlsx, html; the
 //	     dump format joins with its slice, S13), seeded, not skipped, run nightly for at least 10 minutes
 //
