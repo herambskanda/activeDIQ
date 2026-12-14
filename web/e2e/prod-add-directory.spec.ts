@@ -7,11 +7,14 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs";
 
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect as baseExpect, type Locator, type Page, test } from "@playwright/test";
 
 import { waitForFirstSync } from "./support/first-sync";
 import { createLocalAccount, type LocalAccount, STEP_SECONDS, totp } from "./support/lab-server";
 import { pinnedSpkiArgs } from "./support/pinned-tls";
+
+// A real server on a loaded lab host: one commit can outlast Playwright's 5 s default (the authenticator step did).
+const expect = baseExpect.configure({ timeout: 60_000 });
 
 const env = (name: string): string => process.env[name] ?? "";
 const connectorBin = env("ADIQ_PROD_CONNECTOR_BIN");
