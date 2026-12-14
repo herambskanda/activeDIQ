@@ -86,7 +86,7 @@ func Acknowledge() (operation.Action, error) {
 					Target: authority.TargetRef{GUID: in.AlertID, Class: TargetClass},
 					Kind:   string(AcknowledgeActionID),
 					Diff: []operation.Change{
-						{Attribute: "step_up", After: []string{strconv.FormatBool(p.StepUp)}},
+						{Attribute: "step_up", After: []string{strconv.FormatBool(in.StepUp)}},
 					},
 					Reversibility:       operation.Irreversible,
 					ReversibilityReason: "an acknowledgement is part of the record and is never deleted",
