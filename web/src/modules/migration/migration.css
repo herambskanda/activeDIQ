@@ -1,22 +1,12 @@
 /* The import report's layout. Tokens only; every control is a design-system component. */
-.mg-page {
-  max-width: 960px;
-}
-.mg-head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--diq-space-3);
-  align-items: center;
-  justify-content: space-between;
-}
-.mg-summary {
-  color: var(--diq-text-2);
-}
 .mg-counts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
   gap: var(--diq-space-3);
   margin-block: var(--diq-space-4);
+}
+.mg-sample {
+  margin-top: 0;
 }
 .mg-counts .mg-count {
   display: flex;
@@ -24,7 +14,10 @@
   align-items: flex-start;
   gap: var(--diq-space-2);
   height: auto;
-  padding: var(--diq-space-3);
+  padding: var(--diq-space-4);
+  border-color: var(--diq-line);
+  border-radius: var(--diq-radius-3);
+  box-shadow: var(--diq-shadow-1);
 }
 .mg-count[aria-pressed="true"] {
   border-color: var(--diq-signal);
@@ -32,4 +25,8 @@
 }
 .mg-count__n {
   font-size: var(--diq-text-title);
+}
+/* Keep the reason readable on a narrow screen: the table scrolls instead of squeezing it. */
+.mg-page td.diq-table__wrap {
+  min-width: 24ch;
 }

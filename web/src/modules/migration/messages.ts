@@ -3,6 +3,11 @@ import { defineCatalogue, translator } from "../../app/i18n";
 export const catalogue = defineCatalogue("migration", {
   navImport: "Import from ADManager Plus",
   title: "Import from ADManager Plus",
+  sub: "See what carries over from an ADManager Plus user export. Nothing in your directory is changed.",
+  breadcrumb: "Breadcrumb",
+  crumbSettings: "Settings",
+  crumbMigration: "Migration",
+  reviewCard: "Review",
   sampleLabel: "Sample file based on ManageEngine documentation",
   chooseFile: "Choose a CSV file",
   uploadAnother: "Upload another file",

@@ -1,23 +1,17 @@
-.st-crumbs {
-  margin: 0 0 var(--diq-space-2);
-  color: var(--diq-text-2);
-  font-size: var(--diq-text-cap);
-}
-.st-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--diq-space-3);
-}
+/* The mail settings layout: cards side by side, as tokens only. */
 .st-saved:empty {
   margin: 0;
 }
-.st-card {
-  margin-top: var(--diq-space-4);
-  padding: var(--diq-space-4);
-  border: 1px solid var(--diq-line);
-  border-radius: var(--diq-radius-2);
+.st-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 44ch), 1fr));
+  gap: var(--diq-space-5);
+  align-items: start;
+}
+/* Messages span the whole row. */
+.st-cards > :not(.diq-panel) {
+  grid-column: 1 / -1;
+  margin-block: 0;
 }
 .st-h {
   margin: 0 0 var(--diq-space-2);
@@ -26,12 +20,21 @@
 }
 .st-list {
   display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: var(--diq-space-2) var(--diq-space-5);
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: var(--diq-space-5);
   margin: 0;
 }
+.st-list dt,
+.st-list dd {
+  padding: var(--diq-space-2) 0;
+  border-top: var(--diq-border) solid var(--diq-line);
+}
+.st-list dt:first-of-type,
+.st-list dt:first-of-type + dd {
+  border-top: 0;
+}
 .st-list dt {
-  color: var(--diq-text-2);
+  color: var(--diq-text-3);
 }
 .st-list dd {
   margin: 0;
@@ -40,10 +43,18 @@
 .st-domains {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--diq-space-4);
+  gap: var(--diq-space-2);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.st-domains li {
+  padding: 0 var(--diq-space-2);
+  background: var(--diq-surface-2);
+  border-radius: var(--diq-radius-1);
+}
+.st-host {
+  font-family: var(--diq-font-mono);
 }
 .st-form,
 .st-form__group {

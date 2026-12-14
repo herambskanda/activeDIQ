@@ -6,9 +6,12 @@ import { formatDateTime } from "../../app/i18n";
 import {
   Banner,
   Button,
+  Card,
   Chip,
   type ChipTone,
+  Icon,
   Link,
+  PageHeader,
   Skeleton,
   StatePanel,
   Table,
@@ -53,9 +56,19 @@ export function healthChip(state: Health["state"]): { tone: ChipTone; text: stri
 type Row = {
   readonly id: string;
   readonly displayName: string;
+  /** The kind of directory, under the name. */
+  readonly detail?: string | undefined;
   readonly chip: { tone: ChipTone; text: string };
   readonly health?: Health;
 };
+
+export const kindText = (kind: Listed["kind"]) =>
+  kind === "ad_forest" ? t("kindAd") : t("kindEntra");
+
+export const transportText = (transport: string) =>
+  transport === "ldaps" ? t("ldaps") : t("starttls");
+
+const detailOf = (c: Listed | undefined) => (c === undefined ? undefined : kindText(c.kind));
 
 // In-service connections show their health; draft and verifying ones show their lifecycle state.
 function rowsOf(health: readonly Health[], listed: readonly Listed[]): Row[] {
@@ -66,11 +79,12 @@ function rowsOf(health: readonly Health[], listed: readonly Listed[]): Row[] {
       c.state === "draft"
         ? { tone: "muted", text: t("listDraft") }
         : { tone: "warn", text: t("stateVerifying") };
-    return [{ id: c.id, displayName: c.displayName, chip }];
+    return [{ id: c.id, displayName: c.displayName, detail: detailOf(c), chip }];
   });
   const served = health.map((h): Row => ({
     id: h.id,
     displayName: h.displayName,
+    detail: detailOf(listed.find((c) => c.id === h.id)),
     chip: healthChip(h.state),
     health: h,
   }));
@@ -93,16 +107,24 @@ export function ConnectionsPage({ client = api }: { readonly client?: ApiClient 
   const [adding, setAdding] = useState(false);
   const add = mayAdd ? (
     <Button variant="primary" onClick={() => setAdding(true)}>
+      <Icon name="plus" />
       {t("add")}
     </Button>
   ) : undefined;
 
   return (
     <div className="diq-page cn-page">
-      <header className="cn-head">
-        <h1 className="diq-page__title">{t("title")}</h1>
-        {state.status === "ready" && state.value.items.length > 0 && add}
-      </header>
+      <PageHeader
+        title={t("title")}
+        subtitle={t("listSub")}
+        breadcrumb={{
+          label: t("breadcrumb"),
+          items: [{ label: t("crumbSettings") }, { label: t("title") }],
+        }}
+        {...(state.status === "ready" && state.value.items.length > 0 && add !== undefined
+          ? { actions: add }
+          : {})}
+      />
       {state.status === "loading" && <Skeleton label={t("loadingList")} />}
       {state.status === "failed" && <FailurePanel failure={state.failure} onRetry={reload} />}
       {state.status === "ready" && <Rows {...state.value} add={add} />}
@@ -132,38 +154,45 @@ function Rows({
   return (
     <>
       {hidden > 0 && <Banner tone="info">{t("unlisted", { n: hidden })}</Banner>}
-      <Table
-        caption={t("title")}
-        rows={items}
-        rowKey={(r) => r.id}
-        columns={[
-          {
-            key: "name",
-            header: t("colName"),
-            rowHeader: true,
-            cell: (r) => <Link to={directoryPath(r.id)}>{r.displayName}</Link>,
-            title: (r) => r.displayName,
-          },
-          {
-            key: "state",
-            header: t("colHealth"),
-            cell: (r) => <Chip tone={r.chip.tone}>{r.chip.text}</Chip>,
-          },
-          {
-            key: "sync",
-            header: t("colLastSync"),
-            mono: true,
-            cell: (r) =>
-              r.health?.lastSyncAt ? formatDateTime(r.health.lastSyncAt) : t("neverSynced"),
-          },
-          {
-            key: "dcs",
-            header: t("colDcs"),
-            mono: true,
-            cell: (r) => (r.health ? dcText(r.health) : t("noDcCount")),
-          },
-        ]}
-      />
+      <Card title={t("listCard")} flush>
+        <Table
+          caption={t("title")}
+          rows={items}
+          rowKey={(r) => r.id}
+          columns={[
+            {
+              key: "name",
+              header: t("colName"),
+              rowHeader: true,
+              cell: (r) => (
+                <div className="diq-cell2">
+                  <Link to={directoryPath(r.id)}>{r.displayName}</Link>
+                  {r.detail !== undefined && <span className="diq-cell2__sub">{r.detail}</span>}
+                </div>
+              ),
+              title: (r) => r.displayName,
+            },
+            {
+              key: "state",
+              header: t("colHealth"),
+              cell: (r) => <Chip tone={r.chip.tone}>{r.chip.text}</Chip>,
+            },
+            {
+              key: "sync",
+              header: t("colLastSync"),
+              mono: true,
+              cell: (r) =>
+                r.health?.lastSyncAt ? formatDateTime(r.health.lastSyncAt) : t("neverSynced"),
+            },
+            {
+              key: "dcs",
+              header: t("colDcs"),
+              mono: true,
+              cell: (r) => (r.health ? dcText(r.health) : t("noDcCount")),
+            },
+          ]}
+        />
+      </Card>
     </>
   );
 }

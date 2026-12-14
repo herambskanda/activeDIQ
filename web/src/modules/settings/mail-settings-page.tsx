@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import "./settings.css";
 import { api } from "../../api/client";
 import { mayDo, usePermissions } from "../../app/access";
-import { Banner, Button, Skeleton, StatePanel } from "../../ds/components";
+import { Banner, Button, Card, PageHeader, Skeleton, StatePanel } from "../../ds/components";
 import { type ApiClient, type Failure, failureOf, getMailSettings, type MailSettings } from "./api";
 import { MailDrawer } from "./mail-drawer";
 import { t } from "./messages";
@@ -95,10 +95,7 @@ export function MailSettingsPage({ client = api }: { readonly client?: ApiClient
             <p>{t("emptyBody")}</p>
           </StatePanel>
         ) : (
-          <section className="st-card" aria-labelledby="st-relay">
-            <h2 id="st-relay" className="st-h">
-              {t("relayHeading")}
-            </h2>
+          <Card title={t("relayHeading")}>
             <dl className="st-list">
               <dt>{t("server")}</dt>
               <dd className="diq-mono">{relay.host}</dd>
@@ -117,13 +114,10 @@ export function MailSettingsPage({ client = api }: { readonly client?: ApiClient
                     : t("signInNoPassword", { user: relay.username })}
               </dd>
             </dl>
-          </section>
+          </Card>
         )}
         {(relay !== undefined || domains.length > 0) && (
-          <section className="st-card" aria-labelledby="st-domains">
-            <h2 id="st-domains" className="st-h">
-              {t("domainsHeading")}
-            </h2>
+          <Card title={t("domainsHeading")}>
             {domains.length === 0 ? (
               <p>{t("noDomains")}</p>
             ) : (
@@ -135,7 +129,7 @@ export function MailSettingsPage({ client = api }: { readonly client?: ApiClient
                 ))}
               </ul>
             )}
-          </section>
+          </Card>
         )}
       </>
     );
@@ -143,22 +137,32 @@ export function MailSettingsPage({ client = api }: { readonly client?: ApiClient
 
   return (
     <div className="diq-page st-page">
-      <p className="st-crumbs">
-        {[t("crumbSettings"), t("crumbNotifications"), t("crumbMail")].join(" › ")}
-      </p>
-      <header className="st-head">
-        <h1 className="diq-page__title">{t("title")}</h1>
-        {/* The empty state carries its own primary action, so there is never a second one here. */}
-        {canEdit && relay !== undefined && (
-          <Button variant="primary" onClick={open}>
-            {t("edit")}
-          </Button>
-        )}
-      </header>
+      <PageHeader
+        title={t("title")}
+        subtitle={t("sub")}
+        breadcrumb={{
+          label: t("breadcrumb"),
+          items: [
+            { label: t("crumbSettings") },
+            { label: t("crumbNotifications") },
+            { label: t("crumbMail") },
+          ],
+        }}
+        // The empty state carries its own primary action, so there is never a second one here.
+        {...(canEdit && relay !== undefined
+          ? {
+              actions: (
+                <Button variant="primary" onClick={open}>
+                  {t("edit")}
+                </Button>
+              ),
+            }
+          : {})}
+      />
       <p role="status" className="st-saved">
         {saved === null ? "" : t("saved", { version: saved })}
       </p>
-      {body}
+      <div className="st-cards">{body}</div>
       {editing && state.status === "ready" && (
         <MailDrawer
           client={client}

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { api, reportExportFileLink } from "../../api/client";
 import { useLocation } from "../../app/location";
-import { Banner, Button, Chip, Link, Skeleton, StatePanel } from "../../ds/components";
+import { Banner, Button, Card, Chip, Link, Skeleton, StatePanel } from "../../ds/components";
 import {
   type ApiClient,
   deleteExport,
@@ -205,22 +205,26 @@ export function RunDetailsPage({
             </Fact>
           )}
         </dl>
-        <h2 className="rp-title">{t("runDetailsFiles")}</h2>
-        {exportIds.length === 0 ? (
-          <p className="diq-hint">{t("runDetailsNoFiles")}</p>
-        ) : (
-          <ul className="rp-files">
-            {exportIds.map((id) => (
-              <FileRow key={id} client={client} id={id} />
-            ))}
-          </ul>
-        )}
+        <Card title={t("runDetailsFiles")}>
+          {exportIds.length === 0 ? (
+            <p className="diq-hint">{t("runDetailsNoFiles")}</p>
+          ) : (
+            <ul className="rp-files">
+              {exportIds.map((id) => (
+                <FileRow key={id} client={client} id={id} />
+              ))}
+            </ul>
+          )}
+        </Card>
       </>
     );
   }
   return (
-    <ReportsFrame client={client}>
-      <h2 className="rp-title">{t("runDetailsTitle")}</h2>
+    <ReportsFrame
+      client={client}
+      title={t("runDetailsTitle")}
+      crumbs={[{ label: t("runDetailsTitle") }]}
+    >
       <p>
         <Link to={`/reports/${encodeURIComponent(definitionId)}`}>{t("runDetailsBack")}</Link>
       </p>

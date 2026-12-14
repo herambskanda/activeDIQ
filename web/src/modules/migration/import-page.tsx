@@ -3,7 +3,16 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import "./migration.css";
 import { api } from "../../api/client";
 import { navigate, useLocation } from "../../app/location";
-import { Button, Chip, Skeleton, StatePanel, Table } from "../../ds/components";
+import {
+  Button,
+  Card,
+  Chip,
+  Icon,
+  PageHeader,
+  Skeleton,
+  StatePanel,
+  Table,
+} from "../../ds/components";
 import { type ApiClient, getPermissions, MAX_UPLOAD_BYTES, uploadCsv } from "./api";
 import { t } from "./messages";
 import {
@@ -103,6 +112,7 @@ export function ImportPage({ client = api }: { readonly client?: ApiClient }) {
   const uploading = upload.status === "uploading";
   const pick = (label: string) => (
     <Button variant="primary" loading={uploading} onClick={() => input.current?.click()}>
+      <Icon name="upload" />
       {label}
     </Button>
   );
@@ -145,11 +155,6 @@ export function ImportPage({ client = api }: { readonly client?: ApiClient }) {
   } else {
     body = (
       <>
-        <p className="mg-summary">
-          {mine === undefined
-            ? t("summary", { columns })
-            : t("summaryWithFile", { file: mine.file, columns })}
-        </p>
         <div role="group" aria-label={t("filterGroup")} className="mg-counts">
           {CLASSES.map((c) => (
             <Button
@@ -169,41 +174,58 @@ export function ImportPage({ client = api }: { readonly client?: ApiClient }) {
             actions={report.failure.retryable && <Button onClick={retry}>{t("retry")}</Button>}
           />
         )}
-        <Table
-          caption={t("tableCaption")}
-          rows={rows}
-          rowKey={(r) => String(r.index)}
-          columns={[
-            {
-              key: "name",
-              header: t("headColumn"),
-              rowHeader: true,
-              mono: true,
-              cell: (r) => r.name,
-              title: (r) => r.name,
-            },
-            {
-              key: "class",
-              header: t("headResult"),
-              cell: (r) => <Chip tone={classTone(r.class)}>{classLabel(r.class)}</Chip>,
-            },
-            { key: "why", header: t("headWhy"), wrap: true, cell: (r) => reasonText(r.reason) },
-          ]}
-        />
-        {report.loading && <Skeleton rows={2} label={t("loadingReport")} />}
-        {!report.loading && report.failure === undefined && rows.length === 0 && (
-          <p>{t("noneInClass")}</p>
-        )}
+        <Card
+          title={t("reviewCard")}
+          subtitle={
+            mine === undefined
+              ? t("summary", { columns })
+              : t("summaryWithFile", { file: mine.file, columns })
+          }
+          flush
+        >
+          <Table
+            caption={t("tableCaption")}
+            rows={rows}
+            rowKey={(r) => String(r.index)}
+            columns={[
+              {
+                key: "name",
+                header: t("headColumn"),
+                rowHeader: true,
+                mono: true,
+                cell: (r) => r.name,
+                title: (r) => r.name,
+              },
+              {
+                key: "class",
+                header: t("headResult"),
+                cell: (r) => <Chip tone={classTone(r.class)}>{classLabel(r.class)}</Chip>,
+              },
+              { key: "why", header: t("headWhy"), wrap: true, cell: (r) => reasonText(r.reason) },
+            ]}
+          />
+          {report.loading && <Skeleton rows={2} label={t("loadingReport")} />}
+          {!report.loading && report.failure === undefined && rows.length === 0 && (
+            <p>{t("noneInClass")}</p>
+          )}
+        </Card>
       </>
     );
   }
 
   return (
     <div className="diq-page mg-page">
-      <header className="mg-head">
-        <h1 className="diq-page__title">{t("title")}</h1>
-        {may === true && jobId !== "" && !uploading && pick(t("uploadAnother"))}
-      </header>
+      <PageHeader
+        title={t("title")}
+        subtitle={t("sub")}
+        breadcrumb={{
+          label: t("breadcrumb"),
+          items: [{ label: t("crumbSettings") }, { label: t("crumbMigration") }],
+        }}
+        {...(may === true && jobId !== "" && !uploading
+          ? { actions: pick(t("uploadAnother")) }
+          : {})}
+      />
       <p className="mg-sample">
         <Chip tone="muted">{t("sampleLabel")}</Chip>
       </p>

@@ -98,6 +98,15 @@ export const catalogue = defineCatalogue("reports", {
 
   // library page
   libraryTitle: "Reports",
+  librarySub:
+    "Reports computed from the directory. Pick one to see its rows, export them or schedule it.",
+  tabsLabel: "Report areas",
+  tabLibrary: "Library",
+  reportCount: "{count, plural, one {# report} other {# reports}}",
+  libraryRun: "Run",
+  parameters: "Parameters",
+  schedulesSub: "Reports that run on their own and are sent to a list of people.",
+  schedulesCrumb: "Schedules",
   breadcrumb: "Breadcrumb",
   loadingReports: "Loading reports",
   retry: "Retry",

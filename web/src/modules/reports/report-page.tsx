@@ -5,6 +5,7 @@ import { navigate, useLocation } from "../../app/location";
 import {
   Banner,
   Button,
+  Card,
   Chip,
   DataGrid,
   type DataGridColumn,
@@ -31,6 +32,7 @@ import { RowDetailPane } from "./row-detail";
 import { SubjectPicker } from "./subjects";
 import {
   ageFromSeconds,
+  categoryLabel,
   cellText,
   failureText,
   filtersTest,
@@ -679,14 +681,15 @@ export function ReportPage({ client = api }: { readonly client?: ApiClient }) {
       <>
         {alias !== undefined && <p className="diq-hint">{t("alsoKnownAs", { name: alias })}</p>}
         {run !== null && <RunStrip run={run} />}
-        {run !== null && <ReportActions client={client} definition={d} run={run} view={view} />}
         {needsSubjects(d) && (
-          <SubjectPicker
-            client={client}
-            kind={subjectKindOf(d)}
-            applied={view.subjects}
-            onRun={(subjects) => change({ subjects })}
-          />
+          <Card title={t("parameters")}>
+            <SubjectPicker
+              client={client}
+              kind={subjectKindOf(d)}
+              applied={view.subjects}
+              onRun={(subjects) => change({ subjects })}
+            />
+          </Card>
         )}
         {needsSubjects(d) && view.subjects.length === 0 ? (
           <StatePanel
@@ -736,7 +739,28 @@ export function ReportPage({ client = api }: { readonly client?: ApiClient }) {
     );
   }
   return (
-    <ReportsFrame client={client} title={definition?.name}>
+    <ReportsFrame
+      client={client}
+      title={definition?.name}
+      subtitle={definition?.description}
+      crumbs={
+        definition === null
+          ? undefined
+          : [
+              {
+                label: categoryLabel(definition.category),
+                to: `/reports?category=${encodeURIComponent(definition.category)}`,
+              },
+              { label: definition.name },
+            ]
+      }
+      actions={
+        definition !== null &&
+        run !== null && (
+          <ReportActions client={client} definition={definition} run={run} view={view} />
+        )
+      }
+    >
       {content}
     </ReportsFrame>
   );

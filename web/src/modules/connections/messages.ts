@@ -2,6 +2,12 @@ import { defineCatalogue, translator } from "../../app/i18n";
 
 export const catalogue = defineCatalogue("connections", {
   title: "Directories",
+  breadcrumb: "Breadcrumb",
+  crumbSettings: "Settings",
+  listSub: "Connected directories, their health and last synchronisation.",
+  listCard: "Directory connections",
+  factsCard: "Connection",
+  syncCard: "Synchronisation",
   palette: "Directory connections",
   retry: "Retry",
   traceId: "Trace ID {id}",
@@ -10,7 +16,6 @@ export const catalogue = defineCatalogue("connections", {
 
   loadingList: "Loading directories",
   loadingOne: "Loading the directory",
-  backToList: "All directories",
   emptyTitle: "No directory is connected yet",
   emptyBody: "Connect an Active Directory forest to search it and report on it.",
   noneListedTitle: "No directory to show",

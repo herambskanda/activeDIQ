@@ -92,6 +92,17 @@
   font-size: var(--diq-text-cap);
   font-weight: var(--diq-weight-medium);
 }
+.diq-chip--ok::before,
+.diq-chip--muted::before {
+  margin-inline-end: var(--diq-space-1);
+}
+/* Decoration only (empty alternative text): the chip's words say the state. */
+.diq-chip--ok::before {
+  content: "✓" / "";
+}
+.diq-chip--muted::before {
+  content: "•" / "";
+}
 .diq-chip--ok {
   color: var(--diq-ok);
   background: var(--diq-ok-bg);
@@ -216,6 +227,14 @@
 /* ---- Table --------------------------------------------------------------- */
 .diq-table-wrap {
   overflow: auto;
+  background: var(--diq-surface);
+  border: var(--diq-border) solid var(--diq-line);
+  border-radius: var(--diq-radius-3);
+}
+/* Inside a flush card the card is the frame. */
+.diq-panel__body--flush .diq-table-wrap {
+  border: 0;
+  border-radius: 0;
 }
 .diq-table {
   width: 100%;
@@ -238,7 +257,8 @@
 .diq-table thead th {
   position: sticky;
   top: 0;
-  color: var(--diq-text-2);
+  height: calc(var(--diq-row) + var(--diq-space-1));
+  color: var(--diq-text-3);
   background: var(--diq-surface-2);
   font-size: var(--diq-text-micro);
   font-weight: var(--diq-weight-semibold);
@@ -263,6 +283,30 @@
 .diq-table tbody tr:hover {
   background: var(--diq-surface-2);
 }
+.diq-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.diq-table a,
+.diq-grid a {
+  color: var(--diq-signal-text);
+  text-decoration: none;
+}
+.diq-table a:hover,
+.diq-grid a:hover {
+  text-decoration: underline;
+}
+/* A two-line cell: the name over its detail. */
+.diq-cell2 {
+  display: flex;
+  flex-direction: column;
+  padding-block: var(--diq-space-1);
+  line-height: var(--diq-leading-ui);
+}
+.diq-cell2__sub {
+  color: var(--diq-text-3);
+  font-size: var(--diq-text-cap);
+  font-weight: var(--diq-weight-regular);
+}
 
 /* ---- DataGrid ------------------------------------------------------------ */
 .diq-grid {
@@ -271,6 +315,7 @@
   overflow: auto;
   background: var(--diq-surface);
   border: var(--diq-border) solid var(--diq-line);
+  border-radius: var(--diq-radius-3);
   font-size: var(--diq-text-table);
 }
 /* Busy is not dimmed (dimming text breaks contrast): a signal rule under the header and a progress cursor. */
@@ -326,7 +371,7 @@
   position: sticky;
   top: 0;
   z-index: 2;
-  color: var(--diq-text-2);
+  color: var(--diq-text-3);
   background: var(--diq-surface-2);
   font-size: var(--diq-text-micro);
   font-weight: var(--diq-weight-semibold);
@@ -481,8 +526,8 @@
   padding: var(--diq-space-5);
   color: var(--diq-text-2);
   background: var(--diq-surface);
-  border: var(--diq-border) solid var(--diq-line);
-  border-radius: var(--diq-radius-2);
+  border: var(--diq-border) dashed var(--diq-line-strong);
+  border-radius: var(--diq-radius-3);
 }
 .diq-state p {
   margin: 0 0 var(--diq-space-2);
@@ -500,6 +545,7 @@
 }
 .diq-state--error {
   background: var(--diq-crit-bg);
+  border-style: solid;
   border-color: var(--diq-crit);
 }
 .diq-state--error .diq-state__title,
@@ -970,6 +1016,8 @@ legend.diq-field__label {
   width: min(var(--diq-sheet-w-wide), 100vw);
 }
 .diq-sheet__head {
+  padding-bottom: var(--diq-space-3);
+  border-bottom: var(--diq-border) solid var(--diq-line);
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -1502,6 +1550,13 @@ legend.diq-field__label {
   padding: 0;
   list-style: none;
 }
+.diq-breadcrumb a {
+  color: var(--diq-signal-text);
+  text-decoration: none;
+}
+.diq-breadcrumb a:hover {
+  text-decoration: underline;
+}
 .diq-breadcrumb__item:not(:last-child)::after {
   margin-inline-start: var(--diq-space-2);
   color: var(--diq-text-2);
@@ -1540,6 +1595,7 @@ legend.diq-field__label {
   line-height: var(--diq-leading-tight);
 }
 .diq-pagehead__sub {
+  max-width: 80ch;
   margin: var(--diq-space-1) 0 0;
   color: var(--diq-text-3);
 }
@@ -1577,7 +1633,9 @@ legend.diq-field__label {
   padding: var(--diq-space-4);
 }
 .diq-panel__body--flush {
+  overflow: hidden;
   padding: var(--diq-space-3) 0 0;
+  border-radius: 0 0 var(--diq-radius-3) var(--diq-radius-3);
 }
 .diq-underdev {
   padding: var(--diq-space-5);
@@ -1606,4 +1664,16 @@ legend.diq-field__label {
 .diq-underdev > .diq-underdev__label + * {
   display: block;
   margin-top: var(--diq-space-3);
+}
+
+/* A button that is a link, and an icon beside a button's words. */
+a.diq-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+.diq-btn .diq-icon {
+  margin-inline-end: var(--diq-space-2);
+  vertical-align: middle;
 }

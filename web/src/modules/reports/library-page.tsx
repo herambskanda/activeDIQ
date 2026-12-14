@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { api } from "../../api/client";
 import { navigate, useLocation } from "../../app/location";
-import { Button, Link, Select, Skeleton, StatePanel, TextInput } from "../../ds/components";
+import { Button, Card, Link, Select, Skeleton, StatePanel, TextInput } from "../../ds/components";
 import type { ApiClient, DefinitionSummary } from "./api";
 import { ReportsFrame } from "./frame";
 import { t } from "./messages";
@@ -106,37 +106,48 @@ export function LibraryPage({ client = api }: { readonly client?: ApiClient }) {
       <>
         {order
           .filter((id) => groups.has(id))
-          .map((id) => (
-            <section key={id} aria-labelledby={`cat-${id}`} className="rp-lib__group">
-              <h2 id={`cat-${id}`} className="rp-lib__cat">
-                {categoryLabel(id)}
-              </h2>
-              <ul className="rp-lib__list">
-                {(groups.get(id) ?? []).map((d) => (
-                  <li key={d.id} className="rp-lib__row">
-                    <div className="rp-lib__name">
-                      <Link to={hrefOf(d)}>{d.name}</Link>
-                      <span className="rp-lib__desc">{d.description}</span>
-                    </div>
-                    {d.alsoKnownAs.length > 0 && (
-                      <span
-                        className="rp-lib__aka"
-                        title={d.alsoKnownAs.map((m) => m.meName).join(", ")}
-                      >
-                        {t("alsoKnownAsList", {
-                          names: d.alsoKnownAs
-                            .slice(0, 2)
-                            .map((m) => m.meName)
-                            .join(", "),
-                          more: Math.max(0, d.alsoKnownAs.length - 2),
-                        })}
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
+          .map((id) => {
+            const reports = groups.get(id) ?? [];
+            return (
+              <Card
+                key={id}
+                title={categoryLabel(id)}
+                // While more pages wait, a count of what has arrived would be wrong.
+                {...(state.more ? {} : { subtitle: t("reportCount", { count: reports.length }) })}
+              >
+                <ul className="rp-lib__list">
+                  {reports.map((d) => (
+                    <li key={d.id} className="rp-lib__row">
+                      <div className="rp-lib__name">
+                        <Link to={hrefOf(d)}>{d.name}</Link>
+                        <span className="rp-lib__desc" title={d.description}>
+                          {d.description}
+                        </span>
+                      </div>
+                      {d.alsoKnownAs.length > 0 && (
+                        <span
+                          className="rp-lib__aka"
+                          title={d.alsoKnownAs.map((m) => m.meName).join(", ")}
+                        >
+                          {t("alsoKnownAsList", {
+                            names: d.alsoKnownAs
+                              .slice(0, 2)
+                              .map((m) => m.meName)
+                              .join(", "),
+                            more: Math.max(0, d.alsoKnownAs.length - 2),
+                          })}
+                        </span>
+                      )}
+                      <Link to={hrefOf(d)} className="diq-btn rp-lib__run">
+                        {t("libraryRun")}
+                        <span className="diq-sr-only"> {d.name}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            );
+          })}
         {state.more && (
           <Button loading={state.loadingMore} onClick={loadMore}>
             {t("loadMoreReports")}
@@ -147,7 +158,11 @@ export function LibraryPage({ client = api }: { readonly client?: ApiClient }) {
   }
 
   return (
-    <ReportsFrame client={client}>
+    <ReportsFrame
+      client={client}
+      subtitle={t("librarySub")}
+      tab={forbidden ? undefined : "library"}
+    >
       {!forbidden && (
         <form role="search" className="rp-lib__filter" onSubmit={(e) => e.preventDefault()}>
           <TextInput
@@ -168,7 +183,11 @@ export function LibraryPage({ client = api }: { readonly client?: ApiClient }) {
           />
         </form>
       )}
-      <section aria-busy={state.status === "loading"} aria-label={t("reportsSection")}>
+      <section
+        className="rp-lib"
+        aria-busy={state.status === "loading"}
+        aria-label={t("reportsSection")}
+      >
         {body}
       </section>
     </ReportsFrame>

@@ -397,14 +397,14 @@ export function SchedulesPage({ client = api }: { readonly client?: ApiClient })
     {
       key: "next",
       header: t("colNext"),
-      width: 18,
+      width: 24,
       mono: true,
       cell: (s) => (s.nextRunAt ? formatTime(s.nextRunAt) : t("noNextRun")),
     },
     {
       key: "recipients",
       header: t("colRecipients"),
-      width: 12,
+      width: 16,
       align: "end",
       mono: true,
       cell: (s) => String(s.recipients.length),
@@ -504,8 +504,13 @@ export function SchedulesPage({ client = api }: { readonly client?: ApiClient })
   }
 
   return (
-    <ReportsFrame client={client}>
-      <h2 className="rp-title">{t("schedulesTitle")}</h2>
+    <ReportsFrame
+      client={client}
+      title={t("schedulesTitle")}
+      subtitle={t("schedulesSub")}
+      crumbs={[{ label: t("schedulesCrumb") }]}
+      tab="schedules"
+    >
       <div className="rp-controls">
         <SegmentedControl
           label={t("schedulesFilter")}
