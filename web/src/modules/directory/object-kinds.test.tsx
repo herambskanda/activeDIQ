@@ -110,6 +110,23 @@ describe("group page", () => {
     expect(text()).toContain("Showing 2 of 312");
   });
 
+  it("never reads a partial count as exact", async () => {
+    members = () =>
+      json(200, {
+        directCount: 2,
+        effectiveCount: 312,
+        effectivePartial: true,
+        items: [member("alice")],
+        more: true,
+        asOf: null,
+      });
+    await mount(`/directory/groups/${GUID}?mview=effective`);
+    expect(text()).toContain("Direct (2)");
+    expect(text()).toContain("Effective (at least 312)");
+    expect(text()).toContain("Showing 1 of at least 312");
+    expect(text()).toContain("Some members are not counted or listed");
+  });
+
   it("says a membership too large to list has no list and no count", async () => {
     members = () =>
       json(200, { directCount: null, effectiveCount: null, items: [], more: false, asOf: null });

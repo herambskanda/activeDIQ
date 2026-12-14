@@ -143,6 +143,11 @@ export const catalogue = defineCatalogue("directory", {
   memViewEffective: "Effective",
   memViewDirectCount: "Direct ({count, number})",
   memViewEffectiveCount: "Effective ({count, number})",
+  memViewDirectAtLeast: "Direct (at least {count, number})",
+  memViewEffectiveAtLeast: "Effective (at least {count, number})",
+  memShowingAtLeast: "Showing {shown, number} of at least {total, number}",
+  memPartial:
+    "Some members are not counted or listed: accounts from domains activeDIQ does not cover, or nesting deeper than 128 levels.",
   memCaption: "Members, by name",
   memName: "Name",
   memType: "Type",

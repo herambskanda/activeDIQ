@@ -25,7 +25,7 @@ func (f *fakeMembers) Members(_ context.Context, c directory.MembersCall) (direc
 
 func TestListDirectoryGroupMembers(t *testing.T) {
 	path := "/directory/objects/groups/" + objGUID + "/members"
-	listed := inventory.GroupMembers{Connection: objConn, Listed: true, DirectCount: 1, EffectiveCount: 2, More: true,
+	listed := inventory.GroupMembers{Connection: objConn, Listed: true, DirectCount: 1, EffectiveCount: 2, More: true, EffectivePartial: true,
 		Items: []inventory.GroupMember{{Object: objGUID, Kind: "user", Name: "pexample"}}}
 	for name, c := range map[string]struct {
 		view   inventory.GroupMembers
@@ -35,7 +35,7 @@ func TestListDirectoryGroupMembers(t *testing.T) {
 		status int
 		want   []string
 	}{
-		"listed":    {listed, nil, ports{}, "?view=effective", 200, []string{`"directCount":1`, `"effectiveCount":2`, `"more":true`, `"viaPath":[]`, `"enabled":null`}},
+		"listed":    {listed, nil, ports{}, "?view=effective", 200, []string{`"directCount":1`, `"effectiveCount":2`, `"more":true`, `"viaPath":[]`, `"enabled":null`, `"effectivePartial":true`}},
 		"too large": {inventory.GroupMembers{Connection: objConn}, nil, ports{}, "", 200, []string{`"directCount":null`, `"effectiveCount":null`, `"items":[]`}},
 		"a miss":    {inventory.GroupMembers{}, inventory.ErrObjectNotFound, ports{}, "", 404, []string{"/problems/not-found"}},
 		"token":     {listed, nil, tokenPorts{}, "", 403, []string{"/problems/forbidden"}},
