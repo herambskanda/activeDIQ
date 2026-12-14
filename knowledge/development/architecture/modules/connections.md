@@ -22,7 +22,7 @@ None. The module owns no table (F1); it writes through `directory/connection`'s 
 
 | Kind (Registrar method) | ID | Notes |
 | --- | --- | --- |
-| API (EP-2) | tag `connections` | `api/openapi/modules/connections.yaml` (`listConnectionHealth`, `getConnectionSummary`, takeover attestation routes); the attestation route is mounted by `compose/server` until the builder moves into the module (ADR-0013) |
+| API (EP-2) | tag `connections` | `api/openapi/modules/connections.yaml` (`listConnections`, `listConnectionHealth`, `getConnectionSummary`, takeover attestation routes); the attestation route is mounted by `compose/server` until the builder moves into the module (ADR-0013) |
 | Action (EP-3) | `connections.tier0_override.acknowledge` | StepUp; ControlPlane; irreversible (evidence, DM-25.I5) |
 | Action (EP-3) | `connections.correlation.reconfirm` | StepUp; ControlPlane; irreversible; owners via `rbac.Owners` |
 | Action (EP-3) | `connections.hybrid_link.confirm`, `.declare`, `.remove` | irreversible; two steps, one per side; permission `connections.hybrid_link.confirm` |

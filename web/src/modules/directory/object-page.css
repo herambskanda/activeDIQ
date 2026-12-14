@@ -102,3 +102,8 @@
   margin: 0 0 var(--diq-space-2);
   color: var(--diq-crit);
 }
+
+/* Members tab (M2a-F4 S5). */
+.obj-members__view {
+  margin: 0 0 var(--diq-space-3);
+}

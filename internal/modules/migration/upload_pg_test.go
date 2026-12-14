@@ -13,6 +13,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
+	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 // memSink is an in-memory quarantine that records what was kept and discarded.
@@ -32,7 +33,7 @@ type memW struct {
 	jobID string
 }
 
-func (m *memSink) Begin(_ context.Context, _, jobID string) (migration.QuarantineWriter, error) {
+func (m *memSink) Begin(_ context.Context, _ tenant.ID, jobID string) (migration.QuarantineWriter, error) {
 	m.begun++
 	if m.onBegin != nil {
 		m.onBegin()
@@ -46,7 +47,7 @@ func (m *memSink) Begin(_ context.Context, _, jobID string) (migration.Quarantin
 }
 
 // Delete implements migration.QuarantineDeleter.
-func (m *memSink) Delete(_ context.Context, _, jobID string) error {
+func (m *memSink) Delete(_ context.Context, _ tenant.ID, jobID string) error {
 	if m.failDelete {
 		return errors.New("store outage")
 	}

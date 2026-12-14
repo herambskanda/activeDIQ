@@ -1,0 +1,5 @@
+{
+  "about": "ADR-0005 amendment A1 and fitness check O5: every Action allowed to be Composable and, per composite, its exact Members. The boot registry test in internal/compose/server fails when the registered Actions differ from this file in either direction. Adding a row decides who may carry authority inside a composite: it is an amendment-level change reviewed by security-architect.",
+  "composable": [],
+  "composites": {}
+}

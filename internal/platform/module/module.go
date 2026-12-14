@@ -354,7 +354,7 @@ type bootConfig struct {
 
 // WithKernelPermissions lists the permissions that exist outside any module (built-in roles,
 // platform packages). Boot accepts a route's x-permission that is one of these, "authenticated" or
-// "anonymous", or a module-registered permission; anything else fails with ErrUnknownPermission.
+// "anonymous", a module-registered permission or a registered Action's; anything else fails with ErrUnknownPermission.
 func WithKernelPermissions(p []string) BootOption {
 	return func(c *bootConfig) { c.kernelPerms = append([]string(nil), p...) }
 }
@@ -443,6 +443,11 @@ func checkRoutePermissions(c *Contributions, kernel []string) error {
 	}
 	for _, p := range c.perms {
 		known[string(p)] = struct{}{}
+	}
+	// An Action's permission exists because the Action is registered (DeclaredPermissions says the same), so
+	// the route in front of an Action may name one that lives outside the module's namespace.
+	for _, a := range c.actions {
+		known[string(a.Describe().Permission)] = struct{}{}
 	}
 	for _, t := range c.tags {
 		for _, rt := range t.Routes() {

@@ -10,9 +10,10 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
-// RelaySource reads the tenant's configured relay (notify settings). An unconfigured relay is an error.
+// RelaySource reads the tenant's configured relay (notify settings) and its login, the zero Auth when it
+// has none. An unconfigured relay or an unopenable password is an error. The caller destroys the password.
 type RelaySource interface {
-	Relay(ctx context.Context, t tenant.ID) (settings.Relay, error)
+	Relay(ctx context.Context, t tenant.ID) (settings.Relay, mail.Auth, error)
 }
 
 type mailTransport struct {
@@ -30,7 +31,8 @@ func NewMailTransport(relays RelaySource, out *mail.Sender) (Transport, error) {
 }
 
 func (m mailTransport) Deliver(ctx context.Context, t tenant.ID, to, subject, body string) error {
-	relay, err := m.relays.Relay(ctx, t)
+	relay, auth, err := m.relays.Relay(ctx, t)
+	defer auth.Password.Destroy()
 	if err != nil {
 		return errors.New("helpdesk: no relay")
 	}
@@ -45,7 +47,7 @@ func (m mailTransport) Deliver(ctx context.Context, t tenant.ID, to, subject, bo
 	if err != nil {
 		return errors.New("helpdesk: bad sender address")
 	}
-	if _, err := m.out.Send(ctx, relay, mail.Message{From: from, To: rcpt, Subject: subject, Text: body}); err != nil {
+	if _, err := m.out.SendAuth(ctx, relay, auth, mail.Message{From: from, To: rcpt, Subject: subject, Text: body}); err != nil {
 		return errors.New("helpdesk: relay rejected the message") // the cause may quote the recipient; keep none
 	}
 	return nil

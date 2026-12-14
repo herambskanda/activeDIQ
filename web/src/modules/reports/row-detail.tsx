@@ -101,7 +101,7 @@ function ObjectSection({ detail }: { readonly detail: RowDetail }) {
             {logon}
           </Pair>
         )}
-        <Pair label={t("fieldDomain")}>{o.domain}</Pair>
+        <Pair label={t("fieldDomain")}>{o.domain || t("unknown")}</Pair>
         <Pair label={t("fieldOuPath")} mono>
           {detailTextValue(o.ouPath)}
         </Pair>

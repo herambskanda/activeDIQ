@@ -6,8 +6,10 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
+	"github.com/skenzeriq/activediq/internal/platform/audit"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
@@ -27,21 +29,36 @@ type Service struct {
 	Keys KeySource
 	// Blobs deletes quarantine objects at job end; the TTL sweep and AbortJob need it.
 	Blobs QuarantineDeleter
+	// Files stores and reads back the quarantine objects of ImportCSV.
+	Files QuarantineFiles
+	// Audit records the TTL sweep's expiries; the Actions are audited by the Runner.
+	Audit audit.Sink
+	// Parser runs the sandboxed parser process (*parserhost.Host). Nil refuses every parse.
+	Parser ParserRunner
 	// QuarantineTTL is how long a job may stay quarantined or running: zero means DefaultQuarantineTTL,
 	// and a value above it is refused (down only, spec §2a item 4). Call Validate when composing.
 	QuarantineTTL time.Duration
 	// Now is the clock; nil is time.Now. Tests inject one.
 	Now func() time.Time
 	// SweepScheduled is set only by the composition root, after it has registered the periodic TTL sweep
-	// (AbortExpired). While it is false the importer is off for every tenant, whatever the switch row says:
+	// (sweep.go). While it is false the importer is off for every tenant, whatever the switch row says:
 	// without the sweep an expired job would keep its quota slot and its object (fail closed). Every gated
 	// operation asks importerOn, never importerEnabled alone.
 	SweepScheduled bool
+	// ParserAdmitted is set only by the composition root, after parserhost.Admit passed on this host. While
+	// it is false the importer is off for every tenant (ADR-0002 parser-process amendment item 4). The sweep
+	// and AbortJob do not ask it, so jobs that already exist are still ended and cleaned up.
+	ParserAdmitted bool
+
+	// running holds the cancel function of each parse in this process, by runKey.
+	running sync.Map
+	// swept holds each tenant.ID whose TTL sweep this process has seeded; ImportCSV refuses the others.
+	swept sync.Map
 }
 
-// importerOn is the importer's gate: the tenant's switch AND a scheduled TTL sweep.
+// importerOn is the importer's gate: the tenant's switch, a scheduled TTL sweep and an admitted parser.
 func (s *Service) importerOn(ctx context.Context, tx store.Tx, tenantID string) (bool, error) {
-	if !s.SweepScheduled {
+	if !s.SweepScheduled || !s.ParserAdmitted {
 		return false, nil
 	}
 	return importerEnabled(ctx, tx, tenantID)
@@ -213,6 +230,7 @@ func (s *Service) AbortJob(ctx context.Context, t tenant.ID, actor authority.Cha
 	if err := s.runAbort(ctx, t, actor, jobID, AbortReasonUser); err != nil {
 		return err
 	}
+	s.cancelParse(t, jobID)
 	return s.deleteBlob(ctx, t, jobID)
 }
 
@@ -228,8 +246,6 @@ func (s *Service) runAbort(ctx context.Context, t tenant.ID, actor authority.Cha
 			return ErrNoSuchJob
 		case errors.As(err, &pr) && pr.Code == "job_not_active":
 			return ErrJobNotActive
-		case errors.As(err, &pr) && pr.Code == "ttl_not_expired":
-			return ErrTTLNotExpired
 		case errors.Is(err, operation.ErrInvalid):
 			return fmt.Errorf("%w: %s", ErrInvalid, err.Error())
 		}
@@ -242,7 +258,7 @@ func (s *Service) runAbort(ctx context.Context, t tenant.ID, actor authority.Cha
 // failure here leaves only unreadable ciphertext; the TTL sweep retries it (orphanBlobJobs), and the error
 // is also returned for the caller to log and alert.
 func (s *Service) deleteBlob(ctx context.Context, t tenant.ID, jobID string) error {
-	if err := s.Blobs.Delete(ctx, t.String(), jobID); err != nil {
+	if err := s.Blobs.Delete(ctx, t, jobID); err != nil {
 		return fmt.Errorf("migration: delete quarantine object: %w", err)
 	}
 	return s.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
@@ -254,21 +270,20 @@ func (s *Service) deleteBlob(ctx context.Context, t tenant.ID, jobID string) err
 // transaction.
 const sweepBatch = 100
 
-// AbortExpired is the TTL sweep of one tenant (spec §2a item 4, AC-15b). For every job still quarantined or
-// running past its expiry it destroys the job's key first (the shred does not wait on anything), deletes the
-// quarantine object, and then runs migration.job.abort with reason ttl as actor, which ends the job and
-// audits `migration.job.aborted reason=ttl`. A job whose abort is refused or fails stays active and is picked
-// up again by the next sweep, its key already destroyed. It returns how many jobs it ended and the joined
-// errors of those it could not.
-//
-// actor is the chain the abort runs as, supplied by the composition root's job: the Action is authorised
-// like any other, so the principal needs migration.import in the tenant.
-func (s *Service) AbortExpired(ctx context.Context, t tenant.ID, actor authority.Chain) (int, error) {
+// ttlSweeper is who the audit trail names for an expiry: the product itself, never a console principal.
+var ttlSweeper = authority.Chain{Requester: authority.Principal{ID: "migration-ttl-sweep", Kind: authority.System}}
+
+// abortExpired is the TTL sweep of one tenant (spec §2a item 4, AC-15b). Every job still quarantined or
+// running past its expiry is ended by expireJob; its parse in this process is cancelled and its
+// quarantine object deleted. It is system bookkeeping, not an Action (ADR-0005 rule 10 item 5): nobody
+// chooses it, and it can only end a job and destroy its key. A job that could not be ended stays active
+// and is picked up by the next sweep. It returns how many jobs it ended and the joined errors.
+func (s *Service) abortExpired(ctx context.Context, t tenant.ID) (int, error) {
 	if err := s.Validate(); err != nil {
 		return 0, err
 	}
-	if s.Blobs == nil {
-		return 0, fmt.Errorf("%w: no quarantine store configured", ErrInvalid)
+	if s.Blobs == nil || s.Audit == nil {
+		return 0, fmt.Errorf("%w: the sweep needs a quarantine store and the audit trail", ErrInvalid)
 	}
 	var ids []string
 	now := s.now()
@@ -296,21 +311,17 @@ func (s *Service) AbortExpired(ctx context.Context, t tenant.ID, actor authority
 	}
 	ended := 0
 	for _, id := range ids {
-		if err := s.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
-			return shredJobKey(ctx, tx, t.String(), id, AbortReasonTTL, now)
-		}); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if err := s.deleteBlob(ctx, t, id); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if err := s.runAbort(ctx, t, actor, id, AbortReasonTTL); err != nil {
+		if err := s.expireJob(ctx, t, id, now); errors.Is(err, ErrJobNotActive) {
+			continue // ended by someone else since it was listed
+		} else if err != nil {
 			errs = append(errs, fmt.Errorf("job %s: %w", id, err))
 			continue
 		}
 		ended++
+		s.cancelParse(t, id)
+		if err := s.deleteBlob(ctx, t, id); err != nil {
+			errs = append(errs, err) // the key is gone; the next sweep retries the delete
+		}
 	}
 	return ended, errors.Join(errs...)
 }

@@ -140,6 +140,16 @@ func TestRX1(t *testing.T) {
 	if len(vs) != 0 {
 		t.Errorf("listed and amended must pass: %v", vs)
 	}
+	// The parser tree's exemption is one file, not a package: a second file beside it fails (M2c-F5 S3).
+	vs = static(tree(t, map[string]string{
+		"internal/migrationparser/formats/xlsxxml.go":              "package formats\n\nimport _ \"encoding/xml\"\n",
+		"internal/migrationparser/formats/other.go":                "package formats\n\nimport _ \"encoding/xml\"\n",
+		"tools/fitness/connectorrepl/xmlusers.txt":                 "internal/agent/render.go | a\ninternal/migrationparser/formats/xlsxxml.go | b\n",
+		"knowledge/development/architecture/connector-contract.md": "internal/agent/render.go internal/migrationparser/formats/xlsxxml.go\n",
+	}))
+	if !has(vs, "RX1", "formats/other.go") || has(vs, "RX1", "xlsxxml.go imports") {
+		t.Errorf("a second importer beside the exempt file: %v", vs)
+	}
 	// A stale entry fails.
 	vs = static(tree(t, map[string]string{"internal/agent/render.go": "package agent\n"}))
 	if !has(vs, "RX1", "no longer imports") {

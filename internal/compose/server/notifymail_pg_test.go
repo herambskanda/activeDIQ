@@ -150,7 +150,7 @@ func (r *nmRig) moduleMail(t *testing.T, blobDir, origin string) map[string]deli
 // start composes the mail path for tn as server.go does and runs one worker until the test ends.
 func (r *nmRig) start(t *testing.T, tn tenant.ID, blobDir, origin string) {
 	t.Helper()
-	j, err := buildNotify(r.ctx, r.db, notifySink{}, r.reg, r.eg, r.moduleMail(t, blobDir, origin), origin, tn, dispatchjob.Config{Every: time.Second})
+	j, err := buildNotify(r.ctx, r.db, notifySink{}, r.reg, r.eg, r.moduleMail(t, blobDir, origin), origin, tn, nil, dispatchjob.Config{Every: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

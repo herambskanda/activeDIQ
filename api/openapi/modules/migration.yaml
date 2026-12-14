@@ -1,0 +1,168 @@
+# The ADManager Plus importer's column report (M2c-F5; ADR-0004 contract first). Permission migration.import.
+# The upload is refused unless the tenant's importer switch is on and its quarantine TTL sweep is scheduled.
+# The report holds column names and verdicts only: no cell value of the file is stored. Session principals only.
+paths:
+  /migration/imports:
+    post:
+      tags: [migration]
+      operationId: createMigrationImport
+      summary: Upload an ADManager Plus CSV and report on its columns
+      description: >-
+        Reads the CSV header in a sandboxed parser process and records one item per column, then deletes the file. A file whose header
+        names a password or other secret column is refused (400, code secret_column) and not stored. A header with fewer than two
+        recognised columns is 400, code unrecognised_header. 409 when the importer is off for the tenant or an import is already running.
+        Session principals only. Needs migration.import.
+      x-permission: migration.import
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: write
+        maxBodyBytes: 10485760
+      x-activediq-parity: [ADM-002]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "201":
+          description: The report was recorded
+          content:
+            application/json:
+              schema:
+                $ref: modules/migration.yaml#/components/schemas/MigrationImport
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "409":
+          $ref: shared/problems.yaml#/components/responses/Conflict
+        "413":
+          $ref: shared/problems.yaml#/components/responses/PayloadTooLarge
+        "415":
+          $ref: shared/problems.yaml#/components/responses/UnsupportedMediaType
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+  /migration/imports/{jobId}/fidelity:
+    get:
+      tags: [migration]
+      operationId: listMigrationFidelity
+      summary: List the report of one import
+      description: >-
+        The columns of one import in file order, with the number of columns per class over the whole import. Session principals only.
+        Needs migration.import.
+      x-permission: migration.import
+      x-activediq-stability: preview
+      x-activediq-limits:
+        class: read
+      x-activediq-parity: [ADM-002]
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          description: The import's job ID.
+          schema:
+            type: string
+            format: uuid
+        - $ref: shared/paging.yaml#/components/parameters/PageCursor
+        - $ref: shared/paging.yaml#/components/parameters/PageLimit
+      responses:
+        "200":
+          description: One page of the report
+          content:
+            application/json:
+              schema:
+                $ref: modules/migration.yaml#/components/schemas/MigrationFidelityList
+        "400":
+          $ref: shared/problems.yaml#/components/responses/Validation
+        "401":
+          $ref: shared/problems.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: shared/problems.yaml#/components/responses/Forbidden
+        "404":
+          $ref: shared/problems.yaml#/components/responses/NotFound
+        "429":
+          $ref: shared/problems.yaml#/components/responses/RateLimited
+        "500":
+          $ref: shared/problems.yaml#/components/responses/Internal
+components:
+  schemas:
+    MigrationClass:
+      type: string
+      enum: [exact, changed, manual, not_supported]
+      x-activediq-enum: open
+    MigrationClassCounts:
+      type: object
+      description: The number of columns per class.
+      required: [exact, changed, manual, notSupported]
+      properties:
+        exact:
+          type: integer
+          minimum: 0
+          maximum: 100000
+        changed:
+          type: integer
+          minimum: 0
+          maximum: 100000
+        manual:
+          type: integer
+          minimum: 0
+          maximum: 100000
+        notSupported:
+          type: integer
+          minimum: 0
+          maximum: 100000
+    MigrationImport:
+      type: object
+      required: [jobId, columns, counts]
+      properties:
+        jobId:
+          type: string
+          format: uuid
+        columns:
+          type: integer
+          minimum: 0
+          maximum: 100000
+        counts:
+          $ref: modules/migration.yaml#/components/schemas/MigrationClassCounts
+    MigrationFidelityItem:
+      type: object
+      required: [kind, name, class, reason]
+      properties:
+        kind:
+          type: string
+          maxLength: 64
+        name:
+          type: string
+          maxLength: 500
+          description: The column header as written in the file. Untrusted text.
+        class:
+          $ref: modules/migration.yaml#/components/schemas/MigrationClass
+        reason:
+          type: string
+          maxLength: 64
+          description: A reason code; empty for an exact column.
+    MigrationFidelityList:
+      type: object
+      required: [items, counts, page]
+      properties:
+        items:
+          type: array
+          maxItems: 1000
+          items:
+            $ref: modules/migration.yaml#/components/schemas/MigrationFidelityItem
+        counts:
+          $ref: modules/migration.yaml#/components/schemas/MigrationClassCounts
+        page:
+          $ref: shared/paging.yaml#/components/schemas/PageInfo

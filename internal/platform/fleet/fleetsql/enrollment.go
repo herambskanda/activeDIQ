@@ -144,18 +144,9 @@ func (e *Enrollment) Issue(ctx context.Context, tid tenant.ID, p apihost.Princip
 	}
 	out := Issued{Token: tok}
 	err = e.DB.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
-		if err := tx.QueryRow(ctx, `INSERT INTO public.components (tenant_id, kind, name)
-			VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1, $2) RETURNING id::text`,
-			string(n.Kind), strings.TrimSpace(n.Name)).Scan(&out.ComponentID); err != nil {
-			return fmt.Errorf("fleetsql: create component: %w", err)
-		}
-		if err := tx.QueryRow(ctx, `INSERT INTO public.enrollment_tokens (tenant_id, component_id, token_hash, issued_by, expires_at)
-			VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2, $3, now() + make_interval(secs => $4::float8))
-			RETURNING id::text, expires_at`,
-			out.ComponentID, h[:], p.ID, ttl.Seconds()).Scan(&out.TokenID, &out.ExpiresAt); err != nil {
-			return fmt.Errorf("fleetsql: store token: %w", err)
-		}
-		return nil
+		var err error
+		out.ComponentID, out.TokenID, out.ExpiresAt, err = insertPending(ctx, tx, "", "", n, h, p.ID, ttl)
+		return err
 	})
 	if err != nil {
 		return Issued{}, err

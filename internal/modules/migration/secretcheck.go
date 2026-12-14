@@ -5,11 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 
 	"github.com/skenzeriq/activediq/internal/directory/attr/secretattr"
+	"github.com/skenzeriq/activediq/internal/migrationparser/wire"
 )
 
 // HeaderWindow is how many leading bytes of an upload the secret-column check reads (spec e2-11 §6.4a.1).
@@ -27,13 +31,13 @@ type SecretColumnError struct{ Column string }
 // RefusalSecretColumn is the limit code a job refused for a secret column is recorded with.
 const RefusalSecretColumn = "secret_column"
 
-// refusedLabelRe is the shape of the label recorded for a refusal: what normLabel emits, bounded.
+// refusedLabelRe is the shape of the label recorded for a refusal: what wire.NormLabel emits, bounded.
 var refusedLabelRe = regexp.MustCompile(`^[a-z0-9][a-z0-9 ]{0,99}$`)
 
 // label is the normalised column name recorded in the audit event: lower-case letters, digits and single
 // spaces only, so no raw file text reaches the audit trail.
 func (e *SecretColumnError) Label() string {
-	l := normLabel(e.Column)
+	l := wire.NormLabel(e.Column)
 	if len(l) > 100 {
 		l = strings.TrimRight(l[:100], " ")
 	}
@@ -50,7 +54,9 @@ func (e *SecretColumnError) Error() string {
 // Unwrap lets errors.Is(err, ErrSecretColumn) match.
 func (e *SecretColumnError) Unwrap() error { return ErrSecretColumn }
 
-// secretLabels are ADMP's display labels of columns that carry a secret, normalised by normLabel. The list
+var secretColumns = SecretColumns()
+
+// secretLabels are ADMP's display labels of columns that carry a secret, normalised by wire.NormLabel. The list
 // is English and reviewed; a localised export can evade it (spec §6.4a.1, stated residual). The AD attribute
 // names are matched separately, against secretattr's static list. "Password Last Set" and similar columns
 // are not secrets and are not on the list: only the whole label matches, never a substring.
@@ -62,39 +68,13 @@ var secretLabels = map[string]struct{}{
 	"recovery key id and password": {}, "managed password": {}, "default password": {}, "temporary password": {},
 }
 
-// normLabel lower-cases a header cell, drops a byte-order mark and Unicode format characters (soft hyphen,
-// zero-width space and joiners), and folds every run of non-alphanumeric
-// characters to one space, so "LAPS_Password", "LAPS  password " and "laps-password" are one label.
-func normLabel(s string) string {
-	s = strings.TrimPrefix(s, "\ufeff")
-	var b strings.Builder
-	space := false
-	for _, r := range strings.ToLower(s) {
-		if unicode.Is(unicode.Cf, r) {
-			continue // "Pass\u00adword" is "password": an invisible character must not split the label
-		}
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
-			if space && b.Len() > 0 {
-				b.WriteByte(' ')
-			}
-			space = false
-			b.WriteRune(r)
-			continue
-		}
-		space = true
-	}
-	return b.String()
+// SecretColumns is the list the upload check here and the parser's check (sent with each job) both use.
+func SecretColumns() wire.Secrets {
+	return wire.Secrets{Attrs: secretattr.Static(), Labels: slices.Sorted(maps.Keys(secretLabels))}
 }
 
 func secretHeader(cell string) bool {
-	t := strings.TrimPrefix(strings.TrimSpace(cell), "\ufeff")
-	if t == "" {
-		return false
-	}
-	if secretattr.IsStatic(t) {
-		return true
-	}
-	_, ok := secretLabels[normLabel(t)]
+	_, ok := secretColumns.Match(cell)
 	return ok
 }
 
@@ -110,8 +90,11 @@ func secretHeader(cell string) bool {
 func CheckSecretHeader(kind SourceKind, head []byte) error {
 	switch kind {
 	case SourceCSV, SourceHTML:
-		// A NUL byte means UTF-16 or binary: its header cannot be read here, and a secret column in it would
-		// pass the check unseen. Spec AC-06a refuses UTF-16 at parse; here it is refused before it is stored.
+		if units, ok := bytes.CutPrefix(head, []byte{0xff, 0xfe}); ok {
+			head = utf16Header(units, len(head) >= HeaderWindow)
+		}
+		// A NUL byte means UTF-16 without a byte-order mark, or binary: its header cannot be read here, and a secret column in it would
+		// pass the check unseen, so it is refused before it is stored.
 		if bytes.IndexByte(head, 0) >= 0 {
 			return fmt.Errorf("%w: the header is not UTF-8 text", ErrInvalid)
 		}
@@ -123,6 +106,20 @@ func CheckSecretHeader(kind SourceKind, head []byte) error {
 		return nil
 	}
 	return fmt.Errorf("%w: unknown source kind", ErrInvalid)
+}
+
+// utf16Header decodes the window of a UTF-16LE file. A full window is padded back to the window size, so
+// that the checks below still treat it as cut short.
+func utf16Header(b []byte, full bool) []byte {
+	units := make([]uint16, len(b)/2)
+	for i := range units {
+		units[i] = uint16(b[2*i]) | uint16(b[2*i+1])<<8
+	}
+	out := []byte(string(utf16.Decode(units)))
+	if full && len(out) < HeaderWindow {
+		out = append(out, bytes.Repeat([]byte{' '}, HeaderWindow-len(out))...)
+	}
+	return out
 }
 
 func checkCSVHeader(head []byte) error {
@@ -148,16 +145,6 @@ func checkCSVHeader(head []byte) error {
 	return nil
 }
 
-// headerAnchors are non-secret column labels (normalised by normLabel) that a header row carries and a data
-// row does not: a record holding one is tested as a header wherever it sits in the window.
-var headerAnchors = map[string]struct{}{
-	"name": {}, "display name": {}, "full name": {}, "user name": {}, "username": {}, "logon name": {},
-	"user logon name": {}, "sam account name": {}, "samaccountname": {}, "computer name": {}, "computer": {},
-	"dns name": {}, "dns host name": {}, "dnshostname": {}, "distinguished name": {}, "distinguishedname": {},
-	"dn": {}, "cn": {}, "common name": {}, "object name": {}, "ou name": {}, "domain": {}, "domain name": {},
-	"group name": {}, "technician": {}, "attribute": {}, "attribute name": {},
-}
-
 // headerRows marks the rows that may be the header: the first row with a non-empty cell, the first row of the
 // window's greatest width (a title line is narrower than its table), every row holding a header anchor, and
 // every row of a single-column window. Marking too many only refuses more; a data row is tested only when it
@@ -173,7 +160,7 @@ func headerRows(rows [][]string) []bool {
 			if first < 0 && strings.TrimSpace(c) != "" {
 				first = i
 			}
-			if _, ok := headerAnchors[normLabel(c)]; ok {
+			if wire.HeaderAnchor(c) {
 				mark[i] = true
 			}
 		}

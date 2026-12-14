@@ -67,7 +67,7 @@ type KeySource interface {
 // QuarantineDeleter removes a job's quarantine object. It is idempotent: deleting an object that is gone is
 // not an error. The crypto-shred does not depend on it succeeding (the key is already destroyed).
 type QuarantineDeleter interface {
-	Delete(ctx context.Context, tenantID, jobID string) error
+	Delete(ctx context.Context, tenantID tenant.ID, jobID string) error
 }
 
 // jobKey is the new key of one upload: the live per-job DEK and the wrapped form to store.

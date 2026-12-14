@@ -686,6 +686,8 @@ not dc1 (MAC `BC:24:11:6E:FD:32`; recovery A-0032). Over WinRM a clash and an ou
 `net0`; the prefix `BC:24:11` is Proxmox). Any case, `:` or `-` or none. The address checked is the one every tool already uses:
 `WIN_LAB_DC_ADDR` (env, else the file; there is no default, T-1279). Change `DC_MAC` whenever the NIC is recreated.
 
+An unset `DC_MAC` is a known gap, not a pass: the address has not been checked.
+
 **What runs it.** `lab/windows/lib/dc1arp.py`, called by `with-dc1-lock` (before it queues for the lock: a clash is not worth an hour of waiting; the
 command is never started) and by `dc1-policy check|restore` (before its first WinRM call). Run it by hand with `lab/windows/bin/dc1-preflight`.
 The first caller exports `DIQ_DC1_PREFLIGHT_DONE=1`, so nested tools neither repeat it nor warn again. It sends one ping to refresh the

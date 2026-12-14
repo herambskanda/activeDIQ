@@ -16,12 +16,13 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/notify/settings"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
+	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
 )
 
 // Handlers implements the generated Handlers of the notify tag. It holds no domain logic: it turns the
-// request into a notify.settings.update submission and the kernel's answer into a response. Planning,
+// request into a submission of notify.settings.update or notify.settings.credentials.set and the kernel's answer into a response. Planning,
 // authorisation, the step-up check, audit and the write are the Action's and the runner's.
 type Handlers struct {
 	DB     *store.DB // the settings read; nil refuses it
@@ -80,26 +81,9 @@ func newOperationID() string {
 
 // UpdateNotifySettings implements api.Handlers.
 func (h *Handlers) UpdateNotifySettings(ctx context.Context, in api.UpdateNotifySettingsInput) (api.UpdateNotifySettingsOutput, error) {
-	tid, chain, sid, err := caller(ctx)
+	tid, chain, err := h.freshCaller(ctx)
 	if err != nil {
 		return nil, err
-	}
-	if h.Runner == nil {
-		h.log().Error("notify: no operation runner wired")
-		return nil, apitypes.Internal("")
-	}
-	// Fail closed: no port, an error or a stale session all refuse before the Action is submitted.
-	if h.StepUp == nil {
-		h.log().Error("notify: no step-up checker wired")
-		return nil, apitypes.Internal("")
-	}
-	fresh, err := h.StepUp.Fresh(ctx, tid, sid)
-	if err != nil {
-		h.log().Error("notify: step-up check failed", "err", err)
-		return nil, apitypes.Internal("")
-	}
-	if !fresh {
-		return nil, apitypes.StepUpRequired("")
 	}
 	si := SettingsInput{AllowedDomains: in.Body.AllowedDomains}
 	if si.AllowedDomains == nil {
@@ -115,28 +99,88 @@ func (h *Handlers) UpdateNotifySettings(ctx context.Context, in api.UpdateNotify
 		}
 		si.Relay = ri
 	}
+	if c := in.Body.ClearCredentials; c != nil {
+		si.ClearCredentials = *c
+	}
 	raw, err := jsonv2.Marshal(si)
 	if err != nil {
 		return nil, apitypes.Internal("")
 	}
-	opID := newOperationID()
-	res, err := h.Runner.RunStore(ctx, operation.Request{
-		Tenant: tid, Actor: chain, Action: UpdateSettingsActionID, Input: raw,
-		Operation: step.OperationID(opID), FreshStepUp: true,
-	})
+	version, opID, err := h.submit(ctx, operation.Request{Tenant: tid, Actor: chain, Action: UpdateSettingsActionID, Input: raw})
 	if err != nil {
-		return nil, h.problem(err)
+		return nil, err
+	}
+	return api.UpdateNotifySettings200{Body: api.NotifySettingsResult{Version: version}, ActiveDiqOperationID: opID}, nil
+}
+
+// SetNotifyCredentials implements api.Handlers: the relay login, as the Action
+// notify.settings.credentials.set. The password reaches the Action only as the request's Secret, never
+// its input, and is destroyed when the call returns.
+func (h *Handlers) SetNotifyCredentials(ctx context.Context, in api.SetNotifyCredentialsInput) (api.SetNotifyCredentialsOutput, error) {
+	pw := in.Body.Password
+	defer pw.Destroy()
+	tid, chain, err := h.freshCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := jsonv2.Marshal(CredentialsInput{Username: in.Body.Username})
+	if err != nil {
+		return nil, apitypes.Internal("")
+	}
+	version, opID, err := h.submit(ctx, operation.Request{Tenant: tid, Actor: chain, Action: SetCredentialsActionID, Input: raw,
+		Secrets: map[int]secret.Secret{0: pw}})
+	if err != nil {
+		return nil, err
+	}
+	return api.SetNotifyCredentials200{Body: api.NotifySettingsResult{Version: version}, ActiveDiqOperationID: opID}, nil
+}
+
+// freshCaller is who asks for a write: a console session with a fresh multi-factor check.
+func (h *Handlers) freshCaller(ctx context.Context) (tenant.ID, authority.Chain, error) {
+	var none tenant.ID
+	tid, chain, sid, err := caller(ctx)
+	if err != nil {
+		return none, authority.Chain{}, err
+	}
+	if h.Runner == nil {
+		h.log().Error("notify: no operation runner wired")
+		return none, authority.Chain{}, apitypes.Internal("")
+	}
+	// Fail closed: no port, an error or a stale session all refuse before the Action is submitted.
+	if h.StepUp == nil {
+		h.log().Error("notify: no step-up checker wired")
+		return none, authority.Chain{}, apitypes.Internal("")
+	}
+	fresh, err := h.StepUp.Fresh(ctx, tid, sid)
+	if err != nil {
+		h.log().Error("notify: step-up check failed", "err", err)
+		return none, authority.Chain{}, apitypes.Internal("")
+	}
+	if !fresh {
+		return none, authority.Chain{}, apitypes.StepUpRequired("")
+	}
+	return tid, chain, nil
+}
+
+// submit runs one settings Action of a caller freshCaller accepted and returns the version written and
+// the operation id.
+func (h *Handlers) submit(ctx context.Context, req operation.Request) (int64, string, error) {
+	opID := newOperationID()
+	req.Operation, req.FreshStepUp = step.OperationID(opID), true
+	res, err := h.Runner.RunStore(ctx, req)
+	if err != nil {
+		return 0, "", h.problem(err)
 	}
 	if len(res.Steps) != 1 {
-		h.log().Error("notify: settings update returned no step")
-		return nil, apitypes.Internal("")
+		h.log().Error("notify: settings change returned no step")
+		return 0, "", apitypes.Internal("")
 	}
-	var out SettingsOutcome
+	var out SettingsOutcome // CredentialsOutcome has the same shape
 	if err := jsonv2.Unmarshal(res.Steps[0].Outcome.Payload, &out); err != nil || out.Version < 1 {
-		h.log().Error("notify: settings update returned no version")
-		return nil, apitypes.Internal("")
+		h.log().Error("notify: settings change returned no version")
+		return 0, "", apitypes.Internal("")
 	}
-	return api.UpdateNotifySettings200{Body: api.NotifySettingsResult{Version: int64(out.Version)}, ActiveDiqOperationID: opID}, nil
+	return int64(out.Version), opID, nil
 }
 
 // problem maps a runner error to its Problem. No message carries a request value or the text of the
@@ -150,14 +194,14 @@ func (h *Handlers) problem(err error) error {
 	case errors.Is(err, operation.ErrDenied):
 		return apitypes.Forbidden("")
 	}
-	h.log().Error("notify: settings update failed", "err", err)
+	h.log().Error("notify: settings change failed", "err", err)
 	return apitypes.Internal("")
 }
 
 // GetNotifySettings implements api.Handlers. The route's permission notify.settings.read is checked by the
 // host; like the write it is personal to an account, so only a console session is accepted. The read runs in
-// the principal's tenant transaction. No relay credential is held, so passwordSet is false and there is no
-// user name.
+// the principal's tenant transaction. Of the relay login only the user name and whether a password is
+// stored are answered; this path never opens the password.
 func (h *Handlers) GetNotifySettings(ctx context.Context, _ api.GetNotifySettingsInput) (api.GetNotifySettingsOutput, error) {
 	tid, _, _, err := caller(ctx)
 	if err != nil {
@@ -180,7 +224,10 @@ func (h *Handlers) GetNotifySettings(ctx context.Context, _ api.GetNotifySetting
 	out := api.NotifySettings{AllowedDomains: v.AllowedDomains}
 	if r := v.Relay; r != nil {
 		out.Relay = &api.NotifyRelayView{Host: r.Host, Port: int64(r.Port), Security: api.NotifyRelayViewSecurity(r.Security),
-			From: r.From, PlaintextOptIn: r.PlaintextOptIn}
+			From: r.From, PlaintextOptIn: r.PlaintextOptIn, PasswordSet: v.PasswordSet}
+		if v.Username != "" {
+			out.Relay.Username = &v.Username
+		}
 	}
 	return api.GetNotifySettings200{Body: out}, nil
 }

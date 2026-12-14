@@ -121,6 +121,8 @@ type Connection struct {
 
 // New is what Create needs. A connection is born a draft with no identity (L1).
 type New struct {
+	// ID is optional: empty lets the database mint one. An idempotent create sets it from the request's key.
+	ID           ID
 	Kind         Kind
 	DisplayName  string
 	CredentialID CredentialID
@@ -145,6 +147,11 @@ func (n New) validate() error {
 	}
 	if _, ok := canonUUID(string(n.CredentialID)); !ok {
 		return fmt.Errorf("%w: credential id", ErrInvalid)
+	}
+	if n.ID != "" {
+		if _, ok := canonUUID(string(n.ID)); !ok {
+			return fmt.Errorf("%w: connection id", ErrInvalid)
+		}
 	}
 	return nil
 }

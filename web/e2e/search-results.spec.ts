@@ -116,8 +116,10 @@ test("the default state, a search with chips and counts, and the type filter", a
   await page.screenshot({ path: `${EVIDENCE}/results.png` });
   await noSeriousViolations(page);
 
-  // The user row opens the user search; the group row has no link.
-  await expect(page.getByRole("row", { name: /Payroll 1/ }).getByRole("link")).toHaveCount(0);
+  // Every row links to the object page of its kind.
+  await expect(
+    page.getByRole("row", { name: /Payroll 1/ }).getByRole("link", { name: "Payroll 1" }),
+  ).toHaveAttribute("href", `/directory/groups/${guid(901)}`);
   await page.getByText("Groups (2)").click();
   await expect(page).toHaveURL(/type=groups/);
   await expect(page.getByRole("row", { name: /Payroll 1/ })).toBeVisible();
@@ -125,8 +127,25 @@ test("the default state, a search with chips and counts, and the type filter", a
   await page.goBack();
   await expect(page.getByRole("row", { name: /Priya Raman 1\b/ })).toBeVisible();
 
+  // Click-through: the row opens the object page, which reads that object (fixture answer).
+  await page.route("**/api/v1/directory/objects/**", (route) =>
+    route.request().url().includes("/history")
+      ? route.fulfill(problem(500, "history"))
+      : route.fulfill({
+          json: {
+            objectGuid: guid(1),
+            kind: "user",
+            connection: { id: guid(700), name: "corp.example.test" },
+            state: "live",
+            displayName: "Priya Raman 1",
+            name: "Priya Raman 1",
+            dn: "CN=Priya Raman 1,OU=Sales,DC=corp,DC=example,DC=test",
+          },
+        }),
+  );
   await page.getByRole("link", { name: "Priya Raman 1" }).click();
-  await expect(page).toHaveURL(/\/directory\/users\?q=praman1$/);
+  await expect(page).toHaveURL(new RegExp(`/directory/users/${guid(1)}$`));
+  await expect(page.getByRole("heading", { level: 1, name: "Priya Raman 1" })).toBeVisible();
 });
 
 test("Show all pages one type from the first page to the last, and 1,000 hits stop with a message", async ({
