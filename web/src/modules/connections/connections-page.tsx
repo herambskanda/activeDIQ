@@ -27,6 +27,13 @@ import { t } from "./messages";
 import { directoryPath } from "./paths";
 import { useLoad, usePermissions } from "./use-load";
 
+/** A total of zero means the server holds no controller for the directory, not that none answers. */
+export function dcText({ dcReachable, dcTotal }: Health): string {
+  return dcTotal === 0
+    ? t("dcNotReported")
+    : t("dcCount", { reachable: dcReachable, total: dcTotal });
+}
+
 export function healthChip(state: Health["state"]): { tone: ChipTone; text: string } {
   switch (state) {
     case "synced":
@@ -36,7 +43,7 @@ export function healthChip(state: Health["state"]): { tone: ChipTone; text: stri
     case "dc_unreachable":
       return { tone: "crit", text: t("healthUnreachable") };
     case "suspended":
-      return { tone: "muted", text: t("healthSuspended") };
+      return { tone: "warn", text: t("healthSuspended") };
     default:
       return { tone: "muted", text: String(state) };
   }
@@ -91,7 +98,7 @@ export function ConnectionsPage({ client = api }: { readonly client?: ApiClient 
   ) : undefined;
 
   return (
-    <div className="diq-page">
+    <div className="diq-page cn-page">
       <header className="cn-head">
         <h1 className="diq-page__title">{t("title")}</h1>
         {state.status === "ready" && state.value.items.length > 0 && add}
@@ -139,7 +146,7 @@ function Rows({
           },
           {
             key: "state",
-            header: t("factState"),
+            header: t("colHealth"),
             cell: (r) => <Chip tone={r.chip.tone}>{r.chip.text}</Chip>,
           },
           {
@@ -153,10 +160,7 @@ function Rows({
             key: "dcs",
             header: t("colDcs"),
             mono: true,
-            cell: (r) =>
-              r.health
-                ? t("dcCount", { reachable: r.health.dcReachable, total: r.health.dcTotal })
-                : t("noDcCount"),
+            cell: (r) => (r.health ? dcText(r.health) : t("noDcCount")),
           },
         ]}
       />

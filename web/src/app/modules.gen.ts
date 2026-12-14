@@ -6,9 +6,11 @@ import { directoryModule } from "../modules/directory";
 import { migrationModule } from "../modules/migration";
 import { reportsModule } from "../modules/reports";
 import { settingsModule } from "../modules/settings";
+import { consoleModule } from "./console";
 import type { WebModule } from "./modules";
 
 export const webModules: readonly WebModule[] = [
+  consoleModule,
   directoryModule,
   reportsModule,
   migrationModule,

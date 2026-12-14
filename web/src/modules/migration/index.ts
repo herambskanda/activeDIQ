@@ -14,6 +14,9 @@ export const migrationModule: WebModule = {
       label: t("navImport"),
       route: MIGRATION_PATH,
       requires: "migration.import",
+      section: "settings",
+      icon: "upload",
+      order: 50,
     });
   },
 };

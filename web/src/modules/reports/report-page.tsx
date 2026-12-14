@@ -247,7 +247,11 @@ function Banners({
       <Banner
         key={`hidden-${group.id}`}
         tone="info"
-        title={t("hiddenGroupTitle", { count: group.count, label: group.label })}
+        title={t("hiddenGroupTitle", {
+          count: group.count,
+          label: group.label,
+          stated: String(/\b(hidden|excluded)\b/.test(group.label)),
+        })}
         actions={
           canShow ? (
             <Button onClick={() => change({ showServiceAccounts: true })}>{t("show")}</Button>
@@ -304,7 +308,7 @@ function HistoryEmpty({
           {wider && <Button onClick={() => change({ days: 30 })}>{t("widenTo30")}</Button>}
           {hidden && (
             <Button onClick={() => change({ showServiceAccounts: true })}>
-              {t("showHidden", { label: hidden.label })}
+              {t("showHidden", { label: hidden.label.replace(/ hidden$/, "") })}
             </Button>
           )}
           {view.filters.length > 0 && (
@@ -673,7 +677,6 @@ export function ReportPage({ client = api }: { readonly client?: ApiClient }) {
     )?.meName;
     content = (
       <>
-        <h2 className="rp-title">{d.name}</h2>
         {alias !== undefined && <p className="diq-hint">{t("alsoKnownAs", { name: alias })}</p>}
         {run !== null && <RunStrip run={run} />}
         {run !== null && <ReportActions client={client} definition={d} run={run} view={view} />}
@@ -732,5 +735,9 @@ export function ReportPage({ client = api }: { readonly client?: ApiClient }) {
       </>
     );
   }
-  return <ReportsFrame client={client}>{content}</ReportsFrame>;
+  return (
+    <ReportsFrame client={client} title={definition?.name}>
+      {content}
+    </ReportsFrame>
+  );
 }

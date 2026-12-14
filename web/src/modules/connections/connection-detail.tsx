@@ -12,7 +12,7 @@ import {
   listHealth,
   PERM_ENROL,
 } from "./api";
-import { healthChip } from "./connections-page";
+import { dcText, healthChip } from "./connections-page";
 import { DraftSetup } from "./draft-setup";
 import { FailurePanel } from "./failure-panel";
 import { t } from "./messages";
@@ -61,7 +61,7 @@ export function ConnectionDetail({
   const closeToken = useCallback(() => setIssuing(false), []);
 
   return (
-    <div className="diq-page">
+    <div className="diq-page cn-page">
       <p>
         <Link to={DIRECTORIES_PATH}>{t("backToList")}</Link>
       </p>
@@ -128,18 +128,21 @@ function Facts({
         <dd className="diq-mono">{formatDateTime(c.createdAt)}</dd>
         {health !== undefined && chip !== undefined && (
           <>
-            <dt>{t("colHealth")}</dt>
-            <dd>
-              <Chip tone={chip.tone}>{chip.text}</Chip>
-            </dd>
+            {/* A suspended connection's health only repeats its state. */}
+            {health.state !== "suspended" && (
+              <>
+                <dt>{t("colHealth")}</dt>
+                <dd>
+                  <Chip tone={chip.tone}>{chip.text}</Chip>
+                </dd>
+              </>
+            )}
             <dt>{t("colLastSync")}</dt>
             <dd className="diq-mono">
               {health.lastSyncAt === null ? t("neverSynced") : formatDateTime(health.lastSyncAt)}
             </dd>
             <dt>{t("colDcs")}</dt>
-            <dd className="diq-mono">
-              {t("dcCount", { reachable: health.dcReachable, total: health.dcTotal })}
-            </dd>
+            <dd className="diq-mono">{dcText(health)}</dd>
           </>
         )}
       </dl>

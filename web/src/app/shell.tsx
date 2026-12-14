@@ -3,10 +3,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./shell.css";
 import { api, type Problem } from "../api/client";
 import {
+  Banner,
   Button,
   CommandPalette,
+  Icon,
   usePaletteShortcut,
   Kbd,
+  Link,
+  PageHeader,
+  PopoverMenu,
   Skeleton,
   StatePanel,
   type PaletteGroup,
@@ -16,15 +21,19 @@ import {
 } from "../ds/components";
 import { collectContributions, matchRoute, type WebModule } from "./modules";
 import {
-  applyAccountLocale,
+  applyAccountProfile,
   loadPermissions,
   loadSession,
+  signOut,
   SIGN_IN_PATH,
   type SessionClient,
   safeNext,
 } from "./session";
 import { SignInPage } from "./sign-in";
 import { navigate } from "./location";
+import { ConsoleContext } from "./console-context";
+import { t } from "./messages";
+import { SideNav } from "./side-nav";
 import {
   buildPaletteGroups,
   hitHref,
@@ -39,7 +48,44 @@ import {
 } from "./palette-wiring";
 
 /** Where the console opens when the address names no screen. */
-const HOME_PATH = "/directory/users";
+const HOME_PATH = "/";
+
+/** Below this width the side menu is a drawer over the page. */
+const DRAWER_QUERY = "(max-width: 1023px)";
+/** Below this width the side menu starts collapsed to its icons. */
+const COMPACT_BELOW_PX = 1280;
+const RAIL_KEY = "diq.rail";
+
+function initialCompact(): boolean {
+  try {
+    const saved = window.localStorage.getItem(RAIL_KEY);
+    if (saved !== null) return saved === "min";
+  } catch {
+    // Storage is blocked: the width decides.
+  }
+  return window.innerWidth < COMPACT_BELOW_PX;
+}
+
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(() => window.matchMedia?.(DRAWER_QUERY).matches ?? false);
+  useEffect(() => {
+    const query = window.matchMedia?.(DRAWER_QUERY);
+    if (!query) return;
+    const onChange = () => setNarrow(query.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  return narrow;
+}
+
+const initialsOf = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => [...w][0])
+    .join("")
+    .toUpperCase();
 
 function currentPath(): string {
   return window.location.pathname.replace(/\/+$/, "") || "/";
@@ -80,6 +126,10 @@ export function Shell({
   const [asOf, setAsOf] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
 
+  // The palette's open state is mirrored in a ref so the key handler decides outside any state
+  // updater (updaters must be pure; StrictMode runs them twice).
+  const paletteOpenRef = useRef(false);
+
   const lastQueryTimeRef = useRef<number>(0);
   const requestIdRef = useRef<number>(0);
   /** The hits behind the rendered rows, by item id: navigation reads the hit, never display text. */
@@ -107,10 +157,74 @@ export function Shell({
     };
   }, [session, client]);
 
-  // The saved account language drives locale resolution once there is an account to ask.
+  // The saved account language drives locale resolution once there is an account to ask; the same
+  // answer names the account in the menu.
+  const [displayName, setDisplayName] = useState<string>();
   useEffect(() => {
-    if (session === "active") void applyAccountLocale(client);
+    if (session !== "active") return;
+    let live = true;
+    void applyAccountProfile(client).then((p) => {
+      if (live) setDisplayName(p?.displayName);
+    });
+    return () => {
+      live = false;
+    };
   }, [session, client]);
+
+  // The side menu: collapsed to icons on request, a drawer on a narrow window.
+  const narrow = useNarrow();
+  const [compact, setCompact] = useState(initialCompact);
+  const [drawer, setDrawer] = useState(false);
+  const drawerOpen = narrow && drawer;
+  const railRef = useRef<HTMLDivElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+
+  const toggleCompact = () => {
+    setCompact(!compact);
+    try {
+      window.localStorage.setItem(RAIL_KEY, compact ? "full" : "min");
+    } catch {
+      // Storage is blocked: the choice lasts until the page reloads.
+    }
+  };
+  const closeDrawer = () => {
+    setDrawer(false);
+    // The button is outside the inert page, so it can take focus at once.
+    menuButton.current?.focus();
+  };
+
+  useEffect(() => {
+    if (!narrow) setDrawer(false);
+  }, [narrow]);
+  useEffect(() => {
+    if (drawerOpen) railRef.current?.querySelector<HTMLElement>("a[href], button")?.focus();
+  }, [drawerOpen]);
+
+  // Sign-out: nothing of this session stays on screen or in the palette for whoever signs in next.
+  const [signOutFailed, setSignOutFailed] = useState(false);
+  const handleSignOut = async () => {
+    setSignOutFailed(false);
+    if (!(await signOut(client))) {
+      setSignOutFailed(true);
+      return;
+    }
+    paletteOpenRef.current = false;
+    setPaletteOpen(false);
+    setQuery("");
+    setGroups([]);
+    setNotice(undefined);
+    setStatus("idle");
+    setAsOf(null);
+    hitsRef.current = new Map();
+    lastQueryTimeRef.current = 0;
+    setPermissions(new Set());
+    setDisplayName(undefined);
+    setDrawer(false);
+    window.history.replaceState(null, "", SIGN_IN_PATH);
+    setPath(SIGN_IN_PATH);
+    setSession("none");
+  };
 
   useEffect(() => {
     const onPop = () => setPath(currentPath());
@@ -121,7 +235,7 @@ export function Shell({
   // No session: move to the sign-in screen, remembering the requested address.
   useEffect(() => {
     if (session !== "none" || path === SIGN_IN_PATH) return;
-    const target = path === "/" ? HOME_PATH : window.location.pathname + window.location.search;
+    const target = window.location.pathname + window.location.search;
     window.history.replaceState(null, "", `${SIGN_IN_PATH}?next=${encodeURIComponent(target)}`);
     setPath(SIGN_IN_PATH);
   }, [session, path]);
@@ -133,10 +247,6 @@ export function Shell({
     window.history.replaceState(null, "", next);
     setPath(currentPath());
   }, [session, path]);
-
-  // The palette's open state is mirrored in a ref so the key handler decides outside any state
-  // updater (updaters must be pure; StrictMode runs them twice).
-  const paletteOpenRef = useRef(false);
 
   const openPalette = useCallback(() => {
     // 5-minute TTL: a query older than that is not kept.
@@ -360,92 +470,167 @@ export function Shell({
 
   if (path === SIGN_IN_PATH) return null; // signed in already: the effect above moves on
   if (routes.length === 0) return null;
-  const route = matchRoute(routes, path === "/" ? HOME_PATH : path);
+  const route = matchRoute(routes, path);
+  const allowed = nav.filter((n) => n.requires === undefined || permissions.has(n.requires));
 
   const footer = asOf ? (
     <span className="diq-hint">index as of {formatTime(asOf)}</span>
   ) : undefined;
 
+  const name = displayName?.trim() || t("account");
+  const railCompact = compact && !narrow;
+
   return (
-    <div className="diq-shell">
-      <header className="diq-shell__header" role="banner">
-        <div className="diq-shell__brand">
-          <span className="diq-wordmark">
-            <span className="diq-wordmark-a">active</span>
-            <span className="diq-wordmark-b">DIQ</span>
-          </span>
-        </div>
-        <button
-          type="button"
-          className="diq-shell__search"
-          data-testid="top-bar-search"
-          onClick={openPalette}
+    <ConsoleContext.Provider value={{ nav: allowed }}>
+      <div className={railCompact ? "diq-shell diq-shell--compact" : "diq-shell"}>
+        <a
+          className="diq-shell__skip"
+          href="#diq-content"
+          onClick={(e) => {
+            e.preventDefault();
+            mainRef.current?.focus();
+          }}
         >
-          <span className="diq-shell__search-placeholder">
-            Search people, groups, computers and pages
-          </span>
-          <span className="diq-shell__search-kbd">
-            <Kbd>Ctrl</Kbd> <Kbd>K</Kbd>
-          </span>
-        </button>
-      </header>
-
-      <div className="diq-shell__body">
-        <nav className="diq-shell__nav" aria-label="Main">
-          <ul>
-            {nav
-              .filter((n) => n.requires === undefined || permissions.has(n.requires))
-              .map((n) => {
-                const current = path === n.route || path.startsWith(`${n.route}/`);
-                return (
-                  <li key={n.id}>
-                    <a
-                      // eslint-disable-next-line safe-primitives/safe-url-attributes -- a route a module registered (checked at start-up), not a user-editable URL
-                      href={n.route}
-                      className="diq-shell__nav-link"
-                      {...(current ? { "aria-current": "page" as const } : {})}
-                      onClick={(e) => {
-                        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
-                          return;
-                        e.preventDefault();
-                        navigate(n.route);
-                      }}
-                    >
-                      {n.label}
-                    </a>
-                  </li>
-                );
-              })}
-          </ul>
-        </nav>
-        <main className="diq-shell__content">
-          {!route ? (
-            <div style={{ padding: "var(--diq-space-5)" }}>
-              <h1>Page not found</h1>
-              <p>
-                <a href="/directory/users">Go to Users</a>
-              </p>
-            </div>
-          ) : (
-            <route.component />
+          {t("skip")}
+        </a>
+        <header className="diq-shell__header" role="banner">
+          {narrow && (
+            <button
+              ref={menuButton}
+              type="button"
+              className="diq-shell__iconbtn"
+              aria-label={drawerOpen ? t("closeMenu") : t("openMenu")}
+              aria-expanded={drawerOpen}
+              onClick={() => (drawerOpen ? closeDrawer() : setDrawer(true))}
+            >
+              <Icon name={drawerOpen ? "x" : "menu"} size={18} />
+            </button>
           )}
-        </main>
-      </div>
+          <Link to={HOME_PATH} className="diq-shell__brand">
+            <span className="diq-wordmark">
+              <span className="diq-wordmark-a">active</span>
+              <span className="diq-wordmark-b">DIQ</span>
+            </span>
+            <span className="diq-sr-only">{t("home")}</span>
+          </Link>
+          <button
+            type="button"
+            className="diq-shell__search"
+            data-testid="top-bar-search"
+            onClick={openPalette}
+          >
+            <Icon name="search" />
+            <span className="diq-shell__search-placeholder">
+              Search people, groups, computers and pages
+            </span>
+            <span className="diq-shell__search-kbd">
+              <Kbd>Ctrl</Kbd> <Kbd>K</Kbd>
+            </span>
+          </button>
+        </header>
 
-      <CommandPalette
-        open={paletteOpen}
-        onClose={closePalette}
-        query={query}
-        onQueryChange={handleQueryChange}
-        status={status}
-        groups={groups}
-        placeholder="Search people, groups, computers and pages"
-        onSelect={handleSelect}
-        onShowAll={handleShowAll}
-        {...(isRefusedQuery(query) ? {} : { onRetry: handleRetry })}
-        {...(notice ? { notice } : {})}
-        {...(footer ? { footer } : {})}
-      />
-    </div>
+        <div className="diq-shell__body">
+          {drawerOpen && (
+            <div className="diq-shell__scrim" aria-hidden="true" onClick={closeDrawer} />
+          )}
+          <div
+            ref={railRef}
+            className={drawerOpen ? "diq-shell__rail diq-shell__rail--open" : "diq-shell__rail"}
+            inert={narrow && !drawerOpen}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && drawerOpen) closeDrawer();
+            }}
+          >
+            {!narrow && (
+              <div className="diq-shell__railhead">
+                <button
+                  type="button"
+                  className="diq-shell__iconbtn"
+                  aria-label={compact ? t("expand") : t("collapse")}
+                  aria-expanded={!compact}
+                  title={compact ? t("expand") : t("collapse")}
+                  onClick={toggleCompact}
+                >
+                  <Icon name="panel" size={18} />
+                </button>
+              </div>
+            )}
+            <SideNav
+              entries={allowed}
+              path={path}
+              compact={railCompact}
+              onNavigate={() => {
+                if (!drawerOpen) return;
+                setDrawer(false);
+                // The page is inert until the drawer has closed.
+                setTimeout(() => mainRef.current?.focus(), 0);
+              }}
+            />
+            <div className="diq-shell__account">
+              <PopoverMenu
+                label={t("accountMenu", { name })}
+                trigger={(p) => (
+                  <button
+                    {...p}
+                    type="button"
+                    className="diq-shell__profile"
+                    aria-label={t("accountMenu", { name })}
+                  >
+                    <span className="diq-shell__avatar" aria-hidden="true">
+                      {displayName?.trim() ? initialsOf(name) : <Icon name="user" />}
+                    </span>
+                    <span className="diq-shell__name">{name}</span>
+                    <Icon name="more" />
+                  </button>
+                )}
+                items={[
+                  { id: "sign-out", label: t("signOut"), onSelect: () => void handleSignOut() },
+                ]}
+              />
+            </div>
+          </div>
+          <main
+            id="diq-content"
+            ref={mainRef}
+            tabIndex={-1}
+            className="diq-shell__content"
+            inert={drawerOpen}
+          >
+            {signOutFailed && (
+              <div role="alert" className="diq-shell__alert">
+                <Banner tone="crit" title={t("signOutFailedTitle")}>
+                  {t("signOutFailed")}
+                </Banner>
+              </div>
+            )}
+            {!route ? (
+              <div className="diq-page">
+                <PageHeader title={t("notFoundTitle")} subtitle={t("notFoundBody")} />
+                <p>
+                  <Link to={HOME_PATH}>{t("notFoundLink")}</Link>
+                </p>
+              </div>
+            ) : (
+              <route.component />
+            )}
+          </main>
+        </div>
+
+        <CommandPalette
+          open={paletteOpen}
+          onClose={closePalette}
+          query={query}
+          onQueryChange={handleQueryChange}
+          status={status}
+          groups={groups}
+          placeholder="Search people, groups, computers and pages"
+          onSelect={handleSelect}
+          onShowAll={handleShowAll}
+          {...(isRefusedQuery(query) ? {} : { onRetry: handleRetry })}
+          {...(notice ? { notice } : {})}
+          {...(footer ? { footer } : {})}
+        />
+      </div>
+    </ConsoleContext.Provider>
   );
 }

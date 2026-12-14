@@ -1,0 +1,28 @@
+/* Home. Tokens only. */
+.diq-home {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--diq-popover-w)), 1fr));
+  align-items: start;
+  gap: var(--diq-space-4);
+}
+.diq-home__links {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.diq-home__link {
+  display: flex;
+  align-items: center;
+  gap: var(--diq-space-3);
+  padding: var(--diq-space-3) var(--diq-space-4);
+  border-top: var(--diq-border) solid var(--diq-line);
+  color: var(--diq-text);
+  font-weight: var(--diq-weight-medium);
+  text-decoration: none;
+}
+.diq-home__link span {
+  flex: 1;
+}
+.diq-home__link:hover {
+  background: var(--diq-surface-2);
+}

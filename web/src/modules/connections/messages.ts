@@ -24,6 +24,7 @@ export const catalogue = defineCatalogue("connections", {
   dcCount: "{reachable, number} of {total, number}",
   neverSynced: "Not synced yet",
   noDcCount: "Not checked yet",
+  dcNotReported: "Not reported",
   listDraft: "Draft - not verified",
   healthSynced: "Synced",
   healthLagging: "Lagging",

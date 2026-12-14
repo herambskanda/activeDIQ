@@ -28,6 +28,20 @@
 .cn-form > button {
   align-self: flex-start;
 }
+/* The transport choice is made from these sentences: wrap them rather than cut them off. */
+.cn-form .diq-card__title,
+.cn-form .diq-card__desc {
+  overflow: visible;
+  white-space: normal;
+}
+/* Links: the signal colour, not the browser's. */
+.cn-page a {
+  color: var(--diq-signal-text);
+  text-decoration: none;
+}
+.cn-page a:hover {
+  text-decoration: underline;
+}
 .cn-section {
   margin: var(--diq-space-5) 0 var(--diq-space-2);
   font-size: var(--diq-text-section);

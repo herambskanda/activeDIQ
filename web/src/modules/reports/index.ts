@@ -23,6 +23,18 @@ export const reportsModule: WebModule = {
       label: t("navReports"),
       route: REPORTS_PATH,
       requires: "reports.run",
+      section: "govern",
+      icon: "report",
+      order: 10,
+    });
+    r.nav({
+      id: "reports.schedules",
+      label: t("schedulesTitle"),
+      route: "/reports/schedules",
+      requires: "reports.run",
+      section: "govern",
+      icon: "clock",
+      order: 20,
     });
     r.palette({
       id: "reports.library",

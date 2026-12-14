@@ -128,7 +128,7 @@ export function LibraryPage({ client = api }: { readonly client?: ApiClient }) {
                             .slice(0, 2)
                             .map((m) => m.meName)
                             .join(", "),
-                          more: d.alsoKnownAs.length - 2,
+                          more: Math.max(0, d.alsoKnownAs.length - 2),
                         })}
                       </span>
                     )}

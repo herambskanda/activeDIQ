@@ -16,6 +16,9 @@ export const connectionsModule: WebModule = {
       label: t("title"),
       route: DIRECTORIES_PATH,
       requires: PERM_READ,
+      section: "settings",
+      icon: "database",
+      order: 10,
     });
     r.palette({
       id: "connections.list",

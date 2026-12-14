@@ -14,6 +14,9 @@ export const settingsModule: WebModule = {
       label: t("navMail"),
       route: MAIL_PATH,
       requires: "notify.settings.read",
+      section: "settings",
+      icon: "bell",
+      order: 40,
     });
     r.palette({
       id: "settings.mail",

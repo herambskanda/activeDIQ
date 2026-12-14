@@ -13,6 +13,24 @@
   color: inherit;
   text-decoration: none;
 }
+.rp-crumb {
+  font-size: var(--diq-text-cap);
+}
+/* Links: the signal colour, not the browser's. Inside a sentence they stay underlined (WCAG 1.4.1). */
+.rp-page a:not(.diq-btn),
+.rp-sheet a:not(.diq-btn) {
+  color: var(--diq-signal-text);
+  text-decoration: none;
+}
+.rp-page a:not(.diq-btn):hover,
+.rp-sheet a:not(.diq-btn):hover,
+.rp-page p a:not(.diq-btn),
+.rp-sheet p a:not(.diq-btn) {
+  text-decoration: underline;
+}
+.rp-head__title a:not(.diq-btn) {
+  color: inherit;
+}
 .rp-title {
   margin: 0 0 var(--diq-space-2);
   font-size: var(--diq-text-section);
