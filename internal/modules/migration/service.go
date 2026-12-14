@@ -254,7 +254,7 @@ func (s *Service) runAbort(ctx context.Context, t tenant.ID, actor authority.Cha
 // failure here leaves only unreadable ciphertext; the TTL sweep retries it (orphanBlobJobs), and the error
 // is also returned for the caller to log and alert.
 func (s *Service) deleteBlob(ctx context.Context, t tenant.ID, jobID string) error {
-	if err := s.Blobs.Delete(ctx, t.String(), jobID); err != nil {
+	if err := s.Blobs.Delete(ctx, t, jobID); err != nil {
 		return fmt.Errorf("migration: delete quarantine object: %w", err)
 	}
 	return s.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {

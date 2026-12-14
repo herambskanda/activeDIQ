@@ -23,7 +23,7 @@ func TestQuarantineOverTheBlobStore(t *testing.T) {
 	}
 	q, ctx, id := quarantine{fs}, context.Background(), "22222222-2222-4222-8222-222222222222"
 	write := func() QuarantineWriter {
-		w, err := q.Begin(ctx, tid.String(), id)
+		w, err := q.Begin(ctx, tid, id)
 		if err != nil {
 			t.Fatal(err)
 		}

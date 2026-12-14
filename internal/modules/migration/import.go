@@ -31,11 +31,7 @@ const minKnownColumns = 2
 const unknownBuild = "unknown"
 
 // Begin implements QuarantineSink over the blob store: the writes are piped into one Put.
-func (q quarantine) Begin(ctx context.Context, tenantID, jobID string) (QuarantineWriter, error) {
-	t, err := tenant.Parse(tenantID)
-	if err != nil {
-		return nil, err
-	}
+func (q quarantine) Begin(ctx context.Context, t tenant.ID, jobID string) (QuarantineWriter, error) {
 	pr, pw := io.Pipe()
 	w := &blobWriter{pw: pw, done: make(chan struct{}), del: func() error {
 		return q.blobs.Delete(context.WithoutCancel(ctx), t, quarantineKey(jobID))

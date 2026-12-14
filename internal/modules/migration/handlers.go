@@ -15,6 +15,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/modules/migration/parserhost"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
+	"github.com/skenzeriq/activediq/internal/platform/authn/tenantref"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -56,7 +57,7 @@ func (h *handlers) caller(ctx context.Context) (tenant.ID, authority.Chain, erro
 	if !ok || p.ID == "" || p.Kind == apihost.KindToken {
 		return none, authority.Chain{}, apitypes.Forbidden("")
 	}
-	t, err := tenant.Parse(p.Tenant)
+	t, err := tenantref.TenantFromText(p.Tenant)
 	if err != nil {
 		return none, authority.Chain{}, apitypes.Forbidden("")
 	}

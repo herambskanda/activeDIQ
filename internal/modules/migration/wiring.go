@@ -21,11 +21,7 @@ type quarantine struct{ blobs blob.Store }
 func quarantineKey(jobID string) string { return "migration/quarantine/" + jobID }
 
 // Delete implements QuarantineDeleter.
-func (q quarantine) Delete(ctx context.Context, tenantID, jobID string) error {
-	t, err := tenant.Parse(tenantID)
-	if err != nil {
-		return err
-	}
+func (q quarantine) Delete(ctx context.Context, t tenant.ID, jobID string) error {
 	return q.blobs.Delete(ctx, t, quarantineKey(jobID))
 }
 
