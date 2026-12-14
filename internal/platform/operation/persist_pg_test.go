@@ -1068,7 +1068,7 @@ func TestPlanRefusalAuditOutcome(t *testing.T) {
 		wantTarget  string
 	}{
 		{"scope denied", func(p *prig) {
-			p.r.cfg.Authz.(*authzFake).deny = map[authority.PrincipalID]bool{"alice": true}
+			p.r.cfg.Authz.(*authzFake).denyAt.Store(2) // role lost between preauth (call 1) and plan
 		}, "denied", "denied", "a"},
 		{"tier0", func(p *prig) { p.r.cfg.Facts = factsFake{tier0: true} }, "denied", "tier0", "a"},
 		{"facts unavailable", func(p *prig) { p.r.cfg.Facts = factsFake{errOn: map[string]bool{"a": true}} }, "failure", "plan_failed", ""},
@@ -1405,17 +1405,16 @@ func TestApprovals(t *testing.T) {
 		})
 		t.Run("a re-plan that unblocks an item clears the approval", func(t *testing.T) {
 			p := newPRig(t, s, rigOpt{gate: holdGate{route: Route{Kind: RouteHold}}})
-			az := p.r.cfg.Authz.(*authzFake)
-			az.denyAt2 = map[[2]string]bool{{"alice", "b"}: true} // the initiator may not touch b
+			p.r.cfg.Facts = factsFake{errOn: map[string]bool{"b": true}} // b cannot be read at plan: blocked
 			sub, err := p.r.SubmitDirectory(ctx, p.req(itemIn{GUID: "a", Want: "n"}, itemIn{GUID: "b", Want: "n"}))
 			if err != nil || sub.State != OpAwaitingApproval || sub.Blocked != 1 {
 				t.Fatalf("%+v %v", sub, err)
 			}
+			p.r.cfg.Facts = factsFake{} // readable again: the approver is authorised over every item
 			if _, err := p.r.Approve(ctx, p.tn, string(sub.Operation), sub.PlanHash, human); err != nil {
 				t.Fatal(err)
 			}
 			p.exec(`UPDATE public.operations SET state = 'approved'`)
-			az.denyAt2 = nil // b is now authorised for the initiator; the hash is unchanged
 			again, err := p.r.Replan(ctx, p.tn, string(sub.Operation))
 			if err != nil || again.PlanHash != sub.PlanHash || again.State != OpAwaitingApproval {
 				t.Fatalf("%+v %v", again, err)
@@ -1513,7 +1512,8 @@ func TestPlanRefusalsKeepEachReason(t *testing.T) {
 		storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 			p := newPRig(t, s, rigOpt{})
 			p.r.cfg.Facts = factsFake{tier0On: map[string]bool{"a": true}}
-			p.r.cfg.Authz.(*authzFake).denyAt2 = map[[2]string]bool{{"alice", "b"}: true}
+			// Calls 1 and 2 are preauth; a is Tier-0 and never reaches Authorize, so call 3 is b at plan.
+			p.r.cfg.Authz.(*authzFake).denyAt.Store(3)
 			var items []itemIn
 			for _, g := range order {
 				items = append(items, itemIn{GUID: g, Want: "n"})
@@ -1804,8 +1804,8 @@ func TestSitePreferenceReachesPinner(t *testing.T) {
 	})
 }
 
-// A hint that cannot be read fails the plan: the setting is not silently dropped.
-func TestSitePreferenceReadFailureFailsPlan(t *testing.T) {
+// A hint that cannot be read fails the submit: the setting is not silently dropped.
+func TestSitePreferenceReadFailureFailsSubmit(t *testing.T) {
 	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
 		p := newPRig(t, s, rigOpt{sites: &siteHints{err: errors.New("db down")}})
 		p.dir.set("g1", "old")
@@ -1813,8 +1813,9 @@ func TestSitePreferenceReadFailureFailsPlan(t *testing.T) {
 		if err == nil {
 			t.Fatal("want an error")
 		}
-		if st := p.opState(sub.Operation); st != "plan_failed" {
-			t.Fatalf("state = %s, want plan_failed", st)
+		// The DC is pinned before the row is inserted (ADR-0005 amendment M2b-F4K P4): nothing is persisted.
+		if n := p.owner(`SELECT count(*)::text FROM public.operations`)[0]; sub.Operation != "" || n != "0" {
+			t.Fatalf("operation %q, %s rows persisted after a failed hint read", sub.Operation, n)
 		}
 	})
 }
