@@ -348,9 +348,10 @@ func (l *LocalCredentials) begin(ctx context.Context, username string, password 
 		epoch   Epoch
 		matched bool
 	)
-	// Transaction 1: the throttle row is locked, the attempt is counted as a failure up front (a crash or
-	// a cancel mid-verify leaves it counted) and the credential is read. It commits before the hash runs,
-	// so no row lock and no pool connection is held across the 260 ms verification.
+	// Transaction 1: the throttle row of (name, source) is locked, an attempt that will be evaluated is
+	// counted as a failure up front (a crash or a cancel mid-verify leaves it counted) and the credential
+	// is read. It commits before the hash runs, so no row lock and no pool connection is held across the
+	// 260 ms verification.
 	err := l.DB.WithTenant(ctx, t, func(ctx context.Context, tx store.Tx) error {
 		now := l.now()
 		pepper, err := l.pepper(ctx, tx, t)
@@ -358,7 +359,7 @@ func (l *LocalCredentials) begin(ctx context.Context, username string, password 
 			return err
 		}
 		defer clear(pepper)
-		key, err = l.cappedKey(ctx, tx, t, throttleKey(pepper, t, name), now)
+		key, err = l.cappedKey(ctx, tx, t, throttleKey(pepper, t, name, l.sourceKey(from)), now)
 		if err != nil {
 			return err
 		}
@@ -389,6 +390,11 @@ WHERE c.tenant_id = $1::uuid AND c.username_norm = $2`, t.String(), name).Scan(&
 			}
 		}
 		matched = hash != ""
+		// An attempt inside its delay is neither counted nor allowed to extend it (FR-36): counting it
+		// would let one request a minute keep the name refused for ever.
+		if throttled {
+			return nil
+		}
 		return l.recordFailure(ctx, tx, t, key, failures, now)
 	})
 	if err != nil {
@@ -488,11 +494,16 @@ func secretBytes(s secret.Secret) []byte {
 	return out
 }
 
-func throttleKey(pepper []byte, t tenant.ID, name string) []byte {
+// throttleKey is the delay ladder's key: the normalised name AND the §7.8 source prefix, so failures from
+// one source never delay the same name from another (FR-36). The source is last and holds no NUL, so no
+// name can be crafted to reach another pair's key.
+func throttleKey(pepper []byte, t tenant.ID, name string, source netip.Prefix) []byte {
 	m := hmac.New(sha256.New, pepper)
 	m.Write([]byte(t.String()))
 	m.Write([]byte{0})
 	m.Write([]byte(name))
+	m.Write([]byte{0})
+	m.Write([]byte(source.String()))
 	return m.Sum(nil)
 }
 
@@ -544,8 +555,8 @@ func (l *LocalCredentials) resetThrottle(ctx context.Context, tx store.Tx, t ten
 	return err
 }
 
-// recordFailure counts one failure (a non-evaluated attempt too, rule 2f) and sets the not-before time:
-// none for the first ThrottleBurst, then 1 s doubling to the ceiling.
+// recordFailure counts one evaluated failure and sets the not-before time: none for the first
+// ThrottleBurst, then 1 s doubling to the ceiling.
 func (l *LocalCredentials) recordFailure(ctx context.Context, tx store.Tx, t tenant.ID, key []byte, failures int, now time.Time) error {
 	failures++
 	nb := now

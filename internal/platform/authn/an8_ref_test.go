@@ -30,6 +30,8 @@ type an8Mutation struct {
 	ThrottledHeader   bool // every throttled answer carries X-RateLimit-Remaining
 	OverflowAll       bool // every new key while the table is full carries an extra header
 	NoHashUnknown     bool // no dummy verification for a name that is not a real account
+	NameOnlyKey       bool // the delay ladder ignores the source
+	CountThrottled    bool // a throttled attempt counts and extends the delay
 }
 
 type refKeyState struct {
@@ -63,13 +65,16 @@ func (r *refAN8) norm(name string) string {
 	return strings.ToLower(norm.NFC.String(strings.TrimSpace(name)))
 }
 
-func (r *refAN8) key(name string) string {
+func (r *refAN8) key(name, ip string) string {
 	n := r.norm(name)
 	if r.m.RawNameKey {
 		return "t1:" + n
 	}
 	h := hmac.New(sha256.New, r.keyHMAC)
-	h.Write([]byte("t1\x00" + n))
+	if r.m.NameOnlyKey {
+		ip = ""
+	}
+	h.Write([]byte("t1\x00" + n + "\x00" + ip))
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -89,7 +94,7 @@ func (r *refAN8) Do(name, password, ip string) an8Resp {
 	if r.perIP[ip] > 30 { // source-IP 429 only, decided before the name is known
 		return an8Resp{Status: 429, Body: `{"status":429}`, Headers: map[string][]string{"Retry-After": {"60"}}}
 	}
-	k := r.key(name)
+	k := r.key(name, ip)
 	real := r.isReal(name)
 	if real || !r.m.NoHashUnknown {
 		r.hashes++ // rule 2b: a real verification or the dummy one, on every branch
@@ -122,8 +127,10 @@ func (r *refAN8) Do(name, password, ip string) an8Resp {
 	}
 	throttled := st.fails >= an8BurstFails && r.now.Before(st.until)
 	if throttled {
-		st.fails++ // rule 2f: counts as a failure, ceiling is the 15 minute cap
-		st.until = r.now.Add(r.delay(st.fails))
+		if r.m.CountThrottled {
+			st.fails++
+			st.until = r.now.Add(r.delay(st.fails))
+		}
 		if r.m.PerAccount429 {
 			return an8Resp{Status: 429, Body: `{"status":429}`, Headers: map[string][]string{}}
 		}
@@ -189,7 +196,7 @@ func (r *refAN8) Keys() []string {
 }
 func (r *refAN8) FillTable() {
 	for i := 0; len(r.table) < r.cap-1; i++ {
-		r.table[r.key("filler-"+strconv.Itoa(i))] = &refKeyState{}
+		r.table[r.key("filler-"+strconv.Itoa(i), "192.0.2.77")] = &refKeyState{}
 	}
 	r.table["overflow-reserved"] = &refKeyState{}
 }
@@ -207,9 +214,11 @@ var an8Assertions = []an8Assertion{
 	{"ThrottledCorrectPasswordRefused", an8ThrottledCorrectPasswordRefused},
 	{"ThrottleKeyIgnoresExistence", an8ThrottleKeyIgnoresExistence},
 	{"TableFullIsNameIndependent", an8TableFullIsNameIndependent},
+	{"OtherSourceCannotLockOwner", an8OtherSourceCannotLockOwner},
+	{"ThrottledTryNotCounted", an8ThrottledTryNotCounted},
 }
 
-// The five assertions accept a correct implementation of the spec.
+// The assertions accept a correct implementation of the spec.
 func TestAN8AssertionsAgainstReference(t *testing.T) {
 	for _, a := range an8Assertions {
 		t.Run(a.name, func(t *testing.T) { a.run(t, newRefAN8(an8Seeds, an8Mutation{})) })
@@ -223,6 +232,8 @@ func TestAN8AssertionsBiteOnMutants(t *testing.T) {
 		m      an8Mutation
 		caught string // assertion that must fail
 	}{
+		{"ladder keyed on the name only", an8Mutation{NameOnlyKey: true, CountThrottled: true}, "OtherSourceCannotLockOwner"},
+		{"throttled tries counted", an8Mutation{CountThrottled: true}, "ThrottledTryNotCounted"},
 		{"per-account 429", an8Mutation{PerAccount429: true}, "NeverAnswersPerAccount429"},
 		{"per-account 429 (known != unknown)", an8Mutation{PerAccount429: true}, "ThrottledKnownEqualsUnknown"},
 		{"no key for unknown names", an8Mutation{SkipUnknownKey: true}, "ThrottleKeyIgnoresExistence"},

@@ -2,6 +2,7 @@ package authn
 
 import (
 	"bytes"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -68,16 +69,21 @@ func TestDummyHashIsWellFormedAndNeverMatches(t *testing.T) {
 func TestThrottleKeyIsKeyedAndTenantScoped(t *testing.T) {
 	a, b := tenant.New(), tenant.New()
 	p1, p2 := bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)
-	if bytes.Equal(throttleKey(p1, a, "x"), throttleKey(p2, a, "x")) {
+	src := netip.MustParsePrefix("192.0.2.1/32")
+	if bytes.Equal(throttleKey(p1, a, "x", src), throttleKey(p2, a, "x", src)) {
 		t.Error("the key does not depend on the pepper")
 	}
-	if bytes.Equal(throttleKey(p1, a, "x"), throttleKey(p1, b, "x")) {
+	if bytes.Equal(throttleKey(p1, a, "x", src), throttleKey(p1, b, "x", src)) {
 		t.Error("the key does not depend on the tenant")
 	}
-	if bytes.Equal(throttleKey(p1, a, "ab"), throttleKey(p1, a, "a")) {
+	if bytes.Equal(throttleKey(p1, a, "ab", src), throttleKey(p1, a, "a", src)) {
 		t.Error("distinct names share a key")
 	}
-	if !bytes.Equal(throttleKey(p1, a, "x"), throttleKey(p1, a, "x")) {
+	if !bytes.Equal(throttleKey(p1, a, "x", src), throttleKey(p1, a, "x", src)) {
 		t.Error("the key is not deterministic")
+	}
+	other := netip.MustParsePrefix("203.0.113.1/32")
+	if bytes.Equal(throttleKey(p1, a, "x", src), throttleKey(p1, a, "x", other)) {
+		t.Error("the key does not depend on the source prefix (FR-36)")
 	}
 }
