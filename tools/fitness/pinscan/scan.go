@@ -4,9 +4,10 @@ package main
 // body or a wired port, and proves how the site chooses its DC (ADR-0005 amendment M2b-F4K, O-F4K.pin).
 // With -enforce it fails on any site that is not proven pinned and has no allow-list row.
 //
-// SINKS: a method named in ReadNames whose signature carries pins, a FactsQuery or a connector read
+// SINKS: every exported method of ConnectorReads, by receiver type (also through any interface with the same
+// method); a method named in ReadNames whose signature carries pins, a FactsQuery or a connector read
 // request; every method of the listed directory/client interfaces and every one that takes authority.Pins;
-// ReadForestSetting and ForestSetting. The connector process (LDAP, Graph) is behind gRPC and not scanned.
+// ReadForestSetting and ForestSetting. Taking a sink as a method value is a violation. The connector process (LDAP, Graph) is behind gRPC and not scanned.
 //
 // GRAPH: CHA, with a second VTA pass that marks what only CHA finds. A dispatcher's function-value edges
 // (job runner, transaction wrappers) are replaced by an edge from the function that builds the closure.
@@ -16,8 +17,10 @@ import (
 	"fmt"
 	"go/token"
 	"go/types"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -51,6 +54,7 @@ type Config struct {
 	Dir           string
 	Patterns      []string
 	Sinks         []SinkIface
+	SinkTypes     []SinkIface // concrete types: every exported method is a read, whatever its name
 	Roots         []RootSpec
 	ActionPkg     string            // package path substring; "" disables the Action roots
 	ActionMethods map[string]string // method name -> phase
@@ -103,6 +107,7 @@ func defaultConfig(dir string) Config {
 			{PkgSuffix: op, Name: "LiveFacts"},
 			{PkgSuffix: op, Name: "Observer"},
 		},
+		SinkTypes: []SinkIface{{PkgSuffix: "internal/directory/client", Name: "ConnectorReads"}},
 		Roots: []RootSpec{
 			{op, "Runner", `^SubmitDirectory$`, "submit"},
 			{op, "Runner", `^planAndRoute$`, "submit/plan"},
@@ -169,6 +174,7 @@ func scan(cfg Config) (*Result, error) {
 	relink(g, allFns)
 
 	sinkIfaces := resolveSinks(prog, cfg.Sinks)
+	sinkIfaces.addTypes(prog, cfg.SinkTypes)
 
 	// roots
 	type root struct {
@@ -298,8 +304,7 @@ func scan(cfg Config) (*Result, error) {
 					continue
 				}
 				com := cc.Common()
-				_, _, hit := sinkOf(com, cfg, sinkIfaces)
-				if !hit {
+				if _, _, hit := sinkOf(com, cfg, sinkIfaces); !hit {
 					continue
 				}
 				pv.judged[cc] = true
@@ -326,12 +331,16 @@ func scan(cfg Config) (*Result, error) {
 		seen[key] = true
 		sinkNames[name] = true
 		how, class := classify(pv, com, name)
+		if sinkIfaces.picksDC(com) {
+			how, class = "no pins parameter: the connector picks the DC", "UNPINNED"
+		}
 		res.Sites = append(res.Sites, Site{Pos: pos, File: relFile(cfg.Dir, pos.Filename), Caller: shortCaller(f.fn), Sink: name, Layer: layer,
 			Phases: mergePhases(nil, phases), How: how, Class: class, Via: strings.Join(via[f.fn], " > ")})
 	}
 	if res.RuleViolations, err = callRules(pv, pkgs, allFns, cfg.Dir); err != nil {
 		return nil, err
 	}
+	res.RuleViolations = append(res.RuleViolations, methodValues(allFns, inMod, cfg, sinkIfaces, cfg.Dir)...)
 	res.SinkCount = len(sinkNames)
 	sort.Slice(res.Sites, func(i, j int) bool {
 		a, b := res.Sites[i].Pos, res.Sites[j].Pos
@@ -393,6 +402,101 @@ func shortFn(f *ssa.Function) string {
 type sinkSet struct {
 	ifaces []*types.Named
 	spec   []SinkIface
+	typed  map[string][]*types.Signature // exported methods of cfg.SinkTypes, by name
+}
+
+func (s *sinkSet) addTypes(prog *ssa.Program, specs []SinkIface) {
+	s.typed = map[string][]*types.Signature{}
+	for _, p := range prog.AllPackages() {
+		for _, sp := range specs {
+			if !strings.HasSuffix(p.Pkg.Path(), sp.PkgSuffix) {
+				continue
+			}
+			if o := p.Pkg.Scope().Lookup(sp.Name); o != nil {
+				ms := types.NewMethodSet(types.NewPointer(o.Type()))
+				for i := 0; i < ms.Len(); i++ {
+					if m := ms.At(i).Obj(); m.Exported() {
+						s.typed[m.Name()] = append(s.typed[m.Name()], m.Type().(*types.Signature))
+					}
+				}
+			}
+		}
+	}
+}
+
+// typedRead says whether (name, sig) is a method of a sink type: the type itself, or an interface it fills.
+func (s *sinkSet) typedRead(name string, sig *types.Signature) bool {
+	for _, m := range s.typed[name] {
+		if types.Identical(m, sig) {
+			return true
+		}
+	}
+	return false
+}
+
+// picksDC is a sink-type read that takes no pins: no ctx pins it, the request is built with none.
+func (s *sinkSet) picksDC(com *ssa.CallCommon) bool {
+	name := ""
+	if com.IsInvoke() {
+		name = com.Method.Name()
+	} else if f := com.StaticCallee(); f != nil {
+		name = f.Name()
+	}
+	return s.typedRead(name, com.Signature()) && !takesPins(com.Signature())
+}
+
+func takesPins(sig *types.Signature) bool {
+	for i := 0; i < sig.Params().Len(); i++ {
+		if strings.HasSuffix(sig.Params().At(i).Type().String(), "authority.Pins") {
+			return true
+		}
+	}
+	return false
+}
+
+// methodValues flags a sink taken as a value (r.Object, Reader.Object): the call through it has no callee
+// the scan can judge. The sealed handle is exempt, it carries its pins with it.
+func methodValues(fns map[*ssa.Function]bool, inMod func(*ssa.Function) bool, cfg Config, s *sinkSet, root string) []string {
+	set := map[string]bool{}
+	for f := range fns {
+		if !inMod(f) || testPkg(f) || !source(f) {
+			continue
+		}
+		for _, b := range f.Blocks {
+			for _, ins := range b.Instrs {
+				for _, op := range ins.Operands(nil) {
+					w, ok := (*op).(*ssa.Function)
+					if !ok {
+						continue
+					}
+					var recv types.Type
+					switch {
+					case strings.HasSuffix(w.Name(), "$bound") && len(w.FreeVars) == 1:
+						recv = w.FreeVars[0].Type()
+					case strings.HasSuffix(w.Name(), "$thunk") && len(w.Params) > 0:
+						recv = w.Params[0].Type()
+					}
+					m, isFn := w.Object().(*types.Func)
+					if recv == nil || !isFn {
+						continue
+					}
+					rn := namedName(recv)
+					if rn == "Pinned" || rn == "PinnedFacts" {
+						continue
+					}
+					if _, _, hit := s.method(recv, m.Name(), m.Type().(*types.Signature), cfg); !hit {
+						continue
+					}
+					pos := f.Prog.Fset.Position(ins.Pos())
+					set[fmt.Sprintf("%s:%d %s: method-value: %s.%s is taken as a value, so its read cannot be judged; call it directly",
+						relFile(root, pos.Filename), pos.Line, shortCaller(f), rn, m.Name())] = true
+				}
+			}
+		}
+	}
+	out := slices.Collect(maps.Keys(set))
+	sort.Strings(out)
+	return out
 }
 
 func resolveSinks(prog *ssa.Program, specs []SinkIface) *sinkSet {
@@ -430,35 +534,35 @@ func (s *sinkSet) methodListed(n *types.Named, m string) bool {
 	return false
 }
 
-// sinkOf says whether the call is a sink and names it. A sink is a call to a method (interface call, or a
-// static call to a concrete method) whose name is in ReadNames and whose signature carries a read
-// type (a pins map, a FactsQuery or a connector read request); plus the explicit SinkIface list. The
-// signature rule finds ports declared in any package (rbac declares its own FactsReader), which a
-// fixed list of interfaces would miss.
+// sinkOf says whether the call is a sink and names it. A sink is a method of a sink type; a method whose
+// name is in ReadNames and whose signature carries a read type (a pins map, a FactsQuery or a connector read
+// request); plus the explicit SinkIface list. The signature rule finds ports declared in any package (rbac
+// declares its own FactsReader), which a fixed list of interfaces would miss.
 func sinkOf(com *ssa.CallCommon, cfg Config, s *sinkSet) (name, layer string, ok bool) {
 	if com.IsInvoke() {
-		t := com.Value.Type()
-		n, isN := t.(*types.Named)
-		if !isN {
-			return "", "", false
-		}
-		if s.methodListed(n, com.Method.Name()) || clientPinsMethod(n, com.Signature()) || forestRead(com.Method.Name()) || readSig(com.Method.Name(), com.Signature(), cfg) {
-			return n.Obj().Name() + "." + com.Method.Name(), layerOf(n.Obj().Name()), true
-		}
-		return "", "", false
+		return s.method(com.Value.Type(), com.Method.Name(), com.Signature(), cfg)
 	}
 	callee := com.StaticCallee()
 	if callee == nil || callee.Signature.Recv() == nil {
 		return "", "", false
 	}
-	rn := namedName(callee.Signature.Recv().Type())
+	return s.method(callee.Signature.Recv().Type(), callee.Name(), callee.Signature, cfg)
+}
+
+// method judges one method of a receiver type.
+func (s *sinkSet) method(recv types.Type, m string, sig *types.Signature, cfg Config) (name, layer string, ok bool) {
+	rn := namedName(recv)
 	if rn == "" {
 		return "", "", false
 	}
-	if readSig(callee.Name(), callee.Signature, cfg) || forestRead(callee.Name()) {
-		return rn + "." + callee.Name(), layerOf(rn), true
+	hit := s.typedRead(m, sig) || forestRead(m) || readSig(m, sig, cfg)
+	if n, isN := recv.(*types.Named); isN && types.IsInterface(recv) {
+		hit = hit || s.methodListed(n, m) || clientPinsMethod(n, sig)
 	}
-	return "", "", false
+	if !hit {
+		return "", "", false
+	}
+	return rn + "." + m, layerOf(rn), true
 }
 
 func readSig(name string, sig *types.Signature, cfg Config) bool {

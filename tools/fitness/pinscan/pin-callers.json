@@ -55,6 +55,11 @@
     "reason": "Store run: the request's pins; Store actions make no directory write (H5)"
   },
   {
+    "call": "PlanContext.Pins",
+    "caller": "(*platform/operation.run).planSteps$1",
+    "reason": "Store run: the request's own pins, never a DC the kernel chose; run refuses directory targets (R-STORE, H5)"
+  },
+  {
     "call": "action.Plan",
     "caller": "(*platform/operation.run).planSteps$1",
     "reason": "Store run Plan reads with no DC pin; PlanCtx would refuse them (H5, R-STORE)"

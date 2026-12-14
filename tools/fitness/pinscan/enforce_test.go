@@ -78,11 +78,23 @@ func TestSyncReadsNotReachableFromOperationRoots(t *testing.T) {
 // fragment among the violations.
 func planted(t *testing.T, file, src string, want ...string) {
 	t.Helper()
+	files := map[string]string{}
+	if file != "" {
+		files[file] = src
+	}
+	plantedFiles(t, files, want...)
+}
+
+func plantedFiles(t *testing.T, files map[string]string, want ...string) {
+	t.Helper()
 	root := t.TempDir()
 	if err := os.CopyFS(root, os.DirFS("testdata/fixture")); err != nil {
 		t.Fatal(err)
 	}
-	if file != "" {
+	for file, src := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, file)), 0o700); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(root, file), []byte(src), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -243,4 +255,92 @@ func (h *H) Post(w http.ResponseWriter, q *http.Request) {
 }
 
 var _ operation.Runner`, "UNPINNED read", "handler-submit")
+}
+
+// connReads is the fixture's ConnectorReads, planted beside the violation.
+const connReadsFile = "internal/directory/client/reads.go"
+
+const connReads = `package client
+
+import (
+	"context"
+
+	"github.com/skenzeriq/activediq/internal/platform/authority"
+)
+
+type ConnectorReads struct{}
+
+func (ConnectorReads) Attributes(context.Context, string) error { return nil }
+
+func (ConnectorReads) ChildCount(context.Context, authority.Pins, string) error { return nil }
+`
+
+func TestOPinFixtureAttributesInActionFails(t *testing.T) {
+	plantedFiles(t, map[string]string{connReadsFile: connReads, planFile: module(`type reader interface {
+	Attributes(context.Context, string) error
+}
+
+func Act(ctx context.Context, pc operation.PlanContext, r reader) { _ = r.Attributes(ctx, "guid") }`)},
+		"reader.Attributes: UNPINNED read (no pins parameter: the connector picks the DC)")
+}
+
+func TestOPinFixtureAttributesOnStepCtxFails(t *testing.T) {
+	plantedFiles(t, map[string]string{connReadsFile: connReads, "internal/modules/m/planted.go": `package m
+
+import (
+	"context"
+
+	"github.com/skenzeriq/activediq/internal/directory/client"
+	"github.com/skenzeriq/activediq/internal/platform/operation"
+)
+
+func Act(ctx context.Context, pc operation.PlanContext, p operation.Pinned, r client.ConnectorReads) {
+	_ = r.Attributes(p.StepCtx(ctx), "guid")
+}
+`}, "ConnectorReads.Attributes: UNPINNED read (no pins parameter: the connector picks the DC)")
+}
+
+func TestOPinFixtureNilPinsChildCountFails(t *testing.T) {
+	plantedFiles(t, map[string]string{connReadsFile: connReads, planFile: module(`type counter interface {
+	ChildCount(context.Context, authority.Pins, string) error
+}
+
+func Act(ctx context.Context, pc operation.PlanContext, r counter) { _ = r.ChildCount(ctx, nil, "guid") }`)},
+		"counter.ChildCount: UNPINNED read (pins nil)")
+}
+
+func TestOPinFixtureBoundMethodValueFails(t *testing.T) {
+	planted(t, planFile, module(`func Act(ctx context.Context, pc operation.PlanContext, r authority.Reader) {
+	f := r.Facts
+	_, _ = f(ctx, nil, authority.FactsQuery{})
+}`), "method-value: Reader.Facts")
+}
+
+func TestOPinFixtureMethodExpressionFails(t *testing.T) {
+	planted(t, planFile, module(`func Act(ctx context.Context, pc operation.PlanContext, r authority.Reader) {
+	f := authority.Reader.Facts
+	_, _ = f(r, ctx, nil, authority.FactsQuery{})
+}`), "method-value: Reader.Facts")
+}
+
+func TestOPinFixtureForgedPlanContextFails(t *testing.T) {
+	planted(t, planFile, module(`func Act(ctx context.Context, r authority.Reader) {
+	pc := operation.PlanContext{Pins: authority.Pins{"nc": "any"}}
+	_, _ = r.Facts(ctx, pc.Pins, authority.FactsQuery{})
+}`), "pin.plan: PlanContext.Pins is not filled from Pinned.Pins()")
+}
+
+func TestOPinFixturePlanContextPinsWrittenFails(t *testing.T) {
+	planted(t, planFile, module(`func Act(ctx context.Context, pc operation.PlanContext, r authority.Reader) {
+	pc.Pins["nc"] = "any"
+	_, _ = r.Facts(ctx, pc.Pins, authority.FactsQuery{})
+}`), "pin.plan: PlanContext.Pins is written to")
+}
+
+func TestOPinFixturePinnedFieldWriteFails(t *testing.T) {
+	planted(t, opFile, kernel(`func (r *Runner) Sweep(raw authority.Pins) Pinned {
+	var p Pinned
+	p.pins = raw
+	return p
+}`), "pin.lit: a Pinned field is written or its address taken outside pin.go")
 }

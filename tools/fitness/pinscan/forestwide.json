@@ -41,6 +41,14 @@
     "reviewer": "security-architect 2026-12-14"
   },
   {
+    "site": "internal/modules/helpdesk/live.go (modules/helpdesk.liveAccounts).Account attributeReader.Attributes",
+    "rule": "R-DISPLAY",
+    "carrier": "help-desk destination display and eligibility, no write DC is chosen (H15)",
+    "phases_allowed": [],
+    "test": "TestDisplayReadNotReachableFromOperationRoots",
+    "reviewer": "security-architect 2026-12-14"
+  },
+  {
     "site": "internal/platform/rbac/backing_live.go (*platform/rbac.liveRoots).Resolve FactsReader.Facts",
     "rule": "R-ROOT",
     "carrier": "authority.PinsFrom(ctx) and RootNCs; a root in another NC is read unpinned and fails closed",

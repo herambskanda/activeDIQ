@@ -207,6 +207,7 @@ func callRules(pv *prover, pkgs []*packages.Package, fns map[*ssa.Function]bool,
 						}
 					}
 				}
+				forged(f, ins, caller, allowed, fail)
 				c, ok := ins.(ssa.CallInstruction)
 				if !ok {
 					continue
@@ -282,6 +283,65 @@ func callRules(pv *prover, pkgs []*packages.Package, fns map[*ssa.Function]bool,
 		}
 	})
 	return out, nil
+}
+
+// forged guards the two fields the provenance rule trusts by name (prov.go field). A Pinned field is
+// written, or its address handed on, only in pin.go. PlanContext.Pins is filled only from Pinned.Pins()
+// (or copied from another PlanContext), else the caller needs a row.
+func forged(f *ssa.Function, ins ssa.Instruction, caller string, allowed func(string, string) bool, fail func(*ssa.Function, ssa.Instruction, string, ...any)) {
+	inPinGo := filepath.Base(f.Prog.Fset.Position(f.Pos()).Filename) == "pin.go" &&
+		strings.HasSuffix(pkgOf(f).Path(), "platform/operation")
+	switch x := ins.(type) {
+	case *ssa.FieldAddr:
+		k := fieldKey(x.X.Type(), x.Field)
+		pinned := strings.Contains(k, "platform/operation.Pinned.")
+		if !pinned && !strings.HasSuffix(k, "platform/operation.PlanContext.Pins") {
+			return
+		}
+		for _, r := range *x.Referrers() {
+			switch u := r.(type) {
+			case *ssa.UnOp: // a load
+				continue
+			case *ssa.Store:
+				if u.Addr == x && !pinned && (fromHandle(u.Val) || planPins(u.Val) || allowed("PlanContext.Pins", caller)) {
+					continue
+				}
+			case *ssa.FieldAddr, *ssa.DebugRef:
+				continue
+			}
+			if pinned && !inPinGo {
+				fail(f, r, "pin.lit: a Pinned field is written or its address taken outside pin.go")
+			} else if !pinned {
+				fail(f, r, "pin.plan: PlanContext.Pins is not filled from Pinned.Pins()")
+			}
+		}
+	case *ssa.MapUpdate:
+		if planPins(x.Map) {
+			fail(f, ins, "pin.plan: PlanContext.Pins is written to")
+		} else if !inPinGo && fieldLoad(x.Map, "platform/operation.Pinned.") {
+			fail(f, ins, "pin.lit: a Pinned map is written outside pin.go")
+		}
+	}
+}
+
+// planPins says whether v is PlanContext.Pins itself, or a clone of it.
+func planPins(v ssa.Value) bool {
+	if c, ok := v.(*ssa.Call); ok && calleeName(&c.Call) == "maps.Clone" {
+		return planPins(c.Call.Args[0])
+	}
+	return fieldLoad(v, "platform/operation.PlanContext.Pins")
+}
+
+// fieldLoad says whether v is read from a field whose key contains key.
+func fieldLoad(v ssa.Value, key string) bool {
+	switch x := v.(type) {
+	case *ssa.Field:
+		return strings.Contains(fieldKey(x.X.Type(), x.Field), key)
+	case *ssa.UnOp:
+		fa, ok := x.X.(*ssa.FieldAddr)
+		return ok && strings.Contains(fieldKey(fa.X.Type(), fa.Field), key)
+	}
+	return false
 }
 
 func actionMethod(m string) bool {
