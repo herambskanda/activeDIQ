@@ -30,6 +30,7 @@ import {
   safeNext,
 } from "./session";
 import { SignInPage } from "./sign-in";
+import { initLocale } from "./i18n";
 import { navigate } from "./location";
 import { ConsoleContext } from "./console-context";
 import { t } from "./messages";
@@ -49,6 +50,8 @@ import {
 
 /** Where the console opens when the address names no screen. */
 const HOME_PATH = "/";
+/** User search; it used to be at "/", and bookmarks of it still are. */
+const USERS_PATH = "/directory/users";
 
 /** Below this width the side menu is a drawer over the page. */
 const DRAWER_QUERY = "(max-width: 1023px)";
@@ -197,8 +200,19 @@ export function Shell({
   useEffect(() => {
     if (!narrow) setDrawer(false);
   }, [narrow]);
+  const shownPath = useRef(path);
+  const drawerOpenRef = useRef(false);
+  drawerOpenRef.current = drawerOpen;
   useEffect(() => {
-    if (drawerOpen) railRef.current?.querySelector<HTMLElement>("a[href], button")?.focus();
+    if (!drawerOpen) return;
+    railRef.current?.querySelector<HTMLElement>("a[href], button")?.focus();
+    // On the document: focus may be on the menu button or nowhere. A popover or the palette that
+    // handles its own Escape comes first.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && !paletteOpenRef.current) closeDrawer();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
   }, [drawerOpen]);
 
   // Sign-out: nothing of this session stays on screen or in the palette for whoever signs in next.
@@ -221,16 +235,39 @@ export function Shell({
     setPermissions(new Set());
     setDisplayName(undefined);
     setDrawer(false);
+    // The signed-out screen follows the browser, not the last account's saved language.
+    initLocale({ account: undefined, accepted: navigator.languages });
     window.history.replaceState(null, "", SIGN_IN_PATH);
     setPath(SIGN_IN_PATH);
     setSession("none");
   };
 
   useEffect(() => {
-    const onPop = () => setPath(currentPath());
+    const onPop = () => {
+      setPath(currentPath());
+      // Any move to another screen (brand link, palette result, back) closes the drawer.
+      if (!drawerOpenRef.current || currentPath() === shownPath.current) return;
+      setDrawer(false);
+      // The page is inert until the drawer has closed.
+      setTimeout(() => {
+        const at = document.activeElement;
+        if (at === document.body || railRef.current?.contains(at)) mainRef.current?.focus();
+      }, 0);
+    };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
+
+  useEffect(() => {
+    shownPath.current = path;
+  }, [path]);
+
+  // An old user-search bookmark ("/?q=name") goes to where the search is now.
+  useEffect(() => {
+    const { search } = window.location;
+    if (session !== "active" || path !== HOME_PATH || !new URLSearchParams(search).has("q")) return;
+    navigate(`${USERS_PATH}${search}`, { replace: true });
+  }, [session, path]);
 
   // No session: move to the sign-in screen, remembering the requested address.
   useEffect(() => {
@@ -537,9 +574,6 @@ export function Shell({
             ref={railRef}
             className={drawerOpen ? "diq-shell__rail diq-shell__rail--open" : "diq-shell__rail"}
             inert={narrow && !drawerOpen}
-            onKeyDown={(e) => {
-              if (e.key === "Escape" && drawerOpen) closeDrawer();
-            }}
           >
             {!narrow && (
               <div className="diq-shell__railhead">

@@ -2,6 +2,33 @@
 .rp-page {
   max-width: 1600px;
 }
+/*
+ * The header's panels open leftwards from their buttons, so the actions stay at the end of the row
+ * even when they wrap under the title. On a phone there is no room beside any button: the panels
+ * span the header instead.
+ */
+@media (min-width: 768px) {
+  .rp-page .diq-pagehead__actions {
+    justify-content: flex-end;
+    margin-inline-start: auto;
+  }
+}
+@media (max-width: 767px) {
+  .rp-page .diq-pagehead {
+    position: relative;
+  }
+  .rp-page .diq-pagehead__actions .diq-pop {
+    position: static;
+  }
+  .rp-page .diq-pagehead__actions .diq-pop__panel {
+    inset-inline: 0;
+    min-width: 0;
+    max-width: none;
+  }
+  .rp-page .diq-pagehead__actions .rp-search {
+    min-width: 0;
+  }
+}
 /* Links: the signal colour, not the browser's. Inside a sentence they stay underlined (WCAG 1.4.1). */
 .rp-page a:not(.diq-btn),
 .rp-sheet a:not(.diq-btn) {

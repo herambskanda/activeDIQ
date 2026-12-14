@@ -360,6 +360,11 @@
   max-height: 80vh;
   overflow-y: auto;
 }
+/* The bottom group's flyout grows upwards, so it stays on screen. */
+.diq-shell--compact .diq-shell__nav .diq-nav__group--end .diq-pop__panel {
+  top: auto;
+  bottom: 0;
+}
 .diq-shell--compact .diq-shell__nav .diq-nav__sublink {
   padding-left: var(--diq-space-3);
 }
@@ -409,9 +414,11 @@
       transform var(--diq-dur) var(--diq-ease),
       visibility var(--diq-dur);
   }
+  /* Visible at once on opening, so focus can move in; hidden only after closing has slid out. */
   .diq-shell__rail--open {
     transform: none;
     visibility: visible;
+    transition: transform var(--diq-dur) var(--diq-ease);
   }
   .diq-shell__scrim {
     position: fixed;
