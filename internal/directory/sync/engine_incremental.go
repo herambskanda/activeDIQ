@@ -641,6 +641,10 @@ func (e *Engine) logIncremental(r IncrementalReport, err error) {
 			class = "connector"
 		}
 		attrs = append(attrs, "error_phase", phase, "error_class", class)
+		var se *inventory.StatementError
+		if errors.As(err, &se) {
+			attrs = append(attrs, "statement", se.Statement)
+		}
 	}
 	e.log().Log(context.Background(), lvl, "sync: incremental cycle", attrs...)
 }

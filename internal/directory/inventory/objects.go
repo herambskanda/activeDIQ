@@ -516,7 +516,7 @@ func (p Populator) Populate(ctx context.Context, tx store.Tx, connection Connect
 			syncEnabledVal, cloudManagedVal, nilIfEmpty(o.OnPremisesSecurityIdentifier), o.OnPremisesDomainName, nilIfEmpty(o.OnPremisesImmutableID),
 			o.UserAccountControl, o.PrimaryGroupID, nullTime(o.LastLogonTimestamp), o.HasSPN, int16(o.InputsRead),
 			pwState, nullTime(o.PasswordChangeAt), record, noiseAttributes, o.RODCKrbtgt, o.ClusterSPN, newKeys, credentialAttributes, permissionAttributes).
-			Scan(&w.inserted, &w.moved, &w.completeChanged)
+			Scan(&w.inserted, &w.moved, &w.completeChanged, &w.closureChanged)
 		if store.IsNoRows(err) {
 			out.Stale++
 			continue
@@ -555,14 +555,16 @@ func (p Populator) Populate(ctx context.Context, tx store.Tx, connection Connect
 			out.CloudSeen++
 		}
 
-		if o.Kind == KindGroup {
-			// A group row that arrived or changed (state, kind) is a closure root to recompute, with
+		if o.Kind == KindGroup && w.closureChanged {
+			// A group row that arrived or changed (state, kind, sid) is a closure root to recompute, with
 			// the groups that contain it.
 			if _, err := tx.Exec(ctx, `INSERT INTO public.inventory_group_closure_dirty (tenant_id, connection_id, group_guid)
 				VALUES (NULLIF(current_setting('app.tenant_id', true), '')::uuid, $1::uuid, $2::uuid) ON CONFLICT DO NOTHING`,
 				string(connection), string(o.Object)); err != nil {
 				return out, writeErr("mark group dirty", err)
 			}
+		}
+		if o.Kind == KindGroup {
 			for _, m := range o.Members {
 				if err := p.SetMember(ctx, tx, connection, o.Object, m, observed); err != nil {
 					return out, err
@@ -640,6 +642,8 @@ type written struct {
 	moved bool
 	// completeChanged: the row existed and ancestry_complete changed.
 	completeChanged bool
+	// closureChanged: the row is new, or what the membership closure reads of it (kind, state, sid) changed.
+	closureChanged bool
 }
 
 // upsertObjectSQL writes one row and reports what changed against the stored one (read in the same
@@ -655,7 +659,7 @@ type written struct {
 const upsertObjectSQL = `WITH old AS (
 		SELECT true AS present, parent_guid, ancestry, ancestry_complete, state, rdn, dn, sam_account_name, upn, display_name, enabled,
 			user_account_control, primary_group_id, lockout_time, pwd_last_set, account_expires, last_logon_timestamp, spn_present, attributes,
-			inputs_read, observed_at
+			inputs_read, observed_at, kind, sid
 		FROM public.directory_objects
 		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND connection_id = $1::uuid AND object_guid = $2::uuid),
 	ins AS (
@@ -756,7 +760,8 @@ const upsertObjectSQL = `WITH old AS (
 		WHERE $38::boolean AND c.kind IS NOT NULL)
 	SELECT ins.inserted,
 		COALESCE((SELECT o.parent_guid IS DISTINCT FROM ins.parent_guid OR o.ancestry <> ins.ancestry FROM old o), false),
-		COALESCE((SELECT o.ancestry_complete <> ins.ancestry_complete FROM old o), false)
+		COALESCE((SELECT o.ancestry_complete <> ins.ancestry_complete FROM old o), false),
+		COALESCE((SELECT o.kind <> $4::text OR o.state <> $25::text OR o.sid IS DISTINCT FROM $10::bytea FROM old o), true)
 	FROM ins`
 
 // ancestryBudget bounds the rows one OU move may rewrite (TM-D32, decision work O(descendants x depth)
