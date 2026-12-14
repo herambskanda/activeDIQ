@@ -76,6 +76,8 @@ END
 $fn$;
 CREATE TRIGGER security_alerts_guard BEFORE UPDATE ON public.security_alerts
   FOR EACH ROW EXECUTE FUNCTION public.security_alerts_guard();
+-- ALWAYS: session_replication_role = replica must not switch the immutability guard off.
+ALTER TABLE public.security_alerts ENABLE ALWAYS TRIGGER security_alerts_guard;
 
 COMMENT ON TABLE public.security_alerts IS 'Security alerts of the operation kernel (tenant table, RLS). Written by internal/platform/operation/opalert.';
 COMMENT ON TABLE public.security_alert_acks IS 'Per-owner acknowledgements of security alerts (tenant table, RLS, insert-only).';
