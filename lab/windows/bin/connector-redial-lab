@@ -14,7 +14,7 @@ Changes it makes to dc1, all listed on every run:
     kvno goes up, AES128+AES256 set, servicePrincipalName cleared, ktpass /mapuser +setupn maps the UPN to
     svc-activediq@WIN.ACTIVEDIQ.TEST) and overwrites .win-lab-svc.keytab beside the env file. It creates
     C:\lab\gssapi, sets its ACL to SYSTEM and Administrators only (inheritance removed) and writes one line
-    to C:\\lab\\provision.log. The script and keytab under C:\lab are removed again; the rest is not rolled back.
+    to C:\lab\provision.log. The script and keytab under C:\lab are removed again; the rest is not rolled back.
   - at most 2 bad pre-authentications for svc-activediq (1 without --restart-dc1); it stops before any of them
     unless the lockout threshold is 0 or leaves more than that. The next good logon resets badPwdCount.
   - with --restart-dc1: `proxmox-lab snapshot 119 pre-m2a-f1` first (the run stops if it fails, e.g. the name
