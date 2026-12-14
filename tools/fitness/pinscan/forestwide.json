@@ -51,7 +51,7 @@
   {
     "site": "internal/platform/rbac/backing_live.go (*platform/rbac.liveRoots).Resolve FactsReader.Facts",
     "rule": "R-ROOT",
-    "carrier": "authority.PinsFrom(ctx) and RootNCs; a root in another NC is read unpinned and fails closed",
+    "carrier": "authority.PinsFrom(ctx) and RootNCs; a root with no pinned NC is read unpinned: an incomplete chain fails closed, a stale complete chain can still grant for one replication window after the root moves (accepted residual)",
     "phases_allowed": [
       "apply",
       "apply/verify(action body)",

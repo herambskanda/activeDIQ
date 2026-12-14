@@ -138,8 +138,10 @@ func (r *liveRoots) Resolve(ctx context.Context, t tenant.ID, root Root) (authz.
 	q := authority.FactsQuery{Target: authority.TargetRef{Connection: root.Connection, GUID: root.GUID}, Ancestry: true}
 	// A root in a naming context the operation is pinned in is read on that DC: this read decides a write
 	// (backing guard, ADR-0005 amendment M2b-F4K P4c 25a). A root in any other context is read unpinned,
-	// rule R-ROOT: an incomplete chain fails closed (ReasonBackingIncomplete), so a root moved on the
-	// pinned DC and not yet replicated cannot grant. A NamingContext root is its own context; an OU root's
+	// rule R-ROOT, an accepted residual: an incomplete chain fails closed (ReasonBackingIncomplete), but a
+	// lagging DC returns a complete old chain, so for up to one replication window after a root is moved out
+	// of the caller's scope the old position can still grant. This covers roots outside the pinned naming
+	// contexts, the Store grant paths and preauth. A NamingContext root is its own context; an OU root's
 	// context is the one the inventory row of the root names (RootNCs).
 	var pins authority.Pins
 	held := authority.PinsFrom(ctx)
