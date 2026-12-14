@@ -75,7 +75,7 @@
     }
   ],
   "platformPaths": [
-    {"package": "internal/compose/server", "function": "installationAudit.record", "reason": "Installation-scope records of the fleet gateway (installation DEK access and server certificates) belong to no tenant and go on the registered-global platform audit chain, each in its own transaction so a failure record survives the caller's rollback. Reached only from startup and the certificate renewal timer; no request value is read (ADR-0008 item 7, ADR-0009 section 6, M2a-F3 S4).", "withPlatform": true},
+    {"package": "internal/compose/server", "function": "installationAudit.record", "reason": "Installation-scope records of the fleet gateway (installation DEK access and server certificates) belong to no tenant and go on the registered-global platform audit chain, each in its own transaction so a failure record survives the caller's rollback. Reached from boot, the platform checkpoint job and export, the fleet listener start and the certificate renewal timer; it takes identifiers and codes only, no principal or request value (ADR-0008 item 7, ADR-0009 section 6, M2a-F3 S4).", "withPlatform": true},
     {"package": "internal/compose/server", "function": "startFleet", "reason": "Reads the public pin of the installation server CA (registered-global) once at startup, for the log line operators copy into enrolment material. No tenant, no request value (ADR-0008 item 3, M2a-F3 S4).", "withPlatform": true},
     {
       "package": "internal/directory/inventory/invtest",
@@ -138,13 +138,6 @@
       "reason": "The operator CLI (activediq-server tenant provision, T-1490; the call moved into this helper by T-2556) provisions a tenant by calling the registered provision.NewTenant, which refuses unless the process has the tenant-provisioning capability. It runs on the server host under the operator's own credentials, takes the tenant from the call's result and never from a request (ADR-0002 rule 5).",
       "withPlatform": false,
       "mintsTenantID": true
-    },
-    {
-      "package": "internal/compose/server",
-      "function": "installationAuditor.RecordInstallationKey",
-      "reason": "The installation key belongs to no tenant, so each use of it is recorded on the platform audit chain in its own platform transaction, which must commit whatever the caller's transaction does (ADR-0009 section 6, ADR-0005). It writes only the platform chain and takes identifiers and codes from the keys package, no principal or request value.",
-      "withPlatform": true,
-      "mintsTenantID": false
     },
     {
       "package": "internal/compose/server",

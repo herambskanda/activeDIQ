@@ -21,3 +21,5 @@ auditverify -bundle <bundle.json> -pin <fingerprint>
 
 The chain was signed but its key row is gone, usually after a partial restore. Restore
 `platform_audit_checkpoint_key` from a backup. The server never creates a replacement key.
+If no backup holds the key there is no recovery and the server will not start: back up
+`platform_audit_checkpoint_key` with the database.

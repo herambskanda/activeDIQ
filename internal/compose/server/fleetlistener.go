@@ -78,9 +78,6 @@ func startFleet(ctx context.Context, cfg config.Config, d fleetListenerDeps) (*f
 	if err != nil {
 		return nil, fmt.Errorf("server: fleet installation keys: %w", err)
 	}
-	if _, err := audit.NewPlatformCheckpointer(d.Chainer, ik).InitPlatform(ctx, d.DB); err != nil {
-		return nil, fmt.Errorf("server: platform audit chain: %w", err)
-	}
 	names := make([]string, 0, len(cfg.FleetEndpoints))
 	d.Enroller.Endpoints = nil
 	for _, e := range cfg.FleetEndpoints {
