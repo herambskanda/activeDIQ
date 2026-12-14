@@ -82,10 +82,14 @@ func TestLabObjectHistoryShowsEditMoveRename(t *testing.T) {
 
 		// The first pass after a full sync has no feed position, so it reads the whole domain again. It runs before
 		// the edits: otherwise that read, not the feed, would pick them up.
-		if n, err := r.sync.Supervisor.enqueueIncremental(r.ctx, r.tid); err != nil || n != 1 {
-			t.Fatalf("queueing the first incremental pass: %d, %v", n, err)
+		// The full read job has already chained that pass, so the enqueue here is normally a duplicate; it covers a
+		// chain that could not queue. Either way one pass must run to completion now.
+		if _, err := r.sync.Supervisor.enqueueIncremental(r.ctx, r.tid); err != nil {
+			t.Fatalf("queueing the first incremental pass: %v", err)
 		}
-		r.runKinds(dsync.JobIncremental)
+		if n := r.runKinds(dsync.JobIncremental); n != 1 {
+			t.Fatalf("first incremental pass: %d jobs completed, want 1", n)
+		}
 
 		const cadence = 2 * time.Second
 		r.sync.Supervisor.cadence = func(context.Context, tenant.ID) (time.Duration, error) { return cadence, nil }
