@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
+import { objectName } from "../../app/object-name";
 import { api } from "../../api/client";
 import { formatDateTime } from "../../app/i18n";
 import { navigate, useLocation } from "../../app/location";
@@ -171,7 +172,7 @@ function Loaded({
         items={[{ label: t("objDirectory") }, crumb[kind], { label: o.connection.name }]}
       />
       <header className="obj-head">
-        <h1 className="diq-page__title obj-head__title">{o.displayName}</h1>
+        <h1 className="diq-page__title obj-head__title">{objectName(o)}</h1>
         <p className="obj-head__line">{identityLine(kind, o)}</p>
         <div className="obj-chips">
           {o.enabled === true && <Chip tone="ok">{t("objEnabled")}</Chip>}
