@@ -191,8 +191,20 @@ func writeErr(what string, err error) error {
 	case "23514", "22P02", "23502":
 		return fmt.Errorf("%w: %s", ErrInvalid, what)
 	}
-	return fmt.Errorf("inventory: %s: %w", what, err)
+	return &StatementError{Statement: what, err: err}
 }
+
+// StatementError is a failed database statement. Statement is the fixed label the code gave it, never SQL text
+// or a value, so it is safe to log.
+type StatementError struct {
+	Statement string
+	err       error
+}
+
+func (e *StatementError) Error() string { return "inventory: " + e.Statement + ": " + e.err.Error() }
+
+// Unwrap returns the database error.
+func (e *StatementError) Unwrap() error { return e.err }
 
 // RecordEvaluation records that the correlation job evaluated every object of the connection from
 // inventory as of at (contract §8.3 F3). at is the as-of of the OLDEST input the run read, usually
