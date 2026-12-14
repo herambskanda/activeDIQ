@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+r"""The M2a-F1 end run on the lab DC (dc1, VM 119): the production connector against a real Windows KDC.
+
+  lab/windows/bin/with-dc1-lock -- lab/windows/bin/connector-redial-lab [--restart-dc1]
+
+Without --restart-dc1 only the refused-keytab-at-start case runs. With it, dc1 is also HARD powered off and
+started twice (lab/proxmox/bin/proxmox-lab stop|start 119): ask the user before using it.
+
+Changes it makes to dc1, all listed on every run:
+  - `gssapi-lab keytab` remakes the AES256 keytab of svc-activediq only (ktpass with its EXISTING password:
+    kvno goes up, AES128+AES256 set, servicePrincipalName cleared) and overwrites .win-lab-svc.keytab beside
+    the env file. Its script and keytab under C:\lab are removed again. This is not rolled back.
+  - at most 2 bad pre-authentications for svc-activediq (1 without --restart-dc1); it stops before any of them
+    unless the lockout threshold is 0 or leaves more than that. The next good logon resets badPwdCount.
+  - with --restart-dc1: two power off/on cycles of VM 119. dc1 is started again on every exit path, then
+    `dc1-policy check` runs (and `dc1-policy restore`, which reboots, only if that check fails).
+No password is set to a wrong value and no other account is used. Manual recovery: runbook windows-lab.md
+section 10 (`proxmox-lab start 119`, or rollback). WIN_LAB_ENV names the lab env file (never printed).
+"""
+import os, signal, subprocess, sys
+
+BIN = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(BIN, "..", "..", ".."))
+sys.path.insert(0, os.path.join(BIN, "..", "lib"))
+from labaddr import require_dc_addr  # noqa: E402
+
+PROXMOX = os.path.join(REPO, "lab", "proxmox", "bin", "proxmox-lab")
+ACCOUNT, VMID = "svc-activediq", "119"
+BAD_ATTEMPTS = 2  # what redial_winlab_test.go's KDC proxy lets through over the whole run
+
+LOCKOUT_PS = ("Import-Module ActiveDirectory; $u = Get-ADUser svc-activediq -Properties badPwdCount,LockedOut; "
+              "$p = Get-ADUserResultantPasswordPolicy svc-activediq; if (-not $p) { $p = Get-ADDefaultDomainPasswordPolicy }; "
+              "'LOCKOUT {0} {1} {2} {3}' -f [int]$p.LockoutThreshold, [int]$u.badPwdCount, [int]$u.LockedOut, [int]$u.Enabled")
+TIDY_PS = r"Remove-Item C:\lab\svc-keytab.ps1, C:\lab\gssapi\svc-activediq.keytab -Force -ErrorAction SilentlyContinue"
+
+
+def say(msg):
+    print("connector-redial-lab: " + msg, flush=True)
+
+
+def tool(*args):
+    say("run " + " ".join(os.path.relpath(a, REPO) if a.startswith(REPO) else a for a in args))
+    return subprocess.run(list(args), cwd=REPO).returncode
+
+
+def lockout(ps):
+    """-> (threshold, badPwdCount, locked, enabled) of the one account."""
+    out = ps(LOCKOUT_PS)[1]
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) == 5 and f[0] == "LOCKOUT":
+            t, bad, locked, enabled = (int(x) for x in f[1:])
+            say(f"{ACCOUNT}: lockout threshold {t}, badPwdCount {bad}, locked {bool(locked)}, enabled {bool(enabled)}")
+            return t, bad, locked, enabled
+    sys.exit("connector-redial-lab: could not read the lockout state; nothing run")
+
+
+def vm_status():
+    r = subprocess.run([PROXMOX, "list"], cwd=REPO, capture_output=True, text=True)
+    for line in r.stdout.splitlines():
+        f = line.split("\t")
+        if f[0] == VMID:
+            return f[-1]
+    return "unknown"
+
+
+def main():
+    require_dc_addr("connector-redial-lab", REPO)  # no default DC address (T-1279): before anything else
+    if sys.argv[1:] not in ([], ["--restart-dc1"]):
+        sys.exit(__doc__)
+    restart = bool(sys.argv[1:])
+    if not os.environ.get("DIQ_DC1_LOCK_HELD"):
+        lock = os.path.join(BIN, "with-dc1-lock")
+        os.execv(lock, ["with-dc1-lock", "--", sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
+    import dc1winrm
+    env, env_file, addr = dc1winrm.load_env("connector-redial-lab")
+    out_dir = os.path.dirname(env_file)  # gssapi-lab writes its artifacts beside the env file
+    ca = os.environ.get("WIN_LAB_CA") or os.path.join(out_dir, ".win-lab-ca.pem")
+    if not os.path.isfile(ca):
+        sys.exit(f"connector-redial-lab: CA file not found: {ca} (set WIN_LAB_CA)")
+    ps = dc1winrm.make_ps(env, addr)
+
+    # Read-only preconditions: nothing on dc1 changes until all of them hold.
+    if tool(os.path.join(BIN, "dc1-policy"), "check") or tool(os.path.join(BIN, "dc1-clock"), "check", "--max-skew", "60"):
+        sys.exit("connector-redial-lab: dc1 is not in the expected state; nothing changed")
+    t, bad, locked, enabled = lockout(ps)
+    if locked or not enabled or (t != 0 and t - bad <= BAD_ATTEMPTS):
+        sys.exit(f"connector-redial-lab: not enough lockout headroom for {BAD_ATTEMPTS} bad attempts; nothing changed")
+    if restart and vm_status() != "running":
+        sys.exit(f"connector-redial-lab: VM {VMID} is not listed as running by proxmox-lab; nothing changed")
+
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so the restore below still runs
+    rc, restore_failed = 1, False
+    try:
+        say(f"CHANGE: remaking the keytab of {ACCOUNT} (same password, new kvno)")
+        if tool(sys.executable, os.path.join(BIN, "gssapi-lab"), "keytab"):
+            sys.exit("connector-redial-lab: gssapi-lab keytab failed")
+        genv = dict(os.environ, WIN_LAB_DC_ADDR=addr, WIN_LAB_CA=ca,
+                    WIN_LAB_TLS_NAME=env.get("WIN_LAB_TLS_NAME", "dc1.win.activediq.test"),
+                    WIN_LAB_SVC_KEYTAB=os.path.join(out_dir, ".win-lab-svc.keytab"),
+                    DIQ_REDIAL_RESTART="1" if restart else "")
+        pattern = "^TestWindowsLabConnectorRedial" + ("" if restart else "BootRefusal$")
+        if restart:
+            say(f"CHANGE: the test powers VM {VMID} off and on twice")
+        rc = subprocess.run(["go", "test", "-count=1", "-v", "-timeout", "40m", "-tags", "lab windowslab",
+                             "-run", pattern, "./internal/compose/connector/"], cwd=REPO, env=genv).returncode
+    finally:
+        try:
+            if restart:
+                if vm_status() != "running":
+                    say(f"RESTORE: starting VM {VMID}")
+                    tool(PROXMOX, "start", VMID)
+                import importlib.util
+                from importlib.machinery import SourceFileLoader
+                loader = SourceFileLoader("dc1_policy", os.path.join(BIN, "dc1-policy"))
+                policy = importlib.util.module_from_spec(importlib.util.spec_from_loader("dc1_policy", loader))
+                loader.exec_module(policy)
+                if not policy.wait_for_dc(ps):
+                    raise RuntimeError("dc1 did not come back")
+            ps(TIDY_PS)
+            if tool(os.path.join(BIN, "dc1-policy"), "check"):
+                say("RESTORE: dc1-policy restore (reboots dc1)")
+                restore_failed = tool(os.path.join(BIN, "dc1-policy"), "restore") != 0
+            _, _, locked, _ = lockout(ps)
+            restore_failed = restore_failed or bool(locked)
+        except BaseException as e:  # say what to do by hand, whatever stopped the restore
+            restore_failed = True
+            say(f"RESTORE FAILED ({type(e).__name__}): check VM {VMID} with proxmox-lab list, start it, then dc1-policy check")
+    if not restart:
+        say("restart/cut cases NOT run (needs --restart-dc1)")
+    say("restore " + ("FAILED" if restore_failed else "ok") + f"; go test exit {rc}")
+    sys.exit(1 if restore_failed else rc)
+
+
+main()
