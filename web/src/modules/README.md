@@ -15,6 +15,7 @@ module (edited by hand until `tools/gen/modules` exists).
 | `reports`     | `/reports`, `/reports/*`                           | none (its own `/` search)                    | `listReportDefinitions`, `getReportDefinition`, `createReportRun`, `getReportRun`, `cancelReportRun`, `retryReportRun`, `listReportRunRows`, `getReportRunRowDetail` |
 | `connections` | `/settings/directories`, `/settings/directories/*` | `connections.list` ("Directory connections") | `listConnectionHealth`, `listConnections`, `getConnection`, `createConnection`, `verifyConnection`, `activateConnection`, `issueConnectorToken`                      |
 | `settings`    | `/settings/mail`                                   | `settings.mail` ("Mail settings")            | `getNotifySettings`, `updateNotifySettings`, `setNotifyCredentials`, `getSessionInfo`, `reverifyStepUp`                                                              |
+| `migration`   | `/migration` (`?job=&show=`)                       | none                                         | `createMigrationImport`, `listMigrationFidelity`, `/auth/session`                                                                                                    |
 
 Routes end in `/*` for a prefix match (`matchRoute` in `src/app/modules.ts`: an exact path wins, then
 the longest prefix). Screens move between routes with `navigate()` and read the URL with

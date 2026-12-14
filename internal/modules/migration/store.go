@@ -189,14 +189,6 @@ func shredJobKey(ctx context.Context, tx store.Tx, tenantID, jobID, reason strin
 	return nil
 }
 
-// keyDestroyedFor reports whether the job's key row is destroyed for the given reason.
-func keyDestroyedFor(ctx context.Context, tx store.Tx, jobID, reason string) (bool, error) {
-	var n int
-	err := tx.QueryRow(ctx, `SELECT count(*)::int FROM public.migration_job_keys
-		WHERE job_id = $1::uuid AND destroyed_at IS NOT NULL AND destroy_reason = $2`, jobID, reason).Scan(&n)
-	return n == 1, err
-}
-
 // markBlobDeleted records that the job's quarantine object is gone.
 func markBlobDeleted(ctx context.Context, tx store.Tx, jobID string, now time.Time) error {
 	_, err := tx.Exec(ctx, `UPDATE public.migration_job_keys SET blob_deleted_at = $2
@@ -248,13 +240,19 @@ func expiredJobs(ctx context.Context, tx store.Tx, tenantID string, now time.Tim
 	return ids, rows.Err()
 }
 
-// abortJob moves an active job to its final `cancelled` state.
-func abortJob(ctx context.Context, s step.Step, jobID string) error {
-	if s.Tx() == nil {
+// cancelJobSQL ends an active job early. It has two write sites, each guarded in its own way for O3: the
+// abort Action (CancelJob, under its Step) and the TTL sweep (Service.expireJob, a system row).
+const cancelJobSQL = `UPDATE public.migration_jobs SET state = 'cancelled', finished_at = now()
+	WHERE job_id = $1::uuid AND state IN ('quarantined', 'running')`
+
+// CancelJob moves an active job to its final `cancelled` state, under the abort Action's Step. It is
+// exported so that O3 judges it as the write's root: it can write only in that Step's transaction.
+func CancelJob(ctx context.Context, s step.Step, jobID string) error {
+	tx := s.Tx()
+	if tx == nil {
 		return errors.New("migration: no step transaction")
 	}
-	tag, err := s.Tx().Exec(ctx, `UPDATE public.migration_jobs SET state = 'cancelled', finished_at = now()
-		WHERE job_id = $1::uuid AND state IN ('quarantined', 'running')`, jobID)
+	tag, err := tx.Exec(ctx, cancelJobSQL, jobID)
 	if err != nil {
 		return fmt.Errorf("migration: abort job: %w", err)
 	}

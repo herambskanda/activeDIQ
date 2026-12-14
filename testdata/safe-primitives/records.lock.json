@@ -590,6 +590,21 @@
       "PDF-13": false,
       "PDF-14": false
     },
+    "proc": {
+      "PROC-B01": true,
+      "PROC-B02": true,
+      "PROC-B03": true,
+      "PROC-B04": true,
+      "PROC-B05": true,
+      "PROC-B06": true,
+      "PROC-B07": true,
+      "PROC-B08": true,
+      "PROC-B09": true,
+      "PROC-B10": true,
+      "PROC-B11": true,
+      "PROC-B12": true,
+      "PROC-B13": false
+    },
     "pslit": {
       "PSQ-01": true,
       "PSQ-02": true,

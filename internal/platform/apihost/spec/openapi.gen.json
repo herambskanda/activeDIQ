@@ -3324,6 +3324,126 @@
         "type": "string",
         "x-activediq-tag": "platform.authn"
       },
+      "MigrationClass": {
+        "enum": [
+          "exact",
+          "changed",
+          "manual",
+          "not_supported"
+        ],
+        "type": "string",
+        "x-activediq-enum": "open",
+        "x-activediq-tag": "migration"
+      },
+      "MigrationClassCounts": {
+        "description": "The number of columns per class.",
+        "properties": {
+          "changed": {
+            "maximum": 100000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "exact": {
+            "maximum": 100000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "manual": {
+            "maximum": 100000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "notSupported": {
+            "maximum": 100000,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "exact",
+          "changed",
+          "manual",
+          "notSupported"
+        ],
+        "type": "object",
+        "x-activediq-tag": "migration"
+      },
+      "MigrationFidelityItem": {
+        "properties": {
+          "class": {
+            "$ref": "#/components/schemas/MigrationClass"
+          },
+          "kind": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "name": {
+            "description": "The column header as written in the file. Untrusted text.",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "reason": {
+            "description": "A reason code; empty for an exact column.",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "class",
+          "reason"
+        ],
+        "type": "object",
+        "x-activediq-tag": "migration"
+      },
+      "MigrationFidelityList": {
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/MigrationClassCounts"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MigrationFidelityItem"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "items",
+          "counts",
+          "page"
+        ],
+        "type": "object",
+        "x-activediq-tag": "migration"
+      },
+      "MigrationImport": {
+        "properties": {
+          "columns": {
+            "maximum": 100000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/MigrationClassCounts"
+          },
+          "jobId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "columns",
+          "counts"
+        ],
+        "type": "object",
+        "x-activediq-tag": "migration"
+      },
       "NotifyRelay": {
         "additionalProperties": false,
         "description": "The SMTP relay.",
@@ -12823,6 +12943,150 @@
         ],
         "x-activediq-stability": "preview",
         "x-permission": "uiprefs.self"
+      }
+    },
+    "/migration/imports": {
+      "post": {
+        "description": "Reads the CSV header in a sandboxed parser process and records one item per column, then deletes the file. A file whose header names a password or other secret column is refused (400, code secret_column) and not stored. A header with fewer than two recognised columns is 400, code unrecognised_header. 409 when the importer is off for the tenant or an import is already running. Session principals only. Needs migration.import.",
+        "operationId": "createMigrationImport",
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationImport"
+                }
+              }
+            },
+            "description": "The report was recorded"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Upload an ADManager Plus CSV and report on its columns",
+        "tags": [
+          "migration"
+        ],
+        "x-activediq-limits": {
+          "class": "write",
+          "maxBodyBytes": 10485760
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "migration.import"
+      }
+    },
+    "/migration/imports/{jobId}/fidelity": {
+      "get": {
+        "description": "The columns of one import in file order, with the number of columns per class over the whole import. Session principals only. Needs migration.import.",
+        "operationId": "listMigrationFidelity",
+        "parameters": [
+          {
+            "description": "The import's job ID.",
+            "in": "path",
+            "name": "jobId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/PageCursor"
+          },
+          {
+            "$ref": "#/components/parameters/PageLimit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationFidelityList"
+                }
+              }
+            },
+            "description": "One page of the report"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          }
+        ],
+        "summary": "List the report of one import",
+        "tags": [
+          "migration"
+        ],
+        "x-activediq-limits": {
+          "class": "read"
+        },
+        "x-activediq-parity": [
+          "ADM-002"
+        ],
+        "x-activediq-stability": "preview",
+        "x-permission": "migration.import"
       }
     },
     "/notify/settings": {
@@ -24456,6 +24720,10 @@
     {
       "description": "Help-desk caller verification. A technician issues a one-time code to the caller's held contact factor and checks what the caller reads back; POST only, CSRF-protected, idempotent. Permission helpdesk.caller.verify.",
       "name": "helpdesk"
+    },
+    {
+      "description": "The ADManager Plus importer. Upload a user CSV and read, per column, whether it carries over. Nothing is written to a directory. Permission migration.import.",
+      "name": "migration"
     },
     {
       "description": "The tenant's mail settings. Allowed recipient domains and the SMTP relay; read with notify.settings.read; changes need the control-plane permission notify.settings.update and a fresh step-up.",

@@ -129,14 +129,14 @@ func freePort() (int, error) {
 	return l.Addr().(*net.TCPAddr).Port, nil
 }
 
-// BuildImage builds cmd/server for linux/amd64 (static, no cgo) and the scratch image from packaging/linux-oci.
+// BuildImage builds cmd/server and cmd/migration-parser for linux/amd64 (static, no cgo) and the scratch image from packaging/linux-oci.
 func BuildImage(ctx context.Context, repo, tag string) error {
 	return BuildImageFor(ctx, repo, tag, "amd64", nil)
 }
 
-// BuildImageFor builds cmd/server for linux/<arch> (static, no cgo, -trimpath) and the scratch image from
-// packaging/linux-oci for that platform. The Dockerfile has no RUN step, so an image for a foreign
-// architecture builds on any host without emulation. labels are added to the image. The binary's ELF
+// BuildImageFor builds cmd/server and cmd/migration-parser for linux/<arch> (static, no cgo, -trimpath) and
+// the scratch image from packaging/linux-oci for that platform. The Dockerfile has no RUN step, so an image for a foreign
+// architecture builds on any host without emulation. labels are added to the image. Each binary's ELF
 // machine is checked against arch, so an image labelled arm64 cannot hold an amd64 binary.
 func BuildImageFor(ctx context.Context, repo, tag, arch string, labels map[string]string) error {
 	return BuildImageTags(ctx, repo, tag, arch, "", labels)
@@ -150,19 +150,21 @@ func BuildImageTags(ctx context.Context, repo, tag, arch, goTags string, labels 
 		return err
 	}
 	defer os.RemoveAll(dir)
-	bin := filepath.Join(dir, "server")
-	bargs := []string{"build", "-trimpath"}
-	if goTags != "" {
-		bargs = append(bargs, "-tags", goTags)
-	}
-	build := exec.CommandContext(ctx, "go", append(bargs, "-o", bin, "./cmd/server")...)
-	build.Dir = repo
-	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
-	if b, err := build.CombinedOutput(); err != nil {
-		return fmt.Errorf("go build ./cmd/server (linux/%s): %v: %s", arch, err, b)
-	}
-	if err := checkELFArch(bin, arch); err != nil {
-		return err
+	for _, b := range []struct{ name, pkg string }{{"server", "./cmd/server"}, {"migration-parser", "./cmd/migration-parser"}} {
+		bin := filepath.Join(dir, b.name)
+		bargs := []string{"build", "-trimpath"}
+		if goTags != "" {
+			bargs = append(bargs, "-tags", goTags)
+		}
+		build := exec.CommandContext(ctx, "go", append(bargs, "-o", bin, b.pkg)...)
+		build.Dir = repo
+		build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
+		if out, err := build.CombinedOutput(); err != nil {
+			return fmt.Errorf("go build %s (linux/%s): %v: %s", b.pkg, arch, err, out)
+		}
+		if err := checkELFArch(bin, arch); err != nil {
+			return err
+		}
 	}
 	df, err := os.ReadFile(filepath.Join(repo, imageDockerfile))
 	if err != nil {
@@ -238,7 +240,7 @@ func stageCABundle(repo, ctxDir string) error {
 func checkELFArch(path, arch string) error {
 	f, err := elf.Open(path)
 	if err != nil {
-		return fmt.Errorf("the built server is not an ELF binary: %v", err)
+		return fmt.Errorf("the built binary is not an ELF binary: %v", err)
 	}
 	defer f.Close()
 	want := map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}[arch]
@@ -246,7 +248,7 @@ func checkELFArch(path, arch string) error {
 		return fmt.Errorf("unsupported architecture %q (want amd64 or arm64)", arch)
 	}
 	if f.Machine != want {
-		return fmt.Errorf("the built server is %s, want %s", f.Machine, want)
+		return fmt.Errorf("the built binary is %s, want %s", f.Machine, want)
 	}
 	return nil
 }
