@@ -490,7 +490,7 @@ func (r *Runner) planUndo(ctx context.Context, ur UndoRequest) (undoPlan, error)
 			// tier0 is named only to a caller who could see the object otherwise: no oracle for the rest.
 			if f.Tier0 {
 				f.Tier0 = false
-				if r.recheck(ctx, ur.Tenant, ur.Actor, ur.Base, tg, f) == nil {
+				if r.recheck(r.storePinned(ur.Tenant).StepCtx(ctx), ur.Tenant, ur.Actor, ur.Base, tg, f) == nil {
 					return up, &NotUndoableError{Code: UndoTier0Blocked}
 				}
 			}

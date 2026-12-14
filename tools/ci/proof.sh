@@ -309,6 +309,15 @@ rm -rf "$opt/internal/directory"
 rm -rf "$opt/internal/modules"
 must_pass "fitness-operation O9 on the repository itself" "$opbin" -root "$root"
 
+# --- pinscan (ADR-0005 amendment M2b-F4K O-F4K.pin): the real CLI on a throw-away tree ----------
+# The ten planted violations are the TestOPinFixture* tests of tools/fitness/pinscan.
+psbin="$tmp/pinscan"; go build -o "$psbin" ./tools/fitness/pinscan
+pst="$tmp/pin"; cp -r tools/fitness/pinscan/testdata/fixture "$pst"
+must_pass "pinscan on the clean fixture" "$psbin" -root "$pst" -enforce
+printf 'package m\n\nimport (\n\t"context"\n\n\t"github.com/skenzeriq/activediq/internal/platform/authority"\n\t"github.com/skenzeriq/activediq/internal/platform/operation"\n)\n\nfunc Raw(ctx context.Context, pc operation.PlanContext, r authority.Reader) {\n\t_, _ = r.Facts(ctx, nil, authority.FactsQuery{})\n}\n' >"$pst/internal/modules/m/planted.go"
+must_fail_with "pinscan on a Plan read with nil pins" 'UNPINNED read' "$psbin" -root "$pst" -enforce
+go test -count=1 -run '^TestOPinFixture' ./tools/fitness/pinscan
+
 # --- fitness-proto (the connector contract), the real CLI on throw-away trees ------------------
 pr="$tmp/proto"
 mkdir -p "$pr"

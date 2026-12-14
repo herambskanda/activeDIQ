@@ -501,6 +501,7 @@ func (u *run) routeOf(ctx context.Context, steps []StepPlan) (HoldReason, Route,
 
 func (u *run) applyOne(ctx context.Context, tx store.Tx, idx int, sp StepPlan) (StepResult, error) {
 	r := u.r
+	ctx = u.pinnedFacts().StepCtx(ctx) // Apply, Verify and the re-check read on the handle (M2b-F4K P4c, H5)
 	key := step.Key{Operation: u.req.Operation, Item: idx, Step: 0}
 	u.failKey, u.failTgt = key, sp.Target
 	q := r.cfg.Authz.FactsQuery(u.req.Actor, u.d.Permission, sp.Target)
@@ -599,7 +600,7 @@ func (u *run) authorise(ctx context.Context, t authority.TargetRef) (authority.F
 	if err != nil {
 		return f, u.denied("facts_unavailable", err)
 	}
-	if err := u.r.recheck(ctx, u.req.Tenant, u.req.Actor, u.d.Permission, t, f); err != nil {
+	if err := u.r.recheck(u.pinnedFacts().StepCtx(ctx), u.req.Tenant, u.req.Actor, u.d.Permission, t, f); err != nil {
 		return f, u.denied("denied", err)
 	}
 	return f, nil

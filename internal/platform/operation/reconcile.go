@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"github.com/skenzeriq/activediq/internal/platform/audit"
-	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/secret"
@@ -103,7 +102,8 @@ func (r *Runner) reconcileOne(ctx context.Context, t tenant.ID, tx txFunc, c *cl
 	case !ok:
 		return nil
 	}
-	obs, err := c.act.(Observer).Observe(r.pinFromOp(c.op, c.d).StepCtx(ctx), c.op.Pins, c.plan, c.claimedAt)
+	pin := r.pinFromOp(c.op, c.d)
+	obs, err := c.act.(Observer).Observe(pin.StepCtx(ctx), pin.Pins(), c.plan, c.claimedAt)
 	if err != nil {
 		return nil // unreadable: the new lease lapses and the next pass tries again
 	}
@@ -181,7 +181,7 @@ func (r *Runner) verifyApplied(ctx context.Context, t tenant.ID, tx txFunc, c *c
 	if err != nil {
 		return err
 	}
-	v, verr := c.act.Verify(authority.WithTenant(ctx, c.op.Tenant.String()), stp, c.plan, c.stored)
+	v, verr := c.act.Verify(r.pinFromOp(c.op, c.d).StepCtx(ctx), stp, c.plan, c.stored)
 	v.Reason = cleanReason(v.Reason)
 	revoke()
 	if errors.Is(verr, ErrDeferVerify) {

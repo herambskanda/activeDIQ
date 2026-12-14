@@ -56,6 +56,11 @@ still being made fail. The export files are deleted at the next daily retention 
 get a new result. No `export expired` audit event is written for the exports the upgrade expires. Files already
 downloaded or e-mailed cannot be recalled.
 
+## One open undo per operation (migration 0131)
+
+Migration 0131 builds a unique index over open undo operations. It refuses to run, and changes nothing, when
+the database already holds two open undos of one operation: finish or cancel one of them, then migrate again.
+
 ## Rolling back
 
 **Do not roll back only the program after migration 0112.** 0112 drops `inventory_group_members.via`, which

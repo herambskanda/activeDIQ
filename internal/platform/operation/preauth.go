@@ -101,7 +101,9 @@ type pendingRef struct {
 
 // preauthScope resolves each ref's naming context and decides scope for the step targets from the
 // inventory (one batched read) or a recorded ref of the requester. It reads no directory itself. op
-// carries the tenant and the chain: the requester is op.Chain, never an approver or a sweeper.
+// carries the tenant and the chain: the requester is op.Chain, never an approver or a sweeper. The
+// authorizer may still read a scope root live, unpinned: preauth precedes the pin, so that read only
+// pre-filters and is decided again on the pin at evaluate and apply (residual R-ROOT-PRE, pin-callers.json).
 //
 // The database is read in one short transaction, which is closed before the authorizer runs: the authorizer
 // opens connections of its own, so running it inside the transaction needs two or three connections per

@@ -192,8 +192,9 @@ func (r *Runner) RunChunk(ctx context.Context, t tenant.ID, tx txFunc, a chunkAr
 
 func (r *Runner) mintFor(c *claimed, attempt int, sec secret.Secret) (step.Step, func(), error) {
 	q := r.cfg.Authz.FactsQuery(c.op.Chain, c.d.Permission, c.plan.Target)
+	pin := r.pinFromOp(c.op, c.d)
 	return minter.Mint(step.Spec{
-		Key: c.key, Attempt: attempt, Actor: c.op.Chain, NC: c.plan.Target.NC, Pins: c.op.Pins, DSAs: c.op.DSAs, Query: q, Digest: stepDigest(c.plan), Secret: sec,
+		Key: c.key, Attempt: attempt, Actor: c.op.Chain, NC: c.plan.Target.NC, Pins: pin.Pins(), DSAs: pin.DSAs(), Query: q, Digest: stepDigest(c.plan), Secret: sec,
 		Recheck: func(ctx context.Context, f authority.Facts) error {
 			return r.recheck(ctx, c.op.Tenant, c.op.Chain, c.d.Permission, c.plan.Target, f)
 		},
@@ -225,8 +226,9 @@ func (r *Runner) execute(ctx context.Context, t tenant.ID, tx txFunc, c *claimed
 			return err
 		}
 	}
-	// The Action's directory calls resolve their connection under the tenant on the context.
-	wctx, cancel := context.WithCancelCause(authority.WithTenant(ctx, c.op.Tenant.String()))
+	// The Action's directory calls resolve their connection under the tenant on the context, and read on
+	// the operation's pinned DC.
+	wctx, cancel := context.WithCancelCause(r.pinFromOp(c.op, c.d).StepCtx(ctx))
 	defer cancel(nil)
 	r.renewLoop(wctx, cancel, t, tx, c)
 	tries := 1
@@ -306,7 +308,8 @@ func (r *Runner) renewLoop(ctx context.Context, cancel context.CancelCauseFunc, 
 // after-state in place means the write landed and the step is applied, not failed; the before-state
 // means it did not; anything unreadable leaves the step claimed for the reconciler.
 func (r *Runner) afterRetries(ctx context.Context, t tenant.ID, tx txFunc, c *claimed) error {
-	obs, err := c.act.(Observer).Observe(r.pinFromOp(c.op, c.d).StepCtx(ctx), c.op.Pins, c.plan, c.claimedAt)
+	pin := r.pinFromOp(c.op, c.d)
+	obs, err := c.act.(Observer).Observe(pin.StepCtx(ctx), pin.Pins(), c.plan, c.claimedAt)
 	switch {
 	case err != nil:
 		return nil // stays applying; the lease lapses and the reconciler decides
@@ -328,7 +331,7 @@ func (r *Runner) verifyAndRecord(ctx context.Context, t tenant.ID, tx txFunc, c 
 	var verr error
 	stp, revoke, merr := r.mintFor(c, c.attempt, secret.Secret{})
 	if merr == nil {
-		v, verr = c.act.Verify(authority.WithTenant(ctx, c.op.Tenant.String()), stp, c.plan, out)
+		v, verr = c.act.Verify(r.pinFromOp(c.op, c.d).StepCtx(ctx), stp, c.plan, out)
 		v.Reason = cleanReason(v.Reason)
 		revoke()
 	}
