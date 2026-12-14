@@ -7,6 +7,7 @@ import (
 	json "encoding/json/v2"
 
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitypes"
+	"github.com/skenzeriq/activediq/internal/platform/secret"
 )
 
 // NotifyRelay: The SMTP relay.
@@ -161,6 +162,93 @@ func (v *NotifyRelay) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 	}
 }
 
+// NotifyRelayCredentials: The relay login (input of notify.settings.credentials.set; the password travels apart from the Action input).
+type NotifyRelayCredentials struct {
+	Password secret.Secret `json:"password"`
+	// The login name, without control characters. At most 255 bytes.
+	Username string `json:"username"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *NotifyRelayCredentials) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = NotifyRelayCredentials{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "password":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Password); err != nil {
+				return err
+			}
+		case "username":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Username); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *NotifyRelayCredentials) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// password
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "password")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "password")
+		}
+	}
+	// username
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "username")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "username")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("username"), string(v.Username), 1, 255)
+	}
+}
+
+// DestroySecrets destroys every secret the object holds.
+func (v *NotifyRelayCredentials) DestroySecrets() {
+	v.Password.Destroy()
+}
+
 // NotifyRelaySecurity: starttls upgrades a plaintext connection and refuses to continue without it; tls is implicit TLS; none is plaintext and needs the opt-in.
 type NotifyRelaySecurity string
 
@@ -183,6 +271,306 @@ func (v NotifyRelaySecurity) Valid() bool {
 func (v NotifyRelaySecurity) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
 	if !v.Valid() {
 		errs.AddBody(at, apitypes.CodeEnum, "value is not one of the allowed values")
+	}
+}
+
+// NotifyRelayView: The SMTP relay as stored, with no secret.
+type NotifyRelayView struct {
+	From string `json:"from"`
+	Host string `json:"host"`
+	// True when a relay password is stored. The password itself is never returned.
+	PasswordSet    bool `json:"passwordSet"`
+	PlaintextOptIn bool `json:"plaintextOptIn"`
+	// The effective port (the default for the security mode when none was given).
+	Port     int64                   `json:"port"`
+	Security NotifyRelayViewSecurity `json:"security"`
+	// The relay login name. Absent when no login is set.
+	Username *string `json:"username,omitzero"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *NotifyRelayView) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = NotifyRelayView{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "from":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.From); err != nil {
+				return err
+			}
+		case "host":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Host); err != nil {
+				return err
+			}
+		case "passwordSet":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.PasswordSet); err != nil {
+				return err
+			}
+		case "plaintextOptIn":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(3, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.PlaintextOptIn); err != nil {
+				return err
+			}
+		case "port":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(4, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Port); err != nil {
+				return err
+			}
+		case "security":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(5, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Security); err != nil {
+				return err
+			}
+		case "username":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(6, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Username); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *NotifyRelayView) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// from
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "from")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "from")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("from"), string(v.From), 3, 254)
+	}
+	// host
+	if v.p.Decoded() {
+		if !v.p.Has(1) {
+			errs.Required(at, "host")
+		}
+		if v.p.IsNull(1) {
+			errs.NullNotAllowed(at, "host")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(1) && !v.p.IsNull(1)) {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("host"), string(v.Host), 1, 253)
+	}
+	// passwordSet
+	if v.p.Decoded() {
+		if !v.p.Has(2) {
+			errs.Required(at, "passwordSet")
+		}
+		if v.p.IsNull(2) {
+			errs.NullNotAllowed(at, "passwordSet")
+		}
+	}
+	// plaintextOptIn
+	if v.p.Decoded() {
+		if !v.p.Has(3) {
+			errs.Required(at, "plaintextOptIn")
+		}
+		if v.p.IsNull(3) {
+			errs.NullNotAllowed(at, "plaintextOptIn")
+		}
+	}
+	// port
+	if v.p.Decoded() {
+		if !v.p.Has(4) {
+			errs.Required(at, "port")
+		}
+		if v.p.IsNull(4) {
+			errs.NullNotAllowed(at, "port")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(4) && !v.p.IsNull(4)) {
+		apitypes.CheckInt(errs, apitypes.InBody, at.AppendToken("port"), int64(v.Port), 1, 65535)
+	}
+	// security
+	if v.p.Decoded() {
+		if !v.p.Has(5) {
+			errs.Required(at, "security")
+		}
+		if v.p.IsNull(5) {
+			errs.NullNotAllowed(at, "security")
+		}
+	}
+	// username
+	if v.p.Decoded() && v.p.IsNull(6) {
+		errs.NullNotAllowed(at, "username")
+	}
+	if v.Username != nil {
+		apitypes.CheckLen(errs, apitypes.InBody, at.AppendToken("username"), string((*v.Username)), 0, 256)
+	}
+}
+
+// NotifyRelayViewSecurity: As NotifyRelaySecurity, for answers. starttls upgrades a plaintext connection and refuses to continue without it; tls is implicit TLS; none is plaintext.
+type NotifyRelayViewSecurity string
+
+const (
+	NotifyRelayViewSecurityStarttls NotifyRelayViewSecurity = "starttls"
+	NotifyRelayViewSecurityTLS      NotifyRelayViewSecurity = "tls"
+	NotifyRelayViewSecurityNone     NotifyRelayViewSecurity = "none"
+)
+
+// Valid reports whether v is a value this build knows. Clients and responses may carry others
+// (the enum is open), so no generated code rejects an unknown value.
+func (v NotifyRelayViewSecurity) Valid() bool {
+	switch v {
+	case NotifyRelayViewSecurityStarttls, NotifyRelayViewSecurityTLS, NotifyRelayViewSecurityNone:
+		return true
+	}
+	return false
+}
+
+// NotifySettings: The mail settings as stored. Never a secret: the relay login password is reported only as passwordSet.
+type NotifySettings struct {
+	// Recipient domains that count as internal. At most 200.
+	AllowedDomains []string         `json:"allowedDomains"`
+	Relay          *NotifyRelayView `json:"relay,omitzero"`
+
+	p apitypes.Presence
+}
+
+// UnmarshalJSONFrom decodes the object strictly: member names match exactly and an unknown
+// member is an error. Nested values decode through the caller's options.
+func (v *NotifySettings) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	*v = NotifySettings{}
+	v.p.Begin()
+	if err := apitypes.ObjectStart(d); err != nil {
+		return err
+	}
+	for {
+		name, ok, err := apitypes.NextMember(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		switch name {
+		case "allowedDomains":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(0, null)
+			if null {
+				continue
+			}
+			if err := apitypes.DecodeArray(d, &v.AllowedDomains); err != nil {
+				return err
+			}
+		case "relay":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.Relay); err != nil {
+				return err
+			}
+		default:
+			return apitypes.UnknownMember(d)
+		}
+	}
+}
+
+// Validate records every violation of the object's schema under at: missing required members,
+// null on a non-nullable member, bounds, patterns and closed enums.
+func (v *NotifySettings) Validate(at jsontext.Pointer, errs *apitypes.Errors) {
+	// allowedDomains
+	if v.p.Decoded() {
+		if !v.p.Has(0) {
+			errs.Required(at, "allowedDomains")
+		}
+		if v.p.IsNull(0) {
+			errs.NullNotAllowed(at, "allowedDomains")
+		}
+	}
+	if !v.p.Decoded() || (v.p.Has(0) && !v.p.IsNull(0)) {
+		apitypes.CheckCount(errs, apitypes.InBody, at.AppendToken("allowedDomains"), len(v.AllowedDomains), 0, 200, apitypes.CodeMaxItems)
+		for i := range v.AllowedDomains {
+			apitypes.CheckLen(errs, apitypes.InBody, apitypes.Index(at.AppendToken("allowedDomains"), i), string(v.AllowedDomains[i]), 1, 253)
+		}
+	}
+	// relay
+	if v.p.Decoded() && v.p.IsNull(1) {
+		errs.NullNotAllowed(at, "relay")
+	}
+	if v.Relay != nil {
+		(*v.Relay).Validate(at.AppendToken("relay"), errs)
 	}
 }
 
@@ -248,8 +636,10 @@ func (v *NotifySettingsResult) Validate(at jsontext.Pointer, errs *apitypes.Erro
 // NotifySettingsUpdate: The whole new mail settings (input of notify.settings.update). The field names are the JSON the Action decodes (internal/modules/notify/settings.go).
 type NotifySettingsUpdate struct {
 	// Recipient domains that count as internal. At most 200; duplicates collapse.
-	AllowedDomains []string     `json:"allowedDomains"`
-	Relay          *NotifyRelay `json:"relay,omitzero"`
+	AllowedDomains []string `json:"allowedDomains"`
+	// Removes the stored relay login. It is also removed whenever the relay's host, port or security changes or the relay is removed. Setting a login is setNotifyCredentials.
+	ClearCredentials *bool        `json:"clearCredentials,omitzero"`
+	Relay            *NotifyRelay `json:"relay,omitzero"`
 
 	p apitypes.Presence
 }
@@ -283,12 +673,24 @@ func (v *NotifySettingsUpdate) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 			if err := apitypes.DecodeArray(d, &v.AllowedDomains); err != nil {
 				return err
 			}
-		case "relay":
+		case "clearCredentials":
 			null, err := apitypes.TakeNull(d)
 			if err != nil {
 				return err
 			}
 			v.p.Mark(1, null)
+			if null {
+				continue
+			}
+			if err := json.UnmarshalDecode(d, &v.ClearCredentials); err != nil {
+				return err
+			}
+		case "relay":
+			null, err := apitypes.TakeNull(d)
+			if err != nil {
+				return err
+			}
+			v.p.Mark(2, null)
 			if null {
 				continue
 			}
@@ -319,8 +721,12 @@ func (v *NotifySettingsUpdate) Validate(at jsontext.Pointer, errs *apitypes.Erro
 			apitypes.CheckLen(errs, apitypes.InBody, apitypes.Index(at.AppendToken("allowedDomains"), i), string(v.AllowedDomains[i]), 1, 253)
 		}
 	}
-	// relay
+	// clearCredentials
 	if v.p.Decoded() && v.p.IsNull(1) {
+		errs.NullNotAllowed(at, "clearCredentials")
+	}
+	// relay
+	if v.p.Decoded() && v.p.IsNull(2) {
 		errs.NullNotAllowed(at, "relay")
 	}
 	if v.Relay != nil {

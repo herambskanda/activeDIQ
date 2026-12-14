@@ -87,11 +87,11 @@ func (m *Module) handlers() (Handlers, error) {
 	if err != nil {
 		return Handlers{}, fmt.Errorf("directory: object read: %w", err)
 	}
-	objects := ObjectService{DB: m.deps.DB, Scopes: scopes, Reader: or, Fresh: inventory.NewReader(m.deps.DB, nil), Now: time.Now}
 	hr, err := inventory.NewObjectHistoryReader(sch)
 	if err != nil {
 		return Handlers{}, fmt.Errorf("directory: object history: %w", err)
 	}
+	objects := ObjectService{DB: m.deps.DB, Scopes: scopes, Reader: or, History: hr, MemberReader: or, Fresh: inventory.NewReader(m.deps.DB, nil), Now: time.Now}
 	history := HistoryService{DB: m.deps.DB, Scopes: scopes, Reader: hr, Cursors: cursorKeys{db: m.deps.DB, deks: m.deps.Keys}}
 	er, err := inventory.NewExplorerReader(sch)
 	if err != nil {
@@ -99,7 +99,7 @@ func (m *Module) handlers() (Handlers, error) {
 	}
 	explorer := ExplorerService{DB: m.deps.DB, Scopes: scopes, Reader: er, Fresh: inventory.NewReader(m.deps.DB, nil),
 		Cursors: cursorKeys{db: m.deps.DB, deks: m.deps.Keys}, Now: time.Now}
-	return Handlers{Searcher: ss, Objects: objects, History: history, Explorer: explorer}, nil
+	return Handlers{Searcher: ss, Objects: objects, Members: objects, History: history, Explorer: explorer}, nil
 }
 
 // txScopes adapts the shared read-scope producer, which reads in a caller's transaction, to the

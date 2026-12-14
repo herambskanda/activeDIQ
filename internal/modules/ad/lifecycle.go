@@ -816,7 +816,7 @@ func planDelete(c objClass) planFn[DeleteInput] {
 			return nil, readError(err)
 		}
 		groups := len(st.Attrs["memberOf"])
-		sp := operation.StepPlan{Target: in.Target.objTarget(), Kind: writechange.KeyObjectDelete}
+		sp := operation.StepPlan{Target: in.Target.objTarget(), Kind: writechange.KeyObjectDelete, KindOnly: true}
 		if bin {
 			sp.Reversibility = operation.Lossy
 			sp.ReversibilityReason = "the AD Recycle Bin keeps the object until its deleted-object lifetime ends; restore is Lossy (see " + string(c.id("restore")) + ")"

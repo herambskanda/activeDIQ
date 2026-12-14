@@ -19,7 +19,6 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/jobs"
 	"github.com/skenzeriq/activediq/internal/platform/notify/delivery"
 	"github.com/skenzeriq/activediq/internal/platform/notify/settings"
-	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
 	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
@@ -396,22 +395,6 @@ func needFormats(rs []Recipient) []string {
 	return out
 }
 
-// ownerReason checks, at every fire, that the owner can still run the report (AC-31, AC-32): the account is
-// active, still holds reports.run and still has a non-empty read scope. "" means yes.
-func (f *Fire) ownerReason(ctx context.Context, tx store.Tx, tid tenant.ID, s Schedule) (string, error) {
-	if ok, err := f.Owners.Active(ctx, tx, tid, s.Owner); err != nil {
-		return "", err
-	} else if !ok {
-		return PauseOwnerDisabled, nil
-	}
-	err := f.CanWriteActive(ctx, tx, tid, ownerChain(s.Owner))
-	var pr *operation.PlanRefusal
-	if errors.As(err, &pr) {
-		return PauseOwnerLostPerm, nil
-	}
-	return "", err
-}
-
 // startRun creates the fire's run as the owner. A run already made for this schedule since the fire began
 // (a crash between the two commits) is adopted rather than made twice.
 func (f *Fire) startRun(ctx context.Context, jt jobs.TenantTx, tid tenant.ID, d decision) error {
@@ -458,7 +441,7 @@ func (f *Fire) startExports(ctx context.Context, jt jobs.TenantTx, tid tenant.ID
 	}
 	made := map[string]string{}
 	for _, fm := range d.formats {
-		e, err := f.Exports.Create(ctx, tid, ownerChain(d.sched.Owner), rid, export.Format(fm))
+		e, err := f.Exports.CreateForDelivery(ctx, tid, ownerChain(d.sched.Owner), rid, export.Format(fm))
 		var capErr *export.CapError
 		switch {
 		case errors.Is(err, export.ErrFormatUnavailable), errors.As(err, &capErr):
@@ -639,19 +622,8 @@ func (f *Fire) deliver(ctx context.Context, tx store.Tx, tid tenant.ID, s Schedu
 		}
 		link := rc.AsLink
 		if class == settings.External {
-			switch {
-			case rc.Kind == recipientKindAccount && !link:
-				if err := fail(ReasonAccountExternal); err != nil {
-					return err
-				}
-				continue
-			case !slices.Contains(s.ConfirmedExternal, a.String()):
-				if err := fail(ReasonBecameExternal); err != nil {
-					return err
-				}
-				continue
-			case !ownerExt:
-				if err := fail(ReasonOwnerExternal); err != nil {
+			if reason := externalRefusal(rc, a.String(), ownerExt, s.ConfirmedExternal); reason != "" {
+				if err := fail(reason); err != nil {
 					return err
 				}
 				continue

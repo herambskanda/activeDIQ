@@ -75,6 +75,7 @@ import (
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
+	"github.com/skenzeriq/activediq/internal/platform/secret"
 	"github.com/skenzeriq/activediq/internal/platform/tenant/tenanttest"
 )
 
@@ -382,8 +383,15 @@ func (h *harness) run(act operation.Action, az operation.Authorizer, in operatio
 		h.op = step.OperationID(id)
 	}
 	h.mu.Unlock()
+	// The runner refuses a secret-input action run without one; the harness carries an empty secret.
+	var secrets map[int]secret.Secret
+	if h.d.SecretInput {
+		var none secret.Secret
+		secrets = map[int]secret.Secret{0: none}
+	}
 	res, runErr := r.RunStore(context.Background(), operation.Request{
-		Tenant: tenanttest.NewID(h.t), Actor: h.actor, Action: act.Describe().ID, Input: in, Pins: h.fx.Pins, FreshStepUp: h.fx.FreshStepUp,
+		Secrets: secrets,
+		Tenant:  tenanttest.NewID(h.t), Actor: h.actor, Action: act.Describe().ID, Input: in, Pins: h.fx.Pins, FreshStepUp: h.fx.FreshStepUp,
 		Operation: step.OperationID(id),
 	})
 	return runOut{res: res, err: runErr, db: db, sink: rs}, nil
@@ -395,8 +403,7 @@ type probe struct{ h *harness }
 
 func (p *probe) Describe() operation.Descriptor {
 	d := p.h.d
-	d.Target = operation.TargetStore // run on the runner's inline path; see the package comment
-	return d
+	return storeShaped(d)
 }
 
 func (p *probe) Plan(ctx context.Context, pc operation.PlanContext, in operation.Input) ([]operation.StepPlan, error) {
@@ -577,7 +584,12 @@ func (p *probe) Inverse(sp operation.StepPlan, o operation.Outcome) (operation.I
 type asStore struct{ operation.Action }
 
 func (a asStore) Describe() operation.Descriptor {
-	d := a.Action.Describe()
-	d.Target = operation.TargetStore
+	return storeShaped(a.Action.Describe())
+}
+
+// storeShaped is d as the runner's inline path takes it (see the package comment). A Store action cannot
+// be Composable, so a member's own Contract runs without that mark.
+func storeShaped(d operation.Descriptor) operation.Descriptor {
+	d.Target, d.Composable = operation.TargetStore, false
 	return d
 }

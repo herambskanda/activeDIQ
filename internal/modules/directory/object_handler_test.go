@@ -283,7 +283,8 @@ func TestObjectServiceFreshnessIsScopedToTheObject(t *testing.T) {
 // A miss or a broken producer stops before any freshness read, and a broken producer is never a not-found.
 func TestObjectServiceStopsOnMissAndOnScopeFailure(t *testing.T) {
 	fr := &fakeFresh{}
-	svc := directory.ObjectService{DB: fakeTenants{}, Scopes: openScopes{}, Reader: &fakeReader{err: inventory.ErrObjectNotFound}, Fresh: fr, Now: time.Now}
+	svc := directory.ObjectService{DB: fakeTenants{}, Scopes: openScopes{}, Reader: &fakeReader{err: inventory.ErrObjectNotFound},
+		History: &fakeChanges{err: inventory.ErrObjectNotFound}, Fresh: fr, Now: time.Now}
 	if _, err := svc.Object(context.Background(), objectCall()); !errors.Is(err, inventory.ErrObjectNotFound) {
 		t.Errorf("miss: %v", err)
 	}
@@ -293,5 +294,32 @@ func TestObjectServiceStopsOnMissAndOnScopeFailure(t *testing.T) {
 	}
 	if fr.asked != nil {
 		t.Error("freshness read after a miss")
+	}
+}
+
+// T-2468 AC3: a deleted object is in no live dataset; it is answered from its history header, and only when
+// that header says deleted. A live object the dataset leaves out stays not found.
+func TestObjectServiceFallsBackToHistoryForADeletedObject(t *testing.T) {
+	miss := &fakeReader{err: inventory.ErrObjectNotFound}
+	header := inventory.ObjectHeader{Connection: objConn, Object: objGUID, Kind: "inetorgperson", State: "deleted", Name: "Pat\nDEL:" + objGUID, DN: "CN=Pat,DC=x"}
+	fr := &fakeFresh{}
+	svc := directory.ObjectService{DB: fakeTenants{}, Scopes: openScopes{}, Reader: miss, History: &fakeChanges{res: inventory.ObjectChanges{Header: header}}, Fresh: fr, Now: time.Now}
+	v, err := svc.Object(context.Background(), objectCall())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := v.Object; o.State != "deleted" || o.Kind != "user" || o.DisplayName != "Pat" || o.DN != "CN=Pat,DC=x" || o.Enabled != nil {
+		t.Errorf("object = %+v", o)
+	}
+	// The tombstone suffix is stripped in its DN-escaped form too.
+	header.Name = `Pat\0ADEL:` + objGUID
+	svc.History = &fakeChanges{res: inventory.ObjectChanges{Header: header}}
+	if v, err := svc.Object(context.Background(), objectCall()); err != nil || v.Object.Name != "Pat" {
+		t.Errorf("escaped tombstone name = %q, %v", v.Object.Name, err)
+	}
+	header.State = "live"
+	svc.History = &fakeChanges{res: inventory.ObjectChanges{Header: header}}
+	if _, err := svc.Object(context.Background(), objectCall()); !errors.Is(err, inventory.ErrObjectNotFound) {
+		t.Errorf("live header: %v", err)
 	}
 }

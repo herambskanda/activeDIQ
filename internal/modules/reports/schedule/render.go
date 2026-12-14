@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/skenzeriq/activediq/internal/modules/reports/export"
 	"github.com/skenzeriq/activediq/internal/platform/authn/tenantref"
@@ -19,9 +22,13 @@ import (
 // was paused. A Delivery row holds ids only; the file is read here, at send time, so a retry renders anew
 // and the row never carries data (DM-84).
 type Renderer struct {
+	// Blob is the store the exports were written to. Nil while no blob directory is configured: the paused
+	// notice and link mode still render; an attachment fails (exports are off, so there is none to attach).
 	Blob blob.Store
 	// Origin is the canonical https origin the links are built on (no trailing slash).
 	Origin string
+	// Env re-checks at every attempt that the message may still be sent. Required: nil renders nothing.
+	Env *Env
 }
 
 // Renderers is the map a delivery.Dispatcher takes.
@@ -32,18 +39,10 @@ func (r Renderer) Renderers() map[string]delivery.Renderer {
 var errRender = errors.New("schedule: cannot render the delivery")
 
 func (r Renderer) Render(ctx context.Context, tx store.Tx, d delivery.Delivery) (delivery.Content, error) {
-	s, err := (Store{}).Get(ctx, tx, d.Variables["schedule"], false)
-	if err != nil {
-		return delivery.Content{}, fmt.Errorf("%w: schedule", errRender)
-	}
-	switch d.Purpose {
-	case PurposePaused:
-		return delivery.Content{Subject: "activeDIQ: report schedule paused",
-			Text: fmt.Sprintf("The report schedule %q was paused by the system (reason: %s). Nothing was sent. Resume it after the cause is fixed.\n", s.Name, d.Variables["reason"])}, nil
-	case PurposeDelivery:
-	default:
+	if r.Env == nil || (d.Purpose != PurposeDelivery && d.Purpose != PurposePaused) {
 		return delivery.Content{}, errRender
 	}
+	// The tenant is the transaction's, never the Delivery's: its variables are not trusted to name one.
 	var raw string
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(current_setting('app.tenant_id', true), '')`).Scan(&raw); err != nil {
 		return delivery.Content{}, err
@@ -52,7 +51,25 @@ func (r Renderer) Render(ctx context.Context, tx store.Tx, d delivery.Delivery) 
 	if err != nil {
 		return delivery.Content{}, errRender
 	}
-	c := delivery.Content{Subject: "activeDIQ report: " + s.Name}
+	s, err := r.Env.Store.Get(ctx, tx, d.Variables["schedule"], false)
+	if errors.Is(err, ErrNotFound) {
+		return delivery.Content{}, giveUp(CodeScheduleGone)
+	}
+	if err != nil {
+		return delivery.Content{}, err
+	}
+	if d.Purpose == PurposePaused {
+		if err := checkNotice(ctx, tx, tid, s, d); err != nil {
+			return delivery.Content{}, err
+		}
+		return delivery.Content{Subject: "activeDIQ: report schedule paused",
+			Text: fmt.Sprintf("The report schedule %q was paused by the system (reason: %s). Nothing was sent. Resume it after the cause is fixed.\n", s.Name, d.Variables["reason"])}, nil
+	}
+	rcpt, err := r.Env.checkDelivery(ctx, tx, tid, s, d)
+	if err != nil {
+		return delivery.Content{}, err
+	}
+	c := delivery.Content{Subject: subject("activeDIQ report: " + s.Name)}
 	var text strings.Builder
 	fmt.Fprintf(&text, "Scheduled report %q.\n", s.Name)
 	for _, id := range strings.Split(d.Variables["exports"], ",") {
@@ -64,9 +81,15 @@ func (r Renderer) Render(ctx context.Context, tx store.Tx, d delivery.Delivery) 
 		if err != nil || e.State != export.StateSucceeded {
 			return delivery.Content{}, fmt.Errorf("%w: export", errRender)
 		}
+		if !slices.Contains(rcpt.Formats, string(e.Format)) {
+			return delivery.Content{}, giveUp(ReasonFormatUnavailable)
+		}
 		if d.Variables["mode"] == "link" {
 			fmt.Fprintf(&text, "Open (sign in required): %s/api/v1/reports/exports/%s/file\n", r.Origin, id)
 			continue
+		}
+		if r.Blob == nil {
+			return delivery.Content{}, fmt.Errorf("%w: no blob store", errRender)
 		}
 		rc, _, err := r.Blob.Get(ctx, tid, e.BlobKey)
 		if err != nil {
@@ -89,4 +112,24 @@ func (r Renderer) Render(ctx context.Context, tx store.Tx, d delivery.Delivery) 
 	}
 	c.Text = text.String()
 	return c, nil
+}
+
+// subject makes one line the mail sender accepts. A schedule name may be longer in bytes than a subject
+// may be (the sender refuses it, and the mail would never leave), so it is cut at a rune boundary; control
+// characters, which the sender refuses too, become spaces.
+func subject(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(s, ""))
+	if len(s) <= mail.MaxSubject {
+		return s
+	}
+	cut := mail.MaxSubject - len("...")
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "..."
 }

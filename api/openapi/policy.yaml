@@ -47,7 +47,7 @@
 #                    x-permission helpdesk.caller.verify (not objects.user.reset_password: routing that permission would make it a step-up row, TM-D16), no step-up (the caller's proof stands in for the technician's MFA, TM-D16),
 #                    no anonymous or authenticated row. POST only with CSRF and Idempotency-Key; a token principal is refused in the handler.
 #   stepUp           one row per permission of the TM §7.4 table (TM-D16), named when its operation lands. Landed: notify.settings.update (T-1003,
-#                    updateNotifySettings, TM-D30 SX-7).
+#                    updateNotifySettings, TM-D30 SX-7). getNotifySettings (M2a-F5, notify.settings.read) is a plain permissioned read: no stepUp row.
 #   largeBodies      none planned.
 
 anonymous:
@@ -181,8 +181,15 @@ nonApiRoutes:
     path: /auth/negotiate
     reason: HTTP Negotiate (RFC 4559) is a header exchange, not JSON.
     ref: AN-9
-secretResponses: []
+secretResponses:
+  - operation: issueConnectorToken
+    schema: ConnectorToken
+    reason: The connector's single-use enrolment token is returned once; only its SHA-256 is stored.
+    ref: TM-D16
 stepUp:
+  - permission: fleet.enrollment.issue
+    reason: An enrolment token admits a component to the tenant and routes a connection's directory traffic to it, so issuing one needs a fresh MFA (TM §7.4, §7.5).
+    ref: TM-D16
   - permission: connections.takeover.attest
     reason: Starting an attestation, and changing how long it stays valid, decide whether hard and soft match blocking count as attested (TM §7.4).
     ref: TM-D17
@@ -193,7 +200,7 @@ stepUp:
     reason: Creating or changing a SIEM destination can redirect or blind the tenant's audit stream, so it needs a fresh MFA (TM §7.4, AG-8). Reads do not.
     ref: TM-D16
   - permission: notify.settings.update
-    reason: Widening the allowed recipient domains turns external addresses internal, and changing the SMTP relay re-points every outbound mail, so it needs a fresh MFA (TM §7.4, TM-TB15-T10). Reads do not exist.
+    reason: Widening the allowed recipient domains turns external addresses internal, and changing the SMTP relay or its login re-points every outbound mail, so it needs a fresh MFA (TM §7.4, TM-TB15-T10). Its read, getNotifySettings (notify.settings.read), is a plain read and needs none.
     ref: TM-D30
   - permission: objects.user.reset_password
     reason: Resetting a password takes over an account, so it needs a fresh MFA (TM §7.4, TM-D16); an API token or automation is held for an approval that carries step-up (TM-D30 SX-4). Its preview twin does not.

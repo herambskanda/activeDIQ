@@ -4,6 +4,7 @@ import {
   Banner,
   Button,
   Checkbox,
+  Link,
   Select,
   SegmentedControl,
   SideSheet,
@@ -12,16 +13,17 @@ import {
   TokenInput,
 } from "../../ds/components";
 import { ApiError } from "../../api/client";
+import { reverifyStepUp } from "../../app/access";
 import {
   type ApiClient,
   createSchedule,
   type Definition,
   failureOf,
   type Failure,
+  hasMailRelay,
   type Preview,
   previewCreateSchedule,
   problemCode,
-  reverifyStepUp,
   type Schedule,
 } from "./api";
 import { t } from "./messages";
@@ -157,6 +159,17 @@ export function ScheduleSheet({
   const [needCode, setNeedCode] = useState(false);
   const [code, setCode] = useState("");
   const zone = useMemo(scheduleZone, []);
+  // Said only when the server says so: a caller who may not read the settings sees no note.
+  const [noRelay, setNoRelay] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const c = new AbortController();
+    hasMailRelay(client, c.signal).then(
+      (has) => !c.signal.aborted && setNoRelay(!has),
+      () => !c.signal.aborted && setNoRelay(false),
+    );
+    return () => c.abort();
+  }, [client, open]);
   const nameRef = useRef<HTMLInputElement>(null);
 
   const set = (patch: Partial<ScheduleForm>) => setForm((f) => ({ ...f, ...patch }));
@@ -289,6 +302,14 @@ export function ScheduleSheet({
       description={t("scheduleSubtitle", { name: definition.name })}
     >
       <form className="rp-sheet" onSubmit={submit} noValidate>
+        {noRelay && (
+          <Banner tone="warn" title={t("schNoRelayTitle")}>
+            <p>
+              {t("schNoRelayBody")} <Link to="/settings/mail">{t("schNoRelayLink")}</Link>
+            </p>
+          </Banner>
+        )}
+
         <section aria-label={t("schWhatRuns")}>
           <h3 className="rp-sheet__h">{t("schWhatRuns")}</h3>
           <p>

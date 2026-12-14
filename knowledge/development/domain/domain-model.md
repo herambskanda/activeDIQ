@@ -2014,8 +2014,11 @@ and the lifecycle states arrive with their own tickets.
 port, `starttls`/`tls`/`none` security, sender, `plaintext_opt_in` tied to `none` by a CHECK), together with the
 tenant's allowed recipient domains (canonical, sorted, exact match, at most 200; an empty list makes every
 address external). It has an optimistic `version` and one writer, the `notify.settings.update` Action (StepUp,
-control plane, TM-D30 SX-7), which audits the before and after values. No SMTP AUTH credential is held yet, so
-I1's sealed credentials are not realised for SMTP; the lifecycle states do not exist for it.
+control plane, TM-D30 SX-7), which audits the before and after values. **Realised (T-1002).** The SMTP AUTH identity is
+`smtp_username` plus `sealed_smtp_password` (sealed under the tenant DEK, write-only, set by
+`notify.settings.credentials.set` as a Secret input; never returned, never audited). They belong to one endpoint
+(host, port, security) and are cleared when it changes, and the table refuses them on a plaintext relay. The
+lifecycle states do not exist for the smtp channel.
 
 ### DM-83 NotificationTemplate · T (shipped defaults + overrides) · owner `platform/notify`
 **Definition.** The message for a purpose and channel kind. **Replaces (ME):** notification

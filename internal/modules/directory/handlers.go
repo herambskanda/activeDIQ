@@ -22,11 +22,12 @@ type ReadScopes interface {
 // the Explorer reads. The tenant comes from the authenticated principal; results are trimmed to the
 // principal's ReadScope for directory.read by the search service.
 type Handlers struct {
-	objectPending
 	// Searcher answers searchDirectory (universal search over the inventory, T-1096). Nil refuses every search.
 	Searcher UniversalSearch
 	// Objects answers getDirectoryObject (M2a-F4 S2). Nil refuses every read.
 	Objects ObjectReads
+	// Members answers listDirectoryGroupMembers (M2a-F4 S5). Nil refuses every read.
+	Members GroupMemberReads
 	// History answers listDirectoryObjectHistory (M2a-F4 S3). Nil refuses every read.
 	History HistoryReads
 	// Explorer answers the AD Explorer reads (ADM-004). Nil refuses every read.

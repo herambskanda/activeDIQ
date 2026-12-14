@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -14,8 +16,10 @@ import (
 	"github.com/skenzeriq/activediq/internal/modules/notify"
 	"github.com/skenzeriq/activediq/internal/platform/apihost"
 	"github.com/skenzeriq/activediq/internal/platform/apihost/apitest"
+	"github.com/skenzeriq/activediq/internal/platform/store"
 	"github.com/skenzeriq/activediq/internal/platform/store/storetest"
 	"github.com/skenzeriq/activediq/internal/platform/tenant"
+	"github.com/skenzeriq/activediq/internal/platform/tenant/tenanttest"
 )
 
 // httpPorts authenticates one principal, allows every permission (the RBAC decision is the Action's own)
@@ -67,7 +71,7 @@ func (e *env) apiWith(t *testing.T, px httpPorts, edit func(*apihost.Policy), su
 	if px.p.ID == "" {
 		px.p = apihost.Principal{ID: "olga", Tenant: e.tid.String(), Kind: apihost.KindSession, SessionID: "s"}
 	}
-	h := &notify.Handlers{Runner: e.runner, StepUp: su}
+	h := &notify.Handlers{DB: e.db, Runner: e.runner, StepUp: su, Log: e.log}
 	srv, err := apihost.Build(doc, []apihost.TagHandlers{h.Bind()}, pol, apitest.Catalogue(doc),
 		apihost.Ports{Authn: px, Authz: px, Limits: px, StepUp: px})
 	if err != nil {
@@ -196,6 +200,175 @@ func TestPutRefusesToken(t *testing.T) {
 		}
 		if got := e.get(t); got.Version != 0 {
 			t.Fatalf("a refused call changed state: %+v", got)
+		}
+	})
+}
+
+// The read is personal to an account too: an API token is refused although the ports allow every permission.
+func TestGetRefusesToken(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e := setup(t, s)
+		h := e.api(t, httpPorts{p: apihost.Principal{ID: "olga", Tenant: e.tid.String(), Kind: apihost.KindToken}})
+		r := httptest.NewRequest("GET", "/api/v1/notify/settings", nil)
+		r.RemoteAddr = "203.0.113.7:4444"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 403 || strings.Contains(w.Body.String(), "allowedDomains") {
+			t.Fatalf("got %d %s", w.Code, w.Body.String())
+		}
+	})
+}
+
+func putCreds(h http.Handler, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("PUT", "/api/v1/notify/settings/credentials", strings.NewReader(body))
+	r.RemoteAddr = "203.0.113.7:4444"
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func getSettings(t *testing.T, h http.Handler) string {
+	t.Helper()
+	r := httptest.NewRequest("GET", "/api/v1/notify/settings", nil)
+	r.RemoteAddr = "203.0.113.7:4444"
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("read: %d %s", w.Code, w.Body.String())
+	}
+	return w.Body.String()
+}
+
+const (
+	credsBody  = `{"username":"relay-user","password":"` + relayPassword + `"}`
+	startRelay = `{"allowedDomains":["ok.example"],"relay":{"host":"smtp.ok.example","security":"starttls","from":"noreply@ok.example"}}`
+)
+
+// The password set over HTTP appears in no response, log line or audit event; reads answer the user name
+// and passwordSet; clearCredentials removes the login.
+func TestSMTPPassword_NeverLeaks(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e, st := credEnv(t, s)
+		var logs bytes.Buffer
+		e.log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		prev := slog.Default()
+		slog.SetDefault(e.log)
+		defer slog.SetDefault(prev)
+		h := e.api(t, httpPorts{})
+		var seen []string
+		keep := func(w *httptest.ResponseRecorder, want int) {
+			t.Helper()
+			if w.Code != want {
+				t.Fatalf("got %d %s, want %d", w.Code, w.Body.String(), want)
+			}
+			seen = append(seen, w.Body.String(), fmt.Sprint(w.Header()))
+		}
+		keep(putCreds(h, credsBody), 400) // no relay yet
+		keep(put(h, startRelay), 200)
+		keep(putCreds(h, `{"username":"bad\nuser","password":"`+relayPassword+`"}`), 400)
+		keep(putCreds(h, `{"username":"relay-user","password":"`+relayPassword+`","extra":1}`), 400)
+		keep(putCreds(h, `{"username":"relay-user","password":"`+relayPassword+`"`), 400)
+		ok := putCreds(h, credsBody)
+		keep(ok, 200)
+		if ok.Header().Get("ActiveDIQ-Operation-Id") == "" {
+			t.Fatal("no operation id header")
+		}
+		body := getSettings(t, h)
+		if !strings.Contains(body, `"username":"relay-user"`) || !strings.Contains(body, `"passwordSet":true`) {
+			t.Fatalf("read %s", body)
+		}
+		seen = append(seen, body, logs.String())
+		e.rec.mu.Lock()
+		seen = append(seen, mustJSON(t, e.rec.evs))
+		e.rec.mu.Unlock()
+		for i, v := range seen {
+			if strings.Contains(v, relayPassword) {
+				t.Errorf("password leaked in item %d: %s", i, v)
+			}
+		}
+		keep(put(h, strings.TrimSuffix(startRelay, "}")+`,"clearCredentials":true}`), 200)
+		if got := e.get(t).Relay; got.PasswordSet || got.Username != "" {
+			t.Fatalf("clearCredentials ignored: %+v", got)
+		}
+		_ = st
+	})
+}
+
+func TestSetNotifyCredentials_Refusals(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e, _ := credEnv(t, s)
+		if w := put(e.api(t, httpPorts{}), startRelay); w.Code != 200 {
+			t.Fatalf("relay: %d %s", w.Code, w.Body.String())
+		}
+		token := httpPorts{p: apihost.Principal{ID: "olga", Tenant: e.tid.String(), Kind: apihost.KindToken}}
+		if w := putCreds(e.api(t, token), credsBody); w.Code != 403 {
+			t.Errorf("token principal: %d %s", w.Code, w.Body.String())
+		}
+		w := putCreds(e.api(t, httpPorts{stale: true}), credsBody)
+		if w.Code != 401 || !strings.Contains(w.Body.String(), "/problems/step-up-required") {
+			t.Errorf("stale step-up: %d %s", w.Code, w.Body.String())
+		}
+		// The handler asks for the step-up itself, with the policy row removed.
+		noRow := func(p *apihost.Policy) {
+			p.StepUp = slices.DeleteFunc(slices.Clone(p.StepUp), func(x string) bool { return x == string(notify.PermUpdateSettings) })
+		}
+		if w := putCreds(e.apiWith(t, httpPorts{}, noRow, stepUpStub{}), credsBody); w.Code != 401 {
+			t.Errorf("no policy row: %d %s", w.Code, w.Body.String())
+		}
+		if e.get(t).Relay.PasswordSet {
+			t.Fatal("a refused call stored a password")
+		}
+	})
+}
+
+// Tenant B, through its own principal, can neither set, read nor unseal tenant A's relay login.
+func TestSMTPCredentials_TenantIsolation(t *testing.T) {
+	storetest.EachVersion(t, func(t *testing.T, s *storetest.Server) {
+		e, st := credEnv(t, s)
+		ctx := context.Background()
+		h := e.api(t, httpPorts{})
+		if w := put(h, startRelay); w.Code != 200 {
+			t.Fatalf("relay: %d %s", w.Code, w.Body.String())
+		}
+		if w := putCreds(h, credsBody); w.Code != 200 {
+			t.Fatalf("credentials: %d %s", w.Code, w.Body.String())
+		}
+		before := e.get(t)
+		other := tenanttest.Seed(t, e.owner, "B")
+		hb := e.api(t, httpPorts{p: apihost.Principal{ID: "olga", Tenant: other.String(), Kind: apihost.KindSession, SessionID: "b"}})
+		if w := putCreds(hb, `{"username":"intruder","password":"intruder-pw"}`); w.Code != 400 {
+			t.Errorf("tenant B set a login with no relay of its own: %d %s", w.Code, w.Body.String())
+		}
+		if body := getSettings(t, hb); strings.Contains(body, "relay-user") || strings.Contains(body, "ok.example") {
+			t.Errorf("tenant B read %s", body)
+		}
+		// Row-level security, with no filter of our own: a raw read as B returns no row at all.
+		if err := e.db.WithTenant(ctx, other, func(ctx context.Context, tx store.Tx) error {
+			var n int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM public.notify_settings`).Scan(&n); err != nil {
+				return err
+			}
+			if n != 0 {
+				t.Errorf("tenant B's unfiltered SELECT returned %d rows of another tenant", n)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// Even asked for A by id, B's transaction holds only B's row.
+		if err := e.db.WithTenant(ctx, other, func(ctx context.Context, tx store.Tx) error {
+			got, pw, err := st.ForSend(ctx, e.tid, tx)
+			defer pw.Destroy()
+			if got.Relay != nil || !pw.IsEmpty() {
+				t.Errorf("tenant B's transaction saw tenant A's login: %+v", got.Relay)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if after := e.get(t); after.Version != before.Version || after.Relay.Username != "relay-user" || !after.Relay.PasswordSet {
+			t.Fatalf("tenant A changed: %+v", after)
 		}
 	})
 }

@@ -8,6 +8,11 @@
 //     stripped STARTTLS never degrades to plaintext. Certificates are verified (egress.TLSConfig).
 //   - Implicit TLS (SMTPS) is verified the same way.
 //   - Plaintext exists only when the relay settings carry the explicit opt-in.
+//   - SMTP AUTH (PLAIN) is sent only on a connection whose TLS is established: after STARTTLS has
+//     completed and the extension list has been read again, or on an implicit-TLS connection. The
+//     authenticator itself refuses a connection the client does not know to be encrypted, and AUTH
+//     with a plaintext relay is refused before dialling. Credentials are never sent to a relay that
+//     offered AUTH only before STARTTLS.
 //   - One transaction carries one recipient, so no recipient learns another's address and a
 //     rejection is that recipient's alone.
 //   - The addresses on MAIL FROM and RCPT TO are the canonical strings of mailaddr, the same strings
@@ -24,11 +29,13 @@ import (
 	"net"
 	"net/smtp"
 	"net/textproto"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/skenzeriq/activediq/internal/platform/egress"
 	"github.com/skenzeriq/activediq/internal/platform/notify/settings"
+	"github.com/skenzeriq/activediq/internal/platform/secret"
 )
 
 // Failure codes. They are stored in notify_deliveries.last_error_code, so they are stable.
@@ -47,6 +54,8 @@ const (
 	CodeBadMessage        = "bad_message"        // the message cannot be built (permanent)
 	CodeNoRelay           = "no_relay"           // the tenant has no relay configured (permanent until configured)
 	CodeBadRelay          = "bad_relay"          // the relay's security value is unknown, or plaintext without the opt-in (permanent)
+	CodeAuthUnavailable   = "auth_unavailable"   // credentials are set but the relay does not offer AUTH PLAIN over the encrypted connection (permanent)
+	CodeAuthFailed        = "auth_failed"        // the relay refused the credentials (permanent: retrying only risks a lockout)
 )
 
 // Error is a failed send. Permanent says retrying the same message to the same relay cannot help.
@@ -87,15 +96,33 @@ type Result struct {
 	MessageID string
 }
 
-// Send delivers m through relay. It returns nil error only after the relay accepted the message for
-// the one recipient (a 250 after DATA).
+// Auth is the SMTP AUTH identity for one send. The zero Auth means no AUTH. The Password is read once and
+// not retained; the caller destroys it.
+type Auth struct {
+	Username string
+	Password secret.Secret
+}
+
+func (a Auth) set() bool { return a.Username != "" || !a.Password.IsEmpty() }
+
+// Send delivers m through relay without SMTP AUTH.
 func (s *Sender) Send(ctx context.Context, relay settings.Relay, m Message) (Result, error) {
+	return s.SendAuth(ctx, relay, Auth{}, m)
+}
+
+// SendAuth delivers m through relay, authenticating with auth when it is set. It returns nil error only
+// after the relay accepted the message for the one recipient (a 250 after DATA).
+func (s *Sender) SendAuth(ctx context.Context, relay settings.Relay, auth Auth, m Message) (Result, error) {
 	// Fail closed on the transport before anything is built or dialled: only the three known values
 	// are sent, and plaintext only with the explicit opt-in (the database CHECK is not the only guard).
 	switch {
 	case relay.Security == settings.StartTLS, relay.Security == settings.ImplicitTLS:
 	case relay.Security == settings.Plaintext && relay.PlaintextOptIn:
 	default:
+		return Result{}, &Error{Code: CodeBadRelay, Permanent: true}
+	}
+	if auth.set() && (relay.Security == settings.Plaintext || auth.Username == "" || auth.Password.IsEmpty()) {
+		// AUTH needs both halves and a protected connection; never fall back to sending it in clear.
 		return Result{}, &Error{Code: CodeBadRelay, Permanent: true}
 	}
 	raw, id, err := m.build()
@@ -138,6 +165,17 @@ func (s *Sender) Send(ctx context.Context, relay settings.Relay, m Message) (Res
 			return Result{}, &Error{Code: CodeTLS, cause: err}
 		}
 	}
+	if auth.set() {
+		// Here the connection is encrypted: implicit TLS, or STARTTLS has completed and the extensions
+		// were read again. plainAuth re-checks that, so a future change to the flow above cannot make
+		// it send the password in clear.
+		if ok, _ := c.Extension("AUTH"); !ok {
+			return Result{}, &Error{Code: CodeAuthUnavailable, Permanent: true}
+		}
+		if err := c.Auth(plainAuth{user: auth.Username, pw: auth.Password, host: relay.Host}); err != nil {
+			return Result{}, classifyAuth(err)
+		}
+	}
 	if err := c.Mail(m.From.String()); err != nil {
 		return Result{}, classifySMTP(err, CodeSenderRejected)
 	}
@@ -157,6 +195,58 @@ func (s *Sender) Send(ctx context.Context, relay settings.Relay, m Message) (Res
 	}
 	_ = c.Quit() // the message is accepted; a failed QUIT changes nothing
 	return Result{MessageID: id}, nil
+}
+
+// plainAuth is SMTP AUTH PLAIN (RFC 4954, RFC 4616). Start refuses unless the client knows the
+// connection is encrypted and is talking to the relay it dialled; there is no localhost exception.
+type plainAuth struct {
+	user string
+	pw   secret.Secret
+	host string
+}
+
+var errAuthInClear = errors.New("mail: refusing AUTH on a connection without TLS")
+
+func (a plainAuth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if !server.TLS || server.Name != a.host {
+		return "", nil, errAuthInClear
+	}
+	if !slices.Contains(server.Auth, "PLAIN") {
+		return "", nil, &Error{Code: CodeAuthUnavailable, Permanent: true}
+	}
+	var resp []byte
+	a.pw.Expose(func(b []byte) {
+		resp = make([]byte, 0, 2+len(a.user)+len(b))
+		resp = append(resp, 0)
+		resp = append(resp, a.user...)
+		resp = append(resp, 0)
+		resp = append(resp, b...)
+	})
+	return "PLAIN", resp, nil
+}
+
+// Next: PLAIN with an initial response has no further challenge. The library also calls it once with
+// more=false after the 235; that is the end, not an error.
+func (plainAuth) Next(_ []byte, more bool) ([]byte, error) {
+	if more {
+		return nil, errors.New("mail: unexpected AUTH challenge")
+	}
+	return nil, nil
+}
+
+func classifyAuth(err error) error {
+	var me *Error
+	if errors.As(err, &me) {
+		return me
+	}
+	var te *textproto.Error
+	if errors.As(err, &te) && te.Code >= 400 && te.Code < 500 {
+		return &Error{Code: CodeServer, cause: err} // 4xx: the relay is busy, try again later
+	}
+	if errors.As(err, &te) || errors.Is(err, errAuthInClear) {
+		return &Error{Code: CodeAuthFailed, Permanent: true, cause: err}
+	}
+	return classifySMTP(err, CodeConnect)
 }
 
 func classifyDial(err error, relay settings.Relay) error {

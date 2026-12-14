@@ -150,7 +150,7 @@ const (
 	MaxTreeProbe = 200
 	// treeContainerClasses are the object classes, lower-cased, that hold children (spec §6.4). The class
 	// decides, not the kind: a domain head or a builtin container has kind 'other'. The tree indexes
-	// (migration 0129) repeat this list verbatim.
+	// (migration 0131) repeat this list verbatim.
 	treeContainerClasses = "'builtindomain', 'container', 'domaindns', 'infrastructureupdate', 'lostandfound', 'msds-quotacontainer', 'organizationalunit'"
 )
 

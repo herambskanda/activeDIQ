@@ -29,6 +29,9 @@ const (
 	// an export whose file is past its expiry is flipped; the retention job then calls blob.Sweep (sweepBlobs) to remove the artefact itself
 	expireExports = `UPDATE public.report_exports SET state = 'expired' WHERE state = 'succeeded' AND expires_at <= $1
   RETURNING id::text, format, row_count, encode(digest, 'hex')`
+	// the files of exports that serve none: the sweep alone would keep one until its own expiry, which an
+	// upgrade or a failed delete can leave in the future
+	deadExportFiles = `SELECT blob_key FROM public.report_exports WHERE state IN ('failed', 'expired', 'deleted')`
 	// an export record that holds no file is kept as long as a run record, then goes
 	deleteExportRecords = `DELETE FROM public.report_exports e WHERE e.state IN ('failed', 'expired', 'deleted')
   AND e.expires_at + make_interval(secs => $2::double precision) <= $1`
@@ -143,6 +146,10 @@ func (s *Service) Retention(ctx context.Context, tid tenant.ID, now time.Time) (
 			}
 		}
 	}
+	// before the records go: a record is the only thing that names its file
+	if err := s.deleteDeadFiles(ctx, tid); err != nil {
+		return res, err
+	}
 	err := s.DB.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
 		tag, err := tx.Exec(ctx, deleteExportRecords, now, RecordRetention.Seconds())
 		if err != nil {
@@ -154,6 +161,38 @@ func (s *Service) Retention(ctx context.Context, tid tenant.ID, now time.Time) (
 		return err
 	})
 	return res, err
+}
+
+// deleteDeadFiles removes the files of the tenant's failed, expired and deleted exports. Deleting a file
+// that is already gone is not an error. A no-op when no blob store is configured.
+func (s *Service) deleteDeadFiles(ctx context.Context, tid tenant.ID) error {
+	if s.Blobs == nil {
+		return nil
+	}
+	var keys []string
+	if err := s.DB.WithTenant(ctx, tid, func(ctx context.Context, tx store.Tx) error {
+		rows, err := tx.Query(ctx, deadExportFiles)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var k string
+			if err := rows.Scan(&k); err != nil {
+				return err
+			}
+			keys = append(keys, k)
+		}
+		return rows.Err()
+	}); err != nil {
+		return err
+	}
+	for _, k := range keys {
+		if err := s.Blobs.Delete(ctx, tid, k); err != nil {
+			return fmt.Errorf("reports retention: delete an export file: %w", err)
+		}
+	}
+	return nil
 }
 
 // RetentionKind is the daily per-tenant reports.retention job. It reschedules itself 24 hours on, keyed

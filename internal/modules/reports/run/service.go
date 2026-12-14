@@ -166,9 +166,10 @@ type Service struct {
 	Blobs BlobSweeper
 }
 
-// BlobSweeper removes expired blobs; blob.Store satisfies it.
+// BlobSweeper removes expired and unwanted blobs; blob.Store satisfies it.
 type BlobSweeper interface {
 	Sweep(ctx context.Context) (blob.SweepResult, error)
+	Delete(ctx context.Context, tid tenant.ID, key string) error
 }
 
 func (s *Service) log() *slog.Logger {

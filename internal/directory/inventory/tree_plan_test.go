@@ -11,7 +11,7 @@ import (
 )
 
 // EX6 part (T-2088): the work of a tree statement is bounded by W_e, not by how many siblings the scope
-// hides, on the schema the migrations build (the indexes are migration 0129's). A scoped caller is admitted to container C, which holds three visible children that sort last and H
+// hides, on the schema the migrations build (the indexes are migration 0131's). A scoped caller is admitted to container C, which holds three visible children that sort last and H
 // hidden ones (mid-repair, so every scope term refuses them) that sort first, for H in {0, W_e-10, W_e+10,
 // 20,000}. W_e is injected small; the bound is the same in W_e.
 func (e *env) plan(t *testing.T, q reportsql.TreeQuery) *planNode {

@@ -166,6 +166,12 @@ export function getRowDetail(
   );
 }
 
+/** The mail relay as set, for the schedule sheet's note; throws when it cannot be read. */
+export async function hasMailRelay(client: ApiClient, signal?: AbortSignal): Promise<boolean> {
+  const settings = await unwrap(client.GET("/notify/settings", { ...(signal ? { signal } : {}) }));
+  return settings.relay !== undefined;
+}
+
 /** What went wrong, in the kinds the screens show differently. */
 export type FailureKind =
   | "forbidden" // no reports.run (or the scope is gone): the API answered 403
@@ -286,6 +292,14 @@ export function failureOf(error: unknown): Failure {
         detail: error.problem.detail ?? error.problem.title,
         ...withId,
       };
+    case 503:
+      // The server's own sentence says what is missing (for an export: the file store setting).
+      return {
+        kind: "error",
+        title: t("errorTitle"),
+        detail: error.problem.detail ?? t("errorDetail"),
+        ...withId,
+      };
     default:
       return {
         kind: "error",
@@ -320,18 +334,6 @@ export function getExport(client: ApiClient, exportId: string, signal?: AbortSig
 /** Deletes the stored file before it expires (FR-20). */
 export async function deleteExport(client: ApiClient, exportId: string): Promise<void> {
   await unwrap(client.DELETE("/reports/exports/{exportId}", { params: { path: { exportId } } }));
-}
-
-// ---- the caller's permissions (display only; the API decides) ---------------------------------
-
-export async function getPermissions(client: ApiClient, signal?: AbortSignal): Promise<string[]> {
-  const info = await unwrap(client.GET("/auth/session", { ...(signal ? { signal } : {}) }));
-  return info.permissions;
-}
-
-/** Re-verifies the second factor of this console session (TOTP) so a step-up write can go through. */
-export async function reverifyStepUp(client: ApiClient, code: string): Promise<void> {
-  await unwrap(client.POST("/auth/step-up", { body: { code } }));
 }
 
 // ---- schedules (spec 8.4) ------------------------------------------------------------------

@@ -718,7 +718,7 @@ function SearchOverlay(props: {
           className="pt__input"
           role="combobox"
           aria-expanded={result.hits.length > 0}
-          aria-controls={listId}
+          aria-controls={result.hits.length > 0 ? listId : undefined}
           aria-activedescendant={result.hits[active] ? `${listId}-${active}` : undefined}
           aria-label="Search reports"
           placeholder="A report, a ManageEngine report name, or a group"

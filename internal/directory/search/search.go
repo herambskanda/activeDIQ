@@ -119,6 +119,8 @@ type Hit struct {
 	Highlights                              []Highlight
 	SAMAccountName, UserPrincipalName, Mail string
 	DN, Domain                              string
+	// ManagedServiceAccount marks a gMSA: it lists under computers and has no object page.
+	ManagedServiceAccount bool
 	// Disambiguator is title, office and department as stored; a member that was never read is "".
 	Title, Office, Department string
 	// Status are the chips, most urgent first. A chip exists only for a stored fact; unknown inputs add none.
@@ -332,7 +334,9 @@ func (s *Service) assemble(ctx context.Context, c Call, scopes reportsql.SearchS
 	byType := map[reportsql.SearchType][]Hit{}
 	last := map[reportsql.SearchType]reportsql.SearchAfter{}
 	for _, h := range res.Hits {
-		byType[h.Group] = append(byType[h.Group], present(h, meta[inventory.SearchRef{Connection: h.Connection, Object: h.Object}], prepared, s.now()))
+		hit := present(h, meta[inventory.SearchRef{Connection: h.Connection, Object: h.Object}], prepared, s.now())
+		hit.ManagedServiceAccount = h.Kind == "gmsa"
+		byType[h.Group] = append(byType[h.Group], hit)
 		last[h.Group] = h.Rank
 	}
 	for _, t := range types {

@@ -127,6 +127,9 @@ func (r *Runner) SubmitDirectory(ctx context.Context, req Request) (Submission, 
 	if d.Target == TargetStore {
 		return Submission{}, fmt.Errorf("%w: %q is a Store action; use RunStore", ErrTarget, d.ID)
 	}
+	if d.Target == TargetComposite { // until M2c-F0 S8 authorises per member
+		return Submission{}, fmt.Errorf("%w: %q is a composite; it is submitted with per-member authority, M2c-F0 S8", ErrTarget, d.ID)
+	}
 	if r.cfg.Facts == nil {
 		// Fail closed: without a Facts port the gate would read empty Facts (Tier0=false) and authorise on RBAC alone.
 		return Submission{}, fmt.Errorf("%w: %q targets %s but the runner has no Facts port", ErrInvalid, d.ID, d.Target)
@@ -300,7 +303,7 @@ func (r *Runner) evaluateItems(ctx context.Context, t tenant.ID, op opRecord, ac
 	sitesRead := false
 	items := make([]planItem, len(steps))
 	for i, sp := range steps {
-		items[i] = planItem{sp: sp, skipped: len(sp.Diff) == 0}
+		items[i] = planItem{sp: sp, skipped: len(sp.Diff) == 0 && !sp.KindOnly}
 		if items[i].skipped {
 			continue
 		}

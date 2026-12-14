@@ -8,11 +8,13 @@ import (
 	"strconv"
 
 	"github.com/skenzeriq/activediq/internal/directory/connection"
+	"github.com/skenzeriq/activediq/internal/platform/authn/tenantref"
 	"github.com/skenzeriq/activediq/internal/platform/authority"
 	"github.com/skenzeriq/activediq/internal/platform/authz"
 	"github.com/skenzeriq/activediq/internal/platform/operation"
 	"github.com/skenzeriq/activediq/internal/platform/operation/step"
 	"github.com/skenzeriq/activediq/internal/platform/rbac"
+	"github.com/skenzeriq/activediq/internal/platform/store"
 )
 
 // Tier0OverrideActionID is the configuration Action of DM-25.I1 (ADR-0005 rule 10).
@@ -40,6 +42,7 @@ type Tier0OverrideInput struct {
 }
 
 type overridePayload struct {
+	Tenant         string `json:"tenant"` // set in Plan from app.tenant_id of the runner transaction
 	ConnectionID   string `json:"connection_id"`
 	VerificationID string `json:"verification_id"`
 	Count          int    `json:"acknowledged_count"`
@@ -55,7 +58,10 @@ type Tier0OverrideOutcome struct {
 // Tier0OverrideAcknowledge builds the Action. Permission and step-up are checked by the runner at
 // Plan and again at Apply; the connection store re-checks the data's facts (the run is the newest,
 // fresh, over-privilege alone) inside Apply's transaction.
-func Tier0OverrideAcknowledge() (operation.Action, error) {
+func Tier0OverrideAcknowledge(hook connection.ActivationHook) (operation.Action, error) {
+	if hook == nil {
+		return nil, errors.New("connections: the override needs the activation hook")
+	}
 	var store connection.Store
 	return operation.Define(operation.Typed[Tier0OverrideInput, overridePayload, Tier0OverrideOutcome]{
 		Descriptor: operation.Descriptor{
@@ -109,7 +115,7 @@ func Tier0OverrideAcknowledge() (operation.Action, error) {
 					Reversibility:       operation.Irreversible,
 					ReversibilityReason: "an acknowledgement is evidence; the next passing run clears it",
 				},
-				Payload: overridePayload{ConnectionID: string(cid), VerificationID: string(vid), Count: ev.Count, Digest: ev.Digest},
+				Payload: overridePayload{Tenant: tid, ConnectionID: string(cid), VerificationID: string(vid), Count: ev.Count, Digest: ev.Digest},
 			}}, nil
 		},
 		Apply: func(ctx context.Context, s step.Step, p operation.TypedStep[overridePayload]) (Tier0OverrideOutcome, error) {
@@ -144,7 +150,13 @@ func Tier0OverrideAcknowledge() (operation.Action, error) {
 				return Tier0OverrideOutcome{}, err
 			}
 			if c.State == connection.StateDraft {
-				if _, err := store.Activate(ctx, tx, cid); err != nil {
+				active, err := store.Activate(ctx, tx, cid)
+				if err != nil {
+					return Tier0OverrideOutcome{}, err
+				}
+				// The same hook as Service.Activate (the activator's grant, the first sync), in this
+				// transaction: a refused grant rolls the override back with it.
+				if err := tellActivated(ctx, hook, tx, p.Payload.Tenant, active, s.Actor()); err != nil {
 					return Tier0OverrideOutcome{}, err
 				}
 				out.Activated = true
@@ -173,6 +185,24 @@ func Tier0OverrideAcknowledge() (operation.Action, error) {
 
 // ReasonHumanRequired is the stable reason for refusing an override from a non-human requester.
 const ReasonHumanRequired = "human_required"
+
+// tellActivated runs the activation hook and turns its refusals into the Action's denial.
+func tellActivated(ctx context.Context, hook connection.ActivationHook, tx store.Tx, tenantText string, c connection.Connection, by authority.Chain) error {
+	tid, err := tenantref.TenantFromText(tenantText)
+	if err != nil {
+		return fmt.Errorf("connections: reading tenant: %w", err)
+	}
+	err = hook.ConnectionActivated(ctx, tx, tid, c, by)
+	var denied *connection.ActivationDeniedError
+	var role *connection.ActivationRoleError
+	switch {
+	case errors.As(err, &denied):
+		return fmt.Errorf("%w: activation_needs_permission: %w", operation.ErrDenied, err)
+	case errors.As(err, &role):
+		return fmt.Errorf("%w: %s: %w", operation.ErrDenied, reasonRoleChanged, err)
+	}
+	return err
+}
 
 // requireHuman refuses unless the requester is a human: an override is the installation operator's
 // acknowledgement, and step-up is a fresh MFA, which only a person can do (TM-D1, TM §7.4).

@@ -1,4 +1,4 @@
--- 0129_inventory_tree_indexes: the two indexes of the AD Explorer tree reads (ADM-004, spec
+-- 0131_inventory_tree_indexes: the two indexes of the AD Explorer tree reads (ADM-004, spec
 -- ad-explorer-read-api §5, T-2101). Owner: internal/directory/inventory.
 --
 -- The expressions are the ones reportsql.CompileTree writes: a change to its container class list needs

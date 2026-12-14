@@ -78,7 +78,7 @@ func runNotifyDispatch(t *testing.T, allow bool, renderers map[string]delivery.R
 		}
 
 		reg := jobs.NewRegistry()
-		jb, err := buildNotifyDispatch(db, notifySink{}, reg, eg, renderers, dispatchjob.Config{Every: time.Hour})
+		jb, err := buildNotifyDispatch(db, notifySink{}, reg, eg, renderers, nil, dispatchjob.Config{Every: time.Hour})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -128,7 +128,7 @@ func runNotifyDispatch(t *testing.T, allow bool, renderers map[string]delivery.R
 
 // AC 1, 2: an empty Renderers map registers, and a due Delivery fails closed with no_renderer.
 func TestNotifyDispatchEmptyRenderersFailsClosed(t *testing.T) {
-	runNotifyDispatch(t, true, notifyRenderers(), []string{"unknown.purpose"},
+	runNotifyDispatch(t, true, notifyRenderers(nil, nil), []string{"unknown.purpose"},
 		func(m map[string]delivery.Delivery) bool { return m["unknown.purpose"].State == delivery.GivenUp },
 		func(t *testing.T, got map[string]delivery.Delivery, srv *mailtest.Server) {
 			if g := got["unknown.purpose"]; g.LastErrorCode != delivery.CodeNoRenderer || g.Attempts != 1 {
@@ -171,7 +171,7 @@ func TestNotifyDispatchRefusedByEgressPolicy(t *testing.T) {
 }
 
 func TestBuildNotifyDispatchNeedsEgress(t *testing.T) {
-	if _, err := buildNotifyDispatch(nil, notifySink{}, jobs.NewRegistry(), nil, nil, dispatchjob.Config{}); err == nil {
+	if _, err := buildNotifyDispatch(nil, notifySink{}, jobs.NewRegistry(), nil, nil, nil, dispatchjob.Config{}); err == nil {
 		t.Error("nil egress client accepted")
 	}
 }

@@ -5,6 +5,7 @@ import {
   type DirectoryObject,
   type ObjectFailure,
   objectFailureOf,
+  type ObjectUrlKind,
   readObject,
 } from "./object-model";
 import type { ApiClient } from "./use-directory-search";
@@ -21,13 +22,17 @@ type Settled = { readonly for: string } & (
 );
 
 /**
- * Reads one user object. `target` undefined means the address names no object (nothing is requested).
+ * Reads one directory object. `target` undefined means the address names no object (nothing is requested).
  * Each request aborts the one before it, so a slow early answer can never overwrite a newer one.
  */
 export function useDirectoryObject(
   client: ApiClient,
   target:
-    | { readonly kind: "users"; readonly guid: string; readonly connection: string | undefined }
+    | {
+        readonly kind: ObjectUrlKind;
+        readonly guid: string;
+        readonly connection: string | undefined;
+      }
     | undefined,
 ): { readonly state: ObjectState; readonly retry: () => void } {
   const [settled, setSettled] = useState<Settled | undefined>(undefined);

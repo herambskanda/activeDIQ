@@ -1,4 +1,7 @@
-# The API TLS directory for the linux-oci server container (T-0104). Merge into the default Compose file.
+# The API TLS directory and the export blob directory for the linux-oci server container (T-0104, M2a-F5 S2).
+# Merge into the default Compose file. The root filesystem stays read-only; the only writable paths are the TLS bind
+# mount and the named volume `blobs`, where report exports are kept until they expire. The image creates the blob
+# directory owned by uid 10001, so a fresh volume inherits owner and mode and the server can write it.
 # Prepare the host path first: packaging/linux-oci/prepare-tls-dir.sh ${ACTIVEDIQ_TLS_HOST_DIR} 10001 10001
 services:
   server:
@@ -8,7 +11,13 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       ACTIVEDIQ_API_TLS_DIR: /var/lib/activediq/tls
+      ACTIVEDIQ_BLOB_DIR: /var/lib/activediq/blobs
     volumes:
       - type: bind
         source: ${ACTIVEDIQ_TLS_HOST_DIR:?set to the prepared host directory}
         target: /var/lib/activediq/tls
+      - type: volume
+        source: blobs
+        target: /var/lib/activediq/blobs
+volumes:
+  blobs: {}
