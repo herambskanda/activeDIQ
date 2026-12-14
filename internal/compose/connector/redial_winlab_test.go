@@ -282,9 +282,9 @@ func (p *winProd) powerOn(t *testing.T) {
 // same files again bind not at all; the fixed keytab starts. No change to dc1's state.
 func TestWindowsLabConnectorRedialBootRefusal(t *testing.T) {
 	p := newWinProd(t)
+	base := p.kdc.arm()
 	p.writeKeytab(t, p.bad)
 
-	base := p.kdc.arm()
 	var first opens
 	r, err := p.startProd(t, &first)
 	if !errors.Is(err, connector.ErrCredentialRefused) || r.cl != nil {
@@ -345,10 +345,11 @@ func TestWindowsLabConnectorRedialPowerCycle(t *testing.T) {
 	}
 
 	powerOff(t)
+	base := p.kdc.arm() // armed before the bad keytab exists on disk
 	p.writeKeytab(t, p.bad)
 	time.Sleep(idleCutBound + margin) // nothing is called: only keepalive can notice the cut
 	p.powerOn(t)
-	before, base := o.count(), p.kdc.arm()
+	before = o.count()
 	if err := p.call(r, 45*time.Second); err == nil {
 		t.Fatal("Describe succeeded with a refused keytab after the restart")
 	} else {

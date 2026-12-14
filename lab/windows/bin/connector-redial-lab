@@ -3,19 +3,26 @@ r"""The M2a-F1 end run on the lab DC (dc1, VM 119): the production connector aga
 
   lab/windows/bin/with-dc1-lock -- lab/windows/bin/connector-redial-lab [--restart-dc1]
 
+Run it in the background with output to a file (the test timeout alone is 40m), for example
+`nohup ... > run.log 2>&1 &`. WIN_LAB_ENV must be set to the absolute path of the lab env file.
+
 Without --restart-dc1 only the refused-keytab-at-start case runs. With it, dc1 is also HARD powered off and
 started twice (lab/proxmox/bin/proxmox-lab stop|start 119): ask the user before using it.
 
 Changes it makes to dc1, all listed on every run:
   - `gssapi-lab keytab` remakes the AES256 keytab of svc-activediq only (ktpass with its EXISTING password:
-    kvno goes up, AES128+AES256 set, servicePrincipalName cleared) and overwrites .win-lab-svc.keytab beside
-    the env file. Its script and keytab under C:\lab are removed again. This is not rolled back.
+    kvno goes up, AES128+AES256 set, servicePrincipalName cleared, ktpass /mapuser +setupn maps the UPN to
+    svc-activediq@WIN.ACTIVEDIQ.TEST) and overwrites .win-lab-svc.keytab beside the env file. It creates
+    C:\lab\gssapi, sets its ACL to SYSTEM and Administrators only (inheritance removed) and writes one line
+    to C:\\lab\\provision.log. The script and keytab under C:\lab are removed again; the rest is not rolled back.
   - at most 2 bad pre-authentications for svc-activediq (1 without --restart-dc1); it stops before any of them
     unless the lockout threshold is 0 or leaves more than that. The next good logon resets badPwdCount.
+  - with --restart-dc1: `proxmox-lab snapshot 119 pre-m2a-f1` first (the run stops if it fails, e.g. the name
+    already exists). It stays; nothing rolls back to it automatically.
   - with --restart-dc1: two power off/on cycles of VM 119. dc1 is started again on every exit path, then
     `dc1-policy check` runs (and `dc1-policy restore`, which reboots, only if that check fails).
 No password is set to a wrong value and no other account is used. Manual recovery: runbook windows-lab.md
-section 10 (`proxmox-lab start 119`, or rollback). WIN_LAB_ENV names the lab env file (never printed).
+section 10 (`proxmox-lab start 119`, or rollback). The env file's values are never printed.
 """
 import os, signal, subprocess, sys
 
@@ -25,7 +32,7 @@ sys.path.insert(0, os.path.join(BIN, "..", "lib"))
 from labaddr import require_dc_addr  # noqa: E402
 
 PROXMOX = os.path.join(REPO, "lab", "proxmox", "bin", "proxmox-lab")
-ACCOUNT, VMID = "svc-activediq", "119"
+ACCOUNT, VMID, SNAPSHOT = "svc-activediq", "119", "pre-m2a-f1"
 BAD_ATTEMPTS = 2  # what redial_winlab_test.go's KDC proxy lets through over the whole run
 
 LOCKOUT_PS = ("Import-Module ActiveDirectory; $u = Get-ADUser svc-activediq -Properties badPwdCount,LockedOut; "
@@ -35,7 +42,10 @@ TIDY_PS = r"Remove-Item C:\lab\svc-keytab.ps1, C:\lab\gssapi\svc-activediq.keyta
 
 
 def say(msg):
-    print("connector-redial-lab: " + msg, flush=True)
+    try:
+        print("connector-redial-lab: " + msg, flush=True)
+    except OSError:  # a hung-up terminal must not stop the restore
+        pass
 
 
 def tool(*args):
@@ -65,6 +75,8 @@ def vm_status():
 
 
 def main():
+    if not os.path.isabs(os.environ.get("WIN_LAB_ENV", "")):
+        sys.exit("connector-redial-lab: WIN_LAB_ENV must be the absolute path of the lab env file (WIN_LAB_DC_ADDR is read from it)")
     require_dc_addr("connector-redial-lab", REPO)  # no default DC address (T-1279): before anything else
     if sys.argv[1:] not in ([], ["--restart-dc1"]):
         sys.exit(__doc__)
@@ -89,7 +101,14 @@ def main():
     if restart and vm_status() != "running":
         sys.exit(f"connector-redial-lab: VM {VMID} is not listed as running by proxmox-lab; nothing changed")
 
+    if restart:
+        say(f"CHANGE: snapshot {SNAPSHOT} of VM {VMID}")
+        if tool(PROXMOX, "snapshot", VMID, SNAPSHOT):
+            sys.exit("connector-redial-lab: snapshot failed; dc1 not touched further")
+
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so the restore below still runs
+    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:  # ignored under nohup: leave it so
+        signal.signal(signal.SIGHUP, lambda *_: sys.exit(129))
     rc, restore_failed = 1, False
     try:
         say(f"CHANGE: remaking the keytab of {ACCOUNT} (same password, new kvno)")
